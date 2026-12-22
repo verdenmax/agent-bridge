@@ -1,0 +1,40 @@
+use crate::wire::*;
+use anyhow::{Context, Result, bail, ensure};
+use serde::Serialize;
+use serde_json::{Value, json};
+use std::path::PathBuf;
+
+pub mod agy;
+pub mod claude;
+pub mod codex;
+
+#[derive(Clone)]
+pub struct Config {
+    pub project: PathBuf,
+    pub codex: PathBuf,
+    pub claude: PathBuf,
+    pub agy: PathBuf,
+}
+#[derive(Serialize)]
+pub struct Info {
+    pub session: String,
+    pub engine: &'static str,
+    pub actions: Vec<&'static str>,
+    pub state: String,
+}
+impl Info {
+    fn new(
+        engine: &'static str,
+        instance: &str,
+        id: &str,
+        actions: Vec<&'static str>,
+        state: &str,
+    ) -> Self {
+        Self {
+            session: binding(engine, instance, id),
+            engine,
+            actions,
+            state: state.into(),
+        }
+    }
+}

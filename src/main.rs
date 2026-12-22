@@ -1,0 +1,234 @@
+mod engine;
+mod host;
+mod net;
+mod store;
+mod wire;
+
+use crate::{engine::Config, host::Host, store::Store, wire::*};
+use anyhow::{Context, Result, ensure};
+use clap::{Parser, Subcommand, ValueEnum};
+use serde_json::{Value, json};
+use std::{
+    env, fs,
+    os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+use tokio::{
+    io::{AsyncWriteExt, BufReader},
+    net::{UnixListener, UnixStream},
+    sync::Semaphore,
+    time::{Duration, timeout},
+};
+
+#[derive(Clone, Copy, ValueEnum, PartialEq, Default)]
+enum Network {
+    #[default]
+    Off,
+    Direct,
+    Relay,
+}
+#[derive(Parser)]
+#[command(version, about = "A Linux owner bridge for running coding agents")]
+struct Cli {
+    #[arg(long, env = "BRIDGE_STATE")]
+    state: Option<PathBuf>,
+    /// Iroh address JSON printed by the owner's address command.
+    #[arg(long)]
+    to: Option<String>,
+    /// Off means Unix socket only. Relay opts into the public Iroh preset.
+    #[arg(long, value_enum, default_value = "off")]
+    network: Network,
+    #[arg(long)]
+    qr: bool,
+    #[command(subcommand)]
+    command: Command,
+}
+#[derive(Subcommand)]
+enum Command {
+    /// Serve only sessions whose exact working directory is this project.
+    Serve {
+        #[arg(long)]
+        project: PathBuf,
+        #[arg(long, default_value = "agy")]
+        agy: PathBuf,
+    },
+    /// Local public identity to verify on the owner computer.
+    Identity,
+    #[command(flatten)]
+    Op(Op),
+}
+fn dir(var: &str, default: &str) -> PathBuf {
+    env::var_os(var)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env::var_os("HOME").expect("HOME")).join(default))
+}
+fn secure_dir(dir: &Path) -> Result<()> {
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)?;
+    let md = dir.symlink_metadata()?;
+    ensure!(
+        md.is_dir() && md.uid() == uid()? && md.mode() & 0o077 == 0,
+        "BRIDGE_STATE must be a private directory (0700)"
+    );
+    Ok(())
+}
+fn reply(v: Result<Value>, local: bool) -> Result<Vec<u8>> {
+    let mut data = serde_json::to_vec(&match v {
+        Ok(data) => json!({"ok":true,"data":data}),
+        Err(e) => {
+            let err = e.to_string();
+            let code = if local
+                || err.len() < 48 && err.bytes().all(|c| c.is_ascii_uppercase() || c == b'_')
+            {
+                err
+            } else {
+                "UNAVAILABLE".into()
+            };
+            json!({"ok":false,"error":code})
+        }
+    })?;
+    data.push(b'\n');
+    ensure!(data.len() <= MAX_REPLY, "FRAME_TOO_LARGE");
+    Ok(data)
+}
+async fn local(path: &Path, op: Op) -> Result<Value> {
+    let mut stream = UnixStream::connect(path)
+        .await
+        .context("start agent-bridge serve first")?;
+    ensure!(stream.peer_cred()?.uid() == uid()?, "WRONG_OWNER");
+    stream
+        .write_all(format!("{}\n", serde_json::to_string(&op)?).as_bytes())
+        .await?;
+    line(&mut BufReader::new(stream), MAX_REPLY as u64).await
+}
+async fn serve(state: &Path, cfg: Config, network: Network) -> Result<()> {
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(state.join("daemon.lock"))?;
+    lock.try_lock()
+        .context("another bridge is using this state directory")?;
+    let db = Store::open(&state.join("bridge.db"))?;
+    let host = Host::new(cfg, db);
+    let path = state.join("owner.sock");
+    if let Ok(m) = path.symlink_metadata() {
+        ensure!(
+            m.file_type().is_socket() && m.uid() == uid()?,
+            "UNSAFE_SOCKET"
+        );
+        fs::remove_file(&path)?;
+    }
+    let listener = UnixListener::bind(&path)?;
+    let endpoint = if network != Network::Off {
+        let ep = net::endpoint(state, network == Network::Relay).await?;
+        tokio::spawn(net::listen(ep.clone(), host.clone()));
+        Some(ep)
+    } else {
+        None
+    };
+    let slots = Arc::new(Semaphore::new(64));
+    let stop = Arc::new(tokio::sync::Notify::new());
+    eprintln!("agent-bridge ready");
+    loop {
+        let (stream, _) = tokio::select! {
+            _=stop.notified()=>break,
+            _=tokio::signal::ctrl_c()=>break,
+            item=listener.accept()=>item?
+        };
+        if stream.peer_cred()?.uid() != uid()? {
+            continue;
+        }
+        let Ok(slot) = slots.clone().try_acquire_owned() else {
+            continue;
+        };
+        let host = host.clone();
+        let stop = stop.clone();
+        let ep = endpoint.clone();
+        tokio::spawn(async move {
+            let _slot = slot;
+            let mut conn = BufReader::new(stream);
+            let mut shutdown = false;
+            let r = timeout(Duration::from_secs(30), async {
+                let v = line(&mut conn, MAX_REQUEST).await?;
+                match decode(v)? {
+                    Op::Shutdown => {
+                        shutdown = true;
+                        Ok(json!({"stopping":true}))
+                    }
+                    Op::Address => Ok(json!(ep.context("NETWORK_DISABLED")?.addr())),
+                    op => host.handle(LOCAL, op).await,
+                }
+            })
+            .await
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("TIMEOUT")));
+            if let Ok(bytes) = reply(r, true) {
+                let _ = timeout(Duration::from_secs(3), conn.get_mut().write_all(&bytes)).await;
+            }
+            if shutdown {
+                stop.notify_one()
+            }
+        });
+    }
+    fs::remove_file(path)?;
+    if let Some(ep) = endpoint {
+        ep.close().await
+    }
+    Ok(())
+}
+
+#[tokio::main(worker_threads = 4)]
+async fn main() -> Result<()> {
+    let cli = Cli::parse();
+    let state = cli
+        .state
+        .unwrap_or_else(|| dir("XDG_STATE_HOME", ".local/state").join("agent-bridge"));
+    secure_dir(&state)?;
+    let r = match cli.command {
+        Command::Serve { project, agy } => {
+            let project = project.canonicalize()?;
+            ensure!(project.is_dir(), "BAD_PROJECT");
+            return serve(
+                &state,
+                Config {
+                    project,
+                    agy,
+                    codex: dir("CODEX_HOME", ".codex"),
+                    claude: dir("CLAUDE_CONFIG_DIR", ".claude"),
+                },
+                cli.network,
+            )
+            .await;
+        }
+        Command::Identity => json!({"ok":true,"data":net::secret(&state)?.public().to_string()}),
+        Command::Op(op) => {
+            timeout(Duration::from_secs(40), async {
+                if let Some(to) = cli.to {
+                    net::remote(&state, cli.network == Network::Relay, &to, op).await
+                } else {
+                    local(&state.join("owner.sock"), op).await
+                }
+            })
+            .await??
+        }
+    };
+    if cli.qr && r["ok"] == true {
+        use qrcode::{QrCode, render::unicode};
+        eprintln!(
+            "{}",
+            QrCode::new(r["data"].to_string())?
+                .render::<unicode::Dense1x2>()
+                .build()
+        );
+    }
+    println!("{r}");
+    if r["ok"] != true || r["data"]["state"] == "rejected" {
+        std::process::exit(2)
+    }
+    Ok(())
+}

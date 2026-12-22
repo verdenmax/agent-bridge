@@ -1,0 +1,322 @@
+//! One managed ACP subprocess per conversation. No attempt to hijack a terminal's stdin.
+use super::*;
+use std::{process::Stdio, sync::Arc};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    process::{Child, ChildStdin, ChildStdout, Command},
+    sync::{Mutex, mpsc, oneshot},
+    time::{Duration, timeout},
+};
+use uuid::Uuid;
+
+struct Pipe {
+    input: ChildStdin,
+    out: BufReader<ChildStdout>,
+    _child: Child,
+    n: u64,
+    frame: Vec<u8>,
+}
+async fn put(w: &mut ChildStdin, v: Value) -> Result<()> {
+    w.write_all(format!("{v}\n").as_bytes()).await?;
+    w.flush().await?;
+    Ok(())
+}
+impl Pipe {
+    // Keep partial bytes across select! cancellation when a UI action arrives mid-frame.
+    async fn read(&mut self) -> Result<Value> {
+        const CAP: usize = 8 << 20;
+        let n = (&mut self.out)
+            .take((CAP + 1 - self.frame.len()) as u64)
+            .read_until(b'\n', &mut self.frame)
+            .await?;
+        ensure!(
+            n > 0 && self.frame.len() <= CAP && self.frame.last() == Some(&b'\n'),
+            "BAD_ACP_FRAME"
+        );
+        let v = serde_json::from_slice(&self.frame)?;
+        self.frame.clear();
+        Ok(v)
+    }
+    async fn start(cfg: &Config) -> Result<(Self, Value)> {
+        let mut child = Command::new(&cfg.agy)
+            .args(["acp", "--disable-telemetry"])
+            .current_dir(&cfg.project)
+            .kill_on_drop(true)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let mut p = Self {
+            input: child.stdin.take().unwrap(),
+            out: BufReader::new(child.stdout.take().unwrap()),
+            _child: child,
+            n: 0,
+            frame: vec![],
+        };
+        let v=p.rpc("initialize",json!({"protocolVersion":1,"clientCapabilities":{},"clientInfo":{"name":"agent-bridge","version":"0.1"}})).await?;
+        ensure!(v["protocolVersion"] == 1, "UNSUPPORTED_PROTOCOL");
+        Ok((p, v))
+    }
+    async fn request(&mut self, method: &str, params: Value) -> Result<u64> {
+        self.n += 1;
+        put(
+            &mut self.input,
+            json!({"jsonrpc":"2.0","method":method,"params":params,"id":self.n}),
+        )
+        .await?;
+        Ok(self.n)
+    }
+    async fn rpc(&mut self, method: &str, params: Value) -> Result<Value> {
+        let id = self.request(method, params).await?;
+        loop {
+            let v = self.read().await?;
+            if v.get("method").is_some() {
+                self.reject(&v).await?;
+                continue;
+            }
+            if v["id"] == id {
+                if v.get("error").is_some() {
+                    let e = v["error"]["message"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_ascii_lowercase();
+                    if v["error"]["code"] == -32000
+                        || e.contains("auth")
+                        || e.contains("log in")
+                        || e.contains("sign in")
+                    {
+                        bail!("AUTH_REQUIRED")
+                    }
+                    bail!("NATIVE_REJECTED")
+                }
+                return v.get("result").cloned().context("BAD_ACP");
+            }
+        }
+    }
+    async fn reject(&mut self, v: &Value) -> Result<()> {
+        if let Some(id) = v.get("id") {
+            let reply = if v["method"] == "session/request_permission" {
+                json!({"id":id,"jsonrpc":"2.0","result":{"outcome":{"outcome":"cancelled"}}})
+            } else {
+                json!({"id":id,"jsonrpc":"2.0","error":{"code":-32601,"message":"Unsupported"}})
+            };
+            put(&mut self.input, reply).await?
+        }
+        Ok(())
+    }
+}
+pub async fn probe(cfg: &Config) -> Result<Value> {
+    let (_, v) = Pipe::start(cfg).await?;
+    Ok(
+        json!({"protocol":v["protocolVersion"],"name":v["agentInfo"]["name"],"version":v["agentInfo"]["version"],"managed":true,"attach_existing_tui":false,"resume":v["agentCapabilities"]["sessionCapabilities"]["resume"].is_object()}),
+    )
+}
+#[derive(Default)]
+struct View {
+    events: Vec<Value>,
+    active: Option<String>,
+    models: Vec<String>,
+    current: Option<String>,
+    partial: bool,
+    stop: Option<String>,
+    dead: bool,
+}
+impl View {
+    fn update(&mut self, v: &Value) {
+        let kind = v["sessionUpdate"].as_str().unwrap_or_default();
+        if self.events.len() == 128 {
+            self.partial = true
+        }
+        match kind {
+            "agent_message_chunk" | "user_message_chunk" => {
+                let role = if kind == "agent_message_chunk" {
+                    "assistant"
+                } else {
+                    "user"
+                };
+                if let Some(t) = v["content"]["text"].as_str() {
+                    if let Some(last) = self.events.last_mut()
+                        && role == "assistant"
+                        && last["role"] == role
+                    {
+                        let old = last["text"].as_str().unwrap_or_default();
+                        *last = text_event(role, &format!("{old}{t}"));
+                    } else {
+                        push(&mut self.events, text_event(role, t))
+                    }
+                }
+            }
+            "tool_call" | "tool_call_update" => {
+                let status = match v["status"].as_str() {
+                    Some("completed") => "done",
+                    Some("failed") => "failed",
+                    Some("pending" | "in_progress") => "running",
+                    _ => "unknown",
+                };
+                push(&mut self.events, tool(&v["toolCallId"], &v["kind"], status))
+            }
+            _ => (),
+        }
+    }
+}
+type Job = (Op, String, oneshot::Sender<Result<Value>>);
+#[derive(Clone)]
+pub struct Managed {
+    pub key: String,
+    tx: mpsc::Sender<Job>,
+    view: Arc<Mutex<View>>,
+}
+impl Managed {
+    pub async fn new(cfg: &Config, resume: Option<String>) -> Result<Self> {
+        let (mut p, init) = Pipe::start(cfg).await?;
+        ensure!(
+            matches!(
+                init["agentInfo"]["version"].as_str(),
+                Some("1.5.30" | "1.6.2")
+            ),
+            "UNSUPPORTED_VERSION"
+        );
+        let mut params = json!({"cwd":cfg.project,"mcpServers":[]});
+        let method = if let Some(id) = &resume {
+            ensure!(
+                init["agentCapabilities"]["sessionCapabilities"]["resume"].is_object(),
+                "UNSUPPORTED"
+            );
+            params["sessionId"] = json!(id);
+            "session/resume"
+        } else {
+            "session/new"
+        };
+        let v = p.rpc(method, params).await?;
+        let id = v["sessionId"]
+            .as_str()
+            .or(resume.as_deref())
+            .context("BAD_SESSION")?
+            .to_owned();
+        ensure!(
+            !id.is_empty() && resume.as_ref().is_none_or(|r| *r == id),
+            "STALE_BINDING"
+        );
+        let models = v["models"]["availableModels"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|x| x["modelId"].as_str().map(String::from))
+            .collect();
+        let view = Arc::new(Mutex::new(View {
+            models,
+            current: v["models"]["currentModelId"].as_str().map(String::from),
+            partial: resume.is_some(),
+            ..Default::default()
+        }));
+        let key = binding("agy", &Uuid::new_v4().to_string(), &id);
+        let (tx, rx) = mpsc::channel(8);
+        let shared = view.clone();
+        tokio::spawn(async move {
+            let _ = drive(p, id, rx, shared.clone()).await;
+            let mut v = shared.lock().await;
+            v.dead = true;
+            if v.active.take().is_some() {
+                v.stop = Some("unknown".to_owned())
+            }
+        });
+        Ok(Self { key, tx, view })
+    }
+    pub async fn info(&self) -> Info {
+        let v = self.view.lock().await;
+        let mut ops = vec!["history"];
+        let state = if v.dead {
+            "offline"
+        } else if v.active.is_some() {
+            ops.push("cancel");
+            "active"
+        } else {
+            ops.push("send");
+            if !v.models.is_empty() {
+                ops.extend(["models", "send_with_model"])
+            }
+            "idle"
+        };
+        Info {
+            session: self.key.clone(),
+            engine: "antigravity",
+            actions: ops,
+            state: state.into(),
+        }
+    }
+    pub async fn run(&self, op: &Op, marker: &str) -> Result<Value> {
+        match op {
+            Op::History { .. } => {
+                let v = self.view.lock().await;
+                let mut out = snapshot(v.events.clone(), v.active.clone(), v.partial);
+                out["stop_reason"] = json!(v.stop);
+                out["offline"] = json!(v.dead);
+                Ok(out)
+            }
+            Op::Models { .. } => {
+                let v = self.view.lock().await;
+                ensure!(!v.models.is_empty(), "UNSUPPORTED");
+                Ok(json!({"models":v.models,"current":v.current,"scope":"session"}))
+            }
+            Op::Send { .. } | Op::Cancel { .. } => {
+                let (tx, rx) = oneshot::channel();
+                self.tx
+                    .try_send((op.clone(), marker.into(), tx))
+                    .map_err(|_| anyhow::anyhow!("OFFLINE_OR_BUSY"))?;
+                rx.await?
+            }
+            _ => bail!("UNSUPPORTED"),
+        }
+    }
+}
+async fn drive(
+    mut p: Pipe,
+    id: String,
+    mut rx: mpsc::Receiver<Job>,
+    view: Arc<Mutex<View>>,
+) -> Result<()> {
+    let mut prompt = None;
+    loop {
+        tokio::select! {
+            job=rx.recv()=>{
+                let Some((op,marker,reply))=job else{return Ok(())};
+                if reply.is_closed(){continue}
+                match op{
+                    Op::Send{text,model,..}=>{
+                        if prompt.is_some(){let _=reply.send(Err(anyhow::anyhow!("BUSY")));continue}
+                        if let Some(m)=model{
+                            if !view.lock().await.models.contains(&m){let _=reply.send(Err(anyhow::anyhow!("BAD_MODEL")));continue}
+                            let change=timeout(Duration::from_secs(5),p.rpc("session/set_model",json!({"sessionId":id,"modelId":m}))).await?;
+                            if let Err(e)=change{let _=reply.send(Err(e));continue}
+                            view.lock().await.current=Some(m);
+                        }
+                        let n=p.request("session/prompt",json!({"sessionId":id,"prompt":[{"type":"text","text":text}]})).await?;
+                        prompt=Some(n);
+                        let mut v=view.lock().await;v.active=Some(marker);v.stop=None;
+                        push(&mut v.events,text_event("user",&text));
+                        let _=reply.send(Ok(json!({"state":"submitted"})));
+                    }
+                    Op::Cancel{..} if prompt.is_some()=>{
+                        put(&mut p.input,json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":id}})).await?;
+                        let _=reply.send(Ok(json!({"cancel_requested":true})));
+                    }
+                    _=>{let _=reply.send(Err(anyhow::anyhow!("NOT_ACTIVE")));}
+                }
+            }
+            v=p.read()=>{
+                let v=v?;
+                if v.get("method").is_some(){
+                    if v["method"]=="session/update" && v["params"]["sessionId"]==id {
+                        view.lock().await.update(&v["params"]["update"]);
+                    }
+                    p.reject(&v).await?;
+                }else if prompt.is_some() && v["id"].as_u64()==prompt{
+                    prompt=None;
+                    let mut state=view.lock().await;
+                    state.active=None;
+                    state.stop=Some(v["result"]["stopReason"].as_str().unwrap_or("error").into());
+                }
+            }
+        }
+    }
+}

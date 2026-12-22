@@ -1,0 +1,262 @@
+//! Linux Claude Code inbox v1. Same-UID peer messages only. No terminal writes.
+use super::*;
+use std::{
+    fs,
+    io::{Read, Seek, SeekFrom},
+    os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt},
+    path::Path,
+};
+use tokio::{
+    io::{AsyncWriteExt, BufReader},
+    net::{UnixListener, UnixStream},
+    time::{Duration, timeout},
+};
+use uuid::Uuid;
+
+struct Session {
+    info: Info,
+    pid: u32,
+    socket: PathBuf,
+    id: String,
+}
+fn file(path: &Path) -> Result<fs::File> {
+    let f = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    let m = f.metadata()?;
+    ensure!(m.is_file() && m.uid() == uid()?, "WRONG_OWNER");
+    Ok(f)
+}
+fn parse(cfg: &Config, p: &Path) -> Result<Session> {
+    ensure!(p.extension().is_some_and(|e| e == "json"), "IGNORE");
+    let pid = p
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .context("NO_PID")?
+        .parse::<u32>()?;
+    let v: Value = serde_json::from_reader(file(p)?.take(262144))?;
+    ensure!(
+        same_dir(&v["cwd"], &cfg.project) && v["kind"] == "interactive" && v["pid"] == pid,
+        "IGNORE"
+    );
+    let start = process(pid)?;
+    ensure!(v["procStart"] == start, "STALE_BINDING");
+    let id = v["sessionId"].as_str().context("NO_SESSION")?.to_string();
+    Uuid::parse_str(&id)?;
+    let socket = PathBuf::from(v["messagingSocketPath"].as_str().unwrap_or_default());
+    let writable = v["peerProtocol"] == 1
+        && v["version"] == "2.1.355"
+        && socket.is_absolute()
+        && socket.file_name().and_then(|s| s.to_str()) == Some(&format!("{pid}.sock"))
+        && socket
+            .symlink_metadata()
+            .is_ok_and(|m| m.file_type().is_socket() && m.uid() == uid().unwrap_or(u32::MAX));
+    let mut ops = vec!["history"];
+    if writable {
+        ops.push("send_peer")
+    }
+    let info = Info::new(
+        "claude",
+        &format!("{}:{}", identity(pid)?, socket.display()),
+        &id,
+        ops,
+        v["status"].as_str().unwrap_or("unknown"),
+    );
+    Ok(Session {
+        info,
+        pid,
+        socket,
+        id,
+    })
+}
+fn scan(cfg: &Config) -> Result<Vec<Session>> {
+    let folder = cfg.claude.join("sessions");
+    if !folder.exists() {
+        return Ok(vec![]);
+    }
+    ensure!(!folder.is_symlink(), "UNSAFE_DIR");
+    Ok(fs::read_dir(folder)?
+        .flatten()
+        .filter_map(|f| parse(cfg, &f.path()).ok())
+        .collect())
+}
+pub async fn list(cfg: &Config) -> Result<Vec<Info>> {
+    let cfg = cfg.clone();
+    tokio::task::spawn_blocking(move || Ok(scan(&cfg)?.into_iter().map(|s| s.info).collect()))
+        .await?
+}
+async fn target(cfg: &Config, session: &str) -> Result<Session> {
+    let cfg = cfg.clone();
+    let session = session.to_string();
+    tokio::task::spawn_blocking(move || {
+        scan(&cfg)?
+            .into_iter()
+            .find(|s| s.info.session == session)
+            .context("STALE_BINDING")
+    })
+    .await?
+}
+fn record(v: &Value, rows: &mut Vec<Value>) {
+    let role = match v["type"].as_str() {
+        Some("user") => "user",
+        Some("assistant") => "assistant",
+        _ => return,
+    };
+    if v["origin"]["kind"] == "peer" {
+        if let Some(text) = v["origin"]["body"].as_str() {
+            let mut e = text_event("peer", text);
+            e["marker"] = v["origin"]["msg_id"].clone();
+            push(rows, e);
+        }
+        return;
+    }
+    if v["isMeta"] == true {
+        return;
+    }
+    let blocks = &v["message"]["content"];
+    if let Some(s) = blocks.as_str() {
+        push(rows, text_event(role, s))
+    }
+    for b in blocks.as_array().into_iter().flatten() {
+        match b["type"].as_str() {
+            Some("text") => {
+                if let Some(s) = b["text"].as_str() {
+                    push(rows, text_event(role, s))
+                }
+            }
+            Some("tool_use") => push(rows, tool(&b["id"], &b["name"], "running")),
+            Some("tool_result") => push(
+                rows,
+                tool(
+                    &b["tool_use_id"],
+                    &Value::Null,
+                    if b["is_error"] == true {
+                        "failed"
+                    } else {
+                        "done"
+                    },
+                ),
+            ),
+            _ => {}
+        }
+    }
+}
+fn read_history(dir: &Path, sid: &str) -> Result<Value> {
+    ensure!(!dir.is_symlink(), "UNSAFE_DIR");
+    let mut found = None;
+    for entry in fs::read_dir(dir)?.flatten() {
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let path = entry.path().join(format!("{sid}.jsonl"));
+        if !path.exists() {
+            continue;
+        }
+        ensure!(found.is_none(), "AMBIGUOUS");
+        found = Some(file(&path)?);
+    }
+    let mut f = found.context("NO_HISTORY")?;
+    let offset = f.metadata()?.len().saturating_sub(4 * 1024 * 1024);
+    f.seek(SeekFrom::Start(offset))?;
+    let mut bytes = vec![];
+    f.take(4 * 1024 * 1024).read_to_end(&mut bytes)?;
+    let mut partial = offset != 0;
+    let mut rows = vec![];
+    for row in bytes.split_inclusive(|b| *b == b'\n') {
+        if !row.ends_with(b"\n") {
+            partial = true;
+            break;
+        }
+        let Ok(v) = serde_json::from_slice::<Value>(row) else {
+            partial = true;
+            continue;
+        };
+        if v["sessionId"] != sid {
+            continue;
+        }
+        if rows.len() == 128 {
+            partial = true
+        }
+        record(&v, &mut rows);
+    }
+    Ok(snapshot(rows, None, partial))
+}
+pub async fn history(cfg: &Config, session: &str) -> Result<Value> {
+    let s = target(cfg, session).await?;
+    let dir = cfg.claude.join("projects");
+    tokio::task::spawn_blocking(move || read_history(&dir, &s.id)).await?
+}
+pub async fn seen(cfg: &Config, session: &str, marker: &str) -> bool {
+    history(cfg, session).await.is_ok_and(|h| {
+        h["events"].as_array().is_some_and(|rows| {
+            rows.iter()
+                .any(|e| e["role"] == "peer" && e["marker"] == marker)
+        })
+    })
+}
+struct Cleanup(PathBuf);
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+pub async fn send(cfg: &Config, session: &str, text: &str, marker: &str) -> Result<Value> {
+    let s = target(cfg, session).await?;
+    ensure!(s.info.actions.contains(&"send_peer"), "READ_ONLY");
+    let dir = s.socket.parent().context("UNSAFE_DIR")?;
+    let m = dir.symlink_metadata()?;
+    ensure!(
+        m.is_dir() && m.uid() == uid()? && m.mode() & 0o077 == 0,
+        "UNSAFE_DIR"
+    );
+    let mut stream = UnixStream::connect(&s.socket).await?;
+    let cred = stream.peer_cred()?;
+    ensure!(
+        cred.pid() == Some(s.pid as i32) && cred.uid() == uid()?,
+        "STALE_BINDING"
+    );
+    let path = dir.join(format!("{}.sock", Uuid::new_v4().as_u128() as u32));
+    let receipt = UnixListener::bind(&path)?;
+    let _cleanup = Cleanup(path.clone());
+    let from = format!("uds:{}", path.display());
+    ensure!(
+        from.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_:./".contains(&b)),
+        "UNSAFE_DIR"
+    );
+    let safe = text.replace("</cross-session-message", r"<\/cross-session-message");
+    let body = format!(
+        "<cross-session-message from=\"{from}\" from-name=\"Agent Bridge\">\n{safe}\n</cross-session-message>"
+    );
+    let msg = json!({"msgV":1,"msg_id":marker,"type":"user","session_id":s.id,"priority":"next","from":from,"message":{"role":"user","content":body}});
+    stream.write_all(format!("{msg}\n").as_bytes()).await?;
+    stream.shutdown().await?;
+    for _ in 0..8 {
+        if seen(cfg, session, marker).await {
+            return Ok(json!({"state":"recorded"}));
+        }
+        if let Ok(Ok((conn, _))) = timeout(Duration::from_millis(90), receipt.accept()).await
+            && conn.peer_cred()?.pid() == Some(s.pid as i32)
+        {
+            let mut r = BufReader::new(conn);
+            for _ in 0..2 {
+                let Ok(Ok(v)) =
+                    timeout(Duration::from_millis(100), line(&mut r, MAX_REQUEST)).await
+                else {
+                    break;
+                };
+                if v["action"] == "peer_message_status" && v["orig_msg_id"] == marker {
+                    match v["status"].as_str() {
+                        Some("denied" | "expired") => {
+                            return Ok(json!({"state":"rejected","detail":"PEER_REFUSED"}));
+                        }
+                        Some("delivered") => return Ok(json!({"state":"accepted"})),
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    Ok(json!({"state":"unknown"}))
+}
