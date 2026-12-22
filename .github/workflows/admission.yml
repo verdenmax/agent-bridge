@@ -1,0 +1,52 @@
+name: Desktop admission
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    name: desktop-admission
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CARGO_TERM_COLOR: never
+      RUST_BACKTRACE: "0"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install Rust toolchain
+        run: |
+          rustup toolchain install 1.96.0 --profile minimal --component rustfmt --component clippy
+          echo "RUSTUP_TOOLCHAIN=1.96.0" >> "$GITHUB_ENV"
+      - name: Check and build the actual daemon
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo build --locked
+          python3 ci/check_docs.py
+      - name: Prepare hash-pinned CLI fixtures
+        run: bash ci/bootstrap.sh
+      - name: Gate all declared checks against the base revision
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ -n "$BASE" && "$BASE" != 0000000000000000000000000000000000000000 ]]; then
+            [[ "$BASE" =~ ^[0-9a-f]{40}$ ]]
+            git cat-file -e "$BASE^{commit}"
+            if git cat-file -e "$BASE:ci/cases.txt" 2>/dev/null; then
+              git show "$BASE:ci/cases.txt" > "$RUNNER_TEMP/cases.txt"
+              args=(--base "$RUNNER_TEMP/cases.txt")
+            fi
+          fi
+          python3 ci/admission.py "${args[@]}" --report "$RUNNER_TEMP/result.json"
+          cat "$RUNNER_TEMP/result.json" >> "$GITHUB_STEP_SUMMARY"

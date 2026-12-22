@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# For a fresh Ubuntu x86_64 GitHub-hosted runner only. No global installation.
+set -euo pipefail
+: "${RUNNER_TEMP:?}" "${GITHUB_ENV:?}" "${GITHUB_PATH:?}"
+dir="$(mktemp -d "$RUNNER_TEMP/bridge.XXXXXX")"
+cd "$dir"
+mkdir -p bin
+python3 -m venv venv
+venv/bin/python3 -m pip install --disable-pip-version-check aiohttp==3.13.3
+curl -fsSL --connect-timeout 15 --max-time 240 --retry 2 --retry-all-errors -o codex.zst https://github.com/openai/codex/releases/download/rust-v0.177.4/codex-x86_64-unknown-linux-musl.zst
+echo "1f70e9620f311f9c40ff2463ae3f5b44227459464104af5af047ed1bc68af121  codex.zst" | sha256sum --check -
+zstd -d codex.zst -o bin/codex
+chmod +x bin/codex
+curl -fsSL --connect-timeout 15 --max-time 240 --retry 2 --retry-all-errors -o claude.tgz https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.355.tgz
+echo "b117921a1b74f2c6a3f97325ec3ca185cdc0180ab8d83eeba8441947632f831f  claude.tgz" | sha256sum --check -
+tar -xzf claude.tgz package/claude
+curl -fsSL --connect-timeout 15 --max-time 240 --retry 2 --retry-all-errors -o agy.tgz https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.2-5702762789470208/linux-x64/cli_linux_x64.tar.gz
+echo '97ce6d696c04f8cc871a92097c043e0f9d092298963a7ec2af8d9b5f72d83dc2b62ebb067fbf2ab8d4d06bbabb91408504dbfd24f93f557fd39d40088cdae971  agy.tgz' | sha512sum --check -
+tar -xzf agy.tgz antigravity
+mv antigravity bin/agy
+chmod +x bin/agy package/claude
+printf '%s\n' "$dir/venv/bin" "$dir/bin" >> "$GITHUB_PATH"
+printf 'LAB_CLAUDE=%s/package/claude\n' "$dir" >> "$GITHUB_ENV"
+mkdir old
+curl -fsSL --connect-timeout 15 --max-time 240 --retry 2 --retry-all-errors -o old.tgz https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.198.tgz
+echo "fe015a2e8b3128a21f20956888d96404122f9da2dc0bb2ee7333f273ec19cdbc0339df342e19aa7a1e6c6fc16a365d2e9ff910c29af1691709d27f37e1e03808  old.tgz" | sha512sum --check -
+tar -xzf old.tgz -C old package/claude
+chmod +x old/package/claude
+printf 'LAB_OLD_CLAUDE=%s/old/package/claude\n' "$dir" >> "$GITHUB_ENV"
