@@ -21,6 +21,12 @@ pub enum Op {
     History {
         session: String,
     },
+    /// Return a new full snapshot or a short heartbeat after the prior cursor.
+    Watch {
+        session: String,
+        #[arg(long)]
+        since: Option<String>,
+    },
     Models {
         session: String,
     },
@@ -110,6 +116,7 @@ impl Op {
     pub fn target(&self) -> Option<&str> {
         match self {
             Self::History { session }
+            | Self::Watch { session, .. }
             | Self::Models { session }
             | Self::Send { session, .. }
             | Self::Steer { session, .. }
@@ -135,6 +142,12 @@ impl Op {
         }
     }
     pub fn validate(&self) -> Result<()> {
+        if let Self::Watch { since: Some(s), .. } = self {
+            ensure!(
+                s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()),
+                "BAD_CURSOR"
+            );
+        }
         if let Some(id) = self.command_id() {
             ensure!(identifier(id), "BAD_INPUT");
         }

@@ -18,7 +18,7 @@
 
 | 命令 | 参数 | 可用范围及语义 |
 |---|---|---|
-| `serve` | --project，--agy 可选 | 本机启动，精确工作目录，单状态目录独占锁 |
+| `serve` | --project，--agy 和 --ui 可选 | 本机启动，精确工作目录，单状态目录独占锁 |
 | `identity` | 无 | 输出本地 Iroh 公钥，未创建则生成 |
 | `agy-active` | 无 | 本机查询账户级活动 ID 和服务状态，不接受 --to。无对应 JSON 操作 |
 | `claude-join` | session，--project 可选，默认当前目录 | 本机 TTY 使用 list 的运行绑定加入已有后台 Claude。成功后进入原生界面，不返回 JSON |
@@ -26,6 +26,7 @@
 | `list` | 无 | 已授权活动会话摘要。空列表也可能由发现通道不可用造成 |
 | `history` | session | 最近至多 128 条可显示事件、revision、active_turn、partial。ACP 还返回 offline、stop_reason |
 | `models` | session | Codex 当前提供商的模型目录。ACP 仅当引擎返回模型列表时提供 |
+| `watch` | session，--since 可选 | 和 history 同一权限。首次返回 cursor 与 snapshot，变化时返回整份最新视图，无变化约三秒只返回 cursor |
 | `send` | session，text，id，model 可选 | 受支持的写设备。Codex 新轮或 Claude 协作消息，ACP 使用受管会话 |
 | `steer` | session，turn，text，id | 受支持的写设备。只向 Codex 指定的活动轮追问 |
 | `redirect` | session，turn，text，id | Claude 高优先级改方向。需与 interrupt 相同的授权。turn 为观察到的忙碌区间，操作会投递新消息 |
@@ -39,6 +40,12 @@
 | `grant` | peer，session，write，interrupt，seconds | 本机绑定公钥到一个目标，CLI 默认只读 3600 秒，范围 1 至 86400 秒 |
 | `revoke` | peer | 本机使指定设备当前授权失效 |
 | `shutdown` | 无 | 仅本机关闭服务，原终端保留，受管子进程随服务退出 |
+
+## 配对与界面
+
+启用 --ui 时本机输出带私有片段的控制台 URL。HTTP POST /rpc 的 Host、Origin 和 X-Bridge 必须匹配当前服务实例。专用请求为 about、devices、pair_start、pair_check、pair_confirm、pair_cancel。普通操作仅开放明确的白名单。手机只经 Iroh 接入，增加两个只接受 op 和 token 的握手请求 pair_claim 和 pair_poll。详见[客户端](components/clients.md)。
+
+watch 校验 since 为 64 位十六进制串。对完整 history 计算摘要，包括模型、工具和停止原因。用返回的 cursor 请求下一次，别传嵌套 snapshot.revision。断线重新获取，无持久化事件回放。受管 ACP 另提供 current_model。
 
 ## 发言与按轮中断的结果
 

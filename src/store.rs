@@ -38,7 +38,9 @@ impl Access {
         }
         match op {
             Op::List | Op::Status { .. } => true,
-            Op::History { .. } | Op::Models { .. } => op.target() == self.session.as_deref(),
+            Op::History { .. } | Op::Watch { .. } | Op::Models { .. } => {
+                op.target() == self.session.as_deref()
+            }
             Op::Interrupt { .. } | Op::Redirect { .. } => {
                 self.write && self.interrupt && op.target() == self.session.as_deref()
             }
@@ -97,6 +99,18 @@ impl Store {
             Ok(json!({"expires":end,"session":session,"write":write,"interrupt":interrupt}))
         })
         .await
+    }
+    // Owner only. Never expose the list through a device operation.
+    pub async fn devices(&self) -> Result<Value> {
+        self.db(move |db| {
+            let mut q = db.prepare("SELECT peer,session,writable,can_interrupt,until_ts FROM grants WHERE until_ts>? ORDER BY until_ts DESC")?;
+            let rows = q.query_map([now()], |r| Ok(json!({
+                "peer": r.get::<_,String>(0)?, "session": r.get::<_,String>(1)?,
+                "write": r.get::<_,bool>(2)?, "interrupt": r.get::<_,bool>(3)?,
+                "expires": r.get::<_,i64>(4)?
+            })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(Value::Array(rows))
+        }).await
     }
     pub async fn revoke(&self, peer: String) -> Result<Value> {
         self.db(move |db| {

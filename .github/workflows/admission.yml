@@ -32,6 +32,11 @@ jobs:
           cargo clippy --locked --all-targets -- -D warnings
           cargo build --locked
           python3 ci/check_docs.py
+          cargo fmt --manifest-path mobile/core/Cargo.toml -- --check
+          cargo clippy --locked --manifest-path mobile/core/Cargo.toml -- -D warnings
+          cargo build --locked --manifest-path mobile/core/Cargo.toml
+          node --check ui/app.js
+          google-chrome --version
       - name: Prepare hash-pinned CLIs and Claude Agent SDK
         run: bash ci/bootstrap.sh
       - name: Gate live terminal, permission and recovery checks against the base revision

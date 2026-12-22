@@ -1,0 +1,138 @@
+"""Local console, QR pixels, real Iroh and the mobile Rust ABI. No logged-in apps."""
+import asyncio
+import ctypes
+import json
+import os
+import tempfile
+from pathlib import Path
+
+import aiohttp
+from PIL import Image
+import zxingcpp
+from bridge import BIN, Bridge
+
+ROOT = Path(__file__).resolve().parents[1]
+LIB = os.environ.get("MOBILE_LIB", ROOT / "mobile/core/target/debug/libbridge_mobile.so")
+core = ctypes.CDLL(str(LIB))
+core.ab_call.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
+core.ab_call.restype = ctypes.c_void_p
+core.ab_free.argtypes = [ctypes.c_void_p]
+core.ab_free.restype = None
+
+
+class Phone:
+    def __init__(self):
+        self.key = os.urandom(32)
+
+    def native(self, req):
+        out = core.ab_call(self.key, json.dumps(req, ensure_ascii=False).encode())
+        assert out
+        try:
+            return json.loads(ctypes.string_at(out))
+        finally:
+            core.ab_free(out)
+
+    async def call(self, op, error=None, **data):
+        r = await asyncio.to_thread(self.native, dict(action="rpc", target=self.target, body=dict(op=op, **data)))
+        if error:
+            assert not r["ok"] and r["error"] == error, (op, r)
+        else:
+            assert r["ok"], (op, r)
+            return r["data"]
+
+
+def decode(q):
+    n = q["size"]
+    assert len(q["bits"]) == n*n
+    img = Image.new("L", (n+8,n+8), 255)
+    for i, b in enumerate(q["bits"]):
+        if b == "1":
+            img.putpixel((4+i%n, 4+i//n), 0)
+    return json.loads(zxingcpp.read_barcode(img.resize((500,500),Image.Resampling.NEAREST)).text)
+
+
+async def protocol(b, link):
+    addr, secret = link.split("#")
+    url = addr+"rpc"
+    headers = {"Origin":addr.rstrip("/"), "X-Bridge":secret}
+    async with aiohttp.ClientSession() as http:
+        async def local(op, error=None, **kw):
+            async with http.post(url, headers=headers, json=dict(op=op, **kw)) as resp:
+                r = await resp.json()
+                if error:
+                    assert r.get("error") == error, r
+                else:
+                    assert r["ok"], r
+                    return r["data"]
+
+        for bad in ({}, {"Origin":"https://invalid.example"}, {"X-Bridge":"bad"}, {"Host":"invalid.example"}):
+            async with http.post(url, headers={**headers,**bad} if bad else {}, json={"op":"list"}) as res:
+                assert res.status == 403
+        await local("grant", error="DENIED")
+        await local("shutdown", error="DENIED")
+        assert (await local("about"))["network"] == "direct"
+        key = (await local("new"))["session"]
+        other = (await local("new"))["session"]
+        phone = Phone()
+        q = await local("pair_start", session=key)
+        phone.target = decode(q)
+        token = phone.target.pop("token")
+        await local("pair_cancel", token=token)
+        await phone.call("pair_claim", token=token, error="EXPIRED")
+        q = await local("pair_start", session=key)
+        phone.target = decode(q)
+        token = phone.target.pop("token")
+        assert token == q["token"]
+        peer = phone.native({"action":"identity"})["data"]
+        await phone.call("pair_claim", token=token, peer=peer, error="BAD_FIELD")
+        code = (await phone.call("pair_claim", token=token))["code"]
+        await phone.call("pair_claim", token=token, error="CLAIMED")
+        assert await local("pair_check", token=token) == {"code":code, "peer":peer}
+        assert not (await phone.call("pair_poll",token=token))["approved"]
+        await phone.call("list", error="DENIED")
+        await local("pair_confirm", token=token, session=other, peer=peer, error="MISMATCH")
+        args = dict(token=token, session=key, peer=peer, write=True, interrupt=False, seconds=60)
+        await local("pair_confirm", **args)
+        await local("pair_confirm", error="CLAIMED", **args)
+        assert (await phone.call("pair_poll", token=token))["approved"]
+        assert (await local("devices"))[0]["session"] == key
+        row, = await phone.call("list")
+        assert row["session"] == key and "send" in row["actions"]
+        await phone.call("watch", session=other, error="DENIED")
+        await phone.call("watch", session=key, since="bad", error="BAD_CURSOR")
+        start = await phone.call("watch", session=key)
+        waiting = asyncio.create_task(phone.call("watch", session=key, since=start["cursor"]))
+        await asyncio.sleep(.2)
+        await local("send", session=key, id="owner1", text="from desktop")
+        update = await asyncio.wait_for(waiting, 10)
+        assert "from desktop" in str(update["snapshot"]) and update["cursor"] != start["cursor"]
+        await b.until(key,lambda s:not s["active_turn"])
+        result = await phone.call("send",session=key,id="phone1",text="来自手机 👋",model="b")
+        assert result["state"]=="submitted"
+        await b.until(key,lambda s:"used b" in str(s))
+        before = await phone.call("watch",session=key)
+        wait = asyncio.create_task(phone.call("watch",session=key,since=before["cursor"],error="DENIED"))
+        await asyncio.sleep(.25)
+        await local("revoke",peer=peer)
+        await wait
+        assert not await local("devices")
+        await phone.call("history",session=key,error="DENIED")
+        await b.call("close",key)
+        await b.call("close",other)
+        print("PASS UI01 PAIR05 PAIR06 LIVE01 LIVE02")
+
+
+async def main(experiment=protocol):
+    with tempfile.TemporaryDirectory(dir=os.environ.get("LAB_TMPDIR","/tmp")) as tmp:
+        root = Path(tmp)
+        env = dict(HOME=tmp, PATH=tmp+":"+os.environ["PATH"], TMPDIR=tmp, USER="lab")
+        (root/"agy").symlink_to(ROOT/"tests/acp_stub.py")
+        async with Bridge(env,root,root/"svc",("--network","direct"), ("--ui",)) as b:
+            # --ui is a serve option. The bridge fixture appends it after the subcommand.
+            link = (await asyncio.wait_for(b.daemon.stderr.readline(), 5)).decode().strip()
+            assert link.startswith("Open http://127.0.0.1:")
+            await experiment(b, link.split(" ",1)[1])
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

@@ -1,6 +1,6 @@
 # Agent Bridge
 
-Linux 电脑上的编程会话桥接服务。保持原版终端可用，在另一台受信设备上查看和继续工作。当前提供 Rust 守护进程与命令行客户端。
+Linux 电脑上的编程会话桥接服务。保持原版终端可用，在另一台受信设备上查看和继续工作。当前提供 Rust 守护进程、命令行客户端、电脑控制台与机主手机端。
 
 **准备修改代码？** 先读 [AGENTS.md](AGENTS.md)、[分层文档索引](docs/README.md)和[修改影响表](docs/impact.md)。[核心概念](docs/key-concepts.md)解释为什么这样做，[运行架构](docs/architecture.md)说明各层如何协作，[接口契约](docs/protocol.md)定义状态和命令，[权限边界](docs/security.md)列出远端可做的事，[测试指南](docs/testing.md)给出复现命令。
 
@@ -9,6 +9,16 @@ Linux 电脑上的编程会话桥接服务。保持原版终端可用，在另�
 | Codex 0.177.4 | 已驻留的本地共享 App Server | 查历史、空闲发送、忙时追加与按轮中断、随消息选择模型、工具摘要 |
 | Claude Code 2.1.355 | 前台与后台的 inbox v1、JSONL，后台另可本机 attach | 协作消息、忙时打断并改方向、历史、最近回复模型、工具摘要。2.1.198 已验证只读。普通 peer 不可切模型或审批 |
 | Antigravity 1.5.30 / 1.6.2 | 受管 agy acp。1.6.2 可另用本机共享客户端 | 握手、创建与恢复、模型选择、提交、取消、关闭。完整交互以协议夹具验证，真实 CLI 验证到登录边界 |
+
+## 扫码连接自己的手机
+
+在 Linux 项目仓库运行 `cargo build --locked`，在目标项目的工作目录执行下面的命令。电脑和手机在同一网络时可将 relay 换成 direct。relay 允许使用公共中继与地址发现，无需手动配置公网 IP。
+
+```bash
+~/tool/agent-bridge/target/debug/agent-bridge --network relay serve --project "$PWD" --ui
+```
+
+打开终端输出的本机私有链接。选中会话，点击「配对手机」。使用 Agent Bridge 扫码，核对两端的六位数，在电脑上确认时长与权限。默认只读，需要手机发言时勾选「允许发送消息」。中断或改方向要单独勾选。点击「已配对设备」撤销。一个手机身份同一时间只授权一个会话。主机与原 CLI 需要保持运行。详见[双端实现与边界](docs/components/clients.md)。
 
 ## 本机运行
 
@@ -61,7 +71,7 @@ Claude Code 2.1.355 忙时可从 history 取 active_turn，再执行 `redirect S
 3. 电脑执行 `grant PEER SESSION --seconds 900`。默认只读。本人完全信任的设备才可加 `--write`。需要 interrupt 或 redirect 时还须加 `--interrupt`。重新授权同一设备会替换原范围。
 4. 客户端运行 `--to '地址的 data JSON' list`。跨网需要中继时另加全局 `--network relay`。客户端只能访问获准的会话。主机使用 `revoke PEER` 取消后续访问。
 
-地址二维码本身没有权限。当前没有手机 App、一次性扫码配对仪式、陌生人安全协作、通用终端或远程批准功能。保持电脑清醒在线。会话文本可能敏感，写权限能间接触发主机工具。先读[权限边界](docs/security.md)。
+地址二维码本身没有权限。此 CLI 地址码和控制台临时配对码互相独立。当前不提供好友分享、通用终端或远程批准功能。保持电脑清醒在线。会话文本可能敏感，写权限能间接触发主机工具。先读[权限边界](docs/security.md)。
 
 ## 开发检查
 

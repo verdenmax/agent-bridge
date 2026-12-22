@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="color-scheme" content="light">
+<title>Agent Bridge</title>
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<template id="brand"><svg viewBox="0 0 36 36" width="34" height="34" fill="none" aria-hidden="true"><rect width="36" height="36" rx="11" fill="#5347e7"/><path d="M7 24v-5a11 11 0 0 1 22 0v5M13 24v-5a5 5 0 0 1 10 0v5" stroke="white" stroke-width="3" stroke-linecap="round"/><circle cx="18" cy="24" r="2" fill="#bdb7ff"/></svg></template>
+<template id="art"><svg class="art" viewBox="0 0 300 182" fill="none" aria-hidden="true">
+<defs>
+ <radialGradient id="glow"><stop stop-color="#dedbff"/><stop offset="1" stop-color="#f6f5ff" stop-opacity="0"/></radialGradient>
+ <linearGradient id="panel" x2="1" y2="1"><stop stop-color="white"/><stop offset="1" stop-color="#efedff"/></linearGradient>
+ <pattern id="grid" width="15" height="15" patternUnits="userSpaceOnUse"><circle cx="6" cy="6" r="1.2" fill="#d5d2f5"/></pattern>
+</defs>
+<ellipse cx="150" cy="91" rx="145" ry="91" fill="url(#glow)"/><rect x="24" y="24" width="252" height="138" rx="68" fill="url(#grid)"/>
+<ellipse cx="149" cy="142" rx="112" ry="10" fill="#5751ae" opacity=".07"/>
+<g transform="rotate(-6 104 96)" stroke-linejoin="round" stroke-width="2">
+<rect x="48" y="51" width="131" height="82" rx="9" fill="#dddafc" stroke="#7269cb"/><rect x="52" y="47" width="127" height="82" rx="9" fill="url(#panel)" stroke="#766ce0"/>
+<path d="M52 64H179" stroke="#d5d2f2"/><g fill="#8981e1"><circle cx="62" cy="56" r="2"/><circle cx="69" cy="56" r="2"/><circle cx="76" cy="56" r="2"/></g>
+<path d="M69 79l9 8-9 8m14 0h14" stroke="#554ce2" stroke-width="4" stroke-linecap="round"/><path d="M69 108h59m7 0h8" stroke="#d6d2fa" stroke-width="5" stroke-linecap="round"/>
+<path d="M39 126h149v3a8 8 0 0 1-8 8H47a8 8 0 0 1-8-8z" fill="white" stroke="#7b73cc"/><path d="M96 130h32" stroke="#bbb5fb"/>
+</g>
+<g transform="rotate(9 211 98)" stroke-width="2"><rect x="184" y="48" width="57" height="100" rx="12" fill="#d1cdfa" stroke="#574cbd"/><rect x="180" y="45" width="57" height="100" rx="12" fill="url(#panel)" stroke="#5c50ce"/><path d="M201 53h14m-13 85h12" stroke="#8f8ace" stroke-linecap="round"/><rect x="193" y="79" width="31" height="31" rx="10" fill="#594ae6"/><path d="M201 95l5 5 10-11" stroke="white" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></g>
+<path d="M126 39Q165 3 205 35" stroke="#7567f2" stroke-width="2" stroke-dasharray="4 5"/><circle cx="164" cy="22" r="6" fill="#6859ef" stroke="white" stroke-width="3"/>
+<path d="M37 84h12m-6-6v12m212 21h12m-6-6v12" stroke="#857ce6" stroke-width="2.5" stroke-linecap="round"/><circle cx="256" cy="63" r="4" fill="#38b49b"/>
+</svg></template>
+<section id="welcome" hidden>
+ <div class="brand"></div>
+ <div class="intro"><div class="illustration"></div>
+ <h1 id="welcomeTitle">连接你的电脑</h1><p id="welcomeText">在电脑端选中一个会话，点击「配对手机」，然后扫描屏幕上的二维码。</p>
+ <div id="digits" hidden></div><button id="scan" class="primary wide" data-icon="scan">扫码配对</button>
+ <button id="paste" class="quiet">粘贴配对信息</button>
+ <div id="welcomeError" class="problem" role="alert"></div></div>
+ <footer><i data-icon="lock"></i>仅连接你信任的电脑</footer>
+</section>
+<div id="shell" hidden>
+ <aside>
+  <div class="brand"></div>
+  <div class="project"><i data-icon="folder"></i><b id="project"></b><i class="dot"></i></div>
+  <div class="search"><i data-icon="search"></i><input id="filter" placeholder="搜索会话" aria-label="搜索会话" autocomplete="off"><kbd>/</kbd></div>
+  <div class="caption">当前会话 <span id="count">0</span><button id="new" class="quiet" title="新建 Antigravity 会话" aria-label="新建 Antigravity 会话" data-icon="plus"></button></div>
+  <nav id="roster"></nav>
+  <button class="sideButton" id="devices" data-icon="devices">已配对设备<span id="paired"></span></button>
+  <div class="net"><i class="dot"></i><span id="mode">正在连接</span><button class="quiet" id="refresh" data-icon="refresh" title="刷新" aria-label="刷新"></button></div>
+ </aside>
+ <main>
+  <header>
+   <div class="heading" id="heading">会话</div>
+   <span id="live" class="status">同步中</span>
+   <button class="border" id="pair" data-icon="scan" disabled>配对手机</button>
+   <button id="disconnect" class="quiet" title="断开设备" aria-label="断开设备" data-icon="devices" hidden></button>
+  </header>
+  <div id="banner" role="alert" hidden></div>
+  <div id="empty" hidden><div class="illustration"></div><h2 id="emptyTitle">等待会话接入</h2><p id="emptyBody">在当前项目中启动 Codex 或 Claude Code，正在运行的会话会自动出现在这里。</p>
+   <button id="create" class="primary" data-icon="plus">新建 Antigravity 会话</button></div>
+  <div id="scroll" hidden><article id="messages" role="log" aria-live="polite"></article></div>
+  <div id="footer" hidden>
+   <button id="latest" class="border" data-icon="down" hidden>回到最新</button>
+   <div id="composer">
+    <textarea id="text" placeholder="发送消息…" aria-label="消息" rows="2" maxlength="32000"></textarea>
+    <div class="toolbar">
+     <label id="modelWrap" hidden><i data-icon="layers"></i><select id="model" aria-label="模型"></select></label>
+     <span id="hint"></span>
+     <button id="stop" class="border" data-icon="stop" hidden>停止</button>
+     <button id="redirect" class="border" hidden>改方向</button>
+     <button id="send" class="primary" title="发送" aria-label="发送" data-icon="up" disabled></button>
+    </div>
+   </div>
+   <div id="receipt" role="status"></div>
+  </div>
+ </main>
+</div>
+<dialog id="modal"><div class="dialogTop"><h2 id="dialogTitle"></h2><button class="quiet" id="close" data-icon="x" aria-label="关闭"></button></div><div id="dialogBody"></div><div class="problem" id="dialogError" role="alert"></div></dialog>
+</body></html>

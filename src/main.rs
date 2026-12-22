@@ -1,4 +1,5 @@
 //! Guide: docs/components/edge.md
+mod desk;
 mod engine;
 mod host;
 mod net;
@@ -49,6 +50,9 @@ struct Cli {
 enum Command {
     /// Serve only sessions whose exact working directory is this project.
     Serve {
+        /// Also print a private loopback link for the owner console.
+        #[arg(long)]
+        ui: bool,
         #[arg(long)]
         project: PathBuf,
         #[arg(long, default_value = "agy")]
@@ -125,7 +129,7 @@ async fn local(path: &Path, op: Op) -> Result<Value> {
         .await?;
     line(&mut BufReader::new(stream), MAX_REPLY as u64).await
 }
-async fn serve(state: &Path, cfg: Config, network: Network) -> Result<()> {
+async fn serve(state: &Path, cfg: Config, network: Network, ui: bool) -> Result<()> {
     let lock = fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -136,7 +140,14 @@ async fn serve(state: &Path, cfg: Config, network: Network) -> Result<()> {
     lock.try_lock()
         .context("another bridge is using this state directory")?;
     let db = Store::open(&state.join("bridge.db"))?;
+    let project = cfg
+        .project
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
     let host = Host::new(cfg, db);
+    let pairing = desk::Pairing::default();
     let path = state.join("owner.sock");
     if let Ok(m) = path.symlink_metadata() {
         ensure!(
@@ -148,14 +159,31 @@ async fn serve(state: &Path, cfg: Config, network: Network) -> Result<()> {
     let listener = UnixListener::bind(&path)?;
     let endpoint = if network != Network::Off {
         let ep = net::endpoint(state, network == Network::Relay).await?;
-        tokio::spawn(net::listen(ep.clone(), host.clone()));
+        tokio::spawn(net::listen(ep.clone(), host.clone(), pairing.clone()));
         Some(ep)
     } else {
         None
     };
     let slots = Arc::new(Semaphore::new(64));
     let stop = Arc::new(tokio::sync::Notify::new());
+    let console = if ui {
+        Some(
+            desk::start(
+                host.clone(),
+                pairing,
+                project,
+                endpoint.clone(),
+                network == Network::Relay,
+            )
+            .await?,
+        )
+    } else {
+        None
+    };
     eprintln!("agent-bridge ready");
+    if let Some(link) = console {
+        eprintln!("Open {link}");
+    }
     loop {
         let (stream, _) = tokio::select! {
             _=stop.notified()=>break,
@@ -211,8 +239,8 @@ async fn main() -> Result<()> {
         .unwrap_or_else(|| dir("XDG_STATE_HOME", ".local/state").join("agent-bridge"));
     secure_dir(&state)?;
     let r = match cli.command {
-        Command::Serve { project, agy } => {
-            return serve(&state, project_config(project, agy)?, cli.network).await;
+        Command::Serve { project, agy, ui } => {
+            return serve(&state, project_config(project, agy)?, cli.network, ui).await;
         }
         Command::ClaudeJoin { session, project } => {
             ensure!(

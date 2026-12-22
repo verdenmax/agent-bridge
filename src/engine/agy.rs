@@ -252,6 +252,7 @@ impl Managed {
                 let mut out = snapshot(v.events.clone(), v.active.clone(), v.partial);
                 out["stop_reason"] = json!(v.stop);
                 out["offline"] = json!(v.dead);
+                out["current_model"] = json!(v.current);
                 Ok(out)
             }
             Op::Models { .. } => {

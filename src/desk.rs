@@ -1,0 +1,265 @@
+//! Guide: docs/components/clients.md
+//! Loopback console. Browser authority and the one-use device ticket are unrelated.
+use crate::{host::Host, reply, wire::*};
+use anyhow::{Context, Result, bail, ensure};
+use http_body_util::{BodyExt, Full, Limited};
+use hyper::{
+    Method, Request, Response,
+    body::{Bytes, Incoming},
+    server::conn::http1,
+    service::service_fn,
+};
+use hyper_util::rt::TokioIo;
+use iroh::Endpoint;
+use qrcode::{Color, QrCode};
+use serde_json::{Value, json};
+use std::{convert::Infallible, sync::Arc};
+use tokio::{
+    net::TcpListener,
+    sync::{Mutex, Semaphore},
+    time::{Duration, Instant, timeout},
+};
+use uuid::Uuid;
+
+struct Ticket {
+    token: String,
+    expires: Instant,
+    session: String,
+    consumed: bool,
+    approved: bool,
+    claim: Option<(String, String)>,
+}
+#[derive(Default, Clone)]
+pub struct Pairing(Arc<Mutex<Option<Ticket>>>);
+impl Pairing {
+    async fn issue(&self, session: String) -> String {
+        let token = Uuid::new_v4().simple().to_string();
+        *self.0.lock().await = Some(Ticket {
+            token: token.clone(),
+            expires: Instant::now() + Duration::from_secs(120),
+            session,
+            consumed: false,
+            approved: false,
+            claim: None,
+        });
+        token
+    }
+    pub async fn claim(&self, peer: &str, v: &Value) -> Result<Value> {
+        ensure!(
+            v.as_object().is_some_and(|o| o.len() == 2)
+                && matches!(v["op"].as_str(), Some("pair_claim" | "pair_poll")),
+            "BAD_FIELD"
+        );
+        let mut lock = self.0.lock().await;
+        let t = lock.as_mut().context("EXPIRED")?;
+        ensure!(
+            t.expires > Instant::now() && v["token"] == t.token,
+            "EXPIRED"
+        );
+        if v["op"] == "pair_poll" {
+            ensure!(t.claim.as_ref().is_some_and(|(p, _)| p == peer), "DENIED");
+            return Ok(json!({"approved":t.approved}));
+        }
+        ensure!(t.claim.is_none(), "CLAIMED");
+        let code = format!("{:06}", Uuid::new_v4().as_u128() % 1_000_000);
+        t.claim = Some((peer.to_owned(), code.clone()));
+        Ok(json!({"code":code}))
+    }
+    async fn owner(&self, v: &Value) -> Result<Value> {
+        let mut lock = self.0.lock().await;
+        let t = lock.as_mut().context("EXPIRED")?;
+        ensure!(!t.consumed, "CLAIMED");
+        ensure!(
+            t.expires > Instant::now() && v["token"] == t.token,
+            "EXPIRED"
+        );
+        match v["op"].as_str() {
+            Some("pair_check") => Ok(match &t.claim {
+                Some((peer, code)) => json!({"peer":peer,"code":code}),
+                None => json!({}),
+            }),
+            Some("pair_cancel") => {
+                lock.take();
+                Ok(json!({}))
+            }
+            Some("pair_confirm") => {
+                let (peer, _) = t.claim.as_ref().context("NOT_CLAIMED")?;
+                ensure!(v["peer"] == *peer && v["session"] == t.session, "MISMATCH");
+                let target = json!({"op":"grant","peer":peer,"session":t.session,
+                    "write":v["write"],"interrupt":v["interrupt"],"seconds":v["seconds"]});
+                t.consumed = true;
+                Ok(target)
+            }
+            _ => bail!("UNSUPPORTED"),
+        }
+    }
+}
+
+struct Console {
+    host: Arc<Host>,
+    pairing: Pairing,
+    project: String,
+    endpoint: Option<Endpoint>,
+    relay: bool,
+    authority: String,
+    secret: String,
+}
+impl Console {
+    async fn call(&self, v: Value) -> Result<Value> {
+        let body = match v["op"].as_str() {
+            Some("about") => {
+                return Ok(json!({"project":self.project,
+                "network":if self.relay {"relay"} else if self.endpoint.is_some() {"direct"} else {"off"}}));
+            }
+            Some("devices") => return self.host.db.devices().await,
+            Some("pair_start") => {
+                let ep = self.endpoint.as_ref().context("NETWORK_DISABLED")?;
+                let session = v["session"].as_str().context("BAD_SESSION")?;
+                let rows = self.host.handle(LOCAL, Op::List).await?;
+                ensure!(
+                    rows.as_array()
+                        .is_some_and(|rows| rows.iter().any(|r| r["session"] == session)),
+                    "STALE_BINDING"
+                );
+                let token = self.pairing.issue(session.into()).await;
+                let ticket = json!({"v":1,"to":ep.addr(),"relay":self.relay,"token":token});
+                let qr = QrCode::new(serde_json::to_vec(&ticket)?)?;
+                let bits: String = qr
+                    .to_colors()
+                    .into_iter()
+                    .map(|c| if c == Color::Dark { '1' } else { '0' })
+                    .collect();
+                return Ok(
+                    json!({"token":token,"ticket":ticket,"size":qr.width(),"bits":bits,"ttl":120}),
+                );
+            }
+            Some("pair_check" | "pair_cancel") => return self.pairing.owner(&v).await,
+            Some("pair_confirm") => {
+                let op = self.pairing.owner(&v).await?;
+                let result = self.host.handle(LOCAL, decode(op)?).await;
+                let mut lock = self.pairing.0.lock().await;
+                if let Some(t) = lock.as_mut()
+                    && v["token"] == t.token
+                {
+                    if result.is_ok() {
+                        t.approved = true;
+                        t.expires = Instant::now() + Duration::from_secs(30);
+                    } else {
+                        lock.take();
+                    }
+                }
+                return result;
+            }
+            Some(
+                "list" | "history" | "watch" | "models" | "send" | "steer" | "interrupt"
+                | "redirect" | "status" | "new" | "revoke",
+            ) => v,
+            _ => bail!("DENIED"),
+        };
+        self.host.handle(LOCAL, decode(body)?).await
+    }
+    async fn request(&self, req: Request<Incoming>) -> Result<Response<Full<Bytes>>> {
+        ensure!(
+            req.headers()
+                .get("host")
+                .is_some_and(|s| s == self.authority.as_str()),
+            "HOST"
+        );
+        let (mime, data) = match (req.method(), req.uri().path()) {
+            (&Method::GET, "/") => (
+                "text/html; charset=utf-8",
+                Bytes::from_static(include_bytes!("../ui/index.html")),
+            ),
+            (&Method::GET, "/style.css") => (
+                "text/css",
+                Bytes::from_static(include_bytes!("../ui/style.css")),
+            ),
+            (&Method::GET, "/app.js") => (
+                "text/javascript",
+                Bytes::from_static(include_bytes!("../ui/app.js")),
+            ),
+            (&Method::POST, "/rpc") => {
+                ensure!(
+                    req.headers()
+                        .get("origin")
+                        .is_some_and(|s| s == format!("http://{}", self.authority).as_str())
+                        && req
+                            .headers()
+                            .get("x-bridge")
+                            .is_some_and(|s| s == self.secret.as_str()),
+                    "DENIED"
+                );
+                let raw = Limited::new(req.into_body(), MAX_REQUEST as usize)
+                    .collect()
+                    .await
+                    .map_err(|_| anyhow::anyhow!("BAD_FRAME"))?
+                    .to_bytes();
+                let v: Value = serde_json::from_slice(&raw)?;
+                (
+                    "application/json",
+                    Bytes::from(reply(self.call(v).await, true)?),
+                )
+            }
+            _ => bail!("DENIED"),
+        };
+        Ok(Response::builder().header("content-type",mime)
+            .header("cache-control","no-store")
+            .header("referrer-policy","no-referrer")
+            .header("x-content-type-options","nosniff")
+            .header("content-security-policy","default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+            .body(Full::new(data))?)
+    }
+}
+pub async fn start(
+    host: Arc<Host>,
+    pairing: Pairing,
+    project: String,
+    endpoint: Option<Endpoint>,
+    relay: bool,
+) -> Result<String> {
+    let socket = TcpListener::bind(("127.0.0.1", 0)).await?;
+    let authority = socket.local_addr()?.to_string();
+    let secret = Uuid::new_v4().simple().to_string();
+    let link = format!("http://{authority}/#{secret}");
+    let console = Arc::new(Console {
+        host,
+        pairing,
+        project,
+        endpoint,
+        relay,
+        authority,
+        secret,
+    });
+    tokio::spawn(async move {
+        let slots = Arc::new(Semaphore::new(32));
+        while let Ok((stream, _)) = socket.accept().await {
+            let Ok(slot) = slots.clone().try_acquire_owned() else {
+                continue;
+            };
+            let console = console.clone();
+            tokio::spawn(async move {
+                let _slot = slot;
+                let service = service_fn(move |req| {
+                    let c = console.clone();
+                    async move {
+                        let response = c.request(req).await.unwrap_or_else(|_| {
+                            Response::builder()
+                                .status(403)
+                                .body(Full::new(Bytes::new()))
+                                .unwrap()
+                        });
+                        Ok::<_, Infallible>(response)
+                    }
+                });
+                let _ = timeout(
+                    Duration::from_secs(35),
+                    http1::Builder::new()
+                        .keep_alive(false)
+                        .serve_connection(TokioIo::new(stream), service),
+                )
+                .await;
+            });
+        }
+    });
+    Ok(link)
+}

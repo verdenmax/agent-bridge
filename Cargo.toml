@@ -19,6 +19,10 @@ clap = {version="4",features=["derive","env"]}
 iroh = "1"
 qrcode = {version="0.14",default-features=false}
 
+hyper = {version="1",features=["server","http1"]}
+hyper-util = {version="0.1",features=["tokio"]}
+http-body-util = "0.1"
+
 [dev-dependencies]
 tempfile = "3"
 

@@ -8,10 +8,11 @@
 
 | 改动起点 | 还要检查 | 可能一起失效的行为 | 测试锚点 |
 |---|---|---|---|
-| `src/main.rs` | `src/net.rs` `src/wire.rs` `tests/bridge.py` `tests/desktop.py` `src/engine/claude.rs` `tests/claude_background.py` | 本机 UID、独占锁、CLI 参数、退出和 Iroh 能否走到相同的校验 | POL03 NET01 BG01/claude |
+| `src/desk.rs` | `src/main.rs` `src/net.rs` `src/host.rs` `src/store.rs` `ui/app.js` `ui/index.html` `ui/style.css` `mobile/core/src/lib.rs` `tests/clients.py` `tests/screens.py` | 机主凭据、二维码消费、设备确认、界面和权限一致性 | UI01 UI02 UI03 UI04 UI05 PAIR05 PAIR06 LIVE01 LIVE02 |
+| `src/main.rs` | `src/net.rs` `src/wire.rs` `src/desk.rs` `tests/bridge.py` `tests/desktop.py` `src/engine/claude.rs` `tests/claude_background.py` | 本机 UID、独占锁、CLI 参数、退出和 Iroh 能否走到相同的校验 | POL03 NET01 BG01/claude |
 | `src/net.rs` | `src/main.rs` `src/host.rs` `src/store.rs` `tests/desktop.py` | 公钥身份持久化、远端身份和本机身份隔离、地址 QR 可否误当授权 | PAIR03 PAIR04 NET01 acceptance::device_identity_persists_and_fails_closed |
 | `src/wire.rs` | `src/main.rs` `src/net.rs` `src/store.rs` `src/engine/mod.rs` | 反序列化、旧客户端兼容、意图摘要、操作权限、历史显示与工具归并 | acceptance::wire_valid_round_trip acceptance::wire_unknown_writes_and_extra_fields_are_rejected acceptance::tool_reverse_order_and_duplicate |
-| `src/host.rs` | `src/store.rs` `src/engine/mod.rs` `src/net.rs` `tests/desktop.py` `tests/claude_background.py` | 本机能力过滤、并发入队、旧结果查询、操作前后授权、退出期间的在途副作用 | BG02/claude BG05/claude SEND11 SEND12 POL05 acceptance::policy_revocation_at_commit |
+| `src/host.rs` | `src/store.rs` `src/engine/mod.rs` `src/net.rs` `tests/desktop.py` `tests/claude_background.py` | 本机能力过滤、并发入队、旧结果查询、操作前后授权、退出期间的在途副作用 | LIVE01 LIVE02 BG02/claude BG05/claude SEND11 SEND12 POL05 acceptance::policy_revocation_at_commit |
 | `src/store.rs` | `src/host.rs` `src/wire.rs` `src/main.rs` `src/acceptance.rs` | 幂等键、重启恢复和撤销分界点，迁移时不能丢失未知命令 | acceptance::send_restart_never_replays_uncertain acceptance::send_same_id_different_model_or_target_conflicts acceptance::policy_device_scoped_ids acceptance::interrupt_migration_and_revocation |
 | `src/engine/mod.rs` | `src/host.rs` `src/engine/codex.rs` `src/engine/claude.rs` `src/engine/agy.rs` `src/engine/shared.rs` | 会话标识和能力名称必须与实际可执行动作一致，新引擎不能默认全开 | ENG01/codex ENG01/claude AG02 MOD05 |
 | `src/engine/codex.rs` | `src/host.rs` `src/wire.rs` `tests/codex.py` `tests/echo_mcp.py` `ci/bootstrap.sh` | 交互线程识别、当前轮次、模型作用域、工具命名空间及草稿 | INT01/codex INT02/codex INT03/codex CX01 CX02 MOD02 MOD03 ENG02/codex TOOL09/codex |

@@ -6,7 +6,7 @@ dir="$(mktemp -d "$RUNNER_TEMP/bridge.XXXXXX")"
 cd "$dir"
 mkdir -p bin
 python3 -m venv venv
-venv/bin/python3 -m pip install --disable-pip-version-check aiohttp==3.13.3
+venv/bin/python3 -m pip install --disable-pip-version-check aiohttp==3.13.3 playwright==1.57.0 zxing-cpp==2.3.0 pillow==11.3.0
 # Standalone binaries lack the runtime required to start a shared app server.
 curl -fsSL --connect-timeout 15 --max-time 240 --retry 2 --retry-all-errors -o codex.tar.zst https://github.com/openai/codex/releases/download/rust-v0.177.4/codex-package-x86_64-unknown-linux-musl.tar.zst
 echo "dae7ca47f9cd2835c4e6d7c8f84d8f9dcf3633b4e2f55f77297c40d7708cd65b  codex.tar.zst" | sha256sum --check -

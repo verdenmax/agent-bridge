@@ -1,5 +1,5 @@
 //! Guide: docs/components/edge.md
-use crate::{host::Host, reply, wire::*};
+use crate::{desk::Pairing, host::Host, reply, wire::*};
 use anyhow::{Result, ensure};
 use iroh::{Endpoint, EndpointAddr, SecretKey, endpoint::presets};
 use serde_json::Value;
@@ -50,13 +50,14 @@ pub async fn endpoint(dir: &Path, relay: bool) -> Result<Endpoint> {
         .bind()
         .await?)
 }
-pub async fn listen(endpoint: Endpoint, host: Arc<Host>) {
+pub async fn listen(endpoint: Endpoint, host: Arc<Host>, pairing: Pairing) {
     let slots = Arc::new(Semaphore::new(32));
     while let Some(incoming) = endpoint.accept().await {
         let Ok(slot) = slots.clone().try_acquire_owned() else {
             continue;
         };
         let host = host.clone();
+        let pairing = pairing.clone();
         tokio::spawn(async move {
             let _slot = slot;
             let _ = timeout(Duration::from_secs(35), async {
@@ -64,8 +65,12 @@ pub async fn listen(endpoint: Endpoint, host: Arc<Host>) {
                 let peer = conn.remote_id().to_string();
                 let (mut send, mut recv) = conn.accept_bi().await?;
                 let bytes = recv.read_to_end(MAX_REQUEST as usize).await?;
-                let op = decode(serde_json::from_slice(&bytes)?)?;
-                let result = host.handle(&peer, op).await;
+                let value: Value = serde_json::from_slice(&bytes)?;
+                let result = if value["op"] == "pair_claim" || value["op"] == "pair_poll" {
+                    pairing.claim(&peer, &value).await
+                } else {
+                    host.handle(&peer, decode(value)?).await
+                };
                 let data = reply(result, false)?;
                 send.write_all(&data).await?;
                 send.finish()?;

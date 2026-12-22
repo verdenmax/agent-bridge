@@ -12,6 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 CASES = ROOT / "ci" / "cases.txt"
 RUN = {
     "host": ["desktop.py"],
+    "clients": ["clients.py"],
+    "screens": ["screens.py"],
     "agy": ["desktop.py", "--real"],
     "agy-shared": ["shared.py"],
     "codex": ["codex.py"],

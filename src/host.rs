@@ -106,6 +106,26 @@ impl Host {
                 pool.remove(session);
                 json!({"closed":true})
             }
+            Op::Watch { session, since } => {
+                let read = Op::History {
+                    session: session.clone(),
+                };
+                let mut out = json!({"cursor":since});
+                for attempt in 0..5 {
+                    if attempt > 0 {
+                        tokio::time::sleep(Duration::from_millis(750)).await;
+                        self.db.check(&a).await?;
+                    }
+                    let view = self.dispatch(&read, "").await?;
+                    // Includes engine-specific state such as model and stop_reason.
+                    let cursor = digest(serde_json::to_vec(&view)?);
+                    if since.as_ref() != Some(&cursor) {
+                        out = json!({"cursor":cursor,"snapshot":view});
+                        break;
+                    }
+                }
+                out
+            }
             Op::History { .. } | Op::Models { .. } | Op::Cancel { .. } => {
                 self.dispatch(&op, "").await?
             }

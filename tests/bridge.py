@@ -8,7 +8,8 @@ BIN = str(Path(os.environ.get("BRIDGE_BIN", "target/debug/agent-bridge")).resolv
 
 
 class Bridge:
-    def __init__(self, env, project, state, flags=()):
+    def __init__(self, env, project, state, flags=(), serve_flags=()):
+        self.serve_flags = serve_flags
         self.env = env
         self.project = project
         self.state = str(state)
@@ -16,7 +17,7 @@ class Bridge:
 
     async def __aenter__(self):
         self.daemon = await asyncio.create_subprocess_exec(
-            BIN, "--state", self.state, *self.flags, "serve", "--project", str(self.project),
+            BIN, "--state", self.state, *self.flags, "serve", "--project", str(self.project), *self.serve_flags,
             env=self.env, stderr=asyncio.subprocess.PIPE)
         ready = await asyncio.wait_for(self.daemon.stderr.readline(), 10)
         assert b"ready" in ready, ready
