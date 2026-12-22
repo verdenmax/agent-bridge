@@ -162,3 +162,65 @@ summary{cursor:pointer;color:var(--accent);overflow-wrap:anywhere}
 .mobile .welcomePrompt{font-size:21px;font-weight:600;color:#202020}
 .mobile #stop{margin-left:auto}
 .mobile #stop:not([hidden])~#send{margin-left:0}
+
+/* Phone controls and the inspection sheet share the desktop action state. */
+.mobile #options,.mobile #modelWrap,.mobile #effort,.mobile #hint{display:none}
+.mobile .toolbar{flex-wrap:nowrap;gap:5px}
+.mobile .toolbar button{flex-shrink:0;min-width:36px;height:36px;box-shadow:none}
+.mobile #attach,.mobile #policy,.mobile #mic{border-radius:50%;padding:7px;color:var(--ink)}
+.mobile #policy{background:#f4f4f4}
+.mobile #policy.auto{color:#126147;background:#ddf7ed}
+.mobile #policy svg,.mobile #mic svg,.mobile #attach svg{width:21px;height:21px}
+.mobile #mobileModel{margin-left:auto;min-width:0;flex-shrink:1;font-size:13px;gap:2px;padding:5px 2px 5px 6px;color:var(--ink)}
+#mobileModel span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#mobileModel svg{width:15px}
+.mobile #mobileModel[hidden]~#mic{margin-left:auto}
+.mobile #mic:not([hidden])~#send,.mobile #mic:not([hidden])~#stop{margin-left:0}
+.mobile #stop,.mobile #redirect{padding:6px 9px;font-size:13px}
+.mobile #text{min-height:52px}
+.mobile #composer.listening .toolbar,.mobile #composer.listening #text{display:none}
+#dictation{display:flex;align-items:center;gap:10px;min-height:66px}
+#dictation>div{flex:1;min-width:0;overflow-wrap:anywhere}
+#dictation b{font-size:14px}
+#hearing{display:block;color:var(--muted);font-size:13px;max-height:84px;overflow:auto}
+#dictation button{border-radius:50%;width:38px;height:38px;padding:6px}
+#dictation #cancelVoice{background:var(--bg)}
+.mobile #welcomeSettings{margin:0 auto;color:var(--muted)}
+.mobile .pickRow{width:100%;text-align:left;justify-content:space-between;padding:14px 2px;white-space:normal}
+.pickRow b,.pickRow small{display:block}.pickRow small{font-size:13px;color:var(--muted);margin-top:3px}
+.mobile .activityLog{padding:0 0 12px}
+.mobile .activity{color:var(--muted);text-align:left;font-size:14px;line-height:1.5;max-width:100%;justify-content:flex-start;gap:6px;padding:7px 0;width:100%}
+.mobile .activity span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mobile .activity svg{width:15px;height:15px}
+.mobile .activity.failed,.mobile .activity.denied{color:#bc4944}
+.mobile .activity.running{color:var(--ink)}
+.mobile .steps .activity{padding-left:12px}
+.mobile dialog::backdrop{backdrop-filter:none}
+.mobile dialog .dialogTop{padding-top:9px;touch-action:pan-x;position:relative}
+.mobile .dialogTop:before{content:"";display:block;position:absolute;left:50%;top:-10px;transform:translateX(-50%);width:34px;height:4px;border-radius:4px;background:#bcbcbc}
+.mobile #modal.toolSheet{max-width:100%;width:100%;max-height:83dvh;border:none;overflow:auto;background:#fff}
+.mobile .toolSheet h2{font:600 17px/1.5 system-ui}
+.callBox{overflow:hidden;border-radius:16px;border:1px solid var(--line);margin-top:18px}
+.callBox .part{position:relative;min-height:48px}
+.callBox .part+.part{border-top:1px solid var(--line)}
+.mobile .callBox pre{background:none;font:14px/1.55 ui-monospace,monospace;padding:16px 42px 16px 14px;margin:0;max-height:none;white-space:pre-wrap;overflow-wrap:anywhere}
+.callBox em{color:#bd3565;font-style:normal}.callBox strong{color:#93691f;font-weight:400}
+.mobile .copyPart{position:absolute;right:4px;top:7px;padding:9px;color:inherit}
+.copyPart svg{width:21px;height:21px}
+.queryText{font-size:16px;overflow-wrap:anywhere;margin:15px 0;line-height:1.6}
+.queryText b{display:block}
+.mobile .queryLink{display:block;text-decoration:underline;text-underline-offset:3px;padding:0;white-space:normal;overflow-wrap:anywhere;text-align:left}
+.callMeta{margin-top:16px}.callMeta summary{color:var(--muted);font-size:14px}
+@media(prefers-color-scheme:dark){
+  .mobile{color-scheme:dark;--ink:#f4f4f4;--line:#424242;--bg:#292929;--accent:#ededed;--muted:#b5b5b5;--pale:#303030;background:#101010;color:var(--ink)}
+  .mobile :is(#shell,main,header,#footer,#scroll,#welcome){background:#101010;color:var(--ink)}
+  .mobile :is(.me .bubble,#composer,.decision,.record[open],#attach,#policy,.taskOptions){background:#292929;color:var(--ink);border-color:var(--line)}
+  .mobile #modal,.mobile #modal.toolSheet{background:#303030;color:var(--ink)}
+  .mobile :is(.border,.decision input,.decision pre,.taskOptions select,dialog input,dialog select,dialog textarea,#banner,.choice,.bubble code){color:var(--ink);background:#242424;border-color:var(--line)}
+  .mobile :is(.quiet, .heading b, .welcomePrompt,.queryLink,.pickRow,.entry, #welcomeTitle, .brand, #dialogTitle){color:var(--ink)}
+  .mobile :is(.primary,#send,#stop){color:#151515;background:#f5f5f5}
+  .mobile .primary:hover:enabled{background:#cecece}
+  .mobile #policy.auto{color:#7becbf;background:#1f4137}
+  .mobile .callBox em{color:#ee99ba}.mobile .callBox strong{color:#e6cd8c}
+  .mobile dialog::backdrop{background:#000a}
+}

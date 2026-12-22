@@ -226,6 +226,14 @@ impl Console {
                 "text/css",
                 Bytes::from_static(include_bytes!("../ui/style.css")),
             ),
+            (&Method::GET, "/agent.js") => (
+                "text/javascript; charset=utf-8",
+                Bytes::from_static(include_bytes!("../ui/agent.js")),
+            ),
+            (&Method::GET, "/phone.js") => (
+                "text/javascript; charset=utf-8",
+                Bytes::from_static(include_bytes!("../ui/phone.js")),
+            ),
             (&Method::GET, "/app.js") => (
                 "text/javascript",
                 Bytes::from_static(include_bytes!("../ui/app.js")),

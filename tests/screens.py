@@ -1,4 +1,4 @@
-"""Two isolated browser contexts. Only the OS scanner and storage are substituted."""
+"""Two isolated browser contexts. OS services are substituted."""
 import asyncio
 import io
 import json
@@ -10,6 +10,7 @@ from PIL import Image
 from playwright.async_api import async_playwright, expect
 import zxingcpp
 from clients import Phone, main
+from phone_ui import Device, agent_contract
 
 async def screens(b, link):
     errors = []
@@ -64,9 +65,12 @@ async def screens(b, link):
         qr=await pc.locator("canvas").screenshot()
         barcode=zxingcpp.read_barcode(Image.open(io.BytesIO(qr)))
         assert barcode
+        device_ui = Device(app)
         async def native(raw):
             v = json.loads(raw)
             action=v["action"]
+            local = await device_ui.local(v)
+            if local is not None: return local
             if action == "noticeTarget": return {"ok":True, "data":None}
             if action == "notifications":
                 if "enabled" in v: store["enabled"]=v["enabled"]
@@ -89,6 +93,8 @@ async def screens(b, link):
         await app.goto(link.split("#")[0])
         await app.locator("#scan").wait_for()
         await capture(app,"phone-scan")
+        await agent_contract(app)
+        await device_ui.updates(capture)
         await app.locator("#scan").click()
         await pc.locator(".digits").wait_for()
         await expect(app.locator("#digits")).to_have_text(await pc.locator(".digits").inner_text())
@@ -111,7 +117,10 @@ async def screens(b, link):
         await app.get_by_text("开启后台审批提醒",exact=True).click()
         await expect(app.locator("#modal")).not_to_be_visible()
         assert store.get("enabled")
-        await app.locator("#model").select_option("b")
+        await device_ui.speech(capture)
+        await app.locator("#mobileModel").click()
+        await app.locator("#phoneModel").select_option("b")
+        await app.locator("#dialogBody .primary").click()
         await app.locator("#text").fill("请继续检查手机端。")
         await app.locator("#send").click()
         await pc.get_by_text("used b",exact=True).wait_for()
@@ -128,7 +137,8 @@ async def screens(b, link):
         await app.get_by_text("引用路径",exact=True).click()
         await expect(app.locator("#text")).to_have_value("@plan.md ")
         await app.locator("#text").fill("")
-        await app.locator(".record summary").first.click()
+        await device_ui.tools(capture)
+        await app.locator("#messages .activity").first.click()
         await capture(app,"tool")
         await app.get_by_text("查看完整记录",exact=True).first.click()
         await expect(app.locator(".source")).to_contain_text("tool_call")
@@ -167,16 +177,18 @@ async def screens(b, link):
         await app.evaluate("""() => {
             const events=[{kind:"tool",name:"read",id:"1",status:"done",input:"file"},
                           {kind:"tool",name:"patch",id:"2",status:"failed",output:"no"}];
-            const group=toolGroup(events,new Set());
-            if(group.open||group.querySelectorAll("details.record").length!==2||!group.querySelector(".failed"))
+            const group=toolGroup(events.concat(events),new Set());
+            if(group.open||group.querySelectorAll(".activity").length!==4||!group.querySelector(".failed"))
                 throw Error("group");
             if(mergeParts([{id:"a",role:"assistant",text:"之"}],[{id:"a",role:"assistant",text:"后",append:true}])[0].text!=="之后")throw Error("delta");
         }""")
         await app.locator("#switcher").click()
         await app.locator("#dialogBody").get_by_text("新建任务",exact=True).click()
         await app.locator("#startTask").click()
-        await expect(app.locator("#reviewer")).to_be_visible()
-        await app.locator("#reviewer").select_option("auto_review")
+        await app.locator("#policy").click()
+        await app.locator("#dialogBody .pickRow").last.wait_for()
+        await capture(app,"phone-permissions")
+        await app.locator("#dialogBody .pickRow").filter(has_text="Approve for me").click()
         await app.get_by_text("下一轮使用",exact=True).click()
         await expect(app.locator("#reviewer")).to_have_value("auto_review")
         await app.locator("#attach").click()
@@ -192,9 +204,13 @@ async def screens(b, link):
         await pc.get_by_text("撤销",exact=True).click()
         await app.locator("#scan").wait_for()
         assert not await app.locator("#messages").inner_text()
+        # Finish outstanding native calls before closing the Playwright binding.
+        for _ in range(100):
+            if not await app.evaluate("pending.size"): break
+            await asyncio.sleep(.1)
+        assert not await app.evaluate("pending.size")
         assert not errors, errors
-        await asyncio.sleep(.4)
-        print("PASS UI02 UI03 UI04 UI05 UI06 UI07 UI08")
+        print("PASS UI02 UI03 UI04 UI05 UI06 UI07 UI08 UI09 UI10 UI11 UI12")
         await browser.close()
 
 

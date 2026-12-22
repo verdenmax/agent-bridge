@@ -60,11 +60,13 @@ private enum Device {
 
 final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHandler {
     private var web: WKWebView!
+    private let speech = Dictation()
     private let page = Bundle.main.url(forResource:"index", withExtension:"html", subdirectory:"ui")!
     private let store = UserDefaults.standard
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        NotificationCenter.default.addObserver(self, selector:#selector(cancelDictation), name:UIApplication.didEnterBackgroundNotification, object:nil)
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.userContentController.add(self, name:"bridge")
@@ -78,6 +80,7 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         decisionHandler(action.targetFrame?.isMainFrame == true && action.request.url == page ? .allow : .cancel)
     }
+    @objc private func cancelDictation() { speech.cancel() }
     private func deliver(_ id:Int, _ result:[String:Any]) {
         web.callAsyncJavaScript("window.bridgeResult(id, result)", arguments:["id":id,"result":result],
                                 in:nil, in:.page, completionHandler:nil)
@@ -88,6 +91,18 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
               let request = try? JSONSerialization.jsonObject(with:Data(text.utf8)) as? [String:Any],
               let id = request["id"] as? Int, let action = request["action"] as? String else {return}
         switch action {
+        case "dictate", "finishVoice", "cancelVoice":
+            guard let token=request["token"] as? String, token.count == 32 else {
+                deliver(id,["ok":false,"error":"BAD_INPUT"]);return
+            }
+            if action == "dictate" {
+                speech.start(token, preview:{ [weak self] text in
+                    self?.web.callAsyncJavaScript("window.voicePreview(token, text)",arguments:["token":token,"text":text],in:nil,in:.page,completionHandler:nil)
+                },reply:{ [weak self] result in self?.deliver(id,result) })
+            } else {
+                speech.stop(token, cancel:action == "cancelVoice")
+                deliver(id,["ok":true,"data":true])
+            }
         case "load":
             var data: Any = NSNull()
             if let saved = store.data(forKey:"target"), let obj = try? JSONSerialization.jsonObject(with:saved) {

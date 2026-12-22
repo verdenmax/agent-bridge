@@ -10,7 +10,7 @@ if not __debug__:
     raise SystemExit("Assertions must be enabled")
 with ZipFile(sys.argv[1]) as apk:
     assert apk.testzip() is None
-    for name in ("app.js", "index.html", "style.css"):
+    for name in ("app.js", "agent.js", "phone.js", "index.html", "style.css"):
         assert apk.read("assets/"+name) == (ROOT/"ui"/name).read_bytes()
     dex=apk.read("classes.dex")
     for need in [b"app/agentbridge/MainActivity",b"app/agentbridge/ApprovalService",b"onShowFileChooser",b"org/rustls/platformverifier/CertificateVerifier",

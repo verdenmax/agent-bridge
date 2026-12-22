@@ -43,3 +43,27 @@
 用户在右上角的电脑菜单主动开启。Android 外壳请求通知权限，启动应用内的 [ApprovalService](../../mobile/android/src/ApprovalService.java)。remoteMessaging 前台服务单独使用设备身份和已保存的主机轮询 alerts。授权范围、订阅与过期由电脑复核。通知只显示待办提示，点击后再从已授权列表查找有待办的会话，不能通过 Intent、通知按钮或锁屏直接批准。拒绝通知授权不影响前台决策。
 
 可从常驻通知或设备菜单停止。忘记电脑、切换配对、撤权、系统终止或连续离线会停止服务。切回前台始终重新同步。iOS 目前仅提供前台审批。系统文件选择器只将用户选中的文档交给网页，WebView 不开放任意本地路径读取。
+
+## 复用会话操作
+
+[客户端](../../ui/agent.js) 可独立加载于浏览器或通过 CommonJS 引入。传入接收一个动作对象的异步函数，成功返回 data，失败抛出错误。传输负责已有的登录与连接生命周期。发起方保留命令 ID 并核对返回状态，超时不自动重试。
+
+```js
+const client = createAgentClient(dispatch)
+const rows = await client.call("list")
+const row = rows.find(item => item.actions.includes("send"))
+if (row) {
+  const agent = client.session(row.session)
+  const snapshot = await agent.call("history")
+  // 仅在操作者明确发送时执行，commandId 由调用者预先分配并保存
+  const result = await agent.call("send", {id: commandId, text})
+}
+```
+
+绑定后的调用不能用参数改写 op 或 session。绑定只防止误路由，不能用作授权凭据。每次调用仍由主机检查身份、操作、会话归属和实时状态。本机用 actions 查看参数，手机从 list 读取获准的会话能力。新增业务动作优先沿现有 RPC、CLI action 和 Host 路径扩展，避免创建只给按钮使用的另一条写通道。
+
+## 手机交互
+
+[手机视图](../../ui/phone.js) 读取共用 controls 状态。模型和推理强度按引擎目录联动，提交复用同一份表单。审批偏好先确认，再随下一条新消息提交。订阅现有终端的审批请求是独立开关。Approve for me 仍受沙箱与原引擎限制。手机不自行批准。
+
+工具步骤按原顺序显示，超过三项时可折叠。命令和结果分区复制，搜索链接仅在用户点按时交给系统浏览器。详情只渲染已脱敏文本，原记录继续经 tool_detail 核权。听写仅在机主点按后启动，局部结果显示在录音栏，最终文字插入当前选区。录音 token 与页面版本同时匹配才能写入草稿。切会话、撤权、后台或取消均停止听写，禁止自动发送。

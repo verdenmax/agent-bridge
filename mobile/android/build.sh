@@ -37,10 +37,10 @@ for abi in ${ABIS:-arm64-v8a}; do
   mkdir -p "$out/lib/$abi"
   "$ndk/llvm-strip" --strip-unneeded "$CARGO_TARGET_DIR/$target/release/libbridge_mobile.so" -o "$out/lib/$abi/libbridge_mobile.so"
 done
-cp ../../ui/{app.js,style.css,index.html} "$out/assets/"
+cp ../../ui/{app.js,agent.js,phone.js,style.css,index.html} "$out/assets/"
 "$tools/aapt2" compile --dir res -o "$out/resources.zip"
 "$tools/aapt2" link -I "$platform" --manifest AndroidManifest.xml -A "$out/assets" -o "$out/base.apk" "$out/resources.zip"
-javac --release 8 -encoding UTF-8 -classpath "$platform:$cache/zxing.jar" -d "$out/classes" src/MainActivity.java src/ApprovalService.java
+javac --release 8 -encoding UTF-8 -classpath "$platform:$cache/zxing.jar" -d "$out/classes" src/*.java
 jar cf "$out/shell.jar" -C "$out/classes" .
 "$tools/d8" --release --min-api 26 --lib "$platform" --output "$out/dex" "$out/shell.jar" "$cache/zxing.jar" "$out/verifier.jar" "$cache/kotlin20.jar"
 (cd "$out" && cp dex/classes.dex . && zip -q -0 base.apk classes.dex lib/*/*.so)

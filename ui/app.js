@@ -7,6 +7,12 @@ function el(tag, text, cls) {
   return node;
 }
 const paths = {
+  check:"M4 12l5 5L20 6",mic:"M9 6a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zM5 11a7 7 0 0 0 14 0M12 18v3",
+  shield:"M12 2l8 3v6q0 7-8 11-8-4-8-11V5zM8.5 12l2.5 2.5L16 9",
+  settings:"M8 6h13M3 6h1M15 12h6M3 12h8M10 18h11M3 18h3M8 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0M15 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0M10 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0",
+  code:"M7 7l-5 5 5 5m10-10 5 5-5 5M14 5l-4 14",
+  globe:"M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12h20M12 2a15 15 0 0 0 0 20 15 15 0 0 0 0-20",
+  chevron:"M7 10l5 5 5-5",
   folder:"M3 5h7l2 3h9v11H3z",search:"M17 17l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0",
   plus:"M12 4v16M4 12h16",x:"M5 5l14 14M19 5L5 19",
   up:"M12 20V4m-7 7 7-7 7 7",down:"M12 4v16m-7-7 7 7 7-7",
@@ -51,7 +57,7 @@ const json = value=>JSON.stringify(value);
 function native(req){
   return new Promise((resolve,reject)=>{
     const id=++sequence;
-    const timer=setTimeout(()=>{pending.delete(id);reject(Error("OFFLINE"));},req.action==="scan"?120000:39000);
+    const timer=setTimeout(()=>{pending.delete(id);reject(Error("OFFLINE"));},req.action==="downloadUpdate"?240000:["scan","dictate"].includes(req.action)?120000:39000);
     pending.set(id, result=>{clearTimeout(timer);result.ok?resolve(result.data):reject(Error(result.error));});
     const message=json({id,...req});
     if(ios) ios.postMessage(message);
@@ -65,14 +71,17 @@ if(!mobile) {
   if(auth) sessionStorage.setItem("auth",auth);
   history.replaceState(null,"","/");
 }
-async function rpc(op,args={}) {
-  const body={op,...args};
+const agentClient=createAgentClient(async body=>{
   if(mobile) return native({action:"rpc",target,body});
   const res=await fetch("/rpc",{method:"POST",headers:{"X-Bridge":auth||"","Content-Type":"application/json"},body:json(body)});
   if(!res.ok) throw Error("请重新打开电脑终端打印的控制台链接");
   const data=await res.json();
   if(!data.ok) throw Error(data.error);
   return data.data;
+});
+async function rpc(op,{session,...args}={}){
+  const agent=session===undefined?agentClient:agentClient.session(session);
+  return agent.call(op,args);
 }
 function badge(engine){
   const n=el("i",null,"badge "+engine);n.append(icon(engine));return n;
@@ -86,6 +95,8 @@ function banner(message){
   $("banner").textContent=message;$("banner").hidden=!message;
 }
 function modal(title,...children) {
+  $("modal").classList.remove("toolSheet");
+  $("modal").scrollTop=0;
   $("dialogTitle").textContent=title;$("dialogError").textContent="";
   $("dialogBody").replaceChildren(...children);if(!$("modal").open)$("modal").showModal();
 }
@@ -256,7 +267,7 @@ async function stream(session,id){
         streamReady=true;
         const mode=({user:"由我审批",auto_review:"Approve for me",guardian_subagent:"Approve for me"})[frame.reviewer];
         $("reviewer").options[0].text=mode?"引擎 · "+mode:"沿用引擎设置";
-        parts=mergeParts(parts,frame.parts);renderFlow(parts);
+        parts=mergeParts(parts,frame.parts);renderFlow(parts);if(mobile)phone.indicate();
       }
       since=frame.cursor;
       await delay(45);
@@ -276,7 +287,7 @@ $("reviewer").onchange=()=>{
   modal(choice==="user"?"由我审批":"Approve for me",
     el("p",choice==="user"?"让 Codex 将需要人工决定的请求交给你。已有终端请同时开启「接收审批与提问」。":"由 Codex 审查工具请求。仍可能需要人工决定。沙箱和项目权限保持不变。"),
     el("p","随下一条新消息请求切换，也可能影响电脑上这个会话的后续轮次。"),
-    button("下一轮使用","primary wide",()=>{if(id===version)$("reviewer").value=choice;dismiss();}));
+    button("下一轮使用","primary wide",()=>{if(id===version)$("reviewer").value=choice;if(mobile)phone.indicate();dismiss();}));
 };
 function controls(){
   $("commands").hidden=!current||current.state==="history";
@@ -305,6 +316,7 @@ function controls(){
   if(snapshot?.pending?.length)status("待处理","busy");
   else if(ready&&(has("detach")||has("receiving")))status(active?"处理中 · 已订阅":"已订阅","busy");
   $("hint").textContent=has("send_peer")?(active?"发送将排队":"协作消息"):(active&&has("steer")?"追加指令":snapshot?.last_model||"");
+  if(mobile)phone.controls(ready,active,lock,sendable);
   receipt();
 }
 function receipt(){
@@ -319,6 +331,7 @@ function record(r,res){
   r.message=({accepted:"引擎已接收",submitted:"已提交，等待引擎更新",recorded:"已写入历史",unknown:"结果未知，请先核对",dispatching:"正在派发",rejected:errors[res.detail]||"引擎拒绝了操作"})[res.state]||"请核对原终端";
 }
 function select(row){
+  if(mobile)phone.cancel();
   const id=++version;
   if(current?.state!=="history"&&current)drafts.set(current.session,$("text").value);
   current=row;snapshot=null;modelOptions=[];$("effort").replaceChildren();
@@ -529,6 +542,7 @@ async function browse(folder=""){
 
 async function submit(op){
   if(!current||busy.has(current.session)||!online||!snapshot)return;
+  if(mobile&&phone.recording()&&op!=="interrupt")return;
   const session=current.session, turn=snapshot.active_turn;
   const text=$("text").value;
   if(op!=="interrupt"&&((!text.trim()&&!selected.length)||new TextEncoder().encode(text).length>32768)){
@@ -539,7 +553,7 @@ async function submit(op){
     if(["new","history","resume","help","status"].includes(name)){$("text").value="";resize();}
     if(name==="new")return taskDialog();
     if(["history","resume"].includes(name))return library();
-    if(name==="model" && !$("modelWrap").hidden){$("text").value="";resize();$("model").focus();$("model").showPicker?.();return;}
+    if(name==="model" && !$("modelWrap").hidden){$("text").value="";resize();if(mobile)return phone.models();$("model").focus();$("model").showPicker?.();return;}
     return commandMenu(name,words.join(" "));
   }
   if(op==="send"&&/^\/[a-z][a-z0-9_-]*(?:\s|$)/i.test(text.trim())){
@@ -653,6 +667,7 @@ $("pair").onclick=async()=>{
   }catch(e){if($("modal").open&&(!q||ticket===q))$("dialogError").textContent=failure(e);}
 };
 function landing(error=""){
+  if(mobile)phone.cancel();
   ++version;++cycle;++pairGeneration;
   if($("modal").open)dismiss();
   noticeSession=null;target=null;current=null;online=false;snapshot=null;roster=[];lastList="";
@@ -714,7 +729,7 @@ $("paste").onclick=()=>{
   modal("手动配对",el("p","仅使用自己电脑生成的内容，配对信息两分钟内有效。"),area,button("连接","primary wide",()=>{const text=area.value.trim();dismiss();connect(text);}));
 };
 $("disconnect").onclick=async()=>{
-  const options=[];
+  const options=[button("检查更新","border wide",phone.updates)];
   if(window.BridgeNative){
     try{
       const id=cycle,enabled=await native({action:"notifications"});
@@ -727,7 +742,7 @@ $("disconnect").onclick=async()=>{
     }catch{/* A previous app version can still disconnect. */}
   }
   if(!target)return;
-  modal("当前电脑",el("p","主机 "+target.to.id.slice(0,12)+" · "+(target.relay?"允许中继":"直连")),
+  modal("设置",el("p","主机 "+target.to.id.slice(0,12)+" · "+(target.relay?"允许中继":"直连")),
   ...options,el("p","断开后手机将忘记这台电脑。要撤销授权，请到电脑的「已配对设备」操作。"),
   button("断开并忘记","border danger wide",async()=>{await native({action:"forget"});landing();native({action:"disconnect"}).catch(()=>{});}));
 };
@@ -897,6 +912,9 @@ async function archive(row,before){
 
 // Keep original records on the host. Expanded cards request pages lazily.
 function toolGroup(group,expanded){
+  if(mobile&&group.length<=3){
+    const stack=el("div",null,"activityLog");stack.append(...group.map(phone.tool));return stack;
+  }
   if(group.length===1)return toolCard(group[0],expanded.has(group[0].id));
   const list=el("details",null,"steps"),title=el("summary");
   list.dataset.id="steps-"+group[0].id;list.open=expanded.has(list.dataset.id);
@@ -908,6 +926,7 @@ function toolGroup(group,expanded){
   return list;
 }
 function toolCard(event,open){
+  if(mobile)return phone.tool(event);
   const box=el("details",null,"record"),bar=el("summary",null,"tool");
   box.dataset.id=event.id||"";box.open=open;
   bar.append(icon("tool"),el("span",event.name||"工具调用"),el("small",({running:"执行中",done:"已完成",failed:"失败",denied:"已拒绝"})[event.status]||"未知",event.status));
@@ -1016,4 +1035,5 @@ function commandMenu(chosen,arg=""){
   const usage=$("dialogBody").querySelector(".usage");
   if(usage)usage.append(el("summary","用量"),el("pre",JSON.stringify(snapshot.usage,null,2)));
 }
+if(mobile)phone.init();
 boot();

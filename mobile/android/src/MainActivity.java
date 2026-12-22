@@ -35,6 +35,11 @@ public final class MainActivity extends Activity {
     private static final String ORIGIN="https://bridge.invalid/";
     private final ExecutorService io=Executors.newFixedThreadPool(5);
     private WebView web;
+    private final Dictation speech=new Dictation(this);
+    void preview(String token,String text){
+        String value=JSONObject.quote(text).replace("\u2028","\\u2028").replace("\u2029","\\u2029");
+        if(web!=null)web.evaluateJavascript("window.voicePreview("+JSONObject.quote(token)+","+value+")",null);
+    }
     private byte[] key;
     private File host;
     private Dialog scanner;
@@ -110,6 +115,9 @@ public final class MainActivity extends Activity {
         Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
     }
     @Override public void onCreate(Bundle state) {
+        boolean night=(getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+            == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        if(night)setTheme(android.R.style.Theme_Material_NoActionBar);
         super.onCreate(state);
         init(getApplicationContext());
         File identity=new File(getNoBackupFilesDir(),"device.key");
@@ -129,9 +137,9 @@ public final class MainActivity extends Activity {
             return;
         }
         Window window=getWindow();
-        window.setStatusBarColor(Color.WHITE);
-        window.setNavigationBarColor(Color.WHITE);
-        window.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        window.setStatusBarColor(night?Color.BLACK:Color.WHITE);
+        window.setNavigationBarColor(night?Color.BLACK:Color.WHITE);
+        window.getDecorView().setSystemUiVisibility(night?0:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         web=new WebView(this);
         if(Build.VERSION.SDK_INT>=35) {
             web.setOnApplyWindowInsetsListener((v,insets)->{
@@ -149,7 +157,7 @@ public final class MainActivity extends Activity {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
                 String url=r.getUrl().toString();
                 String file=url.startsWith(ORIGIN)?url.substring(ORIGIN.length()):"";
-                String mime=file.equals("index.html")?"text/html":file.equals("style.css")?"text/css":file.equals("app.js")?"text/javascript":null;
+                String mime=file.equals("index.html")?"text/html":file.equals("style.css")?"text/css":(file.equals("app.js")||file.equals("phone.js")||file.equals("agent.js"))?"text/javascript":null;
                 if (mime!=null && r.getMethod().equals("GET")) {
                     try { return new WebResourceResponse(mime,"UTF-8",getAssets().open(file)); }
                     catch(IOException ignored){}
@@ -168,13 +176,22 @@ public final class MainActivity extends Activity {
             if(web!=null && !isFinishing()) web.evaluateJavascript("window.bridgeResult("+id+",JSON.parse("+quoted+"))",null);
         });
     }
-    private void result(int id, boolean ok, Object data) {
+    void result(int id, boolean ok, Object data) {
         try { respond(id,new JSONObject().put("ok",ok).put(ok?"data":"error",data)); }
         catch(Exception ignored){}
     }
     public final class Shell {
         @JavascriptInterface public void post(String raw) {
             if(raw.length()>100000)return;
+            // Keep start / stop / cancellation ordered even during long polls on the I/O pool.
+            try{
+                JSONObject local=new JSONObject(raw);
+                int call=local.getInt("id");
+                switch(local.optString("action")){
+                    case "dictate":case "finishVoice":case "cancelVoice":
+                        runOnUiThread(()->speech.perform(call,local));return;
+                }
+            }catch(Exception e){return;}
             io.execute(()->{
                 int id=0;
                 try {
@@ -211,6 +228,9 @@ public final class MainActivity extends Activity {
     }
     @Override public void onRequestPermissionsResult(int code,String[] p,int[] grants){
         super.onRequestPermissionsResult(code,p,grants);
+        if(code==Dictation.PERMISSION){
+            speech.permission(grants.length==1&&grants[0]==PackageManager.PERMISSION_GRANTED);return;
+        }
         if(code==8&&notificationRequest!=0){
             int id=notificationRequest;notificationRequest=0;
             if(grants.length==1&&grants[0]==PackageManager.PERMISSION_GRANTED)enableAlerts(id);
@@ -292,7 +312,9 @@ public final class MainActivity extends Activity {
         }catch(RuntimeException e){finishScan(false,"CAMERA");}
     }
     @Override protected void onPause(){if(scanner!=null)finishScan(false,"CANCELLED");super.onPause();}
+    @Override protected void onStop(){speech.cancel();super.onStop();}
     @Override protected void onDestroy(){
+        speech.cancel();
         releaseCamera();
         if(picker!=null){picker.onReceiveValue(null);picker=null;}
         io.shutdown();

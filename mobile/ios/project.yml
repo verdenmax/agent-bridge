@@ -8,6 +8,7 @@ targets:
     platform: iOS
     sources:
       - path: AgentBridge.swift
+      - path: Dictation.swift
       - path: ../../ui
         type: folder
         buildPhase: resources
@@ -20,6 +21,8 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Agent Bridge
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: 将你主动录入的语音转为可编辑的消息
+        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: 使用系统语音识别生成输入草稿
         INFOPLIST_KEY_NSCameraUsageDescription: 扫描自己电脑的 Agent Bridge 配对二维码
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: 连接你选择的电脑以接续当前会话
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
