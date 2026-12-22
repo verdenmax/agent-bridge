@@ -49,7 +49,7 @@ python3 ci/admission.py --report /tmp/agent-bridge-result.json
 
 AG09 至 AG11 单独运行 `python3 tests/shared.py`，见[共享终端验证边界](components/antigravity.md)。
 
-[移动端构建](../.github/workflows/mobile.yml) 单独验证 Android 双架构打包、签名、资源与 JNI 导出，以及 macOS 上的 iPhone 无签名构建。构建不算入下面的行为检查。复现见 [移动端](../mobile/README.md)。使用 `python3 tests/phone_cli.py` 复现 LIVE03，确保真实终端先启动、机主手机后加入，服务退出后原输入框仍能提交。
+[移动端工作流](../.github/workflows/mobile.yml) 另有两项安装后的 Android 13 模拟器检查，见 [Android 入口](../ci/android_ui.sh) 和[真实终端断言](../tests/android_ui.py)。分别验证 Codex 和 Claude Code 已启动时，机主界面配对、消息与回复、撤权清屏和原草稿提交，Codex 还覆盖模型切换。双架构打包、签名、资源、JNI 导出及 macOS 的 iPhone 无签名构建也在移动端工作流执行。移动端任务单独报告，不计入桌面 89 项。复现见 [移动端](../mobile/README.md)。使用 `python3 tests/phone_cli.py` 复现 LIVE03，确保真实终端先启动、机主手机后加入，服务退出后原输入框仍能提交。
 
 使用 `python3 tests/clients.py` 与 `python3 tests/screens.py` 单独检查机主配对和浏览器双端。二维码由像素解码。测试的手机端采用与应用共用的 HTML、JS 和 Rust 代码，原生相机、存储和 WebView 桥由测试替身提供，模型和工具来自隔离 ACP 夹具。禁止在日志中输出真实控制台 URL、配对内容或密钥。
 

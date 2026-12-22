@@ -12,7 +12,7 @@ permissions:
 jobs:
   android:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -28,6 +28,28 @@ jobs:
           export JAVA_HOME="$JAVA_HOME_17_X64" PATH="$JAVA_HOME_17_X64/bin:$PATH"
           ABIS="arm64-v8a x86_64" bash mobile/android/build.sh
           python3 ci/check_apk.py mobile/android/out/AgentBridge.apk
+      - name: Prepare isolated CLI drivers and Android 13 emulator
+        run: |
+          bash ci/bootstrap.sh
+          RUSTUP_TOOLCHAIN=1.96.0 cargo build --locked
+          sdkmanager "emulator" "platform-tools" "system-images;android-33;default;x86_64"
+      - name: Gate the installed APK against both running terminals
+        env:
+          ANDROID_SERIAL: emulator-5584
+          LAB_AVD: BridgeCI
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64" PATH="$JAVA_HOME_17_X64/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avds"
+          mkdir -p "$ANDROID_AVD_HOME"
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          echo no | avdmanager create avd --name "$LAB_AVD" --package "system-images;android-33;default;x86_64"
+          adb start-server
+          emulator -avd "$LAB_AVD" -port 5584 -accel on -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader -feature -Vulkan -no-metrics >"$RUNNER_TEMP/emulator.log" 2>&1 &
+          trap 'adb -s "$ANDROID_SERIAL" emu kill || true' EXIT
+          timeout 240 adb -s "$ANDROID_SERIAL" wait-for-device
+          timeout 240 bash -c 'until adb -s "$ANDROID_SERIAL" shell getprop sys.boot_completed | grep -q 1 && adb -s "$ANDROID_SERIAL" shell ip route get 10.0.2.2 | grep -q dev; do sleep 2; done'
+          bash ci/android_ui.sh
   ios:
     runs-on: macos-15
     timeout-minutes: 40

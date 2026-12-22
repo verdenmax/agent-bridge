@@ -1,0 +1,82 @@
+package app.ownercheck;
+import android.app.*;
+import android.content.*;
+import android.os.*;
+import android.view.*;
+import android.webkit.WebView;
+import java.util.concurrent.*;
+import java.net.*;
+import java.io.*;
+import org.json.JSONObject;
+
+public final class Probe extends Instrumentation {
+    WebView web;
+    PrintWriter note;
+    @Override public void onCreate(Bundle args){ super.onCreate(args); start(); }
+    String js(String code)throws Exception{
+        ArrayBlockingQueue<String> result=new ArrayBlockingQueue<>(1);
+        runOnMainSync(()->web.evaluateJavascript(code,v->result.offer(v==null?"null":v)));
+        String value=result.poll(40,TimeUnit.SECONDS);
+        if(value==null)throw new AssertionError("WebView timeout");
+        return value;
+    }
+    void until(String test,int sec)throws Exception{
+        long end=System.currentTimeMillis()+sec*1000L;
+        do {
+            if(js("Boolean("+test+")").equals("true"))return;
+            Thread.sleep(800);
+        }while(System.currentTimeMillis()<end);
+        throw new AssertionError("condition timeout " + test);
+    }
+    String request(String k, BufferedReader read)throws Exception{
+        note.println(k);
+        String answer=read.readLine();
+        if(answer==null)throw new AssertionError("host ended");
+        return answer;
+    }
+    @Override public void onStart(){
+        Bundle result=new Bundle();
+        try(Socket channel=new Socket("127.0.0.1",43017)){
+            BufferedReader read=new BufferedReader(new InputStreamReader(channel.getInputStream(),"UTF-8"));
+            note=new PrintWriter(new OutputStreamWriter(channel.getOutputStream(),"UTF-8"),true);
+            note.println("start");
+            Intent i=new Intent().setClassName("app.agentbridge","app.agentbridge.MainActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            Activity app=startActivitySync(i);
+            runOnMainSync(()->web=(WebView)((ViewGroup)app.findViewById(android.R.id.content)).getChildAt(0));
+            until("window.BridgeNative && window.bridgeResult && !document.getElementById('welcome').hidden",180);
+            // The test APK only drives the embedded UI. Production Iroh carries the conversation.
+            String engine=request("engine",read);
+            boolean cx=engine.equals("codex");
+            String marker=cx?"FROMPHONE":"MOBILEONE";
+            String reply=cx?"MOCKREPLY2":"MODELREPLY2";
+            js("document.getElementById('paste').click()");
+            until("document.querySelector('dialog[open] textarea')",15);
+            String ticket=request("ticket",read);
+            js("document.querySelector('dialog textarea').value="+JSONObject.quote(ticket)+"; document.querySelector('dialog button.primary').click()");
+            until("!document.getElementById('digits').hidden",55);
+            String code=js("document.getElementById('digits').textContent").replace("\"","");
+            request("code "+code,read);
+            until("document.getElementById('messages').innerText.includes('PCFIRST')",65);
+            if(!js("!document.getElementById('messages').innerText.includes('PCAGAIN') && !document.getElementById('messages').innerText.includes('PCDRAFT')").equals("true"))throw new AssertionError("draft");
+            if(cx){
+                until("!document.getElementById('modelWrap').hidden",15);
+                js("document.getElementById('model').value='gpt-5.5'");
+                until("document.getElementById('model').value==='gpt-5.5'",5);
+            }
+            note.println("received");
+            js("document.getElementById('text').value='"+marker+"';document.getElementById('text').dispatchEvent(new Event('input',{bubbles:true}));");
+            until("!document.getElementById('send').disabled",15);
+            js("document.getElementById('send').click()");
+            until("document.getElementById('messages').innerText.includes('"+reply+"')",55);
+            Thread.sleep(2800);
+            request("sent",read);
+            until("!document.getElementById('welcome').hidden && document.getElementById('welcomeError').textContent.includes('授权') && !document.getElementById('messages').innerText",40);
+            note.println("revoked");
+            result.putString("summary","PASS WebView pairing, two-way messages, revocation");
+            finish(Activity.RESULT_OK,result);
+        }catch(Throwable e){
+            result.putString("issue",e.toString());
+            finish(Activity.RESULT_CANCELED,result);
+        }
+    }
+}

@@ -27,6 +27,18 @@ python3 ci/check_apk.py mobile/android/out/AgentBridge.apk
 
 脚本在 out 生成本地测试签名和应用，默认仅构建 arm64-v8a。双架构包可用于现代 ARM64 手机和 x86_64 模拟器。同一台设备升级要保留相同签名。更换签名需要重装，先在电脑撤销旧身份。不要把测试签名用于商店发布。应用使用 Android 系统相机旧版预览 API，真机仍需验证相机方向、对焦、返回、切后台和不同键盘高度。
 
+### Android 模拟器准入
+
+[Android 测试入口](../ci/android_ui.sh) 在独立的 Android 13 x86_64 模拟器安装上一步生成的应用和独立的[测试驱动](android/test/Probe.java)。两个包使用同一个临时测试密钥。测试驱动只操作应用页面，生产包不含测试代码。请使用刚创建、已解锁且能够访问宿主机的空模拟器。脚本核对序列号、虚拟机标记和 AVD 名称，拒绝替换原有安装。每次用例前只清空这次新安装的应用数据。
+
+安装桌面[测试依赖](../docs/testing.md)并构建桌面二进制。确保 PATH 中有 adb、Codex 0.177.4，LAB_CLAUDE 指向 2.1.355。用自己的专用测试模拟器名和序列号替换下面的示例。
+
+```bash
+ANDROID_SERIAL=emulator-5584 LAB_AVD=BridgeCI bash ci/android_ui.sh
+```
+
+[终端测试](../tests/android_ui.py) 在临时目录启动真实 CLI 与模拟模型。先写电脑草稿，再启动主机、填写临时票据、核对六位码和回复。撤权后应用应清空视图，关闭服务后原 CLI 应能提交草稿。Codex 还验证手机选模型会影响电脑下一轮。ADB 只传递测试指令、票据和断言。应用通过真实 WebView、JNI 和 Iroh 访问票据里的原始地址。相机与跨网中继需要另外验证。
+
 ## iPhone
 
 iOS 16 起，原生相机通过 AVFoundation 解码。设备密钥由 Keychain 保存，限本机解锁时使用。目标地址保存在 UserDefaults。原生桥仅处理本地页面主框架的消息。

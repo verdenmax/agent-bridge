@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Use only a disposable AVD created for this test. No default device selection.
+set -euo pipefail
+: "${ANDROID_SERIAL:?}" "${LAB_AVD:?}"
+[[ "$ANDROID_SERIAL" =~ ^emulator-[0-9]+$ ]]
+device() { adb -s "$ANDROID_SERIAL" "$@"; }
+test "$(device shell getprop ro.boot.qemu.avd_name)" = "$LAB_AVD"
+test "$(device shell getprop ro.kernel.qemu)" = 1
+packages="$(device shell pm list packages)"
+[[ "$packages" == *package:android* ]]
+if grep -Exq 'package:app\.(agentbridge|ownercheck)' <<<"$packages"; then
+  echo "Use a fresh AVD, refusing to replace installed applications" >&2
+  exit 1
+fi
+dir="$PWD/mobile/android"
+tools="${BUILD_TOOLS:-$ANDROID_HOME/build-tools/35.0.0}"
+platform="${PLATFORM:-$ANDROID_HOME/platforms/android-35/android.jar}"
+out="$(mktemp -d "$dir/out/test.XXXXXXXX")"
+(
+  cd "$out"
+  mkdir classes dex
+  "$tools/aapt2" link -I "$platform" --manifest "$dir/test/AndroidManifest.xml" -o base.apk
+  javac --release 8 -encoding UTF-8 -cp "$platform" -d classes "$dir/test/Probe.java"
+  jar cf test.jar -C classes .
+  "$tools/d8" --min-api 26 --lib "$platform" --output dex test.jar
+  zip -q -j base.apk dex/classes.dex
+  "$tools/zipalign" -f 4 base.apk aligned.apk
+  "$tools/apksigner" sign --ks "${BRIDGE_DEBUG_KEY:-$dir/out/debug.keystore}" --ks-pass pass:android --out test.apk aligned.apk
+)
+device shell wm dismiss-keyguard
+device install --no-incremental -R "$dir/out/AgentBridge.apk"
+device install --no-incremental -R "$out/test.apk"
+for engine in codex claude; do
+  device shell pm clear app.agentbridge | grep -q Success
+  python3 -B tests/android_ui.py "$engine"
+done

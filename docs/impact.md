@@ -8,7 +8,7 @@
 
 | 改动起点 | 还要检查 | 可能一起失效的行为 | 测试锚点 |
 |---|---|---|---|
-| `src/desk.rs` | `src/main.rs` `src/net.rs` `src/host.rs` `src/store.rs` `ui/app.js` `ui/index.html` `ui/style.css` `mobile/core/src/lib.rs` `tests/clients.py` `tests/screens.py` `tests/phone_cli.py` `mobile/android/src/MainActivity.java` `mobile/ios/AgentBridge.swift` | 机主凭据、二维码消费、设备确认、界面和权限一致性 | UI01 UI02 UI03 UI04 UI05 PAIR05 PAIR06 LIVE01 LIVE02 LIVE03/claude |
+| `src/desk.rs` | `src/main.rs` `src/net.rs` `src/host.rs` `src/store.rs` `ui/app.js` `ui/index.html` `ui/style.css` `mobile/core/src/lib.rs` `tests/clients.py` `tests/screens.py` `tests/phone_cli.py` `mobile/android/src/MainActivity.java` `mobile/android/test/Probe.java` `tests/android_ui.py` `ci/android_ui.sh` `.github/workflows/mobile.yml` `mobile/ios/AgentBridge.swift` | 机主凭据、二维码消费、设备确认、界面和权限一致性 | UI01 UI02 UI03 UI04 UI05 PAIR05 PAIR06 LIVE01 LIVE02 LIVE03/claude |
 | `src/main.rs` | `src/net.rs` `src/wire.rs` `src/desk.rs` `tests/bridge.py` `tests/desktop.py` `src/engine/claude.rs` `tests/claude_background.py` | 本机 UID、独占锁、CLI 参数、退出和 Iroh 能否走到相同的校验 | POL03 NET01 BG01/claude |
 | `src/net.rs` | `src/main.rs` `src/host.rs` `src/store.rs` `tests/desktop.py` | 公钥身份持久化、远端身份和本机身份隔离、地址 QR 可否误当授权 | PAIR03 PAIR04 NET01 acceptance::device_identity_persists_and_fails_closed |
 | `src/wire.rs` | `src/main.rs` `src/net.rs` `src/store.rs` `src/engine/mod.rs` | 反序列化、旧客户端兼容、意图摘要、操作权限、历史显示与工具归并 | acceptance::wire_valid_round_trip acceptance::wire_unknown_writes_and_extra_fields_are_rejected acceptance::tool_reverse_order_and_duplicate |

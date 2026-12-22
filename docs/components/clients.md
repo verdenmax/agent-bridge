@@ -2,7 +2,7 @@
 
 [运行架构](../architecture.md) · [授权](../security.md) · [调用契约](../protocol.md) · [准入](../testing.md)
 
-[Android 和 iOS 构建](../../mobile/README.md) · [Android 外壳](../../mobile/android/src/MainActivity.java) · [iOS 外壳](../../mobile/ios/AgentBridge.swift) · [手机与真实 CLI 准入](../../tests/phone_cli.py)
+[Android 和 iOS 构建](../../mobile/README.md) · [Android 外壳](../../mobile/android/src/MainActivity.java) · [iOS 外壳](../../mobile/ios/AgentBridge.swift) · [手机与真实 CLI 准入](../../tests/phone_cli.py) · [Android 安装后同会话测试](../../tests/android_ui.py)
 
 ## 谁保管身份
 

@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.ownercheck">
+  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
+  <application android:label="Owner check"/>
+  <instrumentation android:name=".Probe" android:targetPackage="app.agentbridge"/>
+</manifest>

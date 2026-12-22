@@ -187,7 +187,7 @@ async def exercise(env, model, project, master, screen, tui):
     print("PASS ENG01/codex ENG02/codex ENG03/codex CX01 CX02 MOD02 MOD03 SEND01/codex SEND02/codex")
 
 
-async def run(root):
+async def run(root, exercise=exercise):
     exe = shutil.which("codex")
     check(exe, "请先安装 Codex CLI")
     home, project, tmp = root / "home", root / "project", root / "tmp"
