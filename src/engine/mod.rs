@@ -10,6 +10,7 @@ pub mod claude;
 pub mod codex;
 pub mod decision;
 pub mod library;
+pub mod live;
 pub mod shared;
 pub mod task;
 

@@ -73,7 +73,7 @@ async fn call(key: SecretKey, raw: &[u8]) -> Result<Value> {
                     | "tool_detail"
                     | "resolve"
                     | "control"
-                    | "watch"
+                    | "alerts" | "stream" | "watch"
                     | "history"
                     | "models"
                     | "status"

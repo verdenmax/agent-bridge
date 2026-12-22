@@ -116,9 +116,9 @@ fn manifest() -> Value {
         "configure":"harness [model effort]","create":"id [harness model effort fork]",
         "new":"[resume]","close":"session","library":"[project query offset]","transcript":"session [before]",
         "tool_detail":"session call [offset before raw]","watch":"session [since]","history":"session",
-        "models":"session","status":"id","send":"id session text [model effort]","steer":"id session turn text",
+        "models":"session","status":"id","send":"id session text [model effort reviewer]","steer":"id session turn text",
         "interrupt":"id session turn","redirect":"id session turn text",
-        "control":"id session command [argument]","resolve":"id session request decision [answers]"
+        "alerts":"[since]","stream":"session [since]","control":"id session command [argument]","resolve":"id session request decision [answers]"
     })
 }
 impl Actions {

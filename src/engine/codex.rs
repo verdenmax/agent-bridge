@@ -74,6 +74,10 @@ impl Client {
             t["id"] == id && same_dir(&t["cwd"], &cfg.project) && user_thread(&t),
             "STALE_BINDING"
         );
+        let mut t = t;
+        for key in ["model", "approvalsReviewer", "reasoningEffort"] {
+            t[key] = joined[key].take();
+        }
         Ok(t)
     }
     async fn pages(&mut self, method: &str, mut p: Value) -> Result<Vec<Value>> {
@@ -304,7 +308,7 @@ pub(super) fn control(
         _ => bail!("UNSUPPORTED"),
     })
 }
-pub async fn run(cfg: &Config, op: &Op, marker: &str) -> Result<Value> {
+pub async fn run(cfg: &Config, op: &Op, marker: &str, observers: &Observers) -> Result<Value> {
     let mut c = Client::open(cfg).await?;
     let id = c
         .loaded()
@@ -354,6 +358,9 @@ pub async fn run(cfg: &Config, op: &Op, marker: &str) -> Result<Value> {
     let (_, text) = op.message().context("UNSUPPORTED")?;
     let mut p =
         json!({"threadId":id,"clientUserMessageId":marker,"input":[{"type":"text","text":text}]});
+    if let Some(who) = op.reviewer() {
+        p["approvalsReviewer"] = json!(who);
+    }
     let method = match op {
         Op::Send { model, effort, .. } => {
             if let Some(m) = model {
@@ -393,6 +400,17 @@ pub async fn run(cfg: &Config, op: &Op, marker: &str) -> Result<Value> {
         .unwrap_or(&r["turn"]["id"])
         .as_str()
         .context("UNKNOWN_RESULT")?;
+    if op.reviewer().is_some() {
+        // A successful write cannot be reported as failed if the optional read-back fails.
+        let confirmed = tokio::time::timeout(Duration::from_millis(900), c.join_loaded(cfg, &id))
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or(Value::Null);
+        if let Some(sub) = observers.0.lock().await.get(op.target().unwrap()) {
+            sub.feed.settings(&confirmed);
+        }
+    }
     Ok(json!({"state":"accepted","detail":turn}))
 }
 
@@ -505,28 +523,72 @@ pub(super) fn record(v: &Value, rows: &mut Vec<Value>) {
     }
 }
 
-// Opt-in subscription. Never send a negative answer on timeout to a shared TUI.
-use tokio::sync::{Mutex, oneshot};
+// Live viewers share one socket. Explicit approval subscriptions survive a hidden or
+// disconnected phone, while accepted operations still require the caller's current grant.
+use crate::store::{Access, Store};
+use std::sync::Arc;
+use tokio::{
+    sync::{Mutex, oneshot},
+    time::{Duration, Instant},
+};
+struct Subscription {
+    feed: live::Feed,
+    owner: Arc<Mutex<Option<Access>>>,
+    seen: Arc<Mutex<Instant>>,
+    stop: oneshot::Sender<()>,
+}
 #[derive(Default)]
-pub struct Observers(Mutex<std::collections::HashMap<String, oneshot::Sender<()>>>);
+pub struct Observers(Mutex<std::collections::HashMap<String, Subscription>>);
 impl Observers {
     pub async fn active(&self, key: &str) -> bool {
-        self.0.lock().await.get(key).is_some_and(|s| !s.is_closed())
+        let all = self.0.lock().await;
+        if let Some(sub) = all.get(key) {
+            !sub.stop.is_closed() && sub.owner.lock().await.is_some()
+        } else {
+            false
+        }
     }
-    pub async fn change(
+    pub async fn detach(&self, key: &str, a: &Access) -> Result<()> {
+        let mut all = self.0.lock().await;
+        if let Some(s) = all.get(key) {
+            ensure!(
+                a.peer == LOCAL
+                    || s.owner
+                        .lock()
+                        .await
+                        .as_ref()
+                        .is_none_or(|o| o.peer == a.peer),
+                "DENIED"
+            );
+        }
+        if let Some(s) = all.remove(key) {
+            let _ = s.stop.send(());
+        }
+        Ok(())
+    }
+    pub async fn subscribe(
         &self,
         cfg: &Config,
         key: &str,
-        command: &str,
         decisions: decision::Decisions,
-    ) -> Result<Value> {
-        if command == "detach" {
-            if let Some(stop) = self.0.lock().await.remove(key) {
-                let _ = stop.send(());
+        db: Store,
+        owner: Option<Access>,
+    ) -> Result<live::Feed> {
+        {
+            let mut all = self.0.lock().await;
+            all.retain(|_, s| !s.stop.is_closed());
+            if let Some(sub) = all.get(key) {
+                *sub.seen.lock().await = Instant::now();
+                if let Some(a) = owner {
+                    let mut guard = sub.owner.lock().await;
+                    if guard.is_none() || a.peer == LOCAL {
+                        *guard = Some(a)
+                    }
+                }
+                return Ok(sub.feed.clone());
             }
-            return Ok(json!({"state":"accepted","detail":command}));
+            ensure!(all.len() < 32, "BUSY");
         }
-        ensure!(!self.active(key).await, "BUSY");
         let mut c = Client::open(cfg).await?;
         ensure!(c.certified, "UNSUPPORTED_VERSION");
         let id = c
@@ -535,22 +597,48 @@ impl Observers {
             .into_iter()
             .find(|id| binding("codex", &c.instance, id) == key)
             .context("STALE_BINDING")?;
-        c.join_loaded(cfg, &id).await?;
+        let joined = c.join_loaded(cfg, &id).await?;
         let (stop, mut done) = oneshot::channel();
         let (requests, mut replies) = decisions.channel(key);
+        let feed = live::Feed::default();
+        feed.settings(&joined);
+        let seen = Arc::new(Mutex::new(Instant::now()));
+        let owner = Arc::new(Mutex::new(owner));
         {
             let mut all = self.0.lock().await;
-            all.retain(|_, s| !s.is_closed());
+            if let Some(other) = all.get(key)
+                && !other.stop.is_closed()
+            {
+                let mut guard = other.owner.lock().await;
+                if guard.is_none() {
+                    *guard = owner.lock().await.clone();
+                }
+                return Ok(other.feed.clone());
+            }
             ensure!(all.len() < 32, "BUSY");
-            all.insert(key.into(), stop);
+            all.insert(
+                key.into(),
+                Subscription {
+                    feed: feed.clone(),
+                    owner: owner.clone(),
+                    seen: seen.clone(),
+                    stop,
+                },
+            );
         }
+        let updates = feed.clone();
         tokio::spawn(async move {
-            let until = tokio::time::sleep(std::time::Duration::from_secs(900));
-            tokio::pin!(until);
+            let mut tick = tokio::time::interval(Duration::from_secs(3));
             loop {
                 tokio::select! {
+                    biased;
                     _=&mut done=>break,
-                    _=&mut until=>break,
+                    _=tick.tick()=>{
+                        let a=owner.lock().await.clone();
+                        if let Some(a)=a{
+                            if db.check(&a).await.is_err(){break}
+                        }else if seen.lock().await.elapsed()>Duration::from_secs(20){break}
+                    }
                     Some(reply)=replies.recv()=>{
                         if c.ws.send(Message::text(reply.body.to_string())).await.is_err(){break}
                         let _=reply.ack.send(());
@@ -560,18 +648,21 @@ impl Observers {
                         let Message::Text(s)=frame else{continue};
                         let Ok(v)=serde_json::from_str::<Value>(&s) else{break};
                         if v["params"]["threadId"]!=id{continue}
-                        match v["method"].as_str(){
-                            Some("serverRequest/resolved")=>requests.clear(Some(&v["params"]["requestId"])).await,
-                            Some("turn/completed")=>requests.clear(None).await,
-                            Some("thread/closed")=>break,
-                            Some(_ ) if !v["id"].is_null()=>{requests.offer(&v).await;}
+                        let Some(method)=v["method"].as_str() else{continue};
+                        updates.ingest(method,&v["params"]);
+                        match method{
+                            "serverRequest/resolved"=>requests.clear(Some(&v["params"]["requestId"])).await,
+                            "turn/completed"=>requests.clear(None).await,
+                            "thread/closed"=>break,
+                            _ if !v["id"].is_null() && owner.lock().await.is_some()=>{requests.offer(&v).await;}
                             _=>{}
                         }
                     }
                 }
             }
             requests.clear(None).await;
+            updates.reset();
         });
-        Ok(json!({"state":"accepted","detail":command}))
+        Ok(feed)
     }
 }

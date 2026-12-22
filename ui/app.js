@@ -173,7 +173,7 @@ function renderResponse(node,text){
   }
 }
 function draw(view){
-  const events=view.events;
+  const events=view.events.filter(e=>!e.streaming||!liveAssistant);
   const pane=$("scroll"), bottom=nearEnd();
   const out=[el("div",view.partial?"仅显示最近的部分记录":"当前会话","cut")];
   if(current.state==="history"&&view.before!=null)out.unshift(button("查看更早的消息","border earlier",()=>archive(current,view.before)));
@@ -209,6 +209,53 @@ function nearEnd(){const s=$("scroll");return s.scrollHeight-s.scrollTop-s.clien
 function end(){$("scroll").scrollTop=$("scroll").scrollHeight;$("latest").hidden=true;}
 $("latest").onclick=end;
 $("scroll").onscroll=()=>{$("latest").hidden=nearEnd();};
+let liveAssistant=false;
+function renderFlow(parts){
+  const bottom=nearEnd(), pane=$("flow"), was=liveAssistant;
+  liveAssistant=parts.some(p=>p.role==="assistant");
+  pane.hidden=!parts.length;
+  pane.replaceChildren();
+  if(was!==liveAssistant&&snapshot?.events.some(e=>e.streaming))draw(snapshot);
+  for(const item of parts){
+    const label=({assistant:"正在回复",summary:"思考摘要",command:"命令输出",patch:"文件变更",plan:"执行计划"})[item.role];
+    const row=el("section",null,"delta");
+    row.append(el("b",label+(item.clipped?" · 最近片段":"")),el("pre",item.text));
+    pane.append(row);
+  }
+  if(bottom)end();
+}
+async function stream(session,id){
+  let since;
+  while(id===version){
+    if(document.hidden||!has("stream")){await delay(900);continue;}
+    try{
+      const frame=await rpc("stream",{session,since});
+      if(id!==version)return;
+      if(frame.parts){
+        const mode=({user:"由我审批",auto_review:"Approve for me",guardian_subagent:"Approve for me"})[frame.reviewer];
+        $("reviewer").options[0].text=mode?"引擎 · "+mode:"沿用引擎设置";
+        renderFlow(frame.parts);
+      }
+      since=frame.cursor;
+      await delay(45);
+    }catch{
+      if(id!==version)return;
+      since=undefined;
+      renderFlow([]);$("reviewer").options[0].text="沿用引擎设置";
+      await delay(1600);
+    }
+  }
+}
+$("observe").onclick=()=>commandMenu("observe");
+$("reviewer").onchange=()=>{
+  const choice=$("reviewer").value, id=version;
+  if(!choice)return;
+  $("reviewer").value="";
+  modal(choice==="user"?"由我审批":"Approve for me",
+    el("p",choice==="user"?"让 Codex 将需要人工决定的请求交给你。已有终端请同时开启「接收审批与提问」。":"由 Codex 审查工具请求。仍可能需要人工决定。沙箱和项目权限保持不变。"),
+    el("p","随下一条新消息请求切换，也可能影响电脑上这个会话的后续轮次。"),
+    button("下一轮使用","primary wide",()=>{if(id===version)$("reviewer").value=choice;dismiss();}));
+};
 function controls(){
   $("commands").hidden=!current||current.state==="history";
   if(current?.state==="history"){$("pair").disabled=true;status("历史记录","off");return;}
@@ -217,6 +264,10 @@ function controls(){
   const active=!!snapshot?.active_turn;
   const ready=online&&!!snapshot&&current.state!=="offline";
   const lock=busy.has(current.session);
+  $("reviewer").hidden=!has("reviewer")||active;
+  $("reviewer").disabled=!ready||lock;
+  $("observe").hidden=!has("observe");
+  $("observe").disabled=!ready;
   const sendable=has("send")||has("send_peer")||(active&&has("steer"));
   status(!ready?(online?"同步中":"离线"):active?"处理中":"已连接",!ready?"off":active?"busy":"");
   $("text").disabled=!ready||!sendable;
@@ -246,6 +297,7 @@ function select(row){
   const id=++version;
   if(current?.state!=="history"&&current)drafts.set(current.session,$("text").value);
   current=row;snapshot=null;modelOptions=[];$("effort").replaceChildren();
+  renderFlow([]);$("reviewer").value="";$("reviewer").options[0].text="沿用引擎设置";
   decisions([]);$("archiveBar").hidden=true;
   $("text").value=drafts.get(row?.session)||"";
   $("messages").replaceChildren();$("latest").hidden=true;$("model").replaceChildren(new Option("默认模型",""));
@@ -254,7 +306,7 @@ function select(row){
   $("emptyTitle").textContent=mobile&&!catalog?.workspace?"会话已结束":"等待会话接入";
   $("emptyBody").textContent=mobile&&!catalog?.workspace?"回到电脑重新选择一个会话，生成新的配对码。":"在当前项目中启动 Codex 或 Claude Code，正在运行的会话会自动出现在这里。";
   banner("");header();renderList();controls();
-  if(row&&row.state!=="history"){watch(row.session,id);models(row.session,id);}
+  if(row&&row.state!=="history"){watch(row.session,id);models(row.session,id);if(row.engine==="codex")stream(row.session,id);}
 }
 async function models(session,id){
   if(!has("models"))return;
@@ -371,11 +423,13 @@ async function submit(op){
   if(op!=="send")args.turn=turn;
   if(op!=="interrupt")args.text=text;
   if(op==="send"&&!$("modelWrap").hidden&&$("model").value)args.model=$("model").value;
+  if(op==="send"&&has("reviewer")&&$("reviewer").value)args.reviewer=$("reviewer").value;
   if(args.model&&!$("effort").hidden&&$("effort").value)args.effort=$("effort").value;
   busy.add(session);attempts.set(session,r);controls();
   try{
     const res=await rpc(op,args);record(r,res);
     if(op!=="interrupt"&&res.state!=="rejected"){
+      if(current?.session===session&&args.reviewer)$("reviewer").value="";
       if(current?.session===session&&args.model===$("model").value){$("model").value="";$("model").onchange();}
       if(current?.session===session&&$("text").value===text){$("text").value="";resize();}
       if(drafts.get(session)===text)drafts.delete(session);
@@ -412,7 +466,7 @@ function confirmDevice(q,peer,code){
   write.type=interrupt.type="checkbox";interrupt.disabled=true;
   write.id="write";interrupt.id="canInterrupt";
   write.onchange=()=>{decide.disabled=interrupt.disabled=!write.checked;if(!write.checked)decide.checked=interrupt.checked=false;};
-  const ttl=el("select");ttl.append(new Option("15 分钟","900"),new Option("1 小时","3600",true,true),new Option("8 小时","28800"));
+  const ttl=el("select");ttl.append(new Option("15 分钟","900"),new Option("1 小时","3600",true,true),new Option("8 小时","28800"),new Option("24 小时","86400"));
   function item(name,field){const l=el("label",name,"row");l.append(field);return l;}
   modal("确认是你的手机",el("p","核对手机上的六位数字。仅当两端一致时确认。"),
     el("div",code,"digits"),el("p",q.label+" · #"+short(q.session)),
@@ -750,7 +804,7 @@ function decisions(items){
 }
 function commandMenu(chosen,arg=""){
   const row=current, session=row.session;
-  const commands={observe:["接收审批与提问","订阅此终端 15 分钟。仅转发引擎发给此连接的请求，电脑仍可回答。"],
+  const commands={observe:["接收审批与提问","持续接收，直到停止订阅、原连接关闭或授权失效。仅转发引擎交给此连接的请求，电脑仍可回答。"],
     detach:["停止接收审批","断开此终端的审批订阅，保留原会话。"],
     compact:["压缩上下文","让 Codex 压缩当前对话上下文。"],
     review:["审查本地修改","检查未提交的变更。这会发起一次模型请求。"],

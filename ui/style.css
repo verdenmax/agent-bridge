@@ -92,3 +92,11 @@ summary{cursor:pointer;color:var(--accent);overflow-wrap:anywhere}
 .markdownTable table{font-size:14px;border-spacing:0;white-space:normal}
 .markdownTable td,.markdownTable th{border-bottom:1px solid var(--line);padding:7px 13px;text-align:left;min-width:6em}
 .markdownTable th{background:var(--bg)}
+
+#flow{padding-top:0}
+.delta{margin:0 0 12px;border-left:2px solid #8279dc;padding-left:12px}
+.delta b{color:#5749ba;font-size:12px}
+.delta pre{margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.65}
+#options{justify-content:flex-start;gap:8px;flex-wrap:wrap}
+#options>*{font-size:12px;height:30px;color:#554aba;padding:3px 7px;background:#f3f2fe;border-radius:9px;margin-bottom:8px;border:0}
+#reviewer{max-width:100%;min-width:0}

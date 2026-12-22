@@ -43,6 +43,8 @@ impl Access {
         let target = self.workspace || op.target() == self.session.as_deref();
         match op {
             Op::List | Op::Status { .. } | Op::Catalog => true,
+            Op::Alerts { .. } => self.write && self.decide,
+            Op::Stream { .. } => self.write && target,
             Op::Resolve { .. } => self.write && self.decide && target,
             Op::Control { command, .. } => {
                 self.write
@@ -58,7 +60,9 @@ impl Access {
             Op::Create { .. } | Op::Configure { .. } => self.workspace && self.write,
             Op::History { .. } | Op::Watch { .. } | Op::Models { .. } => target,
             Op::Interrupt { .. } | Op::Redirect { .. } => self.write && self.interrupt && target,
-            Op::Send { .. } | Op::Steer { .. } => self.write && target,
+            Op::Send { .. } | Op::Steer { .. } => {
+                self.write && target && (op.reviewer().is_none() || self.decide)
+            }
             _ => false,
         }
     }

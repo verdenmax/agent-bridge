@@ -320,11 +320,9 @@ async fn drive(
     mut replies: mpsc::Receiver<decision::Reply>,
 ) -> Result<()> {
     let mut prompt = None;
-    let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
     loop {
         tokio::select! {
             Some(reply)=replies.recv()=>{put(&mut p.input,reply.body).await?;let _=reply.ack.send(());}
-            _=tick.tick()=>{for v in requests.expired().await{put(&mut p.input,v).await?}}
             job=rx.recv()=>{
                 let Some((op,marker,reply))=job else{return Ok(())};
                 if reply.is_closed(){continue}

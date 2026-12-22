@@ -10,6 +10,7 @@ use tempfile::tempdir;
 fn send(session: &str, id: &str, text: &str) -> Op {
     Op::Send {
         effort: None,
+        reviewer: None,
         session: session.into(),
         text: text.into(),
         id: id.into(),

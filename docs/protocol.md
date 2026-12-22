@@ -37,6 +37,8 @@
 | `list` | 无 | 已授权活动会话摘要。空列表也可能由发现通道不可用造成 |
 | `history` | session | 最近至多 128 条可显示事件、revision、active_turn、partial。ACP 还返回 offline、stop_reason |
 | `models` | session | Codex 当前提供商的模型目录。ACP 仅当引擎返回模型列表时提供 |
+| `alerts` | 可选 --since | 写与审批权限，按授权汇总待处理项，仅返回会话、请求和类型，最长等待 12 秒 |
+| `stream` | session，可选 --since | 已授权写入的 Codex 会话，返回临时增量视图和引擎报告的审批方式。命令和补丁输出另需工作区权限 |
 | `watch` | session，--since 可选 | 和 history 同一权限。首次返回 cursor 与 snapshot，变化时返回整份最新视图，无变化约三秒只返回 cursor |
 | `send` | session，text，id，model 和 effort 可选 | 受支持的写设备。Codex 新轮或 Claude 协作消息，ACP 使用受管会话 |
 | `steer` | session，turn，text，id | 受支持的写设备。只向 Codex 指定的活动轮追问 |

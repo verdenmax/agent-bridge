@@ -42,6 +42,7 @@ class MockModel:
     def __init__(self):
         self.inputs = []
         self.models = []
+        self.chunks={n:asyncio.Event() for n in (17,18)}
         self.tool_result = []
         self.started = {i: asyncio.Event() for i in (1, 3, 14)}
         self.release = {i: asyncio.Event() for i in (1, 3, 14)}
@@ -108,6 +109,15 @@ class MockModel:
                       {"type":"response.function_call_arguments.delta","item_id":"fc_test",
                        "output_index":0,"delta":msg["arguments"]}, events[-2], events[-1]]
         body = "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events)
+        if n in self.chunks:
+            stream=web.StreamResponse(headers={"Content-Type":"text/event-stream"})
+            await stream.prepare(request)
+            for event in events:
+                await stream.write(("data: "+json.dumps(event)+"\n\n").encode())
+                if event["type"]=="response.output_text.delta":
+                    await asyncio.wait_for(self.chunks[n].wait(),18)
+            await stream.write_eof()
+            return stream
         return web.Response(text=body, content_type="text/event-stream")
 
 
@@ -219,12 +229,15 @@ async def exercise(env, model, project, master, screen, tui):
         await asyncio.sleep(.35)
         os.write(master,b"\r")
         await b.until(key,lambda v:v.get("pending"))
+        alerts=await remote("alerts")
+        assert len(alerts["items"])==1 and "Pick a scope" not in str(alerts)
         pending=await remote("history",key)
         request=pending["pending"][0]["request"]
         answered=await remote("resolve",key,request,"answer","--answer","Project","--id","shared-answer")
         assert answered["state"]=="submitted",answered
         await wait_for(lambda:b"MOCKREPLY6" in screen)
         assert model.answered and tui.returncode is None
+        assert not (await remote("alerts","--since",alerts["cursor"]))["items"]
         assert (await b.call("control",key,"detach","--id","detach"))["state"]=="accepted"
         model.answered=False
         created=await b.call("create","--id","make")
@@ -289,6 +302,24 @@ async def exercise(env, model, project, master, screen, tui):
         assert model.inputs[-1][0]=="PCFIRST" and model.inputs[-1][-1]=="FROMPHONE"
         assert "MOCKREPLY16" not in str(await b.call("history",key))
         passed("TASK01/codex TASK03/codex")
+        for session,n,call,reviewer in [(key,17,remote,"auto_review"),(task,18,b.call,"user")]:
+            start=await call("send",session,"FROMPHONE","--id",f"stream-{n}","--reviewer",reviewer)
+            assert start["state"] in ["accepted","submitted"],start
+            try:
+                frame=await call("stream",session)
+                async with asyncio.timeout(10):
+                    while "MOCKREPLY"+str(n) not in str(frame):
+                        frame=await call("stream",session,"--since",frame["cursor"])
+                assert frame["parts"][0]["role"]=="assistant",frame
+                assert frame.get("reviewer") in ({"auto_review","guardian_subagent"} if n==17 else {"user"}),frame
+            finally:
+                model.chunks[n].set()
+            await b.until(session,lambda s:not s["active_turn"] and "MOCKREPLY"+str(n) in str(s))
+        await remote("control",key,"detach","--id","refresh-reviewer")
+        actual=await remote("stream",key)
+        print("routing on rejoin",actual.get("reviewer"),flush=True)
+        assert actual["reviewer"] in {"auto_review","guardian_subagent"}
+        passed("LIVE04/codex DEC05/codex")
     passed("ENG01/codex ENG02/codex ENG03/codex CX01 CX02 MOD02 MOD03 SEND01/codex SEND02/codex")
 
 
@@ -391,7 +422,7 @@ required = true
                   "没有复现指定的 CLI 与共享服务版本组合")
         await exercise(env, model, project, master, screen, tui)
     finally:
-        for gate in model.release.values():
+        for gate in [*model.release.values(),*model.chunks.values()]:
             gate.set()
         loop.remove_reader(master)
         os.close(master)

@@ -1,13 +1,14 @@
 //! Guide: docs/components/tasks.md
 //! One open transport owns each native request. Only a matching single-use answer goes back.
 use super::*;
+use crate::store::Access;
 use std::sync::Arc;
 use tokio::sync::{Mutex, mpsc, oneshot};
-use tokio::time::{Duration, Instant};
+use tokio::time::{Duration, timeout};
 use uuid::Uuid;
 
 #[derive(Clone, Default)]
-pub struct Decisions(Arc<Mutex<Vec<Pending>>>);
+pub struct Decisions(Arc<Mutex<Vec<Pending>>>, Arc<tokio::sync::Notify>);
 pub struct Reply {
     pub body: Value,
     pub ack: oneshot::Sender<()>,
@@ -22,7 +23,6 @@ struct Pending {
     key: String,
     view: Value,
     frame: Value,
-    expires: Instant,
     tx: mpsc::Sender<Reply>,
 }
 impl Decisions {
@@ -37,19 +37,46 @@ impl Decisions {
             rx,
         )
     }
+    pub async fn alerts(&self, a: &Access, since: Option<&str>) -> Value {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(12);
+        loop {
+            let change = self.1.notified();
+            tokio::pin!(change);
+            change.as_mut().enable();
+            let rows: Vec<_> = self
+                .0
+                .lock()
+                .await
+                .iter()
+                .filter(|p| {
+                    !p.tx.is_closed() && (a.workspace || a.session.as_ref() == Some(&p.session))
+                })
+                .map(|p| json!({"session":p.session,"request":p.key,"kind":p.view["kind"]}))
+                .collect();
+            let cursor = digest(serde_json::to_vec(&rows).unwrap());
+            if Some(cursor.as_str()) != since || tokio::time::Instant::now() >= deadline {
+                return json!({"cursor":cursor,"items":rows});
+            }
+            let _ = timeout(
+                deadline.saturating_duration_since(tokio::time::Instant::now()),
+                change,
+            )
+            .await;
+        }
+    }
     pub async fn count(&self, session: &str) -> usize {
         self.0
             .lock()
             .await
             .iter()
-            .filter(|p| p.session == session && !p.tx.is_closed() && p.expires > Instant::now())
+            .filter(|p| p.session == session && !p.tx.is_closed())
             .count()
     }
     pub async fn list(&self, session: &str) -> Vec<Value> {
         let mut list = self.0.lock().await;
         list.retain(|p| !p.tx.is_closed());
         list.iter()
-            .filter(|p| p.session == session && p.expires > Instant::now())
+            .filter(|p| p.session == session)
             .map(|p| p.view.clone())
             .collect()
     }
@@ -69,9 +96,7 @@ impl Decisions {
             let mut list = self.0.lock().await;
             let idx = list
                 .iter()
-                .position(|p| {
-                    p.key == *request && p.session == *session && p.expires > Instant::now()
-                })
+                .position(|p| p.key == *request && p.session == *session)
                 .context("STALE_REQUEST")?;
             let body = answer(&list[idx].frame, decision, answers)?;
             list.remove(idx)
@@ -79,6 +104,7 @@ impl Decisions {
                 .try_send(Reply { body, ack })
                 .map_err(|_| anyhow::anyhow!("STALE_REQUEST"))?;
         }
+        self.1.notify_waiters();
         rx.await.context("UNKNOWN_RESULT")?;
         Ok(json!({"state":"submitted","detail":request}))
     }
@@ -262,27 +288,14 @@ impl Channel {
             key,
             view,
             frame: frame.clone(),
-            expires: Instant::now() + Duration::from_secs(300),
         });
+        self.hub.1.notify_waiters();
         true
     }
     pub async fn clear(&self, id: Option<&Value>) {
         self.hub.0.lock().await.retain(|p| {
             !p.tx.same_channel(&self.tx) || id.is_some_and(|id| native_id(&p.frame) != id)
         });
-    }
-    pub async fn expired(&self) -> Vec<Value> {
-        let mut replies = vec![];
-        self.hub.0.lock().await.retain(|p| {
-            if p.tx.same_channel(&self.tx) && p.expires <= Instant::now() {
-                if let Ok(v) = answer(&p.frame, "deny", &[]) {
-                    replies.push(v)
-                }
-                false
-            } else {
-                true
-            }
-        });
-        replies
+        self.hub.1.notify_waiters();
     }
 }

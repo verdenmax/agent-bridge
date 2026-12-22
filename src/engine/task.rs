@@ -112,6 +112,7 @@ pub struct Task {
     key: String,
     engine: &'static str,
     cfg: Config,
+    live: live::Feed,
     decisions: Decisions,
     state: Arc<Mutex<State>>,
     fork: Option<String>,
@@ -135,6 +136,10 @@ struct State {
     streaming: String,
 }
 impl Task {
+    pub fn feed(&self) -> Result<live::Feed> {
+        ensure!(self.engine == "codex", "UNSUPPORTED");
+        Ok(self.live.clone())
+    }
     pub fn new(
         cfg: &Config,
         settings: Value,
@@ -150,6 +155,7 @@ impl Task {
             engine,
             key: binding("task", engine, &Uuid::new_v4().to_string()),
             cfg: cfg.clone(),
+            live: live::Feed::default(),
             decisions,
             fork,
             state: Arc::new(Mutex::new(State {
@@ -229,6 +235,10 @@ impl Task {
         c
     }
     async fn run(&self, op: &Op, marker: &str) -> Result<Value> {
+        ensure!(
+            op.reviewer().is_none() || self.engine == "codex",
+            "UNSUPPORTED"
+        );
         let opts = if matches!(op, Op::Models { .. } | Op::Send { model: Some(_), .. }) {
             options(&self.cfg, vec![]).await
         } else {
@@ -239,7 +249,9 @@ impl Task {
             Op::History { .. } => {
                 let mut rows = s.events.clone();
                 if !s.streaming.is_empty() {
-                    push(&mut rows, text_event("assistant", &s.streaming));
+                    let mut partial = text_event("assistant", &s.streaming);
+                    partial["streaming"] = json!(true);
+                    push(&mut rows, partial);
                 }
                 let mut v = snapshot(rows, s.active.clone(), s.partial);
                 v["name"] = json!(s.name);
@@ -299,6 +311,7 @@ impl Task {
                 ensure!(s.active.is_none(), "BUSY");
                 ensure!(s.stopped.is_none() || s.native.is_some(), "STALE_BINDING");
                 if model.is_some() {
+                    let reviewer = s.settings["reviewer"].clone();
                     s.settings = resolve(
                         &opts,
                         &Value::Null,
@@ -308,6 +321,9 @@ impl Task {
                             effort: effort.clone(),
                         },
                     )?;
+                    if !reviewer.is_null() {
+                        s.settings["reviewer"] = reviewer;
+                    }
                 }
                 let mut child = self.command(&s).spawn().context("HARNESS_UNAVAILABLE")?;
                 let mut input = child.stdin.take().context("NO_STDIN")?;
@@ -330,6 +346,7 @@ impl Task {
                         _=&mut cancel=>"interrupted",
                         result=run=>match result{Ok(())=>"completed",Err(_)=>"failed"}
                     };
+                    task.live.ingest("turn/completed", &Value::Null);
                     decisions.clear(None).await;
                     drop(replies);
                     drop(input);
@@ -374,7 +391,6 @@ impl Task {
             put(w,json!({"type":"user","message":{"role":"user","content":text},"parent_tool_use_id":null,"session_id":""})).await?;
         }
         let mut buf = Vec::new();
-        let mut ticks = tokio::time::interval(Duration::from_secs(1));
         let mut thread = String::new();
         let (steers, mut steering) = mpsc::channel::<Steer>(4);
         let mut native_turn = String::new();
@@ -390,7 +406,6 @@ impl Task {
                     continue
                 }
                 Some(reply)=replies.recv()=>{put(w,reply.body).await?;let _=reply.ack.send(());continue}
-                _=ticks.tick()=>{for reply in requests.expired().await{put(w,reply).await?}continue}
                 n=read_frame(r,&mut buf)=>{n?;}
             }
             let v: Value = serde_json::from_slice(&buf)?;
@@ -444,6 +459,11 @@ impl Task {
                         put(w, json!({"method":"initialized"})).await?;
                         let s = self.state.lock().await;
                         let mut p = json!({"cwd":self.cfg.project});
+                        if let Some(reviewer) =
+                            op.reviewer().or_else(|| s.settings["reviewer"].as_str())
+                        {
+                            p["approvalsReviewer"] = json!(reviewer)
+                        }
                         let method = if let Some(id) = &s.native {
                             p["threadId"] = json!(id);
                             "thread/resume"
@@ -469,6 +489,7 @@ impl Task {
                             "STALE_BINDING"
                         );
                         s.native = Some(thread.clone());
+                        self.live.settings(&v["result"]);
                         if let Op::Control {
                             command, argument, ..
                         } = op
@@ -486,6 +507,9 @@ impl Task {
                             }
                         }
                         drop(s);
+                        if let Some(who) = op.reviewer() {
+                            p["approvalsReviewer"] = json!(who);
+                        }
                         put(w, json!({"id":3,"method":"turn/start","params":p})).await?;
                     }
                     Some(3) => {
@@ -498,6 +522,9 @@ impl Task {
                             return Ok(());
                         }
                         if matches!(op, Op::Send { .. }) {
+                            if let Some(who) = op.reviewer() {
+                                self.state.lock().await.settings["reviewer"] = json!(who);
+                            }
                             native_turn = v["result"]["turn"]["id"]
                                 .as_str()
                                 .context("STALE_TURN")?
@@ -519,6 +546,7 @@ impl Task {
             if thread.is_empty() || p["threadId"] != thread {
                 continue;
             }
+            self.live.ingest(v["method"].as_str().unwrap_or(""), p);
             match v["method"].as_str() {
                 Some("serverRequest/resolved") => requests.clear(Some(&p["requestId"])).await,
                 Some("thread/tokenUsage/updated") => {

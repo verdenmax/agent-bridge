@@ -19,6 +19,17 @@ pub const LOCAL: &str = "owner-local";
 pub enum Op {
     /// Enumerate live sessions in explicitly allowed projects.
     List,
+    /// Subscribe to a compact view of in-progress Codex items.
+    Stream {
+        session: String,
+        #[arg(long)]
+        since: Option<String>,
+    },
+    /// Wait for an authorized decision, without reading its contents.
+    Alerts {
+        #[arg(long)]
+        since: Option<String>,
+    },
     /// Read a page from the full native tool record.
     ToolDetail {
         session: String,
@@ -113,6 +124,9 @@ pub enum Op {
     },
     /// Choose the message ID before sending; reuse it only for identical input.
     Send {
+        #[arg(long)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reviewer: Option<String>,
         #[arg(long)]
         #[serde(skip_serializing_if = "Option::is_none")]
         effort: Option<String>,
@@ -211,6 +225,7 @@ impl Op {
             | Self::Control { session, .. }
             | Self::Transcript { session, .. }
             | Self::History { session }
+            | Self::Stream { session, .. }
             | Self::Watch { session, .. }
             | Self::Models { session }
             | Self::Send { session, .. }
@@ -239,7 +254,27 @@ impl Op {
             _ => None,
         }
     }
+    pub fn reviewer(&self) -> Option<&str> {
+        if let Self::Send { reviewer, .. } = self {
+            reviewer.as_deref()
+        } else {
+            None
+        }
+    }
     pub fn validate(&self) -> Result<()> {
+        if let Some(review) = self.reviewer() {
+            ensure!(matches!(review, "user" | "auto_review"), "BAD_REVIEWER");
+        }
+        if let Self::Alerts {
+            since: Some(cursor),
+        }
+        | Self::Stream {
+            since: Some(cursor),
+            ..
+        } = self
+        {
+            ensure!(cursor.len() <= 64, "BAD_CURSOR");
+        }
         if let Self::Resolve {
             request,
             decision,

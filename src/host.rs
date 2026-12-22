@@ -55,6 +55,17 @@ impl Host {
             out.push(m.info().await)
         }
         for item in &mut out {
+            if item.engine == "codex"
+                && item
+                    .actions
+                    .iter()
+                    .any(|s| matches!(*s, "send" | "steer" | "interrupt"))
+            {
+                item.actions.push("stream");
+                if a.decide {
+                    item.actions.push("reviewer")
+                }
+            }
             if item.actions.contains(&"observe") && self.observers.active(&item.session).await {
                 item.actions.retain(|s| *s != "observe");
                 item.actions.push("detach");
@@ -87,10 +98,10 @@ impl Host {
             vec![]
         };
         if !a.workspace {
-            return Ok(json!({"workspace":false,"write":a.write}));
+            return Ok(json!({"workspace":false,"write":a.write,"decide":a.decide}));
         }
         Ok(
-            json!({"workspace":true,"write":a.write,"project":self.cfg.project,
+            json!({"workspace":true,"write":a.write,"decide":a.decide,"project":self.cfg.project,
             "defaults":self.db.preferences(a,None).await?,
             "harnesses":task::options(&self.cfg,acp_models).await}),
         )
@@ -162,6 +173,27 @@ impl Host {
                     rows.push(row);
                 }
                 Value::Array(rows)
+            }
+            Op::Alerts { since } => self.decisions.alerts(&a, since.as_deref()).await,
+            Op::Stream { session, since } if session.starts_with("codex-") => {
+                let feed = self
+                    .observers
+                    .subscribe(
+                        &self.cfg,
+                        session,
+                        self.decisions.clone(),
+                        self.db.clone(),
+                        None,
+                    )
+                    .await?;
+                feed.poll(since.as_deref(), a.workspace).await
+            }
+            Op::Stream { session, since } => {
+                let Some(Managed::Cli(task)) = self.managed.lock().await.get(session).cloned()
+                else {
+                    bail!("UNSUPPORTED")
+                };
+                task.feed()?.poll(since.as_deref(), a.workspace).await
             }
             Op::Catalog => self.catalog(&a).await?,
             Op::Configure { .. } => {
@@ -356,7 +388,31 @@ impl Host {
     async fn write(&self, a: &Access, op: &Op) -> Result<Value> {
         let id = op.command_id().unwrap();
         if let Some(marker) = self.db.begin(a, op).await? {
-            let r = timeout(Duration::from_secs(12), self.dispatch(op, &marker)).await;
+            let r = timeout(Duration::from_secs(12), async {
+                if let Op::Control {
+                    session, command, ..
+                } = op
+                    && session.starts_with("codex-")
+                    && matches!(command.as_str(), "observe" | "detach")
+                {
+                    if command == "detach" {
+                        self.observers.detach(session, a).await?
+                    } else {
+                        self.observers
+                            .subscribe(
+                                &self.cfg,
+                                session,
+                                self.decisions.clone(),
+                                self.db.clone(),
+                                Some(a.clone()),
+                            )
+                            .await?;
+                    }
+                    return Ok(json!({"state":"accepted","detail":command}));
+                }
+                self.dispatch(op, &marker).await
+            })
+            .await;
             let (state, detail) = match r {
                 Ok(Ok(v)) => {
                     let s = match v["state"].as_str() {
@@ -372,6 +428,7 @@ impl Host {
                     let reason = e.to_string();
                     match reason.as_str() {
                         "STALE_BINDING"
+                        | "DENIED"
                         | "UNSUPPORTED"
                         | "UNSUPPORTED_VERSION"
                         | "READ_ONLY"
@@ -415,16 +472,12 @@ impl Host {
         {
             bail!("BAD_EFFORT")
         }
+        if op.reviewer().is_some() && !target.starts_with("codex-") && !target.starts_with("task-")
+        {
+            bail!("UNSUPPORTED")
+        }
         if target.starts_with("codex-") {
-            if let Op::Control { command, .. } = op
-                && matches!(command.as_str(), "observe" | "detach")
-            {
-                return self
-                    .observers
-                    .change(&self.cfg, target, command, self.decisions.clone())
-                    .await;
-            }
-            return codex::run(&self.cfg, op, marker).await;
+            return codex::run(&self.cfg, op, marker, &self.observers).await;
         }
         if target.starts_with("claude-") {
             return match op {
