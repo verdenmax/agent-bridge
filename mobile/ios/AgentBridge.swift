@@ -80,7 +80,7 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
     }
     private func deliver(_ id:Int, _ result:[String:Any]) {
         web.callAsyncJavaScript("window.bridgeResult(id, result)", arguments:["id":id,"result":result],
-                                in:nil, contentWorld:.page, completionHandler:nil)
+                                in:nil, in:.page, completionHandler:nil)
     }
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, web.url == page,

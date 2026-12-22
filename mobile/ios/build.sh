@@ -7,6 +7,15 @@ cargo build --locked --manifest-path ../core/Cargo.toml --release --target aarch
 mkdir -p build
 cp "$CARGO_TARGET_DIR/aarch64-apple-ios/release/libbridge_mobile.a" build/
 xcodegen generate
-xcodebuild -project AgentBridge.xcodeproj -scheme AgentBridge -sdk iphoneos -configuration Debug \
-  -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO build
+if ! xcodebuild -project AgentBridge.xcodeproj -scheme AgentBridge -sdk iphoneos -destination "generic/platform=iOS" -configuration Debug \
+  -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO build 2>&1 | tee build/xcode.log; then
+  if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
+    # Keep the failing compiler diagnostics visible on the job summary.
+    awk '/error:|Undefined symbols|undefined symbol|^ld:|referenced from:/ && n++ < 8 {
+      gsub(/%/, "%25")
+      print "::error title=Xcode::" substr($0,1,400)
+    }' build/xcode.log
+  fi
+  exit 1
+fi
 test -s build/DerivedData/Build/Products/Debug-iphoneos/AgentBridge.app/ui/index.html
