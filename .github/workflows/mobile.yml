@@ -20,7 +20,16 @@ jobs:
       - name: Prepare Rust and Android build tools
         run: |
           rustup toolchain install 1.96.0 --profile minimal --target aarch64-linux-android,x86_64-linux-android
-          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.3.13750724"
+          # Hosted runners install these under the SDK, not necessarily on PATH.
+          cli="$ANDROID_HOME/cmdline-tools/latest/bin"
+          if [[ ! -x "$cli/sdkmanager" ]]; then
+            manager="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -1)"
+            cli="$(dirname "$manager")"
+          fi
+          test -x "$cli/sdkmanager"
+          test -x "$cli/avdmanager"
+          echo "$cli" >> "$GITHUB_PATH"
+          "$cli/sdkmanager" --sdk_root="$ANDROID_HOME" "platforms;android-35" "build-tools;35.0.0" "ndk;27.3.13750724" "emulator" "platform-tools" "system-images;android-33;default;x86_64"
       - name: Build, sign locally and verify both ABIs
         run: |
           export RUSTUP_TOOLCHAIN=1.96.0
@@ -32,7 +41,6 @@ jobs:
         run: |
           bash ci/bootstrap.sh
           RUSTUP_TOOLCHAIN=1.96.0 cargo build --locked
-          sdkmanager "emulator" "platform-tools" "system-images;android-33;default;x86_64"
       - name: Gate the installed APK against both running terminals
         env:
           ANDROID_SERIAL: emulator-5584
