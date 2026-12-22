@@ -62,7 +62,9 @@ flowchart TD
 
 ### [Antigravity](components/antigravity.md)
 
-本机显式启动 `agy acp --disable-telemetry`，使用 JSON-RPC 行协议。每个会话一个受管子进程，协议读循环与控制请求并发。帧缓冲需要跨 select 取消保留。握手成功与登录可用分别验证。session/new、session/resume、session/set_model、session/prompt、session/cancel 和 session/update 由此处理。支持模型以服务端返回的 availableModels 为准。收到权限请求返回 cancelled。协议错误或进程退出时，历史仍可读，未完轮次标 unknown。
+已有会话的本机查询和交互式加入由 main 直接进入 shared 模块，使用调用方账户和本机终端，禁止网络调用。它不经过 Host 的项目列表、授权或命令账本。活动对话可能属于其他工作目录，不能按原生 ID 发远端请求。
+
+另一条路径由本机显式启动 `agy acp --disable-telemetry`，使用 JSON-RPC 行协议。每个会话一个受管子进程，协议读循环与控制请求并发。帧缓冲需要跨 select 取消保留。握手成功与登录可用分别验证。session/new、session/resume、session/set_model、session/prompt、session/cancel 和 session/update 由此处理。支持模型以服务端返回的 availableModels 为准。收到权限请求返回 cancelled。协议错误或进程退出时，历史仍可读，未完轮次标 unknown。
 
 ## 暂未交付的边界
 

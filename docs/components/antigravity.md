@@ -1,8 +1,18 @@
-# L2 · Antigravity 受管 ACP
+# L2 · Antigravity 共享终端与受管 ACP
 
 [系统](../architecture.md) · [源文件](../../src/engine/agy.rs) · [服务黑盒](../../tests/desktop.py) · [协议夹具](../../tests/acp_stub.py)
 
-## 进程和绑定
+## 既有会话的本机交互入口
+
+[shared.rs](../../src/engine/shared.rs) 独立于受管子进程。本机进程只调用官方 CLI，使用当前用户 PATH 中的 agy 1.6.2，沿用调用者当前目录。检查顺序如下。
+
+1. `agy-active` 读取 server status 和 conversations list --limit 0。后者是账户级目录，[官方状态说明](https://antigravity.google/docs/cli/conversations/) 中的 active 包括另一 CLI 或 App 已打开的对话。仅输出完整 UUID 和服务器状态。未知表格、重复 ID 变化必须拒绝，不通过标题猜测。
+2. `agy-join` 需要真实终端，通过 exec 将这次本机命令替换为 `agy --server agentview`，机主在新终端自行确认目标。[共享服务器](https://antigravity.google/docs/cli/agent-view/) 的 --server 选项要求已有服务。传入完整 UUID 时，先复查 active，再交给 --server --conversation。状态复查和客户端打开之间有竞态，不能保证任意已开会话属于同一个共享服务。有疑问用选择器核对。
+3. 这两条命令都拒绝 --to，既不进入远端操作枚举，也不把原生 UUID 注册成项目绑定。不要把账户目录转发给已获单项目权限的设备。原有服务和 TUI 由用户负责，助手不调用 start、restart 或 stop。
+
+[隔离实测](../../tests/shared.py) 在无账号 HOME 下验证真 CLI 的空目录、未运行、未登录和非交互 --server 被拒绝。参数测试使用独立替身。没有验证真账号下的双端发送。可在已登录且已使用共享服务的测试项目中，先由 A 发送标记一，在 B 执行 agy-join 打开同一对话后发送标记二，B 用 /detach 离开，最后 A 继续发送标记三。核对同一 ID、三个标记的顺序、A 的草稿和服务器进程。未完成这组验证前不得宣称真机正向准入。
+
+## 受管 ACP 进程和绑定
 
 本机通过 new 创建一个 agy acp 子进程。也可显式指定已停止的原生会话 ID，请求恢复。恢复得到新运行绑定，旧授权不能自动转移。恢复后的历史初始标记 partial。当前无法直接加入用户另一个正在运行的 agy TUI。
 

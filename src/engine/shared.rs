@@ -1,0 +1,132 @@
+//! Guide: docs/components/antigravity.md
+//! Local, interactive Google CLI handoff. An open file is not a project-scoped grant.
+use super::*;
+use std::{collections::HashSet, io::IsTerminal, os::unix::process::CommandExt, process::Stdio};
+use tokio::{
+    io::AsyncReadExt,
+    process::Command,
+    time::{Duration, timeout},
+};
+use uuid::Uuid;
+
+async fn read(args: &[&str]) -> Result<String> {
+    timeout(Duration::from_secs(12), async {
+        let mut child = Command::new("agy")
+            .args(args)
+            .env("NO_COLOR", "1")
+            .env("LANG", "C.UTF-8")
+            .stdin(Stdio::null())
+            .stderr(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()?;
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let mut stdout = child.stdout.take().unwrap().take(4_194_305);
+        let mut stderr = child.stderr.take().unwrap().take(4_194_305);
+        tokio::try_join!(stdout.read_to_end(&mut out), stderr.read_to_end(&mut err))?;
+        ensure!(out.len() + err.len() <= 4_194_304, "AGY_OUTPUT_TOO_LARGE");
+        ensure!(child.wait().await?.success(), "AGY_UNAVAILABLE");
+        // Some CLI builds write all human-readable output to stderr.
+        let bytes = if out.is_empty() { err } else { out };
+        Ok(String::from_utf8(bytes)?.trim().to_string())
+    })
+    .await?
+}
+
+fn uuid(s: &str) -> bool {
+    Uuid::parse_str(s).is_ok_and(|id| id.to_string() == s)
+}
+
+// Parse only the documented fixed columns. Never match "active" inside a title.
+pub(crate) fn active_ids(output: &str) -> Result<Vec<String>> {
+    if output.trim() == "No saved conversations found." {
+        return Ok(Vec::new());
+    }
+    let mut lines = output.lines();
+    ensure!(
+        lines.any(|l| l
+            .split_whitespace()
+            .eq(["ID", "SIZE", "MODIFIED", "STATUS", "TITLE"])),
+        "UNKNOWN_AGY_FORMAT"
+    );
+    let mut ids = Vec::new();
+    let mut seen = HashSet::new();
+    for line in lines {
+        if line.trim().is_empty() {
+            break;
+        }
+        let fields: Vec<_> = line.split_whitespace().take(7).collect();
+        ensure!(
+            fields.len() >= 5 && uuid(fields[0]) && seen.insert(fields[0]),
+            "UNKNOWN_AGY_FORMAT"
+        );
+        let status = if fields[1].parse::<f64>().is_ok()
+            && matches!(
+                fields[2],
+                "B" | "KB" | "MB" | "GB" | "TB" | "KiB" | "MiB" | "GiB" | "TiB"
+            ) {
+            5
+        } else {
+            4
+        };
+        match fields.get(status).copied() {
+            Some("active") => ids.push(fields[0].to_owned()),
+            Some("idle") => {}
+            _ => bail!("UNKNOWN_AGY_FORMAT"),
+        }
+    }
+    Ok(ids)
+}
+
+async fn check_version() -> Result<()> {
+    ensure!(
+        read(&["--version"]).await? == "1.6.2",
+        "UNSUPPORTED_VERSION"
+    );
+    Ok(())
+}
+
+pub async fn active() -> Result<Value> {
+    check_version().await?;
+    let state = read(&["server", "status"]).await?;
+    let status = state
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("Status: "))
+        .unwrap_or("");
+    let server = match status {
+        "inactive" => "inactive",
+        "running" | "active" => "running",
+        _ => "unknown",
+    };
+    let ids = active_ids(&read(&["conversations", "list", "--limit", "0"]).await?)?;
+    Ok(json!({"scope":"local_account","shared_server":server,"active_ids":ids}))
+}
+
+pub async fn join(id: Option<&str>) -> Result<()> {
+    ensure!(
+        std::io::stdin().is_terminal() && std::io::stdout().is_terminal(),
+        "TERMINAL_REQUIRED"
+    );
+    let mut client = std::process::Command::new("agy");
+    // This flag makes an absent daemon fatal instead of starting a second runtime.
+    client.arg("--server");
+    if let Some(id) = id {
+        ensure!(uuid(id), "BAD_SESSION");
+        let found = active().await?;
+        ensure!(found["shared_server"] != "inactive", "NO_SHARED_SERVER");
+        ensure!(
+            found["active_ids"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v == id),
+            "NOT_ACTIVE"
+        );
+        client.args(["--conversation", id]);
+    } else {
+        check_version().await?;
+        client.arg("agentview");
+    }
+    Err(client.exec().into())
+}

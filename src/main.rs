@@ -54,6 +54,10 @@ enum Command {
         #[arg(long, default_value = "agy")]
         agy: PathBuf,
     },
+    /// Inspect active Antigravity conversations on this account. Never grants access.
+    AgyActive,
+    /// Open an interactive client of a running Antigravity shared server in this terminal.
+    AgyJoin { conversation: Option<String> },
     /// Local public identity to verify on the owner computer.
     Identity,
     #[command(flatten)]
@@ -205,6 +209,20 @@ async fn main() -> Result<()> {
                 cli.network,
             )
             .await;
+        }
+        Command::AgyActive => {
+            ensure!(
+                cli.to.is_none() && cli.network == Network::Off && !cli.qr,
+                "LOCAL_ONLY"
+            );
+            json!({"ok":true,"data":engine::shared::active().await?})
+        }
+        Command::AgyJoin { conversation } => {
+            ensure!(
+                cli.to.is_none() && cli.network == Network::Off && !cli.qr,
+                "LOCAL_ONLY"
+            );
+            return engine::shared::join(conversation.as_deref()).await;
         }
         Command::Identity => json!({"ok":true,"data":net::secret(&state)?.public().to_string()}),
         Command::Op(op) => {

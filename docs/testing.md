@@ -22,7 +22,7 @@ host-only 运行生产模块的 Rust 测试、真实守护进程、两端 Iroh�
 
 ### 完整运行
 
-在 Python 环境安装 `aiohttp==3.13.3`。让 PATH 上的 codex 指向 0.177.4 完整发行包内的 bin/codex。共享服务需要 codex-package.json 和配套组件，单独的可执行文件即使能输出版本也可能无法启动。agy 是 1.6.2 或 1.5.30。LAB_CLAUDE 和 LAB_OLD_CLAUDE 分别指向 2.1.355 与 2.1.198 的官方 Linux 可执行文件。GitHub Runner 由 [bootstrap.sh](../ci/bootstrap.sh) 下载校验。该脚本只为一次性 Runner 准备，在本地用临时目录设置 RUNNER_TEMP、GITHUB_PATH 和 GITHUB_ENV 后也可以执行，注意把生成的环境变量应用到后续步骤。
+在 Python 环境安装 `aiohttp==3.13.3`。让 PATH 上的 codex 指向 0.177.4 完整发行包内的 bin/codex。共享服务需要 codex-package.json 和配套组件，单独的可执行文件即使能输出版本也可能无法启动。完整套件使用 agy 1.6.2。1.5.30 只支持单独验证受管 ACP。LAB_CLAUDE 和 LAB_OLD_CLAUDE 分别指向 2.1.355 与 2.1.198 的官方 Linux 可执行文件。GitHub Runner 由 [bootstrap.sh](../ci/bootstrap.sh) 下载校验。该脚本只为一次性 Runner 准备，在本地用临时目录设置 RUNNER_TEMP、GITHUB_PATH 和 GITHUB_ENV 后也可以执行，注意把生成的环境变量应用到后续步骤。
 
 ```bash
 python3 ci/admission.py --report /tmp/agent-bridge-result.json
@@ -34,12 +34,15 @@ python3 ci/admission.py --report /tmp/agent-bridge-result.json
 
 | 套件 | 检查点 | 证据来源 |
 |---|---:|---|
-| rust | 19 | 真实解析器、授权、SQLite、命令竞态、进程身份、视图、工具关联 |
+| rust | 20 | 真实解析器、授权、SQLite、命令竞态、进程身份、视图、工具关联 |
 | host | 17 | 生产二进制、真实本机 Iroh 两端、ACP 子进程夹具、重启和伪造字段拒绝 |
+| agy-shared | 3 | 真 CLI 空目录、无服务器及认证拒绝。正向参数与交互终端使用替身 |
 | agy | 2 | 真 agy ACP 握手、无凭据时创建会话被拒 |
 | codex、codex-tool、codex-interrupt | 13 | 原版交互终端、真实共享服务、模拟 Responses、回显 MCP |
 | claude、claude-tool、claude-refuse、claude-legacy、claude-redirect、claude-native | 16 | 原版终端、真实收件箱、模拟 Messages、回显 MCP、拒收和旧版 |
-| 合计 | 67 | 另外执行类型检查、格式、Clippy 与文档完整性检查 |
+| 合计 | 71 | 另外执行类型检查、格式、Clippy 与文档完整性检查 |
+
+AG09 至 AG11 单独运行 `python3 tests/shared.py`，见[共享终端验证边界](components/antigravity.md)。
 
 RED01 至 RED03 通过真实 Claude 2.1.355 检查改方向时旧请求断开、按新消息发起下一轮、权限与草稿。MOD06 对照真实 PC 切模型与 peer 文本，RC01 验证临时 API token 不能启动官方远控。用 `python3 tests/claude.py --redirect` 与 `python3 tests/claude.py --native-controls` 分别复现。官方账号的正向远控未经实测。
 

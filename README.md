@@ -8,7 +8,7 @@ Linux 电脑上的编程会话桥接服务。保持原版终端可用，在另�
 |---|---|---|
 | Codex 0.177.4 | 已驻留的本地共享 App Server | 查历史、空闲发送、忙时追加与按轮中断、随消息选择模型、工具摘要 |
 | Claude Code 2.1.355 | 已有交互会话的 inbox v1 与 JSONL | 协作消息、忙时打断并改方向、历史、最近回复模型、工具摘要。2.1.198 已验证只读。普通 peer 不可切模型或审批 |
-| Antigravity 1.5.30 / 1.6.2 | 显式启动并管理 agy acp | 握手、创建与恢复、模型选择、提交、取消、关闭。完整交互以协议夹具验证，真实 CLI 验证到登录边界 |
+| Antigravity 1.5.30 / 1.6.2 | 受管 agy acp。1.6.2 可另用本机共享客户端 | 握手、创建与恢复、模型选择、提交、取消、关闭。完整交互以协议夹具验证，真实 CLI 验证到登录边界 |
 
 ## 本机运行
 
@@ -38,6 +38,17 @@ export BRIDGE="$PWD/target/debug/agent-bridge"
 Claude Code 2.1.355 忙时可从 history 取 active_turn，再执行 `redirect SESSION TURN '停止当前推演，改为只总结风险' --id redirect-001`。它会提交新指令并可能产生新模型费用。仅想排队请用 send。需要官方手机端的模型选择器时，在原终端本人输入 `/remote-control`，使用符合条件的 Claude 账户连接官方客户端。详见 [Claude 两条路径](docs/components/claude.md)。
 
 若使用 Antigravity，先用 `probe` 验证 agy ACP，再在已正常登录的本机环境执行 `new`。可用 `new --resume NATIVE_ID` 显式恢复已停止的历史会话。不要把恢复当作连接任意已运行的 agy 终端。关闭服务会结束自己管理的 ACP 子进程，不会终止原有 Codex 或 Claude 终端。
+
+## 加入已有 Antigravity 共享服务器
+
+本机 PATH 上需要 agy 1.6.2。在对应工作目录打开第二个终端，执行以下命令。保留原终端，两个命令都不经桥接服务，也不向网络设备公开全局会话。
+
+```bash
+"$BRIDGE" agy-active
+"$BRIDGE" agy-join
+```
+
+前者列出本机账户的活动对话 ID 与共享服务状态。后者通过 `agy --server agentview` 打开原生选择器。明确知道目标在该共享服务上时可用 `agy-join 完整UUID`。只有 active 状态无法证明可共享，独立进程或 IDE 也可能持有会话。没有运行中的服务则拒绝，助手不会自动安装、登录或启动服务器。此入口只支持本机交互。实测范围见[适配说明](docs/components/antigravity.md)。
 
 ## 另一台本人设备
 

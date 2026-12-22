@@ -13,6 +13,7 @@ CASES = ROOT / "ci" / "cases.txt"
 RUN = {
     "host": ["desktop.py"],
     "agy": ["desktop.py", "--real"],
+    "agy-shared": ["shared.py"],
     "codex": ["codex.py"],
     "codex-interrupt": ["codex.py","--interrupt"],
     "codex-tool": ["codex.py","--tool"],

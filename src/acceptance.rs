@@ -23,6 +23,8 @@ fn db() -> Store {
 fn wire_unknown_writes_and_extra_fields_are_rejected() {
     for input in [
         json!({"op":"approve"}),
+        json!({"op":"agy_active"}),
+        json!({"op":"agy_join"}),
         json!({"op":"shutdown","role":"owner"}),
         json!({"op":"list","peer":"owner-local"}),
         json!({"op":"send","id":"a","session":"s","text":"hi","cmd":"echo"}),
@@ -276,4 +278,23 @@ async fn interrupt_migration_and_revocation() {
         .unwrap();
     assert!(db.begin(&granted, &op).await.is_err());
     assert!(db.get(&granted, "stop1", None).await.unwrap().is_none());
+}
+
+#[test]
+fn shared_strict_active_inventory() {
+    use crate::engine::shared::active_ids;
+    let id = "9b2a4c11-e081-4f3d-a516-2e8c4b7d1a93";
+    let saved = "0f6f107f-c720-4c9a-8e12-7d4b1f9a2c08";
+    let output = format!(
+        "Saved conversations: 2 (total 35.8 MB)\n\nID   SIZE   MODIFIED   STATUS TITLE\n{saved} 21.6 MB 2026-11-20 14:32 idle active\n{id} 14.2 MB 2026-11-27 09:15 active Fix cache miss"
+    );
+    assert_eq!(active_ids(&output).unwrap(), [id]);
+    assert!(active_ids(&output.replace(id, saved)).is_err());
+    assert!(active_ids(&output.replace("idle", "pending")).is_err());
+    assert!(active_ids(&output.replace("STATUS", "STATE")).is_err());
+    assert!(
+        active_ids("No saved conversations found.")
+            .unwrap()
+            .is_empty()
+    );
 }

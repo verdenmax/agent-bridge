@@ -14,12 +14,14 @@
 
 ## 命令清单
 
-第一列对应 CLI 命令。serve 与 identity 在客户端本地执行。其余命令的名字也是 JSON op。未指定的可选字段可省略。服务拒绝不认识的操作与字段。
+第一列对应 CLI 命令。serve、identity、agy-active 和 agy-join 在客户端本地执行。其余命令的名字也是 JSON op。未指定的可选字段可省略。服务拒绝不认识的操作与字段。
 
 | 命令 | 参数 | 可用范围及语义 |
 |---|---|---|
 | `serve` | --project，--agy 可选 | 本机启动，精确工作目录，单状态目录独占锁 |
 | `identity` | 无 | 输出本地 Iroh 公钥，未创建则生成 |
+| `agy-active` | 无 | 本机查询账户级活动 ID 和服务状态，不接受 --to。无对应 JSON 操作 |
+| `agy-join` | 完整原生 UUID 可选 | 本机在当前终端打开共享选择器或指定对话，成功后由原生交互 CLI 接管当前新终端。无 JSON 返回 |
 | `list` | 无 | 已授权活动会话摘要。空列表也可能由发现通道不可用造成 |
 | `history` | session | 最近至多 128 条可显示事件、revision、active_turn、partial。ACP 还返回 offline、stop_reason |
 | `models` | session | Codex 当前提供商的模型目录。ACP 仅当引擎返回模型列表时提供 |
