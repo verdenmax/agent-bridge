@@ -41,6 +41,8 @@ def read(text, *, baseline=False):
         suite, *cases = line.split()
         require(suite not in plan and cases and len(set(cases))==len(cases), "invalid row " + line)
         plan[suite] = set(cases)
+    ids = [case for suite in plan.values() for case in suite]
+    require(len(ids) == len(set(ids)), "test ID reused across suites")
     if baseline:
         require("rust" in plan and set(plan) <= set(RUN) | {"rust"}, "bad baseline")
     else:
@@ -60,8 +62,12 @@ def match(expected, actual):
 
 
 def self_test(plan):
+    # A previous revision may predate new suites, but never drop its registered checks.
+    old = read("rust first\ncodex before", baseline=True)
+    compare(old, {**old, "new-suite":{"extra"}})
     broken = {**plan,"codex":set()}
-    for fn,args in [(compare,(plan,broken)),(match,(["a"],[])),(match,(["a"],["a","a"])),(read,("",))]:
+    for fn,args in [(compare,(plan,broken)),(match,(["a"],[])),(match,(["a"],["a","a"])),(read,("",)),
+                    (compare,(old,{"rust":{"first"}})),(read,("rust first\ncodex before",))]:
         try:
             fn(*args)
         except ValueError:
@@ -83,6 +89,7 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--base",type=Path)
     parser.add_argument("--report",type=Path)
+    parser.add_argument("--summary",type=Path)
     parser.add_argument("--host-only",action="store_true")
     args=parser.parse_args()
     plan=read(CASES.read_text())
@@ -107,6 +114,14 @@ def main():
     if not args.host_only:
         match(plan.keys(),passed.keys())
     print("PASS", "host-only" if args.host_only else "desktop",sum(map(len,passed.values())),"checks")
+    if args.summary:
+        with args.summary.open("a") as summary:
+            mode = "Host only" if args.host_only else "Desktop"
+            print(f"## {mode} · {sum(map(len, passed.values()))} checks passed", file=summary)
+            print("\n| Suite | Checks | IDs |\n|---|---:|---|", file=summary)
+            for suite, ids in passed.items():
+                print(f"| {suite} | {len(ids)} | `{'` `'.join(ids)}` |", file=summary)
+            print("\nCLI tests use local model endpoints. Shared Antigravity login and hosted Remote Control are outside this gate.", file=summary)
     if args.report:
         args.report.write_text(json.dumps(dict(sha=os.getenv("GITHUB_SHA","local"),
             run=os.getenv("GITHUB_RUN_ID","local"),host_only=args.host_only,passed=passed),indent=2)+"\n")

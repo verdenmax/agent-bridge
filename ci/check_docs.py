@@ -73,7 +73,20 @@ def main():
         return
 
     docs = reachable_docs()
-    available = set.union(*read(CASES.read_text()).values())
+    plan = read(CASES.read_text())
+    available = set.union(*plan.values())
+    # A grouped table in the test guide must account for every suite exactly once.
+    rows = re.findall(r"^\| ([^|]+?) \| (\d+) \|", (ROOT / "docs/testing.md").read_text(), re.M)
+    suites = []
+    for group, count in rows:
+        if group == "合计":
+            require(int(count) == len(available), "wrong documented total")
+            continue
+        names = group.split("、")
+        suites.extend(names)
+        require(sum(len(plan[name]) for name in names) == int(count), f"wrong count for {group}")
+    match(plan.keys(), suites)
+    require(sum(name == "合计" for name, _ in rows) == 1, "missing or duplicate test total")
     mapped = []
     for file, guide, deps, behavior, anchors in impact():
         mapped.append(file)
