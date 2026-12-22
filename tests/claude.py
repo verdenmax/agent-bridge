@@ -139,7 +139,7 @@ async def until(pred, seconds=7):
     return False
 
 
-def read_screen():
+def read_screen(master, screen):
     try:
         data = os.read(master, 65536)
         if not data:
@@ -156,13 +156,17 @@ def read_screen():
         asyncio.get_running_loop().remove_reader(master)
 
 
-def plain():
+def plain(screen=screen):
     return re.sub(
         r"\x1b\[[?0-9;><:]*[a-zA-Z]|\x1b\][^\x07]*\x07", "", screen.decode(errors="ignore")
     )
 
 
 async def type_pc(text, submit=True):
+    await type_text(master, text, submit)
+
+
+async def type_text(master, text, submit=True):
     if text:
         os.write(master, text.encode())
         await asyncio.sleep(0.45)
@@ -396,7 +400,7 @@ async def main(experiment=exercise, handler=message):
         start_new_session=True,
     )
     os.close(slave)
-    loop.add_reader(master, read_screen)
+    loop.add_reader(master, read_screen, master, screen)
     try:
         await experiment(tui)
     finally:

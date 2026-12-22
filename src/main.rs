@@ -58,6 +58,12 @@ enum Command {
     AgyActive,
     /// Open an interactive client of a running Antigravity shared server in this terminal.
     AgyJoin { conversation: Option<String> },
+    /// Open a second local terminal for an already running Claude background session.
+    ClaudeJoin {
+        session: String,
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+    },
     /// Local public identity to verify on the owner computer.
     Identity,
     #[command(flatten)]
@@ -67,6 +73,16 @@ fn dir(var: &str, default: &str) -> PathBuf {
     env::var_os(var)
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(env::var_os("HOME").expect("HOME")).join(default))
+}
+fn project_config(project: PathBuf, agy: PathBuf) -> Result<Config> {
+    let project = project.canonicalize()?;
+    ensure!(project.is_dir(), "BAD_PROJECT");
+    Ok(Config {
+        project,
+        agy,
+        codex: dir("CODEX_HOME", ".codex"),
+        claude: dir("CLAUDE_CONFIG_DIR", ".claude"),
+    })
 }
 fn secure_dir(dir: &Path) -> Result<()> {
     fs::DirBuilder::new()
@@ -196,19 +212,15 @@ async fn main() -> Result<()> {
     secure_dir(&state)?;
     let r = match cli.command {
         Command::Serve { project, agy } => {
-            let project = project.canonicalize()?;
-            ensure!(project.is_dir(), "BAD_PROJECT");
-            return serve(
-                &state,
-                Config {
-                    project,
-                    agy,
-                    codex: dir("CODEX_HOME", ".codex"),
-                    claude: dir("CLAUDE_CONFIG_DIR", ".claude"),
-                },
-                cli.network,
-            )
-            .await;
+            return serve(&state, project_config(project, agy)?, cli.network).await;
+        }
+        Command::ClaudeJoin { session, project } => {
+            ensure!(
+                cli.to.is_none() && cli.network == Network::Off && !cli.qr,
+                "LOCAL_ONLY"
+            );
+            let cfg = project_config(project, "agy".into())?;
+            return engine::claude::join(&cfg, &session).await;
         }
         Command::AgyActive => {
             ensure!(

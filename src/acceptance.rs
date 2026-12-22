@@ -25,6 +25,7 @@ fn wire_unknown_writes_and_extra_fields_are_rejected() {
         json!({"op":"approve"}),
         json!({"op":"agy_active"}),
         json!({"op":"agy_join"}),
+        json!({"op":"claude_join"}),
         json!({"op":"shutdown","role":"owner"}),
         json!({"op":"list","peer":"owner-local"}),
         json!({"op":"send","id":"a","session":"s","text":"hi","cmd":"echo"}),

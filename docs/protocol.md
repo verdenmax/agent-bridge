@@ -14,13 +14,14 @@
 
 ## 命令清单
 
-第一列对应 CLI 命令。serve、identity、agy-active 和 agy-join 在客户端本地执行。其余命令的名字也是 JSON op。未指定的可选字段可省略。服务拒绝不认识的操作与字段。
+第一列对应 CLI 命令。serve、identity、agy-active、agy-join 和 claude-join 在客户端本地执行。其余命令的名字也是 JSON op。未指定的可选字段可省略。服务拒绝不认识的操作与字段。
 
 | 命令 | 参数 | 可用范围及语义 |
 |---|---|---|
 | `serve` | --project，--agy 可选 | 本机启动，精确工作目录，单状态目录独占锁 |
 | `identity` | 无 | 输出本地 Iroh 公钥，未创建则生成 |
 | `agy-active` | 无 | 本机查询账户级活动 ID 和服务状态，不接受 --to。无对应 JSON 操作 |
+| `claude-join` | session，--project 可选，默认当前目录 | 本机 TTY 使用 list 的运行绑定加入已有后台 Claude。成功后进入原生界面，不返回 JSON |
 | `agy-join` | 完整原生 UUID 可选 | 本机在当前终端打开共享选择器或指定对话，成功后由原生交互 CLI 接管当前新终端。无 JSON 返回 |
 | `list` | 无 | 已授权活动会话摘要。空列表也可能由发现通道不可用造成 |
 | `history` | session | 最近至多 128 条可显示事件、revision、active_turn、partial。ACP 还返回 offline、stop_reason |
@@ -54,6 +55,6 @@
 
 ## 展示与操作
 
-`actions` 是当前可显示动作。`send_peer` 使用 send 操作且不能指定 model。`send_with_model` 需要在 send 中带 model。`models` 仅表示可以读取目录。`steer` 和 `interrupt` 使用 history.active_turn。后者仅表示停止本轮，不关闭进程。Codex 请求受理后核对 last_turn.id 与 last_turn.status=interrupted。ACP 提交后看 stop_reason。较新的轮次可能覆盖最新状态，不能把后续轮次的结束当作旧轮次的证据。最终决定以派发时权限和目标状态为准。
+`actions` 是当前可显示动作。`claude_join` 只在本机列表标记后台候选项，加入时检查客户端版本和实时任务。普通前台返回 NOT_BACKGROUND，失效返回 STALE_BINDING。无对应网络 op。`send_peer` 使用 send 操作且不能指定 model。`send_with_model` 需要在 send 中带 model。`models` 仅表示可以读取目录。`steer` 和 `interrupt` 使用 history.active_turn。后者仅表示停止本轮，不关闭进程。Codex 请求受理后核对 last_turn.id 与 last_turn.status=interrupted。ACP 提交后看 stop_reason。较新的轮次可能覆盖最新状态，不能把后续轮次的结束当作旧轮次的证据。最终决定以派发时权限和目标状态为准。
 
 历史事件的 kind 为 text 或 tool。工具展示仅包含可用 ID、名称和状态。工具的原始参数、输出以及审批控制不作为通用操作开放。Claude 的 peer 事件含用于对账的 marker。当前 revision 只反映 events、active_turn 和 partial，Codex 另查 last_turn，Claude 另查 last_model 和 active_turn，读取 ACP 时还要比较 stop_reason、offline。不要用 revision 充当授权凭据或连续游标。

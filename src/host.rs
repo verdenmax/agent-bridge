@@ -47,7 +47,7 @@ impl Host {
             out.retain(|s| &s.session == key);
             for item in &mut out {
                 item.actions.retain(|s| {
-                    *s != "cancel"
+                    !matches!(*s, "cancel" | "claude_join")
                         && (!matches!(*s, "interrupt" | "redirect") || a.interrupt)
                         && (a.write || matches!(*s, "history" | "models"))
                 });

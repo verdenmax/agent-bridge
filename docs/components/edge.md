@@ -8,13 +8,14 @@
 |---|---|---|---|
 | [本机服务](../../src/main.rs) | `serve` 读 owner.sock 的一行 JSON | 私有目录与 Unix 对端 UID | 直接处理 address 和 shutdown，其余经 Host |
 | [网络服务](../../src/net.rs) | `listen` 读一个双向流至 FIN | 握手得到的 remote_id | 仅转交 Host，身份字段不能由请求覆盖 |
+| 本机 Claude 后台加入 | `claude-join` 在本地客户端解析，复核进程后替换自身 | 本机 TTY 与已验证后台目标 | 不入 Op，不开放给 Unix 或网络请求 |
 | [公共操作](../../src/wire.rs) | `decode` 和 `Op::validate` | 枚举、字段和长度 | 校验语法。是否授权由 [调度与账本](runtime.md) 决定 |
 
 本机并发上限 64，网络上限 32。任意一端都可能在回包之前断开。主机处理的限时与请求写入引擎的限时彼此独立。客户端需要保存命令 ID。网络返回仅放行短的大写错误码，其他内部错误归为 UNAVAILABLE。协议损坏或超限时还可能直接断流。
 
 ## 绑定与信息流
 
-- `wire::identity` 组合系统启动标识、PID、进程启动时间，`binding` 再结合原生 ID。Claude 还包含收件箱路径，受管 ACP 使用独立随机实例。进程重启后即使沿用原生会话名，也要重新发现并核对授权。
+- `wire::identity` 组合系统启动标识、PID、进程启动时间，`binding` 再结合原生 ID。Claude 还包含收件箱路径，后台额外包含 jobId，受管 ACP 使用独立随机实例。进程重启后即使沿用原生会话名，也要重新发现并核对授权。
 - `Info.actions` 是实例能力，Host 按授权裁剪。操作执行时必须单独校验。读取模型或历史时不能信任客户端曾看见某个按钮。
 - `snapshot` 的 revision 只覆盖可见事件、活动轮次和 partial。工具摘要、文本截断和状态变化见 [模型与工具链路](../flows/model-tool.md)。公开分享需要另外生成可见内容和游标。
 

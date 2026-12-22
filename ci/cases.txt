@@ -6,6 +6,8 @@ codex ENG01/codex ENG02/codex ENG03/codex CX01 CX02 MOD02 MOD03 SEND01/codex SEN
 codex-tool TOOL09/codex
 codex-interrupt INT01/codex INT02/codex INT03/codex
 claude ENG01/claude ENG02/claude ENG03/claude CC01 CC02 MOD05 SEND01/claude SEND02/claude
+claude-background BG01/claude BG02/claude BG03/claude BG04/claude
+claude-migrate BG05/claude BG06/claude
 claude-sdk SDK01/claude SDK02/claude
 claude-redirect RED01/claude RED02/claude RED03/claude
 claude-native MOD06/claude RC01/claude

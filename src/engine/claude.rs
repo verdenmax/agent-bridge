@@ -20,7 +20,10 @@ struct Session {
     pid: u32,
     socket: PathBuf,
     id: String,
+    job: Option<String>,
 }
+const VERIFIED: &str = "2.1.355";
+
 fn file(path: &Path) -> Result<fs::File> {
     let f = fs::OpenOptions::new()
         .read(true)
@@ -39,16 +42,31 @@ fn parse(cfg: &Config, p: &Path) -> Result<Session> {
         .parse::<u32>()?;
     let v: Value = serde_json::from_reader(file(p)?.take(262144))?;
     ensure!(
-        same_dir(&v["cwd"], &cfg.project) && v["kind"] == "interactive" && v["pid"] == pid,
+        same_dir(&v["cwd"], &cfg.project) && v["pid"] == pid,
         "IGNORE"
     );
+    let job = match v["kind"].as_str() {
+        Some("interactive") => None,
+        Some("bg") if v["version"] == VERIFIED && v["entrypoint"] == "cli" => {
+            let key = v["jobId"].as_str().context("NO_JOB")?;
+            ensure!(
+                key.len() == 8
+                    && key
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f')),
+                "BAD_JOB"
+            );
+            Some(key.to_owned())
+        }
+        _ => bail!("IGNORE"),
+    };
     let start = process(pid)?;
     ensure!(v["procStart"] == start, "STALE_BINDING");
     let id = v["sessionId"].as_str().context("NO_SESSION")?.to_string();
     Uuid::parse_str(&id)?;
     let socket = PathBuf::from(v["messagingSocketPath"].as_str().unwrap_or_default());
     let writable = v["peerProtocol"] == 1
-        && v["version"] == "2.1.355"
+        && v["version"] == VERIFIED
         && socket.is_absolute()
         && socket.file_name().and_then(|s| s.to_str()) == Some(&format!("{pid}.sock"))
         && socket
@@ -74,9 +92,14 @@ fn parse(cfg: &Config, p: &Path) -> Result<Session> {
     if writable {
         ops.push("send_peer")
     }
+    let mut instance = format!("{}:{}", identity(pid)?, socket.display());
+    if let Some(key) = &job {
+        instance.push_str(&format!(":bg:{key}"));
+        ops.push("claude_join");
+    }
     let info = Info::new(
         "claude",
-        &format!("{}:{}", identity(pid)?, socket.display()),
+        &instance,
         &id,
         ops,
         v["status"].as_str().unwrap_or("unknown"),
@@ -87,6 +110,7 @@ fn parse(cfg: &Config, p: &Path) -> Result<Session> {
         pid,
         socket,
         id,
+        job,
     })
 }
 fn scan(cfg: &Config) -> Result<Vec<Session>> {
@@ -116,6 +140,62 @@ async fn target(cfg: &Config, session: &str) -> Result<Session> {
     })
     .await?
 }
+// Never carry a terminal over the wire. This command replaces the local owner client.
+pub async fn join(cfg: &Config, session: &str) -> Result<()> {
+    use std::{io::IsTerminal, os::unix::process::CommandExt, process::Stdio};
+    use tokio::io::AsyncReadExt;
+
+    async fn probe(cfg: &Config, args: &[&str]) -> Result<Vec<u8>> {
+        timeout(Duration::from_secs(8), async {
+            let mut child = tokio::process::Command::new("claude")
+                .args(args)
+                .current_dir(&cfg.project)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .kill_on_drop(true)
+                .spawn()?;
+            let mut out = vec![];
+            let mut stdout = child.stdout.take().context("NO_OUTPUT")?.take(4_194_305);
+            stdout.read_to_end(&mut out).await?;
+            ensure!(out.len() <= 4_194_304, "CLAUDE_OUTPUT_TOO_LARGE");
+            ensure!(child.wait().await?.success(), "CLAUDE_UNAVAILABLE");
+            Ok(out)
+        })
+        .await?
+    }
+
+    ensure!(
+        std::io::stdin().is_terminal() && std::io::stdout().is_terminal(),
+        "TERMINAL_REQUIRED"
+    );
+    let s = target(cfg, session).await?;
+    let job = s.job.context("NOT_BACKGROUND")?;
+    let version = probe(cfg, &["--version"]).await?;
+    ensure!(
+        std::str::from_utf8(&version)?.trim() == format!("{VERIFIED} (Claude Code)"),
+        "UNSUPPORTED_VERSION"
+    );
+    let rows: Vec<Value> = serde_json::from_slice(&probe(cfg, &["agents", "--json"]).await?)?;
+    let mut matches = rows.iter().filter(|r| r["id"] == job);
+    let row = matches.next().context("STALE_BINDING")?;
+    ensure!(
+        matches.next().is_none()
+            && row["kind"] == "background"
+            && row["pid"] == s.pid
+            && row["sessionId"] == s.id
+            && same_dir(&row["cwd"], &cfg.project),
+        "STALE_BINDING"
+    );
+    // Native attach can restart a stopped job. Recheck as late as possible.
+    target(cfg, session).await?;
+    Err(std::process::Command::new("claude")
+        .current_dir(&cfg.project)
+        .args(["attach", &job])
+        .exec()
+        .into())
+}
+
 fn record(v: &Value, rows: &mut Vec<Value>) {
     let role = match v["type"].as_str() {
         Some("user") => "user",

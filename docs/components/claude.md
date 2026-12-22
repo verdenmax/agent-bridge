@@ -6,7 +6,7 @@
 
 读取与发送使用不同路径，发言身份为 Agent Bridge 协作方。历史可见不保证能发言。当前 peer 通道不提供模型切换、无后续消息的纯停止或工具审批。
 
-1. `scan → parse` 只选相同目录的交互进程。登记文件名中的 PID、记录内 PID、进程启动时间、会话 UUID 都需要对应。已验证版本和 peerProtocol、socket 类型与归属决定是否展示 send_peer。
+1. `scan → parse` 只选同目录的前台交互进程与已验证版本的 CLI 后台进程。登记文件名中的 PID、记录内 PID、进程启动时间、会话 UUID 都需要对应。已验证版本和 peerProtocol、socket 类型与归属决定是否展示 send_peer。
 2. `target → send` 每次重新定位运行绑定，再核对收件箱目录权限、已连接对端 UID 和 PID。send 使用 next，redirect 使用 now。临时回执 socket 随本次操作释放。
 3. `read_history → record` 在 projects 下按 UUID 寻找唯一文件，校验会话 ID，只解析带完整换行的记录。先读 origin.kind=peer，再过滤其他 isMeta 行。若倒置顺序，会把真正的远端发言隐藏。
 4. `seen → Host::lookup` 将本次 marker 与历史中的 origin.msg_id 关联。回执与历史都没有足够证据时保留 unknown。原生历史晚到可在 status 查询时修正。
@@ -22,6 +22,15 @@
 机主可在同一个已运行的交互终端执行 `/remote-control`，使用 [Anthropic 官方通道](https://code.claude.com/docs/en/remote-control) 的会话链接或二维码连接网页或 Claude App。需要符合条件的 claude.ai 登录与组织权限，使用自定义模型网关或 API token 的实验环境无法连接。模型选择器要求 Claude Code 2.1.238 或更高。官方连接独立授权，撤销 Iroh 不会断开它。不要将官方会话链接或凭据复制进设备授权和日志。
 
 本项目没有代理 Anthropic 的控制连接。peer 发出的 `/model sonnet` 是普通协作文本，不能用作模型切换。真实测试对比本机用户确认 `/model` 前后的模型请求。history.last_model 仅从可见范围内的 assistant 原生记录提取，过滤合成消息。它能反映已用模型，不能预言下一轮，也不证明官方远端认证成功。SDK 的 setModel 和 interrupt 只应在持有相应 Query 的会话使用，不能用 resume 冒充操作原进程。
+
+## 已在后台运行的会话
+
+在 [Agent view](https://code.claude.com/docs/en/agent-view) 管理的后台会话上，机主可以从另一个终端加入。在真实终端的 [BG01 至 BG06](../../tests/claude_background.py) 中，第二端切到 Sonnet 后，第一端的下一轮实际发给 Sonnet。第二端按 Esc 关闭了进行中的模型请求，未发送新消息。随后第二端 Ctrl+Z 断开，第一端仍可提交未发送的草稿，后台进程与 UUID 保持不变。**两端实时共享草稿**，不能将全终端加入当作受限写入。
+
+1. 本机 `list` 显示 `claude_join` 候选，运行绑定额外包含原生 jobId。前台与后台共享 history、send_peer 和忙时 redirect 的校验。远端没有终端入口。
+2. 在新终端调用 `claude-join SESSION --project PATH`，使用相同的 CLAUDE_CONFIG_DIR。先重新解析目标，核对 PATH 上的客户端版本和 `claude agents --json` 活动清单。只接受唯一的八位小写十六进制任务号并比对 PID、目录、UUID 和类型。再次核对运行绑定后用 `claude attach` 替换本机客户端，禁止按名字模糊寻找。
+3. 官方 attach 可能重新启动已停止的后台任务。已知过期的绑定直接拒绝。最后一次查询与原生加入无法原子完成，原生监督进程也可能恢复无响应的任务。此入口无法承诺任何竞态下都保留进程，因此仅供机主明确调用。进程变更后要重新发现和授权。
+4. 普通前台即使出现在 agents 列表，实测用其 UUID 直接 attach 也失败。由用户主动输入 `/bg` 后原终端进程退出，测试版本新建了后台 PID 与 UUID，下一轮保留原对话上下文。旧授权看不到新实例。不要自动执行迁移，原生迁移可能打断运行中的工具。
 
 ## SDK 的连接范围
 
@@ -40,4 +49,4 @@
 | 发送后缺少本人消息 | 角色应为 peer。检查 marker、半行、最近窗口和 partial | 按文字相等猜测已经送达 |
 | 旧会话突然不可用 | PID、启动时间、UUID 和 socket 是否变化 | 只按路径复用旧授权 |
 
-版本升级要同时跑正常、工具、拒收、旧版、打断、原生控制和 SDK 隔离七组。历史最多从文件尾读取 4 MiB，视图还会裁剪到最近 128 条事件。超出窗口的旧 marker 可能始终无法对账。关联 [账本](runtime.md) 和 [工具视图](../flows/model-tool.md)。
+版本升级要同时跑正常、工具、拒收、旧版、打断、原生控制、SDK 隔离、后台加入和用户迁移九组。历史最多从文件尾读取 4 MiB，视图还会裁剪到最近 128 条事件。超出窗口的旧 marker 可能始终无法对账。关联 [账本](runtime.md) 和 [工具视图](../flows/model-tool.md)。

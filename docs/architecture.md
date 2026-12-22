@@ -18,7 +18,8 @@ flowchart TD
   Q --> D["SQLite grant + command 事务"]
   D -->|首次获得派发资格| E["按绑定选择一条通道"]
   E --> C["Codex 共享 App Server"]
-  E --> P["Claude 本机 peer 收件箱"]
+  E --> P["Claude 前台或后台的本机 peer 收件箱"]
+  L -->|仅机主新终端| B["原生 claude attach，已有后台任务"]
   E --> A["受管 agy acp 子进程"]
   C --> R
   P --> R
@@ -56,7 +57,7 @@ flowchart TD
 
 ### [Claude Code](components/claude.md)
 
-读取指定配置目录的 sessions 登记，核对交互类型、工作目录、启动时刻、UUID 和收件箱进程。写路径仅支持已验证的 Linux peer v1。用随机消息 ID 与会话内 origin.msg_id 关联。peer 消息可能有 isMeta 标记，因此先识别 peer，再过滤其他内部记录。明确拒收不会切换到备用路径。普通投递 next 和忙时改方向 now 由不同的操作选择，详见[协作、证据与官方控制](components/claude.md)。
+读取指定配置目录的 sessions 登记，核对前台交互或后台类型、工作目录、启动时刻、UUID 和收件箱进程。设备写路径仅支持已验证的 Linux peer v1。后台另有仅限机主本地的原生 join 路径，共享输入框，不进入设备协议。历史恢复或 /bg 迁移不能沿用原授权。用随机消息 ID 与会话内 origin.msg_id 关联。peer 消息可能有 isMeta 标记，因此先识别 peer，再过滤其他内部记录。明确拒收不会切换到备用路径。普通投递 next 和忙时改方向 now 由不同的操作选择，详见[协作、证据与官方控制](components/claude.md)。
 
 历史按 UUID 在 projects 下寻找唯一记录，读取最后 4 MiB 且只解析完整行。半行和解析缺口用 partial 提示。每次按需重读，不持续追踪旧文件描述符。超大历史早期消息可能超出对账窗口。
 

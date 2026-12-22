@@ -7,7 +7,7 @@ Linux 电脑上的编程会话桥接服务。保持原版终端可用，在另�
 | 引擎 | 接入方式 | 可用范围 |
 |---|---|---|
 | Codex 0.177.4 | 已驻留的本地共享 App Server | 查历史、空闲发送、忙时追加与按轮中断、随消息选择模型、工具摘要 |
-| Claude Code 2.1.355 | 已有交互会话的 inbox v1 与 JSONL | 协作消息、忙时打断并改方向、历史、最近回复模型、工具摘要。2.1.198 已验证只读。普通 peer 不可切模型或审批 |
+| Claude Code 2.1.355 | 前台与后台的 inbox v1、JSONL，后台另可本机 attach | 协作消息、忙时打断并改方向、历史、最近回复模型、工具摘要。2.1.198 已验证只读。普通 peer 不可切模型或审批 |
 | Antigravity 1.5.30 / 1.6.2 | 受管 agy acp。1.6.2 可另用本机共享客户端 | 握手、创建与恢复、模型选择、提交、取消、关闭。完整交互以协议夹具验证，真实 CLI 验证到登录边界 |
 
 ## 本机运行
@@ -35,7 +35,11 @@ export BRIDGE="$PWD/target/debug/agent-bridge"
 
 要停止已观察到的一轮，先用 history 读取 active_turn，再运行 `interrupt SESSION TURN --id stop-001`。Codex 以 last_turn.status=interrupted 为结束证据，受管 ACP 查看 stop_reason。过期的轮次直接拒绝。中断不保证已启动的外部任务被撤回。
 
-Claude Code 2.1.355 忙时可从 history 取 active_turn，再执行 `redirect SESSION TURN '停止当前推演，改为只总结风险' --id redirect-001`。它会提交新指令并可能产生新模型费用。仅想排队请用 send。需要官方手机端的模型选择器时，在原终端本人输入 `/remote-control`，使用符合条件的 Claude 账户连接官方客户端。详见 [Claude 两条路径](docs/components/claude.md)。
+Claude Code 2.1.355 忙时可从 history 取 active_turn，再执行 `redirect SESSION TURN '停止当前推演，改为只总结风险' --id redirect-001`。它会提交新指令并可能产生新模型费用。仅想排队请用 send。需要官方手机端的模型选择器时，在原终端本人输入 `/remote-control`，使用符合条件的 Claude 账户连接官方客户端。详见 [Claude 通道与边界](docs/components/claude.md)。
+
+若 `list` 中本机 Claude 会话带 `claude_join`，机主可在另一终端运行 `"$BRIDGE" claude-join SESSION --project "$PROJECT"`。要求 PATH 中的 claude 为 2.1.355，且 CLAUDE_CONFIG_DIR 与原进程一致。此命令只打开已经在运行的官方后台任务，按 Ctrl+Z 脱离。两个终端共用草稿、模型和操作权限，需协调输入。手机通过 Iroh 仍只能执行获准的结构化操作。
+
+普通前台可以直接收 peer 消息。需要多终端时可由机主自行执行 `/bg`，本次实验中原 CLI 退出且后台进程与会话 ID 都发生变化，需要重新 list 与 grant。Bridge 不自动迁移。SDK 的 resume 也会启动独立进程。
 
 若使用 Antigravity，先用 `probe` 验证 agy ACP，再在已正常登录的本机环境执行 `new`。可用 `new --resume NATIVE_ID` 显式恢复已停止的历史会话。不要把恢复当作连接任意已运行的 agy 终端。关闭服务会结束自己管理的 ACP 子进程，不会终止原有 Codex 或 Claude 终端。
 

@@ -41,9 +41,12 @@ python3 ci/admission.py --report /tmp/agent-bridge-result.json
 | codex、codex-tool、codex-interrupt | 13 | 原版交互终端、真实共享服务、模拟 Responses、回显 MCP |
 | claude、claude-tool、claude-refuse、claude-legacy、claude-redirect、claude-native | 16 | 原版终端、真实收件箱、模拟 Messages、回显 MCP、拒收和旧版 |
 | claude-sdk | 2 | 真实 SDK 恢复历史、两个进程独立切模型与中断、原草稿保留 |
-| 合计 | 73 | 另外执行类型检查、格式、Clippy 与文档完整性检查 |
+| claude-background、claude-migrate | 6 | 后台会话与两个真实 attach 终端、原生迁移、Iroh 写入及隔离 |
+| 合计 | 79 | 另外执行类型检查、格式、Clippy 与文档完整性检查 |
 
 AG09 至 AG11 单独运行 `python3 tests/shared.py`，见[共享终端验证边界](components/antigravity.md)。
+
+用 `python3 tests/claude_background.py` 复现 BG01 至 BG04。先启动普通终端、独立后台任务与第一端，再启动 Bridge。覆盖普通前台和过期绑定拒绝、只向后台目标投递、第二端选模型影响第一端、共享草稿、Esc 停止与第二端脱离。附加 `--migrate` 复现 BG05 和 BG06。主动执行 /bg 后须重新授权，随后验证新目标上忙时改方向的实际请求。两个场景均在独立配置目录创建、关闭自己的临时后台服务。
 
 用 `python3 tests/claude_controls.py` 复现 SDK01 和 SDK02。一个前台终端与一个禁用持久化的 SDK Query 同时请求回环模型，以连接关闭和下一轮请求为判据。
 
