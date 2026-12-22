@@ -146,7 +146,23 @@ impl Host {
         let a = self.db.access(peer).await?;
         ensure!(a.permits(&op), "DENIED");
         let v = match &op {
-            Op::List => json!(self.list(&a).await?),
+            Op::List => {
+                let mut rows = vec![];
+                for item in self.list(&a).await? {
+                    let mut row = json!(item);
+                    if a.decide {
+                        let n = self.decisions.count(&item.session).await;
+                        if n > 0 {
+                            row["pending_count"] = json!(n);
+                        }
+                    }
+                    if a.workspace && a.session.is_some() {
+                        row["workspace"] = json!(true);
+                    }
+                    rows.push(row);
+                }
+                Value::Array(rows)
+            }
             Op::Catalog => self.catalog(&a).await?,
             Op::Configure { .. } => {
                 let catalog = self.catalog(&a).await?;

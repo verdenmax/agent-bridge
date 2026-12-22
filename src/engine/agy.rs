@@ -143,7 +143,11 @@ impl View {
                         && role == "assistant"
                         && last["role"] == role
                     {
-                        let old = last["text"].as_str().unwrap_or_default();
+                        let old = last
+                            .get("_text")
+                            .unwrap_or(&last["text"])
+                            .as_str()
+                            .unwrap_or_default();
                         *last = text_event(role, &format!("{old}{t}"));
                     } else {
                         push(&mut self.events, text_event(role, t))

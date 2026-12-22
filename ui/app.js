@@ -108,7 +108,7 @@ function renderList(){
     const title=names[r.engine]||r.engine, desc=previews.get(r.session)||"#"+short(r.session);
     if(![title,r.session,desc].join(" ").toLowerCase().includes(term))continue;
     const b=el("button",null,"entry"+(r.session===current?.session?" selected":""));
-    const d=el("div");d.append(el("b",title),el("small",desc));
+    const d=el("div");d.append(el("b",title),el("small",(r.pending_count?"待处理 · ":"")+desc));
     b.append(badge(r.engine),d,el("i",null,"dot "+(r.state==="offline"?"off":/active|busy/.test(r.state)?"busy":"")));
     b.title="#"+short(r.session)+" · "+desc;
     b.onclick=()=>select(r);items.push(b);
@@ -120,6 +120,57 @@ function header(){
   if(!current){$("heading").textContent="工作区";return;}
   const d=el("div");d.append(el("b",names[current.engine]),el("small",current.title||snapshot?.name||"#"+short(current.session)));
   $("heading").append(badge(current.engine),d);
+}
+// A deliberately small block renderer. Tool and model content never become HTML.
+function inline(node,text){
+  for(const part of text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/g)){
+    if(part.length>1&&part.startsWith("`")&&part.endsWith("`"))node.append(el("code",part.slice(1,-1)));
+    else if(part.length>3&&part.startsWith("**")&&part.endsWith("**"))node.append(el("strong",part.slice(2,-2)));
+    else node.append(part);
+  }
+}
+function renderResponse(node,text){
+  const lines=text.split("\n"),cells=line=>line.trim().replace(/^\||\|$/g,"").split("|").map(s=>s.trim());
+  for(let i=0;i<lines.length;i++){
+    const line=lines[i],heading=line.match(/^(#{1,5})\s+(.+)/);
+    if(line.startsWith("```")){
+      const language=line.slice(3).trim(),code=[];
+      while(++i<lines.length&&!lines[i].startsWith("```"))code.push(lines[i]);
+      const block=el("div",null,"snippet"),bar=el("div",language||"代码");
+      if(navigator.clipboard?.writeText){
+        const copy=button("复制","quiet",async()=>{
+          await navigator.clipboard.writeText(code.join("\n"));copy.textContent="已复制";
+        });
+        bar.append(copy);
+      }
+      block.append(bar,el("pre",code.join("\n")));node.append(block);continue;
+    }
+    if(line.includes("|")&&lines[i+1]?.includes("|")&&cells(lines[i+1]).every(s=>/^:?-{2,}:?$/.test(s))){
+      const wrap=el("div",null,"markdownTable"),table=el("table");
+      const add=(line,tag)=>{
+        const row=el("tr");
+        for(const s of cells(line)){const cell=el(tag);inline(cell,s);row.append(cell);}
+        table.append(row);
+      };
+      add(line,"th");i++;
+      while(lines[i+1]?.includes("|"))add(lines[++i],"td");
+      wrap.append(table);node.append(wrap);continue;
+    }
+    if(heading){
+      const title=el(heading[1].length<3?"h3":"h4");inline(title,heading[2]);node.append(title);continue;
+    }
+    if(/^\s*[-*] /.test(line)){
+      const list=el("ul");
+      do{const li=el("li");inline(li,lines[i].replace(/^\s*[-*] /,""));list.append(li);}
+      while(/^\s*[-*] /.test(lines[i+1])&&++i);
+      node.append(list);continue;
+    }
+    if(line.startsWith("> ")){
+      const quote=el("blockquote");inline(quote,line.slice(2));node.append(quote);continue;
+    }
+    inline(node,line);
+    if(i+1<lines.length)node.append("\n");
+  }
 }
 function draw(view){
   const events=view.events;
@@ -145,11 +196,8 @@ function draw(view){
     const wrap=el("div",null,"copy");
     const label=agent?names[current.engine]:e.role==="peer"?"协作消息":"用户";
     const bubble=el("div",null,"bubble");
-    // Treat every agent, tool and user string as text. No raw HTML or clickable links.
-    (e.text||"").split("```").forEach((part,i)=>{
-      if(i%2) bubble.append(el("pre",part.trim()));
-      else part.split("`").forEach((s,j)=>bubble.append(j%2?el("code",s):s));
-    });
+    if(agent)renderResponse(bubble,e.text||"");
+    else bubble.textContent=e.text||"";
     if(e.truncated)bubble.append(el("small"," … 已截断"));
     wrap.append(el("div",label,"who"),bubble);row.append(wrap);out.push(row);
   }
@@ -179,6 +227,7 @@ function controls(){
   $("modelWrap").hidden=!has("send_with_model")||active||$("model").options.length<2;
   $("effort").hidden=$("modelWrap").hidden||$("effort").options.length<2;
   if(snapshot?.pending?.length)status("待处理","busy");
+  else if(ready&&has("detach"))status(active?"处理中 · 已订阅":"已订阅","busy");
   $("hint").textContent=has("send_peer")?(active?"发送将排队":"协作消息"):(active&&has("steer")?"追加指令":snapshot?.last_model||"");
   receipt();
 }
@@ -255,8 +304,15 @@ async function refresh(){
     if(c!==cycle)return;
     online=true;roster=list;
     const next=list.find(r=>r.session===current?.session);
+    if(mobile&&catalog?.workspace&&list.length&&!list[0].workspace){
+      dismiss();$("dialogBody").replaceChildren();catalog=null;$("create").hidden=true;
+      drafts.clear();previews.clear();attempts.clear();select(list[0]);
+    }
+    const waiting=list.reduce((n,row)=>n+(row.pending_count||0),0);
+    $("switcher").classList.toggle("waiting",!!waiting);
+    document.title=(waiting?"("+waiting+") ":"")+"Agent Bridge";
     if(current?.state==="history"){
-      if(mobile&&!list.some(r=>r.session===previous)&&!(await loadCatalog()).workspace){dismiss();select(null);return;}
+      if(mobile&&!list.length&&!(await loadCatalog()).workspace){dismiss();select(null);return;}
       renderList();controls();return;
     }
     if(!next && (current||list.length)) select(current?null:list[0]);
@@ -301,6 +357,7 @@ async function submit(op){
   }
   if(op==="send" && /^\/(compact|review|rename|model|status|new|history|resume|help|observe|detach)(?: |$)/.test(text.trim())){
     const [name,...words]=text.trim().slice(1).split(" ");
+    if(["new","history","resume","help","status"].includes(name)){$("text").value="";resize();}
     if(name==="new")return taskDialog();
     if(["history","resume"].includes(name))return library();
     if(name==="model" && !$("modelWrap").hidden){$("text").value="";resize();$("model").focus();$("model").showPicker?.();return;}
@@ -399,7 +456,7 @@ function landing(error=""){
   ++version;++cycle;++pairGeneration;
   if($("modal").open)dismiss();
   target=null;current=null;online=false;snapshot=null;roster=[];lastList="";
-  catalog=null;previous=null;decisions([]);$("dialogBody").replaceChildren();$("archiveBar").replaceChildren();
+  document.title="Agent Bridge";catalog=null;previous=null;decisions([]);$("dialogBody").replaceChildren();$("archiveBar").replaceChildren();
   drafts.clear();previews.clear();attempts.clear();
   $("text").value="";$("messages").replaceChildren();$("roster").replaceChildren();
   $("shell").hidden=true;$("welcome").hidden=false;$("digits").hidden=true;
@@ -561,7 +618,7 @@ async function workspaceMenu(){
       if(data.write)buttons.push(button("默认设置","quiet wide",()=>taskDialog(true)));
     }else top.textContent="仅限已配对会话。可在电脑的「已配对设备」中开启工作区。";
     $("dialogBody").replaceChildren(top,...buttons,el("p","当前会话 · "+roster.length),
-      ...roster.map(r=>button(names[r.engine]+" · "+(previews.get(r.session)||short(r.session)),"entry",()=>{dismiss();select(r);})));
+      ...roster.map(r=>button((r.pending_count?"待处理 · ":"")+names[r.engine]+" · "+(previews.get(r.session)||short(r.session)),"entry",()=>{dismiss();select(r);})));
   }catch(err){top.textContent=failure(err);}
 }
 async function library(){
@@ -669,6 +726,8 @@ function decisions(items){
       if(q.reason)body.append(el("p",q.reason));
       const details={...q};for(const k of ["request","kind","title","reason"])delete details[k];
       body.append(el("pre",JSON.stringify(details,null,2)));
+      const related=q.item?snapshot?.events.find(e=>e.kind==="tool"&&e.id===q.item):null;
+      if(related)body.append(toolCard(related,true));
     }
     const alert=el("div","","problem");
     const reply=async decision=>{
@@ -700,7 +759,7 @@ function commandMenu(chosen,arg=""){
     const [name,hint]=commands[chosen], input=el("input");input.value=arg;input.maxLength=500;input.className="rename";
     modal(name,el("p",hint),...(chosen==="rename"?[input]:[]),button("确认","primary wide",async()=>{
       const res=await rpc("control",{session,id:nonce(),command:chosen,argument:chosen==="rename"?input.value.trim():undefined});
-      if(res.state!=="accepted")throw Error(res.detail||res.state);
+      if(!["accepted","submitted"].includes(res.state))throw Error(res.detail||res.state);
       dismiss();if(current?.session===session&&$("text").value.startsWith("/"+chosen))$("text").value="";
       await refresh();
     }));

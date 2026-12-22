@@ -289,6 +289,21 @@ fn history(t: &Value) -> Value {
     }
     view
 }
+pub(super) fn control(
+    id: &str,
+    command: &str,
+    argument: &Option<String>,
+) -> Result<(&'static str, Value)> {
+    Ok(match command {
+        "compact" => ("thread/compact/start", json!({"threadId":id})),
+        "review" => (
+            "review/start",
+            json!({"threadId":id,"target":{"type":"uncommittedChanges"},"delivery":"inline"}),
+        ),
+        "rename" => ("thread/name/set", json!({"threadId":id,"name":argument})),
+        _ => bail!("UNSUPPORTED"),
+    })
+}
 pub async fn run(cfg: &Config, op: &Op, marker: &str) -> Result<Value> {
     let mut c = Client::open(cfg).await?;
     let id = c
@@ -319,15 +334,7 @@ pub async fn run(cfg: &Config, op: &Op, marker: &str) -> Result<Value> {
         command, argument, ..
     } = op
     {
-        let (method, params) = match command.as_str() {
-            "compact" => ("thread/compact/start", json!({"threadId":id})),
-            "review" => (
-                "review/start",
-                json!({"threadId":id,"target":{"type":"uncommittedChanges"},"delivery":"inline"}),
-            ),
-            "rename" => ("thread/name/set", json!({"threadId":id,"name":argument})),
-            _ => bail!("UNSUPPORTED"),
-        };
+        let (method, params) = control(&id, command, argument)?;
         let joined = c.join_loaded(cfg, &id).await?;
         ensure!(
             active(&joined).is_none() && joined["status"]["type"] != "active",
@@ -395,7 +402,7 @@ pub(super) async fn options(cfg: &Config) -> Result<Vec<Value>> {
     let items = c.pages("model/list", json!({})).await?;
     Ok(model_options(items))
 }
-fn model_options(items: Vec<Value>) -> Vec<Value> {
+pub(super) fn model_options(items: Vec<Value>) -> Vec<Value> {
     items
         .into_iter()
         .filter(|v| v["hidden"] != true)

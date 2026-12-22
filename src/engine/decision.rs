@@ -37,6 +37,14 @@ impl Decisions {
             rx,
         )
     }
+    pub async fn count(&self, session: &str) -> usize {
+        self.0
+            .lock()
+            .await
+            .iter()
+            .filter(|p| p.session == session && !p.tx.is_closed() && p.expires > Instant::now())
+            .count()
+    }
     pub async fn list(&self, session: &str) -> Vec<Value> {
         let mut list = self.0.lock().await;
         list.retain(|p| !p.tx.is_closed());

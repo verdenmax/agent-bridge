@@ -42,15 +42,15 @@ python3 ci/admission.py --report /tmp/agent-bridge-result.json
 | host | 25 | 生产二进制、真实本机 Iroh 两端、ACP 子进程夹具、重启和伪造字段拒绝 |
 | agy-shared | 3 | 真 CLI 空目录、无服务器及认证拒绝。正向参数与交互终端使用替身 |
 | agy | 2 | 真 agy ACP 握手、无凭据时创建会话被拒 |
-| codex、codex-tool、codex-interrupt | 14 | 原版交互终端、真实共享服务、模拟 Responses、回显 MCP |
-| codex-updated、codex-updated-tool、codex-updated-interrupt | 14 | 旧 CLI 连接已独立更新的共享服务，复用全部 Codex 断言 |
+| codex、codex-tool、codex-interrupt | 17 | 原版交互终端、真实共享服务、模拟 Responses、回显 MCP |
+| codex-updated、codex-updated-tool、codex-updated-interrupt | 17 | 旧 CLI 连接已独立更新的共享服务，复用全部 Codex 断言 |
 | claude、claude-tool、claude-refuse、claude-legacy、claude-redirect、claude-native | 17 | 原版终端、真实收件箱、模拟 Messages、回显 MCP、拒收和旧版 |
 | claude-sdk | 2 | 真实 SDK 恢复历史、两个进程独立切模型与中断、原草稿保留 |
 | claude-background、claude-migrate | 6 | 后台会话与两个真实 attach 终端、原生迁移、Iroh 写入及隔离 |
 | clients | 6 | 真实手机通信库和主机、二维码、专用 UDP 转发、越权、撤权与活动订阅 |
 | screens | 6 | Chromium 双视窗、确认、发言和工具、切模型、重新连接、中断与撤权 |
 | phone-cli | 1 | 真实 Claude 前台、独立手机端密钥、扫码、协作收件、断开与原有草稿 |
-| 合计 | 117 | 另外执行类型检查、格式、Clippy 与文档完整性检查 |
+| 合计 | 123 | 另外执行类型检查、格式、Clippy 与文档完整性检查 |
 
 AG09 至 AG11 单独运行 `python3 tests/shared.py`，见[共享终端验证边界](components/antigravity.md)。
 
@@ -84,4 +84,4 @@ AG01 对应协议和版本，AG02 新建与显式恢复，AG03 模型目录及�
 
 ## 工作区回归
 
-TASK01 使用原版 Codex 与 Claude CLI 加本机模型，核对新建、提问、回答和下一轮上下文。Codex 还检查已经运行的终端收到同一条回复。TASK02、POL06、ACT01、LIB01、LIB02、TOOL10 检查本地动作、默认配置、范围降级、跨项目只读、符号链接与大段 UTF-8 工具返回。DEC01、DEC02、UI06、UI07 使用 ACP 夹具验证权限请求、重复答案拒绝、手机留白和选项联动。真实云模型、不同平台的系统后台与外部转发网络仍需另验。
+DEC03 与 DEC04 使用独立设备密钥连接已有 Codex。测试原终端先回答后拒绝过期回复，以及远程拒绝命令并在终端继续。TASK03 检查受管改名、按轮追加及历史分支隔离。TASK01 使用原版 Codex 与 Claude CLI 加本机模型，核对新建、提问、回答和下一轮上下文。Codex 还检查已经运行的终端收到同一条回复。TASK02、POL06、ACT01、LIB01、LIB02、TOOL10 检查本地动作、默认配置、范围降级、跨项目只读、符号链接与大段 UTF-8 工具返回。DEC01、DEC02、UI06、UI07 使用 ACP 夹具验证权限请求、重复答案拒绝、手机留白和选项联动。真实云模型、不同平台的系统后台与外部转发网络仍需另验。

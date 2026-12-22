@@ -79,3 +79,16 @@ summary{cursor:pointer;color:var(--accent);overflow-wrap:anywhere}
   #decisions{max-height:44dvh}
   #decisions:not([hidden])+#archiveBar+#footer{max-height:25dvh;overflow:auto}
 }
+#switcher.waiting{color:var(--accent);background:var(--pale);box-shadow:inset 0 0 0 2px var(--accent)}
+.bubble h3,.bubble h4{font-size:1.08em;line-height:1.5;margin:7px 0}
+.bubble h4{font-size:1em}
+.bubble ul{margin:3px 0;padding-left:1.4em}
+.bubble blockquote{margin:6px 0;color:#565a72;padding-left:12px;border-left:3px solid #c7c3f8}
+.snippet{overflow:hidden;background:#232538;border-radius:12px;margin:9px 0}
+.snippet>div{display:flex;justify-content:space-between;align-items:center;padding:4px 13px;color:#d9d6ff;font-size:12px;background:#2e3046}
+.snippet .quiet{font-size:12px;color:#e8e6ff;padding:4px}
+.snippet pre{margin:0;border-radius:0}
+.markdownTable{overflow:auto;margin:9px 0}
+.markdownTable table{font-size:14px;border-spacing:0;white-space:normal}
+.markdownTable td,.markdownTable th{border-bottom:1px solid var(--line);padding:7px 13px;text-align:left;min-width:6em}
+.markdownTable th{background:var(--bg)}

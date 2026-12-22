@@ -38,6 +38,12 @@ async def screens(b, link):
                 {"type":"response_item","payload":{"type":"message","role":"user","content":[{"text":"Start "+str(index)}]}}
             ]))+"\n")
         await pc.goto(link)
+        await pc.evaluate("""() => {
+            const root=document.createElement('div');
+            renderResponse(root, '## Check\\n- **Done**\\n|A|B|\\n|---|---|\\n|one|two|\\n<img src=x>');
+            if(!root.querySelector("h3")||!root.querySelector("li strong")||!root.querySelector("td")||root.querySelector("img"))
+                throw new Error("unsafe message formatting");
+        }""")
         await pc.locator("#create").click()
         await expect(pc.locator("#harness")).to_have_value("codex")
         await pc.locator(".taskOptions summary").click()

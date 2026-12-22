@@ -43,8 +43,8 @@ class MockModel:
         self.inputs = []
         self.models = []
         self.tool_result = []
-        self.started = {i: asyncio.Event() for i in (1, 3)}
-        self.release = {i: asyncio.Event() for i in (1, 3)}
+        self.started = {i: asyncio.Event() for i in (1, 3, 14)}
+        self.release = {i: asyncio.Event() for i in (1, 3, 14)}
 
     async def respond(self, request):
         data = await request.json()
@@ -77,12 +77,17 @@ class MockModel:
             self.tool_result = [t["call_id"] for t in data["input"] if t.get("type")=="function_call_output"
                                 and "LABPONG" in json.dumps(t.get("output"))]
             print("tool_result", self.tool_result, str(data["input"][-1])[:260], flush=True)
-        if not TOOL and n in (5,7):
-            msg = {"type":"function_call","id":"fc_test","call_id":"call_ask","name":"request_user_input",
+        if not TOOL and n in (5,7,10):
+            msg = {"type":"function_call","id":"fc_test","call_id":f"call_ask{n}","name":"request_user_input",
                    "arguments":json.dumps({"questions":[{"id":"scope","header":"Scope","question":"Pick a scope",
                                 "options":[{"label":"Project","description":"Only here."},{"label":"Other","description":"Other."}]}]}),"status":"completed"}
+        if n == 12:
+            assert any(t.get("name")=="exec_command" for t in data["tools"])
+            msg={"type":"function_call","id":"fc_test","call_id":"call_permission","name":"exec_command",
+                 "arguments":json.dumps({"cmd":"echo BRIDGE_TEST","sandbox_permissions":"require_escalated",
+                 "justification":"Run isolated echo?"}),"status":"completed"}
         if n in (6,8):
-            self.answered = any(t.get("call_id")=="call_ask" and "Project" in json.dumps(t.get("output"))
+            self.answered = any(t.get("call_id")==f"call_ask{n-1}" and "Project" in json.dumps(t.get("output"))
                                 for t in data["input"] if t.get("type")=="function_call_output")
         response = {
             "id": f"resp_{n}", "object": "response", "status": "completed", "output": [msg],
@@ -199,17 +204,24 @@ async def exercise(env, model, project, master, screen, tui):
     assert model.inputs==[["PCFIRST"],["PCFIRST","STEERPHONE"],
         ["PCFIRST","STEERPHONE","FROMPHONE"],["PCFIRST","STEERPHONE","FROMPHONE","PCAGAIN"]], model.inputs
     assert model.models==[BASE,BASE,TARGET,TARGET], model.models
-    async with Bridge(env, project, project.parent / "state") as b:
+    async with Bridge(env, project, project.parent / "state",("--network","direct")) as b:
         key=await b.find("codex")
+        phone=project.parent/"mobile"
+        addr=await b.call("address")
+        peer=await b.call("identity",state=phone)
+        async def remote(*args,**kwargs):
+            return await b.call(*args,state=phone,to=addr,**kwargs)
+        await b.call("grant",peer,key,"--write","--decide")
         assert (await b.call("control",key,"rename","--argument","Bridge lab","--id","title"))["state"]=="accepted"
         assert (await b.call("history",key))["name"]=="Bridge lab"
         assert (await b.call("control",key,"observe","--id","subscribe"))["state"]=="accepted"
         os.write(master,b"FROMQUEUE")
         await asyncio.sleep(.35)
         os.write(master,b"\r")
-        pending=await b.until(key,lambda v:v.get("pending"))
+        await b.until(key,lambda v:v.get("pending"))
+        pending=await remote("history",key)
         request=pending["pending"][0]["request"]
-        answered=await b.call("resolve",key,request,"answer","--answer","Project","--id","shared-answer")
+        answered=await remote("resolve",key,request,"answer","--answer","Project","--id","shared-answer")
         assert answered["state"]=="submitted",answered
         await wait_for(lambda:b"MOCKREPLY6" in screen)
         assert model.answered and tui.returncode is None
@@ -231,7 +243,52 @@ async def exercise(env, model, project, master, screen, tui):
         await b.until(task,lambda v:not v["active_turn"] and "MOCKREPLY9" in str(v))
         assert model.inputs[-1]==["FROMPHONE","PCAGAIN"],model.inputs
         assert tui.returncode is None
-        passed("TASK01/codex")
+        assert (await remote("control",key,"observe","--id","observe-again"))["state"]=="accepted"
+        position=len(screen)
+        os.write(master,b"PCAGAIN")
+        await asyncio.sleep(.35)
+        os.write(master,b"\r")
+        q=(await b.until(key,lambda v:v.get("pending")))["pending"][0]
+        await wait_for(lambda:b"Pick a scope" in screen[position:])
+        await asyncio.sleep(1.2)
+        os.write(master,b"\x1b[B")
+        await asyncio.sleep(.3)
+        os.write(master,b"\r")
+        await wait_for(lambda:b"MOCKREPLY11" in screen)
+        await b.until(key,lambda v:not v.get("pending"))
+        late=await remote("resolve",key,q["request"],"answer","--answer","Other","--id","late")
+        assert late["detail"]=="STALE_REQUEST",late
+        await asyncio.sleep(.4)
+        os.write(master,b"PCAGAIN")
+        await asyncio.sleep(.35)
+        os.write(master,b"\r")
+        q=(await b.until(key,lambda v:v.get("pending")))["pending"][0]
+        assert q["kind"]=="approval" and "BRIDGE_TEST" in str(q)
+        reply=await remote("resolve",key,q["request"],"deny","--id","no")
+        assert reply["state"]=="submitted",reply
+        await wait_for(lambda:b"MOCKREPLY13" in screen)
+        assert tui.returncode is None
+        passed("DEC03/codex DEC04/codex")
+        assert (await b.call("control",task,"rename","--argument","Independent","--id","rename-new"))["state"]=="submitted"
+        await b.until(task,lambda s:not s["active_turn"] and s.get("name")=="Independent")
+        await b.call("send",task,"PCAGAIN","--id","managed-turn")
+        await asyncio.wait_for(model.started[14].wait(),8)
+        token=(await b.call("history",task))["active_turn"]
+        assert (await b.call("steer",task,"old","STEERPHONE","--id","wrong-turn"))["detail"]=="STALE_TURN"
+        result=await b.call("steer",task,token,"STEERPHONE","--id","steer-managed")
+        assert result["state"]=="accepted",result
+        model.release[14].set()
+        await b.until(task,lambda s:not s["active_turn"] and "MOCKREPLY15" in str(s))
+        assert model.inputs[-1][-1]=="STEERPHONE"
+        logs=await b.call("library","--project",str(project))
+        assert logs["total"]>=2,logs
+        original=next(row for row in logs["items"] if row["title"]=="PCFIRST")
+        clone=(await b.call("create","--fork",original["session"],"--id","branch"))["session"]
+        await b.call("send",clone,"FROMPHONE","--id","fork-send")
+        await b.until(clone,lambda s:not s["active_turn"] and "MOCKREPLY16" in str(s))
+        assert model.inputs[-1][0]=="PCFIRST" and model.inputs[-1][-1]=="FROMPHONE"
+        assert "MOCKREPLY16" not in str(await b.call("history",key))
+        passed("TASK01/codex TASK03/codex")
     passed("ENG01/codex ENG02/codex ENG03/codex CX01 CX02 MOD02 MOD03 SEND01/codex SEND02/codex")
 
 
@@ -271,7 +328,7 @@ async def run(root, exercise=exercise):
 model_provider = "localmock"
 check_for_update_on_startup = false
 sandbox_mode = "read-only"
-approval_policy = "never"
+approval_policy = "{'never' if TOOL or INTERRUPT else 'on-request'}"
 [features]
 default_mode_request_user_input = true
 plugins = false

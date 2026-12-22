@@ -28,7 +28,7 @@
 | `transcript` | session，before 可选 | 需工作区，历史记录向前翻页，before 取上次返回值 |
 | `tool-detail` | session、call，offset、before、raw 可选 | 需工作区。JSON op 为 tool_detail。分页需保持相同的 before 和 revision |
 | `scope` | peer，workspace、decide 开关 | 本机替换已配对设备的两个独立权限，未传的开关关闭 |
-| `control` | session、command、id，可选 argument | 已有 Codex 的 compact、rename、review 需工作区写入，observe 与 detach 需决策权限 |
+| `control` | session、command、id，可选 argument | 已驻留或已启动的受管 Codex 的 compact、rename、review 需工作区写入，observe 与 detach 需决策权限 |
 | `resolve` | session、request、decision、id，重复 --answer | 需写和 decide。approve、deny、answer。JSON answers 是按问题顺序排列的字符串数组 |
 | `identity` | 无 | 输出本地 Iroh 公钥，未创建则生成 |
 | `agy-active` | 无 | 本机查询账户级活动 ID 和服务状态，不接受 --to。无对应 JSON 操作 |
@@ -63,7 +63,7 @@ watch 校验 since 为 64 位十六进制串。对完整 history 计算摘要，
 | state | 含义 | 后续处理 |
 |---|---|---|
 | dispatching | 已取得一次派发资格，尚无最终证据 | 查同一 ID |
-| submitted | ACP 已写入 prompt 或 cancel 请求 | 用 history 查看 stop_reason，仍可能被拒或失败 |
+| submitted | 已投递到受管任务或写入请求连接，实际效果待核对 | 用 history 查看 stop_reason，仍可能被拒或失败 |
 | accepted | 原生接口受理 | 不代表模型或工具已成功 |
 | recorded | Claude 原生记录命中本次 marker | 观察后续回答 |
 | rejected | 原生或前置条件明确拒绝 | 读 detail，修正条件后由用户决定是否新建意图 |
@@ -75,4 +75,4 @@ watch 校验 since 为 64 位十六进制串。对完整 history 计算摘要，
 
 `actions` 是当前可显示动作。`claude_join` 只在本机列表标记后台候选项，加入时检查客户端版本和实时任务。普通前台返回 NOT_BACKGROUND，失效返回 STALE_BINDING。无对应网络 op。`send_peer` 使用 send 操作且不能指定 model。`send_with_model` 需要在 send 中带 model。`models` 仅表示可以读取目录。`steer` 和 `interrupt` 使用 history.active_turn。后者仅表示停止本轮，不关闭进程。Codex 请求受理后核对 last_turn.id 与 last_turn.status=interrupted。ACP 提交后看 stop_reason。较新的轮次可能覆盖最新状态，不能把后续轮次的结束当作旧轮次的证据。最终决定以派发时权限和目标状态为准。
 
-历史事件的 kind 为 text 或 tool。工具展示仅包含可用 ID、名称和状态。工具的原始参数、输出以及审批控制不作为通用操作开放。Claude 的 peer 事件含用于对账的 marker。当前 revision 只反映 events、active_turn 和 partial，Codex 另查 last_turn，Claude 另查 last_model 和 active_turn，读取 ACP 时还要比较 stop_reason、offline。不要用 revision 充当授权凭据或连续游标。
+历史事件的 kind 为 text 或 tool。单会话授权只含工具摘要。有 workspace 时可用 tool_detail 读取完整工具对象。决策由独立的 pending、resolve 和 decide 权限控制。列表的 pending_count 仅向有权决策的一端展示。Claude 的 peer 事件含用于对账的 marker。当前 revision 只反映 events、active_turn 和 partial，Codex 另查 last_turn，Claude 另查 last_model 和 active_turn，读取 ACP 时还要比较 stop_reason、offline。不要用 revision 充当授权凭据或连续游标。

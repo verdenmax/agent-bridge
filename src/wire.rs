@@ -164,7 +164,7 @@ pub enum Op {
     },
     /// Display host endpoint address. It does not confer access.
     Address,
-    /// Authorize a verified owner endpoint for exactly one session.
+    /// Authorize a verified owner endpoint. Defaults to one read-only session.
     Grant {
         peer: String,
         #[serde(default)]
@@ -424,7 +424,16 @@ pub fn clean(s: &str) -> String {
         .collect()
 }
 pub fn text_event(role: &str, s: &str) -> Value {
-    json!({"kind":"text","role":role,"text":clean(s),"truncated":s.chars().count()>4096})
+    let mut v =
+        json!({"kind":"text","role":role,"text":clean(s),"truncated":s.chars().count()>4096});
+    if v["truncated"] == true {
+        v["_text"] = json!(
+            s.chars()
+                .filter(|ch| !ch.is_control() || matches!(ch, '\n' | '\t'))
+                .collect::<String>()
+        );
+    }
+    v
 }
 pub fn tool(id: &Value, name: &Value, status: &str) -> Value {
     if !id.is_string() {
@@ -533,6 +542,20 @@ pub fn detail(mut event: Value, key: &str, v: &Value) -> Value {
 }
 pub fn project_view(mut view: Value, details: bool) -> Value {
     if let Some(events) = view["events"].as_array_mut() {
+        // Expand recent text while preserving room for outstanding decisions and transport metadata.
+        let mut extra = 640 * 1024;
+        for event in events.iter_mut().rev().filter(|e| e["kind"] == "text") {
+            if let Some(text) = event.as_object_mut().and_then(|e| e.remove("_text"))
+                && details
+            {
+                let size = serde_json::to_vec(&text).unwrap().len();
+                if size <= extra {
+                    event["text"] = text;
+                    event["truncated"] = json!(false);
+                    extra -= size;
+                }
+            }
+        }
         for e in events.iter_mut().filter(|e| e["kind"] == "tool") {
             if let Some(obj) = e.as_object_mut() {
                 if let Some(raw) = obj.remove("_native")

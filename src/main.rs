@@ -52,7 +52,7 @@ enum Command {
     Actions,
     /// Submit one owner operation as JSON on standard input.
     Action,
-    /// Serve only sessions whose exact working directory is this project.
+    /// Limit live control to this project. Account-wide history is a separate permission.
     Serve {
         /// Also print a private loopback link for the owner console.
         #[arg(long)]
