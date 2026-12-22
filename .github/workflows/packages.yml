@@ -31,6 +31,7 @@ jobs:
           rustup toolchain install 1.96.0 --profile minimal
           cargo +1.96.0 build --release --locked
           BRIDGE_BIN="$PWD/target/release/agent-bridge" python3 tests/desktop.py
+          BRIDGE_BIN="$PWD/target/release/agent-bridge" timeout 60 python3 tests/launch.py
           mkdir -p dist/agent-bridge
           cp target/release/agent-bridge packaging/linux/start.sh docs/releases/desktop.md dist/agent-bridge/
           tar -C dist -czf "dist/AgentBridge-Linux-$ARCH.tar.gz" agent-bridge
@@ -76,11 +77,15 @@ jobs:
       - name: Build Windows launcher and check path handling
         shell: pwsh
         run: |
-          $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-          & $compiler /nologo /codepage:65001 /target:exe /platform:anycpu /out:AgentBridge.exe packaging/windows/Launcher.cs
+          $fx = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
+          $compiler = (Get-ChildItem "$env:ProgramFiles\dotnet\sdk\*\Roslyn\bincore\csc.dll" | Select-Object -Last 1).FullName
+          if (!$compiler) {throw 'Roslyn compiler missing'}
+          $references = @('mscorlib.dll','System.dll','System.Core.dll') | ForEach-Object {"/reference:$fx\$_"}
+          dotnet $compiler /nologo /nostdlib+ /target:exe /platform:anycpu /out:AgentBridge.exe @references .\packaging\windows\Launcher.cs 2>&1 |
+            ForEach-Object { if ($_ -match "error CS") {Write-Host "::error title=Compiler::$_"} else {Write-Host $_} }
           if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
           .\AgentBridge.exe --self-test
-          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          if ($LASTEXITCODE -ne 0) {throw 'Invalid project path handling'}
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: windows

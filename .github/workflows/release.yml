@@ -35,9 +35,14 @@ jobs:
               exit 1
             }
             echo "$workflow passed in run $run"
-            if [[ "$workflow" != admission ]]; then
-              gh run download "$run" --dir "incoming/$workflow"
-            fi
+            case "$workflow" in
+              mobile) assets=(android) ;;
+              packages) assets=(macos windows linux-x86_64 linux-aarch64) ;;
+              *) assets=() ;;
+            esac
+            for asset in "${assets[@]}"; do
+              gh run download "$run" --name "$asset" --dir "incoming/$workflow/$asset"
+            done
           done
           bash packaging/assemble.sh incoming publish
       - name: Publish verified preview

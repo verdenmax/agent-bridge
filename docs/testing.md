@@ -73,6 +73,6 @@ AG01 对应协议和版本，AG02 新建与显式恢复，AG03 模型目录及�
 
 ## 桌面平台与发布
 
-[分平台构建](../.github/workflows/packages.yml) 在两种 Linux 架构运行打包程序的主机测试。Mac 在 Apple Silicon 编译及检查通用二进制，运行主机、Codex 和 Claude Code 原终端测试。Intel 分支只做交叉编译和架构检查。Windows 检查启动器输入。WSL 内使用同一套 Linux 二进制，仍需真实 Windows 的 WSL 转发和交互验收。
+[分平台构建](../.github/workflows/packages.yml) 在两种 Linux 架构运行主机测试，并用[启动测试](../tests/launch.py)检查 Linux 与 WSL 内部脚本在复杂路径下的行为。Mac 在 Apple Silicon 编译及检查通用二进制，运行主机、Codex 和 Claude Code 原终端测试。Intel 分支只做交叉编译和架构检查。Windows 检查启动器输入。WSL 内使用同一套 Linux 二进制，仍需真实 Windows 的 WSL 转发和交互验收。
 
 [发布流程](../.github/workflows/release.yml) 仅接受 v开头的三段版本号和 -beta.序号。先将代码合入 main，再为完全相同的提交创建标签。三个工作流必须已经成功。使用 GitHub Actions 的产物下载，不从开发目录拿临时二进制。[组装脚本](../packaging/assemble.sh) 将 Linux 包内的服务原样放入 Windows 压缩包，生成五份安装包校验值。Android 测试签名不可当成商店签名。更新平台范围时同步[发布说明](releases/desktop.md)。
