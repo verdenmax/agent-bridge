@@ -56,7 +56,7 @@ flowchart TD
 
 ### [Codex](components/codex.md)
 
-只连接 `$CODEX_HOME/app-server-control/app-server-control.sock`。Unix 对端用户、PID、启动时刻、本次系统启动 ID 与原生 thread ID 形成绑定。分页取已驻留集合，与项目内交互线程求交。实测原版 TUI 的 source 可能是 vscode，需结合 originator=codex-tui。历史通过 thread/read，发言前再次验证驻留和 thread/resume 返回的身份。忙时追加带 expectedTurnId。新消息选模型前读取目标提供商的目录。连接是短生命周期，关闭本客户端不会调用 daemon stop。存在原生状态在校验后变化的竞态。
+只连接 `$CODEX_HOME/app-server-control/app-server-control.sock`。Unix 对端用户、PID、启动时刻、本次系统启动 ID 与原生 thread ID 形成绑定。分页取已驻留集合，与项目内交互线程求交。实测原版 TUI 的 source 可能是 vscode，需结合 originator=codex-tui。历史通过 thread/read，发言前再次验证驻留和 thread/resume 返回的身份。忙时追加带 expectedTurnId。新消息选模型前读取目标提供商的目录。普通操作使用短连接，手动订阅审批使用限时连接，关闭本客户端不会调用 daemon stop。存在原生状态在校验后变化的竞态。
 
 ### [Claude Code](components/claude.md)
 
@@ -68,8 +68,8 @@ flowchart TD
 
 已有会话的本机查询和交互式加入由 main 直接进入 shared 模块，使用调用方账户和本机终端，禁止网络调用。它不经过 Host 的项目列表、授权或命令账本。活动对话可能属于其他工作目录，不能按原生 ID 发远端请求。
 
-另一条路径由本机显式启动 `agy acp --disable-telemetry`，使用 JSON-RPC 行协议。每个会话一个受管子进程，协议读循环与控制请求并发。帧缓冲需要跨 select 取消保留。握手成功与登录可用分别验证。session/new、session/resume、session/set_model、session/prompt、session/cancel 和 session/update 由此处理。支持模型以服务端返回的 availableModels 为准。收到权限请求返回 cancelled。协议错误或进程退出时，历史仍可读，未完轮次标 unknown。
+另一条路径由本机显式启动 `agy acp --disable-telemetry`，使用 JSON-RPC 行协议。每个会话一个受管子进程，协议读循环与控制请求并发。帧缓冲需要跨 select 取消保留。握手成功与登录可用分别验证。session/new、session/resume、session/set_model、session/prompt、session/cancel 和 session/update 由此处理。支持模型以服务端返回的 availableModels 为准。仅通过明确的单次许可选项处理权限请求，无适用选项返回 cancelled。协议错误或进程退出时，历史仍可读，未完轮次标 unknown。
 
 ## 暂未交付的边界
 
-主机支持私有浏览器控制台、扫码与受限订阅，详见[双端组件](components/clients.md)。暂无后台通知、多用户建议区或持久事件回放。当前一台远端设备一次只有一个会话授权。原生来源未知、历史缺口、未认证版本或不支持的操作必须保守显示。未来要增加多项目、实时订阅、其他引擎或分享时，先阅读[修改影响表](impact.md)的扩展步骤。
+主机支持私有浏览器控制台、扫码与受限订阅，详见[双端组件](components/clients.md)。暂无后台通知、多用户建议区或持久事件回放。设备默认限一个会话，扩展权限见[工作区与用户决策](components/tasks.md)。原生来源未知、历史缺口、未认证版本或不支持的操作必须保守显示。未来要增加多项目、实时订阅、其他引擎或分享时，先阅读[修改影响表](impact.md)的扩展步骤。

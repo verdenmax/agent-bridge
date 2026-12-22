@@ -1,0 +1,280 @@
+//! Guide: docs/components/tasks.md
+//! One open transport owns each native request. Only a matching single-use answer goes back.
+use super::*;
+use std::sync::Arc;
+use tokio::sync::{Mutex, mpsc, oneshot};
+use tokio::time::{Duration, Instant};
+use uuid::Uuid;
+
+#[derive(Clone, Default)]
+pub struct Decisions(Arc<Mutex<Vec<Pending>>>);
+pub struct Reply {
+    pub body: Value,
+    pub ack: oneshot::Sender<()>,
+}
+pub struct Channel {
+    hub: Decisions,
+    session: String,
+    tx: mpsc::Sender<Reply>,
+}
+struct Pending {
+    session: String,
+    key: String,
+    view: Value,
+    frame: Value,
+    expires: Instant,
+    tx: mpsc::Sender<Reply>,
+}
+impl Decisions {
+    pub fn channel(&self, session: &str) -> (Channel, mpsc::Receiver<Reply>) {
+        let (tx, rx) = mpsc::channel(16);
+        (
+            Channel {
+                hub: self.clone(),
+                session: session.into(),
+                tx,
+            },
+            rx,
+        )
+    }
+    pub async fn list(&self, session: &str) -> Vec<Value> {
+        let mut list = self.0.lock().await;
+        list.retain(|p| !p.tx.is_closed());
+        list.iter()
+            .filter(|p| p.session == session && p.expires > Instant::now())
+            .map(|p| p.view.clone())
+            .collect()
+    }
+    pub async fn resolve(&self, op: &Op) -> Result<Value> {
+        let Op::Resolve {
+            session,
+            request,
+            decision,
+            answers,
+            ..
+        } = op
+        else {
+            bail!("UNSUPPORTED")
+        };
+        let (ack, rx) = oneshot::channel();
+        {
+            let mut list = self.0.lock().await;
+            let idx = list
+                .iter()
+                .position(|p| {
+                    p.key == *request && p.session == *session && p.expires > Instant::now()
+                })
+                .context("STALE_REQUEST")?;
+            let body = answer(&list[idx].frame, decision, answers)?;
+            list.remove(idx)
+                .tx
+                .try_send(Reply { body, ack })
+                .map_err(|_| anyhow::anyhow!("STALE_REQUEST"))?;
+        }
+        rx.await.context("UNKNOWN_RESULT")?;
+        Ok(json!({"state":"submitted","detail":request}))
+    }
+}
+fn native_id(v: &Value) -> &Value {
+    v.get("request_id").unwrap_or(&v["id"])
+}
+fn claude(v: &Value) -> bool {
+    v["type"] == "control_request"
+}
+fn questions(v: &Value) -> &Value {
+    if claude(v) {
+        &v["request"]["input"]["questions"]
+    } else {
+        &v["params"]["questions"]
+    }
+}
+fn prompt(v: &Value) -> Option<Value> {
+    let p = &v["params"];
+    let mut info = if claude(v) {
+        let r = &v["request"];
+        if r["subtype"] != "can_use_tool" {
+            return None;
+        }
+        json!({"title":r["tool_name"],"arguments":r["input"],"reason":r["description"]})
+    } else {
+        match v["method"].as_str()? {
+            "session/request_permission" => {
+                if !p["options"]
+                    .as_array()?
+                    .iter()
+                    .any(|x| x["kind"] == "allow_once" && x["optionId"].is_string())
+                {
+                    return None;
+                }
+                json!({"title":p["toolCall"]["title"],"arguments":p["toolCall"]["rawInput"]})
+            }
+            "item/commandExecution/requestApproval" => {
+                if !p["command"].is_string() && !p["networkApprovalContext"].is_object() {
+                    return None;
+                }
+                if let Some(choices) = p["availableDecisions"].as_array()
+                    && !choices.contains(&json!("accept"))
+                {
+                    return None;
+                }
+                json!({"title":"执行命令","arguments":p["command"],"cwd":p["cwd"],"reason":p["reason"],"network":p["networkApprovalContext"]})
+            }
+            "item/fileChange/requestApproval" => {
+                json!({"title":"修改文件","reason":p["reason"],"root":p["grantRoot"],"item":p["itemId"]})
+            }
+            "item/permissions/requestApproval" => {
+                if !p["permissions"].is_object() {
+                    return None;
+                }
+                json!({"title":"本轮额外权限","reason":p["reason"],"arguments":p["permissions"]})
+            }
+            "item/tool/requestUserInput" => json!({"title":"需要你补充信息"}),
+            _ => return None,
+        }
+    };
+    if !info["title"].is_string() {
+        info["title"] = json!("工具请求")
+    }
+    if (!claude(v) && v["method"] == "item/tool/requestUserInput")
+        || (claude(v) && v["request"]["tool_name"] == "AskUserQuestion")
+    {
+        let qs = questions(v).as_array()?;
+        if qs.is_empty()
+            || qs.len() > 32
+            || qs
+                .iter()
+                .any(|q| q["isSecret"] == true || !q["question"].is_string())
+        {
+            return None;
+        }
+        info["kind"] = json!("question");
+        info["questions"] = json!(qs);
+    } else {
+        info["kind"] = json!("approval")
+    }
+    Some(info)
+}
+fn answer(frame: &Value, decision: &str, answers: &[String]) -> Result<Value> {
+    let accept = decision == "approve";
+    let decline = decision == "deny";
+    let question = prompt(frame).context("UNSUPPORTED")?["kind"] == "question";
+    ensure!(
+        decline || ((decision == "answer" && question) || (accept && !question)),
+        "BAD_DECISION"
+    );
+    let mut map = serde_json::Map::new();
+    if !decline && question {
+        let qs = questions(frame).as_array().context("BAD_DECISION")?;
+        ensure!(answers.len() == qs.len(), "BAD_DECISION");
+        for (q, a) in qs.iter().zip(answers) {
+            ensure!(!a.trim().is_empty(), "BAD_DECISION");
+            let key = if claude(frame) {
+                &q["question"]
+            } else {
+                &q["id"]
+            };
+            map.insert(
+                key.as_str().context("BAD_DECISION")?.into(),
+                if claude(frame) {
+                    json!(a)
+                } else {
+                    json!({"answers":[a]})
+                },
+            );
+        }
+    } else {
+        ensure!(answers.is_empty(), "BAD_DECISION")
+    }
+    let id = native_id(frame);
+    if claude(frame) {
+        let mut input = frame["request"]["input"].clone();
+        if question {
+            input["answers"] = Value::Object(map);
+        }
+        let result = if decline {
+            json!({"behavior":"deny","message":"Denied by owner"})
+        } else {
+            json!({"behavior":"allow","updatedInput":input})
+        };
+        return Ok(
+            json!({"type":"control_response","response":{"subtype":"success","request_id":id,"response":result}}),
+        );
+    }
+    let p = &frame["params"];
+    let result = match frame["method"].as_str() {
+        Some("item/tool/requestUserInput") => json!({"answers":map}),
+        Some("item/permissions/requestApproval") => {
+            json!({"permissions":if accept {p["permissions"].clone()}else{json!({})},"scope":"turn"})
+        }
+        Some("session/request_permission") => {
+            let outcome = if accept {
+                let item = p["options"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|o| o["kind"] == "allow_once")
+                    .context("BAD_DECISION")?;
+                json!({"outcome":"selected","optionId":item["optionId"]})
+            } else {
+                json!({"outcome":"cancelled"})
+            };
+            return Ok(json!({"jsonrpc":"2.0","id":id,"result":{"outcome":outcome}}));
+        }
+        _ => json!({"decision":if accept{"accept"}else{"decline"}}),
+    };
+    Ok(json!({"id":id,"result":result}))
+}
+impl Channel {
+    pub async fn offer(&self, frame: &Value) -> bool {
+        let Some(mut view) = prompt(frame) else {
+            return false;
+        };
+        if native_id(frame).is_null()
+            || frame.to_string().len() > 64000
+            || view.to_string().len() > 64000
+        {
+            return false;
+        }
+        let mut list = self.hub.0.lock().await;
+        list.retain(|p| !p.tx.is_closed());
+        if list.iter().filter(|p| p.session == self.session).count() >= 12 {
+            return false;
+        }
+        if list
+            .iter()
+            .any(|p| p.session == self.session && native_id(&p.frame) == native_id(frame))
+        {
+            return true;
+        }
+        let key = Uuid::new_v4().to_string();
+        view["request"] = json!(key);
+        list.push(Pending {
+            session: self.session.clone(),
+            tx: self.tx.clone(),
+            key,
+            view,
+            frame: frame.clone(),
+            expires: Instant::now() + Duration::from_secs(300),
+        });
+        true
+    }
+    pub async fn clear(&self, id: Option<&Value>) {
+        self.hub.0.lock().await.retain(|p| {
+            !p.tx.same_channel(&self.tx) || id.is_some_and(|id| native_id(&p.frame) != id)
+        });
+    }
+    pub async fn expired(&self) -> Vec<Value> {
+        let mut replies = vec![];
+        self.hub.0.lock().await.retain(|p| {
+            if p.tx.same_channel(&self.tx) && p.expires <= Instant::now() {
+                if let Ok(v) = answer(&p.frame, "deny", &[]) {
+                    replies.push(v)
+                }
+                false
+            } else {
+                true
+            }
+        });
+        replies
+    }
+}

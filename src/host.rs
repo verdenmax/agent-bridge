@@ -1,6 +1,11 @@
 //! Guide: docs/components/runtime.md
 use crate::{
-    engine::{Config, Info, agy, claude, codex},
+    engine::{
+        Config, Info, agy, claude, codex,
+        decision::Decisions,
+        library::Library,
+        task::{self, Managed, Task},
+    },
     store::{Access, Store},
     wire::*,
 };
@@ -21,7 +26,10 @@ pub struct Host {
     pub db: Store,
     cfg: Config,
     queues: Mutex<HashMap<String, mpsc::Sender<Job>>>,
-    managed: Mutex<HashMap<String, agy::Managed>>,
+    managed: Mutex<HashMap<String, Managed>>,
+    library: Library,
+    decisions: Decisions,
+    observers: codex::Observers,
 }
 impl Host {
     pub fn new(cfg: Config, db: Store) -> Arc<Self> {
@@ -30,6 +38,9 @@ impl Host {
             db,
             queues: Mutex::default(),
             managed: Mutex::default(),
+            library: Library::default(),
+            decisions: Decisions::default(),
+            observers: codex::Observers::default(),
         })
     }
     async fn list(&self, a: &Access) -> Result<Vec<Info>> {
@@ -43,11 +54,21 @@ impl Host {
         for m in managed {
             out.push(m.info().await)
         }
+        for item in &mut out {
+            if item.actions.contains(&"observe") && self.observers.active(&item.session).await {
+                item.actions.retain(|s| *s != "observe");
+                item.actions.push("detach");
+            }
+        }
         if let Some(ref key) = a.session {
-            out.retain(|s| &s.session == key);
+            if !a.workspace {
+                out.retain(|s| &s.session == key);
+            }
             for item in &mut out {
                 item.actions.retain(|s| {
                     !matches!(*s, "cancel" | "claude_join")
+                        && (!matches!(*s, "observe" | "detach") || a.decide)
+                        && (!matches!(*s, "rename" | "compact" | "review") || a.workspace)
                         && (!matches!(*s, "interrupt" | "redirect") || a.interrupt)
                         && (a.write || matches!(*s, "history" | "models"))
                 });
@@ -55,18 +76,143 @@ impl Host {
         }
         Ok(out)
     }
+    async fn catalog(&self, a: &Access) -> Result<Value> {
+        let acp = self.managed.lock().await.values().find_map(|m| match m {
+            Managed::Acp(a) => Some(a.clone()),
+            _ => None,
+        });
+        let acp_models = if let Some(m) = acp {
+            m.models().await
+        } else {
+            vec![]
+        };
+        if !a.workspace {
+            return Ok(json!({"workspace":false,"write":a.write}));
+        }
+        Ok(
+            json!({"workspace":true,"write":a.write,"project":self.cfg.project,
+            "defaults":self.db.preferences(a,None).await?,
+            "harnesses":task::options(&self.cfg,acp_models).await}),
+        )
+    }
+    async fn create(&self, op: &Op) -> Result<Value> {
+        let catalog = self.catalog(&Access::local()).await?;
+        let spec = task::resolve(&catalog["harnesses"], &catalog["defaults"], op)?;
+        ensure!(self.managed.lock().await.len() < 32, "BUSY");
+        let fork = if let Op::Create {
+            fork: Some(key), ..
+        } = op
+        {
+            Some(
+                self.library
+                    .fork(&self.cfg, key, spec["harness"].as_str().unwrap_or(""))
+                    .await?,
+            )
+        } else {
+            None
+        };
+        let managed = if spec["harness"] == "antigravity" {
+            let m = agy::Managed::new(&self.cfg, None, self.decisions.clone()).await?;
+            m.set_initial_model(spec["model"].as_str().unwrap_or_default())
+                .await?;
+            Managed::Acp(m)
+        } else {
+            Managed::Cli(Task::new(&self.cfg, spec, self.decisions.clone(), fork)?)
+        };
+        let info = managed.info().await;
+        let mut pool = self.managed.lock().await;
+        ensure!(pool.len() < 32, "BUSY");
+        pool.insert(info.session.clone(), managed);
+        Ok(json!({"state":"accepted","detail":info.session}))
+    }
+    async fn view(&self, a: &Access, session: &str) -> Result<Value> {
+        let mut view = project_view(
+            self.dispatch(
+                &Op::History {
+                    session: session.into(),
+                },
+                "",
+            )
+            .await?,
+            a.workspace,
+        );
+        if a.decide {
+            view["pending"] = json!(self.decisions.list(session).await);
+        }
+        Ok(view)
+    }
     pub async fn handle(self: &Arc<Self>, peer: &str, op: Op) -> Result<Value> {
         op.validate()?;
         let a = self.db.access(peer).await?;
         ensure!(a.permits(&op), "DENIED");
         let v = match &op {
             Op::List => json!(self.list(&a).await?),
+            Op::Catalog => self.catalog(&a).await?,
+            Op::Configure { .. } => {
+                let catalog = self.catalog(&a).await?;
+                let settings = task::resolve(&catalog["harnesses"], &catalog["defaults"], &op)?;
+                self.db.preferences(&a, Some(settings)).await?
+            }
+            Op::Scope {
+                peer,
+                workspace,
+                decide,
+            } => self.db.scope(peer.clone(), *workspace, *decide).await?,
+            Op::ToolDetail {
+                session,
+                call,
+                offset,
+                before,
+                raw,
+            } => {
+                let view = if session.starts_with("log-") {
+                    self.library
+                        .run(
+                            &self.cfg,
+                            &Op::Transcript {
+                                session: session.clone(),
+                                before: *before,
+                            },
+                        )
+                        .await?
+                } else {
+                    self.dispatch(
+                        &Op::History {
+                            session: session.clone(),
+                        },
+                        "",
+                    )
+                    .await?
+                };
+                tool_page(&view, call, offset.unwrap_or(0), *raw)?
+            }
+            Op::Library { .. } | Op::Transcript { .. } => {
+                project_view(self.library.run(&self.cfg, &op).await?, a.workspace)
+            }
+            Op::Create { .. } => {
+                let result = self.submit(a.clone(), op).await?;
+                if result["state"] == "accepted" {
+                    let key = result["detail"].as_str().context("BAD_SESSION")?;
+                    let managed = self
+                        .managed
+                        .lock()
+                        .await
+                        .get(key)
+                        .cloned()
+                        .context("STALE_BINDING")?;
+                    json!(managed.info().await)
+                } else {
+                    result
+                }
+            }
             Op::Grant {
                 peer,
                 session,
                 write,
                 interrupt,
                 seconds,
+                workspace,
+                decide,
             } => {
                 let peer = peer
                     .parse::<iroh::EndpointId>()
@@ -77,7 +223,14 @@ impl Host {
                     "STALE_BINDING"
                 );
                 self.db
-                    .grant(peer, session.clone(), *write, *interrupt, *seconds)
+                    .grant_access(
+                        peer,
+                        session.clone(),
+                        *write,
+                        *interrupt,
+                        *seconds,
+                        (*workspace, *decide),
+                    )
                     .await?
             }
             Op::Revoke { peer } => {
@@ -92,11 +245,12 @@ impl Host {
             Op::Status { id } => self.lookup(&a, id, None).await?.context("NOT_FOUND")?,
             Op::Probe => agy::probe(&self.cfg).await?,
             Op::New { resume } => {
-                let m = agy::Managed::new(&self.cfg, resume.clone()).await?;
+                let m =
+                    agy::Managed::new(&self.cfg, resume.clone(), self.decisions.clone()).await?;
                 let info = m.info().await;
                 let mut pool = self.managed.lock().await;
                 ensure!(pool.len() < 32, "BUSY");
-                pool.insert(m.key.clone(), m);
+                pool.insert(m.key.clone(), Managed::Acp(m));
                 json!(info)
             }
             Op::Close { session } => {
@@ -107,16 +261,13 @@ impl Host {
                 json!({"closed":true})
             }
             Op::Watch { session, since } => {
-                let read = Op::History {
-                    session: session.clone(),
-                };
                 let mut out = json!({"cursor":since});
                 for attempt in 0..5 {
                     if attempt > 0 {
                         tokio::time::sleep(Duration::from_millis(750)).await;
                         self.db.check(&a).await?;
                     }
-                    let view = self.dispatch(&read, "").await?;
+                    let view = self.view(&a, session).await?;
                     // Includes engine-specific state such as model and stop_reason.
                     let cursor = digest(serde_json::to_vec(&view)?);
                     if since.as_ref() != Some(&cursor) {
@@ -126,12 +277,14 @@ impl Host {
                 }
                 out
             }
-            Op::History { .. } | Op::Models { .. } | Op::Cancel { .. } => {
-                self.dispatch(&op, "").await?
-            }
-            Op::Send { .. } | Op::Steer { .. } | Op::Interrupt { .. } | Op::Redirect { .. } => {
-                self.submit(a.clone(), op).await?
-            }
+            Op::History { session } => self.view(&a, session).await?,
+            Op::Models { .. } | Op::Cancel { .. } => self.dispatch(&op, "").await?,
+            Op::Control { .. }
+            | Op::Resolve { .. }
+            | Op::Send { .. }
+            | Op::Steer { .. }
+            | Op::Interrupt { .. }
+            | Op::Redirect { .. } => self.submit(a.clone(), op).await?,
             _ => bail!("UNSUPPORTED"),
         };
         self.db.check(&a).await?;
@@ -206,7 +359,15 @@ impl Host {
                         | "UNSUPPORTED"
                         | "UNSUPPORTED_VERSION"
                         | "READ_ONLY"
+                        | "STALE_REQUEST"
+                        | "NO_HISTORY"
+                        | "BAD_INPUT"
+                        | "BAD_DECISION"
                         | "BAD_MODEL"
+                        | "BAD_HARNESS"
+                        | "BAD_EFFORT"
+                        | "HARNESS_UNAVAILABLE"
+                        | "AUTH_REQUIRED"
                         | "BUSY"
                         | "STALE_TURN"
                         | "NATIVE_REJECTED"
@@ -221,8 +382,32 @@ impl Host {
         self.lookup(a, id, Some(op)).await?.context("NOT_FOUND")
     }
     async fn dispatch(&self, op: &Op, marker: &str) -> Result<Value> {
+        if matches!(op, Op::Create { .. }) {
+            return self.create(op).await;
+        }
         let target = op.target().context("BAD_SESSION")?;
+        if matches!(op, Op::Resolve { .. }) {
+            return self.decisions.resolve(op).await;
+        }
+        if matches!(
+            op,
+            Op::Send {
+                effort: Some(_),
+                ..
+            }
+        ) && !(target.starts_with("codex-") || target.starts_with("task-"))
+        {
+            bail!("BAD_EFFORT")
+        }
         if target.starts_with("codex-") {
+            if let Op::Control { command, .. } = op
+                && matches!(command.as_str(), "observe" | "detach")
+            {
+                return self
+                    .observers
+                    .change(&self.cfg, target, command, self.decisions.clone())
+                    .await;
+            }
             return codex::run(&self.cfg, op, marker).await;
         }
         if target.starts_with("claude-") {

@@ -54,3 +54,7 @@
 ## 跨平台身份校验
 
 Linux 和 WSL2 读取 /proc 的所有者、启动计数、boot ID，Claude 登记里的 procStart 必须匹配。macOS 使用同用户的 proc_pidinfo 读取 PID 和微秒级进程出生时间，登记文件必须在当前进程启动后创建。没有可靠创建时间的记录跳过。连接后再次校验绑定，两端仍核对套接字所有者和对端 PID。Windows 启动器只负责选择 WSL 项目和网络模式，权限判断始终由同一发行版内的服务执行。
+
+## 新建任务
+
+[独立受管任务](tasks.md)使用双向 stream-json 与 stdio 权限请求，支持明确选择模型、强度和回答 AskUserQuestion。该通道仅属于新任务，不会改变已启动终端的 peer 能力。切勿用 --resume 在原会话旁创建第二个写入者来模拟原地审批。

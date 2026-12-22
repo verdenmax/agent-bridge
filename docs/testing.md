@@ -38,23 +38,23 @@ python3 ci/admission.py --report /tmp/agent-bridge-result.json
 
 | 套件 | 检查点 | 证据来源 |
 |---|---:|---|
-| rust | 20 | 真实解析器、授权、SQLite、命令竞态、进程身份、视图、工具关联 |
-| host | 17 | 生产二进制、真实本机 Iroh 两端、ACP 子进程夹具、重启和伪造字段拒绝 |
+| rust | 21 | 真实解析器、授权、SQLite、命令竞态、进程身份、视图、工具关联 |
+| host | 25 | 生产二进制、真实本机 Iroh 两端、ACP 子进程夹具、重启和伪造字段拒绝 |
 | agy-shared | 3 | 真 CLI 空目录、无服务器及认证拒绝。正向参数与交互终端使用替身 |
 | agy | 2 | 真 agy ACP 握手、无凭据时创建会话被拒 |
-| codex、codex-tool、codex-interrupt | 13 | 原版交互终端、真实共享服务、模拟 Responses、回显 MCP |
-| codex-updated、codex-updated-tool、codex-updated-interrupt | 13 | 旧 CLI 连接已独立更新的共享服务，复用全部 Codex 断言 |
-| claude、claude-tool、claude-refuse、claude-legacy、claude-redirect、claude-native | 16 | 原版终端、真实收件箱、模拟 Messages、回显 MCP、拒收和旧版 |
+| codex、codex-tool、codex-interrupt | 14 | 原版交互终端、真实共享服务、模拟 Responses、回显 MCP |
+| codex-updated、codex-updated-tool、codex-updated-interrupt | 14 | 旧 CLI 连接已独立更新的共享服务，复用全部 Codex 断言 |
+| claude、claude-tool、claude-refuse、claude-legacy、claude-redirect、claude-native | 17 | 原版终端、真实收件箱、模拟 Messages、回显 MCP、拒收和旧版 |
 | claude-sdk | 2 | 真实 SDK 恢复历史、两个进程独立切模型与中断、原草稿保留 |
 | claude-background、claude-migrate | 6 | 后台会话与两个真实 attach 终端、原生迁移、Iroh 写入及隔离 |
 | clients | 6 | 真实手机通信库和主机、二维码、专用 UDP 转发、越权、撤权与活动订阅 |
-| screens | 4 | Chromium 双视窗、确认、发言和工具、切模型、重新连接、中断与撤权 |
+| screens | 6 | Chromium 双视窗、确认、发言和工具、切模型、重新连接、中断与撤权 |
 | phone-cli | 1 | 真实 Claude 前台、独立手机端密钥、扫码、协作收件、断开与原有草稿 |
-| 合计 | 103 | 另外执行类型检查、格式、Clippy 与文档完整性检查 |
+| 合计 | 117 | 另外执行类型检查、格式、Clippy 与文档完整性检查 |
 
 AG09 至 AG11 单独运行 `python3 tests/shared.py`，见[共享终端验证边界](components/antigravity.md)。
 
-[移动端工作流](../.github/workflows/mobile.yml) 另有两项安装后的 Android 13 模拟器检查，见 [Android 入口](../ci/android_ui.sh) 和[真实终端断言](../tests/android_ui.py)。分别验证 Codex 和 Claude Code 已启动时，机主界面配对、消息与回复、撤权清屏和原草稿提交，Codex 还覆盖模型切换。双架构打包、签名、资源、JNI 导出及 macOS 的 iPhone 无签名构建也在移动端工作流执行。移动端任务单独报告，不计入桌面 103 项。复现见 [移动端](../mobile/README.md)。使用 `python3 tests/phone_cli.py` 复现 LIVE03，确保真实终端先启动、机主手机后加入，服务退出后原输入框仍能提交。
+[移动端工作流](../.github/workflows/mobile.yml) 另有两项安装后的 Android 13 模拟器检查，见 [Android 入口](../ci/android_ui.sh) 和[真实终端断言](../tests/android_ui.py)。分别验证 Codex 和 Claude Code 已启动时，机主界面配对、消息与回复、撤权清屏和原草稿提交，Codex 还覆盖模型切换。双架构打包、签名、资源、JNI 导出及 macOS 的 iPhone 无签名构建也在移动端工作流执行。移动端任务单独报告，不计入桌面准入总数。复现见 [移动端](../mobile/README.md)。使用 `python3 tests/phone_cli.py` 复现 LIVE03，确保真实终端先启动、机主手机后加入，服务退出后原输入框仍能提交。
 
 使用 `python3 tests/clients.py` 与 `python3 tests/screens.py` 单独检查机主配对和浏览器双端。二维码由像素解码。NET02 使用回环 UDP 转发器，断言票据只有指定入口且不启用公共中继。核对两端数字，验证授权前拒绝、只读限制和撤权。该测试不依赖外部部署，不能代替真实移动网络验证。测试的手机端采用与应用共用的 HTML、JS 和 Rust 代码，原生相机、存储和 WebView 桥由测试替身提供，模型和工具来自隔离 ACP 夹具。禁止在日志中输出真实控制台 URL、配对内容或密钥。
 
@@ -81,3 +81,7 @@ AG01 对应协议和版本，AG02 新建与显式恢复，AG03 模型目录及�
 [分平台构建](../.github/workflows/packages.yml) 在两种 Linux 架构运行主机测试，并用[启动测试](../tests/launch.py)检查 Linux 与 WSL 内部脚本在复杂路径下的行为。Mac 在 Apple Silicon 编译及检查通用二进制，运行主机、Codex 和 Claude Code 原终端测试。Intel 分支只做交叉编译和架构检查。Windows 检查启动器输入。WSL 内使用同一套 Linux 二进制，仍需真实 Windows 的 WSL 转发和交互验收。
 
 [发布流程](../.github/workflows/release.yml) 仅接受 v开头的三段版本号和 -beta.序号。先将代码合入 main，再为完全相同的提交创建标签。三个工作流必须已经成功。使用 GitHub Actions 的产物下载，不从开发目录拿临时二进制。[组装脚本](../packaging/assemble.sh) 将 Linux 包内的服务原样放入 Windows 压缩包，生成五份安装包校验值。Android 测试签名不可当成商店签名。更新平台范围时同步[发布说明](releases/desktop.md)。
+
+## 工作区回归
+
+TASK01 使用原版 Codex 与 Claude CLI 加本机模型，核对新建、提问、回答和下一轮上下文。Codex 还检查已经运行的终端收到同一条回复。TASK02、POL06、ACT01、LIB01、LIB02、TOOL10 检查本地动作、默认配置、范围降级、跨项目只读、符号链接与大段 UTF-8 工具返回。DEC01、DEC02、UI06、UI07 使用 ACP 夹具验证权限请求、重复答案拒绝、手机留白和选项联动。真实云模型、不同平台的系统后台与外部转发网络仍需另验。

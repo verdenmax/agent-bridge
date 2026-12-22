@@ -100,15 +100,11 @@ impl Client {
             .filter_map(|v| v.as_str().map(String::from))
             .collect())
     }
-    async fn models(&mut self, provider: &Value) -> Result<Vec<String>> {
-        let rows = self
-            .pages("model/list", json!({"modelProvider":provider}))
-            .await?;
-        Ok(rows
-            .iter()
-            .filter(|m| m["hidden"] != true)
-            .filter_map(|m| m["id"].as_str().map(str::to_owned))
-            .collect())
+    async fn models(&mut self, provider: &Value) -> Result<Vec<Value>> {
+        Ok(model_options(
+            self.pages("model/list", json!({"modelProvider":provider}))
+                .await?,
+        ))
     }
 }
 pub async fn list(cfg: &Config) -> Result<Vec<Info>> {
@@ -132,9 +128,18 @@ pub async fn list(cfg: &Config) -> Result<Vec<Info>> {
             let ops = if !c.certified {
                 vec!["history"]
             } else if busy {
-                vec!["history", "models", "steer", "interrupt"]
+                vec!["history", "models", "steer", "interrupt", "observe"]
             } else {
-                vec!["history", "send", "models", "send_with_model"]
+                vec![
+                    "history",
+                    "send",
+                    "models",
+                    "send_with_model",
+                    "review",
+                    "compact",
+                    "rename",
+                    "observe",
+                ]
             };
             out.push(Info::new(
                 "codex",
@@ -160,6 +165,111 @@ fn active(t: &Value) -> Option<String> {
         .as_str()
         .map(str::to_owned)
 }
+fn native_tool(i: &Value, id: &Value, label: &Value, status: &str) -> Value {
+    let mut fields = json!({});
+    for k in [
+        "command",
+        "cwd",
+        "arguments",
+        "query",
+        "changes",
+        "path",
+        "server",
+        "tool",
+        "action",
+        "prompt",
+    ] {
+        if !i[k].is_null() {
+            fields[k] = i[k].clone();
+        }
+    }
+    let mut meta = json!({});
+    for k in [
+        "durationMs",
+        "exitCode",
+        "exit_code",
+        "duration_ms",
+        "status",
+    ] {
+        if !i[k].is_null() {
+            meta[k] = i[k].clone();
+        }
+    }
+    let mut e = detail(tool(id, label, status), "input", &fields);
+    for k in [
+        "aggregatedOutput",
+        "aggregated_output",
+        "result",
+        "error",
+        "output",
+        "contentItems",
+        "content_items",
+    ] {
+        if !i[k].is_null() {
+            e = detail(e, "output", &i[k]);
+        }
+    }
+    native(detail(e, "meta", &meta), i)
+}
+pub(super) fn item(rows: &mut Vec<Value>, i: &Value) {
+    let name = i["type"].as_str().unwrap_or_default();
+    match name {
+        "userMessage" => {
+            for b in i["content"].as_array().into_iter().flatten() {
+                if let Some(s) = b["text"].as_str() {
+                    push(rows, text_event("user", s))
+                }
+            }
+        }
+        "agentMessage" => {
+            if let Some(s) = i["text"].as_str() {
+                push(rows, text_event("assistant", s))
+            }
+        }
+        "mcpToolCall"
+        | "dynamicToolCall"
+        | "commandExecution"
+        | "fileChange"
+        | "webSearch"
+        | "collabAgentToolCall"
+        | "imageView"
+        | "imageGeneration" => {
+            let status = match i["status"].as_str() {
+                Some("completed") => "done",
+                Some("failed") => "failed",
+                Some("inProgress") => "running",
+                Some("declined") => "denied",
+                _ => "unknown",
+            };
+            let label = if i["tool"].is_string() {
+                i["tool"].clone()
+            } else {
+                json!(name)
+            };
+            push(rows, native_tool(i, &i["id"], &label, status));
+        }
+        "plan" | "reasoning" | "contextCompaction" | "enteredReviewMode" | "exitedReviewMode" => {
+            if let Some(s) = i["text"].as_str() {
+                push(
+                    rows,
+                    text_event(if name == "plan" { "plan" } else { "system" }, s),
+                );
+            }
+            if name == "contextCompaction" {
+                push(rows, text_event("system", "已压缩上下文"))
+            }
+            for s in i["summary"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+            {
+                push(rows, text_event("summary", s));
+            }
+        }
+        _ => {}
+    }
+}
 fn history(t: &Value) -> Value {
     let mut rows = vec![];
     let mut partial = false;
@@ -168,41 +278,12 @@ fn history(t: &Value) -> Value {
             if rows.len() == 128 {
                 partial = true
             }
-            let name = i["type"].as_str().unwrap_or_default();
-            match name {
-                "userMessage" => {
-                    for b in i["content"].as_array().into_iter().flatten() {
-                        if let Some(s) = b["text"].as_str() {
-                            push(&mut rows, text_event("user", s))
-                        }
-                    }
-                }
-                "agentMessage" => {
-                    if let Some(s) = i["text"].as_str() {
-                        push(&mut rows, text_event("assistant", s))
-                    }
-                }
-                "mcpToolCall" | "dynamicToolCall" | "commandExecution" | "fileChange"
-                | "webSearch" => {
-                    let status = match i["status"].as_str() {
-                        Some("completed") => "done",
-                        Some("failed") => "failed",
-                        Some("inProgress") => "running",
-                        Some("declined") => "denied",
-                        _ => "unknown",
-                    };
-                    let label = if i["tool"].is_string() {
-                        i["tool"].clone()
-                    } else {
-                        json!(name)
-                    };
-                    push(&mut rows, tool(&i["id"], &label, status));
-                }
-                _ => {}
-            }
+            item(&mut rows, i);
         }
     }
     let mut view = snapshot(rows, active(t), partial);
+    view["name"] = t["name"].clone();
+    view["model_provider"] = t["modelProvider"].clone();
     if let Some(last) = t["turns"].as_array().and_then(|turns| turns.last()) {
         view["last_turn"] = json!({"id":last["id"],"status":last["status"]});
     }
@@ -229,9 +310,31 @@ pub async fn run(cfg: &Config, op: &Op, marker: &str) -> Result<Value> {
     }
     ensure!(c.certified, "UNSUPPORTED_VERSION");
     if matches!(op, Op::Models { .. }) {
+        let options = c.models(&t["modelProvider"]).await?;
         return Ok(
-            json!({"models":c.models(&t["modelProvider"]).await?,"scope":"this_and_following"}),
+            json!({"models":options.iter().map(|m| &m["id"]).collect::<Vec<_>>(),"options":options,"scope":"this_and_following"}),
         );
+    }
+    if let Op::Control {
+        command, argument, ..
+    } = op
+    {
+        let (method, params) = match command.as_str() {
+            "compact" => ("thread/compact/start", json!({"threadId":id})),
+            "review" => (
+                "review/start",
+                json!({"threadId":id,"target":{"type":"uncommittedChanges"},"delivery":"inline"}),
+            ),
+            "rename" => ("thread/name/set", json!({"threadId":id,"name":argument})),
+            _ => bail!("UNSUPPORTED"),
+        };
+        let joined = c.join_loaded(cfg, &id).await?;
+        ensure!(
+            active(&joined).is_none() && joined["status"]["type"] != "active",
+            "BUSY"
+        );
+        c.call(method, params).await?;
+        return Ok(json!({"state":"accepted","detail":command}));
     }
     if let Op::Interrupt { turn, .. } = op {
         ensure!(active(t).as_ref() == Some(turn), "STALE_TURN");
@@ -245,12 +348,19 @@ pub async fn run(cfg: &Config, op: &Op, marker: &str) -> Result<Value> {
     let mut p =
         json!({"threadId":id,"clientUserMessageId":marker,"input":[{"type":"text","text":text}]});
     let method = match op {
-        Op::Send { model, .. } => {
+        Op::Send { model, effort, .. } => {
             if let Some(m) = model {
-                ensure!(
-                    c.models(&t["modelProvider"]).await?.contains(m),
-                    "BAD_MODEL"
-                );
+                let models = c.models(&t["modelProvider"]).await?;
+                let chosen = models.iter().find(|v| v["id"] == *m).context("BAD_MODEL")?;
+                if let Some(e) = effort {
+                    ensure!(
+                        chosen["efforts"]
+                            .as_array()
+                            .is_some_and(|es| es.contains(&json!(e))),
+                        "BAD_EFFORT"
+                    );
+                    p["effort"] = json!(e);
+                }
                 p["model"] = json!(m);
             }
             "turn/start"
@@ -277,4 +387,184 @@ pub async fn run(cfg: &Config, op: &Op, marker: &str) -> Result<Value> {
         .as_str()
         .context("UNKNOWN_RESULT")?;
     Ok(json!({"state":"accepted","detail":turn}))
+}
+
+pub(super) async fn options(cfg: &Config) -> Result<Vec<Value>> {
+    let mut c = Client::open(cfg).await?;
+    ensure!(c.certified, "UNSUPPORTED_VERSION");
+    let items = c.pages("model/list", json!({})).await?;
+    Ok(model_options(items))
+}
+fn model_options(items: Vec<Value>) -> Vec<Value> {
+    items
+        .into_iter()
+        .filter(|v| v["hidden"] != true)
+        .filter_map(|m| {
+            let id = m["id"].as_str()?;
+            let efforts = m["supportedReasoningEfforts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|v| v["reasoningEffort"].as_str())
+                .collect::<Vec<_>>();
+            Some(json!({"id":id,"efforts":efforts}))
+        })
+        .collect()
+}
+
+pub(super) fn record(v: &Value, rows: &mut Vec<Value>) {
+    let p = &v["payload"];
+    if v["type"] == "event_msg" {
+        if p["type"] == "turn_aborted" {
+            push(rows, text_event("system", "本轮已中断"))
+        }
+        return;
+    }
+    if v["type"] != "response_item" {
+        return;
+    }
+    match p["type"].as_str().unwrap_or_default() {
+        "message" => {
+            if let Some(role @ ("assistant" | "user")) = p["role"].as_str() {
+                for content in p["content"].as_array().into_iter().flatten() {
+                    if let Some(s) = content["text"].as_str() {
+                        if role == "user"
+                            && (s.starts_with("<environment_context>")
+                                || s.starts_with("# AGENTS.md instructions"))
+                        {
+                            continue;
+                        }
+                        push(rows, text_event(role, s))
+                    }
+                }
+            }
+        }
+        "function_call" | "custom_tool_call" => {
+            let input = p.get("arguments").unwrap_or(&p["input"]);
+            let parsed = input
+                .as_str()
+                .and_then(|s| serde_json::from_str::<Value>(s).ok());
+            push(
+                rows,
+                native(
+                    detail(
+                        tool(&p["call_id"], &p["name"], "running"),
+                        "input",
+                        parsed.as_ref().unwrap_or(input),
+                    ),
+                    p,
+                ),
+            )
+        }
+        "function_call_output" | "custom_tool_call_output" => {
+            let output = &p["output"];
+            let failed =
+                output["exit_code"].as_i64().is_some_and(|v| v != 0) || output["is_error"] == true;
+            push(
+                rows,
+                native(
+                    detail(
+                        tool(
+                            &p["call_id"],
+                            &Value::Null,
+                            if failed { "failed" } else { "done" },
+                        ),
+                        "output",
+                        output,
+                    ),
+                    p,
+                ),
+            )
+        }
+        "web_search_call" => push(
+            rows,
+            native(
+                detail(
+                    tool(&p["id"], &json!("web_search"), "done"),
+                    "input",
+                    &p["action"],
+                ),
+                p,
+            ),
+        ),
+        "reasoning" => {
+            for item in p["summary"].as_array().into_iter().flatten() {
+                if let Some(text) = item["text"].as_str() {
+                    push(rows, text_event("summary", text))
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+// Opt-in subscription. Never send a negative answer on timeout to a shared TUI.
+use tokio::sync::{Mutex, oneshot};
+#[derive(Default)]
+pub struct Observers(Mutex<std::collections::HashMap<String, oneshot::Sender<()>>>);
+impl Observers {
+    pub async fn active(&self, key: &str) -> bool {
+        self.0.lock().await.get(key).is_some_and(|s| !s.is_closed())
+    }
+    pub async fn change(
+        &self,
+        cfg: &Config,
+        key: &str,
+        command: &str,
+        decisions: decision::Decisions,
+    ) -> Result<Value> {
+        if command == "detach" {
+            if let Some(stop) = self.0.lock().await.remove(key) {
+                let _ = stop.send(());
+            }
+            return Ok(json!({"state":"accepted","detail":command}));
+        }
+        ensure!(!self.active(key).await, "BUSY");
+        let mut c = Client::open(cfg).await?;
+        ensure!(c.certified, "UNSUPPORTED_VERSION");
+        let id = c
+            .loaded()
+            .await?
+            .into_iter()
+            .find(|id| binding("codex", &c.instance, id) == key)
+            .context("STALE_BINDING")?;
+        c.join_loaded(cfg, &id).await?;
+        let (stop, mut done) = oneshot::channel();
+        let (requests, mut replies) = decisions.channel(key);
+        {
+            let mut all = self.0.lock().await;
+            all.retain(|_, s| !s.is_closed());
+            ensure!(all.len() < 32, "BUSY");
+            all.insert(key.into(), stop);
+        }
+        tokio::spawn(async move {
+            let until = tokio::time::sleep(std::time::Duration::from_secs(900));
+            tokio::pin!(until);
+            loop {
+                tokio::select! {
+                    _=&mut done=>break,
+                    _=&mut until=>break,
+                    Some(reply)=replies.recv()=>{
+                        if c.ws.send(Message::text(reply.body.to_string())).await.is_err(){break}
+                        let _=reply.ack.send(());
+                    }
+                    msg=c.ws.next()=>{
+                        let Some(Ok(frame))=msg else{break};
+                        let Message::Text(s)=frame else{continue};
+                        let Ok(v)=serde_json::from_str::<Value>(&s) else{break};
+                        if v["params"]["threadId"]!=id{continue}
+                        match v["method"].as_str(){
+                            Some("serverRequest/resolved")=>requests.clear(Some(&v["params"]["requestId"])).await,
+                            Some("turn/completed")=>requests.clear(None).await,
+                            Some("thread/closed")=>break,
+                            Some(_ ) if !v["id"].is_null()=>{requests.offer(&v).await;}
+                            _=>{}
+                        }
+                    }
+                }
+            }
+            requests.clear(None).await;
+        });
+        Ok(json!({"state":"accepted","detail":command}))
+    }
 }

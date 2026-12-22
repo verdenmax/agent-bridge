@@ -1,0 +1,279 @@
+//! Guide: docs/components/tasks.md
+//! Files are discovered by the host. A caller can never supply a path to open.
+use super::*;
+use std::{
+    collections::{BTreeSet, HashMap},
+    fs::{self, File},
+    io::{Read, Seek, SeekFrom},
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    path::Path,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use tokio::sync::Mutex;
+const BLOCK: u64 = 4 * 1024 * 1024;
+#[derive(Clone)]
+struct Entry {
+    key: String,
+    native: String,
+    path: PathBuf,
+    project: String,
+    engine: &'static str,
+    title: String,
+    stamp: u64,
+    dev: u64,
+    ino: u64,
+    size: u64,
+}
+fn checked(path: &Path) -> Result<File> {
+    let f = File::options()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    let m = f.metadata()?;
+    ensure!(m.is_file() && m.uid() == uid()?, "UNSAFE_FILE");
+    Ok(f)
+}
+fn discover(dir: &Path, level: u8, paths: &mut Vec<PathBuf>) {
+    let Ok(m) = dir.symlink_metadata() else {
+        return;
+    };
+    if !m.is_dir() || Some(m.uid()) != uid().ok() {
+        return;
+    }
+    let Ok(files) = fs::read_dir(dir) else { return };
+    for f in files.flatten() {
+        let Ok(t) = f.file_type() else { continue };
+        if level > 0 && t.is_dir() {
+            discover(&f.path(), level - 1, paths)
+        } else if t.is_file() && f.path().extension().is_some_and(|x| x == "jsonl") {
+            paths.push(f.path())
+        }
+    }
+}
+fn indexed(path: PathBuf, engine: &'static str, prev: &HashMap<PathBuf, Entry>) -> Result<Entry> {
+    let m = path.symlink_metadata()?;
+    ensure!(m.is_file() && m.uid() == uid()?, "UNSAFE_FILE");
+    let stamp = m
+        .modified()?
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_millis() as u64;
+    if let Some(old) = prev.get(&path)
+        && old.ino == m.ino()
+        && old.dev == m.dev()
+        && old.stamp == stamp
+        && old.size == m.len()
+    {
+        return Ok(old.clone());
+    }
+    let mut bytes = vec![];
+    checked(&path)?.take(512 * 1024).read_to_end(&mut bytes)?;
+    let mut project = None;
+    let mut title = None;
+    let mut native = None;
+    for line in bytes.split(|b| *b == b'\n') {
+        let Ok(v) = serde_json::from_slice::<Value>(line) else {
+            continue;
+        };
+        if engine == "codex" {
+            let p = &v["payload"];
+            if v["type"] == "session_meta" {
+                project = p["cwd"].as_str().map(String::from);
+                native = p["id"].as_str().map(String::from);
+            }
+            if v["type"] == "event_msg" && p["type"] == "user_message" {
+                title = p["message"].as_str().map(String::from);
+            }
+            if v["type"] == "response_item" && p["role"] == "user" && title.is_none() {
+                title = p["content"][0]["text"]
+                    .as_str()
+                    .filter(|s| !s.trim_start().starts_with(['<', '#']))
+                    .map(String::from);
+            }
+        } else {
+            if v["isSidechain"] == true {
+                continue;
+            }
+            if let Some(s) = v["sessionId"].as_str()
+                && path.file_stem().is_some_and(|f| f == s)
+            {
+                native = Some(s.to_owned());
+                if project.is_none() {
+                    project = v["cwd"].as_str().map(String::from);
+                }
+                if v["type"] == "user" && v["isMeta"] != true {
+                    let body = &v["message"]["content"];
+                    title = body
+                        .as_str()
+                        .or_else(|| body[0]["text"].as_str())
+                        .map(String::from);
+                }
+            }
+        }
+        if project.is_some() && title.is_some() {
+            break;
+        }
+    }
+    let native = native.context("NO_HISTORY")?;
+    let key = binding(
+        "log",
+        &format!("{}:{}:{}", engine, m.dev(), m.ino()),
+        &native,
+    );
+    let title = title
+        .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| format!("{engine} · {}", native.chars().take(8).collect::<String>()));
+    Ok(Entry {
+        key,
+        native,
+        project: project.unwrap_or_else(|| "未记录项目".into()),
+        path,
+        engine,
+        title: clean(&title).chars().take(100).collect(),
+        stamp,
+        dev: m.dev(),
+        ino: m.ino(),
+        size: m.len(),
+    })
+}
+type Entries = HashMap<PathBuf, Entry>;
+#[derive(Default)]
+pub struct Library(Mutex<Option<(Instant, Arc<Entries>)>>);
+impl Library {
+    async fn entries(&self, cfg: &Config) -> Result<Arc<Entries>> {
+        let mut slot = self.0.lock().await;
+        if let Some((at, data)) = &*slot
+            && at.elapsed() < Duration::from_secs(15)
+        {
+            return Ok(data.clone());
+        }
+        let old = slot.as_ref().map(|(_, v)| v.clone()).unwrap_or_default();
+        let cfg = cfg.clone();
+        let data = tokio::task::spawn_blocking(move || {
+            let mut entries = Entries::new();
+            for (folder, engine, depth) in [
+                (cfg.codex.join("sessions"), "codex", 3),
+                (cfg.codex.join("archived_sessions"), "codex", 3),
+                (cfg.claude.join("projects"), "claude", 1),
+            ] {
+                let mut paths = vec![];
+                discover(&folder, depth, &mut paths);
+                for path in paths {
+                    if let Ok(entry) = indexed(path, engine, &old) {
+                        entries.insert(entry.path.clone(), entry);
+                    }
+                }
+            }
+            Arc::new(entries)
+        })
+        .await?;
+        *slot = Some((Instant::now(), data.clone()));
+        Ok(data)
+    }
+    pub async fn fork(&self, cfg: &Config, key: &str, engine: &str) -> Result<String> {
+        let entries = self.entries(cfg).await?;
+        let e = entries
+            .values()
+            .find(|e| e.key == key)
+            .context("NO_HISTORY")?;
+        ensure!(
+            e.engine == engine && Path::new(&e.project) == cfg.project,
+            "STALE_BINDING"
+        );
+        let meta = checked(&e.path)?.metadata()?;
+        ensure!(meta.dev() == e.dev && meta.ino() == e.ino, "STALE_BINDING");
+        Ok(uuid::Uuid::parse_str(&e.native)
+            .context("NO_HISTORY")?
+            .to_string())
+    }
+    pub async fn run(&self, cfg: &Config, op: &Op) -> Result<Value> {
+        let data = self.entries(cfg).await?;
+        match op {
+            Op::Library {
+                project,
+                query,
+                offset,
+            } => {
+                let projects = data
+                    .values()
+                    .map(|e| e.project.as_str())
+                    .collect::<BTreeSet<_>>();
+                let q = query.as_deref().unwrap_or("").to_lowercase();
+                let mut selected = data
+                    .values()
+                    .filter(|e| {
+                        project
+                            .as_ref()
+                            .is_none_or(|p| p.is_empty() || *p == e.project)
+                            && (q.is_empty()
+                                || format!("{} {} {}", e.title, e.project, e.engine)
+                                    .to_lowercase()
+                                    .contains(&q))
+                    })
+                    .collect::<Vec<_>>();
+                selected.sort_unstable_by(|a, b| b.stamp.cmp(&a.stamp).then(a.key.cmp(&b.key)));
+                let start = offset.unwrap_or_default().min(selected.len());
+                let page=selected.iter().skip(start).take(60).map(|e|json!({"engine":e.engine,"project":e.project,"session":e.key,"title":e.title,"updated":e.stamp,"state":"history","actions":["transcript"],"can_fork":Path::new(&e.project)==cfg.project && uuid::Uuid::parse_str(&e.native).is_ok()})).collect::<Vec<_>>();
+                let next = start + page.len();
+                Ok(
+                    json!({"items":page,"projects":projects,"total":selected.len(),"next":(next<selected.len()).then_some(next)}),
+                )
+            }
+            Op::Transcript { session, before } => {
+                let entry = data
+                    .values()
+                    .find(|e| &e.key == session)
+                    .context("NO_HISTORY")?
+                    .clone();
+                let before = *before;
+                tokio::task::spawn_blocking(move || read_page(&entry, before)).await?
+            }
+            _ => bail!("UNSUPPORTED"),
+        }
+    }
+}
+fn read_page(e: &Entry, before: Option<u64>) -> Result<Value> {
+    let mut f = checked(&e.path)?;
+    let meta = f.metadata()?;
+    ensure!(meta.dev() == e.dev && meta.ino() == e.ino, "STALE_BINDING");
+    let end = before.unwrap_or(meta.len());
+    ensure!(end <= meta.len(), "BAD_CURSOR");
+    let start = end.saturating_sub(BLOCK);
+    f.seek(SeekFrom::Start(start))?;
+    let mut data = vec![];
+    f.take(end - start).read_to_end(&mut data)?;
+    let mut cursor = end;
+    let mut blocks = vec![];
+    let mut count = 0;
+    let mut skipped = false;
+    for line in data.split_inclusive(|c| *c == b'\n').rev() {
+        let next = cursor - line.len() as u64;
+        if next == start && start > 0 && cursor != end {
+            break;
+        }
+        let mut rows = vec![];
+        if let Ok(v) = serde_json::from_slice::<Value>(line) {
+            if e.engine == "claude" {
+                claude::record(&v, &mut rows)
+            } else {
+                codex::record(&v, &mut rows)
+            }
+        } else {
+            skipped = true
+        }
+        if count > 0 && count + rows.len() > 96 {
+            break;
+        }
+        count += rows.len();
+        blocks.push(rows);
+        cursor = next;
+    }
+    let mut events = vec![];
+    for v in blocks.into_iter().rev().flatten() {
+        push(&mut events, v)
+    }
+    Ok(
+        json!({"events":events,"before":(cursor>0).then_some(cursor),"partial":skipped || cursor>0,"session":e.key}),
+    )
+}

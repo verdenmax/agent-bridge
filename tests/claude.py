@@ -95,6 +95,13 @@ async def message(req):
             "cache_read_input_tokens": 0,
         },
     }
+    if ordinary and len(requests)==7 and marks==["SECONDFIRST"]:
+        data["content"]=[{"type":"tool_use","id":"toolu_ask","name":"AskUserQuestion",
+            "input":{"questions":[{"question":"Pick a scope","header":"Scope","multiSelect":False,
+                      "options":[{"label":"Project","description":"Only here."},{"label":"Other","description":"Other."}]}]}}]
+        data["stop_reason"]="tool_use"
+    if ordinary and len(requests)==8 and marks==["SECONDFIRST"]:
+        assert "Project" in json.dumps(obj["messages"][-1])
     if tool_mode and ordinary:
         if len(requests) == 2:
             names = [t.get("name") for t in obj["tools"]]
@@ -123,7 +130,7 @@ async def message(req):
     ]
     if data["stop_reason"] == "tool_use":
         events[1]["content_block"] = {**data["content"][0], "input":{}}
-        events[2]["delta"] = {"type":"input_json_delta", "partial_json":'{"value":"PING"}'}
+        events[2]["delta"] = {"type":"input_json_delta", "partial_json":json.dumps(data["content"][0]["input"])}
         events[4]["delta"]["stop_reason"] = "tool_use"
     return web.Response(
         text="".join("event: " + e["type"] + "\ndata: " + json.dumps(e) + "\n\n" for e in events),
@@ -328,6 +335,20 @@ async def exercise(tui):
     await type_pc("PCEND")
     assert await until(lambda:"MODELREPLY6" in plain(),8)
     assert requests[-1]==["PCFIRST","MOBILEONE","PCDRAFT","MAINGATE","MOBILEBUSY","PCEND"]
+    async with Bridge({**env,"PATH":str(cc.parent)+":"+env["PATH"]},wd,run/"managed") as b:
+        created=await b.call("create","--id","make","--harness","claude","--model","sonnet","--effort","medium")
+        key=created["session"]
+        assert (await b.call("send",key,"SECONDFIRST","--id","new"))["state"]=="submitted"
+        snap=await b.until(key,lambda s:s.get("pending") or not s["active_turn"])
+        assert snap.get("pending"),snap
+        q=snap["pending"][0]
+        assert q["kind"]=="question"
+        assert (await b.call("resolve",key,q["request"],"answer","--answer","Project","--id","reply"))["state"]=="submitted"
+        await b.until(key,lambda s:not s["active_turn"] and "MODELREPLY8" in str(s))
+        await b.call("send",key,"SECONDNEW","--id","continue")
+        await b.until(key,lambda s:not s["active_turn"] and "MODELREPLY9" in str(s))
+        assert requests[-1]==["SECONDFIRST","SECONDNEW"] and tui.returncode is None
+        print("PASS TASK01/claude")
     print("PASS ENG01/claude ENG02/claude ENG03/claude CC01 CC02 MOD05 SEND01/claude SEND02/claude")
 
 

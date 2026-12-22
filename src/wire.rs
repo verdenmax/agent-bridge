@@ -19,6 +19,85 @@ pub const LOCAL: &str = "owner-local";
 pub enum Op {
     /// Enumerate live sessions in explicitly allowed projects.
     List,
+    /// Read a page from the full native tool record.
+    ToolDetail {
+        session: String,
+        call: String,
+        #[arg(long)]
+        offset: Option<usize>,
+        #[arg(long)]
+        before: Option<u64>,
+        #[serde(default)]
+        #[arg(long)]
+        raw: bool,
+    },
+    /// Answer a pending single-use permission request or question.
+    Resolve {
+        session: String,
+        request: String,
+        decision: String,
+        #[serde(default)]
+        #[arg(long = "answer")]
+        answers: Vec<String>,
+        #[arg(long)]
+        id: String,
+    },
+    /// Invoke a supported engine operation without forwarding shell text.
+    Control {
+        session: String,
+        command: String,
+        #[arg(long)]
+        argument: Option<String>,
+        #[arg(long)]
+        id: String,
+    },
+    /// Available engines, per-model effort options and project defaults.
+    Catalog,
+    /// Set project defaults. Omitted model/effort use the native defaults.
+    Configure {
+        harness: String,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long)]
+        effort: Option<String>,
+    },
+    /// Allocate one task. Supply an idempotency key, then send to its session.
+    Create {
+        #[arg(long)]
+        fork: Option<String>,
+        #[arg(long)]
+        id: String,
+        #[arg(long)]
+        harness: Option<String>,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long)]
+        effort: Option<String>,
+    },
+    /// Search this account's local transcripts, most recent first.
+    Library {
+        #[arg(long)]
+        project: Option<String>,
+        #[arg(long)]
+        query: Option<String>,
+        #[arg(long)]
+        offset: Option<usize>,
+    },
+    /// Page backwards through a read-only transcript.
+    Transcript {
+        session: String,
+        #[arg(long)]
+        before: Option<u64>,
+    },
+    /// Explicitly enable or disable workspace access for a paired device.
+    Scope {
+        peer: String,
+        #[serde(default)]
+        #[arg(long)]
+        decide: bool,
+        #[arg(long)]
+        workspace: bool,
+    },
     /// Return a normalized recent snapshot. Compare revision to poll for changes.
     History {
         session: String,
@@ -34,6 +113,9 @@ pub enum Op {
     },
     /// Choose the message ID before sending; reuse it only for identical input.
     Send {
+        #[arg(long)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
         session: String,
         text: String,
         #[arg(long)]
@@ -85,6 +167,12 @@ pub enum Op {
     /// Authorize a verified owner endpoint for exactly one session.
     Grant {
         peer: String,
+        #[serde(default)]
+        #[arg(long)]
+        workspace: bool,
+        #[serde(default)]
+        #[arg(long)]
+        decide: bool,
         session: String,
         #[arg(long)]
         write: bool,
@@ -117,7 +205,12 @@ pub fn decode(value: Value) -> Result<Op> {
 impl Op {
     pub fn target(&self) -> Option<&str> {
         match self {
-            Self::History { session }
+            Self::Create { .. } => Some("@create"),
+            Self::ToolDetail { session, .. }
+            | Self::Resolve { session, .. }
+            | Self::Control { session, .. }
+            | Self::Transcript { session, .. }
+            | Self::History { session }
             | Self::Watch { session, .. }
             | Self::Models { session }
             | Self::Send { session, .. }
@@ -131,7 +224,10 @@ impl Op {
     }
     pub fn command_id(&self) -> Option<&str> {
         match self {
-            Self::Interrupt { id, .. } => Some(id),
+            Self::Control { id, .. }
+            | Self::Resolve { id, .. }
+            | Self::Interrupt { id, .. }
+            | Self::Create { id, .. } => Some(id),
             _ => self.message().map(|(id, _)| id),
         }
     }
@@ -144,6 +240,60 @@ impl Op {
         }
     }
     pub fn validate(&self) -> Result<()> {
+        if let Self::Resolve {
+            request,
+            decision,
+            answers,
+            ..
+        } = self
+        {
+            ensure!(
+                identifier(request)
+                    && matches!(decision.as_str(), "approve" | "deny" | "answer")
+                    && answers.len() <= 32
+                    && answers.iter().all(|s| s.len() <= 4096),
+                "BAD_INPUT"
+            );
+        }
+        if let Self::Control {
+            command, argument, ..
+        } = self
+        {
+            ensure!(
+                matches!(
+                    command.as_str(),
+                    "compact" | "rename" | "review" | "observe" | "detach"
+                ) && argument.as_ref().is_none_or(|s| !s.trim().is_empty()
+                    && s.len() <= 500
+                    && !s.chars().any(char::is_control)),
+                "BAD_INPUT"
+            );
+            ensure!((command == "rename") == argument.is_some(), "BAD_INPUT");
+        }
+        if let Self::Send {
+            effort: Some(s),
+            model,
+            ..
+        } = self
+        {
+            ensure!(model.is_some() && identifier(s), "BAD_EFFORT");
+        }
+        if let Self::Library { project, query, .. } = self {
+            ensure!(
+                project.as_ref().is_none_or(|s| s.len() <= 4096)
+                    && query.as_ref().is_none_or(|s| s.len() <= 256),
+                "BAD_INPUT"
+            );
+        }
+        if let Self::Configure { model, effort, .. } | Self::Create { model, effort, .. } = self {
+            ensure!(
+                [model, effort]
+                    .into_iter()
+                    .flatten()
+                    .all(|s| s.is_empty() || identifier(s)),
+                "BAD_MODEL"
+            );
+        }
         if let Self::Watch { since: Some(s), .. } = self {
             ensure!(
                 s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()),
@@ -282,6 +432,152 @@ pub fn tool(id: &Value, name: &Value, status: &str) -> Value {
     }
     json!({"kind":"tool","id":clean(id.as_str().unwrap()),"name":name.as_str().map(clean),"status":status})
 }
+/// Limit the view before it reaches any transport. Never expose credential fields.
+fn scrub(v: &Value, depth: u8) -> Value {
+    if depth > 120 {
+        return json!("…");
+    }
+    match v {
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(k, v)| {
+                    let name = k.to_ascii_lowercase().replace(['_', '-'], "");
+                    let hidden = [
+                        "token",
+                        "password",
+                        "apikey",
+                        "auth",
+                        "cookie",
+                        "secret",
+                        "privatekey",
+                        "credential",
+                        "headers",
+                        "environment",
+                    ]
+                    .iter()
+                    .any(|s| name.contains(s))
+                        || name == "env";
+                    (
+                        clean(k),
+                        if hidden {
+                            json!("[已隐藏]")
+                        } else {
+                            scrub(v, depth + 1)
+                        },
+                    )
+                })
+                .collect(),
+        ),
+        Value::Array(list) => Value::Array(list.iter().map(|v| scrub(v, depth + 1)).collect()),
+        Value::String(text)
+            if depth < 8
+                && text.trim_start().starts_with(['{', '['])
+                && let Ok(nested) = serde_json::from_str::<Value>(text) =>
+        {
+            json!(scrub(&nested, depth + 1).to_string())
+        }
+        Value::String(text) => json!(
+            text.lines()
+                .map(|l| {
+                    let lower = l.to_ascii_lowercase();
+                    if [
+                        "bearer ",
+                        "api_key",
+                        "apikey=",
+                        "api-key",
+                        "authorization:",
+                        "secret=",
+                        "password=",
+                        "token=",
+                        "private key",
+                        "sk-ant-",
+                        "sk-proj-",
+                    ]
+                    .iter()
+                    .any(|s| lower.contains(s))
+                    {
+                        "[已隐藏]"
+                    } else {
+                        l
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        ),
+        _ => v.clone(),
+    }
+}
+pub fn detail(mut event: Value, key: &str, v: &Value) -> Value {
+    if v.is_null() || v == "" || v.as_object().is_some_and(|m| m.is_empty()) {
+        return event;
+    }
+    let safe = scrub(v, 0);
+    let text = if let Some(s) = safe.as_str() {
+        s.to_owned()
+    } else {
+        serde_json::to_string_pretty(&safe).unwrap_or_default()
+    };
+    let mut value = String::new();
+    for ch in text
+        .chars()
+        .filter(|ch| !ch.is_control() || matches!(ch, '\n' | '\t'))
+    {
+        if value.len() + ch.len_utf8() > 4500 {
+            event["truncated"] = json!(true);
+            break;
+        }
+        value.push(ch);
+    }
+    event[key] = json!(value);
+    event
+}
+pub fn project_view(mut view: Value, details: bool) -> Value {
+    if let Some(events) = view["events"].as_array_mut() {
+        for e in events.iter_mut().filter(|e| e["kind"] == "tool") {
+            if let Some(obj) = e.as_object_mut() {
+                if let Some(raw) = obj.remove("_native")
+                    && details
+                {
+                    obj.insert(
+                        "record".into(),
+                        json!(digest(serde_json::to_vec(&raw).unwrap())),
+                    );
+                }
+                if !details {
+                    obj.retain(|k, _| matches!(k.as_str(), "kind" | "id" | "name" | "status"));
+                }
+            }
+        }
+        view["revision"] = json!(digest(
+            serde_json::to_vec(&(&view["events"], &view["active_turn"], &view["partial"])).unwrap()
+        ));
+    }
+    view
+}
+pub fn native(mut event: Value, source: &Value) -> Value {
+    event["_native"] = json!([source]);
+    event
+}
+pub fn tool_page(view: &Value, call: &str, offset: usize, raw: bool) -> Result<Value> {
+    let record = &view["events"]
+        .as_array()
+        .and_then(|list| list.iter().find(|v| v["kind"] == "tool" && v["id"] == call))
+        .ok_or_else(|| anyhow::anyhow!("NO_HISTORY"))?["_native"];
+    ensure!(!record.is_null(), "NO_HISTORY");
+    let text = if raw {
+        serde_json::to_string_pretty(record)?
+    } else {
+        serde_json::to_string_pretty(&scrub(record, 0))?
+    };
+    ensure!(text.is_char_boundary(offset), "BAD_CURSOR");
+    let mut end = (offset + 32768).min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1
+    }
+    Ok(
+        json!({"text":&text[offset..end],"next":(end<text.len()).then_some(end),"revision":digest(&text)}),
+    )
+}
 /// Results can arrive before their tool starts. Never join by text or tool name.
 pub fn push(rows: &mut Vec<Value>, event: Value) {
     if event["kind"] == "tool"
@@ -291,6 +587,20 @@ pub fn push(rows: &mut Vec<Value>, event: Value) {
             .rev()
             .find(|e| e["kind"] == "tool" && e["id"] == event["id"])
     {
+        if let Some(extra) = event["_native"].as_array() {
+            if !old["_native"].is_array() {
+                old["_native"] = json!([])
+            }
+            old["_native"]
+                .as_array_mut()
+                .unwrap()
+                .extend(extra.iter().cloned());
+        }
+        for key in ["input", "output", "meta", "truncated"] {
+            if !event[key].is_null() {
+                old[key] = event[key].clone();
+            }
+        }
         if old["name"].is_null() {
             old["name"] = event["name"].clone();
         }

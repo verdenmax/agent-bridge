@@ -41,6 +41,9 @@ impl Pipe {
     async fn start(cfg: &Config) -> Result<(Self, Value)> {
         let mut child = Command::new(&cfg.agy)
             .args(["acp", "--disable-telemetry"])
+            .env_remove("BRIDGE_FORWARD_ADDR")
+            .env_remove("UPLINK_HOST")
+            .env_remove("UPLINK_PORT")
             .current_dir(&cfg.project)
             .kill_on_drop(true)
             .stdin(Stdio::piped())
@@ -154,7 +157,14 @@ impl View {
                     Some("pending" | "in_progress") => "running",
                     _ => "unknown",
                 };
-                push(&mut self.events, tool(&v["toolCallId"], &v["kind"], status))
+                let name = v.get("title").unwrap_or(&v["kind"]);
+                let e = detail(
+                    tool(&v["toolCallId"], name, status),
+                    "input",
+                    &v["rawInput"],
+                );
+                let out = v.get("rawOutput").unwrap_or(&v["content"]);
+                push(&mut self.events, native(detail(e, "output", out), v))
             }
             _ => (),
         }
@@ -168,7 +178,11 @@ pub struct Managed {
     view: Arc<Mutex<View>>,
 }
 impl Managed {
-    pub async fn new(cfg: &Config, resume: Option<String>) -> Result<Self> {
+    pub async fn new(
+        cfg: &Config,
+        resume: Option<String>,
+        decisions: decision::Decisions,
+    ) -> Result<Self> {
         let (mut p, init) = Pipe::start(cfg).await?;
         ensure!(
             matches!(
@@ -213,8 +227,10 @@ impl Managed {
         let key = binding("agy", &Uuid::new_v4().to_string(), &id);
         let (tx, rx) = mpsc::channel(8);
         let shared = view.clone();
+        let (requests, replies) = decisions.channel(&key);
         tokio::spawn(async move {
-            let _ = drive(p, id, rx, shared.clone()).await;
+            let _ = drive(p, id, rx, shared.clone(), &requests, replies).await;
+            requests.clear(None).await;
             let mut v = shared.lock().await;
             v.dead = true;
             if v.active.take().is_some() {
@@ -222,6 +238,26 @@ impl Managed {
             }
         });
         Ok(Self { key, tx, view })
+    }
+    pub async fn models(&self) -> Vec<String> {
+        self.view.lock().await.models.clone()
+    }
+    pub async fn set_initial_model(&self, model: &str) -> Result<()> {
+        if model.is_empty() {
+            return Ok(());
+        }
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .try_send((
+                Op::Models {
+                    session: self.key.clone(),
+                },
+                model.to_string(),
+                tx,
+            ))
+            .map_err(|_| anyhow::anyhow!("OFFLINE_OR_BUSY"))?;
+        rx.await??;
+        Ok(())
     }
     pub async fn info(&self) -> Info {
         let v = self.view.lock().await;
@@ -276,14 +312,25 @@ async fn drive(
     id: String,
     mut rx: mpsc::Receiver<Job>,
     view: Arc<Mutex<View>>,
+    requests: &decision::Channel,
+    mut replies: mpsc::Receiver<decision::Reply>,
 ) -> Result<()> {
     let mut prompt = None;
+    let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
     loop {
         tokio::select! {
+            Some(reply)=replies.recv()=>{put(&mut p.input,reply.body).await?;let _=reply.ack.send(());}
+            _=tick.tick()=>{for v in requests.expired().await{put(&mut p.input,v).await?}}
             job=rx.recv()=>{
                 let Some((op,marker,reply))=job else{return Ok(())};
                 if reply.is_closed(){continue}
                 match op{
+                    Op::Models{..}=>{
+                        if !view.lock().await.models.contains(&marker){let _=reply.send(Err(anyhow::anyhow!("BAD_MODEL")));continue}
+                        let r=p.rpc("session/set_model",json!({"sessionId":id,"modelId":marker})).await;
+                        if r.is_ok(){view.lock().await.current=Some(marker);}
+                        let _=reply.send(r);
+                    }
                     Op::Send{text,model,..}=>{
                         if prompt.is_some(){let _=reply.send(Err(anyhow::anyhow!("BUSY")));continue}
                         if let Some(m)=model{
@@ -325,9 +372,10 @@ async fn drive(
                     if v["method"]=="session/update" && v["params"]["sessionId"]==id {
                         view.lock().await.update(&v["params"]["update"]);
                     }
+                    if prompt.is_some() && v["method"]=="session/request_permission" && v["params"]["sessionId"]==id && requests.offer(&v).await{continue}
                     p.reject(&v).await?;
                 }else if prompt.is_some() && v["id"].as_u64()==prompt{
-                    prompt=None;
+                    requests.clear(None).await;prompt=None;
                     let mut state=view.lock().await;
                     state.active=None;
                     state.stop=Some(v["result"]["stopReason"].as_str().unwrap_or("error").into());

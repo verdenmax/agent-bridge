@@ -13,7 +13,7 @@ use std::{
 use uuid::Uuid;
 
 #[derive(Clone)]
-pub struct Store(Arc<Mutex<Connection>>);
+pub struct Store(Arc<Mutex<Connection>>, String);
 #[derive(Debug, Clone)]
 pub struct Access {
     pub peer: String,
@@ -21,6 +21,8 @@ pub struct Access {
     pub write: bool,
     pub interrupt: bool,
     pub revision: String,
+    pub workspace: bool,
+    pub decide: bool,
 }
 impl Access {
     pub fn local() -> Self {
@@ -30,23 +32,33 @@ impl Access {
             write: true,
             interrupt: true,
             revision: String::new(),
+            workspace: true,
+            decide: true,
         }
     }
     pub fn permits(&self, op: &Op) -> bool {
         if self.peer == LOCAL {
             return true;
         }
+        let target = self.workspace || op.target() == self.session.as_deref();
         match op {
-            Op::List | Op::Status { .. } => true,
-            Op::History { .. } | Op::Watch { .. } | Op::Models { .. } => {
-                op.target() == self.session.as_deref()
+            Op::List | Op::Status { .. } | Op::Catalog => true,
+            Op::Resolve { .. } => self.write && self.decide && target,
+            Op::Control { command, .. } => {
+                self.write
+                    && target
+                    && if matches!(command.as_str(), "observe" | "detach") {
+                        self.decide
+                    } else {
+                        self.workspace
+                    }
             }
-            Op::Interrupt { .. } | Op::Redirect { .. } => {
-                self.write && self.interrupt && op.target() == self.session.as_deref()
-            }
-            Op::Send { .. } | Op::Steer { .. } => {
-                self.write && op.target() == self.session.as_deref()
-            }
+            Op::ToolDetail { .. } => self.workspace,
+            Op::Library { .. } | Op::Transcript { .. } => self.workspace,
+            Op::Create { .. } | Op::Configure { .. } => self.workspace && self.write,
+            Op::History { .. } | Op::Watch { .. } | Op::Models { .. } => target,
+            Op::Interrupt { .. } | Op::Redirect { .. } => self.write && self.interrupt && target,
+            Op::Send { .. } | Op::Steer { .. } => self.write && target,
             _ => false,
         }
     }
@@ -71,7 +83,59 @@ impl Store {
                 [],
             )?;
         }
-        Ok(Self(Arc::new(Mutex::new(db))))
+        if !db.column_exists(None, "grants", "decide")? {
+            db.execute(
+                "ALTER TABLE grants ADD COLUMN decide INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
+        }
+        if !db.column_exists(None, "grants", "workspace")? {
+            db.execute(
+                "ALTER TABLE grants ADD COLUMN workspace TEXT NOT NULL DEFAULT ''",
+                [],
+            )?;
+        }
+        db.execute_batch("CREATE TABLE IF NOT EXISTS preferences(project TEXT PRIMARY KEY, settings TEXT NOT NULL);")?;
+        Ok(Self(Arc::new(Mutex::new(db)), "test".into()))
+    }
+    pub fn for_project(mut self, project: &Path) -> Self {
+        self.1 = digest(project.as_os_str().as_encoded_bytes());
+        self
+    }
+    pub async fn preferences(&self, a: &Access, settings: Option<Value>) -> Result<Value> {
+        let project = self.1.clone();
+        let a = a.clone();
+        self.db(move|db|{
+            if let Some(value)=settings{
+                let tx=db.transaction()?;
+                if a.peer!=LOCAL{
+                    ensure!(tx.query_row("SELECT EXISTS(SELECT 1 FROM grants WHERE peer=? AND rev=? AND workspace=? AND writable=1 AND until_ts>?)", params![a.peer,a.revision,project,now()],|r|r.get::<_,bool>(0))?,"DENIED");
+                }
+                tx.execute("INSERT OR REPLACE INTO preferences VALUES(?,?)",params![project,value.to_string()])?;
+                tx.commit()?;
+                return Ok(value);
+            }
+            let row: Option<String> = db.query_row("SELECT settings FROM preferences WHERE project=?",[project],|r|r.get(0)).optional()?;
+            Ok(match row {Some(v)=>serde_json::from_str(&v)?, None=>json!({"harness":"codex","model":"","effort":""})})
+        }).await
+    }
+    pub async fn scope(&self, peer: String, workspace: bool, decide: bool) -> Result<Value> {
+        let scope = if workspace {
+            self.1.clone()
+        } else {
+            String::new()
+        };
+        self.db(move |db| {
+            ensure!(
+                db.execute(
+                    "UPDATE grants SET workspace=?,decide=?,rev=? WHERE peer=? AND until_ts>? AND (writable=1 OR ?=0)",
+                    params![scope,decide, Uuid::new_v4().to_string(), peer, now(),decide]
+                )? == 1,
+                "DENIED"
+            );
+            Ok(json!({"workspace":workspace,"decide":decide}))
+        })
+        .await
     }
     async fn db<T: Send + 'static>(
         &self,
@@ -80,6 +144,7 @@ impl Store {
         let db = self.0.clone();
         tokio::task::spawn_blocking(move || f(&mut db.lock().expect("store poisoned"))).await?
     }
+    #[cfg(test)]
     pub async fn grant(
         &self,
         peer: String,
@@ -88,13 +153,31 @@ impl Store {
         interrupt: bool,
         seconds: u64,
     ) -> Result<Value> {
+        self.grant_access(peer, session, write, interrupt, seconds, (false, false))
+            .await
+    }
+    pub async fn grant_access(
+        &self,
+        peer: String,
+        session: String,
+        write: bool,
+        interrupt: bool,
+        seconds: u64,
+        (workspace, decide): (bool, bool),
+    ) -> Result<Value> {
+        ensure!(!decide || write, "BAD_GRANT");
+        let scope = if workspace {
+            self.1.clone()
+        } else {
+            String::new()
+        };
         ensure!(!interrupt || write, "BAD_GRANT");
         ensure!((1..=86400).contains(&seconds) && peer != LOCAL, "BAD_GRANT");
         self.db(move |db| {
             let end = now() + seconds as i64;
             db.execute(
-                "INSERT OR REPLACE INTO grants(peer,session,writable,until_ts,rev,can_interrupt) VALUES(?,?,?,?,?,?)",
-                params![peer, session, write, end, Uuid::new_v4().to_string(), interrupt],
+                "INSERT OR REPLACE INTO grants(peer,session,writable,until_ts,rev,can_interrupt,workspace,decide) VALUES(?,?,?,?,?,?,?,?)",
+                params![peer, session, write, end, Uuid::new_v4().to_string(), interrupt,scope,decide],
             )?;
             Ok(json!({"expires":end,"session":session,"write":write,"interrupt":interrupt}))
         })
@@ -102,12 +185,13 @@ impl Store {
     }
     // Owner only. Never expose the list through a device operation.
     pub async fn devices(&self) -> Result<Value> {
+        let project = self.1.clone();
         self.db(move |db| {
-            let mut q = db.prepare("SELECT peer,session,writable,can_interrupt,until_ts FROM grants WHERE until_ts>? ORDER BY until_ts DESC")?;
+            let mut q = db.prepare("SELECT peer,session,writable,can_interrupt,until_ts,workspace,decide FROM grants WHERE until_ts>? ORDER BY until_ts DESC")?;
             let rows = q.query_map([now()], |r| Ok(json!({
                 "peer": r.get::<_,String>(0)?, "session": r.get::<_,String>(1)?,
                 "write": r.get::<_,bool>(2)?, "interrupt": r.get::<_,bool>(3)?,
-                "expires": r.get::<_,i64>(4)?
+                "expires": r.get::<_,i64>(4)?, "workspace": r.get::<_,String>(5)?==project, "decide":r.get::<_,bool>(6)?
             })))?.collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(Value::Array(rows))
         }).await
@@ -123,17 +207,19 @@ impl Store {
             return Ok(Access::local());
         }
         let peer = peer.to_owned();
+        let project = self.1.clone();
         self.db(move |db| {
             db.query_row(
-                "SELECT session,writable,rev,can_interrupt FROM grants WHERE peer=? AND until_ts>?",
+                "SELECT session,writable,rev,can_interrupt,workspace,decide FROM grants WHERE peer=? AND until_ts>?",
                 params![peer, now()],
                 |r| {
                     Ok(Access {
                         peer: peer.clone(),
                         session: Some(r.get(0)?),
                         write: r.get(1)?,
-                        revision: r.get(2)?,
+                        revision: r.get(2)?,decide:r.get(5)?,
                         interrupt: r.get(3)?,
+                        workspace: r.get::<_,String>(4)?==project,
                     })
                 },
             )
@@ -154,7 +240,7 @@ impl Store {
         self.db(move|db|{
             let tx=db.transaction()?;
             if a.peer!=LOCAL{
-                let ok:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM grants WHERE peer=? AND rev=? AND session=? AND writable=1 AND until_ts>? AND (?=0 OR can_interrupt=1))",params![a.peer,a.revision,session,now(),interrupt],|r|r.get(0))?;
+                let ok:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM grants WHERE peer=? AND rev=? AND (session=? OR ?=1) AND writable=1 AND until_ts>? AND (?=0 OR can_interrupt=1))",params![a.peer,a.revision,session,a.workspace,now(),interrupt],|r|r.get(0))?;
                 ensure!(ok,"DENIED");
             }
             if let Some(old)=tx.query_row("SELECT hash FROM commands WHERE peer=? AND id=?",params![a.peer,id],|r|r.get::<_,String>(0)).optional()? {
@@ -195,7 +281,10 @@ impl Store {
             let Some((stored, session, marker, state, detail)) = result else {
                 return Ok(None);
             };
-            ensure!(a.session.as_ref().is_none_or(|s| s == &session), "DENIED");
+            ensure!(
+                a.workspace || a.session.as_ref().is_none_or(|s| s == &session),
+                "DENIED"
+            );
             ensure!(hash.is_none_or(|h| h == stored), "ID_CONFLICT");
             Ok(Some(
                 json!({"id":id,"session":session,"marker":marker,"state":state,"detail":detail}),

@@ -29,3 +29,7 @@
 - 模型来自目标提供商的 model/list。在 turn/start 指定后，还会影响电脑后续轮次。未知模型、轮次过期和网络中断分别处理，参考 [发言链路](../flows/send.md)。
 
 修改版本时更新 [完整发行包](../../ci/bootstrap.sh) 和 [版本准入说明](../testing.md)。真实 CLI 测试先在原终端保留草稿，桥接发送后再回到原终端提交。工具测试还检查 MCP 返回的调用 ID 与实际次数。
+
+## 已有会话的可选操作
+
+已认证版本通过 model/list 返回模型与各自的 supportedReasoningEfforts。空闲时可用 thread/name/set、thread/compact/start 和 review/start。review 限当前未提交变更和 inline 返回。观察已有 CLI 权限与问题时建立单独的限时连接，见[用户决策](tasks.md)。该订阅可能在有效期内让线程保持驻留，退出前可手动结束。普通历史查询不创建订阅。新建受管任务使用独立 stdio 连接，禁止将其当作已有共享 CLI 的写入替代。

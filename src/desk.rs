@@ -86,7 +86,7 @@ impl Pairing {
                 let (peer, _) = t.claim.as_ref().context("NOT_CLAIMED")?;
                 ensure!(v["peer"] == *peer && v["session"] == t.session, "MISMATCH");
                 let target = json!({"op":"grant","peer":peer,"session":t.session,
-                    "write":v["write"],"interrupt":v["interrupt"],"seconds":v["seconds"]});
+                    "workspace":v.get("workspace").cloned().unwrap_or(json!(false)), "decide":v.get("decide").cloned().unwrap_or(json!(false)), "write":v["write"],"interrupt":v["interrupt"],"seconds":v["seconds"]});
                 t.consumed = true;
                 Ok(target)
             }
@@ -95,19 +95,66 @@ impl Pairing {
     }
 }
 
-struct Console {
+pub struct Actions {
     host: Arc<Host>,
     pairing: Pairing,
     project: String,
     endpoint: Option<Endpoint>,
     relay: bool,
     forward: Option<std::net::SocketAddr>,
+}
+struct Console {
+    actions: Arc<Actions>,
     authority: String,
     secret: String,
 }
-impl Console {
-    async fn call(&self, v: Value) -> Result<Value> {
+fn manifest() -> Value {
+    json!({
+        "actions":"","about":"","devices":"","pair_start":"session","pair_check":"token","pair_cancel":"token",
+        "pair_confirm":"token peer session write interrupt seconds [workspace decide]",
+        "scope":"peer workspace [decide]","revoke":"peer","list":"","catalog":"",
+        "configure":"harness [model effort]","create":"id [harness model effort fork]",
+        "new":"[resume]","close":"session","library":"[project query offset]","transcript":"session [before]",
+        "tool_detail":"session call [offset before raw]","watch":"session [since]","history":"session",
+        "models":"session","status":"id","send":"id session text [model effort]","steer":"id session turn text",
+        "interrupt":"id session turn","redirect":"id session turn text",
+        "control":"id session command [argument]","resolve":"id session request decision [answers]"
+    })
+}
+impl Actions {
+    pub fn new(
+        host: Arc<Host>,
+        pairing: Pairing,
+        project: String,
+        endpoint: Option<Endpoint>,
+        relay: bool,
+    ) -> Result<Self> {
+        let forward = std::env::var_os("BRIDGE_FORWARD_ADDR")
+            .map(|raw| {
+                ensure!(endpoint.is_some() && !relay, "FORWARD_REQUIRES_DIRECT");
+                let addr = raw
+                    .to_str()
+                    .and_then(|s| s.parse::<std::net::SocketAddr>().ok())
+                    .context("BAD_FORWARD_ADDRESS")?;
+                ensure!(
+                    addr.port() != 0 && !addr.ip().is_unspecified() && !addr.ip().is_multicast(),
+                    "BAD_FORWARD_ADDRESS"
+                );
+                Ok::<_, anyhow::Error>(addr)
+            })
+            .transpose()?;
+        Ok(Self {
+            host,
+            pairing,
+            project,
+            endpoint,
+            relay,
+            forward,
+        })
+    }
+    pub async fn call(&self, v: Value) -> Result<Value> {
         let body = match v["op"].as_str() {
+            Some("actions") => return Ok(manifest()),
             Some("about") => {
                 return Ok(json!({"project":self.project,
                 "network":if self.forward.is_some() {"forward"} else if self.relay {"relay"} else if self.endpoint.is_some() {"direct"} else {"off"}}));
@@ -155,14 +202,13 @@ impl Console {
                 }
                 return result;
             }
-            Some(
-                "list" | "history" | "watch" | "models" | "send" | "steer" | "interrupt"
-                | "redirect" | "status" | "new" | "revoke",
-            ) => v,
+            Some(op) if manifest().get(op).is_some() => v,
             _ => bail!("DENIED"),
         };
         self.host.handle(LOCAL, decode(body)?).await
     }
+}
+impl Console {
     async fn request(&self, req: Request<Incoming>) -> Result<Response<Full<Bytes>>> {
         ensure!(
             req.headers()
@@ -202,7 +248,7 @@ impl Console {
                 let v: Value = serde_json::from_slice(&raw)?;
                 (
                     "application/json",
-                    Bytes::from(reply(self.call(v).await, true)?),
+                    Bytes::from(reply(self.actions.call(v).await, true)?),
                 )
             }
             _ => bail!("DENIED"),
@@ -215,38 +261,13 @@ impl Console {
             .body(Full::new(data))?)
     }
 }
-pub async fn start(
-    host: Arc<Host>,
-    pairing: Pairing,
-    project: String,
-    endpoint: Option<Endpoint>,
-    relay: bool,
-) -> Result<String> {
-    let forward = std::env::var_os("BRIDGE_FORWARD_ADDR")
-        .map(|raw| {
-            ensure!(endpoint.is_some() && !relay, "FORWARD_REQUIRES_DIRECT");
-            let addr = raw
-                .to_str()
-                .and_then(|s| s.parse::<std::net::SocketAddr>().ok())
-                .context("BAD_FORWARD_ADDRESS")?;
-            ensure!(
-                addr.port() != 0 && !addr.ip().is_unspecified() && !addr.ip().is_multicast(),
-                "BAD_FORWARD_ADDRESS"
-            );
-            Ok::<_, anyhow::Error>(addr)
-        })
-        .transpose()?;
+pub async fn start(actions: Arc<Actions>) -> Result<String> {
     let socket = TcpListener::bind(("127.0.0.1", 0)).await?;
     let authority = socket.local_addr()?.to_string();
     let secret = Uuid::new_v4().simple().to_string();
     let link = format!("http://{authority}/#{secret}");
     let console = Arc::new(Console {
-        host,
-        pairing,
-        project,
-        endpoint,
-        relay,
-        forward,
+        actions,
         authority,
         secret,
     });

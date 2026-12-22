@@ -8,7 +8,10 @@ use std::path::PathBuf;
 pub mod agy;
 pub mod claude;
 pub mod codex;
+pub mod decision;
+pub mod library;
 pub mod shared;
+pub mod task;
 
 #[derive(Clone)]
 pub struct Config {

@@ -205,7 +205,7 @@ pub async fn join(cfg: &Config, session: &str) -> Result<()> {
         .into())
 }
 
-fn record(v: &Value, rows: &mut Vec<Value>) {
+pub(super) fn record(v: &Value, rows: &mut Vec<Value>) {
     let role = match v["type"].as_str() {
         Some("user") => "user",
         Some("assistant") => "assistant",
@@ -233,17 +233,30 @@ fn record(v: &Value, rows: &mut Vec<Value>) {
                     push(rows, text_event(role, s))
                 }
             }
-            Some("tool_use") => push(rows, tool(&b["id"], &b["name"], "running")),
+            Some("tool_use" | "server_tool_use") => push(
+                rows,
+                native(
+                    detail(tool(&b["id"], &b["name"], "running"), "input", &b["input"]),
+                    b,
+                ),
+            ),
             Some("tool_result") => push(
                 rows,
-                tool(
-                    &b["tool_use_id"],
-                    &Value::Null,
-                    if b["is_error"] == true {
-                        "failed"
-                    } else {
-                        "done"
-                    },
+                native(
+                    detail(
+                        tool(
+                            &b["tool_use_id"],
+                            &Value::Null,
+                            if b["is_error"] == true {
+                                "failed"
+                            } else {
+                                "done"
+                            },
+                        ),
+                        "output",
+                        &b["content"],
+                    ),
+                    b,
                 ),
             ),
             _ => {}

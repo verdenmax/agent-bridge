@@ -9,6 +9,7 @@ use tempfile::tempdir;
 
 fn send(session: &str, id: &str, text: &str) -> Op {
     Op::Send {
+        effort: None,
         session: session.into(),
         text: text.into(),
         id: id.into(),
@@ -298,4 +299,33 @@ fn shared_strict_active_inventory() {
             .unwrap()
             .is_empty()
     );
+}
+
+#[tokio::test]
+async fn decisions_once_cancel_deny_and_secrets() {
+    use crate::engine::decision::Decisions;
+    let hub = Decisions::default();
+    let (channel, mut replies) = hub.channel("s");
+    let request = json!({"id":1,"method":"item/commandExecution/requestApproval","params":{"command":"test"}});
+    assert!(channel.offer(&request).await);
+    assert!(channel.offer(&request).await);
+    assert_eq!(hub.list("s").await.len(), 1);
+    let key = hub.list("s").await[0]["request"].clone();
+    let op =
+        decode(json!({"op":"resolve","session":"s","id":"one","request":key,"decision":"approve"}))
+            .unwrap();
+    let send = async {
+        let v = replies.recv().await.unwrap();
+        assert_eq!(v.body, json!({"id":1,"result":{"decision":"accept"}}));
+        v.ack.send(()).unwrap()
+    };
+    let (a, b, _) = tokio::join!(hub.resolve(&op), hub.resolve(&op), send);
+    assert_ne!(a.is_ok(), b.is_ok());
+    assert!(channel.offer(&request).await);
+    channel.clear(Some(&json!(1))).await;
+    assert!(hub.list("s").await.is_empty());
+    assert!(!channel.offer(&json!({"id":2,"method":"item/tool/requestUserInput","params":{"questions":[{"id":"secret","isSecret":true,"question":"private"}]}})).await);
+    assert!(channel.offer(&json!({"id":3,"method":"item/fileChange/requestApproval","params":{"reason":"edit"}})).await);
+    drop(replies);
+    assert!(hub.list("s").await.is_empty());
 }

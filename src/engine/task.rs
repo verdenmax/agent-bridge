@@ -1,0 +1,478 @@
+//! Guide: docs/components/tasks.md
+//! Resolution is shared by create and configure. Native model options stay in the adapter.
+use super::*;
+use std::{process::Stdio, sync::Arc};
+use tokio::{
+    io::{AsyncWriteExt, BufReader},
+    process::Command,
+    sync::{Mutex, oneshot},
+    time::{Duration, timeout},
+};
+use uuid::Uuid;
+
+pub async fn options(cfg: &Config, acp: Vec<String>) -> Value {
+    let models = timeout(Duration::from_secs(3), codex::options(cfg))
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .filter(|rows| !rows.is_empty())
+        .unwrap_or_else(|| {
+            ["gpt-5.4", "gpt-5.5"]
+                .into_iter()
+                .map(|id| json!({"id":id,"efforts":["low","medium","high","xhigh"]}))
+                .collect()
+        });
+    json!({"codex":models,"claude":[
+        {"id":"opus","efforts":["low","medium","high","xhigh","max"]},
+        {"id":"sonnet","efforts":["low","medium","high"]},
+        {"id":"haiku","efforts":[]}],
+        "antigravity":acp.into_iter().map(|id|json!({"id":id,"efforts":[]})).collect::<Vec<_>>()})
+}
+
+pub fn resolve(options: &Value, defaults: &Value, op: &Op) -> Result<Value> {
+    let (h, m, e) = match op {
+        Op::Configure {
+            harness,
+            model,
+            effort,
+        } => (harness.as_str(), model, effort),
+        Op::Create {
+            harness,
+            model,
+            effort,
+            ..
+        } => (
+            harness
+                .as_deref()
+                .or(defaults["harness"].as_str())
+                .unwrap_or("codex"),
+            model,
+            effort,
+        ),
+        _ => bail!("UNSUPPORTED"),
+    };
+    let same = matches!(op, Op::Create { .. }) && defaults["harness"] == h;
+    let m = m
+        .as_deref()
+        .or_else(|| {
+            if same {
+                defaults["model"].as_str()
+            } else {
+                None
+            }
+        })
+        .unwrap_or("");
+    let e = e
+        .as_deref()
+        .or_else(|| {
+            if same && defaults["model"] == m {
+                defaults["effort"].as_str()
+            } else {
+                None
+            }
+        })
+        .unwrap_or("");
+    let models = options[h].as_array().context("BAD_HARNESS")?;
+    let item = models.iter().find(|v| v["id"] == m);
+    ensure!(m.is_empty() || item.is_some(), "BAD_MODEL");
+    ensure!(
+        e.is_empty()
+            || item.is_some_and(|v| v["efforts"]
+                .as_array()
+                .is_some_and(|es| es.contains(&json!(e)))),
+        "BAD_EFFORT"
+    );
+    Ok(json!({"harness":h,"model":m,"effort":e}))
+}
+
+#[derive(Clone)]
+pub enum Managed {
+    Acp(agy::Managed),
+    Cli(Task),
+}
+impl Managed {
+    pub async fn info(&self) -> Info {
+        match self {
+            Self::Acp(m) => m.info().await,
+            Self::Cli(m) => m.info().await,
+        }
+    }
+    pub async fn run(&self, op: &Op, marker: &str) -> Result<Value> {
+        match self {
+            Self::Acp(m) => m.run(op, marker).await,
+            Self::Cli(m) => m.run(op, marker).await,
+        }
+    }
+}
+use super::decision::{Channel, Decisions, Reply};
+use tokio::{
+    io::AsyncBufReadExt,
+    process::{ChildStdin, ChildStdout},
+    sync::mpsc,
+};
+#[derive(Clone)]
+pub struct Task {
+    key: String,
+    engine: &'static str,
+    cfg: Config,
+    decisions: Decisions,
+    state: Arc<Mutex<State>>,
+    fork: Option<String>,
+}
+struct State {
+    settings: Value,
+    native: Option<String>,
+    active: Option<String>,
+    stop: Option<oneshot::Sender<()>>,
+    events: Vec<Value>,
+    partial: bool,
+    stopped: Option<String>,
+    usage: Value,
+    streaming: String,
+}
+impl Task {
+    pub fn new(
+        cfg: &Config,
+        settings: Value,
+        decisions: Decisions,
+        fork: Option<String>,
+    ) -> Result<Self> {
+        let engine = match settings["harness"].as_str() {
+            Some("codex") => "codex",
+            Some("claude") => "claude",
+            _ => bail!("BAD_HARNESS"),
+        };
+        Ok(Self {
+            engine,
+            key: binding("task", engine, &Uuid::new_v4().to_string()),
+            cfg: cfg.clone(),
+            decisions,
+            fork,
+            state: Arc::new(Mutex::new(State {
+                settings,
+                native: None,
+                active: None,
+                stop: None,
+                events: vec![],
+                partial: false,
+                stopped: None,
+                usage: Value::Null,
+                streaming: String::new(),
+            })),
+        })
+    }
+    async fn info(&self) -> Info {
+        let s = self.state.lock().await;
+        let (state, actions) = if s.active.is_some() {
+            ("active", vec!["history", "interrupt"])
+        } else if s.stopped.is_some() && s.native.is_none() {
+            ("offline", vec!["history"])
+        } else {
+            ("idle", vec!["history", "send", "models", "send_with_model"])
+        };
+        Info {
+            engine: self.engine,
+            session: self.key.clone(),
+            actions,
+            state: state.into(),
+        }
+    }
+    fn command(&self, s: &State) -> Command {
+        let mut c = Command::new(self.engine);
+        if self.engine == "codex" {
+            c.args(["app-server", "--listen", "stdio://"]);
+        } else {
+            c.args([
+                "-p",
+                "--verbose",
+                "--output-format",
+                "stream-json",
+                "--input-format",
+                "stream-json",
+                "--permission-prompt-tool",
+                "stdio",
+            ]);
+            for (key, flag) in [("model", "--model"), ("effort", "--effort")] {
+                if let Some(s) = s.settings[key].as_str().filter(|x| !x.is_empty()) {
+                    c.args([flag, s]);
+                }
+            }
+            if let Some(id) = s.native.as_ref() {
+                c.args(["--resume", id]);
+            } else if let Some(id) = self.fork.as_ref() {
+                c.args(["--resume", id, "--fork-session"]);
+            }
+        }
+        c.env_remove("BRIDGE_STATE")
+            .env_remove("BRIDGE_FORWARD_ADDR")
+            .env_remove("UPLINK_HOST")
+            .env_remove("UPLINK_PORT")
+            .current_dir(&self.cfg.project)
+            .kill_on_drop(true)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        c
+    }
+    async fn run(&self, op: &Op, marker: &str) -> Result<Value> {
+        let opts = if matches!(op, Op::Models { .. } | Op::Send { model: Some(_), .. }) {
+            options(&self.cfg, vec![]).await
+        } else {
+            Value::Null
+        };
+        let mut s = self.state.lock().await;
+        match op {
+            Op::History { .. } => {
+                let mut rows = s.events.clone();
+                if !s.streaming.is_empty() {
+                    push(&mut rows, text_event("assistant", &s.streaming));
+                }
+                let mut v = snapshot(rows, s.active.clone(), s.partial);
+                v["settings"] = s.settings.clone();
+                v["current_model"] = s.settings["model"].clone();
+                v["stop_reason"] = json!(s.stopped);
+                v["usage"] = s.usage.clone();
+                Ok(v)
+            }
+            Op::Models { .. } => {
+                let list = opts[self.engine].as_array().context("BAD_HARNESS")?;
+                Ok(
+                    json!({"models":list.iter().map(|m|&m["id"]).collect::<Vec<_>>(),"options":list,"current":s.settings["model"],"scope":"session"}),
+                )
+            }
+            Op::Interrupt { turn, .. } => {
+                ensure!(s.active.as_ref() == Some(turn), "STALE_TURN");
+                s.stop
+                    .take()
+                    .context("STALE_TURN")?
+                    .send(())
+                    .map_err(|_| anyhow::anyhow!("STALE_TURN"))?;
+                Ok(json!({"state":"submitted","detail":turn}))
+            }
+            Op::Send {
+                text,
+                model,
+                effort,
+                ..
+            } => {
+                ensure!(s.active.is_none(), "BUSY");
+                ensure!(s.stopped.is_none() || s.native.is_some(), "STALE_BINDING");
+                if model.is_some() {
+                    s.settings = resolve(
+                        &opts,
+                        &Value::Null,
+                        &Op::Configure {
+                            harness: self.engine.into(),
+                            model: model.clone(),
+                            effort: effort.clone(),
+                        },
+                    )?;
+                }
+                let mut child = self.command(&s).spawn().context("HARNESS_UNAVAILABLE")?;
+                let mut input = child.stdin.take().context("NO_STDIN")?;
+                let mut output = BufReader::new(child.stdout.take().context("NO_STDOUT")?);
+                let (stop, mut cancel) = oneshot::channel();
+                let (decisions, mut replies) = self.decisions.channel(&self.key);
+                s.streaming.clear();
+                s.active = Some(marker.into());
+                s.stop = Some(stop);
+                s.stopped = None;
+                s.partial |= s.events.len() >= 128;
+                push(&mut s.events, text_event("user", text));
+                let task = self.clone();
+                let text = text.clone();
+                tokio::spawn(async move {
+                    let run = task.drive(&mut input, &mut output, &text, &decisions, &mut replies);
+                    let outcome = tokio::select! {
+                        _=&mut cancel=>"interrupted",
+                        result=run=>match result{Ok(())=>"completed",Err(_)=>"failed"}
+                    };
+                    decisions.clear(None).await;
+                    drop(replies);
+                    drop(input);
+                    if outcome == "interrupted"
+                        || timeout(Duration::from_secs(2), child.wait()).await.is_err()
+                    {
+                        let _ = child.kill().await;
+                    }
+                    let mut s = task.state.lock().await;
+                    s.active = None;
+                    s.stop = None;
+                    s.stopped = Some(outcome.into());
+                    if outcome == "failed" {
+                        push(
+                            &mut s.events,
+                            text_event(
+                                "system",
+                                "任务未完成。请在电脑检查该引擎的登录状态、模型和项目权限。",
+                            ),
+                        );
+                    }
+                });
+                Ok(json!({"state":"submitted","detail":marker}))
+            }
+            _ => bail!("UNSUPPORTED"),
+        }
+    }
+    async fn drive(
+        &self,
+        w: &mut ChildStdin,
+        r: &mut BufReader<ChildStdout>,
+        text: &str,
+        requests: &Channel,
+        replies: &mut mpsc::Receiver<Reply>,
+    ) -> Result<()> {
+        let cx = self.engine == "codex";
+        if cx {
+            put(w,json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"agent_bridge","version":"0.1.0"}}})).await?;
+        } else {
+            put(w,json!({"type":"user","message":{"role":"user","content":text},"parent_tool_use_id":null,"session_id":""})).await?;
+        }
+        let mut buf = Vec::new();
+        let mut ticks = tokio::time::interval(Duration::from_secs(1));
+        let mut thread = String::new();
+        loop {
+            tokio::select! {
+                Some(reply)=replies.recv()=>{put(w,reply.body).await?;let _=reply.ack.send(());continue}
+                _=ticks.tick()=>{for reply in requests.expired().await{put(w,reply).await?}continue}
+                n=read_frame(r,&mut buf)=>{n?;}
+            }
+            let v: Value = serde_json::from_slice(&buf)?;
+            buf.clear();
+            if !cx {
+                match v["type"].as_str() {
+                    Some("control_request") => {
+                        if !requests.offer(&v).await {
+                            put(w,json!({"type":"control_response","response":{"subtype":"error","request_id":v["request_id"],"error":"Unsupported request"}})).await?
+                        }
+                    }
+                    Some("control_cancel_request") => requests.clear(Some(&v["request_id"])).await,
+                    _ => {
+                        let mut s = self.state.lock().await;
+                        if let Some(id) = v["session_id"].as_str().filter(|id| !id.is_empty()) {
+                            Uuid::parse_str(id)?;
+                            ensure!(
+                                s.native.as_deref().is_none_or(|prev| prev == id),
+                                "STALE_BINDING"
+                            );
+                            s.native = Some(id.to_owned());
+                        }
+                        if v["type"] == "result" {
+                            s.usage = v["usage"].clone();
+                            ensure!(v["is_error"] != true, "NATIVE_REJECTED");
+                            return Ok(());
+                        }
+                        s.partial |= s.events.len() >= 128;
+                        claude::record(&v, &mut s.events);
+                    }
+                }
+                continue;
+            }
+            if v["method"].is_null() {
+                ensure!(v["error"].is_null(), "NATIVE_REJECTED");
+                match v["id"].as_u64() {
+                    Some(1) => {
+                        put(w, json!({"method":"initialized"})).await?;
+                        let s = self.state.lock().await;
+                        let mut p = json!({"cwd":self.cfg.project});
+                        let method = if let Some(id) = &s.native {
+                            p["threadId"] = json!(id);
+                            "thread/resume"
+                        } else if let Some(id) = &self.fork {
+                            p["threadId"] = json!(id);
+                            "thread/fork"
+                        } else {
+                            "thread/start"
+                        };
+                        if s.settings["model"] != "" {
+                            p["model"] = s.settings["model"].clone()
+                        }
+                        drop(s);
+                        put(w, json!({"id":2,"method":method,"params":p})).await?;
+                    }
+                    Some(2) => {
+                        let t = &v["result"]["thread"];
+                        thread = t["id"].as_str().context("NO_THREAD")?.into();
+                        let mut s = self.state.lock().await;
+                        ensure!(
+                            same_dir(&t["cwd"], &self.cfg.project)
+                                && s.native.as_ref().is_none_or(|id| id == &thread),
+                            "STALE_BINDING"
+                        );
+                        s.native = Some(thread.clone());
+                        let mut p =
+                            json!({"threadId":thread,"input":[{"type":"text","text":text}]});
+                        for k in ["model", "effort"] {
+                            if s.settings[k] != "" {
+                                p[k] = s.settings[k].clone()
+                            }
+                        }
+                        drop(s);
+                        put(w, json!({"id":3,"method":"turn/start","params":p})).await?;
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+            let p = &v["params"];
+            if v["id"].is_number() || v["id"].is_string() {
+                if thread.is_empty() || p["threadId"] != thread || !requests.offer(&v).await {
+                    put(w,json!({"id":v["id"],"error":{"code":-32601,"message":"Unsupported request"}})).await?;
+                }
+                continue;
+            }
+            if thread.is_empty() || p["threadId"] != thread {
+                continue;
+            }
+            match v["method"].as_str() {
+                Some("serverRequest/resolved") => requests.clear(Some(&p["requestId"])).await,
+                Some("thread/tokenUsage/updated") => {
+                    self.state.lock().await.usage = p["tokenUsage"].clone()
+                }
+                Some("item/agentMessage/delta") => {
+                    let mut state = self.state.lock().await;
+                    if state.streaming.len() < 65536 {
+                        state.streaming.push_str(p["delta"].as_str().unwrap_or(""))
+                    }
+                }
+                Some("item/started" | "item/completed") => {
+                    let item = &p["item"];
+                    if item["type"] == "userMessage"
+                        || (item["type"] == "agentMessage" && v["method"] == "item/started")
+                    {
+                        continue;
+                    }
+                    let mut s = self.state.lock().await;
+                    s.partial |= s.events.len() >= 128;
+                    if item["type"] == "agentMessage" {
+                        s.streaming.clear();
+                    }
+                    codex::item(&mut s.events, item);
+                }
+                Some("turn/completed") => {
+                    ensure!(p["turn"]["status"] == "completed", "NATIVE_REJECTED");
+                    return Ok(());
+                }
+                _ => {}
+            }
+        }
+    }
+}
+async fn put(w: &mut ChildStdin, v: Value) -> Result<()> {
+    w.write_all(format!("{v}\n").as_bytes()).await?;
+    w.flush().await?;
+    Ok(())
+}
+async fn read_frame(r: &mut BufReader<ChildStdout>, buf: &mut Vec<u8>) -> Result<()> {
+    use tokio::io::AsyncReadExt;
+    const LIMIT: usize = 16 << 20;
+    let n = r
+        .take((LIMIT + 1 - buf.len()) as u64)
+        .read_until(b'\n', buf)
+        .await?;
+    ensure!(
+        n > 0 && buf.len() <= LIMIT && buf.last() == Some(&b'\n'),
+        "BAD_FRAME"
+    );
+    Ok(())
+}

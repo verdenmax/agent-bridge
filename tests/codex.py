@@ -77,6 +77,13 @@ class MockModel:
             self.tool_result = [t["call_id"] for t in data["input"] if t.get("type")=="function_call_output"
                                 and "LABPONG" in json.dumps(t.get("output"))]
             print("tool_result", self.tool_result, str(data["input"][-1])[:260], flush=True)
+        if not TOOL and n in (5,7):
+            msg = {"type":"function_call","id":"fc_test","call_id":"call_ask","name":"request_user_input",
+                   "arguments":json.dumps({"questions":[{"id":"scope","header":"Scope","question":"Pick a scope",
+                                "options":[{"label":"Project","description":"Only here."},{"label":"Other","description":"Other."}]}]}),"status":"completed"}
+        if n in (6,8):
+            self.answered = any(t.get("call_id")=="call_ask" and "Project" in json.dumps(t.get("output"))
+                                for t in data["input"] if t.get("type")=="function_call_output")
         response = {
             "id": f"resp_{n}", "object": "response", "status": "completed", "output": [msg],
             "usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
@@ -91,7 +98,7 @@ class MockModel:
             {"type": "response.output_item.done", "output_index": 0, "item": msg},
             {"type": "response.completed", "response": response},
         ]
-        if TOOL and n == 2:
+        if msg["type"]=="function_call":
             events = [events[0], {**events[1], "item":{**msg, "arguments":"", "status":"in_progress"}},
                       {"type":"response.function_call_arguments.delta","item_id":"fc_test",
                        "output_index":0,"delta":msg["arguments"]}, events[-2], events[-1]]
@@ -152,6 +159,7 @@ async def exercise(env, model, project, master, screen, tui):
         return
     async with Bridge(env, project, project.parent / "state") as b:
         key = await b.find("codex")
+        assert (await b.call("control",key,"observe","--id","observe"))["state"]=="accepted"
         snap = await b.call("history", key)
         assert "PCFIRST" in str(snap)
         turn = snap["active_turn"]
@@ -191,6 +199,39 @@ async def exercise(env, model, project, master, screen, tui):
     assert model.inputs==[["PCFIRST"],["PCFIRST","STEERPHONE"],
         ["PCFIRST","STEERPHONE","FROMPHONE"],["PCFIRST","STEERPHONE","FROMPHONE","PCAGAIN"]], model.inputs
     assert model.models==[BASE,BASE,TARGET,TARGET], model.models
+    async with Bridge(env, project, project.parent / "state") as b:
+        key=await b.find("codex")
+        assert (await b.call("control",key,"rename","--argument","Bridge lab","--id","title"))["state"]=="accepted"
+        assert (await b.call("history",key))["name"]=="Bridge lab"
+        assert (await b.call("control",key,"observe","--id","subscribe"))["state"]=="accepted"
+        os.write(master,b"FROMQUEUE")
+        await asyncio.sleep(.35)
+        os.write(master,b"\r")
+        pending=await b.until(key,lambda v:v.get("pending"))
+        request=pending["pending"][0]["request"]
+        answered=await b.call("resolve",key,request,"answer","--answer","Project","--id","shared-answer")
+        assert answered["state"]=="submitted",answered
+        await wait_for(lambda:b"MOCKREPLY6" in screen)
+        assert model.answered and tui.returncode is None
+        assert (await b.call("control",key,"detach","--id","detach"))["state"]=="accepted"
+        model.answered=False
+        created=await b.call("create","--id","make")
+        assert created["engine"]=="codex"
+        task=created["session"]
+        start=await b.call("send",task,"FROMPHONE","--id","new-prompt","--model",TARGET,"--effort","medium")
+        assert start["state"]=="submitted",(start,await b.call("models",task))
+        snap=await b.until(task,lambda v:v.get("pending") or not v["active_turn"])
+        assert snap.get("pending"),snap
+        q=snap["pending"][0]
+        assert q["kind"]=="question"
+        assert (await b.call("resolve",task,q["request"],"answer","--answer","Project","--id","yes"))["state"]=="submitted"
+        await b.until(task,lambda v:not v["active_turn"] and "MOCKREPLY8" in str(v))
+        assert model.answered
+        await b.call("send",task,"PCAGAIN","--id","follow")
+        await b.until(task,lambda v:not v["active_turn"] and "MOCKREPLY9" in str(v))
+        assert model.inputs[-1]==["FROMPHONE","PCAGAIN"],model.inputs
+        assert tui.returncode is None
+        passed("TASK01/codex")
     passed("ENG01/codex ENG02/codex ENG03/codex CX01 CX02 MOD02 MOD03 SEND01/codex SEND02/codex")
 
 
@@ -232,6 +273,7 @@ check_for_update_on_startup = false
 sandbox_mode = "read-only"
 approval_policy = "never"
 [features]
+default_mode_request_user_input = true
 plugins = false
 remote_plugin = false
 [analytics]

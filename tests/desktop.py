@@ -8,6 +8,86 @@ import sys
 import tempfile
 
 
+async def workspace(b,root,session,other,peer,remote):
+    # Exercise public owner, agent and paired phone transports using the same operations.
+    actions=await b.call("actions")
+    assert all(op in actions for op in ["catalog","create","resolve","pair_start","tool_detail"])
+    assert not {"grant","shutdown","address"} & actions.keys()
+    proc=await asyncio.create_subprocess_exec(BIN,"--state",b.state,"action",env=b.env,
+        stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE)
+    out,_=await proc.communicate(b'{"op":"catalog"}')
+    assert json.loads(out)["data"]["defaults"]["harness"]=="codex"
+    await remote("library",error="DENIED")
+    await remote("tool-detail",session,"x","--raw",error="DENIED")
+    await remote("create","--id","make",error="DENIED")
+    await b.call("send",other,"ask","--id","ask")
+    q=(await b.until(other,lambda s:s.get("pending")))["pending"][0]["request"]
+    await b.call("scope",peer,"--workspace")
+    assert not (await remote("history",other)).get("pending")
+    answer=("resolve",other,q,"approve","--id","answer")
+    await remote(*answer,error="DENIED")
+    await b.call("scope",peer,"--workspace","--decide")
+    assert (await remote("history",other))["pending"][0]["request"]==q
+    assert (await remote("resolve",session,q,"approve","--id","wrong"))["detail"]=="STALE_REQUEST"
+    assert (await remote(*answer))["state"]=="submitted"
+    assert (await remote(*answer))["state"]=="submitted"
+    assert (await b.call("resolve",other,q,"approve","--id","late"))["detail"]=="STALE_REQUEST"
+    await b.until(other,lambda s:"allowed once" in str(s))
+    print("PASS DEC01 DEC02 ACT01")
+
+    records=root/".codex"/"archived_sessions"
+    records.mkdir(parents=True)
+    native="10000000-0000-4000-8000-000000000001"
+    def log(kind,**p):
+        return json.dumps(dict(type=kind,payload=p),ensure_ascii=False)+"\n"
+    output="本机"*13000+"END"
+    data=log("session_meta",id=native,cwd=str(root))
+    data+=log("event_msg",type="user_message",message="Find me")
+    data+=log("response_item",type="function_call",call_id="z",name="read",arguments='{"secret":"PRIVATE"}')
+    data+=log("response_item",type="function_call_output",call_id="z",output=output)
+    path=records/"test.jsonl"
+    path.write_text(data)
+    (records/"symlink.jsonl").symlink_to(path)
+    cfg=root/".claude"/"projects"/"other"
+    cfg.mkdir(parents=True)
+    (cfg/(native+".jsonl")).write_text(json.dumps(dict(sessionId=native,cwd="/other",type="user",message={"content":"Foreign"}))+"\n")
+    archive=await remote("library")
+    assert archive["total"]==2 and set(archive["projects"])=={str(root),"/other"},archive
+    local=(await remote("library","--project",str(root),"--query","find"))["items"][0]
+    foreign=(await remote("library","--project","/other"))["items"][0]
+    assert local["can_fork"] and not foreign["can_fork"]
+    assert (await remote("create","--harness","claude","--fork",foreign["session"],"--id","wrong-fork"))["detail"]=="STALE_BINDING"
+    key=local["session"]
+    view=await remote("transcript",key)
+    assert "PRIVATE" not in str(view) and "_native" not in str(view) and view["events"][0]["truncated"]
+    full=""
+    while True:
+        page=await remote("tool-detail",key,"z","--raw","--offset",str(len(full.encode())))
+        full+=page["text"]
+        if page["next"] is None: break
+        assert page["next"]==len(full.encode())
+    assert "PRIVATE" in full and json.loads(full)[1]["output"]==output
+    assert "PRIVATE" not in (await remote("tool-detail",key,"z"))["text"]
+    path.rename(records/"original")
+    path.symlink_to(records/"original")
+    await remote("transcript",key,error="UNAVAILABLE")
+    print("PASS LIB01 LIB02 TOOL10")
+
+    await remote("configure","claude","--model","sonnet","--effort","high")
+    assert (await remote("create","--harness","claude","--model","haiku","--effort","high","--id","bad-effort"))["detail"]=="BAD_EFFORT"
+    new=await remote("create","--id","make")
+    assert await remote("create","--id","make")==new
+    assert (await b.call("history",new["session"]))["settings"]["effort"]=="high"
+    await b.call("close",new["session"])
+    new=await remote("create","--harness","antigravity","--model","b","--id","agy")
+    assert (await remote("history",new["session"]))["current_model"]=="b"
+    await b.call("close",new["session"])
+    await b.call("scope",peer)
+    await remote("transcript",key,error="DENIED")
+    await remote("history",other,error="DENIED")
+    print("PASS TASK02 POL06")
+
+
 async def main(root):
     env={"HOME":str(root),"PATH":os.environ["PATH"],"TMPDIR":str(root),
          "XDG_CONFIG_HOME":str(root/".config"),"XDG_DATA_HOME":str(root/".local"),
@@ -76,12 +156,14 @@ async def main(root):
         await b.until(session,lambda s:s["stop_reason"]=="cancelled")
         assert await remote(*op_stop)==first
         print("PASS INT01/antigravity INT02/antigravity")
+        await workspace(b,root,session,other,peer,remote)
         await b.call("revoke",peer)
         await remote("history",session,error="DENIED")
         print("PASS NET01 PAIR03 PAIR04 POL02 POL05")
         await b.call("close",other)
         assert len(await b.call("list"))==1
     async with Bridge(env,root,state) as b:
+        assert (await b.call("catalog"))["defaults"]["model"]=="sonnet"
         assert (await b.call("status","3"))["state"]=="submitted"
         assert (await b.call(*op))["state"]=="submitted"
         assert (root/"calls").read_text().count("check b")==1

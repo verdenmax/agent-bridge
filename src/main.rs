@@ -48,6 +48,10 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Command {
+    /// Discover the same owner operations as the web console.
+    Actions,
+    /// Submit one owner operation as JSON on standard input.
+    Action,
     /// Serve only sessions whose exact working directory is this project.
     Serve {
         /// Also print a private loopback link for the owner console.
@@ -119,7 +123,7 @@ fn reply(v: Result<Value>, local: bool) -> Result<Vec<u8>> {
     ensure!(data.len() <= MAX_REPLY, "FRAME_TOO_LARGE");
     Ok(data)
 }
-async fn local(path: &Path, op: Op) -> Result<Value> {
+async fn local(path: &Path, op: Value) -> Result<Value> {
     let mut stream = UnixStream::connect(path)
         .await
         .context("start agent-bridge serve first")?;
@@ -139,7 +143,7 @@ async fn serve(state: &Path, cfg: Config, network: Network, ui: bool) -> Result<
         .open(state.join("daemon.lock"))?;
     lock.try_lock()
         .context("another bridge is using this state directory")?;
-    let db = Store::open(&state.join("bridge.db"))?;
+    let db = Store::open(&state.join("bridge.db"))?.for_project(&cfg.project);
     let project = cfg
         .project
         .file_name()
@@ -166,17 +170,15 @@ async fn serve(state: &Path, cfg: Config, network: Network, ui: bool) -> Result<
     };
     let slots = Arc::new(Semaphore::new(64));
     let stop = Arc::new(tokio::sync::Notify::new());
+    let actions = Arc::new(desk::Actions::new(
+        host.clone(),
+        pairing,
+        project,
+        endpoint.clone(),
+        network == Network::Relay,
+    )?);
     let console = if ui {
-        Some(
-            desk::start(
-                host.clone(),
-                pairing,
-                project,
-                endpoint.clone(),
-                network == Network::Relay,
-            )
-            .await?,
-        )
+        Some(desk::start(actions.clone()).await?)
     } else {
         None
     };
@@ -199,12 +201,17 @@ async fn serve(state: &Path, cfg: Config, network: Network, ui: bool) -> Result<
         let host = host.clone();
         let stop = stop.clone();
         let ep = endpoint.clone();
+        let actions = actions.clone();
         tokio::spawn(async move {
             let _slot = slot;
             let mut conn = BufReader::new(stream);
             let mut shutdown = false;
             let r = timeout(Duration::from_secs(30), async {
                 let v = line(&mut conn, MAX_REQUEST).await?;
+                if let Some(action) = v.get("action") {
+                    ensure!(v.as_object().is_some_and(|v| v.len() == 1), "BAD_FIELD");
+                    return actions.call(action.clone()).await;
+                }
                 match decode(v)? {
                     Op::Shutdown => {
                         shutdown = true;
@@ -265,12 +272,27 @@ async fn main() -> Result<()> {
             return engine::shared::join(conversation.as_deref()).await;
         }
         Command::Identity => json!({"ok":true,"data":net::secret(&state)?.public().to_string()}),
+        Command::Actions | Command::Action => {
+            ensure!(cli.to.is_none(), "DENIED");
+            let action = if matches!(cli.command, Command::Actions) {
+                json!({"op":"actions"})
+            } else {
+                use std::io::Read;
+                let mut buf = Vec::new();
+                std::io::stdin()
+                    .take(MAX_REQUEST + 1)
+                    .read_to_end(&mut buf)?;
+                ensure!(buf.len() as u64 <= MAX_REQUEST, "BAD_FRAME");
+                serde_json::from_slice(&buf)?
+            };
+            local(&state.join("owner.sock"), json!({"action":action})).await?
+        }
         Command::Op(op) => {
             timeout(Duration::from_secs(40), async {
                 if let Some(to) = cli.to {
                     net::remote(&state, cli.network == Network::Relay, &to, op).await
                 } else {
-                    local(&state.join("owner.sock"), op).await
+                    local(&state.join("owner.sock"), json!(op)).await
                 }
             })
             .await??

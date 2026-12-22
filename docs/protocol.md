@@ -19,6 +19,17 @@
 | 命令 | 参数 | 可用范围及语义 |
 |---|---|---|
 | `serve` | --project，--agy 和 --ui 可选 | 本机启动，精确工作目录，单状态目录独占锁 |
+| `actions` | 无 | 本机发现与网页共用的动作及参数 |
+| `action` | 标准输入中的一个 JSON 对象 | 仅本机，走相同动作处理器，禁止 --to |
+| `catalog` | 无 | 查询工作区能力、项目默认设置和选项 |
+| `configure` | harness，model 和 effort 可选 | 需工作区写权限，保存项目默认选项 |
+| `create` | id，harness、model、effort、fork 可选 | 需工作区写权限。返回受管 session，fork 使用同项目历史引用 |
+| `library` | project、query、offset 可选 | 需工作区，按目录筛选，60 条一页 |
+| `transcript` | session，before 可选 | 需工作区，历史记录向前翻页，before 取上次返回值 |
+| `tool-detail` | session、call，offset、before、raw 可选 | 需工作区。JSON op 为 tool_detail。分页需保持相同的 before 和 revision |
+| `scope` | peer，workspace、decide 开关 | 本机替换已配对设备的两个独立权限，未传的开关关闭 |
+| `control` | session、command、id，可选 argument | 已有 Codex 的 compact、rename、review 需工作区写入，observe 与 detach 需决策权限 |
+| `resolve` | session、request、decision、id，重复 --answer | 需写和 decide。approve、deny、answer。JSON answers 是按问题顺序排列的字符串数组 |
 | `identity` | 无 | 输出本地 Iroh 公钥，未创建则生成 |
 | `agy-active` | 无 | 本机查询账户级活动 ID 和服务状态，不接受 --to。无对应 JSON 操作 |
 | `claude-join` | session，--project 可选，默认当前目录 | 本机 TTY 使用 list 的运行绑定加入已有后台 Claude。成功后进入原生界面，不返回 JSON |
@@ -27,7 +38,7 @@
 | `history` | session | 最近至多 128 条可显示事件、revision、active_turn、partial。ACP 还返回 offline、stop_reason |
 | `models` | session | Codex 当前提供商的模型目录。ACP 仅当引擎返回模型列表时提供 |
 | `watch` | session，--since 可选 | 和 history 同一权限。首次返回 cursor 与 snapshot，变化时返回整份最新视图，无变化约三秒只返回 cursor |
-| `send` | session，text，id，model 可选 | 受支持的写设备。Codex 新轮或 Claude 协作消息，ACP 使用受管会话 |
+| `send` | session，text，id，model 和 effort 可选 | 受支持的写设备。Codex 新轮或 Claude 协作消息，ACP 使用受管会话 |
 | `steer` | session，turn，text，id | 受支持的写设备。只向 Codex 指定的活动轮追问 |
 | `redirect` | session，turn，text，id | Claude 高优先级改方向。需与 interrupt 相同的授权。turn 为观察到的忙碌区间，操作会投递新消息 |
 | `interrupt` | session，turn，id | 仅本机或同时有写入和中断权限的同目标设备。turn 必须是观察到的 active_turn，过期拒绝，按 id 去重 |
@@ -35,9 +46,9 @@
 | `new` | resume 可选 | 本机创建受管 Antigravity 会话，或指定原生 ID 恢复。不能传桥接 session 引用 |
 | `probe` | 无 | 本机启动短时 agy ACP 握手，不创建会话 |
 | `cancel` | session | 仅本机请求取消受管 ACP 当前轮，最终结果看 history |
-| `close` | session | 仅本机关闭空闲或失联的受管 ACP 会话 |
+| `close` | session | 仅本机关闭空闲或失联的受管会话 |
 | `address` | 无 | 本机输出 Iroh 地址对象。可用 CLI 全局 --qr 渲染 |
-| `grant` | peer，session，write，interrupt，seconds | 本机绑定公钥到一个目标，CLI 默认只读 3600 秒，范围 1 至 86400 秒 |
+| `grant` | peer，session，write，interrupt，seconds，workspace，decide | 本机绑定公钥到一个目标，CLI 默认只读 3600 秒，范围 1 至 86400 秒 |
 | `revoke` | peer | 本机使指定设备当前授权失效 |
 | `shutdown` | 无 | 仅本机关闭服务，原终端保留，受管子进程随服务退出 |
 

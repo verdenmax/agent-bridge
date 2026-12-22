@@ -42,6 +42,11 @@ for line in sys.stdin:
             print(text,model,file=f)
         if text == "wait":
             continue
+        if text == "ask":
+            output(id=902,method="session/request_permission",params=dict(sessionId=sid,
+                   toolCall=dict(title="Read project",rawInput={"path":"README.md"}),
+                   options=[dict(kind="allow_always",optionId="never"),dict(kind="allow_once",optionId="once")]))
+            continue
         if text == "permission":
             output(id=901,method="session/request_permission",params=dict(sessionId=sid,options=[]))
             continue
@@ -52,6 +57,10 @@ for line in sys.stdin:
         for part in ("used ", model):
             event("agent_message_chunk",content=dict(type="text",text=part))
         output(id=key,result=dict(stopReason="end_turn"))
+    elif key==902:
+        assert req["result"]==dict(outcome=dict(outcome="selected",optionId="once"))
+        event("agent_message_chunk",content=dict(type="text",text="allowed once"))
+        output(id=prompt,result=dict(stopReason="end_turn"))
     elif key==901:
         assert req["result"]==dict(outcome=dict(outcome="cancelled"))
         event("agent_message_chunk",content=dict(type="text",text="approval denied"))
