@@ -54,7 +54,7 @@ impl Client {
                 continue;
             }
             if let Some(e) = v.get("error") {
-                if method == "turn/steer" && e["code"] == -32600 {
+                if matches!(method, "turn/steer" | "turn/interrupt") && e["code"] == -32600 {
                     return Err(anyhow::anyhow!("STALE_TURN"));
                 }
                 bail!("NATIVE_REJECTED")
@@ -62,6 +62,19 @@ impl Client {
             return v.get("result").cloned().context("INVALID_RESPONSE");
         }
         bail!("DISCONNECTED")
+    }
+    async fn join_loaded(&mut self, cfg: &Config, id: &str) -> Result<Value> {
+        ensure!(
+            self.loaded().await?.iter().any(|s| s == id),
+            "STALE_BINDING"
+        );
+        let mut joined = self.call("thread/resume", json!({"threadId":id})).await?;
+        let t = joined["thread"].take();
+        ensure!(
+            t["id"] == id && same_dir(&t["cwd"], &cfg.project) && user_thread(&t),
+            "STALE_BINDING"
+        );
+        Ok(t)
     }
     async fn pages(&mut self, method: &str, mut p: Value) -> Result<Vec<Value>> {
         let mut items = vec![];
@@ -119,7 +132,7 @@ pub async fn list(cfg: &Config) -> Result<Vec<Info>> {
             let ops = if !c.certified {
                 vec!["history"]
             } else if busy {
-                vec!["history", "models", "steer"]
+                vec!["history", "models", "steer", "interrupt"]
             } else {
                 vec!["history", "send", "models", "send_with_model"]
             };
@@ -189,7 +202,11 @@ fn history(t: &Value) -> Value {
             }
         }
     }
-    snapshot(rows, active(t), partial)
+    let mut view = snapshot(rows, active(t), partial);
+    if let Some(last) = t["turns"].as_array().and_then(|turns| turns.last()) {
+        view["last_turn"] = json!({"id":last["id"],"status":last["status"]});
+    }
+    view
 }
 pub async fn run(cfg: &Config, op: &Op, marker: &str) -> Result<Value> {
     let mut c = Client::open(cfg).await?;
@@ -216,6 +233,14 @@ pub async fn run(cfg: &Config, op: &Op, marker: &str) -> Result<Value> {
             json!({"models":c.models(&t["modelProvider"]).await?,"scope":"this_and_following"}),
         );
     }
+    if let Op::Interrupt { turn, .. } = op {
+        ensure!(active(t).as_ref() == Some(turn), "STALE_TURN");
+        let joined = c.join_loaded(cfg, &id).await?;
+        ensure!(active(&joined).as_ref() == Some(turn), "STALE_TURN");
+        c.call("turn/interrupt", json!({"threadId":id,"turnId":turn}))
+            .await?;
+        return Ok(json!({"state":"accepted","detail":turn}));
+    }
     let (_, text) = op.message().context("UNSUPPORTED")?;
     let mut p =
         json!({"threadId":id,"clientUserMessageId":marker,"input":[{"type":"text","text":text}]});
@@ -236,13 +261,8 @@ pub async fn run(cfg: &Config, op: &Op, marker: &str) -> Result<Value> {
         }
         _ => bail!("UNSUPPORTED"),
     };
-    ensure!(c.loaded().await?.contains(&id), "STALE_BINDING");
-    let joined = c.call("thread/resume", json!({"threadId":id})).await?;
-    let t = &joined["thread"];
-    ensure!(
-        t["id"] == id && same_dir(&t["cwd"], &cfg.project),
-        "STALE_BINDING"
-    );
+    let joined = c.join_loaded(cfg, &id).await?;
+    let t = &joined;
     match op {
         Op::Steer { turn, .. } => ensure!(active(t).as_ref() == Some(turn), "STALE_TURN"),
         _ => ensure!(

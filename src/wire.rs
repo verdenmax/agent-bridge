@@ -41,6 +41,13 @@ pub enum Op {
         #[arg(long)]
         id: String,
     },
+    /// Interrupt only the observed active turn. Never terminates the CLI process.
+    Interrupt {
+        session: String,
+        turn: String,
+        #[arg(long)]
+        id: String,
+    },
     /// Query an earlier submission without resending it.
     Status {
         id: String,
@@ -65,6 +72,10 @@ pub enum Op {
         session: String,
         #[arg(long)]
         write: bool,
+        /// Also allow interruption of a specific turn. Off even for existing writers.
+        #[serde(default)]
+        #[arg(long, requires = "write")]
+        interrupt: bool,
         #[arg(long, default_value_t = 3600)]
         seconds: u64,
     },
@@ -94,9 +105,16 @@ impl Op {
             | Self::Models { session }
             | Self::Send { session, .. }
             | Self::Steer { session, .. }
+            | Self::Interrupt { session, .. }
             | Self::Cancel { session }
             | Self::Close { session } => Some(session),
             _ => None,
+        }
+    }
+    pub fn command_id(&self) -> Option<&str> {
+        match self {
+            Self::Interrupt { id, .. } => Some(id),
+            _ => self.message().map(|(id, _)| id),
         }
     }
     pub fn message(&self) -> Option<(&str, &str)> {
@@ -106,9 +124,15 @@ impl Op {
         }
     }
     pub fn validate(&self) -> Result<()> {
-        if let Some((id, text)) = self.message() {
+        if let Some(id) = self.command_id() {
+            ensure!(identifier(id), "BAD_INPUT");
+        }
+        if let Self::Interrupt { turn, .. } = self {
+            ensure!(identifier(turn), "BAD_INPUT");
+        }
+        if let Some((_, text)) = self.message() {
             ensure!(
-                identifier(id) && !text.trim().is_empty() && text.len() <= 32 * 1024,
+                !text.trim().is_empty() && text.len() <= 32 * 1024,
                 "BAD_INPUT"
             );
         }

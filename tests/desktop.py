@@ -60,10 +60,22 @@ async def main(root):
         await remote("history",other,error="DENIED")
         await remote("shutdown",error="DENIED")
         await remote("send",session,"no","--id","5",error="DENIED")
-        await b.call("grant",peer,session,"--write")
+        await b.call("grant",peer,session,"--write","--interrupt")
         assert (await remote("send",session,"once","--id","5"))["state"]=="submitted"
         await remote("send",session,"once","--id","5")
         assert (root/"calls").read_text().count("once a")==1
+        await b.until(session,lambda s:not s["active_turn"])
+        await remote("send",session,"wait","--id","6")
+        turn=(await remote("history",session))["active_turn"]
+        assert turn
+        await remote("cancel",session,error="DENIED")
+        assert (await remote("interrupt",session,"expired","--id","7"))["detail"]=="STALE_TURN"
+        op_stop=("interrupt",session,turn,"--id","8")
+        first=await remote(*op_stop)
+        assert first["state"]=="submitted" and first["detail"]==turn
+        await b.until(session,lambda s:s["stop_reason"]=="cancelled")
+        assert await remote(*op_stop)==first
+        print("PASS INT01/antigravity INT02/antigravity")
         await b.call("revoke",peer)
         await remote("history",session,error="DENIED")
         print("PASS NET01 PAIR03 PAIR04 POL02 POL05")

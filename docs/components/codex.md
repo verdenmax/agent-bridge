@@ -14,6 +14,10 @@
 | 加入 | run | 写前再次查驻留，thread/resume 后复核原线程 ID、目录与活动轮次。上游状态仍可能在检查后改变 |
 | 派发 | Client::call | 空闲用 turn/start，忙时用带 expectedTurnId 的 turn/steer。回执中的轮次证明受理，执行结果另查 |
 
+## 中断一轮
+
+使用 [turn/interrupt](https://developers.openai.com/codex/app-server/) 时传原生 threadId 和 turnId。读历史及重新加入后都必须命中相同活动轮次。原生返回空对象仅表示受理。history 最近一轮的状态应为 interrupted。禁止用结束整个服务代替中断。真实终端用例走 Iroh，发送端断开后在原终端提交尚未发送的草稿。
+
 ## 最容易误改的三个位置
 
 - 不要把仅存在于 thread/list 的历史线程当成活动目标。更新来源筛选需验证 CLI 与非交互任务都按预期筛选。

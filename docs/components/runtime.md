@@ -14,11 +14,11 @@ Tokio 使用四个工作线程。按会话顺序执行的任务可以迁移到�
 
 ## 表与状态
 
-- `grants` 按 peer 唯一。目标、可写标志、期限与修订号一起替换。相同设备重新授权同一会话也产生新修订。已排队的旧请求不能沿用新权限。
+- `grants` 按 peer 唯一。目标、可写和可中断标志、期限与修订号一起替换。相同设备重新授权同一会话也产生新修订。已排队的旧请求不能沿用新权限。
 - `commands` 以 (peer, id) 唯一，marker 跨命令唯一。摘要来自序列化后的完整操作。命令表没有正文，但仍保留关联元数据。授权撤销不能删除去重记录。
 - `Store::begin` 在事务里再次确认授权并插入 dispatching。首次只有一个调用者得到 marker。重复请求需要比对摘要。`finish` 仅允许从 dispatching 更新结果，另允许 unknown 在找到原生记录后转 recorded。
 - `Store::open` 在启动时将残留的 dispatching 标为 unknown。没有重放任务。迁移前检查序列化格式、旧主键、未决状态和同 ID 重试的一致性。
 
 ## 如何接入另一种有副作用的操作
 
-先明确是否需要单独的命令 ID。当前只有 send 和 steer 走账本，管理操作不享有相同恢复语义。核对 [wire](../../src/wire.rs) 的 target、message 和 validate，明确允许哪些设备调用。最后检查 Host::dispatch 的目标路由与 [各引擎能力](../../src/engine/mod.rs)。用 [并发、撤销与重启测试](../../src/acceptance.rs) 验证竞争结果。
+先明确是否需要单独的命令 ID。当前只有 send、steer 和 interrupt 走账本，管理操作不享有相同恢复语义。核对 [wire](../../src/wire.rs) 的 target、message 和 validate，明确允许哪些设备调用。最后检查 Host::dispatch 的目标路由与 [各引擎能力](../../src/engine/mod.rs)。用 [并发、撤销与重启测试](../../src/acceptance.rs) 验证竞争结果。

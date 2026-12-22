@@ -46,8 +46,11 @@ impl Host {
         if let Some(ref key) = a.session {
             out.retain(|s| &s.session == key);
             for item in &mut out {
-                item.actions
-                    .retain(|s| *s != "cancel" && (a.write || matches!(*s, "history" | "models")));
+                item.actions.retain(|s| {
+                    *s != "cancel"
+                        && (*s != "interrupt" || a.interrupt)
+                        && (a.write || matches!(*s, "history" | "models"))
+                });
             }
         }
         Ok(out)
@@ -62,6 +65,7 @@ impl Host {
                 peer,
                 session,
                 write,
+                interrupt,
                 seconds,
             } => {
                 let peer = peer
@@ -73,7 +77,7 @@ impl Host {
                     "STALE_BINDING"
                 );
                 self.db
-                    .grant(peer, session.clone(), *write, *seconds)
+                    .grant(peer, session.clone(), *write, *interrupt, *seconds)
                     .await?
             }
             Op::Revoke { peer } => {
@@ -105,7 +109,9 @@ impl Host {
             Op::History { .. } | Op::Models { .. } | Op::Cancel { .. } => {
                 self.dispatch(&op, "").await?
             }
-            Op::Send { .. } | Op::Steer { .. } => self.submit(a.clone(), op).await?,
+            Op::Send { .. } | Op::Steer { .. } | Op::Interrupt { .. } => {
+                self.submit(a.clone(), op).await?
+            }
             _ => bail!("UNSUPPORTED"),
         };
         self.db.check(&a).await?;
@@ -131,7 +137,7 @@ impl Host {
     async fn submit(self: &Arc<Self>, access: Access, op: Op) -> Result<Value> {
         let session = op.target().unwrap().to_owned();
         if let Some(row) = self
-            .lookup(&access, op.message().unwrap().0, Some(&op))
+            .lookup(&access, op.command_id().unwrap(), Some(&op))
             .await?
         {
             return Ok(row);
@@ -159,7 +165,7 @@ impl Host {
         rx.await?
     }
     async fn write(&self, a: &Access, op: &Op) -> Result<Value> {
-        let id = op.message().unwrap().0;
+        let id = op.command_id().unwrap();
         if let Some(marker) = self.db.begin(a, op).await? {
             let r = timeout(Duration::from_secs(12), self.dispatch(op, &marker)).await;
             let (state, detail) = match r {

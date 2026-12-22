@@ -34,12 +34,14 @@ python3 ci/admission.py --report /tmp/agent-bridge-result.json
 
 | 套件 | 检查点 | 证据来源 |
 |---|---:|---|
-| rust | 18 | 真实解析器、授权、SQLite、命令竞态、进程身份、视图、工具关联 |
-| host | 15 | 生产二进制、真实本机 Iroh 两端、ACP 子进程夹具、重启和伪造字段拒绝 |
+| rust | 19 | 真实解析器、授权、SQLite、命令竞态、进程身份、视图、工具关联 |
+| host | 17 | 生产二进制、真实本机 Iroh 两端、ACP 子进程夹具、重启和伪造字段拒绝 |
 | agy | 2 | 真 agy ACP 握手、无凭据时创建会话被拒 |
-| codex、codex-tool | 10 | 原版交互终端、真实共享服务、模拟 Responses、回显 MCP |
+| codex、codex-tool、codex-interrupt | 13 | 原版交互终端、真实共享服务、模拟 Responses、回显 MCP |
 | claude、claude-tool、claude-refuse、claude-legacy | 11 | 原版终端、真实收件箱、模拟 Messages、回显 MCP、拒收和旧版 |
-| 合计 | 56 | 另外执行类型检查、格式、Clippy 与文档完整性检查 |
+| 合计 | 62 | 另外执行类型检查、格式、Clippy 与文档完整性检查 |
+
+INT01 至 INT03 覆盖真实 Codex 跨端指定轮次中断、旧轮次拒绝、授权、去重和保留草稿，ACP 夹具覆盖活动 marker 及撤回路径。单跑 `python3 tests/codex.py --interrupt`。
 
 AG01 对应协议和版本，AG02 新建与显式恢复，AG03 模型目录及切换，AG04 忙时拒绝，AG05 取消，AG06 权限请求默认拒绝，AG07 关闭、重启与旧绑定，AG08 未授权拒绝。NET01 检查 Iroh 本机真实端点，PAIR、POL 检查设备授权与隔离，ENG 检查已有进程、草稿和断开，SEND 检查幂等及并发，MOD 检查模型语义，TOOL09 检查同一工具在两种真实 CLI 中调用一次并将正确结果送回模型侧。
 

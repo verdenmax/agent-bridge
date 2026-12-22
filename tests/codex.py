@@ -23,6 +23,7 @@ def check(condition, message):
 
 
 TOOL = "--tool" in sys.argv
+INTERRUPT = "--interrupt" in sys.argv
 
 BASE, TARGET = "gpt-5.4", "gpt-5.5"
 MARKERS = re.compile(r"PCFIRST|STEERPHONE|FROMPHONE|FROMQUEUE|PCAGAIN|STALEINPUT")
@@ -97,7 +98,51 @@ async def wait_for(predicate, seconds=8):
             await asyncio.sleep(0.05)
 
 
+async def interrupt_original(env, model, project, master, screen, tui):
+    # PC started the turn before the bridge existed. Only the PC types into its terminal.
+    async with Bridge(env, project, project.parent / "state", ("--network","direct")) as b:
+        key = await b.find("codex")
+        turn = (await b.call("history", key))["active_turn"]
+        assert turn
+        os.write(master, b"PCAGAIN")
+        await asyncio.sleep(.45)
+        addr = await b.call("address")
+        phone = project.parent / "phone"
+        peer = await b.call("identity", state=phone)
+        async def remote(*args, **kwargs):
+            return await b.call(*args, state=phone, to=addr, **kwargs)
+        op = ("interrupt", key, turn, "--id", "stop-pc")
+        await b.call("grant", peer, key)
+        assert "interrupt" not in (await remote("list"))[0]["actions"]
+        await remote(*op, error="DENIED")
+        await b.call("grant", peer, key, "--write")
+        await remote(*op, error="DENIED")
+        await b.call("grant", peer, key, "--write", "--interrupt")
+        assert "interrupt" in (await remote("list"))[0]["actions"]
+        stale = await remote("interrupt", key, "old-turn", "--id", "stale-pc")
+        assert stale["detail"] == "STALE_TURN", stale
+        assert (await b.call("history",key))["active_turn"] == turn
+        result = await remote(*op)
+        assert result["state"] == "accepted" and result["detail"] == turn, result
+        snap = await b.until(key, lambda s: not s["active_turn"])
+        assert snap["last_turn"] == {"id":turn,"status":"interrupted"}, snap
+        assert await remote(*op) == result
+        await remote("interrupt", key, "other-turn", "--id", "stop-pc", error="ID_CONFLICT")
+        model.release[1].set()
+        await b.call("revoke", peer)
+        await remote(*op, error="DENIED")
+    assert tui.returncode is None
+    os.write(master, b"\r")
+    await wait_for(lambda: b"MOCKREPLY2" in screen)
+    assert len(model.inputs)==2 and model.inputs[-1][-1:]==["PCAGAIN"], model.inputs
+    assert tui.returncode is None
+    print("PASS INT01/codex INT02/codex INT03/codex")
+
+
 async def exercise(env, model, project, master, screen, tui):
+    if INTERRUPT:
+        await interrupt_original(env, model, project, master, screen, tui)
+        return
     async with Bridge(env, project, project.parent / "state") as b:
         key = await b.find("codex")
         snap = await b.call("history", key)

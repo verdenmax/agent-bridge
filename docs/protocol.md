@@ -25,22 +25,23 @@
 | `models` | session | Codex 当前提供商的模型目录。ACP 仅当引擎返回模型列表时提供 |
 | `send` | session，text，id，model 可选 | 受支持的写设备。Codex 新轮或 Claude 协作消息，ACP 使用受管会话 |
 | `steer` | session，turn，text，id | 受支持的写设备。只向 Codex 指定的活动轮追问 |
+| `interrupt` | session，turn，id | 仅本机或同时有写入和中断权限的同目标设备。turn 必须是观察到的 active_turn，过期拒绝，按 id 去重 |
 | `status` | id | 查询同设备提交。远端授权必须仍然有效且目标一致 |
 | `new` | resume 可选 | 本机创建受管 Antigravity 会话，或指定原生 ID 恢复。不能传桥接 session 引用 |
 | `probe` | 无 | 本机启动短时 agy ACP 握手，不创建会话 |
 | `cancel` | session | 仅本机请求取消受管 ACP 当前轮，最终结果看 history |
 | `close` | session | 仅本机关闭空闲或失联的受管 ACP 会话 |
 | `address` | 无 | 本机输出 Iroh 地址对象。可用 CLI 全局 --qr 渲染 |
-| `grant` | peer，session，write，seconds | 本机绑定公钥到一个目标，CLI 默认只读 3600 秒，范围 1 至 86400 秒 |
+| `grant` | peer，session，write，interrupt，seconds | 本机绑定公钥到一个目标，CLI 默认只读 3600 秒，范围 1 至 86400 秒 |
 | `revoke` | peer | 本机使指定设备当前授权失效 |
 | `shutdown` | 无 | 仅本机关闭服务，原终端保留，受管子进程随服务退出 |
 
-## 发言的结果
+## 发言与按轮中断的结果
 
 | state | 含义 | 后续处理 |
 |---|---|---|
 | dispatching | 已取得一次派发资格，尚无最终证据 | 查同一 ID |
-| submitted | ACP 已写入 prompt 请求 | 用 history 查看 stop_reason，仍可能被拒或失败 |
+| submitted | ACP 已写入 prompt 或 cancel 请求 | 用 history 查看 stop_reason，仍可能被拒或失败 |
 | accepted | 原生接口受理 | 不代表模型或工具已成功 |
 | recorded | Claude 原生记录命中本次 marker | 观察后续回答 |
 | rejected | 原生或前置条件明确拒绝 | 读 detail，修正条件后由用户决定是否新建意图 |
@@ -50,6 +51,6 @@
 
 ## 展示与操作
 
-`actions` 是当前可显示动作。`send_peer` 使用 send 操作且不能指定 model。`send_with_model` 需要在 send 中带 model。`models` 仅表示可以读取目录。`steer` 使用 history.active_turn。最终决定以派发时权限和目标状态为准。
+`actions` 是当前可显示动作。`send_peer` 使用 send 操作且不能指定 model。`send_with_model` 需要在 send 中带 model。`models` 仅表示可以读取目录。`steer` 和 `interrupt` 使用 history.active_turn。后者仅表示停止本轮，不关闭进程。Codex 请求受理后核对 last_turn.id 与 last_turn.status=interrupted。ACP 提交后看 stop_reason。较新的轮次可能覆盖最新状态，不能把后续轮次的结束当作旧轮次的证据。最终决定以派发时权限和目标状态为准。
 
-历史事件的 kind 为 text 或 tool。工具展示仅包含可用 ID、名称和状态。工具的原始参数、输出以及审批控制不作为通用操作开放。Claude 的 peer 事件含用于对账的 marker。当前 revision 只反映 events、active_turn 和 partial，读取 ACP 时还要比较 stop_reason、offline。不要用 revision 充当授权凭据或连续游标。
+历史事件的 kind 为 text 或 tool。工具展示仅包含可用 ID、名称和状态。工具的原始参数、输出以及审批控制不作为通用操作开放。Claude 的 peer 事件含用于对账的 marker。当前 revision 只反映 events、active_turn 和 partial，Codex 另查 last_turn，读取 ACP 时还要比较 stop_reason、offline。不要用 revision 充当授权凭据或连续游标。

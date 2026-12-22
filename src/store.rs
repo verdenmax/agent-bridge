@@ -19,6 +19,7 @@ pub struct Access {
     pub peer: String,
     pub session: Option<String>,
     pub write: bool,
+    pub interrupt: bool,
     pub revision: String,
 }
 impl Access {
@@ -27,6 +28,7 @@ impl Access {
             peer: LOCAL.into(),
             session: None,
             write: true,
+            interrupt: true,
             revision: String::new(),
         }
     }
@@ -37,6 +39,9 @@ impl Access {
         match op {
             Op::List | Op::Status { .. } => true,
             Op::History { .. } | Op::Models { .. } => op.target() == self.session.as_deref(),
+            Op::Interrupt { .. } => {
+                self.write && self.interrupt && op.target() == self.session.as_deref()
+            }
             Op::Send { .. } | Op::Steer { .. } => {
                 self.write && op.target() == self.session.as_deref()
             }
@@ -58,6 +63,12 @@ impl Store {
             CREATE TABLE IF NOT EXISTS grants(peer TEXT PRIMARY KEY,session TEXT NOT NULL,writable INTEGER NOT NULL,until_ts INTEGER NOT NULL,rev TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS commands(peer TEXT NOT NULL,id TEXT NOT NULL,session TEXT NOT NULL,hash TEXT NOT NULL,marker TEXT NOT NULL UNIQUE,state TEXT NOT NULL,detail TEXT NOT NULL,created INTEGER NOT NULL,PRIMARY KEY(peer,id));
             UPDATE commands SET state='unknown' WHERE state='dispatching';")?;
+        if !db.column_exists(None, "grants", "can_interrupt")? {
+            db.execute(
+                "ALTER TABLE grants ADD COLUMN can_interrupt INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
+        }
         Ok(Self(Arc::new(Mutex::new(db))))
     }
     async fn db<T: Send + 'static>(
@@ -72,16 +83,18 @@ impl Store {
         peer: String,
         session: String,
         write: bool,
+        interrupt: bool,
         seconds: u64,
     ) -> Result<Value> {
+        ensure!(!interrupt || write, "BAD_GRANT");
         ensure!((1..=86400).contains(&seconds) && peer != LOCAL, "BAD_GRANT");
         self.db(move |db| {
             let end = now() + seconds as i64;
             db.execute(
-                "INSERT OR REPLACE INTO grants VALUES(?,?,?,?,?)",
-                params![peer, session, write, end, Uuid::new_v4().to_string()],
+                "INSERT OR REPLACE INTO grants(peer,session,writable,until_ts,rev,can_interrupt) VALUES(?,?,?,?,?,?)",
+                params![peer, session, write, end, Uuid::new_v4().to_string(), interrupt],
             )?;
-            Ok(json!({"expires":end,"session":session,"write":write}))
+            Ok(json!({"expires":end,"session":session,"write":write,"interrupt":interrupt}))
         })
         .await
     }
@@ -98,7 +111,7 @@ impl Store {
         let peer = peer.to_owned();
         self.db(move |db| {
             db.query_row(
-                "SELECT session,writable,rev FROM grants WHERE peer=? AND until_ts>?",
+                "SELECT session,writable,rev,can_interrupt FROM grants WHERE peer=? AND until_ts>?",
                 params![peer, now()],
                 |r| {
                     Ok(Access {
@@ -106,6 +119,7 @@ impl Store {
                         session: Some(r.get(0)?),
                         write: r.get(1)?,
                         revision: r.get(2)?,
+                        interrupt: r.get(3)?,
                     })
                 },
             )
@@ -121,11 +135,12 @@ impl Store {
     pub async fn begin(&self, a: &Access, op: &Op) -> Result<Option<String>> {
         ensure!(a.permits(op), "DENIED");
         let (id, session, hash) = keys(op);
+        let interrupt = matches!(op, Op::Interrupt { .. });
         let a = a.clone();
         self.db(move|db|{
             let tx=db.transaction()?;
             if a.peer!=LOCAL{
-                let ok:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM grants WHERE peer=? AND rev=? AND session=? AND writable=1 AND until_ts>?)",params![a.peer,a.revision,session,now()],|r|r.get(0))?;
+                let ok:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM grants WHERE peer=? AND rev=? AND session=? AND writable=1 AND until_ts>? AND (?=0 OR can_interrupt=1))",params![a.peer,a.revision,session,now(),interrupt],|r|r.get(0))?;
                 ensure!(ok,"DENIED");
             }
             if let Some(old)=tx.query_row("SELECT hash FROM commands WHERE peer=? AND id=?",params![a.peer,id],|r|r.get::<_,String>(0)).optional()? {
@@ -177,7 +192,7 @@ impl Store {
 }
 fn keys(op: &Op) -> (String, String, String) {
     (
-        op.message().expect("message").0.into(),
+        op.command_id().expect("tracked command").into(),
         op.target().unwrap().into(),
         digest(serde_json::to_vec(op).unwrap()),
     )

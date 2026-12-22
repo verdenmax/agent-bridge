@@ -14,6 +14,7 @@ RUN = {
     "host": ["desktop.py"],
     "agy": ["desktop.py", "--real"],
     "codex": ["codex.py"],
+    "codex-interrupt": ["codex.py","--interrupt"],
     "codex-tool": ["codex.py","--tool"],
     "claude": ["claude.py"],
     "claude-tool": ["claude.py","--tool"],
@@ -29,7 +30,7 @@ def require(condition, reason):
         raise ValueError(reason)
 
 
-def read(text):
+def read(text, *, baseline=False):
     plan = {}
     for line in text.splitlines():
         if not line or line.startswith("#"):
@@ -37,7 +38,10 @@ def read(text):
         suite, *cases = line.split()
         require(suite not in plan and cases and len(set(cases))==len(cases), "invalid row " + line)
         plan[suite] = set(cases)
-    require(set(plan)==set(RUN)|{"rust"}, "missing or unknown test suite")
+    if baseline:
+        require("rust" in plan and set(plan) <= set(RUN) | {"rust"}, "bad baseline")
+    else:
+        require(set(plan)==set(RUN)|{"rust"}, "missing or unknown test suite")
     return plan
 
 
@@ -81,7 +85,7 @@ def main():
     plan=read(CASES.read_text())
     self_test(plan)
     if args.base:
-        compare(read(args.base.read_text()),plan)
+        compare(read(args.base.read_text(), baseline=True),plan)
     command = ["cargo","test","--locked","--bin","agent-bridge","--","--color","never"]
     output=execute(command, timeout=1000)
     require("0 ignored" in output and "0 filtered out" in output,"ignored or filtered Rust tests")

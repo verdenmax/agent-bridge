@@ -12,11 +12,11 @@
 | `src/net.rs` | `src/main.rs` `src/host.rs` `src/store.rs` `tests/desktop.py` | 公钥身份持久化、远端身份和本机身份隔离、地址 QR 可否误当授权 | PAIR03 PAIR04 NET01 acceptance::device_identity_persists_and_fails_closed |
 | `src/wire.rs` | `src/main.rs` `src/net.rs` `src/store.rs` `src/engine/mod.rs` | 反序列化、旧客户端兼容、意图摘要、操作权限、历史显示与工具归并 | acceptance::wire_valid_round_trip acceptance::wire_unknown_writes_and_extra_fields_are_rejected acceptance::tool_reverse_order_and_duplicate |
 | `src/host.rs` | `src/store.rs` `src/engine/mod.rs` `src/net.rs` `tests/desktop.py` | 并发入队、旧结果查询、操作前后授权、退出期间的在途副作用 | SEND11 SEND12 POL05 acceptance::policy_revocation_at_commit |
-| `src/store.rs` | `src/host.rs` `src/wire.rs` `src/main.rs` `src/acceptance.rs` | 幂等键、重启恢复和撤销分界点，迁移时不能丢失未知命令 | acceptance::send_restart_never_replays_uncertain acceptance::send_same_id_different_model_or_target_conflicts acceptance::policy_device_scoped_ids |
+| `src/store.rs` | `src/host.rs` `src/wire.rs` `src/main.rs` `src/acceptance.rs` | 幂等键、重启恢复和撤销分界点，迁移时不能丢失未知命令 | acceptance::send_restart_never_replays_uncertain acceptance::send_same_id_different_model_or_target_conflicts acceptance::policy_device_scoped_ids acceptance::interrupt_migration_and_revocation |
 | `src/engine/mod.rs` | `src/host.rs` `src/engine/codex.rs` `src/engine/claude.rs` `src/engine/agy.rs` | 会话标识和能力名称必须与实际可执行动作一致，新引擎不能默认全开 | ENG01/codex ENG01/claude AG02 MOD05 |
-| `src/engine/codex.rs` | `src/host.rs` `src/wire.rs` `tests/codex.py` `tests/echo_mcp.py` `ci/bootstrap.sh` | 交互线程识别、当前轮次、模型作用域、工具命名空间及草稿 | CX01 CX02 MOD02 MOD03 ENG02/codex TOOL09/codex |
+| `src/engine/codex.rs` | `src/host.rs` `src/wire.rs` `tests/codex.py` `tests/echo_mcp.py` `ci/bootstrap.sh` | 交互线程识别、当前轮次、模型作用域、工具命名空间及草稿 | INT01/codex INT02/codex INT03/codex CX01 CX02 MOD02 MOD03 ENG02/codex TOOL09/codex |
 | `src/engine/claude.rs` | `src/host.rs` `src/store.rs` `tests/claude.py` `tests/echo_mcp.py` `ci/bootstrap.sh` | peer 归因、版本只读、拒收、JSONL 半行、超时对账与工具卡片 | CC01 CC02 CC03 CC04 TOOL09/claude |
-| `src/engine/agy.rs` | `src/host.rs` `src/wire.rs` `tests/acp_stub.py` `tests/desktop.py` `ci/bootstrap.sh` | 子进程生命周期、异步回包、权限请求、模型配置和取消 | AG01 AG02 AG03 AG04 AG05 AG06 AG07 AG08 |
+| `src/engine/agy.rs` | `src/host.rs` `src/wire.rs` `tests/acp_stub.py` `tests/desktop.py` `ci/bootstrap.sh` | 子进程生命周期、异步回包、权限请求、模型配置和取消 | INT01/antigravity INT02/antigravity AG01 AG02 AG03 AG04 AG05 AG06 AG07 AG08 |
 | `src/acceptance.rs` | `ci/cases.txt` `ci/admission.py` `ci/check_docs.py` `.github/workflows/admission.yml` | 测试被忽略、换名、删掉或错误复用时要阻断 | acceptance::send_concurrent_duplicates_have_one_winner |
 
 ## 常见的连锁修改

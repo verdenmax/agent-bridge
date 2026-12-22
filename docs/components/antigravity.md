@@ -11,7 +11,7 @@
 | 握手 | Pipe::start、probe | 校验 ACP 版本。probe 完成后丢弃临时进程，认证需要另验 |
 | 创建和恢复 | Managed::new | 校验支持的版本，恢复还要验证 resume 能力与返回 ID。仅在成功后加入 Host 持有的会话集合 |
 | 空闲到活动 | drive | 可选模型先核对目录并等待设置结果，再写入 session/prompt。记录请求号与活动 marker |
-| 活动中 | Pipe::read、View::update | 异步消费同一 session 的更新。并发 prompt 返回 BUSY。取消请求独立到达 |
+| 活动中 | Pipe::read、View::update | 异步消费同一 session 的更新。并发 prompt 返回 BUSY。取消请求独立到达。interrupt 在读循环中比对活动 marker 后才可调用 session/cancel，旧版 cancel 只接受本机调用 |
 | 结束 | drive | 只使用匹配请求号的回复清空活动标记并记录 stop_reason。进程异常退出时保留已有视图，未完轮次标 unknown |
 | 关闭 | Host::handle | 仅本机可关闭非活动绑定。发送端全部释放后读循环结束，子进程随 Pipe 释放 |
 

@@ -229,7 +229,7 @@ impl Managed {
         let state = if v.dead {
             "offline"
         } else if v.active.is_some() {
-            ops.push("cancel");
+            ops.extend(["cancel", "interrupt"]);
             "active"
         } else {
             ops.push("send");
@@ -259,7 +259,7 @@ impl Managed {
                 ensure!(!v.models.is_empty(), "UNSUPPORTED");
                 Ok(json!({"models":v.models,"current":v.current,"scope":"session"}))
             }
-            Op::Send { .. } | Op::Cancel { .. } => {
+            Op::Send { .. } | Op::Cancel { .. } | Op::Interrupt { .. } => {
                 let (tx, rx) = oneshot::channel();
                 self.tx
                     .try_send((op.clone(), marker.into(), tx))
@@ -297,9 +297,23 @@ async fn drive(
                         push(&mut v.events,text_event("user",&text));
                         let _=reply.send(Ok(json!({"state":"submitted"})));
                     }
-                    Op::Cancel{..} if prompt.is_some()=>{
+                    Op::Cancel{..} | Op::Interrupt{..} =>{
+                        let expected=match &op {
+                            Op::Interrupt{turn,..}=>Some(turn),
+                            _=>None,
+                        };
+                        if let Some(turn)=expected {
+                            if view.lock().await.active.as_ref()!=Some(turn){
+                                let _=reply.send(Err(anyhow::anyhow!("STALE_TURN")));continue
+                            }
+                        } else if prompt.is_none(){
+                            let _=reply.send(Err(anyhow::anyhow!("NOT_ACTIVE")));continue
+                        }
                         put(&mut p.input,json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":id}})).await?;
-                        let _=reply.send(Ok(json!({"cancel_requested":true})));
+                        let _=reply.send(Ok(match expected {
+                            Some(turn)=>json!({"state":"submitted","detail":turn}),
+                            None=>json!({"cancel_requested":true}),
+                        }));
                     }
                     _=>{let _=reply.send(Err(anyhow::anyhow!("NOT_ACTIVE")));}
                 }

@@ -170,11 +170,15 @@ async fn send_distinct_messages_same_prefix() {
 #[tokio::test]
 async fn policy_revocation_at_commit() {
     let db = db();
-    db.grant("p".into(), "s".into(), true, 60).await.unwrap();
+    db.grant("p".into(), "s".into(), true, false, 60)
+        .await
+        .unwrap();
     let a = db.access("p").await.unwrap();
     db.revoke("p".into()).await.unwrap();
     assert!(db.access("p").await.is_err());
-    db.grant("p".into(), "s".into(), true, 60).await.unwrap();
+    db.grant("p".into(), "s".into(), true, false, 60)
+        .await
+        .unwrap();
     assert!(db.begin(&a, &send("s", "x", "hello")).await.is_err());
     assert!(db.get(&a, "x", None).await.unwrap().is_none());
 }
@@ -182,7 +186,7 @@ async fn policy_revocation_at_commit() {
 async fn policy_grants_have_bounded_lifetime() {
     for secs in [0, 86401] {
         assert!(
-            db().grant("p".into(), "s".into(), true, secs)
+            db().grant("p".into(), "s".into(), true, false, secs)
                 .await
                 .is_err()
         )
@@ -191,7 +195,9 @@ async fn policy_grants_have_bounded_lifetime() {
 #[tokio::test]
 async fn policy_read_only_never_writes_or_administers() {
     let db = db();
-    db.grant("p".into(), "s".into(), false, 10).await.unwrap();
+    db.grant("p".into(), "s".into(), false, false, 10)
+        .await
+        .unwrap();
     let a = db.access("p").await.unwrap();
     for op in [
         Op::Shutdown,
@@ -220,7 +226,9 @@ async fn policy_read_only_never_writes_or_administers() {
 async fn policy_device_scoped_ids() {
     let db = db();
     let op = send("s", "x", "one");
-    db.grant("p".into(), "s".into(), true, 10).await.unwrap();
+    db.grant("p".into(), "s".into(), true, false, 10)
+        .await
+        .unwrap();
     let peer = db.access("p").await.unwrap();
     db.begin(&Access::local(), &op).await.unwrap();
     assert!(db.get(&peer, "x", None).await.unwrap().is_none());
@@ -234,4 +242,38 @@ fn device_identity_persists_and_fails_closed() {
     assert_eq!(expected, crate::net::secret(p).unwrap().public());
     std::fs::write(p.join("endpoint.key"), b"bad").unwrap();
     assert!(crate::net::secret(p).is_err())
+}
+
+#[tokio::test]
+async fn interrupt_migration_and_revocation() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("old.db");
+    rusqlite::Connection::open(&path).unwrap().execute_batch(
+        "CREATE TABLE grants(peer TEXT PRIMARY KEY, session TEXT, writable INTEGER, until_ts INTEGER, rev TEXT);
+        INSERT INTO grants VALUES('p','s',1,9999999999,'old');"
+    ).unwrap();
+    let db = Store::open(&path).unwrap();
+    let op = Op::Interrupt {
+        session: "s".into(),
+        turn: "turn-1".into(),
+        id: "stop1".into(),
+    };
+    let writer = db.access("p").await.unwrap();
+    assert!(writer.permits(&send("s", "1", "go")));
+    assert!(!writer.permits(&op));
+    assert!(
+        db.grant("p".into(), "s".into(), false, true, 30)
+            .await
+            .is_err()
+    );
+    db.grant("p".into(), "s".into(), true, true, 30)
+        .await
+        .unwrap();
+    let granted = db.access("p").await.unwrap();
+    assert!(granted.permits(&op));
+    db.grant("p".into(), "s".into(), true, false, 30)
+        .await
+        .unwrap();
+    assert!(db.begin(&granted, &op).await.is_err());
+    assert!(db.get(&granted, "stop1", None).await.unwrap().is_none());
 }
