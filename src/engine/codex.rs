@@ -38,7 +38,7 @@ impl Client {
             .as_str()
             .unwrap_or("")
             .split_whitespace()
-            .any(|p| p.ends_with("/0.177.4"));
+            .any(|p| p.ends_with("/0.177.4") || p.ends_with("/0.179.0"));
         c.ws.send(Message::text(r#"{"method":"initialized"}"#))
             .await?;
         Ok(c)

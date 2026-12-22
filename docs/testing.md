@@ -20,6 +20,10 @@ python3 ci/admission.py --host-only
 
 host-only 运行生产模块的 Rust 测试、真实守护进程、两端 Iroh、本机 CLI、SQLite 重启和 ACP 夹具，不需要外部模型或真实 CLI。使用可写、足够短的 Unix socket 路径。临时盘受限时设置 LAB_TMPDIR 和 TMPDIR。
 
+### Codex 混合版本
+
+基线用 CLI 0.177.4 自带的共享服务。额外设置 LAB_CODEX_SERVER 指向 0.179.0 完整发行包的 bin/codex，运行 `python3 tests/codex.py --updated-server`，再分别增加 `--tool`、`--interrupt`。测试只在临时 HOME 内预先启动新服务，再启动旧 CLI。核对两个实际版本后，复用原有的发言、工具和中断断言。带 @0.179.0 后缀的编号独立计数。完整桌面工作流通过 TEST_UPDATED_CODEX=1 启用第二个经过摘要检查的包。
+
 ### 完整运行
 
 完整套件需要 Node.js 20 以上和 LAB_SDK_ENTRY 指向官方 @anthropic-ai/claude-agent-sdk 0.3.355 的 sdk.mjs。SDK 仅用于测试。CI 核对压缩包哈希以及 SDK 清单中的 Linux CLI 哈希。在 Python 环境安装 `aiohttp==3.13.3 playwright==1.57.0 zxing-cpp==2.3.0 pillow==11.3.0`，确保 PATH 中有 Chromium 或 Google Chrome。运行 `cargo build --locked --manifest-path mobile/core/Cargo.toml`。自定义 target 路径时把 MOBILE_LIB 指向生成的 libbridge_mobile.so。让 PATH 上的 codex 指向 0.177.4 完整发行包内的 bin/codex。共享服务需要 codex-package.json 和配套组件，单独的可执行文件即使能输出版本也可能无法启动。完整套件使用 agy 1.6.2。1.5.30 只支持单独验证受管 ACP。LAB_CLAUDE 和 LAB_OLD_CLAUDE 分别指向 2.1.355 与 2.1.198 的官方 Linux 可执行文件。GitHub Runner 由 [bootstrap.sh](../ci/bootstrap.sh) 下载校验。该脚本只为一次性 Runner 准备，在本地用临时目录设置 RUNNER_TEMP、GITHUB_PATH 和 GITHUB_ENV 后也可以执行，注意把生成的环境变量应用到后续步骤。
@@ -39,17 +43,18 @@ python3 ci/admission.py --report /tmp/agent-bridge-result.json
 | agy-shared | 3 | 真 CLI 空目录、无服务器及认证拒绝。正向参数与交互终端使用替身 |
 | agy | 2 | 真 agy ACP 握手、无凭据时创建会话被拒 |
 | codex、codex-tool、codex-interrupt | 13 | 原版交互终端、真实共享服务、模拟 Responses、回显 MCP |
+| codex-updated、codex-updated-tool、codex-updated-interrupt | 13 | 旧 CLI 连接已独立更新的共享服务，复用全部 Codex 断言 |
 | claude、claude-tool、claude-refuse、claude-legacy、claude-redirect、claude-native | 16 | 原版终端、真实收件箱、模拟 Messages、回显 MCP、拒收和旧版 |
 | claude-sdk | 2 | 真实 SDK 恢复历史、两个进程独立切模型与中断、原草稿保留 |
 | claude-background、claude-migrate | 6 | 后台会话与两个真实 attach 终端、原生迁移、Iroh 写入及隔离 |
 | clients | 5 | 真实手机通信库和主机、二维码解码、越权、撤权与活动订阅 |
 | screens | 4 | Chromium 双视窗、确认、发言和工具、切模型、重新连接、中断与撤权 |
 | phone-cli | 1 | 真实 Claude 前台、独立手机端密钥、扫码、协作收件、断开与原有草稿 |
-| 合计 | 89 | 另外执行类型检查、格式、Clippy 与文档完整性检查 |
+| 合计 | 102 | 另外执行类型检查、格式、Clippy 与文档完整性检查 |
 
 AG09 至 AG11 单独运行 `python3 tests/shared.py`，见[共享终端验证边界](components/antigravity.md)。
 
-[移动端工作流](../.github/workflows/mobile.yml) 另有两项安装后的 Android 13 模拟器检查，见 [Android 入口](../ci/android_ui.sh) 和[真实终端断言](../tests/android_ui.py)。分别验证 Codex 和 Claude Code 已启动时，机主界面配对、消息与回复、撤权清屏和原草稿提交，Codex 还覆盖模型切换。双架构打包、签名、资源、JNI 导出及 macOS 的 iPhone 无签名构建也在移动端工作流执行。移动端任务单独报告，不计入桌面 89 项。复现见 [移动端](../mobile/README.md)。使用 `python3 tests/phone_cli.py` 复现 LIVE03，确保真实终端先启动、机主手机后加入，服务退出后原输入框仍能提交。
+[移动端工作流](../.github/workflows/mobile.yml) 另有两项安装后的 Android 13 模拟器检查，见 [Android 入口](../ci/android_ui.sh) 和[真实终端断言](../tests/android_ui.py)。分别验证 Codex 和 Claude Code 已启动时，机主界面配对、消息与回复、撤权清屏和原草稿提交，Codex 还覆盖模型切换。双架构打包、签名、资源、JNI 导出及 macOS 的 iPhone 无签名构建也在移动端工作流执行。移动端任务单独报告，不计入桌面 102 项。复现见 [移动端](../mobile/README.md)。使用 `python3 tests/phone_cli.py` 复现 LIVE03，确保真实终端先启动、机主手机后加入，服务退出后原输入框仍能提交。
 
 使用 `python3 tests/clients.py` 与 `python3 tests/screens.py` 单独检查机主配对和浏览器双端。二维码由像素解码。测试的手机端采用与应用共用的 HTML、JS 和 Rust 代码，原生相机、存储和 WebView 桥由测试替身提供，模型和工具来自隔离 ACP 夹具。禁止在日志中输出真实控制台 URL、配对内容或密钥。
 

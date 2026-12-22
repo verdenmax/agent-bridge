@@ -38,7 +38,7 @@ jobs:
           node --check ui/app.js
           google-chrome --version
       - name: Prepare hash-pinned CLIs and Claude Agent SDK
-        run: bash ci/bootstrap.sh
+        run: TEST_UPDATED_CODEX=1 bash ci/bootstrap.sh
       - name: Gate live terminal, permission and recovery checks against the base revision
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}

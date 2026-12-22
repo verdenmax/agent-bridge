@@ -24,6 +24,13 @@ def check(condition, message):
 
 TOOL = "--tool" in sys.argv
 INTERRUPT = "--interrupt" in sys.argv
+UPDATED_SERVER = "--updated-server" in sys.argv
+
+
+def passed(ids):
+    # Same contract for the shared daemon bundled with the CLI and after auto-update.
+    suffix = "@0.179.0" if UPDATED_SERVER else ""
+    print("PASS", *(case + suffix for case in ids.split()))
 
 BASE, TARGET = "gpt-5.4", "gpt-5.5"
 MARKERS = re.compile(r"PCFIRST|STEERPHONE|FROMPHONE|FROMQUEUE|PCAGAIN|STALEINPUT")
@@ -136,7 +143,7 @@ async def interrupt_original(env, model, project, master, screen, tui):
     await wait_for(lambda: b"MOCKREPLY2" in screen)
     assert len(model.inputs)==2 and model.inputs[-1][-1:]==["PCAGAIN"], model.inputs
     assert tui.returncode is None
-    print("PASS INT01/codex INT02/codex INT03/codex")
+    passed("INT01/codex INT02/codex INT03/codex")
 
 
 async def exercise(env, model, project, master, screen, tui):
@@ -160,7 +167,7 @@ async def exercise(env, model, project, master, screen, tui):
             assert model.tool_result == ["call_test"]
             assert (project.parent / "calls.txt").read_text().splitlines() == ["PING"]
             await b.until(key,lambda s:any(r["kind"]=="tool" and r["status"]=="done" for r in s["events"]))
-            print("PASS TOOL09/codex")
+            passed("TOOL09/codex")
             return
         await wait_for(lambda: b"MOCKREPLY2" in screen)
         await b.until(key,lambda s:not s["active_turn"])
@@ -184,7 +191,7 @@ async def exercise(env, model, project, master, screen, tui):
     assert model.inputs==[["PCFIRST"],["PCFIRST","STEERPHONE"],
         ["PCFIRST","STEERPHONE","FROMPHONE"],["PCFIRST","STEERPHONE","FROMPHONE","PCAGAIN"]], model.inputs
     assert model.models==[BASE,BASE,TARGET,TARGET], model.models
-    print("PASS ENG01/codex ENG02/codex ENG03/codex CX01 CX02 MOD02 MOD03 SEND01/codex SEND02/codex")
+    passed("ENG01/codex ENG02/codex ENG03/codex CX01 CX02 MOD02 MOD03 SEND01/codex SEND02/codex")
 
 
 async def run(root, exercise=exercise):
@@ -203,10 +210,10 @@ async def run(root, exercise=exercise):
     }
     children = []
 
-    async def spawn(*args, terminal=None):
+    async def spawn(*args, terminal=None, binary=exe):
         dest = terminal if terminal is not None else asyncio.subprocess.PIPE
         process = await asyncio.create_subprocess_exec(
-            exe, *args, cwd=project, env=env, start_new_session=True,
+            binary, *args, cwd=project, env=env, start_new_session=True,
             stdin=terminal if terminal is not None else asyncio.subprocess.DEVNULL,
             stdout=dest, stderr=dest)
         children.append(process)
@@ -263,6 +270,11 @@ required = true
 
     loop.add_reader(master, read_screen)
     try:
+        if UPDATED_SERVER:
+            starter = await spawn("app-server", "daemon", "start",
+                                  binary=os.environ["LAB_CODEX_SERVER"])
+            stdout, stderr = await asyncio.wait_for(starter.communicate(), 12)
+            check(starter.returncode == 0, f"临时服务启动失败 {stderr!r}")
         tui = await spawn("PCFIRST", terminal=slave)
         os.close(slave)
         await wait_for(lambda: model.started[1].is_set() or tui.returncode is not None, 25)
@@ -271,6 +283,13 @@ required = true
                   "Codex needs the full codex-package distribution to start the shared server")
             raise RuntimeError(f"Codex exited before the first model request ({tui.returncode})")
         check(socket_path.is_socket(), "没有发现本次隔离实验的共享服务")
+        if UPDATED_SERVER:
+            version = await spawn("app-server", "daemon", "version")
+            stdout, stderr = await asyncio.wait_for(version.communicate(), 12)
+            check(version.returncode == 0, f"读取临时服务版本失败 {stderr!r}")
+            versions = json.loads(stdout)
+            check(versions["cliVersion"] == "0.177.4" and versions["appServerVersion"] == "0.179.0",
+                  "没有复现指定的 CLI 与共享服务版本组合")
         await exercise(env, model, project, master, screen, tui)
     finally:
         for gate in model.release.values():
