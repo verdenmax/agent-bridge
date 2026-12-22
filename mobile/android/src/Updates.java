@@ -21,7 +21,7 @@ import org.json.JSONObject;
 @SuppressWarnings("deprecation")
 final class Updates {
     private final MainActivity host;
-    private final ExecutorService worker=Executors.newSingleThreadExecutor();
+    private final ExecutorService worker=new ThreadPoolExecutor(1,1,0,TimeUnit.SECONDS,new ArrayBlockingQueue<Runnable>(2));
     private String checked,expected,verified;
     Updates(MainActivity host){this.host=host;}
     void close(){worker.shutdownNow();}
@@ -70,14 +70,19 @@ final class Updates {
         });
     }
     void handle(int id,JSONObject req){
-        worker.execute(()->{
+        long queued=System.nanoTime();
+        try{worker.execute(()->{
             try{
+                // A tap must never open an installer/browser minutes after a slow download.
+                if(System.nanoTime()-queued>TimeUnit.SECONDS.toNanos(4)){
+                    host.result(id,false,"CANCELLED");return;
+                }
                 Object result=process(id,req);
                 if(result!=null)host.result(id,true,result);
             }catch(SecurityException e){host.result(id,false,"SIGNATURE");}
             catch(IllegalArgumentException e){host.result(id,false,"BAD_UPDATE");}
             catch(Exception e){host.result(id,false,"UPDATE_FAILED");}
-        });
+        });}catch(RejectedExecutionException e){host.result(id,false,"CANCELLED");}
     }
     private static Signature[] signers(PackageInfo info){
         if(Build.VERSION.SDK_INT<28)return info.signatures;
@@ -93,7 +98,13 @@ final class Updates {
             launch(id,new Intent(Intent.ACTION_VIEW,Uri.parse(uri.toASCIIString())).addCategory(Intent.CATEGORY_BROWSABLE),false);
             return null;
         }
-        if(op.equals("releases"))return text(ReleasePolicy.ROOT+".atom",1024*1024);
+        if(op.equals("releases")){
+            // Only the app's own completed or abandoned download names are eligible for cleanup.
+            File[] stale=host.getCacheDir().listFiles((dir,name)->name.matches("([a-f0-9]{64}|incoming-[0-9]+)\\.apk"));
+            long cutoff=System.currentTimeMillis()-TimeUnit.DAYS.toMillis(1);
+            if(stale!=null)for(File file:stale)if(file.lastModified()<cutoff)file.delete();
+            return text(ReleasePolicy.ROOT+".atom",1024*1024);
+        }
         PackageManager pm=host.getPackageManager();
         String pkg=host.getPackageName();
         int flags=Build.VERSION.SDK_INT>=28?PackageManager.GET_SIGNING_CERTIFICATES:PackageManager.GET_SIGNATURES;

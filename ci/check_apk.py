@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 from zipfile import ZipFile
+from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[1]
 if not __debug__:
@@ -14,7 +15,9 @@ with ZipFile(sys.argv[1]) as apk:
         assert apk.read("assets/"+name) == (ROOT/"ui"/name).read_bytes()
     dex=apk.read("classes.dex")
     assert b"ReleasePolicyTest" not in dex
-    assert (ROOT/"mobile/ios/version.txt").read_text().strip()==("v"+(ROOT/"mobile/android/AndroidManifest.xml").read_text().split('android:versionName="')[1].split('"')[0])
+    manifest=ElementTree.parse(ROOT/"mobile/android/AndroidManifest.xml").getroot()
+    version=manifest.attrib["{http://schemas.android.com/apk/res/android}versionName"]
+    assert (ROOT/"mobile/ios/version.txt").read_text().strip()=="v"+version
     for need in [b"app/agentbridge/MainActivity",b"app/agentbridge/Dictation",b"android/speech/SpeechRecognizer",
                  b"app/agentbridge/UpdateProvider",b"app/agentbridge/Updates",b"getPackageArchiveInfo",
                  b"app/agentbridge/ApprovalService",b"onShowFileChooser",b"org/rustls/platformverifier/CertificateVerifier",

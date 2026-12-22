@@ -191,6 +191,10 @@ async def screens(b, link):
         await app.locator("#dialogBody .pickRow").filter(has_text="Approve for me").click()
         await app.get_by_text("下一轮使用",exact=True).click()
         await expect(app.locator("#reviewer")).to_have_value("auto_review")
+        await app.locator("#policy").click()
+        await app.locator("#dialogBody .pickRow").filter(has_text="默认权限").click()
+        await app.locator("#close").click()
+        await expect(app.locator("#reviewer")).to_have_value("auto_review")
         await app.locator("#attach").click()
         async with app.expect_file_chooser() as choice:
             await app.get_by_text("添加图片或文件",exact=True).click()
@@ -200,17 +204,26 @@ async def screens(b, link):
         await capture(app,"codex")
         await app.get_by_label("移除 note.txt").click()
         await expect(app.locator(".chip")).to_have_count(0)
+        await app.evaluate("window.oldSession=agentClient.session(current.session)")
+        await app.locator("#mic").click()
+        await expect(app.locator("#hearing")).to_have_text("请核对")
         await pc.locator("#devices").click()
         await pc.get_by_text("撤销",exact=True).click()
         await app.locator("#scan").wait_for()
         assert not await app.locator("#messages").inner_text()
+        await expect(app.locator("#dictation")).to_be_hidden()
+        await expect(app.locator("#text")).to_have_value("")
+        assert await app.evaluate("""async()=>{
+            try{await oldSession.call("history")}catch(e){return e.message==="STALE_BINDING"}
+            return false
+        }""")
         # Finish outstanding native calls before closing the Playwright binding.
         for _ in range(100):
             if not await app.evaluate("pending.size"): break
             await asyncio.sleep(.1)
         assert not await app.evaluate("pending.size")
         assert not errors, errors
-        print("PASS UI02 UI03 UI04 UI05 UI06 UI07 UI08 UI09 UI10 UI11 UI12")
+        print("PASS UI02 UI03 UI04 UI05 UI06 UI07 UI08 UI09 UI10 UI11 UI12 UI13")
         await browser.close()
 
 

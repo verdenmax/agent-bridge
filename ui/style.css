@@ -219,6 +219,8 @@ summary{cursor:pointer;color:var(--accent);overflow-wrap:anywhere}
   .mobile :is(.border,.decision input,.decision pre,.taskOptions select,dialog input,dialog select,dialog textarea,#banner,.choice,.bubble code){color:var(--ink);background:#242424;border-color:var(--line)}
   .mobile :is(.quiet, .heading b, .welcomePrompt,.queryLink,.pickRow,.entry, #welcomeTitle, .brand, #dialogTitle){color:var(--ink)}
   .mobile :is(.primary,#send,#stop){color:#151515;background:#f5f5f5}
+  .mobile .status.busy,.mobile .status.off{background:#353535;color:#eee}
+  .mobile .steps>summary,.mobile .delta b,.mobile #receipt,.mobile .copyAnswer{color:var(--muted)}
   .mobile .primary:hover:enabled{background:#cecece}
   .mobile #policy.auto{color:#7becbf;background:#1f4137}
   .mobile .callBox em{color:#ee99ba}.mobile .callBox strong{color:#e6cd8c}

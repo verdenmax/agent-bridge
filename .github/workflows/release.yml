@@ -44,6 +44,11 @@ jobs:
               gh run download "$run" --name "$asset" --dir "incoming/$workflow/$asset"
             done
           done
+      - name: Ensure Android signing tools are present
+        run: |
+          if [[ ! -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" "build-tools;35.0.0"
+          fi
       - name: Sign verified Android payloads with persistent release keys
         env:
           BRIDGE_ANDROID_KEYSTORE_BASE64: ${{ secrets.BRIDGE_ANDROID_KEYSTORE_BASE64 }}

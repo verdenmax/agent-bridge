@@ -3,11 +3,12 @@
 const phone=(()=>{
   let dictation=null;
   function indicate(){
-    const choice=$("reviewer").value;
-    const auto=choice?choice==="auto_review":$("reviewer").options[0].text.includes("Approve for me");
+    const mode=$("reviewer");
+    const active=mode.value||mode.dataset.active;
+    const auto=active==="auto_review";
     const panel=$("policy");
     panel.classList.toggle("auto",auto);
-    panel.setAttribute("aria-label","权限管理 · "+(auto?"Approve for me":"默认权限"));
+    panel.setAttribute("aria-label","权限管理 · "+(auto?"Approve for me":active?"默认权限":"沿用引擎设置"));
     panel.title=panel.getAttribute("aria-label");
   }
   function sync(ready,active,lock,sendable){
@@ -33,14 +34,14 @@ const phone=(()=>{
     const items=[], mode=$("reviewer"),session=current.session;
     const valid=()=>current?.session===session&&has("reviewer")&&!mode.hidden&&!mode.disabled;
     if(valid()){
-      const active=mode.value||(mode.options[0].text.includes("Approve for me")?"auto_review":"user");
+      const active=mode.value||mode.dataset.active;
       for(const [key,label,description] of [
         ["user","默认权限","需要人工审批时由你决定"],
         ["auto_review","Approve for me","交给 Codex 评估，仍可能询问你"]
       ]){
         const row=button("","pickRow",()=>{
           if(!valid())throw Error("DENIED");
-          mode.value=key;mode.onchange();
+          confirmReviewer(key);
         });
         const text=el("div");text.append(el("b",label),el("small",description));row.append(text);
         if(active===key)row.append(icon("check"));
@@ -68,7 +69,7 @@ const phone=(()=>{
     const fields=el("section",null,"taskOptions");
     fields.append(field("模型",model),field("推理强度",level));
     modal("模型与推理强度",fields,button("完成","primary wide",()=>{
-      if(id!==version||$("modelWrap").hidden)throw Error("STALE_BINDING");
+      if(id!==version||$("modelWrap").hidden||$("mobileModel").disabled)throw Error("STALE_BINDING");
       source.value=model.value;source.onchange();$("effort").value=level.value;controls();dismiss();
     }));
   }
@@ -106,7 +107,8 @@ const phone=(()=>{
       if(dictation!==ctx||ctx.id!==version)return;
       if(typeof result!=="string"||!result.trim())throw Error("NO_SPEECH");
       if(box.value!==ctx.draft)throw Error("输入框已改变，未覆盖原稿");
-      if(new TextEncoder().encode(ctx.draft+result).length>32768)throw Error("内容太长，请分段听写");
+      const value=ctx.draft.slice(0,ctx.start)+result.trim()+ctx.draft.slice(ctx.end);
+      if(value.length>box.maxLength||new TextEncoder().encode(value).length>32768)throw Error("内容太长，请分段听写");
       box.setRangeText(result.trim(),ctx.start,ctx.end,"end");
       resize();
     }catch(e){
@@ -149,7 +151,7 @@ const phone=(()=>{
   function describe(e){
     const input=decode(e.input), args=decode(input?.arguments)??input;
     const action=input?.action||args, name=e.name||"工具调用";
-    const status=e.status==="running"?"正在":e.status==="failed"?"失败 · ":e.status==="denied"?"已拒绝 · ":"已";
+    const status=({running:"正在",failed:"失败 · ",denied:"已拒绝 · ",done:"已"})[e.status]||"";
     const command=args?.cmd??args?.command??(typeof args==="string"?args:"");
     if(/^(commandExecution|exec_command|shell_command|shell|bash|run_command|terminal)$/i.test(name)){
       const value=Array.isArray(command)?command.join(" "):String(command);
@@ -204,14 +206,15 @@ const phone=(()=>{
     else if(e.input)box.append(block(e.input,"输入"));
     if(e.output)box.append(block(e.output,"输出"));
     if(box.childElementCount)parts.push(box);
-    if(e.meta||e.record){
+    const extraInput=!!(view.command||view.queries?.length)&&e.input;
+    if(e.meta||extraInput){
       const meta=el("details",null,"callMeta");
       meta.append(el("summary","执行信息"));
       if(e.meta)meta.append(el("pre",e.meta));
-      if(view.command||view.queries)if(e.input)meta.append(el("pre",e.input));
+      if(extraInput)meta.append(el("pre",extraInput));
       parts.push(meta);
     }
-    if(e.truncated)parts.push(el("p","当前内容已截断，请打开完整记录。"));
+    if(e.truncated)parts.push(el("p",e.record?"当前内容已截断，请打开完整记录。":"当前内容已截断。"));
     if(e.record){
       const session=current.session,before=snapshot.pageEnd;
       parts.push(button("查看完整记录","border wide",()=>toolRecord(session,before,e.id,false)));
@@ -223,7 +226,7 @@ const phone=(()=>{
   const releases="https://github.com/verdenmax/agent-bridge/releases";
   function numbers(tag){
     const m=/^v(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})(?:-beta\.(0|[1-9]\d{0,5}))?$/.exec(tag);
-    if(!m)return null;
+    if(!m||m[0]!==tag)return null;
     return [+m[1],+m[2],+m[3],m[4]===undefined?1000000:+m[4]];
   }
   function newer(a,b){
@@ -233,7 +236,7 @@ const phone=(()=>{
     return false;
   }
   function nextTag(xml,installed){
-    if(typeof xml!=="string"||/<!DOCTYPE/i.test(xml)||!numbers(installed))throw Error("UPDATE_FAILED");
+    if(typeof xml!=="string"||xml.length>1048576||/<!DOCTYPE/i.test(xml)||!numbers(installed))throw Error("UPDATE_FAILED");
     const doc=new DOMParser().parseFromString(xml,"application/xml");
     if(doc.documentElement.localName!=="feed"||doc.querySelector("parsererror"))throw Error("UPDATE_FAILED");
     const prefix=releases+"/tag/";
@@ -245,7 +248,7 @@ const phone=(()=>{
       if(!numbers(tag))continue;
       seen=true;if(newer(tag,latest))latest=tag;
     }
-    if(!seen&&doc.querySelector("entry"))throw Error("UPDATE_FAILED");
+    if(!seen)throw Error("UPDATE_FAILED");
     return latest===installed?null:latest;
   }
   async function updates(){

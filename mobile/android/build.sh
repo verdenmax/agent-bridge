@@ -64,4 +64,9 @@ fi
 "$tools/apksigner" sign --ks "$key" --ks-pass pass:android --out "$apk" "$out/aligned.apk"
 "$tools/apksigner" verify --verbose "$apk"
 "$tools/zipalign" -c -P 16 4 "$apk"
+authority=app.agentbridge.updates
+if [ "${BRIDGE_PREVIEW:-0}" = 1 ]; then authority=app.agentbridge.preview.updates; fi
+"$tools/aapt" dump xmltree "$apk" AndroidManifest.xml > "$out/tree"
+grep -Fq "=\"$authority\"" "$out/tree"
+grep -Fq 'app.agentbridge.MainActivity' "$out/tree"
 echo "$apk"

@@ -110,6 +110,14 @@ class Device:
         await expect(page.locator(".callBox .part").first).to_contain_text("head -55 docs/guide.md")
         assert not await page.locator(".callBox img").count()
         await capture(page,"phone-command")
+        await page.context.grant_permissions(["clipboard-read","clipboard-write"])
+        await page.bring_to_front()
+        await page.get_by_label("复制命令",exact=True).click()
+        await expect(page.get_by_label("复制命令",exact=True)).to_be_enabled()
+        assert await page.evaluate("navigator.clipboard.readText()")=="head -55 docs/guide.md"
+        await page.get_by_label("复制输出",exact=True).click()
+        await expect(page.get_by_label("复制输出",exact=True)).to_be_enabled()
+        assert await page.evaluate("navigator.clipboard.readText()")=="# Guide\nPlease review the changes.\n<img src=x>"
         await page.locator("#close").click()
         await buttons.nth(1).click()
         await expect(page.locator("#dialogTitle")).to_have_text("网页搜索")

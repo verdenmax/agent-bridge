@@ -70,7 +70,7 @@ Codex 输入框的加号可选图片和文本。电脑另行授予项目文件�
 
 ## 手动检查新版本
 
-未配对点「设置与更新」，已连接点右上角设置 → 检查更新。查询项目 GitHub Releases 的 Atom 订阅，识别三段版本号与 beta 序号。iPhone 打开发布说明，通过原签名渠道升级。Android 根据包名在 SHA256SUMS.txt 查找对应安装包。选择下载后校验，点「确认安装」再由系统安装器确认。如果需要系统授权，只为当前应用开启安装权限，返回再点安装。安装前先发送或备份草稿。不会后台自动安装。
+未配对点「检查应用更新」，已连接点右上角设置 → 检查更新。查询项目 GitHub Releases 的 Atom 订阅，识别三段版本号与 beta 序号。iPhone 打开发布说明，通过原签名渠道升级。Android 根据包名在 SHA256SUMS.txt 查找对应安装包。选择下载后校验，点「确认安装」再由系统安装器确认。如果需要系统授权，只为当前应用开启安装权限，返回再点安装。安装前先发送或备份草稿。不会后台自动安装。
 
 构建独立 Preview 时设置 `BRIDGE_PREVIEW=1`。包名 app.agentbridge.preview，使用独立的安装文件授权域和数据。保留原签名，勿把密钥、凭据或开发者机器上的安装包提交进仓库。升级前同步 AndroidManifest 的 versionCode 和 versionName、iOS 的 version.txt 与工程版本。发布标签必须等于 v 加 Android versionName。
 
