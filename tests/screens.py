@@ -99,10 +99,14 @@ async def screens(b, link):
         await pc.locator("#workspace").check()
         await pc.locator("#fileGrant").check()
         await pc.locator("#decide").check()
+        await expect(pc.locator("#duration")).to_have_value("3600")
+        await pc.locator("#duration").select_option("persistent")
         await pc.get_by_text("确认连接", exact=True).click()
         await pc.get_by_text("完成",exact=True).click()
         await app.get_by_text("used a",exact=True).wait_for()
         assert "token" not in store["target"]
+        device,=await pc.evaluate("rpc('devices')")
+        assert device["persistent"] and device["expires"] is None
         await app.locator("#disconnect").click()
         await app.get_by_text("开启后台审批提醒",exact=True).click()
         await expect(app.locator("#modal")).not_to_be_visible()
@@ -166,18 +170,22 @@ async def screens(b, link):
             const group=toolGroup(events,new Set());
             if(group.open||group.querySelectorAll("details.record").length!==2||!group.querySelector(".failed"))
                 throw Error("group");
-            current.actions.push("reviewer","upload");
-            controls();
+            if(mergeParts([{id:"a",role:"assistant",text:"之"}],[{id:"a",role:"assistant",text:"后",append:true}])[0].text!=="之后")throw Error("delta");
         }""")
+        await app.locator("#switcher").click()
+        await app.locator("#dialogBody").get_by_text("新建任务",exact=True).click()
+        await app.locator("#startTask").click()
+        await expect(app.locator("#reviewer")).to_be_visible()
         await app.locator("#reviewer").select_option("auto_review")
         await app.get_by_text("下一轮使用",exact=True).click()
         await expect(app.locator("#reviewer")).to_have_value("auto_review")
-        await app.evaluate("""() => {
-          pickerVersion=version;
-          current.actions.push("upload");
-        }""")
-        await app.locator("#picker").set_input_files({"name":"note.txt","mimeType":"text/plain","buffer":b"note"})
+        await app.locator("#attach").click()
+        async with app.expect_file_chooser() as choice:
+            await app.get_by_text("添加图片或文件",exact=True).click()
+        await (await choice.value).set_files({"name":"note.txt","mimeType":"text/plain","buffer":b"note"})
         await expect(app.locator(".chip")).to_contain_text("note.txt")
+        await expect(app.locator("#send")).to_be_enabled()
+        await capture(app,"codex")
         await app.get_by_label("移除 note.txt").click()
         await expect(app.locator(".chip")).to_have_count(0)
         await pc.locator("#devices").click()

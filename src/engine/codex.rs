@@ -543,13 +543,19 @@ struct Subscription {
 #[derive(Default)]
 pub struct Observers(Mutex<std::collections::HashMap<String, Subscription>>);
 impl Observers {
-    pub async fn active(&self, key: &str) -> bool {
+    pub async fn subscription(&self, key: &str, caller: &Access) -> Option<&'static str> {
         let all = self.0.lock().await;
-        if let Some(sub) = all.get(key) {
-            !sub.stop.is_closed() && sub.owner.lock().await.is_some()
-        } else {
-            false
+        let sub = all.get(key)?;
+        if sub.stop.is_closed() {
+            return None;
         }
+        let owner = sub.owner.lock().await;
+        let owner = owner.as_ref()?;
+        Some(if caller.peer == LOCAL || caller.peer == owner.peer {
+            "detach"
+        } else {
+            "receiving"
+        })
     }
     pub async fn detach(&self, key: &str, a: &Access) -> Result<()> {
         let mut all = self.0.lock().await;
@@ -584,7 +590,7 @@ impl Observers {
                 *sub.seen.lock().await = Instant::now();
                 if let Some(a) = owner {
                     let mut guard = sub.owner.lock().await;
-                    if guard.is_none() || a.peer == LOCAL {
+                    if guard.as_ref().is_none_or(|old| old.peer == a.peer) || a.peer == LOCAL {
                         *guard = Some(a)
                     }
                 }

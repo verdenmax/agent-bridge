@@ -57,40 +57,49 @@ impl Host {
         for m in managed {
             out.push(m.info().await)
         }
-        for item in &mut out {
-            if item.engine == "codex"
-                && item
-                    .actions
-                    .iter()
-                    .any(|s| matches!(*s, "send" | "steer" | "interrupt"))
-            {
-                item.actions.extend(["stream", "upload"]);
-                if a.decide {
-                    item.actions.push("reviewer")
-                }
-            }
-            if item.actions.contains(&"observe") && self.observers.active(&item.session).await {
-                item.actions.retain(|s| *s != "observe");
-                item.actions.push("detach");
-            }
+        if let Some(key) = &a.session
+            && !a.workspace
+        {
+            out.retain(|s| &s.session == key);
         }
-        if let Some(ref key) = a.session {
-            if !a.workspace {
-                out.retain(|s| &s.session == key);
-            }
-            for item in &mut out {
-                item.actions.retain(|s| {
-                    !matches!(*s, "cancel" | "claude_join")
-                        && (!matches!(*s, "observe" | "detach") || a.decide)
-                        && (!matches!(*s, "rename" | "compact" | "review") || a.workspace)
-                        && (!matches!(*s, "interrupt" | "redirect") || a.interrupt)
-                        && (a.write || matches!(*s, "history" | "models"))
-                });
-            }
+        for item in &mut out {
+            self.capabilities(item, a).await;
         }
         Ok(out)
     }
+    async fn capabilities(&self, item: &mut Info, a: &Access) {
+        if item.engine == "codex"
+            && item
+                .actions
+                .iter()
+                .any(|s| matches!(*s, "send" | "steer" | "interrupt"))
+        {
+            item.actions.extend(["stream", "upload"]);
+            if a.decide {
+                item.actions.push("reviewer")
+            }
+        }
+        if a.decide
+            && item.actions.contains(&"observe")
+            && let Some(action) = self.observers.subscription(&item.session, a).await
+        {
+            item.actions.retain(|s| *s != "observe");
+            item.actions.push(action);
+        }
+        if a.session.is_some() {
+            item.actions.retain(|s| {
+                !matches!(*s, "cancel" | "claude_join")
+                    && (!matches!(*s, "observe" | "detach") || a.decide)
+                    && (!matches!(*s, "rename" | "compact" | "review") || a.workspace)
+                    && (!matches!(*s, "interrupt" | "redirect") || a.interrupt)
+                    && (a.write || matches!(*s, "history" | "models"))
+            });
+        }
+    }
     async fn catalog(&self, a: &Access) -> Result<Value> {
+        if !a.workspace {
+            return Ok(json!({"workspace":false,"write":a.write,"decide":a.decide}));
+        }
         let acp = self.managed.lock().await.values().find_map(|m| match m {
             Managed::Acp(a) => Some(a.clone()),
             _ => None,
@@ -100,9 +109,6 @@ impl Host {
         } else {
             vec![]
         };
-        if !a.workspace {
-            return Ok(json!({"workspace":false,"write":a.write,"decide":a.decide}));
-        }
         Ok(
             json!({"workspace":true,"write":a.write,"decide":a.decide,"files":a.files,"project":self.cfg.project,
             "defaults":self.db.preferences(a,None).await?,
@@ -139,17 +145,19 @@ impl Host {
         pool.insert(info.session.clone(), managed);
         Ok(json!({"state":"accepted","detail":info.session}))
     }
-    async fn view(&self, a: &Access, session: &str) -> Result<Value> {
-        let mut view = project_view(
-            self.dispatch(
+    async fn view(&self, a: &Access, session: &str, settled: bool) -> Result<Value> {
+        let mut source = self
+            .dispatch(
                 &Op::History {
                     session: session.into(),
                 },
                 "",
             )
-            .await?,
-            a.workspace,
-        );
+            .await?;
+        if settled && let Some(rows) = source["events"].as_array_mut() {
+            rows.retain(|e| e["streaming"] != true);
+        }
+        let mut view = project_view(source, a.workspace);
         if a.decide {
             view["pending"] = json!(self.decisions.list(session).await);
         }
@@ -172,6 +180,7 @@ impl Host {
                     }
                     if a.workspace && a.session.is_some() {
                         row["workspace"] = json!(true);
+                        row["files"] = json!(a.files);
                     }
                     rows.push(row);
                 }
@@ -261,7 +270,9 @@ impl Host {
                         .get(key)
                         .cloned()
                         .context("STALE_BINDING")?;
-                    json!(managed.info().await)
+                    let mut info = managed.info().await;
+                    self.capabilities(&mut info, &a).await;
+                    json!(info)
                 } else {
                     result
                 }
@@ -272,6 +283,7 @@ impl Host {
                 write,
                 interrupt,
                 seconds,
+                persistent,
                 workspace,
                 decide,
                 files,
@@ -291,7 +303,12 @@ impl Host {
                         *write,
                         *interrupt,
                         *seconds,
-                        (*workspace, *decide, *files),
+                        crate::store::GrantOptions {
+                            workspace: *workspace,
+                            decide: *decide,
+                            files: *files,
+                            persistent: *persistent,
+                        },
                     )
                     .await?
             }
@@ -322,14 +339,18 @@ impl Host {
                 pool.remove(session);
                 json!({"closed":true})
             }
-            Op::Watch { session, since } => {
+            Op::Watch {
+                session,
+                since,
+                settled,
+            } => {
                 let mut out = json!({"cursor":since});
                 for attempt in 0..5 {
                     if attempt > 0 {
                         tokio::time::sleep(Duration::from_millis(750)).await;
                         self.db.check(&a).await?;
                     }
-                    let view = self.view(&a, session).await?;
+                    let view = self.view(&a, session, *settled).await?;
                     // Includes engine-specific state such as model and stop_reason.
                     let cursor = digest(serde_json::to_vec(&view)?);
                     if since.as_ref() != Some(&cursor) {
@@ -339,7 +360,7 @@ impl Host {
                 }
                 out
             }
-            Op::History { session } => self.view(&a, session).await?,
+            Op::History { session } => self.view(&a, session, false).await?,
             Op::Models { .. } | Op::Cancel { .. } => self.dispatch(&op, "").await?,
             Op::Control { .. }
             | Op::Resolve { .. }

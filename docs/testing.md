@@ -38,7 +38,7 @@ python3 ci/admission.py --report /tmp/agent-bridge-result.json
 
 | 套件 | 检查点 | 证据来源 |
 |---|---:|---|
-| rust | 22 | 真实解析器、授权、SQLite、命令竞态、进程身份、视图、工具关联 |
+| rust | 24 | 真实解析器、授权、SQLite、命令竞态、进程身份、视图、工具关联 |
 | host | 27 | 生产二进制、真实本机 Iroh 两端、ACP 子进程夹具、重启和伪造字段拒绝 |
 | agy-shared | 3 | 真 CLI 空目录、无服务器及认证拒绝。正向参数与交互终端使用替身 |
 | agy | 2 | 真 agy ACP 握手、无凭据时创建会话被拒 |
@@ -50,7 +50,7 @@ python3 ci/admission.py --report /tmp/agent-bridge-result.json
 | clients | 7 | 真实手机通信库和主机、二维码、专用 UDP 转发、越权、撤权与活动订阅 |
 | screens | 7 | Chromium 双视窗、确认、发言和工具、切模型、重新连接、中断与撤权 |
 | phone-cli | 1 | 真实 Claude 前台、独立手机端密钥、扫码、协作收件、断开与原有草稿 |
-| 合计 | 134 | 另外执行类型检查、格式、Clippy 与文档完整性检查 |
+| 合计 | 136 | 另外执行类型检查、格式、Clippy 与文档完整性检查 |
 
 AG09 至 AG11 单独运行 `python3 tests/shared.py`，见[共享终端验证边界](components/antigravity.md)。
 
@@ -89,3 +89,5 @@ DEC03 与 DEC04 使用独立设备密钥连接已有 Codex。测试原终端先�
 ## 实时和移动准入
 
 LIVE04 在回环模型暂缓完成事件时检查真实 Codex 的增量。DEC05 检查原生审批方式回读和重新加入。FILE02 检查真实模型请求中的图片与文本，同时覆盖自带及更新后的 App Server。FILE01 和 POL07 检查独立文件权限、路径边界和审批拒绝。UI08 覆盖手机文件预览、折叠、审批偏好和提醒开关。Rust 的流式用例限制长文本后短更新的实际字节数并验证游标失效恢复。移动工作流另验 JNI、文件选择器、提醒服务启动和撤权后退出。浏览器替身不证明系统通知已送达。
+
+NET03 让手机在等待一次 watch 期间复用连接读取 list，再撤销设备并验证等待中的请求和新请求都被拒绝。持久授权用例跨 SQLite 重开并验证撤销。移动工作流要求真实 Android 通知栏中出现不含问题原文的待办通知，再通过 WebView 回答真实 Codex 发来的提问，并核对电脑端草稿可继续发送。

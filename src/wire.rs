@@ -141,6 +141,10 @@ pub enum Op {
     },
     /// Return a new full snapshot or a short heartbeat after the prior cursor.
     Watch {
+        /// Exclude tentative text when a separate stream already provides it.
+        #[serde(default)]
+        #[arg(long)]
+        settled: bool,
         session: String,
         #[arg(long)]
         since: Option<String>,
@@ -218,6 +222,10 @@ pub enum Op {
     Address,
     /// Authorize a verified owner endpoint. Defaults to one read-only session.
     Grant {
+        /// Explicit owner opt-in. Defaults to the bounded timeout.
+        #[serde(default)]
+        #[arg(long, conflicts_with = "seconds")]
+        persistent: bool,
         peer: String,
         #[serde(default)]
         #[arg(long)]

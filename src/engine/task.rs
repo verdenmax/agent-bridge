@@ -369,6 +369,10 @@ impl Task {
                     s.active = None;
                     s.stop = None;
                     s.stopped = Some(outcome.into());
+                    if !s.streaming.is_empty() {
+                        let partial = std::mem::take(&mut s.streaming);
+                        push(&mut s.events, text_event("assistant", &partial));
+                    }
                     if outcome == "failed" {
                         push(
                             &mut s.events,

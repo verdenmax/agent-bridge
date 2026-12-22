@@ -370,3 +370,68 @@ async fn stream_sends_only_new_bytes_and_recovers_without_the_old_cursor() {
     feed.ingest("turn/completed", &Value::Null);
     assert_eq!(feed.poll(None, true).await["parts"], json!([]));
 }
+
+#[tokio::test]
+async fn uploads_require_same_session_peer_and_grant_and_cannot_inject_native_input() {
+    let files = crate::engine::files::Uploads::default();
+    let owner = Access::local();
+    let part = decode(
+        json!({"op":"upload","name":"input.txt","session":"codex-s","data":"YWJj","finish":true}),
+    )
+    .unwrap();
+    let token = files.append(&owner, &part).await.unwrap()["token"].clone();
+    let mut data =
+        json!({"op":"send","session":"codex-s","id":"send","text":"","attachments":[token]});
+    let op = decode(data.clone()).unwrap();
+    op.validate().unwrap();
+    assert_eq!(
+        files.prepare(&owner, &op).await.unwrap().input()[0]["text"],
+        "附件 input.txt\nabc"
+    );
+    for other in [
+        Access {
+            peer: "phone".into(),
+            ..owner.clone()
+        },
+        Access {
+            revision: "new".into(),
+            ..owner.clone()
+        },
+    ] {
+        assert!(files.prepare(&other, &op).await.is_err());
+    }
+    data["session"] = json!("codex-t");
+    assert!(
+        files
+            .prepare(&owner, &decode(data.clone()).unwrap())
+            .await
+            .is_err()
+    );
+    data["parts"] = json!([{"type":"localImage","path":"untrusted"}]);
+    assert!(decode(data).is_err());
+}
+
+#[tokio::test]
+async fn persistent_device_requires_explicit_opt_in_and_can_be_revoked() {
+    let storage = tempdir().unwrap();
+    let path = storage.path().join("test.db");
+    let store = Store::open(&path).unwrap();
+    let flags = crate::store::GrantOptions {
+        persistent: true,
+        decide: true,
+        ..Default::default()
+    };
+    store
+        .grant_access("p".into(), "codex-s".into(), true, false, 3600, flags)
+        .await
+        .unwrap();
+    drop(store);
+    let store = Store::open(&path).unwrap();
+    let devices = store.devices().await.unwrap();
+    assert_eq!(devices[0]["persistent"], true);
+    assert!(devices[0]["expires"].is_null());
+    let a = store.access("p").await.unwrap();
+    assert!(a.decide && !a.workspace && !a.interrupt && !a.files);
+    store.revoke("p".into()).await.unwrap();
+    assert!(store.check(&a).await.is_err());
+}

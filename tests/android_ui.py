@@ -89,17 +89,18 @@ async def run_ui(engine, env, directory, state):
 
 
 async def check_codex(env, model, project, master, screen, tui):
+    model.ask_at={2}
     for gate in model.release.values():
         gate.set()
     await codex.wait_for(lambda: b"MOCKREPLY1" in screen)
     os.write(master, b"PCAGAIN")
     await asyncio.sleep(.4)
     await run_ui("codex", env, project, project.parent / "state")
-    assert tui.returncode is None and b"MOCKREPLY2" in screen
+    assert model.answered and tui.returncode is None and b"MOCKREPLY3" in screen
     os.write(master, b"\r")
-    await codex.wait_for(lambda: b"MOCKREPLY3" in screen)
+    await codex.wait_for(lambda: b"MOCKREPLY4" in screen)
     assert model.inputs[-1] == ["PCFIRST", "FROMPHONE", "PCAGAIN"]
-    assert model.models == [codex.BASE, codex.TARGET, codex.TARGET]
+    assert model.models == [codex.BASE, codex.TARGET, codex.TARGET, codex.TARGET]
 
 
 async def check_claude(tui):

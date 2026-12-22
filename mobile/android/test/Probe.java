@@ -48,7 +48,7 @@ public final class Probe extends Instrumentation {
             String engine=request("engine",read);
             boolean cx=engine.equals("codex");
             String marker=cx?"FROMPHONE":"MOBILEONE";
-            String reply=cx?"MOCKREPLY2":"MODELREPLY2";
+            String reply=cx?"MOCKREPLY3":"MODELREPLY2";
             js("document.getElementById('paste').click()");
             until("document.querySelector('dialog[open] textarea')",15);
             String ticket=request("ticket",read);
@@ -64,6 +64,9 @@ public final class Probe extends Instrumentation {
                 js("Array.from(document.querySelectorAll('dialog button')).find(b=>b.innerText==='开启后台审批提醒').click()");
                 until("!document.querySelector('dialog[open]')",25);
                 until("(native({action:'notifications'}).then(v=>window.listening=v),window.listening)",20);
+                until("!document.getElementById('observe').hidden",15);
+                js("document.getElementById('observe').click();document.querySelector('dialog button.primary').click()");
+                until("document.getElementById('live').textContent.includes('已订阅')",20);
                 until("!document.getElementById('modelWrap').hidden",15);
                 js("document.getElementById('model').value='gpt-5.5'");
                 until("document.getElementById('model').value==='gpt-5.5'",5);
@@ -72,6 +75,26 @@ public final class Probe extends Instrumentation {
             js("document.getElementById('text').value='"+marker+"';document.getElementById('text').dispatchEvent(new Event('input',{bubbles:true}));");
             until("!document.getElementById('send').disabled",15);
             js("document.getElementById('send').click()");
+            if(cx){
+                NotificationManager manager=app.getSystemService(NotificationManager.class);
+                long until=System.currentTimeMillis()+40000;
+                boolean seen=false;
+                while(!seen&&System.currentTimeMillis()<until){
+                    for(android.service.notification.StatusBarNotification n:manager.getActiveNotifications()){
+                        Notification value=n.getNotification();
+                        if("decisions".equals(value.getChannelId())){
+                            if(value.visibility!=Notification.VISIBILITY_SECRET||value.contentIntent==null||
+                               String.valueOf(value.extras.get(Notification.EXTRA_TEXT)).contains("Pick a scope"))
+                                throw new AssertionError("notification disclosure");
+                            seen=true;
+                        }
+                    }
+                    if(!seen)Thread.sleep(500);
+                }
+                if(!seen)throw new AssertionError("No approval alert");
+                until("document.querySelector('#decisions .choice')?.textContent==='Project'",25);
+                js("document.querySelector('#decisions .choice').click();document.querySelector('#decisions button.primary').click()");
+            }
             until("document.getElementById('messages').innerText.includes('"+reply+"')",55);
             Thread.sleep(2800);
             request("sent",read);

@@ -86,7 +86,7 @@ impl Pairing {
                 let (peer, _) = t.claim.as_ref().context("NOT_CLAIMED")?;
                 ensure!(v["peer"] == *peer && v["session"] == t.session, "MISMATCH");
                 let target = json!({"op":"grant","peer":peer,"session":t.session,
-                    "files":v.get("files").cloned().unwrap_or(json!(false)),"workspace":v.get("workspace").cloned().unwrap_or(json!(false)), "decide":v.get("decide").cloned().unwrap_or(json!(false)), "write":v["write"],"interrupt":v["interrupt"],"seconds":v["seconds"]});
+                    "persistent":v.get("persistent").cloned().unwrap_or(json!(false)), "files":v.get("files").cloned().unwrap_or(json!(false)),"workspace":v.get("workspace").cloned().unwrap_or(json!(false)), "decide":v.get("decide").cloned().unwrap_or(json!(false)), "write":v["write"],"interrupt":v["interrupt"],"seconds":v["seconds"]});
                 t.consumed = true;
                 Ok(target)
             }
@@ -111,11 +111,11 @@ struct Console {
 fn manifest() -> Value {
     json!({
         "actions":"","about":"","devices":"","pair_start":"session","pair_check":"token","pair_cancel":"token",
-        "pair_confirm":"token peer session write interrupt seconds [workspace decide files]",
+        "pair_confirm":"token peer session write interrupt seconds [workspace decide files persistent]",
         "scope":"peer workspace [decide files]","revoke":"peer","list":"","catalog":"",
         "configure":"harness [model effort]","create":"id [harness model effort fork]",
         "new":"[resume]","close":"session","library":"[project query offset]","transcript":"session [before]",
-        "tool_detail":"session call [offset before raw]","watch":"session [since]","history":"session",
+        "tool_detail":"session call [offset before raw]","watch":"session [since settled]","history":"session",
         "models":"session","status":"id","send":"id session text [model effort reviewer attachments]","steer":"id session turn text [attachments]",
         "interrupt":"id session turn","redirect":"id session turn text",
         "upload":"session name data [offset token finish]","files":"[folder]","read_file":"path",

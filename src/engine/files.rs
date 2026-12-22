@@ -4,6 +4,7 @@ use super::*;
 use crate::store::Access;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use rustix::fs::{Dir, FileType, Mode, OFlags, open, openat};
+use std::sync::Arc;
 use std::{
     collections::HashMap, fs::File, io::Read, os::unix::fs::MetadataExt, path::Path, time::Instant,
 };
@@ -38,7 +39,7 @@ struct Upload {
     revision: String,
     session: String,
     name: String,
-    data: Vec<u8>,
+    data: Arc<Vec<u8>>,
     finished: bool,
     updated: Instant,
 }
@@ -100,7 +101,7 @@ impl Uploads {
                     revision: a.revision.clone(),
                     session: session.clone(),
                     name: name.clone(),
-                    data: vec![],
+                    data: Arc::default(),
                     finished: false,
                     updated: Instant::now(),
                 },
@@ -116,7 +117,7 @@ impl Uploads {
                 && u.data.len() + chunk.len() <= MAX,
             "BAD_ATTACHMENT"
         );
-        u.data.extend_from_slice(&chunk);
+        Arc::make_mut(&mut u.data).extend_from_slice(&chunk);
         u.updated = Instant::now();
         if *finish {
             if image(&u.data).is_none()
@@ -132,10 +133,7 @@ impl Uploads {
         Ok(json!({"token":id,"offset":u.data.len(),"finished":finish}))
     }
     pub async fn prepare(&self, a: &Access, op: &Op) -> Result<Op> {
-        let mut prepared = op.clone();
-        let (Op::Send { parts, .. } | Op::Steer { parts, .. }) = &mut prepared else {
-            bail!("UNSUPPORTED")
-        };
+        let mut files = Vec::new();
         let mut size = 0;
         let entries = self.0.lock().await;
         for id in op.attachments() {
@@ -145,13 +143,25 @@ impl Uploads {
                 u.finished && u.permits(a, op.target().unwrap_or("")) && size <= MAX,
                 "BAD_ATTACHMENT"
             );
-            let mut part = content(&u.data)?;
-            if let Some(text) = part["text"].as_str() {
-                part["text"] = json!(format!("附件 {}\n{}", u.name, text))
-            }
-            parts.push(part);
+            files.push((u.name.clone(), u.data.clone()));
         }
-        Ok(prepared)
+        drop(entries);
+        // Encoding a large image should not hold the upload lock or occupy an async worker.
+        let mut prepared = op.clone();
+        tokio::task::spawn_blocking(move || {
+            let (Op::Send { parts, .. } | Op::Steer { parts, .. }) = &mut prepared else {
+                bail!("UNSUPPORTED")
+            };
+            for (name, data) in files {
+                let mut part = content(&data)?;
+                if let Some(text) = part["text"].as_str() {
+                    part["text"] = json!(format!("附件 {name}\n{text}"))
+                }
+                parts.push(part);
+            }
+            Ok(prepared)
+        })
+        .await?
     }
 }
 

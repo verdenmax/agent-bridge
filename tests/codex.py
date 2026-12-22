@@ -43,6 +43,7 @@ class MockModel:
         self.inputs = []
         self.models = []
         self.media = {}
+        self.ask_at = {5,7,10}
         self.chunks={n:asyncio.Event() for n in (17,18)}
         self.tool_result = []
         self.started = {i: asyncio.Event() for i in (1, 3, 14)}
@@ -83,7 +84,7 @@ class MockModel:
             self.tool_result = [t["call_id"] for t in data["input"] if t.get("type")=="function_call_output"
                                 and "LABPONG" in json.dumps(t.get("output"))]
             print("tool_result", self.tool_result, str(data["input"][-1])[:260], flush=True)
-        if not TOOL and n in (5,7,10):
+        if not TOOL and n in self.ask_at:
             msg = {"type":"function_call","id":"fc_test","call_id":f"call_ask{n}","name":"request_user_input",
                    "arguments":json.dumps({"questions":[{"id":"scope","header":"Scope","question":"Pick a scope",
                                 "options":[{"label":"Project","description":"Only here."},{"label":"Other","description":"Other."}]}]}),"status":"completed"}
@@ -92,7 +93,7 @@ class MockModel:
             msg={"type":"function_call","id":"fc_test","call_id":"call_permission","name":"exec_command",
                  "arguments":json.dumps({"cmd":"echo BRIDGE_TEST","sandbox_permissions":"require_escalated",
                  "justification":"Run isolated echo?"}),"status":"completed"}
-        if n in (6,8):
+        if n-1 in self.ask_at:
             self.answered = any(t.get("call_id")==f"call_ask{n-1}" and "Project" in json.dumps(t.get("output"))
                                 for t in data["input"] if t.get("type")=="function_call_output")
         response = {
@@ -234,6 +235,9 @@ async def exercise(env, model, project, master, screen, tui):
         await asyncio.sleep(.35)
         os.write(master,b"\r")
         await b.until(key,lambda v:v.get("pending"))
+        actions=next(r["actions"] for r in await remote("list") if r["session"]==key)
+        assert "receiving" in actions and "detach" not in actions
+        assert (await remote("control",key,"detach","--id","foreign-detach"))["detail"]=="DENIED"
         alerts=await remote("alerts")
         assert len(alerts["items"])==1 and "Pick a scope" not in str(alerts)
         pending=await remote("history",key)
@@ -327,12 +331,15 @@ async def exercise(env, model, project, master, screen, tui):
                     while "MOCKREPLY"+str(n) not in str(frame):
                         frame=await call("stream",session,"--since",frame["cursor"])
                 assert model.media[n]==(True,True),model.media
+                if n==18:
+                    stable=await call("watch",session,"--settled")
+                    assert "MOCKREPLY18" not in str(stable["snapshot"])
                 assert frame["parts"][0]["role"]=="assistant",frame
                 assert frame.get("reviewer") in ({"auto_review","guardian_subagent"} if n==17 else {"user"}),frame
             finally:
                 model.chunks[n].set()
             await b.until(session,lambda s:not s["active_turn"] and "MOCKREPLY"+str(n) in str(s))
-        await remote("control",key,"detach","--id","refresh-reviewer")
+        assert (await remote("control",key,"detach","--id","refresh-reviewer"))["state"]=="accepted"
         actual=await remote("stream",key)
         print("routing on rejoin",actual.get("reviewer"),flush=True)
         assert actual["reviewer"] in {"auto_review","guardian_subagent"}

@@ -14,6 +14,14 @@ use uuid::Uuid;
 
 #[derive(Clone)]
 pub struct Store(Arc<Mutex<Connection>>, String);
+const UNTIL_REVOKED: i64 = i64::MAX;
+#[derive(Default)]
+pub struct GrantOptions {
+    pub workspace: bool,
+    pub decide: bool,
+    pub files: bool,
+    pub persistent: bool,
+}
 #[derive(Debug, Clone)]
 pub struct Access {
     pub peer: String,
@@ -179,7 +187,7 @@ impl Store {
             write,
             interrupt,
             seconds,
-            (false, false, false),
+            GrantOptions::default(),
         )
         .await
     }
@@ -190,7 +198,12 @@ impl Store {
         write: bool,
         interrupt: bool,
         seconds: u64,
-        (workspace, decide, files): (bool, bool, bool),
+        GrantOptions {
+            workspace,
+            decide,
+            files,
+            persistent,
+        }: GrantOptions,
     ) -> Result<Value> {
         ensure!((!files || workspace) && (!decide || write), "BAD_GRANT");
         let scope = if workspace {
@@ -201,12 +214,12 @@ impl Store {
         ensure!(!interrupt || write, "BAD_GRANT");
         ensure!((1..=86400).contains(&seconds) && peer != LOCAL, "BAD_GRANT");
         self.db(move |db| {
-            let end = now() + seconds as i64;
+            let end = if persistent { UNTIL_REVOKED } else { now() + seconds as i64 };
             db.execute(
                 "INSERT OR REPLACE INTO grants(peer,session,writable,until_ts,rev,can_interrupt,workspace,decide,can_files) VALUES(?,?,?,?,?,?,?,?,?)",
                 params![peer, session, write, end, Uuid::new_v4().to_string(), interrupt,scope,decide,files],
             )?;
-            Ok(json!({"expires":end,"session":session,"write":write,"interrupt":interrupt}))
+            Ok(json!({"expires":(!persistent).then_some(end),"persistent":persistent,"session":session,"write":write,"interrupt":interrupt}))
         })
         .await
     }
@@ -215,11 +228,11 @@ impl Store {
         let project = self.1.clone();
         self.db(move |db| {
             let mut q = db.prepare("SELECT peer,session,writable,can_interrupt,until_ts,workspace,decide,can_files FROM grants WHERE until_ts>? ORDER BY until_ts DESC")?;
-            let rows = q.query_map([now()], |r| Ok(json!({
+            let rows = q.query_map([now()], |r| { let expiry=r.get::<_,i64>(4)?; Ok(json!({
                 "peer": r.get::<_,String>(0)?, "session": r.get::<_,String>(1)?,
                 "write": r.get::<_,bool>(2)?, "interrupt": r.get::<_,bool>(3)?,
-                "expires": r.get::<_,i64>(4)?, "workspace": r.get::<_,String>(5)?==project, "decide":r.get::<_,bool>(6)?, "files":r.get::<_,bool>(7)?
-            })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+                "expires": (expiry!=UNTIL_REVOKED).then_some(expiry), "persistent":expiry==UNTIL_REVOKED, "workspace": r.get::<_,String>(5)?==project, "decide":r.get::<_,bool>(6)?, "files":r.get::<_,bool>(7)?
+            }))})?.collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(Value::Array(rows))
         }).await
     }

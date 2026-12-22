@@ -175,7 +175,7 @@ function renderResponse(node,text){
 }
 function draw(view){
   const events=view.events.filter(e=>!e.streaming||!liveAssistant);
-  const pane=$("scroll"), bottom=nearEnd();
+  const bottom=nearEnd();
   const out=[el("div",view.partial?"仅显示最近的部分记录":"当前会话",view.partial?"cut partial":"cut")];
   if(current.state==="history"&&view.before!=null)out.unshift(button("查看更早的消息","border earlier",()=>archive(current,view.before)));
   const expanded=new Set(Array.from($("messages").querySelectorAll("details[open]"),d=>d.dataset.id));
@@ -183,7 +183,7 @@ function draw(view){
   if(first && !previews.has(current.session)){
     previews.set(current.session,first.text.trim().slice(0,44));renderList();
   }
-  if(!events.length)out.push(el("p","会话已连接，等待第一条消息。","center"));
+  if(!events.length&&!snapshot?.active_turn)out.push(el("p",mobile?"想让 "+names[current.engine]+" 做什么？":"会话已连接，等待第一条消息。","center welcomePrompt"));
   for(let i=0;i<events.length;i++) {
     const e=events[i];
     if(e.kind==="tool"){
@@ -221,7 +221,7 @@ function nearEnd(){const s=$("scroll");return s.scrollHeight-s.scrollTop-s.clien
 function end(){$("scroll").scrollTop=$("scroll").scrollHeight;$("latest").hidden=true;}
 $("latest").onclick=end;
 $("scroll").onscroll=()=>{$("latest").hidden=nearEnd();};
-let liveAssistant=false;
+let liveAssistant=false,streamReady=false;
 function renderFlow(parts){
   const bottom=nearEnd(), pane=$("flow"), was=liveAssistant;
   liveAssistant=parts.some(p=>p.role==="assistant");
@@ -247,11 +247,13 @@ function mergeParts(prior,items){
 async function stream(session,id){
   let since,parts=[];
   while(id===version){
+    if(!has("stream")&&streamReady){streamReady=false;since=undefined;parts=[];renderFlow([]);}
     if(document.hidden||!has("stream")){await delay(900);continue;}
     try{
       const frame=await rpc("stream",{session,since});
       if(id!==version)return;
       if(frame.parts){
+        streamReady=true;
         const mode=({user:"由我审批",auto_review:"Approve for me",guardian_subagent:"Approve for me"})[frame.reviewer];
         $("reviewer").options[0].text=mode?"引擎 · "+mode:"沿用引擎设置";
         parts=mergeParts(parts,frame.parts);renderFlow(parts);
@@ -260,7 +262,7 @@ async function stream(session,id){
       await delay(45);
     }catch{
       if(id!==version)return;
-      since=undefined;parts=[];
+      since=undefined;parts=[];streamReady=false;
       renderFlow([]);$("reviewer").options[0].text="沿用引擎设置";
       await delay(1600);
     }
@@ -296,11 +298,12 @@ function controls(){
   $("text").placeholder=!ready?"等待连接…":!sendable?(active?"当前轮次正在运行":"此会话为只读"):active&&has("steer")?"追加到当前轮次…":has("send_peer")?"发送协作消息…":"发送消息…";
   $("send").disabled=!ready||lock||!sendable||(!selected.length&&!$("text").value.trim());
   $("redirect").hidden=!(active&&has("redirect"));$("redirect").disabled=$("send").disabled;
+  $("send").hidden=active&&has("interrupt")&&!sendable;
   $("stop").hidden=!(active&&has("interrupt"));$("stop").disabled=lock||!ready;
   $("modelWrap").hidden=!has("send_with_model")||active||$("model").options.length<2;
   $("effort").hidden=$("modelWrap").hidden||$("effort").options.length<2;
   if(snapshot?.pending?.length)status("待处理","busy");
-  else if(ready&&has("detach"))status(active?"处理中 · 已订阅":"已订阅","busy");
+  else if(ready&&(has("detach")||has("receiving")))status(active?"处理中 · 已订阅":"已订阅","busy");
   $("hint").textContent=has("send_peer")?(active?"发送将排队":"协作消息"):(active&&has("steer")?"追加指令":snapshot?.last_model||"");
   receipt();
 }
@@ -319,7 +322,7 @@ function select(row){
   const id=++version;
   if(current?.state!=="history"&&current)drafts.set(current.session,$("text").value);
   current=row;snapshot=null;modelOptions=[];$("effort").replaceChildren();
-  resetFiles();renderFlow([]);$("reviewer").value="";$("reviewer").options[0].text="沿用引擎设置";
+  streamReady=false;resetFiles();renderFlow([]);$("reviewer").value="";$("reviewer").options[0].text="沿用引擎设置";
   decisions([]);$("archiveBar").hidden=true;
   $("text").value=drafts.get(row?.session)||"";
   $("messages").replaceChildren();$("latest").hidden=true;$("model").replaceChildren(new Option("默认模型",""));
@@ -346,7 +349,7 @@ async function watch(session,id){
   while(id===version){
     if(document.hidden){await delay(1000);continue;}
     try{
-      const data=await rpc("watch",{session,since});
+      const data=await rpc("watch",{session,since,settled:streamReady||undefined});
       if(id!==version)return;
       if(data.snapshot){
         const changed=!!snapshot?.active_turn!==!!data.snapshot.active_turn;
@@ -386,6 +389,10 @@ async function refresh(){
     if(mobile&&catalog?.workspace&&list.length&&!list[0].workspace){
       dismiss();$("dialogBody").replaceChildren();catalog=null;$("create").hidden=true;
       drafts.clear();previews.clear();attempts.clear();select(list[0]);
+    }
+    if(mobile&&catalog?.workspace&&list[0]?.workspace&&catalog.files!==list[0].files){
+      catalog.files=!!list[0].files;
+      if(!catalog.files&&$("modal").open){dismiss();$("dialogBody").replaceChildren();}
     }
     const waiting=list.reduce((n,row)=>n+(row.pending_count||0),0);
     $("switcher").classList.toggle("waiting",!!waiting);
@@ -451,7 +458,7 @@ function renderFiles(){
 }
 function addFiles(files){
   const next=[...selected,...files];
-  if(!has("upload")||busy.has(current.session))return;
+  if(!has("upload")||busy.has(current.session))throw Error("BUSY");
   if(next.length>4||next.some(f=>!f.size)||next.reduce((s,f)=>s+f.size,0)>8*1024*1024)
     throw Error("最多 4 个非空附件，合计不超过 8 MiB");
   selected=next;renderFiles();
@@ -589,7 +596,7 @@ async function devices(show=false){
     if(!show)return;
     const lines=list.map(r=>{
       const row=el("div",null,"row");
-      const info=el("div");info.append(el("b","手机 · "+r.peer.slice(0,8)),el("p","#"+short(r.session)+" · "+(r.interrupt?"读写及中断":r.write?"可读写":"只读")),el("p",new Date(r.expires*1000).toLocaleString()+" 到期"));
+      const info=el("div");info.append(el("b","手机 · "+r.peer.slice(0,8)),el("p","#"+short(r.session)+" · "+(r.interrupt?"读写及中断":r.write?"可读写":"只读")),el("p",r.persistent?"持续授权 · 直到撤销":new Date(r.expires*1000).toLocaleString()+" 到期"));
       row.append(info,button("权限","quiet",()=>editScope(r)),button("撤销","border danger",async()=>{
         await rpc("revoke",{peer:r.peer});await devices(true);
       }));return row;
@@ -603,14 +610,16 @@ function confirmDevice(q,peer,code){
   write.type=interrupt.type="checkbox";interrupt.disabled=true;
   write.id="write";interrupt.id="canInterrupt";
   write.onchange=()=>{decide.disabled=interrupt.disabled=!write.checked;if(!write.checked)decide.checked=interrupt.checked=false;};
-  const ttl=el("select");ttl.append(new Option("15 分钟","900"),new Option("1 小时","3600",true,true),new Option("8 小时","28800"),new Option("24 小时","86400"));
+  const ttl=el("select");ttl.append(new Option("15 分钟","900"),new Option("1 小时","3600",true,true),new Option("8 小时","28800"),new Option("24 小时","86400"),new Option("直到手动撤销","persistent"));
+  const warning=el("p","持续授权会在服务重启后保留，丢失手机请立即在「已配对设备」撤销。","problem");
+  warning.hidden=true;ttl.id="duration";ttl.onchange=()=>warning.hidden=ttl.value!=="persistent";
   function item(name,field){const l=el("label",name,"row");l.append(field);return l;}
   modal("确认是你的手机",el("p","核对手机上的六位数字。仅当两端一致时确认。"),
     el("div",code,"digits"),el("p",q.label+" · #"+short(q.session)),
-    item("允许发送消息",write),item("允许停止或改方向",interrupt),item("工作区和所有项目历史",workspace),item("允许查看当前项目文件",files),item("允许审批和回答问题",decide),item("授权时长",ttl),
+    item("允许发送消息",write),item("允许停止或改方向",interrupt),item("工作区和所有项目历史",workspace),item("允许查看当前项目文件",files),item("允许审批和回答问题",decide),item("授权时长",ttl),warning,
     el("p","默认只读。发送可调用本机工具。开启工作区后可读原始工具记录，写权限也将用于当前项目的全部会话、创建和设置。"),
     button("确认连接","primary wide",async()=>{
-      await rpc("pair_confirm",{token:q.token,session:q.session,peer,workspace:workspace.checked,files:files.checked,decide:decide.checked,write:write.checked,interrupt:interrupt.checked,seconds:Number(ttl.value)});
+      await rpc("pair_confirm",{token:q.token,session:q.session,peer,workspace:workspace.checked,files:files.checked,decide:decide.checked,write:write.checked,interrupt:interrupt.checked,persistent:ttl.value==="persistent",seconds:ttl.value==="persistent"?3600:Number(ttl.value)});
       ticket=null;devices();modal("手机已连接",el("p",workspace.checked?"已授权工作区和所有项目历史。":"此设备只能访问 "+q.label+" · #"+short(q.session)+"。你可以在「已配对设备」随时撤销。"),button("完成","primary wide",dismiss));
     }));
 }
@@ -648,7 +657,7 @@ function landing(error=""){
   if($("modal").open)dismiss();
   noticeSession=null;target=null;current=null;online=false;snapshot=null;roster=[];lastList="";
   document.title="Agent Bridge";catalog=null;previous=null;decisions([]);$("dialogBody").replaceChildren();$("archiveBar").replaceChildren();
-  resetFiles();renderFlow([]);drafts.clear();previews.clear();attempts.clear();
+  streamReady=false;resetFiles();renderFlow([]);drafts.clear();previews.clear();attempts.clear();
   $("text").value="";$("messages").replaceChildren();$("roster").replaceChildren();
   $("shell").hidden=true;$("welcome").hidden=false;$("digits").hidden=true;
   $("welcomeTitle").textContent="连接你的电脑";
@@ -997,7 +1006,7 @@ function commandMenu(chosen,arg=""){
     }));
     return;
   }
-  const status=[names[row.engine],snapshot?.current_model||snapshot?.last_model||"引擎默认模型",snapshot?.settings?.effort,snapshot?.stop_reason].filter(Boolean);
+  const status=[names[row.engine],has("receiving")?"正在接收审批 · 由发起端管理":"",snapshot?.current_model||snapshot?.last_model||"引擎默认模型",snapshot?.settings?.effort,snapshot?.stop_reason].filter(Boolean);
   const buttons=Object.keys(commands).filter(has).map(k=>button(commands[k][0]+"  ·  /"+k,"border wide",()=>commandMenu(k)));
   if(!mobile&&/^(task|agy)-/.test(session)&&row.state!=="active")buttons.push(button("关闭受管会话","quiet wide",async()=>{
     await rpc("close",{session});dismiss();await refresh();
