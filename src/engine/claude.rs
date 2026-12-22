@@ -1,5 +1,5 @@
 //! Guide: docs/components/claude.md
-//! Linux Claude Code inbox v1. Same-UID peer messages only. No terminal writes.
+//! Unix Claude Code inbox v1. Same-UID peer messages only. No terminal writes.
 use super::*;
 use std::{
     fs,
@@ -40,7 +40,13 @@ fn parse(cfg: &Config, p: &Path) -> Result<Session> {
         .and_then(|s| s.to_str())
         .context("NO_PID")?
         .parse::<u32>()?;
-    let v: Value = serde_json::from_reader(file(p)?.take(262144))?;
+    let record = file(p)?;
+    #[cfg(target_os = "macos")]
+    let born = record
+        .metadata()?
+        .created()?
+        .duration_since(std::time::UNIX_EPOCH)?;
+    let v: Value = serde_json::from_reader(record.take(262144))?;
     ensure!(
         same_dir(&v["cwd"], &cfg.project) && v["pid"] == pid,
         "IGNORE"
@@ -60,8 +66,11 @@ fn parse(cfg: &Config, p: &Path) -> Result<Session> {
         }
         _ => bail!("IGNORE"),
     };
-    let start = process(pid)?;
-    ensure!(v["procStart"] == start, "STALE_BINDING");
+    #[cfg(target_os = "linux")]
+    ensure!(v["procStart"] == process(pid)?, "STALE_BINDING");
+    // macOS has no /proc start ticks. Reject stale session files predating this PID.
+    #[cfg(target_os = "macos")]
+    ensure!(born >= mac_start(pid)?, "STALE_BINDING");
     let id = v["sessionId"].as_str().context("NO_SESSION")?.to_string();
     Uuid::parse_str(&id)?;
     let socket = PathBuf::from(v["messagingSocketPath"].as_str().unwrap_or_default());
@@ -331,6 +340,8 @@ pub async fn send(
         cred.pid() == Some(s.pid as i32) && cred.uid() == uid()?,
         "STALE_BINDING"
     );
+    #[cfg(target_os = "macos")]
+    target(cfg, session).await?;
     let path = dir.join(format!("{}.sock", Uuid::new_v4().as_u128() as u32));
     let receipt = UnixListener::bind(&path)?;
     let _cleanup = Cleanup(path.clone());

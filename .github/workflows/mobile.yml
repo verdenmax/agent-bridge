@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
       - name: Prepare Rust and Android build tools
@@ -58,11 +58,17 @@ jobs:
           timeout 240 adb -s "$ANDROID_SERIAL" wait-for-device
           timeout 240 bash -c 'until adb -s "$ANDROID_SERIAL" shell getprop sys.boot_completed | grep -q 1 && adb -s "$ANDROID_SERIAL" shell ip route get 10.0.2.2 | grep -q dev; do sleep 2; done'
           bash ci/android_ui.sh
+      - name: Retain exactly the APK that passed both live terminals
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: android
+          path: mobile/android/out/AgentBridge.apk
+          if-no-files-found: error
   ios:
     runs-on: macos-15
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
       - name: Build unsigned app and validate local resources

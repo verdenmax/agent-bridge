@@ -1,0 +1,88 @@
+name: Desktop packages
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Build and test native Linux archive
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          test "$(uname -m)" = "$ARCH"
+          rustup toolchain install 1.96.0 --profile minimal
+          cargo +1.96.0 build --release --locked
+          BRIDGE_BIN="$PWD/target/release/agent-bridge" python3 tests/desktop.py
+          mkdir -p dist/agent-bridge
+          cp target/release/agent-bridge packaging/linux/start.sh docs/releases/desktop.md dist/agent-bridge/
+          tar -C dist -czf "dist/AgentBridge-Linux-$ARCH.tar.gz" agent-bridge
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Compile both native architectures and test the packaged service
+        run: |
+          rustup toolchain install 1.96.0 --profile minimal --target aarch64-apple-darwin,x86_64-apple-darwin
+          set -o pipefail
+          RUSTUP_TOOLCHAIN=1.96.0 bash -e packaging/macos/build.sh 2>&1 | tee "$RUNNER_TEMP/package.log"
+      - name: Join real Mac terminals with isolated loopback models
+        run: |
+          set -o pipefail
+          bash -e packaging/macos/check-terminals.sh 2>&1 | tee "$RUNNER_TEMP/package.log"
+      - name: Surface build and admission diagnostics
+        if: failure()
+        run: |
+          awk '/error|Error|[Ff]ailed|No such file|ERROR|^[ ]*File |Assertion/ && ++n <= 8 {gsub(/%/,"%25"); print "::error title=Mac::" substr($0,1,350)}' "$RUNNER_TEMP/package.log"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: macos
+          path: dist/*.zip
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Build Windows launcher and check path handling
+        shell: pwsh
+        run: |
+          $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          & $compiler /nologo /codepage:65001 /target:exe /platform:anycpu /out:AgentBridge.exe packaging/windows/Launcher.cs
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          .\AgentBridge.exe --self-test
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: windows
+          path: AgentBridge.exe
+          if-no-files-found: error

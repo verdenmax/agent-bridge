@@ -31,7 +31,7 @@ enum Network {
     Relay,
 }
 #[derive(Parser)]
-#[command(version, about = "A Linux owner bridge for running coding agents")]
+#[command(version, about = "A local owner bridge for running coding agents")]
 struct Cli {
     #[arg(long, env = "BRIDGE_STATE")]
     state: Option<PathBuf>,

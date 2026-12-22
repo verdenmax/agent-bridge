@@ -70,3 +70,9 @@ AG01 对应协议和版本，AG02 新建与显式恢复，AG03 模型目录及�
 - 每个新行为先写一个最小场景，复用现有驱动。测试通过后输出唯一 ID，并在 ci/cases.txt 添加相应目标。共享概念尽量复用同一编号加引擎后缀。不要给一个仅执行握手的测试登记完整会话能力。
 - 新增模块同时更新 docs/impact.md。新增 CLI 命令同步更新 docs/protocol.md。文档检查发现文件、命令或锚点漂移时，要修正真实契约及引用。
 - 当前证据不覆盖实际云推理、登录后的真实 Antigravity 完整一轮、PC 所有审批路径、真机 WebView、移动网络、中继连通率或真实多人分享。初始规划的 136 条产品场景包含未来功能，不能算入本仓库已执行数。
+
+## 桌面平台与发布
+
+[分平台构建](../.github/workflows/packages.yml) 在两种 Linux 架构运行打包程序的主机测试。Mac 在 Apple Silicon 编译及检查通用二进制，运行主机、Codex 和 Claude Code 原终端测试。Intel 分支只做交叉编译和架构检查。Windows 检查启动器输入。WSL 内使用同一套 Linux 二进制，仍需真实 Windows 的 WSL 转发和交互验收。
+
+[发布流程](../.github/workflows/release.yml) 仅接受 v开头的三段版本号和 -beta.序号。先将代码合入 main，再为完全相同的提交创建标签。三个工作流必须已经成功。使用 GitHub Actions 的产物下载，不从开发目录拿临时二进制。[组装脚本](../packaging/assemble.sh) 将 Linux 包内的服务原样放入 Windows 压缩包，生成五份安装包校验值。Android 测试签名不可当成商店签名。更新平台范围时同步[发布说明](releases/desktop.md)。

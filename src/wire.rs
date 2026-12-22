@@ -5,7 +5,9 @@ use clap::Subcommand;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{os::unix::fs::MetadataExt, path::Path};
+#[cfg(target_os = "linux")]
+use std::os::unix::fs::MetadataExt;
+use std::path::Path;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt};
 
 pub const MAX_REQUEST: u64 = 64 * 1024;
@@ -181,9 +183,11 @@ pub fn digest(data: impl AsRef<[u8]>) -> String {
 pub fn binding(family: &str, instance: &str, id: &str) -> String {
     format!("{family}-{}", &digest(format!("{instance}\0{id}"))[..32])
 }
+#[cfg(target_os = "linux")]
 pub fn uid() -> Result<u32> {
     Ok(std::fs::metadata("/proc/self")?.uid())
 }
+#[cfg(target_os = "linux")]
 pub fn process(pid: u32) -> Result<String> {
     ensure!(
         pid > 1 && std::fs::metadata(format!("/proc/{pid}"))?.uid() == uid()?,
@@ -195,6 +199,7 @@ pub fn process(pid: u32) -> Result<String> {
         .ok_or_else(|| anyhow::anyhow!("BAD_PID"))?
         .to_owned())
 }
+#[cfg(target_os = "linux")]
 pub fn identity(pid: u32) -> Result<String> {
     Ok(format!(
         "{}:{pid}:{}",
@@ -202,6 +207,50 @@ pub fn identity(pid: u32) -> Result<String> {
         process(pid)?
     ))
 }
+#[cfg(target_os = "macos")]
+pub fn uid() -> Result<u32> {
+    // SAFETY: geteuid has no preconditions.
+    Ok(unsafe { libc::geteuid() })
+}
+
+#[cfg(target_os = "macos")]
+pub fn mac_start(pid: u32) -> Result<std::time::Duration> {
+    use std::mem::{MaybeUninit, size_of};
+    ensure!((2..=i32::MAX as u32).contains(&pid), "BAD_PID");
+    let mut storage = MaybeUninit::<libc::proc_bsdinfo>::uninit();
+    let len = size_of::<libc::proc_bsdinfo>() as i32;
+    // SAFETY: the buffer matches PROC_PIDTBSDINFO. A short read never gets used.
+    let rc = unsafe {
+        libc::proc_pidinfo(
+            pid as i32,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            storage.as_mut_ptr().cast(),
+            len,
+        )
+    };
+    ensure!(rc == len, "BAD_PID");
+    // SAFETY: the kernel returned the exact size of the requested structure.
+    let info = unsafe { storage.assume_init() };
+    ensure!(
+        info.pbi_pid == pid && info.pbi_uid == uid()? && info.pbi_ruid == uid()?,
+        "WRONG_OWNER"
+    );
+    ensure!(
+        info.pbi_start_tvsec > 0 && info.pbi_start_tvusec < 1_000_000,
+        "BAD_PID"
+    );
+    Ok(std::time::Duration::new(
+        info.pbi_start_tvsec,
+        (info.pbi_start_tvusec * 1000) as u32,
+    ))
+}
+
+#[cfg(target_os = "macos")]
+pub fn identity(pid: u32) -> Result<String> {
+    Ok(format!("darwin:{pid}:{}", mac_start(pid)?.as_micros()))
+}
+
 pub fn same_dir(p: &Value, project: &Path) -> bool {
     p.as_str().is_some_and(|s| Path::new(s) == project)
 }

@@ -1,0 +1,49 @@
+name: Publish preview
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Verify main checks and collect only their exact build outputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]]
+          sha="$(git rev-parse HEAD)"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs?branch=main&event=push&head_sha=$sha" > "$RUNNER_TEMP/runs.json"
+          for workflow in admission mobile packages; do
+            run="$(jq -er --arg name ".github/workflows/$workflow.yml" --arg sha "$sha" '.workflow_runs | map(select(.path==$name and .head_sha==$sha and .conclusion=="success" and .head_branch=="main" and .event=="push")) | first | .id // empty' "$RUNNER_TEMP/runs.json")" || {
+              echo "::error::No passing $workflow run for $sha"
+              exit 1
+            }
+            echo "$workflow passed in run $run"
+            if [[ "$workflow" != admission ]]; then
+              gh run download "$run" --dir "incoming/$workflow"
+            fi
+          done
+          bash packaging/assemble.sh incoming publish
+      - name: Publish verified preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease --title "Agent Bridge $GITHUB_REF_NAME" --notes-file docs/releases/desktop.md publish/*
+          gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name' | sort > "$RUNNER_TEMP/actual"
+          ls -1 publish | sort | diff - "$RUNNER_TEMP/actual"

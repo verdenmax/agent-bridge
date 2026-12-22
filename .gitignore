@@ -12,3 +12,4 @@ __pycache__/
 *.sock
 endpoint.key
 .env
+/dist/
