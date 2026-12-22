@@ -150,8 +150,21 @@ mod android {
 
     #[jni_mangle("app.agentbridge.MainActivity")]
     pub fn init<'a>(mut env: EnvUnowned<'a>, _: JClass<'a>, ctx: JObject<'a>) {
-        env.with_env(|env| rustls_platform_verifier::android::init_with_env(env, ctx))
-            .resolve::<ThrowRuntimeExAndDefault>()
+        static DNS: std::sync::Once = std::sync::Once::new();
+        env.with_env(|env| {
+            let vm = env.get_java_vm()?;
+            let application = env.new_global_ref(&ctx)?;
+            // Iroh's Android resolver needs a live application reference until process exit.
+            // The activity may be recreated. Publish exactly one process-wide global ref.
+            DNS.call_once(|| unsafe {
+                iroh::dns::install_android_jni_context(
+                    vm.get_raw().cast(),
+                    application.into_raw().cast(),
+                )
+            });
+            rustls_platform_verifier::android::init_with_env(env, ctx)
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
     }
 
     #[jni_mangle("app.agentbridge.MainActivity")]

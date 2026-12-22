@@ -44,9 +44,12 @@ python3 ci/admission.py --report /tmp/agent-bridge-result.json
 | claude-background、claude-migrate | 6 | 后台会话与两个真实 attach 终端、原生迁移、Iroh 写入及隔离 |
 | clients | 5 | 真实手机通信库和主机、二维码解码、越权、撤权与活动订阅 |
 | screens | 4 | Chromium 双视窗、确认、发言和工具、切模型、重新连接、中断与撤权 |
-| 合计 | 88 | 另外执行类型检查、格式、Clippy 与文档完整性检查 |
+| phone-cli | 1 | 真实 Claude 前台、独立手机端密钥、扫码、协作收件、断开与原有草稿 |
+| 合计 | 89 | 另外执行类型检查、格式、Clippy 与文档完整性检查 |
 
 AG09 至 AG11 单独运行 `python3 tests/shared.py`，见[共享终端验证边界](components/antigravity.md)。
+
+[移动端构建](../.github/workflows/mobile.yml) 单独验证 Android 双架构打包、签名、资源与 JNI 导出，以及 macOS 上的 iPhone 无签名构建。构建不算入下面的行为检查。复现见 [移动端](../mobile/README.md)。使用 `python3 tests/phone_cli.py` 复现 LIVE03，确保真实终端先启动、机主手机后加入，服务退出后原输入框仍能提交。
 
 使用 `python3 tests/clients.py` 与 `python3 tests/screens.py` 单独检查机主配对和浏览器双端。二维码由像素解码。测试的手机端采用与应用共用的 HTML、JS 和 Rust 代码，原生相机、存储和 WebView 桥由测试替身提供，模型和工具来自隔离 ACP 夹具。禁止在日志中输出真实控制台 URL、配对内容或密钥。
 

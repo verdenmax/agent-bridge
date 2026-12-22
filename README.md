@@ -18,7 +18,7 @@ Linux 电脑上的编程会话桥接服务。保持原版终端可用，在另�
 ~/tool/agent-bridge/target/debug/agent-bridge --network relay serve --project "$PWD" --ui
 ```
 
-打开终端输出的本机私有链接。选中会话，点击「配对手机」。使用 Agent Bridge 扫码，核对两端的六位数，在电脑上确认时长与权限。默认只读，需要手机发言时勾选「允许发送消息」。中断或改方向要单独勾选。点击「已配对设备」撤销。一个手机身份同一时间只授权一个会话。主机与原 CLI 需要保持运行。详见[双端实现与边界](docs/components/clients.md)。
+打开终端输出的本机私有链接。选中会话，点击「配对手机」。使用 [Agent Bridge 手机 App](mobile/README.md) 扫码，核对两端的六位数，在电脑上确认时长与权限。默认只读，需要手机发言时勾选「允许发送消息」。中断或改方向要单独勾选。点击「已配对设备」撤销。一个手机身份同一时间只授权一个会话。主机与原 CLI 需要保持运行。详见[双端实现与边界](docs/components/clients.md)。
 
 ## 本机运行
 

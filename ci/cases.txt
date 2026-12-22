@@ -1,6 +1,7 @@
 # One line per suite. IDs must be emitted exactly once after the checks succeed.
 host INT01/antigravity INT02/antigravity AG02 AG03 AG04 AG05 AG06 SEND11 SEND12 TOOL01/antigravity NET01 PAIR03 PAIR04 POL02 POL05 AG07 POL03
 clients UI01 PAIR05 PAIR06 LIVE01 LIVE02
+phone-cli LIVE03/claude
 screens UI02 UI03 UI04 UI05
 agy AG01 AG08
 agy-shared AG09 AG10 AG11

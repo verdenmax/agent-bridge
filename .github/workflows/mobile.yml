@@ -1,0 +1,42 @@
+name: Mobile builds
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare Rust and Android build tools
+        run: |
+          rustup toolchain install 1.96.0 --profile minimal --target aarch64-linux-android,x86_64-linux-android
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.3.13750724"
+      - name: Build, sign locally and verify both ABIs
+        run: |
+          export RUSTUP_TOOLCHAIN=1.96.0
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.3.13750724"
+          export JAVA_HOME="$JAVA_HOME_17_X64" PATH="$JAVA_HOME_17_X64/bin:$PATH"
+          ABIS="arm64-v8a x86_64" bash mobile/android/build.sh
+          python3 ci/check_apk.py mobile/android/out/AgentBridge.apk
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build unsigned app and validate local resources
+        run: |
+          rustup toolchain install 1.96.0 --profile minimal --target aarch64-apple-ios
+          brew install xcodegen
+          RUSTUP_TOOLCHAIN=1.96.0 bash mobile/ios/build.sh

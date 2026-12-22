@@ -1,0 +1,177 @@
+import UIKit
+import WebKit
+import AVFoundation
+import Security
+
+@main
+final class AppDelegate: UIResponder, UIApplicationDelegate {
+    var window: UIWindow?
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey:Any]?) -> Bool {
+        let window = UIWindow(frame: UIScreen.main.bounds)
+        window.rootViewController = Console()
+        window.makeKeyAndVisible()
+        self.window = window
+        return true
+    }
+}
+
+private enum Device {
+    // A device-local identity, never returned to JavaScript.
+    static let key: Data? = {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "app.agentbridge",
+            kSecAttrAccount as String: "iroh"
+        ]
+        var read = query
+        read[kSecReturnData as String] = true
+        var value: CFTypeRef?
+        let status = SecItemCopyMatching(read as CFDictionary, &value)
+        if status == errSecSuccess {
+            guard let data = value as? Data, data.count == 32 else { return nil }
+            return data
+        }
+        guard status == errSecItemNotFound else { return nil }
+        var bytes = [UInt8](repeating: 0, count: 32)
+        guard SecRandomCopyBytes(kSecRandomDefault, 32, &bytes) == errSecSuccess else { return nil }
+        var create = query
+        create[kSecValueData as String] = Data(bytes)
+        create[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        guard SecItemAdd(create as CFDictionary, nil) == errSecSuccess else { return nil }
+        return Data(bytes)
+    }()
+
+    static func rpc(_ request: String) -> [String:Any] {
+        let failed: [String:Any] = ["ok":false, "error":"OFFLINE"]
+        guard let key = key, key.count == 32 else { return failed }
+        return key.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) -> [String:Any] in
+            request.withCString { input -> [String:Any] in
+                guard let p = ab_call(bytes.bindMemory(to: UInt8.self).baseAddress, input) else {return failed}
+                defer { ab_free(p) }
+                guard let text = String(validatingUTF8:p),
+                      let value = try? JSONSerialization.jsonObject(with:Data(text.utf8)) as? [String:Any]
+                else {return failed}
+                return value
+            }
+        }
+    }
+}
+
+final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHandler {
+    private var web: WKWebView!
+    private let page = Bundle.main.url(forResource:"index", withExtension:"html", subdirectory:"ui")!
+    private let store = UserDefaults.standard
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.userContentController.add(self, name:"bridge")
+        web = WKWebView(frame:.zero, configuration:config)
+        web.navigationDelegate = self
+        web.scrollView.contentInsetAdjustmentBehavior = .never
+        view = web
+        web.loadFileURL(page, allowingReadAccessTo:page.deletingLastPathComponent())
+    }
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        decisionHandler(action.targetFrame?.isMainFrame == true && action.request.url == page ? .allow : .cancel)
+    }
+    private func deliver(_ id:Int, _ result:[String:Any]) {
+        web.callAsyncJavaScript("window.bridgeResult(id, result)", arguments:["id":id,"result":result],
+                                in:nil, contentWorld:.page, completionHandler:nil)
+    }
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, web.url == page,
+              let text = message.body as? String, text.utf8.count <= 100000,
+              let request = try? JSONSerialization.jsonObject(with:Data(text.utf8)) as? [String:Any],
+              let id = request["id"] as? Int, let action = request["action"] as? String else {return}
+        switch action {
+        case "load":
+            var data: Any = NSNull()
+            if let saved = store.data(forKey:"target"), let obj = try? JSONSerialization.jsonObject(with:saved) {
+                data = obj
+            }
+            deliver(id,["ok":true,"data":data])
+        case "save":
+            guard let target = request["target"] as? [String:Any],
+                  let saved = try? JSONSerialization.data(withJSONObject:target)
+            else { deliver(id,["ok":false,"error":"BAD_TICKET"]);return }
+            store.set(saved,forKey:"target")
+            deliver(id,["ok":true])
+        case "forget":
+            store.removeObject(forKey:"target")
+            deliver(id,["ok":true])
+        case "scan":
+            AVCaptureDevice.requestAccess(for:.video) { [weak self] allowed in
+                DispatchQueue.main.async {
+                    guard let owner = self else {return}
+                    guard allowed, owner.presentedViewController == nil else {
+                        owner.deliver(id,["ok":false,"error":"CAMERA"]);return
+                    }
+                    let scanner = Scanner()
+                    scanner.modalPresentationStyle = .fullScreen
+                    scanner.finish = { [weak owner] value in owner?.deliver(id,value) }
+                    owner.present(scanner,animated:true)
+                }
+            }
+        default:
+            DispatchQueue.global(qos:.userInitiated).async {
+                let result = Device.rpc(text)
+                DispatchQueue.main.async { [weak self] in self?.deliver(id,result) }
+            }
+        }
+    }
+}
+
+final class Scanner: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
+    var finish: (([String:Any])->Void)?
+    private let session = AVCaptureSession()
+    private let queue = DispatchQueue(label:"app.agentbridge.camera")
+    private var preview: AVCaptureVideoPreviewLayer?
+
+    override func viewDidAppear(_ animated:Bool) {
+        super.viewDidAppear(animated)
+        guard let device = AVCaptureDevice.default(for:.video),
+              let input = try? AVCaptureDeviceInput(device:device), session.canAddInput(input)
+        else {done(["ok":false,"error":"CAMERA"]);return}
+        session.addInput(input)
+        let output = AVCaptureMetadataOutput()
+        guard session.canAddOutput(output) else {done(["ok":false,"error":"CAMERA"]);return}
+        session.addOutput(output)
+        output.setMetadataObjectsDelegate(self,queue:.main)
+        guard output.availableMetadataObjectTypes.contains(.qr) else {done(["ok":false,"error":"CAMERA"]);return}
+        output.metadataObjectTypes = [.qr]
+        let layer = AVCaptureVideoPreviewLayer(session:session)
+        layer.frame=view.bounds
+        layer.videoGravity = .resizeAspectFill
+        view.layer.addSublayer(layer)
+        preview=layer
+        let cancel = UIButton(type:.system)
+        cancel.setTitle("取消扫码",for:.normal)
+        cancel.backgroundColor = .white
+        cancel.layer.cornerRadius = 16
+        cancel.frame = CGRect(x:(view.bounds.width-140)/2,y:view.bounds.height-110,width:140,height:46)
+        cancel.addTarget(self,action:#selector(stop),for:.touchUpInside)
+        view.addSubview(cancel)
+        queue.async { [session] in session.startRunning() }
+    }
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        preview?.frame=view.bounds
+    }
+    @objc private func stop(){done(["ok":false,"error":"CANCELLED"])}
+    private func done(_ value:[String:Any]) {
+        guard let callback=finish else {return}
+        finish=nil
+        queue.async { [session] in session.stopRunning() }
+        dismiss(animated:true){callback(value)}
+    }
+    func metadataOutput(_ output:AVCaptureMetadataOutput, didOutput metadataObjects:[AVMetadataObject],
+                        from connection:AVCaptureConnection) {
+        if let record=metadataObjects.first as? AVMetadataMachineReadableCodeObject, let text=record.stringValue {
+            done(["ok":true,"data":text])
+        }
+    }
+}

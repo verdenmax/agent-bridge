@@ -1,0 +1,27 @@
+name: AgentBridge
+options:
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  AgentBridge:
+    type: application
+    platform: iOS
+    sources:
+      - path: AgentBridge.swift
+      - path: ../../ui
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.agentbridge.owner
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_OBJC_BRIDGING_HEADER: Bridge.h
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Agent Bridge
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_NSCameraUsageDescription: 扫描自己电脑的 Agent Bridge 配对二维码
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: 连接你选择的电脑以接续当前会话
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
+        LIBRARY_SEARCH_PATHS: "$(inherited) $(SRCROOT)/build"
+        OTHER_LDFLAGS: "$(inherited) -lbridge_mobile -framework Security -framework SystemConfiguration -framework CoreFoundation -framework Network -lc++ -lz"

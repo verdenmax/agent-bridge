@@ -2,6 +2,8 @@
 
 [运行架构](../architecture.md) · [授权](../security.md) · [调用契约](../protocol.md) · [准入](../testing.md)
 
+[Android 和 iOS 构建](../../mobile/README.md) · [Android 外壳](../../mobile/android/src/MainActivity.java) · [iOS 外壳](../../mobile/ios/AgentBridge.swift) · [手机与真实 CLI 准入](../../tests/phone_cli.py)
+
 ## 谁保管身份
 
 [手机通信库](../../mobile/core/src/lib.rs) 从原生外壳取得 32 字节设备密钥，在 Rust 内创建 Iroh Endpoint。安卓 JNI 和 iOS C 接口调用相同的 process。网页只获得异步操作结果。Linux 测试以 C 接口运行同一份库，用不同于主机的临时身份通过 Iroh 连接。测试端不直接操作数据库。

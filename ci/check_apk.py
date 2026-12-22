@@ -1,0 +1,27 @@
+"""Check that source UI, VM declarations and exports made it to the signed build."""
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from zipfile import ZipFile
+
+ROOT = Path(__file__).resolve().parents[1]
+if not __debug__:
+    raise SystemExit("Assertions must be enabled")
+with ZipFile(sys.argv[1]) as apk:
+    assert apk.testzip() is None
+    for name in ("app.js", "index.html", "style.css"):
+        assert apk.read("assets/"+name) == (ROOT/"ui"/name).read_bytes()
+    dex=apk.read("classes.dex")
+    for need in [b"app/agentbridge/MainActivity",b"org/rustls/platformverifier/CertificateVerifier",
+                 b"com/google/zxing/qrcode/QRCodeReader", b"BridgeNative"]:
+        assert need in dex, need
+    for abi, arch in [("arm64-v8a","AArch64"), ("x86_64","X86-64")]:
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp)/"bridge.so"
+            path.write_bytes(apk.read(f"lib/{abi}/libbridge_mobile.so"))
+            assert arch in subprocess.check_output(["readelf","-h",path],text=True)
+            symbols=subprocess.check_output(["nm","-D","--defined-only",path],text=True)
+            for method in ("init","transport"):
+                assert "Java_app_agentbridge_MainActivity_"+method in symbols
+print("PASS APK assets, classes, ARM64 and x86_64 JNI exports")

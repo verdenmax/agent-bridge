@@ -1,0 +1,45 @@
+# Agent Bridge · 机主手机端
+
+[主机启动方式](../README.md) · [客户端架构](../docs/components/clients.md) · [权限边界](../docs/security.md) · [构建工作流](../.github/workflows/mobile.yml)
+
+手机与主机通过 Rust Iroh 直接通信。Android WebView 和 iOS WKWebView 加载随包发布的 [界面](../ui/index.html)。电脑的 HTTP 地址只用于本机管理，请勿将其发给手机。界面不加载远端网页或脚本，扫码只读取配对 JSON。关闭手机界面不关闭电脑上的 CLI。
+
+## 配对和连接
+
+1. 在电脑启动 `agent-bridge --network direct serve --project "$PWD" --ui`。异地或移动网络使用 relay。打开私有链接，选择希望接续的那一个运行实例。
+2. 电脑点击「配对手机」，手机点击「扫码配对」，允许本次相机访问。也可将临时配对内容复制到自己手机，在手机上「粘贴配对信息」。不要发送给第三方。
+3. 确认两侧数字相同，选择时长、发送权限和是否允许中断。核对码不一致就关闭弹窗，重新生成。选择只读时，手机仍能看到该会话的近期文本。
+4. 手机仅保存主机地址、网络模式与设备本地身份。启动时尝试重连，失败后可从右上角断开并重新配对。主机更换地址、运行绑定或授权到期时可能需要重新扫码。撤销在电脑「已配对设备」完成。
+
+## Android
+
+测试目标为现代 Android System WebView，最低 API 26。相机用系统预览和 ZXing 离线解码。持久化身份位于本应用独占的 noBackupFilesDir，未启用硬件密钥保护。不使用传入 Intent 指定的任意网址。仅允许加载包中的三个界面文件。Iroh 与平台证书验证器在应用启动时取得 Android Application Context。
+
+Linux x86-64 下需要 Rust 1.96、JDK 17、Android SDK 平台 35、构建工具 35.0.0、NDK r27d、zip、unzip 和 curl。
+
+```bash
+rustup target add aarch64-linux-android x86_64-linux-android
+sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.3.13750724"
+export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.3.13750724"
+ABIS="arm64-v8a x86_64" bash mobile/android/build.sh
+python3 ci/check_apk.py mobile/android/out/AgentBridge.apk
+```
+
+脚本在 out 生成本地测试签名和应用，默认仅构建 arm64-v8a。双架构包可用于现代 ARM64 手机和 x86_64 模拟器。同一台设备升级要保留相同签名。更换签名需要重装，先在电脑撤销旧身份。不要把测试签名用于商店发布。应用使用 Android 系统相机旧版预览 API，真机仍需验证相机方向、对焦、返回、切后台和不同键盘高度。
+
+## iPhone
+
+iOS 16 起，原生相机通过 AVFoundation 解码。设备密钥由 Keychain 保存，限本机解锁时使用。目标地址保存在 UserDefaults。原生桥仅处理本地页面主框架的消息。
+
+在 macOS 上安装 Xcode 与 XcodeGen，从仓库根目录执行以下命令。
+
+```bash
+rustup target add aarch64-apple-ios
+bash mobile/ios/build.sh
+```
+
+脚本生成 AgentBridge.xcodeproj 并尝试无签名真机架构构建。安装到 iPhone 时，在 Xcode 中选择自己的签名团队和可用 Bundle Identifier。Linux 上的 Swift 语法检查不能代替 Xcode 编译、签名和相机授权实测。
+
+## 证据边界
+
+[测试指南](../docs/testing.md) 区分桌面、双端共用代码和原生设备。浏览器场景不代表真实相机、手机公网、中继链路或 iOS 构建通过。Android 和 iOS 都不提供锁屏通知、后台队列、好友分享、工具审批或完整终端操作。

@@ -1,0 +1,225 @@
+package app.agentbridge;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.Dialog;
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.graphics.ImageFormat;
+import android.graphics.SurfaceTexture;
+import android.hardware.Camera;
+import android.os.Bundle;
+import android.os.Build;
+import android.view.*;
+import android.webkit.*;
+import android.widget.*;
+import com.google.zxing.*;
+import com.google.zxing.common.HybridBinarizer;
+import com.google.zxing.qrcode.QRCodeReader;
+import org.json.JSONObject;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
+import java.security.SecureRandom;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ExecutorService;
+
+@SuppressWarnings("deprecation")
+public final class MainActivity extends Activity {
+    static { System.loadLibrary("bridge_mobile"); }
+    private static native void init(Context context);
+    private static native byte[] transport(byte[] key, byte[] input);
+    private static final String ORIGIN="https://bridge.invalid/";
+    private final ExecutorService io=Executors.newFixedThreadPool(5);
+    private WebView web;
+    private byte[] key;
+    private File host;
+    private Dialog scanner;
+    private Camera camera;
+    private int scanRequest;
+
+    private static void save(File file, byte[] data) throws IOException {
+        File tmp = new File(file.getParentFile(), file.getName()+".tmp");
+        Files.write(tmp.toPath(), data);
+        Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+    }
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        init(getApplicationContext());
+        File identity=new File(getNoBackupFilesDir(),"device.key");
+        host=new File(getNoBackupFilesDir(),"host.json");
+        try {
+            if (!identity.exists()) {
+                byte[] bytes=new byte[32];
+                new SecureRandom().nextBytes(bytes);
+                save(identity,bytes);
+            }
+            key=Files.readAllBytes(identity.toPath());
+            if (key.length!=32) throw new IOException();
+        } catch(IOException e) {
+            TextView fatal=new TextView(this);
+            fatal.setText("无法读取设备身份。请检查应用存储。");
+            setContentView(fatal);
+            return;
+        }
+        Window window=getWindow();
+        window.setStatusBarColor(Color.WHITE);
+        window.setNavigationBarColor(Color.WHITE);
+        window.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        web=new WebView(this);
+        if(Build.VERSION.SDK_INT>=35) {
+            web.setOnApplyWindowInsetsListener((v,insets)->{
+                android.graphics.Insets i=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
+                v.setPadding(i.left,i.top,i.right,i.bottom);
+                return WindowInsets.CONSUMED;
+            });
+        }
+        web.getSettings().setAllowFileAccess(false);
+        web.getSettings().setAllowContentAccess(false);
+        web.getSettings().setJavaScriptEnabled(true);
+        web.getSettings().setCacheMode(WebSettings.LOAD_NO_CACHE);
+        web.setWebViewClient(new WebViewClient(){
+            @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){ return true; }
+            @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
+                String url=r.getUrl().toString();
+                String file=url.startsWith(ORIGIN)?url.substring(ORIGIN.length()):"";
+                String mime=file.equals("index.html")?"text/html":file.equals("style.css")?"text/css":file.equals("app.js")?"text/javascript":null;
+                if (mime!=null && r.getMethod().equals("GET")) {
+                    try { return new WebResourceResponse(mime,"UTF-8",getAssets().open(file)); }
+                    catch(IOException ignored){}
+                }
+                return new WebResourceResponse("text/plain","UTF-8",null);
+            }
+        });
+        web.addJavascriptInterface(new Shell(),"BridgeNative");
+        setContentView(web);
+        web.loadUrl(ORIGIN+"index.html");
+    }
+    private void respond(int id, JSONObject result) {
+        final String quoted=JSONObject.quote(result.toString()).replace("\u2028","\\u2028").replace("\u2029","\\u2029");
+        runOnUiThread(()->{
+            if(web!=null && !isFinishing()) web.evaluateJavascript("window.bridgeResult("+id+",JSON.parse("+quoted+"))",null);
+        });
+    }
+    private void result(int id, boolean ok, Object data) {
+        try { respond(id,new JSONObject().put("ok",ok).put(ok?"data":"error",data)); }
+        catch(Exception ignored){}
+    }
+    public final class Shell {
+        @JavascriptInterface public void post(String raw) {
+            if(raw.length()>100000)return;
+            io.execute(()->{
+                int id=0;
+                try {
+                    JSONObject req=new JSONObject(raw);
+                    final int index=id=req.getInt("id");
+                    switch(req.getString("action")){
+                        case "scan":runOnUiThread(()->scan(index));break;
+                        case "load":
+                            result(id,true,host.isFile()?new JSONObject(new String(Files.readAllBytes(host.toPath()),StandardCharsets.UTF_8)):JSONObject.NULL);
+                            break;
+                        case "save":
+                            save(host,req.getJSONObject("target").toString().getBytes(StandardCharsets.UTF_8));
+                            result(id,true,true);break;
+                        case "forget":Files.deleteIfExists(host.toPath());result(id,true,true);break;
+                        default:
+                            byte[] data=transport(key,raw.getBytes(StandardCharsets.UTF_8));
+                            respond(id,new JSONObject(new String(data,StandardCharsets.UTF_8)));
+                    }
+                } catch(Exception e){result(id,false,"OFFLINE");}
+            });
+        }
+    }
+    private void scan(int id){
+        if(scanRequest!=0){result(id,false,"CAMERA");return;}
+        scanRequest=id;
+        if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED)
+            requestPermissions(new String[]{Manifest.permission.CAMERA},7);
+        else openScanner();
+    }
+    @Override public void onRequestPermissionsResult(int code,String[] p,int[] grants){
+        super.onRequestPermissionsResult(code,p,grants);
+        if(code!=7||scanRequest==0)return;
+        if(grants.length==1&&grants[0]==PackageManager.PERMISSION_GRANTED)openScanner();
+        else finishScan(false,"CAMERA");
+    }
+    private void releaseCamera(){
+        if(camera!=null){
+            Camera c=camera;camera=null;
+            try{c.stopPreview();}catch(RuntimeException ignored){}
+            c.release();
+        }
+    }
+    private void finishScan(boolean ok,String value){
+        int id=scanRequest;scanRequest=0;
+        releaseCamera();
+        if(scanner!=null){scanner.dismiss();scanner=null;}
+        if(id!=0)result(id,ok,value);
+    }
+    private void openScanner(){
+        scanner=new Dialog(this,android.R.style.Theme_Material_NoActionBar);
+        LinearLayout frame=new LinearLayout(this);
+        frame.setGravity(Gravity.CENTER);
+        frame.setOrientation(LinearLayout.VERTICAL);
+        TextView hint=new TextView(scanner.getContext());
+        hint.setText("将电脑上的配对二维码对准画面");hint.setTextSize(17);hint.setPadding(0,30,0,48);
+        frame.addView(hint);
+        TextureView texture=new TextureView(this);
+        int w=getResources().getDisplayMetrics().widthPixels;
+        frame.addView(texture,w,w);
+        Button close=new Button(scanner.getContext());close.setText("取消扫码");
+        close.setOnClickListener(v->finishScan(false,"CANCELLED"));
+        frame.addView(close);
+        texture.setSurfaceTextureListener(new TextureView.SurfaceTextureListener(){
+            @Override public void onSurfaceTextureAvailable(SurfaceTexture surface,int w,int h){
+                try{
+                    camera=Camera.open();
+                    Camera.Parameters p=camera.getParameters();
+                    p.setPreviewFormat(ImageFormat.NV21);
+                    if(p.getSupportedFocusModes().contains(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE))
+                        p.setFocusMode(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE);
+                    camera.setParameters(p);
+                    Camera.CameraInfo info=new Camera.CameraInfo();
+                    for(int i=0;i<Camera.getNumberOfCameras();i++){
+                        Camera.getCameraInfo(i,info);
+                        if(info.facing==Camera.CameraInfo.CAMERA_FACING_BACK)break;
+                    }
+                    camera.setDisplayOrientation((info.orientation+360-getWindowManager().getDefaultDisplay().getRotation()*90)%360);
+                    camera.setPreviewTexture(surface);
+                    camera.startPreview();
+                    frame(camera);
+                }catch(Exception e){finishScan(false,"CAMERA");}
+            }
+            @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture s){releaseCamera();return true;}
+            @Override public void onSurfaceTextureSizeChanged(SurfaceTexture s,int w,int h){}
+            @Override public void onSurfaceTextureUpdated(SurfaceTexture s){}
+        });
+        scanner.setOnCancelListener(d->finishScan(false,"CANCELLED"));
+        scanner.setContentView(frame);scanner.show();
+    }
+    private void frame(Camera c){
+        if(c!=camera)return;
+        try{
+            c.setOneShotPreviewCallback((bytes,source)->{
+                if(source!=camera||bytes==null)return;
+                Camera.Size size=source.getParameters().getPreviewSize();
+                io.execute(()->{
+                    try{
+                        LuminanceSource y=new PlanarYUVLuminanceSource(bytes,size.width,size.height,0,0,size.width,size.height,false);
+                        String text=new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(y))).getText();
+                        runOnUiThread(()->{if(source==camera)finishScan(true,text);});
+                    }catch(Exception e){runOnUiThread(()->frame(source));}
+                });
+            });
+        }catch(RuntimeException e){finishScan(false,"CAMERA");}
+    }
+    @Override protected void onPause(){if(scanner!=null)finishScan(false,"CANCELLED");super.onPause();}
+    @Override protected void onDestroy(){
+        releaseCamera();
+        io.shutdown();
+        if(web!=null){web.removeJavascriptInterface("BridgeNative");web.destroy();web=null;}
+        super.onDestroy();
+    }
+}
