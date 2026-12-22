@@ -43,7 +43,7 @@
 
 ## 配对与界面
 
-启用 --ui 时本机输出带私有片段的控制台 URL。HTTP POST /rpc 的 Host、Origin 和 X-Bridge 必须匹配当前服务实例。专用请求为 about、devices、pair_start、pair_check、pair_confirm、pair_cancel。普通操作仅开放明确的白名单。手机只经 Iroh 接入，增加两个只接受 op 和 token 的握手请求 pair_claim 和 pair_poll。详见[客户端](components/clients.md)。
+启用 --ui 时本机输出带私有片段的控制台 URL。HTTP POST /rpc 的 Host、Origin 和 X-Bridge 必须匹配当前服务实例。专用请求为 about、devices、pair_start、pair_check、pair_confirm、pair_cancel。about.network 可取 off、direct、relay、forward。forward 沿用 v1 直连票据，只携带外部 UDP 地址和原有主机公钥，身份与授权规则不变。普通操作仅开放明确的白名单。手机只经 Iroh 接入，增加两个只接受 op 和 token 的握手请求 pair_claim 和 pair_poll。详见[客户端](components/clients.md)。
 
 watch 校验 since 为 64 位十六进制串。对完整 history 计算摘要，包括模型、工具和停止原因。用返回的 cursor 请求下一次，别传嵌套 snapshot.revision。断线重新获取，无持久化事件回放。受管 ACP 另提供 current_model。
 

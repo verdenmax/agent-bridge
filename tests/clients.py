@@ -122,17 +122,80 @@ async def protocol(b, link):
         print("PASS UI01 PAIR05 PAIR06 LIVE01 LIVE02")
 
 
-async def main(experiment=protocol):
+class Forward(asyncio.DatagramProtocol):
+    """A single synthetic phone. Forward only to the isolated daemon's UDP port."""
+    upstream = None
+    client = None
+
+    def connection_made(self, transport):
+        self.transport = transport
+        self.address = "127.0.0.1:" + str(transport.get_extra_info("sockname")[1])
+
+    def datagram_received(self, data, address):
+        if address == self.upstream:
+            self.transport.sendto(data, self.client)
+        elif self.upstream and address[0] == "127.0.0.1":
+            self.client = address
+            self.transport.sendto(data, self.upstream)
+
+
+async def forwarded(b, link, root):
+    host = await b.call("address")
+    ip = next(a["Ip"] for a in host["addrs"] if "Ip" in a and ":" in a["Ip"] and "[" not in a["Ip"])
+    root.upstream = ("127.0.0.1", int(ip.rsplit(":",1)[1]))
+    url, secret = link.split("#")
+    async with aiohttp.ClientSession(headers={"X-Bridge":secret, "Origin":url[:-1]}) as http:
+        async def local(op, **fields):
+            async with http.post(url+"rpc", json=dict(op=op, **fields)) as reply:
+                result = await reply.json()
+                assert result["ok"], op
+                return result["data"]
+
+        assert (await local("about"))["network"] == "forward"
+        key = (await local("new"))["session"]
+        phone = Phone()
+        q = await local("pair_start", session=key)
+        phone.target = decode(q)
+        token = phone.target.pop("token")
+        assert phone.target == {"v":1, "relay":False, "to":{"id":host["id"], "addrs":[{"Ip":root.address}]}}
+        code = (await phone.call("pair_claim", token=token))["code"]
+        claim = await local("pair_check", token=token)
+        assert root.client and code == claim["code"]
+        await phone.call("list", error="DENIED")
+        await local("pair_confirm",token=token,peer=claim["peer"],session=key,write=False,interrupt=False,seconds=60)
+        assert (await phone.call("pair_poll",token=token))["approved"]
+        assert (await phone.call("list"))[0]["session"]==key
+        await phone.call("send",session=key,text="NO",id="no",error="DENIED")
+        await local("revoke",peer=claim["peer"])
+        await phone.call("list",error="DENIED")
+        await b.call("close",key)
+        print("PASS NET02")
+
+
+async def main(experiment=protocol, forward=None):
     with tempfile.TemporaryDirectory(dir=os.environ.get("LAB_TMPDIR","/tmp")) as tmp:
         root = Path(tmp)
         env = dict(HOME=tmp, PATH=tmp+":"+os.environ["PATH"], TMPDIR=tmp, USER="lab")
         (root/"agy").symlink_to(ROOT/"tests/acp_stub.py")
+        if forward:
+            env["BRIDGE_FORWARD_ADDR"] = forward.address
         async with Bridge(env,root,root/"svc",("--network","direct"), ("--ui",)) as b:
             # --ui is a serve option. The bridge fixture appends it after the subcommand.
             link = (await asyncio.wait_for(b.daemon.stderr.readline(), 5)).decode().strip()
             assert link.startswith("Open http://127.0.0.1:")
-            await experiment(b, link.split(" ",1)[1])
+            args = (forward,) if forward else ()
+            await experiment(b, link.split(" ",1)[1], *args)
+
+
+async def check_routes():
+    await main()
+    transport, forward = await asyncio.get_running_loop().create_datagram_endpoint(
+        Forward, local_addr=("127.0.0.1", 0))
+    try:
+        await main(forwarded, forward)
+    finally:
+        transport.close()
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    asyncio.run(check_routes())

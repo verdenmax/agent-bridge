@@ -256,7 +256,7 @@ $("new").onclick=$("create").onclick=async()=>{
   $("new").disabled=$("create").disabled=true;
   try{
     const r=await rpc("new");await refresh();select(r);
-  }catch(e){banner("无法新建 Antigravity 会话 · "+failure(e));}
+  }catch(e){banner(e.message==="AUTH_REQUIRED"?"新建 Antigravity 会话需要先在电脑上登录该引擎。连接已有 Codex 或 Claude Code 会话请点「配对手机」。":"无法新建 Antigravity 会话 · "+failure(e));}
   finally{$("new").disabled=$("create").disabled=false;}
 };
 function resize(){
@@ -346,8 +346,9 @@ $("pair").onclick=async()=>{
     for(let i=0;i<q.bits.length;i++)if(q.bits[i]==="1")ctx.fillRect((i%q.size+4)*5,(Math.floor(i/q.size)+4)*5,5,5);
     const info=el("p",null,"center");
     const copy=button("复制配对信息","quiet wide",async()=>{await navigator.clipboard.writeText(json(q.ticket));copy.textContent="已复制，请勿转发";});
-    modal("配对手机",el("p",label+" · #"+short(session)+" · "+(q.ticket.relay?"允许中继":"直连模式")),
-      canvas,el("p","打开手机上的 Agent Bridge，扫描此二维码。","center"),info,copy);
+    canvas.style.width="min(100%,"+n*Math.max(3,Math.floor(334/n))+"px)";
+    modal("配对手机",el("p",label+" · #"+short(session)+" · "+(about.network==="forward"?"自有服务器转发 · 可跨网络":q.ticket.relay?"允许公共中继":"直连 · 请连接同一局域网")),
+      canvas,el("p","用手机 Agent Bridge 的「扫码配对」扫描。识别失败时可粘贴下方配对信息。","center"),info,copy);
     const end=Date.now()+q.ttl*1000;
     while(ticket===q){
       const sec=Math.ceil((end-Date.now())/1000);
@@ -424,7 +425,7 @@ async function boot(){
     $("shell").hidden=false;
     try{
       about=await rpc("about");$("project").textContent=about.project;
-      $("mode").textContent=({direct:"主机在线 · 直连",relay:"主机在线 · 允许中继",off:"仅本机"})[about.network];
+      $("mode").textContent=({direct:"局域网直连",forward:"自有服务器转发",relay:"跨网模式 · 允许中继",off:"仅本机"})[about.network];
       devices();enter();
     }catch(e){banner(failure(e));}
   }

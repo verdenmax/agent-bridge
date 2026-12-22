@@ -47,16 +47,16 @@ python3 ci/admission.py --report /tmp/agent-bridge-result.json
 | claude、claude-tool、claude-refuse、claude-legacy、claude-redirect、claude-native | 16 | 原版终端、真实收件箱、模拟 Messages、回显 MCP、拒收和旧版 |
 | claude-sdk | 2 | 真实 SDK 恢复历史、两个进程独立切模型与中断、原草稿保留 |
 | claude-background、claude-migrate | 6 | 后台会话与两个真实 attach 终端、原生迁移、Iroh 写入及隔离 |
-| clients | 5 | 真实手机通信库和主机、二维码解码、越权、撤权与活动订阅 |
+| clients | 6 | 真实手机通信库和主机、二维码、专用 UDP 转发、越权、撤权与活动订阅 |
 | screens | 4 | Chromium 双视窗、确认、发言和工具、切模型、重新连接、中断与撤权 |
 | phone-cli | 1 | 真实 Claude 前台、独立手机端密钥、扫码、协作收件、断开与原有草稿 |
-| 合计 | 102 | 另外执行类型检查、格式、Clippy 与文档完整性检查 |
+| 合计 | 103 | 另外执行类型检查、格式、Clippy 与文档完整性检查 |
 
 AG09 至 AG11 单独运行 `python3 tests/shared.py`，见[共享终端验证边界](components/antigravity.md)。
 
-[移动端工作流](../.github/workflows/mobile.yml) 另有两项安装后的 Android 13 模拟器检查，见 [Android 入口](../ci/android_ui.sh) 和[真实终端断言](../tests/android_ui.py)。分别验证 Codex 和 Claude Code 已启动时，机主界面配对、消息与回复、撤权清屏和原草稿提交，Codex 还覆盖模型切换。双架构打包、签名、资源、JNI 导出及 macOS 的 iPhone 无签名构建也在移动端工作流执行。移动端任务单独报告，不计入桌面 102 项。复现见 [移动端](../mobile/README.md)。使用 `python3 tests/phone_cli.py` 复现 LIVE03，确保真实终端先启动、机主手机后加入，服务退出后原输入框仍能提交。
+[移动端工作流](../.github/workflows/mobile.yml) 另有两项安装后的 Android 13 模拟器检查，见 [Android 入口](../ci/android_ui.sh) 和[真实终端断言](../tests/android_ui.py)。分别验证 Codex 和 Claude Code 已启动时，机主界面配对、消息与回复、撤权清屏和原草稿提交，Codex 还覆盖模型切换。双架构打包、签名、资源、JNI 导出及 macOS 的 iPhone 无签名构建也在移动端工作流执行。移动端任务单独报告，不计入桌面 103 项。复现见 [移动端](../mobile/README.md)。使用 `python3 tests/phone_cli.py` 复现 LIVE03，确保真实终端先启动、机主手机后加入，服务退出后原输入框仍能提交。
 
-使用 `python3 tests/clients.py` 与 `python3 tests/screens.py` 单独检查机主配对和浏览器双端。二维码由像素解码。测试的手机端采用与应用共用的 HTML、JS 和 Rust 代码，原生相机、存储和 WebView 桥由测试替身提供，模型和工具来自隔离 ACP 夹具。禁止在日志中输出真实控制台 URL、配对内容或密钥。
+使用 `python3 tests/clients.py` 与 `python3 tests/screens.py` 单独检查机主配对和浏览器双端。二维码由像素解码。NET02 使用回环 UDP 转发器，断言票据只有指定入口且不启用公共中继。核对两端数字，验证授权前拒绝、只读限制和撤权。该测试不依赖外部部署，不能代替真实移动网络验证。测试的手机端采用与应用共用的 HTML、JS 和 Rust 代码，原生相机、存储和 WebView 桥由测试替身提供，模型和工具来自隔离 ACP 夹具。禁止在日志中输出真实控制台 URL、配对内容或密钥。
 
 用 `python3 tests/claude_background.py` 复现 BG01 至 BG04。先启动普通终端、独立后台任务与第一端，再启动 Bridge。覆盖普通前台和过期绑定拒绝、只向后台目标投递、第二端选模型影响第一端、共享草稿、Esc 停止与第二端脱离。附加 `--migrate` 复现 BG05 和 BG06。主动执行 /bg 后须重新授权，随后验证新目标上忙时改方向的实际请求。两个场景均在独立配置目录创建、关闭自己的临时后台服务。
 

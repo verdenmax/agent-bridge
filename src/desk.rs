@@ -101,6 +101,7 @@ struct Console {
     project: String,
     endpoint: Option<Endpoint>,
     relay: bool,
+    forward: Option<std::net::SocketAddr>,
     authority: String,
     secret: String,
 }
@@ -109,7 +110,7 @@ impl Console {
         let body = match v["op"].as_str() {
             Some("about") => {
                 return Ok(json!({"project":self.project,
-                "network":if self.relay {"relay"} else if self.endpoint.is_some() {"direct"} else {"off"}}));
+                "network":if self.forward.is_some() {"forward"} else if self.relay {"relay"} else if self.endpoint.is_some() {"direct"} else {"off"}}));
             }
             Some("devices") => return self.host.db.devices().await,
             Some("pair_start") => {
@@ -121,8 +122,12 @@ impl Console {
                         .is_some_and(|rows| rows.iter().any(|r| r["session"] == session)),
                     "STALE_BINDING"
                 );
+                let to = match self.forward {
+                    Some(addr) => iroh::EndpointAddr::new(ep.id()).with_ip_addr(addr),
+                    None => ep.addr(),
+                };
                 let token = self.pairing.issue(session.into()).await;
-                let ticket = json!({"v":1,"to":ep.addr(),"relay":self.relay,"token":token});
+                let ticket = json!({"v":1,"to":to,"relay":self.relay,"token":token});
                 let qr = QrCode::new(serde_json::to_vec(&ticket)?)?;
                 let bits: String = qr
                     .to_colors()
@@ -217,6 +222,20 @@ pub async fn start(
     endpoint: Option<Endpoint>,
     relay: bool,
 ) -> Result<String> {
+    let forward = std::env::var_os("BRIDGE_FORWARD_ADDR")
+        .map(|raw| {
+            ensure!(endpoint.is_some() && !relay, "FORWARD_REQUIRES_DIRECT");
+            let addr = raw
+                .to_str()
+                .and_then(|s| s.parse::<std::net::SocketAddr>().ok())
+                .context("BAD_FORWARD_ADDRESS")?;
+            ensure!(
+                addr.port() != 0 && !addr.ip().is_unspecified() && !addr.ip().is_multicast(),
+                "BAD_FORWARD_ADDRESS"
+            );
+            Ok::<_, anyhow::Error>(addr)
+        })
+        .transpose()?;
     let socket = TcpListener::bind(("127.0.0.1", 0)).await?;
     let authority = socket.local_addr()?.to_string();
     let secret = Uuid::new_v4().simple().to_string();
@@ -227,6 +246,7 @@ pub async fn start(
         project,
         endpoint,
         relay,
+        forward,
         authority,
         secret,
     });

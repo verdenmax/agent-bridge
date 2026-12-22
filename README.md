@@ -22,6 +22,8 @@ Linux、macOS 和 Windows（WSL2）上的编程会话桥接服务。保持原版
 
 打开终端输出的本机私有链接。选中会话，点击「配对手机」。使用 [Agent Bridge 手机 App](mobile/README.md) 扫码，核对两端的六位数，在电脑上确认时长与权限。默认只读，需要手机发言时勾选「允许发送消息」。中断或改方向要单独勾选。点击「已配对设备」撤销。一个手机身份同一时间只授权一个会话。主机与原 CLI 需要保持运行。详见[双端实现与边界](docs/components/clients.md)。
 
+有自建双向 UDP 转发入口时，参见[配对地址配置](docs/components/clients.md)。手机连接已有 Codex 或 Claude Code 时，选中它并点「配对手机」。左侧的「+ Antigravity」只用于新建该引擎的会话，需要先登录该引擎。
+
 ## 本机运行
 
 在 Linux x86-64 使用 Rust 1.96.0。保持已有 CLI 在原终端运行，另开一个终端在**本仓库**构建并启动服务，将 PROJECT 指向已有 CLI 的实际工作目录。
