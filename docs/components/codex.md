@@ -1,0 +1,23 @@
+# L2 · Codex 共享服务
+
+[系统](../architecture.md) · [源文件](../../src/engine/codex.rs) · [模型与工具](../flows/model-tool.md) · [真实终端测试](../../tests/codex.py)
+
+## 适配器的承诺
+
+连接原终端已加载的线程。一次访问建立短生命周期的第二个客户端。桥接退出只断开自己的连接。用户原先的共享服务和草稿归原终端管理。独立运行且没有共享服务的终端目前无法加入。
+
+| 阶段 | 源码入口 | 判断和副作用 |
+|---|---|---|
+| 建连 | Client::open | Unix socket 核对 UID，取进程身份。WebSocket 初始化后识别已验证版本。其他版本只提供历史路径 |
+| 发现 | list、user_thread | 驻留 ID 与按工作目录获取的列表相交。保留 cli 来源，或同时满足 vscode 来源和 codex-tui 发起者的记录 |
+| 读取 | run、history | 按绑定重查驻留实例、thread/read 返回的身份和工作目录，再转换消息与工具 |
+| 加入 | run | 写前再次查驻留，thread/resume 后复核原线程 ID、目录与活动轮次。上游状态仍可能在检查后改变 |
+| 派发 | Client::call | 空闲用 turn/start，忙时用带 expectedTurnId 的 turn/steer。回执中的轮次证明受理，执行结果另查 |
+
+## 最容易误改的三个位置
+
+- 不要把仅存在于 thread/list 的历史线程当成活动目标。更新来源筛选需验证 CLI 与非交互任务都按预期筛选。
+- 不要在忙时悄悄将 send 改成 steer。旧轮次的追问一旦被下一轮接收，用户意图就改变了。
+- 模型来自目标提供商的 model/list。在 turn/start 指定后，还会影响电脑后续轮次。未知模型、轮次过期和网络中断分别处理，参考 [发言链路](../flows/send.md)。
+
+修改版本时更新 [完整发行包](../../ci/bootstrap.sh) 和 [版本准入说明](../testing.md)。真实 CLI 测试先在原终端保留草稿，桥接发送后再回到原终端提交。工具测试还检查 MCP 返回的调用 ID 与实际次数。

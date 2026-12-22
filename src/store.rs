@@ -1,3 +1,4 @@
+//! Guide: docs/components/runtime.md
 //! One SQLite writer. The committed dispatch record is the revocation boundary.
 //! No DB transaction spans engine/network I/O. No user messages are persisted here.
 use crate::wire::*;

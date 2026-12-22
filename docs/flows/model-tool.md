@@ -1,0 +1,30 @@
+# L3 · 模型选择与工具展示
+
+[命令契约](../protocol.md) · [入口与视图](../components/edge.md) · [测试指南](../testing.md)
+
+## 从用户操作到实际模型
+
+以同一项“随消息选模型”能力为例，沿动作、下发、实际效果和下一轮四个位置核对。面向用户的客户端只显示引擎与设备共同允许的动作。
+
+| 通道 | 用户可选范围 | 下发点 | 必须验证的证据 |
+|---|---|---|---|
+| [Codex](../components/codex.md) | 空闲时当前提供商的模型目录 | turn/start 携带 model | 回环模型收到的本轮模型与 PC 下一轮模型都发生变化。忙时不能借 steer 改模型 |
+| [Claude Code](../components/claude.md) | peer 没有模型控制权 | Host 拒绝携带 model 的 peer 发言 | 界面不提供该动作。强行提交也应拒绝，不能把无效选项静默丢掉 |
+| [Antigravity](../components/antigravity.md) | 受管会话返回的 availableModels | 先等待 session/set_model，再发送 session/prompt | 用夹具核对实际使用的模型，错误选项不得进入 prompt。真实登录后效果尚待验证 |
+
+模型请求的同一 ID 换一个模型属于不同意图。不要先无模型发送再补设模型。若设置后断线，先读状态和当前模型，再由用户决定下一步。
+
+## 从工具事件到展示
+
+1. 三个引擎各自解析原生事件。Codex 读 turn item，Claude 关联 tool_use 与 tool_result，ACP 关联 tool_call 与 tool_call_update。
+2. [wire::tool 和 push](../../src/wire.rs) 在当前视图内按工具 ID 合并。结果先到时可补齐名称。重复的开始事件不能让已经完成的工具回到运行中。缺失 ID 时显示 unknown。
+3. 客户端只接收摘要。文本清理控制字符并限制为 4096 个字符，普通快照最多 128 项。原始参数、输出和授权操作不通过工具摘要传播。对话正文仍可能包含工具回显。
+4. 显示 done 只能证明观察到了完成事件。验证实际调用还要记录执行次数、输入和模型收到的结果。不能把展示完成当作授权证据。
+
+## 改工具时的最小回归
+
+- [归并单测](../../src/acceptance.rs) 验证乱序、重复、无 ID、截断与 revision。
+- [回显 MCP](../../tests/echo_mcp.py) 被 [Codex](../../tests/codex.py) 和 [Claude](../../tests/claude.py) 两个交互式终端调用。核对 PING 只出现一次，模型请求收到匹配的返回值。
+- [ACP 黑盒](../../tests/desktop.py) 核对其他会话的更新、敏感输出和权限请求均没有被当作普通可见结果或默认批准。
+
+如果增加跨轮的持久事件流，应先定义工具 ID 的作用域、代次与删除策略。目前同一快照中重复的工具 ID 会被视为同一次调用。

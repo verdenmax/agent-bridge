@@ -2,6 +2,10 @@
 
 [修改影响表](impact.md) · [必测集合](../ci/cases.txt) · [工作流](../.github/workflows/admission.yml)
 
+## 开发前的影响查询
+
+在仓库根目录运行 `python3 ci/check_docs.py --impact src/engine/agy.rs`。该模式只读取文件，无需构建。完整文档检查会额外验证从 AGENTS.md 可达的文档、源文件上的 Guide 路径、依赖、准入编号和编译产物的命令清单。文档检查发现没有映射的模块时，请补充关联文件与真实测试，避免空占位。
+
 ## 最短开发循环
 
 Rust 1.96.0，Linux x86-64，Python 3.11 以上。使用普通用户运行。对于非默认 target 目录，将 BRIDGE_BIN 指向编译出来的 agent-bridge 可执行文件。首次拉取 Cargo 依赖需要联网。运行测试时不要传入生产配置。

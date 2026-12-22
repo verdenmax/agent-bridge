@@ -1,3 +1,4 @@
+//! Guide: docs/components/edge.md
 use crate::{host::Host, reply, wire::*};
 use anyhow::{Result, ensure};
 use iroh::{Endpoint, EndpointAddr, SecretKey, endpoint::presets};

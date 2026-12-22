@@ -1,3 +1,4 @@
+//! Guide: docs/components/codex.md
 //! A short-lived second client of an *already loaded* thread. Never starts a daemon.
 use super::*;
 use futures_util::{SinkExt, StreamExt};

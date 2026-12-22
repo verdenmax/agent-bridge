@@ -1,3 +1,4 @@
+//! Guide: docs/architecture.md
 use crate::wire::*;
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;

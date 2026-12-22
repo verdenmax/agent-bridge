@@ -1,3 +1,4 @@
+//! Guide: docs/components/antigravity.md
 //! One managed ACP subprocess per conversation. No attempt to hijack a terminal's stdin.
 use super::*;
 use std::{process::Stdio, sync::Arc};

@@ -1,3 +1,4 @@
+//! Guide: docs/components/edge.md
 //! The wire only accepts business operations. Native paths/roles/RPC are never supplied by peers.
 use anyhow::{Result, ensure};
 use clap::Subcommand;

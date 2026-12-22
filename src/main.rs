@@ -1,3 +1,4 @@
+//! Guide: docs/components/edge.md
 mod engine;
 mod host;
 mod net;

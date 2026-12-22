@@ -1,3 +1,4 @@
+//! Guide: docs/components/claude.md
 //! Linux Claude Code inbox v1. Same-UID peer messages only. No terminal writes.
 use super::*;
 use std::{

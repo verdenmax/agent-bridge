@@ -1,6 +1,6 @@
 # 电脑端运行架构
 
-[修改影响表](impact.md) · [接口契约](protocol.md) · [权限](security.md) · [准入](testing.md)
+[分层索引](README.md) · [修改影响表](impact.md) · [接口契约](protocol.md) · [权限](security.md) · [准入](testing.md)
 
 ## 进程和所有权
 
@@ -37,6 +37,8 @@ flowchart TD
 
 ## 一次远端发送的完整路径
 
+可按 [入口与身份](components/edge.md) → [调度与账本](components/runtime.md) → [断线恢复表](flows/send.md) 查看实现约束。
+
 1. Iroh 完成握手，服务从连接取得 Endpoint ID。仅接受 ALPN `agent-bridge/1`。本机入口另查 Unix 对端 UID。调用者不能提供自己的角色。
 2. `wire::decode` 做字段检查，`Host::handle` 验证输入，`Store::access` 返回当前设备授权。先按意图和目标校验，之后才允许查询结果、入队或读取引擎。
 3. `Host::submit` 查同设备的旧命令。新请求排入对应运行绑定的队列，每队 32 个等待位，最多 256 个队列。闲置 120 秒回收。模型运行期间可以查询状态或处理另一会话。
@@ -48,17 +50,17 @@ flowchart TD
 
 ## 适配器边界
 
-### Codex
+### [Codex](components/codex.md)
 
 只连接 `$CODEX_HOME/app-server-control/app-server-control.sock`。Unix 对端用户、PID、启动时刻、本次系统启动 ID 与原生 thread ID 形成绑定。分页取已驻留集合，与项目内交互线程求交。实测原版 TUI 的 source 可能是 vscode，需结合 originator=codex-tui。历史通过 thread/read，发言前再次验证驻留和 thread/resume 返回的身份。忙时追加带 expectedTurnId。新消息选模型前读取目标提供商的目录。连接是短生命周期，关闭本客户端不会调用 daemon stop。存在原生状态在校验后变化的竞态。
 
-### Claude Code
+### [Claude Code](components/claude.md)
 
 读取指定配置目录的 sessions 登记，核对交互类型、工作目录、启动时刻、UUID 和收件箱进程。写路径仅支持已验证的 Linux peer v1。用随机消息 ID 与会话内 origin.msg_id 关联。peer 消息可能有 isMeta 标记，因此先识别 peer，再过滤其他内部记录。明确拒收不会切换到备用路径。
 
 历史按 UUID 在 projects 下寻找唯一记录，读取最后 4 MiB 且只解析完整行。半行和解析缺口用 partial 提示。每次按需重读，不持续追踪旧文件描述符。超大历史早期消息可能超出对账窗口。
 
-### Antigravity
+### [Antigravity](components/antigravity.md)
 
 本机显式启动 `agy acp --disable-telemetry`，使用 JSON-RPC 行协议。每个会话一个受管子进程，协议读循环与控制请求并发。帧缓冲需要跨 select 取消保留。握手成功与登录可用分别验证。session/new、session/resume、session/set_model、session/prompt、session/cancel 和 session/update 由此处理。支持模型以服务端返回的 availableModels 为准。收到权限请求返回 cancelled。协议错误或进程退出时，历史仍可读，未完轮次标 unknown。
 

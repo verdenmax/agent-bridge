@@ -2,7 +2,7 @@
 
 Linux 电脑上的编程会话桥接服务。保持原版终端可用，在另一台受信设备上查看和继续工作。当前提供 Rust 守护进程与命令行客户端。
 
-**准备修改代码？** 先读 [AGENTS.md](AGENTS.md) 和[修改影响表](docs/impact.md)。[核心概念](docs/key-concepts.md)解释为什么这样做，[运行架构](docs/architecture.md)说明各层如何协作，[接口契约](docs/protocol.md)定义状态和命令，[权限边界](docs/security.md)列出远端可做的事，[测试指南](docs/testing.md)给出复现命令。
+**准备修改代码？** 先读 [AGENTS.md](AGENTS.md)、[分层文档索引](docs/README.md)和[修改影响表](docs/impact.md)。[核心概念](docs/key-concepts.md)解释为什么这样做，[运行架构](docs/architecture.md)说明各层如何协作，[接口契约](docs/protocol.md)定义状态和命令，[权限边界](docs/security.md)列出远端可做的事，[测试指南](docs/testing.md)给出复现命令。
 
 | 引擎 | 接入方式 | 可用范围 |
 |---|---|---|

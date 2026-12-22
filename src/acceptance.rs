@@ -1,3 +1,4 @@
+//! Guide: docs/testing.md
 //! Shared invariants, against the actual daemon modules.
 use crate::{
     store::{Access, Store},

@@ -2,10 +2,12 @@
 
 这份文件适用于整个仓库。目标是让另一台设备接续用户电脑上的编程会话，保持原 CLI 可用，并且只授予明确选中的会话和操作。
 
+**先看[分层文档索引](docs/README.md)**。L0 是产品问题，L1 是系统约束，L2 是组件责任，L3 是跨层操作，L4 是代码与测试。按任务只读相关路径。每个 Rust 文件顶部的 Guide 指向相应说明。
+
 ## 开工前先定位影响面
 
 1. 阅读 [项目最初的约定](docs/key-concepts.md)，辨认本次操作属于已有进程还是受管进程。
-2. 在 [修改影响表](docs/impact.md) 找本次会改的文件，沿同行的调用方、数据来源和消费方核对。改跨层行为时同时查看 [运行架构](docs/architecture.md)、[接口与状态](docs/protocol.md) 和 [授权边界](docs/security.md) 对应章节。
+2. 运行 `python3 ci/check_docs.py --impact src/host.rs`，替换为本次涉及的一个或多个文件，查看直接关联、反向引用和最小回归范围。在 [修改影响表](docs/impact.md) 找本次会改的文件，沿同行的调用方、数据来源和消费方核对。改跨层行为时同时查看 [运行架构](docs/architecture.md)、[接口与状态](docs/protocol.md) 和 [授权边界](docs/security.md) 对应章节。
 3. 用 [测试指南](docs/testing.md) 和 [CI 必测清单](ci/cases.txt) 找最小回归用例。先复现再修复。新功能同时考虑成功、拒绝、断线、重复和其他引擎。修改契约时同步修改文档与测试。
 
 ## 以下约束会跨文件生效
@@ -17,5 +19,7 @@
 - 保持业务验收统一。协议差异归适配器。测试不可因探测到能力消失而跳过，也不可把夹具当作真实云推理、真机或公网证据。
 
 ## 完成变更
+
+新模块在文件开头用 `//! Guide: docs/…md` 指向具体说明，同时增加影响表记录。行为变化时更新最近一层的事实，再向上核对产品与系统约束，向下核对协议、反例与 CI。只改变实现细节时不重复改写上层文档。
 
 运行 `cargo fmt --all -- --check`、`cargo clippy --locked --all-targets -- -D warnings`、`cargo build --locked`、`python3 ci/check_docs.py` 和对应准入层。完整命令见测试指南。按可验证的功能分批提交，提交前看 `git diff --cached --check`。交接说明行为变动、已运行的测试和仍未验证的部分。

@@ -1,3 +1,4 @@
+//! Guide: docs/components/runtime.md
 use crate::{
     engine::{Config, Info, agy, claude, codex},
     store::{Access, Store},
