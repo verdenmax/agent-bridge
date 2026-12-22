@@ -7,7 +7,7 @@
 | 入口 | 函数和输入 | 信任依据 | 能决定的事 |
 |---|---|---|---|
 | [本机服务](../../src/main.rs) | `serve` 读 owner.sock 的一行 JSON | 私有目录与 Unix 对端 UID | 直接处理 address 和 shutdown。action 进入本机控制台的 Actions，其余经 Host |
-| [网络服务](../../src/net.rs) | `listen` 读一个双向流至 FIN | 握手得到的 remote_id | 仅转交 Host，身份字段不能由请求覆盖 |
+| [网络服务](../../src/net.rs) | `listen` 逐流读至 FIN，每连接最多 10 条并发流，服务最多 32 条连接和 64 个在途请求 | 握手得到的 remote_id | 仅转交 Host，身份字段不能由请求覆盖 |
 | 本机 Claude 后台加入 | `claude-join` 在本地客户端解析，复核进程后替换自身 | 本机 TTY 与已验证后台目标 | 不入 Op，不开放给 Unix 或网络请求 |
 | [公共操作](../../src/wire.rs) | `decode` 和 `Op::validate` | 枚举、字段和长度 | 校验语法。是否授权由 [调度与账本](runtime.md) 决定 |
 

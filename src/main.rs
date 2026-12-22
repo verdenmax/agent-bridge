@@ -106,6 +106,7 @@ fn secure_dir(dir: &Path) -> Result<()> {
 }
 fn reply(v: Result<Value>, local: bool) -> Result<Vec<u8>> {
     let mut data = serde_json::to_vec(&match v {
+        Ok(data) if !local => json!({"ok":true,"data":data,"multiplex":true}),
         Ok(data) => json!({"ok":true,"data":data}),
         Err(e) => {
             let err = e.to_string();

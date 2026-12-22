@@ -32,4 +32,4 @@
 
 ## 已有会话的可选操作
 
-已认证版本通过 model/list 返回模型与各自的 supportedReasoningEfforts。空闲时可用 thread/name/set、thread/compact/start 和 review/start。review 限当前未提交变更和 inline 返回。观察已有 CLI 权限与问题时建立单独的限时连接，见[用户决策](tasks.md)。该订阅可能在有效期内让线程保持驻留，退出前可手动结束。普通历史查询不创建订阅。新建受管任务使用独立 stdio 连接，禁止将其当作已有共享 CLI 的写入替代。
+已认证版本通过 model/list 返回模型与各自的 supportedReasoningEfforts。空闲时可用 thread/name/set、thread/compact/start 和 review/start。review 限当前未提交变更和 inline 返回。观察已有 CLI 权限与问题时显式订阅，共用实时输出连接，直至授权变化、手动停止或原生断线，见[用户决策](tasks.md)。该订阅可能在有效期内让线程保持驻留，退出前可手动结束。普通历史查询不创建订阅。新建受管任务使用独立 stdio 连接，禁止将其当作已有共享 CLI 的写入替代。

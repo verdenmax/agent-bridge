@@ -47,10 +47,10 @@ python3 ci/admission.py --report /tmp/agent-bridge-result.json
 | claude、claude-tool、claude-refuse、claude-legacy、claude-redirect、claude-native | 17 | 原版终端、真实收件箱、模拟 Messages、回显 MCP、拒收和旧版 |
 | claude-sdk | 2 | 真实 SDK 恢复历史、两个进程独立切模型与中断、原草稿保留 |
 | claude-background、claude-migrate | 6 | 后台会话与两个真实 attach 终端、原生迁移、Iroh 写入及隔离 |
-| clients | 6 | 真实手机通信库和主机、二维码、专用 UDP 转发、越权、撤权与活动订阅 |
+| clients | 7 | 真实手机通信库和主机、二维码、专用 UDP 转发、越权、撤权与活动订阅 |
 | screens | 7 | Chromium 双视窗、确认、发言和工具、切模型、重新连接、中断与撤权 |
 | phone-cli | 1 | 真实 Claude 前台、独立手机端密钥、扫码、协作收件、断开与原有草稿 |
-| 合计 | 133 | 另外执行类型检查、格式、Clippy 与文档完整性检查 |
+| 合计 | 134 | 另外执行类型检查、格式、Clippy 与文档完整性检查 |
 
 AG09 至 AG11 单独运行 `python3 tests/shared.py`，见[共享终端验证边界](components/antigravity.md)。
 

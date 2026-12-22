@@ -4,7 +4,7 @@
 
 ## 传输
 
-本机 Unix socket 每条连接发送一行 UTF-8 JSON，以换行结尾，最多 64 KiB。Iroh 在 `agent-bridge/1` 上每条连接使用一个双向流，用 FIN 结束请求。远端身份只取握手公钥。响应为 JSON，含末尾换行，最大 4 MiB。示例中的 session 是 list 返回的不透明标识。
+本机 Unix socket 每条连接发送一行 UTF-8 JSON，以换行结尾，最多 64 KiB。Iroh 在 `agent-bridge/1` 上每条请求使用一个双向流，成功响应的 multiplex 为 true 时可以在原连接上新开流，用 FIN 结束请求。远端身份只取握手公钥。响应为 JSON，含末尾换行，最大 4 MiB。示例中的 session 是 list 返回的不透明标识。
 
 ```json
 {"op":"send","session":"codex-EXAMPLE","text":"补一个空输入测试","id":"client-0001","model":"gpt-5.5"}

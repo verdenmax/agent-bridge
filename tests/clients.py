@@ -103,6 +103,8 @@ async def protocol(b, link):
         start = await phone.call("watch", session=key)
         waiting = asyncio.create_task(phone.call("watch", session=key, since=start["cursor"]))
         await asyncio.sleep(.2)
+        during=await asyncio.to_thread(phone.native,dict(action="rpc",target=phone.target,body=dict(op="list")))
+        assert during.get("reused") and during["ok"] and not waiting.done(),during
         await local("send", session=key, id="owner1", text="from desktop")
         update = await asyncio.wait_for(waiting, 10)
         assert "from desktop" in str(update["snapshot"]) and update["cursor"] != start["cursor"]
@@ -119,7 +121,7 @@ async def protocol(b, link):
         await phone.call("history",session=key,error="DENIED")
         await b.call("close",key)
         await b.call("close",other)
-        print("PASS UI01 PAIR05 PAIR06 LIVE01 LIVE02")
+        print("PASS UI01 PAIR05 PAIR06 LIVE01 LIVE02 NET03")
 
 
 class Forward(asyncio.DatagramProtocol):

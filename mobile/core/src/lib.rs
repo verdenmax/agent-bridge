@@ -12,6 +12,13 @@ use std::{
 use tokio::{runtime::Runtime, sync::Mutex, time::timeout};
 
 const ALPN: &[u8] = b"agent-bridge/1";
+// A host opts in with its first successful reply. Old hosts serve one stream per connection.
+struct Shared {
+    local: iroh::EndpointId,
+    target: Value,
+    conn: iroh::endpoint::Connection,
+}
+static SHARED: Mutex<Option<Shared>> = Mutex::const_new(None);
 static RT: OnceLock<Runtime> = OnceLock::new();
 static ENDPOINT: Mutex<Option<(bool, Endpoint)>> = Mutex::const_new(None);
 async fn endpoint(key: SecretKey, relay: bool) -> Result<Endpoint> {
@@ -38,6 +45,7 @@ async fn call(key: SecretKey, raw: &[u8]) -> Result<Value> {
         return Ok(json!({"ok":true,"data":key.public().to_string()}));
     }
     if req["action"] == "disconnect" {
+        SHARED.lock().await.take();
         if let Some((_, ep)) = ENDPOINT.lock().await.take() {
             ep.close().await;
         }
@@ -93,13 +101,40 @@ async fn call(key: SecretKey, raw: &[u8]) -> Result<Value> {
     let data = serde_json::to_vec(body)?;
     ensure!(data.len() <= 64 * 1024, "BAD_FRAME");
     let ep = endpoint(key, relay).await?;
-    let conn = timeout(Duration::from_secs(12), ep.connect(addr, ALPN)).await??;
+    let shared = SHARED
+        .lock()
+        .await
+        .as_ref()
+        .filter(|s| s.local == ep.id() && &s.target == target && s.conn.close_reason().is_none())
+        .map(|s| s.conn.clone());
+    let reused = shared.is_some();
+    let conn = match shared {
+        Some(c) => c,
+        None => timeout(Duration::from_secs(12), ep.connect(addr, ALPN)).await??,
+    };
     let (mut send, mut recv) = conn.open_bi().await?;
     send.write_all(&data).await?;
     send.finish()?;
     let reply = recv.read_to_end(4 * 1024 * 1024).await?;
-    conn.close(0u32.into(), b"done");
-    Ok(serde_json::from_slice(&reply)?)
+    let mut result: Value = serde_json::from_slice(&reply)?;
+    if !reused {
+        if result["multiplex"] == true && result["ok"] == true {
+            let mut pool = SHARED.lock().await;
+            if !pool.as_ref().is_some_and(|s| {
+                s.local == ep.id() && &s.target == target && s.conn.close_reason().is_none()
+            }) {
+                *pool = Some(Shared {
+                    local: ep.id(),
+                    target: target.clone(),
+                    conn,
+                });
+            }
+        } else {
+            conn.close(0u32.into(), b"done");
+        }
+    }
+    result["reused"] = json!(reused);
+    Ok(result)
 }
 fn process(seed: &[u8], raw: &[u8]) -> String {
     let run = || -> Result<Value> {
