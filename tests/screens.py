@@ -67,6 +67,10 @@ async def screens(b, link):
         async def native(raw):
             v = json.loads(raw)
             action=v["action"]
+            if action == "noticeTarget": return {"ok":True, "data":None}
+            if action == "notifications":
+                if "enabled" in v: store["enabled"]=v["enabled"]
+                return {"ok":True,"data":store.get("enabled",False)}
             if action == "scan": return {"ok":True,"data":barcode.text}
             if action == "load": return {"ok":True,"data":store.get("target")}
             if action == "save":
@@ -99,6 +103,10 @@ async def screens(b, link):
         await pc.get_by_text("完成",exact=True).click()
         await app.get_by_text("used a",exact=True).wait_for()
         assert "token" not in store["target"]
+        await app.locator("#disconnect").click()
+        await app.get_by_text("开启后台审批提醒",exact=True).click()
+        await expect(app.locator("#modal")).not_to_be_visible()
+        assert store.get("enabled")
         await app.locator("#model").select_option("b")
         await app.locator("#text").fill("请继续检查手机端。")
         await app.locator("#send").click()

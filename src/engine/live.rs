@@ -1,6 +1,7 @@
 //! Guide: docs/components/live.md
 //! Short-lived rendering state only. Completed items and authorization remain owned by Host.
 use super::*;
+use std::collections::VecDeque;
 use tokio::{
     sync::watch,
     time::{Duration, timeout},
@@ -12,11 +13,34 @@ pub struct Feed(watch::Sender<Frame>);
 #[derive(Default)]
 struct Frame {
     items: Vec<Part>,
+    // Keep offsets, never copies of the transcript. Stale cursors get one full refresh.
+    recent: VecDeque<Checkpoint>,
     reviewer: Option<String>,
     model: Option<String>,
     cursor: String,
 }
+struct Checkpoint {
+    cursor: String,
+    lengths: Vec<(Uuid, usize)>,
+}
+impl Frame {
+    fn publish(&mut self) {
+        self.cursor = Uuid::new_v4().to_string();
+        if self.recent.len() >= 64 {
+            self.recent.pop_front();
+        }
+        self.recent.push_back(Checkpoint {
+            cursor: self.cursor.clone(),
+            lengths: self
+                .items
+                .iter()
+                .map(|p| (p.generation, p.text.len()))
+                .collect(),
+        });
+    }
+}
 struct Part {
+    generation: Uuid,
     id: String,
     kind: &'static str,
     text: String,
@@ -33,7 +57,7 @@ impl Feed {
         self.0.send_modify(|f| {
             f.reviewer = v["approvalsReviewer"].as_str().map(String::from);
             f.model = v["model"].as_str().map(String::from);
-            f.cursor = Uuid::new_v4().to_string();
+            f.publish();
         });
     }
     pub fn ingest(&self, method: &str, p: &Value) {
@@ -72,6 +96,7 @@ impl Feed {
                             f.items.remove(0);
                         }
                         f.items.push(Part {
+                            generation: Uuid::new_v4(),
                             id: id.to_owned(),
                             kind,
                             text: String::new(),
@@ -97,10 +122,11 @@ impl Feed {
                         }
                         part.text.drain(..n);
                         part.clipped = true;
+                        part.generation = Uuid::new_v4();
                     }
                 }
             }
-            f.cursor = Uuid::new_v4().to_string();
+            f.publish();
             true
         });
     }
@@ -112,11 +138,18 @@ impl Feed {
             return json!({"cursor":since});
         }
         let frame = rx.borrow();
+        let prior = frame
+            .recent
+            .iter()
+            .find(|r| Some(r.cursor.as_str()) == since);
         let items = frame
             .items
             .iter()
             .filter(|p| details || !matches!(p.kind, "command" | "patch"))
-            .map(|p| json!({"id":p.id,"role":p.kind,"text":p.text,"clipped":p.clipped}))
+            .map(|p| {
+                let offset=prior.and_then(|r|r.lengths.iter().find(|(id,_)|id==&p.generation)).map(|(_,n)|*n).unwrap_or(0);
+                json!({"id":p.id,"role":p.kind,"text":&p.text[offset..],"clipped":p.clipped,"append":offset>0})
+            })
             .collect::<Vec<_>>();
         json!({"cursor":frame.cursor,"parts":items,"reviewer":frame.reviewer,"model":frame.model})
     }

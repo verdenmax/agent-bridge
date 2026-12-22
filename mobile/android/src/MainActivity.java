@@ -4,6 +4,7 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.ImageFormat;
@@ -29,8 +30,8 @@ import java.util.concurrent.ExecutorService;
 @SuppressWarnings("deprecation")
 public final class MainActivity extends Activity {
     static { System.loadLibrary("bridge_mobile"); }
-    private static native void init(Context context);
-    private static native byte[] transport(byte[] key, byte[] input);
+    static native void init(Context context);
+    static native byte[] transport(byte[] key, byte[] input);
     private static final String ORIGIN="https://bridge.invalid/";
     private final ExecutorService io=Executors.newFixedThreadPool(5);
     private WebView web;
@@ -39,6 +40,69 @@ public final class MainActivity extends Activity {
     private Dialog scanner;
     private Camera camera;
     private int scanRequest;
+    private ValueCallback<android.net.Uri[]> picker;
+    private int notificationRequest;
+    private String notice;
+    private void notice(Intent intent){
+        String session=intent.getStringExtra("session");
+        if(session!=null&&session.matches("[a-z]+-[0-9a-f]{32}"))notice=session;
+        intent.removeExtra("session");
+    }
+    @Override protected void onNewIntent(Intent intent){
+        super.onNewIntent(intent);notice(intent);
+        if(web!=null)web.evaluateJavascript("window.bridgeNotice?.()",null);
+    }
+    private void configureWeb(){
+        web.setWebChromeClient(new WebChromeClient(){
+            @Override public boolean onShowFileChooser(WebView v,ValueCallback<android.net.Uri[]> cb,FileChooserParams params){
+                if(picker!=null||!(ORIGIN+"index.html").equals(v.getUrl()))return false;
+                Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                picker=cb;
+                try{startActivityForResult(pick,9);}catch(RuntimeException e){picker=null;cb.onReceiveValue(null);}
+                return true;
+            }
+        });
+    }
+    @Override protected void onActivityResult(int code,int result,Intent data){
+        super.onActivityResult(code,result,data);
+        if(code!=9||picker==null)return;
+        ValueCallback<android.net.Uri[]> cb=picker;picker=null;
+        java.util.List<android.net.Uri> all=new java.util.ArrayList<>();
+        if(result==RESULT_OK&&data!=null){
+            android.content.ClipData items=data.getClipData();
+            if(items!=null){
+                for(int i=0;i<Math.min(5,items.getItemCount());i++)all.add(items.getItemAt(i).getUri());
+            }else all.add(data.getData());
+        }
+        for(android.net.Uri uri:all){
+            if(uri==null||!"content".equals(uri.getScheme())){cb.onReceiveValue(null);return;}
+        }
+        cb.onReceiveValue(all.isEmpty()?null:all.toArray(new android.net.Uri[0]));
+    }
+    private void notifications(int id,JSONObject req){
+        if(!req.has("enabled")){result(id,true,ApprovalService.running);return;}
+        if(!req.optBoolean("enabled")){
+            stopService(new Intent(this,ApprovalService.class));result(id,true,false);return;
+        }
+        if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){
+            if(notificationRequest!=0){result(id,false,"BUSY");return;}
+            notificationRequest=id;
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},8);return;
+        }
+        enableAlerts(id);
+    }
+    private void enableAlerts(int id){
+        try{
+            android.app.NotificationManager manager=getSystemService(android.app.NotificationManager.class);
+            android.app.NotificationChannel alerts=manager.getNotificationChannel("decisions");
+            if(!manager.areNotificationsEnabled()||(alerts!=null&&alerts.getImportance()==android.app.NotificationManager.IMPORTANCE_NONE))
+                throw new IllegalStateException();
+            if(!host.isFile()||isFinishing()||isDestroyed())throw new IllegalStateException();
+            startForegroundService(new Intent(this,ApprovalService.class));result(id,true,true);
+        }catch(RuntimeException e){result(id,false,"NOTIFICATIONS");}
+    }
+
 
     private static void save(File file, byte[] data) throws IOException {
         File tmp = new File(file.getParentFile(), file.getName()+".tmp");
@@ -93,6 +157,7 @@ public final class MainActivity extends Activity {
                 return new WebResourceResponse("text/plain","UTF-8",null);
             }
         });
+        notice(getIntent());configureWeb();
         web.addJavascriptInterface(new Shell(),"BridgeNative");
         setContentView(web);
         web.loadUrl(ORIGIN+"index.html");
@@ -116,14 +181,19 @@ public final class MainActivity extends Activity {
                     JSONObject req=new JSONObject(raw);
                     final int index=id=req.getInt("id");
                     switch(req.getString("action")){
+                        case "notifications":runOnUiThread(()->notifications(index,req));break;
+                        case "noticeTarget":runOnUiThread(()->{
+                            result(index,true,notice==null?JSONObject.NULL:notice);notice=null;
+                        });break;
                         case "scan":runOnUiThread(()->scan(index));break;
                         case "load":
                             result(id,true,host.isFile()?new JSONObject(new String(Files.readAllBytes(host.toPath()),StandardCharsets.UTF_8)):JSONObject.NULL);
                             break;
                         case "save":
+                            stopService(new Intent(MainActivity.this,ApprovalService.class));
                             save(host,req.getJSONObject("target").toString().getBytes(StandardCharsets.UTF_8));
                             result(id,true,true);break;
-                        case "forget":Files.deleteIfExists(host.toPath());result(id,true,true);break;
+                        case "forget":stopService(new Intent(MainActivity.this,ApprovalService.class));Files.deleteIfExists(host.toPath());result(id,true,true);break;
                         default:
                             byte[] data=transport(key,raw.getBytes(StandardCharsets.UTF_8));
                             respond(id,new JSONObject(new String(data,StandardCharsets.UTF_8)));
@@ -141,6 +211,12 @@ public final class MainActivity extends Activity {
     }
     @Override public void onRequestPermissionsResult(int code,String[] p,int[] grants){
         super.onRequestPermissionsResult(code,p,grants);
+        if(code==8&&notificationRequest!=0){
+            int id=notificationRequest;notificationRequest=0;
+            if(grants.length==1&&grants[0]==PackageManager.PERMISSION_GRANTED)enableAlerts(id);
+            else result(id,false,"NOTIFICATIONS");
+            return;
+        }
         if(code!=7||scanRequest==0)return;
         if(grants.length==1&&grants[0]==PackageManager.PERMISSION_GRANTED)openScanner();
         else finishScan(false,"CAMERA");
@@ -218,6 +294,7 @@ public final class MainActivity extends Activity {
     @Override protected void onPause(){if(scanner!=null)finishScan(false,"CANCELLED");super.onPause();}
     @Override protected void onDestroy(){
         releaseCamera();
+        if(picker!=null){picker.onReceiveValue(null);picker=null;}
         io.shutdown();
         if(web!=null){web.removeJavascriptInterface("BridgeNative");web.destroy();web=null;}
         super.onDestroy();

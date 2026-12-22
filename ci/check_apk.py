@@ -13,7 +13,7 @@ with ZipFile(sys.argv[1]) as apk:
     for name in ("app.js", "index.html", "style.css"):
         assert apk.read("assets/"+name) == (ROOT/"ui"/name).read_bytes()
     dex=apk.read("classes.dex")
-    for need in [b"app/agentbridge/MainActivity",b"org/rustls/platformverifier/CertificateVerifier",
+    for need in [b"app/agentbridge/MainActivity",b"app/agentbridge/ApprovalService",b"onShowFileChooser",b"org/rustls/platformverifier/CertificateVerifier",
                  b"com/google/zxing/qrcode/QRCodeReader", b"BridgeNative"]:
         assert need in dex, need
     for abi, arch in [("arm64-v8a","AArch64"), ("x86_64","X86-64")]:

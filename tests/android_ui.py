@@ -59,7 +59,7 @@ async def run_ui(engine, env, directory, state):
                     claim = await owner("pair_check", token=q["token"])
                     assert claim["code"] == code
                     await owner("pair_confirm", token=q["token"], peer=claim["peer"],
-                                session=session, write=True, interrupt=False, seconds=180)
+                                session=session, write=True, interrupt=False, decide=engine=='codex', seconds=180)
                     writer.write(b"confirmed\n")
                     await writer.drain()
                     await step("received")

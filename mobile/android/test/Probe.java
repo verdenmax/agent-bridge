@@ -59,6 +59,11 @@ public final class Probe extends Instrumentation {
             until("document.getElementById('messages').innerText.includes('PCFIRST')",65);
             if(!js("!document.getElementById('messages').innerText.includes('PCAGAIN') && !document.getElementById('messages').innerText.includes('PCDRAFT')").equals("true"))throw new AssertionError("draft");
             if(cx){
+                js("document.getElementById('disconnect').click()");
+                until("document.querySelector('dialog[open]')?.innerText.includes('开启后台审批提醒')",20);
+                js("Array.from(document.querySelectorAll('dialog button')).find(b=>b.innerText==='开启后台审批提醒').click()");
+                until("!document.querySelector('dialog[open]')",25);
+                until("(native({action:'notifications'}).then(v=>window.listening=v),window.listening)",20);
                 until("!document.getElementById('modelWrap').hidden",15);
                 js("document.getElementById('model').value='gpt-5.5'");
                 until("document.getElementById('model').value==='gpt-5.5'",5);
@@ -71,6 +76,7 @@ public final class Probe extends Instrumentation {
             Thread.sleep(2800);
             request("sent",read);
             until("!document.getElementById('welcome').hidden && document.getElementById('welcomeError').textContent.includes('授权') && !document.getElementById('messages').innerText",40);
+            if(cx)until("(native({action:'notifications'}).then(v=>window.listening=v),!window.listening)",35);
             note.println("revoked");
             result.putString("summary","PASS WebView pairing, two-way messages, revocation");
             finish(Activity.RESULT_OK,result);

@@ -40,7 +40,7 @@ let roster=[], lastList="", refreshing=false, pairGeneration=0;
 const pending=new Map(), drafts=new Map(), attempts=new Map(), previews=new Map(), busy=new Set();
 const names = {claude:"Claude Code",codex:"Codex",antigravity:"Antigravity"};
 const errors={DENIED:"没有权限，或电脑已撤销授权",OFFLINE:"暂时连不上电脑",STALE_BINDING:"原会话已结束，请重新选择",EXPIRED:"二维码已失效，请在电脑上重新生成",CLAIMED:"二维码已被使用，请重新生成",BAD_TICKET:"无法识别配对信息",MISMATCH:"设备或会话不匹配",BAD_FRAME:"内容过长或格式无效",BAD_INPUT:"请检查消息长度与内容",BUSY:"当前会话正在处理请求",STALE_TURN:"这一轮已结束，请检查最新状态",NOT_FOUND:"未查到该命令，请先核对原终端",READ_ONLY:"当前仅允许查看",NETWORK_DISABLED:"请用 --network direct 或 relay 启动服务",AUTH_REQUIRED:"请先在电脑上登录 Antigravity",NO_HISTORY:"正在等待第一条消息",CAMERA:"无法访问相机，请检查权限",CANCELLED:"已取消扫码",PEER_REFUSED:"Claude Code 拒绝接收协作消息"};
-Object.assign(errors,{BAD_ATTACHMENT:"请使用 PNG、JPEG、WebP、GIF 或 UTF-8 文本，并检查附件大小",STALE_REQUEST:"此请求已处理或已失效",BAD_DECISION:"请检查每个问题的答案",BAD_MODEL:"该引擎当前没有这个模型，请重新选择",BAD_EFFORT:"该模型不支持此推理强度",HARNESS_UNAVAILABLE:"电脑端未找到该引擎",UNSUPPORTED:"该引擎当前不支持此操作",NATIVE_REJECTED:"引擎拒绝了此操作"});
+Object.assign(errors,{NOTIFICATIONS:"请在 Android 系统设置中允许 Agent Bridge 发送通知",BAD_ATTACHMENT:"请使用 PNG、JPEG、WebP、GIF 或 UTF-8 文本，并检查附件大小",STALE_REQUEST:"此请求已处理或已失效",BAD_DECISION:"请检查每个问题的答案",BAD_MODEL:"该引擎当前没有这个模型，请重新选择",BAD_EFFORT:"该模型不支持此推理强度",HARNESS_UNAVAILABLE:"电脑端未找到该引擎",UNSUPPORTED:"该引擎当前不支持此操作",NATIVE_REJECTED:"引擎拒绝了此操作"});
 let catalog, modelOptions=[], decisionKey="", previous;
 const nonce=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join("");
 const failure = e => errors[e.message] || e.message || "操作失败";
@@ -236,8 +236,16 @@ function renderFlow(parts){
   }
   if(bottom)end();
 }
+function mergeParts(prior,items){
+  return items.map(p=>{
+    if(!p.append)return p;
+    const base=prior.find(item=>item.id===p.id&&item.role===p.role);
+    if(!base)throw Error("BAD_CURSOR");
+    return {...p,text:base.text+p.text};
+  });
+}
 async function stream(session,id){
-  let since;
+  let since,parts=[];
   while(id===version){
     if(document.hidden||!has("stream")){await delay(900);continue;}
     try{
@@ -246,13 +254,13 @@ async function stream(session,id){
       if(frame.parts){
         const mode=({user:"由我审批",auto_review:"Approve for me",guardian_subagent:"Approve for me"})[frame.reviewer];
         $("reviewer").options[0].text=mode?"引擎 · "+mode:"沿用引擎设置";
-        renderFlow(frame.parts);
+        parts=mergeParts(parts,frame.parts);renderFlow(parts);
       }
       since=frame.cursor;
       await delay(45);
     }catch{
       if(id!==version)return;
-      since=undefined;
+      since=undefined;parts=[];
       renderFlow([]);$("reviewer").options[0].text="沿用引擎设置";
       await delay(1600);
     }
@@ -369,6 +377,11 @@ async function refresh(){
     const list=await rpc("list");
     if(c!==cycle)return;
     online=true;roster=list;
+    if(noticeSession){
+      const row=list.find(r=>r.session===noticeSession&&r.pending_count);
+      noticeSession=null;
+      if(row){if($("modal").open)dismiss();select(row);return;}
+    }
     const next=list.find(r=>r.session===current?.session);
     if(mobile&&catalog?.workspace&&list.length&&!list[0].workspace){
       dismiss();$("dialogBody").replaceChildren();catalog=null;$("create").hidden=true;
@@ -633,7 +646,7 @@ $("pair").onclick=async()=>{
 function landing(error=""){
   ++version;++cycle;++pairGeneration;
   if($("modal").open)dismiss();
-  target=null;current=null;online=false;snapshot=null;roster=[];lastList="";
+  noticeSession=null;target=null;current=null;online=false;snapshot=null;roster=[];lastList="";
   document.title="Agent Bridge";catalog=null;previous=null;decisions([]);$("dialogBody").replaceChildren();$("archiveBar").replaceChildren();
   resetFiles();renderFlow([]);drafts.clear();previews.clear();attempts.clear();
   $("text").value="";$("messages").replaceChildren();$("roster").replaceChildren();
@@ -642,10 +655,18 @@ function landing(error=""){
   $("welcomeText").textContent="在电脑端选中一个会话，点击「配对手机」，然后扫描屏幕上的二维码。";
   $("scan").hidden=false;$("paste").textContent="粘贴配对信息";$("welcomeError").textContent=error;
 }
+let noticeSession;
+window.bridgeNotice=async()=>{
+  if(!window.BridgeNative||!target)return;
+  try{
+    const id=cycle,session=await native({action:"noticeTarget"});
+    if(id===cycle&&session){noticeSession=session;refresh();}
+  }catch{/* Older shells do not have a notice inbox. */}
+};
 function enter(){
   $("welcome").hidden=true;$("shell").hidden=false;
   $("create").hidden=mobile;$("disconnect").hidden=!mobile;$("pair").hidden=mobile;
-  refresh();loadCatalog().catch(()=>{});
+  refresh();loadCatalog().catch(()=>{});window.bridgeNotice();
 }
 async function connect(raw){
   const seq=++pairGeneration;
@@ -683,9 +704,24 @@ $("paste").onclick=()=>{
   const area=el("textarea");area.placeholder="粘贴电脑端复制的配对信息";
   modal("手动配对",el("p","仅使用自己电脑生成的内容，配对信息两分钟内有效。"),area,button("连接","primary wide",()=>{const text=area.value.trim();dismiss();connect(text);}));
 };
-$("disconnect").onclick=()=>modal("当前电脑",el("p","主机 "+target.to.id.slice(0,12)+" · "+(target.relay?"允许中继":"直连")),
-  el("p","断开后手机将忘记这台电脑。要撤销授权，请到电脑的「已配对设备」操作。"),
+$("disconnect").onclick=async()=>{
+  const options=[];
+  if(window.BridgeNative){
+    try{
+      const id=cycle,enabled=await native({action:"notifications"});
+      if(id!==cycle||!target)return;
+      options.push(button(enabled?"停止后台提醒":"开启后台审批提醒","border wide",async()=>{
+        if(!enabled)await rpc("alerts");
+        await native({action:"notifications",enabled:!enabled});
+        dismiss();
+      }),el("p","需电脑授予审批权限。已有 Codex 终端还需开启「接收审批与提问」。运行时会显示常驻通知，系统省电或退出应用可能中断提醒。"));
+    }catch{/* A previous app version can still disconnect. */}
+  }
+  if(!target)return;
+  modal("当前电脑",el("p","主机 "+target.to.id.slice(0,12)+" · "+(target.relay?"允许中继":"直连")),
+  ...options,el("p","断开后手机将忘记这台电脑。要撤销授权，请到电脑的「已配对设备」操作。"),
   button("断开并忘记","border danger wide",async()=>{await native({action:"forget"});landing();native({action:"disconnect"}).catch(()=>{});}));
+};
 async function boot(){
   if(mobile){
     landing();

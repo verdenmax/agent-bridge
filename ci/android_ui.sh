@@ -32,5 +32,8 @@ device install --no-incremental -R "$dir/out/AgentBridge.apk"
 device install --no-incremental -R "$out/test.apk"
 for engine in codex claude; do
   device shell pm clear app.agentbridge | grep -q Success
+  if [ "$(device shell getprop ro.build.version.sdk)" -ge 33 ]; then
+    device shell pm grant app.agentbridge android.permission.POST_NOTIFICATIONS
+  fi
   python3 -B tests/android_ui.py "$engine"
 done

@@ -332,3 +332,41 @@ async fn decisions_once_cancel_deny_and_secrets() {
     drop(replies);
     assert!(hub.list("s").await.is_empty());
 }
+
+#[tokio::test]
+async fn stream_sends_only_new_bytes_and_recovers_without_the_old_cursor() {
+    let feed = crate::engine::live::Feed::default();
+    let delta = |kind: &str, text: &str| feed.ingest(kind, &json!({"itemId":"step","delta":text}));
+    let kind = "item/agentMessage/delta";
+    delta(kind, &"文".repeat(16000));
+    let initial = feed.poll(None, false).await;
+    delta(kind, "完成");
+    let next = feed.poll(initial["cursor"].as_str(), false).await;
+    assert_eq!(next["parts"][0]["text"], "完成");
+    assert_eq!(next["parts"][0]["append"], true);
+    assert!(next.to_string().len() < 256);
+    delta("item/reasoning/textDelta", "hidden");
+    delta("item/commandExecution/outputDelta", "privileged");
+    let owner = feed.poll(None, true).await;
+    assert!(owner.to_string().contains("privileged"));
+    assert!(!owner.to_string().contains("hidden"));
+    let scoped = feed.poll(None, false).await;
+    assert!(!scoped.to_string().contains("privileged"));
+    for _ in 0..65 {
+        delta(kind, "新");
+    }
+    let reset = feed.poll(initial["cursor"].as_str(), false).await;
+    assert_eq!(reset["parts"][0]["append"], false);
+    assert!(
+        reset["parts"][0]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("文")
+    );
+    delta(kind, &"界".repeat(15000));
+    let clipped = feed.poll(reset["cursor"].as_str(), false).await;
+    assert_eq!(clipped["parts"][0]["clipped"], true);
+    assert_eq!(clipped["parts"][0]["append"], false);
+    feed.ingest("turn/completed", &Value::Null);
+    assert_eq!(feed.poll(None, true).await["parts"], json!([]));
+}

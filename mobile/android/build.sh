@@ -40,7 +40,7 @@ done
 cp ../../ui/{app.js,style.css,index.html} "$out/assets/"
 "$tools/aapt2" compile --dir res -o "$out/resources.zip"
 "$tools/aapt2" link -I "$platform" --manifest AndroidManifest.xml -A "$out/assets" -o "$out/base.apk" "$out/resources.zip"
-javac --release 8 -encoding UTF-8 -classpath "$platform:$cache/zxing.jar" -d "$out/classes" src/MainActivity.java
+javac --release 8 -encoding UTF-8 -classpath "$platform:$cache/zxing.jar" -d "$out/classes" src/MainActivity.java src/ApprovalService.java
 jar cf "$out/shell.jar" -C "$out/classes" .
 "$tools/d8" --release --min-api 26 --lib "$platform" --output "$out/dex" "$out/shell.jar" "$cache/zxing.jar" "$out/verifier.jar" "$cache/kotlin20.jar"
 (cd "$out" && cp dex/classes.dex . && zip -q -0 base.apk classes.dex lib/*/*.so)
