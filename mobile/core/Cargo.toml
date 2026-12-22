@@ -1,0 +1,26 @@
+[package]
+name = "bridge-mobile"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+anyhow = "1"
+iroh = {version="=1.7.0", default-features=false, features=["tls-ring-ml-kem"]}
+serde_json = "1"
+tokio = { version="1", features=["rt-multi-thread", "sync", "time", "net"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22"
+rustls-platform-verifier = "0.7"
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+strip = "debuginfo"
+opt-level = "s"
+codegen-units = 8

@@ -8,7 +8,7 @@ Agent Bridge 让机主从另一台受信设备继续电脑上的编程会话。�
 |---|---|---|---|
 | L0 产品 | 谁需要它，哪些约束不能丢 | [最初的约定](key-concepts.md) · [现在如何使用](../README.md) | 产品范围、用户身份、信任关系或支持范围变化 |
 | L1 系统 | 进程、状态和权限分别归谁 | [运行架构](architecture.md) · [权限边界](security.md) | 组件边界、部署拓扑、并发或信任模型变化 |
-| L2 组件 | 模块接收什么、保证什么、不能做什么 | [入口与视图](components/edge.md) · [调度与账本](components/runtime.md) · [Codex](components/codex.md) · [Claude Code](components/claude.md) · [Antigravity](components/antigravity.md) | 接口、状态所有者、原生协议或支持版本变化 |
+| L2 组件 | 模块接收什么、保证什么、不能做什么 | [机主双端](components/clients.md) · [入口与视图](components/edge.md) · [调度与账本](components/runtime.md) · [Codex](components/codex.md) · [Claude Code](components/claude.md) · [Antigravity](components/antigravity.md) | 接口、状态所有者、原生协议或支持版本变化 |
 | L3 操作 | 一次请求如何跨层，在哪一步会失效 | [命令与字段](protocol.md) · [发言与断线](flows/send.md) · [模型和工具](flows/model-tool.md) | 请求语义、错误分类、恢复或展示行为变化 |
 | L4 代码和证据 | 改哪个函数会影响谁，怎么证明确实可用 | [修改影响表](impact.md) · [测试指南](testing.md) · [必测清单](../ci/cases.txt) | 增删源文件、改变依赖、测试方法或准入范围 |
 

@@ -1,4 +1,10 @@
 /target/
+/mobile/core/target/
+/mobile/android/out/
+/mobile/ios/build/
+/mobile/ios/*.xcodeproj/
+*.keystore
+*.apk
 __pycache__/
 *.pyc
 .venv/
