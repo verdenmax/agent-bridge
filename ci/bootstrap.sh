@@ -7,10 +7,17 @@ cd "$dir"
 mkdir -p bin
 python3 -m venv venv
 venv/bin/python3 -m pip install --disable-pip-version-check aiohttp==3.13.3
-curl -fsSL --connect-timeout 15 --max-time 240 --retry 2 --retry-all-errors -o codex.zst https://github.com/openai/codex/releases/download/rust-v0.177.4/codex-x86_64-unknown-linux-musl.zst
-echo "1f70e9620f311f9c40ff2463ae3f5b44227459464104af5af047ed1bc68af121  codex.zst" | sha256sum --check -
-zstd -d codex.zst -o bin/codex
-chmod +x bin/codex
+# Standalone binaries lack the runtime required to start a shared app server.
+curl -fsSL --connect-timeout 15 --max-time 240 --retry 2 --retry-all-errors -o codex.tar.zst https://github.com/openai/codex/releases/download/rust-v0.177.4/codex-package-x86_64-unknown-linux-musl.tar.zst
+echo "dae7ca47f9cd2835c4e6d7c8f84d8f9dcf3633b4e2f55f77297c40d7708cd65b  codex.tar.zst" | sha256sum --check -
+mkdir codex-dist
+tar --zstd -xf codex.tar.zst -C codex-dist
+manifest="$(find "$dir/codex-dist" -name codex-package.json -type f)"
+test -f "$manifest"
+package="$(dirname "$manifest")"
+test -x "$package/bin/codex"
+test -x "$package/bin/codex-exec-server"
+ln -s "$package/bin/codex" bin/codex
 curl -fsSL --connect-timeout 15 --max-time 240 --retry 2 --retry-all-errors -o claude.tgz https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.355.tgz
 echo "b117921a1b74f2c6a3f97325ec3ca185cdc0180ab8d83eeba8441947632f831f  claude.tgz" | sha256sum --check -
 tar -xzf claude.tgz package/claude

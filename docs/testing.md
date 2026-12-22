@@ -18,7 +18,7 @@ host-only 运行生产模块的 Rust 测试、真实守护进程、两端 Iroh�
 
 ### 完整运行
 
-在 Python 环境安装 `aiohttp==3.13.3`。让 PATH 上的 codex 是 0.177.4，agy 是 1.6.2 或 1.5.30。LAB_CLAUDE 和 LAB_OLD_CLAUDE 分别指向 2.1.355 与 2.1.198 的官方 Linux 可执行文件。GitHub Runner 由 [bootstrap.sh](../ci/bootstrap.sh) 下载校验。该脚本只为一次性 Runner 准备，在本地用临时目录设置 RUNNER_TEMP、GITHUB_PATH 和 GITHUB_ENV 后也可以执行，注意把生成的环境变量应用到后续步骤。
+在 Python 环境安装 `aiohttp==3.13.3`。让 PATH 上的 codex 指向 0.177.4 完整发行包内的 bin/codex。共享服务需要 codex-package.json 和配套组件，单独的可执行文件即使能输出版本也可能无法启动。agy 是 1.6.2 或 1.5.30。LAB_CLAUDE 和 LAB_OLD_CLAUDE 分别指向 2.1.355 与 2.1.198 的官方 Linux 可执行文件。GitHub Runner 由 [bootstrap.sh](../ci/bootstrap.sh) 下载校验。该脚本只为一次性 Runner 准备，在本地用临时目录设置 RUNNER_TEMP、GITHUB_PATH 和 GITHUB_ENV 后也可以执行，注意把生成的环境变量应用到后续步骤。
 
 ```bash
 python3 ci/admission.py --report /tmp/agent-bridge-result.json

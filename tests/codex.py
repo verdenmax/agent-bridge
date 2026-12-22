@@ -220,11 +220,11 @@ required = true
     try:
         tui = await spawn("PCFIRST", terminal=slave)
         os.close(slave)
-        try:
-            await asyncio.wait_for(model.started[1].wait(), 15)
-        except TimeoutError:
-            print(re.sub(r"\x1b\[[0-9?;:]*[a-zA-Z]", "", screen.decode(errors="replace"))[-850:])
-            raise
+        await wait_for(lambda: model.started[1].is_set() or tui.returncode is not None, 25)
+        if not model.started[1].is_set():
+            check(b"no complete local package" not in screen,
+                  "Codex needs the full codex-package distribution to start the shared server")
+            raise RuntimeError(f"Codex exited before the first model request ({tui.returncode})")
         check(socket_path.is_socket(), "没有发现本次隔离实验的共享服务")
         await exercise(env, model, project, master, screen, tui)
     finally:
