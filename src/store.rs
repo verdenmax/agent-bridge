@@ -23,6 +23,7 @@ pub struct Access {
     pub revision: String,
     pub workspace: bool,
     pub decide: bool,
+    pub files: bool,
 }
 impl Access {
     pub fn local() -> Self {
@@ -34,6 +35,7 @@ impl Access {
             revision: String::new(),
             workspace: true,
             decide: true,
+            files: true,
         }
     }
     pub fn permits(&self, op: &Op) -> bool {
@@ -44,7 +46,8 @@ impl Access {
         match op {
             Op::List | Op::Status { .. } | Op::Catalog => true,
             Op::Alerts { .. } => self.write && self.decide,
-            Op::Stream { .. } => self.write && target,
+            Op::Files { .. } | Op::ReadFile { .. } => self.workspace && self.files,
+            Op::Upload { .. } | Op::Stream { .. } => self.write && target,
             Op::Resolve { .. } => self.write && self.decide && target,
             Op::Control { command, .. } => {
                 self.write
@@ -87,6 +90,12 @@ impl Store {
                 [],
             )?;
         }
+        if !db.column_exists(None, "grants", "can_files")? {
+            db.execute(
+                "ALTER TABLE grants ADD COLUMN can_files INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
+        }
         if !db.column_exists(None, "grants", "decide")? {
             db.execute(
                 "ALTER TABLE grants ADD COLUMN decide INTEGER NOT NULL DEFAULT 0",
@@ -123,7 +132,14 @@ impl Store {
             Ok(match row {Some(v)=>serde_json::from_str(&v)?, None=>json!({"harness":"codex","model":"","effort":""})})
         }).await
     }
-    pub async fn scope(&self, peer: String, workspace: bool, decide: bool) -> Result<Value> {
+    pub async fn scope(
+        &self,
+        peer: String,
+        workspace: bool,
+        decide: bool,
+        files: bool,
+    ) -> Result<Value> {
+        ensure!(!files || workspace, "BAD_GRANT");
         let scope = if workspace {
             self.1.clone()
         } else {
@@ -132,12 +148,12 @@ impl Store {
         self.db(move |db| {
             ensure!(
                 db.execute(
-                    "UPDATE grants SET workspace=?,decide=?,rev=? WHERE peer=? AND until_ts>? AND (writable=1 OR ?=0)",
-                    params![scope,decide, Uuid::new_v4().to_string(), peer, now(),decide]
+                    "UPDATE grants SET workspace=?,decide=?,can_files=?,rev=? WHERE peer=? AND until_ts>? AND (writable=1 OR ?=0)",
+                    params![scope,decide,files, Uuid::new_v4().to_string(), peer, now(),decide]
                 )? == 1,
                 "DENIED"
             );
-            Ok(json!({"workspace":workspace,"decide":decide}))
+            Ok(json!({"workspace":workspace,"decide":decide,"files":files}))
         })
         .await
     }
@@ -157,8 +173,15 @@ impl Store {
         interrupt: bool,
         seconds: u64,
     ) -> Result<Value> {
-        self.grant_access(peer, session, write, interrupt, seconds, (false, false))
-            .await
+        self.grant_access(
+            peer,
+            session,
+            write,
+            interrupt,
+            seconds,
+            (false, false, false),
+        )
+        .await
     }
     pub async fn grant_access(
         &self,
@@ -167,9 +190,9 @@ impl Store {
         write: bool,
         interrupt: bool,
         seconds: u64,
-        (workspace, decide): (bool, bool),
+        (workspace, decide, files): (bool, bool, bool),
     ) -> Result<Value> {
-        ensure!(!decide || write, "BAD_GRANT");
+        ensure!((!files || workspace) && (!decide || write), "BAD_GRANT");
         let scope = if workspace {
             self.1.clone()
         } else {
@@ -180,8 +203,8 @@ impl Store {
         self.db(move |db| {
             let end = now() + seconds as i64;
             db.execute(
-                "INSERT OR REPLACE INTO grants(peer,session,writable,until_ts,rev,can_interrupt,workspace,decide) VALUES(?,?,?,?,?,?,?,?)",
-                params![peer, session, write, end, Uuid::new_v4().to_string(), interrupt,scope,decide],
+                "INSERT OR REPLACE INTO grants(peer,session,writable,until_ts,rev,can_interrupt,workspace,decide,can_files) VALUES(?,?,?,?,?,?,?,?,?)",
+                params![peer, session, write, end, Uuid::new_v4().to_string(), interrupt,scope,decide,files],
             )?;
             Ok(json!({"expires":end,"session":session,"write":write,"interrupt":interrupt}))
         })
@@ -191,11 +214,11 @@ impl Store {
     pub async fn devices(&self) -> Result<Value> {
         let project = self.1.clone();
         self.db(move |db| {
-            let mut q = db.prepare("SELECT peer,session,writable,can_interrupt,until_ts,workspace,decide FROM grants WHERE until_ts>? ORDER BY until_ts DESC")?;
+            let mut q = db.prepare("SELECT peer,session,writable,can_interrupt,until_ts,workspace,decide,can_files FROM grants WHERE until_ts>? ORDER BY until_ts DESC")?;
             let rows = q.query_map([now()], |r| Ok(json!({
                 "peer": r.get::<_,String>(0)?, "session": r.get::<_,String>(1)?,
                 "write": r.get::<_,bool>(2)?, "interrupt": r.get::<_,bool>(3)?,
-                "expires": r.get::<_,i64>(4)?, "workspace": r.get::<_,String>(5)?==project, "decide":r.get::<_,bool>(6)?
+                "expires": r.get::<_,i64>(4)?, "workspace": r.get::<_,String>(5)?==project, "decide":r.get::<_,bool>(6)?, "files":r.get::<_,bool>(7)?
             })))?.collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(Value::Array(rows))
         }).await
@@ -214,14 +237,14 @@ impl Store {
         let project = self.1.clone();
         self.db(move |db| {
             db.query_row(
-                "SELECT session,writable,rev,can_interrupt,workspace,decide FROM grants WHERE peer=? AND until_ts>?",
+                "SELECT session,writable,rev,can_interrupt,workspace,decide,can_files FROM grants WHERE peer=? AND until_ts>?",
                 params![peer, now()],
                 |r| {
                     Ok(Access {
                         peer: peer.clone(),
                         session: Some(r.get(0)?),
                         write: r.get(1)?,
-                        revision: r.get(2)?,decide:r.get(5)?,
+                        revision: r.get(2)?,decide:r.get(5)?,files:r.get(6)?,
                         interrupt: r.get(3)?,
                         workspace: r.get::<_,String>(4)?==project,
                     })

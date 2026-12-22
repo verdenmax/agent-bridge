@@ -22,7 +22,23 @@ async def workspace(b,root,session,other,peer,remote):
     await remote("create","--id","make",error="DENIED")
     await b.call("send",other,"ask","--id","ask")
     q=(await b.until(other,lambda s:s.get("pending")))["pending"][0]["request"]
+    await remote("alerts",error="DENIED")
+    await remote("send",session,"invalid","--id","auto","--reviewer","auto_review",error="DENIED")
+    await remote("files",error="DENIED")
+    folder=root/"manual"
+    folder.mkdir()
+    (folder/"readme.md").write_text("project preview")
+    (folder/".env").write_text("hidden")
+    (folder/"link").symlink_to(folder/"readme.md")
+    (folder/"alias").symlink_to(folder,target_is_directory=True)
+    await b.call("scope",peer,"--workspace","--files")
+    assert (await remote("files","--folder","manual"))["items"]==[{"name":"readme.md","directory":False}]
+    assert (await remote("read-file","manual/readme.md"))["text"]=="project preview"
+    for path in ["manual/link","manual/.env","manual/alias/readme.md","../anything","/absolute","manual/../manual/readme.md"]:
+        await remote("read-file",path,error="DENIED")
     await b.call("scope",peer,"--workspace")
+    await remote("read-file","manual/readme.md",error="DENIED")
+    print("PASS FILE01 POL07")
     assert not (await remote("history",other)).get("pending")
     answer=("resolve",other,q,"approve","--id","answer")
     await remote(*answer,error="DENIED")

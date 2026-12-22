@@ -11,6 +11,8 @@ fn send(session: &str, id: &str, text: &str) -> Op {
     Op::Send {
         effort: None,
         reviewer: None,
+        attachments: vec![],
+        parts: vec![],
         session: session.into(),
         text: text.into(),
         id: id.into(),

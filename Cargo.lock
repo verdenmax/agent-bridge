@@ -42,6 +42,7 @@ name = "agent-bridge"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "clap",
  "futures-util",
  "http-body-util",
@@ -51,6 +52,7 @@ dependencies = [
  "libc",
  "qrcode",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "sha2 0.10.9",

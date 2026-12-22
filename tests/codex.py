@@ -42,6 +42,7 @@ class MockModel:
     def __init__(self):
         self.inputs = []
         self.models = []
+        self.media = {}
         self.chunks={n:asyncio.Event() for n in (17,18)}
         self.tool_result = []
         self.started = {i: asyncio.Event() for i in (1, 3, 14)}
@@ -59,6 +60,10 @@ class MockModel:
         self.models.append(data.get("model"))
         self.inputs.append(MARKERS.findall(json.dumps(data.get("input"))))
         n = len(self.inputs)
+        if n in (17,18):
+            blocks=[p for item in data["input"] if item.get("role")=="user" for p in item.get("content",[]) if isinstance(p,dict)]
+            self.media[n]=(any(p.get("type")=="input_image" and p.get("image_url","").startswith("data:image/") for p in blocks),
+                           any("FILE_SENTINEL" in p.get("text","") for p in blocks))
         print(f"模型请求 {n}", self.models[-1], self.inputs[-1], flush=True)
         if n in self.started:
             self.started[n].set()
@@ -303,13 +308,25 @@ async def exercise(env, model, project, master, screen, tui):
         assert "MOCKREPLY16" not in str(await b.call("history",key))
         passed("TASK01/codex TASK03/codex")
         for session,n,call,reviewer in [(key,17,remote,"auto_review"),(task,18,b.call,"user")]:
-            start=await call("send",session,"FROMPHONE","--id",f"stream-{n}","--reviewer",reviewer)
+            image="iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKklEQVR4nGPgMnKjKWIYtWDUglELRi0YtWDUglELRi0YtWDUglELhooFAFTQCB+hW5EAAAAAAElFTkSuQmCC"
+            first=await call("upload",session,"sample.png",image[:40])
+            assert first["offset"]==30 and not first["finished"]
+            rest=("upload",session,"sample.png",image[40:],"--token",first["token"],"--finish")
+            await call(*rest,error="BAD_ATTACHMENT")
+            photo=await call(*rest,"--offset","30")
+            await call(*rest,"--offset","30",error="BAD_ATTACHMENT")
+            note=await call("upload",session,"note.txt","RklMRV9TRU5USU5FTA==","--finish")
+            send=("send",session,"FROMPHONE","--id",f"stream-{n}","--reviewer",reviewer,
+                  "--attachment",photo["token"],"--attachment",note["token"])
+            start=await call(*send)
+            assert (await call(*send))["state"]==start["state"]
             assert start["state"] in ["accepted","submitted"],start
             try:
                 frame=await call("stream",session)
                 async with asyncio.timeout(10):
                     while "MOCKREPLY"+str(n) not in str(frame):
                         frame=await call("stream",session,"--since",frame["cursor"])
+                assert model.media[n]==(True,True),model.media
                 assert frame["parts"][0]["role"]=="assistant",frame
                 assert frame.get("reviewer") in ({"auto_review","guardian_subagent"} if n==17 else {"user"}),frame
             finally:
@@ -319,7 +336,7 @@ async def exercise(env, model, project, master, screen, tui):
         actual=await remote("stream",key)
         print("routing on rejoin",actual.get("reviewer"),flush=True)
         assert actual["reviewer"] in {"auto_review","guardian_subagent"}
-        passed("LIVE04/codex DEC05/codex")
+        passed("LIVE04/codex DEC05/codex FILE02/codex")
     passed("ENG01/codex ENG02/codex ENG03/codex CX01 CX02 MOD02 MOD03 SEND01/codex SEND02/codex")
 
 

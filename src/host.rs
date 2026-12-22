@@ -3,6 +3,7 @@ use crate::{
     engine::{
         Config, Info, agy, claude, codex,
         decision::Decisions,
+        files,
         library::Library,
         task::{self, Managed, Task},
     },
@@ -30,6 +31,7 @@ pub struct Host {
     library: Library,
     decisions: Decisions,
     observers: codex::Observers,
+    uploads: files::Uploads,
 }
 impl Host {
     pub fn new(cfg: Config, db: Store) -> Arc<Self> {
@@ -41,6 +43,7 @@ impl Host {
             library: Library::default(),
             decisions: Decisions::default(),
             observers: codex::Observers::default(),
+            uploads: files::Uploads::default(),
         })
     }
     async fn list(&self, a: &Access) -> Result<Vec<Info>> {
@@ -61,7 +64,7 @@ impl Host {
                     .iter()
                     .any(|s| matches!(*s, "send" | "steer" | "interrupt"))
             {
-                item.actions.push("stream");
+                item.actions.extend(["stream", "upload"]);
                 if a.decide {
                     item.actions.push("reviewer")
                 }
@@ -101,7 +104,7 @@ impl Host {
             return Ok(json!({"workspace":false,"write":a.write,"decide":a.decide}));
         }
         Ok(
-            json!({"workspace":true,"write":a.write,"decide":a.decide,"project":self.cfg.project,
+            json!({"workspace":true,"write":a.write,"decide":a.decide,"files":a.files,"project":self.cfg.project,
             "defaults":self.db.preferences(a,None).await?,
             "harnesses":task::options(&self.cfg,acp_models).await}),
         )
@@ -195,6 +198,11 @@ impl Host {
                 };
                 task.feed()?.poll(since.as_deref(), a.workspace).await
             }
+            Op::Upload { .. } => self.uploads.append(&a, &op).await?,
+            Op::Files { .. } | Op::ReadFile { .. } => {
+                let project = self.cfg.project.clone();
+                tokio::task::spawn_blocking(move || files::browse(&project, &op)).await??
+            }
             Op::Catalog => self.catalog(&a).await?,
             Op::Configure { .. } => {
                 let catalog = self.catalog(&a).await?;
@@ -205,7 +213,12 @@ impl Host {
                 peer,
                 workspace,
                 decide,
-            } => self.db.scope(peer.clone(), *workspace, *decide).await?,
+                files,
+            } => {
+                self.db
+                    .scope(peer.clone(), *workspace, *decide, *files)
+                    .await?
+            }
             Op::ToolDetail {
                 session,
                 call,
@@ -261,6 +274,7 @@ impl Host {
                 seconds,
                 workspace,
                 decide,
+                files,
             } => {
                 let peer = peer
                     .parse::<iroh::EndpointId>()
@@ -277,7 +291,7 @@ impl Host {
                         *write,
                         *interrupt,
                         *seconds,
-                        (*workspace, *decide),
+                        (*workspace, *decide, *files),
                     )
                     .await?
             }
@@ -410,6 +424,10 @@ impl Host {
                     }
                     return Ok(json!({"state":"accepted","detail":command}));
                 }
+                if !op.attachments().is_empty() {
+                    let prepared = self.uploads.prepare(a, op).await?;
+                    return self.dispatch(&prepared, &marker).await;
+                }
                 self.dispatch(op, &marker).await
             })
             .await;
@@ -434,6 +452,7 @@ impl Host {
                         | "READ_ONLY"
                         | "STALE_REQUEST"
                         | "NO_HISTORY"
+                        | "BAD_ATTACHMENT"
                         | "BAD_INPUT"
                         | "BAD_DECISION"
                         | "BAD_MODEL"

@@ -19,6 +19,29 @@ pub const LOCAL: &str = "owner-local";
 pub enum Op {
     /// Enumerate live sessions in explicitly allowed projects.
     List,
+    /// Upload a chunk of a message attachment. The returned token is scoped to this grant.
+    Upload {
+        session: String,
+        name: String,
+        data: String,
+        #[arg(long)]
+        token: Option<String>,
+        #[arg(long, default_value_t = 0)]
+        #[serde(default)]
+        offset: usize,
+        #[arg(long)]
+        #[serde(default)]
+        finish: bool,
+    },
+    /// Browse a directory underneath the active project.
+    Files {
+        #[arg(long)]
+        folder: Option<String>,
+    },
+    /// Read a bounded text or image preview from the active project.
+    ReadFile {
+        path: String,
+    },
     /// Subscribe to a compact view of in-progress Codex items.
     Stream {
         session: String,
@@ -106,6 +129,9 @@ pub enum Op {
         #[serde(default)]
         #[arg(long)]
         decide: bool,
+        #[serde(default)]
+        #[arg(long)]
+        files: bool,
         #[arg(long)]
         workspace: bool,
     },
@@ -124,6 +150,12 @@ pub enum Op {
     },
     /// Choose the message ID before sending; reuse it only for identical input.
     Send {
+        #[arg(long = "attachment")]
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<String>,
+        #[arg(skip)]
+        #[serde(skip)]
+        parts: Vec<Value>,
         #[arg(long)]
         #[serde(skip_serializing_if = "Option::is_none")]
         reviewer: Option<String>,
@@ -139,6 +171,12 @@ pub enum Op {
     },
     /// Append to a specific active Codex turn.
     Steer {
+        #[arg(long = "attachment")]
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<String>,
+        #[arg(skip)]
+        #[serde(skip)]
+        parts: Vec<Value>,
         session: String,
         turn: String,
         text: String,
@@ -187,6 +225,9 @@ pub enum Op {
         #[serde(default)]
         #[arg(long)]
         decide: bool,
+        #[serde(default)]
+        #[arg(long)]
+        files: bool,
         session: String,
         #[arg(long)]
         write: bool,
@@ -220,7 +261,8 @@ impl Op {
     pub fn target(&self) -> Option<&str> {
         match self {
             Self::Create { .. } => Some("@create"),
-            Self::ToolDetail { session, .. }
+            Self::Upload { session, .. }
+            | Self::ToolDetail { session, .. }
             | Self::Resolve { session, .. }
             | Self::Control { session, .. }
             | Self::Transcript { session, .. }
@@ -253,6 +295,24 @@ impl Op {
             | Self::Redirect { id, text, .. } => Some((id, text)),
             _ => None,
         }
+    }
+    pub fn attachments(&self) -> &[String] {
+        match self {
+            Self::Send { attachments, .. } | Self::Steer { attachments, .. } => attachments,
+            _ => &[],
+        }
+    }
+    pub fn input(&self) -> Vec<Value> {
+        let mut items = match self {
+            Self::Send { parts, .. } | Self::Steer { parts, .. } => parts.clone(),
+            _ => vec![],
+        };
+        if let Some((_, text)) = self.message()
+            && !text.trim().is_empty()
+        {
+            items.push(json!({"type":"text","text":text}))
+        }
+        items
     }
     pub fn reviewer(&self) -> Option<&str> {
         if let Self::Send { reviewer, .. } = self {
@@ -343,7 +403,10 @@ impl Op {
         }
         if let Some((_, text)) = self.message() {
             ensure!(
-                !text.trim().is_empty() && text.len() <= 32 * 1024,
+                (!text.trim().is_empty() || !self.attachments().is_empty())
+                    && self.attachments().len() <= 4
+                    && self.attachments().iter().all(|id| identifier(id))
+                    && text.len() <= 32 * 1024,
                 "BAD_INPUT"
             );
         }

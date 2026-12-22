@@ -118,9 +118,17 @@ pub struct Task {
     fork: Option<String>,
 }
 struct Steer {
+    input: Vec<Value>,
     text: String,
     marker: String,
     ack: oneshot::Sender<bool>,
+}
+fn caption(text: &str, op: &Op) -> String {
+    if op.attachments().is_empty() {
+        text.to_string()
+    } else {
+        format!("[{} 个附件] {}", op.attachments().len(), text)
+    }
 }
 struct State {
     steer: Option<mpsc::Sender<Steer>>,
@@ -236,7 +244,7 @@ impl Task {
     }
     async fn run(&self, op: &Op, marker: &str) -> Result<Value> {
         ensure!(
-            op.reviewer().is_none() || self.engine == "codex",
+            (op.reviewer().is_none() && op.attachments().is_empty()) || self.engine == "codex",
             "UNSUPPORTED"
         );
         let opts = if matches!(op, Op::Models { .. } | Op::Send { model: Some(_), .. }) {
@@ -274,7 +282,8 @@ impl Task {
                     .as_ref()
                     .context("STALE_TURN")?
                     .try_send(Steer {
-                        text: text.clone(),
+                        input: op.input(),
+                        text: caption(text, op),
                         marker: marker.into(),
                         ack,
                     })
@@ -335,8 +344,8 @@ impl Task {
                 s.stop = Some(stop);
                 s.stopped = None;
                 s.partial |= s.events.len() >= 128;
-                if !text.is_empty() {
-                    push(&mut s.events, text_event("user", text));
+                if !text.is_empty() || !op.attachments().is_empty() {
+                    push(&mut s.events, text_event("user", &caption(text, op)));
                 }
                 let task = self.clone();
                 let op = op.clone();
@@ -401,7 +410,7 @@ impl Task {
                 Some(intent)=steering.recv()=>{
                     if intent.ack.is_closed(){continue}
                     seq+=1;
-                    put(w,json!({"id":seq,"method":"turn/steer","params":{"threadId":thread,"expectedTurnId":native_turn,"clientUserMessageId":intent.marker,"input":[{"type":"text","text":intent.text}]}})).await?;
+                    put(w,json!({"id":seq,"method":"turn/steer","params":{"threadId":thread,"expectedTurnId":native_turn,"clientUserMessageId":intent.marker,"input":intent.input}})).await?;
                     submitted.insert(seq,intent);
                     continue
                 }
@@ -499,8 +508,7 @@ impl Task {
                             put(w, json!({"id":3,"method":method,"params":params})).await?;
                             continue;
                         }
-                        let mut p =
-                            json!({"threadId":thread,"input":[{"type":"text","text":text}]});
+                        let mut p = json!({"threadId":thread,"input":op.input()});
                         for k in ["model", "effort"] {
                             if s.settings[k] != "" {
                                 p[k] = s.settings[k].clone()

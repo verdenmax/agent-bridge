@@ -91,7 +91,9 @@ async def screens(b, link):
         await capture(pc,"desktop-confirm")
         await pc.locator("#write").check()
         await pc.locator("#canInterrupt").check()
+        await expect(pc.locator("#fileGrant")).to_be_disabled()
         await pc.locator("#workspace").check()
+        await pc.locator("#fileGrant").check()
         await pc.locator("#decide").check()
         await pc.get_by_text("确认连接", exact=True).click()
         await pc.get_by_text("完成",exact=True).click()
@@ -105,7 +107,17 @@ async def screens(b, link):
         await capture(pc,"desktop")
         await capture(app,"phone")
         assert await app.locator("header").evaluate("h=>h.getBoundingClientRect().top>=12")
+        (b.project/"plan.md").write_text("UI preview safe <script>demo</script>")
+        await app.locator("#attach").click()
+        await app.get_by_text("浏览项目文件",exact=True).click()
+        await app.get_by_text("plan.md",exact=True).click()
+        await expect(app.locator(".filePreview")).to_contain_text("UI preview safe")
+        assert not await app.locator(".filePreview script").count()
+        await app.get_by_text("引用路径",exact=True).click()
+        await expect(app.locator("#text")).to_have_value("@plan.md ")
+        await app.locator("#text").fill("")
         await app.locator(".record summary").first.click()
+        await capture(app,"tool")
         await app.get_by_text("查看完整记录",exact=True).first.click()
         await expect(app.locator(".source")).to_contain_text("tool_call")
         assert "PRIVATE" not in await app.locator(".source").inner_text()
@@ -140,13 +152,33 @@ async def screens(b, link):
         await b.call("send",key,"<img src=x onerror=alert(1)>","--id","html")
         await app.get_by_text("<img src=x onerror=alert(1)>", exact=True).wait_for()
         assert not await app.locator("#messages img").count()
+        await app.evaluate("""() => {
+            const events=[{kind:"tool",name:"read",id:"1",status:"done",input:"file"},
+                          {kind:"tool",name:"patch",id:"2",status:"failed",output:"no"}];
+            const group=toolGroup(events,new Set());
+            if(group.open||group.querySelectorAll("details.record").length!==2||!group.querySelector(".failed"))
+                throw Error("group");
+            current.actions.push("reviewer","upload");
+            controls();
+        }""")
+        await app.locator("#reviewer").select_option("auto_review")
+        await app.get_by_text("下一轮使用",exact=True).click()
+        await expect(app.locator("#reviewer")).to_have_value("auto_review")
+        await app.evaluate("""() => {
+          pickerVersion=version;
+          current.actions.push("upload");
+        }""")
+        await app.locator("#picker").set_input_files({"name":"note.txt","mimeType":"text/plain","buffer":b"note"})
+        await expect(app.locator(".chip")).to_contain_text("note.txt")
+        await app.get_by_label("移除 note.txt").click()
+        await expect(app.locator(".chip")).to_have_count(0)
         await pc.locator("#devices").click()
         await pc.get_by_text("撤销",exact=True).click()
         await app.locator("#scan").wait_for()
         assert not await app.locator("#messages").inner_text()
         assert not errors, errors
         await asyncio.sleep(.4)
-        print("PASS UI02 UI03 UI04 UI05 UI06 UI07")
+        print("PASS UI02 UI03 UI04 UI05 UI06 UI07 UI08")
         await browser.close()
 
 

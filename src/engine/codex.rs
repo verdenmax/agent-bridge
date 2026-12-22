@@ -220,7 +220,9 @@ pub(super) fn item(rows: &mut Vec<Value>, i: &Value) {
     match name {
         "userMessage" => {
             for b in i["content"].as_array().into_iter().flatten() {
-                if let Some(s) = b["text"].as_str() {
+                if matches!(b["type"].as_str(), Some("image" | "localImage")) {
+                    push(rows, text_event("user", "[图片附件]"))
+                } else if let Some(s) = b["text"].as_str() {
                     push(rows, text_event("user", s))
                 }
             }
@@ -355,9 +357,8 @@ pub async fn run(cfg: &Config, op: &Op, marker: &str, observers: &Observers) -> 
             .await?;
         return Ok(json!({"state":"accepted","detail":turn}));
     }
-    let (_, text) = op.message().context("UNSUPPORTED")?;
-    let mut p =
-        json!({"threadId":id,"clientUserMessageId":marker,"input":[{"type":"text","text":text}]});
+    op.message().context("UNSUPPORTED")?;
+    let mut p = json!({"threadId":id,"clientUserMessageId":marker,"input":op.input()});
     if let Some(who) = op.reviewer() {
         p["approvalsReviewer"] = json!(who);
     }
@@ -452,7 +453,9 @@ pub(super) fn record(v: &Value, rows: &mut Vec<Value>) {
         "message" => {
             if let Some(role @ ("assistant" | "user")) = p["role"].as_str() {
                 for content in p["content"].as_array().into_iter().flatten() {
-                    if let Some(s) = content["text"].as_str() {
+                    if content["type"] == "input_image" {
+                        push(rows, text_event(role, "[图片附件]"))
+                    } else if let Some(s) = content["text"].as_str() {
                         if role == "user"
                             && (s.starts_with("<environment_context>")
                                 || s.starts_with("# AGENTS.md instructions"))

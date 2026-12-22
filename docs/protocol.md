@@ -22,12 +22,12 @@
 | `actions` | 无 | 本机发现与网页共用的动作及参数 |
 | `action` | 标准输入中的一个 JSON 对象 | 仅本机，走相同动作处理器，禁止 --to |
 | `catalog` | 无 | 查询工作区能力、项目默认设置和选项 |
-| `configure` | harness，model 和 effort 可选 | 需工作区写权限，保存项目默认选项 |
+| `configure` | harness，可选 model、effort、reviewer、attachments | 需工作区写权限，保存项目默认选项 |
 | `create` | id，harness、model、effort、fork 可选 | 需工作区写权限。返回受管 session，fork 使用同项目历史引用 |
 | `library` | project、query、offset 可选 | 需工作区，按目录筛选，60 条一页 |
 | `transcript` | session，before 可选 | 需工作区，历史记录向前翻页，before 取上次返回值 |
 | `tool-detail` | session、call，offset、before、raw 可选 | 需工作区。JSON op 为 tool_detail。分页需保持相同的 before 和 revision |
-| `scope` | peer，workspace、decide 开关 | 本机替换已配对设备的两个独立权限，未传的开关关闭 |
+| `scope` | peer，workspace、decide、files 开关 | 本机替换已配对设备的附加权限，未传的开关关闭 |
 | `control` | session、command、id，可选 argument | 已驻留或已启动的受管 Codex 的 compact、rename、review 需工作区写入，observe 与 detach 需决策权限 |
 | `resolve` | session、request、decision、id，重复 --answer | 需写和 decide。approve、deny、answer。JSON answers 是按问题顺序排列的字符串数组 |
 | `identity` | 无 | 输出本地 Iroh 公钥，未创建则生成 |
@@ -39,6 +39,9 @@
 | `models` | session | Codex 当前提供商的模型目录。ACP 仅当引擎返回模型列表时提供 |
 | `alerts` | 可选 --since | 写与审批权限，按授权汇总待处理项，仅返回会话、请求和类型，最长等待 12 秒 |
 | `stream` | session，可选 --since | 已授权写入的 Codex 会话，返回临时增量视图和引擎报告的审批方式。命令和补丁输出另需工作区权限 |
+| `upload` | session、name、data，可选 token、offset、finish | 写权限。按偏移追加 Base64 块，完成后取得只读的附件引用 |
+| `files` | 可选 folder | 机主或另授 files 的工作区设备。当前项目的目录列表 |
+| `read-file` | path | 同 files，JSON 名 read_file，返回受限的文本或图片预览 |
 | `watch` | session，--since 可选 | 和 history 同一权限。首次返回 cursor 与 snapshot，变化时返回整份最新视图，无变化约三秒只返回 cursor |
 | `send` | session，text，id，model 和 effort 可选 | 受支持的写设备。Codex 新轮或 Claude 协作消息，ACP 使用受管会话 |
 | `steer` | session，turn，text，id | 受支持的写设备。只向 Codex 指定的活动轮追问 |
@@ -50,7 +53,7 @@
 | `cancel` | session | 仅本机请求取消受管 ACP 当前轮，最终结果看 history |
 | `close` | session | 仅本机关闭空闲或失联的受管会话 |
 | `address` | 无 | 本机输出 Iroh 地址对象。可用 CLI 全局 --qr 渲染 |
-| `grant` | peer，session，write，interrupt，seconds，workspace，decide | 本机绑定公钥到一个目标，CLI 默认只读 3600 秒，范围 1 至 86400 秒 |
+| `grant` | peer，session，write，interrupt，seconds，workspace，decide，files | 本机绑定公钥到一个目标，CLI 默认只读 3600 秒，范围 1 至 86400 秒 |
 | `revoke` | peer | 本机使指定设备当前授权失效 |
 | `shutdown` | 无 | 仅本机关闭服务，原终端保留，受管子进程随服务退出 |
 

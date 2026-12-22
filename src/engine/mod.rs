@@ -9,6 +9,7 @@ pub mod agy;
 pub mod claude;
 pub mod codex;
 pub mod decision;
+pub mod files;
 pub mod library;
 pub mod live;
 pub mod shared;

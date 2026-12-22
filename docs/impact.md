@@ -8,6 +8,7 @@
 
 | 改动起点 | 还要检查 | 可能一起失效的行为 | 测试锚点 |
 |---|---|---|---|
+| `src/engine/files.rs` | `src/wire.rs` `src/engine/codex.rs` `src/engine/task.rs` `src/host.rs` `src/store.rs` `src/desk.rs` `ui/app.js` `mobile/core/src/lib.rs` `tests/codex.py` `tests/desktop.py` | 文件授权、分片顺序、原生图片和文本输入 | FILE01 FILE02/codex POL07 UI08 |
 | `src/engine/live.rs` | `src/engine/codex.rs` `src/engine/task.rs` `src/host.rs` `ui/app.js` `src/engine/decision.rs` `tests/codex.py` | 中途增量、审批路由、事件隔离 | LIVE04/codex DEC05/codex |
 | `src/desk.rs` | `src/main.rs` `src/net.rs` `src/host.rs` `src/store.rs` `ui/app.js` `ui/index.html` `ui/style.css` `mobile/core/src/lib.rs` `tests/clients.py` `tests/screens.py` `tests/phone_cli.py` `mobile/android/src/MainActivity.java` `mobile/android/test/Probe.java` `tests/android_ui.py` `ci/android_ui.sh` `.github/workflows/mobile.yml` `mobile/ios/AgentBridge.swift` | 机主凭据、二维码消费、设备确认、界面和权限一致性 | UI01 UI02 UI03 UI04 UI05 NET02 PAIR05 PAIR06 LIVE01 LIVE02 LIVE03/claude |
 | `src/main.rs` | `packaging/macos/Launcher.swift` `packaging/windows/Launcher.cs` `packaging/windows/start-wsl.sh` `packaging/linux/start.sh` `tests/launch.py` `packaging/assemble.sh` `.github/workflows/packages.yml` `.github/workflows/release.yml` `src/net.rs` `src/wire.rs` `src/desk.rs` `tests/bridge.py` `tests/desktop.py` `src/engine/claude.rs` `tests/claude_background.py` | 本机 UID、独占锁、CLI 参数、退出和 Iroh 能否走到相同的校验 | POL03 NET01 BG01/claude |
