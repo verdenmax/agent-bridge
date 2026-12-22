@@ -42,28 +42,34 @@
   <div class="brand"></div>
   <div class="project"><i data-icon="folder"></i><b id="project"></b><i class="dot"></i></div>
   <div class="search"><i data-icon="search"></i><input id="filter" placeholder="搜索会话" aria-label="搜索会话" autocomplete="off"><kbd>/</kbd></div>
-  <div class="caption">当前会话 <span id="count">0</span><button id="new" class="quiet" title="新建 Antigravity 会话" aria-label="新建 Antigravity 会话" data-icon="plus">Antigravity</button></div>
+  <div class="navActions"><button id="new" class="primary" data-icon="plus">新建任务</button><button class="border" data-icon="folder" id="library">历史</button></div>
+  <div class="caption">当前会话 <span id="count">0</span><button id="defaults" class="quiet" data-icon="layers">默认设置</button></div>
   <nav id="roster"></nav>
   <button class="sideButton" id="devices" data-icon="devices">已配对设备<span id="paired"></span></button>
   <div class="net"><i class="dot"></i><span id="mode">正在连接</span><button class="quiet" id="refresh" data-icon="refresh" title="刷新" aria-label="刷新"></button></div>
  </aside>
  <main>
   <header>
+   <button id="switcher" class="quiet" title="会话与历史" aria-label="会话与历史" data-icon="menu"></button>
    <div class="heading" id="heading">会话</div>
    <span id="live" class="status">同步中</span>
+   <button class="quiet" id="commands" title="会话操作" aria-label="会话操作" data-icon="more" hidden></button>
    <button class="border" id="pair" data-icon="scan" disabled>配对手机</button>
    <button id="disconnect" class="quiet" title="断开设备" aria-label="断开设备" data-icon="devices" hidden></button>
   </header>
   <div id="banner" role="alert" hidden></div>
   <div id="empty" hidden><div class="illustration"></div><h2 id="emptyTitle">等待会话接入</h2><p id="emptyBody">在当前项目中启动 Codex 或 Claude Code，正在运行的会话会自动出现在这里。</p>
-   <button id="create" class="primary" data-icon="plus">新建 Antigravity 会话</button></div>
+   <button id="create" class="primary" data-icon="plus">新建任务</button></div>
   <div id="scroll" hidden><article id="messages" role="log" aria-live="polite"></article></div>
+  <div id="decisions" hidden></div>
+  <div id="archiveBar" hidden></div>
   <div id="footer" hidden>
    <button id="latest" class="border" data-icon="down" hidden>回到最新</button>
    <div id="composer">
     <textarea id="text" placeholder="发送消息…" aria-label="消息" rows="2" maxlength="32000"></textarea>
     <div class="toolbar">
      <label id="modelWrap" hidden><i data-icon="layers"></i><select id="model" aria-label="模型"></select></label>
+     <select id="effort" aria-label="推理强度" hidden></select>
      <span id="hint"></span>
      <button id="stop" class="border" data-icon="stop" hidden>停止</button>
      <button id="redirect" class="border" hidden>改方向</button>
