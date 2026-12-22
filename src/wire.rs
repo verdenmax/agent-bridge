@@ -41,6 +41,14 @@ pub enum Op {
         #[arg(long)]
         id: String,
     },
+    /// Ask a busy Claude peer to redirect immediately with a new instruction.
+    Redirect {
+        session: String,
+        turn: String,
+        text: String,
+        #[arg(long)]
+        id: String,
+    },
     /// Interrupt only the observed active turn. Never terminates the CLI process.
     Interrupt {
         session: String,
@@ -105,6 +113,7 @@ impl Op {
             | Self::Models { session }
             | Self::Send { session, .. }
             | Self::Steer { session, .. }
+            | Self::Redirect { session, .. }
             | Self::Interrupt { session, .. }
             | Self::Cancel { session }
             | Self::Close { session } => Some(session),
@@ -119,7 +128,9 @@ impl Op {
     }
     pub fn message(&self) -> Option<(&str, &str)> {
         match self {
-            Self::Send { id, text, .. } | Self::Steer { id, text, .. } => Some((id, text)),
+            Self::Send { id, text, .. }
+            | Self::Steer { id, text, .. }
+            | Self::Redirect { id, text, .. } => Some((id, text)),
             _ => None,
         }
     }
@@ -127,7 +138,7 @@ impl Op {
         if let Some(id) = self.command_id() {
             ensure!(identifier(id), "BAD_INPUT");
         }
-        if let Self::Interrupt { turn, .. } = self {
+        if let Self::Interrupt { turn, .. } | Self::Redirect { turn, .. } = self {
             ensure!(identifier(turn), "BAD_INPUT");
         }
         if let Some((_, text)) = self.message() {

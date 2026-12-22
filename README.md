@@ -7,7 +7,7 @@ Linux 电脑上的编程会话桥接服务。保持原版终端可用，在另�
 | 引擎 | 接入方式 | 可用范围 |
 |---|---|---|
 | Codex 0.177.4 | 已驻留的本地共享 App Server | 查历史、空闲发送、忙时追加与按轮中断、随消息选择模型、工具摘要 |
-| Claude Code 2.1.355 | 已有交互会话的 inbox v1 与 JSONL | 协作消息、历史、工具摘要。2.1.198 已验证只读。普通 peer 不可切模型或审批 |
+| Claude Code 2.1.355 | 已有交互会话的 inbox v1 与 JSONL | 协作消息、忙时打断并改方向、历史、最近回复模型、工具摘要。2.1.198 已验证只读。普通 peer 不可切模型或审批 |
 | Antigravity 1.5.30 / 1.6.2 | 显式启动并管理 agy acp | 握手、创建与恢复、模型选择、提交、取消、关闭。完整交互以协议夹具验证，真实 CLI 验证到登录边界 |
 
 ## 本机运行
@@ -35,13 +35,15 @@ export BRIDGE="$PWD/target/debug/agent-bridge"
 
 要停止已观察到的一轮，先用 history 读取 active_turn，再运行 `interrupt SESSION TURN --id stop-001`。Codex 以 last_turn.status=interrupted 为结束证据，受管 ACP 查看 stop_reason。过期的轮次直接拒绝。中断不保证已启动的外部任务被撤回。
 
+Claude Code 2.1.355 忙时可从 history 取 active_turn，再执行 `redirect SESSION TURN '停止当前推演，改为只总结风险' --id redirect-001`。它会提交新指令并可能产生新模型费用。仅想排队请用 send。需要官方手机端的模型选择器时，在原终端本人输入 `/remote-control`，使用符合条件的 Claude 账户连接官方客户端。详见 [Claude 两条路径](docs/components/claude.md)。
+
 若使用 Antigravity，先用 `probe` 验证 agy ACP，再在已正常登录的本机环境执行 `new`。可用 `new --resume NATIVE_ID` 显式恢复已停止的历史会话。不要把恢复当作连接任意已运行的 agy 终端。关闭服务会结束自己管理的 ACP 子进程，不会终止原有 Codex 或 Claude 终端。
 
 ## 另一台本人设备
 
 1. 主机启动时使用 `--network direct serve --project PROJECT`，或者使用 `--network relay` 允许 Iroh 中继与地址发现。网络只在显式启用时监听。
 2. 在主机另一个终端执行 `--qr address`，二维码与输出的 data 是主机地址。客户端用独立状态目录执行 `identity`，通过可信渠道核对其公钥。
-3. 电脑执行 `grant PEER SESSION --seconds 900`。默认只读。本人完全信任的设备才可加 `--write`。需要中断指定轮次时还须加 `--interrupt`。重新授权同一设备会替换原范围。
+3. 电脑执行 `grant PEER SESSION --seconds 900`。默认只读。本人完全信任的设备才可加 `--write`。需要 interrupt 或 redirect 时还须加 `--interrupt`。重新授权同一设备会替换原范围。
 4. 客户端运行 `--to '地址的 data JSON' list`。跨网需要中继时另加全局 `--network relay`。客户端只能访问获准的会话。主机使用 `revoke PEER` 取消后续访问。
 
 地址二维码本身没有权限。当前没有手机 App、一次性扫码配对仪式、陌生人安全协作、通用终端或远程批准功能。保持电脑清醒在线。会话文本可能敏感，写权限能间接触发主机工具。先读[权限边界](docs/security.md)。

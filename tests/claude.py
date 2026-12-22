@@ -36,11 +36,14 @@ markers = re.compile(
     r"PCFIRST|MOBILEONE|PCDRAFT|MOBILEBUSY|MOBILEATREST|PCEND|SECONDFIRST|SECONDNEW|MAINGATE"
 )
 requests = []
+models = []
 tool_result = []
 tool_log = root / "calls.txt"
 tool_mode = "--tool" in sys.argv
 screen = bytearray()
 gate = asyncio.Event()
+redirect_mode = "--redirect" in sys.argv
+previous_closed = asyncio.Event()
 
 
 def say(*a):
@@ -60,10 +63,21 @@ async def message(req):
     say("REQUEST", req.path, obj.get("model"), tools, marks, "stream", obj.get("stream"))
     if ordinary:
         requests.append(marks)
+        models.append(obj['model'])
 
         reply = "MODELREPLY" + str(len(requests))
         if "MAINGATE" in marks and not gate.is_set():
-            await asyncio.wait_for(gate.wait(), 25)
+            if redirect_mode:
+                if len(requests) == 2:
+                    async with asyncio.timeout(25):
+                        while req.transport is not None and not req.transport.is_closing():
+                            if gate.is_set():
+                                break
+                            await asyncio.sleep(.02)
+                        if not gate.is_set():
+                            previous_closed.set()
+            else:
+                await asyncio.wait_for(gate.wait(), 25)
     else:
         reply = "test"
     data = {
@@ -185,8 +199,78 @@ def events():
     return out
 
 
+async def redirect_original(tui):
+    sid=history()[0].stem
+    await type_pc("MAINGATE")
+    assert await until(lambda:len(requests)==2)
+    async with Bridge(env,wd,run/"b",("--network","direct")) as b:
+        key=await b.find("claude")
+        turn=(await b.until(key,lambda s:s["active_turn"]))["active_turn"]
+        await type_pc("PCDRAFT",False)
+        addr,phone=await b.call("address"),run/"phone"
+        peer=await b.call("identity",state=phone)
+        async def remote(*args,**kwargs):
+            return await b.call(*args,to=addr,state=phone,**kwargs)
+        op=("redirect",key,turn,"MOBILEBUSY","--id","redirect1")
+        await b.call("grant",peer,key,"--write")
+        assert "redirect" not in (await remote("list"))[0]["actions"]
+        await remote(*op,error="DENIED")
+        await b.call("grant",peer,key,"--write","--interrupt")
+        assert "redirect" in (await remote("list"))[0]["actions"]
+        assert (await remote("interrupt",key,turn,"--id","stop"))["detail"]=="UNSUPPORTED"
+        assert (await remote("redirect",key,"old","STALE","--id","bad"))["detail"]=="STALE_TURN"
+        assert len(requests)==2 and not previous_closed.is_set()
+        result=await remote(*op)
+        await asyncio.wait_for(previous_closed.wait(),5)
+        assert await until(lambda:"MODELREPLY3" in plain() and len(requests)==3)
+        assert requests[-1]==["PCFIRST","MAINGATE","MOBILEBUSY"] and not gate.is_set()
+        assert (await remote(*op))["marker"]==result["marker"]
+        snap=await b.until(key,lambda s:not s["active_turn"] and result["marker"] in str(s))
+        assert any(e.get("marker")==result["marker"] and e["role"]=="peer" for e in snap["events"])
+        assert (await remote("redirect",key,turn,"LATE","--id","late"))["detail"]=="STALE_TURN"
+    assert tui.returncode is None and history()[0].stem==sid
+    await type_pc("")
+    assert await until(lambda:"MODELREPLY4" in plain() and len(requests)==4)
+    assert requests[-1][-1:]==["PCDRAFT"] and history()[0].stem==sid
+    print("PASS RED01/claude RED02/claude RED03/claude")
+
+
+async def native_controls(tui):
+    # The original terminal and peer input have different control permissions.
+    sid=history()[0].stem
+    async with Bridge(env,wd,run/"b") as b:
+        key=await b.find("claude")
+        assert "opus" in models[0]
+        assert (await b.call("history",key))["last_model"]==models[0]
+        await b.call("send",key,"/model sonnet","--id","peer-model")
+        assert await until(lambda:len(requests)==2 and "MODELREPLY2" in plain())
+        assert models[1]==models[0]
+        await asyncio.sleep(.3)
+        await type_pc("/remote-control")
+        assert await until(lambda:"needs a Claude subscription" in plain() or "ANTHROPIC_AUTH_TOKEN" in plain()),plain()[-300:]
+        assert len(requests)==2
+        await type_pc("/model sonnet")
+        def switched():
+            return "setmodeltosonnet" in "".join(plain().lower().split())
+        assert await until(lambda:switched() or "Switch model?" in plain()),plain()[-360:]
+        if not switched():
+            await type_pc("")
+        assert await until(switched),plain()[-360:]
+        await asyncio.sleep(.6)
+        await type_pc("PCEND")
+        assert await until(lambda:len(requests)==3 and "MODELREPLY3" in plain(),10),plain()[-360:]
+        assert "sonnet" in models[2] and models[2]!=models[0], models
+        await b.until(key,lambda s:s["last_model"]==models[2])
+    assert tui.returncode is None and history()[0].stem==sid
+    print("PASS MOD06/claude RC01/claude")
+
+
 async def exercise(tui):
     assert await until(lambda: len(requests)==1 and "MODELREPLY1" in plain() and len(events())>=2,14)
+    if "--native-controls" in sys.argv:
+        return await native_controls(tui)
+    if redirect_mode:
+        return await redirect_original(tui)
     async with Bridge(env,wd,run/"b") as b:
         key=await b.find("claude")
         sid=history()[0].stem

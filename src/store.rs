@@ -39,7 +39,7 @@ impl Access {
         match op {
             Op::List | Op::Status { .. } => true,
             Op::History { .. } | Op::Models { .. } => op.target() == self.session.as_deref(),
-            Op::Interrupt { .. } => {
+            Op::Interrupt { .. } | Op::Redirect { .. } => {
                 self.write && self.interrupt && op.target() == self.session.as_deref()
             }
             Op::Send { .. } | Op::Steer { .. } => {
@@ -135,7 +135,7 @@ impl Store {
     pub async fn begin(&self, a: &Access, op: &Op) -> Result<Option<String>> {
         ensure!(a.permits(op), "DENIED");
         let (id, session, hash) = keys(op);
-        let interrupt = matches!(op, Op::Interrupt { .. });
+        let interrupt = matches!(op, Op::Interrupt { .. } | Op::Redirect { .. });
         let a = a.clone();
         self.db(move|db|{
             let tx=db.transaction()?;

@@ -48,7 +48,7 @@ impl Host {
             for item in &mut out {
                 item.actions.retain(|s| {
                     *s != "cancel"
-                        && (*s != "interrupt" || a.interrupt)
+                        && (!matches!(*s, "interrupt" | "redirect") || a.interrupt)
                         && (a.write || matches!(*s, "history" | "models"))
                 });
             }
@@ -109,7 +109,7 @@ impl Host {
             Op::History { .. } | Op::Models { .. } | Op::Cancel { .. } => {
                 self.dispatch(&op, "").await?
             }
-            Op::Send { .. } | Op::Steer { .. } | Op::Interrupt { .. } => {
+            Op::Send { .. } | Op::Steer { .. } | Op::Interrupt { .. } | Op::Redirect { .. } => {
                 self.submit(a.clone(), op).await?
             }
             _ => bail!("UNSUPPORTED"),
@@ -209,7 +209,10 @@ impl Host {
             return match op {
                 Op::Send {
                     model: None, text, ..
-                } => claude::send(&self.cfg, target, text, marker).await,
+                } => claude::send(&self.cfg, target, text, marker, None).await,
+                Op::Redirect { turn, text, .. } => {
+                    claude::send(&self.cfg, target, text, marker, Some(turn)).await
+                }
                 Op::History { .. } => claude::history(&self.cfg, target).await,
                 _ => bail!("UNSUPPORTED"),
             };

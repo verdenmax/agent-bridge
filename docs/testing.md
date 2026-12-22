@@ -38,8 +38,10 @@ python3 ci/admission.py --report /tmp/agent-bridge-result.json
 | host | 17 | 生产二进制、真实本机 Iroh 两端、ACP 子进程夹具、重启和伪造字段拒绝 |
 | agy | 2 | 真 agy ACP 握手、无凭据时创建会话被拒 |
 | codex、codex-tool、codex-interrupt | 13 | 原版交互终端、真实共享服务、模拟 Responses、回显 MCP |
-| claude、claude-tool、claude-refuse、claude-legacy | 11 | 原版终端、真实收件箱、模拟 Messages、回显 MCP、拒收和旧版 |
-| 合计 | 62 | 另外执行类型检查、格式、Clippy 与文档完整性检查 |
+| claude、claude-tool、claude-refuse、claude-legacy、claude-redirect、claude-native | 16 | 原版终端、真实收件箱、模拟 Messages、回显 MCP、拒收和旧版 |
+| 合计 | 67 | 另外执行类型检查、格式、Clippy 与文档完整性检查 |
+
+RED01 至 RED03 通过真实 Claude 2.1.355 检查改方向时旧请求断开、按新消息发起下一轮、权限与草稿。MOD06 对照真实 PC 切模型与 peer 文本，RC01 验证临时 API token 不能启动官方远控。用 `python3 tests/claude.py --redirect` 与 `python3 tests/claude.py --native-controls` 分别复现。官方账号的正向远控未经实测。
 
 INT01 至 INT03 覆盖真实 Codex 跨端指定轮次中断、旧轮次拒绝、授权、去重和保留草稿，ACP 夹具覆盖活动 marker 及撤回路径。单跑 `python3 tests/codex.py --interrupt`。
 

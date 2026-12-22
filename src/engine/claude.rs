@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 struct Session {
     info: Info,
+    busy: Option<String>,
     pid: u32,
     socket: PathBuf,
     id: String,
@@ -53,7 +54,23 @@ fn parse(cfg: &Config, p: &Path) -> Result<Session> {
         && socket
             .symlink_metadata()
             .is_ok_and(|m| m.file_type().is_socket() && m.uid() == uid().unwrap_or(u32::MAX));
+    // Peer v1 has no native turn ID. Bind to the observed busy interval, never to a PID alone.
+    let busy = match (
+        v["status"].as_str(),
+        v["statusUpdatedAt"].as_u64(),
+        v["promptedAt"].as_u64(),
+    ) {
+        (Some("busy"), Some(changed), Some(prompt)) if writable => Some(binding(
+            "busy",
+            &format!("{}:{changed}", id),
+            &prompt.to_string(),
+        )),
+        _ => None,
+    };
     let mut ops = vec!["history"];
+    if busy.is_some() {
+        ops.push("redirect");
+    }
     if writable {
         ops.push("send_peer")
     }
@@ -66,6 +83,7 @@ fn parse(cfg: &Config, p: &Path) -> Result<Session> {
     );
     Ok(Session {
         info,
+        busy,
         pid,
         socket,
         id,
@@ -143,7 +161,7 @@ fn record(v: &Value, rows: &mut Vec<Value>) {
         }
     }
 }
-fn read_history(dir: &Path, sid: &str) -> Result<Value> {
+fn read_history(dir: &Path, sid: &str, busy: Option<String>) -> Result<Value> {
     ensure!(!dir.is_symlink(), "UNSAFE_DIR");
     let mut found = None;
     for entry in fs::read_dir(dir)?.flatten() {
@@ -163,6 +181,7 @@ fn read_history(dir: &Path, sid: &str) -> Result<Value> {
     let mut bytes = vec![];
     f.take(4 * 1024 * 1024).read_to_end(&mut bytes)?;
     let mut partial = offset != 0;
+    let mut last_model = None;
     let mut rows = vec![];
     for row in bytes.split_inclusive(|b| *b == b'\n') {
         if !row.ends_with(b"\n") {
@@ -179,14 +198,23 @@ fn read_history(dir: &Path, sid: &str) -> Result<Value> {
         if rows.len() == 128 {
             partial = true
         }
+        if v["type"] == "assistant"
+            && let Some(model) = v["message"]["model"].as_str()
+            && !model.is_empty()
+            && model != "<synthetic>"
+        {
+            last_model = Some(clean(model));
+        }
         record(&v, &mut rows);
     }
-    Ok(snapshot(rows, None, partial))
+    let mut out = snapshot(rows, busy, partial);
+    out["last_model"] = json!(last_model);
+    Ok(out)
 }
 pub async fn history(cfg: &Config, session: &str) -> Result<Value> {
     let s = target(cfg, session).await?;
     let dir = cfg.claude.join("projects");
-    tokio::task::spawn_blocking(move || read_history(&dir, &s.id)).await?
+    tokio::task::spawn_blocking(move || read_history(&dir, &s.id, s.busy)).await?
 }
 pub async fn seen(cfg: &Config, session: &str, marker: &str) -> bool {
     history(cfg, session).await.is_ok_and(|h| {
@@ -202,7 +230,13 @@ impl Drop for Cleanup {
         let _ = fs::remove_file(&self.0);
     }
 }
-pub async fn send(cfg: &Config, session: &str, text: &str, marker: &str) -> Result<Value> {
+pub async fn send(
+    cfg: &Config,
+    session: &str,
+    text: &str,
+    marker: &str,
+    expected: Option<&str>,
+) -> Result<Value> {
     let s = target(cfg, session).await?;
     ensure!(s.info.actions.contains(&"send_peer"), "READ_ONLY");
     let dir = s.socket.parent().context("UNSAFE_DIR")?;
@@ -230,7 +264,16 @@ pub async fn send(cfg: &Config, session: &str, text: &str, marker: &str) -> Resu
     let body = format!(
         "<cross-session-message from=\"{from}\" from-name=\"Agent Bridge\">\n{safe}\n</cross-session-message>"
     );
-    let msg = json!({"msgV":1,"msg_id":marker,"type":"user","session_id":s.id,"priority":"next","from":from,"message":{"role":"user","content":body}});
+    let priority = if let Some(turn) = expected {
+        ensure!(s.busy.as_deref() == Some(turn), "STALE_TURN");
+        // Refresh after connecting. The receiver cannot perform an atomic turn check.
+        let latest = target(cfg, session).await?;
+        ensure!(latest.busy.as_deref() == Some(turn), "STALE_TURN");
+        "now"
+    } else {
+        "next"
+    };
+    let msg = json!({"msgV":1,"msg_id":marker,"type":"user","session_id":s.id,"priority":priority,"from":from,"message":{"role":"user","content":body}});
     stream.write_all(format!("{msg}\n").as_bytes()).await?;
     stream.shutdown().await?;
     for _ in 0..8 {

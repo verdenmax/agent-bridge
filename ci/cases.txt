@@ -5,6 +5,8 @@ codex ENG01/codex ENG02/codex ENG03/codex CX01 CX02 MOD02 MOD03 SEND01/codex SEN
 codex-tool TOOL09/codex
 codex-interrupt INT01/codex INT02/codex INT03/codex
 claude ENG01/claude ENG02/claude ENG03/claude CC01 CC02 MOD05 SEND01/claude SEND02/claude
+claude-redirect RED01/claude RED02/claude RED03/claude
+claude-native MOD06/claude RC01/claude
 claude-tool TOOL09/claude
 claude-refuse CC03
 rust acceptance::interrupt_migration_and_revocation acceptance::device_identity_persists_and_fails_closed acceptance::eng_instance_identity acceptance::history_bounds_and_escapes acceptance::policy_device_scoped_ids acceptance::policy_grants_have_bounded_lifetime acceptance::policy_read_only_never_writes_or_administers acceptance::policy_revocation_at_commit acceptance::send_concurrent_duplicates_have_one_winner acceptance::send_distinct_messages_same_prefix acceptance::send_restart_never_replays_uncertain acceptance::send_same_id_different_model_or_target_conflicts acceptance::snapshot_visible_changes_invalidate_revision acceptance::tool_reverse_order_and_duplicate acceptance::tool_unkeyed_is_unknown acceptance::wire_incomplete_or_oversize acceptance::wire_invalid_id_or_text acceptance::wire_unknown_writes_and_extra_fields_are_rejected acceptance::wire_valid_round_trip

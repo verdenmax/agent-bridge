@@ -4,7 +4,7 @@
 
 ## 正常路径
 
-设另一台设备已获准写入会话 S，准备提交命令 c1。它保留同一命令 ID 和原始意图，随后才发送请求。以下流程适用于 send、steer 和 interrupt。
+设另一台设备已获准写入会话 S，准备提交命令 c1。它保留同一命令 ID 和原始意图，随后才发送请求。以下流程适用于 send、steer、interrupt 和 redirect。
 
 ```mermaid
 sequenceDiagram
