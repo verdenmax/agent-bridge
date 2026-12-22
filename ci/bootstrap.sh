@@ -34,3 +34,12 @@ echo "fe015a2e8b3128a21f20956888d96404122f9da2dc0bb2ee7333f273ec19cdbc0339df342e
 tar -xzf old.tgz -C old package/claude
 chmod +x old/package/claude
 printf 'LAB_OLD_CLAUDE=%s/old/package/claude\n' "$dir" >> "$GITHUB_ENV"
+
+# SDK root bundles its JS runtime. Match its CLI manifest to the same binary used by the TUI.
+node -e 'if (Number(process.versions.node.split(".")[0]) < 20) process.exit(1)'
+curl -fsSL --connect-timeout 15 --max-time 120 --retry 2 --retry-all-errors -o sdk.tgz https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk/-/claude-agent-sdk-0.3.355.tgz
+echo 'd7b7aadfbb33e80327aca8e621c140f38d0b657ea55054d893634636da0a3c7f73c1378a5ecec6911396355ee5a42f22a487c611143f661340f18c0ab327f2c5  sdk.tgz' | sha512sum --check -
+mkdir sdk
+tar -xzf sdk.tgz --strip-components=1 -C sdk
+node -p 'require("./sdk/manifest.json").platforms["linux-x64"].checksum + "  package/claude"' | sha256sum --check -
+printf 'LAB_SDK_ENTRY=%s/sdk/sdk.mjs\n' "$dir" >> "$GITHUB_ENV"

@@ -32,7 +32,7 @@ jobs:
           cargo clippy --locked --all-targets -- -D warnings
           cargo build --locked
           python3 ci/check_docs.py
-      - name: Prepare hash-pinned Codex, Claude Code and Antigravity CLIs
+      - name: Prepare hash-pinned CLIs and Claude Agent SDK
         run: bash ci/bootstrap.sh
       - name: Gate live terminal, permission and recovery checks against the base revision
         env:

@@ -23,6 +23,14 @@
 
 本项目没有代理 Anthropic 的控制连接。peer 发出的 `/model sonnet` 是普通协作文本，不能用作模型切换。真实测试对比本机用户确认 `/model` 前后的模型请求。history.last_model 仅从可见范围内的 assistant 原生记录提取，过滤合成消息。它能反映已用模型，不能预言下一轮，也不证明官方远端认证成功。SDK 的 setModel 和 interrupt 只应在持有相应 Query 的会话使用，不能用 resume 冒充操作原进程。
 
+## SDK 的连接范围
+
+[TypeScript Agent SDK](https://code.claude.com/docs/en/agent-sdk/typescript) 0.3.355 和 Claude Code 2.1.355 配套。SDK 适合由应用启动、持续持有 Query 的会话。当前产品不为运行中的 CLI 启动第二个推理进程。
+
+- [SDK01](../../tests/claude_controls.py) 在独立 HOME 读到前台的第一轮。`resume` 使用同一个 UUID，设置 `persistSession: false` 避免写回。实际出现第二个 PID。SDK 选 Sonnet 后，原终端继续用 Opus，两个请求包含的后续消息不同。
+- [SDK02](../../tests/claude_sdk.mjs) 让原终端保持在请求中。空闲的 Query 调用 `interrupt()` 能拿到回执。Query 忙时调用它，只有 Query 对应的 HTTP 连接关闭。前台请求仍在，原用户按 Esc 后可以提交原草稿。
+- 一次性隔离实验中，向忙碌进程发送 SIGINT 会退出整个 CLI，修改项目和用户设置文件也没能切换原终端下一轮的模型。以上方法都不进入生产写路径。SDK 的网络客户端需要已有服务端连接信息，单凭本地 JSONL 的 UUID 无法建立该连接。
+
 ## 如何判断异常
 
 | 现象 | 优先检查 | 禁止采取的捷径 |
@@ -32,4 +40,4 @@
 | 发送后缺少本人消息 | 角色应为 peer。检查 marker、半行、最近窗口和 partial | 按文字相等猜测已经送达 |
 | 旧会话突然不可用 | PID、启动时间、UUID 和 socket 是否变化 | 只按路径复用旧授权 |
 
-版本升级要同时跑正常、工具、拒收、旧版、打断和原生控制六组。历史最多从文件尾读取 4 MiB，视图还会裁剪到最近 128 条事件。超出窗口的旧 marker 可能始终无法对账。关联 [账本](runtime.md) 和 [工具视图](../flows/model-tool.md)。
+版本升级要同时跑正常、工具、拒收、旧版、打断、原生控制和 SDK 隔离七组。历史最多从文件尾读取 4 MiB，视图还会裁剪到最近 128 条事件。超出窗口的旧 marker 可能始终无法对账。关联 [账本](runtime.md) 和 [工具视图](../flows/model-tool.md)。

@@ -327,10 +327,10 @@ async def exercise(tui):
     print("PASS ENG01/claude ENG02/claude ENG03/claude CC01 CC02 MOD05 SEND01/claude SEND02/claude")
 
 
-async def main():
+async def main(experiment=exercise, handler=message):
     global env, master
     app = web.Application(client_max_size=12800000)
-    app.router.add_route("*", "/{tail:.*}", message)
+    app.router.add_route("*", "/{tail:.*}", handler)
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", 0)
@@ -398,7 +398,7 @@ async def main():
     os.close(slave)
     loop.add_reader(master, read_screen)
     try:
-        await exercise(tui)
+        await experiment(tui)
     finally:
         gate.set()
         await asyncio.sleep(0.3)

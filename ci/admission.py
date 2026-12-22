@@ -18,6 +18,7 @@ RUN = {
     "codex-interrupt": ["codex.py","--interrupt"],
     "codex-tool": ["codex.py","--tool"],
     "claude": ["claude.py"],
+    "claude-sdk": ["claude_controls.py"],
     "claude-redirect": ["claude.py","--redirect"],
     "claude-native": ["claude.py","--native-controls"],
     "claude-tool": ["claude.py","--tool"],
