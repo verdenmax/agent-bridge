@@ -1,0 +1,236 @@
+//! Shared invariants, against the actual daemon modules.
+use crate::{
+    store::{Access, Store},
+    wire::*,
+};
+use serde_json::{Value, json};
+use tempfile::tempdir;
+
+fn send(session: &str, id: &str, text: &str) -> Op {
+    Op::Send {
+        session: session.into(),
+        text: text.into(),
+        id: id.into(),
+        model: None,
+    }
+}
+fn db() -> Store {
+    Store::open(std::path::Path::new(":memory:")).unwrap()
+}
+
+#[test]
+fn wire_unknown_writes_and_extra_fields_are_rejected() {
+    for input in [
+        json!({"op":"approve"}),
+        json!({"op":"shutdown","role":"owner"}),
+        json!({"op":"list","peer":"owner-local"}),
+        json!({"op":"send","id":"a","session":"s","text":"hi","cmd":"echo"}),
+        json!({"op":"steer","id":"b","text":"hi","session":"s"}),
+    ] {
+        assert!(decode(input).is_err())
+    }
+}
+#[test]
+fn wire_valid_round_trip() {
+    let v = json!({"op":"send","session":"c","id":"q1","text":"好","model":"b"});
+    assert_eq!(serde_json::to_value(decode(v.clone()).unwrap()).unwrap(), v)
+}
+#[test]
+fn wire_invalid_id_or_text() {
+    for (id, text) in [("", "a"), ("contains space", "a"), ("a", "  ")] {
+        assert!(send("s", id, text).validate().is_err())
+    }
+    assert!(send("s", "b", &"a".repeat(32769)).validate().is_err())
+}
+#[tokio::test]
+async fn wire_incomplete_or_oversize() {
+    for raw in ["{}", "0123456789\n", "{\n"] {
+        assert!(line(&mut raw.as_bytes(), 8).await.is_err())
+    }
+}
+#[test]
+fn eng_instance_identity() {
+    assert_ne!(
+        binding("claude", "pid-a", "s"),
+        binding("claude", "pid-b", "s")
+    );
+    assert_ne!(binding("codex", "a", "s"), binding("claude", "a", "s"));
+    assert_ne!(binding("codex", "a", "s"), binding("codex", "a", "other"));
+}
+#[test]
+fn tool_reverse_order_and_duplicate() {
+    let mut rows = vec![];
+    for (id, s) in [
+        ("a", "running"),
+        ("b", "running"),
+        ("b", "failed"),
+        ("a", "done"),
+        ("b", "running"),
+    ] {
+        push(&mut rows, tool(&json!(id), &json!("echo"), s));
+    }
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["status"], "done");
+    assert_eq!(rows[1]["status"], "failed")
+}
+#[test]
+fn tool_unkeyed_is_unknown() {
+    let mut rows = vec![];
+    push(&mut rows, tool(&Value::Null, &json!("echo"), "done"));
+    push(&mut rows, tool(&json!("1"), &json!("echo"), "running"));
+    assert_eq!(rows[0]["status"], "unknown");
+    assert_eq!(rows.len(), 2)
+}
+#[test]
+fn history_bounds_and_escapes() {
+    let mut rows = vec![];
+    for _ in 0..200 {
+        push(&mut rows, text_event("assistant", "\x1b[31m"))
+    }
+    assert_eq!(rows.len(), 128);
+    assert!(!rows[0]["text"].as_str().unwrap().contains('\x1b'));
+    assert_eq!(text_event("user", &"文".repeat(5000))["truncated"], true)
+}
+#[test]
+fn snapshot_visible_changes_invalidate_revision() {
+    let a = snapshot(vec![], None, false);
+    assert_eq!(a, snapshot(vec![], None, false));
+    assert_ne!(
+        a["revision"],
+        snapshot(vec![], Some("a".into()), false)["revision"]
+    );
+    assert_ne!(a["revision"], snapshot(vec![], None, true)["revision"]);
+}
+#[tokio::test]
+async fn send_concurrent_duplicates_have_one_winner() {
+    let db = db();
+    let a = Access::local();
+    let op = send("s", "1", "test");
+    let (x, y) = tokio::join!(db.begin(&a, &op), db.begin(&a, &op));
+    assert_ne!(x.unwrap().is_some(), y.unwrap().is_some())
+}
+#[tokio::test]
+async fn send_same_id_different_model_or_target_conflicts() {
+    let db = db();
+    let a = Access::local();
+    let mut op = send("s", "1", "a");
+    db.begin(&a, &op).await.unwrap();
+    if let Op::Send { model, .. } = &mut op {
+        *model = Some("b".into())
+    }
+    for other in [op, send("s", "1", "b"), send("z", "1", "a")] {
+        assert!(db.begin(&a, &other).await.is_err())
+    }
+}
+#[tokio::test]
+async fn send_restart_never_replays_uncertain() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("cmd.db");
+    let a = Access::local();
+    let op = send("s", "q", "test");
+    let db = Store::open(&path).unwrap();
+    let marker = db.begin(&a, &op).await.unwrap().unwrap();
+    drop(db);
+    let db = Store::open(&path).unwrap();
+    assert!(db.begin(&a, &op).await.unwrap().is_none());
+    assert_eq!(
+        db.get(&a, "q", None).await.unwrap().unwrap()["state"],
+        "unknown"
+    );
+    db.finish(marker.clone(), "recorded", String::new())
+        .await
+        .unwrap();
+    db.finish(marker, "unknown", String::new()).await.unwrap();
+    assert_eq!(
+        db.get(&a, "q", None).await.unwrap().unwrap()["state"],
+        "recorded"
+    )
+}
+#[tokio::test]
+async fn send_distinct_messages_same_prefix() {
+    let db = db();
+    let a = Access::local();
+    let prefix = "x".repeat(40);
+    let first = db
+        .begin(&a, &send("s", "a", &prefix))
+        .await
+        .unwrap()
+        .unwrap();
+    for (key, text) in [("b", prefix.clone()), ("c", format!("{prefix}y"))] {
+        let second = db.begin(&a, &send("s", key, &text)).await.unwrap().unwrap();
+        db.finish(second, "recorded", String::new()).await.unwrap();
+    }
+    assert_eq!(
+        db.get(&a, "a", None).await.unwrap().unwrap()["state"],
+        "dispatching"
+    );
+    db.finish(first, "recorded", String::new()).await.unwrap();
+}
+#[tokio::test]
+async fn policy_revocation_at_commit() {
+    let db = db();
+    db.grant("p".into(), "s".into(), true, 60).await.unwrap();
+    let a = db.access("p").await.unwrap();
+    db.revoke("p".into()).await.unwrap();
+    assert!(db.access("p").await.is_err());
+    db.grant("p".into(), "s".into(), true, 60).await.unwrap();
+    assert!(db.begin(&a, &send("s", "x", "hello")).await.is_err());
+    assert!(db.get(&a, "x", None).await.unwrap().is_none());
+}
+#[tokio::test]
+async fn policy_grants_have_bounded_lifetime() {
+    for secs in [0, 86401] {
+        assert!(
+            db().grant("p".into(), "s".into(), true, secs)
+                .await
+                .is_err()
+        )
+    }
+}
+#[tokio::test]
+async fn policy_read_only_never_writes_or_administers() {
+    let db = db();
+    db.grant("p".into(), "s".into(), false, 10).await.unwrap();
+    let a = db.access("p").await.unwrap();
+    for op in [
+        Op::Shutdown,
+        Op::Probe,
+        Op::New { resume: None },
+        Op::Address,
+        Op::Close {
+            session: "s".into(),
+        },
+        Op::Cancel {
+            session: "s".into(),
+        },
+        Op::Revoke { peer: "p".into() },
+        send("s", "1", "x"),
+        Op::History {
+            session: "other".into(),
+        },
+    ] {
+        assert!(!a.permits(&op));
+    }
+    assert!(a.permits(&Op::History {
+        session: "s".into()
+    }));
+}
+#[tokio::test]
+async fn policy_device_scoped_ids() {
+    let db = db();
+    let op = send("s", "x", "one");
+    db.grant("p".into(), "s".into(), true, 10).await.unwrap();
+    let peer = db.access("p").await.unwrap();
+    db.begin(&Access::local(), &op).await.unwrap();
+    assert!(db.get(&peer, "x", None).await.unwrap().is_none());
+    assert!(db.begin(&peer, &op).await.unwrap().is_some())
+}
+#[test]
+fn device_identity_persists_and_fails_closed() {
+    let dir = tempdir().unwrap();
+    let p = dir.path();
+    let expected = crate::net::secret(p).unwrap().public();
+    assert_eq!(expected, crate::net::secret(p).unwrap().public());
+    std::fs::write(p.join("endpoint.key"), b"bad").unwrap();
+    assert!(crate::net::secret(p).is_err())
+}

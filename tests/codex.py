@@ -1,0 +1,259 @@
+from bridge import Bridge
+import asyncio
+import sys
+import fcntl
+import json
+import os
+from pathlib import Path
+import pty
+import re
+import shutil
+import signal
+import struct
+import tempfile
+import termios
+
+from aiohttp import web
+
+
+
+def check(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+TOOL = "--tool" in sys.argv
+
+BASE, TARGET = "gpt-5.4", "gpt-5.5"
+MARKERS = re.compile(r"PCFIRST|STEERPHONE|FROMPHONE|FROMQUEUE|PCAGAIN|STALEINPUT")
+
+
+class MockModel:
+    """在第一轮和第二轮各暂停一次，让测试能精确控制追加消息的时机。"""
+
+    def __init__(self):
+        self.inputs = []
+        self.models = []
+        self.tool_result = []
+        self.started = {i: asyncio.Event() for i in (1, 3)}
+        self.release = {i: asyncio.Event() for i in (1, 3)}
+
+    async def respond(self, request):
+        data = await request.json()
+        # CLI 可能并行生成标题等辅助内容，不把这类请求算进对话。
+        if not data.get("tools"):
+            event = {"type": "response.completed", "response": {
+                "id": "resp_aux", "status": "completed", "output": []}}
+            return web.Response(text="data: " + json.dumps(event) + "\n\n",
+                                content_type="text/event-stream")
+
+        self.models.append(data.get("model"))
+        self.inputs.append(MARKERS.findall(json.dumps(data.get("input"))))
+        n = len(self.inputs)
+        print(f"模型请求 {n}", self.models[-1], self.inputs[-1], flush=True)
+        if n in self.started:
+            self.started[n].set()
+            await asyncio.wait_for(self.release[n].wait(), 20)
+
+        text = f"MOCKREPLY{n}"
+        msg = {
+            "id": f"msg_{n}", "type": "message", "role": "assistant", "status": "completed",
+            "content": [{"type": "output_text", "text": text, "annotations": []}],
+        }
+        if TOOL and n == 2:
+            matches = [t for t in data.get("tools",[]) if "echo" in json.dumps(t.get("name","")) or "lab" in str(t.get("name"))]
+            check(any(t.get("name")=="mcp__lab" and any(f.get("name")=="echo" for f in t.get("tools",[])) for t in matches), "MCP 目录缺少 echo")
+            msg = {"type":"function_call","id":"fc_test","call_id":"call_test",
+                   "namespace":"mcp__lab","name":"echo","arguments":json.dumps({"value":"PING"}),"status":"completed"}
+        if TOOL and n == 3:
+            self.tool_result = [t["call_id"] for t in data["input"] if t.get("type")=="function_call_output"
+                                and "LABPONG" in json.dumps(t.get("output"))]
+            print("tool_result", self.tool_result, str(data["input"][-1])[:260], flush=True)
+        response = {
+            "id": f"resp_{n}", "object": "response", "status": "completed", "output": [msg],
+            "usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+        }
+        events = [
+            {"type": "response.created",
+             "response": {**response, "status": "in_progress", "output": []}},
+            {"type": "response.output_item.added", "output_index": 0,
+             "item": {**msg, "status": "in_progress", "content": []}},
+            {"type": "response.output_text.delta", "item_id": msg["id"],
+             "output_index": 0, "content_index": 0, "delta": text},
+            {"type": "response.output_item.done", "output_index": 0, "item": msg},
+            {"type": "response.completed", "response": response},
+        ]
+        if TOOL and n == 2:
+            events = [events[0], {**events[1], "item":{**msg, "arguments":"", "status":"in_progress"}},
+                      {"type":"response.function_call_arguments.delta","item_id":"fc_test",
+                       "output_index":0,"delta":msg["arguments"]}, events[-2], events[-1]]
+        body = "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events)
+        return web.Response(text=body, content_type="text/event-stream")
+
+
+async def wait_for(predicate, seconds=8):
+    async with asyncio.timeout(seconds):
+        while not predicate():
+            await asyncio.sleep(0.05)
+
+
+async def exercise(env, model, project, master, screen, tui):
+    async with Bridge(env, project, project.parent / "state") as b:
+        key = await b.find("codex")
+        snap = await b.call("history", key)
+        assert "PCFIRST" in str(snap)
+        turn = snap["active_turn"]
+        assert turn, snap
+        op = ("steer", key, turn, "STEERPHONE", "--id", "req-a")
+        r = await b.call(*op)
+        assert r["state"] == "accepted" and r["detail"] == turn, r
+        assert await b.call(*op) == r
+        model.release[1].set()
+        if TOOL:
+            model.release[3].set()
+            await wait_for(lambda: len(model.inputs) == 3 and b"MOCKREPLY3" in screen)
+            assert model.tool_result == ["call_test"]
+            assert (project.parent / "calls.txt").read_text().splitlines() == ["PING"]
+            await b.until(key,lambda s:any(r["kind"]=="tool" and r["status"]=="done" for r in s["events"]))
+            print("PASS TOOL09/codex")
+            return
+        await wait_for(lambda: b"MOCKREPLY2" in screen)
+        await b.until(key,lambda s:not s["active_turn"])
+        assert TARGET in (await b.call("models",key))["models"]
+        os.write(master,b"PCAGAIN")
+        await asyncio.sleep(.4)
+        op = ("send",key,"FROMPHONE","--id","req-b","--model",TARGET)
+        rows = await asyncio.gather(b.call(*op),b.call(*op))
+        assert all(row["state"] in ("accepted","dispatching") for row in rows), rows
+        await asyncio.wait_for(model.started[3].wait(), 6)
+        result = await b.call("steer",key,turn,"STALEINPUT","--id","req-c")
+        assert result["detail"]=="STALE_TURN",result
+        await b.call("send",key,"OTHER","--id","req-b",error="ID_CONFLICT")
+        assert (await b.call("status","req-b"))["state"]=="accepted"
+        model.release[3].set()
+        await wait_for(lambda: b"MOCKREPLY3" in screen)
+        await b.until(key,lambda s:"MOCKREPLY3" in str(s))
+    assert tui.returncode is None
+    os.write(master,b"\r")
+    await wait_for(lambda: b"MOCKREPLY4" in screen)
+    assert model.inputs==[["PCFIRST"],["PCFIRST","STEERPHONE"],
+        ["PCFIRST","STEERPHONE","FROMPHONE"],["PCFIRST","STEERPHONE","FROMPHONE","PCAGAIN"]], model.inputs
+    assert model.models==[BASE,BASE,TARGET,TARGET], model.models
+    print("PASS ENG01/codex ENG02/codex ENG03/codex CX01 CX02 MOD02 MOD03 SEND01/codex SEND02/codex")
+
+
+async def run(root):
+    exe = shutil.which("codex")
+    check(exe, "请先安装 Codex CLI")
+    home, project, tmp = root / "home", root / "project", root / "tmp"
+    codex_home = home / ".codex"
+    for path in (codex_home, project, tmp):
+        path.mkdir(mode=0o700, parents=True)
+    socket_path = codex_home / "app-server-control" / "app-server-control.sock"
+    env = {
+        "HOME": str(home), "CODEX_HOME": str(codex_home), "PATH": os.environ["PATH"],
+        "XDG_CONFIG_HOME": str(home / ".config"), "XDG_DATA_HOME": str(home / ".local"),
+        "XDG_CACHE_HOME": str(home / ".cache"), "TMPDIR": str(tmp),
+        "TERM": "xterm-256color", "LANG": "C.UTF-8", "USER": "tester",
+    }
+    children = []
+
+    async def spawn(*args, terminal=None):
+        dest = terminal if terminal is not None else asyncio.subprocess.PIPE
+        process = await asyncio.create_subprocess_exec(
+            exe, *args, cwd=project, env=env, start_new_session=True,
+            stdin=terminal if terminal is not None else asyncio.subprocess.DEVNULL,
+            stdout=dest, stderr=dest)
+        children.append(process)
+        return process
+
+    model = MockModel()
+    app = web.Application()
+    app.router.add_post("/v1/responses", model.respond)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    await web.TCPSite(runner, "127.0.0.1", 0).start()
+    port = runner.addresses[0][1]
+    (codex_home / "config.toml").write_text(f'''model = "{BASE}"
+model_provider = "localmock"
+check_for_update_on_startup = false
+sandbox_mode = "read-only"
+approval_policy = "never"
+[features]
+plugins = false
+remote_plugin = false
+[analytics]
+enabled = false
+[model_providers.localmock]
+name = "Local mock"
+base_url = "http://127.0.0.1:{port}/v1"
+wire_api = "responses"
+requires_openai_auth = false
+[projects."{project}"]
+trust_level = "trusted"
+''')
+    if TOOL:
+        with (codex_home / "config.toml").open("a") as config:
+            config.write(f"""
+[mcp_servers.lab]
+command = {json.dumps(sys.executable)}
+args = {json.dumps([str(Path(__file__).resolve().with_name("echo_mcp.py")),str(root/"calls.txt")])}
+required = true
+""")
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 38, 124, 0, 0))
+    loop = asyncio.get_running_loop()
+    screen = bytearray()
+
+    def read_screen():
+        try:
+            data = os.read(master, 32768)
+            screen.extend(data)
+            for question, answer in ((b"\x1b[6n", b"\x1b[1;1R"), (b"\x1b[c", b"\x1b[?1;2c"),
+                                     (b"\x1b[?u", b"\x1b[?0u")):
+                if question in data:
+                    os.write(master, answer)
+        except OSError:
+            loop.remove_reader(master)
+
+    loop.add_reader(master, read_screen)
+    try:
+        tui = await spawn("PCFIRST", terminal=slave)
+        os.close(slave)
+        try:
+            await asyncio.wait_for(model.started[1].wait(), 15)
+        except TimeoutError:
+            print(re.sub(r"\x1b\[[0-9?;:]*[a-zA-Z]", "", screen.decode(errors="replace"))[-850:])
+            raise
+        check(socket_path.is_socket(), "没有发现本次隔离实验的共享服务")
+        await exercise(env, model, project, master, screen, tui)
+    finally:
+        for gate in model.release.values():
+            gate.set()
+        loop.remove_reader(master)
+        os.close(master)
+        try:
+            # 只为本次全新临时 CODEX_HOME 请求关闭测试服务。
+            if socket_path.is_socket():
+                stop = await spawn("app-server", "daemon", "stop")
+                stdout, stderr = await asyncio.wait_for(stop.communicate(), 12)
+                check(stop.returncode == 0, f"临时服务关闭失败 {stderr!r}")
+                print("临时服务", json.loads(stdout).get("status"))
+        finally:
+            for p in children:
+                if p.returncode is None:
+                    try:
+                        os.killpg(p.pid, signal.SIGTERM)
+                    except ProcessLookupError:
+                        pass
+                    try:
+                        await asyncio.wait_for(p.wait(), 2)
+                    except asyncio.TimeoutError:
+                        p.kill()
+                        await p.wait()
+            await runner.cleanup()
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(dir=os.environ.get("LAB_TMPDIR", "/tmp"), prefix="cx-") as temp:
+        asyncio.run(run(Path(temp)))

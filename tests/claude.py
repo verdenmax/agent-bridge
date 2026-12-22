@@ -1,0 +1,341 @@
+from bridge import Bridge
+import asyncio
+import fcntl
+import json
+import os
+import pty
+import re
+import signal
+import struct
+import sys
+import tempfile
+import termios
+import time
+from pathlib import Path
+
+from aiohttp import web
+
+base = Path(__file__).resolve().parent
+if not __debug__:
+    raise RuntimeError("Please run without -O")
+temp_home = tempfile.TemporaryDirectory(prefix="live-claude-")
+root = Path(temp_home.name)
+short = tempfile.TemporaryDirectory(prefix="cc-lab-", dir=os.environ.get("LAB_TMPDIR", "/tmp"))
+run = Path(short.name)
+cc = (
+    Path(os.environ.get("LAB_CLAUDE", base / "package" / "claude")).resolve()
+    if "old" not in sys.argv
+    else Path(os.environ.get("LAB_OLD_CLAUDE", "/usr/bin/claude")).resolve()
+)
+HOME = root / "home"
+CF = HOME / ".claude"
+wd = root / "app"
+for d in [CF, wd, root / "tmp", run / "tmp", run / "xdg"]:
+    d.mkdir(mode=0o700, parents=True)
+markers = re.compile(
+    r"PCFIRST|MOBILEONE|PCDRAFT|MOBILEBUSY|MOBILEATREST|PCEND|SECONDFIRST|SECONDNEW|MAINGATE"
+)
+requests = []
+tool_result = []
+tool_log = root / "calls.txt"
+tool_mode = "--tool" in sys.argv
+screen = bytearray()
+gate = asyncio.Event()
+
+
+def say(*a):
+    print(*a, flush=True)
+
+
+async def message(req):
+    if not req.path.endswith("/messages"):
+        if req.path.endswith("/count_tokens"):
+            return web.json_response({"input_tokens": 1})
+        return web.json_response({"data": []})
+    obj = await req.json()
+    text = json.dumps(obj.get("messages", []), ensure_ascii=False)
+    marks = markers.findall(text)
+    tools = len(obj.get("tools") or [])
+    ordinary = bool(marks) and tools > 3
+    say("REQUEST", req.path, obj.get("model"), tools, marks, "stream", obj.get("stream"))
+    if ordinary:
+        requests.append(marks)
+
+        reply = "MODELREPLY" + str(len(requests))
+        if "MAINGATE" in marks and not gate.is_set():
+            await asyncio.wait_for(gate.wait(), 25)
+    else:
+        reply = "test"
+    data = {
+        "id": "msg_probe" + str(time.time_ns()),
+        "type": "message",
+        "role": "assistant",
+        "model": obj.get("model"),
+        "content": [{"type": "text", "text": reply}],
+        "stop_reason": "end_turn",
+        "stop_sequence": None,
+        "usage": {
+            "input_tokens": 20,
+            "output_tokens": 5,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+        },
+    }
+    if tool_mode and ordinary:
+        if len(requests) == 2:
+            names = [t.get("name") for t in obj["tools"]]
+            say("MCP names", [n for n in names if n and "echo" in n])
+            assert "mcp__lab__echo" in names, names
+            data["content"] = [{"type":"tool_use", "id":"toolu_lab01", "name":"mcp__lab__echo",
+                                "input":{"value":"PING"}}]
+            data["stop_reason"] = "tool_use"
+        if len(requests) == 3:
+            res = obj["messages"][-1]["content"]
+            tool_result.extend(b.get("tool_use_id") for b in res if b.get("type") == "tool_result"
+                               and "LABPONG" in json.dumps(b) and not b.get("is_error"))
+    if not obj.get("stream"):
+        return web.json_response(data)
+    events = [
+        dict(type="message_start", message={**data, "content": [], "stop_reason": None}),
+        dict(type="content_block_start", index=0, content_block={"type": "text", "text": ""}),
+        dict(type="content_block_delta", index=0, delta=dict(type="text_delta", text=reply)),
+        dict(type="content_block_stop", index=0),
+        dict(
+            type="message_delta",
+            delta={"stop_reason": "end_turn", "stop_sequence": None},
+            usage={"output_tokens": 5},
+        ),
+        dict(type="message_stop"),
+    ]
+    if data["stop_reason"] == "tool_use":
+        events[1]["content_block"] = {**data["content"][0], "input":{}}
+        events[2]["delta"] = {"type":"input_json_delta", "partial_json":'{"value":"PING"}'}
+        events[4]["delta"]["stop_reason"] = "tool_use"
+    return web.Response(
+        text="".join("event: " + e["type"] + "\ndata: " + json.dumps(e) + "\n\n" for e in events),
+        content_type="text/event-stream",
+    )
+
+
+async def until(pred, seconds=7):
+    for _ in range(int(seconds * 20)):
+        if pred():
+            return True
+        await asyncio.sleep(0.05)
+    return False
+
+
+def read_screen():
+    try:
+        data = os.read(master, 65536)
+        if not data:
+            raise OSError
+        screen.extend(data)
+        for q, a in [
+            (b"\033[6n", b"\033[1;1R"),
+            (b"\033[c", b"\033[?1;2c"),
+            (b"\033[?u", b"\033[?0u"),
+        ]:
+            if q in data:
+                os.write(master, a)
+    except OSError:
+        asyncio.get_running_loop().remove_reader(master)
+
+
+def plain():
+    return re.sub(
+        r"\x1b\[[?0-9;><:]*[a-zA-Z]|\x1b\][^\x07]*\x07", "", screen.decode(errors="ignore")
+    )
+
+
+async def type_pc(text, submit=True):
+    if text:
+        os.write(master, text.encode())
+        await asyncio.sleep(0.45)
+    if submit:
+        os.write(master, b"\r")
+
+
+def history():
+    return list((CF / "projects").glob("*/*.jsonl"))
+
+
+def entries():
+    return list((CF / "sessions").glob("*.json"))
+
+
+def events():
+    out = []
+    for p in history():
+        for line in p.read_text(errors="replace").splitlines():
+            try:
+                x = json.loads(line)
+            except ValueError:
+                continue
+            typ = x.get("type")
+            if typ == "assistant":
+                for block in x["message"]["content"]:
+                    if block.get("type") == "text" and block["text"].startswith("MODELREPLY"):
+                        out.append(["Claude", block["text"]])
+            if typ == "user":
+                origin = x.get("origin") or {}
+                value = origin.get("body") or str(x["message"]["content"])
+                for m in markers.findall(value):
+                    out.append(["Phone" if origin.get("kind") == "peer" else "PC", m])
+    return out
+
+
+async def exercise(tui):
+    assert await until(lambda: len(requests)==1 and "MODELREPLY1" in plain() and len(events())>=2,14)
+    async with Bridge(env,wd,run/"b") as b:
+        key=await b.find("claude")
+        sid=history()[0].stem
+        rows=await b.call("history",key)
+        assert "PCFIRST" in str(rows)
+        if "old" in sys.argv:
+            r=await b.call("send",key,"MOBILEONE","--id","x")
+            assert r["detail"]=="READ_ONLY",r
+            print("PASS CC04")
+            return
+        if "refuse" in sys.argv:
+            r=await b.call("send",key,"MOBILEONE","--id","x")
+            assert r["detail"]=="PEER_REFUSED" and len(requests)==1,r
+            print("PASS CC03")
+            return
+        if not tool_mode:
+            await type_pc("PCDRAFT",False)
+        op=("send",key,"MOBILEONE","--id","cc-1")
+        r=await b.call(*op)
+        say("delivery",r["state"],r["detail"])
+        assert await until(lambda: len(requests)>=2,6),plain()[-600:]
+        snap=await b.until(key,lambda s:r["marker"] in str(s))
+        assert any(e.get("marker")==r["marker"] and e["role"]=="peer" for e in snap["events"])
+        assert (await b.call("status","cc-1"))["state"]=="recorded"
+        assert (await b.call(*op))["marker"]==r["marker"]
+        await b.call("send",key,"DIFFERENT","--id","cc-1",error="ID_CONFLICT")
+        if tool_mode:
+            assert await until(lambda: len(requests)==3 and "MODELREPLY3" in plain(),10)
+            assert tool_log.read_text().splitlines()==["PING"] and tool_result==["toolu_lab01"]
+            await b.until(key,lambda s:any(e["kind"]=="tool" and e["status"]=="done" for e in s["events"]))
+            print("PASS TOOL09/claude")
+            return
+        assert await until(lambda:"MODELREPLY2" in plain())
+        assert requests[1]==["PCFIRST","MOBILEONE"]
+        r=await b.call("send",key,"SHOULDNOTSEND","--id","invalid","--model","other")
+        assert r["detail"]=="UNSUPPORTED" and len(requests)==2,r
+        await asyncio.sleep(.35)
+        await type_pc("")
+        assert await until(lambda:"MODELREPLY3" in plain())
+        assert requests[2]==["PCFIRST","MOBILEONE","PCDRAFT"]
+        await asyncio.sleep(.35)
+        await type_pc("MAINGATE")
+        assert await until(lambda:len(requests)==4)
+        await b.call("send",key,"MOBILEBUSY","--id","cc-2")
+        assert len(requests)==4
+        gate.set()
+        assert await until(lambda:len(requests)==5 and "MODELREPLY5" in plain(),8)
+        assert requests[4][-1]=="MOBILEBUSY"
+    assert tui.returncode is None and history()[0].stem==sid
+    await asyncio.sleep(.35)
+    await type_pc("PCEND")
+    assert await until(lambda:"MODELREPLY6" in plain(),8)
+    assert requests[-1]==["PCFIRST","MOBILEONE","PCDRAFT","MAINGATE","MOBILEBUSY","PCEND"]
+    print("PASS ENG01/claude ENG02/claude ENG03/claude CC01 CC02 MOD05 SEND01/claude SEND02/claude")
+
+
+async def main():
+    global env, master
+    app = web.Application(client_max_size=12800000)
+    app.router.add_route("*", "/{tail:.*}", message)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    url = "http://127.0.0.1:" + str(runner.addresses[0][1])
+    env = dict(
+        PATH="/usr/bin:/bin:/usr/local/bin",
+        HOME=str(HOME),
+        USER="lab",
+        CLAUDE_CONFIG_DIR=str(CF),
+        XDG_RUNTIME_DIR=str(run / "xdg"),
+        XDG_CONFIG_HOME=str(HOME / ".config"),
+        XDG_CACHE_HOME=str(HOME / ".cache"),
+        TMPDIR=str(run / "tmp"),
+        TERM="xterm-256color",
+        LANG="C.UTF-8",
+        ANTHROPIC_BASE_URL=url,
+        ANTHROPIC_AUTH_TOKEN="local-stub-test-only",
+        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1",
+        DISABLE_AUTOUPDATER="1",
+        DISABLE_UPDATES="1",
+        DISABLE_INSTALLATION_CHECKS="1",
+        DISABLE_TELEMETRY="1",
+        DISABLE_ERROR_REPORTING="1",
+        CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY="1",
+        DISABLE_NON_ESSENTIAL_MODEL_CALLS="1",
+    )
+    flags = []
+    if tool_mode:
+        env["ENABLE_TOOL_SEARCH"] = "false"
+        cfg = {"mcpServers":{"lab":{"type":"stdio","command":sys.executable,
+                                "args":[str(base/"echo_mcp.py"),str(tool_log)]}}}
+        flags = ["--strict-mcp-config","--mcp-config",json.dumps(cfg),
+                 "--allowedTools", "mcp__lab__echo"]
+    config = {
+        "hasCompletedOnboarding": True,
+        "lastOnboardingVersion": "2.1.355",
+        "theme": "dark",
+        "projects": {
+            str(wd): {
+                "hasTrustDialogAccepted": True,
+                "projectOnboardingSeenCount": 4,
+                "hasCompletedProjectOnboarding": True,
+            }
+        },
+    }
+    for fp in [HOME / ".claude.json", CF / ".claude.json"]:
+        fp.write_text(json.dumps(config))
+    if "refuse" in sys.argv:
+        (CF / "settings.json").write_text(json.dumps({"crossSessionInbound": "refuse"}))
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 48, 152, 0, 0))
+    loop = asyncio.get_running_loop()
+    tui = await asyncio.create_subprocess_exec(
+        cc,
+        "PCFIRST",
+        *flags,
+        cwd=wd,
+        env=env,
+        stdin=slave,
+        stdout=slave,
+        stderr=slave,
+        start_new_session=True,
+    )
+    os.close(slave)
+    loop.add_reader(master, read_screen)
+    try:
+        await exercise(tui)
+    finally:
+        gate.set()
+        await asyncio.sleep(0.3)
+        (root / "screen").write_text(plain())
+        if not requests:
+            say("screen", plain()[-750:])
+        loop.remove_reader(master)
+        if tui.returncode is None:
+            os.killpg(tui.pid, signal.SIGTERM)
+            try:
+                await asyncio.wait_for(tui.wait(), 3)
+            except asyncio.TimeoutError:
+                os.killpg(tui.pid, signal.SIGKILL)
+                await tui.wait()
+        os.close(master)
+        await runner.cleanup()
+
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main())
+    finally:
+        short.cleanup()
+        temp_home.cleanup()

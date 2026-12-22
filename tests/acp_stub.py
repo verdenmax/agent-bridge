@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""Deterministic ACP peer. No network or real tools."""
+import sys
+import json
+import os
+import uuid
+from pathlib import Path
+
+
+def output(**fields):
+    print(json.dumps(dict(jsonrpc="2.0", **fields)), flush=True)
+
+
+def event(update_kind, **attrs):
+    output(method="session/update", params=dict(sessionId=sid,update=dict(sessionUpdate=update_kind,**attrs)))
+
+
+assert sys.argv[1:] == ["acp", "--disable-telemetry"]
+sid = str(uuid.uuid4())
+model = "a"
+for line in sys.stdin:
+    req = json.loads(line)
+    method, key, p = req.get("method"), req.get("id"), req.get("params", {})
+    if method == "initialize":
+        output(id=key,result=dict(protocolVersion=1,agentInfo=dict(name="fixture", version="1.5.30"),
+                                agentCapabilities=dict(sessionCapabilities=dict(resume={}))))
+    elif method in ("session/new", "session/resume"):
+        assert p["cwd"] == os.getcwd() and not p["mcpServers"]
+        if "sessionId" in p:
+            sid=p["sessionId"]
+        output(id=key,result=dict(sessionId=sid,models=dict(currentModelId=model,
+                                availableModels=[dict(modelId=m) for m in ("a","b")])))
+    elif method == "session/set_model":
+        assert p["sessionId"] == sid
+        model=p["modelId"]
+        output(id=key,result={})
+    elif method == "session/prompt":
+        assert p["sessionId"] == sid
+        prompt = key
+        text=p["prompt"][0]["text"]
+        with Path("calls").open("a") as f:
+            print(text,model,file=f)
+        if text == "wait":
+            continue
+        if text == "permission":
+            output(id=901,method="session/request_permission",params=dict(sessionId=sid,options=[]))
+            continue
+        output(method="session/update",params=dict(sessionId="foreign",update=dict(
+            sessionUpdate="agent_message_chunk",content=dict(text="FOREIGN"))))
+        event("tool_call",toolCallId="x",kind="read",rawInput={"secret":"PRIVATE"},status="in_progress")
+        event("tool_call_update",toolCallId="x",status="completed")
+        for part in ("used ", model):
+            event("agent_message_chunk",content=dict(type="text",text=part))
+        output(id=key,result=dict(stopReason="end_turn"))
+    elif key==901:
+        assert req["result"]==dict(outcome=dict(outcome="cancelled"))
+        event("agent_message_chunk",content=dict(type="text",text="approval denied"))
+        output(id=prompt,result=dict(stopReason="end_turn"))
+    elif method=="session/cancel":
+        output(id=prompt,result=dict(stopReason="cancelled"))
+    else:
+        raise ValueError(method)

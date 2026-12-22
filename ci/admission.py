@@ -1,0 +1,109 @@
+"""Required set is checked in. Missing, skipped and additional results fail closed."""
+import argparse
+import collections
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+CASES = ROOT / "ci" / "cases.txt"
+RUN = {
+    "host": ["desktop.py"],
+    "agy": ["desktop.py", "--real"],
+    "codex": ["codex.py"],
+    "codex-tool": ["codex.py","--tool"],
+    "claude": ["claude.py"],
+    "claude-tool": ["claude.py","--tool"],
+    "claude-refuse": ["claude.py","refuse"],
+    "claude-legacy": ["claude.py","old"],
+}
+if not __debug__:
+    raise SystemExit("Assertions must be enabled")
+
+
+def require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+def read(text):
+    plan = {}
+    for line in text.splitlines():
+        if not line or line.startswith("#"):
+            continue
+        suite, *cases = line.split()
+        require(suite not in plan and cases and len(set(cases))==len(cases), "invalid row " + line)
+        plan[suite] = set(cases)
+    require(set(plan)==set(RUN)|{"rust"}, "missing or unknown test suite")
+    return plan
+
+
+def compare(old,new):
+    for suite in old:
+        require(old[suite]<=new.get(suite,set()),f"removed coverage in {suite} {old[suite]-new.get(suite,set())}")
+
+
+def match(expected, actual):
+    expected=collections.Counter(expected)
+    actual=collections.Counter(actual)
+    require(expected==actual, f"missing {expected-actual}, extra {actual-expected}")
+
+
+def self_test(plan):
+    broken = {**plan,"codex":set()}
+    for fn,args in [(compare,(plan,broken)),(match,(["a"],[])),(match,(["a"],["a","a"])),(read,("",))]:
+        try:
+            fn(*args)
+        except ValueError:
+            continue
+        raise AssertionError("gate failed to reject invalid coverage")
+
+
+def execute(cmd, timeout=180):
+    result = subprocess.run(cmd, cwd=ROOT, text=True, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, timeout=timeout)
+    if result.returncode:
+        # These harnesses use only isolated synthetic fixtures. Do not log request history.
+        print("\n".join(result.stdout.splitlines()[-14:]), file=sys.stderr)
+        raise SystemExit(f"failed {cmd}")
+    return result.stdout
+
+
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--base",type=Path)
+    parser.add_argument("--report",type=Path)
+    parser.add_argument("--host-only",action="store_true")
+    args=parser.parse_args()
+    plan=read(CASES.read_text())
+    self_test(plan)
+    if args.base:
+        compare(read(args.base.read_text()),plan)
+    command = ["cargo","test","--locked","--bin","agent-bridge","--","--color","never"]
+    output=execute(command, timeout=1000)
+    require("0 ignored" in output and "0 filtered out" in output,"ignored or filtered Rust tests")
+    rust=re.findall(r"^test ([\w:]+) \.\.\. ok$",output,re.M)
+    match(plan["rust"],rust)
+    passed={"rust":sorted(rust)}
+    print("PASS rust",len(rust),flush=True)
+    for suite,params in RUN.items():
+        if args.host_only and suite!="host":
+            continue
+        output=execute([sys.executable,"-B","tests/"+params[0],*params[1:]])
+        cases=[k for line in output.splitlines() if line.startswith("PASS ") for k in line.split()[1:]]
+        match(plan[suite],cases)
+        passed[suite]=sorted(cases)
+        print("PASS",suite,*cases,flush=True)
+    if not args.host_only:
+        match(plan.keys(),passed.keys())
+    print("PASS", "host-only" if args.host_only else "desktop",sum(map(len,passed.values())),"checks")
+    if args.report:
+        args.report.write_text(json.dumps(dict(sha=os.getenv("GITHUB_SHA","local"),
+            run=os.getenv("GITHUB_RUN_ID","local"),host_only=args.host_only,passed=passed),indent=2)+"\n")
+
+
+if __name__=="__main__":
+    main()
