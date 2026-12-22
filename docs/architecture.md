@@ -1,0 +1,67 @@
+# 电脑端运行架构
+
+[修改影响表](impact.md) · [接口契约](protocol.md) · [权限](security.md) · [准入](testing.md)
+
+## 进程和所有权
+
+每个服务实例绑定一个准确的项目工作目录。状态目录有独占文件锁。同一项目可以运行多个会话。当前不聚合不同工作目录。不要用不同状态目录对同一批会话重复启用写服务，各库之间没有共享去重账本。
+
+```mermaid
+flowchart TD
+  L["本机 CLI"] -->|同 UID Unix socket| S["main.rs"]
+  M["机主的另一台设备"] -->|Iroh 双向流| N["net.rs"]
+  S --> W["wire.rs 解析业务操作"]
+  N --> W
+  W --> H["Host.handle 绑定身份和授权"]
+  H -->|读| R["适配器快照"]
+  H -->|发言| Q["每个运行绑定一个有界提交队列"]
+  Q --> D["SQLite grant + command 事务"]
+  D -->|首次获得派发资格| E["按绑定选择一条通道"]
+  E --> C["Codex 共享 App Server"]
+  E --> P["Claude 本机 peer 收件箱"]
+  E --> A["受管 agy acp 子进程"]
+  C --> R
+  P --> R
+  A --> R
+  R -->|返回前复核授权| H
+```
+
+| 状态 | 所有者 | 重启后的行为 |
+|---|---|---|
+| 原有 CLI、草稿、模型执行 | 原生 Codex 或 Claude Code | 服务不会停止它们。新服务重新验证原生实例 |
+| 配对设备身份 | 私有状态目录的 endpoint.key | 正常重启沿用，密钥缺失时新身份要重新核对 |
+| 设备授权、命令记录 | Store，进程内一个 SQLite 连接，阻塞工作放入 Tokio 阻塞池 | 写事务启用 WAL 和 FULL。未决 dispatching 转 unknown |
+| 同一会话的提交顺序 | Host 按运行绑定创建消费者 | 内存队列不跨重启。仅已取得派发资格的请求有持久化记录 |
+| ACP 进程、当前轮次、最近事件 | 每个 Managed 的单独任务 | 服务关闭时终止自己创建的子进程。恢复历史必须显式指定原生 ID |
+| UI 视图 | 客户端和适配器的规范化快照 | 重读 history，按 revision 比较。当前没有持久的逐事件增量游标 |
+
+## 一次远端发送的完整路径
+
+1. Iroh 完成握手，服务从连接取得 Endpoint ID。仅接受 ALPN `agent-bridge/1`。本机入口另查 Unix 对端 UID。调用者不能提供自己的角色。
+2. `wire::decode` 做字段检查，`Host::handle` 验证输入，`Store::access` 返回当前设备授权。先按意图和目标校验，之后才允许查询结果、入队或读取引擎。
+3. `Host::submit` 查同设备的旧命令。新请求排入对应运行绑定的队列，每队 32 个等待位，最多 256 个队列。闲置 120 秒回收。模型运行期间可以查询状态或处理另一会话。
+4. 队列消费者进入 `Store::begin`。同一 SQLite 事务复核目标、可写、有效期与修订，按设备和命令 ID 唯一插入摘要与关联 ID。提交事务是撤销分界点。只有插入者能调用适配器。
+5. `Host::dispatch` 只走一个适配器，重查运行绑定。派发超时为 12 秒，不能由此推断未送达。适配器返回证据后 `Store::finish` 条件更新。客户端即使失去连接也要保留原 ID。
+6. 状态读回和网络回应前复核授权。若授权已在提交后撤销，原生动作仍可能继续，但新读写已被拒绝。Claude 的 unknown 可按匹配的原生消息 ID 补证，其他通道无证据时保留未知。
+
+`new / close / cancel` 属于本机受管进程生命周期操作，不享有消息 ID 的幂等承诺。请勿自动重试。原生 PC 可以绕过服务直接输入，跨端最终顺序由引擎决定。
+
+## 适配器边界
+
+### Codex
+
+只连接 `$CODEX_HOME/app-server-control/app-server-control.sock`。Unix 对端用户、PID、启动时刻、本次系统启动 ID 与原生 thread ID 形成绑定。分页取已驻留集合，与项目内交互线程求交。实测原版 TUI 的 source 可能是 vscode，需结合 originator=codex-tui。历史通过 thread/read，发言前再次验证驻留和 thread/resume 返回的身份。忙时追加带 expectedTurnId。新消息选模型前读取目标提供商的目录。连接是短生命周期，关闭本客户端不会调用 daemon stop。存在原生状态在校验后变化的竞态。
+
+### Claude Code
+
+读取指定配置目录的 sessions 登记，核对交互类型、工作目录、启动时刻、UUID 和收件箱进程。写路径仅支持已验证的 Linux peer v1。用随机消息 ID 与会话内 origin.msg_id 关联。peer 消息可能有 isMeta 标记，因此先识别 peer，再过滤其他内部记录。明确拒收不会切换到备用路径。
+
+历史按 UUID 在 projects 下寻找唯一记录，读取最后 4 MiB 且只解析完整行。半行和解析缺口用 partial 提示。每次按需重读，不持续追踪旧文件描述符。超大历史早期消息可能超出对账窗口。
+
+### Antigravity
+
+本机显式启动 `agy acp --disable-telemetry`，使用 JSON-RPC 行协议。每个会话一个受管子进程，协议读循环与控制请求并发。帧缓冲需要跨 select 取消保留。握手成功与登录可用分别验证。session/new、session/resume、session/set_model、session/prompt、session/cancel 和 session/update 由此处理。支持模型以服务端返回的 availableModels 为准。收到权限请求返回 cancelled。协议错误或进程退出时，历史仍可读，未完轮次标 unknown。
+
+## 暂未交付的边界
+
+目前是 CLI 主机和命令式参考客户端，没有图形界面、推送、多用户建议区、持久事件流、扫码一次性挑战和完整设备注册仪式。当前一台远端设备一次只有一个会话授权。原生来源未知、历史缺口、未认证版本或不支持的操作必须保守显示。未来要增加多项目、实时订阅、其他引擎或分享时，先阅读[修改影响表](impact.md)的扩展步骤。

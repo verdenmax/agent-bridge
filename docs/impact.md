@@ -1,0 +1,44 @@
+# 修改影响表
+
+[架构](architecture.md) · [协议](protocol.md) · [权限](security.md) · [测试](testing.md)
+
+改动前按文件定位行，沿“还要检查”的路径查看两端。最后一列是最小回归锚点，提交时仍跑受影响的完整套件。CI 检查每个 Rust 文件都有一行、依赖文件存在、测试 ID 仍在基线内。测试 ID 用空格分隔。
+
+| 改动起点 | 还要检查 | 可能一起失效的行为 | 测试锚点 |
+|---|---|---|---|
+| `src/main.rs` | `src/net.rs` `src/wire.rs` `tests/bridge.py` | 本机 UID、独占锁、CLI 参数、退出和 Iroh 能否走到相同的校验 | POL03 NET01 |
+| `src/net.rs` | `src/main.rs` `src/host.rs` `src/store.rs` | 公钥身份持久化、远端身份和本机身份隔离、地址 QR 可否误当授权 | PAIR03 PAIR04 NET01 acceptance::device_identity_persists_and_fails_closed |
+| `src/wire.rs` | `src/main.rs` `src/net.rs` `src/store.rs` `src/engine/mod.rs` | 反序列化、旧客户端兼容、意图摘要、操作权限、历史显示与工具归并 | acceptance::wire_valid_round_trip acceptance::wire_unknown_writes_and_extra_fields_are_rejected acceptance::tool_reverse_order_and_duplicate |
+| `src/host.rs` | `src/store.rs` `src/engine/mod.rs` `src/net.rs` | 并发入队、旧结果查询、操作前后授权、退出期间的在途副作用 | SEND11 SEND12 POL05 acceptance::policy_revocation_at_commit |
+| `src/store.rs` | `src/host.rs` `src/wire.rs` `src/main.rs` | 幂等键、重启恢复和撤销分界点，迁移时不能丢失未知命令 | acceptance::send_restart_never_replays_uncertain acceptance::send_same_id_different_model_or_target_conflicts acceptance::policy_device_scoped_ids |
+| `src/engine/mod.rs` | `src/host.rs` `src/engine/codex.rs` `src/engine/claude.rs` `src/engine/agy.rs` | 会话标识和能力名称必须与实际可执行动作一致，新引擎不能默认全开 | ENG01/codex ENG01/claude AG02 MOD05 |
+| `src/engine/codex.rs` | `src/host.rs` `src/wire.rs` `tests/codex.py` `ci/bootstrap.sh` | 交互线程识别、当前轮次、模型作用域、工具命名空间及草稿 | CX01 CX02 MOD02 MOD03 ENG02/codex TOOL09/codex |
+| `src/engine/claude.rs` | `src/host.rs` `src/store.rs` `tests/claude.py` `ci/bootstrap.sh` | peer 归因、版本只读、拒收、JSONL 半行、超时对账与工具卡片 | CC01 CC02 CC03 CC04 TOOL09/claude |
+| `src/engine/agy.rs` | `src/host.rs` `src/wire.rs` `tests/acp_stub.py` `tests/desktop.py` | 子进程生命周期、异步回包、权限请求、模型配置和取消 | AG01 AG02 AG03 AG04 AG05 AG06 AG07 AG08 |
+| `src/acceptance.rs` | `ci/cases.txt` `ci/admission.py` `.github/workflows/admission.yml` | 测试被忽略、换名、删掉或错误复用时要阻断 | acceptance::send_concurrent_duplicates_have_one_winner |
+
+## 常见的连锁修改
+
+### 增加一个操作或模型设置
+
+1. 明确发送者、目标、作用几轮、能否撤销、能观测到的事实和不支持时的错误。先写成功与反例。
+2. 更新 wire 的枚举、字段验证、target 和 message 分类。序列化参与摘要。新增默认字段可能令升级前的同 ID 重试变为冲突，不能直接删旧表。
+3. 修改 Host 派发和 Store 权限矩阵。区分本机、机主设备只读、机主设备可写。新增远端操作要做拒绝测试。
+4. 检查每个引擎的 actions、实际落地与不支持路径。模型切换需要检查真实上游请求及原 PC 后续轮次。不能把配置 OK 当作模型已经执行。
+5. 更新协议表、客户端提示、测试驱动和 CI 基线。入口展示和后端拒绝要独立验证。
+
+### 更换原生引擎版本
+
+同时检查安装工件摘要、握手身份、会话发现、读写和权限请求。对旧版保留一个明确的退化用例。读取真实请求或实际效果，不能只改版本白名单。当前 CI 未覆盖的版本只在经过真实探针后登记。
+
+### 改工具、历史或实时订阅
+
+检查三套事件来源和工具 ID 的作用域。保持部分记录、缺 ID、重复、逆序、新字段和过长输出的语义。保留对新工具的安全降级。引入持久增量前定义视图代次、连续水位、缺口重建和授权变化后的缓存失效。新增历史字段必须检查日志和未来分享投影。
+
+### 改并发或存储
+
+至少画出“持久化前、持久化后原生调用前、调用后回执前、撤销同时发生”四个停机点。写清每处重启是否允许派发。其他会话不能等一个模型的整轮回复，活动会话上的取消仍可达。不能在数据库事务中等待网络。
+
+### 开放给好友或其他 Agent
+
+先定义新的身份、短期邀请、可见范围和独立视图。保留原机主与终端用例。优先上线只读、再上线独立建议区。自然语言也可能触发工具，未经隔离不能授予陌生人现有机主会话的直接执行权。详见[权限边界](security.md)。

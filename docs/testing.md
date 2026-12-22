@@ -1,0 +1,48 @@
+# 开发与准入
+
+[修改影响表](impact.md) · [必测集合](../ci/cases.txt) · [工作流](../.github/workflows/admission.yml)
+
+## 最短开发循环
+
+Rust 1.96.0，Linux x86-64，Python 3.11 以上。使用普通用户运行。对于非默认 target 目录，将 BRIDGE_BIN 指向编译出来的 agent-bridge 可执行文件。首次拉取 Cargo 依赖需要联网。运行测试时不要传入生产配置。
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo build --locked
+python3 ci/check_docs.py
+python3 ci/admission.py --host-only
+```
+
+host-only 运行生产模块的 Rust 测试、真实守护进程、两端 Iroh、本机 CLI、SQLite 重启和 ACP 夹具，不需要外部模型或真实 CLI。使用可写、足够短的 Unix socket 路径。临时盘受限时设置 LAB_TMPDIR 和 TMPDIR。
+
+### 完整运行
+
+在 Python 环境安装 `aiohttp==3.13.3`。让 PATH 上的 codex 是 0.177.4，agy 是 1.6.2 或 1.5.30。LAB_CLAUDE 和 LAB_OLD_CLAUDE 分别指向 2.1.355 与 2.1.198 的官方 Linux 可执行文件。GitHub Runner 由 [bootstrap.sh](../ci/bootstrap.sh) 下载校验。该脚本只为一次性 Runner 准备，在本地用临时目录设置 RUNNER_TEMP、GITHUB_PATH 和 GITHUB_ENV 后也可以执行，注意把生成的环境变量应用到后续步骤。
+
+```bash
+python3 ci/admission.py --report /tmp/agent-bridge-result.json
+```
+
+如已将主分支的 ci/cases.txt 导出到单独文件，传 `--base 文件名` 可核对未删除任何旧检查。测试输出以检查点计数，共用一次进程的多个断言并非互相独立的实验。程序会拒绝空集合、重名、漏项、被忽略的 Rust 测试、优化掉 Python 断言和非零退出。CI 每个 PR、合并队列、main 推送以及手动触发均执行。托管仓库仍须将 desktop-admission 设为分支必需检查并保护工作流本身。
+
+## 当前覆盖
+
+| 套件 | 检查点 | 证据来源 |
+|---|---:|---|
+| rust | 18 | 真实解析器、授权、SQLite、命令竞态、进程身份、视图、工具关联 |
+| host | 15 | 生产二进制、真实本机 Iroh 两端、ACP 子进程夹具、重启和伪造字段拒绝 |
+| agy | 2 | 真 agy ACP 握手、无凭据时创建会话被拒 |
+| codex、codex-tool | 10 | 原版交互终端、真实共享服务、模拟 Responses、回显 MCP |
+| claude、claude-tool、claude-refuse、claude-legacy | 11 | 原版终端、真实收件箱、模拟 Messages、回显 MCP、拒收和旧版 |
+| 合计 | 56 | 另外执行类型检查、格式、Clippy 与文档完整性检查 |
+
+AG01 对应协议和版本，AG02 新建与显式恢复，AG03 模型目录及切换，AG04 忙时拒绝，AG05 取消，AG06 权限请求默认拒绝，AG07 关闭、重启与旧绑定，AG08 未授权拒绝。NET01 检查 Iroh 本机真实端点，PAIR、POL 检查设备授权与隔离，ENG 检查已有进程、草稿和断开，SEND 检查幂等及并发，MOD 检查模型语义，TOOL09 检查同一工具在两种真实 CLI 中调用一次并将正确结果送回模型侧。
+
+### 复现和修改
+
+- 单跑入口为 `python3 tests/desktop.py`、`python3 tests/desktop.py --real`、`python3 tests/codex.py`、`python3 tests/claude.py`。两个对话驱动可加 `--tool`。Claude 还可分别加 `refuse` 和 `old`。
+- 测试先启动真实终端，再启动服务。PTY 仅模拟用户的电脑输入，所有远端发言都经过生产二进制。模型请求中的标记、PC 回车、MCP 单次调用记录是独立证据。模型夹具不使用真实 API 密钥，未实施全系统网络隔离。
+- 每个新行为先写一个最小场景，复用现有驱动。测试通过后输出唯一 ID，并在 ci/cases.txt 添加相应目标。共享概念尽量复用同一编号加引擎后缀。不要给一个仅执行握手的测试登记完整会话能力。
+- 新增模块同时更新 docs/impact.md。新增 CLI 命令同步更新 docs/protocol.md。文档检查发现文件、命令或锚点漂移时，要修正真实契约及引用。
+- 当前证据不覆盖实际云推理、登录后的真实 Antigravity 完整一轮、PC 所有审批路径、手机 UI、移动网络、中继连通率或真实多人分享。初始规划的 136 条产品场景包含未来功能，不能算入本仓库已执行数。
