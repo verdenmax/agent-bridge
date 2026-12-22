@@ -35,6 +35,7 @@ public final class MainActivity extends Activity {
     private static final String ORIGIN="https://bridge.invalid/";
     private final ExecutorService io=Executors.newFixedThreadPool(5);
     private WebView web;
+    private final Updates updates=new Updates(this);
     private final Dictation speech=new Dictation(this);
     void preview(String token,String text){
         String value=JSONObject.quote(text).replace("\u2028","\\u2028").replace("\u2029","\\u2029");
@@ -188,6 +189,8 @@ public final class MainActivity extends Activity {
                 JSONObject local=new JSONObject(raw);
                 int call=local.getInt("id");
                 switch(local.optString("action")){
+                    case "appInfo":case "releases":case "checkAsset":case "downloadUpdate":
+                    case "installUpdate":case "openLink":updates.handle(call,local);return;
                     case "dictate":case "finishVoice":case "cancelVoice":
                         runOnUiThread(()->speech.perform(call,local));return;
                 }
@@ -317,7 +320,7 @@ public final class MainActivity extends Activity {
         speech.cancel();
         releaseCamera();
         if(picker!=null){picker.onReceiveValue(null);picker=null;}
-        io.shutdown();
+        updates.close();io.shutdown();
         if(web!=null){web.removeJavascriptInterface("BridgeNative");web.destroy();web=null;}
         super.onDestroy();
     }

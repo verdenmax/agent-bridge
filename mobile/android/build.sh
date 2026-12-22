@@ -39,8 +39,20 @@ for abi in ${ABIS:-arm64-v8a}; do
 done
 cp ../../ui/{app.js,agent.js,phone.js,style.css,index.html} "$out/assets/"
 "$tools/aapt2" compile --dir res -o "$out/resources.zip"
-"$tools/aapt2" link -I "$platform" --manifest AndroidManifest.xml -A "$out/assets" -o "$out/base.apk" "$out/resources.zip"
+apk="$PWD/out/AgentBridge.apk"
+manifest=AndroidManifest.xml
+rename=()
+if [ "${BRIDGE_PREVIEW:-0}" = 1 ]; then
+  apk="$PWD/out/AgentBridgePreview.apk"
+  manifest="$out/AndroidManifest.xml"
+  sed -e 's/android:label="Agent Bridge"/android:label="Agent Bridge Preview"/' \
+      -e 's/app.agentbridge.updates/app.agentbridge.preview.updates/' AndroidManifest.xml > "$manifest"
+  rename=(--rename-manifest-package app.agentbridge.preview)
+fi
+"$tools/aapt2" link "${rename[@]}" -I "$platform" --manifest "$manifest" -A "$out/assets" -o "$out/base.apk" "$out/resources.zip"
 javac --release 8 -encoding UTF-8 -classpath "$platform:$cache/zxing.jar" -d "$out/classes" src/*.java
+javac --release 8 -classpath "$out/classes" -d "$out/tests" test/ReleasePolicyTest.java
+java -cp "$out/classes:$out/tests" app.agentbridge.ReleasePolicyTest
 jar cf "$out/shell.jar" -C "$out/classes" .
 "$tools/d8" --release --min-api 26 --lib "$platform" --output "$out/dex" "$out/shell.jar" "$cache/zxing.jar" "$out/verifier.jar" "$cache/kotlin20.jar"
 (cd "$out" && cp dex/classes.dex . && zip -q -0 base.apk classes.dex lib/*/*.so)
@@ -49,7 +61,6 @@ key="${BRIDGE_DEBUG_KEY:-$PWD/out/debug.keystore}"
 if [ ! -f "$key" ]; then
   (umask 077; keytool -genkeypair -keystore "$key" -storepass android -keypass android -alias bridge -keyalg RSA -keysize 3072 -validity 3650 -dname "CN=Agent Bridge Local Test" -noprompt)
 fi
-apk="$PWD/out/AgentBridge.apk"
 "$tools/apksigner" sign --ks "$key" --ks-pass pass:android --out "$apk" "$out/aligned.apk"
 "$tools/apksigner" verify --verbose "$apk"
 "$tools/zipalign" -c -P 16 4 "$apk"

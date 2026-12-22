@@ -124,7 +124,7 @@ const phone=(()=>{
     $("hearing").textContent=partial||"说完后点 ✓，转写结果可以编辑";
   }
   function init(){
-    Object.assign(errors,{NO_SPEECH:"没有听清，请再试一次。",SPEECH_PERMISSION:"请在系统设置中允许麦克风和语音识别。",SPEECH_UNAVAILABLE:"当前设备未提供可用的系统语音识别服务。",SPEECH_FAILURE:"语音服务暂不可用，请检查网络和系统语言设置。",UPDATE_FAILED:"暂时无法连接 GitHub，请稍后重试。",BAD_UPDATE:"安装包校验失败，已停止安装。",SIGNATURE:"签名或应用标识与当前版本不同，无法覆盖安装。",INSTALL_PERMISSION:"请允许本应用安装更新，返回后再次点击安装。"});
+    Object.assign(errors,{NO_HANDLER:"没有可用的系统应用处理此操作。",NO_SPEECH:"没有听清，请再试一次。",SPEECH_PERMISSION:"请在系统设置中允许麦克风和语音识别。",SPEECH_UNAVAILABLE:"当前设备未提供可用的系统语音识别服务。",SPEECH_FAILURE:"语音服务暂不可用，请检查网络和系统语言设置。",UPDATE_FAILED:"暂时无法连接 GitHub，请稍后重试。",BAD_UPDATE:"安装包校验失败，已停止安装。",SIGNATURE:"签名或应用标识与当前版本不同，无法覆盖安装。",INSTALL_PERMISSION:"请允许本应用安装更新，返回后再次点击安装。"});
     $("mic").onclick=record;$("policy").onclick=permissions;$("mobileModel").onclick=models;
     $("finishVoice").onclick=finish;$("cancelVoice").onclick=cancel;
     $("welcomeSettings").hidden=false;$("welcomeSettings").onclick=updates;

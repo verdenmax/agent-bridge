@@ -37,6 +37,9 @@ jobs:
           export JAVA_HOME="$JAVA_HOME_17_X64" PATH="$JAVA_HOME_17_X64/bin:$PATH"
           ABIS="arm64-v8a x86_64" bash mobile/android/build.sh
           python3 ci/check_apk.py mobile/android/out/AgentBridge.apk
+          BRIDGE_PREVIEW=1 ABIS="arm64-v8a x86_64" bash mobile/android/build.sh
+          python3 ci/check_apk.py mobile/android/out/AgentBridgePreview.apk
+          bash ci/test_sign_android.sh
       - name: Prepare isolated CLI drivers and Android 13 emulator
         run: |
           bash ci/bootstrap.sh
@@ -58,11 +61,13 @@ jobs:
           timeout 240 adb -s "$ANDROID_SERIAL" wait-for-device
           timeout 240 bash -c 'until adb -s "$ANDROID_SERIAL" shell getprop sys.boot_completed | grep -q 1 && adb -s "$ANDROID_SERIAL" shell ip route get 10.0.2.2 | grep -q dev; do sleep 2; done'
           bash ci/android_ui.sh
-      - name: Retain exactly the APK that passed both live terminals
+      - name: Retain the tested app and the alternate package ID
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: android
-          path: mobile/android/out/AgentBridge.apk
+          path: |
+            mobile/android/out/AgentBridge.apk
+            mobile/android/out/AgentBridgePreview.apk
           if-no-files-found: error
   ios:
     runs-on: macos-15

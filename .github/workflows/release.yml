@@ -44,7 +44,15 @@ jobs:
               gh run download "$run" --name "$asset" --dir "incoming/$workflow/$asset"
             done
           done
-          bash packaging/assemble.sh incoming publish
+      - name: Sign verified Android payloads with persistent release keys
+        env:
+          BRIDGE_ANDROID_KEYSTORE_BASE64: ${{ secrets.BRIDGE_ANDROID_KEYSTORE_BASE64 }}
+          BRIDGE_ANDROID_STORE_PASSWORD: ${{ secrets.BRIDGE_ANDROID_STORE_PASSWORD }}
+          BRIDGE_PREVIEW_KEYSTORE_BASE64: ${{ secrets.BRIDGE_PREVIEW_KEYSTORE_BASE64 }}
+          BRIDGE_PREVIEW_STORE_PASSWORD: ${{ secrets.BRIDGE_PREVIEW_STORE_PASSWORD }}
+        run: bash ci/sign_android.sh incoming/mobile/android "$GITHUB_REF_NAME"
+      - name: Assemble packages and checksums
+        run: bash packaging/assemble.sh incoming publish
       - name: Publish verified preview
         env:
           GH_TOKEN: ${{ github.token }}

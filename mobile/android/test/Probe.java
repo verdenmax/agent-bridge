@@ -45,6 +45,8 @@ public final class Probe extends Instrumentation {
             runOnMainSync(()->web=(WebView)((ViewGroup)app.findViewById(android.R.id.content)).getChildAt(0));
             until("window.BridgeNative && window.bridgeResult && !document.getElementById('welcome').hidden",180);
             // The test APK only drives the embedded UI. Production Iroh carries the conversation.
+            js("native({action:'appInfo'}).then(info=>window.checkedVersion=info.version)");
+            until("window.checkedVersion?.startsWith('v')",15);
             String engine=request("engine",read);
             boolean cx=engine.equals("codex");
             String marker=cx?"FROMPHONE":"MOBILEONE";

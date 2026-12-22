@@ -1,4 +1,5 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.agentbridge" android:versionCode="1" android:versionName="0.1.0">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.agentbridge" android:versionCode="2" android:versionName="0.1.0-beta.2">
+  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
   <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
   <uses-permission android:name="android.permission.INTERNET"/>
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
@@ -15,7 +16,9 @@
     android:theme="@android:style/Theme.Material.Light.NoActionBar">
     <service android:name="app.agentbridge.ApprovalService" android:exported="false"
       android:foregroundServiceType="remoteMessaging" android:stopWithTask="false"/>
-    <activity android:name=".MainActivity" android:exported="true"
+    <provider android:name="app.agentbridge.UpdateProvider" android:authorities="app.agentbridge.updates"
+      android:exported="false" android:grantUriPermissions="true"/>
+    <activity android:name="app.agentbridge.MainActivity" android:exported="true"
       android:windowSoftInputMode="adjustResize" android:configChanges="keyboardHidden|orientation|screenSize">
       <intent-filter>
         <action android:name="android.intent.action.MAIN"/>

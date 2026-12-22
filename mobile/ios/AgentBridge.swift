@@ -103,6 +103,41 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
                 speech.stop(token, cancel:action == "cancelVoice")
                 deliver(id,["ok":true,"data":true])
             }
+        case "appInfo":
+            guard let file=Bundle.main.url(forResource:"version",withExtension:"txt"),
+                  let version=try? String(contentsOf:file,encoding:.utf8) else {
+                deliver(id,["ok":false,"error":"UPDATE_FAILED"]);return
+            }
+            deliver(id,["ok":true,"data":["name":"Agent Bridge","version":version.trimmingCharacters(in:.whitespacesAndNewlines)]])
+        case "releases":
+            Task { [weak self] in
+                do {
+                    let url=URL(string:"https://github.com/verdenmax/agent-bridge/releases.atom")!
+                    let config=URLSessionConfiguration.ephemeral
+                    config.timeoutIntervalForResource=25
+                    let session=URLSession(configuration:config)
+                    defer { session.invalidateAndCancel() }
+                    let (stream,response)=try await session.bytes(from:url)
+                    guard response.url == url, (response as? HTTPURLResponse)?.statusCode == 200 else {
+                        throw URLError(.badServerResponse)
+                    }
+                    var data=Data()
+                    for try await byte in stream {
+                        guard data.count<1048576 else {throw URLError(.dataLengthExceedsMaximum)}
+                        data.append(byte)
+                    }
+                    self?.deliver(id,["ok":true,"data":String(decoding:data,as:UTF8.self)])
+                } catch {self?.deliver(id,["ok":false,"error":"UPDATE_FAILED"])}
+            }
+        case "openLink":
+            guard let value=request["url"] as? String, let url=URL(string:value),
+                  let scheme=url.scheme, ["http","https"].contains(scheme),
+                  url.host != nil,url.user == nil,url.password == nil else {
+                deliver(id,["ok":false,"error":"BAD_INPUT"]);return
+            }
+            UIApplication.shared.open(url,options:[:]) { [weak self] ok in
+                self?.deliver(id,["ok":ok,"error":"NO_HANDLER"])
+            }
         case "load":
             var data: Any = NSNull()
             if let saved = store.data(forKey:"target"), let obj = try? JSONSerialization.jsonObject(with:saved) {

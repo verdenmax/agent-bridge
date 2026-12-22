@@ -6,6 +6,11 @@ output=${2:?}
 mkdir "$output"
 stage="$(mktemp -d)"
 cp "$input/mobile/android/AgentBridge.apk" "$output/AgentBridge-Android.apk"
+count=5
+if [ -f "$input/mobile/android/AgentBridgePreview.apk" ]; then
+  cp "$input/mobile/android/AgentBridgePreview.apk" "$output/AgentBridge-Android-Preview.apk"
+  count=6
+fi
 cp "$input/packages/macos/AgentBridge-macOS-universal.zip" "$output/"
 cp "$input/packages/windows/AgentBridge.exe" packaging/windows/start-wsl.sh docs/releases/desktop.md "$stage/"
 for arch in x86_64 aarch64; do
@@ -19,6 +24,6 @@ zip -qj "$output/AgentBridge-Windows-WSL2.zip" "$stage"/*
   cd "$output"
   for file in *.zip *.apk; do unzip -tq "$file"; done
   sha256sum *.apk *.zip *.tar.gz > SHA256SUMS.txt
-  test "$(wc -l < SHA256SUMS.txt)" = 5
+  test "$(wc -l < SHA256SUMS.txt)" = "$count"
   sha256sum -c SHA256SUMS.txt
 )

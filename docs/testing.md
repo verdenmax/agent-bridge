@@ -80,7 +80,7 @@ AG01 对应协议和版本，AG02 新建与显式恢复，AG03 模型目录及�
 
 [分平台构建](../.github/workflows/packages.yml) 在两种 Linux 架构运行主机测试，并用[启动测试](../tests/launch.py)检查 Linux 与 WSL 内部脚本在复杂路径下的行为。Mac 在 Apple Silicon 编译及检查通用二进制，运行主机、Codex 和 Claude Code 原终端测试。Intel 分支只做交叉编译和架构检查。Windows 检查启动器输入。WSL 内使用同一套 Linux 二进制，仍需真实 Windows 的 WSL 转发和交互验收。
 
-[发布流程](../.github/workflows/release.yml) 仅接受 v开头的三段版本号和 -beta.序号。先将代码合入 main，再为完全相同的提交创建标签。三个工作流必须已经成功。使用 GitHub Actions 的产物下载，不从开发目录拿临时二进制。[组装脚本](../packaging/assemble.sh) 将 Linux 包内的服务原样放入 Windows 压缩包，生成五份安装包校验值。Android 测试签名不可当成商店签名。更新平台范围时同步[发布说明](releases/desktop.md)。
+[发布流程](../.github/workflows/release.yml) 仅接受 v开头的三段版本号和 -beta.序号。先将代码合入 main，再为完全相同的提交创建标签。三个工作流必须已经成功。使用 GitHub Actions 的产物下载，不从开发目录拿临时二进制。[组装脚本](../packaging/assemble.sh) 将 Linux 包内的服务原样放入 Windows 压缩包，生成各安装包校验值。发布作业通过[签名步骤](../ci/sign_android.sh)替换测试签名，同时核对版本、包名、载荷和对齐。CI 用一次性密钥执行[正反测试](../ci/test_sign_android.sh)，与发布密钥隔离。更新平台范围时同步[发布说明](releases/desktop.md)。
 
 ## 工作区回归
 
@@ -93,3 +93,5 @@ LIVE04 在回环模型暂缓完成事件时检查真实 Codex 的增量。DEC05 
 NET03 让手机在等待一次 watch 期间复用连接读取 list，再撤销设备并验证等待中的请求和新请求都被拒绝。持久授权用例跨 SQLite 重开并验证撤销。移动工作流要求真实 Android 通知栏中出现不含问题原文的待办通知，再通过 WebView 回答真实 Codex 发来的提问，并核对电脑端草稿可继续发送。
 
 UI09 验证听写预览、取消与迟到回调、替换选区、拒绝麦克风和不自动发送。UI10 验证搜索与命令详情、纯文本渲染、危险链接、成组步骤和复制入口。UI11 验证 GitHub 版本排序、错误来源、损坏的订阅、签名失败和分步确认。UI12 将同一会话动作注入两个替身，检查参数一致、不可重绑、错误不重发。运行 `python3 tests/screens.py`。操作系统服务由[设备替身](../tests/phone_ui.py)提供，会话经过移动核心、Iroh 和主机。真实麦克风、安装授权和系统安装器需要另外验收。
+
+Android 构建运行[更新策略用例](../mobile/android/test/ReleasePolicyTest.java)。覆盖不同渠道、错误域、重复校验行、损坏包、变更签名、回退和合法更新。iOS 构建验证 JS、版本资源、听写权限声明。真机应另验断网、首次拒绝录音、锁屏、权限设置返回、同签名更新保留配对、错误签名拒绝以及安装器取消。
