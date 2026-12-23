@@ -119,7 +119,7 @@ function banner(message){
 function modal(title,...children) {
   drawer=null;
   pickers.close();
-  $("modal").classList.remove("toolSheet");
+  $("modal").classList.remove("toolSheet","taskEditor");
   $("modal").scrollTop=0;
   $("dialogTitle").textContent=title;$("dialogError").textContent="";
   $("dialogBody").replaceChildren(...children);if(!$("modal").open)$("modal").showModal();
@@ -778,7 +778,7 @@ $("settings").onclick=()=>{
   const computer=button("全局配对手机","settingsItem",()=>startPairing(true));
   computer.id="pairComputer";computer.disabled=$("pair").disabled;computer.title=$("pair").disabled?$("pair").title:"所有项目与历史，默认只读";
   const devicesButton=button("已配对设备","settingsItem",()=>devices(true));devicesButton.id="devices";
-  const refreshButton=button("刷新任务列表","settingsItem",async()=>{await Promise.all([refresh(),sidebar?.load()]);dismiss();});refreshButton.id="refresh";
+  const refreshButton=button("刷新任务列表","settingsItem",async()=>{await Promise.all([refresh(),sidebar?.load(),loadCatalog()]);if(refreshButton.isConnected)dismiss();});refreshButton.id="refresh";
   const reset=button("恢复默认侧栏宽度","settingsItem",()=>{resetLayout();dismiss();});
   for(const [b,symbol] of [[defaults,"layers"],[computer,"scan"],[devicesButton,"devices"],[refreshButton,"refresh"],[reset,"menu"]])b.prepend(icon(symbol));
   modal("设置",defaults,computer,devicesButton,refreshButton,...(innerWidth>760?[reset]:[]),el("p","连接方式 · "+networkMode));
@@ -1008,7 +1008,16 @@ async function boot(){
 }
 
 // Workspace actions are discovered on the host. Never infer grants from a saved device.
-let catalogRequest;
+let catalogRequest,catalogAt=0,defaultsRevision=0;
+// A form owns a snapshot. Only refresh future forms in the background,
+// never replace this draft or a user-selected project while they type.
+function taskCatalog(){
+  if(!catalog?.workspace||!catalog.write||!catalog.harnesses||!catalog.defaults)return loadCatalog();
+  if(performance.now()-catalogAt>=30000){
+    loadCatalog().catch(err=>{if(mobile&&err.message==="DENIED")recheckGrant();});
+  }
+  return catalog;
+}
 function loadCatalog(){
   if(catalogRequest?.generation===cycle)return catalogRequest.promise;
   const generation=cycle;
@@ -1025,6 +1034,7 @@ function applyScope(data,full=false){
   const lostFiles=previous?.files&&!data.files,lostDecide=previous?.decide&&!data.decide;
   catalog=full||replaced?data:{...catalog,...data};
   const lostSandbox=previous?.sandbox&&!data.sandbox;
+  if(previous?.write&&!data.write&&$("modal").classList.contains("taskEditor"))dismiss();
   if(replaced||lostFiles||lostDecide||lostSandbox){
     dismiss();$("dialogBody").replaceChildren();
     if(replaced){
@@ -1045,8 +1055,10 @@ function applyScope(data,full=false){
   controls();
 }
 async function readCatalog(){
-  const id=cycle, data=await rpc("catalog");
+  const id=cycle, revision=defaultsRevision, data=await rpc("catalog");
   if(id!==cycle)throw Error("DENIED");
+  if(revision!==defaultsRevision&&catalog?.defaults&&data.workspace)data.defaults=catalog.defaults;
+  catalogAt=performance.now();
   applyScope(data,true);subagents();
   if(mobile&&!current&&data.workspace){$("emptyTitle").textContent="继续对话";$("emptyBody").textContent="从左上角选择任务，或新建一个任务。";}
   return data;
@@ -1102,11 +1114,21 @@ function projectField(data,source){
   return {nodes:[node,other],value:()=>control.value||other.value.trim()};
 }
 async function taskDialog(settings=false,source=null){
-  const top=el("p","正在读取电脑上的引擎选项…");
-  modal(settings?"默认设置":source?"从历史新建分支":"新建任务",top);
+  const top=el("p"),projectSlot=el("div"),settingsSlot=el("div"),prompt=el("textarea");
+  prompt.placeholder="想让它完成什么？也可以稍后输入";prompt.id="prompt";prompt.maxLength=32000;
+  prompt.setAttribute("aria-label","任务内容");
+  const pending=el("button",settings?"保存默认设置":"创建任务","primary wide");
+  pending.disabled=true;settingsSlot.append(pending);
+  const open=()=>top.isConnected&&$("modal").open;
+  modal(settings?"默认设置":source?"从历史新建分支":"新建任务",
+    top,...(settings?[]:[projectSlot,prompt]),settingsSlot);
+  if(!settings){
+    $("modal").classList.add("taskEditor");
+    prompt.focus();
+  }
   try{
-    const data=await loadCatalog();
-    if(!top.isConnected||!$("modal").open)return;
+    const data=await taskCatalog();
+    if(!open())return;
     if(!data.workspace||!data.write)throw Error("DENIED");
     const options=data.harnesses, defaults=data.defaults,project=projectField(data,source);
     const h=el("select"),m=el("select"),e=el("select"),section=el("details",null,"taskOptions"),title=el("summary");
@@ -1137,10 +1159,16 @@ async function taskDialog(settings=false,source=null){
     };
     h.onchange=setModels;m.onchange=()=>{efforts(e,options[h.value],m.value);summary();};e.onchange=summary;setModels();
     section.append(title,field("引擎",h),field("模型与强度",trigger),m,e);trigger.parentElement.hidden=m.disabled;
-    const prompt=el("textarea");prompt.placeholder="想让它完成什么？也可以稍后输入";prompt.id="prompt";prompt.maxLength=32000;
     const go=button(settings?"保存默认设置":"创建任务","primary wide",async()=>{
       const spec={harness:h.value,model:m.value,effort:e.value},text=prompt.value.trim();
-      if(settings){await rpc("configure",spec);dismiss();return;}
+      if(settings){
+        const generation=cycle, saved=await rpc("configure",spec);
+        if(generation!==cycle)return;
+        ++defaultsRevision;
+        if(catalog?.workspace)catalog={...catalog,defaults:saved};
+        if(open())dismiss();
+        return;
+      }
       if(new TextEncoder().encode(text).length>32768)throw Error("BAD_INPUT");
       if(!project.value())throw Error("请选择项目目录");
       const row=await command("create",{project:project.value(),...spec,fork:source?.session},r=>replaceAction(go,r));
@@ -1151,9 +1179,18 @@ async function taskDialog(settings=false,source=null){
       await refresh();
     });
     go.id="startTask";
-    $("dialogBody").replaceChildren(top,...(settings?[]:[...project.nodes,prompt]),section,go);
-    if(!settings)prompt.focus();
-  }catch(err){$("dialogError").textContent=failure(err);}
+    projectSlot.replaceChildren(...project.nodes);
+    settingsSlot.replaceChildren(section,go);
+  }catch(err){
+    if(open()){
+      $("dialogError").textContent=failure(err);
+      pending.replaceWith(button("重新读取任务选项","border wide",()=>{
+        const draft=prompt.value;
+        taskDialog(settings,source);
+        if(!settings&&$("prompt"))$("prompt").value=draft;
+      }));
+    }
+  }
 }
 async function readScope(){
   const id=cycle;

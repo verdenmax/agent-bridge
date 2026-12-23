@@ -83,7 +83,9 @@ const pickers=(()=>{
   // History, live frames and a delayed catalog all describe the same model ID.
   // Only format known public IDs. Never rewrite what we send to the engine.
   function displayName(id,name){
-    if(name&&name!==id)return name;
+    // A catalog may capitalize the ID and keep its hyphens. Preserve
+    // distinct provider aliases, but keep spacing stable for equivalent names.
+    if(name&&name.toLowerCase().replace(/\s+/g,"-")!==id)return name;
     const gpt=/^gpt-(\d+(?:\.\d+)?)(?:-([a-z]+(?:-[a-z]+)*))?$/.exec(id||"");
     if(!gpt)return name||id||"默认模型";
     return "GPT-"+gpt[1]+(gpt[2]?" "+gpt[2].split("-").map(s=>s[0].toUpperCase()+s.slice(1)).join(" "):"");
@@ -92,7 +94,7 @@ const pickers=(()=>{
     const id=model.value||observed?.model||rows.find(r=>r.is_default)?.id;
     const option=rows.find(r=>r.id===id);
     const level=model.value?effort.value:observed?.effort;
-    return {id,option,name:displayName(id,option?.name||observed?.modelName),level:level||option?.default_effort||""};
+    return {id,option,name:displayName(id,option?.name||(id&&observed?.model===id?observed.modelName:null)),level:level||option?.default_effort||""};
   }
   function label(trigger,rows,model,effort,observed){
     const s=selection(rows,model,effort,observed);

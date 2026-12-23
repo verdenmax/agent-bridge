@@ -155,8 +155,11 @@ async def screens(b, link):
           const render=rows=>pickers.label(b,rows,{value:""},null,observed);
           render([]);
           const before=b.firstChild;
-          render([{id:observed.model,name:"GPT-5.4 Mini"}]);
-          if(b.title!=="GPT-5.4 Mini · Extra High"||b.firstChild!==before)throw Error("label changed");
+          for(const name of ["GPT-5.4-Mini","GPT-5.4 Mini"]){
+            render([{id:observed.model,name}]);
+            if(b.title!=="GPT-5.4 Mini · Extra High"||b.firstChild!==before)throw Error("label changed");
+          }
+          if(pickers.displayName("gpt-5.4-mini","Custom")!=="Custom")throw Error("lost alias");
         }""")
         await pc.locator("#policy").click()
         await expect(pc.locator('#choicePanel [role="radio"]')).to_have_count(3)
@@ -236,8 +239,33 @@ async def screens(b, link):
         assert len(sent)==1 and sent[0]["session"]==resumed["session"] and sent[0]["text"]=="继续原会话"
         await expect(pc.locator("#text")).to_have_value("继续原会话")
         await b.call("close",resumed["session"])
+        # A slow first discovery must not block editing. Reopening a warm form
+        # must not rediscover the engines or lose defaults.
+        requests=[]
+        release=asyncio.Event()
+        async def slow_catalog(route):
+            if route.request.post_data_json["op"]=="catalog":
+                requests.append(True)
+                await release.wait()
+            await route.continue_()
+        await pc.route("**/rpc",slow_catalog)
+        await pc.evaluate("delete catalog.harnesses")
+        await pc.locator("#new").click()
+        try:
+            await pc.locator("#prompt").fill("先写任务")
+            await expect(pc.locator("#startTask")).to_have_count(0)
+        finally:
+            release.set()
+        await expect(pc.locator("#harness")).to_have_value("codex")
+        await expect(pc.locator("#prompt")).to_have_value("先写任务")
+        await expect(pc.locator("#prompt")).to_be_focused()
+        await pc.locator("#close").click()
         await pc.locator("#new").click()
         await expect(pc.locator("#harness")).to_have_value("codex")
+        assert len(requests)==1
+        await pc.unroute("**/rpc",slow_catalog)
+        assert await pc.locator("#prompt").evaluate("e=>e.clientHeight>=160&&e.clientWidth>=540")
+        await capture(pc,"task-editor")
         await pc.locator(".taskOptions summary").click()
         await pc.locator("#harness").select_option("claude")
         await pc.locator("#taskPicker").click()
@@ -521,6 +549,9 @@ async def screens(b, link):
         }""")
         await app.locator("#switcher").click()
         await app.locator("#dialogBody").get_by_text("新建任务",exact=True).click()
+        await expect(app.locator("#prompt")).to_be_visible()
+        assert await app.locator("#prompt").evaluate("e=>e.clientHeight>=140&&e.closest('dialog').scrollWidth<=innerWidth")
+        await capture(app,"phone-task-editor")
         await app.locator("#startTask").click()
         await expect(app.locator("#modal")).not_to_be_visible(timeout=12000)
         await app.locator("#policy").click()

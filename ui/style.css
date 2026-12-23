@@ -36,6 +36,13 @@ dialog{background:var(--surface);width:min(390px,92vw);color:inherit;max-height:
 #switcher{display:none}
 
 #hint{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body:not(.mobile) #modal.taskEditor{width:min(680px,94vw);padding:26px 30px 28px}
+#modal.taskEditor #prompt{height:clamp(165px,30dvh,300px);max-height:46dvh;line-height:1.6;font-size:16px}
+#modal.taskEditor #prompt:focus{border-color:var(--accent)}
+#modal.taskEditor #taskProject{max-width:84%}
+.mobile #modal.taskEditor{max-height:calc(var(--visible-height,100dvh) - env(safe-area-inset-top,0px) - 12px);
+  bottom:max(0px,100% - var(--visible-height,100dvh) - var(--visible-top,0px))}
+.mobile #modal.taskEditor #prompt{min-height:88px;height:clamp(96px,26dvh,220px)}
 .taskOptions{background:var(--bg);padding:13px;border-radius:12px;margin-top:14px}
 summary{cursor:pointer;color:var(--accent);overflow-wrap:anywhere}
 .taskOptions select{max-width:65%;background:white;border:1px solid var(--line)}

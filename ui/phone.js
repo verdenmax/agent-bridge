@@ -99,6 +99,8 @@ const phone=(()=>{
       if(style.height===h&&style.top===top)return;
       const follow=current&&nearEnd();
       style.height=h;style.top=top;
+      style.setProperty("--visible-height",h);
+      style.setProperty("--visible-top",top);
       if(follow)end();
     }
     const schedule=()=>{frame??=requestAnimationFrame(update);};
