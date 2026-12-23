@@ -3,7 +3,7 @@ use crate::wire::*;
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub mod agy;
 pub mod claude;
@@ -21,6 +21,13 @@ pub struct Config {
     pub codex: PathBuf,
     pub claude: PathBuf,
     pub agy: PathBuf,
+}
+pub fn check_project(path: &Path) -> Result<()> {
+    ensure!(
+        path.is_absolute() && path.is_dir() && path.canonicalize().is_ok_and(|p| p == path),
+        "PROJECT_UNAVAILABLE"
+    );
+    Ok(())
 }
 // Observations only. Never deserialize a saved transcript as a send option or grant.
 #[derive(Default, Serialize, Clone)]

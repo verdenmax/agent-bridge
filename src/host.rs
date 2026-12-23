@@ -1,7 +1,7 @@
 //! Guide: docs/components/runtime.md
 use crate::{
     engine::{
-        Config, Info, agy, claude, codex,
+        Config, Info, agy, check_project, claude, codex,
         decision::Decisions,
         files,
         library::Library,
@@ -73,12 +73,7 @@ impl Host {
             );
             cfg.project = path.into();
         }
-        ensure!(
-            cfg.project.is_absolute()
-                && cfg.project.is_dir()
-                && cfg.project.canonicalize().is_ok_and(|p| p == cfg.project),
-            "PROJECT_UNAVAILABLE"
-        );
+        check_project(&cfg.project)?;
         Ok(cfg)
     }
     fn in_scope(&self, a: &Access, key: &str) -> bool {
@@ -180,22 +175,7 @@ impl Host {
             });
         }
     }
-    async fn catalog(&self, a: &Access, include_projects: bool) -> Result<Value> {
-        if !a.workspace {
-            return Ok(json!({"workspace":false,"write":a.write,"decide":a.decide}));
-        }
-        let base = self.base_config(a);
-        let mut projects = std::collections::BTreeSet::from([base.project.clone()]);
-        if include_projects && a.machine() {
-            projects.extend(self.library.projects(&base).await?);
-            projects.extend(
-                self.routes
-                    .read()
-                    .unwrap()
-                    .values()
-                    .map(|c| c.project.clone()),
-            );
-        }
+    async fn acp_models(&self, a: &Access) -> Vec<String> {
         let acp = self
             .managed
             .lock()
@@ -206,15 +186,47 @@ impl Host {
                 Managed::Acp(a) => Some(a.clone()),
                 _ => None,
             });
-        let acp_models = if let Some(m) = acp {
+        if let Some(m) = acp {
             m.models().await
         } else {
             vec![]
+        }
+    }
+    async fn settings(&self, a: &Access, cfg: &Config, op: &Op) -> Result<Value> {
+        let defaults = self.db.preferences(a, None).await?;
+        let selection = task::Selection::new(&defaults, op)?;
+        let acp = if selection.engine == "antigravity" {
+            self.acp_models(a).await
+        } else {
+            vec![]
         };
+        selection.resolve(cfg, &acp).await
+    }
+    async fn catalog(&self, a: &Access) -> Result<Value> {
+        if !a.workspace {
+            return Ok(json!({"workspace":false,"write":a.write,"decide":a.decide}));
+        }
+        let base = self.base_config(a);
+        let mut projects = std::collections::BTreeSet::from([base.project.clone()]);
+        if a.machine() {
+            projects.extend(self.library.projects(&base).await?);
+            projects.extend(
+                self.routes
+                    .read()
+                    .unwrap()
+                    .values()
+                    .map(|c| c.project.clone()),
+            );
+        }
+        let acp = self.acp_models(a).await;
+        let mut harnesses = json!({});
+        for h in task::ENGINES {
+            harnesses[h] = json!(task::models(&base, h, &acp).await?);
+        }
         Ok(
             json!({"workspace":true,"write":a.write,"decide":a.decide,"files":a.files,"machine":a.machine(),"project":base.project,"projects":projects,
             "defaults":self.db.preferences(a,None).await?,
-            "harnesses":task::options(&base,acp_models).await}),
+            "harnesses":harnesses}),
         )
     }
     async fn attach(&self, a: &Access, key: &str) -> Result<Value> {
@@ -251,8 +263,7 @@ impl Host {
     }
     async fn create(&self, a: &Access, op: &Op, project: Option<&str>) -> Result<Value> {
         let cfg = self.select_project(a, project)?;
-        let catalog = self.catalog(a, false).await?;
-        let spec = task::resolve(&catalog["harnesses"], &catalog["defaults"], op)?;
+        let spec = self.settings(a, &cfg, op).await?;
         ensure!(self.managed.lock().await.len() < 32, "BUSY");
         let fork = if let Op::Create {
             fork: Some(key), ..
@@ -274,12 +285,16 @@ impl Host {
         } else {
             Managed::Cli(Task::new(&cfg, spec, self.decisions.clone(), fork)?)
         };
+        let info = self.register(&cfg, managed).await?;
+        Ok(json!({"state":"accepted","detail":info.session}))
+    }
+    async fn register(&self, cfg: &Config, managed: Managed) -> Result<Info> {
         let info = managed.info().await;
         let mut pool = self.managed.lock().await;
         ensure!(pool.len() < 32, "BUSY");
-        self.remember(&info.session, &cfg)?;
+        self.remember(&info.session, cfg)?;
         pool.insert(info.session.clone(), managed);
-        Ok(json!({"state":"accepted","detail":info.session}))
+        Ok(info)
     }
     async fn view(&self, a: &Access, session: &str, settled: bool) -> Result<Value> {
         let mut source = self
@@ -358,10 +373,9 @@ impl Host {
             Op::Catalog { scope_only: true } => {
                 json!({"workspace":a.workspace,"machine":a.machine(),"write":a.write,"decide":a.decide,"files":a.files,"project":a.workspace.then(||self.base_config(&a).project)})
             }
-            Op::Catalog { scope_only: false } => self.catalog(&a, true).await?,
+            Op::Catalog { scope_only: false } => self.catalog(&a).await?,
             Op::Configure { .. } => {
-                let catalog = self.catalog(&a, false).await?;
-                let settings = task::resolve(&catalog["harnesses"], &catalog["defaults"], &op)?;
+                let settings = self.settings(&a, &self.base_config(&a), &op).await?;
                 self.db.preferences(&a, Some(settings)).await?
             }
             Op::Scope {
@@ -506,24 +520,6 @@ impl Host {
             }
             Op::Status { id } => self.lookup(&a, id, None).await?.context("NOT_FOUND")?,
             Op::Probe => agy::probe(&self.cfg).await?,
-            Op::New { resume } => {
-                let m =
-                    agy::Managed::new(&self.cfg, resume.clone(), self.decisions.clone()).await?;
-                let info = m.info().await;
-                let mut pool = self.managed.lock().await;
-                ensure!(pool.len() < 32, "BUSY");
-                self.remember(&m.key, &self.cfg)?;
-                pool.insert(m.key.clone(), Managed::Acp(m));
-                json!(info)
-            }
-            Op::Close { session } => {
-                let mut pool = self.managed.lock().await;
-                let m = pool.get(session).context("NOT_MANAGED")?;
-                ensure!(m.info().await.state != "active", "BUSY");
-                pool.remove(session);
-                self.routes.write().unwrap().remove(session);
-                json!({"closed":true})
-            }
             Op::Watch { session, .. } if session.starts_with("log-") => {
                 ensure!(a.workspace, "DENIED");
                 let result = self
@@ -569,7 +565,9 @@ impl Host {
             }
             Op::History { session } => self.view(&a, session, false).await?,
             Op::Models { .. } | Op::Cancel { .. } => self.dispatch(&op, "").await?,
-            Op::Control { .. }
+            Op::New { .. }
+            | Op::Close { .. }
+            | Op::Control { .. }
             | Op::Resolve { .. }
             | Op::Send { .. }
             | Op::Steer { .. }
@@ -598,10 +596,14 @@ impl Host {
         Ok(Some(row))
     }
     async fn submit(self: &Arc<Self>, access: Access, op: Op) -> Result<Value> {
-        let session = op.target().unwrap().to_owned();
-        if let Some(row) = self
-            .lookup(&access, op.command_id().unwrap(), Some(&op))
-            .await?
+        // Owner lifecycle operations share the writers, but do not have replay keys.
+        let session = match &op {
+            Op::New { .. } => "@create",
+            _ => op.target().context("BAD_SESSION")?,
+        }
+        .to_owned();
+        if let Some(id) = op.command_id()
+            && let Some(row) = self.lookup(&access, id, Some(&op)).await?
         {
             return Ok(row);
         }
@@ -631,7 +633,39 @@ impl Host {
         if let Some(key) = op.target() {
             ensure!(self.in_scope(a, key), "DENIED");
         }
-        let id = op.command_id().unwrap();
+        if let Op::New { resume } = op {
+            ensure!(a.peer == LOCAL, "DENIED");
+            check_project(&self.cfg.project)?;
+            {
+                let pool = self.managed.lock().await;
+                ensure!(pool.len() < 32, "BUSY");
+                if let Some(id) = resume {
+                    ensure!(
+                        !pool
+                            .values()
+                            .any(|m| matches!(m, Managed::Acp(acp) if acp.occupies(id))),
+                        "BUSY"
+                    );
+                }
+            }
+            let m = timeout(
+                Duration::from_secs(12),
+                agy::Managed::new(&self.cfg, resume.clone(), self.decisions.clone()),
+            )
+            .await
+            .context("TIMEOUT")??;
+            return Ok(json!(self.register(&self.cfg, Managed::Acp(m)).await?));
+        }
+        if let Op::Close { session } = op {
+            ensure!(a.peer == LOCAL, "DENIED");
+            let mut pool = self.managed.lock().await;
+            let m = pool.get(session).context("NOT_MANAGED")?;
+            ensure!(m.info().await.state != "active", "BUSY");
+            pool.remove(session);
+            self.routes.write().unwrap().remove(session);
+            return Ok(json!({"closed":true}));
+        }
+        let id = op.command_id().context("UNSUPPORTED")?;
         if let Some(marker) = self.db.begin(a, op).await? {
             let r = timeout(Duration::from_secs(12), async {
                 if let Op::Control {

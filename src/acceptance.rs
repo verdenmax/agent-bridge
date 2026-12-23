@@ -56,14 +56,80 @@ async fn wire_incomplete_or_oversize() {
         assert!(line(&mut raw.as_bytes(), 8).await.is_err())
     }
 }
-#[test]
-fn eng_instance_identity() {
+#[tokio::test]
+async fn eng_instance_identity() {
+    use crate::{
+        engine::{Config, claude, task},
+        host::Host,
+    };
+    use std::fs;
     assert_ne!(
         binding("claude", "pid-a", "s"),
         binding("claude", "pid-b", "s")
     );
     assert_ne!(binding("codex", "a", "s"), binding("claude", "a", "s"));
     assert_ne!(binding("codex", "a", "s"), binding("codex", "a", "other"));
+
+    let dir = tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let cfg = Config {
+        project: root.join("project"),
+        codex: root.join("codex"),
+        claude: root.join("claude"),
+        agy: root.join("agy"),
+    };
+    fs::create_dir(&cfg.project).unwrap();
+    // A running background CLI still owns its UUID if this version cannot join it.
+    let pid = std::process::id();
+    let id = uuid::Uuid::new_v4().to_string();
+    let mut registration = json!({"kind":"bg","entrypoint":"cli","pid":pid,"sessionId":id,
+        "cwd":cfg.project,"version":"unknown","jobId":"12345678"});
+    #[cfg(target_os = "linux")]
+    {
+        registration["procStart"] = json!(process(pid).unwrap());
+    }
+    let sessions = cfg.claude.join("sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    let file = sessions.join(format!("{pid}.json"));
+    fs::write(&file, registration.to_string()).unwrap();
+    assert!(claude::list(&cfg).await.unwrap().is_empty());
+    assert!(
+        task::attached(&cfg, "claude", &id)
+            .await
+            .is_err_and(|e| e.to_string() == "READ_ONLY")
+    );
+    registration["version"] = json!("2.1.355");
+    fs::write(&file, registration.to_string()).unwrap();
+    let live = task::attached(&cfg, "claude", &id).await.unwrap().unwrap();
+    assert!(live.actions.contains(&"claude_join"));
+
+    // Project identity is checked again before launch. A rejected selection cannot
+    // change the next turn's model or add a pending message to the transcript.
+    let host = Host::new(cfg.clone(), db());
+    let create =
+        decode(json!({"op":"create","harness":"claude","model":"sonnet","id":"create"})).unwrap();
+    let row = host.handle(LOCAL, create).await.unwrap();
+    let session = row["session"].as_str().unwrap().to_string();
+    fs::rename(&cfg.project, root.join("moved")).unwrap();
+    let change =
+        decode(json!({"op":"send","session":session,"model":"haiku","id":"change","text":"test"}))
+            .unwrap();
+    let rejected = host.handle(LOCAL, change).await.unwrap();
+    assert_eq!(rejected["detail"], "PROJECT_UNAVAILABLE");
+    let history = Op::History {
+        session: session.clone(),
+    };
+    let view = host.handle(LOCAL, history.clone()).await.unwrap();
+    assert_eq!(view["settings"]["model"], "sonnet");
+    assert_eq!(view["events"], json!([]));
+    assert_eq!(
+        host.handle(LOCAL, Op::Close { session }).await.unwrap()["closed"],
+        true
+    );
+    assert_eq!(
+        host.handle(LOCAL, history).await.unwrap_err().to_string(),
+        "STALE_BINDING"
+    );
 }
 #[test]
 fn tool_reverse_order_and_duplicate() {

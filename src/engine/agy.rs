@@ -178,10 +178,14 @@ type Job = (Op, String, oneshot::Sender<Result<Value>>);
 #[derive(Clone)]
 pub struct Managed {
     pub key: String,
+    native: String,
     tx: mpsc::Sender<Job>,
     view: Arc<Mutex<View>>,
 }
 impl Managed {
+    pub fn occupies(&self, id: &str) -> bool {
+        self.native == id && !self.tx.is_closed()
+    }
     pub async fn new(
         cfg: &Config,
         resume: Option<String>,
@@ -229,6 +233,7 @@ impl Managed {
             ..Default::default()
         }));
         let key = binding("agy", &Uuid::new_v4().to_string(), &id);
+        let native = id.clone();
         let (tx, rx) = mpsc::channel(8);
         let shared = view.clone();
         let (requests, replies) = decisions.channel(&key);
@@ -241,7 +246,12 @@ impl Managed {
                 v.stop = Some("unknown".to_owned())
             }
         });
-        Ok(Self { key, tx, view })
+        Ok(Self {
+            key,
+            native,
+            tx,
+            view,
+        })
     }
     pub async fn models(&self) -> Vec<String> {
         self.view.lock().await.models.clone()
@@ -344,7 +354,7 @@ async fn drive(
                 match op{
                     Op::Models{..}=>{
                         if !view.lock().await.models.contains(&marker){let _=reply.send(Err(anyhow::anyhow!("BAD_MODEL")));continue}
-                        let r=p.rpc("session/set_model",json!({"sessionId":id,"modelId":marker})).await;
+                        let r=timeout(Duration::from_secs(5),p.rpc("session/set_model",json!({"sessionId":id,"modelId":marker}))).await?;
                         if r.is_ok(){view.lock().await.current=Some(marker);}
                         let _=reply.send(r);
                     }

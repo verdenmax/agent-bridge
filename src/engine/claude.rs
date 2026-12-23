@@ -33,7 +33,15 @@ fn file(path: &Path) -> Result<fs::File> {
     ensure!(m.is_file() && m.uid() == uid()?, "WRONG_OWNER");
     Ok(f)
 }
-fn parse(p: &Path) -> Result<Session> {
+// A live registration can reserve its native conversation even when we cannot
+// safely speak its inbox protocol or offer a local attach.
+struct Registration {
+    pid: u32,
+    id: String,
+    project: PathBuf,
+    record: Value,
+}
+fn parse(p: &Path) -> Result<Registration> {
     ensure!(p.extension().is_some_and(|e| e == "json"), "IGNORE");
     let pid = p
         .file_stem()
@@ -49,21 +57,10 @@ fn parse(p: &Path) -> Result<Session> {
     let v: Value = serde_json::from_reader(record.take(262144))?;
     let project = PathBuf::from(v["cwd"].as_str().context("IGNORE")?);
     ensure!(project.is_absolute() && v["pid"] == pid, "IGNORE");
-    let job = match v["kind"].as_str() {
-        Some("interactive") => None,
-        Some("bg") if v["version"] == VERIFIED && v["entrypoint"] == "cli" => {
-            let key = v["jobId"].as_str().context("NO_JOB")?;
-            ensure!(
-                key.len() == 8
-                    && key
-                        .bytes()
-                        .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f')),
-                "BAD_JOB"
-            );
-            Some(key.to_owned())
-        }
-        _ => bail!("IGNORE"),
-    };
+    ensure!(
+        matches!(v["kind"].as_str(), Some("interactive" | "bg")),
+        "IGNORE"
+    );
     #[cfg(target_os = "linux")]
     ensure!(v["procStart"] == process(pid)?, "STALE_BINDING");
     // macOS has no /proc start ticks. Reject stale session files predating this PID.
@@ -71,6 +68,37 @@ fn parse(p: &Path) -> Result<Session> {
     ensure!(born >= mac_start(pid)?, "STALE_BINDING");
     let id = v["sessionId"].as_str().context("NO_SESSION")?.to_string();
     Uuid::parse_str(&id)?;
+    Ok(Registration {
+        pid,
+        id,
+        project,
+        record: v,
+    })
+}
+fn session(registration: Registration) -> Result<Session> {
+    let Registration {
+        pid,
+        id,
+        project,
+        record: v,
+    } = registration;
+    let job = if v["kind"] == "bg" {
+        ensure!(
+            v["version"] == VERIFIED && v["entrypoint"] == "cli",
+            "READ_ONLY"
+        );
+        let key = v["jobId"].as_str().context("NO_JOB")?;
+        ensure!(
+            key.len() == 8
+                && key
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f')),
+            "BAD_JOB"
+        );
+        Some(key.to_owned())
+    } else {
+        None
+    };
     let socket = PathBuf::from(v["messagingSocketPath"].as_str().unwrap_or_default());
     let writable = v["peerProtocol"] == 1
         && v["version"] == VERIFIED
@@ -124,43 +152,55 @@ fn parse(p: &Path) -> Result<Session> {
         job,
     })
 }
-fn scan(cfg: &Config) -> Result<Vec<Session>> {
+fn scan(cfg: &Config, attaching: Option<&str>) -> Result<Vec<Session>> {
     let folder = cfg.claude.join("sessions");
-    if !folder.exists() {
+    if !folder.try_exists()? {
         return Ok(vec![]);
     }
     ensure!(!folder.is_symlink(), "UNSAFE_DIR");
-    Ok(fs::read_dir(folder)?
-        .flatten()
-        .filter_map(|f| parse(&f.path()).ok())
-        .collect())
+    let mut out = Vec::new();
+    for entry in fs::read_dir(folder)? {
+        let Ok(registration) = parse(&entry?.path()) else {
+            continue;
+        };
+        if attaching.is_some_and(|id| id != registration.id) {
+            continue;
+        }
+        match session(registration) {
+            Ok(s) => out.push(s),
+            Err(_) if attaching.is_some() => bail!("READ_ONLY"),
+            Err(_) => {}
+        }
+    }
+    Ok(out)
 }
 pub(super) async fn attached(cfg: &Config, id: &str) -> Result<Option<Info>> {
-    let reference = binding("ref", "claude", id);
-    let mut matches = list(cfg)
-        .await?
-        .into_iter()
-        .filter(|row| row.thread_ref.as_ref() == Some(&reference));
-    let found = matches.next();
-    ensure!(matches.next().is_none(), "STALE_BINDING");
-    ensure!(
-        found
-            .as_ref()
-            .is_none_or(|s| s.project.as_ref() == Some(&cfg.project)),
-        "STALE_BINDING"
-    );
-    Ok(found)
+    let cfg = cfg.clone();
+    let id = id.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let mut matches = scan(&cfg, Some(&id))?.into_iter().map(|s| s.info);
+        let found = matches.next();
+        ensure!(matches.next().is_none(), "STALE_BINDING");
+        ensure!(
+            found
+                .as_ref()
+                .is_none_or(|s| s.project.as_ref() == Some(&cfg.project)),
+            "STALE_BINDING"
+        );
+        Ok(found)
+    })
+    .await?
 }
 pub async fn list(cfg: &Config) -> Result<Vec<Info>> {
     let cfg = cfg.clone();
-    tokio::task::spawn_blocking(move || Ok(scan(&cfg)?.into_iter().map(|s| s.info).collect()))
+    tokio::task::spawn_blocking(move || Ok(scan(&cfg, None)?.into_iter().map(|s| s.info).collect()))
         .await?
 }
 async fn target(cfg: &Config, session: &str) -> Result<Session> {
     let cfg = cfg.clone();
     let session = session.to_string();
     tokio::task::spawn_blocking(move || {
-        scan(&cfg)?
+        scan(&cfg, None)?
             .into_iter()
             .find(|s| s.info.session == session && s.info.project.as_ref() == Some(&cfg.project))
             .context("STALE_BINDING")

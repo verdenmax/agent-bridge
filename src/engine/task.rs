@@ -18,76 +18,99 @@ pub async fn attached(cfg: &Config, engine: &str, id: &str) -> Result<Option<Inf
     };
     Ok(result)
 }
-pub async fn options(cfg: &Config, acp: Vec<String>) -> Value {
-    let models = timeout(Duration::from_secs(4), async {
-        match codex::options(cfg).await {
-            Ok(items) => items,
-            Err(_) => standalone_models(cfg).await.unwrap_or_default(),
-        }
+pub async fn models(cfg: &Config, engine: &str, acp: &[String]) -> Result<Vec<Value>> {
+    Ok(match engine {
+        "codex" => timeout(Duration::from_secs(4), async {
+            match codex::options(cfg).await {
+                Ok(items) => items,
+                Err(_) => standalone_models(cfg).await.unwrap_or_default(),
+            }
+        })
+        .await
+        .unwrap_or_default(),
+        "claude" => vec![
+            json!({"id":"opus","efforts":["low","medium","high","xhigh","max"]}),
+            json!({"id":"sonnet","efforts":["low","medium","high"]}),
+            json!({"id":"haiku","efforts":[]}),
+        ],
+        "antigravity" => acp.iter().map(|id| json!({"id":id,"efforts":[]})).collect(),
+        _ => bail!("BAD_HARNESS"),
     })
-    .await
-    .unwrap_or_default();
-    json!({"codex":models,"claude":[
-        {"id":"opus","efforts":["low","medium","high","xhigh","max"]},
-        {"id":"sonnet","efforts":["low","medium","high"]},
-        {"id":"haiku","efforts":[]}],
-        "antigravity":acp.into_iter().map(|id|json!({"id":id,"efforts":[]})).collect::<Vec<_>>()})
 }
 
-pub fn resolve(options: &Value, defaults: &Value, op: &Op) -> Result<Value> {
-    let (h, m, e) = match op {
-        Op::Configure {
-            harness,
-            model,
-            effort,
-        } => (harness.as_str(), model, effort),
-        Op::Create {
-            harness,
-            model,
-            effort,
-            ..
-        } => (
-            harness
-                .as_deref()
-                .or(defaults["harness"].as_str())
-                .unwrap_or("codex"),
-            model,
-            effort,
-        ),
-        _ => bail!("UNSUPPORTED"),
-    };
-    let same = matches!(op, Op::Create { .. }) && defaults["harness"] == h;
-    let m = m
-        .as_deref()
-        .or_else(|| {
-            if same {
-                defaults["model"].as_str()
+pub const ENGINES: [&str; 3] = ["codex", "claude", "antigravity"];
+pub struct Selection<'a> {
+    pub engine: &'a str,
+    model: &'a str,
+    effort: &'a str,
+}
+impl<'a> Selection<'a> {
+    pub fn new(defaults: &'a Value, op: &'a Op) -> Result<Self> {
+        let (engine, model, effort) = match op {
+            Op::Configure {
+                harness,
+                model,
+                effort,
+            } => (harness.as_str(), model, effort),
+            Op::Create {
+                harness,
+                model,
+                effort,
+                ..
+            } => (
+                harness
+                    .as_deref()
+                    .or(defaults["harness"].as_str())
+                    .unwrap_or("codex"),
+                model,
+                effort,
+            ),
+            _ => bail!("UNSUPPORTED"),
+        };
+        let prior = if matches!(op, Op::Create { .. }) && defaults["harness"] == engine {
+            defaults
+        } else {
+            &Value::Null
+        };
+        let model = model.as_deref().or(prior["model"].as_str()).unwrap_or("");
+        let effort = effort.as_deref().unwrap_or_else(|| {
+            if prior["model"] == model {
+                prior["effort"].as_str().unwrap_or("")
             } else {
-                None
+                ""
             }
+        });
+        Ok(Self {
+            engine,
+            model,
+            effort,
         })
-        .unwrap_or("");
-    let e = e
-        .as_deref()
-        .or_else(|| {
-            if same && defaults["model"] == m {
-                defaults["effort"].as_str()
-            } else {
-                None
-            }
-        })
-        .unwrap_or("");
-    let models = options[h].as_array().context("BAD_HARNESS")?;
-    let item = models.iter().find(|v| v["id"] == m);
-    ensure!(m.is_empty() || item.is_some(), "BAD_MODEL");
-    ensure!(
-        e.is_empty()
-            || item.is_some_and(|v| v["efforts"]
-                .as_array()
-                .is_some_and(|es| es.contains(&json!(e)))),
-        "BAD_EFFORT"
-    );
-    Ok(json!({"harness":h,"model":m,"effort":e}))
+    }
+    pub async fn resolve(self, cfg: &Config, acp: &[String]) -> Result<Value> {
+        let Self {
+            engine,
+            model,
+            effort,
+        } = self;
+        ensure!(ENGINES.contains(&engine), "BAD_HARNESS");
+        if model.is_empty() {
+            ensure!(effort.is_empty(), "BAD_EFFORT");
+        } else {
+            let models = models(cfg, engine, acp).await?;
+            let item = models
+                .iter()
+                .find(|v| v["id"] == model)
+                .context("BAD_MODEL")?;
+            ensure!(
+                effort.is_empty()
+                    || item["efforts"]
+                        .as_array()
+                        .is_some_and(|es| es.contains(&json!(effort))),
+                "BAD_EFFORT"
+            );
+        }
+        Ok(json!({"harness":engine,"model":model,"effort":effort}))
+    }
 }
 
 #[derive(Clone)]
@@ -123,6 +146,8 @@ pub struct Task {
     live: live::Feed,
     decisions: Decisions,
     state: Arc<Mutex<State>>,
+    // A resumed file is part of the binding for every launch, including controls.
+    origin: Option<Arc<library::Origin>>,
     fork: Option<String>,
 }
 struct Steer {
@@ -143,7 +168,6 @@ struct State {
     name: Option<String>,
     settings: Value,
     native: Option<String>,
-    origin: Option<library::Origin>,
     observed: Value,
     active: Option<String>,
     stop: Option<oneshot::Sender<()>>,
@@ -175,13 +199,13 @@ impl Task {
             cfg: cfg.clone(),
             live: live::Feed::default(),
             decisions,
+            origin: None,
             fork,
             state: Arc::new(Mutex::new(State {
                 settings,
                 steer: None,
                 name: None,
                 native: None,
-                origin: None,
                 observed: Value::Null,
                 active: None,
                 stop: None,
@@ -194,7 +218,7 @@ impl Task {
         })
     }
     pub async fn resume(mut prior: library::Conversation, decisions: Decisions) -> Result<Self> {
-        let task = Self::new(
+        let mut task = Self::new(
             &prior.cfg,
             json!({"harness":prior.engine,"model":"","effort":""}),
             decisions,
@@ -206,12 +230,12 @@ impl Task {
             if let Some(at) = prior.page["before"].as_u64() {
                 s.events.origin = Some((prior.origin.clone(), at));
             }
-            s.origin = Some(prior.origin);
             s.observed = prior.page["engine_settings"].take();
             s.name = Some(prior.title);
             s.partial = prior.page["partial"] == true;
             s.events.tail = serde_json::from_value(prior.page["events"].take())?;
         }
+        task.origin = Some(Arc::new(prior.origin));
         Ok(task)
     }
     async fn info(&self) -> Info {
@@ -233,7 +257,7 @@ impl Task {
         }
         Info {
             project: None,
-            title: None,
+            title: s.name.clone(),
             updated: s
                 .events
                 .tail
@@ -248,7 +272,7 @@ impl Task {
             state: state.into(),
         }
     }
-    fn command(&self, s: &State) -> Command {
+    fn command(&self, native: Option<&str>, settings: &Value) -> Command {
         let mut c = Command::new(self.engine);
         if self.engine == "codex" {
             c.args(["app-server", "--listen", "stdio://"]);
@@ -264,11 +288,11 @@ impl Task {
                 "stdio",
             ]);
             for (key, flag) in [("model", "--model"), ("effort", "--effort")] {
-                if let Some(s) = s.settings[key].as_str().filter(|x| !x.is_empty()) {
+                if let Some(s) = settings[key].as_str().filter(|x| !x.is_empty()) {
                     c.args([flag, s]);
                 }
             }
-            if let Some(id) = s.native.as_ref() {
+            if let Some(id) = native {
                 c.args(["--resume", id]);
             } else if let Some(id) = self.fork.as_ref() {
                 c.args(["--resume", id, "--fork-session"]);
@@ -290,11 +314,13 @@ impl Task {
             (op.reviewer().is_none() && op.attachments().is_empty()) || self.engine == "codex",
             "UNSUPPORTED"
         );
-        let opts = if matches!(op, Op::Models { .. } | Op::Send { model: Some(_), .. }) {
-            options(&self.cfg, vec![]).await
-        } else {
-            Value::Null
-        };
+        if matches!(op, Op::Models { .. }) {
+            let list = models(&self.cfg, self.engine, &[]).await?;
+            let s = self.state.lock().await;
+            return Ok(
+                json!({"models":list.iter().map(|m|&m["id"]).collect::<Vec<_>>(),"options":list,"current":s.settings["model"],"scope":"session"}),
+            );
+        }
         let mut s = self.state.lock().await;
         match op {
             Op::History { .. } | Op::Transcript { .. } => {
@@ -319,12 +345,6 @@ impl Task {
                 v["stop_reason"] = json!(s.stopped);
                 v["usage"] = s.usage.clone();
                 Ok(v)
-            }
-            Op::Models { .. } => {
-                let list = opts[self.engine].as_array().context("BAD_HARNESS")?;
-                Ok(
-                    json!({"models":list.iter().map(|m|&m["id"]).collect::<Vec<_>>(),"options":list,"current":s.settings["model"],"scope":"session"}),
-                )
             }
             Op::Steer { turn, text, .. } => {
                 ensure!(s.active.as_ref() == Some(turn), "STALE_TURN");
@@ -370,33 +390,45 @@ impl Task {
                 };
                 ensure!(s.active.is_none(), "BUSY");
                 ensure!(s.stopped.is_none() || s.native.is_some(), "STALE_BINDING");
-                if model.is_some() {
-                    let reviewer = s.settings["reviewer"].clone();
-                    s.settings = resolve(
-                        &opts,
-                        &Value::Null,
-                        &Op::Configure {
-                            harness: self.engine.into(),
-                            model: model.clone(),
-                            effort: effort.clone(),
-                        },
-                    )?;
+                // The session queue owns startup. Let history readers through while checking
+                // the selected model and the original native conversation.
+                let native = s.native.clone();
+                let mut settings = s.settings.clone();
+                drop(s);
+                if let Some(model) = model {
+                    let reviewer = settings["reviewer"].clone();
+                    settings = Selection {
+                        engine: self.engine,
+                        model,
+                        effort: effort.as_deref().unwrap_or(""),
+                    }
+                    .resolve(&self.cfg, &[])
+                    .await?;
                     if !reviewer.is_null() {
-                        s.settings["reviewer"] = reviewer;
+                        settings["reviewer"] = reviewer;
                     }
                 }
-                if let Some(id) = &s.native {
+                if let Some(who) = op.reviewer() {
+                    settings["reviewer"] = json!(who);
+                }
+                if let Some(id) = &native {
                     // A terminal could have opened this conversation since attachment.
                     ensure!(
                         attached(&self.cfg, self.engine, id).await?.is_none(),
                         "STALE_BINDING"
                     );
                 }
-                if let Some(origin) = &s.origin {
+                if let Some(origin) = &self.origin {
                     origin.verify().await?;
+                } else {
+                    check_project(&self.cfg.project)?;
                 }
-                let mut child = self.command(&s).spawn().context("HARNESS_UNAVAILABLE")?;
-                s.origin = None;
+                let mut s = self.state.lock().await;
+                ensure!(s.active.is_none() && s.native == native, "STALE_BINDING");
+                let mut child = self
+                    .command(native.as_deref(), &settings)
+                    .spawn()
+                    .context("HARNESS_UNAVAILABLE")?;
                 let mut input = child.stdin.take().context("NO_STDIN")?;
                 let mut output = BufReader::new(child.stdout.take().context("NO_STDOUT")?);
                 let (stop, mut cancel) = oneshot::channel();
@@ -413,7 +445,14 @@ impl Task {
                 let task = self.clone();
                 let op = op.clone();
                 tokio::spawn(async move {
-                    let run = task.drive(&mut input, &mut output, &op, &decisions, &mut replies);
+                    let run = task.drive(
+                        &mut input,
+                        &mut output,
+                        &op,
+                        &settings,
+                        &decisions,
+                        &mut replies,
+                    );
                     let outcome = tokio::select! {
                         _=&mut cancel=>"interrupted",
                         result=run=>match result{Ok(())=>"completed",Err(_)=>"failed"}
@@ -453,6 +492,7 @@ impl Task {
         w: &mut ChildStdin,
         r: &mut BufReader<ChildStdout>,
         op: &Op,
+        settings: &Value,
         requests: &Channel,
         replies: &mut mpsc::Receiver<Reply>,
     ) -> Result<()> {
@@ -504,13 +544,15 @@ impl Task {
                         if v["type"] == "result" {
                             s.usage = v["usage"].clone();
                             ensure!(v["is_error"] != true, "NATIVE_REJECTED");
+                            s.settings = settings.clone();
                             return Ok(());
                         }
 
-                        let mut settings = EngineSettings::default();
-                        claude::settings(&v, &mut settings);
-                        if settings.model.is_some() {
-                            s.observed = json!(settings);
+                        let mut observed = EngineSettings::default();
+                        claude::settings(&v, &mut observed);
+                        if observed.model.is_some() {
+                            s.observed = json!(observed);
+                            s.settings = settings.clone();
                         }
                         let mut batch = Vec::new();
                         claude::record(&v, &mut batch);
@@ -546,9 +588,7 @@ impl Task {
                         put(w, json!({"method":"initialized"})).await?;
                         let s = self.state.lock().await;
                         let mut p = json!({"cwd":self.cfg.project});
-                        if let Some(reviewer) =
-                            op.reviewer().or_else(|| s.settings["reviewer"].as_str())
-                        {
+                        if let Some(reviewer) = settings["reviewer"].as_str() {
                             p["approvalsReviewer"] = json!(reviewer)
                         }
                         let method = if let Some(id) = &s.native {
@@ -560,8 +600,8 @@ impl Task {
                         } else {
                             "thread/start"
                         };
-                        if s.settings["model"] != "" {
-                            p["model"] = s.settings["model"].clone()
+                        if settings["model"] != "" {
+                            p["model"] = settings["model"].clone()
                         }
                         drop(s);
                         put(w, json!({"id":2,"method":method,"params":p})).await?;
@@ -575,6 +615,7 @@ impl Task {
                                 && s.native.as_ref().is_none_or(|id| id == &thread),
                             "STALE_BINDING"
                         );
+                        ensure!(t["status"]["type"] != "active", "BUSY");
                         s.native = Some(thread.clone());
                         self.live.settings(&v["result"]);
                         if let Op::Control {
@@ -588,8 +629,8 @@ impl Task {
                         }
                         let mut p = json!({"threadId":thread,"input":op.input()});
                         for k in ["model", "effort"] {
-                            if s.settings[k] != "" {
-                                p[k] = s.settings[k].clone()
+                            if settings[k] != "" {
+                                p[k] = settings[k].clone()
                             }
                         }
                         drop(s);
@@ -608,14 +649,13 @@ impl Task {
                             return Ok(());
                         }
                         if matches!(op, Op::Send { .. }) {
-                            if let Some(who) = op.reviewer() {
-                                self.state.lock().await.settings["reviewer"] = json!(who);
-                            }
                             native_turn = v["result"]["turn"]["id"]
                                 .as_str()
                                 .context("STALE_TURN")?
                                 .into();
-                            self.state.lock().await.steer = Some(steers.clone());
+                            let mut s = self.state.lock().await;
+                            s.settings = settings.clone();
+                            s.steer = Some(steers.clone());
                         }
                     }
                     _ => {}
@@ -673,6 +713,7 @@ impl Task {
 }
 // A missing shared daemon does not imply a missing CLI. This probe opens no thread.
 async fn standalone_models(cfg: &Config) -> Result<Vec<Value>> {
+    check_project(&cfg.project)?;
     let mut child = Command::new("codex")
         .args(["app-server", "--listen", "stdio://"])
         .current_dir(&cfg.project)
