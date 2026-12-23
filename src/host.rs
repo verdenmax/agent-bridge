@@ -524,6 +524,19 @@ impl Host {
                 self.routes.write().unwrap().remove(session);
                 json!({"closed":true})
             }
+            Op::Watch { session, .. } if session.starts_with("log-") => {
+                ensure!(a.workspace, "DENIED");
+                let result = self
+                    .library
+                    .run(&self.base_config(&a), &op, a.project(), a.machine())
+                    .await?;
+                if result["events"].is_array() {
+                    let view = project_view(result, a.workspace);
+                    json!({"cursor":view["observation"],"snapshot":view})
+                } else {
+                    result
+                }
+            }
             Op::Watch {
                 session,
                 since,

@@ -105,3 +105,5 @@ history 或 watch.snapshot 中有 before 时，可用 transcript(session,before)
 ### 直连票据 v2
 
 pair_start 在启用严格直连时返回 v=2、relay=false、to、rendezvous、token。拒绝 v2 内的 relay 和混入公网的 to。探测帧全为固定二进制，带 16 字节随机数。ABQ2 带机主公钥前缀，ABC2 发挑战，ABR2 原样证明可回包。协调端沿机主控制通道送 ABN2，电脑以 ABH2 和独立票据登记，ABD2 给手机回送观察地址，ABP2 双向探测。协调端不处理业务 RPC。线上参数不包含用户名称、会话、文件或审批。版本 1 的 relay、forward、LAN 保留各自语义。
+
+library.desktop_tasks 是筛选后、分页前最多 60 条运行中 Desktop 任务的摘要，保持 log 身份。工作区可对该范围的 log 使用 watch，since 取自 transcript.observation，未变化只返回 cursor，变更返回经过权限过滤的 snapshot。游标用于比较日志版本，不是控制凭据。

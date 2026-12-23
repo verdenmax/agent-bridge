@@ -489,17 +489,29 @@ impl Library {
                         .then_with(|| a.key.cmp(&b.key))
                 });
                 let start = offset.unwrap_or_default().min(selected.len());
-                let page=selected.iter().skip(start).take(60).map(|e| {
-                    let local=Path::new(&e.project)==cfg.project;
-                    let valid=!e.subagent && uuid::Uuid::parse_str(&e.native).is_ok();
+                let describe = |e: &&Entry| {
+                    let local = Path::new(&e.project) == cfg.project;
+                    let valid = !e.subagent && uuid::Uuid::parse_str(&e.native).is_ok();
                     json!({"engine":e.engine,"project":e.project,"session":e.key,
                         "thread_ref":binding("ref",e.engine,&e.native),"title":e.title,
                         "desktop_running":e.desktop_running(),"subagent":e.subagent,"updated":e.stamp,"state":"history","actions":["transcript"],
                         "can_fork":(machine||local) && valid && Path::new(&e.project).is_absolute(),"can_resume":valid && Path::new(&e.project).is_absolute(),
                         "same_project":local})
-                }).collect::<Vec<_>>();
-                // The visible page may use a different sort order, or include older pages.
-                // Return only matching, in-scope keys; a key alone never grants an operation.
+                };
+                let page = selected
+                    .iter()
+                    .skip(start)
+                    .take(60)
+                    .map(describe)
+                    .collect::<Vec<_>>();
+                // Promote activity even when the requested history page is sorted by title.
+                // The source stays a log binding and inherits the same filters as the page.
+                let desktop_tasks = selected
+                    .iter()
+                    .filter(|e| e.desktop_running())
+                    .take(60)
+                    .map(describe)
+                    .collect::<Vec<_>>();
                 let desktop_active: Vec<_> = selected
                     .iter()
                     .filter(|e| e.desktop_running())
@@ -507,18 +519,44 @@ impl Library {
                     .collect();
                 let next = start + page.len();
                 Ok(
-                    json!({"items":page,"desktop_active":desktop_active,"projects":projects,"total":selected.len(),"next":(next<selected.len()).then_some(next)}),
+                    json!({"items":page,"desktop_active":desktop_active,"desktop_tasks":desktop_tasks,"projects":projects,"total":selected.len(),"next":(next<selected.len()).then_some(next)}),
                 )
             }
-            Op::Transcript { session, before } => {
+            Op::Transcript { session, .. } | Op::Watch { session, .. } => {
                 let entry = data
                     .values()
                     .find(|e| &e.key == session)
                     .context("NO_HISTORY")?
                     .clone();
                 ensure!(allowed(&entry), "DENIED");
-                let before = *before;
+                let (before, watch) = match op {
+                    Op::Transcript { before, .. } => (*before, None),
+                    Op::Watch { since, .. } => (None, Some(since.clone())),
+                    _ => unreachable!(),
+                };
                 tokio::task::spawn_blocking(move || {
+                    let stamp = checked(&entry.path)?.metadata()?;
+                    ensure!(
+                        stamp.dev() == entry.dev && stamp.ino() == entry.ino,
+                        "STALE_BINDING"
+                    );
+                    let updated = stamp
+                        .modified()?
+                        .duration_since(std::time::UNIX_EPOCH)?
+                        .as_millis() as u64;
+                    let cursor = digest(format!(
+                        "{}:{}:{}:{}:{}",
+                        entry.key,
+                        stamp.len(),
+                        stamp.ctime(),
+                        stamp.ctime_nsec(),
+                        recent(updated)
+                    ));
+                    if let Some(Some(since)) = &watch
+                        && *since == cursor
+                    {
+                        return Ok(json!({"cursor":cursor}));
+                    }
                     let mut page = read_page(&entry, before)?;
                     if before.is_some() {
                         // Browsing an older page must not substitute its settings for the latest turn.
@@ -529,6 +567,10 @@ impl Library {
                     match check_source(&entry, &data) {
                         Ok(fresh) => page["desktop_running"] = json!(fresh.desktop_running()),
                         Err(err) => page["resume_error"] = json!(err.to_string()),
+                    }
+                    if before.is_none() {
+                        page["observation"] = json!(cursor);
+                        page["updated"] = json!(updated);
                     }
                     Ok(page)
                 })

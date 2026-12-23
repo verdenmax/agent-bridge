@@ -80,28 +80,38 @@ function clockLabel(value,exact=false){
 }
 function taskEntry(r){
   const b=el("button",null,"entry"+(r.session===current?.session?" selected":""));
-  const d=el("div"),title=taskTitle(r),desc=[r.state==="offline"?"离线":r.pending_count?"待处理":"",folderName(r.project)||names[r.engine],clockLabel(taskTime(r))].filter(Boolean);
+  const d=el("div"),title=taskTitle(r),desc=[r.desktop_running?"运行中 · 仅查看":r.state==="offline"?"离线":r.pending_count?"待处理":"",folderName(r.project)||names[r.engine],clockLabel(taskTime(r))].filter(Boolean);
   d.append(el("b",title),el("small",desc.join(" · ")));
   b.append(badge(r.engine),d);
   taskActivity(b,r);
   b.title=[title,names[r.engine],r.project,clockLabel(taskTime(r),true)].filter(Boolean).join(" · ");
-  b.onclick=()=>{if($("modal").open)dismiss();select(r);};
+  b.dataset.session=r.session;
+  b.onclick=()=>{if(r.desktop_running)return archive(r);if($("modal").open)dismiss();select(r);};
   return b;
+}
+// Group running tasks in one place. Observed rows never enter the control roster.
+function topTasks(panel){
+  const attached=new Set(roster.map(r=>r.thread_ref).filter(Boolean));
+  const observed=(panel?.observed()||[]).filter(r=>!attached.has(r.thread_ref));
+  return [...roster.filter(executing),...observed,...roster.filter(r=>!executing(r))];
 }
 function liveLabel(rows){
   if(!online)return rows.length?"连接中断":"";
-  const running=rows.filter(executing).length,connected=rows.filter(r=>r.state!=="offline").length;
-  return [connected?"已连接 "+connected:"",running?"正在执行 "+running:"",rows.length>connected?"离线 "+(rows.length-connected):""].filter(Boolean).join(" · ");
+  const running=rows.filter(r=>executing(r)||r.desktop_running).length;
+  const offline=rows.filter(r=>r.state==="offline").length;
+  const connected=rows.filter(r=>!r.desktop_running&&r.state!=="offline").length;
+  return [running?"正在执行 "+running:"",connected?"已连接 "+connected:"",offline?"离线 "+offline:""].filter(Boolean).join(" · ");
 }
 function renderList(){
   if(drawer){
-    drawer.count.textContent=liveLabel(roster);
-    drawer.list.replaceChildren(...roster.map(taskEntry));
+    const rows=topTasks(drawer.panel);
+    drawer.count.textContent=liveLabel(rows);
+    drawer.list.replaceChildren(...rows.map(taskEntry));
   }
   if(!sidebar)return;
   sidebar.highlight();
   const term=$("filter").value.trim().toLowerCase(),project=$("sideProject")?.value;
-  const rows=roster.filter(r=>(!project||project===r.project)&&[names[r.engine],r.session,taskTitle(r),r.project].join(" ").toLowerCase().includes(term));
+  const rows=topTasks(sidebar).filter(r=>(!project||project===r.project)&&[names[r.engine],r.session,taskTitle(r),r.project].join(" ").toLowerCase().includes(term));
   $("count").textContent=liveLabel(rows);$("count").hidden=!rows.length;
   $("roster").replaceChildren(...rows.map(taskEntry));
 }

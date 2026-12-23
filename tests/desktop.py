@@ -89,6 +89,7 @@ async def workspace(b,root,session,other,peer,remote):
     await remote("send",outside["session"],"blocked","--id","other-project",error="DENIED")
     await b.call("grant",peer,"--project",str(elsewhere),"--write")
     await remote("transcript",local["session"],error="DENIED")
+    await remote("watch",local["session"],error="DENIED")
     await remote("tool-detail",local["session"],"z","--raw",error="DENIED")
     assert "Foreign" in str(await remote("transcript",foreign["session"]))
     assert (await remote("create","--id","there","--resume",foreign["session"]))["session"]==outside["session"]
@@ -205,13 +206,22 @@ async def workspace(b,root,session,other,peer,remote):
         page=await b.call("library","--query","desktop-active")
         row,=page["items"]
         assert page["desktop_active"]==([row["session"]] if row["desktop_running"] else [])
+        assert page["desktop_tasks"]==([row] if row["desktop_running"] else [])
         return row
     with desktop.open("a") as out:
         # Complete tool output may push the lifecycle marker past the latest 4 MiB page.
         out.write(log("response_item",type="message",role="assistant",text="x"*65536)*68)
     row=await activity()
     assert row["desktop_running"] and row["state"]=="history" and row["actions"]==["transcript"]
-    assert (await b.call("transcript",row["session"]))["desktop_running"]
+    view=await b.call("transcript",row["session"])
+    assert view["desktop_running"]
+    observed=await b.call("watch",row["session"],"--since",view["observation"])
+    assert observed=={"cursor":view["observation"]}
+    with desktop.open("a") as file:
+        file.write(log("response_item",type="message",role="assistant",content=[{"text":"Desktop update"}]))
+    change=await b.call("watch",row["session"],"--since",observed["cursor"])
+    assert change["snapshot"]["events"][-1]["text"]=="Desktop update"
+    assert change["cursor"]!=observed["cursor"]
     assert (await b.call("create","--resume",row["session"],"--id","busy-desktop"))["detail"]=="BUSY"
     for terminal in ("task_complete","turn_aborted"):
         desktop.write_text(data+started+log("event_msg",type=terminal,turn_id="first"))

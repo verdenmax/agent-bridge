@@ -1071,7 +1071,15 @@ function historyPanel(search){
   project.add(new Option("所有项目",""));
   for(const [value,name] of [["recent","最近更新"],["oldest","最早更新"],["title","标题"],["project","项目"]])sort.add(new Option(name,value));
   filters.append(project,sort);root.append(caption,filters,list);
-  let seq=0,timer,rows=[],next=null;
+  let seq=0,timer,rows=[],next=null,activeRows=[];
+  const atTop=()=>compact||drawer?.panel?.root===root;
+  function observed(){
+    if(!atTop())return [];
+    const term=q.value.trim().toLowerCase();
+    return activeRows.filter(r=>(!project.value||project.value===r.project)&&
+      (!term||[r.engine,r.title,r.project].join(" ").toLowerCase().includes(term))&&
+      !(r.session===current?.session&&snapshot?.updated>=r.updated&&snapshot.desktop_running===false));
+  }
   const highlight=()=>{
     for(const b of list.querySelectorAll(".log"))b.classList.toggle("selected",b.dataset.session===current?.session);
   };
@@ -1089,8 +1097,11 @@ function historyPanel(search){
       if(row.thread_ref)namesByThread.set(row.thread_ref,{title:row.title,updated:row.updated});
     }
     if(compact){header();}
+    const promoted=new Set(observed().map(r=>r.session));
     let previous="";
     for(const r of rows){
+      if(promoted.has(r.session))continue;
+      if(live.has(r.thread_ref)&&r.desktop_running&&atTop())continue;
       if(r.session!==current?.session&&live.has(r.thread_ref)&&!q.value&&!project.value)continue;
       const label=group(r);
       if(label&&label!==previous)nodes.push(el("div",label,"period"));
@@ -1119,7 +1130,8 @@ function historyPanel(search){
         project.value=value;
       }
       rows=offset?rows.concat(page.items):page.items;next=page.next;
-      count.textContent=page.total;drawRows();if(compact)renderList();
+      activeRows=page.desktop_tasks||page.items.filter(r=>r.desktop_running);
+      count.textContent=page.total;drawRows();if(atTop())renderList();
     }catch(err){
       if(seq!==generation||!root.isConnected)return;
       count.textContent="";list.replaceChildren(el("p",failure(err)),button("重试","quiet",()=>load()));
@@ -1130,42 +1142,49 @@ function historyPanel(search){
   }
   if(!compact)q.oninput=searchChanged;
   sort.onchange=project.onchange=()=>{clearTimeout(timer);load();};
-  function activity(latest,page){
-    // New desktop tasks may enter the first page, but don't move rows under a reader.
+  function activity(page){
+    const latest=new Set(page.desktop_active);
+    const old=activeRows;
+    activeRows=page.desktop_tasks||page.items.filter(r=>r.desktop_running);
+    for(const r of rows)r.desktop_running=latest.has(r.session);
     const pane=compact?$("sessionPane"):$("modal");
-    if(!pane.scrollTop&&!root.contains(document.activeElement)&&!q.value&&!project.value&&sort.value==="recent"
-        &&rows.length<=60&&page.items.some(r=>latest.has(r.session)&&!rows.some(old=>old.session===r.session))){
-      rows=page.items;next=page.next;count.textContent=page.total;drawRows();return;
+    if(!pane.scrollTop&&!root.contains(document.activeElement)&&!q.value&&!project.value&&sort.value==="recent"&&rows.length<=60){
+      rows=page.items;next=page.next;count.textContent=page.total;
     }
-    const live=new Set(roster.map(r=>r.thread_ref).filter(Boolean));
-    for(const r of rows){
-      if(live.has(r.thread_ref))continue;
-      const active=latest.has(r.session);
-      if(r.desktop_running===active)continue;
-      r.desktop_running=active;
-      const node=list.querySelector('[data-session="'+CSS.escape(r.session)+'"]');
-      if(node)taskActivity(node,r);
-    }
+    if(old.length||activeRows.length){drawRows();renderList();}
   }
-  return {root,load,highlight,search:searchChanged,redraw:drawRows,activity};
+  return {root,load,highlight,search:searchChanged,redraw:drawRows,activity,observed};
 }
-// Match the host index TTL. Never poll a full transcript to animate a list.
-let nextActivity=0;
+// Observe a selected Desktop log without attaching to its engine. A metadata
+// cursor avoids downloading the visible window until the source changes.
+let nextActivity=0,observing;
 async function refreshDesktop(){
   const panel=drawer?.panel||sidebar;
-  if(!catalog?.workspace||(!panel&&current?.state!=="history")||Date.now()<nextActivity)return;
-  const generation=cycle;
-  nextActivity=Date.now()+16000;
+  if(!catalog?.workspace||(!panel&&current?.state!=="history"))return;
+  const generation=cycle,id=version,row=current;
+  let page,ownsObservation=false;
   try{
-    const page=await rpc("library",{sort:"recent",offset:0});
-    if(generation!==cycle||!online||!page.desktop_active)return;
-    const latest=new Set(page.desktop_active);
-    sidebar?.activity(latest,page);drawer?.panel?.activity(latest,page);
-    if(current?.state==="history"&&snapshot&&!!snapshot.desktop_running!==latest.has(current.session)){
-      snapshot.desktop_running=latest.has(current.session);
-      historyOptions(current,snapshot);controls();
+    if(Date.now()>=nextActivity){
+      nextActivity=Date.now()+16000;
+      page=await rpc("library",{sort:"recent",offset:0});
+      if(generation!==cycle||!online||!page.desktop_active)return;
+      sidebar?.activity(page);drawer?.panel?.activity(page);
     }
-  }catch{/* A background read never clears an existing search or changes authorization. */}
+    if(id!==version||row?.state!=="history"||!snapshot||observing===id||
+      !(snapshot.desktop_running||page?.desktop_active?.includes(row.session)))return;
+    observing=id;ownsObservation=true;
+    const change=await rpc("watch",{session:row.session,since:snapshot.observation});
+    if(id!==version||generation!==cycle||!change.snapshot)return;
+    snapshot=change.snapshot;
+    row.desktop_running=!!snapshot.desktop_running;
+    row.updated=snapshot.updated||row.updated;
+    historyOptions(row,snapshot);draw(snapshot);controls();
+    if(!row.desktop_running){
+      sidebar?.redraw();drawer?.panel?.redraw();renderList();
+    }
+  }catch(err){
+    if(id===version&&generation===cycle&&mobile&&err.message==="DENIED")landing("当前授权已失效，请重新配对。");
+  }finally{if(ownsObservation&&observing===id)observing=null;}
 }
 function library(){
   const panel=historyPanel();modal("会话",panel.root);return panel.load();
@@ -1199,6 +1218,7 @@ async function archive(row){
   }
   if(id!==version||generation!==reading)return;
   snapshot=page;
+  current.desktop_running=!!page.desktop_running;
   historyOptions(row,page);
   draw(snapshot);resize();end();
 }
