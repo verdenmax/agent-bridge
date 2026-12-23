@@ -345,7 +345,13 @@ pub(super) fn settings(v: &Value, out: &mut EngineSettings) {
         out.permission_mode = Some(mode);
     }
 }
-fn read_history(dir: &Path, sid: &str, busy: Option<String>, before: Option<u64>) -> Result<Value> {
+fn read_history(
+    dir: &Path,
+    project: &Path,
+    sid: &str,
+    busy: Option<String>,
+    before: Option<u64>,
+) -> Result<Value> {
     ensure!(!dir.is_symlink(), "UNSAFE_DIR");
     let mut found = None;
     for entry in fs::read_dir(dir)?.flatten() {
@@ -357,10 +363,9 @@ fn read_history(dir: &Path, sid: &str, busy: Option<String>, before: Option<u64>
             continue;
         }
         ensure!(found.is_none(), "AMBIGUOUS");
-        found = Some(file(&path)?);
+        found = Some(path);
     }
-    let f = found.context("NO_HISTORY")?;
-    let mut page = library::read_window(f, "claude", sid, None, before)?;
+    let mut page = library::claude_page(found.context("NO_HISTORY")?, sid, project, before)?;
     let mut out = snapshot(
         serde_json::from_value(page["events"].take())?,
         busy,
@@ -377,7 +382,8 @@ pub async fn history(cfg: &Config, session: &str) -> Result<Value> {
 pub async fn page(cfg: &Config, session: &str, before: Option<u64>) -> Result<Value> {
     let s = target(cfg, session).await?;
     let dir = cfg.claude.join("projects");
-    tokio::task::spawn_blocking(move || read_history(&dir, &s.id, s.busy, before)).await?
+    let project = cfg.project.clone();
+    tokio::task::spawn_blocking(move || read_history(&dir, &project, &s.id, s.busy, before)).await?
 }
 pub async fn seen(cfg: &Config, session: &str, marker: &str) -> bool {
     history(cfg, session).await.is_ok_and(|h| {

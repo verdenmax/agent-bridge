@@ -148,7 +148,7 @@ pub struct Task {
     state: Arc<Mutex<State>>,
     // A resumed file is part of the binding for every launch, including controls.
     origin: Option<Arc<library::Origin>>,
-    fork: Option<String>,
+    fork: Option<Arc<library::Origin>>,
 }
 struct Steer {
     input: Vec<Value>,
@@ -186,7 +186,7 @@ impl Task {
         cfg: &Config,
         settings: Value,
         decisions: Decisions,
-        fork: Option<String>,
+        fork: Option<library::Origin>,
     ) -> Result<Self> {
         let engine = match settings["harness"].as_str() {
             Some("codex") => "codex",
@@ -200,7 +200,7 @@ impl Task {
             live: live::Feed::default(),
             decisions,
             origin: None,
-            fork,
+            fork: fork.map(Arc::new),
             state: Arc::new(Mutex::new(State {
                 settings,
                 steer: None,
@@ -294,8 +294,8 @@ impl Task {
             }
             if let Some(id) = native {
                 c.args(["--resume", id]);
-            } else if let Some(id) = self.fork.as_ref() {
-                c.args(["--resume", id, "--fork-session"]);
+            } else if let Some(parent) = &self.fork {
+                c.args(["--resume", parent.native(), "--fork-session"]);
             }
         }
         c.env_remove("BRIDGE_STATE")
@@ -411,17 +411,22 @@ impl Task {
                 if let Some(who) = op.reviewer() {
                     settings["reviewer"] = json!(who);
                 }
+                // A fork depends on its parent only until it gets an ID of its own.
+                let source = self
+                    .origin
+                    .as_ref()
+                    .or_else(|| self.fork.as_ref().filter(|_| native.is_none()));
+                if let Some(origin) = source {
+                    origin.verify().await?;
+                } else {
+                    check_project(&self.cfg.project)?;
+                }
                 if let Some(id) = &native {
                     // A terminal could have opened this conversation since attachment.
                     ensure!(
                         attached(&self.cfg, self.engine, id).await?.is_none(),
                         "STALE_BINDING"
                     );
-                }
-                if let Some(origin) = &self.origin {
-                    origin.verify().await?;
-                } else {
-                    check_project(&self.cfg.project)?;
                 }
                 let mut s = self.state.lock().await;
                 ensure!(s.active.is_none() && s.native == native, "STALE_BINDING");
@@ -594,8 +599,8 @@ impl Task {
                         let method = if let Some(id) = &s.native {
                             p["threadId"] = json!(id);
                             "thread/resume"
-                        } else if let Some(id) = &self.fork {
-                            p["threadId"] = json!(id);
+                        } else if let Some(parent) = &self.fork {
+                            p["threadId"] = json!(parent.native());
                             "thread/fork"
                         } else {
                             "thread/start"

@@ -233,9 +233,12 @@ fn indexed(path: PathBuf, engine: &'static str, m: &fs::Metadata) -> Result<Opti
         }
     }
     let native = native.context("NO_HISTORY")?;
+    // An index refresh must not let an old log key follow a rewritten inode
+    // into another project or turn a formerly read-only child into a writer.
+    let project = project.unwrap_or_else(|| "未记录项目".into());
     let key = binding(
         "log",
-        &format!("{}:{}:{}", engine, m.dev(), m.ino()),
+        &format!("{engine}:{}:{}:{subagent}:{project}", m.dev(), m.ino()),
         &native,
     );
     let title = title
@@ -254,7 +257,7 @@ fn indexed(path: PathBuf, engine: &'static str, m: &fs::Metadata) -> Result<Opti
             && desktop_started(file, m.len())?,
         key,
         native,
-        project: project.unwrap_or_else(|| "未记录项目".into()),
+        project,
         path,
         engine,
         parent,
@@ -299,6 +302,9 @@ pub struct Origin {
     config: Config,
 }
 impl Origin {
+    pub fn native(&self) -> &str {
+        &self.entry.native
+    }
     pub async fn older(&self, before: u64) -> Result<Value> {
         let entry = self.entry.clone();
         tokio::task::spawn_blocking(move || {
@@ -415,7 +421,7 @@ impl Library {
         })
         .await?
     }
-    pub async fn fork(&self, cfg: &Config, key: &str, engine: &str) -> Result<String> {
+    pub async fn fork(&self, cfg: &Config, key: &str, engine: &str) -> Result<Origin> {
         let entries = self.entries(cfg, true).await?;
         let e = entries
             .values()
@@ -426,11 +432,11 @@ impl Library {
             "STALE_BINDING"
         );
         check_source(&verify_identity(e)?, &entries)?;
-        let meta = checked(&e.path)?.metadata()?;
-        ensure!(meta.dev() == e.dev && meta.ino() == e.ino, "STALE_BINDING");
-        Ok(uuid::Uuid::parse_str(&e.native)
-            .context("NO_HISTORY")?
-            .to_string())
+        Ok(Origin {
+            entry: e.clone(),
+            library: self.clone(),
+            config: cfg.clone(),
+        })
     }
     pub async fn projects(&self, cfg: &Config) -> Result<BTreeSet<PathBuf>> {
         Ok(self
@@ -645,7 +651,23 @@ fn read_page(e: &Entry, before: Option<u64>) -> Result<Value> {
     page["session"] = json!(e.key);
     Ok(page)
 }
-pub(super) fn read_window(
+// A live Claude registration proves the process directory. The transcript
+// selected by UUID must independently belong to that same directory.
+pub(super) fn claude_page(
+    path: PathBuf,
+    sid: &str,
+    project: &Path,
+    before: Option<u64>,
+) -> Result<Value> {
+    let meta = path.symlink_metadata()?;
+    let entry = indexed(path, "claude", &meta)?.context("NO_HISTORY")?;
+    ensure!(
+        entry.native == sid && Path::new(&entry.project) == project,
+        "STALE_BINDING"
+    );
+    read_page(&entry, before)
+}
+fn read_window(
     mut f: File,
     engine: &str,
     native: &str,

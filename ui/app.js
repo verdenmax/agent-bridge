@@ -287,12 +287,15 @@ function controls(){
   const history=current?.state==="history";
   $("pair").disabled=!online||!about||about.network==="off";
   $("pair").title=!online?"电脑服务暂不可用":about?.network==="off"?"电脑服务未开启网络连接":
-    !current||history||current.state==="offline"?"配对工作区，无需启动任务":"配对当前会话";
+    !current||history||current.state==="offline"?"配对手机，可选择整台电脑或单个项目":"配对当前会话";
   $("draftError").hidden=true;
   $("showSessions").hidden=!!current||(!mobile&&innerWidth>760)||!catalog?.workspace;
   if(!current){status(online?"":"离线",online?"":"off");return;}
   const active=!!snapshot?.active_turn;
   const issue=history?resumeIssue(current,snapshot):desktopBusy(current)?"Codex Desktop 正在执行，请在任务列表查看本轮进度。":"";
+  const waiting=!!issue&&(snapshot?.desktop_running||desktopBusy(current));
+  $("draftError").setAttribute("role",waiting?"status":"alert");
+  $("composer").classList.toggle("blocked",!!issue&&!!snapshot);
   const ready=online&&!!snapshot&&current.state!=="offline";
   const lock=busy.has(current.session);
   $("reviewer").hidden=!has("reviewer")||active;
@@ -307,7 +310,7 @@ function controls(){
   if(history||issue){
     status(!online?"离线":!snapshot?"检查中":"",issue?"off":"");
     $("text").disabled=!ready||!!issue||lock;
-    $("text").placeholder=!snapshot?"正在检查原会话…":issue?"暂时无法发送":lock?"正在连接原会话…":"继续对话…";
+    $("text").placeholder=!snapshot?"正在检查原会话…":issue?"":lock?"正在连接原会话…":"继续对话…";
     const message=issue||attempts.get(current.session)?.problem;
     $("draftError").hidden=!snapshot||!message;$("draftError").textContent=message||"";
   }
@@ -1290,7 +1293,7 @@ function resumeIssue(row,page){
   if(!row.can_resume)return "没有可用的原会话标识，只能查看。";
   if(mobile&&!catalog?.write)return "当前设备仅可查看，请在电脑上授予发送权限。";
   if(mobile&&!catalog?.machine&&!row.same_project)return "此任务属于其他项目。请先在电脑继续原任务，再单独配对该会话。";
-  if(page.desktop_running||desktopBusy(row))return "Codex Desktop 正在执行，当前只能查看。请等本轮结束后再继续。";
+  if(page.desktop_running||desktopBusy(row))return "Codex Desktop 正在执行，本轮结束后可继续对话。";
   const live=roster.find(item=>row.thread_ref&&item.thread_ref===row.thread_ref);
   if(live?.readonly_reason)return errors[live.readonly_reason]||"当前终端仅支持读取。";
   if(live?.state==="active"&&!live.actions.includes("send_peer"))return "原会话正在运行，请等待本轮结束或在已连接列表追加指令。";

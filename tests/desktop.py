@@ -114,6 +114,8 @@ async def workspace(b,root,session,other,peer,remote):
     # Rewriting an existing inode must not redirect an issued log key to a different project.
     path.write_text(data.replace(str(root),str(elsewhere)))
     await remote("transcript",key,error="STALE_BINDING")
+    # Forced re-indexing must not turn the old log key into a grant for a new project.
+    assert (await b.call("create","--resume",key,"--id","moved"))["state"] == "rejected"
     path.write_text(data)
     # A healthy preview can go stale before the first send.
     assert not view.get("resume_error")

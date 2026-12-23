@@ -21,10 +21,10 @@ Tokio 使用四个工作线程。按会话顺序执行的任务可以迁移到�
 
 ## 如何接入另一种有副作用的操作
 
-先明确是否需要单独的命令 ID。当前只有 send、steer、interrupt 和 redirect 走账本，管理操作不享有相同恢复语义。核对 [wire](../../src/wire.rs) 的 target、message 和 validate，明确允许哪些设备调用。最后检查 Host::dispatch 的目标路由与 [各引擎能力](../../src/engine/mod.rs)。用 [并发、撤销与重启测试](../../src/acceptance.rs) 验证竞争结果。
+先明确是否需要单独的命令 ID。create、send、steer、interrupt、redirect、control 和 resolve 使用命令账本。仅本机的 new、close 进入相应队列，但不能按 ID 查询。核对 [wire](../../src/wire.rs) 的 target、command_id、message 和 validate，明确允许哪些设备调用。最后检查 Host::dispatch 的目标路由与 [各引擎能力](../../src/engine/mod.rs)。用 [并发、撤销与重启测试](../../src/acceptance.rs) 验证竞争结果。
 
 ## 目录路由和授权
 
-Host 将发现的实例与规范工作目录关联，受管任务在发布前登记，关闭时移除。读写不能靠前端当前筛选器推断目录。授权的 scope_root 在 grants 和 commands 同步迁移。空值保留旧设备语义，绝对路径限定项目，星号表示机主显式确认整机。重新配对后，旧范围的命令状态不能通过新范围查询。单个项目授权的偏好写入不改变机主默认值。
+Host 将发现的实例与规范工作目录和原生引用关联，受管任务在发布前登记，关闭时移除。同一原生线程同时存在终端入口与受管任务时，Bridge 写操作共享队列，仍按原会话校验授权、命令 ID 和派发目标。受管任务正在执行时，拒绝从第二入口再次发起写操作。原生终端自主发起的行为不经过这条队列。读写不能靠前端当前筛选器推断目录。授权的 scope_root 在 grants 和 commands 同步迁移。空值保留旧设备语义，绝对路径限定项目，星号表示机主显式确认整机。重新配对后，旧范围的命令状态不能通过新范围查询。单个项目授权的偏好写入不改变机主默认值。
 
 watch 轮询按实际耗时预算安排。单次读取已超过 750 毫秒时，直接回已有结果并复核授权，避免累积多次慢读取。catalog(scope_only=true) 只读授权和基础项目，不触发模型枚举或项目扫描。

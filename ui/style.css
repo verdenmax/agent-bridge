@@ -263,6 +263,9 @@ summary{cursor:pointer;color:var(--accent);overflow-wrap:anywhere}
 .historyPanel .log small{font-size:12px;margin-top:3px}
 .historyPanel .results{overflow:visible;max-height:none}
 #draftError{overflow-wrap:anywhere;color:#b33626;font-size:13px;padding:2px 4px 9px}
+#composer #draftError[role=status]{color:var(--muted)}
+#composer.blocked #text{min-height:0;height:1.6em}
+#composer.blocked .toolbar:not(:has(button:not([hidden]))){display:none}
 #empty #showSessions{margin-top:10px}
 #sessionPane #roster:not(:empty){border-bottom:1px solid var(--line);padding:0 0 8px}
 @media(max-width:760px){
