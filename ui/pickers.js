@@ -1,0 +1,173 @@
+"use strict";
+// Guide: docs/components/clients.md. A picker changes local intent only. No engine calls here.
+const pickers=(()=>{
+  let anchor,valid,back;
+  const panel=()=>document.getElementById("choicePanel");
+  const strength=v=>({minimal:"Minimal",low:"Low",medium:"Medium",high:"High",xhigh:"Extra High",max:"Max",none:"Off"})[v]||v;
+  function close(){
+    if(!anchor)return;
+    anchor.setAttribute("aria-expanded","false");
+    anchor=valid=back=null;
+    panel().close();panel().replaceChildren();
+  }
+  function check(){
+    if(anchor&&(!anchor.isConnected||anchor.disabled||anchor.hidden||!valid()))close();
+    return !!anchor;
+  }
+  function position(){
+    if(!check())return;
+    const box=panel(),r=anchor.getBoundingClientRect(),edge=12;
+    const top=window.visualViewport?.offsetTop||0;
+    const bottom=top+(window.visualViewport?.height||innerHeight);
+    const up=r.top-top>Math.min(260,bottom-r.bottom)||r.top-top>bottom-r.bottom;
+    const available=up?r.top-top:bottom-r.bottom;
+    box.style.maxHeight=Math.max(105,Math.min(420,available-22))+"px";
+    const left=anchor.id==="policy"?r.left:r.right-box.offsetWidth;
+    box.style.left=Math.max(edge,Math.min(innerWidth-edge-box.offsetWidth,left))+"px";
+    box.style.top=Math.max(top+edge,Math.min(bottom-edge-box.offsetHeight,up?r.top-box.offsetHeight-8:r.bottom+8))+"px";
+  }
+  function init(){
+    const box=panel();
+    box.onclose=()=>{if(!box.open)close();};
+    box.oncancel=e=>{e.preventDefault();if(back)back();else close();};
+    box.onpointerdown=e=>{
+      const r=box.getBoundingClientRect();
+      if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)close();
+    };
+    box.onkeydown=e=>{
+      if(!["ArrowUp","ArrowDown","Home","End"].includes(e.key)||e.target.tagName==="INPUT")return;
+      const choices=Array.from(box.querySelectorAll("button:enabled"));
+      const i=choices.indexOf(document.activeElement);
+      const next=e.key==="Home"?0:e.key==="End"?choices.length-1:(i+(e.key==="ArrowDown"?1:-1)+choices.length)%choices.length;
+      choices[next]?.focus();e.preventDefault();
+    };
+    window.addEventListener("resize",position);
+    window.visualViewport?.addEventListener("resize",position);
+    document.addEventListener("visibilitychange",()=>{if(document.hidden)close();});
+  }
+  function begin(trigger,allowed){
+    close();anchor=trigger;valid=allowed;
+    trigger.setAttribute("aria-expanded","true");
+  }
+  function draw(title,items,previous=null){
+    if(!check())return;
+    const box=panel();back=previous;
+    box.setAttribute("aria-label",title);
+    box.replaceChildren(...items);
+    if(!box.open)box.showModal();
+    position();box.scrollTop=0;
+    const target=box.querySelector('[aria-checked="true"]')||box.querySelector("button:enabled");
+    target?.focus({preventScroll:true});
+    if(target?.offsetTop+target?.offsetHeight>box.clientHeight)box.scrollTop=target.offsetTop-box.clientHeight/2;
+  }
+  function row(title,detail,click,checked){
+    const node=el("button",null,"choiceRow"),text=el("span");
+    node.type="button";text.append(el("span",title));
+    if(detail)text.append(el("small",detail));
+    node.append(text);
+    if(checked!==undefined){
+      node.setAttribute("role","radio");node.setAttribute("aria-checked",String(checked));
+      if(checked)node.append(icon("check"));
+    }
+    node.onclick=()=>{if(check())click();};
+    return node;
+  }
+  function list(items,label){
+    const group=el("div");group.setAttribute("role","radiogroup");group.setAttribute("aria-label",label);
+    group.append(...items);return group;
+  }
+  function selection(rows,model,effort,observed){
+    const id=model.value||observed?.model||rows.find(r=>r.is_default)?.id;
+    const option=rows.find(r=>r.id===id);
+    const level=model.value?effort.value:observed?.effort;
+    return {id,option,name:option?.name||id||"默认模型",level:level||option?.default_effort||""};
+  }
+  function label(trigger,rows,model,effort,observed){
+    const s=selection(rows,model,effort,observed);
+    const title=[s.name,strength(s.level)].filter(Boolean).join(" · ");
+    if(trigger.title!==title){
+      trigger.title=title;
+      trigger.setAttribute("aria-label","选择模型和推理强度 · "+title);
+      trigger.replaceChildren(el("span",s.name),el("small",strength(s.level)));
+    }
+    trigger.setAttribute("aria-haspopup","dialog");
+  }
+  function models(trigger,rows,model,effort,observed,change,allowed){
+    begin(trigger,allowed);
+    const current=()=>selection(rows,model,effort,observed);
+    function choose(id,level=""){
+      if(!check())return;
+      const candidate=rows.find(m=>m.id===id);
+      if((id&&!candidate)||(level&&!candidate?.efforts.includes(level)))return close();
+      model.value=id;
+      efforts(effort,rows,id,level);
+      change();
+    }
+    function menu(){
+      const header=el("div","选择模型","pickerHeading");
+      const fallback=selection(rows,{value:""},null,observed);
+      const description=fallback.id?[fallback.name,strength(fallback.level)].filter(Boolean).join(" · "):"使用引擎推荐的配置";
+      const choices=[row("默认",description,()=>{choose("");close();},!model.value)];
+      for(const m of rows){
+        const option=row(m.name||m.id,m.name&&m.name!==m.id?m.id:null,()=>{
+          if(model.value!==m.id)choose(m.id);
+          if(m.efforts?.length>1)overview();else close();
+        },model.value===m.id);
+        option.dataset.model=m.id;choices.push(option);
+      }
+      draw("选择模型",[header,list(choices,"可用模型")],overview);
+    }
+    function overview(){
+      const {id,option,name,level}=current(),levels=option?.efforts||[];
+      if(levels.length<2)return menuOnly();
+      const heading=el("button",null,"pickerModel"),value=el("small",strength(level)||"默认强度");
+      heading.append(icon("bolt"),el("span",name),value,icon("chevron"));
+      heading.onclick=menu;
+      const track=el("div",null,"effortTrack"),range=el("input");
+      range.type="range";range.id="effortRange";range.min=0;range.max=levels.length-1;range.step=1;
+      range.value=Math.max(0,levels.indexOf(level));
+      range.setAttribute("aria-label","推理强度");
+      const dots=el("div",null,"effortDots");
+      for(const x of levels)dots.append(el("i"));
+      function reflect(text){
+        const x=Number(range.value)/Number(range.max);
+        track.style.setProperty("--fill",x*100+"%");
+        range.setAttribute("aria-valuetext",text);
+        value.textContent=text;
+        track.classList.toggle("unset",!levels.includes(level)&&!effort.value);
+      }
+      range.oninput=()=>{
+        const next=levels[Number(range.value)];
+        choose(id,next);reflect(strength(next));
+      };
+      reflect(value.textContent);track.append(dots,range);
+      const items=[heading,track];
+      if(!levels.includes(level)){
+        const note=el("small","选择档位后生效","rangeHint");items.push(note);
+        range.onchange=()=>{range.oninput();note.hidden=true;};
+        range.onclick=()=>{if(!effort.value)range.onchange();};
+      }
+      draw("模型与推理强度",items);
+    }
+    function menuOnly(){menu();back=null;}
+    overview();
+  }
+  function permissions(trigger,mode,flags,confirm,subscribe,change,allowed){
+    begin(trigger,allowed);
+    const items=[el("div","如何审批操作？","pickerHeading")];
+    if(flags.edit){
+      const selected=mode.value||mode.dataset.active;
+      const choices=[["user","由我审批","需要人工审批时，由你决定。"],["auto_review","Approve for me","由 Codex 评估请求，仍可能需要你确认。"]].map(([key,title,description])=>
+        row(title,description,()=>{close();confirm(key);},selected===key));
+      items.push(list(choices,"审批方式"));
+      if(mode.value)items.push(row("取消下一轮变更",null,()=>{mode.value="";change();close();}));
+    }else items.push(el("p","当前轮次结束后可切换审批方式。"));
+    if(flags.subscribe){
+      const cmd=flags.subscribe;
+      items.push(row(cmd==="observe"?"接收审批与提问":"停止接收审批",null,()=>{close();subscribe(cmd);}));
+    }else if(flags.receiving)items.push(el("p","已接收审批，由发起端管理。"));
+    items.push(el("p",mode.value?"下次发送时生效，可能影响电脑端后续轮次。":mode.options[0].text));
+    draw("审批方式",items);
+  }
+  return {init,close,check,models,permissions,label,strength};
+})();

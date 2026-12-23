@@ -2,81 +2,13 @@
 // Device-only interactions. Session writes still go through app.js and Host.
 const phone=(()=>{
   let dictation=null;
-  function indicate(){
-    const mode=$("reviewer");
-    const active=mode.value||mode.dataset.active;
-    const auto=active==="auto_review";
-    const panel=$("policy");
-    panel.classList.toggle("auto",auto);
-    panel.setAttribute("aria-label","权限管理 · "+(auto?"Approve for me":active?"由我审批":mode.options[0].text));
-    panel.title=panel.getAttribute("aria-label");
-  }
   function sync(ready,active,lock,sendable){
-    const policy=$("policy"),model=$("mobileModel");
-    policy.hidden=!["reviewer","observe","detach","receiving"].some(has);
-    policy.disabled=!ready||lock;
-    indicate();
-    model.hidden=$("modelWrap").hidden;
-    model.disabled=!ready||lock;
-    const name=$("model").value||$("model").options[0]?.text||"模型未确认";
-    const effort=$("model").value?$("effort").value:"";
-    const title=name+(effort?" · "+effort:"");
-    if(model.title!==title){
-      model.title=title;model.replaceChildren(el("span",title),icon("chevron"));
-    }
     $("mic").hidden=!sendable;
     $("mic").disabled=!ready||lock;
     $("send").disabled||=!!dictation;
     if(active&&has("interrupt")&&!$("text").value&&!selected.length)$("send").hidden=true;
     if(dictation&&(!sendable||!ready))cancel();
   }
-  function permissions(){
-    const items=[], mode=$("reviewer"),session=current.session;
-    const valid=()=>current?.session===session&&has("reviewer")&&!mode.hidden&&!mode.disabled;
-    if(valid()){
-      const active=mode.value||mode.dataset.active;
-      for(const [key,label,description] of [
-        ["user","默认权限","需要人工审批时由你决定"],
-        ["auto_review","Approve for me","交给 Codex 评估，仍可能询问你"]
-      ]){
-        const row=button("","pickRow",()=>{
-          if(!valid())throw Error("DENIED");
-          confirmReviewer(key);
-        });
-        const text=el("div");text.append(el("b",label),el("small",description));row.append(text);
-        if(active===key)row.append(icon("check"));
-        items.push(row);
-      }
-      if(mode.value)items.push(button("取消下一轮变更","quiet wide",()=>{mode.value="";controls();dismiss();}));
-      items.push(el("p",mode.value?"下次发送时生效，可能影响电脑端后续轮次。":mode.options[0].text));
-    }else if(has("reviewer"))items.push(el("p","当前轮次结束后可切换审批方式。"));
-    if(has("observe")||has("detach")){
-      const cmd=has("observe")?"observe":"detach";
-      items.push(button(cmd==="observe"?"接收审批与提问":"停止接收审批","border wide",()=>{
-        if(current?.session!==session||!has(cmd))throw Error("DENIED");
-        commandMenu(cmd);
-      }));
-    }else if(has("receiving"))items.push(el("p","已接收审批，由发起端管理。"));
-    modal("权限",...items);
-  }
-  function models(){
-    const id=version, source=$("model"), model=el("select"),level=el("select");
-    model.id="phoneModel";level.id="phoneEffort";
-    for(const item of source.options)model.add(new Option(item.text,item.value));
-    model.value=source.value;
-    const update=()=>{
-      efforts(level,modelOptions,model.value,model.value===source.value?$("effort").value:"");
-      if(!model.value)level.options[0].text=sessionSettings().strength||"未记录强度";
-    };
-    model.onchange=update;update();
-    const fields=el("section",null,"taskOptions");
-    fields.append(field("模型",model),field("推理强度",level));
-    modal("模型与推理强度",fields,button("完成","primary wide",()=>{
-      if(id!==version||$("modelWrap").hidden||$("mobileModel").disabled)throw Error("STALE_BINDING");
-      source.value=model.value;source.onchange();$("effort").value=level.value;controls();dismiss();
-    }));
-  }
-
   function stopUI(){
     dictation=null;
     $("composer").classList.remove("listening");$("dictation").hidden=true;
@@ -130,7 +62,7 @@ const phone=(()=>{
   }
   function init(){
     Object.assign(errors,{NO_HANDLER:"没有可用的系统应用处理此操作。",NO_SPEECH:"没有听清，请再试一次。",SPEECH_PERMISSION:"请在系统设置中允许麦克风和语音识别。",SPEECH_UNAVAILABLE:"当前设备未提供可用的系统语音识别服务。",SPEECH_FAILURE:"语音服务暂不可用，请检查网络和系统语言设置。",UPDATE_FAILED:"暂时无法连接 GitHub，请稍后重试。",BAD_UPDATE:"安装包校验失败，已停止安装。",SIGNATURE:"签名或应用标识与当前版本不同，无法覆盖安装。",INSTALL_PERMISSION:"请允许本应用安装更新，返回后再次点击安装。"});
-    $("mic").onclick=record;$("policy").onclick=permissions;$("mobileModel").onclick=models;
+    $("mic").onclick=record;
     $("finishVoice").onclick=finish;$("cancelVoice").onclick=cancel;
     $("welcomeSettings").hidden=false;$("welcomeSettings").onclick=updates;
     window.voicePreview=preview;
@@ -295,5 +227,5 @@ const phone=(()=>{
       actions.append(retry);retry.click();
     }catch(e){status.textContent=failure(e);}
   }
-  return {init,controls:sync,indicate,models,tool,updates,cancel,recording:()=>!!dictation,nextTag};
+  return {init,controls:sync,tool,updates,cancel,recording:()=>!!dictation,nextTag};
 })();

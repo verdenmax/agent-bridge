@@ -35,7 +35,7 @@ jobs:
           cargo fmt --manifest-path mobile/core/Cargo.toml -- --check
           cargo clippy --locked --manifest-path mobile/core/Cargo.toml -- -D warnings
           cargo build --locked --manifest-path mobile/core/Cargo.toml
-          node --check ui/app.js
+          for f in ui/*.js; do node --check "$f"; done
           google-chrome --version
       - name: Prepare hash-pinned CLIs and Claude Agent SDK
         run: TEST_UPDATED_CODEX=1 bash ci/bootstrap.sh

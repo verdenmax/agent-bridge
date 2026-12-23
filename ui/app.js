@@ -7,7 +7,7 @@ function el(tag, text, cls) {
   return node;
 }
 const paths = {
-  check:"M4 12l5 5L20 6",mic:"M9 6a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zM5 11a7 7 0 0 0 14 0M12 18v3",
+  bolt:"M13 2 4 14h7l-1 8 10-12h-8z",check:"M4 12l5 5L20 6",mic:"M9 6a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zM5 11a7 7 0 0 0 14 0M12 18v3",
   shield:"M12 2l8 3v6q0 7-8 11-8-4-8-11V5zM8.5 12l2.5 2.5L16 9",
   settings:"M8 6h13M3 6h1M15 12h6M3 12h8M10 18h11M3 18h3M8 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0M15 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0M10 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0",
   code:"M7 7l-5 5 5 5m10-10 5 5-5 5M14 5l-4 14",
@@ -111,12 +111,14 @@ function banner(message){
   $("banner").textContent=message;$("banner").hidden=!message;
 }
 function modal(title,...children) {
+  pickers.close();
   $("modal").classList.remove("toolSheet");
   $("modal").scrollTop=0;
   $("dialogTitle").textContent=title;$("dialogError").textContent="";
   $("dialogBody").replaceChildren(...children);if(!$("modal").open)$("modal").showModal();
 }
 function dismiss(){
+  pickers.close();
   if(ticket){
     const {token}=ticket;ticket=null;
     rpc("pair_cancel",{token}).catch(()=>{});
@@ -289,7 +291,7 @@ function sessionSettings(){
   const policy=({"on-request":"按需请求","on-failure":"失败时询问",untrusted:"非可信操作时询问",never:"不发起审批"})[native.approval_policy];
   const reviewText=[reviewer==="user"?"由我审批":reviewer?"Approve for me":"",policy].filter(Boolean).join(" · ");
   const permission=({default:"默认权限",auto:"自动模式",plan:"计划模式",acceptEdits:"接受编辑",bypassPermissions:"跳过权限检查",dontAsk:"不询问"})[native.permission_mode];
-  return {modelText,reviewText,reviewer,permission,strength};
+  return {model,effort,modelText,reviewText,reviewer,permission,strength};
 }
 function showSettings(){
   const {modelText,reviewText,reviewer,permission}=sessionSettings();
@@ -344,12 +346,33 @@ async function stream(session,id){
     }
   }
 }
-$("observe").onclick=()=>commandMenu("observe");
-$("reviewer").onchange=()=>{
-  const choice=$("reviewer").value;
-  $("reviewer").value="";
-  if(choice)confirmReviewer(choice);
+$("modelPicker").onclick=()=>{
+  const id=version,rows=modelOptions;
+  pickers.models($("modelPicker"),rows,$("model"),$("effort"),sessionSettings(),controls,
+    ()=>version===id&&rows===modelOptions&&has("send_with_model")&&!$("modelWrap").hidden);
 };
+$("policy").onclick=()=>{
+  const id=version,mode=$("reviewer");
+  const state=()=>({edit:!mode.hidden&&!mode.disabled,subscribe:has("observe")?"observe":has("detach")?"detach":null,receiving:has("receiving")});
+  const captured=state();
+  pickers.permissions($("policy"),mode,captured,confirmReviewer,commandMenu,controls,
+    ()=>version===id&&json(state())===json(captured));
+};
+function syncPickers(ready,lock){
+  const policy=$("policy"),mode=$("reviewer"),trigger=$("modelPicker");
+  policy.hidden=!["reviewer","observe","detach","receiving"].some(has);
+  policy.disabled=trigger.disabled=!ready||lock;
+  const who=mode.value||mode.dataset.active;
+  const label=who==="user"?"由我审批":who==="auto_review"?"Approve for me":"审批方式";
+  if(policy.title!==label){
+    policy.title=label;policy.setAttribute("aria-label","权限管理 · "+label);
+    policy.classList.toggle("auto",who==="auto_review");
+    policy.replaceChildren(icon("shield"),el("span",label));
+  }
+  trigger.hidden=$("modelWrap").hidden;
+  pickers.label(trigger,modelOptions,$("model"),$("effort"),sessionSettings());
+  pickers.check();
+}
 function confirmReviewer(choice){
   const id=version;
   modal(choice==="user"?"由我审批":"Approve for me",
@@ -376,8 +399,6 @@ function controls(){
   const lock=busy.has(current.session);
   $("reviewer").hidden=!has("reviewer")||active;
   $("reviewer").disabled=!ready||lock||!!issue;
-  $("observe").hidden=!has("observe");
-  $("observe").disabled=!ready;
   $("attach").hidden=(!has("upload")&&!projectFiles())||!!issue;
   $("attach").disabled=lock||!ready;
   const sendable=history?!issue:has("send")||has("send_peer")||(active&&has("steer"));
@@ -400,7 +421,7 @@ function controls(){
   if(snapshot?.pending?.length)status("待处理","busy");
   else if(ready&&(has("detach")||has("receiving")))status(active?"处理中 · 已订阅":"已订阅","busy");
   $("hint").textContent=has("send_peer")?(active?"发送将排队":"协作消息"):(active&&has("steer")?"追加指令":snapshot?.last_model||"");
-  showSettings();
+  showSettings();syncPickers(ready,lock);
   if(mobile)phone.controls(ready,active,lock,sendable);
   receipt();
 }
@@ -416,6 +437,7 @@ function record(r,res){
   r.message=({accepted:"引擎已接收",submitted:"已提交，等待引擎更新",recorded:"已写入历史",unknown:"结果未知，请先核对",dispatching:"正在派发",rejected:errors[res.detail]||"引擎拒绝了操作"})[res.state]||"请核对原终端";
 }
 function select(row){
+  pickers.close();
   if(mobile){
     phone.cancel();
     if($("modal").classList.contains("toolSheet")||$("dialogBody").querySelector(".source")){
@@ -442,7 +464,7 @@ async function models(session,id){
   try{
     const list=await rpc("models",{session});
     if(id!==version)return;
-    catalogModel=list.current||"";modelOptions=list.options||[];
+    catalogModel=list.current||"";modelOptions=list.models.map(id=>list.options?.find(m=>m.id===id)||{id,efforts:[]});
     const options=list.models.map(m=>new Option(m,m));
     $("model").replaceChildren(new Option("",""),...options);
     controls();
@@ -538,7 +560,7 @@ $("text").onkeydown=e=>{
   if(!mobile&&e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();$("send").click();}
 };
 document.onkeydown=e=>{
-  if(!mobile&&e.key==="/"&&!$("modal").open&&!/TEXTAREA|INPUT/.test(e.target.tagName)){e.preventDefault();$("filter").focus();}
+  if(!mobile&&!$("choicePanel").open&&e.key==="/"&&!$("modal").open&&!/TEXTAREA|INPUT/.test(e.target.tagName)){e.preventDefault();$("filter").focus();}
 };
 // Drafts keep local File handles only while this session is selected. Upload on send.
 let selected=[], pickerVersion=0;
@@ -648,7 +670,7 @@ async function submit(op){
     if(["new","history","resume","help","status"].includes(name)){$("text").value="";resize();}
     if(name==="new")return taskDialog();
     if(["history","resume"].includes(name))return library();
-    if(name==="model" && !$("modelWrap").hidden){$("text").value="";resize();if(mobile)return phone.models();$("model").focus();$("model").showPicker?.();return;}
+    if(name==="model" && !$("modelWrap").hidden){$("text").value="";resize();$("modelPicker").click();return;}
     return commandMenu(name,words.join(" "));
   }
   if(op==="send"&&/^\/[a-z][a-z0-9_-]*(?:\s|$)/i.test(text.trim())){
@@ -959,7 +981,17 @@ async function taskDialog(settings=false,source=null){
     h.id="harness";m.id="taskModel";e.id="taskEffort";section.open=settings;
     for(const key of Object.keys(names))if(options[key])h.add(new Option(names[key],key));
     h.value=source?.engine||defaults.harness;h.disabled=!!source;
-    const summary=()=>{title.textContent=[names[h.value],m.value||"默认模型",e.value].filter(Boolean).join("  ·  ");};
+    const trigger=el("button",null,"taskPicker");trigger.id="taskPicker";
+    m.hidden=e.hidden=true;
+    const summary=()=>{
+      title.textContent=[names[h.value],m.value||"默认模型",pickers.strength(e.value)].filter(Boolean).join("  ·  ");
+      trigger.disabled=m.disabled;
+      pickers.label(trigger,options[h.value]||[],m,e);
+    };
+    trigger.onclick=()=>{
+      const key=h.value;
+      pickers.models(trigger,options[key],m,e,null,summary,()=>h.value===key&&$("modal").open&&section.open);
+    };
     const setModels=()=>{
       const rows=options[h.value], saved=defaults.harness===h.value;
       m.replaceChildren(new Option("使用引擎默认值",""),...rows.map(x=>new Option(x.id,x.id)));
@@ -969,7 +1001,7 @@ async function taskDialog(settings=false,source=null){
       top.textContent=source?source.title:h.value==="antigravity"&&!rows.length?"首次连接后可从会话中选择模型。":data.project;
     };
     h.onchange=setModels;m.onchange=()=>{efforts(e,options[h.value],m.value);summary();};e.onchange=summary;setModels();
-    section.append(title,field("引擎",h),field("模型",m),field("推理强度",e));
+    section.append(title,field("引擎",h),field("模型与强度",trigger),m,e);
     const prompt=el("textarea");prompt.placeholder="想让它完成什么？也可以稍后输入";prompt.id="prompt";prompt.maxLength=32000;
     const go=button(settings?"保存默认设置":"创建任务","primary wide",async()=>{
       const spec={harness:h.value,model:m.value,effort:e.value},text=prompt.value.trim();
@@ -1271,5 +1303,6 @@ function commandMenu(chosen,arg=""){
   const usage=$("dialogBody").querySelector(".usage");
   if(usage)usage.append(el("summary","用量"),el("pre",JSON.stringify(snapshot.usage,null,2)));
 }
+pickers.init();
 if(mobile)phone.init();
 boot();

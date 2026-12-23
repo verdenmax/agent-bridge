@@ -465,7 +465,7 @@ pub(super) fn model_options(items: Vec<Value>) -> Vec<Value> {
                 .flatten()
                 .filter_map(|v| v["reasoningEffort"].as_str())
                 .collect::<Vec<_>>();
-            Some(json!({"id":id,"efforts":efforts,"default_effort":setting(&m["defaultReasoningEffort"])}))
+            Some(json!({"id":id,"name":m["displayName"].as_str().map(clean),"is_default":m["isDefault"]==true,"efforts":efforts,"default_effort":setting(&m["defaultReasoningEffort"])}))
         })
         .collect()
 }

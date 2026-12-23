@@ -63,14 +63,14 @@ public final class Probe extends Instrumentation {
             if(cx){
                 js("document.getElementById('disconnect').click()");
                 until("document.querySelector('dialog[open]')?.innerText.includes('开启后台审批提醒')",20);
-                js("Array.from(document.querySelectorAll('dialog button')).find(b=>b.innerText==='开启后台审批提醒').click()");
+                js("Array.from(document.querySelectorAll('#modal button')).find(b=>b.innerText==='开启后台审批提醒').click()");
                 until("!document.querySelector('dialog[open]')",25);
                 until("(native({action:'notifications'}).then(v=>window.listening=v),window.listening)",20);
-                until("!document.getElementById('observe').hidden",15);
-                js("document.getElementById('policy').click();Array.from(document.querySelectorAll('dialog button')).find(b=>b.innerText==='接收审批与提问').click();document.querySelector('dialog button.primary').click()");
+                until("!document.getElementById('policy').disabled && !document.getElementById('policy').hidden",15);
+                js("document.getElementById('policy').click();Array.from(document.querySelectorAll('#choicePanel button')).find(b=>b.innerText==='接收审批与提问').click();document.querySelector('dialog button.primary').click()");
                 until("document.getElementById('live').textContent.includes('已订阅')",20);
                 until("!document.getElementById('modelWrap').hidden",15);
-                js("document.getElementById('mobileModel').click();document.getElementById('phoneModel').value='gpt-5.5';document.querySelector('dialog button.primary').click()");
+                js("document.getElementById('modelPicker').click();document.querySelector('.pickerModel')?.click();Array.from(document.querySelectorAll('[data-model]')).find(b=>b.dataset.model==='gpt-5.5').click();document.getElementById('choicePanel').close()");
                 until("document.getElementById('model').value==='gpt-5.5'",5);
             }
             note.println("received");
