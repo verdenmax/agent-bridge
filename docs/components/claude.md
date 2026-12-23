@@ -62,3 +62,5 @@ Linux 和 WSL2 读取 /proc 的所有者、启动计数、boot ID，Claude 登�
 ## 新建任务
 
 [独立受管任务](tasks.md)使用双向 stream-json 与 stdio 权限请求，支持明确选择模型、强度和回答 AskUserQuestion。该通道仅属于新任务，不会改变已启动终端的 peer 能力。切勿用 --resume 在原会话旁创建第二个写入者来模拟原地审批。
+
+已有 Claude 会话与归档共用按字节倒向读页。只读取通过身份验证的会话文件，忽略没有换行的追加行，严格过滤 sessionId。

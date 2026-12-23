@@ -280,6 +280,14 @@ pub struct Conversation {
 #[derive(Clone)]
 pub struct Origin(Entry);
 impl Origin {
+    pub async fn older(&self, before: u64) -> Result<Value> {
+        let entry = self.0.clone();
+        tokio::task::spawn_blocking(move || {
+            ensure!(before <= entry.size, "BAD_CURSOR");
+            read_page(&entry, Some(before))
+        })
+        .await?
+    }
     pub async fn verify(&self) -> Result<()> {
         let entry = self.0.clone();
         tokio::task::spawn_blocking(move || {
@@ -527,9 +535,21 @@ fn check_metadata(entry: &Entry) -> Result<Entry> {
     Ok(fresh)
 }
 fn read_page(e: &Entry, before: Option<u64>) -> Result<Value> {
-    let mut f = checked(&e.path)?;
+    let f = checked(&e.path)?;
     let meta = f.metadata()?;
     ensure!(meta.dev() == e.dev && meta.ino() == e.ino, "STALE_BINDING");
+    let mut page = read_window(f, e.engine, &e.native, e.inherited, before)?;
+    page["session"] = json!(e.key);
+    Ok(page)
+}
+pub(super) fn read_window(
+    mut f: File,
+    engine: &str,
+    native: &str,
+    inherited: Option<u64>,
+    before: Option<u64>,
+) -> Result<Value> {
+    let meta = f.metadata()?;
     let end = before.unwrap_or(meta.len());
     ensure!(end <= meta.len(), "BAD_CURSOR");
     let start = end.saturating_sub(BLOCK);
@@ -538,7 +558,7 @@ fn read_page(e: &Entry, before: Option<u64>) -> Result<Value> {
     f.take(end - start).read_to_end(&mut data)?;
     let mut cursor = end;
     // Only a window starting at the actual file head can interpret a line ordinal.
-    let data = if let Some(n) = e.inherited
+    let data = if let Some(n) = inherited
         && start == 0
     {
         let prefix = data
@@ -568,14 +588,19 @@ fn read_page(e: &Entry, before: Option<u64>) -> Result<Value> {
             break;
         }
         let mut rows = vec![];
+        if engine == "claude" && !line.ends_with(b"\n") {
+            skipped = true;
+            cursor = next;
+            continue;
+        }
         if let Ok(v) = serde_json::from_slice::<Value>(line)
             && v.is_object()
         {
             if before.is_none() && !context_seen {
-                if e.engine == "codex" && v["type"] == "turn_context" {
+                if engine == "codex" && v["type"] == "turn_context" {
                     settings = codex::settings(&v["payload"]);
                     context_seen = true;
-                } else if e.engine == "claude" && v["sessionId"] == e.native {
+                } else if engine == "claude" && v["sessionId"] == native {
                     let mut found = EngineSettings::default();
                     claude::settings(&v, &mut found);
                     if settings.model.is_none() && found.model.is_some() {
@@ -592,8 +617,8 @@ fn read_page(e: &Entry, before: Option<u64>) -> Result<Value> {
                 }
                 continue;
             }
-            if e.engine == "claude" {
-                if v["sessionId"] == e.native {
+            if engine == "claude" {
+                if v["sessionId"] == native {
                     claude::record(&v, &mut rows)
                 }
             } else {
@@ -611,20 +636,23 @@ fn read_page(e: &Entry, before: Option<u64>) -> Result<Value> {
             page_full = true;
             continue;
         }
+        for (index, event) in rows.iter_mut().enumerate() {
+            event["position"] = json!(format!("{next}-{index}"));
+        }
         count += rows.len();
         if !rows.is_empty() {
             blocks.push(rows);
         }
         cursor = next;
     }
-    if start == 0 && e.inherited.is_some() && cursor == end - data.len() as u64 {
+    if start == 0 && inherited.is_some() && cursor == end - data.len() as u64 {
         cursor = 0;
     }
     let mut events = vec![];
     for v in blocks.into_iter().rev().flatten() {
         push(&mut events, v)
     }
-    let mut page = json!({"events":events,"before":(cursor>0).then_some(cursor),"partial":skipped || cursor>0,"session":e.key});
+    let mut page = json!({"events":events,"before":(cursor>0).then_some(cursor),"partial":skipped || cursor>0});
     if before.is_none() {
         page["engine_settings"] = json!(settings);
     }

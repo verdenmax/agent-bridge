@@ -92,7 +92,12 @@ pub enum Op {
         id: String,
     },
     /// Available engines, per-model effort options and project defaults.
-    Catalog,
+    Catalog {
+        /// Refresh access without probing engines or scanning projects.
+        #[arg(long)]
+        #[serde(default)]
+        scope_only: bool,
+    },
     /// Set defaults for this authority. Omitted model/effort use the native defaults.
     Configure {
         harness: String,

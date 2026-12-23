@@ -139,7 +139,14 @@ let sidebar,drawer;
 function nearEnd(){const s=$("scroll");return s.scrollHeight-s.scrollTop-s.clientHeight<85;}
 function end(){$("scroll").scrollTop=$("scroll").scrollHeight;$("latest").hidden=true;}
 $("latest").onclick=end;
-$("scroll").onscroll=()=>{$("latest").hidden=nearEnd();};
+$("scroll").onscroll=()=>{
+  const top=$("scroll").scrollTop;
+  $("latest").hidden=nearEnd();
+  const up=top<pages.top;
+  pages.top=top;
+  if(up&&top<240&&!pages.failed)loadEarlier();
+};
+$("earlier").onclick=()=>loadEarlier();
 let liveAssistant=false,streamReady=false;
 function renderFlow(parts){
   const bottom=nearEnd(), pane=$("flow"), was=liveAssistant;
@@ -343,7 +350,7 @@ function select(row){
   if(current)drafts.set(current.session,$("text").value);
   current=row;snapshot=null;modelOptions=[];$("effort").replaceChildren();
   streamReady=false;resetFiles();renderFlow([]);$("reviewer").value="";liveSettings=null;catalogModel="";
-  decisions([]);$("archiveBar").hidden=true;
+  decisions([]);resetPages();
   $("text").value=drafts.get(row?.session)||"";
   $("messages").replaceChildren();$("latest").hidden=true;$("model").replaceChildren(new Option("默认模型",""));
   $("footer").hidden=$("scroll").hidden=!row;
@@ -423,7 +430,11 @@ async function refresh(){
     }
     refreshDesktop();
     if(current?.state==="history"){
-      if(mobile&&!list.length&&!(await loadCatalog()).workspace){dismiss();select(null);return;}
+      if(mobile&&!list.length){
+        const scope=await readScope();
+        if(c!==cycle||current?.state!=="history")return;
+        if(!scope.workspace){dismiss();select(null);return;}
+      }
       if(snapshot&&current?.state==="history")historyOptions(current,snapshot);
       controls();return;
     }
@@ -777,7 +788,7 @@ function landing(error=""){
   ++version;++cycle;++pairGeneration;
   if($("modal").open)dismiss();
   nextActivity=0;drawer=null;noticeSession=null;bindDevice(null);current=null;online=false;snapshot=null;roster=[];lastList="";
-  document.title="Agent Bridge";catalog=null;pickers.close();clearChildren();decisions([]);$("dialogBody").replaceChildren();$("archiveBar").hidden=true;header();
+  document.title="Agent Bridge";catalog=null;pickers.close();clearChildren();decisions([]);$("dialogBody").replaceChildren();resetPages();header();
   streamReady=false;resetFiles();renderFlow([]);drafts.clear();previews.clear();namesByThread.clear();attempts.clear();
   $("text").value="";$("messages").replaceChildren();$("roster").replaceChildren();
   $("shell").hidden=true;$("welcome").hidden=false;$("digits").hidden=true;
@@ -1005,10 +1016,19 @@ async function taskDialog(settings=false,source=null){
     if(!settings)prompt.focus();
   }catch(err){$("dialogError").textContent=failure(err);}
 }
+async function readScope(){
+  const id=cycle;
+  let data;
+  try{data=await rpc("catalog",{scope_only:true});}
+  catch(e){if(e.message==="DENIED"||id!==cycle)throw e;return loadCatalog();}
+  if(id!==cycle)throw Error("DENIED");
+  if(catalog)Object.assign(catalog,data);
+  return data;
+}
 async function workspaceMenu(){
   const top=el("p","正在读取工作区…");modal("会话与历史",top);
   try{
-    const data=await loadCatalog();
+    const data=await readScope();
     if(!top.isConnected||!$("modal").open)return;
     const buttons=[];
     if(data.workspace){
@@ -1155,22 +1175,20 @@ function resumeIssue(row,page){
   return "";
 }
 let reading=0;
-async function archive(row,before){
+async function archive(row){
 
   if($("modal").open)dismiss();
   select({...row,actions:["transcript"]});
   const generation=++reading,id=version;
   let page;
-  try{page=await rpc("transcript",{session:row.session,before});}
+  try{page=await rpc("transcript",{session:row.session});}
   catch(err){
     if(mobile&&err.message==="DENIED"){if(id===version){dismiss();select(null);refresh();}return;}
     page={events:[],resume_error:err.message||"UNAVAILABLE"};
   }
   if(id!==version||generation!==reading)return;
-  snapshot={...page,pageEnd:before};
+  snapshot=page;
   historyOptions(row,page);
-  $("archiveBar").hidden=before==null;
-  $("recentPage").onclick=()=>archive(row);
   draw(snapshot);resize();end();
 }
 function historyOptions(row,page){

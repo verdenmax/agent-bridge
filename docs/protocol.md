@@ -97,3 +97,7 @@ watch 校验 since 为 64 位十六进制串。对完整 history 计算摘要，
 list 中的 state 和 actions 分别表达运行状态与可用操作。未通过共享服务版本准入的 Codex 记录可另带 readonly_reason=UNSUPPORTED_VERSION，展示时说明原因。客户端仍必须依据 actions 和授权决定可用操作。
 
 library 的单项与 transcript 可带 desktop_running。library 的 desktop_active 是当前授权及筛选范围内、分页前具有活动线索的历史 session 键，便于刷新已加载的其他页。两者都只用于提示。state 仍为 history，不提供 active_turn，也不代表可以发送、追加或中断。缺少这些可选字段时沿用旧版行为。
+
+### 按需翻页
+
+history 或 watch.snapshot 中有 before 时，可用 transcript(session,before) 取早一页，保留每页请求游标供 tool_detail 使用。position 仅用于同一绑定内衔接视图，before 缺失表示无可继续读取的页。partial 也可能表示记录损坏、超出保留窗口或尾行未完成。单会话授权只可翻该绑定的页，不能打开 log 或读取工具原文。catalog 支持可选 scope_only，仅返回访问范围。

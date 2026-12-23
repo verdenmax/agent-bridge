@@ -3,7 +3,7 @@
 use super::*;
 use std::{
     fs,
-    io::{Read, Seek, SeekFrom},
+    io::Read,
     os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt},
     path::Path,
 };
@@ -305,7 +305,7 @@ pub(super) fn settings(v: &Value, out: &mut EngineSettings) {
         out.permission_mode = Some(mode);
     }
 }
-fn read_history(dir: &Path, sid: &str, busy: Option<String>) -> Result<Value> {
+fn read_history(dir: &Path, sid: &str, busy: Option<String>, before: Option<u64>) -> Result<Value> {
     ensure!(!dir.is_symlink(), "UNSAFE_DIR");
     let mut found = None;
     for entry in fs::read_dir(dir)?.flatten() {
@@ -319,41 +319,25 @@ fn read_history(dir: &Path, sid: &str, busy: Option<String>) -> Result<Value> {
         ensure!(found.is_none(), "AMBIGUOUS");
         found = Some(file(&path)?);
     }
-    let mut f = found.context("NO_HISTORY")?;
-    let offset = f.metadata()?.len().saturating_sub(4 * 1024 * 1024);
-    f.seek(SeekFrom::Start(offset))?;
-    let mut bytes = vec![];
-    f.take(4 * 1024 * 1024).read_to_end(&mut bytes)?;
-    let mut partial = offset != 0;
-    let mut observed = EngineSettings::default();
-    let mut rows = vec![];
-    for row in bytes.split_inclusive(|b| *b == b'\n') {
-        if !row.ends_with(b"\n") {
-            partial = true;
-            break;
-        }
-        let Ok(v) = serde_json::from_slice::<Value>(row) else {
-            partial = true;
-            continue;
-        };
-        if v["sessionId"] != sid {
-            continue;
-        }
-        if rows.len() == 128 {
-            partial = true
-        }
-        settings(&v, &mut observed);
-        record(&v, &mut rows);
-    }
-    let mut out = snapshot(rows, busy, partial);
-    out["last_model"] = json!(observed.model);
-    out["engine_settings"] = json!(observed);
+    let f = found.context("NO_HISTORY")?;
+    let mut page = library::read_window(f, "claude", sid, None, before)?;
+    let mut out = snapshot(
+        serde_json::from_value(page["events"].take())?,
+        busy,
+        page["partial"] == true,
+    );
+    out["before"] = page["before"].take();
+    out["engine_settings"] = page["engine_settings"].take();
+    out["last_model"] = out["engine_settings"]["model"].clone();
     Ok(out)
 }
 pub async fn history(cfg: &Config, session: &str) -> Result<Value> {
+    page(cfg, session, None).await
+}
+pub async fn page(cfg: &Config, session: &str, before: Option<u64>) -> Result<Value> {
     let s = target(cfg, session).await?;
     let dir = cfg.claude.join("projects");
-    tokio::task::spawn_blocking(move || read_history(&dir, &s.id, s.busy)).await?
+    tokio::task::spawn_blocking(move || read_history(&dir, &s.id, s.busy, before)).await?
 }
 pub async fn seen(cfg: &Config, session: &str, marker: &str) -> bool {
     history(cfg, session).await.is_ok_and(|h| {

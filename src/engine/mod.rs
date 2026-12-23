@@ -72,3 +72,90 @@ impl Info {
         }
     }
 }
+
+// Managed engines can only replay events we retained. Keep the hot window small and
+// charge evictions to a bounded scrollback, with a separate namespace for file offsets.
+const MEMORY_BASE: u64 = 1 << 52;
+#[derive(Default)]
+pub(crate) struct Timeline {
+    tail: Vec<Value>,
+    older: std::collections::VecDeque<(Value, usize)>,
+    bytes: usize,
+    first: u64,
+    origin: Option<(library::Origin, u64)>,
+}
+impl Timeline {
+    pub(crate) fn append(&mut self, event: Value) {
+        let n = self.tail.len();
+        let merged = event["kind"] == "tool"
+            && event["id"].is_string()
+            && self
+                .tail
+                .iter()
+                .any(|row| row["kind"] == "tool" && row["id"] == event["id"]);
+        if !merged && n == 128 {
+            let evicted = self.tail.remove(0);
+            let size = serde_json::to_vec(&evicted).unwrap().len();
+            self.older.push_back((evicted, size));
+            self.bytes += size;
+            self.first += 1;
+            while self.bytes > 4 * 1024 * 1024 || self.older.len() > 1024 {
+                self.bytes -= self.older.pop_front().unwrap().1;
+            }
+        }
+        push(&mut self.tail, event);
+    }
+    pub(crate) fn view(
+        &self,
+        active: Option<String>,
+        partial: bool,
+        streaming: &str,
+        before: Option<u64>,
+    ) -> Result<Value> {
+        let start = self.first - self.older.len() as u64;
+        let mut end = self.first + self.tail.len() as u64;
+        if let Some(at) = before {
+            end = at.checked_sub(MEMORY_BASE).context("BAD_CURSOR")?;
+            ensure!(
+                end > start && end <= self.first + self.tail.len() as u64,
+                "BAD_CURSOR"
+            );
+        }
+        let begin = start.max(
+            end.saturating_sub(if streaming.is_empty() || before.is_some() {
+                128
+            } else {
+                127
+            }),
+        );
+        let mut rows: Vec<_> = self
+            .older
+            .iter()
+            .map(|(v, _)| v)
+            .chain(&self.tail)
+            .skip((begin - start) as usize)
+            .take((end - begin) as usize)
+            .enumerate()
+            .map(|(i, v)| {
+                let mut e = v.clone();
+                e["position"] = json!(MEMORY_BASE + begin + i as u64);
+                e
+            })
+            .collect();
+        if before.is_none() && !streaming.is_empty() {
+            let mut e = text_event("assistant", streaming);
+            e["streaming"] = json!(true);
+            rows.push(e);
+        }
+        let cursor = if begin > start {
+            Some(MEMORY_BASE + begin)
+        } else if start == 0 {
+            self.origin.as_ref().map(|(_, at)| *at)
+        } else {
+            None
+        };
+        let mut view = snapshot(rows, active, partial || begin > 0 || cursor.is_some());
+        view["before"] = json!(cursor);
+        Ok(view)
+    }
+}

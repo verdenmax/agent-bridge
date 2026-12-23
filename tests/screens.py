@@ -444,6 +444,8 @@ async def screens(b, link):
                                          source="vscode",originator="Codex Desktop",thread_source="user")+
                                    event("event_msg",type="user_message",message=title))
         with active_file.open("a") as f:
+            for no in range(216):
+                f.write(event("response_item",type="message",role="assistant",content=[{"text":f"History line {no}"}]))
             f.write(event("event_msg",type="task_started",turn_id="native"))
         await b.call("create","--resume","log-missing","--id","index-start")
         await pc.locator("#sideOrder").select_option("recent")
@@ -453,6 +455,17 @@ async def screens(b, link):
         await expect(active.get_by_role("img",name="正在执行")).to_be_visible()
         await active.click()
         await expect(pc.locator("#draftError")).to_contain_text("Codex Desktop")
+        older=pc.locator("#previous .msg")
+        await expect(older).to_have_count(0)
+        await expect(pc.locator("#earlier")).to_be_attached()
+        await pc.locator("#scroll").evaluate("s=>s.scrollTop=40")
+        await expect(older).to_have_count(96)
+        assert await pc.locator("#scroll").evaluate("s=>s.scrollTop>1000")
+        await pc.locator("#scroll").evaluate("s=>s.scrollTop=0")
+        await expect(pc.locator("#earlier")).to_be_hidden()
+        await expect(pc.locator("#scroll .msg[aria-label='Codex']")).to_have_count(216)
+        assert await pc.locator("#scroll .bubble").all_text_contents()==[f"History line {i}" for i in range(216)]
+        await pc.locator("#latest").click()
         await expect(pc.locator("#send")).to_be_disabled()
         await expect(pc.locator("#stop")).to_be_hidden()
         await pane.evaluate("p=>p.scrollTop=0")

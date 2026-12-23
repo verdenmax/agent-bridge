@@ -120,7 +120,7 @@ fn manifest() -> Value {
     json!({
         "actions":"","about":"","devices":"","pair_start":"session | workspace=true","pair_check":"token","pair_cancel":"token",
         "pair_confirm":"token peer write interrupt seconds [session workspace project machine decide files persistent]",
-        "scope":"peer workspace [decide files]","revoke":"peer","list":"","catalog":"",
+        "scope":"peer workspace [decide files]","revoke":"peer","list":"","catalog":"[scope_only]",
         "configure":"harness [model effort]","create":"id [project harness model effort fork] | id resume",
         "new":"[resume]","close":"session","library":"[project query sort offset parent]","transcript":"session [before]",
         "tool_detail":"session call [offset before raw]","watch":"session [since settled]","history":"session",

@@ -355,7 +355,10 @@ impl Host {
                 let project = self.select_project(&a, project.as_deref())?.project;
                 tokio::task::spawn_blocking(move || files::browse(&project, &op)).await??
             }
-            Op::Catalog => self.catalog(&a, true).await?,
+            Op::Catalog { scope_only: true } => {
+                json!({"workspace":a.workspace,"machine":a.machine(),"write":a.write,"decide":a.decide,"files":a.files,"project":a.workspace.then(||self.base_config(&a).project)})
+            }
+            Op::Catalog { scope_only: false } => self.catalog(&a, true).await?,
             Op::Configure { .. } => {
                 let catalog = self.catalog(&a, false).await?;
                 let settings = task::resolve(&catalog["harnesses"], &catalog["defaults"], &op)?;
@@ -390,6 +393,15 @@ impl Host {
                             a.machine(),
                         )
                         .await?
+                } else if before.is_some() {
+                    self.dispatch(
+                        &Op::Transcript {
+                            session: session.clone(),
+                            before: *before,
+                        },
+                        "",
+                    )
+                    .await?
                 } else {
                     self.dispatch(
                         &Op::History {
@@ -400,6 +412,9 @@ impl Host {
                     .await?
                 };
                 tool_page(&view, call, offset.unwrap_or(0), *raw)?
+            }
+            Op::Transcript { session, .. } if !session.starts_with("log-") => {
+                project_view(self.dispatch(&op, "").await?, a.workspace)
             }
             Op::Library { .. } | Op::Transcript { .. } => project_view(
                 self.library
@@ -515,16 +530,25 @@ impl Host {
                 settled,
             } => {
                 let mut out = json!({"cursor":since});
+                let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
                 for attempt in 0..5 {
                     if attempt > 0 {
+                        if tokio::time::Instant::now() + Duration::from_millis(750) > deadline {
+                            break;
+                        }
                         tokio::time::sleep(Duration::from_millis(750)).await;
                         self.db.check(&a).await?;
                     }
+                    let started = tokio::time::Instant::now();
                     let view = self.view(&a, session, *settled).await?;
                     // Includes engine-specific state such as model and stop_reason.
                     let cursor = digest(serde_json::to_vec(&view)?);
                     if since.as_ref() != Some(&cursor) {
                         out = json!({"cursor":cursor,"snapshot":view});
+                        break;
+                    }
+                    // The read itself may already have consumed a poll interval.
+                    if started.elapsed() >= Duration::from_millis(750) {
                         break;
                     }
                 }
@@ -710,6 +734,7 @@ impl Host {
                 Op::Redirect { turn, text, .. } => {
                     claude::send(&cfg, target, text, marker, Some(turn)).await
                 }
+                Op::Transcript { before, .. } => claude::page(&cfg, target, *before).await,
                 Op::History { .. } => claude::history(&cfg, target).await,
                 _ => bail!("UNSUPPORTED"),
             };

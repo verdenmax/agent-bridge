@@ -147,7 +147,7 @@ struct State {
     observed: Value,
     active: Option<String>,
     stop: Option<oneshot::Sender<()>>,
-    events: Vec<Value>,
+    events: Timeline,
     partial: bool,
     stopped: Option<String>,
     usage: Value,
@@ -185,7 +185,7 @@ impl Task {
                 observed: Value::Null,
                 active: None,
                 stop: None,
-                events: vec![],
+                events: Timeline::default(),
                 partial: false,
                 stopped: None,
                 usage: Value::Null,
@@ -203,11 +203,14 @@ impl Task {
         {
             let mut s = task.state.lock().await;
             s.native = Some(prior.native);
+            if let Some(at) = prior.page["before"].as_u64() {
+                s.events.origin = Some((prior.origin.clone(), at));
+            }
             s.origin = Some(prior.origin);
             s.observed = prior.page["engine_settings"].take();
             s.name = Some(prior.title);
             s.partial = prior.page["partial"] == true;
-            s.events = serde_json::from_value(prior.page["events"].take())?;
+            s.events.tail = serde_json::from_value(prior.page["events"].take())?;
         }
         Ok(task)
     }
@@ -231,7 +234,12 @@ impl Task {
         Info {
             project: None,
             title: None,
-            updated: s.events.iter().rev().find_map(|e| e["timestamp"].as_u64()),
+            updated: s
+                .events
+                .tail
+                .iter()
+                .rev()
+                .find_map(|e| e["timestamp"].as_u64()),
             engine: self.engine,
             session: self.key.clone(),
             thread_ref: s.native.as_ref().map(|id| binding("ref", self.engine, id)),
@@ -289,14 +297,21 @@ impl Task {
         };
         let mut s = self.state.lock().await;
         match op {
-            Op::History { .. } => {
-                let mut rows = s.events.clone();
-                if !s.streaming.is_empty() {
-                    let mut partial = text_event("assistant", &s.streaming);
-                    partial["streaming"] = json!(true);
-                    push(&mut rows, partial);
+            Op::History { .. } | Op::Transcript { .. } => {
+                let before = if let Op::Transcript { before, .. } = op {
+                    *before
+                } else {
+                    None
+                };
+                if let Some(at) = before.filter(|p| *p < MEMORY_BASE) {
+                    let (origin, max) = s.events.origin.clone().context("BAD_CURSOR")?;
+                    ensure!(at <= max, "BAD_CURSOR");
+                    drop(s);
+                    return origin.older(at).await;
                 }
-                let mut v = snapshot(rows, s.active.clone(), s.partial);
+                let mut v = s
+                    .events
+                    .view(s.active.clone(), s.partial, &s.streaming, before)?;
                 v["name"] = json!(s.name);
                 v["engine_settings"] = self.live.observed().unwrap_or_else(|| s.observed.clone());
                 v["settings"] = s.settings.clone();
@@ -390,12 +405,10 @@ impl Task {
                 s.active = Some(marker.into());
                 s.stop = Some(stop);
                 s.stopped = None;
-                s.partial |= s.events.len() >= 128;
+
                 if !text.is_empty() || !op.attachments().is_empty() {
-                    push(
-                        &mut s.events,
-                        received(text_event("user", &caption(text, op))),
-                    );
+                    s.events
+                        .append(received(text_event("user", &caption(text, op))));
                 }
                 let task = self.clone();
                 let op = op.clone();
@@ -421,16 +434,13 @@ impl Task {
                     s.stopped = Some(outcome.into());
                     if !s.streaming.is_empty() {
                         let partial = std::mem::take(&mut s.streaming);
-                        push(&mut s.events, received(text_event("assistant", &partial)));
+                        s.events.append(received(text_event("assistant", &partial)));
                     }
                     if outcome == "failed" {
-                        push(
-                            &mut s.events,
-                            text_event(
-                                "system",
-                                "任务未完成。请在电脑检查该引擎的登录状态、模型和项目权限。",
-                            ),
-                        );
+                        s.events.append(text_event(
+                            "system",
+                            "任务未完成。请在电脑检查该引擎的登录状态、模型和项目权限。",
+                        ));
                     }
                 });
                 Ok(json!({"state":"submitted","detail":marker}))
@@ -496,7 +506,7 @@ impl Task {
                             ensure!(v["is_error"] != true, "NATIVE_REJECTED");
                             return Ok(());
                         }
-                        s.partial |= s.events.len() >= 128;
+
                         let mut settings = EngineSettings::default();
                         claude::settings(&v, &mut settings);
                         if settings.model.is_some() {
@@ -505,14 +515,11 @@ impl Task {
                         let mut batch = Vec::new();
                         claude::record(&v, &mut batch);
                         for e in batch {
-                            push(
-                                &mut s.events,
-                                if e["timestamp"].is_null() {
-                                    received(e)
-                                } else {
-                                    e
-                                },
-                            );
+                            s.events.append(if e["timestamp"].is_null() {
+                                received(e)
+                            } else {
+                                e
+                            });
                         }
                     }
                 }
@@ -524,10 +531,11 @@ impl Task {
                 {
                     let ok = v["error"].is_null() && v["result"]["turnId"] == native_turn;
                     if ok {
-                        push(
-                            &mut self.state.lock().await.events,
-                            received(text_event("user", &intent.text)),
-                        );
+                        self.state
+                            .lock()
+                            .await
+                            .events
+                            .append(received(text_event("user", &intent.text)));
                     }
                     let _ = intent.ack.send(ok);
                     continue;
@@ -644,14 +652,14 @@ impl Task {
                         continue;
                     }
                     let mut s = self.state.lock().await;
-                    s.partial |= s.events.len() >= 128;
+
                     if item["type"] == "agentMessage" {
                         s.streaming.clear();
                     }
                     let mut batch = Vec::new();
                     codex::item(&mut batch, item);
                     for event in batch {
-                        push(&mut s.events, received(event));
+                        s.events.append(received(event));
                     }
                 }
                 Some("turn/completed") => {

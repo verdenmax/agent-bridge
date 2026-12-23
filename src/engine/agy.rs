@@ -117,7 +117,7 @@ pub async fn probe(cfg: &Config) -> Result<Value> {
 }
 #[derive(Default)]
 struct View {
-    events: Vec<Value>,
+    events: Timeline,
     active: Option<String>,
     models: Vec<String>,
     current: Option<String>,
@@ -128,9 +128,6 @@ struct View {
 impl View {
     fn update(&mut self, v: &Value) {
         let kind = v["sessionUpdate"].as_str().unwrap_or_default();
-        if self.events.len() == 128 {
-            self.partial = true
-        }
         match kind {
             "agent_message_chunk" | "user_message_chunk" => {
                 let role = if kind == "agent_message_chunk" {
@@ -139,7 +136,7 @@ impl View {
                     "user"
                 };
                 if let Some(t) = v["content"]["text"].as_str() {
-                    if let Some(last) = self.events.last_mut()
+                    if let Some(last) = self.events.tail.last_mut()
                         && role == "assistant"
                         && last["role"] == role
                     {
@@ -153,7 +150,7 @@ impl View {
                         next["time_source"] = last["time_source"].take();
                         *last = next;
                     } else {
-                        push(&mut self.events, received(text_event(role, t)))
+                        self.events.append(received(text_event(role, t)))
                     }
                 }
             }
@@ -171,7 +168,7 @@ impl View {
                     &v["rawInput"],
                 );
                 let out = v.get("rawOutput").unwrap_or(&v["content"]);
-                push(&mut self.events, native(detail(e, "output", out), v))
+                self.events.append(native(detail(e, "output", out), v))
             }
             _ => (),
         }
@@ -284,7 +281,12 @@ impl Managed {
         Info {
             project: None,
             title: None,
-            updated: v.events.iter().rev().find_map(|e| e["timestamp"].as_u64()),
+            updated: v
+                .events
+                .tail
+                .iter()
+                .rev()
+                .find_map(|e| e["timestamp"].as_u64()),
             thread_ref: None,
             session: self.key.clone(),
             engine: "antigravity",
@@ -295,9 +297,14 @@ impl Managed {
     }
     pub async fn run(&self, op: &Op, marker: &str) -> Result<Value> {
         match op {
-            Op::History { .. } => {
+            Op::History { .. } | Op::Transcript { .. } => {
+                let before = if let Op::Transcript { before, .. } = op {
+                    *before
+                } else {
+                    None
+                };
                 let v = self.view.lock().await;
-                let mut out = snapshot(v.events.clone(), v.active.clone(), v.partial);
+                let mut out = v.events.view(v.active.clone(), v.partial, "", before)?;
                 out["stop_reason"] = json!(v.stop);
                 out["offline"] = json!(v.dead);
                 out["current_model"] = json!(v.current);
@@ -352,7 +359,7 @@ async fn drive(
                         let n=p.request("session/prompt",json!({"sessionId":id,"prompt":[{"type":"text","text":text}]})).await?;
                         prompt=Some(n);
                         let mut v=view.lock().await;v.active=Some(marker);v.stop=None;
-                        push(&mut v.events,received(text_event("user",&text)));
+                        v.events.append(received(text_event("user",&text)));
                         let _=reply.send(Ok(json!({"state":"submitted"})));
                     }
                     Op::Cancel{..} | Op::Interrupt{..} =>{

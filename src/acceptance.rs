@@ -97,7 +97,23 @@ fn history_bounds_and_escapes() {
     }
     assert_eq!(rows.len(), 128);
     assert!(!rows[0]["text"].as_str().unwrap().contains('\x1b'));
-    assert_eq!(text_event("user", &"文".repeat(5000))["truncated"], true)
+    assert_eq!(text_event("user", &"文".repeat(5000))["truncated"], true);
+    let mut timeline = crate::engine::Timeline::default();
+    for i in 0..260 {
+        timeline.append(text_event("user", &i.to_string()));
+    }
+    let latest = timeline.view(None, false, "", None).unwrap();
+    let cursor = latest["before"].as_u64();
+    assert_eq!(latest["events"][0]["text"], "132");
+    timeline.append(text_event("user", "new"));
+    let prior = timeline.view(None, false, "", cursor).unwrap();
+    assert_eq!(prior["events"][127]["text"], "131");
+    let oldest = timeline
+        .view(None, false, "", prior["before"].as_u64())
+        .unwrap();
+    assert_eq!(oldest["events"].as_array().unwrap().len(), 4);
+    assert!(oldest["before"].is_null());
+    assert!(timeline.view(None, false, "", Some(1)).is_err());
 }
 #[test]
 fn snapshot_visible_changes_invalidate_revision() {

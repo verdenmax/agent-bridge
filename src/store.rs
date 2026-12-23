@@ -64,7 +64,7 @@ impl Access {
                 .target()
                 .is_some_and(|id| Some(id) == self.session.as_deref());
         match op {
-            Op::List | Op::Status { .. } | Op::Catalog => true,
+            Op::List | Op::Status { .. } | Op::Catalog { .. } => true,
             Op::Alerts { .. } => self.write && self.decide,
             Op::Files { .. } | Op::ReadFile { .. } => self.workspace && self.files,
             Op::Upload { .. } | Op::Stream { .. } => self.write && target,
@@ -79,7 +79,10 @@ impl Access {
                     }
             }
             Op::ToolDetail { .. } => self.workspace,
-            Op::Library { .. } | Op::Transcript { .. } => self.workspace,
+            Op::Library { .. } => self.workspace,
+            Op::Transcript { session, .. } => {
+                self.workspace || (target && !session.starts_with("log-"))
+            }
             Op::Create { .. } | Op::Configure { .. } => self.workspace && self.write,
             Op::History { .. } | Op::Watch { .. } | Op::Models { .. } => target,
             Op::Interrupt { .. } | Op::Redirect { .. } => self.write && self.interrupt && target,

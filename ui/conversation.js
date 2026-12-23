@@ -193,17 +193,73 @@ function messageFooter(e,agent){
   }
   return bar;
 }
+// Each earlier page owns its tool cursor. Live redraws must not replace those DOM nodes.
+let pages={top:0};
+function resetPages(){
+  pages={top:0};
+  $("previous").replaceChildren();
+  $("previous").hidden=$("earlier").hidden=true;
+}
+function pageControl(){
+  const b=$("earlier");
+  b.hidden=pages.cursor==null;
+  b.disabled=!!pages.busy;
+  b.textContent=pages.failed?"加载失败，点击重试":pages.busy?"正在加载…":"加载更早的消息";
+}
+function prependRows(rows){
+  if(!rows.length)return;
+  $("previous").hidden=false;
+  $("previous").prepend(...rows);
+}
+async function loadEarlier(){
+  const state=pages, before=state.cursor;
+  if(state.busy||before==null||!current||!snapshot)return;
+  state.busy=true;state.failed=false;pageControl();
+  try{
+    const page=await rpc("transcript",{session:current.session,before});
+    if(pages!==state)return;
+    if(page.before===before)throw Error("BAD_CURSOR");
+    const scroll=$("scroll"), height=scroll.scrollHeight,top=scroll.scrollTop;
+    const events=page.events.map(e=>({...e,pageEnd:before}));
+    prependRows(messageNodes(events,{}));
+    state.loaded=true;state.cursor=page.before;
+    pageControl();
+    scroll.scrollTop=top+scroll.scrollHeight-height;
+    state.top=scroll.scrollTop;
+  }catch(err){
+    if(pages!==state)return;
+    if(mobile&&err.message==="DENIED"){landing("当前授权已失效，请重新配对。");return;}
+    state.failed=true;
+  }finally{
+    state.busy=false;
+    if(pages===state)pageControl();
+  }
+}
 function draw(view){
   const events=view.events.filter(e=>!e.streaming||!liveAssistant);
   const bottom=nearEnd();
-  const out=view.partial&&view.before==null?[el("div","仅显示最近的部分记录","cut partial")]:[];
-  if(current.state==="history"&&view.before!=null)out.unshift(button("查看更早的消息","border earlier",()=>archive(current,view.before)));
+  // Retain the rows displaced from the current window when a new turn arrives.
+  if(!pages.loaded&&!pages.busy)pages.cursor=view.before;
+  else if(pages.tail?.length&&events.length&&events[0].position!=null){
+    const at=pages.tail.findIndex(e=>e.position===events[0].position);
+    if(at>0) $("previous").append(...messageNodes(pages.tail.slice(0,at).map(e=>({...e,pageEnd:view.before})),{}));
+    else if(at<0){resetPages();pages.cursor=view.before;}
+  }
+  pages.tail=events;pageControl();
+  const out=messageNodes(events,view);
+  if(!events.length&&!snapshot?.active_turn&&view.before==null&&!pages.loaded)out.push(el("p",current.state==="history"?"没有可显示的消息":mobile?"想让 "+names[current.engine]+" 做什么？":"会话已连接，等待第一条消息。","center welcomePrompt"));
+  $("messages").replaceChildren(...out);header();decisions(view.pending||[]);
+  if(bottom)end();
+  else $("latest").hidden=false;
+  pages.top=$("scroll").scrollTop;
+}
+function messageNodes(events,view){
+  const out=[];
   const expanded=new Set(Array.from($("messages").querySelectorAll("details[open]"),d=>d.dataset.id));
   const first=events.find(e=>e.role==="user"||e.role==="peer");
   if(first && !previews.has(current.session)){
     previews.set(current.session,first.text.trim().slice(0,44));renderList();
   }
-  if(!events.length&&!snapshot?.active_turn)out.push(el("p",current.state==="history"?"此页没有可显示的消息":mobile?"想让 "+names[current.engine]+" 做什么？":"会话已连接，等待第一条消息。","center welcomePrompt"));
   for(let i=0;i<events.length;i++) {
     const e=events[i];
     if(e.kind==="tool"){
@@ -230,9 +286,7 @@ function draw(view){
     wrap.append(bubble,messageFooter(e,agent));
     row.append(wrap);out.push(row);
   }
-  $("messages").replaceChildren(...out);header();decisions(view.pending||[]);
-  if(bottom)end();
-  else $("latest").hidden=false;
+  return out;
 }
 
 // Keep original records on the host. Expanded cards request pages lazily.
@@ -262,7 +316,7 @@ function toolCard(event,open,origin){
   }
   if(event.truncated)box.append(el("small","长内容已折叠。可查看完整记录。"));
   if(event.record){
-    const session=origin?.session||current.session,before=origin?origin.before:snapshot.pageEnd;
+    const session=origin?.session||current.session,before=origin?origin.before:event.pageEnd;
     box.append(button("查看完整记录","quiet",()=>toolRecord(session,before,event.id,false)));
   }else if(!event.input&&!event.output&&!event.meta)box.append(el("small","当前授权或引擎未提供详情。"));
   return box;

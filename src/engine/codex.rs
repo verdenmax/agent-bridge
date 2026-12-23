@@ -54,7 +54,7 @@ impl Client {
         self.ws.send(Message::text(req.to_string())).await?;
         while let Some(frame) = self.ws.next().await {
             let Message::Text(s) = frame? else { continue };
-            let v: Value = serde_json::from_str(&s)?;
+            let mut v: Value = serde_json::from_str(&s)?;
             if v.get("method").is_some() || v["id"] != self.seq {
                 continue;
             }
@@ -64,7 +64,10 @@ impl Client {
                 }
                 bail!("NATIVE_REJECTED")
             }
-            return v.get("result").cloned().context("INVALID_RESPONSE");
+            return v
+                .get_mut("result")
+                .map(Value::take)
+                .context("INVALID_RESPONSE");
         }
         bail!("DISCONNECTED")
     }
@@ -336,17 +339,47 @@ pub(super) fn item(rows: &mut Vec<Value>, i: &Value) {
         _ => {}
     }
 }
-fn history(t: &Value) -> Value {
-    let mut rows = vec![];
-    let mut partial = false;
-    for turn in t["turns"].as_array().into_iter().flatten() {
-        for i in turn["items"].as_array().into_iter().flatten() {
-            if rows.len() == 128 {
-                partial = true
+// Anchor an older page to the first visible item, never to a distance from the
+// moving tail. 13 hex digits remain exactly representable in a JS number.
+fn position(turn: &Value, index: usize, part: usize) -> u64 {
+    let key = digest(format!("{}:{index}:{part}", turn["id"]));
+    u64::from_str_radix(&key[..13], 16).unwrap()
+}
+#[derive(Default)]
+struct Recent {
+    rows: Vec<Value>,
+    seek: Option<u64>,
+    more: bool,
+    last: Option<Value>,
+    active: Option<String>,
+}
+impl Recent {
+    fn turn(&mut self, turn: &Value) {
+        if self.last.is_none() {
+            self.last = Some(json!({"id":turn["id"],"status":turn["status"]}));
+            if turn["status"] == "inProgress" {
+                self.active = turn["id"].as_str().map(str::to_owned);
             }
+        }
+        let Some(items) = turn["items"].as_array() else {
+            return;
+        };
+        for (index, i) in items.iter().enumerate().rev() {
             let mut batch = Vec::new();
             item(&mut batch, i);
-            for mut event in batch {
+            for (part, mut event) in batch.into_iter().enumerate().rev() {
+                let pos = position(turn, index, part);
+                if let Some(seek) = self.seek {
+                    if seek == pos {
+                        self.seek = None;
+                    }
+                    continue;
+                }
+                if self.rows.len() == 128 {
+                    self.more = true;
+                    return;
+                }
+                event["position"] = json!(pos);
                 if let Some(id) = turn["id"].as_str() {
                     event["turn"] = json!(clean(id));
                 }
@@ -355,24 +388,61 @@ fn history(t: &Value) -> Value {
                 } else {
                     &turn["startedAt"]
                 };
-                let item_time = i.get("timestamp").or_else(|| i.get("createdAt"));
-                push(
-                    &mut rows,
-                    match item_time {
+                self.rows
+                    .push(match i.get("timestamp").or_else(|| i.get("createdAt")) {
                         Some(at) => stamped(event, at, "native"),
                         None => stamped(event, time, "turn"),
-                    },
-                );
+                    });
             }
         }
     }
-    let mut view = snapshot(rows, active(t), partial);
-    view["name"] = t["name"].clone();
-    view["model_provider"] = t["modelProvider"].clone();
-    if let Some(last) = t["turns"].as_array().and_then(|turns| turns.last()) {
-        view["last_turn"] = json!({"id":last["id"],"status":last["status"]});
+    fn finish(self, t: &Value) -> Result<Value> {
+        ensure!(self.seek.is_none(), "BAD_CURSOR");
+        let mut rows = Vec::with_capacity(self.rows.len());
+        for event in self.rows.into_iter().rev() {
+            push(&mut rows, event);
+        }
+        let mut view = snapshot(rows, self.active, self.more);
+        if self.more {
+            view["before"] = view["events"][0]["position"].clone();
+        }
+        view["name"] = t["name"].clone();
+        view["model_provider"] = t["modelProvider"].clone();
+        if let Some(last) = self.last {
+            view["last_turn"] = last;
+        }
+        Ok(view)
     }
-    view
+}
+async fn recent(c: &mut Client, t: &Value, before: Option<u64>) -> Result<Value> {
+    let mut window = Recent {
+        seek: before,
+        ..Default::default()
+    };
+    let mut cursor = Value::Null;
+    for _ in 0..64 {
+        let page=c.call("thread/turns/list",json!({"threadId":t["id"],"limit":4,"itemsView":"full","sortDirection":"desc","cursor":cursor})).await?;
+        let turns = page["data"].as_array().context("BAD_PAGE")?;
+        for turn in turns {
+            ensure!(
+                turn["itemsView"] == "full" && turn["items"].is_array(),
+                "BAD_PAGE"
+            );
+            window.turn(turn);
+            if window.more {
+                return window.finish(t);
+            }
+        }
+        if page["nextCursor"].is_null() {
+            return window.finish(t);
+        }
+        ensure!(
+            page["nextCursor"].is_string() && cursor != page["nextCursor"],
+            "BAD_CURSOR"
+        );
+        cursor = page["nextCursor"].clone();
+    }
+    bail!("TOO_MANY_PAGES")
 }
 pub(super) fn control(
     id: &str,
@@ -397,16 +467,51 @@ pub async fn run(cfg: &Config, op: &Op, marker: &str, observers: &Observers) -> 
         .into_iter()
         .find(|s| Some(binding("codex", &c.instance, s).as_str()) == op.target())
         .context("STALE_BINDING")?;
+    let read = matches!(op, Op::History { .. } | Op::Transcript { .. });
     let meta = c
-        .call("thread/read", json!({"threadId":id,"includeTurns":true}))
+        .call(
+            "thread/read",
+            json!({"threadId":id,"includeTurns":!read && !matches!(op,Op::Models{..})}),
+        )
         .await?;
     let t = &meta["thread"];
     ensure!(
         t["id"] == id && same_dir(&t["cwd"], &cfg.project) && user_thread(t),
         "STALE_BINDING"
     );
-    if matches!(op, Op::History { .. }) {
-        return Ok(history(t));
+    if read {
+        let before = if let Op::Transcript { before, .. } = op {
+            *before
+        } else {
+            None
+        };
+        match recent(&mut c, t, before).await {
+            Err(e) if matches!(e.to_string().as_str(), "NATIVE_REJECTED" | "BAD_PAGE") => {
+                // Older servers may have no complete turns endpoint. Never serve summaries as a transcript.
+                let full = c
+                    .call("thread/read", json!({"threadId":id,"includeTurns":true}))
+                    .await?;
+                let thread = &full["thread"];
+                ensure!(
+                    thread["id"] == id
+                        && same_dir(&thread["cwd"], &cfg.project)
+                        && user_thread(thread),
+                    "STALE_BINDING"
+                );
+                let mut window = Recent {
+                    seek: before,
+                    ..Default::default()
+                };
+                for turn in thread["turns"].as_array().context("BAD_PAGE")?.iter().rev() {
+                    window.turn(turn);
+                    if window.more {
+                        break;
+                    }
+                }
+                return window.finish(thread);
+            }
+            result => return result,
+        }
     }
     ensure!(c.certified, "UNSUPPORTED_VERSION");
     if matches!(op, Op::Models { .. }) {
