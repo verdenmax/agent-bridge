@@ -35,5 +35,6 @@ for engine in codex claude; do
   if [ "$(device shell getprop ro.build.version.sdk)" -ge 33 ]; then
     device shell pm grant app.agentbridge android.permission.POST_NOTIFICATIONS
   fi
+  device shell pm grant app.agentbridge android.permission.RECORD_AUDIO
   python3 -B tests/android_ui.py "$engine"
 done

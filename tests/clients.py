@@ -199,6 +199,8 @@ async def direct(b,link,root):
         code=await phone.call("pair_claim",token=token)
         claim=await local("pair_check",token=token)
         assert code["code"]==claim["code"] and root.probes and not root.unexpected
+        stages=root.desktop.statistics()
+        assert all(stages.get(key)==1 for key in ("started","candidate_sent","peer_probe","quic_initial","host_reply")),stages
         root.transport.close()
         await phone.call("list",error="DENIED")
         await local("pair_confirm",token=token,peer=claim["peer"],workspace=True,machine=True,

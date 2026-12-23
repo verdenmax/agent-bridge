@@ -21,6 +21,7 @@ dependency(){
     https://repo.maven.apache.org/*) mirror="https://maven-central.storage-download.googleapis.com/${url#https://repo.maven.apache.org/}" ;;
     https://raw.githubusercontent.com/rustls/rustls-platform-verifier/maven-archive/*)
       mirror="https://cdn.jsdelivr.net/gh/rustls/rustls-platform-verifier@maven-archive/${url#*/maven-archive/}" ;;
+    https://alphacephei.com/vosk/models/*) mirror="$url" ;;
     *) return 1 ;;
   esac
   # A transport failure can use a mirror. A checksum mismatch always stops the build.
@@ -32,6 +33,10 @@ dependency(){
 dependency zxing.jar 8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82 https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar
 dependency verifier.aar aa021794230fbc2f0be355999e2cf67398dd563de066a2e17001ffbd0b69101b https://raw.githubusercontent.com/rustls/rustls-platform-verifier/maven-archive/android-release-support/maven/org/rustls/rustls-platform-verifier/0.2.0/rustls-platform-verifier-0.2.0.aar
 dependency kotlin20.jar f31cc53f105a7e48c093683bbd5437561d1233920513774b470805641bedbc09 https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.0.21/kotlin-stdlib-2.0.21.jar
+dependency vosk-0.3.75.aar ab2f8b91ac8051561aa325546b35fed9a68b36b8121bac5c6fb927525c4adfad https://repo.maven.apache.org/maven2/com/alphacephei/vosk-android/0.3.75/vosk-android-0.3.75.aar
+dependency vosk-cn-0.22.zip 3af8b0e7e0f835ae9d414ce5df580237a3cfb08d586c9fbbb0f7ff29ad5b14ba https://alphacephei.com/vosk/models/vosk-model-small-cn-0.22.zip
+cp "$cache/vosk-cn-0.22.zip" "$out/assets/mandarin.zip"
+cp VOSK-LICENSE.txt "$out/assets/"
 unzip -p "$cache/verifier.aar" classes.jar > "$out/verifier.jar"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/../core/target}"
 for abi in ${ABIS:-arm64-v8a}; do
@@ -48,6 +53,9 @@ for abi in ${ABIS:-arm64-v8a}; do
   if [ -z "${!rustflags:-}" ]; then export "$rustflags=-C link-arg=-Wl,-z,max-page-size=16384"; fi
   cargo build --locked --manifest-path ../core/Cargo.toml --release --target "$target"
   mkdir -p "$out/lib/$abi"
+  unzip -p "$cache/vosk-0.3.75.aar" "jni/$abi/libvosk.so" > "$out/lib/$abi/libvosk.so"
+  "$ndk/${target}26-clang" -shared -fPIC -O2 -Werror -Wl,--no-undefined,-z,max-page-size=16384 \
+    native/dictation.c -L"$out/lib/$abi" -lvosk -o "$out/lib/$abi/libbridge_dictation.so"
   "$ndk/llvm-strip" --strip-unneeded "$CARGO_TARGET_DIR/$target/release/libbridge_mobile.so" -o "$out/lib/$abi/libbridge_mobile.so"
 done
 cp ../../ui/{app.js,agent.js,conversation.js,pickers.js,phone.js,devices.js,quota.js,style.css,index.html} "$out/assets/"

@@ -33,7 +33,14 @@ const phone=(()=>{
     const valid=()=>ctx.id===version&&$("text").value===ctx.draft;
     if(window.BridgeNative){
       const permission=code==="SPEECH_PERMISSION";
-      if(permission||["SPEECH_SERVICE_PERMISSION","SPEECH_UNAVAILABLE","SPEECH_LANGUAGE"].includes(code)){
+      if(!permission&&code!=="SPEECH_MODEL"&&code!=="SPEECH_AUDIO"){
+        items.push(button("用内置中文离线识别重试","border wide",()=>{
+          dismiss();
+          if(!valid())return;
+          $("text").setSelectionRange(ctx.start,ctx.end);record(false,true);
+        }));
+      }
+      if(permission||["SPEECH_SERVICE_PERMISSION","SPEECH_LANGUAGE"].includes(code)){
         items.push(button(permission?"打开应用权限设置":"打开系统语音设置","border wide",async()=>{
           await native({action:permission?"microphoneSettings":"recognitionSettings"});
         }));
@@ -53,7 +60,7 @@ const phone=(()=>{
     }),el("p","也可以使用输入法自带的麦克风。"));
     modal("语音输入",...items);
   }
-  async function record(system=false){
+  async function record(system=false,offline=false){
     if(dictation||!current||$("mic").disabled||$("mic").hidden)return;
     const box=$("text");
     const ctx={token:nonce(),id:version,draft:box.value,start:box.selectionStart,end:box.selectionEnd};
@@ -62,7 +69,7 @@ const phone=(()=>{
     $("voiceState").textContent="正在启动麦克风…";$("finishVoice").disabled=true;
     box.blur();controls();
     try{
-      const result=await native({action:"dictate",token:ctx.token,...(system?{system:true}:{})});
+      const result=await native({action:"dictate",token:ctx.token,...(system?{system:true}:offline?{offline:true}:{})});
       if(dictation!==ctx||ctx.id!==version)return;
       if(typeof result!=="string"||!result.trim())throw Error("NO_SPEECH");
       if(box.value!==ctx.draft)throw Error("输入框已改变，未覆盖原稿");
@@ -119,7 +126,8 @@ const phone=(()=>{
       SPEECH_BUSY:"系统识别服务正忙，请稍后再试。",
       SPEECH_LANGUAGE:"当前识别服务不支持系统语言，或尚未安装对应的离线语音包。",
       SPEECH_NETWORK:"系统识别服务网络不可用，请检查网络或离线语音包。",
-      SPEECH_UNAVAILABLE:"没有可供应用调用的语音识别服务。请安装或启用系统语音识别服务。",
+      SPEECH_MODEL:"内置中文识别初始化失败。请确认手机有足够剩余空间，再重试。",
+      SPEECH_UNAVAILABLE:"系统语音识别服务不可用，可使用内置中文离线识别。",
       NO_SPEECH:"没有听清。请检查系统麦克风总开关后再试。"
     });
     $("disconnect").onclick=settings;
@@ -303,13 +311,17 @@ const phone=(()=>{
     const automatic=old.v===2&&old.fallback==="forward";
     const policy=automatic?"P2P 优先 · 自动回切":old.v===2?"仅 P2P 直连":old.relay?"允许中继":"使用配对时的入口";
     const route=el("p","正在检查连接…");
+    const probe=el("p");probe.hidden=true;
     function showPath(data){
       const label=({lan:"局域网直连",ipv6:"IPv6 直连",p2p:"公网 P2P 直连",forward:automatic?"自有服务器转发 · 后台尝试直连":"自有服务器转发",relay:"中继"})[data?.connection_path];
+      const reason=({coordinator:"未收到协调服务回复",candidate:"未收到电脑的公网候选地址",peer:"未收到电脑的直连确认",route:"候选地址不可用",handshake:"直连握手未完成",validation:"直连授权检查未通过",network:"当前网络无法建立直连"})[data?.direct_probe];
+      probe.hidden=!automatic||data?.connection_path!=="forward"||!reason;
+      probe.textContent=probe.hidden?"":"上次直连尝试 · "+reason;
       route.textContent=label?"本次连接 · "+label:"暂未确认连接路径";
     }
     options.className="connectionOptions";
     const details=el("div",null,"connectionInfo");
-    details.append(scope,el("p","连接策略 · "+policy),route);
+    details.append(scope,el("p","连接策略 · "+policy),route,probe);
     const routeChoice=el("div");
     modal("设置",computers.shortcut(),details,routeChoice,options,setting("检查更新","refresh",()=>{
       updates();parentPage(settings);

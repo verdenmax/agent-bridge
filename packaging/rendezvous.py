@@ -52,6 +52,8 @@ class Broker:
             notify(b"ABN2"+nonce+ticket+pack(phone))
         elif data.startswith(b"ABH2") and ticket is not None and ticket == proof:
             udp.sendto(b"ABD2"+nonce+pack(addr), phone)
+            # Confirm this candidate was distributed, not that the phone received it.
+            udp.sendto(b"ABK2"+nonce, addr)
         return True
 
 
@@ -61,6 +63,17 @@ class Desktop:
         self.broker = broker
         self.destination = destination
         self.slots = threading.BoundedSemaphore(32)
+        self._lock = threading.Lock()
+        self._counts = {}
+
+    def _stage(self, key):
+        with self._lock:
+            self._counts[key] = self._counts.get(key, 0) + 1
+
+    def statistics(self):
+        """Cumulative stages, never addresses, identifiers or pairing material."""
+        with self._lock:
+            return self._counts.copy()
 
     def start(self, frame):
         if len(frame) != 42 or not frame.startswith(b"ABN2") or not self.slots.acquire(False):
@@ -68,16 +81,22 @@ class Desktop:
         threading.Thread(target=self._serve, args=(frame,), daemon=True).start()
 
     def _serve(self, frame):
+        self._stage("started")
         try:
             self.serve(frame)
         except OSError:
-            pass
+            self._stage("socket_error")
         finally:
             self.slots.release()
 
     def serve(self, frame):
         phone = (socket.inet_ntoa(frame[-6:-2]), int.from_bytes(frame[-2:], "big"))
         punch = b"ABP2"+frame[4:20]
+        seen = set()
+        def once(stage):
+            if stage not in seen:
+                seen.add(stage)
+                self._stage(stage)
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as peer, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as local:
             local.connect(self.destination)
             deadline = time.monotonic()+7
@@ -95,15 +114,27 @@ class Desktop:
                     if not 0 < len(data) <= 4096:
                         continue
                     if source is local:
+                        once("host_reply")
                         peer.sendto(data, phone)
+                    elif sender == self.broker and data == b"ABK2"+frame[4:20]:
+                        once("candidate_sent")
+                    elif data == punch and sender[0] != phone[0]:
+                        once("different_ip")
                     elif (not established and data == punch and sender[0] == phone[0]
                           and sender[1] >= 1024 and sender != self.broker):
                         # The phone may have a different mapping for this destination.
+                        once("peer_probe")
+                        if phone != sender:
+                            once("different_port")
                         phone = sender
                         verified = True
                         peer.sendto(b"ABA2"+frame[4:20], phone)
                     elif sender == phone and data != punch and (
                             established or (verified and len(data)>=1200 and data[0]&128)):
+                        if not established:
+                            once("quic_initial")
                         established = True
                         deadline = time.monotonic()+60
                         local.send(data)
+            if not established:
+                self._stage("timeout")

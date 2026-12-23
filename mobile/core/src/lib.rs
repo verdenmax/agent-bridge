@@ -65,6 +65,7 @@ async fn punch(server: SocketAddrV4, host: iroh::EndpointId) -> Result<(SocketAd
     let mut destination = server_addr;
     let mut len = probe.len();
     let mut reflected = false;
+    let cutoff = tokio::time::Instant::now() + Duration::from_secs(6);
     let mut tick = tokio::time::interval(Duration::from_millis(300));
     loop {
         let (n, from) = tokio::select! {
@@ -73,6 +74,11 @@ async fn punch(server: SocketAddrV4, host: iroh::EndpointId) -> Result<(SocketAd
                 continue;
             }
             received = udp.recv_from(&mut buf) => received?,
+            _ = tokio::time::sleep_until(cutoff) => anyhow::bail!(
+                if destination != server_addr { "NO_PEER_REPLY" }
+                else if &probe[..4] == b"ABR2" { "NO_CANDIDATE" }
+                else { "NO_COORDINATOR" }
+            ),
         };
         if n < 20 || &buf[4..20] != nonce {
             continue;
@@ -116,18 +122,45 @@ async fn direct(
     addr: EndpointAddr,
     server: SocketAddrV4,
 ) -> Result<(Endpoint, iroh::endpoint::Connection)> {
-    if !addr.is_empty() {
-        let lan = Endpoint::builder(presets::Minimal)
+    let id = addr.id;
+    if addr.is_empty() {
+        return punched(key, id, server).await;
+    }
+    // Give LAN/IPv6 a head start, but don't discard a viable IPv6 path
+    // just because the first QUIC flight took more than one RTT.
+    let local = async {
+        let ep = Endpoint::builder(presets::Minimal)
             .secret_key(key.clone())
             .bind()
             .await?;
-        if let Ok(Ok(conn)) =
-            timeout(Duration::from_millis(650), lan.connect(addr.clone(), ALPN)).await
-        {
-            return Ok((lan, conn));
-        }
+        let conn = timeout(Duration::from_secs(5), ep.connect(addr, ALPN)).await??;
+        Ok::<_, anyhow::Error>((ep, conn))
+    };
+    tokio::pin!(local);
+    tokio::select! {
+        result = &mut local => return match result {
+            Ok(v) => Ok(v),
+            Err(_) => punched(key.clone(), id, server).await,
+        },
+        _ = tokio::time::sleep(Duration::from_millis(200)) => {}
     }
-    let (local, peer) = timeout(Duration::from_secs(6), punch(server, addr.id)).await??;
+    let public = punched(key.clone(), id, server);
+    tokio::pin!(public);
+    tokio::select! {
+        result = &mut local => match result { Ok(v) => Ok(v), Err(_) => public.await },
+        result = &mut public => match result {
+            Ok(v) => Ok(v),
+            Err(e) => local.await.map_err(|_| e),
+        },
+    }
+}
+
+async fn punched(
+    key: SecretKey,
+    id: iroh::EndpointId,
+    server: SocketAddrV4,
+) -> Result<(Endpoint, iroh::endpoint::Connection)> {
+    let (local, peer) = punch(server, id).await?;
     // Reuse the punched UDP port. A bind race fails this attempt, never the route policy.
     let ep = Endpoint::builder(presets::Minimal)
         .clear_ip_transports()
@@ -137,9 +170,11 @@ async fn direct(
         .await?;
     let conn = timeout(
         Duration::from_secs(5),
-        ep.connect(EndpointAddr::new(addr.id).with_ip_addr(peer), ALPN),
+        ep.connect(EndpointAddr::new(id).with_ip_addr(peer), ALPN),
     )
-    .await??;
+    .await
+    .context("QUIC_TIMEOUT")?
+    .context("QUIC_FAILED")?;
     Ok((ep, conn))
 }
 // Report the selected QUIC route, not merely the policy in the saved QR.
@@ -174,18 +209,7 @@ fn connection_path(
     }
 }
 
-async fn call(key: SecretKey, raw: &[u8]) -> Result<Value> {
-    ensure!(raw.len() <= 96 * 1024, "BAD_FRAME");
-    let req: Value = serde_json::from_slice(raw)?;
-    if req["action"] == "identity" {
-        return Ok(json!({"ok":true,"data":key.public().to_string()}));
-    }
-    if req["action"] == "disconnect" {
-        routes::disconnect().await;
-        return Ok(json!({"ok":true,"data":true}));
-    }
-    ensure!(req["action"] == "rpc", "BAD_FRAME");
-    let target = &req["target"];
+fn target_address(target: &Value) -> Result<(EndpointAddr, Option<SocketAddrV4>)> {
     let strict = target["v"] == 2;
     ensure!(target["v"] == 1 || strict, "BAD_TICKET");
     let addr: EndpointAddr = serde_json::from_value(target["to"].clone()).context("BAD_TICKET")?;
@@ -221,6 +245,22 @@ async fn call(key: SecretKey, raw: &[u8]) -> Result<Value> {
     } else {
         None
     };
+    Ok((addr, server))
+}
+
+async fn call(key: SecretKey, raw: &[u8]) -> Result<Value> {
+    ensure!(raw.len() <= 96 * 1024, "BAD_FRAME");
+    let req: Value = serde_json::from_slice(raw)?;
+    if req["action"] == "identity" {
+        return Ok(json!({"ok":true,"data":key.public().to_string()}));
+    }
+    if req["action"] == "disconnect" {
+        routes::disconnect().await;
+        return Ok(json!({"ok":true,"data":true}));
+    }
+    ensure!(req["action"] == "rpc", "BAD_FRAME");
+    let target = &req["target"];
+    let (addr, server) = target_address(target)?;
     let body = &req["body"];
     ensure!(
         matches!(

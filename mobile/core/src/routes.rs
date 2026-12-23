@@ -36,6 +36,7 @@ struct Link {
     conn: Connection,
     _endpoint: Endpoint,
     path: Path,
+    probe: std::sync::Mutex<Option<&'static str>>,
 }
 impl Link {
     async fn exchange(&self, bytes: &[u8]) -> Result<Value> {
@@ -79,6 +80,7 @@ impl Pair {
             conn,
             _endpoint: ep,
             path: Path::Direct,
+            probe: Default::default(),
         })
     }
 
@@ -95,6 +97,7 @@ impl Pair {
             conn,
             _endpoint: ep,
             path: Path::Forward,
+            probe: Default::default(),
         })
     }
 
@@ -118,8 +121,14 @@ impl Pair {
         }
     }
 
-    async fn recover(self, original: Weak<Link>) {
+    async fn recover(mut self, original: Weak<Link>) {
         let mut delay = 2;
+        let mut refresh = true;
+        let note = |stage| {
+            if let Some(link) = original.upgrade() {
+                *link.probe.lock().unwrap() = Some(stage);
+            }
+        };
         loop {
             sleep(Duration::from_secs(delay)).await;
             if original
@@ -129,15 +138,44 @@ impl Pair {
                 return;
             }
             delay = (delay * 2).min(30);
-            let Ok(next) = self.direct().await else {
-                continue;
+            // The saved QR can predate a home network or IPv6 prefix change.
+            // Refresh candidates only through an authenticated connection to the
+            // same host. Never adopt a new coordinator, relay policy or identity.
+            if refresh && let Some(current) = original.upgrade() {
+                let ask = current.exchange(br#"{"op":"catalog","scope_only":true}"#);
+                if let Ok(Ok(view)) = timeout(Duration::from_secs(3), ask).await
+                    && view["ok"] == true
+                    && let Ok((addr, Some(server))) =
+                        super::target_address(&view["data"]["direct_target"])
+                    && server == self.server
+                    && addr.id == self.addr.id
+                {
+                    self.addr = addr;
+                    refresh = false;
+                }
+            }
+            let next = match self.direct().await {
+                Ok(next) => next,
+                Err(e) => {
+                    note(match e.to_string().as_str() {
+                        "NO_COORDINATOR" => "coordinator",
+                        "NO_CANDIDATE" => "candidate",
+                        "NO_PEER_REPLY" => "peer",
+                        "BAD_ROUTE" => "route",
+                        "QUIC_FAILED" | "QUIC_TIMEOUT" => "handshake",
+                        _ => "network",
+                    });
+                    continue;
+                }
             };
             // A handshake alone says nothing about the current grant or the response path.
             let check = next.exchange(br#"{"op":"catalog","scope_only":true}"#);
             let Ok(Ok(reply)) = timeout(Duration::from_secs(4), check).await else {
+                note("validation");
                 continue;
             };
             if reply["ok"] != true || reply["multiplex"] != true {
+                note("validation");
                 continue;
             }
             let mut pool = SHARED.lock().await;
@@ -255,6 +293,7 @@ async fn dispatch(
                             conn,
                             _endpoint: ep,
                             path: Path::Legacy,
+                            probe: Default::default(),
                         }
                     }
                 };
@@ -286,6 +325,9 @@ async fn dispatch(
                 _ => super::connection_path(&link.conn, link.path == Path::Direct, &result["data"]),
             };
             result["data"]["connection_path"] = json!(path);
+            if let Some(reason) = *link.probe.lock().unwrap() {
+                result["data"]["direct_probe"] = json!(reason);
+            }
         }
         if let Some(mut lock) = guard {
             if result["multiplex"] == true && result["ok"] == true {

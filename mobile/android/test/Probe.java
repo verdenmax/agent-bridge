@@ -73,6 +73,17 @@ public final class Probe extends Instrumentation {
             until("window.checkedVersion?.startsWith('v')",15);
             String engine=request("engine",read);
             boolean cx=engine.equals("codex");
+            if(cx){
+                // Empty emulator, no speech service required. Use the real microphone lifecycle,
+                // decoder and JNI. Never infer transcription accuracy from a silent emulator.
+                js("window.prevVoice=window.voicePreview;window.voicePreview=()=>{window.micReady=true};"+
+                    "window.testToken='b'.repeat(32);native({action:'dictate',token:testToken,offline:true})"+
+                    ".then(()=>window.voiceDone='unexpected').catch(e=>window.voiceDone=e.message)");
+                until("window.micReady||window.voiceDone",35);
+                until("window.micReady",2);
+                js("native({action:'cancelVoice',token:testToken});window.voicePreview=window.prevVoice");
+                until("window.voiceDone==='CANCELLED'",5);
+            }
             String marker=cx?"FROMPHONE":"MOBILEONE";
             String reply=cx?"MOCKREPLY3":"MODELREPLY2";
             js("document.getElementById('paste').click()");

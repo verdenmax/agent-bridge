@@ -52,9 +52,10 @@ final class Dictation {
             }
             active=new Session(id,token,system,onDevice);
             try{
-                if(!onDevice&&!SpeechRecognizer.isRecognitionAvailable(owner)){
-                    active.done(false,"SPEECH_UNAVAILABLE");return;
-                }
+                boolean available=onDevice||SpeechRecognizer.isRecognitionAvailable(owner);
+                if(!system&&(request.optBoolean("offline")||"zh".equals(Locale.getDefault().getLanguage())||!available)){
+                    active.offline=new OfflineSpeech();
+                }else if(!available){active.done(false,"SPEECH_UNAVAILABLE");return;}
                 if(!permitted()){
                     requesting=true;
                     owner.requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},PERMISSION);
@@ -81,6 +82,7 @@ final class Dictation {
         final int id;
         final String token;
         SpeechRecognizer recognizer;
+        OfflineSpeech offline;
         final boolean system,onDevice;
         boolean finishing,ready;
         final Runnable timeout=()->done(false,ready?"NO_SPEECH":"SPEECH_FAILURE");
@@ -96,6 +98,18 @@ final class Dictation {
         String permissionError(){return permitted()?"SPEECH_SERVICE_PERMISSION":"SPEECH_PERMISSION";}
         void start(){
             try{
+                if(offline!=null){
+                    timer.postDelayed(timeout,30000);
+                    offline.start(owner,new OfflineSpeech.Listener(){
+                        public void preview(String text){
+                            if(active!=Session.this||finishing)return;
+                            listening();
+                            if(!text.isEmpty())owner.preview(token,text);
+                        }
+                        public void complete(boolean ok,String value){done(ok,value);}
+                    });
+                    return;
+                }
                 recognizer=onDevice&&Build.VERSION.SDK_INT>=31
                     ?SpeechRecognizer.createOnDeviceSpeechRecognizer(owner):SpeechRecognizer.createSpeechRecognizer(owner);
                 recognizer.setRecognitionListener(this);
@@ -110,14 +124,16 @@ final class Dictation {
             catch(RuntimeException error){done(false,"SPEECH_FAILURE");}
         }
         void finish(){
-            if(finishing||recognizer==null)return;
+            if(finishing||(recognizer==null&&offline==null))return;
             finishing=true;
             timer.removeCallbacks(timeout);timer.postDelayed(timeout,10000);
+            if(offline!=null){offline.finish();return;}
             try{recognizer.stopListening();}catch(RuntimeException e){done(false,"SPEECH_FAILURE");}
         }
         void done(boolean ok,String value){
             if(active!=this)return;
             active=null;timer.removeCallbacks(timeout);
+            if(offline!=null)offline.cancel();
             if(recognizer!=null){
                 try{if(!ok)recognizer.cancel();}catch(RuntimeException ignored){}
                 try{recognizer.destroy();}catch(RuntimeException ignored){}
