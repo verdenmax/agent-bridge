@@ -1,6 +1,6 @@
 # Agent Bridge
 
-Linux、macOS 和 Windows（WSL2）上的编程会话桥接服务。保持原版终端可用，在另一台受信设备上查看和继续工作。当前提供 Rust 守护进程、命令行客户端、电脑控制台与机主手机端。
+Linux、macOS 和 Windows（原生 x64 或 WSL2）上的编程会话桥接服务。保持原版终端可用，在另一台受信设备上查看和继续工作。当前提供 Rust 守护进程、命令行客户端、电脑控制台与机主手机端。
 
 [下载预发布版](https://github.com/verdenmax/agent-bridge/releases) · [电脑与 Android 安装指南](docs/releases/desktop.md) · [iPhone 构建](mobile/README.md)
 

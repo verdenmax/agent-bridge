@@ -1,0 +1,121 @@
+"""Run from an unpacked Windows build with no WSL or Linux host binary."""
+import asyncio
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import uuid
+
+from aiohttp import ClientSession, web
+from bridge import BIN, Bridge
+from codex import BASE, MockModel
+
+
+async def exercise(root, model, port):
+    project = root / "原生 项目"
+    profile = root / "profile"
+    state = root / "bridge state"
+    project.mkdir()
+    cx = profile / ".codex"
+    cx.mkdir(parents=True)
+    env = {k: os.environ[k] for k in ("SYSTEMROOT", "WINDIR", "TEMP", "TMP", "PATH", "COMSPEC", "PATHEXT",
+                                         "USERNAME", "SystemDrive", "ProgramData", "ProgramFiles", "ProgramFiles(x86)") if k in os.environ}
+    env.update(HOME=str(profile), USERPROFILE=str(profile), CODEX_HOME=str(cx),
+               LOCALAPPDATA=str(profile/"local"), APPDATA=str(profile/"roaming"),
+               CLAUDE_CONFIG_DIR=str(profile/".claude"))
+    (cx/"config.toml").write_text(f'''model = "{BASE}"
+model_provider = "localmock"
+check_for_update_on_startup = false
+sandbox_mode = "read-only"
+approval_policy = "never"
+[model_providers.localmock]
+name = "Local mock"
+base_url = "http://127.0.0.1:{port}/v1"
+wire_api = "responses"
+requires_openai_auth = false
+[features]
+plugins = false
+remote_plugin = false
+[analytics]
+enabled = false
+[projects.{json.dumps(str(project),ensure_ascii=False)}]
+trust_level = "trusted"
+''', encoding="utf-8")
+    sid = str(uuid.uuid4())
+    archive = cx/"archived_sessions"
+    archive.mkdir()
+    history = [dict(type="session_meta",payload=dict(id=sid,cwd=str(project))),
+               dict(type="event_msg",payload=dict(type="user_message",message="桌面记录"))]
+    (archive/"native.jsonl").write_text("".join(json.dumps(v)+"\n" for v in history), encoding="utf-8")
+    (project/"notes.txt").write_text("中文预览",encoding="utf-8")
+    (root/"outside").mkdir()
+    (root/"outside/private.txt").write_text("not in project")
+    os.link(root/"outside/private.txt",project/"alias.txt")
+    subprocess.run(["cmd.exe","/d","/c","mklink","/J",str(project/"junction"),str(root/"outside")],check=True)
+
+    async with Bridge(env,project,state,("--network","direct"),("--ui",)) as b:
+        link=(await b.daemon.stderr.readline()).decode().strip().split(" ",1)[1]
+        base,token=link.split("/#")
+        async with ClientSession() as web_client:
+            async with web_client.get(base+"/") as page:
+                assert page.status==200 and "Agent Bridge" in await page.text()
+            async with web_client.post(base+"/rpc",json={"op":"list"},headers={"Origin":base}) as denied:
+                assert denied.status==403
+            async with web_client.post(base+"/rpc",json={"op":"list"},headers={"Origin":base,"X-Bridge":token}) as ok:
+                assert (await ok.json(content_type=None))["ok"]
+        # Hold the original server. Another process must not replace its pipe.
+        other=await asyncio.create_subprocess_exec(BIN,"--state",str(state),"serve","--project",str(project),env=env,
+                                                   stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
+        _,err=await asyncio.wait_for(other.communicate(),10)
+        assert other.returncode and b"another bridge" in err,err
+        first=await b.call("identity")
+        log,=(await b.call("library"))["items"]
+        assert log["title"]=="桌面记录" and Path(log["project"])==project
+        assert "桌面记录" in str(await b.call("transcript",log["session"]))
+        assert (await b.call("action",stdin=json.dumps({"op":"pin","session":log["session"],"pinned":True}).encode()))["pinned"]
+        assert (await b.call("read-file","notes.txt"))["text"]=="中文预览"
+        for name in ("../outside/private.txt","junction/private.txt","alias.txt","notes.txt:other","CON","notes.txt."):
+            await b.call("read-file",name,error="DENIED")
+        print("PASS Windows console, owner IPC, project files and history",flush=True)
+        phone=root/"phone"
+        peer=await b.call("identity",state=phone)
+        addr=await b.call("address")
+        row=await b.call("create","--harness","codex","--id","windows-task")
+        session=row["session"]
+        await b.call("grant",peer,session,"--write")
+        remote=dict(state=phone,to=addr)
+        assert (await b.call("list",**remote))[0]["session"]==session
+        await b.call("library",error="DENIED",**remote)
+        outcome=await b.call("send",session,"PCFIRST","--id","first",**remote)
+        assert outcome["state"] in {"accepted","submitted"},outcome
+        await b.until(session,lambda v:"MOCKREPLY1" in str(v) and not v["active_turn"])
+        assert model.inputs==[["PCFIRST"]]
+        await b.call("revoke",peer)
+        await b.call("list",error="DENIED",**remote)
+        print("PASS Windows native Codex turn, remote scope and revocation",flush=True)
+    async with Bridge(env,project,state) as b:
+        assert await b.call("identity")==first
+        assert (await b.call("library"))["items"][0]["pinned"]
+        print("PASS Windows restart and persistence",flush=True)
+
+
+async def main(root):
+    assert os.name=="nt" and Path(BIN).name=="AgentBridge.exe"
+    model=MockModel()
+    model.release[1].set()
+    app=web.Application()
+    app.router.add_post("/v1/responses",model.respond)
+    runner=web.AppRunner(app)
+    await runner.setup()
+    try:
+        site=web.TCPSite(runner,"127.0.0.1",0)
+        await site.start()
+        await exercise(root,model,runner.addresses[0][1])
+    finally:
+        await runner.cleanup()
+
+
+if __name__=="__main__":
+    with tempfile.TemporaryDirectory() as tmp:
+        asyncio.run(main(Path(tmp).resolve()))

@@ -6,13 +6,15 @@ output=${2:?}
 mkdir "$output"
 stage="$(mktemp -d)"
 cp "$input/mobile/android/AgentBridge.apk" "$output/AgentBridge-Android.apk"
-count=5
+count=6
 if [ -f "$input/mobile/android/AgentBridgePreview.apk" ]; then
   cp "$input/mobile/android/AgentBridgePreview.apk" "$output/AgentBridge-Android-Preview.apk"
-  count=6
+  count=7
 fi
 cp "$input/packages/macos/AgentBridge-macOS-universal.zip" "$output/"
-cp "$input/packages/windows/AgentBridge.exe" packaging/windows/start-wsl.sh docs/releases/desktop.md "$stage/"
+cp "$input/packages/windows/AgentBridge-Windows-x64.zip" "$output/"
+cp "$input/packages/windows/WSLLauncher.exe" "$stage/AgentBridge.exe"
+cp packaging/windows/start-wsl.sh docs/releases/desktop.md "$stage/"
 for arch in x86_64 aarch64; do
   archive="AgentBridge-Linux-$arch.tar.gz"
   cp "$input/packages/linux-$arch/$archive" "$output/"

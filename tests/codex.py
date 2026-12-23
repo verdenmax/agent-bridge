@@ -3,17 +3,18 @@ import asyncio
 from contextlib import asynccontextmanager
 import ctypes
 import sys
-import fcntl
 import json
 import os
 from pathlib import Path
-import pty
 import re
 import shutil
 import signal
 import struct
 import tempfile
-import termios
+if sys.platform != "win32":
+    import fcntl
+    import pty
+    import termios
 
 from aiohttp import web
 

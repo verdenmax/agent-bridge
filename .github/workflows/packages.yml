@@ -69,25 +69,41 @@ jobs:
 
   windows:
     runs-on: windows-2025
-    timeout-minutes: 10
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - name: Build Windows launcher and check path handling
+      - name: Build, unpack and exercise the native x64 host
+        shell: pwsh
+        env:
+          PYTHONUTF8: "1"
+        run: |
+          try {
+            ./packaging/windows/build.ps1 2>&1 | Tee-Object "$env:RUNNER_TEMP/native.log"
+          } catch {
+            Get-Content "$env:RUNNER_TEMP/native.log" -Tail 22 | ForEach-Object {
+              $line = "$_" -replace '%','%25' -replace 'http://127\.0\.0\.1:\d+/#\S+', '[local]'
+              Write-Host "::error title=Windows::$line"
+            }
+            throw
+          }
+      - name: Check the optional WSL launcher
         shell: pwsh
         run: |
           $fx = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
           $compiler = (Get-ChildItem "$env:ProgramFiles\dotnet\sdk\*\Roslyn\bincore\csc.dll" | Select-Object -Last 1).FullName
           if (!$compiler) {throw 'Roslyn compiler missing'}
           $references = @('mscorlib.dll','System.dll','System.Core.dll') | ForEach-Object {"/reference:$fx\$_"}
-          dotnet $compiler /nologo /nostdlib+ /target:exe /platform:anycpu /out:AgentBridge.exe @references .\packaging\windows\Launcher.cs 2>&1 |
+          dotnet $compiler /nologo /nostdlib+ /target:exe /platform:anycpu /out:WSLLauncher.exe @references .\packaging\windows\Launcher.cs 2>&1 |
             ForEach-Object { if ($_ -match "error CS") {Write-Host "::error title=Compiler::$_"} else {Write-Host $_} }
           if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
-          .\AgentBridge.exe --self-test
+          .\WSLLauncher.exe --self-test
           if ($LASTEXITCODE -ne 0) {throw 'Invalid project path handling'}
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: windows
-          path: AgentBridge.exe
+          path: |
+            AgentBridge-Windows-x64.zip
+            WSLLauncher.exe
           if-no-files-found: error

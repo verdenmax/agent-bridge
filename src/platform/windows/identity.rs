@@ -48,9 +48,9 @@ unsafe fn sid_text(sid: PSID) -> Result<String> {
         while *ptr.add(n) != 0 {
             n += 1;
         }
-        Ok(OsString::from_wide(std::slice::from_raw_parts(ptr, n))
+        OsString::from_wide(std::slice::from_raw_parts(ptr, n))
             .into_string()
-            .map_err(|_| anyhow::anyhow!("INVALID_SID"))?)
+            .map_err(|_| anyhow::anyhow!("INVALID_SID"))
     }
 }
 #[derive(PartialEq)]

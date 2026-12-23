@@ -93,9 +93,9 @@ AG01 对应协议和版本，AG02 检查新建、显式恢复和重复恢复返�
 
 ## 桌面平台与发布
 
-[分平台构建](../.github/workflows/packages.yml) 在两种 Linux 架构运行主机测试，并用[启动测试](../tests/launch.py)检查 Linux 与 WSL 内部脚本在复杂路径下的行为。Mac 在 Apple Silicon 编译并检查通用二进制，运行主机、Codex 和 Claude Code 默认终端场景。工具、中断和升级组合另由 Linux 完整工作流验证。Intel Mac 只做交叉编译和架构检查。Windows 检查启动器输入。WSL 内使用同一套 Linux 二进制，仍需真实 Windows 的 WSL 转发和交互验收。
+[分平台构建](../.github/workflows/packages.yml) 在两种 Linux 架构运行主机测试，并用[启动测试](../tests/launch.py)检查 Linux 与 WSL 内部脚本在复杂路径下的行为。Mac 在 Apple Silicon 编译并检查通用二进制，运行主机、Codex 和 Claude Code 默认终端场景。工具、中断和升级组合另由 Linux 完整工作流验证。Intel Mac 只做交叉编译和架构检查。Windows x64 在 Windows Server 2025 原生编译并运行 Rust 测试。[解压测试包](../packaging/windows/build.ps1)后，[端到端准入](../tests/windows_native.py)用私有测试目录验证本地 IPC、网页授权、中文路径与文件边界、跨进程直连、真实 Windows Codex 和模拟模型的一轮对话、撤权与重启持久化。另检查 WSL 启动器输入。WSL 内使用同一套 Linux 二进制，仍需真实 Windows 的 WSL 转发和交互验收。
 
-[发布流程](../.github/workflows/release.yml) 仅接受 v开头的三段版本号和 -beta.序号。先将代码合入 main，再为完全相同的提交创建标签。三个工作流必须已经成功。使用 GitHub Actions 的产物下载，不从开发目录拿临时二进制。[组装脚本](../packaging/assemble.sh) 将 Linux 包内的服务原样放入 Windows 压缩包，生成各安装包校验值。发布作业通过[签名步骤](../ci/sign_android.sh)替换测试签名，同时核对版本、包名、载荷和对齐。CI 用一次性密钥执行[正反测试](../ci/test_sign_android.sh)，与发布密钥隔离。更新平台范围时同步[发布说明](releases/desktop.md)。
+[发布流程](../.github/workflows/release.yml) 仅接受 v开头的三段版本号和 -beta.序号。先将代码合入 main，再为完全相同的提交创建标签。三个工作流必须已经成功。使用 GitHub Actions 的产物下载，不从开发目录拿临时二进制。[组装脚本](../packaging/assemble.sh) 保留已测试的原生 Windows 压缩包，另将 Linux 包内的服务放入 WSL2 压缩包，生成各安装包校验值。发布作业通过[签名步骤](../ci/sign_android.sh)替换测试签名，同时核对版本、包名、载荷和对齐。CI 用一次性密钥执行[正反测试](../ci/test_sign_android.sh)，与发布密钥隔离。更新平台范围时同步[发布说明](releases/desktop.md)。
 
 ## 工作区回归
 
