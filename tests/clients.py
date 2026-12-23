@@ -71,6 +71,32 @@ async def protocol(b, link):
         await local("grant", error="DENIED")
         await local("shutdown", error="DENIED")
         assert (await local("about"))["network"] == "direct"
+        assert not await local("list")
+        await local("pair_start",error="BAD_SESSION")
+        await local("pair_start",workspace=True,session="invalid",error="BAD_SESSION")
+        phone=Phone()
+        q=await local("pair_start",workspace=True)
+        phone.target=decode(q)
+        token=phone.target.pop("token")
+        claim=await phone.call("pair_claim",token=token)
+        check=await local("pair_check",token=token)
+        assert check["code"]==claim["code"]
+        grant=dict(token=token,peer=check["peer"],write=False,interrupt=False,seconds=60)
+        await local("pair_confirm",**grant,workspace=True,session="other",error="MISMATCH")
+        await local("pair_confirm",**grant,error="BAD_GRANT")
+        await phone.call("library",error="DENIED")
+        await local("pair_confirm",**grant,workspace=True)
+        assert (await phone.call("pair_poll",token=token))["approved"]
+        assert not await phone.call("list")
+        assert (await phone.call("library"))["total"]==0
+        await phone.call("create",id="blocked",error="DENIED")
+        temp=(await local("new"))["session"]
+        row,=await phone.call("list")
+        assert row["workspace"] and row["session"]==temp and "send" not in row["actions"]
+        await phone.call("send",session=temp,text="NO",id="blocked",error="DENIED")
+        await local("revoke",peer=check["peer"])
+        await phone.call("list",error="DENIED")
+        await b.call("close",temp)
         key = (await local("new"))["session"]
         other = (await local("new"))["session"]
         phone = Phone()
@@ -121,7 +147,7 @@ async def protocol(b, link):
         await phone.call("history",session=key,error="DENIED")
         await b.call("close",key)
         await b.call("close",other)
-        print("PASS UI01 PAIR05 PAIR06 LIVE01 LIVE02 NET03")
+        print("PASS UI01 PAIR05 PAIR06 PAIR07 LIVE01 LIVE02 NET03")
 
 
 class Forward(asyncio.DatagramProtocol):

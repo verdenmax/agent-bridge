@@ -57,10 +57,8 @@ impl Host {
         for m in managed {
             out.push(m.info().await)
         }
-        if let Some(key) = &a.session
-            && !a.workspace
-        {
-            out.retain(|s| &s.session == key);
+        if !a.workspace {
+            out.retain(|s| a.session.as_ref() == Some(&s.session));
         }
         for item in &mut out {
             self.capabilities(item, a).await;
@@ -86,7 +84,7 @@ impl Host {
             item.actions.retain(|s| *s != "observe");
             item.actions.push(action);
         }
-        if a.session.is_some() {
+        if a.peer != LOCAL {
             item.actions.retain(|s| {
                 !matches!(*s, "cancel" | "claude_join")
                     && (!matches!(*s, "observe" | "detach") || a.decide)
@@ -178,7 +176,7 @@ impl Host {
                             row["pending_count"] = json!(n);
                         }
                     }
-                    if a.workspace && a.session.is_some() {
+                    if a.workspace && a.peer != LOCAL {
                         row["workspace"] = json!(true);
                         row["files"] = json!(a.files);
                     }
@@ -292,10 +290,14 @@ impl Host {
                     .parse::<iroh::EndpointId>()
                     .context("BAD_PEER")?
                     .to_string();
-                ensure!(
-                    self.list(&a).await?.iter().any(|v| v.session == *session),
-                    "STALE_BINDING"
-                );
+                if let Some(id) = session {
+                    ensure!(
+                        self.list(&a).await?.iter().any(|v| v.session == *id),
+                        "STALE_BINDING"
+                    );
+                } else {
+                    ensure!(*workspace, "BAD_GRANT");
+                }
                 self.db
                     .grant_access(
                         peer,

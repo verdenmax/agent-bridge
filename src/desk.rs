@@ -24,7 +24,7 @@ use uuid::Uuid;
 struct Ticket {
     token: String,
     expires: Instant,
-    session: String,
+    session: Option<String>,
     consumed: bool,
     approved: bool,
     claim: Option<(String, String)>,
@@ -32,7 +32,7 @@ struct Ticket {
 #[derive(Default, Clone)]
 pub struct Pairing(Arc<Mutex<Option<Ticket>>>);
 impl Pairing {
-    async fn issue(&self, session: String) -> String {
+    async fn issue(&self, session: Option<String>) -> String {
         let token = Uuid::new_v4().simple().to_string();
         *self.0.lock().await = Some(Ticket {
             token: token.clone(),
@@ -84,7 +84,12 @@ impl Pairing {
             }
             Some("pair_confirm") => {
                 let (peer, _) = t.claim.as_ref().context("NOT_CLAIMED")?;
-                ensure!(v["peer"] == *peer && v["session"] == t.session, "MISMATCH");
+                // No ambient workspace grants. The owner must opt in at both stages.
+                ensure!(
+                    v["peer"] == *peer && v["session"] == json!(t.session),
+                    "MISMATCH"
+                );
+                ensure!(t.session.is_some() || v["workspace"] == true, "BAD_GRANT");
                 let target = json!({"op":"grant","peer":peer,"session":t.session,
                     "persistent":v.get("persistent").cloned().unwrap_or(json!(false)), "files":v.get("files").cloned().unwrap_or(json!(false)),"workspace":v.get("workspace").cloned().unwrap_or(json!(false)), "decide":v.get("decide").cloned().unwrap_or(json!(false)), "write":v["write"],"interrupt":v["interrupt"],"seconds":v["seconds"]});
                 t.consumed = true;
@@ -110,8 +115,8 @@ struct Console {
 }
 fn manifest() -> Value {
     json!({
-        "actions":"","about":"","devices":"","pair_start":"session","pair_check":"token","pair_cancel":"token",
-        "pair_confirm":"token peer session write interrupt seconds [workspace decide files persistent]",
+        "actions":"","about":"","devices":"","pair_start":"session | workspace=true","pair_check":"token","pair_cancel":"token",
+        "pair_confirm":"token peer write interrupt seconds [session workspace decide files persistent]",
         "scope":"peer workspace [decide files]","revoke":"peer","list":"","catalog":"",
         "configure":"harness [model effort]","create":"id [harness model effort fork]",
         "new":"[resume]","close":"session","library":"[project query offset]","transcript":"session [before]",
@@ -163,18 +168,24 @@ impl Actions {
             Some("devices") => return self.host.db.devices().await,
             Some("pair_start") => {
                 let ep = self.endpoint.as_ref().context("NETWORK_DISABLED")?;
-                let session = v["session"].as_str().context("BAD_SESSION")?;
-                let rows = self.host.handle(LOCAL, Op::List).await?;
-                ensure!(
-                    rows.as_array()
-                        .is_some_and(|rows| rows.iter().any(|r| r["session"] == session)),
-                    "STALE_BINDING"
-                );
+                let session = match (v.get("session"), v.get("workspace")) {
+                    (Some(Value::String(id)), None) => {
+                        let rows = self.host.handle(LOCAL, Op::List).await?;
+                        ensure!(
+                            rows.as_array()
+                                .is_some_and(|rows| rows.iter().any(|r| r["session"] == *id)),
+                            "STALE_BINDING"
+                        );
+                        Some(id.clone())
+                    }
+                    (None, Some(Value::Bool(true))) => None,
+                    _ => bail!("BAD_SESSION"),
+                };
                 let to = match self.forward {
                     Some(addr) => iroh::EndpointAddr::new(ep.id()).with_ip_addr(addr),
                     None => ep.addr(),
                 };
-                let token = self.pairing.issue(session.into()).await;
+                let token = self.pairing.issue(session).await;
                 let ticket = json!({"v":1,"to":to,"relay":self.relay,"token":token});
                 let qr = QrCode::new(serde_json::to_vec(&ticket)?)?;
                 let bits: String = qr

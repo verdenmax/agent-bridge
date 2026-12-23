@@ -422,7 +422,7 @@ async fn persistent_device_requires_explicit_opt_in_and_can_be_revoked() {
         ..Default::default()
     };
     store
-        .grant_access("p".into(), "codex-s".into(), true, false, 3600, flags)
+        .grant_access("p".into(), Some("codex-s".into()), true, false, 3600, flags)
         .await
         .unwrap();
     drop(store);
@@ -434,4 +434,40 @@ async fn persistent_device_requires_explicit_opt_in_and_can_be_revoked() {
     assert!(a.decide && !a.workspace && !a.interrupt && !a.files);
     store.revoke("p".into()).await.unwrap();
     assert!(store.check(&a).await.is_err());
+}
+
+#[tokio::test]
+async fn workspace_pairing_has_no_implicit_session_or_cross_project_fallback() {
+    let temp = tempdir().unwrap();
+    let path = temp.path().join("store.db");
+    let db = Store::open(&path).unwrap().for_project(temp.path());
+    assert!(
+        db.grant_access("p".into(), None, false, false, 90, Default::default())
+            .await
+            .is_err()
+    );
+    db.grant_access(
+        "p".into(),
+        None,
+        false,
+        false,
+        90,
+        crate::store::GrantOptions {
+            workspace: true,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let a = db.access("p").await.unwrap();
+    assert!(a.workspace && a.session.is_none() && !a.permits(&send("s", "m", "test")));
+    assert!(db.scope("p".into(), false, false, false).await.is_err());
+    let other = Store::open(&path)
+        .unwrap()
+        .for_project(&temp.path().join("other"));
+    assert!(other.access("p").await.is_err());
+    assert!(other.scope("p".into(), true, false, false).await.is_err());
+    assert_eq!(other.devices().await.unwrap(), json!([]));
+    db.revoke("p".into()).await.unwrap();
+    assert!(db.check(&a).await.is_err());
 }

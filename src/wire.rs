@@ -236,7 +236,9 @@ pub enum Op {
         #[serde(default)]
         #[arg(long)]
         files: bool,
-        session: String,
+        /// Omit only for a workspace grant with no single-session fallback.
+        #[arg(required_unless_present = "workspace")]
+        session: Option<String>,
         #[arg(long)]
         write: bool,
         /// Also allow interruption of a specific turn. Off even for existing writers.

@@ -50,7 +50,10 @@ impl Access {
         if self.peer == LOCAL {
             return true;
         }
-        let target = self.workspace || op.target() == self.session.as_deref();
+        let target = self.workspace
+            || op
+                .target()
+                .is_some_and(|id| Some(id) == self.session.as_deref());
         match op {
             Op::List | Op::Status { .. } | Op::Catalog => true,
             Op::Alerts { .. } => self.write && self.decide,
@@ -156,8 +159,9 @@ impl Store {
         self.db(move |db| {
             ensure!(
                 db.execute(
-                    "UPDATE grants SET workspace=?,decide=?,can_files=?,rev=? WHERE peer=? AND until_ts>? AND (writable=1 OR ?=0)",
-                    params![scope,decide,files, Uuid::new_v4().to_string(), peer, now(),decide]
+                    "UPDATE grants SET workspace=?,decide=?,can_files=?,rev=? WHERE peer=? AND until_ts>? AND (writable=1 OR ?=0)
+                    AND (session<>'' OR (workspace=? AND workspace<>''))",
+                    params![scope,decide,files, Uuid::new_v4().to_string(), peer, now(),decide,scope]
                 )? == 1,
                 "DENIED"
             );
@@ -183,7 +187,7 @@ impl Store {
     ) -> Result<Value> {
         self.grant_access(
             peer,
-            session,
+            Some(session),
             write,
             interrupt,
             seconds,
@@ -194,7 +198,7 @@ impl Store {
     pub async fn grant_access(
         &self,
         peer: String,
-        session: String,
+        session: Option<String>,
         write: bool,
         interrupt: bool,
         seconds: u64,
@@ -205,6 +209,10 @@ impl Store {
             persistent,
         }: GrantOptions,
     ) -> Result<Value> {
+        ensure!(
+            session.as_ref().map_or(workspace, |s| !s.is_empty()),
+            "BAD_GRANT"
+        );
         ensure!((!files || workspace) && (!decide || write), "BAD_GRANT");
         let scope = if workspace {
             self.1.clone()
@@ -215,9 +223,10 @@ impl Store {
         ensure!((1..=86400).contains(&seconds) && peer != LOCAL, "BAD_GRANT");
         self.db(move |db| {
             let end = if persistent { UNTIL_REVOKED } else { now() + seconds as i64 };
+            // Keep existing NOT NULL databases compatible. Only storage encodes None as ''.
             db.execute(
                 "INSERT OR REPLACE INTO grants(peer,session,writable,until_ts,rev,can_interrupt,workspace,decide,can_files) VALUES(?,?,?,?,?,?,?,?,?)",
-                params![peer, session, write, end, Uuid::new_v4().to_string(), interrupt,scope,decide,files],
+                params![peer, session.as_deref().unwrap_or_default(), write, end, Uuid::new_v4().to_string(), interrupt,scope,decide,files],
             )?;
             Ok(json!({"expires":(!persistent).then_some(end),"persistent":persistent,"session":session,"write":write,"interrupt":interrupt}))
         })
@@ -227,9 +236,9 @@ impl Store {
     pub async fn devices(&self) -> Result<Value> {
         let project = self.1.clone();
         self.db(move |db| {
-            let mut q = db.prepare("SELECT peer,session,writable,can_interrupt,until_ts,workspace,decide,can_files FROM grants WHERE until_ts>? ORDER BY until_ts DESC")?;
-            let rows = q.query_map([now()], |r| { let expiry=r.get::<_,i64>(4)?; Ok(json!({
-                "peer": r.get::<_,String>(0)?, "session": r.get::<_,String>(1)?,
+            let mut q = db.prepare("SELECT peer,NULLIF(session,''),writable,can_interrupt,until_ts,workspace,decide,can_files FROM grants WHERE until_ts>? AND (session<>'' OR workspace=?) ORDER BY until_ts DESC")?;
+            let rows = q.query_map(params![now(),project], |r| { let expiry=r.get::<_,i64>(4)?; Ok(json!({
+                "peer": r.get::<_,String>(0)?, "session": r.get::<_,Option<String>>(1)?,
                 "write": r.get::<_,bool>(2)?, "interrupt": r.get::<_,bool>(3)?,
                 "expires": (expiry!=UNTIL_REVOKED).then_some(expiry), "persistent":expiry==UNTIL_REVOKED, "workspace": r.get::<_,String>(5)?==project, "decide":r.get::<_,bool>(6)?, "files":r.get::<_,bool>(7)?
             }))})?.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -250,12 +259,12 @@ impl Store {
         let project = self.1.clone();
         self.db(move |db| {
             db.query_row(
-                "SELECT session,writable,rev,can_interrupt,workspace,decide,can_files FROM grants WHERE peer=? AND until_ts>?",
-                params![peer, now()],
+                "SELECT NULLIF(session,''),writable,rev,can_interrupt,workspace,decide,can_files FROM grants WHERE peer=? AND until_ts>? AND (session<>'' OR workspace=?)",
+                params![peer, now(),project],
                 |r| {
                     Ok(Access {
                         peer: peer.clone(),
-                        session: Some(r.get(0)?),
+                        session: r.get(0)?,
                         write: r.get(1)?,
                         revision: r.get(2)?,decide:r.get(5)?,files:r.get(6)?,
                         interrupt: r.get(3)?,
@@ -322,7 +331,7 @@ impl Store {
                 return Ok(None);
             };
             ensure!(
-                a.workspace || a.session.as_ref().is_none_or(|s| s == &session),
+                a.workspace || a.session.as_ref() == Some(&session),
                 "DENIED"
             );
             ensure!(hash.is_none_or(|h| h == stored), "ID_CONFLICT");

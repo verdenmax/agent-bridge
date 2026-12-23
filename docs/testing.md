@@ -34,11 +34,13 @@ python3 ci/admission.py --report /tmp/agent-bridge-result.json
 
 如已将主分支的 ci/cases.txt 导出到单独文件，传 `--base 文件名` 可核对未删除任何旧检查。旧版基线允许缺少新套件，当前基线仍须列齐全部套件。旧套件或旧 ID 丢失时阻断。工作流在任务摘要列出每个套件通过的检查点。文档检查还核对下表中的套件清单和数量。测试输出以检查点计数，共用一次进程的多个断言并非互相独立的实验。程序会拒绝空集合、重名、漏项、被忽略的 Rust 测试、优化掉 Python 断言和非零退出。CI 每个 PR、合并队列、main 推送以及手动触发均执行。托管仓库仍须将 desktop-admission 设为分支必需检查并保护工作流本身。
 
+PAIR07 在空项目用真实移动核心申请工作区，验证错配、漏勾、只读、创建后可见、越权拒绝与撤销。Rust 同时检验跨项目隔离和禁止无目标降权。
+
 ## 当前覆盖
 
 | 套件 | 检查点 | 证据来源 |
 |---|---:|---|
-| rust | 24 | 真实解析器、授权、SQLite、命令竞态、进程身份、视图、工具关联 |
+| rust | 25 | 真实解析器、授权、SQLite、命令竞态、进程身份、视图、工具关联 |
 | host | 27 | 生产二进制、真实本机 Iroh 两端、ACP 子进程夹具、重启和伪造字段拒绝 |
 | agy-shared | 3 | 真 CLI 空目录、无服务器及认证拒绝。正向参数与交互终端使用替身 |
 | agy | 2 | 真 agy ACP 握手、无凭据时创建会话被拒 |
@@ -47,10 +49,10 @@ python3 ci/admission.py --report /tmp/agent-bridge-result.json
 | claude、claude-tool、claude-refuse、claude-legacy、claude-redirect、claude-native | 17 | 原版终端、真实收件箱、模拟 Messages、回显 MCP、拒收和旧版 |
 | claude-sdk | 2 | 真实 SDK 恢复历史、两个进程独立切模型与中断、原草稿保留 |
 | claude-background、claude-migrate | 6 | 后台会话与两个真实 attach 终端、原生迁移、Iroh 写入及隔离 |
-| clients | 7 | 真实手机通信库和主机、二维码、专用 UDP 转发、越权、撤权与活动订阅 |
+| clients | 8 | 真实手机通信库和主机、二维码、专用 UDP 转发、越权、撤权与活动订阅 |
 | screens | 12 | Chromium 双视窗、确认、发言和工具、切模型、重新连接、中断与撤权 |
 | phone-cli | 1 | 真实 Claude 前台、独立手机端密钥、扫码、协作收件、断开与原有草稿 |
-| 合计 | 141 | 另外执行类型检查、格式、Clippy 与文档完整性检查 |
+| 合计 | 143 | 另外执行类型检查、格式、Clippy 与文档完整性检查 |
 
 AG09 至 AG11 单独运行 `python3 tests/shared.py`，见[共享终端验证边界](components/antigravity.md)。
 
