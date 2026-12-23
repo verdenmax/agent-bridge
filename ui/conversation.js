@@ -238,7 +238,7 @@ async function loadEarlier(){
     state.top=scroll.scrollTop;
   }catch(err){
     if(pages!==state)return;
-    if(mobile&&err.message==="DENIED"){landing("当前授权已失效，请重新配对。");return;}
+    if(mobile&&err.message==="DENIED")await recheckGrant();
     state.failed=true;
   }finally{
     state.busy=false;
@@ -324,10 +324,10 @@ function toolCard(event,open,origin){
   for(const [key,label] of [["input","输入"],["output","输出"],["meta","执行信息"]]){
     if(event[key])box.append(el("small",label),el("pre",event[key]));
   }
-  if(event.truncated)box.append(el("small","长内容已折叠。可查看完整记录。"));
+  if(event.truncated)box.append(el("small","预览已截断。"));
   if(event.record){
     const session=origin?.session||current.session,before=origin?origin.before:event.pageEnd;
-    box.append(button("查看完整记录","quiet",()=>toolRecord(session,before,event.id,false)));
+    box.append(button("查看工具记录","quiet",()=>toolRecord(session,before,event.id,false)));
   }else if(!event.input&&!event.output&&!event.meta)box.append(el("small","当前授权或引擎未提供详情。"));
   return box;
 }
@@ -348,6 +348,6 @@ async function toolRecord(session,before,call,raw){
     modal("确认查看原始数据",el("p","可能含密钥、文件内容和个人信息。请确认周围环境安全。"),button("仅本次查看","primary wide",()=>toolRecord(session,before,call,true)));
   });
   more.hidden=true;actions.append(more,toggle);
-  modal(raw?"原始工具记录":"工具记录",el("p",raw?"完整引擎数据":"已遮挡部分敏感字段。命令输出仍可能包含隐私。"),content,actions);
+  modal(raw?"原始工具记录":"工具记录",el("p",raw?"当前页的原始记录，可能包含敏感内容":"已遮挡部分敏感字段。命令输出仍可能包含隐私。"),content,actions);
   await load();
 }

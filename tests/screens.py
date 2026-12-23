@@ -75,29 +75,36 @@ async def screens(b, link):
         async def check_composer(page):
             # Exercise the same capability transition as an externally steered Codex turn.
             positions=await page.evaluate("""()=>{
-              const original=[current,snapshot,liveSettings,$("text").value];
+              const original=[current,snapshot,liveSettings,$("text").value,$("model").value,$("reviewer").value];
+              const pending=new Option("Next","next-model");
+              const prior=attempts.get(current.session);
               const sample=()=>{
                 controls();
                 const b=$("modelPicker"),r=b.getBoundingClientRect();
-                return [r.x,r.width,b.textContent,b.hidden,$("stop").hidden,$("send").hidden];
+                return [r.x,r.y,r.width,b.textContent,b.hidden,$("policy").title,$("stop").hidden,$("send").hidden];
               };
-              current={...current,actions:["history","steer","interrupt","reviewer","upload","send_with_model"]};
+              current={...current,state:"idle",actions:["history","send","reviewer","upload","send_with_model"]};
               liveSettings={model:"gpt-5.5",effort:"high",reviewer:"user",approval_policy:"never"};
               snapshot={...snapshot,active_turn:null};
               $("text").value="";
               const idle=sample();
+              // A different device starts a turn before we send our overrides.
+              $("model").add(pending);$("model").value=pending.value;$("reviewer").value="auto_review";
               snapshot.active_turn="append";
-              current.actions=current.actions.filter(a=>a!=="send_with_model");
+              current.actions=["history","steer","interrupt","reviewer","upload"];
               const busy=sample();
               $("text").value="继续";
+              attempts.set(current.session,{message:"正在提交…"});
               liveOptions({parts:[]});
               const typing=sample();
-              [current,snapshot,liveSettings,$("text").value]=original;
+              pending.remove();
+              if(prior)attempts.set(current.session,prior);else attempts.delete(current.session);
+              [current,snapshot,liveSettings,$("text").value,$("model").value,$("reviewer").value]=original;
               controls();return [idle,busy,typing];
             }""")
             idle,busy,typing=positions
-            assert idle[:4]==busy[:4]==typing[:4] and not idle[3] and idle[1]>0,positions
-            assert busy[4:]==[False,True] and typing[4:]==[False,False],positions
+            assert idle[:6]==busy[:6]==typing[:6] and not idle[4] and idle[2]>0,positions
+            assert busy[6:]==[False,True] and typing[6:]==[False,False],positions
         await capture(pc,"empty-session")
         bar=pc.locator("#splitter")
         x=int(await bar.get_attribute("aria-valuenow"))
@@ -169,15 +176,24 @@ async def screens(b, link):
         await links.first.click()
         await expect(pc.locator("#text")).to_have_value("继续原会话")
         assert not await b.call("list")
-        # Intercept only the final engine call. The binding is resolved by the real host.
-        sent=[]
+        # Drop a real create receipt. A status lookup must not send the draft.
+        sent,bind,queried=[],[],[]
         async def observe_send(route):
             req=route.request.post_data_json
+            if req["op"]=="create" and not bind:
+                bind.append(req["id"])
+                await route.fetch()
+                return await route.abort()
+            if req["op"]=="status": queried.append(req["id"])
             if req["op"]=="send":
                 sent.append(req)
                 await route.fulfill(json={"ok":True,"data":{"state":"rejected","detail":"BUSY"}})
             else: await route.continue_()
         await pc.route("**/rpc",observe_send)
+        await pc.locator("#send").click()
+        await pc.locator("#receipt").get_by_text("查询状态").click()
+        await expect(pc.locator("#receipt")).to_contain_text("消息尚未发送")
+        assert queried==bind and not sent
         await pc.locator("#send").click()
         await expect(pc.locator("#receipt")).to_contain_text("当前会话正在处理")
         await pc.unroute("**/rpc",observe_send)
@@ -203,10 +219,27 @@ async def screens(b, link):
         await pc.locator("#harness").select_option("antigravity")
         assert not await pc.locator("#taskModel").input_value()
         assert not await pc.locator("#taskEffort").input_value()
-        await pc.locator("#startTask").click()
-        await expect(pc.locator("#modal")).not_to_be_visible(timeout=12000)
-        await pc.locator("#text").wait_for()
-        await expect(pc.locator("#text")).to_be_enabled(timeout=12000)
+        prompt="请检查本次变更，确认测试结果。"
+        draft="留给下一轮的草稿"
+        await pc.locator("#prompt").fill(prompt)
+        # Let watch arrive before any competing history read. Once editable,
+        # the composer belongs to the next draft, never to the create action.
+        edited=asyncio.Event()
+        async def delay_history(route):
+            if route.request.post_data_json["op"]=="history": await edited.wait()
+            await route.continue_()
+        await pc.route("**/rpc",delay_history)
+        try:
+            await pc.locator("#startTask").click()
+            await expect(pc.locator("#modal")).not_to_be_visible(timeout=12000)
+            await pc.locator("#text").fill(draft)
+        finally:
+            edited.set()
+        await pc.get_by_text("used a",exact=True).wait_for()
+        await pc.unroute("**/rpc",delay_history)
+        await expect(pc.locator("#messages .me .bubble")).to_have_text([prompt])
+        await expect(pc.locator("#text")).to_have_value(draft)
+        await pc.locator("#text").fill("")
         key=(await b.call("list"))[0]["session"]
         await pc.evaluate("""()=>{
           const events=["a","b","c"].map((id,i)=>({kind:"tool",id,name:"commandExecution",input:JSON.stringify({command:"git status "+id}),output:"result "+i,status:i===2?"running":"done"}));
@@ -221,9 +254,6 @@ async def screens(b, link):
         await expect(pc.locator("#messages .steps[open] .record")).to_have_count(3)
         await capture(pc,"tools-expanded")
         await pc.evaluate("draw(snapshot)")
-        await pc.locator("#text").fill("请检查本次变更，确认测试结果。")
-        await pc.locator("#send").click()
-        await pc.get_by_text("used a",exact=True).wait_for()
         # Global pairing must ignore the selected live session and still require an owner decision.
         await pc.locator("#settings").click()
         await pc.locator("#pairComputer").click()
@@ -293,6 +323,8 @@ async def screens(b, link):
         device,=await pc.evaluate("rpc('devices')")
         assert device["persistent"] and device["expires"] is None
         await app.locator("#disconnect").click()
+        await app.get_by_text("开启后台审批提醒",exact=True).wait_for()
+        await expect(app.get_by_text("切换为仅 P2P 直连",exact=True)).to_have_count(0)
         await app.get_by_text("开启后台审批提醒",exact=True).click()
         await expect(app.locator("#modal")).not_to_be_visible()
         assert store.get("enabled")
@@ -325,7 +357,7 @@ async def screens(b, link):
         await device_ui.tools(capture)
         await app.locator("#messages .activity").first.click()
         await capture(app,"tool")
-        await app.get_by_text("查看完整记录",exact=True).first.click()
+        await app.get_by_text("查看工具记录",exact=True).first.click()
         await expect(app.locator(".source")).to_contain_text("tool_call")
         assert "PRIVATE" not in await app.locator(".source").inner_text()
         await app.locator("#close").click()
@@ -333,6 +365,22 @@ async def screens(b, link):
         await pc.locator("#send").click()
         await app.get_by_text("Read project",exact=True).wait_for()
         await capture(app,"decision")
+        # A lost desktop approval cannot be retried as a fresh command. The
+        # still-pending request is answered once over the real phone transport.
+        decisions=[]
+        async def offline_approval(route):
+            req=route.request.post_data_json
+            if req["op"] in ("resolve","status"): decisions.append((req["op"],req["id"]))
+            if req["op"]=="resolve": return await route.abort()
+            await route.continue_()
+        await pc.route("**/rpc",offline_approval)
+        allow=pc.get_by_text("允许本次",exact=True)
+        await allow.click()
+        await pc.locator("#decisions").get_by_text("查询状态").click()
+        await expect(pc.locator("#decisions")).to_contain_text("未查到该命令")
+        await expect(allow).to_be_disabled()
+        assert decisions==[("resolve",decisions[0][1]),("status",decisions[0][1])]
+        await pc.unroute("**/rpc",offline_approval)
         await app.get_by_text("允许本次",exact=True).click()
         await pc.get_by_text("allowed once",exact=True).wait_for()
         await app.locator("#switcher").click()
@@ -377,6 +425,22 @@ async def screens(b, link):
         await capture(app,"approval-options")
         await app.keyboard.press("Escape")
         await app.emulate_media(color_scheme="light")
+        # The history view has no live capabilities of its own. Reconcile
+        # independent file and approval revocation while the preview is open.
+        await app.locator("#attach").click()
+        await app.get_by_text("浏览项目文件",exact=True).click()
+        await app.get_by_text("plan.md",exact=True).click()
+        await expect(app.locator(".filePreview")).to_be_visible()
+        async def change_scope(enabled):
+            await pc.evaluate("grant=>rpc('scope',grant)",dict(peer=device["peer"],workspace=True,files=enabled,decide=enabled))
+        await change_scope(False)
+        await expect(app.locator("#modal")).not_to_be_visible()
+        await expect(app.locator(".filePreview")).to_have_count(0)
+        await app.locator("#policy").click()
+        await expect(app.locator("#choicePanel")).to_contain_text("按需请求")
+        await expect(app.locator("#choicePanel [role=radio]")).to_have_count(0)
+        await app.keyboard.press("Escape")
+        await change_scope(True)
         await app.locator("#switcher").click()
         await app.locator("#projectFilter").select_option("/example/second")
         await expect(app.locator(".results .log")).to_have_count(1)
@@ -518,6 +582,12 @@ async def screens(b, link):
         await expect(pc.locator("#roster .entry").first).not_to_be_in_viewport()
         with active_file.open("a") as f:
             f.write(event("event_msg",type="task_complete",turn_id="native"))
+        # A completed watch takes precedence even while the account index is stale.
+        await pc.evaluate("async()=>{nextActivity=Date.now()+16000;await refreshDesktop()}")
+        await expect(active).to_have_count(0)
+        selected=pc.locator("#recent .log.selected")
+        await expect(selected).to_contain_text("分析输入记录")
+        await expect(selected.get_by_role("img",name="正在执行")).to_have_count(0)
         await b.call("create","--resume","log-missing","--id","index-stop")
         await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
         await expect(active).to_have_count(0)

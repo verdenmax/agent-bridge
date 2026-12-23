@@ -144,10 +144,10 @@ const phone=(()=>{
       if(extraInput)meta.append(el("pre",extraInput));
       parts.push(meta);
     }
-    if(e.truncated)parts.push(el("p",e.record?"当前内容已截断，请打开完整记录。":"当前内容已截断。"));
+    if(e.truncated)parts.push(el("p","预览已截断。"));
     if(e.record){
       const session=current.session,before=e.pageEnd;
-      parts.push(button("查看完整记录","border wide",()=>toolRecord(session,before,e.id,false)));
+      parts.push(button("查看工具记录","border wide",()=>toolRecord(session,before,e.id,false)));
     }else if(!box.childElementCount)parts.push(el("p","没有可查看的详情。请检查电脑端工作区权限。"));
     modal(view.title,...parts);$("modal").classList.add("toolSheet");
   }

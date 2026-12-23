@@ -170,7 +170,8 @@ const pickers=(()=>{
       const cmd=flags.subscribe;
       items.push(row(cmd==="observe"?"接收审批与提问":"停止接收审批",null,()=>{close();subscribe(cmd);}));
     }else if(flags.receiving)items.push(el("p","已接收审批，由发起端管理。"));
-    items.push(el("p",mode.value?"下次发送时生效，可能影响电脑端后续轮次。":mode.options[0].text));
+    if(flags.edit&&mode.value)items.push(el("p","下次发送时生效，可能影响电脑端后续轮次。"));
+    items.push(el("p",mode.options[0].text));
     draw("审批方式",items);
   }
   function actions(trigger,groups,allowed,title="会话操作",previous=null){
