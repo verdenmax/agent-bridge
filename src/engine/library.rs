@@ -2,7 +2,7 @@
 //! Files are discovered by the host. A caller can never supply a path to open.
 use super::*;
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, HashSet},
     fs::{self, File},
     io::{BufRead, BufReader, Read, Seek, SeekFrom},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
@@ -39,6 +39,9 @@ fn recent(stamp: u64) -> bool {
         .is_some_and(|age| age < 120_000)
 }
 impl Entry {
+    fn pin_key(&self) -> String {
+        pin_key(&self.project, &binding("ref", self.engine, &self.native))
+    }
     fn desktop_running(&self) -> bool {
         self.desktop_started && recent(self.stamp)
     }
@@ -412,6 +415,11 @@ impl Index {
 type CachedIndex = Option<(Instant, Arc<Index>)>;
 #[derive(Clone, Default)]
 pub struct Library(Arc<Mutex<CachedIndex>>);
+#[derive(Default)]
+pub struct Pins {
+    pub identities: HashSet<String>,
+    pub writable: bool,
+}
 impl Library {
     async fn entries(&self, cfg: &Config, refresh: bool) -> Result<Arc<Entries>> {
         let mut slot = self.0.lock().await;
@@ -498,10 +506,10 @@ impl Library {
         cfg: &Config,
         key: &str,
         engine: &str,
-        managed_ref: Option<&str>,
+        source_ref: Option<&str>,
     ) -> Result<Origin> {
         let source = self
-            .matching(cfg, Some("STALE_BINDING"), |e| match managed_ref {
+            .matching(cfg, Some("STALE_BINDING"), |e| match source_ref {
                 Some(reference) => {
                     e.engine == "codex" && binding("ref", e.engine, &e.native) == reference
                 }
@@ -574,6 +582,21 @@ impl Library {
         })
         .await?)
     }
+    pub async fn pin_identity(&self, cfg: &Config, key: &str, machine: bool) -> Result<String> {
+        let entries = self.entries(cfg, false).await?;
+        let row = entries
+            .values()
+            .find(|e| e.key == key)
+            .context("NO_HISTORY")?
+            .clone();
+        ensure!(machine || Path::new(&row.project) == cfg.project, "DENIED");
+        tokio::task::spawn_blocking(move || {
+            let fresh = verify_identity(&row)?;
+            ensure!(!fresh.subagent, "READ_ONLY");
+            Ok(fresh.pin_key())
+        })
+        .await?
+    }
     pub async fn projects(&self, cfg: &Config) -> Result<BTreeSet<PathBuf>> {
         Ok(self
             .entries(cfg, false)
@@ -589,6 +612,7 @@ impl Library {
         op: &Op,
         limit: Option<&Path>,
         machine: bool,
+        pins: Pins,
     ) -> Result<Value> {
         let data = self.entries(cfg, false).await?;
         let allowed = |e: &Entry| limit.is_none_or(|root| Path::new(&e.project) == root);
@@ -647,6 +671,13 @@ impl Library {
                         .then_with(|| b.stamp.cmp(&a.stamp))
                         .then_with(|| a.key.cmp(&b.key))
                 });
+                let pinned = |e: &Entry| {
+                    !pins.identities.is_empty() && pins.identities.contains(&e.pin_key())
+                };
+                // Stable partition across the whole result, before pagination.
+                if !pins.identities.is_empty() {
+                    selected.sort_by_cached_key(|e| !pinned(e));
+                }
                 let start = offset.unwrap_or_default().min(selected.len());
                 let describe = |e: &&Entry| {
                     let local = Path::new(&e.project) == cfg.project;
@@ -655,7 +686,7 @@ impl Library {
                         "thread_ref":binding("ref",e.engine,&e.native),"title":e.title,
                         "desktop_running":e.desktop_running(),"subagent":e.subagent,"updated":e.stamp,"state":"history","actions":["transcript"],
                         "can_fork":(e.engine=="codex" || !e.desktop_running()) && (machine||local) && valid && Path::new(&e.project).is_absolute(),"can_resume":valid && Path::new(&e.project).is_absolute(),
-                        "same_project":local})
+                        "pinned":pinned(e),"can_pin":pins.writable&&!e.subagent&&(machine||local),"same_project":local})
                 };
                 let page = selected
                     .iter()

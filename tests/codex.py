@@ -1,5 +1,6 @@
 from bridge import Bridge, stop_child
 import asyncio
+from contextlib import asynccontextmanager
 import ctypes
 import sys
 import fcntl
@@ -136,6 +137,35 @@ async def wait_for(predicate, seconds=8):
             await asyncio.sleep(0.05)
 
 
+@asynccontextmanager
+async def external_writer(env, project, thread):
+    """A second, idle Codex client owns the rollout outside the shared daemon."""
+    binary=os.environ[SERVER_ENV[SERVER]] if SERVER else shutil.which("codex")
+    proc=await asyncio.create_subprocess_exec(binary,"app-server","--listen","stdio://",
+        cwd=project,env=env,stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,limit=16<<20)
+    async def call(number,method,**params):
+        body={"method":method,"params":params}
+        if number: body["id"]=number
+        proc.stdin.write((json.dumps(body)+"\n").encode())
+        await proc.stdin.drain()
+        if number:
+            async with asyncio.timeout(10):
+                while True:
+                    event=json.loads(await proc.stdout.readline())
+                    if event.get("id")==number and "method" not in event:
+                        assert "result" in event,event.get("error")
+                        return event["result"]
+    try:
+        await call(1,"initialize",clientInfo={"name":"desktop_fixture","version":"1.0.0"})
+        await call(None,"initialized")
+        result=await call(2,"thread/resume",threadId=thread,cwd=str(project),excludeTurns=True)
+        assert result["thread"]["id"]==thread and result["thread"]["status"]["type"]=="idle"
+        yield
+    finally:
+        await stop_child(proc)
+
+
 async def interrupt_original(env, model, project, master, screen, tui):
     # PC started the turn before the bridge existed. Only the PC types into its terminal.
     async with Bridge(env, project, project.parent / "state", ("--network","direct")) as b:
@@ -240,7 +270,7 @@ async def exercise(env, model, project, master, screen, tui):
         os.write(master,b"\r")
         await b.until(key,lambda v:v.get("pending"))
         actions=next(r["actions"] for r in await remote("list") if r["session"]==key)
-        assert "receiving" in actions and "detach" not in actions
+        assert "receiving" in actions and "detach" not in actions and "fork" not in actions
         assert (await remote("control",key,"detach","--id","foreign-detach"))["detail"]=="DENIED"
         alerts=await remote("alerts")
         assert len(alerts["items"])==1 and "Pick a scope" not in str(alerts)
@@ -309,7 +339,12 @@ async def exercise(env, model, project, master, screen, tui):
         logs=await b.call("library","--project",str(project))
         assert logs["total"]>=2,logs
         original=next(row for row in logs["items"] if row["title"]=="PCFIRST")
-        fork=("create","--fork",original["session"],"--id","branch")
+        # A connected row replaces its log in the UI. Pins and forks must agree across both handles.
+        assert (await b.call("pin",key,"--pinned","true"))["pinned"]
+        assert next(r for r in await b.call("list") if r["session"]==key)["pinned"]
+        assert (await b.call("library"))["items"][0]["session"]==original["session"]
+        assert not (await b.call("pin",original["session"],"--pinned","false"))["pinned"]
+        fork=("create","--harness","codex","--fork",key,"--id","branch")
         branch=await b.call(*fork)
         clone=branch["session"]
         assert branch["thread_ref"]!=original["thread_ref"] and (await b.call(*fork))["session"]==clone
@@ -378,10 +413,7 @@ async def exercise(env, model, project, master, screen, tui):
         home=Path(env["CODEX_HOME"])
         rollout=next(f for f in (home/"sessions").rglob("*.jsonl") if "MOCKREPLY18" in f.read_text())
         native=json.loads(rollout.read_text().splitlines()[0])["payload"]["id"]
-        lockfile=home/"thread-writer-locks"/(native+".lock")
-        lockfile.parent.mkdir(exist_ok=True)
-        with lockfile.open("a") as lock:
-            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        async with external_writer(env,project,native):
             busy=next(r for r in await b.call("list") if r["session"]==resumed)
             assert busy["readonly_reason"]=="WRITER_BUSY" and "send" not in busy["actions"]
             assert (await b.call("create","--resume",prior["session"],"--id","held-link"))["detail"]=="WRITER_BUSY"

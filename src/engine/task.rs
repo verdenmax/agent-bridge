@@ -493,6 +493,17 @@ impl Task {
                 if let Some(who) = op.reviewer() {
                     settings["reviewer"] = json!(who);
                 }
+                if let Some(id) = &native {
+                    // A terminal could have opened this conversation since attachment.
+                    ensure!(
+                        attached(&self.cfg, self.engine, id).await?.is_none(),
+                        "STALE_BINDING"
+                    );
+                    ensure!(
+                        self.engine != "codex" || !codex::writer_busy(&self.cfg, id),
+                        "WRITER_BUSY"
+                    );
+                }
                 // A fork depends on its parent only until it gets an ID of its own.
                 let source = self
                     .origin
@@ -507,17 +518,6 @@ impl Task {
                     {
                         library.check_idle(&self.cfg, id).await?;
                     }
-                }
-                if let Some(id) = &native {
-                    // A terminal could have opened this conversation since attachment.
-                    ensure!(
-                        attached(&self.cfg, self.engine, id).await?.is_none(),
-                        "STALE_BINDING"
-                    );
-                    ensure!(
-                        self.engine != "codex" || !codex::writer_busy(&self.cfg, id),
-                        "WRITER_BUSY"
-                    );
                 }
                 let mut child = self
                     .command(native.as_deref(), &settings)

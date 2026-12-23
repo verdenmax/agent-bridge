@@ -23,6 +23,7 @@
 | `action` | 标准输入中的一个 JSON 对象 | 仅本机，走相同动作处理器，禁止 --to |
 | `quota` | harness | 只读账户额度，限本机或整机授权。参数为 codex、claude 或 antigravity。返回套餐、剩余窗口、重置时间、可用余额和来源，无法获取时明确标注 |
 | `catalog` | 可选 --scope-only | 查询授权范围。工作区默认还返回项目、默认设置和引擎选项。传 scope_only=true 可跳过项目扫描与模型查询 |
+| `pin` | session、pinned 布尔值 | 工作区写权限，设定或取消当前电脑的会话置顶。CLI 传 --pinned true 或 false，不会执行引擎命令。|
 | `configure` | harness，可选 model、effort | 需工作区写权限，保存当前授权范围的默认选项 |
 | `create` | id，project、harness、model、effort、fork 可选，或仅 id 和 resume | 需工作区写权限。fork 创建同项目分支，resume 接入或恢复原会话 |
 | `library` | project、query、sort、offset、parent 可选 | 需工作区，按目录筛选，全量排序后每页 60 条。sort 支持 recent、oldest、title、project |
@@ -58,6 +59,10 @@
 | `revoke` | peer | 本机使指定设备当前授权失效 |
 | `shutdown` | 无 | 仅本机关闭服务，原终端保留，受管子进程随服务退出 |
 
+## 置顶
+
+当 `list` 或 `library` 的行声明 `can_pin` 时，调用 `{"op":"pin","session":"log-…","pinned":true}`。取消时显式设为 false。操作返回最终 `pinned` 值。会话引用由主机解析，不能提交路径或把 thread_ref 当作授权目标。读写均限定在可见范围内。置顶修改主机偏好，不调用模型。
+
 ## 按需接续
 
 1. library 返回不透明的 log 引用、same_project 与 can_resume 初筛。thread_ref 仅供工作区关联运行项，禁止直接发言。
@@ -66,7 +71,7 @@
 
 Codex 的 transcript 和日志 watch 快照带 writer_busy，表示检测到写入锁。list 中相同 thread_ref 的现有可控终端仍可复用。独立写入遇到 WRITER_BUSY 时，保留草稿。重试只重读 list 和 transcript，释放后由用户再次发言。MISSING_HISTORY_BASE 表示继承的历史不可用。
 
-明确选择分支时调用 `{"op":"create","harness":"codex","project":"<原项目>","fork":"log-…","model":"","effort":"","id":"branch-1"}`。fork 也可传声明 fork 动作的受管 Codex 任务 ID。返回新绑定，需另行 send。用同一 ID 核对重复提交，结果未知先查 status。设备须具备相应工作区的写权限，单会话授权不能创建分支。
+明确选择分支时调用 `{"op":"create","harness":"codex","project":"<原项目>","fork":"log-…","model":"","effort":"","id":"branch-1"}`。fork 也可传声明 fork 动作的受管 Codex 任务 ID 或共享终端绑定 ID。返回新绑定，需另行 send。用同一 ID 核对重复提交，结果未知先查 status。设备须具备相应工作区的写权限，单会话授权不能创建分支。
 
 transcript 最新窗口及受管任务 history 的 engine_settings 可包含 model、effort、reviewer、approval_policy、sandbox、permission_mode。字段缺失或为 null 表示没有证据。stream 带有内容的帧在顶层提供 Codex 设置，优先于日志。模型目录可选 default_effort 表示该型号默认值。不得将展示值自动写回 send 或视为修改设备授权。
 

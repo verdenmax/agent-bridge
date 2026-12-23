@@ -297,7 +297,7 @@ impl Managed {
                 .iter()
                 .rev()
                 .find_map(|e| e["timestamp"].as_u64()),
-            thread_ref: None,
+            thread_ref: Some(binding("ref", "antigravity", &self.native)),
             session: self.key.clone(),
             engine: "antigravity",
             readonly_reason: None,

@@ -226,7 +226,7 @@ pub async fn list(cfg: &Config) -> Result<Vec<Info>> {
         let ops = if !c.certified || unavailable {
             vec!["history"]
         } else if busy {
-            vec!["history", "models", "steer", "interrupt", "observe"]
+            vec!["history", "models", "steer", "interrupt", "observe", "fork"]
         } else {
             vec![
                 "history",
@@ -236,6 +236,7 @@ pub async fn list(cfg: &Config) -> Result<Vec<Info>> {
                 "review",
                 "compact",
                 "rename",
+                "fork",
                 "observe",
             ]
         };

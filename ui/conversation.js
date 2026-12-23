@@ -113,37 +113,46 @@ function clockLabel(value,exact=false){
 // Render one row per native thread. Never use the display title as an identity,
 // and never use this display key as a dispatch target.
 const threadKey=r=>r.thread_ref?json([r.engine,r.project,r.thread_ref]):r.session;
+const actionable=r=>r.state!=="offline"&&(r.pending_count||
+  r.actions.some(a=>["send","send_peer","steer","interrupt","redirect","cancel"].includes(a)));
 function taskEntry(r){
   const b=el("button",null,"entry"+(current&&threadKey(r)===threadKey(current)?" selected":""));
-  const d=el("div"),title=taskTitle(r),desc=[r.readonly_reason==="WRITER_BUSY"?"其他应用占用":r.desktop_running?"运行中 · 仅查看":r.state==="offline"?"离线":r.pending_count?"待处理":"",folderName(r.project)||names[r.engine],clockLabel(taskTime(r))].filter(Boolean);
+  const d=el("div"),title=taskTitle(r),desc=[r.readonly_reason==="WRITER_BUSY"?"其他应用占用":r.desktop_running?"运行中 · 仅查看":r.state==="offline"?"离线":r.pending_count?"待处理":r.state!=="history"&&!actionable(r)?"仅查看":"",folderName(r.project)||names[r.engine],clockLabel(taskTime(r))].filter(Boolean);
   d.append(el("b",title),el("small",desc.join(" · ")));
   b.append(badge(r.engine),d);
+  if(r.pinned){
+    const mark=el("i",null,"pinMark");
+    mark.setAttribute("aria-label","已置顶");mark.append(icon("pin"));b.append(mark);
+  }
   taskActivity(b,r);
   b.title=[title,names[r.engine],r.project,clockLabel(taskTime(r),true)].filter(Boolean).join(" · ");
   b.dataset.session=r.session;
-  b.onclick=()=>{if(r.desktop_running)return archive(r);if($("modal").open)dismiss();select(r);};
+  b.onclick=()=>{if(r.state==="history")return archive(r);if($("modal").open)dismiss();select(r);};
   return b;
 }
 // Group running tasks in one place. Observed rows never enter the control roster.
 function topTasks(panel){
   const visible=panel?roster.filter(panel.matches):roster;
-  const observed=panel?.observed()||[];
+  const observed=panel?.observed()||[],pins=panel?.pins()||[];
   const rows=new Map();
-  const rank=r=>executing(r)?3:!r.desktop_running&&!idleTask(r)?2:r.desktop_running?1:0;
-  for(const r of [...visible,...observed]){
+  // A pin changes position only. It must never replace a usable binding or a live observation.
+  const rank=r=>executing(r)?4:r.state==="history"?(r.desktop_running?2:0):idleTask(r)?1:3;
+  for(const r of [...visible,...observed,...pins]){
     const key=threadKey(r),existing=rows.get(key);
     if(!existing||rank(r)>rank(existing))rows.set(key,r);
   }
-  const running=[],idle=[];
-  for(const r of rows.values())(executing(r)||r.desktop_running?running:idle).push(r);
-  return running.concat(idle);
+  const pinned=[],running=[],idle=[];
+  for(const r of rows.values())(r.pinned?pinned:executing(r)||r.desktop_running?running:idle).push(r);
+  return pinned.concat(running,idle);
 }
 function liveLabel(rows){
   if(!online)return rows.length?"连接中断":"";
-  const running=rows.filter(r=>executing(r)||r.desktop_running).length;
-  const offline=rows.filter(r=>r.state==="offline").length;
-  const connected=rows.filter(r=>!r.desktop_running&&r.state!=="offline"&&r.readonly_reason!=="WRITER_BUSY").length;
-  return [running?"正在执行 "+running:"",connected?"已连接 "+connected:"",offline?"离线 "+offline:""].filter(Boolean).join(" · ");
+  const live=rows.filter(r=>r.state!=="history"||r.desktop_running);
+  const running=live.filter(r=>executing(r)||r.desktop_running).length;
+  const offline=live.filter(r=>r.state==="offline").length;
+  const available=live.filter(actionable).length;
+  const viewOnly=live.length-offline-available;
+  return [running?"正在执行 "+running:"",available?"可操作 "+available:"",viewOnly?"仅查看 "+viewOnly:"",offline?"离线 "+offline:""].filter(Boolean).join(" · ");
 }
 function renderList(){
   if(drawer){
@@ -154,7 +163,7 @@ function renderList(){
   if(!sidebar)return;
   sidebar.highlight();
   const rows=topTasks(sidebar);
-  $("count").textContent=liveLabel(rows);$("count").hidden=!rows.length;
+  $("count").textContent=liveLabel(rows);$("count").hidden=!$("count").textContent;
   $("roster").replaceChildren(...rows.map(taskEntry));
 }
 function header(){

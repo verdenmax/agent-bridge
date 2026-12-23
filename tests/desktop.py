@@ -11,7 +11,7 @@ import tempfile
 async def workspace(b,root,session,other,peer,remote):
     # Exercise public owner, agent and paired phone transports using the same operations.
     actions=await b.call("actions")
-    assert all(op in actions for op in ["catalog","quota","create","resolve","pair_start","tool_detail","cancel"])
+    assert all(op in actions for op in ["catalog","pin","quota","create","resolve","pair_start","tool_detail","cancel"])
     assert not {"grant","shutdown","address"} & actions.keys()
     catalog=await b.call("action",stdin=b'{"op":"catalog"}')
     assert catalog["defaults"]["harness"]=="codex"
@@ -75,6 +75,13 @@ async def workspace(b,root,session,other,peer,remote):
     local=(await remote("library","--project",str(root),"--query","find"))["items"][0]
     foreign=(await remote("library","--project",str(elsewhere)))["items"][0]
     assert local["can_fork"] and not foreign["can_fork"]
+    await remote("pin",foreign["session"],"--pinned","true",error="DENIED")
+    assert await remote("pin",local["session"],"--pinned","true")=={"pinned":True}
+    assert await b.call("pin",local["session"],"--pinned","true")=={"pinned":True}
+    first=(await b.call("library","--sort","recent"))["items"][0]
+    assert first["session"]==local["session"] and first["pinned"]
+    assert await b.call("pin",local["session"],"--pinned","false")=={"pinned":False}
+    assert not any(r["pinned"] for r in (await remote("library"))["items"])
     assert (await remote("create","--harness","claude","--fork",foreign["session"],"--id","wrong-fork"))["detail"]=="STALE_BINDING"
     assert foreign["can_resume"] and not foreign["same_project"] and local["same_project"]
     assert [r["title"] for r in (await remote("library","--sort","title"))["items"]]==["Find me","Foreign"]

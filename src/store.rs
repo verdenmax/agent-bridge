@@ -86,7 +86,9 @@ impl Access {
             Op::Transcript { session, .. } => {
                 self.workspace || (target && !session.starts_with("log-"))
             }
-            Op::Create { .. } | Op::Configure { .. } => self.workspace && self.write,
+            Op::Pin { .. } | Op::Create { .. } | Op::Configure { .. } => {
+                self.workspace && self.write
+            }
             Op::History { .. } | Op::Watch { .. } | Op::Models { .. } => target,
             Op::Interrupt { .. } | Op::Redirect { .. } => self.write && self.interrupt && target,
             Op::Send { .. } | Op::Steer { .. } => {
@@ -152,12 +154,43 @@ impl Store {
                 )?;
             }
         }
-        db.execute_batch("CREATE TABLE IF NOT EXISTS preferences(project TEXT PRIMARY KEY, settings TEXT NOT NULL);")?;
+        db.execute_batch("CREATE TABLE IF NOT EXISTS pins(identity TEXT PRIMARY KEY);
+            CREATE TABLE IF NOT EXISTS preferences(project TEXT PRIMARY KEY, settings TEXT NOT NULL);")?;
         Ok(Self(Arc::new(Mutex::new(db)), "test".into()))
     }
     pub fn for_project(mut self, project: &Path) -> Self {
         self.1 = digest(project.as_os_str().as_encoded_bytes());
         self
+    }
+    fn check_workspace_write(tx: &Connection, a: &Access) -> Result<()> {
+        if a.peer != LOCAL {
+            ensure!(tx.query_row("SELECT EXISTS(SELECT 1 FROM grants WHERE peer=? AND rev=? AND (workspace<>'' OR scope_root<>'') AND writable=1 AND until_ts>?)", params![a.peer,a.revision,now()],|r|r.get::<_,bool>(0))?,"DENIED");
+        }
+        Ok(())
+    }
+    pub async fn pins(&self) -> Result<std::collections::HashSet<String>> {
+        self.db(|db| {
+            let mut query = db.prepare("SELECT identity FROM pins")?;
+            Ok(query
+                .query_map([], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?)
+        })
+        .await
+    }
+    pub async fn pin(&self, a: &Access, key: String, pinned: bool) -> Result<Value> {
+        let a = a.clone();
+        self.db(move |db| {
+            let tx = db.transaction()?;
+            Self::check_workspace_write(&tx, &a)?;
+            if pinned {
+                tx.execute("INSERT OR IGNORE INTO pins(identity) VALUES(?)", [key])?;
+            } else {
+                tx.execute("DELETE FROM pins WHERE identity=?", [key])?;
+            }
+            tx.commit()?;
+            Ok(json!({"pinned":pinned}))
+        })
+        .await
     }
     pub async fn preferences(&self, a: &Access, settings: Option<Value>) -> Result<Value> {
         let project = if a.machine() {
@@ -171,9 +204,7 @@ impl Store {
         self.db(move|db|{
             if let Some(value)=settings{
                 let tx=db.transaction()?;
-                if a.peer!=LOCAL{
-                    ensure!(tx.query_row("SELECT EXISTS(SELECT 1 FROM grants WHERE peer=? AND rev=? AND (workspace<>'' OR scope_root<>'') AND writable=1 AND until_ts>?)", params![a.peer,a.revision,now()],|r|r.get::<_,bool>(0))?,"DENIED");
-                }
+                Self::check_workspace_write(&tx,&a)?;
                 tx.execute("INSERT OR REPLACE INTO preferences VALUES(?,?)",params![project,value.to_string()])?;
                 tx.commit()?;
                 return Ok(value);

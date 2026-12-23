@@ -12,6 +12,7 @@ const paths = {
   settings:"M8 6h13M3 6h1M15 12h6M3 12h8M10 18h11M3 18h3M8 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0M15 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0M10 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0",
   code:"M7 7l-5 5 5 5m10-10 5 5-5 5M14 5l-4 14",
   globe:"M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12h20M12 2a15 15 0 0 0 0 20 15 15 0 0 0 0-20",
+  pin:"m15 3 6 6-4 1-4 5v4l-8-8h4l5-4 1-4ZM9 15l-6 6",
   rename:"M4 16L16 4l4 4L8 20H4zM13 7l4 4",fork:"M5 7h3q4 0 6 5t6 5m-4-4 4 4-4 4M5 17h3q4 0 6-5t6-5m-4-4 4 4-4 4",
   compact:"M4 4l6 6M4 10h6V4m10 16-6-6m6 0h-6v6",info:"M12 10v7m0-10v.1M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0",
   chevron:"M7 10l5 5 5-5",back:"M20 12H4m7-7-7 7 7 7",bell:"M5 10a7 7 0 0 1 14 0v5l2 3H3l2-3zM10 21h4",
@@ -336,7 +337,10 @@ function controls(){
   const lock=busy.has(current.session);
   $("writerNotice").hidden=!occupied;
   if(occupied){
-    $("writerMessage").textContent=rechecked===version?"仍被占用。请在原应用关闭此对话后重试。":"请在 Codex App 或其他客户端关闭此对话，释放后即可发送。";
+    const running=desktopBusy(current)||history&&snapshot.desktop_running;
+    $("writerTitle").textContent=running?"其他应用正在执行此对话":"其他应用仍占用此对话";
+    const state=running?"":rechecked===version?"仍被占用，未检测到执行。":"未检测到执行，写入权尚未释放。";
+    $("writerMessage").textContent=state+"请在 Codex App 或其他客户端关闭此对话后重试。";
     $("retryWriter").disabled=lock||checkingWriter===version;
     $("forkWriter").hidden=!canBranch(current);
     $("forkWriter").disabled=!ready||lock||checkingWriter===version||!!attempts.get(current.session)?.check;
@@ -344,7 +348,7 @@ function controls(){
   }else if(!writerBusy(current,snapshot))rechecked=null;
   $("reviewer").hidden=!has("reviewer")||active;
   $("reviewer").disabled=!ready||lock||!!blockedIssue;
-  $("attach").hidden=(!has("upload")&&!projectFiles()&&!waiting)||!!blockedIssue;
+  $("attach").hidden=(!has("upload")&&!projectFiles())||!!blockedIssue;
   $("attach").disabled=lock||!ready;
   const sendable=!waiting&&(history?!issue:has("send_peer")||(active?has("steer"):has("send")));
   const blocked=errors[current.readonly_reason]||(active||executing(current)?"当前轮次正在运行":"此会话为只读");
@@ -1228,6 +1232,10 @@ function historyPanel(search){
     return (!project.value||project.value===row.project)&&
       (!term||[row.engine,names[row.engine],row.session,taskTitle(row),row.project].join(" ").toLowerCase().includes(term));
   }
+  function pins(){
+    if(!atTop())return [];
+    return rows.filter(r=>r.pinned&&matches(r)).map(historyRow);
+  }
   function observed(){
     if(!atTop())return [];
     return activeRows.map(historyRow).filter(r=>r.desktop_running&&matches(r));
@@ -1245,11 +1253,11 @@ function historyPanel(search){
   function drawRows(){
     const nodes=[],live=new Map(roster.filter(r=>r.thread_ref).map(r=>[r.thread_ref,r]));
     for(const row of rows){
-
+      if(row.session===current?.session)current.pinned=!!row.pinned;
       if(row.thread_ref)namesByThread.set(row.thread_ref,{title:row.title,updated:row.updated});
     }
     if(compact){header();}
-    const promoted=new Set(atTop()?topTasks({observed,matches}).map(threadKey):[]);
+    const promoted=new Set(atTop()?topTasks({observed,matches,pins}).map(threadKey):[]);
     let previous="";
     for(const row of rows){
       const r=historyRow(row);
@@ -1307,7 +1315,7 @@ function historyPanel(search){
     }
     if(redraw||activeRows.length){drawRows();renderList();}
   }
-  return {root,load,highlight,search:searchChanged,redraw:drawRows,activity,observed,matches};
+  return {root,load,highlight,search:searchChanged,redraw:drawRows,activity,observed,matches,pins};
 }
 // Observe a selected Desktop log without attaching to its engine. A metadata
 // cursor avoids downloading the visible window until the source changes.
@@ -1446,7 +1454,8 @@ function resumeIssue(row,page,ignoreActivity=false){
   const live=connected(row);
   if(ignoreActivity&&live?.readonly_reason==="WRITER_BUSY")return "";
   if(live?.readonly_reason)return errors[live.readonly_reason]||"当前终端仅支持读取。";
-  if(live?.state==="active"&&!live.actions.includes("send_peer"))return "原会话正在运行，请等待本轮结束或在已连接列表追加指令。";
+  if(live?.state==="active"&&!live.actions.includes("send_peer"))return live.actions.includes("steer")?
+    "原会话正在运行，可从任务列表打开并追加指令。":"原会话正在运行，请等待本轮结束。";
   if(live&&!live.actions.some(a=>["send","send_peer","steer"].includes(a)))return "当前终端仅支持读取。";
   return "";
 }
@@ -1545,6 +1554,23 @@ function decisions(items){
 function flash(text){
   const tip=el("div",text,"toast");tip.setAttribute("role","status");document.body.append(tip);setTimeout(()=>tip.remove(),1400);
 }
+const pinning=new Set();
+async function setPin(row,pinned){
+  const generation=cycle,session=row.session;
+  if(pinning.has(session))return;
+  pinning.add(session);
+  try{
+    const result=await rpc("pin",{session,pinned});
+    if(generation!==cycle)return;
+    if(result.pinned!==pinned)throw Error("STALE_BINDING");
+    if(current?.session===session)current.pinned=pinned;
+    await Promise.all([refresh(),sidebar?.load(),drawer?.panel?.load()]);
+    if(generation===cycle&&current?.session===session){
+      if(pinned&&sidebar)$("sessionPane").scrollTop=0;
+      flash(pinned?"已置顶":"已取消置顶");
+    }
+  }finally{pinning.delete(session);}
+}
 function commandMenu(chosen,arg=""){
   const row=current, session=row.session;
   const commands={observe:["接收审批与提问","在这里回答已有 Codex 终端转来的审批与提问。电脑仍可回答，不会自动批准。停止接收、终端断开或授权失效后结束。"],
@@ -1578,6 +1604,10 @@ function commandMenu(chosen,arg=""){
     copies.push(copy("会话 ID",session));
     const back=()=>commandMenu();
     const first=[];
+    const pinned=!!row.pinned;
+    if(row.can_pin&&catalog?.workspace&&catalog.write&&!pinning.has(session)){
+      first.push(["pin",pinned?"取消置顶":"置顶",()=>setPin(row,!pinned),mobile?null:"P"]);
+    }
     if(has("rename"))first.push(["rename","重命名",()=>commandMenu("rename"),"R"]);
     first.push(["copy","复制",()=>pickers.actions(anchor,[copies],valid,"复制",back),"›"]);
     first.push(["info","会话详情",()=>commandMenu("status"),"I"]);
@@ -1594,7 +1624,7 @@ function commandMenu(chosen,arg=""){
       }));
     }]);
     const caps=json(row.actions);
-    pickers.actions(anchor,[first,actions,close],()=>valid()&&json(current.actions)===caps);
+    pickers.actions(anchor,[first,actions,close],()=>valid()&&json(current.actions)===caps&&pinned===!!current.pinned);
     return;
   }
   const when=clockLabel(taskTime(row),true);

@@ -46,4 +46,4 @@ thread/loaded/list 只回答被查询的服务器加载了哪些线程。独立 
 
 ## 独立客户端的写入权
 
-[写入锁实现](https://github.com/openai/codex/blob/50c90d2e9294930c2a5ee77eb106498f1e2a096e/codex-rs/rollout/src/writer_lock.rs#L44-L97) 以线程 UUID 为键。只在打开的历史和空闲受管绑定检查已有常规文件，非阻塞试读锁立即释放。文件存在、最后写入时间、客户端名称和轮次结束均不能确认占用。共享连接自身可以持锁，优先使用已验证的原连接。最终以 app-server 拒绝为准，stdio 和共享连接都将 active writer 冲突归为 WRITER_BUSY，不回传原始错误。独立恢复和分支使用 excludeTurns，历史走有界阅读器，避免大线程随握手重复传输。
+[写入锁实现](https://github.com/openai/codex/blob/50c90d2e9294930c2a5ee77eb106498f1e2a096e/codex-rs/rollout/src/writer_lock.rs#L44-L97) 以线程 UUID 为键。只在打开的历史和空闲受管绑定检查已有常规文件，非阻塞试读锁立即释放。文件存在、最后写入时间、客户端名称和轮次结束均不能确认占用。独立客户端即使轮次已结束也可能继续持锁。锁只说明写入权，无法识别应用名称或判断模型是否工作。共享连接自身可以持锁，优先使用已验证的原连接。最终以 app-server 拒绝为准，stdio 和共享连接都将 active writer 冲突归为 WRITER_BUSY，不回传原始错误。独立恢复和分支使用 excludeTurns，历史走有界阅读器，避免大线程随握手重复传输。

@@ -231,6 +231,7 @@ async fn call(key: SecretKey, raw: &[u8]) -> Result<Value> {
                     | "list"
                     | "catalog"
                     | "quota"
+                    | "pin"
                     | "configure"
                     | "create"
                     | "library"

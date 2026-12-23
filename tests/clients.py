@@ -95,6 +95,7 @@ async def protocol(b, link):
         temp=(await local("new"))["session"]
         row,=await phone.call("list")
         assert row["workspace"] and row["session"]==temp and "send" not in row["actions"]
+        await phone.call("pin",session=temp,pinned=True,error="DENIED")
         await phone.call("send",session=temp,text="NO",id="blocked",error="DENIED")
         await local("revoke",peer=check["peer"])
         await phone.call("list",error="DENIED")

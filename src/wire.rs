@@ -91,6 +91,12 @@ pub enum Op {
         #[arg(long)]
         id: String,
     },
+    /// Pin or unpin a visible conversation on this computer. No engine write.
+    Pin {
+        session: String,
+        #[arg(long,action=clap::ArgAction::Set)]
+        pinned: bool,
+    },
     /// Read account quota for one harness without starting a turn.
     Quota {
         harness: String,
@@ -312,7 +318,8 @@ impl Op {
     pub fn target(&self) -> Option<&str> {
         match self {
             Self::Create { .. } => Some("@create"),
-            Self::Upload { session, .. }
+            Self::Pin { session, .. }
+            | Self::Upload { session, .. }
             | Self::ToolDetail { session, .. }
             | Self::Resolve { session, .. }
             | Self::Control { session, .. }
@@ -387,6 +394,9 @@ impl Op {
         }
     }
     pub fn validate(&self) -> Result<()> {
+        if let Self::Pin { session, .. } = self {
+            ensure!(identifier(session), "BAD_SESSION");
+        }
         if let Some(mode) = self.permission() {
             ensure!(
                 matches!(mode, "user" | "auto_review" | "full_access")
@@ -543,6 +553,9 @@ pub(crate) fn identifier(s: &str) -> bool {
 }
 pub fn digest(data: impl AsRef<[u8]>) -> String {
     format!("{:x}", Sha256::digest(data.as_ref()))
+}
+pub fn pin_key(project: &str, reference: &str) -> String {
+    binding("pin", project, reference)
 }
 pub fn binding(family: &str, instance: &str, id: &str) -> String {
     format!("{family}-{}", &digest(format!("{instance}\0{id}"))[..32])

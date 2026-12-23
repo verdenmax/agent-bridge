@@ -550,3 +550,9 @@ body:not(.mobile) #modal.quotaPage::backdrop{background:transparent;backdrop-fil
   .writerActions{grid-column:1/-1;border:0;padding:0;gap:6px}
   .writerActions button{min-height:44px}
 }
+
+.entry .pinMark{color:var(--secondary);margin-left:auto}
+.pinMark svg{width:16px;height:16px}
+.pinMark+.taskSpinner{margin-left:0}
+.entry:has(.pinMark) div{flex:1}
+#count{display:block;line-height:1.65;text-wrap:balance}

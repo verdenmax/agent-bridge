@@ -4,7 +4,7 @@ use crate::{
         Config, Info, agy, check_project, claude, codex,
         decision::Decisions,
         files,
-        library::Library,
+        library::{Library, Pins},
         task::{self, Managed, Task},
     },
     store::{Access, Store},
@@ -107,6 +107,9 @@ impl Host {
         let cfg = self.config_for(&item.session);
         item.project = a.workspace.then_some(cfg.project.clone());
         let mut row = json!(item);
+        if a.workspace && row["thread_ref"].is_string() {
+            row["can_pin"] = json!(a.write);
+        }
         if a.workspace && cfg.project != self.cfg.project {
             row["external"] = json!(true);
         }
@@ -298,19 +301,17 @@ impl Host {
             fork: Some(key), ..
         } = op
         {
-            let managed_ref = if key.starts_with("task-") {
+            let source_ref = if key.starts_with("task-") || key.starts_with("codex-") {
                 ensure!(
                     self.in_scope(a, key) && self.config_for(key).project == cfg.project,
                     "DENIED"
                 );
-                let task = self
-                    .managed
-                    .lock()
-                    .await
-                    .get(key)
-                    .cloned()
+                let info = self
+                    .list(a)
+                    .await?
+                    .into_iter()
+                    .find(|item| item.session == *key)
                     .context("STALE_BINDING")?;
-                let info = task.info().await;
                 ensure!(
                     info.engine == "codex" && info.actions.contains(&"fork"),
                     "UNSUPPORTED"
@@ -325,7 +326,7 @@ impl Host {
                         &cfg,
                         key,
                         spec["harness"].as_str().unwrap_or(""),
-                        managed_ref.as_deref(),
+                        source_ref.as_deref(),
                     )
                     .await?,
             )
@@ -378,10 +379,41 @@ impl Host {
             ensure!(self.in_scope(&a, key), "DENIED");
         }
         let v = match &op {
+            Op::Pin { session, pinned } => {
+                let key = if session.starts_with("log-") {
+                    self.library
+                        .pin_identity(&self.base_config(&a), session, a.machine())
+                        .await?
+                } else {
+                    let row = self
+                        .list(&a)
+                        .await?
+                        .into_iter()
+                        .find(|r| r.session == *session)
+                        .context("STALE_BINDING")?;
+                    let project = self.config_for(session).project;
+                    pin_key(
+                        project.to_str().context("PROJECT_UNAVAILABLE")?,
+                        row.thread_ref.as_deref().context("NO_HISTORY")?,
+                    )
+                };
+                self.db.pin(&a, key, *pinned).await?
+            }
             Op::List => {
+                let pins = if a.workspace {
+                    self.db.pins().await?
+                } else {
+                    Default::default()
+                };
                 let mut rows = vec![];
                 for item in self.list(&a).await? {
                     let mut row = self.row(item, &a);
+                    if let (Some(project), Some(reference)) =
+                        (row["project"].as_str(), row["thread_ref"].as_str())
+                    {
+                        let pinned = pins.contains(&pin_key(project, reference));
+                        row["pinned"] = json!(pinned);
+                    }
                     if a.decide {
                         let n = self.decisions.count(row["session"].as_str().unwrap()).await;
                         if n > 0 {
@@ -463,6 +495,7 @@ impl Host {
                             },
                             a.project(),
                             a.machine(),
+                            Pins::default(),
                         )
                         .await?
                 } else if before.is_some() {
@@ -488,9 +521,30 @@ impl Host {
             Op::Transcript { session, .. } if !session.starts_with("log-") => {
                 project_view(self.dispatch(&op, "").await?, a.workspace)
             }
-            Op::Library { .. } | Op::Transcript { .. } => project_view(
+            Op::Library { .. } => project_view(
                 self.library
-                    .run(&self.base_config(&a), &op, a.project(), a.machine())
+                    .run(
+                        &self.base_config(&a),
+                        &op,
+                        a.project(),
+                        a.machine(),
+                        Pins {
+                            identities: self.db.pins().await?,
+                            writable: a.write,
+                        },
+                    )
+                    .await?,
+                a.workspace,
+            ),
+            Op::Transcript { .. } => project_view(
+                self.library
+                    .run(
+                        &self.base_config(&a),
+                        &op,
+                        a.project(),
+                        a.machine(),
+                        Pins::default(),
+                    )
                     .await?,
                 a.workspace,
             ),
@@ -582,7 +636,13 @@ impl Host {
                 ensure!(a.workspace, "DENIED");
                 let result = self
                     .library
-                    .run(&self.base_config(&a), &op, a.project(), a.machine())
+                    .run(
+                        &self.base_config(&a),
+                        &op,
+                        a.project(),
+                        a.machine(),
+                        Pins::default(),
+                    )
                     .await?;
                 if result["events"].is_array() {
                     let view = project_view(result, a.workspace);
