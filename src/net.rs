@@ -6,6 +6,7 @@ use serde_json::Value;
 use std::{
     fs::{self, OpenOptions},
     io::Write,
+    net::SocketAddr,
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::Path,
     sync::Arc,
@@ -50,13 +51,47 @@ pub async fn endpoint(dir: &Path, relay: bool) -> Result<Endpoint> {
         .bind()
         .await?)
 }
-pub async fn listen(endpoint: Endpoint, host: Arc<Host>, pairing: Pairing) {
+/// The same token-free route is offered on pairing and on authenticated migration.
+/// Keep the broker out of QUIC, even when it shares a private network with the host.
+pub fn direct_target(ep: &Endpoint, server: SocketAddr) -> Value {
+    let addresses = ep.addr();
+    let mut to = EndpointAddr::new(ep.id());
+    for ip in addresses
+        .ip_addrs()
+        .filter(|ip| {
+            matches!(ip,
+                SocketAddr::V4(v) if v.ip().is_private() && ip.ip()!=server.ip()
+            )
+        })
+        .take(6)
+        .chain(
+            addresses
+                .ip_addrs()
+                .filter(|ip| {
+                    matches!(ip,
+                        SocketAddr::V6(v) if v.ip().octets()[0] & 0xe0 == 0x20
+                    )
+                })
+                .take(3),
+        )
+    {
+        to = to.with_ip_addr(*ip);
+    }
+    serde_json::json!({"v":2, "to":to, "rendezvous":server, "relay":false})
+}
+pub async fn listen(
+    endpoint: Endpoint,
+    host: Arc<Host>,
+    pairing: Pairing,
+    rendezvous: Option<SocketAddr>,
+) {
     let slots = Arc::new(Semaphore::new(32));
     let requests = Arc::new(Semaphore::new(64));
     while let Some(incoming) = endpoint.accept().await {
         let Ok(slot) = slots.clone().try_acquire_owned() else {
             continue;
         };
+        let ep = endpoint.clone();
         let (host, pairing, requests) = (host.clone(), pairing.clone(), requests.clone());
         tokio::spawn(async move {
             let _slot = slot;
@@ -75,6 +110,7 @@ pub async fn listen(endpoint: Endpoint, host: Arc<Host>, pairing: Pairing) {
                 let Ok(global) = requests.clone().try_acquire_owned() else {
                     continue;
                 };
+                let ep = ep.clone();
                 let (host, pairing, peer) = (host.clone(), pairing.clone(), peer.clone());
                 tokio::spawn(async move {
                     let _capacity = (local, global);
@@ -89,7 +125,13 @@ pub async fn listen(endpoint: Endpoint, host: Arc<Host>, pairing: Pairing) {
                         let result = if value["op"] == "pair_claim" || value["op"] == "pair_poll" {
                             pairing.claim(&peer, &value).await
                         } else {
-                            host.handle(&peer, decode(value)?).await
+                            let op = decode(value)?;
+                            let offer = rendezvous.filter(|_| matches!(op, Op::Catalog { .. }));
+                            let mut result = host.handle(&peer, op).await;
+                            if let (Some(server), Ok(view)) = (offer, &mut result) {
+                                view["direct_target"] = direct_target(&ep, server);
+                            }
+                            result
                         };
                         send.write_all(&reply(result, false)?).await?;
                         send.finish()?;

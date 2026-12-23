@@ -123,7 +123,7 @@ fn manifest() -> Value {
         "pair_confirm":"token peer write interrupt seconds [session workspace project machine decide files persistent]",
         "scope":"peer workspace [decide files]","revoke":"peer","list":"","catalog":"[scope_only]",
         "configure":"harness [model effort]","create":"id [project harness model effort fork] | id resume",
-        "new":"[resume]","close":"session","library":"[project query sort offset parent]","transcript":"session [before]",
+        "new":"[resume]","close":"session","cancel":"session","library":"[project query sort offset parent]","transcript":"session [before]",
         "tool_detail":"session call [offset before raw]","watch":"session [since settled]","history":"session",
         "models":"session","status":"id","send":"id session text [model effort reviewer attachments]","steer":"id session turn text [attachments]",
         "interrupt":"id session turn","redirect":"id session turn text",
@@ -168,6 +168,9 @@ impl Actions {
             forward,
         })
     }
+    pub fn rendezvous(&self) -> Option<std::net::SocketAddr> {
+        self.forward.filter(|_| self.direct_pair)
+    }
     pub async fn call(&self, v: Value) -> Result<Value> {
         let body = match v["op"].as_str() {
             Some("actions") => return Ok(manifest()),
@@ -192,19 +195,10 @@ impl Actions {
                     _ => bail!("BAD_SESSION"),
                 };
                 let token = self.pairing.issue(session).await;
-                let ticket = if self.direct_pair {
-                    let mut to = iroh::EndpointAddr::new(ep.id());
-                    for ip in ep
-                        .addr()
-                        .ip_addrs()
-                        .filter(
-                            |ip| matches!(ip,std::net::SocketAddr::V4(v) if v.ip().is_private()),
-                        )
-                        .take(6)
-                    {
-                        to = to.with_ip_addr(*ip);
-                    }
-                    json!({"v":2,"to":to,"rendezvous":self.forward,"relay":false,"token":token})
+                let ticket = if let Some(server) = self.rendezvous() {
+                    let mut target = crate::net::direct_target(ep, server);
+                    target["token"] = json!(token);
+                    target
                 } else {
                     let to = match self.forward {
                         Some(addr) => iroh::EndpointAddr::new(ep.id()).with_ip_addr(addr),

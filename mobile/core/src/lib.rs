@@ -2,7 +2,7 @@
 //! Same transport for Android, iOS and the Linux integration runner.
 //! The OS shell supplies its own private key bytes, never web content.
 use anyhow::{Context, Result, ensure};
-use iroh::{Endpoint, EndpointAddr, SecretKey, endpoint::presets};
+use iroh::{Endpoint, EndpointAddr, SecretKey, TransportAddr, endpoint::presets};
 use serde_json::{Value, json};
 use std::{
     ffi::{CStr, CString, c_char},
@@ -43,6 +43,24 @@ async fn endpoint(key: SecretKey, relay: bool) -> Result<Endpoint> {
 // A rendezvous address must never enter the QUIC address list. Use a fresh
 // endpoint so an old forwarded path to the same key cannot be reused.
 static DIAL: Mutex<()> = Mutex::const_new(());
+fn candidate(server: SocketAddrV4, bytes: &[u8]) -> Result<SocketAddr> {
+    let ip = Ipv4Addr::new(bytes[0], bytes[1], bytes[2], bytes[3]);
+    let port = u16::from_be_bytes([bytes[4], bytes[5]]);
+    let peer = SocketAddr::from((ip, port));
+    ensure!(
+        port >= 1024
+            && !ip.is_unspecified()
+            && !ip.is_multicast()
+            && !ip.is_broadcast()
+            && (if server.ip().is_loopback() {
+                ip.is_loopback() && peer != SocketAddr::V4(server)
+            } else {
+                !ip.is_loopback() && !ip.is_link_local() && !ip.is_private() && ip != *server.ip()
+            }),
+        "BAD_ROUTE"
+    );
+    Ok(peer)
+}
 async fn punch(server: SocketAddrV4, host: iroh::EndpointId) -> Result<(SocketAddr, SocketAddr)> {
     let udp = tokio::net::UdpSocket::bind("0.0.0.0:0").await?;
     let random = SecretKey::generate().public();
@@ -52,43 +70,54 @@ async fn punch(server: SocketAddrV4, host: iroh::EndpointId) -> Result<(SocketAd
     probe[4..20].copy_from_slice(nonce);
     probe[20..].copy_from_slice(&host.as_bytes()[..16]);
     let mut buf = [0u8; 64];
-    let mut candidate = None;
+    let server_addr = SocketAddr::V4(server);
+    let mut destination = server_addr;
+    let mut len = probe.len();
+    let mut reflected = false;
     let mut tick = tokio::time::interval(Duration::from_millis(300));
     loop {
-        tokio::select! {
-            _=tick.tick()=> {
-                if let Some(peer)=candidate {udp.send_to(&probe[..20],peer).await?;}
-                else {udp.send_to(&probe,server).await?;}
+        let (n, from) = tokio::select! {
+            _ = tick.tick() => {
+                udp.send_to(&probe[..len], destination).await?;
+                continue;
             }
-            result=udp.recv_from(&mut buf)=>{
-                let (len,from)=result?;
-                if len<20||&buf[4..20]!=nonce {continue;}
-                if from==SocketAddr::V4(server) {
-                    if candidate.is_some(){continue;}
-                    match (&buf[..4],len){
-                        (b"ABC2",36)=>{
-                            probe[..4].copy_from_slice(b"ABR2");
-                            probe[20..].copy_from_slice(&buf[20..36]);
-                            udp.send_to(&probe,server).await?;
-                        }
-                        (b"ABD2",26) if &probe[..4]==b"ABR2"=>{
-                            let ip=Ipv4Addr::new(buf[20],buf[21],buf[22],buf[23]);
-                            let port=u16::from_be_bytes([buf[24],buf[25]]);
-                            ensure!(port>=1024 && !ip.is_unspecified() && !ip.is_multicast() && !ip.is_broadcast()
-                                && (server.ip().is_loopback()||(!ip.is_loopback()&&!ip.is_link_local()&&!ip.is_private()&&ip!=*server.ip())),"BAD_ROUTE");
-                            let peer=SocketAddr::from((ip,port));
-                            ensure!(peer!=SocketAddr::V4(server),"BAD_ROUTE");
-                            candidate=Some(peer);
-                            probe[..4].copy_from_slice(b"ABP2");
-                            udp.send_to(&probe[..20],peer).await?;
-                        }
-                        _=>{}
-                    }
-                } else if candidate==Some(from)&&len==20&&&buf[..4]==b"ABP2" {
-                    return Ok((udp.local_addr()?,from));
-                }
-            }
+            received = udp.recv_from(&mut buf) => received?,
+        };
+        if n < 20 || &buf[4..20] != nonce {
+            continue;
         }
+        if destination != server_addr {
+            if n != 20 || from.ip() != destination.ip() || from.port() < 1024 || from == server_addr
+            {
+                continue;
+            }
+            // One NAT may assign different ports for the broker and for the peer.
+            // Confirm the observed port with a direct challenge before handing off.
+            if !reflected && from != destination && &buf[..4] == b"ABP2" {
+                destination = from;
+                reflected = true;
+                udp.send_to(&probe[..len], destination).await?;
+            } else if from == destination && &buf[..4] == b"ABA2" {
+                return Ok((udp.local_addr()?, from));
+            }
+            continue;
+        }
+        if from != server_addr {
+            continue;
+        }
+        match (&buf[..4], n) {
+            (b"ABC2", 36) => {
+                probe[..4].copy_from_slice(b"ABR2");
+                probe[20..].copy_from_slice(&buf[20..36]);
+            }
+            (b"ABD2", 26) if &probe[..4] == b"ABR2" => {
+                destination = candidate(server, &buf[20..26])?;
+                probe[..4].copy_from_slice(b"ABP2");
+                len = 20;
+            }
+            _ => continue,
+        }
+        udp.send_to(&probe[..len], destination).await?;
     }
 }
 async fn direct(
@@ -122,6 +151,32 @@ async fn direct(
     .await??;
     Ok((ep, conn))
 }
+// Report the selected QUIC route, not merely the policy in the saved QR.
+// In particular a legacy forwarded UDP target is also an IP path to Iroh.
+fn connection_path(
+    conn: &iroh::endpoint::Connection,
+    strict: bool,
+    catalog: &Value,
+) -> Option<&'static str> {
+    let paths = conn.paths();
+    let path = paths.iter().find(|p| p.is_selected())?;
+    if path.is_relay() {
+        return Some("relay");
+    }
+    let TransportAddr::Ip(addr) = path.remote_addr() else {
+        return None;
+    };
+    if !strict && catalog["direct_target"]["rendezvous"] == addr.to_string() {
+        return Some("forward");
+    }
+    match addr {
+        SocketAddr::V4(v) if v.ip().is_private() => Some("lan"),
+        SocketAddr::V6(_) if strict => Some("ipv6"),
+        _ if strict => Some("p2p"),
+        _ => None,
+    }
+}
+
 async fn call(key: SecretKey, raw: &[u8]) -> Result<Value> {
     ensure!(raw.len() <= 96 * 1024, "BAD_FRAME");
     let req: Value = serde_json::from_slice(raw)?;
@@ -162,9 +217,11 @@ async fn call(key: SecretKey, raw: &[u8]) -> Result<Value> {
                 && !server.ip().is_multicast()
                 && !server.ip().is_broadcast()
                 && server.port() != 0
-                && addr.ip_addrs().all(
-                    |a| matches!(a,SocketAddr::V4(s) if s.ip().is_private() && s.ip()!=server.ip())
-                ),
+                && addr.ip_addrs().all(|a| a.port() != 0
+                    && match a {
+                        SocketAddr::V4(s) => s.ip().is_private() && s.ip() != server.ip(),
+                        SocketAddr::V6(s) => s.ip().octets()[0] & 0xe0 == 0x20,
+                    }),
             "BAD_TICKET"
         );
         Some(server)
@@ -241,6 +298,9 @@ async fn call(key: SecretKey, raw: &[u8]) -> Result<Value> {
     send.finish()?;
     let reply = recv.read_to_end(4 * 1024 * 1024).await?;
     let mut result: Value = serde_json::from_slice(&reply)?;
+    if body["op"] == "catalog" && result["ok"] == true && result["data"].is_object() {
+        result["data"]["connection_path"] = json!(connection_path(&conn, strict, &result["data"]));
+    }
     if !reused {
         if result["multiplex"] == true && result["ok"] == true {
             let mut pool = SHARED.lock().await;

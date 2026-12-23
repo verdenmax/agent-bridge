@@ -163,9 +163,7 @@ async fn serve(state: &Path, cfg: Config, network: Network, ui: bool) -> Result<
     }
     let listener = UnixListener::bind(&path)?;
     let endpoint = if network != Network::Off {
-        let ep = net::endpoint(state, network == Network::Relay).await?;
-        tokio::spawn(net::listen(ep.clone(), host.clone(), pairing.clone()));
-        Some(ep)
+        Some(net::endpoint(state, network == Network::Relay).await?)
     } else {
         None
     };
@@ -173,11 +171,19 @@ async fn serve(state: &Path, cfg: Config, network: Network, ui: bool) -> Result<
     let stop = Arc::new(tokio::sync::Notify::new());
     let actions = Arc::new(desk::Actions::new(
         host.clone(),
-        pairing,
+        pairing.clone(),
         project,
         endpoint.clone(),
         network == Network::Relay,
     )?);
+    if let Some(ep) = &endpoint {
+        tokio::spawn(net::listen(
+            ep.clone(),
+            host.clone(),
+            pairing,
+            actions.rendezvous(),
+        ));
+    }
     let console = if ui {
         Some(desk::start(actions.clone()).await?)
     } else {

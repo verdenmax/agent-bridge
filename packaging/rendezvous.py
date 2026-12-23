@@ -96,11 +96,14 @@ class Desktop:
                         continue
                     if source is local:
                         peer.sendto(data, phone)
-                    elif sender == phone:
-                        if data == punch:
-                            verified = True
-                            peer.sendto(punch, phone)
-                        elif established or (verified and len(data)>=1200 and data[0]&128):
-                            established = True
-                            deadline = time.monotonic()+60
-                            local.send(data)
+                    elif (not established and data == punch and sender[0] == phone[0]
+                          and sender[1] >= 1024 and sender != self.broker):
+                        # The phone may have a different mapping for this destination.
+                        phone = sender
+                        verified = True
+                        peer.sendto(b"ABA2"+frame[4:20], phone)
+                    elif sender == phone and data != punch and (
+                            established or (verified and len(data)>=1200 and data[0]&128)):
+                        established = True
+                        deadline = time.monotonic()+60
+                        local.send(data)
