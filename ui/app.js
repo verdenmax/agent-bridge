@@ -63,6 +63,7 @@ const failure = e => errors[e.message] || e.message || "操作失败";
 const delay = ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const short = s=>s.slice(s.indexOf("-")+1,s.indexOf("-")+9);
 const has=action=>current?.actions.includes(action)&&
+  (!desktopBusy(current)||["history","transcript","models","stream"].includes(action))&&
   !(mobile&&catalog?.decide===false&&["reviewer","observe","detach","receiving"].includes(action));
 const json = value=>JSON.stringify(value);
 function native(req){
@@ -291,7 +292,7 @@ function controls(){
   $("showSessions").hidden=!!current||(!mobile&&innerWidth>760)||!catalog?.workspace;
   if(!current){status(online?"":"离线",online?"":"off");return;}
   const active=!!snapshot?.active_turn;
-  const issue=history?resumeIssue(current,snapshot):"";
+  const issue=history?resumeIssue(current,snapshot):desktopBusy(current)?"Codex Desktop 正在执行，请在任务列表查看本轮进度。":"";
   const ready=online&&!!snapshot&&current.state!=="offline";
   const lock=busy.has(current.session);
   $("reviewer").hidden=!has("reviewer")||active;
@@ -303,7 +304,7 @@ function controls(){
   status(!ready?(online?"同步中":"离线"):active?"处理中":"",!ready?"off":active?"busy":"");
   $("text").disabled=!ready||!sendable;
   $("text").placeholder=!ready?"等待连接…":!sendable?blocked:active&&has("steer")?"追加到当前轮次…":has("send_peer")?"发送协作消息…":"发送消息…";
-  if(history){
+  if(history||issue){
     status(!online?"离线":!snapshot?"检查中":"",issue?"off":"");
     $("text").disabled=!ready||!!issue||lock;
     $("text").placeholder=!snapshot?"正在检查原会话…":issue?"暂时无法发送":lock?"正在连接原会话…":"继续对话…";
@@ -598,7 +599,7 @@ async function browse(folder=""){
 }
 
 async function submit(op){
-  if(!current||busy.has(current.session)||!online||!snapshot)return;
+  if(!current||busy.has(current.session)||desktopBusy(current)||!online||!snapshot)return;
   if(mobile&&phone.recording()&&op!=="interrupt")return;
   const source=current;
   let session=source.session;
@@ -670,6 +671,7 @@ async function submit(op){
   }
   try{
     if(guard!==version)return;
+    if(desktopBusy(current)){r.message="本轮正在执行，未发送，草稿已保留";return;}
     const res=await rpc(op,args);record(r,res);
     if(linked&&res.state==="rejected")r.problem=r.message+" · 草稿已保留";
     if(linked&&["submitted","accepted","recorded"].includes(res.state)){
@@ -820,7 +822,7 @@ function landing(error=""){
   if($("modal").open)dismiss();
   nextActivity=0;drawer=null;noticeSession=null;bindDevice(null);current=null;online=false;snapshot=null;roster=[];lastList="";
   document.title="Agent Bridge";catalog=null;pickers.close();clearChildren();decisions([]);$("dialogBody").replaceChildren();resetPages();header();
-  streamReady=false;resetFiles();renderFlow([]);drafts.clear();previews.clear();namesByThread.clear();attempts.clear();desktopEnds.clear();
+  streamReady=false;resetFiles();renderFlow([]);drafts.clear();previews.clear();namesByThread.clear();attempts.clear();desktopEnds.clear();desktopRefs.clear();
   $("text").value="";$("messages").replaceChildren();$("roster").replaceChildren();
   $("shell").hidden=true;$("welcome").hidden=false;$("digits").hidden=true;
   $("welcomeTitle").textContent="连接你的电脑";
@@ -961,7 +963,7 @@ function applyScope(data,full=false){
     dismiss();$("dialogBody").replaceChildren();
     if(replaced){
       ++cycle;roster=[];lastList="";select(null);
-      drafts.clear();previews.clear();namesByThread.clear();attempts.clear();desktopEnds.clear();
+      drafts.clear();previews.clear();namesByThread.clear();attempts.clear();desktopEnds.clear();desktopRefs.clear();
     }
     if(lostFiles){
       selected=selected.filter(file=>!fromProject.has(file));renderFiles();
@@ -1165,8 +1167,10 @@ function historyPanel(search){
     for(const row of rows){
       const r=historyRow(row);
       if(promoted.has(r.session))continue;
-      if(live.has(r.thread_ref)&&r.desktop_running&&atTop())continue;
-      if(r.session!==current?.session&&live.has(r.thread_ref)&&!q.value&&!project.value)continue;
+      const match=live.get(r.thread_ref);
+      const binding=r.desktop_running&&idleTask(match)?null:match;
+      if(binding&&r.desktop_running&&atTop())continue;
+      if(binding&&r.session!==current?.session&&!q.value&&!project.value)continue;
       const label=group(r);
       if(label&&label!==previous)nodes.push(el("div",label,"period"));
       previous=label;
@@ -1175,7 +1179,7 @@ function historyPanel(search){
       const folder=folderName(r.project);
       body.append(el("b",r.title),el("small",[folder,clockLabel(r.updated)].filter(Boolean).join(" · ")));
       open.append(badge(r.engine),body);
-      taskActivity(open,live.get(r.thread_ref)||r);
+      taskActivity(open,binding||r);
       nodes.push(open);
     }
     if(next!=null)nodes.push(button("加载更多","more quiet wide",()=>load(next)));
@@ -1194,7 +1198,7 @@ function historyPanel(search){
         project.value=value;
       }
       rows=offset?rows.concat(page.items):page.items;next=page.next;
-      activeRows=page.desktop_tasks||page.items.filter(r=>r.desktop_running);
+      activeRows=trackDesktop(page,!!q.value||!!project.value);
       count.textContent=page.total;drawRows();if(atTop())renderList();
     }catch(err){
       if(seq!==generation||!root.isConnected)return;
@@ -1206,10 +1210,10 @@ function historyPanel(search){
   }
   if(!compact)q.oninput=searchChanged;
   sort.onchange=project.onchange=()=>{clearTimeout(timer);load();};
-  function activity(page){
+  function activity(page,tasks=trackDesktop(page)){
     const latest=new Set(page.desktop_active);
     let redraw=!!activeRows.length;
-    activeRows=page.desktop_tasks||page.items.filter(r=>r.desktop_running);
+    activeRows=tasks;
     for(const r of rows)r.desktop_running=latest.has(r.session);
     const pane=compact?$("sessionPane"):$("modal");
     if(!pane.scrollTop&&!root.contains(document.activeElement)&&!q.value&&!project.value&&sort.value==="recent"&&rows.length<=60){
@@ -1225,24 +1229,34 @@ function historyPanel(search){
 let nextActivity=0,observing;
 // The account index may lag a completed watch by one cache interval. Use the
 // newer observation for both the promoted row and its ordinary history entry.
-const desktopEnds=new Map();
+const desktopEnds=new Map(),desktopRefs=new Set();
+const desktopBusy=row=>(row?.state==="history"||idleTask(row))&&desktopRefs.has(row.thread_ref);
+function trackDesktop(page,filtered=false){
+  const tasks=page.desktop_tasks||page.items.filter(r=>r.desktop_running);
+  // A filtered view cannot clear activity outside the search results.
+  if(!filtered)desktopRefs.clear();
+  for(const row of tasks)if(row.thread_ref&&historyRow(row).desktop_running)desktopRefs.add(row.thread_ref);
+  if(idleTask(current)||current?.state==="history")controls();
+  return tasks;
+}
 function historyRow(row){
   const ended=desktopEnds.get(row.session);
   return ended>=row.updated?{...row,desktop_running:false,updated:ended}:row;
 }
 function observeDesktop(row,page){
-  const ended=(row.desktop_running||observing===version)&&page.desktop_running===false;
+  const ended=(row.desktop_running||observing===version||desktopBusy(row))&&page.desktop_running===false;
   row.desktop_running=!!page.desktop_running;
   row.updated=page.updated||row.updated;
-  if(row.desktop_running)desktopEnds.delete(row.session);
+  if(row.desktop_running){desktopEnds.delete(row.session);if(row.thread_ref)desktopRefs.add(row.thread_ref);}
   if(ended){
+    desktopRefs.delete(row.thread_ref);
     desktopEnds.set(row.session,row.updated);
     sidebar?.redraw();drawer?.panel?.redraw();renderList();
   }
 }
 async function refreshDesktop(){
   const panel=drawer?.panel||sidebar;
-  if(!catalog?.workspace||(!panel&&current?.state!=="history"))return;
+  if(!catalog?.workspace||(!panel&&current?.state!=="history"&&!idleTask(current)))return;
   const generation=cycle,id=version,row=current;
   let page,ownsObservation=false;
   try{
@@ -1250,7 +1264,8 @@ async function refreshDesktop(){
       nextActivity=Date.now()+16000;
       page=await rpc("library",{sort:"recent",offset:0});
       if(generation!==cycle||!online||!page.desktop_active)return;
-      sidebar?.activity(page);drawer?.panel?.activity(page);
+      const tasks=trackDesktop(page);
+      sidebar?.activity(page,tasks);drawer?.panel?.activity(page,tasks);
     }
     if(id!==version||row?.state!=="history"||!snapshot||observing===id||
       !(snapshot.desktop_running||page?.desktop_active?.includes(row.session)))return;
@@ -1275,8 +1290,8 @@ function resumeIssue(row,page){
   if(!row.can_resume)return "没有可用的原会话标识，只能查看。";
   if(mobile&&!catalog?.write)return "当前设备仅可查看，请在电脑上授予发送权限。";
   if(mobile&&!catalog?.machine&&!row.same_project)return "此任务属于其他项目。请先在电脑继续原任务，再单独配对该会话。";
+  if(page.desktop_running||desktopBusy(row))return "Codex Desktop 正在执行，当前只能查看。请等本轮结束后再继续。";
   const live=roster.find(item=>row.thread_ref&&item.thread_ref===row.thread_ref);
-  if(!live&&page.desktop_running)return "Codex Desktop 正在执行，当前只能查看。请等本轮结束后再继续。";
   if(live?.readonly_reason)return errors[live.readonly_reason]||"当前终端仅支持读取。";
   if(live?.state==="active"&&!live.actions.includes("send_peer"))return "原会话正在运行，请等待本轮结束或在已连接列表追加指令。";
   if(live&&!live.actions.some(a=>["send","send_peer","steer"].includes(a)))return "当前终端仅支持读取。";

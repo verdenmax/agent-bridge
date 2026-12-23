@@ -55,6 +55,8 @@ async function childView(row,before){
 }
 
 const executing=r=>["active","busy"].includes(r.state);
+// An idle managed binding holds a reusable thread ID, not a running engine.
+const idleTask=r=>r?.state==="idle"&&r.engine==="codex"&&r.session.startsWith("task-")&&!!r.thread_ref;
 function taskActivity(button,r){
   const running=online&&(executing(r)||r.desktop_running);
   const indicator=button.querySelector(".taskSpinner");
@@ -91,7 +93,7 @@ function taskEntry(r){
 }
 // Group running tasks in one place. Observed rows never enter the control roster.
 function topTasks(panel){
-  const attached=new Set(roster.map(r=>r.thread_ref).filter(Boolean));
+  const attached=new Set(roster.filter(r=>!idleTask(r)).map(r=>r.thread_ref).filter(Boolean));
   const observed=(panel?.observed()||[]).filter(r=>!attached.has(r.thread_ref));
   return [...roster.filter(executing),...observed,...roster.filter(r=>!executing(r))];
 }
