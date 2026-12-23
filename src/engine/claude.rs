@@ -133,6 +133,16 @@ fn scan(cfg: &Config) -> Result<Vec<Session>> {
         .filter_map(|f| parse(cfg, &f.path()).ok())
         .collect())
 }
+pub(super) async fn attached(cfg: &Config, id: &str) -> Result<Option<Info>> {
+    let reference = binding("ref", "claude", id);
+    let mut matches = list(cfg)
+        .await?
+        .into_iter()
+        .filter(|row| row.thread_ref.as_ref() == Some(&reference));
+    let found = matches.next();
+    ensure!(matches.next().is_none(), "STALE_BINDING");
+    Ok(found)
+}
 pub async fn list(cfg: &Config) -> Result<Vec<Info>> {
     let cfg = cfg.clone();
     tokio::task::spawn_blocking(move || Ok(scan(&cfg)?.into_iter().map(|s| s.info).collect()))

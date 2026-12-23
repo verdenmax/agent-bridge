@@ -111,6 +111,33 @@ impl Client {
         ))
     }
 }
+pub(super) async fn attached(cfg: &Config, id: &str) -> Result<Option<Info>> {
+    let mut client = match Client::open(cfg).await {
+        Ok(c) => c,
+        Err(e)
+            if e.downcast_ref::<std::io::Error>().is_some_and(|e| {
+                matches!(
+                    e.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+                )
+            }) =>
+        {
+            return Ok(None);
+        }
+        Err(_) => bail!("OFFLINE_OR_BUSY"),
+    };
+    if !client.loaded().await?.iter().any(|live| live == id) {
+        return Ok(None);
+    }
+    let key = binding("codex", &client.instance, id);
+    // A loaded non-interactive or unsupported instance must not fall through to a second writer.
+    let info = list(cfg)
+        .await?
+        .into_iter()
+        .find(|row| row.session == key)
+        .context("READ_ONLY")?;
+    Ok(Some(info))
+}
 pub async fn list(cfg: &Config) -> Result<Vec<Info>> {
     let mut c = Client::open(cfg).await?;
     let loaded = c.loaded().await?;

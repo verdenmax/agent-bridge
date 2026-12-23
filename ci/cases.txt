@@ -1,17 +1,17 @@
 # One line per suite. IDs must be emitted exactly once after the checks succeed.
-host INT01/antigravity INT02/antigravity AG02 AG03 AG04 AG05 AG06 SEND11 SEND12 TOOL01/antigravity NET01 PAIR03 PAIR04 POL02 POL05 AG07 POL03 DEC01 DEC02 ACT01 LIB01 LIB02 TOOL10 TASK02 POL06 FILE01 POL07
+host INT01/antigravity INT02/antigravity AG02 AG03 AG04 AG05 AG06 SEND11 SEND12 TOOL01/antigravity NET01 PAIR03 PAIR04 POL02 POL05 AG07 POL03 DEC01 DEC02 ACT01 LIB01 LIB02 LIB03 TOOL10 TASK02 POL06 FILE01 POL07
 clients UI01 PAIR05 PAIR06 PAIR07 LIVE01 LIVE02 NET02 NET03
 phone-cli LIVE03/claude
 screens UI02 UI03 UI04 UI05 UI06 UI07 UI08 UI09 UI10 UI11 UI12 UI13
 agy AG01 AG08
 agy-shared AG09 AG10 AG11
-codex ENG01/codex ENG02/codex ENG03/codex CX01 CX02 MOD02 MOD03 SEND01/codex SEND02/codex TASK01/codex DEC03/codex DEC04/codex TASK03/codex LIVE04/codex DEC05/codex FILE02/codex
+codex ENG01/codex ENG02/codex ENG03/codex CX01 CX02 MOD02 MOD03 SEND01/codex SEND02/codex TASK01/codex DEC03/codex DEC04/codex TASK03/codex LIVE04/codex DEC05/codex FILE02/codex RES01/codex
 codex-tool TOOL09/codex
 codex-interrupt INT01/codex INT02/codex INT03/codex
-codex-updated ENG01/codex@0.179.0 ENG02/codex@0.179.0 ENG03/codex@0.179.0 CX01@0.179.0 CX02@0.179.0 MOD02@0.179.0 MOD03@0.179.0 SEND01/codex@0.179.0 SEND02/codex@0.179.0 TASK01/codex@0.179.0 DEC03/codex@0.179.0 DEC04/codex@0.179.0 TASK03/codex@0.179.0 LIVE04/codex@0.179.0 DEC05/codex@0.179.0 FILE02/codex@0.179.0
+codex-updated ENG01/codex@0.179.0 ENG02/codex@0.179.0 ENG03/codex@0.179.0 CX01@0.179.0 CX02@0.179.0 MOD02@0.179.0 MOD03@0.179.0 SEND01/codex@0.179.0 SEND02/codex@0.179.0 TASK01/codex@0.179.0 DEC03/codex@0.179.0 DEC04/codex@0.179.0 TASK03/codex@0.179.0 LIVE04/codex@0.179.0 DEC05/codex@0.179.0 FILE02/codex@0.179.0 RES01/codex@0.179.0
 codex-updated-interrupt INT01/codex@0.179.0 INT02/codex@0.179.0 INT03/codex@0.179.0
 codex-updated-tool TOOL09/codex@0.179.0
-claude ENG01/claude ENG02/claude ENG03/claude CC01 CC02 MOD05 SEND01/claude SEND02/claude TASK01/claude
+claude ENG01/claude ENG02/claude ENG03/claude CC01 CC02 MOD05 SEND01/claude SEND02/claude TASK01/claude RES01/claude
 claude-background BG01/claude BG02/claude BG03/claude BG04/claude
 claude-migrate BG05/claude BG06/claude
 claude-sdk SDK01/claude SDK02/claude

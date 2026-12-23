@@ -66,13 +66,28 @@ async def workspace(b,root,session,other,peer,remote):
     (records/"symlink.jsonl").symlink_to(path)
     cfg=root/".claude"/"projects"/"other"
     cfg.mkdir(parents=True)
-    (cfg/(native+".jsonl")).write_text(json.dumps(dict(sessionId=native,cwd="/other",type="user",message={"content":"Foreign"}))+"\n")
+    elsewhere=root/"foreign"
+    elsewhere.mkdir()
+    (cfg/(native+".jsonl")).write_text(json.dumps(dict(sessionId=native,cwd=str(elsewhere),type="user",message={"content":"Foreign"}))+"\n")
     archive=await remote("library")
-    assert archive["total"]==2 and set(archive["projects"])=={str(root),"/other"},archive
+    assert archive["total"]==2 and set(archive["projects"])=={str(root),str(elsewhere)},archive
     local=(await remote("library","--project",str(root),"--query","find"))["items"][0]
-    foreign=(await remote("library","--project","/other"))["items"][0]
+    foreign=(await remote("library","--project",str(elsewhere)))["items"][0]
     assert local["can_fork"] and not foreign["can_fork"]
     assert (await remote("create","--harness","claude","--fork",foreign["session"],"--id","wrong-fork"))["detail"]=="STALE_BINDING"
+    assert foreign["can_resume"] and not foreign["same_project"] and local["same_project"]
+    assert [r["title"] for r in (await remote("library","--sort","title"))["items"]]==["Find me","Foreign"]
+    ordered=(await remote("library","--sort","oldest"))["items"]
+    assert ordered[0]["updated"]<=ordered[1]["updated"]
+    await remote("library","--sort","bad",error="BAD_INPUT")
+    assert (await remote("create","--resume",foreign["session"],"--id","ext"))["detail"]=="DENIED"
+    outside=await b.call("create","--resume",foreign["session"],"--id","owner-ext")
+    assert outside["external"] and outside["project"]==str(elsewhere)
+    assert "Foreign" in str(await b.call("history",outside["session"]))
+    assert outside["session"] not in str(await remote("list"))
+    await remote("history",outside["session"],error="DENIED")
+    await remote("send",outside["session"],"blocked","--id","other-project",error="DENIED")
+    await b.call("close",outside["session"])
     key=local["session"]
     view=await remote("transcript",key)
     assert "PRIVATE" not in str(view) and "_native" not in str(view) and view["events"][0]["truncated"]
@@ -84,10 +99,20 @@ async def workspace(b,root,session,other,peer,remote):
         assert page["next"]==len(full.encode())
     assert "PRIVATE" in full and json.loads(full)[1]["output"]==output
     assert "PRIVATE" not in (await remote("tool-detail",key,"z"))["text"]
+    # A healthy preview can go stale before the first send.
+    assert not view.get("resume_error")
+    bound=await remote("create","--resume",key,"--id","healthy")
+    with path.open("a") as f: f.write("{incomplete\n")
+    assert (await remote("create","--resume",key,"--id","damaged"))["detail"]=="CORRUPT_HISTORY"
+    late=await remote("send",bound["session"],"do not launch","--id","late-damage")
+    assert late["detail"]=="CORRUPT_HISTORY",late
+    await b.call("close",bound["session"])
+    damaged=await remote("transcript",key)
+    assert damaged["resume_error"]=="CORRUPT_HISTORY" and damaged["events"]
     path.rename(records/"original")
     path.symlink_to(records/"original")
     await remote("transcript",key,error="UNAVAILABLE")
-    print("PASS LIB01 LIB02 TOOL10")
+    print("PASS LIB01 LIB02 LIB03 TOOL10")
 
     await remote("configure","claude","--model","sonnet","--effort","high")
     assert (await remote("create","--harness","claude","--model","haiku","--effort","high","--id","bad-effort"))["detail"]=="BAD_EFFORT"

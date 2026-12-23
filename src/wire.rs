@@ -99,6 +99,10 @@ pub enum Op {
     Create {
         #[arg(long)]
         fork: Option<String>,
+        /// Attach an existing native conversation by its library key. Never a path.
+        #[arg(long, conflicts_with_all = ["fork", "harness", "model", "effort"])]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        resume: Option<String>,
         #[arg(long)]
         id: String,
         #[arg(long)]
@@ -110,6 +114,9 @@ pub enum Op {
     },
     /// Search this account's local transcripts, most recent first.
     Library {
+        /// Order the whole result before pagination.
+        #[arg(long)]
+        sort: Option<String>,
         #[arg(long)]
         project: Option<String>,
         #[arg(long)]
@@ -383,7 +390,39 @@ impl Op {
         {
             ensure!(model.is_some() && identifier(s), "BAD_EFFORT");
         }
-        if let Self::Library { project, query, .. } = self {
+        if let Self::Create {
+            resume: Some(key),
+            fork,
+            harness,
+            model,
+            effort,
+            ..
+        } = self
+        {
+            ensure!(
+                key.starts_with("log-")
+                    && identifier(key)
+                    && fork.is_none()
+                    && harness.is_none()
+                    && model.is_none()
+                    && effort.is_none(),
+                "BAD_INPUT"
+            );
+        }
+        if let Self::Library {
+            project,
+            query,
+            sort,
+            ..
+        } = self
+        {
+            ensure!(
+                matches!(
+                    sort.as_deref(),
+                    None | Some("recent" | "oldest" | "title" | "project")
+                ),
+                "BAD_INPUT"
+            );
             ensure!(
                 project.as_ref().is_none_or(|s| s.len() <= 4096)
                     && query.as_ref().is_none_or(|s| s.len() <= 256),

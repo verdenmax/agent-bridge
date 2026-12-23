@@ -29,6 +29,8 @@ pub struct Host {
     queues: Mutex<HashMap<String, mpsc::Sender<Job>>>,
     managed: Mutex<HashMap<String, Managed>>,
     library: Library,
+    // Only explicit owner attachments outside the startup project. Never widen workspace grants.
+    external: std::sync::RwLock<HashMap<String, Config>>,
     decisions: Decisions,
     observers: codex::Observers,
     uploads: files::Uploads,
@@ -41,25 +43,71 @@ impl Host {
             queues: Mutex::default(),
             managed: Mutex::default(),
             library: Library::default(),
+            external: Default::default(),
             decisions: Decisions::default(),
             observers: codex::Observers::default(),
             uploads: files::Uploads::default(),
         })
     }
-    async fn list(&self, a: &Access) -> Result<Vec<Info>> {
+    fn config_for(&self, key: &str) -> Config {
+        self.external
+            .read()
+            .unwrap()
+            .get(key)
+            .unwrap_or(&self.cfg)
+            .clone()
+    }
+    fn in_scope(&self, a: &Access, key: &str) -> bool {
+        a.peer == LOCAL
+            || a.session.as_deref() == Some(key)
+            || (a.workspace && !self.external.read().unwrap().contains_key(key))
+    }
+    fn remember(&self, key: &str, cfg: &Config) -> Result<()> {
+        if cfg.project != self.cfg.project {
+            let mut ext = self.external.write().unwrap();
+            ensure!(ext.len() < 32 || ext.contains_key(key), "BUSY");
+            ext.insert(key.into(), cfg.clone());
+        }
+        Ok(())
+    }
+    async fn running(cfg: &Config) -> Vec<Info> {
         let (cx, cc) = tokio::join!(
-            timeout(Duration::from_secs(4), codex::list(&self.cfg)),
-            claude::list(&self.cfg)
+            timeout(Duration::from_secs(4), codex::list(cfg)),
+            claude::list(cfg)
         );
         let mut out = cx.ok().and_then(Result::ok).unwrap_or_default();
         out.extend(cc.unwrap_or_default());
+        out
+    }
+    async fn list(&self, a: &Access) -> Result<Vec<Info>> {
+        // One probe per distinct project. A slow socket must not multiply the list timeout.
+        let routes = self.external.read().unwrap().clone();
+        let mut projects = HashMap::from([(&self.cfg.project, &self.cfg)]);
+        for (key, cfg) in &routes {
+            if !key.starts_with("task-") && self.in_scope(a, key) {
+                projects.entry(&cfg.project).or_insert(cfg);
+            }
+        }
+        let mut out = Vec::new();
+        for (cfg, rows) in futures_util::future::join_all(
+            projects
+                .into_values()
+                .map(|cfg| async move { (cfg, Self::running(cfg).await) }),
+        )
+        .await
+        {
+            out.extend(rows.into_iter().filter(|r| {
+                cfg.project == self.cfg.project
+                    || routes
+                        .get(&r.session)
+                        .is_some_and(|c| c.project == cfg.project)
+            }));
+        }
         let managed: Vec<_> = self.managed.lock().await.values().cloned().collect();
         for m in managed {
             out.push(m.info().await)
         }
-        if !a.workspace {
-            out.retain(|s| a.session.as_ref() == Some(&s.session));
-        }
+        out.retain(|s| self.in_scope(a, &s.session));
         for item in &mut out {
             self.capabilities(item, a).await;
         }
@@ -83,6 +131,9 @@ impl Host {
         {
             item.actions.retain(|s| *s != "observe");
             item.actions.push(action);
+        }
+        if !a.workspace {
+            item.thread_ref = None;
         }
         if a.peer != LOCAL {
             item.actions.retain(|s| {
@@ -112,6 +163,38 @@ impl Host {
             "defaults":self.db.preferences(a,None).await?,
             "harnesses":task::options(&self.cfg,acp_models).await}),
         )
+    }
+    async fn attach(&self, a: &Access, key: &str) -> Result<Value> {
+        let prior = self
+            .library
+            .conversation(&self.cfg, key, a.peer == LOCAL)
+            .await?;
+        let cfg = prior.cfg.clone();
+        let accepted = |key: String| json!({"state":"accepted","detail":key});
+        if let Some(live) = task::attached(&cfg, prior.engine, &prior.native).await? {
+            self.remember(&live.session, &cfg)?;
+            return Ok(accepted(live.session));
+        }
+        // All creates share the existing @create writer queue. Reopening returns the same binding.
+        let reference = binding("ref", prior.engine, &prior.native);
+        let mut pool = self.managed.lock().await;
+        for item in pool.values() {
+            let info = item.info().await;
+            if info.thread_ref.as_ref() == Some(&reference) {
+                ensure!(
+                    self.config_for(&info.session).project == cfg.project
+                        && self.in_scope(a, &info.session),
+                    "DENIED"
+                );
+                return Ok(accepted(info.session));
+            }
+        }
+        ensure!(pool.len() < 32, "BUSY");
+        let task = Managed::Cli(Task::resume(prior, self.decisions.clone()).await?);
+        let id = task.info().await.session;
+        self.remember(&id, &cfg)?;
+        pool.insert(id.clone(), task);
+        Ok(accepted(id))
     }
     async fn create(&self, op: &Op) -> Result<Value> {
         let catalog = self.catalog(&Access::local()).await?;
@@ -165,11 +248,20 @@ impl Host {
         op.validate()?;
         let a = self.db.access(peer).await?;
         ensure!(a.permits(&op), "DENIED");
+        if let Some(key) = op.target() {
+            ensure!(self.in_scope(&a, key), "DENIED");
+        }
         let v = match &op {
             Op::List => {
                 let mut rows = vec![];
                 for item in self.list(&a).await? {
                     let mut row = json!(item);
+                    if let Some(cfg) = self.external.read().unwrap().get(&item.session) {
+                        row["external"] = json!(true);
+                        if a.peer == LOCAL {
+                            row["project"] = json!(cfg.project);
+                        }
+                    }
                     if a.decide {
                         let n = self.decisions.count(&item.session).await;
                         if n > 0 {
@@ -184,12 +276,16 @@ impl Host {
                 }
                 Value::Array(rows)
             }
-            Op::Alerts { since } => self.decisions.alerts(&a, since.as_deref()).await,
+            Op::Alerts { since } => {
+                self.decisions
+                    .alerts(since.as_deref(), |key| self.in_scope(&a, key))
+                    .await
+            }
             Op::Stream { session, since } if session.starts_with("codex-") => {
                 let feed = self
                     .observers
                     .subscribe(
-                        &self.cfg,
+                        &self.config_for(session),
                         session,
                         self.decisions.clone(),
                         self.db.clone(),
@@ -261,16 +357,26 @@ impl Host {
                 let result = self.submit(a.clone(), op).await?;
                 if result["state"] == "accepted" {
                     let key = result["detail"].as_str().context("BAD_SESSION")?;
-                    let managed = self
-                        .managed
-                        .lock()
-                        .await
-                        .get(key)
-                        .cloned()
-                        .context("STALE_BINDING")?;
-                    let mut info = managed.info().await;
+                    ensure!(self.in_scope(&a, key), "DENIED");
+                    let managed = self.managed.lock().await.get(key).cloned();
+                    let mut info = if let Some(m) = managed {
+                        m.info().await
+                    } else {
+                        Self::running(&self.config_for(key))
+                            .await
+                            .into_iter()
+                            .find(|r| r.session == key)
+                            .context("STALE_BINDING")?
+                    };
                     self.capabilities(&mut info, &a).await;
-                    json!(info)
+                    let mut row = json!(info);
+                    if let Some(cfg) = self.external.read().unwrap().get(key) {
+                        row["external"] = json!(true);
+                        if a.peer == LOCAL {
+                            row["project"] = json!(cfg.project);
+                        }
+                    }
+                    row
                 } else {
                     result
                 }
@@ -339,6 +445,7 @@ impl Host {
                 let m = pool.get(session).context("NOT_MANAGED")?;
                 ensure!(m.info().await.state != "active", "BUSY");
                 pool.remove(session);
+                self.external.write().unwrap().remove(session);
                 json!({"closed":true})
             }
             Op::Watch {
@@ -383,7 +490,7 @@ impl Host {
         let marker = row["marker"].as_str().unwrap();
         if row["state"] == "unknown"
             && sess.starts_with("claude-")
-            && claude::seen(&self.cfg, sess, marker).await
+            && claude::seen(&self.config_for(sess), sess, marker).await
         {
             self.db
                 .finish(marker.into(), "recorded", String::new())
@@ -423,6 +530,9 @@ impl Host {
         rx.await?
     }
     async fn write(&self, a: &Access, op: &Op) -> Result<Value> {
+        if let Some(key) = op.target() {
+            ensure!(self.in_scope(a, key), "DENIED");
+        }
         let id = op.command_id().unwrap();
         if let Some(marker) = self.db.begin(a, op).await? {
             let r = timeout(Duration::from_secs(12), async {
@@ -437,7 +547,7 @@ impl Host {
                     } else {
                         self.observers
                             .subscribe(
-                                &self.cfg,
+                                &self.config_for(session),
                                 session,
                                 self.decisions.clone(),
                                 self.db.clone(),
@@ -446,6 +556,12 @@ impl Host {
                             .await?;
                     }
                     return Ok(json!({"state":"accepted","detail":command}));
+                }
+                if let Op::Create {
+                    resume: Some(key), ..
+                } = op
+                {
+                    return self.attach(a, key).await;
                 }
                 if !op.attachments().is_empty() {
                     let prepared = self.uploads.prepare(a, op).await?;
@@ -474,6 +590,9 @@ impl Host {
                         | "UNSUPPORTED_VERSION"
                         | "READ_ONLY"
                         | "STALE_REQUEST"
+                        | "CORRUPT_HISTORY"
+                        | "AMBIGUOUS_HISTORY"
+                        | "PROJECT_UNAVAILABLE"
                         | "NO_HISTORY"
                         | "BAD_ATTACHMENT"
                         | "BAD_INPUT"
@@ -519,17 +638,18 @@ impl Host {
             bail!("UNSUPPORTED")
         }
         if target.starts_with("codex-") {
-            return codex::run(&self.cfg, op, marker, &self.observers).await;
+            return codex::run(&self.config_for(target), op, marker, &self.observers).await;
         }
         if target.starts_with("claude-") {
+            let cfg = self.config_for(target);
             return match op {
                 Op::Send {
                     model: None, text, ..
-                } => claude::send(&self.cfg, target, text, marker, None).await,
+                } => claude::send(&cfg, target, text, marker, None).await,
                 Op::Redirect { turn, text, .. } => {
-                    claude::send(&self.cfg, target, text, marker, Some(turn)).await
+                    claude::send(&cfg, target, text, marker, Some(turn)).await
                 }
-                Op::History { .. } => claude::history(&self.cfg, target).await,
+                Op::History { .. } => claude::history(&cfg, target).await,
                 _ => bail!("UNSUPPORTED"),
             };
         }

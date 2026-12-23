@@ -344,6 +344,21 @@ async def exercise(env, model, project, master, screen, tui):
         print("routing on rejoin",actual.get("reviewer"),flush=True)
         assert actual["reviewer"] in {"auto_review","guardian_subagent"}
         passed("LIVE04/codex DEC05/codex FILE02/codex")
+        linked=await b.call("create","--resume",original["session"],"--id","live-link")
+        assert linked["session"]==key and len(model.inputs)==18
+        ref=next(r["thread_ref"] for r in await b.call("list") if r["session"]==task)
+        prior=next(r for r in logs["items"] if r["thread_ref"]==ref)
+        await b.call("close",task)
+        attached=await b.call("create","--resume",prior["session"],"--id","resume-1")
+        resumed=attached["session"]
+        assert len(model.inputs)==18 and attached["thread_ref"]==ref
+        assert (await b.call("create","--resume",prior["session"],"--id","resume-2"))["session"]==resumed
+        assert "MOCKREPLY18" in str(await b.call("history",resumed))
+        assert (await b.call("send",resumed,"FROMPHONE","--id","resume-msg"))["state"]=="submitted"
+        await b.until(resumed,lambda s:not s["active_turn"] and "MOCKREPLY19" in str(s))
+        assert model.inputs[-1]==model.inputs[-2]+["FROMPHONE"],model.inputs[-2:]
+        assert tui.returncode is None
+        passed("RES01/codex")
     passed("ENG01/codex ENG02/codex ENG03/codex CX01 CX02 MOD02 MOD03 SEND01/codex SEND02/codex")
 
 

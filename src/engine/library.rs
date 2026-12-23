@@ -137,13 +137,37 @@ fn indexed(path: PathBuf, engine: &'static str, prev: &HashMap<PathBuf, Entry>) 
         size: m.len(),
     })
 }
+pub struct Conversation {
+    pub cfg: Config,
+    pub engine: &'static str,
+    pub native: String,
+    pub title: String,
+    pub page: Value,
+    pub origin: Origin,
+}
+/// Held only until the first native launch. A delayed send must still point at the same file.
+#[derive(Clone)]
+pub struct Origin(Entry);
+impl Origin {
+    pub async fn verify(&self) -> Result<()> {
+        let entry = self.0.clone();
+        tokio::task::spawn_blocking(move || {
+            check_metadata(&entry)?;
+            let page = read_page(&entry, None)?;
+            ensure!(page["resume_error"].is_null(), "CORRUPT_HISTORY");
+            Ok(())
+        })
+        .await?
+    }
+}
 type Entries = HashMap<PathBuf, Entry>;
 #[derive(Default)]
 pub struct Library(Mutex<Option<(Instant, Arc<Entries>)>>);
 impl Library {
-    async fn entries(&self, cfg: &Config) -> Result<Arc<Entries>> {
+    async fn entries(&self, cfg: &Config, refresh: bool) -> Result<Arc<Entries>> {
         let mut slot = self.0.lock().await;
         if let Some((at, data)) = &*slot
+            && !refresh
             && at.elapsed() < Duration::from_secs(15)
         {
             return Ok(data.clone());
@@ -171,8 +195,34 @@ impl Library {
         *slot = Some((Instant::now(), data.clone()));
         Ok(data)
     }
+    /// Re-read the indexed metadata before creating a writable binding. Never accept a client path.
+    pub async fn conversation(&self, cfg: &Config, key: &str, owner: bool) -> Result<Conversation> {
+        let data = self.entries(cfg, true).await?;
+        let entry = data
+            .values()
+            .find(|e| e.key == key)
+            .context("NO_HISTORY")?
+            .clone();
+        ensure!(owner || Path::new(&entry.project) == cfg.project, "DENIED");
+        let mut config = cfg.clone();
+        tokio::task::spawn_blocking(move || {
+            check_source(&entry, &data)?;
+            config.project = PathBuf::from(&entry.project);
+            let page = read_page(&entry, None)?;
+            ensure!(page["resume_error"].is_null(), "CORRUPT_HISTORY");
+            Ok(Conversation {
+                origin: Origin(entry.clone()),
+                cfg: config,
+                engine: entry.engine,
+                native: entry.native,
+                title: entry.title,
+                page,
+            })
+        })
+        .await?
+    }
     pub async fn fork(&self, cfg: &Config, key: &str, engine: &str) -> Result<String> {
-        let entries = self.entries(cfg).await?;
+        let entries = self.entries(cfg, true).await?;
         let e = entries
             .values()
             .find(|e| e.key == key)
@@ -188,11 +238,12 @@ impl Library {
             .to_string())
     }
     pub async fn run(&self, cfg: &Config, op: &Op) -> Result<Value> {
-        let data = self.entries(cfg).await?;
+        let data = self.entries(cfg, false).await?;
         match op {
             Op::Library {
                 project,
                 query,
+                sort,
                 offset,
             } => {
                 let projects = data
@@ -212,9 +263,27 @@ impl Library {
                                     .contains(&q))
                     })
                     .collect::<Vec<_>>();
-                selected.sort_unstable_by(|a, b| b.stamp.cmp(&a.stamp).then(a.key.cmp(&b.key)));
+                selected.sort_unstable_by(|a, b| {
+                    let order = match sort.as_deref() {
+                        Some("title") => a.title.cmp(&b.title),
+                        Some("oldest") => a.stamp.cmp(&b.stamp),
+                        Some("project") => a.project.cmp(&b.project),
+                        _ => b.stamp.cmp(&a.stamp),
+                    };
+                    order
+                        .then_with(|| b.stamp.cmp(&a.stamp))
+                        .then_with(|| a.key.cmp(&b.key))
+                });
                 let start = offset.unwrap_or_default().min(selected.len());
-                let page=selected.iter().skip(start).take(60).map(|e|json!({"engine":e.engine,"project":e.project,"session":e.key,"title":e.title,"updated":e.stamp,"state":"history","actions":["transcript"],"can_fork":Path::new(&e.project)==cfg.project && uuid::Uuid::parse_str(&e.native).is_ok()})).collect::<Vec<_>>();
+                let page=selected.iter().skip(start).take(60).map(|e| {
+                    let local=Path::new(&e.project)==cfg.project;
+                    let valid=uuid::Uuid::parse_str(&e.native).is_ok();
+                    json!({"engine":e.engine,"project":e.project,"session":e.key,
+                        "thread_ref":binding("ref",e.engine,&e.native),"title":e.title,
+                        "updated":e.stamp,"state":"history","actions":["transcript"],
+                        "can_fork":local && valid,"can_resume":valid && Path::new(&e.project).is_absolute(),
+                        "same_project":local})
+                }).collect::<Vec<_>>();
                 let next = start + page.len();
                 Ok(
                     json!({"items":page,"projects":projects,"total":selected.len(),"next":(next<selected.len()).then_some(next)}),
@@ -227,11 +296,50 @@ impl Library {
                     .context("NO_HISTORY")?
                     .clone();
                 let before = *before;
-                tokio::task::spawn_blocking(move || read_page(&entry, before)).await?
+                tokio::task::spawn_blocking(move || {
+                    let mut page = read_page(&entry, before)?;
+                    if let Err(err) = check_source(&entry, &data) {
+                        page["resume_error"] = json!(err.to_string());
+                    }
+                    Ok(page)
+                })
+                .await?
             }
             _ => bail!("UNSUPPORTED"),
         }
     }
+}
+// A preview may be readable even if its original working directory has disappeared.
+fn check_source(entry: &Entry, entries: &Entries) -> Result<()> {
+    ensure!(
+        entries
+            .values()
+            .filter(|e| e.engine == entry.engine && e.native == entry.native)
+            .count()
+            == 1,
+        "AMBIGUOUS_HISTORY"
+    );
+    check_metadata(entry)
+}
+fn check_metadata(entry: &Entry) -> Result<()> {
+    let fresh = indexed(entry.path.clone(), entry.engine, &Entries::new())
+        .map_err(|_| anyhow::anyhow!("CORRUPT_HISTORY"))?;
+    ensure!(
+        fresh.key == entry.key && fresh.project == entry.project,
+        "STALE_BINDING"
+    );
+    ensure!(
+        uuid::Uuid::parse_str(&entry.native).is_ok_and(|id| id.to_string() == entry.native),
+        "CORRUPT_HISTORY"
+    );
+    let project = Path::new(&entry.project);
+    ensure!(
+        project.is_absolute()
+            && project.is_dir()
+            && project.canonicalize().is_ok_and(|p| p == project),
+        "PROJECT_UNAVAILABLE"
+    );
+    Ok(())
 }
 fn read_page(e: &Entry, before: Option<u64>) -> Result<Value> {
     let mut f = checked(&e.path)?;
@@ -247,33 +355,46 @@ fn read_page(e: &Entry, before: Option<u64>) -> Result<Value> {
     let mut blocks = vec![];
     let mut count = 0;
     let mut skipped = false;
+    let mut malformed = false;
     for line in data.split_inclusive(|c| *c == b'\n').rev() {
         let next = cursor - line.len() as u64;
-        if next == start && start > 0 && cursor != end {
+        if next == start && start > 0 {
+            // A single oversized line can cross the entire window. It is not proof of damage.
+            if cursor == end {
+                skipped = true;
+                cursor = next;
+            }
             break;
         }
         let mut rows = vec![];
-        if let Ok(v) = serde_json::from_slice::<Value>(line) {
+        if let Ok(v) = serde_json::from_slice::<Value>(line)
+            && v.is_object()
+        {
             if e.engine == "claude" {
                 claude::record(&v, &mut rows)
             } else {
                 codex::record(&v, &mut rows)
             }
-        } else {
-            skipped = true
+        } else if !line.iter().all(u8::is_ascii_whitespace) {
+            malformed = true;
+            skipped = true;
         }
         if count > 0 && count + rows.len() > 96 {
             break;
         }
         count += rows.len();
-        blocks.push(rows);
+        if !rows.is_empty() {
+            blocks.push(rows);
+        }
         cursor = next;
     }
     let mut events = vec![];
     for v in blocks.into_iter().rev().flatten() {
         push(&mut events, v)
     }
-    Ok(
-        json!({"events":events,"before":(cursor>0).then_some(cursor),"partial":skipped || cursor>0,"session":e.key}),
-    )
+    let mut page = json!({"events":events,"before":(cursor>0).then_some(cursor),"partial":skipped || cursor>0,"session":e.key});
+    if malformed && before.is_none() {
+        page["resume_error"] = json!("CORRUPT_HISTORY");
+    }
+    Ok(page)
 }

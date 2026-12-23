@@ -2,6 +2,10 @@
 
 [系统](../architecture.md) · [调度与账本](../components/runtime.md) · [状态字典](../protocol.md) · [修改影响表](../impact.md)
 
+## 从历史输入框开始
+
+展示与打字仅需 library 和 transcript。用户点击发送时用独立 ID 调用 create(resume)，再向结果中的 session 执行一次 send。两条命令分别有账本，第二条按运行绑定排队。绑定失败、缺能力或切换目标不派发文本。超时后只查原命令，禁止按标题、项目或其他通道重投。
+
 ## 正常路径
 
 设另一台设备已获准写入会话 S，准备提交命令 c1。它保留同一命令 ID 和原始意图，随后才发送请求。以下流程适用于 send、steer、interrupt 和 redirect。

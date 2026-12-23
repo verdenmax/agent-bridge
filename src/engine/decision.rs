@@ -1,7 +1,6 @@
 //! Guide: docs/components/tasks.md
 //! One open transport owns each native request. Only a matching single-use answer goes back.
 use super::*;
-use crate::store::Access;
 use std::sync::Arc;
 use tokio::sync::{Mutex, mpsc, oneshot};
 use tokio::time::{Duration, timeout};
@@ -37,7 +36,7 @@ impl Decisions {
             rx,
         )
     }
-    pub async fn alerts(&self, a: &Access, since: Option<&str>) -> Value {
+    pub async fn alerts(&self, since: Option<&str>, visible: impl Fn(&str) -> bool) -> Value {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(12);
         loop {
             let change = self.1.notified();
@@ -48,9 +47,7 @@ impl Decisions {
                 .lock()
                 .await
                 .iter()
-                .filter(|p| {
-                    !p.tx.is_closed() && (a.workspace || a.session.as_ref() == Some(&p.session))
-                })
+                .filter(|p| !p.tx.is_closed() && visible(&p.session))
                 .map(|p| json!({"session":p.session,"request":p.key,"kind":p.view["kind"]}))
                 .collect();
             let cursor = digest(serde_json::to_vec(&rows).unwrap());

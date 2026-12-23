@@ -279,6 +279,7 @@ impl Managed {
             "idle"
         };
         Info {
+            thread_ref: None,
             session: self.key.clone(),
             engine: "antigravity",
             actions: ops,

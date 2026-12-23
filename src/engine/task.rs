@@ -10,6 +10,14 @@ use tokio::{
 };
 use uuid::Uuid;
 
+pub async fn attached(cfg: &Config, engine: &str, id: &str) -> Result<Option<Info>> {
+    let result = match engine {
+        "codex" => codex::attached(cfg, id).await?,
+        "claude" => claude::attached(cfg, id).await?,
+        _ => bail!("UNSUPPORTED"),
+    };
+    Ok(result)
+}
 pub async fn options(cfg: &Config, acp: Vec<String>) -> Value {
     let models = timeout(Duration::from_secs(4), async {
         match codex::options(cfg).await {
@@ -135,6 +143,7 @@ struct State {
     name: Option<String>,
     settings: Value,
     native: Option<String>,
+    origin: Option<library::Origin>,
     active: Option<String>,
     stop: Option<oneshot::Sender<()>>,
     events: Vec<Value>,
@@ -171,6 +180,7 @@ impl Task {
                 steer: None,
                 name: None,
                 native: None,
+                origin: None,
                 active: None,
                 stop: None,
                 events: vec![],
@@ -180,6 +190,23 @@ impl Task {
                 streaming: String::new(),
             })),
         })
+    }
+    pub async fn resume(mut prior: library::Conversation, decisions: Decisions) -> Result<Self> {
+        let task = Self::new(
+            &prior.cfg,
+            json!({"harness":prior.engine,"model":"","effort":""}),
+            decisions,
+            None,
+        )?;
+        {
+            let mut s = task.state.lock().await;
+            s.native = Some(prior.native);
+            s.origin = Some(prior.origin);
+            s.name = Some(prior.title);
+            s.partial = prior.page["partial"] == true;
+            s.events = serde_json::from_value(prior.page["events"].take())?;
+        }
+        Ok(task)
     }
     async fn info(&self) -> Info {
         let s = self.state.lock().await;
@@ -201,6 +228,7 @@ impl Task {
         Info {
             engine: self.engine,
             session: self.key.clone(),
+            thread_ref: s.native.as_ref().map(|id| binding("ref", self.engine, id)),
             actions,
             state: state.into(),
         }
@@ -334,7 +362,18 @@ impl Task {
                         s.settings["reviewer"] = reviewer;
                     }
                 }
+                if let Some(id) = &s.native {
+                    // A terminal could have opened this conversation since attachment.
+                    ensure!(
+                        attached(&self.cfg, self.engine, id).await?.is_none(),
+                        "STALE_BINDING"
+                    );
+                }
+                if let Some(origin) = &s.origin {
+                    origin.verify().await?;
+                }
                 let mut child = self.command(&s).spawn().context("HARNESS_UNAVAILABLE")?;
+                s.origin = None;
                 let mut input = child.stdin.take().context("NO_STDIN")?;
                 let mut output = BufReader::new(child.stdout.take().context("NO_STDOUT")?);
                 let (stop, mut cancel) = oneshot::channel();

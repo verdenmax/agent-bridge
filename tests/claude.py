@@ -349,6 +349,21 @@ async def exercise(tui):
         await b.until(key,lambda s:not s["active_turn"] and "MODELREPLY9" in str(s))
         assert requests[-1]==["SECONDFIRST","SECONDNEW"] and tui.returncode is None
         print("PASS TASK01/claude")
+        logs=(await b.call("library","--project",str(wd)))["items"]
+        rows=await b.call("list")
+        live=next(r for r in rows if r["session"].startswith("claude-"))
+        log=next(l for l in logs if l["thread_ref"]==live["thread_ref"])
+        assert (await b.call("create","--resume",log["session"],"--id","link"))["session"]==live["session"]
+        ref=next(r["thread_ref"] for r in rows if r["session"]==key)
+        prior=next(l for l in logs if l["thread_ref"]==ref)
+        await b.call("close",key)
+        resumed=await b.call("create","--resume",prior["session"],"--id","resume")
+        assert resumed["thread_ref"]==ref and len(requests)==9
+        assert "MODELREPLY9" in str(await b.call("history",resumed["session"]))
+        assert (await b.call("send",resumed["session"],"SECONDNEW","--id","continued"))["state"]=="submitted"
+        await b.until(resumed["session"],lambda s:not s["active_turn"] and "MODELREPLY10" in str(s))
+        assert requests[-1]==["SECONDFIRST","SECONDNEW","SECONDNEW"] and tui.returncode is None
+        print("PASS RES01/claude")
     print("PASS ENG01/claude ENG02/claude ENG03/claude CC01 CC02 MOD05 SEND01/claude SEND02/claude")
 
 

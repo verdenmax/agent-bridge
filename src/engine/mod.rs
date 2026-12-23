@@ -25,6 +25,8 @@ pub struct Config {
 #[derive(Serialize)]
 pub struct Info {
     pub session: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread_ref: Option<String>,
     pub engine: &'static str,
     pub actions: Vec<&'static str>,
     pub state: String,
@@ -39,6 +41,7 @@ impl Info {
     ) -> Self {
         Self {
             session: binding(engine, instance, id),
+            thread_ref: Some(binding("ref", engine, id)),
             engine,
             actions,
             state: state.into(),

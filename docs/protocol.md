@@ -23,8 +23,8 @@
 | `action` | 标准输入中的一个 JSON 对象 | 仅本机，走相同动作处理器，禁止 --to |
 | `catalog` | 无 | 查询工作区能力、项目默认设置和选项 |
 | `configure` | harness，可选 model、effort | 需工作区写权限，保存项目默认选项 |
-| `create` | id，harness、model、effort、fork 可选 | 需工作区写权限。返回受管 session，fork 使用同项目历史引用 |
-| `library` | project、query、offset 可选 | 需工作区，按目录筛选，60 条一页 |
+| `create` | id，harness、model、effort、fork 可选，或仅 id 和 resume | 需工作区写权限。fork 创建同项目分支，resume 接入或恢复原会话 |
+| `library` | project、query、sort、offset 可选 | 需工作区，按目录筛选，全量排序后每页 60 条。sort 支持 recent、oldest、title、project |
 | `transcript` | session，before 可选 | 需工作区，历史记录向前翻页，before 取上次返回值 |
 | `tool-detail` | session、call，offset、before、raw 可选 | 需工作区。JSON op 为 tool_detail。分页需保持相同的 before 和 revision |
 | `scope` | peer，workspace、decide、files 开关 | 本机替换已配对设备的附加权限，未传的开关关闭 |
@@ -56,6 +56,12 @@
 | `grant` | peer，session，write，interrupt，seconds，workspace，decide，files，persistent | 本机绑定公钥到一个目标。显式 workspace=true 可省略 session，授权仅绑定当前工作区，无法降为未指定的单会话。CLI 默认只读 3600 秒，定时范围 1 至 86400 秒。显式 --persistent 时持续到机主撤销 |
 | `revoke` | peer | 本机使指定设备当前授权失效 |
 | `shutdown` | 无 | 仅本机关闭服务，原终端保留，受管子进程随服务退出 |
+
+## 按需接续
+
+1. library 返回不透明的 log 引用、same_project 与 can_resume 初筛。thread_ref 仅供工作区关联运行项，禁止直接发言。
+2. transcript 接受 log 引用，不接入进程。检查 resume_error，包括 CORRUPT_HISTORY、AMBIGUOUS_HISTORY、STALE_BINDING 和 PROJECT_UNAVAILABLE。预检通过仍可能在发送时被引擎拒绝。
+3. 发送时通过本地 action 或设备操作提交 `{"op":"create","id":"bind-1","resume":"log-…"}`。禁止混传 fork 或引擎选项。检查返回的 session 和 actions，再以新的命令 ID 调用 send。跨项目由机主本地发起，手机需单独授权目标。失败不自动改走分支。详见[任务](components/tasks.md)。
 
 ## 配对与界面
 
