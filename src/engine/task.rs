@@ -247,9 +247,18 @@ impl Task {
         } else {
             ("idle", vec!["history", "send", "models", "send_with_model"])
         };
+        let mut readonly_reason = None;
         if self.engine == "codex" {
-            if state == "idle" && s.native.is_some() {
-                actions.extend(["review", "rename", "compact"]);
+            if state == "idle"
+                && let Some(id) = s.native.as_deref()
+            {
+                actions.push("fork");
+                if codex::writer_busy(&self.cfg, id) {
+                    readonly_reason = Some("WRITER_BUSY");
+                    actions.retain(|a| !matches!(*a, "send" | "send_with_model"));
+                } else {
+                    actions.extend(["review", "rename", "compact"]);
+                }
             }
             if s.steer.is_some() {
                 actions.push("steer")
@@ -267,7 +276,7 @@ impl Task {
             engine: self.engine,
             session: self.key.clone(),
             thread_ref: s.native.as_ref().map(|id| binding("ref", self.engine, id)),
-            readonly_reason: None,
+            readonly_reason,
             actions,
             state: state.into(),
         }
@@ -308,6 +317,79 @@ impl Task {
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
         c
+    }
+    // Fork immediately, before accepting a prompt. The new binding, including
+    // scrollback, must point at the child's own persisted rollout.
+    pub async fn materialize_branch(self, library: &library::Library) -> Result<Self> {
+        if self.engine != "codex" || self.fork.is_none() {
+            return Ok(self);
+        }
+        let settings = self.state.lock().await.settings.clone();
+        let mut child = self
+            .command(None, &settings)
+            .spawn()
+            .context("HARNESS_UNAVAILABLE")?;
+        let mut w = child.stdin.take().context("NO_STDIN")?;
+        let mut r = BufReader::new(child.stdout.take().context("NO_STDOUT")?);
+        let id = self.open_thread(&mut w, &mut r, None, &settings).await?;
+        drop(w);
+        if timeout(Duration::from_secs(2), child.wait()).await.is_err() {
+            let _ = child.kill().await;
+        }
+        let mut prior = library
+            .codex_branch(&self.cfg, &id)
+            .await
+            .context("VERIFY_BRANCH")?;
+        if let Some(source) = &self.fork {
+            prior.title = format!("分支 · {}", source.title().trim_start_matches("分支 · "));
+        }
+        let task = Self::resume(prior, self.decisions).await?;
+        task.state.lock().await.settings = settings;
+        Ok(task)
+    }
+    // No user message, control or local echo until Codex confirms the binding.
+    async fn open_thread(
+        &self,
+        w: &mut ChildStdin,
+        r: &mut BufReader<ChildStdout>,
+        native: Option<&str>,
+        settings: &Value,
+    ) -> Result<String> {
+        initialize(w, r).await.context("CODEX_START_FAILED")?;
+        let mut p = json!({"cwd":self.cfg.project});
+        if let Some(reviewer) = settings["reviewer"].as_str() {
+            p["approvalsReviewer"] = json!(reviewer)
+        }
+        if settings["model"] != "" {
+            p["model"] = settings["model"].clone()
+        }
+        let method = if let Some(id) = native {
+            p["threadId"] = json!(id);
+            p["excludeTurns"] = json!(true);
+            "thread/resume"
+        } else if let Some(parent) = &self.fork {
+            p["threadId"] = json!(parent.native());
+            p["excludeTurns"] = json!(true);
+            "thread/fork"
+        } else {
+            "thread/start"
+        };
+        let result = stdio_call(w, r, 2, method, p).await?;
+        let t = &result["thread"];
+        let id = t["id"].as_str().context("NO_THREAD")?;
+        ensure!(
+            same_dir(&t["cwd"], &self.cfg.project)
+                && Uuid::parse_str(id).is_ok()
+                && native.is_none_or(|n| n == id)
+                && self.fork.as_ref().is_none_or(|parent| id != parent.native()
+                    && t["forkedFromId"]
+                        .as_str()
+                        .is_none_or(|from| from == parent.native())),
+            "STALE_BINDING"
+        );
+        ensure!(t["status"]["type"] != "active", "BUSY");
+        self.live.settings(&result);
+        Ok(id.to_owned())
     }
     async fn run(&self, op: &Op, marker: &str, library: &library::Library) -> Result<Value> {
         ensure!(
@@ -432,15 +514,30 @@ impl Task {
                         attached(&self.cfg, self.engine, id).await?.is_none(),
                         "STALE_BINDING"
                     );
+                    ensure!(
+                        self.engine != "codex" || !codex::writer_busy(&self.cfg, id),
+                        "WRITER_BUSY"
+                    );
                 }
-                let mut s = self.state.lock().await;
-                ensure!(s.active.is_none() && s.native == native, "STALE_BINDING");
                 let mut child = self
                     .command(native.as_deref(), &settings)
                     .spawn()
                     .context("HARNESS_UNAVAILABLE")?;
                 let mut input = child.stdin.take().context("NO_STDIN")?;
                 let mut output = BufReader::new(child.stdout.take().context("NO_STDOUT")?);
+                let opened = if self.engine == "codex" {
+                    Some(
+                        self.open_thread(&mut input, &mut output, native.as_deref(), &settings)
+                            .await?,
+                    )
+                } else {
+                    None
+                };
+                let mut s = self.state.lock().await;
+                ensure!(s.active.is_none() && s.native == native, "STALE_BINDING");
+                if let Some(id) = opened {
+                    s.native = Some(id);
+                }
                 let (stop, mut cancel) = oneshot::channel();
                 let (decisions, mut replies) = self.decisions.channel(&self.key);
                 s.streaming.clear();
@@ -463,9 +560,17 @@ impl Task {
                         &decisions,
                         &mut replies,
                     );
-                    let outcome = tokio::select! {
-                        _=&mut cancel=>"interrupted",
-                        result=run=>match result{Ok(())=>"completed",Err(_)=>"failed"}
+                    let (outcome, problem) = tokio::select! {
+                        _=&mut cancel=>("interrupted",None),
+                        result=run=>match result{
+                            Ok(())=>("completed",None),
+                            Err(e)=>("failed",Some(match e.to_string().as_str(){
+                                "WRITER_BUSY"=>"Codex App 或其他客户端正在占用此对话。请在原客户端关闭对话后重试，或新建分支。",
+                                "NATIVE_REJECTED"=>"引擎未能完成这一轮，请在原客户端查看错误详情。",
+                                "BAD_FRAME"=>"引擎响应中断或超过大小限制，请先核对原会话。",
+                                _=>"与引擎的通信中断，请先核对原会话，再决定是否重试。"
+                            }))
+                        }
                     };
                     task.live.ingest("turn/completed", &Value::Null);
                     decisions.clear(None).await;
@@ -485,11 +590,8 @@ impl Task {
                         let partial = std::mem::take(&mut s.streaming);
                         s.events.append(received(text_event("assistant", &partial)));
                     }
-                    if outcome == "failed" {
-                        s.events.append(text_event(
-                            "system",
-                            "任务未完成。请在电脑检查该引擎的登录状态、模型和项目权限。",
-                        ));
+                    if let Some(message) = problem {
+                        s.events.append(received(text_event("system", message)));
                     }
                 });
                 Ok(json!({"state":"submitted","detail":marker}))
@@ -508,13 +610,37 @@ impl Task {
     ) -> Result<()> {
         let text = op.message().map(|(_, text)| text).unwrap_or("");
         let cx = self.engine == "codex";
+        let thread = if cx {
+            self.state
+                .lock()
+                .await
+                .native
+                .clone()
+                .context("NO_THREAD")?
+        } else {
+            String::new()
+        };
         if cx {
-            put(w,json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"agent_bridge","version":"0.1.0"}}})).await?;
+            if let Op::Control {
+                command, argument, ..
+            } = op
+            {
+                let (method, params) = codex::control(&thread, command, argument)?;
+                put(w, json!({"id":3,"method":method,"params":params})).await?;
+            } else {
+                let mut p = json!({"threadId":thread,"input":op.input()});
+                for k in ["model", "effort"] {
+                    if settings[k] != "" {
+                        p[k] = settings[k].clone()
+                    }
+                }
+                codex::apply_permission(&mut p, op);
+                put(w, json!({"id":3,"method":"turn/start","params":p})).await?;
+            }
         } else {
             put(w,json!({"type":"user","message":{"role":"user","content":text},"parent_tool_use_id":null,"session_id":""})).await?;
         }
         let mut buf = Vec::new();
-        let mut thread = String::new();
         let (steers, mut steering) = mpsc::channel::<Steer>(4);
         let mut native_turn = String::new();
         let mut seq = 3;
@@ -592,81 +718,27 @@ impl Task {
                     let _ = intent.ack.send(ok);
                     continue;
                 }
-                ensure!(v["error"].is_null(), "NATIVE_REJECTED");
-                match v["id"].as_u64() {
-                    Some(1) => {
-                        put(w, json!({"method":"initialized"})).await?;
-                        let s = self.state.lock().await;
-                        let mut p = json!({"cwd":self.cfg.project});
-                        if let Some(reviewer) = settings["reviewer"].as_str() {
-                            p["approvalsReviewer"] = json!(reviewer)
-                        }
-                        let method = if let Some(id) = &s.native {
-                            p["threadId"] = json!(id);
-                            "thread/resume"
-                        } else if let Some(parent) = &self.fork {
-                            p["threadId"] = json!(parent.native());
-                            "thread/fork"
-                        } else {
-                            "thread/start"
-                        };
-                        if settings["model"] != "" {
-                            p["model"] = settings["model"].clone()
-                        }
-                        drop(s);
-                        put(w, json!({"id":2,"method":method,"params":p})).await?;
+                if !v["error"].is_null() {
+                    bail!(codex::refusal(&v["error"]))
+                }
+                if v["id"] == 3 {
+                    if let Op::Control {
+                        command, argument, ..
+                    } = op
+                        && command == "rename"
+                    {
+                        self.state.lock().await.name = argument.clone();
+                        return Ok(());
                     }
-                    Some(2) => {
-                        let t = &v["result"]["thread"];
-                        thread = t["id"].as_str().context("NO_THREAD")?.into();
+                    if matches!(op, Op::Send { .. }) {
+                        native_turn = v["result"]["turn"]["id"]
+                            .as_str()
+                            .context("STALE_TURN")?
+                            .into();
                         let mut s = self.state.lock().await;
-                        ensure!(
-                            same_dir(&t["cwd"], &self.cfg.project)
-                                && s.native.as_ref().is_none_or(|id| id == &thread),
-                            "STALE_BINDING"
-                        );
-                        ensure!(t["status"]["type"] != "active", "BUSY");
-                        s.native = Some(thread.clone());
-                        self.live.settings(&v["result"]);
-                        if let Op::Control {
-                            command, argument, ..
-                        } = op
-                        {
-                            let (method, params) = codex::control(&thread, command, argument)?;
-                            drop(s);
-                            put(w, json!({"id":3,"method":method,"params":params})).await?;
-                            continue;
-                        }
-                        let mut p = json!({"threadId":thread,"input":op.input()});
-                        for k in ["model", "effort"] {
-                            if settings[k] != "" {
-                                p[k] = settings[k].clone()
-                            }
-                        }
-                        drop(s);
-                        codex::apply_permission(&mut p, op);
-                        put(w, json!({"id":3,"method":"turn/start","params":p})).await?;
+                        s.settings = settings.clone();
+                        s.steer = Some(steers.clone());
                     }
-                    Some(3) => {
-                        if let Op::Control {
-                            command, argument, ..
-                        } = op
-                            && command == "rename"
-                        {
-                            self.state.lock().await.name = argument.clone();
-                            return Ok(());
-                        }
-                        if matches!(op, Op::Send { .. }) {
-                            native_turn = v["result"]["turn"]["id"]
-                                .as_str()
-                                .context("STALE_TURN")?
-                                .into();
-                            let mut s = self.state.lock().await;
-                            s.settings = settings.clone();
-                            s.steer = Some(steers.clone());
-                        }
-                    }
-                    _ => {}
                 }
                 continue;
             }
@@ -735,40 +807,18 @@ async fn standalone_models(cfg: &Config) -> Result<Vec<Value>> {
         .spawn()?;
     let mut w = child.stdin.take().context("NO_STDIN")?;
     let mut r = BufReader::new(child.stdout.take().context("NO_STDOUT")?);
-    put(&mut w,json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"agent_bridge","version":"0.1.0"}}})).await?;
-    let mut buf = vec![];
+    initialize(&mut w, &mut r).await?;
     let mut rows = vec![];
-    let mut seq = 1;
-    loop {
-        read_frame(&mut r, &mut buf).await?;
-        let v: Value = serde_json::from_slice(&buf)?;
-        buf.clear();
-        if !v["method"].is_null() || v["id"] != seq {
-            continue;
+    let mut cursor = Value::Null;
+    for seq in 2..=65 {
+        let page = stdio_call(&mut w, &mut r, seq, "model/list", json!({"cursor":cursor})).await?;
+        rows.extend(page["data"].as_array().context("BAD_PAGE")?.iter().cloned());
+        cursor = page["nextCursor"].clone();
+        if cursor.is_null() {
+            break;
         }
-        ensure!(v["error"].is_null(), "NATIVE_REJECTED");
-        if seq == 1 {
-            put(&mut w, json!({"method":"initialized"})).await?;
-        } else {
-            rows.extend(
-                v["result"]["data"]
-                    .as_array()
-                    .context("BAD_PAGE")?
-                    .iter()
-                    .cloned(),
-            );
-            if v["result"]["nextCursor"].is_null() {
-                break;
-            }
-        }
-        seq += 1;
-        ensure!(seq <= 65, "BAD_PAGE");
-        put(
-            &mut w,
-            json!({"id":seq,"method":"model/list","params":{"cursor":v["result"]["nextCursor"]}}),
-        )
-        .await?;
     }
+    ensure!(cursor.is_null(), "BAD_PAGE");
     drop(w);
     if timeout(Duration::from_millis(250), child.wait())
         .await
@@ -779,6 +829,52 @@ async fn standalone_models(cfg: &Config) -> Result<Vec<Value>> {
     Ok(codex::model_options(rows))
 }
 
+async fn initialize(w: &mut ChildStdin, r: &mut BufReader<ChildStdout>) -> Result<()> {
+    stdio_call(
+        w,
+        r,
+        1,
+        "initialize",
+        json!({"clientInfo":{"name":"agent_bridge","version":env!("CARGO_PKG_VERSION")}}),
+    )
+    .await?;
+    put(w, json!({"method":"initialized"})).await
+}
+async fn stdio_call(
+    w: &mut ChildStdin,
+    r: &mut BufReader<ChildStdout>,
+    id: u64,
+    method: &str,
+    params: Value,
+) -> Result<Value> {
+    put(w, json!({"id":id,"method":method,"params":params})).await?;
+    let mut buf = vec![];
+    loop {
+        buf.clear();
+        read_frame(r, &mut buf).await?;
+        let mut v: Value = serde_json::from_slice(&buf)?;
+        if !v["method"].is_null() {
+            if !v["id"].is_null() {
+                put(
+                    w,
+                    json!({"id":v["id"],"error":{"code":-32601,"message":"Unsupported request"}}),
+                )
+                .await?;
+            }
+            continue;
+        }
+        if v["id"] != id {
+            continue;
+        }
+        if !v["error"].is_null() {
+            bail!(codex::refusal(&v["error"]))
+        }
+        return v
+            .get_mut("result")
+            .map(Value::take)
+            .context("INVALID_RESPONSE");
+    }
+}
 async fn put(w: &mut ChildStdin, v: Value) -> Result<()> {
     w.write_all(format!("{v}\n").as_bytes()).await?;
     w.flush().await?;

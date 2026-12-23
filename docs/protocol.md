@@ -64,6 +64,10 @@
 2. transcript 接受 log 引用，不接入进程。检查 resume_error，包括 CORRUPT_HISTORY、AMBIGUOUS_HISTORY、STALE_BINDING 和 PROJECT_UNAVAILABLE。预检通过仍可能在发送时被引擎拒绝。
 3. 发送时通过本地 action 或设备操作提交 `{"op":"create","id":"bind-1","resume":"log-…"}`。禁止混传 fork 或引擎选项。检查返回的 session 和 actions，再以新的命令 ID 调用 send。本机和获整机写权限的设备可以跨项目接续，项目写权限只限授权目录。失败不自动改走分支。详见[任务](components/tasks.md)。
 
+Codex 的 transcript 和日志 watch 快照带 writer_busy，表示检测到写入锁。list 中相同 thread_ref 的现有可控终端仍可复用。独立写入遇到 WRITER_BUSY 时，保留草稿。重试只重读 list 和 transcript，释放后由用户再次发言。MISSING_HISTORY_BASE 表示继承的历史不可用。
+
+明确选择分支时调用 `{"op":"create","harness":"codex","project":"<原项目>","fork":"log-…","model":"","effort":"","id":"branch-1"}`。fork 也可传声明 fork 动作的受管 Codex 任务 ID。返回新绑定，需另行 send。用同一 ID 核对重复提交，结果未知先查 status。设备须具备相应工作区的写权限，单会话授权不能创建分支。
+
 transcript 最新窗口及受管任务 history 的 engine_settings 可包含 model、effort、reviewer、approval_policy、sandbox、permission_mode。字段缺失或为 null 表示没有证据。stream 带有内容的帧在顶层提供 Codex 设置，优先于日志。模型目录可选 default_effort 表示该型号默认值。不得将展示值自动写回 send 或视为修改设备授权。
 
 ## 配对与界面

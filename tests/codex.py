@@ -309,7 +309,11 @@ async def exercise(env, model, project, master, screen, tui):
         logs=await b.call("library","--project",str(project))
         assert logs["total"]>=2,logs
         original=next(row for row in logs["items"] if row["title"]=="PCFIRST")
-        clone=(await b.call("create","--fork",original["session"],"--id","branch"))["session"]
+        fork=("create","--fork",original["session"],"--id","branch")
+        branch=await b.call(*fork)
+        clone=branch["session"]
+        assert branch["thread_ref"]!=original["thread_ref"] and (await b.call(*fork))["session"]==clone
+        assert "PCFIRST" in str(await b.call("history",clone)) and len(model.inputs)==15
         await b.call("send",clone,"FROMPHONE","--id","fork-send")
         await b.until(clone,lambda s:not s["active_turn"] and "MOCKREPLY16" in str(s))
         assert model.inputs[-1][0]=="PCFIRST" and model.inputs[-1][-1]=="FROMPHONE"
@@ -348,6 +352,12 @@ async def exercise(env, model, project, master, screen, tui):
         print("routing on rejoin",actual.get("reviewer"),flush=True)
         assert actual["reviewer"] in {"auto_review","guardian_subagent"}
         passed("LIVE04/codex DEC05/codex FILE02/codex")
+        # Parent continued after the branch. A cold history read must respect the fork boundary.
+        await b.call("close",clone)
+        logs=await b.call("library","--project",str(project))
+        fork_log=next(row for row in logs["items"] if row["thread_ref"]==branch["thread_ref"])
+        inherited=str(await b.call("transcript",fork_log["session"]))
+        assert "PCFIRST" in inherited and "MOCKREPLY16" in inherited and "MOCKREPLY17" not in inherited
         displayed=(await b.call("transcript",original["session"]))["engine_settings"]
         assert displayed["model"]==actual["model"]==TARGET,displayed
         assert displayed["reviewer"] in {"auto_review","guardian_subagent"}
@@ -363,6 +373,25 @@ async def exercise(env, model, project, master, screen, tui):
         assert len(model.inputs)==18 and attached["thread_ref"]==ref
         assert (await b.call("create","--resume",prior["session"],"--id","resume-2"))["session"]==resumed
         assert "MOCKREPLY18" in str(await b.call("history",resumed))
+        # A separate writer can retain an idle rollout even when the shared daemon
+        # does not list it. Exercise the real fork with exclusive ownership held.
+        home=Path(env["CODEX_HOME"])
+        rollout=next(f for f in (home/"sessions").rglob("*.jsonl") if "MOCKREPLY18" in f.read_text())
+        native=json.loads(rollout.read_text().splitlines()[0])["payload"]["id"]
+        lockfile=home/"thread-writer-locks"/(native+".lock")
+        lockfile.parent.mkdir(exist_ok=True)
+        with lockfile.open("a") as lock:
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            busy=next(r for r in await b.call("list") if r["session"]==resumed)
+            assert busy["readonly_reason"]=="WRITER_BUSY" and "send" not in busy["actions"]
+            assert (await b.call("create","--resume",prior["session"],"--id","held-link"))["detail"]=="WRITER_BUSY"
+            assert (await b.call("send",resumed,"UNSENT","--id","held-send"))["detail"]=="WRITER_BUSY"
+            branch=await b.call("create","--harness","codex","--fork",resumed,"--id","held-fork")
+            assert branch["thread_ref"]!=ref and len(model.inputs)==18
+            view=str(await b.call("history",branch["session"]))
+            assert "MOCKREPLY18" in view and "UNSENT" not in view
+            assert (await b.call("transcript",prior["session"]))["writer_busy"]
+        assert not (await b.call("transcript",prior["session"]))["writer_busy"]
         assert (await b.call("send",resumed,"FROMPHONE","--id","resume-msg"))["state"]=="submitted"
         await b.until(resumed,lambda s:not s["active_turn"] and "MOCKREPLY19" in str(s))
         assert model.inputs[-1]==model.inputs[-2]+["FROMPHONE"],model.inputs[-2:]

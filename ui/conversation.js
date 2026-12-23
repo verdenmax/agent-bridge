@@ -110,9 +110,12 @@ function clockLabel(value,exact=false){
   const now=new Date(),day=date.toDateString()===now.toDateString()?"":date.toLocaleDateString("zh-CN",{month:"numeric",day:"numeric",year:date.getFullYear()!==now.getFullYear()?"numeric":undefined});
   return [day,(!day||exact)?date.toLocaleTimeString("zh-CN",{hour:"2-digit",minute:"2-digit",hour12:false}):""].filter(Boolean).join(" ");
 }
+// Render one row per native thread. Never use the display title as an identity,
+// and never use this display key as a dispatch target.
+const threadKey=r=>r.thread_ref?json([r.engine,r.project,r.thread_ref]):r.session;
 function taskEntry(r){
-  const b=el("button",null,"entry"+(r.session===current?.session?" selected":""));
-  const d=el("div"),title=taskTitle(r),desc=[r.desktop_running?"运行中 · 仅查看":r.state==="offline"?"离线":r.pending_count?"待处理":"",folderName(r.project)||names[r.engine],clockLabel(taskTime(r))].filter(Boolean);
+  const b=el("button",null,"entry"+(current&&threadKey(r)===threadKey(current)?" selected":""));
+  const d=el("div"),title=taskTitle(r),desc=[r.readonly_reason==="WRITER_BUSY"?"其他应用占用":r.desktop_running?"运行中 · 仅查看":r.state==="offline"?"离线":r.pending_count?"待处理":"",folderName(r.project)||names[r.engine],clockLabel(taskTime(r))].filter(Boolean);
   d.append(el("b",title),el("small",desc.join(" · ")));
   b.append(badge(r.engine),d);
   taskActivity(b,r);
@@ -123,16 +126,23 @@ function taskEntry(r){
 }
 // Group running tasks in one place. Observed rows never enter the control roster.
 function topTasks(panel){
-  const attached=new Set(roster.filter(r=>!idleTask(r)).map(r=>r.thread_ref).filter(Boolean));
-  const observed=(panel?.observed()||[]).filter(r=>!attached.has(r.thread_ref));
   const visible=panel?roster.filter(panel.matches):roster;
-  return [...visible.filter(executing),...observed,...visible.filter(r=>!executing(r))];
+  const observed=panel?.observed()||[];
+  const rows=new Map();
+  const rank=r=>executing(r)?3:!r.desktop_running&&!idleTask(r)?2:r.desktop_running?1:0;
+  for(const r of [...visible,...observed]){
+    const key=threadKey(r),existing=rows.get(key);
+    if(!existing||rank(r)>rank(existing))rows.set(key,r);
+  }
+  const running=[],idle=[];
+  for(const r of rows.values())(executing(r)||r.desktop_running?running:idle).push(r);
+  return running.concat(idle);
 }
 function liveLabel(rows){
   if(!online)return rows.length?"连接中断":"";
   const running=rows.filter(r=>executing(r)||r.desktop_running).length;
   const offline=rows.filter(r=>r.state==="offline").length;
-  const connected=rows.filter(r=>!r.desktop_running&&r.state!=="offline").length;
+  const connected=rows.filter(r=>!r.desktop_running&&r.state!=="offline"&&r.readonly_reason!=="WRITER_BUSY").length;
   return [running?"正在执行 "+running:"",connected?"已连接 "+connected:"",offline?"离线 "+offline:""].filter(Boolean).join(" · ");
 }
 function renderList(){

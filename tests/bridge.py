@@ -29,6 +29,22 @@ for line in sys.stdin:
         continue
     if req["method"] == "initialize":
         result = {"userAgent": "catalog-fixture"}
+    elif req["method"] == "thread/resume":
+        # A different writer arrived after the host's preflight.
+        assert req["params"]["excludeTurns"]
+        print(json.dumps({"id":req["id"],"error":{"code":-32600,
+            "message":"thread private-native-id already has an active writer"}}),flush=True)
+        continue
+    elif req["method"] == "thread/fork":
+        from pathlib import Path
+        cwd = Path(req["params"]["cwd"])
+        source = cwd/".codex"/"sessions"/"2026"/"01"/"01"/"rollout-0.jsonl"
+        parent = req["params"]["threadId"]
+        assert parent == json.loads(source.read_text().splitlines()[0])["payload"]["id"]
+        child = "00000000-0000-4000-8000-000000000009"
+        header = {"type":"session_meta","payload":{"id":child,"forked_from_id":parent,"cwd":str(cwd)}}
+        source.with_name("branch.jsonl").write_text(json.dumps(header)+chr(10)+source.read_text())
+        result = {"thread":{"id":child,"forkedFromId":parent,"cwd":str(cwd)}}
     else:
         assert req["method"] == "model/list"
         result = {"data": [{"id": "gpt-5.5", "defaultReasoningEffort": "medium",

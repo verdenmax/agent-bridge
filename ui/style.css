@@ -534,3 +534,19 @@ body:not(.mobile) #modal.quotaPage::backdrop{background:transparent;backdrop-fil
 .quotaLine small{flex-basis:100%;color:var(--secondary)}
 .quotaList p{margin-top:8px;line-height:1.5;color:var(--secondary)}
 @media(max-width:760px){aside .railFooter{grid-row:1;grid-column:2;border:none;gap:0}#settings{padding-inline:6px}}
+
+/* A conflict belongs to the thread. Keep the draft and its controls in place. */
+#footer{container-type:inline-size}
+#writerNotice{display:flex;align-items:center;gap:14px;border:1px solid var(--stroke);border-radius:18px;padding:15px 18px;margin-bottom:10px;background:var(--surface);color:var(--ink)}
+#writerNotice b{font-weight:600}
+#writerNotice p{color:var(--secondary);font-size:13px}
+.writerActions{display:flex;gap:4px;border-left:1px solid var(--line);padding-left:14px;margin-left:auto}
+.writerActions button{min-height:40px;padding:6px 12px}
+.writerActions button:hover:enabled{background:var(--hot)}
+@container (max-width:550px){
+  #writerNotice{display:grid;grid-template-columns:auto 1fr;align-items:start;gap:3px 10px;padding:12px 14px 5px}
+  #writerNotice i{margin-top:3px}
+  #writerNotice p{font-size:12px}
+  .writerActions{grid-column:1/-1;border:0;padding:0;gap:6px}
+  .writerActions button{min-height:44px}
+}

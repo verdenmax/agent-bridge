@@ -19,6 +19,7 @@ struct Entry {
     subagent: bool,
     parent: Option<String>,
     inherited: Option<u64>,
+    base: Option<(String, u64)>,
     desktop_started: bool,
     path: PathBuf,
     project: String,
@@ -27,7 +28,6 @@ struct Entry {
     stamp: u64,
     dev: u64,
     ino: u64,
-    size: u64,
 }
 // A Desktop transcript is an observation, never an app-server binding or a turn handle.
 fn recent(stamp: u64) -> bool {
@@ -177,6 +177,7 @@ fn indexed(path: PathBuf, engine: &'static str, m: &fs::Metadata) -> Result<Opti
     let mut desktop = false;
     let mut parent = None;
     let mut inherited = None;
+    let mut base = None;
     let mut agent_name = None;
     loop {
         line.clear();
@@ -230,6 +231,20 @@ fn indexed(path: PathBuf, engine: &'static str, m: &fs::Metadata) -> Result<Opti
                         .as_u64()
                         .map(|n| n.saturating_sub(base));
                     break;
+                }
+                // Paginated forks reference an immutable prefix of another rollout.
+                // Subagents above deliberately expose only their own work.
+                if forked && !p["history_base"].is_null() {
+                    let bookmark = &p["history_base"];
+                    base = Some((
+                        bookmark["thread_id"]
+                            .as_str()
+                            .context("CORRUPT_HISTORY")?
+                            .to_owned(),
+                        bookmark["end_byte_offset"]
+                            .as_u64()
+                            .context("CORRUPT_HISTORY")?,
+                    ));
                 }
                 // The creator may change or be absent. Observe every visible root
                 // with its own lifecycle evidence, including application-defined features.
@@ -299,6 +314,7 @@ fn indexed(path: PathBuf, engine: &'static str, m: &fs::Metadata) -> Result<Opti
         parent,
         subagent,
         inherited,
+        base,
         title: if subagent {
             format!(
                 "子 Agent · {}",
@@ -319,7 +335,6 @@ fn indexed(path: PathBuf, engine: &'static str, m: &fs::Metadata) -> Result<Opti
         stamp,
         dev: m.dev(),
         ino: m.ino(),
-        size: m.len(),
     }))
 }
 pub struct Conversation {
@@ -339,14 +354,17 @@ pub struct Origin {
     config: Config,
 }
 impl Origin {
+    pub(super) fn title(&self) -> &str {
+        &self.entry.title
+    }
     pub fn native(&self) -> &str {
         &self.entry.native
     }
     pub async fn older(&self, before: u64) -> Result<Value> {
         let entry = self.entry.clone();
+        let entries = self.library.entries(&self.config, false).await?;
         tokio::task::spawn_blocking(move || {
-            ensure!(before <= entry.size, "BAD_CURSOR");
-            let page = read_page(&entry, Some(before))?;
+            let page = read_page(&entry, Some(before), &entries)?;
             verify_identity(&entry)?;
             Ok(page)
         })
@@ -356,7 +374,7 @@ impl Origin {
         let entries = self.library.entries(&self.config, true).await?;
         let entry = self.entry.clone();
         tokio::task::spawn_blocking(move || {
-            let page = read_page(&entry, None)?;
+            let page = read_page(&entry, None, &entries)?;
             let fresh = verify_identity(&entry)?;
             check_source(&fresh, &entries)?;
             ensure!(!fresh.desktop_running(), "BUSY");
@@ -427,20 +445,37 @@ impl Library {
     }
     /// Re-read the indexed metadata before creating a writable binding. Never accept a client path.
     pub async fn conversation(&self, cfg: &Config, key: &str, owner: bool) -> Result<Conversation> {
+        self.matching(cfg, (!owner).then_some("DENIED"), |e| e.key == key)
+            .await
+    }
+    pub(super) async fn codex_branch(&self, cfg: &Config, native: &str) -> Result<Conversation> {
+        self.matching(cfg, Some("STALE_BINDING"), |e| {
+            e.engine == "codex" && e.native == native
+        })
+        .await
+    }
+    async fn matching(
+        &self,
+        cfg: &Config,
+        project_error: Option<&'static str>,
+        matches: impl Fn(&Entry) -> bool,
+    ) -> Result<Conversation> {
         let data = self.entries(cfg, true).await?;
         let entry = data
             .values()
-            .find(|e| e.key == key)
+            .find(|e| matches(e))
             .context("NO_HISTORY")?
             .clone();
-        ensure!(owner || Path::new(&entry.project) == cfg.project, "DENIED");
+        if let Some(reason) = project_error {
+            ensure!(Path::new(&entry.project) == cfg.project, reason);
+        }
         let library = self.clone();
         let mut config = cfg.clone();
         tokio::task::spawn_blocking(move || {
             let fresh = verify_identity(&entry)?;
             check_source(&fresh, &data)?;
             config.project = PathBuf::from(&entry.project);
-            let page = read_page(&entry, None)?;
+            let page = read_page(&entry, None, &data)?;
             ensure!(page["resume_error"].is_null(), "CORRUPT_HISTORY");
             Ok(Conversation {
                 running: fresh.desktop_running(),
@@ -458,24 +493,25 @@ impl Library {
         })
         .await?
     }
-    pub async fn fork(&self, cfg: &Config, key: &str, engine: &str) -> Result<Origin> {
-        let entries = self.entries(cfg, true).await?;
-        let e = entries
-            .values()
-            .find(|e| e.key == key)
-            .context("NO_HISTORY")?;
-        ensure!(
-            e.engine == engine && Path::new(&e.project) == cfg.project,
-            "STALE_BINDING"
-        );
-        let fresh = verify_identity(e)?;
-        check_source(&fresh, &entries)?;
-        ensure!(!fresh.desktop_running(), "BUSY");
-        Ok(Origin {
-            entry: e.clone(),
-            library: self.clone(),
-            config: cfg.clone(),
-        })
+    pub async fn fork(
+        &self,
+        cfg: &Config,
+        key: &str,
+        engine: &str,
+        managed_ref: Option<&str>,
+    ) -> Result<Origin> {
+        let source = self
+            .matching(cfg, Some("STALE_BINDING"), |e| match managed_ref {
+                Some(reference) => {
+                    e.engine == "codex" && binding("ref", e.engine, &e.native) == reference
+                }
+                None => e.key == key,
+            })
+            .await?;
+        ensure!(source.engine == engine, "STALE_BINDING");
+        // Native thread/fork snapshots published history without resuming the parent.
+        ensure!(engine == "codex" || !source.running, "BUSY");
+        Ok(source.origin)
     }
     // A managed task can acquire a native ID after creation. Its next launch
     // must also respect work started by a client outside the shared server.
@@ -618,7 +654,7 @@ impl Library {
                     json!({"engine":e.engine,"project":e.project,"session":e.key,
                         "thread_ref":binding("ref",e.engine,&e.native),"title":e.title,
                         "desktop_running":e.desktop_running(),"subagent":e.subagent,"updated":e.stamp,"state":"history","actions":["transcript"],
-                        "can_fork":!e.desktop_running() && (machine||local) && valid && Path::new(&e.project).is_absolute(),"can_resume":valid && Path::new(&e.project).is_absolute(),
+                        "can_fork":(e.engine=="codex" || !e.desktop_running()) && (machine||local) && valid && Path::new(&e.project).is_absolute(),"can_resume":valid && Path::new(&e.project).is_absolute(),
                         "same_project":local})
                 };
                 let page = selected
@@ -657,6 +693,7 @@ impl Library {
                     Op::Watch { since, .. } => (None, Some(since.clone())),
                     _ => unreachable!(),
                 };
+                let cfg = cfg.clone();
                 tokio::task::spawn_blocking(move || {
                     let stamp = checked(&entry.path)?.metadata()?;
                     ensure!(
@@ -667,8 +704,10 @@ impl Library {
                         .modified()?
                         .duration_since(std::time::UNIX_EPOCH)?
                         .as_millis() as u64;
+                    let writer_busy =
+                        entry.engine == "codex" && codex::writer_busy(&cfg, &entry.native);
                     let cursor = digest(format!(
-                        "{}:{}:{}:{}:{}",
+                        "{}:{}:{}:{}:{}:{writer_busy}",
                         entry.key,
                         stamp.len(),
                         stamp.ctime(),
@@ -680,10 +719,10 @@ impl Library {
                     {
                         return Ok(json!({"cursor":cursor}));
                     }
-                    let mut page = read_page(&entry, before)?;
+                    let mut page = read_page(&entry, before, &data)?;
                     if before.is_some() {
                         // Browsing an older page must not substitute its settings for the latest turn.
-                        let mut latest = read_page(&entry, None)?;
+                        let mut latest = read_page(&entry, None, &data)?;
                         page["engine_settings"] = latest["engine_settings"].take();
                         page["resume_error"] = latest["resume_error"].take();
                     }
@@ -691,6 +730,9 @@ impl Library {
                     // cannot authorize a replacement even if it reused the same inode.
                     let fresh = verify_identity(&entry)?;
                     page["desktop_running"] = json!(fresh.desktop_running());
+                    if entry.engine == "codex" {
+                        page["writer_busy"] = json!(writer_busy);
+                    }
                     if let Err(err) = check_source(&fresh, &data) {
                         page["resume_error"] = json!(err.to_string());
                     }
@@ -731,7 +773,8 @@ fn verify_identity(entry: &Entry) -> Result<Entry> {
             && fresh.project == entry.project
             && fresh.subagent == entry.subagent
             && fresh.parent == entry.parent
-            && fresh.inherited == entry.inherited,
+            && fresh.inherited == entry.inherited
+            && fresh.base == entry.base,
         "STALE_BINDING"
     );
     Ok(fresh)
@@ -743,11 +786,53 @@ fn verify_project(entry: &Entry) -> Result<()> {
     );
     check_project(Path::new(&entry.project))
 }
-fn read_page(e: &Entry, before: Option<u64>) -> Result<Value> {
-    let f = checked(&e.path)?;
-    let meta = f.metadata()?;
-    ensure!(meta.dev() == e.dev && meta.ino() == e.ino, "STALE_BINDING");
-    let mut page = read_window(f, e.engine, &e.native, e.inherited, before)?;
+// Build a logical byte stream from verified, same-project prefixes. Never resolve
+// client-supplied paths or follow a parent beyond Codex's frozen fork offset.
+fn history_files(e: &Entry, entries: &Entries) -> Result<Vec<(File, u64)>> {
+    let mut files = vec![];
+    let mut seen = BTreeSet::new();
+    let mut row = e;
+    let mut boundary = None;
+    loop {
+        ensure!(
+            files.len() < 64 && seen.insert(&row.native),
+            "CORRUPT_HISTORY"
+        );
+        let mut f = checked(&row.path)?;
+        let meta = f.metadata()?;
+        ensure!(
+            meta.dev() == row.dev && meta.ino() == row.ino,
+            "STALE_BINDING"
+        );
+        let end = boundary.unwrap_or(meta.len());
+        if boundary.is_some() {
+            ensure!(end > 0 && end <= meta.len(), "CORRUPT_HISTORY");
+            f.seek(SeekFrom::Start(end - 1))?;
+            let mut last = [0];
+            f.read_exact(&mut last)?;
+            ensure!(last[0] == b'\n', "CORRUPT_HISTORY");
+        }
+        files.push((f, end));
+        let Some((parent, offset)) = &row.base else {
+            break;
+        };
+        row = entries
+            .values()
+            .find(|p| p.engine == "codex" && &p.native == parent)
+            .context("MISSING_HISTORY_BASE")?;
+        ensure!(
+            row.project == e.project && !row.subagent,
+            "MISSING_HISTORY_BASE"
+        );
+        check_source(&verify_identity(row)?, entries)?;
+        boundary = Some(*offset);
+    }
+    files.reverse();
+    Ok(files)
+}
+fn read_page(e: &Entry, before: Option<u64>, entries: &Entries) -> Result<Value> {
+    let files = history_files(e, entries)?;
+    let mut page = read_window(files, e.engine, &e.native, e.inherited, before)?;
     page["session"] = json!(e.key);
     Ok(page)
 }
@@ -769,21 +854,24 @@ pub(super) fn claude_page(
         return Ok(json!({"events": [], "partial": true}));
     }
     ensure!(recorded == project, "STALE_BINDING");
-    read_page(&entry, before)
+    read_page(&entry, before, &Entries::new())
 }
 fn read_window(
-    mut f: File,
+    mut files: Vec<(File, u64)>,
     engine: &str,
     native: &str,
     inherited: Option<u64>,
     before: Option<u64>,
 ) -> Result<Value> {
-    let meta = f.metadata()?;
-    let end = before.unwrap_or(meta.len());
-    ensure!(end <= meta.len(), "BAD_CURSOR");
+    let size = files
+        .iter()
+        .try_fold(0u64, |size, (_, len)| size.checked_add(*len))
+        .context("BAD_CURSOR")?;
+    let end = before.unwrap_or(size);
+    ensure!(end <= size && size < MEMORY_BASE, "BAD_CURSOR");
     let mut floor = 0;
     if let Some(n) = inherited {
-        let mut input = BufReader::new(f.by_ref().take(end));
+        let mut input = BufReader::new(files[0].0.by_ref().take(end));
         for _ in 0..n {
             let len = input.skip_until(b'\n')?;
             if len == 0 {
@@ -793,9 +881,18 @@ fn read_window(
         }
     }
     let start = end.saturating_sub(BLOCK).max(floor);
-    f.seek(SeekFrom::Start(start))?;
-    let mut data = vec![];
-    f.take(end - start).read_to_end(&mut data)?;
+    let mut data = Vec::with_capacity((end - start) as usize);
+    let mut offset = 0;
+    for (mut f, len) in files {
+        let from = start.saturating_sub(offset);
+        let to = end.saturating_sub(offset).min(len);
+        if from < to {
+            f.seek(SeekFrom::Start(from))?;
+            f.take(to - from).read_to_end(&mut data)?;
+        }
+        offset += len;
+    }
+    ensure!(data.len() as u64 == end - start, "STALE_BINDING");
     let mut cursor = end;
     let mut blocks = vec![];
     let mut count = 0;

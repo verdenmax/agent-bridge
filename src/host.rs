@@ -177,7 +177,7 @@ impl Host {
             item.actions.retain(|s| {
                 !matches!(*s, "cancel" | "claude_join")
                     && (!matches!(*s, "observe" | "detach") || a.decide)
-                    && (!matches!(*s, "rename" | "compact" | "review") || a.workspace)
+                    && (!matches!(*s, "rename" | "compact" | "review" | "fork") || a.workspace)
                     && (!matches!(*s, "interrupt" | "redirect") || a.interrupt)
                     && (a.write || matches!(*s, "history" | "models"))
             });
@@ -273,6 +273,9 @@ impl Host {
             self.remember(&live, &cfg)?;
             return Ok(accepted(live.session));
         }
+        if prior.engine == "codex" && managed.as_ref().is_none_or(|m| m.state != "active") {
+            ensure!(!codex::writer_busy(&cfg, &prior.native), "WRITER_BUSY");
+        }
         // All creates share the existing @create writer queue. Reopening returns the same binding.
         if let Some(info) = managed {
             ensure!(
@@ -295,9 +298,35 @@ impl Host {
             fork: Some(key), ..
         } = op
         {
+            let managed_ref = if key.starts_with("task-") {
+                ensure!(
+                    self.in_scope(a, key) && self.config_for(key).project == cfg.project,
+                    "DENIED"
+                );
+                let task = self
+                    .managed
+                    .lock()
+                    .await
+                    .get(key)
+                    .cloned()
+                    .context("STALE_BINDING")?;
+                let info = task.info().await;
+                ensure!(
+                    info.engine == "codex" && info.actions.contains(&"fork"),
+                    "UNSUPPORTED"
+                );
+                Some(info.thread_ref.context("STALE_BINDING")?)
+            } else {
+                None
+            };
             Some(
                 self.library
-                    .fork(&cfg, key, spec["harness"].as_str().unwrap_or(""))
+                    .fork(
+                        &cfg,
+                        key,
+                        spec["harness"].as_str().unwrap_or(""),
+                        managed_ref.as_deref(),
+                    )
                     .await?,
             )
         } else {
@@ -309,7 +338,8 @@ impl Host {
                 .await?;
             Managed::Acp(m)
         } else {
-            Managed::Cli(Task::new(&cfg, spec, self.decisions.clone(), fork)?)
+            let task = Task::new(&cfg, spec, self.decisions.clone(), fork)?;
+            Managed::Cli(task.materialize_branch(&self.library).await?)
         };
         let info = self.register(&cfg, managed).await?;
         Ok(json!({"state":"accepted","detail":info.session}))
@@ -816,6 +846,9 @@ impl Host {
                         | "AUTH_REQUIRED"
                         | "BUSY"
                         | "STALE_TURN"
+                        | "MISSING_HISTORY_BASE"
+                        | "WRITER_BUSY"
+                        | "CODEX_START_FAILED"
                         | "NATIVE_REJECTED"
                         | "OFFLINE_OR_BUSY" => ("rejected", reason),
                         _ => ("unknown", "VERIFY_STATUS".to_owned()),

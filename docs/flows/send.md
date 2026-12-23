@@ -51,3 +51,7 @@ sequenceDiagram
 先区分请求错误与返回数据内的 state。再检查 [Codex](../components/codex.md) 的 turn ID、[Claude](../components/claude.md) 的 peer marker 或 [Antigravity](../components/antigravity.md) 的 stop_reason。提交结果和模型完成状态是两件事。
 
 验证时使用 [Rust 竞态与重启测试](../../src/acceptance.rs) 和 [主机端黑盒](../../tests/desktop.py)。除了响应内容，还要数原生调用次数，并验证另一会话仍能完成。排查真实项目时不要将用户消息、原生历史或私钥复制到测试报告。
+
+## 其他客户端占用
+
+create(resume) 或 send 都可能拒绝 WRITER_BUSY，包括预检后才取得锁的竞争。用户可以等待，或主动 create(fork) 复制已保存的上下文。两个选择都不自动发送原文。窗口关闭、超时或回执丢失时按原 ID 查询，不能让重试按钮偷偷重放写入。

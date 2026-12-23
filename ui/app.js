@@ -51,7 +51,10 @@ const errors={DIRECT_FAILED:"未能建立 P2P 直连，未转发消息。请尝�
 Object.assign(errors,{NOTIFICATIONS:"请在 Android 系统设置中允许 Agent Bridge 发送通知",BAD_ATTACHMENT:"请使用 PNG、JPEG、WebP、GIF 或 UTF-8 文本，并检查附件大小",STALE_REQUEST:"此请求已处理或已失效",BAD_DECISION:"请检查每个问题的答案",BAD_MODEL:"该引擎当前没有这个模型，请重新选择",BAD_EFFORT:"该模型不支持此推理强度",HARNESS_UNAVAILABLE:"电脑端未找到该引擎",UNSUPPORTED:"该引擎当前不支持此操作",NATIVE_REJECTED:"引擎拒绝了此操作"});
 let catalog, modelOptions=[], decisionKey="";
 Object.assign(errors,{
+  WRITER_BUSY:"Codex App 或其他客户端仍占用此对话，暂时无法发送。",
+  CODEX_START_FAILED:"无法启动 Codex 通信服务，消息未发送。",
   PROJECT_UNAVAILABLE:"原项目目录已不存在或路径已改变，无法继续。",
+  MISSING_HISTORY_BASE:"找不到此分支的原始对话，或原始对话不在当前项目。",
   CORRUPT_HISTORY:"会话记录损坏或缺少有效标识，无法继续。",
   UNSUPPORTED_VERSION:"当前 Codex 共享服务版本尚未通过验证，仅可查看。",
   AMBIGUOUS_HISTORY:"存在多份相同标识的记录，无法确定原会话。",
@@ -304,7 +307,7 @@ function confirmReviewer(choice,presets){
   const id=version,full=choice==="full_access";
   if(full&&!presets)return;
   modal(full?"完全访问":choice==="user"?"由我审批":"Approve for me",
-    el("p",full?"Codex 将可直接联网、读取和修改电脑上的任意文件，不再请求批准。":choice==="user"?"由你决定需要审批的请求。已有终端请同时开启「接收审批与提问」。":"由 Codex 审查工具请求，仍可能需要人工决定。"),
+    el("p",full?"Codex 将可直接联网、读取和修改电脑上的任意文件，不再请求批准。":choice==="user"?"由你决定需要审批的请求。"+(has("observe")?"要在此处回答，请开启「接收审批与提问」。":""):"由 Codex 审查工具请求，仍可能需要人工决定。"),
     ...(!full?[el("p",presets?"切换为工作区写入沙箱，按需请求审批。":"仅切换审批人，保留现有沙箱和审批策略。")]:[]),
     el("p","随下一条新消息请求切换，也可能影响电脑上这个会话的后续轮次。"),
     button("下一轮使用","primary wide",()=>{
@@ -320,15 +323,25 @@ function controls(){
   $("pair").title=!online?"电脑服务暂不可用":about?.network==="off"?"电脑服务未开启网络连接":
     !current||history||current.state==="offline"?"配对手机，可选择整台电脑或单个项目":"配对当前会话";
   $("draftError").hidden=true;
+  if(!current)$("writerNotice").hidden=true;
   $("showSessions").hidden=!!current||(!mobile&&innerWidth>760)||!catalog?.workspace;
   if(!current){status(online?"":"离线",online?"":"off");return;}
   const active=!!snapshot?.active_turn;
-  const issue=history?resumeIssue(current,snapshot):desktopBusy(current)?"Codex 正在执行，请在任务列表查看本轮进度。":"";
-  const waiting=!!snapshot&&!!issue&&(history?!resumeIssue(current,snapshot,true):desktopBusy(current));
+  const issue=history?resumeIssue(current,snapshot):writerBusy(current,snapshot)?errors.WRITER_BUSY:desktopBusy(current)?"Codex 正在执行，请在任务列表查看本轮进度。":"";
+  const occupied=!!snapshot&&issue===errors.WRITER_BUSY;
+  const waiting=occupied||!!snapshot&&!!issue&&(history?!resumeIssue(current,snapshot,true):desktopBusy(current));
   const blockedIssue=waiting?"":issue;
   $("composer").classList.toggle("blocked",!!blockedIssue&&!!snapshot);
   const ready=online&&!!snapshot&&current.state!=="offline";
   const lock=busy.has(current.session);
+  $("writerNotice").hidden=!occupied;
+  if(occupied){
+    $("writerMessage").textContent=rechecked===version?"仍被占用。请在原应用关闭此对话后重试。":"请在 Codex App 或其他客户端关闭此对话，释放后即可发送。";
+    $("retryWriter").disabled=lock||checkingWriter===version;
+    $("forkWriter").hidden=!canBranch(current);
+    $("forkWriter").disabled=!ready||lock||checkingWriter===version||!!attempts.get(current.session)?.check;
+    $("forkWriter").textContent=branching===version?"正在创建…":"分支对话";
+  }else if(!writerBusy(current,snapshot))rechecked=null;
   $("reviewer").hidden=!has("reviewer")||active;
   $("reviewer").disabled=!ready||lock||!!blockedIssue;
   $("attach").hidden=(!has("upload")&&!projectFiles()&&!waiting)||!!blockedIssue;
@@ -357,9 +370,10 @@ function controls(){
 
   if(snapshot?.pending?.length)status("待处理","busy");
   else if(ready&&(has("detach")||has("receiving")))status(active?"处理中 · 已订阅":"已订阅","busy");
-  $("hint").classList.toggle("executionHint",!!waiting);
-  $("hint").title=waiting?"Codex 正在执行，本轮结束后可发送。":"";
-  $("hint").textContent=waiting?"执行中":has("send_peer")?(active?"发送将排队":"协作消息"):(active&&has("steer")?"追加指令":"");
+  const running=waiting&&!occupied;
+  $("hint").classList.toggle("executionHint",running);
+  $("hint").title=running?"Codex 正在执行，本轮结束后可发送。":"";
+  $("hint").textContent=running?"执行中":has("send_peer")?(active?"发送将排队":"协作消息"):(active&&has("steer")?"追加指令":"");
   showSettings();syncPickers(ready,lock);
   if(mobile)phone.controls(ready,active,lock,sendable||waiting);
   receipt();
@@ -411,7 +425,13 @@ function select(row,initialText=""){
     }
   }
   const id=++version;
-  if(current)drafts.set(current.session,$("text").value);
+  if(current){
+    const draft=$("text").value;
+    drafts.set(current.session,draft);
+    if(row&&row.session!==current.session&&threadKey(row)===threadKey(current)&&draft&&!drafts.get(row.session)){
+      drafts.set(row.session,draft);
+    }
+  }
   current=row;snapshot=null;modelOptions=[];$("effort").replaceChildren();
   streamReady=false;resetFiles();renderFlow([]);$("reviewer").value="";liveSettings=null;catalogModel="";
   decisions([]);resetPages();
@@ -643,7 +663,7 @@ async function browse(folder=""){
 }
 
 async function submit(op){
-  if(!current||busy.has(current.session)||desktopBusy(current)||!online||!snapshot)return;
+  if(!current||busy.has(current.session)||desktopBusy(current)||writerBusy(current,snapshot)||!online||!snapshot)return;
   if(mobile&&phone.recording()&&op!=="interrupt")return;
   const source=current;
   let session=source.session;
@@ -686,7 +706,7 @@ async function submit(op){
       if(!row)return;
       if(guard!==version){r.message="已切换会话，消息未发送";return;}
       if(!row.session||!row.actions)throw Error(row.detail==="NO_HISTORY"?"找不到原会话，请刷新列表":row.detail||"STALE_BINDING");
-      if(!row.actions.some(a=>a==="send"||a==="send_peer"))throw Error(row.state==="active"?"BUSY":"READ_ONLY");
+      if(!row.actions.some(a=>a==="send"||a==="send_peer"))throw Error(row.readonly_reason||(row.state==="active"?"BUSY":"READ_ONLY"));
       if(busy.has(row.session))throw Error("BUSY");
       if(files.length&&!row.actions.includes("upload"))throw Error("BAD_ATTACHMENT");
       if(args.model&&!row.actions.includes("send_with_model"))throw Error("BAD_MODEL");
@@ -695,6 +715,7 @@ async function submit(op){
       busy.add(session);attempts.set(session,r);
     }catch(e){
       if(version===guard){
+        if(e.message==="WRITER_BUSY"){markOccupied(r);return;}
         r.problem=failure(e)+" · 未发送，草稿已保留";r.message="";
         $("draftError").textContent=r.problem;$("draftError").hidden=false;
       }
@@ -721,6 +742,7 @@ async function submit(op){
     if(guard!==version)return;
     if(desktopBusy(current)){r.message="本轮正在执行，未发送，草稿已保留";return;}
     const res=await rpc(op,args);record(r,res);
+    if(res.state==="rejected"&&res.detail==="WRITER_BUSY"&&guard===version){markOccupied(r);return;}
     if(linked&&res.state==="rejected")r.problem=r.message+" · 草稿已保留";
     if(linked&&["submitted","accepted","recorded"].includes(res.state)){
       if(guard===version){
@@ -1227,15 +1249,12 @@ function historyPanel(search){
       if(row.thread_ref)namesByThread.set(row.thread_ref,{title:row.title,updated:row.updated});
     }
     if(compact){header();}
-    const promoted=new Set(observed().map(r=>r.session));
+    const promoted=new Set(atTop()?topTasks({observed,matches}).map(threadKey):[]);
     let previous="";
     for(const row of rows){
       const r=historyRow(row);
-      if(promoted.has(r.session))continue;
-      const match=live.get(r.thread_ref);
-      const binding=r.desktop_running&&idleTask(match)?null:match;
-      if(binding&&r.desktop_running&&atTop())continue;
-      if(binding&&r.session!==current?.session&&!q.value&&!project.value)continue;
+      if(promoted.has(threadKey(r)))continue;
+      const binding=live.get(r.thread_ref);
       const label=group(r);
       if(label&&label!==previous)nodes.push(el("div",label,"period"));
       previous=label;
@@ -1295,6 +1314,72 @@ function historyPanel(search){
 let nextActivity=0,observing;
 // The account index may lag a completed watch by one cache interval. Use the
 // newer observation for both the promoted row and its ordinary history entry.
+let rechecked=null,checkingWriter=null,branching=null;
+function connected(row){
+  const match=r=>r.thread_ref&&r.thread_ref===row.thread_ref&&r.engine===row.engine&&r.project===row.project;
+  return roster.find(r=>match(r)&&r.session.startsWith("codex-"))||roster.find(match);
+}
+function writerBusy(row,page){
+  if(row?.engine!=="codex"||!page||mobile&&!catalog?.write)return false;
+  if(row.state!=="history")return row.readonly_reason==="WRITER_BUSY";
+  const live=connected(row);
+  // A shared interactive writer is the preferred route, even though it owns a lock.
+  if(live&&(live.session.startsWith("codex-")||live.state==="active"))return false;
+  return !!page.writer_busy||live?.readonly_reason==="WRITER_BUSY";
+}
+function markOccupied(r){
+  r.message="";delete r.problem;
+  if(current.state==="history"){
+    snapshot.writer_busy=true;
+    delete snapshot.observation; // Force a fresh probe even if the file did not change.
+  }else current.readonly_reason="WRITER_BUSY";
+}
+function canBranch(row){
+  return !!catalog?.workspace&&catalog.write&&!!snapshot&&!snapshot.resume_error&&
+    (row.can_fork||row.actions.includes("fork"))&&(!mobile||catalog.machine||row.same_project||row.state!=="history");
+}
+$("retryWriter").onclick=async()=>{
+  const id=version,row=current;
+  if(!row||checkingWriter===id||busy.has(row.session))return;
+  checkingWriter=id;controls();
+  try{
+    // Only read state. Never replay a previous create or message.
+    const list=await rpc("list");
+    const page=row.state==="history"?await rpc("transcript",{session:row.session}):null;
+    if(id!==version)return;
+    roster=list;online=true;rechecked=id;
+    if(page){snapshot=page;observeDesktop(row,page);historyOptions(row,page);draw(page);}
+    else{
+      const latest=list.find(r=>r.session===row.session);
+      if(!latest){select(null);return;}
+      current=latest;
+    }
+    banner("");renderList();
+  }catch(err){if(id===version)banner(failure(err));}
+  finally{if(id===version){checkingWriter=null;controls();}}
+};
+async function branchChat(){
+  const row=current,id=version,generation=cycle;
+  if(!row||!online||!canBranch(row)||busy.has(row.session)||attempts.get(row.session)?.check)return;
+  const session=row.session;
+  busy.add(session);branching=id;controls();
+  try{
+    const child=await command("create",{fork:session,harness:"codex",project:row.project,model:"",effort:""},
+      r=>{if(generation===cycle)attempts.set(session,r);});
+    if(!child||id!==version)return;
+    if(!child.session||!child.actions)throw Error(child.detail||"STALE_BINDING");
+    // select(row, prompt) would auto-send. Carry only an editable local draft.
+    const files=selected.slice();
+    drafts.set(child.session,$("text").value);
+    select(child);
+    if(files.length&&child.actions.includes("upload")){selected=files;renderFiles();}
+    resize();
+  }catch(err){if(id===version)banner(failure(err));}
+  finally{
+    if(generation===cycle){busy.delete(session);branching=null;controls();refresh();}
+  }
+}
+$("forkWriter").onclick=branchChat;
 const desktopEnds=new Map(),desktopRefs=new Set();
 const desktopBusy=row=>(row?.state==="history"||idleTask(row))&&desktopRefs.has(row.thread_ref);
 function trackDesktop(page,filtered=false){
@@ -1310,7 +1395,7 @@ function historyRow(row){
   return ended>=row.updated?{...row,desktop_running:false,updated:ended}:row;
 }
 function observeDesktop(row,page){
-  const ended=(row.desktop_running||observing===version||desktopBusy(row))&&page.desktop_running===false;
+  const ended=(row.desktop_running||desktopBusy(row))&&page.desktop_running===false;
   row.desktop_running=!!page.desktop_running;
   row.updated=page.updated||row.updated;
   if(row.desktop_running){desktopEnds.delete(row.session);if(row.thread_ref)desktopRefs.add(row.thread_ref);}
@@ -1334,7 +1419,7 @@ async function refreshDesktop(){
       sidebar?.activity(page,tasks);drawer?.panel?.activity(page,tasks);
     }
     if(id!==version||row?.state!=="history"||!snapshot||observing===id||
-      !(snapshot.desktop_running||page?.desktop_active?.includes(row.session)))return;
+      !(row.engine==="codex"||snapshot.desktop_running||page?.desktop_active?.includes(row.session)))return;
     observing=id;ownsObservation=true;
     const change=await rpc("watch",{session:row.session,since:snapshot.observation});
     if(id!==version||generation!==cycle||!change.snapshot)return;
@@ -1356,8 +1441,10 @@ function resumeIssue(row,page,ignoreActivity=false){
   if(!row.can_resume)return "没有可用的原会话标识，只能查看。";
   if(mobile&&!catalog?.write)return "当前设备仅可查看，请在电脑上授予发送权限。";
   if(mobile&&!catalog?.machine&&!row.same_project)return "此任务属于其他项目。请先在电脑继续原任务，再单独配对该会话。";
+  if(!ignoreActivity&&writerBusy(row,page))return errors.WRITER_BUSY;
   if(!ignoreActivity&&(page.desktop_running||desktopBusy(row)))return "Codex 正在执行，本轮结束后可继续对话。";
-  const live=roster.find(item=>row.thread_ref&&item.thread_ref===row.thread_ref);
+  const live=connected(row);
+  if(ignoreActivity&&live?.readonly_reason==="WRITER_BUSY")return "";
   if(live?.readonly_reason)return errors[live.readonly_reason]||"当前终端仅支持读取。";
   if(live?.state==="active"&&!live.actions.includes("send_peer"))return "原会话正在运行，请等待本轮结束或在已连接列表追加指令。";
   if(live&&!live.actions.some(a=>["send","send_peer","steer"].includes(a)))return "当前终端仅支持读取。";
@@ -1390,7 +1477,7 @@ function historyOptions(row,page){
   }
   current.actions=caps;
   const opts=catalog?.harnesses?.[row.engine]||[];
-  const matching=roster.find(r=>r.thread_ref&&r.thread_ref===row.thread_ref);
+  const matching=connected(row);
   if(!resumeIssue(row,page,true)&&opts.length&&(!matching||matching.actions.includes("send_with_model"))){
     current.actions.push("send_with_model");
     installModels(opts);
@@ -1460,7 +1547,7 @@ function flash(text){
 }
 function commandMenu(chosen,arg=""){
   const row=current, session=row.session;
-  const commands={observe:["接收审批与提问","持续接收，直到停止订阅、原连接关闭或授权失效。仅转发引擎交给此连接的请求，电脑仍可回答。"],
+  const commands={observe:["接收审批与提问","在这里回答已有 Codex 终端转来的审批与提问。电脑仍可回答，不会自动批准。停止接收、终端断开或授权失效后结束。"],
     detach:["停止接收审批","断开此终端的审批订阅，保留原会话。"],
     compact:["压缩上下文","让 Codex 压缩当前对话上下文。"],
     review:["审查本地修改","检查未提交的变更。这会发起一次模型请求。"],
@@ -1495,7 +1582,7 @@ function commandMenu(chosen,arg=""){
     first.push(["copy","复制",()=>pickers.actions(anchor,[copies],valid,"复制",back),"›"]);
     first.push(["info","会话详情",()=>commandMenu("status"),"I"]);
     const actions=[];
-    if(row.can_fork&&catalog?.write&&snapshot&&!snapshot.resume_error)actions.push(["fork","新建分支",()=>taskDialog(false,row)]);
+    if(canBranch(row))actions.push(["fork","新建分支",row.engine==="codex"?branchChat:()=>taskDialog(false,row)]);
     for(const [key,symbol] of [["compact","compact"],["review","search"]]){
       if(has(key))actions.push([symbol,commands[key][0],()=>commandMenu(key)]);
     }

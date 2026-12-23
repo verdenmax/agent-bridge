@@ -6,6 +6,42 @@ use std::collections::HashSet;
 use tokio::net::UnixStream;
 use tokio_tungstenite::{WebSocketStream, client_async, tungstenite::Message};
 
+/// An idle turn may still have an exclusive rollout writer in a different app-server.
+/// The file can outlive the writer. Never create it, wait for it or remove it.
+pub(crate) fn writer_busy(cfg: &Config, id: &str) -> bool {
+    use std::fs::{File, TryLockError};
+    use std::os::unix::fs::OpenOptionsExt;
+    let Ok(id) = uuid::Uuid::parse_str(id) else {
+        return false;
+    };
+    let path = cfg
+        .codex
+        .join("thread-writer-locks")
+        .join(format!("{id}.lock"));
+    let Ok(file) = File::options()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+    else {
+        return false;
+    };
+    file.metadata().is_ok_and(|m| m.is_file())
+        && matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock))
+}
+
+// Native refusal is authoritative even when a writer arrived after our probe.
+// Never relay upstream error text (may contain local paths or account details).
+pub(super) fn refusal(error: &Value) -> &'static str {
+    if error["message"]
+        .as_str()
+        .is_some_and(|s| s.contains("already has an active writer"))
+    {
+        "WRITER_BUSY"
+    } else {
+        "NATIVE_REJECTED"
+    }
+}
+
 struct Client {
     ws: WebSocketStream<UnixStream>,
     seq: u64,
@@ -62,7 +98,7 @@ impl Client {
                 if matches!(method, "turn/steer" | "turn/interrupt") && e["code"] == -32600 {
                     return Err(anyhow::anyhow!("STALE_TURN"));
                 }
-                bail!("NATIVE_REJECTED")
+                bail!(refusal(e))
             }
             return v
                 .get_mut("result")

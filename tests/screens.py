@@ -1,5 +1,6 @@
 """Two isolated browser contexts. OS services are substituted."""
 import asyncio
+import fcntl
 import io
 import json
 import os
@@ -215,6 +216,26 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.keyboard.press("Escape")
         await check_composer(pc)
         await capture(pc,"history-draft")
+        lockfile=b.project/".codex"/"thread-writer-locks"/(parent+".lock")
+        lockfile.parent.mkdir(exist_ok=True)
+        async def occupied(page,label):
+            with lockfile.open("a") as lock:
+                fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                await page.evaluate("refreshDesktop()")
+                await expect(page.locator("#writerNotice")).to_be_visible()
+                await expect(page.locator("#forkWriter")).to_be_visible()
+                await expect(page.locator("#send")).to_be_disabled()
+                await expect(page.locator("#text")).to_be_enabled()
+                await capture(page,label+"-occupied")
+                await page.locator("#retryWriter").click()
+                await expect(page.locator("#writerMessage")).to_contain_text("仍被占用")
+                await expect(page.locator("#send")).to_be_disabled()
+            # Only the lock changed. No log write, file deletion or retry click.
+            await expect(page.locator("#writerNotice")).to_be_hidden(timeout=9000)
+        await occupied(pc,"desktop")
+        await expect(pc.locator("#text")).to_have_value("继续原会话")
+        await expect(pc.locator("#send")).to_be_enabled()
+        assert not await b.call("list")
         await pc.locator("#filter").fill("Start 1")
         await expect(links).to_have_count(1)
         await links.first.click()
@@ -545,6 +566,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.keyboard.press("Escape")
         await expect(app.locator("#reviewer")).to_have_value("")
         await capture(app,"phone-history")
+        await occupied(app,"phone")
         await app.locator("#policy").click()
         await expect(app.locator("#choicePanel")).to_contain_text("按需请求")
         await expect(app.locator("#choicePanel [role=radio]")).to_have_count(3)
@@ -671,16 +693,26 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             active_file.write_text(event("session_meta",id=f"10000000-0000-4000-8000-{i:012d}",cwd=str(b.project),
                                          source="vscode",originator="codex-tui",thread_source="user")+
                                    event("event_msg",type="user_message",message=title))
+        # Bind the history while idle, then simulate another app starting a turn.
+        await b.call("create","--resume","log-missing","--id","index-idle")
+        origin,=(await b.call("library","--query","分析输入记录"))["items"]
+        idle=await b.call("create","--resume",origin["session"],"--id","idle-copy")
         with active_file.open("a") as f:
             for no in range(216):
                 f.write(event("response_item",type="message",role="assistant",content=[{"text":f"History line {no}"}]))
             f.write(event("event_msg",type="task_started",turn_id="native"))
         await b.call("create","--resume","log-missing","--id","index-start")
+        await pc.evaluate("refresh()")
         await pc.locator("#sideOrder").select_option("recent")
         await expect(pc.locator("#recent .log")).to_have_count(19)
         pane=pc.locator("#sessionPane")
         active=pc.locator("#roster .entry").filter(has_text="分析输入记录")
+        await expect(active).to_have_count(1)
         await expect(active).to_contain_text("仅查看")
+        await pc.locator("#filter").fill("分析输入记录")
+        await expect(pc.locator("#sessionPane .entry").filter(has_text="分析输入记录")).to_have_count(1)
+        await pc.locator("#filter").fill("")
+        await expect(pc.locator("#recent .log")).to_have_count(19)
         await expect(pc.locator("#recent .log").filter(has_text="分析输入记录")).to_have_count(0)
         await expect(pc.locator("#count")).to_contain_text("正在执行 1")
         await expect(active.get_by_role("img",name="正在执行")).to_be_visible()
@@ -722,6 +754,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#roster .entry").first).not_to_be_in_viewport()
         with active_file.open("a") as f:
             f.write(event("event_msg",type="task_complete",turn_id="native"))
+        await b.call("close",idle["session"])
+        await pc.evaluate("refresh()")
         # A completed watch takes precedence even while the account index is stale.
         await pc.evaluate("async()=>{nextActivity=Date.now()+16000;await refreshDesktop()}")
         await expect(active).to_have_count(0)
@@ -737,6 +771,20 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#text")).to_have_value("等本轮结束后再发")
         await expect(pc.locator("#send")).to_be_enabled()
         assert await pane.evaluate("p=>p.scrollTop>0")
+        await pc.locator("#filter").fill("Start 0")
+        await pc.locator("#recent .log").filter(has_text="Start 0").first.click()
+        await pc.locator("#text").fill("branch draft")
+        with lockfile.open("a") as lock:
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            await expect(pc.locator("#forkWriter")).to_be_visible(timeout=9000)
+            await pc.locator("#forkWriter").dblclick()
+            await expect(pc.locator("#sessionTitle")).to_contain_text("分支")
+            await expect(pc.locator("#text")).to_have_value("branch draft")
+            await expect(pc.locator("#send")).to_be_enabled()
+            await expect(pc.locator("#messages")).to_contain_text("Start 0")
+            await expect(pc.locator("#writerNotice")).to_be_hidden()
+            branches=[r for r in await b.call("list") if r.get("title","").startswith("分支")]
+            assert len(branches)==1 and "branch draft" not in str(await b.call("history",branches[0]["session"]))
         assert not errors, errors
         print("PASS UI02 UI03 UI04 UI05 UI06 UI07 UI08 UI09 UI10 UI11 UI12 UI13 UI14 UI15 UI16 UI17 UI18 UI19 UI20 UI21 UI22 UI23 UI24")
         await browser.close()

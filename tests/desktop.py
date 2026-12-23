@@ -241,6 +241,15 @@ async def workspace(b,root,session,other,peer,remote):
     for terminal in ("task_complete","turn_aborted"):
         desktop.write_text(data+started+log("event_msg",type=terminal,turn_id="first"))
         assert not (await activity())["desktop_running"]
+    # Late native refusal is a rejected write. Neither a fake user turn nor the
+    # raw native error belongs in the timeline.
+    binding=(await b.call("create","--resume",row["session"],"--id","late-writer"))["session"]
+    prior=await b.call("history",binding)
+    message=("send",binding,"unsent draft","--id","writer-race")
+    refused=await b.call(*message)
+    assert refused["state"]=="rejected" and refused["detail"]=="WRITER_BUSY",refused
+    assert await b.call(*message)==refused and await b.call("history",binding)==prior
+    await b.call("close",binding)
     # A CLI-origin user thread can continue outside the loaded server.
     for origin,source in (("codex-tui","vscode"), ("codex-tui","cli"), ("other","exec"),
                           ("other","mcp"), ("other","custom")):
