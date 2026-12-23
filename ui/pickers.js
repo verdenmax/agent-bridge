@@ -16,7 +16,8 @@ const pickers=(()=>{
   }
   function position(){
     if(!check())return;
-    const box=panel(),r=anchor.getBoundingClientRect(),edge=12;
+    const box=panel(),r=anchor.getBoundingClientRect();
+    const edge=mobile?parseFloat(getComputedStyle($("footer")).paddingLeft)||16:12;
     const top=window.visualViewport?.offsetTop||0;
     const bottom=top+(window.visualViewport?.height||innerHeight);
     const up=r.top-top>Math.min(260,bottom-r.bottom)||r.top-top>bottom-r.bottom;

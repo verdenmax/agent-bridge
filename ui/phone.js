@@ -122,6 +122,7 @@ const phone=(()=>{
       SPEECH_UNAVAILABLE:"没有可供应用调用的语音识别服务。请安装或启用系统语音识别服务。",
       NO_SPEECH:"没有听清。请检查系统麦克风总开关后再试。"
     });
+    $("disconnect").onclick=settings;
     $("mic").onclick=()=>record();
     $("finishVoice").onclick=finish;$("cancelVoice").onclick=cancel;
     $("welcomeSettings").hidden=false;$("welcomeSettings").onclick=updates;
@@ -130,12 +131,20 @@ const phone=(()=>{
     window.addEventListener("pagehide",cancel);
     const dialog=$("modal");
     dialog.addEventListener("click",e=>{
-      if(e.target===dialog&&e.clientY<dialog.getBoundingClientRect().top)dismiss();
+      if(e.target!==dialog)return;
+      const rect=dialog.getBoundingClientRect();
+      if(e.clientX>rect.right||e.clientY<rect.top)dismiss();
     });
     let start;
-    const handle=dialog.querySelector(".dialogTop");
-    handle.ontouchstart=e=>{start=e.touches[0].clientY;};
-    handle.ontouchend=e=>{if(e.changedTouches[0].clientY-start>60)dismiss();};
+    dialog.ontouchstart=e=>{
+      start=e.touches.length===1&&(dialog.classList.contains("navDrawer")||e.target.closest(".dialogTop"))?e.touches[0]:null;
+    };
+    dialog.ontouchend=e=>{
+      if(!start)return;
+      const dx=e.changedTouches[0].clientX-start.clientX,dy=e.changedTouches[0].clientY-start.clientY;
+      start=null;
+      if(dialog.classList.contains("navDrawer")?dx < -64&&-dx>Math.abs(dy)*1.5:dy>60&&dy>Math.abs(dx))dismiss();
+    };
   }
 
   // Project only already-authorized, redacted fields. Full records still require tool_detail.
@@ -283,5 +292,92 @@ const phone=(()=>{
       actions.append(retry);retry.click();
     }catch(e){status.textContent=failure(e);}
   }
-  return {init,controls:sync,tool,describe,updates,cancel,recording:()=>!!dictation,nextTag};
+  function setting(text,symbol,action){
+    const b=button(text,"settingsItem",action);
+    b.prepend(icon(symbol));return b;
+  }
+  async function settings(){
+    // Forgetting a computer is local, even when the network is unavailable.
+    const old=target,id=cycle,scope=el("p","正在读取权限…"),options=el("div");
+    const active=()=>id===cycle&&target===old&&options.isConnected&&$("modal").open;
+    const automatic=old.v===2&&old.fallback==="forward";
+    const policy=automatic?"P2P 优先 · 自动回切":old.v===2?"仅 P2P 直连":old.relay?"允许中继":"使用配对时的入口";
+    const route=el("p","正在检查连接…");
+    function showPath(data){
+      const label=({lan:"局域网直连",ipv6:"IPv6 直连",p2p:"公网 P2P 直连",forward:automatic?"自有服务器转发 · 后台尝试直连":"自有服务器转发",relay:"中继"})[data?.connection_path];
+      route.textContent=label?"本次连接 · "+label:"暂未确认连接路径";
+    }
+    options.className="connectionOptions";
+    const details=el("div",null,"connectionInfo");
+    details.append(scope,el("p","连接策略 · "+policy),route);
+    const routeChoice=el("div");
+    modal("设置",computers.shortcut(),details,routeChoice,options,setting("检查更新","refresh",()=>{
+      updates();parentPage(settings);
+    }));
+    parentPage(workspaceMenu);
+    $("modal").classList.add("settingsPage");
+    // Refresh the displayed route from the actual shared stream, even if settings stay open.
+    let switching=false,routeTimer;
+    async function inspectRoute(){
+      if(!active()||switching)return;
+      if(!document.hidden){
+        let latest;
+        try{latest=await readScope();}catch(e){if(active()&&e.message==="DENIED")return recheckGrant();}
+        if(active()&&!switching)showPath(latest);
+      }
+      if(active())scheduleRoute();
+    }
+    function scheduleRoute(){
+      clearTimeout(routeTimer);
+      if(!switching)routeTimer=setTimeout(inspectRoute,3000);
+    }
+    // Saved strict targets may be unreachable. The user can explicitly try
+    // the same endpoint as a forwarder without scanning a second QR.
+    function offerRoute(direct){
+      if(old.relay===false&&direct?.v===2&&direct.relay===false&&direct.to?.id===old.to.id&&
+          direct.rendezvous&&!Object.hasOwn(direct,"token")){
+        const next={v:2,relay:false,to:direct.to,rendezvous:direct.rendezvous};
+        if(!automatic)next.fallback="forward";
+        routeChoice.append(setting(automatic?"切换为仅 P2P 直连":"启用 P2P 优先与自动转发","globe",async()=>{
+          switching=true;
+          try{
+            const rows=await native({action:"rpc",target:next,body:{op:"list"}});
+            if(!Array.isArray(rows))throw Error("OFFLINE");
+            if(!active())return;
+            await computers.updateRoute(next);
+            if(target===old&&id===cycle){if(active())dismiss();bindDevice(next);refresh();}
+          }finally{
+            switching=false;
+            if(active()&&automatic)scheduleRoute();
+          }
+        }),el("p",automatic?"仅直连模式在打洞失败时将无法连接。":"直连不可用时经自有服务器转发，直连恢复后自动切回。验证成功才保存。"));
+      }
+    }
+    if(old.v===2)offerRoute(old);
+    let data;
+    try{data=await (!catalog&&catalogRequest?.generation===cycle?catalogRequest.promise:readScope());}
+    catch(e){if(active())scope.textContent=failure(e);}
+    if(!active())return;
+    if(data){
+      scope.textContent="授权范围 · "+(data.machine?"整台电脑":data.workspace?data.project:"仅当前任务");
+
+      if(data.workspace&&data.write)options.append(setting("新任务默认设置","layers",()=>{taskDialog(true);parentPage(settings);}));
+    }
+    showPath(data);
+    if(automatic)scheduleRoute();
+    if(old.v!==2)offerRoute(data?.direct_target);
+    if(window.BridgeNative){
+      try{
+        const enabled=await native({action:"notifications"});
+        if(!active())return;
+        if(enabled||data?.write&&data.decide)options.append(setting(enabled?"停止后台提醒":"开启后台审批提醒","bell",async()=>{
+          if(!enabled)await rpc("alerts");
+          if(!active())return;
+          await native({action:"notifications",enabled:!enabled,peer:old.to.id});
+          if(active())dismiss();
+        }),el("p","仅提醒当前电脑，切换后需重新开启。已有 Codex 终端还需开启「接收审批与提问」。"));
+      }catch{/* A previous app version can still disconnect. */}
+    }
+  }
+  return {init,settings,controls:sync,tool,describe,updates,cancel,recording:()=>!!dictation,nextTag};
 })();

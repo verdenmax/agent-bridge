@@ -40,7 +40,7 @@ body:not(.mobile) #modal.taskEditor{width:min(680px,94vw);padding:26px 30px 28px
 #modal.taskEditor #prompt{height:clamp(165px,30dvh,300px);max-height:46dvh;line-height:1.6;font-size:16px}
 #modal.taskEditor #prompt:focus{border-color:var(--accent)}
 #modal.taskEditor #taskProject{max-width:84%}
-.mobile #modal.taskEditor{max-height:calc(var(--visible-height,100dvh) - env(safe-area-inset-top,0px) - 12px);
+.mobile #modal:not(.navDrawer){max-height:calc(var(--visible-height,100dvh) - env(safe-area-inset-top,0px) - 12px);
   bottom:max(0px,100% - var(--visible-height,100dvh) - var(--visible-top,0px))}
 .mobile #modal.taskEditor #prompt{min-height:88px;height:clamp(96px,26dvh,220px)}
 .taskOptions{background:var(--bg);padding:13px;border-radius:12px;margin-top:14px}
@@ -74,7 +74,7 @@ summary{cursor:pointer;color:var(--accent);overflow-wrap:anywhere}
 .decision pre{background:#fff;max-height:19vh}
 .choice{white-space:normal;text-align:left;justify-content:flex-start;background:#fff;width:100%}
 .choice:hover{border-color:var(--accent)}
-body.mobile{position:relative;overflow:hidden}
+body.mobile{--gutter:clamp(16px,5vw,24px);position:relative;overflow:hidden}
 .mobile #shell,.mobile #welcome{padding-top:calc(env(safe-area-inset-top,0px) + 14px)}
 .mobile #switcher{display:flex}
 .mobile #create{display:flex}
@@ -133,7 +133,7 @@ body.mobile{position:relative;overflow:hidden}
 .mobile .heading small:empty,.mobile .msg .badge{display:none}
 .mobile .cut{display:none}
 .mobile .cut:first-of-type:not(:last-child){margin:0}
-.mobile article{padding:18px 18px 6px}
+.mobile article{padding:18px calc(var(--gutter) + 4px) 6px}
 .mobile #flow{padding-top:0}
 .mobile .msg{margin-bottom:15px}
 .mobile .msg:not(.me) .copy{width:100%;max-width:100%}
@@ -156,7 +156,7 @@ body.mobile{position:relative;overflow:hidden}
 .mobile #receipt{color:#787878;font-size:11px}
 .mobile .delta{padding:0;border:none}
 .mobile .delta b{color:#747474;font-weight:500}
-.mobile dialog{margin:auto auto 0;width:100%;max-width:100%;border-radius:24px 24px 0 0;padding:20px 20px calc(22px + env(safe-area-inset-bottom,0px))}
+.mobile dialog{margin:auto auto 0;width:100%;max-width:100%;border-radius:24px 24px 0 0;padding:20px calc(var(--gutter) + 2px) calc(22px + env(safe-area-inset-bottom,0px))}
 .mobile dialog::backdrop{background:#0005}
 .mobile .decision{border-color:#dedede;background:#fafafa}
 .mobile .primary{background:#171717}
@@ -177,7 +177,7 @@ body.mobile{position:relative;overflow:hidden}
 .mobile #policy svg,.mobile #mic svg,.mobile #attach svg{width:21px;height:21px}
 .mobile #stop,.mobile #redirect{padding:6px 9px;font-size:13px}
 .mobile #text{min-height:52px;max-height:clamp(52px,26dvh,140px);font-size:16px}
-.mobile #footer{flex:none}
+.mobile #footer{flex:none;padding-inline:var(--gutter)}
 @media(max-height:360px){
   .mobile #shell{padding-top:env(safe-area-inset-top,0px)}
   .mobile #agents:not([open]){padding-block:0}
@@ -248,6 +248,7 @@ body.mobile{position:relative;overflow:hidden}
 /* One rail for live sessions and the account history. */
 #sessionPane{overscroll-behavior:contain}
 @media(min-width:761px){
+  body:not(.mobile) aside{padding-inline:clamp(18px,1.6vw,24px)}
   #sessionPane{margin-right:-9px;padding-right:3px;scrollbar-gutter:stable}
 }
 /* Keep native wheel, touch and keyboard behavior. Firefox uses the standard properties. */
@@ -304,6 +305,7 @@ body.mobile{position:relative;overflow:hidden}
 .taskPicker{max-width:66%}
 .mobile #modelPicker{font-size:13px;flex-shrink:1;min-width:0;max-width:none;padding:5px 8px}
 #choicePanel{--range:#1185fc;position:fixed;inset:auto;margin:0;width:min(310px,100vw - 24px);max-width:none;box-sizing:border-box;padding:6px;border-radius:20px;color:var(--ink);background:var(--surface);border:1px solid var(--stroke);box-shadow:0 10px 35px #10122522;overflow:auto;overscroll-behavior:contain}
+.mobile #choicePanel{max-width:calc(100vw - var(--gutter) * 2)}
 #choicePanel[aria-label="审批方式"]{width:min(418px,100vw - 24px)}
 #choicePanel::backdrop{background:transparent;backdrop-filter:none}
 #choicePanel .pickerHeading,#choicePanel p,#choicePanel .rangeHint{display:block;font-size:14px;color:var(--secondary);margin:0;padding:6px 10px 8px;line-height:1.45}
@@ -420,3 +422,79 @@ body.mobile{position:relative;overflow:hidden}
 .composerActions :is(#stop,#redirect,#send,#mic){flex:0 0 36px;width:36px;height:36px;padding:7px;margin:0;border-radius:50%}
 .composerActions #stop svg{width:16px;height:16px;fill:currentColor}
 #modelPicker small{overflow:hidden;text-overflow:ellipsis}
+
+/* On phones only the navigation drawer owns the fixed settings action. */
+#modal:not(.navDrawer) #disconnect{display:none}
+.mobile #switcher,.mobile #close,.mobile #agentClose,.mobile #dialogBack{
+  width:48px;height:48px;flex:none;border-radius:50%;padding:0;color:var(--ink)
+}
+.mobile #switcher svg{width:24px;height:24px}
+.mobile header{padding:4px var(--gutter) 4px calc(var(--gutter) - 8px);gap:5px}
+.mobile #modal.navDrawer[open]{
+  position:fixed;inset:var(--visible-top,0px) auto auto 0;margin:0;
+  width:min(360px,90vw);max-width:none;height:100vh;height:var(--visible-height,100dvh);max-height:none;
+  display:flex;flex-direction:column;overflow:hidden;border-radius:0 24px 24px 0;
+  padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);
+  animation:drawer-in 230ms cubic-bezier(.2,0,0,1)
+}
+@keyframes drawer-in{from{transform:translateX(-100%)}to{transform:translateX(0)}}
+.mobile .navDrawer .dialogTop{flex:none;margin:0;padding:6px 8px 6px calc(var(--gutter) + 10px);touch-action:pan-y}
+.mobile .navDrawer .dialogTop:before{display:none}
+.mobile #dialogTitle{flex:1;min-width:0;font-size:19px;font-weight:550;overflow-wrap:anywhere}
+.mobile .navDrawer #dialogTitle{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mobile .navDrawer #dialogBody{
+  flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 var(--gutter) 14px;scrollbar-width:thin
+}
+.mobile .navDrawer #dialogBody>p:not(:empty){margin:10px 10px 6px}
+.mobile .navDrawer #dialogBody>.wide{margin:4px 0 8px;min-height:48px;border-radius:26px}
+.mobile .navDrawer .entry{min-height:56px;border-radius:18px;gap:12px;padding:8px 10px}
+.mobile .navDrawer .entry b{font-size:15px;font-weight:500}
+.mobile .navDrawer .entry small{font-size:12px;margin-top:3px}
+.mobile .navDrawer .entry.selected{background:var(--chip);color:var(--ink)}
+.mobile .navDrawer .historyPanel input{background:var(--chip);border:none;border-radius:24px;height:48px;font-size:16px;padding-inline:16px}
+.mobile .navDrawer .historyFilters select{min-height:44px;border-radius:14px;font-size:14px}
+.mobile .navDrawer #disconnect{
+  flex:none;justify-content:flex-start;gap:16px;padding:8px calc(var(--gutter) + 10px);border-radius:0;
+  border-top:1px solid var(--line);width:100%;min-height:60px;font-size:16px;color:var(--ink)
+}
+.mobile #disconnect svg,.mobile .computers svg,.mobile .deviceRow svg{width:22px;height:22px;flex:none}
+.mobile #savedDevices{margin:6px auto;min-height:48px}
+.mobile :is(.deviceSelect,.computers,.addComputer){
+  width:100%;justify-content:flex-start;gap:16px;font-size:16px;padding:14px 16px;text-align:left;min-height:54px
+}
+.mobile :is(.deviceSelect,.computers) span{min-width:0;flex:1}
+.mobile :is(.deviceSelect,.computers) :is(b,small){display:block;white-space:normal;overflow-wrap:anywhere;font-weight:500}
+.mobile :is(.deviceSelect,.computers) small{font-size:13px;font-weight:400;margin-top:4px;color:var(--muted)}
+.mobile .computers,.mobile .deviceList{background:var(--chip);border-radius:20px}
+.mobile .computers svg:last-child{transform:rotate(-90deg)}
+.mobile .deviceRow{display:flex;align-items:center;padding-right:6px}
+.mobile .deviceRow+.deviceRow{border-top:1px solid var(--line)}
+.mobile .deviceSelect{flex:1;min-width:0;border-radius:20px}
+.mobile .deviceEdit{width:48px;height:48px;padding:0;flex:none;border-radius:50%}
+.mobile .connectionInfo{margin:16px 8px 0}
+.mobile .connectionOptions p{margin:6px 6px 0}
+.mobile .wide{min-height:48px;border-radius:24px}
+.mobile .quiet:active,.mobile .entry:active{background:var(--hot)}
+@media(prefers-reduced-motion:reduce){.mobile #modal.navDrawer[open]{animation:none}}
+.mobile #modal .dialogTop{gap:6px}
+.mobile #dialogBack{margin-left:-12px}
+.mobile #modal .settingsItem{font-size:16px;min-height:56px;gap:16px;padding:12px 16px;text-align:left;white-space:normal}
+.mobile #modal .settingsItem svg{color:var(--secondary);width:21px;height:21px}
+.mobile #modal .settingsItem:active{background:var(--hot)}
+.mobile #modal .connectionInfo{padding:12px 16px;margin:0 0 4px;border-bottom:1px solid var(--line)}
+.mobile .settingsPage #dialogBody p{font-size:14px;line-height:1.55}
+.mobile .settingsPage .settingsItem+p{margin:0 16px 6px 53px;font-size:13px;line-height:1.55}
+.mobile #modal :is(.deviceSelect,.deviceEdit,.addComputer,.computers){color:var(--ink)}
+.mobile .addComputer{margin-top:8px;border-radius:20px}
+.mobile .deviceEdit svg{stroke-width:3}
+.mobile #modal .danger{color:#b3261e}
+.mobile #modal :is(input.rename,#projectPath,textarea){font-size:16px}
+.mobile #modal .rename{min-height:50px;padding:12px;background:var(--bg);border-color:var(--line)}
+.mobile #choicePanel .choiceRow:disabled{opacity:.76}
+.mobile :is(#paste,#welcomeSettings){min-height:48px}
+.mobile #modal .row select,.mobile #modal .taskPicker{min-height:44px}
+.mobile :is(.primary,.border){box-shadow:none}
+.mobile .border{border-color:var(--line)}
+.mobile button{transition:background-color 130ms ease-out}
+@media(prefers-color-scheme:dark){.mobile #modal .danger{color:#ffb4ab}}
+@media(prefers-reduced-motion:reduce){.mobile button{transition:none}}

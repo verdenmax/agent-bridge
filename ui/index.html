@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="style.css">
 <script src="agent.js" defer></script>
 <script src="pickers.js" defer></script>
+<script src="devices.js" defer></script>
 <script src="phone.js" defer></script>
 <script src="conversation.js" defer></script>
 <script src="app.js" defer></script>
@@ -39,6 +40,7 @@
  <div id="digits" hidden></div><button id="scan" class="primary wide" data-icon="scan">扫码配对</button>
  <button id="paste" class="quiet">粘贴配对信息</button>
  <div id="welcomeError" class="problem" role="alert"></div></div>
+ <button class="quiet" id="savedDevices" data-icon="devices" hidden>已配对的电脑</button>
  <button class="quiet" id="welcomeSettings" hidden>检查应用更新</button>
  <footer><i data-icon="lock"></i>仅连接你信任的电脑</footer>
 </section>
@@ -54,7 +56,7 @@
  <div id="splitter" role="separator" aria-orientation="vertical" aria-label="调整任务列表宽度" aria-controls="sessionPane" tabindex="0" title="拖动调整宽度，双击恢复默认"></div>
  <main>
   <header>
-   <button id="switcher" class="quiet" title="会话与历史" aria-label="会话与历史" data-icon="menu"></button>
+   <button id="switcher" class="quiet" title="任务菜单" aria-label="任务菜单" aria-haspopup="dialog" data-icon="menu"></button>
    <div class="heading" id="heading">
     <button id="commands" aria-haspopup="dialog" aria-label="会话操作" hidden><b id="sessionTitle"></b><i data-icon="chevron"></i></button>
     <span id="homeTitle">全部任务</span>
@@ -62,7 +64,6 @@
    </div>
    <span id="live" class="status">同步中</span>
    <button class="border" id="pair" data-icon="scan" disabled>配对手机</button>
-   <button id="disconnect" class="quiet" title="设置" aria-label="设置" data-icon="settings" hidden></button>
   </header>
   <div id="banner" role="alert" hidden></div>
   <div id="empty" hidden><div class="illustration"></div><h2 id="emptyTitle">等待会话接入</h2><p id="emptyBody">从左侧选择任务，或新建一个任务。</p>
@@ -111,5 +112,7 @@
  <div class="dialogTop"><h2 id="agentTitle"></h2><button class="quiet" id="agentClose" data-icon="x" aria-label="关闭子 Agent"></button></div>
  <article id="agentMessages" class="agentWork"></article>
 </dialog>
-<dialog id="modal"><div class="dialogTop"><h2 id="dialogTitle"></h2><button class="quiet" id="close" data-icon="x" aria-label="关闭"></button></div><div id="dialogBody"></div><div class="problem" id="dialogError" role="alert"></div></dialog>
+<dialog id="modal" aria-labelledby="dialogTitle"><div class="dialogTop"><button class="quiet" id="dialogBack" aria-label="返回上一级" data-icon="back" hidden></button><h2 id="dialogTitle"></h2><button class="quiet" id="close" data-icon="x" aria-label="关闭"></button></div><div id="dialogBody"></div><div class="problem" id="dialogError" role="alert"></div>
+ <button id="disconnect" class="quiet" aria-label="设置" data-icon="settings" hidden>设置</button>
+</dialog>
 </body></html>

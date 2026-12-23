@@ -33,6 +33,7 @@ public final class MainActivity extends Activity {
     static native void init(Context context);
     static native byte[] transport(byte[] key, byte[] input);
     private static final String ORIGIN="https://bridge.invalid/";
+    private final ExecutorService localState=Executors.newSingleThreadExecutor();
     private final ExecutorService io=Executors.newFixedThreadPool(5);
     private WebView web;
     private final Updates updates=new Updates(this);
@@ -48,10 +49,14 @@ public final class MainActivity extends Activity {
     private int scanRequest;
     private ValueCallback<android.net.Uri[]> picker;
     private int notificationRequest;
-    private String notice;
+    private String notificationPeer;
+    private String notice,noticePeer;
+    private boolean restored;
     private void notice(Intent intent){
         String session=intent.getStringExtra("session");
-        if(session!=null&&session.matches("[a-z]+-[0-9a-f]{32}"))notice=session;
+        notice=session!=null&&session.matches("[a-z]+-[0-9a-f]{32}")?session:null;
+        noticePeer=intent.getStringExtra("peer");
+        intent.removeExtra("peer");
         intent.removeExtra("session");
     }
     @Override protected void onNewIntent(Intent intent){
@@ -91,6 +96,7 @@ public final class MainActivity extends Activity {
         if(!req.optBoolean("enabled")){
             stopService(new Intent(this,ApprovalService.class));result(id,true,false);return;
         }
+        notificationPeer=req.optString("peer");
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){
             if(notificationRequest!=0){result(id,false,"BUSY");return;}
             notificationRequest=id;
@@ -105,11 +111,23 @@ public final class MainActivity extends Activity {
             if(!manager.areNotificationsEnabled()||(alerts!=null&&alerts.getImportance()==android.app.NotificationManager.IMPORTANCE_NONE))
                 throw new IllegalStateException();
             if(!host.isFile()||isFinishing()||isDestroyed())throw new IllegalStateException();
-            startForegroundService(new Intent(this,ApprovalService.class));result(id,true,true);
+            startForegroundService(new Intent(this,ApprovalService.class).putExtra("peer",notificationPeer));
+            result(id,true,true);
         }catch(RuntimeException e){result(id,false,"NOTIFICATIONS");}
     }
 
 
+    // Background decisions must use the active host, never the startup preference.
+    static JSONObject activeHost(JSONObject data)throws org.json.JSONException{
+        if(!data.has("entries"))return data;
+        String active=data.getString("active");
+        org.json.JSONArray entries=data.getJSONArray("entries");
+        for(int i=0;i<entries.length();i++){
+            JSONObject item=entries.getJSONObject(i).getJSONObject("target");
+            if(active.equals(item.getJSONObject("to").getString("id")))return item;
+        }
+        throw new org.json.JSONException("No active host");
+    }
     private static void save(File file, byte[] data) throws IOException {
         File tmp = new File(file.getParentFile(), file.getName()+".tmp");
         Files.write(tmp.toPath(), data);
@@ -120,6 +138,7 @@ public final class MainActivity extends Activity {
             == android.content.res.Configuration.UI_MODE_NIGHT_YES;
         if(night)setTheme(android.R.style.Theme_Material_NoActionBar);
         super.onCreate(state);
+        restored=state!=null;
         init(getApplicationContext());
         File identity=new File(getNoBackupFilesDir(),"device.key");
         host=new File(getNoBackupFilesDir(),"host.json");
@@ -144,6 +163,7 @@ public final class MainActivity extends Activity {
         web=new WebView(this);
         if(Build.VERSION.SDK_INT>=30){
             window.setDecorFitsSystemWindows(false);
+            if(window.getInsetsController()!=null)window.getInsetsController().show(WindowInsets.Type.statusBars());
             // Resize the measured WebView, including versions that ignore IME
             // padding. Pass zeroed insets down on both keyboard show and hide.
             View root=findViewById(android.R.id.content);
@@ -163,7 +183,7 @@ public final class MainActivity extends Activity {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
                 String url=r.getUrl().toString();
                 String file=url.startsWith(ORIGIN)?url.substring(ORIGIN.length()):"";
-                String mime=file.equals("index.html")?"text/html":file.equals("style.css")?"text/css":(file.equals("app.js")||file.equals("phone.js")||file.equals("agent.js")||file.equals("conversation.js")||file.equals("pickers.js"))?"text/javascript":null;
+                String mime=file.equals("index.html")?"text/html":file.equals("style.css")?"text/css":(file.equals("app.js")||file.equals("phone.js")||file.equals("devices.js")||file.equals("agent.js")||file.equals("conversation.js")||file.equals("pickers.js"))?"text/javascript":null;
                 if (mime!=null && r.getMethod().equals("GET")) {
                     try { return new WebResourceResponse(mime,"UTF-8",getAssets().open(file)); }
                     catch(IOException ignored){}
@@ -190,10 +210,12 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void post(String raw) {
             if(raw.length()>100000)return;
             // Keep start / stop / cancellation ordered even during long polls on the I/O pool.
+            ExecutorService pool=io;
             try{
                 JSONObject local=new JSONObject(raw);
                 int call=local.getInt("id");
                 switch(local.optString("action")){
+                    case "load":case "save":case "forget":case "disconnect":pool=localState;break;
                     case "appInfo":case "releases":case "checkAsset":case "downloadUpdate":
                     case "installUpdate":case "openLink":updates.handle(call,local);return;
                     case "microphoneSettings":case "recognitionSettings":
@@ -201,7 +223,7 @@ public final class MainActivity extends Activity {
                         runOnUiThread(()->speech.perform(call,local));return;
                 }
             }catch(Exception e){return;}
-            io.execute(()->{
+            pool.execute(()->{
                 int id=0;
                 try {
                     JSONObject req=new JSONObject(raw);
@@ -209,7 +231,13 @@ public final class MainActivity extends Activity {
                     switch(req.getString("action")){
                         case "notifications":runOnUiThread(()->notifications(index,req));break;
                         case "noticeTarget":runOnUiThread(()->{
-                            result(index,true,notice==null?JSONObject.NULL:notice);notice=null;
+                            if(req.optBoolean("peek")){
+                                result(index,true,restored?req.optString("active"):noticePeer==null?JSONObject.NULL:noticePeer);
+                                restored=false;
+                                return;
+                            }
+                            boolean same=noticePeer!=null&&noticePeer.equals(req.optString("peer"));
+                            result(index,true,same&&notice!=null?notice:JSONObject.NULL);notice=noticePeer=null;
                         });break;
                         case "scan":runOnUiThread(()->scan(index));break;
                         case "load":
@@ -219,10 +247,11 @@ public final class MainActivity extends Activity {
                             JSONObject dest=req.getJSONObject("target");
                             if(req.optBoolean("routeOnly")){
                                 JSONObject old=new JSONObject(new String(Files.readAllBytes(host.toPath()),StandardCharsets.UTF_8));
-                                if(!old.getJSONObject("to").getString("id").equals(dest.getJSONObject("to").getString("id"))){
+                                if(!activeHost(old).getJSONObject("to").getString("id").equals(activeHost(dest).getJSONObject("to").getString("id"))){
                                     result(id,false,"STALE_BINDING");break;
                                 }
                             }else stopService(new Intent(MainActivity.this,ApprovalService.class));
+                            activeHost(dest).getJSONObject("to").getString("id");
                             save(host,dest.toString().getBytes(StandardCharsets.UTF_8));
                             result(id,true,true);break;
                         case "forget":stopService(new Intent(MainActivity.this,ApprovalService.class));Files.deleteIfExists(host.toPath());result(id,true,true);break;
@@ -278,8 +307,8 @@ public final class MainActivity extends Activity {
         hint.setText("将电脑上的配对二维码对准画面");hint.setTextSize(17);hint.setPadding(0,30,0,48);
         frame.addView(hint);
         TextureView texture=new TextureView(this);
-        int w=getResources().getDisplayMetrics().widthPixels;
-        frame.addView(texture,w,w);
+        frame.setFitsSystemWindows(true);
+        frame.addView(texture,new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,0,1));
         Button close=new Button(scanner.getContext());close.setText("取消扫码");
         close.setOnClickListener(v->finishScan(false,"CANCELLED"));
         frame.addView(close);
@@ -309,6 +338,9 @@ public final class MainActivity extends Activity {
         });
         scanner.setOnCancelListener(d->finishScan(false,"CANCELLED"));
         scanner.setContentView(frame);scanner.show();
+        Window window=scanner.getWindow();
+        window.setLayout(WindowManager.LayoutParams.MATCH_PARENT,WindowManager.LayoutParams.MATCH_PARENT);
+        if(Build.VERSION.SDK_INT>=30)window.getInsetsController().show(WindowInsets.Type.statusBars());
     }
     private void frame(Camera c){
         if(c!=camera)return;
@@ -338,7 +370,7 @@ public final class MainActivity extends Activity {
         speech.cancel();
         releaseCamera();
         if(picker!=null){picker.onReceiveValue(null);picker=null;}
-        updates.close();io.shutdown();
+        updates.close();io.shutdown();localState.shutdown();
         if(web!=null){web.removeJavascriptInterface("BridgeNative");web.destroy();web=null;}
         super.onDestroy();
     }

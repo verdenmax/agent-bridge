@@ -280,6 +280,10 @@ impl Console {
                 "text/javascript",
                 Bytes::from_static(include_bytes!("../ui/pickers.js")),
             ),
+            (&Method::GET, "/devices.js") => (
+                "text/javascript; charset=utf-8",
+                Bytes::from_static(include_bytes!("../ui/devices.js")),
+            ),
             (&Method::GET, "/phone.js") => (
                 "text/javascript; charset=utf-8",
                 Bytes::from_static(include_bytes!("../ui/phone.js")),

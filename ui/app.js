@@ -14,7 +14,7 @@ const paths = {
   globe:"M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12h20M12 2a15 15 0 0 0 0 20 15 15 0 0 0 0-20",
   rename:"M4 16L16 4l4 4L8 20H4zM13 7l4 4",fork:"M5 7h3q4 0 6 5t6 5m-4-4 4 4-4 4M5 17h3q4 0 6-5t6-5m-4-4 4 4-4 4",
   compact:"M4 4l6 6M4 10h6V4m10 16-6-6m6 0h-6v6",info:"M12 10v7m0-10v.1M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0",
-  chevron:"M7 10l5 5 5-5",
+  chevron:"M7 10l5 5 5-5",back:"M20 12H4m7-7-7 7 7 7",bell:"M5 10a7 7 0 0 1 14 0v5l2 3H3l2-3zM10 21h4",
   folder:"M3 5h7l2 3h9v11H3z",search:"M17 17l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0",
   plus:"M12 4v16M4 12h16",x:"M5 5l14 14M19 5L5 19",
   up:"M12 20V4m-7 7 7-7 7 7",down:"M12 4v16m-7-7 7 7 7-7",
@@ -95,9 +95,8 @@ function bindDevice(destination){
   target=destination;
   agentClient=destination?createAgentClient(async body=>{
     if(target!==destination)throw Error("STALE_BINDING");
-    const data=await native({action:"rpc",target:destination,body});
-    if(target!==destination)throw Error("STALE_BINDING");
-    return data;
+    try{return await native({action:"rpc",target:destination,body});}
+    finally{if(target!==destination)throw Error("STALE_BINDING");}
   }):null;
 }
 async function rpc(op,{session,...args}={}){
@@ -110,17 +109,33 @@ function badge(engine){
 }
 function button(label,cls,fn){
   const b=el("button",label,cls);
-  b.onclick=async()=>{b.disabled=true;try{await fn();}catch(e){if($("modal").open)$("dialogError").textContent=failure(e);else banner(failure(e));}finally{b.disabled=false;}};
+  b.onclick=async()=>{
+    const owner=cycle;
+    b.disabled=true;
+    try{await fn();}
+    catch(e){
+      if(owner!==cycle||e.message==="STALE_BINDING"&&!b.isConnected)return;
+      if($("modal").open)$("dialogError").textContent=failure(e);else banner(failure(e));
+    }finally{b.disabled=false;}
+  };
   return b;
 }
 function banner(message){
   $("banner").textContent=message;$("banner").hidden=!message;
 }
+let modalBack;
+function parentPage(action){
+  modalBack=action;
+  $("dialogBack").hidden=!action;
+}
+$("dialogBack").onclick=back;
+function back(){if(modalBack)modalBack();else dismiss();}
 function modal(title,...children) {
+  parentPage(null);
   drawer=null;
   pickers.close();
-  $("modal").classList.remove("toolSheet","taskEditor");
-  $("modal").scrollTop=0;
+  $("modal").classList.remove("toolSheet","taskEditor","navDrawer","settingsPage");
+  $("modal").scrollTop=$("dialogBody").scrollTop=0;
   $("dialogTitle").textContent=title;$("dialogError").textContent="";
   $("dialogBody").replaceChildren(...children);if(!$("modal").open)$("modal").showModal();
 }
@@ -135,14 +150,14 @@ function dismiss(){
 }
 window.bridgeBack=()=>{
   if($("choicePanel").open){pickers.close();return true;}
-  if($("modal").open){dismiss();return true;}
+  if($("modal").open){back();return true;}
   if($("agentDialog").open){closeChild();return true;}
   return false;
 };
 $("agentClose").onclick=closeChild;
 $("agentDialog").oncancel=e=>{e.preventDefault();closeChild();};
 $("close").onclick=dismiss;
-$("modal").oncancel=e=>{e.preventDefault();dismiss();};
+$("modal").oncancel=e=>{e.preventDefault();back();};
 function status(label,cls=""){
   $("live").hidden=!label;$("live").textContent=label;$("live").className="status "+cls;
 }
@@ -508,7 +523,7 @@ async function refresh(){
     if(mobile&&e.message==="DENIED"){await recheckGrant();return;}
     online=false;lastList="";renderList();sidebar?.redraw();drawer?.panel?.redraw();
     controls();banner(failure(e)+"，正在重试…");
-  }finally{refreshing=false;}
+  }finally{if(c===cycle)refreshing=false;}
 }
 $("filter").oninput=()=>{renderList();sidebar?.search();};
 
@@ -852,6 +867,11 @@ async function startPairing(machine){
 function landing(error=""){
   if(mobile)phone.cancel();
   ++version;++cycle;++pairGeneration;
+  refreshing=false;liveSettings=null;catalogModel="";modelOptions=[];catalogAt=0;
+  $("switcher").classList.remove("waiting");
+  $("footer").hidden=$("scroll").hidden=$("empty").hidden=$("agents").hidden=true;
+  $("reviewer").value="";$("receipt").replaceChildren();
+  banner("");status("");
   if($("modal").open)dismiss();
   nextActivity=0;drawer=null;noticeSession=null;bindDevice(null);current=null;online=false;snapshot=null;roster=[];lastList="";
   document.title="Agent Bridge";catalog=null;pickers.close();clearChildren();decisions([]);$("dialogBody").replaceChildren();resetPages();header();
@@ -860,13 +880,14 @@ function landing(error=""){
   $("shell").hidden=true;$("welcome").hidden=false;$("digits").hidden=true;
   $("welcomeTitle").textContent="连接你的电脑";
   $("welcomeText").textContent="在电脑上点击「配对手机」，扫描二维码。没有在线任务也能配对。";
+  $("savedDevices").hidden=!computers.hasEntries();$("paste").disabled=false;
   $("scan").hidden=false;$("paste").textContent="粘贴配对信息";$("welcomeError").textContent=error;
 }
 let noticeSession;
 window.bridgeNotice=async()=>{
   if(!window.BridgeNative||!target)return;
   try{
-    const id=cycle,session=await native({action:"noticeTarget"});
+    const id=cycle,session=await native({action:"noticeTarget",peer:target.to.id});
     if(id===cycle&&session){noticeSession=session;refresh();}
   }catch{/* Older shells do not have a notice inbox. */}
 };
@@ -887,6 +908,7 @@ async function connect(raw){
     if(data.fallback!==undefined&&(v!==2||data.fallback!=="forward"))throw Error("BAD_TICKET");
     bindDevice(v===2?{to,v,relay,rendezvous:data.rendezvous,fallback:data.fallback}:{to,v,relay});
     $("scan").hidden=true;$("welcomeError").textContent="";$("welcomeTitle").textContent="正在连接…";
+    $("savedDevices").hidden=true;
     $("paste").textContent="取消配对";
     const {code}=await rpc("pair_claim",{token});
     if(seq!==pairGeneration)return;
@@ -900,7 +922,8 @@ async function connect(raw){
       const result=await rpc("pair_poll",{token});
       if(seq!==pairGeneration)return;
       if(result.approved){
-        await native({action:"save",target});
+        $("paste").disabled=true;
+        await computers.remember(target);
         if(seq===pairGeneration)enter();return;
       }
     }
@@ -915,86 +938,12 @@ $("paste").onclick=()=>{
   const area=el("textarea");area.placeholder="粘贴电脑端复制的配对信息";
   modal("手动配对",el("p","仅使用自己电脑生成的内容，配对信息两分钟内有效。"),area,button("连接","primary wide",()=>{const text=area.value.trim();dismiss();connect(text);}));
 };
-$("disconnect").onclick=async()=>{
-  // Forgetting a computer is local, even when the network is unavailable.
-  const old=target,id=cycle,scope=el("p","正在读取权限…"),options=el("div");
-  const active=()=>id===cycle&&target===old&&options.isConnected&&$("modal").open;
-  const automatic=old.v===2&&old.fallback==="forward";
-  const policy=automatic?"P2P 优先 · 自动回切":old.v===2?"仅 P2P 直连":old.relay?"允许中继":"使用配对时的入口";
-  const route=el("p","正在检查连接…");
-  function showPath(data){
-    const label=({lan:"局域网直连",ipv6:"IPv6 直连",p2p:"公网 P2P 直连",forward:automatic?"自有服务器转发 · 后台尝试直连":"自有服务器转发",relay:"中继"})[data?.connection_path];
-    route.textContent=label?"本次连接 · "+label:"暂未确认连接路径";
-  }
-  modal("设置",scope,el("p","连接策略 · "+policy),route,options,button("检查更新","border wide",phone.updates),
-    el("p","断开后手机将忘记这台电脑。要撤销授权，请到电脑的「已配对设备」操作。"),
-    button("断开并忘记","border danger wide",async()=>{
-      await native({action:"forget"});landing();native({action:"disconnect"}).catch(()=>{});
-    }));
-  let data;
-  try{data=await (!catalog&&catalogRequest?.generation===cycle?catalogRequest.promise:readScope());}
-  catch(e){if(active())scope.textContent=failure(e);}
-  if(!active())return;
-  if(data){
-    scope.textContent=data.machine?"整台电脑":data.workspace?data.project:"仅当前任务";
-
-    if(data.workspace&&data.write)options.append(button("新任务默认设置","border wide",()=>taskDialog(true)));
-  }
-  showPath(data);
-  // Refresh the displayed route from the actual shared stream, even if settings stay open.
-  let switching=false,routeTimer;
-  async function inspectRoute(){
-    if(!active()||switching)return;
-    if(!document.hidden){
-      let latest;
-      try{latest=await readScope();}catch(e){if(e.message==="DENIED")return recheckGrant();}
-      if(active()&&!switching)showPath(latest);
-    }
-    if(active())scheduleRoute();
-  }
-  function scheduleRoute(){
-    clearTimeout(routeTimer);
-    if(!switching)routeTimer=setTimeout(inspectRoute,3000);
-  }
-  if(automatic)scheduleRoute();
-  // Saved strict targets may be unreachable. The user can explicitly try
-  // the same endpoint as a forwarder without scanning a second QR.
-  const direct=old.v===2?old:data?.direct_target;
-  if(old.relay===false&&direct?.v===2&&direct.relay===false&&direct.to?.id===old.to.id&&
-      direct.rendezvous&&!Object.hasOwn(direct,"token")){
-    const next={v:2,relay:false,to:direct.to,rendezvous:direct.rendezvous};
-    if(!automatic)next.fallback="forward";
-    options.append(button(automatic?"切换为仅 P2P 直连":"启用 P2P 优先与自动转发","border wide",async()=>{
-      switching=true;
-      try{
-        const rows=await native({action:"rpc",target:next,body:{op:"list"}});
-        if(!Array.isArray(rows))throw Error("OFFLINE");
-        if(!active())return;
-        await native({action:"save",target:next,routeOnly:true});
-        if(target===old&&id===cycle){if(active())dismiss();bindDevice(next);refresh();}
-      }finally{
-        switching=false;
-        if(active()&&automatic)scheduleRoute();
-      }
-    }),el("p",automatic?"仅直连模式在打洞失败时将无法连接。":"直连不可用时经自有服务器转发，直连恢复后自动切回。验证成功才保存。"));
-  }
-  if(window.BridgeNative){
-    try{
-      const enabled=await native({action:"notifications"});
-      if(!active())return;
-      if(enabled||data?.write&&data.decide)options.append(button(enabled?"停止后台提醒":"开启后台审批提醒","border wide",async()=>{
-        if(!enabled)await rpc("alerts");
-        await native({action:"notifications",enabled:!enabled});
-        if(active())dismiss();
-      }),el("p","需电脑授予审批权限。已有 Codex 终端还需开启「接收审批与提问」。运行时会显示常驻通知，系统省电或退出应用可能中断提醒。"));
-    }catch{/* A previous app version can still disconnect. */}
-  }
-};
 async function boot(){
   if(mobile){
-    landing();
-    try{const saved=await native({action:"load"});if(saved?.to?.id){bindDevice(saved);enter();}}
+    landing();$("welcome").hidden=true;
+    try{await computers.boot();}
     catch(e){$("welcomeError").textContent=failure(e);}
+    if($("shell").hidden)$("welcome").hidden=false;
   }else{
     $("shell").hidden=false;
     try{
@@ -1014,7 +963,8 @@ let catalogRequest,catalogAt=0,defaultsRevision=0;
 function taskCatalog(){
   if(!catalog?.workspace||!catalog.write||!catalog.harnesses||!catalog.defaults)return loadCatalog();
   if(performance.now()-catalogAt>=30000){
-    loadCatalog().catch(err=>{if(mobile&&err.message==="DENIED")recheckGrant();});
+    const generation=cycle;
+    loadCatalog().catch(err=>{if(mobile&&generation===cycle&&err.message==="DENIED")recheckGrant();});
   }
   return catalog;
 }
@@ -1038,7 +988,7 @@ function applyScope(data,full=false){
   if(replaced||lostFiles||lostDecide||lostSandbox){
     dismiss();$("dialogBody").replaceChildren();
     if(replaced){
-      ++cycle;roster=[];lastList="";select(null);
+      ++cycle;refreshing=false;roster=[];lastList="";select(null);
       drafts.clear();previews.clear();namesByThread.clear();attempts.clear();desktopEnds.clear();desktopRefs.clear();
     }
     if(lostFiles){
@@ -1212,7 +1162,9 @@ async function recheckGrant(){
   catch{if(id===cycle)landing("当前授权已失效，请重新配对。");}
 }
 async function workspaceMenu(){
-  const top=el("p","正在读取工作区…");modal("会话与历史",top);
+  const top=el("p","正在读取工作区…");
+  modal(mobile?computers.title():"会话与历史",top);
+  if(mobile)$("modal").classList.add("navDrawer");
   try{
     const data=await readScope();
     if(!top.isConnected||!$("modal").open)return;
@@ -1248,11 +1200,14 @@ function historyPanel(search){
   filters.append(project,sort);root.append(caption,filters,list);
   let seq=0,timer,rows=[],next=null,activeRows=[];
   const atTop=()=>compact||drawer?.panel?.root===root;
+  function matches(row){
+    const term=q.value.trim().toLowerCase();
+    return (!project.value||project.value===row.project)&&
+      (!term||[row.engine,names[row.engine],row.session,taskTitle(row),row.project].join(" ").toLowerCase().includes(term));
+  }
   function observed(){
     if(!atTop())return [];
-    const term=q.value.trim().toLowerCase();
-    return activeRows.map(historyRow).filter(r=>r.desktop_running&&(!project.value||project.value===r.project)&&
-      (!term||[r.engine,r.title,r.project].join(" ").toLowerCase().includes(term)));
+    return activeRows.map(historyRow).filter(r=>r.desktop_running&&matches(r));
   }
   const highlight=()=>{
     for(const b of list.querySelectorAll(".log"))b.classList.toggle("selected",b.dataset.session===current?.session);
@@ -1296,6 +1251,7 @@ function historyPanel(search){
     list.replaceChildren(...nodes);highlight();
   }
   async function load(offset=0){
+    if(!root.isConnected)return;
     const generation=++seq;
     if(!rows.length)list.replaceChildren(el("p","正在读取历史…"));
     try{
@@ -1324,14 +1280,14 @@ function historyPanel(search){
     let redraw=!!activeRows.length;
     activeRows=tasks;
     for(const r of rows)r.desktop_running=latest.has(r.session);
-    const pane=compact?$("sessionPane"):$("modal");
+    const pane=compact?$("sessionPane"):$("dialogBody");
     if(!pane.scrollTop&&!root.contains(document.activeElement)&&!q.value&&!project.value&&sort.value==="recent"&&rows.length<=60){
       redraw||=next!==page.next||json(rows)!==json(page.items);
       rows=page.items;next=page.next;count.textContent=page.total;
     }
     if(redraw||activeRows.length){drawRows();renderList();}
   }
-  return {root,load,highlight,search:searchChanged,redraw:drawRows,activity,observed};
+  return {root,load,highlight,search:searchChanged,redraw:drawRows,activity,observed,matches};
 }
 // Observe a selected Desktop log without attaching to its engine. A metadata
 // cursor avoids downloading the visible window until the source changes.

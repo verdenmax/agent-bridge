@@ -40,7 +40,7 @@ async def screens(b, link):
 
         async def capture(page, name):
             if captures:
-                await page.screenshot(path=Path(captures)/(name+".png"))
+                await page.screenshot(path=Path(captures)/(name+".png"),animations="disabled")
             assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
         pc, app = await view(1250,820), await view(390,844)
@@ -341,13 +341,15 @@ async def screens(b, link):
             action=v["action"]
             local = await device_ui.local(v)
             if local is not None: return local
-            if action == "noticeTarget": return {"ok":True, "data":None}
+            if action == "noticeTarget":
+                return {"ok":True,"data":store.get("notice") if v.get("peek") else None}
             if action == "notifications":
                 if "enabled" in v: store["enabled"]=v["enabled"]
                 return {"ok":True,"data":store.get("enabled",False)}
             if action == "scan": return {"ok":True,"data":barcode.text}
             if action == "load": return {"ok":True,"data":store.get("target")}
             if action == "save":
+                if not v.get("routeOnly"): store["enabled"]=False
                 store["target"]=v["target"]
                 return {"ok":True}
             if action == "forget":
@@ -381,9 +383,29 @@ async def screens(b, link):
         await pc.get_by_text("确认连接", exact=True).click()
         await pc.get_by_text("完成",exact=True).click()
         await app.get_by_text("used a",exact=True).wait_for()
-        assert "token" not in store["target"]
+        assert '"token"' not in json.dumps(store["target"])
+        # Reopen an older single-route installation before adding a second real host.
+        store["target"]=store["target"]["entries"][0]["target"]
+        await app.reload()
+        await app.get_by_text("used a",exact=True).wait_for()
+
+        async def second_host(_, url):
+            other = await view(1000,720)
+            await other.goto(url)
+            await other.wait_for_function("()=>online")
+            await other.locator("#settings").click()
+            await other.locator("#pairComputer").click()
+            code = await other.locator("canvas").screenshot()
+            invitation=zxingcpp.read_barcode(Image.open(io.BytesIO(code))).text
+            await device_ui.computers(other,invitation,store,capture)
+            await other.close()
+
+        await main(second_host)
+        await device_ui.offline_switch(store)
+        await app.get_by_text("used a",exact=True).wait_for()
         device,=await pc.evaluate("rpc('devices')")
         assert device["persistent"] and device["expires"] is None
+        await app.locator("#switcher").click()
         await app.locator("#disconnect").click()
         await app.get_by_text("开启后台审批提醒",exact=True).wait_for()
         await expect(app.get_by_text("切换为仅 P2P 直连",exact=True)).to_have_count(0)
@@ -455,6 +477,21 @@ async def screens(b, link):
         await app.locator("#switcher").click()
         await expect(app.locator("#dialogBody .log")).to_have_count(2)
         await capture(app,"phone-list")
+        await app.set_viewport_size({"width":640,"height":310})
+        await app.locator("#modal").evaluate("d=>Promise.all(d.getAnimations().map(a=>a.finished))")
+        assert await app.evaluate("""()=>{
+          const drawer=document.querySelector("#modal.navDrawer"), rect=drawer.getBoundingClientRect();
+          const body=drawer.querySelector("#dialogBody"), settings=drawer.querySelector("#disconnect");
+          const top=settings.getBoundingClientRect().top;
+          body.scrollTop=body.scrollHeight;
+          return rect.left===0&&rect.width<innerWidth&&body.scrollTop>0&&
+            top===settings.getBoundingClientRect().top&&settings.getBoundingClientRect().bottom<=innerHeight;
+        }""")
+        await capture(app,"phone-drawer-landscape")
+        await app.mouse.click(620,140)
+        await expect(app.locator("#modal")).to_be_hidden()
+        await app.set_viewport_size({"width":390,"height":844})
+        await app.locator("#switcher").click()
         await app.locator("#dialogBody .log").filter(has_text="Start 0").click()
         await expect(app.locator("#text")).to_be_enabled()
         await expect(app.locator("#sessionFacts")).to_have_count(0)
@@ -508,6 +545,7 @@ async def screens(b, link):
         await app.locator("#switcher").click()
         await app.locator("#projectFilter").select_option("/example/second")
         await expect(app.locator(".results .log")).to_have_count(1)
+        await expect(app.locator(".liveTasks .entry")).to_have_count(0)
         await app.locator(".results .log").click()
         await expect(app.locator("#messages")).to_contain_text("Start 1")
         assert not await app.get_by_text("新建分支",exact=True).count()
@@ -673,7 +711,7 @@ async def screens(b, link):
         await expect(pc.locator("#send")).to_be_enabled()
         assert await pane.evaluate("p=>p.scrollTop>0")
         assert not errors, errors
-        print("PASS UI02 UI03 UI04 UI05 UI06 UI07 UI08 UI09 UI10 UI11 UI12 UI13 UI14 UI15 UI16 UI17 UI18 UI19 UI20 UI21 UI22")
+        print("PASS UI02 UI03 UI04 UI05 UI06 UI07 UI08 UI09 UI10 UI11 UI12 UI13 UI14 UI15 UI16 UI17 UI18 UI19 UI20 UI21 UI22 UI23")
         await browser.close()
         assert (await asyncio.to_thread(phone.native,{"action":"disconnect"}))["ok"]
 

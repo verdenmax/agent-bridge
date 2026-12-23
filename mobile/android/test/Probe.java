@@ -60,6 +60,14 @@ public final class Probe extends Instrumentation {
             Activity app=startActivitySync(i);
             runOnMainSync(()->web=(WebView)((ViewGroup)app.findViewById(android.R.id.content)).getChildAt(0));
             until("window.BridgeNative && window.bridgeResult && !document.getElementById('welcome').hidden",180);
+            if(Build.VERSION.SDK_INT>=30)runOnMainSync(()->{
+                WindowInsets insets=web.getRootWindowInsets();
+                int[] position=new int[2];
+                web.getLocationInWindow(position);
+                if(!insets.isVisible(WindowInsets.Type.statusBars())||
+                   position[1]<insets.getInsets(WindowInsets.Type.statusBars()).top)
+                    throw new AssertionError("status bar overlap");
+            });
             // The test APK only drives the embedded UI. Production Iroh carries the conversation.
             js("native({action:'appInfo'}).then(info=>window.checkedVersion=info.version)");
             until("window.checkedVersion?.startsWith('v')",15);
@@ -77,6 +85,8 @@ public final class Probe extends Instrumentation {
             until("document.getElementById('messages').innerText.includes('PCFIRST')",65);
             if(!js("!document.getElementById('messages').innerText.includes('PCAGAIN') && !document.getElementById('messages').innerText.includes('PCDRAFT')").equals("true"))throw new AssertionError("draft");
             if(cx){
+                js("document.getElementById('switcher').click()");
+                until("document.getElementById('disconnect').offsetHeight>0",10);
                 js("document.getElementById('disconnect').click()");
                 until("document.querySelector('dialog[open]')?.innerText.includes('开启后台审批提醒')",20);
                 js("Array.from(document.querySelectorAll('#modal button')).find(b=>b.innerText==='开启后台审批提醒').click()");

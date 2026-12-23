@@ -64,6 +64,7 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
     private let page = Bundle.main.url(forResource:"index", withExtension:"html", subdirectory:"ui")!
     private let store = UserDefaults.standard
 
+    override var prefersStatusBarHidden: Bool { false }
     override func viewDidLoad() {
         super.viewDidLoad()
         NotificationCenter.default.addObserver(self, selector:#selector(cancelDictation), name:UIApplication.didEnterBackgroundNotification, object:nil)
@@ -73,7 +74,17 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
         web = WKWebView(frame:.zero, configuration:config)
         web.navigationDelegate = self
         web.scrollView.contentInsetAdjustmentBehavior = .never
-        view = web
+        // Keep the document and every dialog inside the system safe area.
+        view.backgroundColor = .systemBackground
+        web.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(web)
+        let safe = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            web.topAnchor.constraint(equalTo:safe.topAnchor),
+            web.bottomAnchor.constraint(equalTo:safe.bottomAnchor),
+            web.leadingAnchor.constraint(equalTo:safe.leadingAnchor),
+            web.trailingAnchor.constraint(equalTo:safe.trailingAnchor)
+        ])
         web.loadFileURL(page, allowingReadAccessTo:page.deletingLastPathComponent())
     }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
@@ -180,6 +191,8 @@ final class Scanner: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
     private let session = AVCaptureSession()
     private let queue = DispatchQueue(label:"app.agentbridge.camera")
     private var preview: AVCaptureVideoPreviewLayer?
+    override var prefersStatusBarHidden: Bool { false }
+    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
 
     override func viewDidAppear(_ animated:Bool) {
         super.viewDidAppear(animated)
@@ -194,7 +207,8 @@ final class Scanner: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
         guard output.availableMetadataObjectTypes.contains(.qr) else {done(["ok":false,"error":"CAMERA"]);return}
         output.metadataObjectTypes = [.qr]
         let layer = AVCaptureVideoPreviewLayer(session:session)
-        layer.frame=view.bounds
+        view.backgroundColor = .black
+        layer.frame=view.safeAreaLayoutGuide.layoutFrame
         layer.videoGravity = .resizeAspectFill
         view.layer.addSublayer(layer)
         preview=layer
@@ -202,14 +216,20 @@ final class Scanner: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
         cancel.setTitle("取消扫码",for:.normal)
         cancel.backgroundColor = .white
         cancel.layer.cornerRadius = 16
-        cancel.frame = CGRect(x:(view.bounds.width-140)/2,y:view.bounds.height-110,width:140,height:46)
+        cancel.translatesAutoresizingMaskIntoConstraints = false
         cancel.addTarget(self,action:#selector(stop),for:.touchUpInside)
         view.addSubview(cancel)
+        NSLayoutConstraint.activate([
+            cancel.centerXAnchor.constraint(equalTo:view.safeAreaLayoutGuide.centerXAnchor),
+            cancel.bottomAnchor.constraint(equalTo:view.safeAreaLayoutGuide.bottomAnchor,constant:-24),
+            cancel.widthAnchor.constraint(equalToConstant:140),
+            cancel.heightAnchor.constraint(equalToConstant:48)
+        ])
         queue.async { [session] in session.startRunning() }
     }
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        preview?.frame=view.bounds
+        preview?.frame=view.safeAreaLayoutGuide.layoutFrame
     }
     @objc private func stop(){done(["ok":false,"error":"CANCELLED"])}
     private func done(_ value:[String:Any]) {

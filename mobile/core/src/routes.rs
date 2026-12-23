@@ -9,15 +9,18 @@ use iroh::{
 use serde_json::{Value, json};
 use std::{
     net::SocketAddrV4,
-    sync::{Arc, Weak},
+    sync::{Arc, LazyLock, Weak},
     time::Duration,
 };
 use tokio::{
-    sync::Mutex,
+    sync::{Mutex, watch},
     task::JoinSet,
     time::{sleep, timeout},
 };
 
+// A switch must interrupt the old host's outstanding reads, even when several
+// are queued for the same unreachable endpoint. A write is never replayed.
+static RESET: LazyLock<watch::Sender<()>> = LazyLock::new(|| watch::channel(()).0);
 static SHARED: Mutex<Option<Shared>> = Mutex::const_new(None);
 // Serialize only cold dials. A probe never takes the dial lock.
 static DIAL: Mutex<u64> = Mutex::const_new(0);
@@ -53,6 +56,7 @@ struct Shared {
 }
 
 pub(super) async fn disconnect() {
+    RESET.send_replace(());
     let mut generation = DIAL.lock().await;
     *generation = generation.wrapping_add(1);
     SHARED.lock().await.take();
@@ -155,6 +159,22 @@ async fn evict(link: &Arc<Link>) {
 }
 
 pub(super) async fn request(
+    key: SecretKey,
+    target: &Value,
+    addr: EndpointAddr,
+    server: Option<SocketAddrV4>,
+    body: &Value,
+    bytes: &[u8],
+) -> Result<Value> {
+    let mut reset = RESET.subscribe();
+    tokio::select! {
+        biased;
+        _ = reset.changed() => anyhow::bail!("OFFLINE"),
+        result = dispatch(key, target, addr, server, body, bytes) => result,
+    }
+}
+
+async fn dispatch(
     key: SecretKey,
     target: &Value,
     addr: EndpointAddr,

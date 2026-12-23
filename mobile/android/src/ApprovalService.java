@@ -20,6 +20,7 @@ public final class ApprovalService extends Service {
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private volatile boolean closed;
     private boolean started;
+    private String peer;
 
     @Override public IBinder onBind(Intent intent){return null;}
     @Override public void onCreate(){
@@ -30,6 +31,7 @@ public final class ApprovalService extends Service {
     }
     private PendingIntent open(String session){
         Intent i=new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP|Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        i.putExtra("peer",peer);
         if(session!=null)i.putExtra("session",session);
         return PendingIntent.getActivity(this,session==null?STATUS:PENDING,i,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
     }
@@ -45,6 +47,8 @@ public final class ApprovalService extends Service {
     @Override public int onStartCommand(Intent intent,int flags,int startId){
         if(intent==null||"stop".equals(intent.getAction())){stopSelf();return START_NOT_STICKY;}
         if(started)return START_NOT_STICKY;
+        peer=intent.getStringExtra("peer");
+        if(peer==null){stopSelf();return START_NOT_STICKY;}
         started=true;
         try{
             startForeground(STATUS,status("正在连接电脑…"));
@@ -60,7 +64,6 @@ public final class ApprovalService extends Service {
         try{
             MainActivity.init(getApplicationContext());
             byte[] key=read("device.key");
-            String peer=new JSONObject(new String(read("host.json"),StandardCharsets.UTF_8)).getJSONObject("to").getString("id");
             String since=null;
             int failures=0;
             boolean online=false;
@@ -68,7 +71,7 @@ public final class ApprovalService extends Service {
                 try{
                     if(!manager.areNotificationsEnabled()||manager.getNotificationChannel(DECISIONS).getImportance()==NotificationManager.IMPORTANCE_NONE)break;
                     // Follow a route preference change only for the same paired host.
-                    JSONObject target=new JSONObject(new String(read("host.json"),StandardCharsets.UTF_8));
+                    JSONObject target=MainActivity.activeHost(new JSONObject(new String(read("host.json"),StandardCharsets.UTF_8)));
                     if(!peer.equals(target.getJSONObject("to").getString("id")))break;
                     JSONObject body=new JSONObject().put("op","alerts").put("since",since);
                     JSONObject req=new JSONObject().put("action","rpc").put("target",target).put("body",body);

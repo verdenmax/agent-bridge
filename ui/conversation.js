@@ -125,7 +125,8 @@ function taskEntry(r){
 function topTasks(panel){
   const attached=new Set(roster.filter(r=>!idleTask(r)).map(r=>r.thread_ref).filter(Boolean));
   const observed=(panel?.observed()||[]).filter(r=>!attached.has(r.thread_ref));
-  return [...roster.filter(executing),...observed,...roster.filter(r=>!executing(r))];
+  const visible=panel?roster.filter(panel.matches):roster;
+  return [...visible.filter(executing),...observed,...visible.filter(r=>!executing(r))];
 }
 function liveLabel(rows){
   if(!online)return rows.length?"连接中断":"";
@@ -142,8 +143,7 @@ function renderList(){
   }
   if(!sidebar)return;
   sidebar.highlight();
-  const term=$("filter").value.trim().toLowerCase(),project=$("sideProject")?.value;
-  const rows=topTasks(sidebar).filter(r=>(!project||project===r.project)&&[names[r.engine],r.session,taskTitle(r),r.project].join(" ").toLowerCase().includes(term));
+  const rows=topTasks(sidebar);
   $("count").textContent=liveLabel(rows);$("count").hidden=!rows.length;
   $("roster").replaceChildren(...rows.map(taskEntry));
 }

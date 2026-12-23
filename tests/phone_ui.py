@@ -73,6 +73,75 @@ class Device:
             }
         }""")
 
+    async def device_menu(self):
+        page=self.page
+        await page.locator("#switcher").click()
+        await page.locator("#disconnect").click()
+        await page.locator(".computers").click()
+
+    async def computers(self, other, invitation, store, capture):
+        page=self.page
+        first=store["target"]["to"]["id"]
+        await page.locator("#text").fill("留在第一台的草稿")
+        await page.evaluate("window.prior=agentClient.session(current.session)")
+        await page.locator("#switcher").click()
+        await page.locator("#disconnect").click()
+        await page.get_by_text("新任务默认设置",exact=True).wait_for()
+        await capture(page,"phone-settings")
+        await page.locator("#dialogBack").click()
+        await expect(page.locator("#modal.navDrawer #disconnect")).to_be_visible()
+        await page.locator("#disconnect").click()
+        await page.locator(".computers").click()
+        await page.get_by_text("添加电脑",exact=True).click()
+        await page.locator("#paste").click()
+        await page.locator("#modal textarea").fill(invitation)
+        await page.get_by_text("连接",exact=True).click()
+        await page.locator("#digits").wait_for()
+        await expect(other.locator(".digits")).to_have_text(await page.locator("#digits").inner_text())
+        await other.get_by_text("确认连接",exact=True).click()
+        await page.locator("#switcher").wait_for()
+        second=store["target"]["active"]
+        assert first!=second and store["target"]["preferred"]==first
+        assert len(store["target"]["entries"])==2 and "token" not in str(store["target"])
+        await expect(page.locator("#text")).to_have_value("")
+        await expect(page.locator("#messages")).to_be_empty()
+        await self.device_menu()
+        await page.locator(".deviceEdit").last.click()
+        await page.emulate_media(color_scheme="dark")
+        await page.get_by_label("电脑名称").fill("工作电脑")
+        await capture(page,"phone-rename-dark")
+        await page.get_by_text("保存",exact=True).click()
+        await page.locator(".deviceEdit").last.click()
+        await page.get_by_text("设为默认电脑",exact=True).click()
+        await expect(page.locator(".deviceRow").last).to_contain_text("默认电脑")
+        await capture(page,"phone-computers")
+        await page.locator(".deviceSelect").first.click()
+        await page.emulate_media(color_scheme="light")
+        await expect(page.locator("#text")).to_have_value("留在第一台的草稿")
+        assert await page.evaluate("""async()=>{
+            try{await prior.call("history")}catch(e){return e.message==="STALE_BINDING"}
+            return false
+        }""")
+        assert store["target"]["active"]==first and store["target"]["preferred"]==second
+        # Notification relaunch targets its own active device. An ordinary launch follows the preference.
+        store["notice"]=first
+        await page.reload()
+        await page.get_by_text("used a",exact=True).wait_for()
+        del store["notice"]
+        await page.reload()
+        await page.locator("#switcher").wait_for()
+        assert store["target"]["active"]==second
+
+    async def offline_switch(self, store):
+        page=self.page
+        await self.device_menu()
+        await page.locator(".deviceEdit").last.click()
+        await page.get_by_text("忘记这台电脑",exact=True).click()
+        await page.get_by_text("确认忘记",exact=True).click()
+        await expect(page.locator("#modal")).to_be_hidden()
+        assert len(store["target"]["entries"])==1
+        assert store["target"]["active"]==store["target"]["preferred"]
+
     async def keyboard(self,capture):
         page=self.page
         box=page.locator("#text")
