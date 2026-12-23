@@ -19,8 +19,8 @@ final class Launcher: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
         let choice = NSAlert()
         choice.messageText = "选择连接方式"
-        choice.informativeText = "同一网络可选直连。跨网模式允许使用 Iroh 公共中继和地址发现。手机仍需在电脑上确认。"
-        for button in ["直连", "允许中继", "仅本机", "取消"] { choice.addButton(withTitle: button) }
+        choice.informativeText = "有邀请码时，选择「直连或邀请码」，在网页的「设置 → 网络与中继」中加入。选择「公共中继」会启用 Iroh 公共中继和地址发现。"
+        for button in ["直连或邀请码", "公共中继", "仅本机", "取消"] { choice.addButton(withTitle: button) }
         let idx = choice.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
         guard (0...2).contains(idx) else { quit(); return }
 

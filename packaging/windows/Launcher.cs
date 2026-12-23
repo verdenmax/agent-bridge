@@ -31,7 +31,7 @@ class Launcher {
             Console.WriteLine("连接默认 WSL2 发行版里的终端，在网页中选择任务。");
             string folder = Environment.GetEnvironmentVariable("AB_PROJECT") ?? "";
             if (folder != "" && !Project(folder)) throw new Exception("AB_PROJECT 需要完整路径。");
-            Console.Write("选择网络 [1] 直连  [2] 允许 Iroh 公共中继和地址发现  [3] 仅本机\n手机无法直连 WSL2 时请选择 2。默认 1\n> ");
+            Console.Write("选择网络 [1] 直连或邀请码  [2] 允许 Iroh 公共中继和地址发现  [3] 仅本机\n有邀请码请选择 1，在网页「设置 → 网络与中继」中加入。默认 1\n> ");
             string answer = Console.ReadLine();
             if (answer != "" && answer != "1" && answer != "2" && answer != "3")
                 throw new Exception("请选择 1、2 或 3。");
