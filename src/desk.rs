@@ -1,6 +1,6 @@
 //! Guide: docs/components/clients.md
 //! Loopback console. Browser authority and the one-use device ticket are unrelated.
-use crate::{host::Host, reply, wire::*};
+use crate::{host::Host, net::Route, reply, wire::*};
 use anyhow::{Context, Result, bail, ensure};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::{
@@ -109,8 +109,7 @@ pub struct Actions {
     project: String,
     endpoint: Option<Endpoint>,
     relay: bool,
-    forward: Option<std::net::SocketAddr>,
-    direct_pair: bool,
+    pub route: Option<Route>,
 }
 struct Console {
     actions: Arc<Actions>,
@@ -147,36 +146,45 @@ impl Actions {
                     .and_then(|s| s.parse::<std::net::SocketAddr>().ok())
                     .context("BAD_FORWARD_ADDRESS")?;
                 ensure!(
-                    addr.port() != 0 && !addr.ip().is_unspecified() && !addr.ip().is_multicast(),
+                    addr.port() != 0
+                        && !addr.ip().is_unspecified()
+                        && !addr.ip().is_multicast()
+                        && !matches!(addr.ip(), std::net::IpAddr::V4(ip) if ip.is_broadcast()),
                     "BAD_FORWARD_ADDRESS"
                 );
                 Ok::<_, anyhow::Error>(addr)
             })
             .transpose()?;
-        let direct_pair = std::env::var("BRIDGE_DIRECT_PAIR").is_ok_and(|s| s == "1");
-        ensure!(
-            !direct_pair || forward.is_some_and(|s| s.is_ipv4()),
-            "RENDEZVOUS_REQUIRES_IPV4"
-        );
+        let route = match std::env::var("BRIDGE_DIRECT_PAIR").as_deref() {
+            Ok("1") => Some(Route::Direct(
+                forward
+                    .filter(|s| s.is_ipv4())
+                    .context("RENDEZVOUS_REQUIRES_IPV4")?,
+            )),
+            Ok("0") | Err(std::env::VarError::NotPresent) => forward.map(Route::Forward),
+            _ => bail!("BAD_DIRECT_PAIR"),
+        };
         Ok(Self {
-            direct_pair,
+            route,
             host,
             pairing,
             project,
             endpoint,
             relay,
-            forward,
         })
-    }
-    pub fn rendezvous(&self) -> Option<std::net::SocketAddr> {
-        self.forward.filter(|_| self.direct_pair)
     }
     pub async fn call(&self, v: Value) -> Result<Value> {
         let body = match v["op"].as_str() {
             Some("actions") => return Ok(manifest()),
             Some("about") => {
-                return Ok(json!({"project":self.project,
-                "network":if self.direct_pair {"p2p"} else if self.forward.is_some() {"forward"} else if self.relay {"relay"} else if self.endpoint.is_some() {"direct"} else {"off"}}));
+                let network = match self.route {
+                    Some(Route::Direct(_)) => "p2p",
+                    Some(Route::Forward(_)) => "forward",
+                    None if self.relay => "relay",
+                    None if self.endpoint.is_some() => "direct",
+                    None => "off",
+                };
+                return Ok(json!({"project":self.project,"network":network}));
             }
             Some("devices") => return self.host.db.devices().await,
             Some("pair_start") => {
@@ -195,14 +203,16 @@ impl Actions {
                     _ => bail!("BAD_SESSION"),
                 };
                 let token = self.pairing.issue(session).await;
-                let ticket = if let Some(server) = self.rendezvous() {
+                let ticket = if let Some(Route::Direct(server)) = self.route {
                     let mut target = crate::net::direct_target(ep, server);
                     target["token"] = json!(token);
                     target
                 } else {
-                    let to = match self.forward {
-                        Some(addr) => iroh::EndpointAddr::new(ep.id()).with_ip_addr(addr),
-                        None => ep.addr(),
+                    let to = match self.route {
+                        Some(Route::Forward(addr)) => {
+                            iroh::EndpointAddr::new(ep.id()).with_ip_addr(addr)
+                        }
+                        _ => ep.addr(),
                     };
                     json!({"v":1,"to":to,"relay":self.relay,"token":token})
                 };

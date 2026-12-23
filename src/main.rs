@@ -181,7 +181,7 @@ async fn serve(state: &Path, cfg: Config, network: Network, ui: bool) -> Result<
             ep.clone(),
             host.clone(),
             pairing,
-            actions.rendezvous(),
+            actions.route,
         ));
     }
     let console = if ui {
@@ -239,8 +239,12 @@ async fn serve(state: &Path, cfg: Config, network: Network, ui: bool) -> Result<
         });
     }
     fs::remove_file(path)?;
-    if let Some(ep) = endpoint {
-        ep.close().await
+    // The owner socket is gone. Give QUIC time to acknowledge close packets,
+    // but a disappearing phone must not keep the state directory locked.
+    if let Some(ep) = endpoint
+        && timeout(Duration::from_secs(6), ep.close()).await.is_err()
+    {
+        eprintln!("agent-bridge: network drain deadline reached");
     }
     Ok(())
 }

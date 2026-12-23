@@ -51,6 +51,11 @@ pub async fn endpoint(dir: &Path, relay: bool) -> Result<Endpoint> {
         .bind()
         .await?)
 }
+#[derive(Clone, Copy)]
+pub enum Route {
+    Forward(SocketAddr),
+    Direct(SocketAddr),
+}
 /// The same token-free route is offered on pairing and on authenticated migration.
 /// Keep the broker out of QUIC, even when it shares a private network with the host.
 pub fn direct_target(ep: &Endpoint, server: SocketAddr) -> Value {
@@ -79,12 +84,7 @@ pub fn direct_target(ep: &Endpoint, server: SocketAddr) -> Value {
     }
     serde_json::json!({"v":2, "to":to, "rendezvous":server, "relay":false})
 }
-pub async fn listen(
-    endpoint: Endpoint,
-    host: Arc<Host>,
-    pairing: Pairing,
-    rendezvous: Option<SocketAddr>,
-) {
+pub async fn listen(endpoint: Endpoint, host: Arc<Host>, pairing: Pairing, route: Option<Route>) {
     let slots = Arc::new(Semaphore::new(32));
     let requests = Arc::new(Semaphore::new(64));
     while let Some(incoming) = endpoint.accept().await {
@@ -126,10 +126,17 @@ pub async fn listen(
                             pairing.claim(&peer, &value).await
                         } else {
                             let op = decode(value)?;
-                            let offer = rendezvous.filter(|_| matches!(op, Op::Catalog { .. }));
+                            let offer = route.filter(|_| matches!(op, Op::Catalog { .. }));
                             let mut result = host.handle(&peer, op).await;
-                            if let (Some(server), Ok(view)) = (offer, &mut result) {
-                                view["direct_target"] = direct_target(&ep, server);
+                            if let (Some(route), Ok(view)) = (offer, &mut result) {
+                                match route {
+                                    Route::Direct(server) => {
+                                        view["direct_target"] = direct_target(&ep, server)
+                                    }
+                                    Route::Forward(addr) => {
+                                        view["forward_target"] = Value::String(addr.to_string())
+                                    }
+                                }
                             }
                             result
                         };

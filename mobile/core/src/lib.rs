@@ -166,7 +166,10 @@ fn connection_path(
     let TransportAddr::Ip(addr) = path.remote_addr() else {
         return None;
     };
-    if !strict && catalog["direct_target"]["rendezvous"] == addr.to_string() {
+    if !strict
+        && (catalog["forward_target"] == addr.to_string()
+            || catalog["direct_target"]["rendezvous"] == addr.to_string())
+    {
         return Some("forward");
     }
     match addr {

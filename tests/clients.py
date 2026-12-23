@@ -259,6 +259,8 @@ async def forwarded(b, link, root):
         await local("pair_confirm",token=token,peer=claim["peer"],session=key,write=False,interrupt=False,seconds=60)
         assert (await phone.call("pair_poll",token=token))["approved"]
         assert (await phone.call("list"))[0]["session"]==key
+        scope=await phone.call("catalog",scope_only=True)
+        assert scope["forward_target"]==root.address and "direct_target" not in scope
         await phone.call("send",session=key,text="NO",id="no",error="DENIED")
         await local("revoke",peer=claim["peer"])
         await phone.call("list",error="DENIED")
