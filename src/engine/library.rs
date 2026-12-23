@@ -711,7 +711,7 @@ impl Library {
                 };
                 let cfg = cfg.clone();
                 tokio::task::spawn_blocking(move || {
-                    let stamp = path_stamp(&entry.path)?;
+                    let stamp = file_stamp(&checked(&entry.path).context("UNAVAILABLE")?)?;
                     ensure!(
                         stamp.dev == entry.dev && stamp.ino == entry.ino,
                         "STALE_BINDING"

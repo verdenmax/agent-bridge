@@ -11,7 +11,7 @@ flowchart TD
   U["本机浏览器"] -->|回环地址和随机凭据| O["desk.Actions"]
   S -->|机主 JSON action| O
   O --> W
-  L["本机 CLI"] -->|同 UID Unix socket| S["main.rs"]
+  L["本机 CLI"] -->|同用户本机 IPC| S["main.rs"]
   M["机主的另一台设备"] -->|Iroh 双向流| N["net.rs"]
   S --> W["wire.rs 解析业务操作"]
   N --> W
@@ -52,7 +52,7 @@ flowchart TD
 
 可按 [入口与身份](components/edge.md) → [调度与账本](components/runtime.md) → [断线恢复表](flows/send.md) 查看实现约束。
 
-1. Iroh 完成握手，服务从连接取得 Endpoint ID。仅接受 ALPN `agent-bridge/1`。本机入口另查 Unix 对端 UID。调用者不能提供自己的角色。
+1. Iroh 完成握手，服务从连接取得 Endpoint ID。仅接受 ALPN `agent-bridge/1`。[平台层](../src/platform.rs)在 Unix 上检查套接字对端 UID，在 Windows 上用私有命名管道，双向核对进程用户和提升状态。本机、网页与手机共用业务操作与授权规则。调用者不能提供自己的角色。
 2. `wire::decode` 做字段检查，`Host::handle` 验证输入，`Store::access` 返回当前设备授权。先按意图和目标校验，之后才允许查询结果、入队或读取引擎。
 3. `Host::submit` 查同设备的旧命令。新请求排入对应运行绑定的队列，每队 32 个等待位，最多 256 个队列。闲置 120 秒回收。模型运行期间可以查询状态或处理另一会话。
 4. 队列消费者进入 `Store::begin`。同一 SQLite 事务复核目标、可写、有效期与修订，按设备和命令 ID 唯一插入摘要与关联 ID。提交事务是撤销分界点。只有插入者能调用适配器。
@@ -65,11 +65,11 @@ flowchart TD
 
 ### [Codex](components/codex.md)
 
-已有终端只连接 `$CODEX_HOME/app-server-control/app-server-control.sock`。先检查 Unix 对端用户，再用进程身份与原生 thread ID 形成绑定。Linux 和 WSL2 将系统启动 ID、PID 和进程启动计数组合，macOS 使用 PID 和微秒级进程启动时间。分页读取驻留 ID，按 ID 读取轻量元数据，排除非交互线程和没有标题及预览的空闲预加载线程。实测原版 TUI 的 source 可能是 vscode，需结合 originator=codex-tui。历史先用 thread/read 核对身份，再用 thread/turns/list 分页。旧服务不提供完整页时回退到含轮次的 thread/read。发言前再次验证驻留和 thread/resume 返回的身份。忙时追加带 expectedTurnId。新消息选模型前读取目标提供商的目录。普通操作使用短连接，手动订阅审批使用限时连接，关闭本客户端不会调用 daemon stop。存在原生状态在校验后变化的竞态。
+已有终端只连接 `$CODEX_HOME/app-server-control/app-server-control.sock`。先检查套接字对端用户，再用进程身份与原生 thread ID 形成绑定。Linux 和 WSL2 将系统启动 ID、PID 和进程启动计数组合，macOS 使用 PID 和微秒级进程启动时间，Windows 向 Winsock 查询对端 PID 并结合进程创建时间。分页读取驻留 ID，按 ID 读取轻量元数据，排除非交互线程和没有标题及预览的空闲预加载线程。实测原版 TUI 的 source 可能是 vscode，需结合 originator=codex-tui。历史先用 thread/read 核对身份，再用 thread/turns/list 分页。旧服务不提供完整页时回退到含轮次的 thread/read。发言前再次验证驻留和 thread/resume 返回的身份。忙时追加带 expectedTurnId。新消息选模型前读取目标提供商的目录。普通操作使用短连接，手动订阅审批使用限时连接，关闭本客户端不会调用 daemon stop。存在原生状态在校验后变化的竞态。
 
 ### [Claude Code](components/claude.md)
 
-读取指定配置目录的 sessions 登记，核对前台交互或后台类型、工作目录、启动时刻、UUID 和收件箱进程。Linux、WSL2 和 macOS 都要求可核实的进程身份、受支持的 CLI 版本和 peer v1 收件箱才开放设备写入。后台另有仅限机主本地的原生 join 路径，共享输入框，不进入设备协议。历史恢复或 /bg 迁移不能沿用原授权。用随机消息 ID 与会话内 origin.msg_id 关联。peer 消息可能有 isMeta 标记，因此先识别 peer，再过滤其他内部记录。明确拒收不会切换到备用路径。普通投递 next 和忙时改方向 now 由不同的操作选择，详见[协作、证据与官方控制](components/claude.md)。
+读取指定配置目录的 sessions 登记，核对前台交互或后台类型、工作目录、启动时刻、UUID 和收件箱进程。Windows 上已登记终端仅允许读取历史。Linux、WSL2 和 macOS 都要求可核实的进程身份、受支持的 CLI 版本和 peer v1 收件箱才开放设备写入。后台另有仅限机主本地的原生 join 路径，共享输入框，不进入设备协议。历史恢复或 /bg 迁移不能沿用原授权。用随机消息 ID 与会话内 origin.msg_id 关联。peer 消息可能有 isMeta 标记，因此先识别 peer，再过滤其他内部记录。明确拒收不会切换到备用路径。普通投递 next 和忙时改方向 now 由不同的操作选择，详见[协作、证据与官方控制](components/claude.md)。
 
 历史按 UUID 在 projects 下寻找唯一记录。每页读取至多 4 MiB 且只解析完整行，使用 before 向前翻页。半行和解析缺口用 partial 提示。每次按需重读，不持续追踪旧文件描述符。早期消息可能超出最近一页的对账窗口。
 

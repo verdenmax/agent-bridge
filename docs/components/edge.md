@@ -6,7 +6,7 @@
 
 | 入口 | 函数和输入 | 信任依据 | 能决定的事 |
 |---|---|---|---|
-| [本机服务](../../src/main.rs) | `serve` 读 owner.sock 的一行 JSON | 私有目录与 Unix 对端 UID | 直接处理 address 和 shutdown。action 进入本机控制台的 Actions，其余经 Host |
+| [本机服务](../../src/main.rs) | `serve` 从本机 IPC 读一行 JSON | Unix 对端 UID 或 Windows 令牌用户与提升状态 | 直接处理 address 和 shutdown。action 进入本机控制台的 Actions，其余经 Host |
 | [网络服务](../../src/net.rs) | `listen` 逐流读至 FIN，每连接最多 10 条并发流，服务最多 32 条连接和 64 个在途请求 | 握手得到的 remote_id | 仅转交 Host，身份字段不能由请求覆盖 |
 | 本机 Claude 后台加入 | `claude-join` 在本地客户端解析，复核进程后替换自身 | 本机 TTY 与已验证后台目标 | 不入 Op，不开放给 Unix 或网络请求 |
 | [公共操作](../../src/wire.rs) | `decode` 和 `Op::validate` | 枚举、字段和长度 | 校验语法。是否授权由 [调度与账本](runtime.md) 决定 |
@@ -23,7 +23,9 @@
 
 修改协议字段必须同时核对 CLI 参数、两种传输、旧命令的摘要、错误输出和展示状态。将一次性二维码接入时，先分离“找到主机”和“被机主确认”。不能直接把地址写入 grants。回归从 [双端黑盒](../../tests/desktop.py) 与 [解析和授权反例](../../src/acceptance.rs) 开始。
 
-Mac 和 Windows 启动器直接选择网络模式。目录在创建任务时指定。无显式目录时用本机或 WSL 用户目录作为回退，兼容 Windows 的 AB_PROJECT 覆盖。启动路径不作为会话发现条件。Linux 启动脚本仍支持位置参数。
+[Windows 原生入口](../../src/platform/windows.rs)在无参数时用当前用户目录启动直连，通过系统默认浏览器打开机主页面。命名管道由规范状态目录确定，第一实例独占创建，拒绝网络客户端。[访问控制](../../src/platform/windows/identity.rs)在创建管道、状态目录和密钥时应用。与 Codex 的本机套接字、手机的 Iroh 连接相互独立。
+
+Mac 和 Windows 的 WSL 启动器直接选择网络模式。目录在创建任务时指定。无显式目录时用本机或 WSL 用户目录作为回退，兼容 Windows 的 AB_PROJECT 覆盖。启动路径不作为会话发现条件。Linux 启动脚本仍支持位置参数。
 
 transcript 的 before 对调用者是不透明的整数。在线会话由 Host 派给已绑定引擎，log 仍须工作区授权。不得将工具原始数据随滚动页面直接下发。
 

@@ -12,9 +12,13 @@ Linux、macOS 和 Windows（原生 x64 或 WSL2）上的编程会话桥接服务
 | Claude Code 2.1.355 | 前台与后台的 inbox v1、JSONL，后台另可本机 attach | 协作消息、忙时打断并改方向、历史、最近回复模型、工具详情。2.1.198 已验证只读。普通 peer 不可切模型或审批 |
 | Antigravity 1.5.30 / 1.6.2 | 受管 agy acp。1.6.2 可另用本机共享客户端 | 握手、创建与恢复、模型选择、提交、取消、关闭。完整交互以协议夹具验证，真实 CLI 验证到登录边界 |
 
+## Windows 原生测试版
+
+在 [Desktop packages](https://github.com/verdenmax/agent-bridge/actions/workflows/packages.yml) 选择通过的构建，下载 windows 产物。解压其中的 `AgentBridge-Windows-x64.zip`，双击 `AgentBridge.exe`。使用 Windows 本机已登录的引擎。原生版和 WSL2 版分别配对。Windows 上已打开的 Claude Code 终端只读，受管任务可以交互。详见[运行方式和限制](docs/releases/desktop.md)。
+
 ## 远程对话
 
-在当前会话直接发送、追加或停止。Codex 的加号选择图片、文本或已授权的项目文件。审批方式可以随下一条消息请求改为「由我审批」或「Approve for me」。已有终端需要主动开启「接收审批与提问」。Android 的右上角设备菜单可开启后台提醒。工具活动可以逐层展开，审批卡片单独显示。
+在当前会话直接发送、追加或停止。Codex 的加号选择图片、文本或已授权的项目文件。审批方式可以随下一条消息请求改为「由我审批」或「Approve for me」。已有终端需要主动开启「接收审批与提问」。Android 左侧菜单底部的设置可开启后台提醒。工具活动可以逐层展开，审批卡片单独显示。
 
 默认配对一小时。仅在信任的私人设备上选择「直到手动撤销」。启用远程审批、停止、工作区以及文件读取时请分别核对权限。详见[授权边界](docs/security.md)和[实时输出](docs/components/live.md)。
 

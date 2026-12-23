@@ -46,7 +46,8 @@ trust_level = "trusted"
     archive = cx/"archived_sessions"
     archive.mkdir()
     history = [dict(type="session_meta",payload=dict(id=sid,cwd=str(project))),
-               dict(type="event_msg",payload=dict(type="user_message",message="桌面记录"))]
+               dict(type="response_item",payload=dict(type="message",role="user",
+                    content=[dict(type="input_text",text="桌面记录")]))]
     (archive/"native.jsonl").write_text("".join(json.dumps(v)+"\n" for v in history), encoding="utf-8")
     (project/"notes.txt").write_text("中文预览",encoding="utf-8")
     (root/"outside").mkdir()

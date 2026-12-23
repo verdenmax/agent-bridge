@@ -12,7 +12,7 @@
 
 | 阶段 | 源码入口 | 判断和副作用 |
 |---|---|---|
-| 建连 | Client::open | Unix socket 核对 UID，取进程身份。WebSocket 初始化后识别已验证版本。其他版本只提供历史路径 |
+| 建连 | Client::open | Unix 核对 UID。Windows 沿用 Codex 的 AF_UNIX，用 SIO_AF_UNIX_GETPEERPID 核验进程身份和提升状态。WebSocket 初始化后识别已验证版本。其他版本只提供历史路径 |
 | 发现 | list、user_thread | 只读驻留 ID 的 thread/read 元数据，跳过空闲且无名称和预览的预载线程。保留 cli 来源，或同时满足 vscode 来源和 codex-tui 发起者的记录 |
 | 读取 | run、history | 按绑定重查驻留实例、thread/read 返回的身份和工作目录，再转换消息与工具 |
 | 加入 | run | 写前再次查驻留，thread/resume 后复核原线程 ID、目录与活动轮次。上游状态仍可能在检查后改变 |
