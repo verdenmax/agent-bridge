@@ -629,7 +629,11 @@ pub fn identity(pid: u32) -> Result<String> {
 }
 
 pub fn same_dir(p: &Value, project: &Path) -> bool {
-    p.as_str().is_some_and(|s| Path::new(s) == project)
+    p.as_str().is_some_and(|s| {
+        #[cfg(windows)]
+        let s = crate::platform::native_path(s);
+        Path::new(s) == project
+    })
 }
 pub async fn line<R: AsyncBufRead + Unpin>(r: &mut R, cap: u64) -> Result<Value> {
     let mut buf = vec![];

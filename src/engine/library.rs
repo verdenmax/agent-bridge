@@ -1,11 +1,11 @@
 //! Guide: docs/components/tasks.md
 //! Files are discovered by the host. A caller can never supply a path to open.
 use super::*;
+use crate::platform::{self, Stamp, checked, file_stamp, path_stamp};
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     fs::{self, File},
     io::{BufRead, BufReader, Read, Seek, SeekFrom},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::Path,
     sync::Arc,
     time::{Duration, Instant},
@@ -130,20 +130,8 @@ fn lifecycle(tail: &[u8], at_head: bool, fork_time: Option<i64>) -> Option<bool>
     }
     None
 }
-fn checked(path: &Path) -> Result<File> {
-    let f = File::options()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)?;
-    let m = f.metadata()?;
-    ensure!(m.is_file() && m.uid() == uid()?, "UNSAFE_FILE");
-    Ok(f)
-}
 fn discover(dir: &Path, level: u8, paths: &mut Vec<PathBuf>) {
-    let Ok(m) = dir.symlink_metadata() else {
-        return;
-    };
-    if !m.is_dir() || Some(m.uid()) != uid().ok() {
+    if !platform::owned_dir(dir) {
         return;
     }
     let Ok(files) = fs::read_dir(dir) else { return };
@@ -156,17 +144,14 @@ fn discover(dir: &Path, level: u8, paths: &mut Vec<PathBuf>) {
         }
     }
 }
-fn indexed(path: PathBuf, engine: &'static str, m: &fs::Metadata) -> Result<Option<Entry>> {
+fn indexed(path: PathBuf, engine: &'static str, m: &Stamp) -> Result<Option<Entry>> {
     let stamp = m
-        .modified()?
+        .modified
         .duration_since(std::time::UNIX_EPOCH)?
         .as_millis() as u64;
     let mut file = checked(&path)?;
-    let actual = file.metadata()?;
-    ensure!(
-        actual.dev() == m.dev() && actual.ino() == m.ino(),
-        "STALE_BINDING"
-    );
+    let actual = file_stamp(&file)?;
+    ensure!(actual.dev == m.dev && actual.ino == m.ino, "STALE_BINDING");
     // Most files yield their identity in the first few lines. The cap protects
     // against giant records, it is not a request to read 512 KiB per file.
     let mut input = BufReader::with_capacity(32 * 1024, file.by_ref().take(512 * 1024));
@@ -290,9 +275,11 @@ fn indexed(path: PathBuf, engine: &'static str, m: &fs::Metadata) -> Result<Opti
     // An index refresh must not let an old log key follow a rewritten inode
     // into another project or turn a formerly read-only child into a writer.
     let project = project.unwrap_or_else(|| "未记录项目".into());
+    #[cfg(windows)]
+    let project = platform::native_path(&project).to_owned();
     let key = binding(
         "log",
-        &format!("{engine}:{}:{}:{subagent}:{project}", m.dev(), m.ino()),
+        &format!("{engine}:{}:{}:{subagent}:{project}", m.dev, m.ino),
         &native,
     );
     let title = title
@@ -308,7 +295,7 @@ fn indexed(path: PathBuf, engine: &'static str, m: &fs::Metadata) -> Result<Opti
             && !subagent
             && active_root.is_some_and(|dir| dir.ends_with("sessions"))
             && recent(stamp)
-            && desktop_started(file, m.len(), fork_time)?,
+            && desktop_started(file, m.len, fork_time)?,
         key,
         native,
         project,
@@ -336,8 +323,8 @@ fn indexed(path: PathBuf, engine: &'static str, m: &fs::Metadata) -> Result<Opti
             clean(&title).chars().take(100).collect()
         },
         stamp,
-        dev: m.dev(),
-        ino: m.ino(),
+        dev: m.dev,
+        ino: m.ino,
     }))
 }
 pub struct Conversation {
@@ -393,17 +380,15 @@ struct Index {
     entries: Arc<Entries>,
     // A matching stamp with no visible entry denotes a verified internal thread.
     // Transient IO or parse errors are never memoized.
-    stamps: HashMap<PathBuf, (u64, u64, u64, i64, i64)>,
+    stamps: HashMap<PathBuf, Stamp>,
 }
 impl Index {
     fn visit(&mut self, old: &Index, path: PathBuf, engine: &'static str) -> Result<()> {
-        let m = path.symlink_metadata()?;
-        ensure!(m.is_file() && m.uid() == uid()?, "UNSAFE_FILE");
-        let stamp = (m.dev(), m.ino(), m.len(), m.ctime(), m.ctime_nsec());
+        let stamp = path_stamp(&path)?;
         let entry = if old.stamps.get(&path) == Some(&stamp) {
             old.entries.get(&path).cloned()
         } else {
-            indexed(path.clone(), engine, &m)?
+            indexed(path.clone(), engine, &stamp)?
         };
         self.stamps.insert(path.clone(), stamp);
         if let Some(e) = entry {
@@ -551,11 +536,11 @@ impl Library {
                 .take(4)
                 .filter_map(|entry| {
                     let mut f = checked(&entry.path).ok()?;
-                    let meta = f.metadata().ok()?;
-                    if meta.dev() != entry.dev || meta.ino() != entry.ino {
+                    let meta = file_stamp(&f).ok()?;
+                    if meta.dev != entry.dev || meta.ino != entry.ino {
                         return None;
                     }
-                    f.seek(SeekFrom::Start(meta.len().saturating_sub(512 * 1024)))
+                    f.seek(SeekFrom::Start(meta.len.saturating_sub(512 * 1024)))
                         .ok()?;
                     let mut bytes = vec![];
                     f.take(512 * 1024).read_to_end(&mut bytes).ok()?;
@@ -726,13 +711,13 @@ impl Library {
                 };
                 let cfg = cfg.clone();
                 tokio::task::spawn_blocking(move || {
-                    let stamp = checked(&entry.path)?.metadata()?;
+                    let stamp = path_stamp(&entry.path)?;
                     ensure!(
-                        stamp.dev() == entry.dev && stamp.ino() == entry.ino,
+                        stamp.dev == entry.dev && stamp.ino == entry.ino,
                         "STALE_BINDING"
                     );
                     let updated = stamp
-                        .modified()?
+                        .modified
                         .duration_since(std::time::UNIX_EPOCH)?
                         .as_millis() as u64;
                     let writer_busy =
@@ -740,9 +725,9 @@ impl Library {
                     let cursor = digest(format!(
                         "{}:{}:{}:{}:{}:{writer_busy}",
                         entry.key,
-                        stamp.len(),
-                        stamp.ctime(),
-                        stamp.ctime_nsec(),
+                        stamp.len,
+                        stamp.changed.0,
+                        stamp.changed.1,
                         recent(updated)
                     ));
                     if let Some(Some(since)) = &watch
@@ -795,7 +780,7 @@ fn verify_identity(entry: &Entry) -> Result<Entry> {
     let fresh = indexed(
         entry.path.clone(),
         entry.engine,
-        &entry.path.symlink_metadata().context("CORRUPT_HISTORY")?,
+        &path_stamp(&entry.path).context("CORRUPT_HISTORY")?,
     )
     .and_then(|e| e.context("INTERNAL_THREAD"))
     .map_err(|_| anyhow::anyhow!("CORRUPT_HISTORY"))?;
@@ -830,14 +815,11 @@ fn history_files(e: &Entry, entries: &Entries) -> Result<Vec<(File, u64)>> {
             "CORRUPT_HISTORY"
         );
         let mut f = checked(&row.path)?;
-        let meta = f.metadata()?;
-        ensure!(
-            meta.dev() == row.dev && meta.ino() == row.ino,
-            "STALE_BINDING"
-        );
-        let end = boundary.unwrap_or(meta.len());
+        let meta = file_stamp(&f)?;
+        ensure!(meta.dev == row.dev && meta.ino == row.ino, "STALE_BINDING");
+        let end = boundary.unwrap_or(meta.len);
         if boundary.is_some() {
-            ensure!(end > 0 && end <= meta.len(), "CORRUPT_HISTORY");
+            ensure!(end > 0 && end <= meta.len, "CORRUPT_HISTORY");
             f.seek(SeekFrom::Start(end - 1))?;
             let mut last = [0];
             f.read_exact(&mut last)?;
@@ -875,7 +857,7 @@ pub(super) fn claude_page(
     project: &Path,
     before: Option<u64>,
 ) -> Result<Value> {
-    let meta = path.symlink_metadata()?;
+    let meta = path_stamp(&path)?;
     let entry = indexed(path, "claude", &meta)?.context("NO_HISTORY")?;
     ensure!(entry.native == sid, "STALE_BINDING");
     let recorded = Path::new(&entry.project);

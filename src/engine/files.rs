@@ -3,11 +3,10 @@
 use super::*;
 use crate::store::Access;
 use base64::{Engine, engine::general_purpose::STANDARD};
+#[cfg(unix)]
 use rustix::fs::{Dir, FileType, Mode, OFlags, open, openat};
 use std::sync::Arc;
-use std::{
-    collections::HashMap, fs::File, io::Read, os::unix::fs::MetadataExt, path::Path, time::Instant,
-};
+use std::{collections::HashMap, io::Read, path::Path, time::Instant};
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
@@ -201,12 +200,40 @@ pub fn browse(root: &Path, op: &Op) -> Result<Value> {
         path.len() <= 2048 && (!is_file || !path.is_empty()),
         "DENIED"
     );
+    if !path.is_empty() {
+        ensure!(path.split('/').all(allowed), "DENIED");
+    }
+    #[cfg(unix)]
+    let (mut rows, file) = unix_browse(root, path, is_file)?;
+    #[cfg(windows)]
+    let (mut rows, file) =
+        crate::platform::browse(root, path, is_file, allowed).context("DENIED")?;
+    if let Some(f) = file {
+        ensure!(f.metadata()?.len() <= PREVIEW as u64, "DENIED");
+        let mut data = vec![];
+        f.take(PREVIEW as u64 + 1).read_to_end(&mut data)?;
+        ensure!(data.len() <= PREVIEW, "DENIED");
+        return content(&data);
+    }
+    rows.sort();
+    let more = rows.len() > 500;
+    let items: Vec<_> = rows
+        .into_iter()
+        .take(500)
+        .map(|(file, name)| json!({"name":name,"directory":!file}))
+        .collect();
+    Ok(json!({"items":items,"partial":more}))
+}
+
+pub type Listing = (Vec<(bool, String)>, Option<std::fs::File>);
+#[cfg(unix)]
+fn unix_browse(root: &Path, path: &str, is_file: bool) -> Result<Listing> {
+    use std::{fs::File, os::unix::fs::MetadataExt};
     let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
     let mut fd = open(root, flags | OFlags::DIRECTORY, Mode::empty()).context("DENIED")?;
     if !path.is_empty() {
         let mut names = path.split('/').peekable();
         while let Some(name) = names.next() {
-            ensure!(allowed(name), "DENIED");
             let dir = names.peek().is_some() || !is_file;
             fd = openat(
                 &fd,
@@ -224,14 +251,8 @@ pub fn browse(root: &Path, op: &Op) -> Result<Value> {
     if is_file {
         let f = File::from(fd);
         let m = f.metadata()?;
-        ensure!(
-            m.is_file() && m.uid() == uid()? && m.nlink() == 1 && m.len() <= PREVIEW as u64,
-            "DENIED"
-        );
-        let mut data = vec![];
-        f.take(PREVIEW as u64 + 1).read_to_end(&mut data)?;
-        ensure!(data.len() <= PREVIEW, "DENIED");
-        return content(&data);
+        ensure!(m.is_file() && m.uid() == uid()? && m.nlink() == 1, "DENIED");
+        return Ok((vec![], Some(f)));
     }
     let mut rows = vec![];
     for item in Dir::read_from(fd)? {
@@ -252,12 +273,5 @@ pub fn browse(root: &Path, op: &Op) -> Result<Value> {
             break;
         }
     }
-    rows.sort();
-    let more = rows.len() > 500;
-    let items: Vec<_> = rows
-        .into_iter()
-        .take(500)
-        .map(|(file, name)| json!({"name":name,"directory":!file}))
-        .collect();
-    Ok(json!({"items":items,"partial":more}))
+    Ok((rows, None))
 }

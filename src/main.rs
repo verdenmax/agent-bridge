@@ -3,6 +3,7 @@ mod desk;
 mod engine;
 mod host;
 mod net;
+mod platform;
 mod store;
 mod wire;
 
@@ -11,14 +12,12 @@ use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand, ValueEnum};
 use serde_json::{Value, json};
 use std::{
-    env, fs,
-    os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt},
+    env,
     path::{Path, PathBuf},
     sync::Arc,
 };
 use tokio::{
     io::{AsyncWriteExt, BufReader},
-    net::{UnixListener, UnixStream},
     sync::Semaphore,
     time::{Duration, timeout},
 };
@@ -38,7 +37,7 @@ struct Cli {
     /// Iroh address JSON printed by the owner's address command.
     #[arg(long)]
     to: Option<String>,
-    /// Off means Unix socket only. Relay opts into the public Iroh preset.
+    /// Off means local IPC only. Relay opts into the public Iroh preset.
     #[arg(long, value_enum, default_value = "off")]
     network: Network,
     #[arg(long)]
@@ -80,10 +79,10 @@ enum Command {
 fn dir(var: &str, default: &str) -> PathBuf {
     env::var_os(var)
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(env::var_os("HOME").expect("HOME")).join(default))
+        .unwrap_or_else(|| PathBuf::from(platform::home()).join(default))
 }
 fn project_config(project: PathBuf, agy: PathBuf) -> Result<Config> {
-    let project = project.canonicalize()?;
+    let project = platform::canonical_project(&project)?;
     ensure!(project.is_dir(), "BAD_PROJECT");
     Ok(Config {
         project,
@@ -91,18 +90,6 @@ fn project_config(project: PathBuf, agy: PathBuf) -> Result<Config> {
         codex: dir("CODEX_HOME", ".codex"),
         claude: dir("CLAUDE_CONFIG_DIR", ".claude"),
     })
-}
-fn secure_dir(dir: &Path) -> Result<()> {
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)?;
-    let md = dir.symlink_metadata()?;
-    ensure!(
-        md.is_dir() && md.uid() == uid()? && md.mode() & 0o077 == 0,
-        "BRIDGE_STATE must be a private directory (0700)"
-    );
-    Ok(())
 }
 fn reply(v: Result<Value>, local: bool) -> Result<Vec<u8>> {
     let mut data = serde_json::to_vec(&match v {
@@ -125,23 +112,16 @@ fn reply(v: Result<Value>, local: bool) -> Result<Vec<u8>> {
     Ok(data)
 }
 async fn local(path: &Path, op: Value) -> Result<Value> {
-    let mut stream = UnixStream::connect(path)
+    let mut stream = platform::connect(path)
         .await
         .context("start agent-bridge serve first")?;
-    ensure!(stream.peer_cred()?.uid() == uid()?, "WRONG_OWNER");
     stream
         .write_all(format!("{}\n", serde_json::to_string(&op)?).as_bytes())
         .await?;
     line(&mut BufReader::new(stream), MAX_REPLY as u64).await
 }
 async fn serve(state: &Path, cfg: Config, network: Network, ui: bool) -> Result<()> {
-    let lock = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(state.join("daemon.lock"))?;
+    let lock = platform::state_file(&state.join("daemon.lock"), false)?;
     lock.try_lock()
         .context("another bridge is using this state directory")?;
     let db = Store::open(&state.join("bridge.db"))?.for_project(&cfg.project);
@@ -154,14 +134,7 @@ async fn serve(state: &Path, cfg: Config, network: Network, ui: bool) -> Result<
     let host = Host::new(cfg, db);
     let pairing = desk::Pairing::default();
     let path = state.join("owner.sock");
-    if let Ok(m) = path.symlink_metadata() {
-        ensure!(
-            m.file_type().is_socket() && m.uid() == uid()?,
-            "UNSAFE_SOCKET"
-        );
-        fs::remove_file(&path)?;
-    }
-    let listener = UnixListener::bind(&path)?;
+    let mut listener = platform::Owner::bind(&path)?;
     let endpoint = if network != Network::Off {
         Some(net::listener(state, network == Network::Relay).await?)
     } else {
@@ -192,14 +165,18 @@ async fn serve(state: &Path, cfg: Config, network: Network, ui: bool) -> Result<
     eprintln!("agent-bridge ready");
     if let Some((link, _)) = &console {
         eprintln!("Open {link}");
+        #[cfg(windows)]
+        if env::args_os().len() == 1 {
+            platform::open_browser(link);
+        }
     }
     loop {
-        let (stream, _) = tokio::select! {
+        let stream = tokio::select! {
             _=stop.notified()=>break,
             _=tokio::signal::ctrl_c()=>break,
             item=listener.accept()=>item?
         };
-        if stream.peer_cred()?.uid() != uid()? {
+        if !platform::trusted(&stream) {
             continue;
         }
         let Ok(slot) = slots.clone().try_acquire_owned() else {
@@ -242,7 +219,7 @@ async fn serve(state: &Path, cfg: Config, network: Network, ui: bool) -> Result<
         listener.abort();
         let _ = listener.await;
     }
-    fs::remove_file(path)?;
+    listener.close(&path)?;
     // The owner socket is gone. Give QUIC time to acknowledge close packets,
     // but a disappearing phone must not keep the state directory locked.
     if let Some(ep) = endpoint
@@ -255,11 +232,26 @@ async fn serve(state: &Path, cfg: Config, network: Network, ui: bool) -> Result<
 
 #[tokio::main(worker_threads = 4)]
 async fn main() -> Result<()> {
+    #[cfg(windows)]
+    let cli = if env::args_os().len() == 1 {
+        Cli {
+            state: None,
+            to: None,
+            network: Network::Direct,
+            qr: false,
+            command: Command::Serve {
+                ui: true,
+                project: platform::home().into(),
+                agy: "agy".into(),
+            },
+        }
+    } else {
+        Cli::parse()
+    };
+    #[cfg(unix)]
     let cli = Cli::parse();
-    let state = cli
-        .state
-        .unwrap_or_else(|| dir("XDG_STATE_HOME", ".local/state").join("agent-bridge"));
-    secure_dir(&state)?;
+    let state = cli.state.unwrap_or_else(platform::default_state);
+    platform::secure_dir(&state)?;
     let r = match cli.command {
         Command::Serve { project, agy, ui } => {
             return serve(&state, project_config(project, agy)?, cli.network, ui).await;

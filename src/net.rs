@@ -7,10 +7,8 @@ use iroh::{
 };
 use serde_json::Value;
 use std::{
-    fs::{self, OpenOptions},
-    io::Write,
+    io::{Read, Write},
     net::{Ipv4Addr, Ipv6Addr, SocketAddr},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::Path,
     sync::Arc,
 };
@@ -23,23 +21,15 @@ pub fn secret(dir: &Path) -> Result<SecretKey> {
     let p = dir.join("endpoint.key");
     if !p.exists() {
         let secret = SecretKey::generate();
-        let mut f = OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .mode(0o600)
-            .open(&p)?;
+        let mut f = crate::platform::state_file(&p, true)?;
         f.write_all(&secret.to_bytes())?;
         f.sync_all()?;
         return Ok(secret);
     }
-    let m = p.symlink_metadata()?;
-    ensure!(
-        m.is_file() && m.uid() == uid()? && m.mode() & 0o077 == 0 && m.len() == 32,
-        "UNSAFE_KEY"
-    );
-    let bytes: [u8; 32] = fs::read(p)?
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("BAD_KEY"))?;
+    let mut f = crate::platform::private_key(&p)?;
+    ensure!(f.metadata()?.len() == 32, "UNSAFE_KEY");
+    let mut bytes = [0; 32];
+    f.read_exact(&mut bytes)?;
     Ok(SecretKey::from_bytes(&bytes))
 }
 pub async fn listener(dir: &Path, relay: bool) -> Result<Endpoint> {

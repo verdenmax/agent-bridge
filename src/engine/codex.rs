@@ -1,16 +1,15 @@
 //! Guide: docs/components/codex.md
 //! A short-lived second client of an *already loaded* thread. Never starts a daemon.
 use super::*;
+use crate::platform;
 use futures_util::{SinkExt, StreamExt};
 use std::collections::HashSet;
-use tokio::net::UnixStream;
 use tokio_tungstenite::{WebSocketStream, client_async, tungstenite::Message};
 
 /// An idle turn may still have an exclusive rollout writer in a different app-server.
 /// The file can outlive the writer. Never create it, wait for it or remove it.
 pub(crate) fn writer_busy(cfg: &Config, id: &str) -> bool {
-    use std::fs::{File, TryLockError};
-    use std::os::unix::fs::OpenOptionsExt;
+    use std::fs::TryLockError;
     let Ok(id) = uuid::Uuid::parse_str(id) else {
         return false;
     };
@@ -18,11 +17,7 @@ pub(crate) fn writer_busy(cfg: &Config, id: &str) -> bool {
         .codex
         .join("thread-writer-locks")
         .join(format!("{id}.lock"));
-    let Ok(file) = File::options()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-    else {
+    let Ok(file) = platform::checked(&path) else {
         return false;
     };
     file.metadata().is_ok_and(|m| m.is_file())
@@ -43,19 +38,15 @@ pub(super) fn refusal(error: &Value) -> &'static str {
 }
 
 struct Client {
-    ws: WebSocketStream<UnixStream>,
+    ws: WebSocketStream<platform::Control>,
     seq: u64,
     instance: String,
     certified: bool,
 }
 impl Client {
     async fn open(cfg: &Config) -> Result<Self> {
-        let sock =
-            UnixStream::connect(cfg.codex.join("app-server-control/app-server-control.sock"))
-                .await?;
-        let cred = sock.peer_cred()?;
-        ensure!(cred.uid() == uid()?, "WRONG_OWNER");
-        let instance = identity(cred.pid().context("BAD_PID")? as u32)?;
+        let (sock, instance) =
+            platform::codex(&cfg.codex.join("app-server-control/app-server-control.sock")).await?;
         let (ws, _) = client_async("ws://localhost/", sock).await?;
         let mut c = Self {
             ws,
@@ -202,7 +193,11 @@ pub async fn list(cfg: &Config) -> Result<Vec<Info>> {
             continue;
         };
         let t = &meta["thread"];
-        let Some(cwd) = t["cwd"].as_str().map(PathBuf::from) else {
+        let Some(cwd) = t["cwd"].as_str().map(|path| {
+            #[cfg(windows)]
+            let path = platform::native_path(path);
+            PathBuf::from(path)
+        }) else {
             continue;
         };
         // codex-tui also preloads a spare, unnamed idle thread with no user turns.

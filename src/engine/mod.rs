@@ -25,7 +25,9 @@ pub struct Config {
 }
 pub fn check_project(path: &Path) -> Result<()> {
     ensure!(
-        path.is_absolute() && path.is_dir() && path.canonicalize().is_ok_and(|p| p == path),
+        path.is_absolute()
+            && path.is_dir()
+            && crate::platform::canonical_project(path).is_ok_and(|p| p == path),
         "PROJECT_UNAVAILABLE"
     );
     Ok(())

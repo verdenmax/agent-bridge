@@ -72,7 +72,7 @@ async fn eng_instance_identity() {
     assert_ne!(binding("codex", "a", "s"), binding("codex", "a", "other"));
 
     let dir = tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = crate::platform::canonical_project(dir.path()).unwrap();
     let cfg = Config {
         project: root.join("project"),
         codex: root.join("codex"),
@@ -102,7 +102,9 @@ async fn eng_instance_identity() {
     registration["version"] = json!("2.1.355");
     fs::write(&file, registration.to_string()).unwrap();
     let live = task::attached(&cfg, "claude", &id).await.unwrap().unwrap();
-    assert!(live.actions.contains(&"claude_join"));
+    assert_eq!(live.actions.contains(&"claude_join"), cfg!(unix));
+    #[cfg(windows)]
+    assert_eq!(live.actions, vec!["history"]);
 
     // Project identity is checked again before launch. A rejected selection cannot
     // change the next turn's model or add a pending message to the transcript.

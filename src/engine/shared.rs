@@ -1,7 +1,7 @@
 //! Guide: docs/components/antigravity.md
 //! Local, interactive Google CLI handoff. An open file is not a project-scoped grant.
 use super::*;
-use std::{collections::HashSet, io::IsTerminal, os::unix::process::CommandExt, process::Stdio};
+use std::{collections::HashSet, io::IsTerminal, process::Stdio};
 use tokio::{
     io::AsyncReadExt,
     process::Command,
@@ -128,5 +128,14 @@ pub async fn join(id: Option<&str>) -> Result<()> {
         check_version().await?;
         client.arg("agentview");
     }
-    Err(client.exec().into())
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        Err(client.exec().into())
+    }
+    #[cfg(windows)]
+    {
+        ensure!(client.status()?.success(), "HARNESS_UNAVAILABLE");
+        Ok(())
+    }
 }

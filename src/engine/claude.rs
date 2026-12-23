@@ -1,12 +1,12 @@
 //! Guide: docs/components/claude.md
-//! Unix Claude Code inbox v1. Same-UID peer messages only. No terminal writes.
+//! Transcript and registration checks are shared. Only Unix has a verified inbox.
 use super::*;
-use std::{
-    fs,
-    io::Read,
-    os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt},
-    path::Path,
-};
+#[cfg(windows)]
+use crate::platform::identity;
+#[cfg(unix)]
+use std::os::unix::fs::{FileTypeExt, MetadataExt};
+use std::{fs, io::Read, path::Path};
+#[cfg(unix)]
 use tokio::{
     io::{AsyncWriteExt, BufReader},
     net::{UnixListener, UnixStream},
@@ -17,22 +17,16 @@ use uuid::Uuid;
 struct Session {
     info: Info,
     busy: Option<String>,
+    #[cfg(unix)]
     pid: u32,
+    #[cfg(unix)]
     socket: PathBuf,
     id: String,
+    #[cfg(unix)]
     job: Option<String>,
 }
 const VERIFIED: &str = "2.1.355";
 
-fn file(path: &Path) -> Result<fs::File> {
-    let f = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)?;
-    let m = f.metadata()?;
-    ensure!(m.is_file() && m.uid() == uid()?, "WRONG_OWNER");
-    Ok(f)
-}
 // A live registration can reserve its native conversation even when we cannot
 // safely speak its inbox protocol or offer a local attach.
 struct Registration {
@@ -48,8 +42,8 @@ fn parse(p: &Path) -> Result<Registration> {
         .and_then(|s| s.to_str())
         .context("NO_PID")?
         .parse::<u32>()?;
-    let record = file(p)?;
-    #[cfg(target_os = "macos")]
+    let record = crate::platform::checked(p)?;
+    #[cfg(any(target_os = "macos", windows))]
     let born = record
         .metadata()?
         .created()?
@@ -66,6 +60,12 @@ fn parse(p: &Path) -> Result<Registration> {
     // macOS has no /proc start ticks. Reject stale session files predating this PID.
     #[cfg(target_os = "macos")]
     ensure!(born >= mac_start(pid)?, "STALE_BINDING");
+    #[cfg(windows)]
+    ensure!(born >= crate::platform::started(pid)?, "STALE_BINDING");
+    #[cfg(windows)]
+    let project = PathBuf::from(crate::platform::native_path(
+        project.to_str().context("IGNORE")?,
+    ));
     let id = v["sessionId"].as_str().context("NO_SESSION")?.to_string();
     Uuid::parse_str(&id)?;
     Ok(Registration {
@@ -100,6 +100,9 @@ fn session(registration: Registration) -> Result<Session> {
         None
     };
     let socket = PathBuf::from(v["messagingSocketPath"].as_str().unwrap_or_default());
+    #[cfg(windows)]
+    let writable = false;
+    #[cfg(unix)]
     let writable = v["peerProtocol"] == 1
         && v["version"] == VERIFIED
         && socket.is_absolute()
@@ -130,6 +133,7 @@ fn session(registration: Registration) -> Result<Session> {
     let mut instance = format!("{}:{}", identity(pid)?, socket.display());
     if let Some(key) = &job {
         instance.push_str(&format!(":bg:{key}"));
+        #[cfg(unix)]
         ops.push("claude_join");
     }
     let mut info = Info::new(
@@ -139,6 +143,10 @@ fn session(registration: Registration) -> Result<Session> {
         ops,
         v["status"].as_str().unwrap_or("unknown"),
     );
+    #[cfg(windows)]
+    {
+        info.readonly_reason = Some("READ_ONLY");
+    }
     info.project = Some(project);
     info.updated = v["promptedAt"]
         .as_u64()
@@ -146,9 +154,12 @@ fn session(registration: Registration) -> Result<Session> {
     Ok(Session {
         info,
         busy,
+        #[cfg(unix)]
         pid,
+        #[cfg(unix)]
         socket,
         id,
+        #[cfg(unix)]
         job,
     })
 }
@@ -157,7 +168,7 @@ fn scan(cfg: &Config, attaching: Option<&str>) -> Result<Vec<Session>> {
     if !folder.try_exists()? {
         return Ok(vec![]);
     }
-    ensure!(!folder.is_symlink(), "UNSAFE_DIR");
+    ensure!(crate::platform::owned_dir(&folder), "UNSAFE_DIR");
     let mut out = Vec::new();
     for entry in fs::read_dir(folder)? {
         let Ok(registration) = parse(&entry?.path()) else {
@@ -208,6 +219,11 @@ async fn target(cfg: &Config, session: &str) -> Result<Session> {
     .await?
 }
 // Never carry a terminal over the wire. This command replaces the local owner client.
+#[cfg(windows)]
+pub async fn join(_: &Config, _: &str) -> Result<()> {
+    bail!("UNSUPPORTED")
+}
+#[cfg(unix)]
 pub async fn join(cfg: &Config, session: &str) -> Result<()> {
     use std::{io::IsTerminal, os::unix::process::CommandExt, process::Stdio};
     use tokio::io::AsyncReadExt;
@@ -393,12 +409,19 @@ pub async fn seen(cfg: &Config, session: &str, marker: &str) -> bool {
         })
     })
 }
+#[cfg(unix)]
 struct Cleanup(PathBuf);
+#[cfg(unix)]
 impl Drop for Cleanup {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.0);
     }
 }
+#[cfg(windows)]
+pub async fn send(_: &Config, _: &str, _: &str, _: &str, _: Option<&str>) -> Result<Value> {
+    bail!("READ_ONLY")
+}
+#[cfg(unix)]
 pub async fn send(
     cfg: &Config,
     session: &str,

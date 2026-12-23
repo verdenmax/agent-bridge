@@ -7,7 +7,6 @@ publish = false
 [dependencies]
 chrono = { version = "0.4", default-features = false }
 base64 = "0.22.1"
-rustix = {version="1",features=["fs"]}
 anyhow = "1"
 serde = {version="1",features=["derive"]}
 serde_json = "1"
@@ -17,7 +16,6 @@ futures-util = "0.3"
 rusqlite = {version="0.37", features=["bundled"]}
 uuid = {version="1",features=["v4"]}
 sha2 = "0.10"
-libc = "0.2"
 clap = {version="4",features=["derive","env"]}
 iroh = "1"
 qrcode = {version="0.14",default-features=false}
@@ -25,6 +23,19 @@ qrcode = {version="0.14",default-features=false}
 hyper = {version="1",features=["server","http1"]}
 hyper-util = {version="0.1",features=["tokio"]}
 http-body-util = "0.1"
+
+[target.'cfg(unix)'.dependencies]
+rustix = {version="1",features=["fs"]}
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+socket2 = "0.6"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation", "Win32_Networking_WinSock", "Win32_Security",
+    "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_IO",
+    "Win32_System_Threading", "Win32_System_Pipes", "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [dev-dependencies]
 tempfile = "3"
