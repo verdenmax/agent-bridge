@@ -29,8 +29,8 @@ pub struct Host {
     queues: Mutex<HashMap<String, mpsc::Sender<Job>>>,
     managed: Mutex<HashMap<String, Managed>>,
     library: Library,
-    // Only explicit owner attachments outside the startup project. Never widen workspace grants.
-    external: std::sync::RwLock<HashMap<String, Config>>,
+    // Immutable project binding per discovered session. Engine adapters revalidate cwd on use.
+    routes: std::sync::RwLock<HashMap<String, Config>>,
     decisions: Decisions,
     observers: codex::Observers,
     uploads: files::Uploads,
@@ -43,32 +43,74 @@ impl Host {
             queues: Mutex::default(),
             managed: Mutex::default(),
             library: Library::default(),
-            external: Default::default(),
+            routes: Default::default(),
             decisions: Decisions::default(),
             observers: codex::Observers::default(),
             uploads: files::Uploads::default(),
         })
     }
     fn config_for(&self, key: &str) -> Config {
-        self.external
+        self.routes
             .read()
             .unwrap()
             .get(key)
             .unwrap_or(&self.cfg)
             .clone()
     }
+    fn base_config(&self, a: &Access) -> Config {
+        let mut cfg = self.cfg.clone();
+        if let Some(root) = a.project() {
+            cfg.project = root.into();
+        }
+        cfg
+    }
+    fn select_project(&self, a: &Access, project: Option<&str>) -> Result<Config> {
+        let mut cfg = self.base_config(a);
+        if let Some(path) = project {
+            ensure!(
+                a.machine() || cfg.project == std::path::Path::new(path),
+                "DENIED"
+            );
+            cfg.project = path.into();
+        }
+        ensure!(
+            cfg.project.is_absolute()
+                && cfg.project.is_dir()
+                && cfg.project.canonicalize().is_ok_and(|p| p == cfg.project),
+            "PROJECT_UNAVAILABLE"
+        );
+        Ok(cfg)
+    }
     fn in_scope(&self, a: &Access, key: &str) -> bool {
-        a.peer == LOCAL
+        a.machine()
             || a.session.as_deref() == Some(key)
-            || (a.workspace && !self.external.read().unwrap().contains_key(key))
+            || (a.workspace
+                && (key == "@create"
+                    || key.starts_with("log-")
+                    || self
+                        .routes
+                        .read()
+                        .unwrap()
+                        .get(key)
+                        .is_some_and(|c| c.project == a.project().unwrap_or(&self.cfg.project))))
     }
     fn remember(&self, key: &str, cfg: &Config) -> Result<()> {
-        if cfg.project != self.cfg.project {
-            let mut ext = self.external.write().unwrap();
-            ensure!(ext.len() < 32 || ext.contains_key(key), "BUSY");
-            ext.insert(key.into(), cfg.clone());
-        }
+        let mut routes = self.routes.write().unwrap();
+        ensure!(
+            routes.get(key).is_none_or(|c| c.project == cfg.project),
+            "STALE_BINDING"
+        );
+        routes.insert(key.into(), cfg.clone());
         Ok(())
+    }
+    fn row(&self, mut item: Info, a: &Access) -> Value {
+        let cfg = self.config_for(&item.session);
+        item.project = a.workspace.then_some(cfg.project.clone());
+        let mut row = json!(item);
+        if a.workspace && cfg.project != self.cfg.project {
+            row["external"] = json!(true);
+        }
+        row
     }
     async fn running(cfg: &Config) -> Vec<Info> {
         let (cx, cc) = tokio::join!(
@@ -80,29 +122,22 @@ impl Host {
         out
     }
     async fn list(&self, a: &Access) -> Result<Vec<Info>> {
-        // One probe per distinct project. A slow socket must not multiply the list timeout.
-        let routes = self.external.read().unwrap().clone();
-        let mut projects = HashMap::from([(&self.cfg.project, &self.cfg)]);
-        for (key, cfg) in &routes {
-            if !key.starts_with("task-") && self.in_scope(a, key) {
-                projects.entry(&cfg.project).or_insert(cfg);
-            }
-        }
-        let mut out = Vec::new();
-        for (cfg, rows) in futures_util::future::join_all(
-            projects
-                .into_values()
-                .map(|cfg| async move { (cfg, Self::running(cfg).await) }),
-        )
-        .await
-        {
-            out.extend(rows.into_iter().filter(|r| {
-                cfg.project == self.cfg.project
-                    || routes
-                        .get(&r.session)
-                        .is_some_and(|c| c.project == cfg.project)
-            }));
-        }
+        let mut out = Self::running(&self.cfg).await;
+        // Cache only bindings, never conversation content. A transient probe failure must not
+        // redirect an already selected foreign session to the fallback working directory.
+        out.retain(|r| {
+            let Some(project) = r.project.clone() else {
+                return false;
+            };
+            self.remember(
+                &r.session,
+                &Config {
+                    project,
+                    ..self.cfg.clone()
+                },
+            )
+            .is_ok()
+        });
         let managed: Vec<_> = self.managed.lock().await.values().cloned().collect();
         for m in managed {
             out.push(m.info().await)
@@ -145,29 +180,47 @@ impl Host {
             });
         }
     }
-    async fn catalog(&self, a: &Access) -> Result<Value> {
+    async fn catalog(&self, a: &Access, include_projects: bool) -> Result<Value> {
         if !a.workspace {
             return Ok(json!({"workspace":false,"write":a.write,"decide":a.decide}));
         }
-        let acp = self.managed.lock().await.values().find_map(|m| match m {
-            Managed::Acp(a) => Some(a.clone()),
-            _ => None,
-        });
+        let base = self.base_config(a);
+        let mut projects = std::collections::BTreeSet::from([base.project.clone()]);
+        if include_projects && a.machine() {
+            projects.extend(self.library.projects(&base).await?);
+            projects.extend(
+                self.routes
+                    .read()
+                    .unwrap()
+                    .values()
+                    .map(|c| c.project.clone()),
+            );
+        }
+        let acp = self
+            .managed
+            .lock()
+            .await
+            .iter()
+            .filter(|(key, _)| self.in_scope(a, key))
+            .find_map(|(_, m)| match m {
+                Managed::Acp(a) => Some(a.clone()),
+                _ => None,
+            });
         let acp_models = if let Some(m) = acp {
             m.models().await
         } else {
             vec![]
         };
         Ok(
-            json!({"workspace":true,"write":a.write,"decide":a.decide,"files":a.files,"project":self.cfg.project,
+            json!({"workspace":true,"write":a.write,"decide":a.decide,"files":a.files,"machine":a.machine(),"project":base.project,"projects":projects,
             "defaults":self.db.preferences(a,None).await?,
-            "harnesses":task::options(&self.cfg,acp_models).await}),
+            "harnesses":task::options(&base,acp_models).await}),
         )
     }
     async fn attach(&self, a: &Access, key: &str) -> Result<Value> {
         let prior = self
             .library
-            .conversation(&self.cfg, key, a.peer == LOCAL)
+            .conversation(&self.base_config(a), key, a.machine())
             .await?;
         let cfg = prior.cfg.clone();
         let accepted = |key: String| json!({"state":"accepted","detail":key});
@@ -196,8 +249,9 @@ impl Host {
         pool.insert(id.clone(), task);
         Ok(accepted(id))
     }
-    async fn create(&self, op: &Op) -> Result<Value> {
-        let catalog = self.catalog(&Access::local()).await?;
+    async fn create(&self, a: &Access, op: &Op, project: Option<&str>) -> Result<Value> {
+        let cfg = self.select_project(a, project)?;
+        let catalog = self.catalog(a, false).await?;
         let spec = task::resolve(&catalog["harnesses"], &catalog["defaults"], op)?;
         ensure!(self.managed.lock().await.len() < 32, "BUSY");
         let fork = if let Op::Create {
@@ -206,23 +260,24 @@ impl Host {
         {
             Some(
                 self.library
-                    .fork(&self.cfg, key, spec["harness"].as_str().unwrap_or(""))
+                    .fork(&cfg, key, spec["harness"].as_str().unwrap_or(""))
                     .await?,
             )
         } else {
             None
         };
         let managed = if spec["harness"] == "antigravity" {
-            let m = agy::Managed::new(&self.cfg, None, self.decisions.clone()).await?;
+            let m = agy::Managed::new(&cfg, None, self.decisions.clone()).await?;
             m.set_initial_model(spec["model"].as_str().unwrap_or_default())
                 .await?;
             Managed::Acp(m)
         } else {
-            Managed::Cli(Task::new(&self.cfg, spec, self.decisions.clone(), fork)?)
+            Managed::Cli(Task::new(&cfg, spec, self.decisions.clone(), fork)?)
         };
         let info = managed.info().await;
         let mut pool = self.managed.lock().await;
         ensure!(pool.len() < 32, "BUSY");
+        self.remember(&info.session, &cfg)?;
         pool.insert(info.session.clone(), managed);
         Ok(json!({"state":"accepted","detail":info.session}))
     }
@@ -255,15 +310,9 @@ impl Host {
             Op::List => {
                 let mut rows = vec![];
                 for item in self.list(&a).await? {
-                    let mut row = json!(item);
-                    if let Some(cfg) = self.external.read().unwrap().get(&item.session) {
-                        row["external"] = json!(true);
-                        if a.peer == LOCAL {
-                            row["project"] = json!(cfg.project);
-                        }
-                    }
+                    let mut row = self.row(item, &a);
                     if a.decide {
-                        let n = self.decisions.count(&item.session).await;
+                        let n = self.decisions.count(row["session"].as_str().unwrap()).await;
                         if n > 0 {
                             row["pending_count"] = json!(n);
                         }
@@ -302,13 +351,13 @@ impl Host {
                 task.feed()?.poll(since.as_deref(), a.workspace).await
             }
             Op::Upload { .. } => self.uploads.append(&a, &op).await?,
-            Op::Files { .. } | Op::ReadFile { .. } => {
-                let project = self.cfg.project.clone();
+            Op::Files { project, .. } | Op::ReadFile { project, .. } => {
+                let project = self.select_project(&a, project.as_deref())?.project;
                 tokio::task::spawn_blocking(move || files::browse(&project, &op)).await??
             }
-            Op::Catalog => self.catalog(&a).await?,
+            Op::Catalog => self.catalog(&a, true).await?,
             Op::Configure { .. } => {
-                let catalog = self.catalog(&a).await?;
+                let catalog = self.catalog(&a, false).await?;
                 let settings = task::resolve(&catalog["harnesses"], &catalog["defaults"], &op)?;
                 self.db.preferences(&a, Some(settings)).await?
             }
@@ -332,11 +381,13 @@ impl Host {
                 let view = if session.starts_with("log-") {
                     self.library
                         .run(
-                            &self.cfg,
+                            &self.base_config(&a),
                             &Op::Transcript {
                                 session: session.clone(),
                                 before: *before,
                             },
+                            a.project(),
+                            a.machine(),
                         )
                         .await?
                 } else {
@@ -350,9 +401,12 @@ impl Host {
                 };
                 tool_page(&view, call, offset.unwrap_or(0), *raw)?
             }
-            Op::Library { .. } | Op::Transcript { .. } => {
-                project_view(self.library.run(&self.cfg, &op).await?, a.workspace)
-            }
+            Op::Library { .. } | Op::Transcript { .. } => project_view(
+                self.library
+                    .run(&self.base_config(&a), &op, a.project(), a.machine())
+                    .await?,
+                a.workspace,
+            ),
             Op::Create { .. } => {
                 let result = self.submit(a.clone(), op).await?;
                 if result["state"] == "accepted" {
@@ -369,20 +423,15 @@ impl Host {
                             .context("STALE_BINDING")?
                     };
                     self.capabilities(&mut info, &a).await;
-                    let mut row = json!(info);
-                    if let Some(cfg) = self.external.read().unwrap().get(key) {
-                        row["external"] = json!(true);
-                        if a.peer == LOCAL {
-                            row["project"] = json!(cfg.project);
-                        }
-                    }
-                    row
+                    self.row(info, &a)
                 } else {
                     result
                 }
             }
             Op::Grant {
                 peer,
+                machine,
+                project,
                 session,
                 write,
                 interrupt,
@@ -396,13 +445,23 @@ impl Host {
                     .parse::<iroh::EndpointId>()
                     .context("BAD_PEER")?
                     .to_string();
+                ensure!(!(*machine && project.is_some()), "BAD_GRANT");
+                let scope_root = if *machine {
+                    "*".to_string()
+                } else if let Some(root) = project {
+                    self.select_project(&a, Some(root))?;
+                    root.clone()
+                } else {
+                    String::new()
+                };
+                let workspace = *workspace || !scope_root.is_empty();
                 if let Some(id) = session {
                     ensure!(
                         self.list(&a).await?.iter().any(|v| v.session == *id),
                         "STALE_BINDING"
                     );
                 } else {
-                    ensure!(*workspace, "BAD_GRANT");
+                    ensure!(workspace, "BAD_GRANT");
                 }
                 self.db
                     .grant_access(
@@ -412,7 +471,8 @@ impl Host {
                         *interrupt,
                         *seconds,
                         crate::store::GrantOptions {
-                            workspace: *workspace,
+                            workspace,
+                            scope_root,
                             decide: *decide,
                             files: *files,
                             persistent: *persistent,
@@ -437,6 +497,7 @@ impl Host {
                 let info = m.info().await;
                 let mut pool = self.managed.lock().await;
                 ensure!(pool.len() < 32, "BUSY");
+                self.remember(&m.key, &self.cfg)?;
                 pool.insert(m.key.clone(), Managed::Acp(m));
                 json!(info)
             }
@@ -445,7 +506,7 @@ impl Host {
                 let m = pool.get(session).context("NOT_MANAGED")?;
                 ensure!(m.info().await.state != "active", "BUSY");
                 pool.remove(session);
-                self.external.write().unwrap().remove(session);
+                self.routes.write().unwrap().remove(session);
                 json!({"closed":true})
             }
             Op::Watch {
@@ -563,6 +624,9 @@ impl Host {
                 {
                     return self.attach(a, key).await;
                 }
+                if let Op::Create { project, .. } = op {
+                    return self.create(a, op, project.as_deref()).await;
+                }
                 if !op.attachments().is_empty() {
                     let prepared = self.uploads.prepare(a, op).await?;
                     return self.dispatch(&prepared, &marker).await;
@@ -616,9 +680,6 @@ impl Host {
         self.lookup(a, id, Some(op)).await?.context("NOT_FOUND")
     }
     async fn dispatch(&self, op: &Op, marker: &str) -> Result<Value> {
-        if matches!(op, Op::Create { .. }) {
-            return self.create(op).await;
-        }
         let target = op.target().context("BAD_SESSION")?;
         if matches!(op, Op::Resolve { .. }) {
             return self.decisions.resolve(op).await;

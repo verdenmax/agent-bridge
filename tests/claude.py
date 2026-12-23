@@ -249,7 +249,7 @@ async def redirect_original(tui):
 async def native_controls(tui):
     # The original terminal and peer input have different control permissions.
     sid=history()[0].stem
-    async with Bridge(env,wd,run/"b") as b:
+    async with Bridge(env,wd.parent,run/"b") as b:
         key=await b.find("claude")
         assert "opus" in models[0]
         assert (await b.call("history",key))["last_model"]==models[0]

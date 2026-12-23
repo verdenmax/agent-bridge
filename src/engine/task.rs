@@ -229,6 +229,9 @@ impl Task {
             }
         }
         Info {
+            project: None,
+            title: None,
+            updated: s.events.iter().rev().find_map(|e| e["timestamp"].as_u64()),
             engine: self.engine,
             session: self.key.clone(),
             thread_ref: s.native.as_ref().map(|id| binding("ref", self.engine, id)),
@@ -388,7 +391,10 @@ impl Task {
                 s.stopped = None;
                 s.partial |= s.events.len() >= 128;
                 if !text.is_empty() || !op.attachments().is_empty() {
-                    push(&mut s.events, text_event("user", &caption(text, op)));
+                    push(
+                        &mut s.events,
+                        received(text_event("user", &caption(text, op))),
+                    );
                 }
                 let task = self.clone();
                 let op = op.clone();
@@ -414,7 +420,7 @@ impl Task {
                     s.stopped = Some(outcome.into());
                     if !s.streaming.is_empty() {
                         let partial = std::mem::take(&mut s.streaming);
-                        push(&mut s.events, text_event("assistant", &partial));
+                        push(&mut s.events, received(text_event("assistant", &partial)));
                     }
                     if outcome == "failed" {
                         push(
@@ -495,7 +501,18 @@ impl Task {
                         if settings.model.is_some() {
                             s.observed = json!(settings);
                         }
-                        claude::record(&v, &mut s.events);
+                        let mut batch = Vec::new();
+                        claude::record(&v, &mut batch);
+                        for e in batch {
+                            push(
+                                &mut s.events,
+                                if e["timestamp"].is_null() {
+                                    received(e)
+                                } else {
+                                    e
+                                },
+                            );
+                        }
                     }
                 }
                 continue;
@@ -508,7 +525,7 @@ impl Task {
                     if ok {
                         push(
                             &mut self.state.lock().await.events,
-                            text_event("user", &intent.text),
+                            received(text_event("user", &intent.text)),
                         );
                     }
                     let _ = intent.ack.send(ok);
@@ -630,7 +647,11 @@ impl Task {
                     if item["type"] == "agentMessage" {
                         s.streaming.clear();
                     }
-                    codex::item(&mut s.events, item);
+                    let mut batch = Vec::new();
+                    codex::item(&mut batch, item);
+                    for event in batch {
+                        push(&mut s.events, received(event));
+                    }
                 }
                 Some("turn/completed") => {
                     ensure!(p["turn"]["status"] == "completed", "NATIVE_REJECTED");

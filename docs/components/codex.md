@@ -13,7 +13,7 @@
 | 阶段 | 源码入口 | 判断和副作用 |
 |---|---|---|
 | 建连 | Client::open | Unix socket 核对 UID，取进程身份。WebSocket 初始化后识别已验证版本。其他版本只提供历史路径 |
-| 发现 | list、user_thread | 驻留 ID 与按工作目录获取的列表相交。保留 cli 来源，或同时满足 vscode 来源和 codex-tui 发起者的记录 |
+| 发现 | list、user_thread | 只读驻留 ID 的 thread/read 元数据，跳过空闲且无名称和预览的预载线程。保留 cli 来源，或同时满足 vscode 来源和 codex-tui 发起者的记录 |
 | 读取 | run、history | 按绑定重查驻留实例、thread/read 返回的身份和工作目录，再转换消息与工具 |
 | 加入 | run | 写前再次查驻留，thread/resume 后复核原线程 ID、目录与活动轮次。上游状态仍可能在检查后改变 |
 | 派发 | Client::call | 空闲用 turn/start，忙时用带 expectedTurnId 的 turn/steer。回执中的轮次证明受理，执行结果另查 |

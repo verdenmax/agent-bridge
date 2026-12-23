@@ -18,6 +18,7 @@ const UNTIL_REVOKED: i64 = i64::MAX;
 #[derive(Default)]
 pub struct GrantOptions {
     pub workspace: bool,
+    pub scope_root: String,
     pub decide: bool,
     pub files: bool,
     pub persistent: bool,
@@ -30,10 +31,17 @@ pub struct Access {
     pub interrupt: bool,
     pub revision: String,
     pub workspace: bool,
+    pub scope_root: String,
     pub decide: bool,
     pub files: bool,
 }
 impl Access {
+    pub fn machine(&self) -> bool {
+        self.peer == LOCAL || self.scope_root == "*"
+    }
+    pub fn project(&self) -> Option<&Path> {
+        (!self.machine() && !self.scope_root.is_empty()).then(|| Path::new(&self.scope_root))
+    }
     pub fn local() -> Self {
         Self {
             peer: LOCAL.into(),
@@ -42,6 +50,7 @@ impl Access {
             interrupt: true,
             revision: String::new(),
             workspace: true,
+            scope_root: String::new(),
             decide: true,
             files: true,
         }
@@ -119,6 +128,14 @@ impl Store {
                 [],
             )?;
         }
+        for table in ["grants", "commands"] {
+            if !db.column_exists(None, table, "scope_root")? {
+                db.execute(
+                    &format!("ALTER TABLE {table} ADD COLUMN scope_root TEXT NOT NULL DEFAULT ''"),
+                    [],
+                )?;
+            }
+        }
         db.execute_batch("CREATE TABLE IF NOT EXISTS preferences(project TEXT PRIMARY KEY, settings TEXT NOT NULL);")?;
         Ok(Self(Arc::new(Mutex::new(db)), "test".into()))
     }
@@ -127,19 +144,25 @@ impl Store {
         self
     }
     pub async fn preferences(&self, a: &Access, settings: Option<Value>) -> Result<Value> {
-        let project = self.1.clone();
+        let project = if a.machine() {
+            "@machine".to_owned()
+        } else if let Some(root) = a.project() {
+            digest(root.as_os_str().as_encoded_bytes())
+        } else {
+            self.1.clone()
+        };
         let a = a.clone();
         self.db(move|db|{
             if let Some(value)=settings{
                 let tx=db.transaction()?;
                 if a.peer!=LOCAL{
-                    ensure!(tx.query_row("SELECT EXISTS(SELECT 1 FROM grants WHERE peer=? AND rev=? AND workspace=? AND writable=1 AND until_ts>?)", params![a.peer,a.revision,project,now()],|r|r.get::<_,bool>(0))?,"DENIED");
+                    ensure!(tx.query_row("SELECT EXISTS(SELECT 1 FROM grants WHERE peer=? AND rev=? AND (workspace<>'' OR scope_root<>'') AND writable=1 AND until_ts>?)", params![a.peer,a.revision,now()],|r|r.get::<_,bool>(0))?,"DENIED");
                 }
                 tx.execute("INSERT OR REPLACE INTO preferences VALUES(?,?)",params![project,value.to_string()])?;
                 tx.commit()?;
                 return Ok(value);
             }
-            let row: Option<String> = db.query_row("SELECT settings FROM preferences WHERE project=?",[project],|r|r.get(0)).optional()?;
+            let row: Option<String> = db.query_row("SELECT settings FROM preferences WHERE project=?1 OR project='@machine' ORDER BY project=?1 DESC LIMIT 1",[project],|r|r.get(0)).optional()?;
             Ok(match row {Some(v)=>serde_json::from_str(&v)?, None=>json!({"harness":"codex","model":"","effort":""})})
         }).await
     }
@@ -159,9 +182,9 @@ impl Store {
         self.db(move |db| {
             ensure!(
                 db.execute(
-                    "UPDATE grants SET workspace=?,decide=?,can_files=?,rev=? WHERE peer=? AND until_ts>? AND (writable=1 OR ?=0)
-                    AND (session<>'' OR (workspace=? AND workspace<>''))",
-                    params![scope,decide,files, Uuid::new_v4().to_string(), peer, now(),decide,scope]
+                    "UPDATE grants SET workspace=CASE WHEN scope_root='' THEN ? ELSE workspace END,decide=?,can_files=?,rev=? WHERE peer=? AND until_ts>? AND (writable=1 OR ?=0)
+                    AND (session<>'' OR (workspace=? AND workspace<>'') OR (scope_root<>'' AND ?=1))",
+                    params![scope,decide,files, Uuid::new_v4().to_string(), peer, now(),decide,scope,workspace]
                 )? == 1,
                 "DENIED"
             );
@@ -204,6 +227,7 @@ impl Store {
         seconds: u64,
         GrantOptions {
             workspace,
+            scope_root,
             decide,
             files,
             persistent,
@@ -213,8 +237,15 @@ impl Store {
             session.as_ref().map_or(workspace, |s| !s.is_empty()),
             "BAD_GRANT"
         );
+        ensure!(
+            scope_root.is_empty()
+                || (workspace
+                    && session.is_none()
+                    && (scope_root == "*" || Path::new(&scope_root).is_absolute())),
+            "BAD_GRANT"
+        );
         ensure!((!files || workspace) && (!decide || write), "BAD_GRANT");
-        let scope = if workspace {
+        let scope = if workspace && scope_root.is_empty() {
             self.1.clone()
         } else {
             String::new()
@@ -225,8 +256,8 @@ impl Store {
             let end = if persistent { UNTIL_REVOKED } else { now() + seconds as i64 };
             // Keep existing NOT NULL databases compatible. Only storage encodes None as ''.
             db.execute(
-                "INSERT OR REPLACE INTO grants(peer,session,writable,until_ts,rev,can_interrupt,workspace,decide,can_files) VALUES(?,?,?,?,?,?,?,?,?)",
-                params![peer, session.as_deref().unwrap_or_default(), write, end, Uuid::new_v4().to_string(), interrupt,scope,decide,files],
+                "INSERT OR REPLACE INTO grants(peer,session,writable,until_ts,rev,can_interrupt,workspace,decide,can_files,scope_root) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                params![peer, session.as_deref().unwrap_or_default(), write, end, Uuid::new_v4().to_string(), interrupt,scope,decide,files,scope_root],
             )?;
             Ok(json!({"expires":(!persistent).then_some(end),"persistent":persistent,"session":session,"write":write,"interrupt":interrupt}))
         })
@@ -236,11 +267,11 @@ impl Store {
     pub async fn devices(&self) -> Result<Value> {
         let project = self.1.clone();
         self.db(move |db| {
-            let mut q = db.prepare("SELECT peer,NULLIF(session,''),writable,can_interrupt,until_ts,workspace,decide,can_files FROM grants WHERE until_ts>? AND (session<>'' OR workspace=?) ORDER BY until_ts DESC")?;
-            let rows = q.query_map(params![now(),project], |r| { let expiry=r.get::<_,i64>(4)?; Ok(json!({
+            let mut q = db.prepare("SELECT peer,NULLIF(session,''),writable,can_interrupt,until_ts,workspace,decide,can_files,scope_root FROM grants WHERE until_ts>? AND (session<>'' OR workspace=? OR scope_root<>'') ORDER BY until_ts DESC")?;
+            let rows = q.query_map(params![now(),project], |r| { let root=r.get::<_,String>(8)?;let expiry=r.get::<_,i64>(4)?; Ok(json!({
                 "peer": r.get::<_,String>(0)?, "session": r.get::<_,Option<String>>(1)?,
                 "write": r.get::<_,bool>(2)?, "interrupt": r.get::<_,bool>(3)?,
-                "expires": (expiry!=UNTIL_REVOKED).then_some(expiry), "persistent":expiry==UNTIL_REVOKED, "workspace": r.get::<_,String>(5)?==project, "decide":r.get::<_,bool>(6)?, "files":r.get::<_,bool>(7)?
+                "expires": (expiry!=UNTIL_REVOKED).then_some(expiry), "persistent":expiry==UNTIL_REVOKED, "machine":root=="*", "project":Path::new(&root).is_absolute().then_some(&root),"workspace": !root.is_empty()||r.get::<_,String>(5)?==project, "decide":r.get::<_,bool>(6)?, "files":r.get::<_,bool>(7)?
             }))})?.collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(Value::Array(rows))
         }).await
@@ -259,7 +290,7 @@ impl Store {
         let project = self.1.clone();
         self.db(move |db| {
             db.query_row(
-                "SELECT NULLIF(session,''),writable,rev,can_interrupt,workspace,decide,can_files FROM grants WHERE peer=? AND until_ts>? AND (session<>'' OR workspace=?)",
+                "SELECT NULLIF(session,''),writable,rev,can_interrupt,workspace,decide,can_files,scope_root FROM grants WHERE peer=? AND until_ts>? AND (session<>'' OR workspace=? OR scope_root<>'')",
                 params![peer, now(),project],
                 |r| {
                     Ok(Access {
@@ -268,7 +299,7 @@ impl Store {
                         write: r.get(1)?,
                         revision: r.get(2)?,decide:r.get(5)?,files:r.get(6)?,
                         interrupt: r.get(3)?,
-                        workspace: r.get::<_,String>(4)?==project,
+                        scope_root:r.get(7)?,workspace: !r.get::<_,String>(7)?.is_empty()||r.get::<_,String>(4)?==project,
                     })
                 },
             )
@@ -296,7 +327,7 @@ impl Store {
                 ensure!(old==hash,"ID_CONFLICT");return Ok(None)
             }
             let marker=Uuid::new_v4().to_string();
-            tx.execute("INSERT INTO commands VALUES(?,?,?,?,?,'dispatching','',?)",params![a.peer,id,session,hash,marker,now()])?;
+            tx.execute("INSERT INTO commands(peer,id,session,hash,marker,state,detail,created,scope_root) VALUES(?,?,?,?,?,'dispatching','',?,?)",params![a.peer,id,session,hash,marker,now(),a.scope_root])?;
             tx.commit()?;
             Ok(Some(marker))
         }).await
@@ -314,7 +345,7 @@ impl Store {
         self.db(move |db| {
             let result = db
                 .query_row(
-                    "SELECT hash,session,marker,state,detail FROM commands WHERE peer=? AND id=?",
+                    "SELECT hash,session,marker,state,detail,scope_root FROM commands WHERE peer=? AND id=?",
                     params![a.peer, id],
                     |r| {
                         Ok((
@@ -322,16 +353,16 @@ impl Store {
                             r.get::<_, String>(1)?,
                             r.get::<_, String>(2)?,
                             r.get::<_, String>(3)?,
-                            r.get::<_, String>(4)?,
+                            r.get::<_, String>(4)?,r.get::<_, String>(5)?,
                         ))
                     },
                 )
                 .optional()?;
-            let Some((stored, session, marker, state, detail)) = result else {
+            let Some((stored, session, marker, state, detail, scope)) = result else {
                 return Ok(None);
             };
             ensure!(
-                a.workspace || a.session.as_ref() == Some(&session),
+                (a.workspace && a.scope_root==scope) || a.session.as_ref() == Some(&session),
                 "DENIED"
             );
             ensure!(hash.is_none_or(|h| h == stored), "ID_CONFLICT");

@@ -16,6 +16,9 @@ const BLOCK: u64 = 4 * 1024 * 1024;
 struct Entry {
     key: String,
     native: String,
+    subagent: bool,
+    parent: Option<String>,
+    inherited: Option<u64>,
     path: PathBuf,
     project: String,
     engine: &'static str,
@@ -71,15 +74,47 @@ fn indexed(path: PathBuf, engine: &'static str, prev: &HashMap<PathBuf, Entry>) 
     let mut project = None;
     let mut title = None;
     let mut native = None;
+    let mut forked = false;
+    let mut subagent = false;
+    let mut parent = None;
+    let mut inherited = None;
+    let mut agent_name = None;
     for line in bytes.split(|b| *b == b'\n') {
         let Ok(v) = serde_json::from_slice::<Value>(line) else {
             continue;
         };
         if engine == "codex" {
             let p = &v["payload"];
-            if v["type"] == "session_meta" {
+            // Codex forks prepend their own session_meta, then replay ancestor headers.
+            // Never let inherited metadata replace this file’s identity or working directory.
+            if v["type"] == "session_meta" && native.is_none() {
+                native = Some(p["id"].as_str().context("CORRUPT_HISTORY")?.to_string());
                 project = p["cwd"].as_str().map(String::from);
-                native = p["id"].as_str().map(String::from);
+                forked = p["forked_from_id"].is_string();
+                let spawn = &p["source"]["subagent"]["thread_spawn"];
+                // Internal approval reviews can also carry a parent_thread_id.
+                subagent = p["thread_source"] == "subagent" || spawn.is_object();
+                ensure!(
+                    p["thread_source"] != "guardian_review"
+                        && (subagent || !p["source"]["subagent"].is_object()),
+                    "INTERNAL_THREAD"
+                );
+                if subagent {
+                    parent = p["parent_thread_id"]
+                        .as_str()
+                        .or_else(|| spawn["parent_thread_id"].as_str())
+                        .or_else(|| p["forked_from_id"].as_str())
+                        .map(|id| binding("ref", "codex", id));
+                    agent_name = p["agent_path"]
+                        .as_str()
+                        .or_else(|| spawn["agent_path"].as_str())
+                        .and_then(|s| s.rsplit('/').next())
+                        .filter(|s| !s.is_empty())
+                        .or_else(|| p["agent_nickname"].as_str())
+                        .map(clean);
+                    inherited = p["subagent_history_start_ordinal"].as_u64();
+                    break;
+                }
             }
             if v["type"] == "event_msg" && p["type"] == "user_message" {
                 title = p["message"].as_str().map(String::from);
@@ -130,7 +165,26 @@ fn indexed(path: PathBuf, engine: &'static str, prev: &HashMap<PathBuf, Entry>) 
         project: project.unwrap_or_else(|| "未记录项目".into()),
         path,
         engine,
-        title: clean(&title).chars().take(100).collect(),
+        parent,
+        subagent,
+        inherited,
+        title: if subagent {
+            format!(
+                "子 Agent · {}",
+                agent_name
+                    .unwrap_or(title)
+                    .chars()
+                    .take(90)
+                    .collect::<String>()
+            )
+        } else if forked {
+            format!(
+                "分支 · {}",
+                clean(&title).chars().take(90).collect::<String>()
+            )
+        } else {
+            clean(&title).chars().take(100).collect()
+        },
         stamp,
         dev: m.dev(),
         ino: m.ino(),
@@ -168,6 +222,7 @@ impl Library {
         let mut slot = self.0.lock().await;
         if let Some((at, data)) = &*slot
             && !refresh
+            && !data.is_empty()
             && at.elapsed() < Duration::from_secs(15)
         {
             return Ok(data.clone());
@@ -231,28 +286,65 @@ impl Library {
             e.engine == engine && Path::new(&e.project) == cfg.project,
             "STALE_BINDING"
         );
+        check_source(e, &entries)?;
         let meta = checked(&e.path)?.metadata()?;
         ensure!(meta.dev() == e.dev && meta.ino() == e.ino, "STALE_BINDING");
         Ok(uuid::Uuid::parse_str(&e.native)
             .context("NO_HISTORY")?
             .to_string())
     }
-    pub async fn run(&self, cfg: &Config, op: &Op) -> Result<Value> {
+    pub async fn projects(&self, cfg: &Config) -> Result<BTreeSet<PathBuf>> {
+        Ok(self
+            .entries(cfg, false)
+            .await?
+            .values()
+            .map(|e| PathBuf::from(&e.project))
+            .filter(|p| p.is_absolute())
+            .collect())
+    }
+    pub async fn run(
+        &self,
+        cfg: &Config,
+        op: &Op,
+        limit: Option<&Path>,
+        machine: bool,
+    ) -> Result<Value> {
         let data = self.entries(cfg, false).await?;
+        let allowed = |e: &Entry| limit.is_none_or(|root| Path::new(&e.project) == root);
         match op {
             Op::Library {
+                parent,
                 project,
                 query,
                 sort,
                 offset,
             } => {
+                let parents = data
+                    .values()
+                    .filter(|e| allowed(e) && e.engine == "codex")
+                    .map(|e| (binding("ref", e.engine, &e.native), e.project.as_str()))
+                    .collect::<BTreeSet<_>>();
                 let projects = data
                     .values()
+                    .filter(|e| allowed(e))
                     .map(|e| e.project.as_str())
                     .collect::<BTreeSet<_>>();
                 let q = query.as_deref().unwrap_or("").to_lowercase();
                 let mut selected = data
                     .values()
+                    .filter(|e| allowed(e))
+                    .filter(|e| match parent {
+                        Some(key) => {
+                            e.parent.as_ref() == Some(key)
+                                && parents.contains(&(key.clone(), e.project.as_str()))
+                        }
+                        None => {
+                            !q.is_empty()
+                                || !e.parent.as_ref().is_some_and(|key| {
+                                    parents.contains(&(key.clone(), e.project.as_str()))
+                                })
+                        }
+                    })
                     .filter(|e| {
                         project
                             .as_ref()
@@ -277,11 +369,11 @@ impl Library {
                 let start = offset.unwrap_or_default().min(selected.len());
                 let page=selected.iter().skip(start).take(60).map(|e| {
                     let local=Path::new(&e.project)==cfg.project;
-                    let valid=uuid::Uuid::parse_str(&e.native).is_ok();
+                    let valid=!e.subagent && uuid::Uuid::parse_str(&e.native).is_ok();
                     json!({"engine":e.engine,"project":e.project,"session":e.key,
                         "thread_ref":binding("ref",e.engine,&e.native),"title":e.title,
-                        "updated":e.stamp,"state":"history","actions":["transcript"],
-                        "can_fork":local && valid,"can_resume":valid && Path::new(&e.project).is_absolute(),
+                        "subagent":e.subagent,"updated":e.stamp,"state":"history","actions":["transcript"],
+                        "can_fork":(machine||local) && valid && Path::new(&e.project).is_absolute(),"can_resume":valid && Path::new(&e.project).is_absolute(),
                         "same_project":local})
                 }).collect::<Vec<_>>();
                 let next = start + page.len();
@@ -295,6 +387,7 @@ impl Library {
                     .find(|e| &e.key == session)
                     .context("NO_HISTORY")?
                     .clone();
+                ensure!(allowed(&entry), "DENIED");
                 let before = *before;
                 tokio::task::spawn_blocking(move || {
                     let mut page = read_page(&entry, before)?;
@@ -317,6 +410,7 @@ impl Library {
 }
 // A preview may be readable even if its original working directory has disappeared.
 fn check_source(entry: &Entry, entries: &Entries) -> Result<()> {
+    ensure!(!entry.subagent, "READ_ONLY");
     ensure!(
         entries
             .values()
@@ -358,6 +452,19 @@ fn read_page(e: &Entry, before: Option<u64>) -> Result<Value> {
     let mut data = vec![];
     f.take(end - start).read_to_end(&mut data)?;
     let mut cursor = end;
+    // Only a window starting at the actual file head can interpret a line ordinal.
+    let data = if let Some(n) = e.inherited
+        && start == 0
+    {
+        let prefix = data
+            .split_inclusive(|b| *b == b'\n')
+            .take(n.min(data.len() as u64) as usize)
+            .map(|line| line.len())
+            .sum::<usize>();
+        &data[prefix..]
+    } else {
+        &data[..]
+    };
     let mut blocks = vec![];
     let mut count = 0;
     let mut skipped = false;
@@ -424,6 +531,9 @@ fn read_page(e: &Entry, before: Option<u64>) -> Result<Value> {
             blocks.push(rows);
         }
         cursor = next;
+    }
+    if start == 0 && e.inherited.is_some() && cursor == end - data.len() as u64 {
+        cursor = 0;
     }
     let mut events = vec![];
     for v in blocks.into_iter().rev().flatten() {

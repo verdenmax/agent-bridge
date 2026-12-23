@@ -148,9 +148,12 @@ impl View {
                             .unwrap_or(&last["text"])
                             .as_str()
                             .unwrap_or_default();
-                        *last = text_event(role, &format!("{old}{t}"));
+                        let mut next = text_event(role, &format!("{old}{t}"));
+                        next["timestamp"] = last["timestamp"].take();
+                        next["time_source"] = last["time_source"].take();
+                        *last = next;
                     } else {
-                        push(&mut self.events, text_event(role, t))
+                        push(&mut self.events, received(text_event(role, t)))
                     }
                 }
             }
@@ -279,6 +282,9 @@ impl Managed {
             "idle"
         };
         Info {
+            project: None,
+            title: None,
+            updated: v.events.iter().rev().find_map(|e| e["timestamp"].as_u64()),
             thread_ref: None,
             session: self.key.clone(),
             engine: "antigravity",
@@ -345,7 +351,7 @@ async fn drive(
                         let n=p.request("session/prompt",json!({"sessionId":id,"prompt":[{"type":"text","text":text}]})).await?;
                         prompt=Some(n);
                         let mut v=view.lock().await;v.active=Some(marker);v.stop=None;
-                        push(&mut v.events,text_event("user",&text));
+                        push(&mut v.events,received(text_event("user",&text)));
                         let _=reply.send(Ok(json!({"state":"submitted"})));
                     }
                     Op::Cancel{..} | Op::Interrupt{..} =>{

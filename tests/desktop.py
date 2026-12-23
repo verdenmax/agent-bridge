@@ -87,6 +87,12 @@ async def workspace(b,root,session,other,peer,remote):
     assert outside["session"] not in str(await remote("list"))
     await remote("history",outside["session"],error="DENIED")
     await remote("send",outside["session"],"blocked","--id","other-project",error="DENIED")
+    await b.call("grant",peer,"--project",str(elsewhere),"--write")
+    await remote("transcript",local["session"],error="DENIED")
+    await remote("tool-detail",local["session"],"z","--raw",error="DENIED")
+    assert "Foreign" in str(await remote("transcript",foreign["session"]))
+    assert (await remote("create","--id","there","--resume",foreign["session"]))["session"]==outside["session"]
+    await b.call("grant",peer,session,"--write","--workspace")
     await b.call("close",outside["session"])
     key=local["session"]
     view=await remote("transcript",key)
@@ -127,6 +133,57 @@ async def workspace(b,root,session,other,peer,remote):
     await remote("transcript",key,error="DENIED")
     await remote("history",other,error="DENIED")
     print("PASS TASK02 POL06")
+
+    # Scope grants must apply even to direct RPCs using keys obtained before a re-pair.
+    await b.call("grant",peer,"--machine","--write","--files")
+    assert (await remote("catalog"))["machine"]
+    await remote("configure","claude","--model","sonnet","--effort","high")
+    new=await remote("create","--id","else","--project",str(elsewhere))
+    assert new["project"]==str(elsewhere)
+    assert (await remote("history",new["session"]))["settings"]["model"]=="sonnet"
+    await b.call("grant",peer,"--project",str(elsewhere),"--write","--files")
+    scoped=await remote("catalog")
+    assert not scoped["machine"] and scoped["projects"]==[str(elsewhere)]
+    assert (await remote("library"))["projects"]==[str(elsewhere)]
+    assert [s["session"] for s in await remote("list")]==[new["session"]]
+    await remote("history",other,error="DENIED")
+    await remote("status","else",error="DENIED")
+    await remote("files","--project",str(root),error="DENIED")
+    assert (await remote("create","--id","bypass","--project",str(root)))["detail"]=="DENIED"
+    await remote("configure","codex")
+    assert (await b.call("catalog"))["defaults"]["harness"]=="claude"
+    await b.call("scope",peer,"--workspace")
+    assert not (await remote("catalog"))["files"]
+    await b.call("close",new["session"])
+    print("PASS SCOPE01")
+
+    # Codex forks can contain inherited session_meta headers before any user text.
+    parent="10000000-0000-4000-8000-000000000002"
+    child ="10000000-0000-4000-8000-000000000003"
+    original=log("session_meta",id=parent,cwd=str(root))+log("event_msg",type="user_message",message="parent")
+    (records/"parent.jsonl").write_text(original)
+    agent="10000000-0000-4000-8000-000000000004"
+    header=log("session_meta",id=agent,cwd=str(root),thread_source="subagent",agent_path="/root/audit",parent_thread_id=parent,forked_from_id=parent,subagent_history_start_ordinal=3)
+    (records/"guardian.jsonl").write_text(log("session_meta",id="10000000-0000-4000-8000-000000000005",cwd=str(root),thread_source="guardian_review",source={"subagent":{"other":"guardian_review"}},parent_thread_id=parent))
+    (records/"agent.jsonl").write_text(header+original+log("response_item",type="message",role="assistant",content=[{"text":"Analysis finished"}]))
+    (records/"child.jsonl").write_text(log("session_meta",id=child,cwd=str(elsewhere),forked_from_id=parent)+original)
+    # A resume attempt explicitly refreshes the index.
+    await b.call("create","--resume","log-absent","--id","invalidate")
+    rows=(await b.call("library","--query","parent"))["items"]
+    assert len(rows)==2 and len({r["thread_ref"] for r in rows})==2
+    for row in rows:
+        assert row["title"].startswith("分支") == (row["project"]==str(elsewhere))
+        assert not (await b.call("transcript",row["session"])).get("resume_error")
+    main=next(r for r in rows if r["project"]==str(root))
+    child,=(await b.call("library","--parent",main["thread_ref"]))["items"]
+    assert child["subagent"] and not child["can_resume"] and "audit" in child["title"]
+    assert "Analysis finished" in str(await b.call("transcript",child["session"]))
+    assert (await b.call("create","--resume",child["session"],"--id","child-write"))["detail"]=="READ_ONLY"
+    assert not (await remote("library","--parent",main["thread_ref"]))["items"]
+    (records/"copy.jsonl").write_text(original)
+    rejected=await b.call("create","--id","ambiguous","--resume",main["session"])
+    assert rejected["detail"]=="AMBIGUOUS_HISTORY",rejected
+    print("PASS LIB04")
 
 
 async def main(root):

@@ -36,6 +36,12 @@ fn setting(value: &Value) -> Option<String> {
 }
 #[derive(Serialize)]
 pub struct Info {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project: Option<PathBuf>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub updated: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     pub session: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thread_ref: Option<String>,
@@ -52,6 +58,9 @@ impl Info {
         state: &str,
     ) -> Self {
         Self {
+            project: None,
+            title: None,
+            updated: None,
             session: binding(engine, instance, id),
             thread_ref: Some(binding("ref", engine, id)),
             engine,

@@ -33,7 +33,7 @@ fn file(path: &Path) -> Result<fs::File> {
     ensure!(m.is_file() && m.uid() == uid()?, "WRONG_OWNER");
     Ok(f)
 }
-fn parse(cfg: &Config, p: &Path) -> Result<Session> {
+fn parse(p: &Path) -> Result<Session> {
     ensure!(p.extension().is_some_and(|e| e == "json"), "IGNORE");
     let pid = p
         .file_stem()
@@ -47,10 +47,8 @@ fn parse(cfg: &Config, p: &Path) -> Result<Session> {
         .created()?
         .duration_since(std::time::UNIX_EPOCH)?;
     let v: Value = serde_json::from_reader(record.take(262144))?;
-    ensure!(
-        same_dir(&v["cwd"], &cfg.project) && v["pid"] == pid,
-        "IGNORE"
-    );
+    let project = PathBuf::from(v["cwd"].as_str().context("IGNORE")?);
+    ensure!(project.is_absolute() && v["pid"] == pid, "IGNORE");
     let job = match v["kind"].as_str() {
         Some("interactive") => None,
         Some("bg") if v["version"] == VERIFIED && v["entrypoint"] == "cli" => {
@@ -106,13 +104,17 @@ fn parse(cfg: &Config, p: &Path) -> Result<Session> {
         instance.push_str(&format!(":bg:{key}"));
         ops.push("claude_join");
     }
-    let info = Info::new(
+    let mut info = Info::new(
         "claude",
         &instance,
         &id,
         ops,
         v["status"].as_str().unwrap_or("unknown"),
     );
+    info.project = Some(project);
+    info.updated = v["promptedAt"]
+        .as_u64()
+        .or_else(|| v["statusUpdatedAt"].as_u64());
     Ok(Session {
         info,
         busy,
@@ -130,7 +132,7 @@ fn scan(cfg: &Config) -> Result<Vec<Session>> {
     ensure!(!folder.is_symlink(), "UNSAFE_DIR");
     Ok(fs::read_dir(folder)?
         .flatten()
-        .filter_map(|f| parse(cfg, &f.path()).ok())
+        .filter_map(|f| parse(&f.path()).ok())
         .collect())
 }
 pub(super) async fn attached(cfg: &Config, id: &str) -> Result<Option<Info>> {
@@ -141,6 +143,12 @@ pub(super) async fn attached(cfg: &Config, id: &str) -> Result<Option<Info>> {
         .filter(|row| row.thread_ref.as_ref() == Some(&reference));
     let found = matches.next();
     ensure!(matches.next().is_none(), "STALE_BINDING");
+    ensure!(
+        found
+            .as_ref()
+            .is_none_or(|s| s.project.as_ref() == Some(&cfg.project)),
+        "STALE_BINDING"
+    );
     Ok(found)
 }
 pub async fn list(cfg: &Config) -> Result<Vec<Info>> {
@@ -154,7 +162,7 @@ async fn target(cfg: &Config, session: &str) -> Result<Session> {
     tokio::task::spawn_blocking(move || {
         scan(&cfg)?
             .into_iter()
-            .find(|s| s.info.session == session)
+            .find(|s| s.info.session == session && s.info.project.as_ref() == Some(&cfg.project))
             .context("STALE_BINDING")
     })
     .await?
@@ -216,6 +224,13 @@ pub async fn join(cfg: &Config, session: &str) -> Result<()> {
 }
 
 pub(super) fn record(v: &Value, rows: &mut Vec<Value>) {
+    let mut batch = Vec::new();
+    decode_record(v, &mut batch);
+    for e in batch {
+        push(rows, stamped(e, &v["timestamp"], "native"))
+    }
+}
+fn decode_record(v: &Value, rows: &mut Vec<Value>) {
     let role = match v["type"].as_str() {
         Some("user") => "user",
         Some("assistant") => "assistant",

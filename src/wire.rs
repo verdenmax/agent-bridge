@@ -36,10 +36,16 @@ pub enum Op {
     /// Browse a directory underneath the active project.
     Files {
         #[arg(long)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        project: Option<String>,
+        #[arg(long)]
         folder: Option<String>,
     },
     /// Read a bounded text or image preview from the active project.
     ReadFile {
+        #[arg(long)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        project: Option<String>,
         path: String,
     },
     /// Subscribe to a compact view of in-progress Codex items.
@@ -87,7 +93,7 @@ pub enum Op {
     },
     /// Available engines, per-model effort options and project defaults.
     Catalog,
-    /// Set project defaults. Omitted model/effort use the native defaults.
+    /// Set defaults for this authority. Omitted model/effort use the native defaults.
     Configure {
         harness: String,
         #[arg(long)]
@@ -98,9 +104,12 @@ pub enum Op {
     /// Allocate one task. Supply an idempotency key, then send to its session.
     Create {
         #[arg(long)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        project: Option<String>,
+        #[arg(long)]
         fork: Option<String>,
         /// Attach an existing native conversation by its library key. Never a path.
-        #[arg(long, conflicts_with_all = ["fork", "harness", "model", "effort"])]
+        #[arg(long, conflicts_with_all = ["project", "fork", "harness", "model", "effort"])]
         #[serde(skip_serializing_if = "Option::is_none")]
         resume: Option<String>,
         #[arg(long)]
@@ -114,6 +123,9 @@ pub enum Op {
     },
     /// Search this account's local transcripts, most recent first.
     Library {
+        /// Direct subagent threads of this authorized thread_ref.
+        #[arg(long)]
+        parent: Option<String>,
         /// Order the whole result before pagination.
         #[arg(long)]
         sort: Option<String>,
@@ -229,6 +241,11 @@ pub enum Op {
     Address,
     /// Authorize a verified owner endpoint. Defaults to one read-only session.
     Grant {
+        #[arg(long, conflicts_with_all=["session","machine"])]
+        project: Option<String>,
+        #[arg(long, conflicts_with = "session")]
+        #[serde(default)]
+        machine: bool,
         /// Explicit owner opt-in. Defaults to the bounded timeout.
         #[serde(default)]
         #[arg(long, conflicts_with = "seconds")]
@@ -244,7 +261,7 @@ pub enum Op {
         #[arg(long)]
         files: bool,
         /// Omit only for a workspace grant with no single-session fallback.
-        #[arg(required_unless_present = "workspace")]
+        #[arg(required_unless_present_any = ["workspace","project","machine"])]
         session: Option<String>,
         #[arg(long)]
         write: bool,
@@ -392,6 +409,7 @@ impl Op {
         }
         if let Self::Create {
             resume: Some(key),
+            project,
             fork,
             harness,
             model,
@@ -402,6 +420,7 @@ impl Op {
             ensure!(
                 key.starts_with("log-")
                     && identifier(key)
+                    && project.is_none()
                     && fork.is_none()
                     && harness.is_none()
                     && model.is_none()
@@ -410,6 +429,7 @@ impl Op {
             );
         }
         if let Self::Library {
+            parent,
             project,
             query,
             sort,
@@ -424,7 +444,10 @@ impl Op {
                 "BAD_INPUT"
             );
             ensure!(
-                project.as_ref().is_none_or(|s| s.len() <= 4096)
+                parent
+                    .as_ref()
+                    .is_none_or(|s| s.starts_with("ref-") && identifier(s))
+                    && project.as_ref().is_none_or(|s| s.len() <= 4096)
                     && query.as_ref().is_none_or(|s| s.len() <= 256),
                 "BAD_INPUT"
             );
@@ -569,6 +592,25 @@ pub fn clean(s: &str) -> String {
         .filter(|ch| !ch.is_control() || matches!(ch, '\n' | '\t'))
         .take(4096)
         .collect()
+}
+// Native timestamps are immutable. Only managed, live events can use host receipt time.
+pub fn stamped(mut event: Value, at: &Value, source: &str) -> Value {
+    if at.as_u64().is_some_and(|n| n > 0)
+        || at
+            .as_str()
+            .is_some_and(|s| s.len() <= 48 && s.starts_with(|c: char| c.is_ascii_digit()))
+    {
+        event["timestamp"] = at.clone();
+        event["time_source"] = json!(source);
+    }
+    event
+}
+pub fn received(event: Value) -> Value {
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    stamped(event, &json!(at), "received")
 }
 pub fn text_event(role: &str, s: &str) -> Value {
     let mut v =

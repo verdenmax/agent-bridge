@@ -10,7 +10,7 @@
 
 读取与发送使用不同路径，发言身份为 Agent Bridge 协作方。历史可见不保证能发言。当前 peer 通道不提供模型切换、无后续消息的纯停止或工具审批。
 
-1. `scan → parse` 只选同目录的前台交互进程与已验证版本的 CLI 后台进程。登记文件名中的 PID、记录内 PID、进程启动时间、会话 UUID 都需要对应。已验证版本和 peerProtocol、socket 类型与归属决定是否展示 send_peer。
+1. `scan → parse` 收集含绝对工作目录的前台交互进程与已验证版本的 CLI 后台进程。登记文件名中的 PID、记录内 PID、进程启动时间、会话 UUID 都需要对应。已验证版本和 peerProtocol、socket 类型与归属决定是否展示 send_peer。
 2. `target → send` 每次重新定位运行绑定，再核对收件箱目录权限、已连接对端 UID 和 PID。send 使用 next，redirect 使用 now。临时回执 socket 随本次操作释放。
 3. `read_history → record` 在 projects 下按 UUID 寻找唯一文件，校验会话 ID，只解析带完整换行的记录。先读 origin.kind=peer，再过滤其他 isMeta 行。若倒置顺序，会把真正的远端发言隐藏。
 4. `seen → Host::lookup` 将本次 marker 与历史中的 origin.msg_id 关联。回执与历史都没有足够证据时保留 unknown。原生历史晚到可在 status 查询时修正。

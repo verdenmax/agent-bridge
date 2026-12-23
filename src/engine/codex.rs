@@ -139,7 +139,7 @@ pub(super) async fn attached(cfg: &Config, id: &str) -> Result<Option<Info>> {
     let info = list(cfg)
         .await?
         .into_iter()
-        .find(|row| row.session == key)
+        .find(|row| row.session == key && row.project.as_ref() == Some(&cfg.project))
         .context("READ_ONLY")?;
     Ok(Some(info))
 }
@@ -148,43 +148,65 @@ pub async fn list(cfg: &Config) -> Result<Vec<Info>> {
     let loaded = c.loaded().await?;
     let mut out = vec![];
     let mut seen = HashSet::new();
-    if !loaded.is_empty() {
-        let ids = &loaded;
-        let rows = c.pages("thread/list", json!({"cwd":cfg.project})).await?;
-        for t in rows {
-            let id = t["id"].as_str().context("BAD_THREAD")?;
-            if !user_thread(&t)
-                || !ids.iter().any(|s| s == id)
-                || !same_dir(&t["cwd"], &cfg.project)
-            {
-                continue;
-            }
-            ensure!(seen.insert(id.to_string()), "AMBIGUOUS");
-            let busy = t["status"]["type"] == "active";
-            let ops = if !c.certified {
-                vec!["history"]
-            } else if busy {
-                vec!["history", "models", "steer", "interrupt", "observe"]
-            } else {
-                vec![
-                    "history",
-                    "send",
-                    "models",
-                    "send_with_model",
-                    "review",
-                    "compact",
-                    "rename",
-                    "observe",
-                ]
-            };
-            out.push(Info::new(
-                "codex",
-                &c.instance,
-                id,
-                ops,
-                if busy { "active" } else { "idle" },
-            ));
+    // Probe only loaded IDs. Enumerating the full account history on every poll is unbounded.
+    for key in loaded {
+        let Ok(meta) = c
+            .call("thread/read", json!({"threadId":key,"includeTurns":false}))
+            .await
+        else {
+            continue;
+        };
+        let t = &meta["thread"];
+        let Some(cwd) = t["cwd"].as_str().map(PathBuf::from) else {
+            continue;
+        };
+        // codex-tui also preloads a spare, unnamed idle thread with no user turns.
+        let spare = t["status"]["type"] == "idle"
+            && ["preview", "name"]
+                .iter()
+                .all(|k| t[*k].as_str().is_none_or(str::is_empty));
+        if spare
+            || t["ephemeral"] == true
+            || !user_thread(t)
+            || t["id"] != key
+            || !cwd.is_absolute()
+        {
+            continue;
         }
+        let id = key.as_str();
+        ensure!(seen.insert(id.to_string()), "AMBIGUOUS");
+        let busy = t["status"]["type"] == "active";
+        let ops = if !c.certified {
+            vec!["history"]
+        } else if busy {
+            vec!["history", "models", "steer", "interrupt", "observe"]
+        } else {
+            vec![
+                "history",
+                "send",
+                "models",
+                "send_with_model",
+                "review",
+                "compact",
+                "rename",
+                "observe",
+            ]
+        };
+        let mut info = Info::new(
+            "codex",
+            &c.instance,
+            id,
+            ops,
+            if busy { "active" } else { "idle" },
+        );
+        info.project = Some(cwd);
+        info.title = t["name"]
+            .as_str()
+            .or_else(|| t["preview"].as_str())
+            .filter(|s| !s.is_empty())
+            .map(|s| clean(s).chars().take(110).collect());
+        info.updated = t["updatedAt"].as_u64().and_then(|t| t.checked_mul(1000));
+        out.push(info);
     }
     Ok(out)
 }
@@ -316,7 +338,26 @@ fn history(t: &Value) -> Value {
             if rows.len() == 128 {
                 partial = true
             }
-            item(&mut rows, i);
+            let mut batch = Vec::new();
+            item(&mut batch, i);
+            for mut event in batch {
+                if let Some(id) = turn["id"].as_str() {
+                    event["turn"] = json!(clean(id));
+                }
+                let time = if event["role"] == "assistant" && turn["completedAt"].is_number() {
+                    &turn["completedAt"]
+                } else {
+                    &turn["startedAt"]
+                };
+                let item_time = i.get("timestamp").or_else(|| i.get("createdAt"));
+                push(
+                    &mut rows,
+                    match item_time {
+                        Some(at) => stamped(event, at, "native"),
+                        None => stamped(event, time, "turn"),
+                    },
+                );
+            }
         }
     }
     let mut view = snapshot(rows, active(t), partial);
@@ -480,6 +521,13 @@ pub(super) fn settings(v: &Value) -> EngineSettings {
     }
 }
 pub(super) fn record(v: &Value, rows: &mut Vec<Value>) {
+    let mut batch = Vec::new();
+    decode_record(v, &mut batch);
+    for e in batch {
+        push(rows, stamped(e, &v["timestamp"], "native"))
+    }
+}
+fn decode_record(v: &Value, rows: &mut Vec<Value>) {
     let p = &v["payload"];
     if v["type"] == "event_msg" {
         if p["type"] == "turn_aborted" {

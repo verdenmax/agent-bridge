@@ -4,7 +4,7 @@
 
 ## 进程和所有权
 
-每个服务实例绑定一个启动项目，状态目录有独占文件锁。工作区可读机主账户历史，写入限启动项目。机主在本机继续其他项目的历史时，Host 仅为选中的绑定登记原目录。单独授权该绑定才允许手机操作，不会扩大已有工作区写权限。不要用不同状态目录对同一批会话重复启用写服务，各库之间没有共享去重账本。
+每台电脑运行一个 Host，状态目录有独占文件锁。启动目录仅是未指定项目时的兼容回退值。发现阶段从上游的驻留线程和同用户进程登记取得目录，按会话绑定保存。创建、附件浏览、续聊、授权与原生写入都按目标目录校验。每个会话保留独立写队列，创建共用 @create 队列。不同状态目录之间没有共享去重账本，请避免启动多个写服务。
 
 ```mermaid
 flowchart TD
@@ -65,7 +65,7 @@ flowchart TD
 
 ### [Codex](components/codex.md)
 
-只连接 `$CODEX_HOME/app-server-control/app-server-control.sock`。Unix 对端用户、PID、启动时刻、本次系统启动 ID 与原生 thread ID 形成绑定。分页取已驻留集合，与项目内交互线程求交。实测原版 TUI 的 source 可能是 vscode，需结合 originator=codex-tui。历史通过 thread/read，发言前再次验证驻留和 thread/resume 返回的身份。忙时追加带 expectedTurnId。新消息选模型前读取目标提供商的目录。普通操作使用短连接，手动订阅审批使用限时连接，关闭本客户端不会调用 daemon stop。存在原生状态在校验后变化的竞态。
+只连接 `$CODEX_HOME/app-server-control/app-server-control.sock`。Unix 对端用户、PID、启动时刻、本次系统启动 ID 与原生 thread ID 形成绑定。分页读取驻留 ID，按 ID 读取轻量元数据，排除非交互线程和没有标题及预览的空闲预加载线程。实测原版 TUI 的 source 可能是 vscode，需结合 originator=codex-tui。历史通过 thread/read，发言前再次验证驻留和 thread/resume 返回的身份。忙时追加带 expectedTurnId。新消息选模型前读取目标提供商的目录。普通操作使用短连接，手动订阅审批使用限时连接，关闭本客户端不会调用 daemon stop。存在原生状态在校验后变化的竞态。
 
 ### [Claude Code](components/claude.md)
 
@@ -81,7 +81,7 @@ flowchart TD
 
 ## 暂未交付的边界
 
-主机支持私有浏览器控制台、扫码与受限订阅，详见[双端组件](components/clients.md)。Android 支持主动开启后台待办提醒。暂无多用户建议区或持久事件回放。设备默认限一个会话，扩展权限见[工作区与用户决策](components/tasks.md)。原生来源未知、历史缺口、未认证版本或不支持的操作必须保守显示。未来要增加多项目、实时订阅、其他引擎或分享时，先阅读[修改影响表](impact.md)的扩展步骤。
+主机支持私有浏览器控制台、扫码与受限订阅，详见[双端组件](components/clients.md)。Android 支持主动开启后台待办提醒。暂无多用户建议区或持久事件回放。设备默认限一个会话，扩展权限见[工作区与用户决策](components/tasks.md)。原生来源未知、历史缺口、未认证版本或不支持的操作必须保守显示。未来要增加多机接入、其他引擎或分享时，先阅读[修改影响表](impact.md)的扩展步骤。
 
 ## 会话所有权与性能
 

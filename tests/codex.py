@@ -178,8 +178,9 @@ async def exercise(env, model, project, master, screen, tui):
     if INTERRUPT:
         await interrupt_original(env, model, project, master, screen, tui)
         return
-    async with Bridge(env, project, project.parent / "state") as b:
+    async with Bridge(env, project.parent, project.parent / "state") as b:
         key = await b.find("codex")
+        assert next(r for r in await b.call("list") if r["session"]==key)["project"]==str(project)
         assert (await b.call("control",key,"observe","--id","observe"))["state"]=="accepted"
         snap = await b.call("history", key)
         assert "PCFIRST" in str(snap)

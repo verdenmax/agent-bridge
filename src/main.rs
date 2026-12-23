@@ -52,12 +52,12 @@ enum Command {
     Actions,
     /// Submit one owner operation as JSON on standard input.
     Action,
-    /// Limit live control to this project. Account-wide history is a separate permission.
+    /// Discover interactive sessions across the computer. Project is a fallback for new tasks.
     Serve {
         /// Also print a private loopback link for the owner console.
         #[arg(long)]
         ui: bool,
-        #[arg(long)]
+        #[arg(long, default_value = ".")]
         project: PathBuf,
         #[arg(long, default_value = "agy")]
         agy: PathBuf,

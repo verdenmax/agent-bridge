@@ -193,8 +193,8 @@ fn allowed(name: &str) -> bool {
 }
 pub fn browse(root: &Path, op: &Op) -> Result<Value> {
     let (path, is_file) = match op {
-        Op::Files { folder } => (folder.as_deref().unwrap_or(""), false),
-        Op::ReadFile { path } => (path.as_str(), true),
+        Op::Files { folder, .. } => (folder.as_deref().unwrap_or(""), false),
+        Op::ReadFile { path, .. } => (path.as_str(), true),
         _ => bail!("UNSUPPORTED"),
     };
     ensure!(

@@ -18,13 +18,13 @@
 
 | 命令 | 参数 | 可用范围及语义 |
 |---|---|---|
-| `serve` | --project，--agy 和 --ui 可选 | 本机启动，精确工作目录，单状态目录独占锁 |
+| `serve` | --project，--agy 和 --ui 可选 | 本机启动，--project 为新任务回退目录，默认当前目录，单状态目录独占锁 |
 | `actions` | 无 | 本机发现与网页共用的动作及参数 |
 | `action` | 标准输入中的一个 JSON 对象 | 仅本机，走相同动作处理器，禁止 --to |
-| `catalog` | 无 | 查询工作区能力、项目默认设置和选项 |
-| `configure` | harness，可选 model、effort | 需工作区写权限，保存项目默认选项 |
-| `create` | id，harness、model、effort、fork 可选，或仅 id 和 resume | 需工作区写权限。fork 创建同项目分支，resume 接入或恢复原会话 |
-| `library` | project、query、sort、offset 可选 | 需工作区，按目录筛选，全量排序后每页 60 条。sort 支持 recent、oldest、title、project |
+| `catalog` | 无 | 返回 machine、projects、回退 project、有效默认值和引擎选项 |
+| `configure` | harness，可选 model、effort | 需工作区写权限，保存当前授权范围的默认选项 |
+| `create` | id，project、harness、model、effort、fork 可选，或仅 id 和 resume | 需工作区写权限。fork 创建同项目分支，resume 接入或恢复原会话 |
+| `library` | project、query、sort、offset、parent 可选 | 需工作区，按目录筛选，全量排序后每页 60 条。sort 支持 recent、oldest、title、project |
 | `transcript` | session，before 可选 | 需工作区，历史记录向前翻页，before 取上次返回值 |
 | `tool-detail` | session、call，offset、before、raw 可选 | 需工作区。JSON op 为 tool_detail。分页需保持相同的 before 和 revision |
 | `scope` | peer，workspace、decide、files 开关 | 本机替换已配对设备的附加权限，未传的开关关闭 |
@@ -40,8 +40,8 @@
 | `alerts` | 可选 --since | 写与审批权限，按授权汇总待处理项，仅返回会话、请求和类型，最长等待 12 秒 |
 | `stream` | session，可选 --since | 已授权写入的 Codex 会话，返回临时增量视图和引擎报告的审批方式。命令和补丁输出另需工作区权限 |
 | `upload` | session、name、data，可选 token、offset、finish | 写权限。按偏移追加 Base64 块，完成后取得只读的附件引用 |
-| `files` | 可选 folder | 机主或另授 files 的工作区设备。当前项目的目录列表 |
-| `read-file` | path | 同 files，JSON 名 read_file，返回受限的文本或图片预览 |
+| `files` | 可选 project、folder | 机主或另授 files 的工作区设备。当前项目的目录列表 |
+| `read-file` | path，可选 project | 同 files，JSON 名 read_file，返回受限的文本或图片预览 |
 | `watch` | session，可选 --since 和 --settled（排除另行订阅的临时文本） | 和 history 同一权限。首次返回 cursor 与 snapshot，变化时返回整份最新视图，无变化约三秒只返回 cursor |
 | `send` | session，text，id，可选 model、effort、reviewer、attachments | 受支持的写设备。Codex 新轮或 Claude 协作消息，ACP 使用受管会话 |
 | `steer` | session，turn，text，id，可选 attachments | 受支持的写设备。只向 Codex 指定的活动轮追问 |
@@ -53,7 +53,7 @@
 | `cancel` | session | 仅本机请求取消受管 ACP 当前轮，最终结果看 history |
 | `close` | session | 仅本机关闭空闲或失联的受管会话 |
 | `address` | 无 | 本机输出 Iroh 地址对象。可用 CLI 全局 --qr 渲染 |
-| `grant` | peer，session，write，interrupt，seconds，workspace，decide，files，persistent | 本机绑定公钥到一个目标。显式 workspace=true 可省略 session，授权仅绑定当前工作区，无法降为未指定的单会话。CLI 默认只读 3600 秒，定时范围 1 至 86400 秒。显式 --persistent 时持续到机主撤销 |
+| `grant` | peer，session、--project 或 --machine 三选一，可选 write、interrupt、seconds、decide、files、persistent | 仅本机。兼容旧 --workspace，禁止把已有设备自动升级为整机 |
 | `revoke` | peer | 本机使指定设备当前授权失效 |
 | `shutdown` | 无 | 仅本机关闭服务，原终端保留，受管子进程随服务退出 |
 
@@ -89,3 +89,5 @@ watch 校验 since 为 64 位十六进制串。对完整 history 计算摘要，
 `actions` 是当前可显示动作。`claude_join` 只在本机列表标记后台候选项，加入时检查客户端版本和实时任务。普通前台返回 NOT_BACKGROUND，失效返回 STALE_BINDING。无对应网络 op。`send_peer` 使用 send 操作且不能指定 model。`send_with_model` 需要在 send 中带 model。`models` 仅表示可以读取目录。`steer` 和 `interrupt` 使用 history.active_turn。后者仅表示停止本轮，不关闭进程。Codex 请求受理后核对 last_turn.id 与 last_turn.status=interrupted。ACP 提交后看 stop_reason。较新的轮次可能覆盖最新状态，不能把后续轮次的结束当作旧轮次的证据。最终决定以派发时权限和目标状态为准。
 
 历史事件的 kind 为 text 或 tool。单会话授权只含工具摘要。有 workspace 时可用 tool_detail 读取完整工具对象。决策由独立的 pending、resolve 和 decide 权限控制。列表的 pending_count 仅向有权决策的一端展示。Claude 的 peer 事件含用于对账的 marker。当前 revision 只反映 events、active_turn 和 partial，Codex 另查 last_turn，Claude 另查 last_model 和 active_turn，读取 ACP 时还要比较 stop_reason、offline。不要用 revision 充当授权凭据或连续游标。
+
+同一 action 可用 JSON 参数 project 指定规范绝对目录，resume 从日志取得目录，禁止与 project 混传。pair_confirm 对项目或整机要求 workspace=true，并传 project 或 machine=true。单个任务仍按票据确认。library(parent=thread_ref) 只返回同项目的直接子 Agent。时间字段 updated 为毫秒，事件 timestamp 保留原生 ISO 时间或 Unix 时间，time_source 区分 native、turn 和 received，缺失不填。
