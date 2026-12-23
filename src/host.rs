@@ -23,6 +23,11 @@ struct Job {
     access: Access,
     reply: oneshot::Sender<Result<Value>>,
 }
+struct Route {
+    cfg: Config,
+    thread_ref: Option<String>,
+    writer: Option<String>,
+}
 pub struct Host {
     pub db: Store,
     cfg: Config,
@@ -30,7 +35,7 @@ pub struct Host {
     managed: Mutex<HashMap<String, Managed>>,
     library: Library,
     // Immutable project binding per discovered session. Engine adapters revalidate cwd on use.
-    routes: std::sync::RwLock<HashMap<String, Config>>,
+    routes: std::sync::RwLock<HashMap<String, Route>>,
     decisions: Decisions,
     observers: codex::Observers,
     uploads: files::Uploads,
@@ -54,7 +59,7 @@ impl Host {
             .read()
             .unwrap()
             .get(key)
-            .unwrap_or(&self.cfg)
+            .map_or(&self.cfg, |route| &route.cfg)
             .clone()
     }
     fn base_config(&self, a: &Access) -> Config {
@@ -82,20 +87,18 @@ impl Host {
             || (a.workspace
                 && (key == "@create"
                     || key.starts_with("log-")
-                    || self
-                        .routes
-                        .read()
-                        .unwrap()
-                        .get(key)
-                        .is_some_and(|c| c.project == a.project().unwrap_or(&self.cfg.project))))
+                    || self.routes.read().unwrap().get(key).is_some_and(|r| {
+                        r.cfg.project == a.project().unwrap_or(&self.cfg.project)
+                    })))
     }
-    fn remember(&self, key: &str, cfg: &Config) -> Result<()> {
+    fn remember(&self, info: &Info, cfg: &Config) -> Result<()> {
         let mut routes = self.routes.write().unwrap();
-        ensure!(
-            routes.get(key).is_none_or(|c| c.project == cfg.project),
-            "STALE_BINDING"
-        );
-        routes.insert(key.into(), cfg.clone());
+        let route = routes.entry(info.session.clone()).or_insert_with(|| Route {
+            cfg: cfg.clone(),
+            thread_ref: info.thread_ref.clone(),
+            writer: None,
+        });
+        ensure!(route.cfg.project == cfg.project, "STALE_BINDING");
         Ok(())
     }
     fn row(&self, mut item: Info, a: &Access) -> Value {
@@ -125,7 +128,7 @@ impl Host {
                 return false;
             };
             self.remember(
-                &r.session,
+                r,
                 &Config {
                     project,
                     ..self.cfg.clone()
@@ -215,7 +218,7 @@ impl Host {
                     .read()
                     .unwrap()
                     .values()
-                    .map(|c| c.project.clone()),
+                    .map(|r| r.cfg.project.clone()),
             );
         }
         let acp = self.acp_models(a).await;
@@ -229,6 +232,25 @@ impl Host {
             "harnesses":harnesses}),
         )
     }
+    async fn managed_thread(&self, reference: &str) -> Option<Info> {
+        // New tasks learn their native ID on the first turn. Read the current
+        // binding without holding the pool lock while waiting for task state.
+        let tasks: Vec<_> = self
+            .managed
+            .lock()
+            .await
+            .values()
+            .filter(|m| matches!(m, Managed::Cli(_)))
+            .cloned()
+            .collect();
+        for task in tasks {
+            let info = task.info().await;
+            if info.thread_ref.as_deref() == Some(reference) {
+                return Some(info);
+            }
+        }
+        None
+    }
     async fn attach(&self, a: &Access, key: &str) -> Result<Value> {
         let prior = self
             .library
@@ -236,30 +258,25 @@ impl Host {
             .await?;
         let cfg = prior.cfg.clone();
         let accepted = |key: String| json!({"state":"accepted","detail":key});
-        if let Some(live) = task::attached(&cfg, prior.engine, &prior.native).await? {
-            self.remember(&live.session, &cfg)?;
+        let live = task::attached(&cfg, prior.engine, &prior.native).await?;
+        let reference = binding("ref", prior.engine, &prior.native);
+        let managed = self.managed_thread(&reference).await;
+        if let Some(live) = live {
+            ensure!(managed.is_none_or(|m| m.state != "active"), "BUSY");
+            self.remember(&live, &cfg)?;
             return Ok(accepted(live.session));
         }
         // All creates share the existing @create writer queue. Reopening returns the same binding.
-        let reference = binding("ref", prior.engine, &prior.native);
-        let mut pool = self.managed.lock().await;
-        for item in pool.values() {
-            let info = item.info().await;
-            if info.thread_ref.as_ref() == Some(&reference) {
-                ensure!(
-                    self.config_for(&info.session).project == cfg.project
-                        && self.in_scope(a, &info.session),
-                    "DENIED"
-                );
-                return Ok(accepted(info.session));
-            }
+        if let Some(info) = managed {
+            ensure!(
+                self.config_for(&info.session).project == cfg.project
+                    && self.in_scope(a, &info.session),
+                "DENIED"
+            );
+            return Ok(accepted(info.session));
         }
-        ensure!(pool.len() < 32, "BUSY");
         let task = Managed::Cli(Task::resume(prior, self.decisions.clone()).await?);
-        let id = task.info().await.session;
-        self.remember(&id, &cfg)?;
-        pool.insert(id.clone(), task);
-        Ok(accepted(id))
+        Ok(accepted(self.register(&cfg, task).await?.session))
     }
     async fn create(&self, a: &Access, op: &Op, project: Option<&str>) -> Result<Value> {
         let cfg = self.select_project(a, project)?;
@@ -292,7 +309,7 @@ impl Host {
         let info = managed.info().await;
         let mut pool = self.managed.lock().await;
         ensure!(pool.len() < 32, "BUSY");
-        self.remember(&info.session, cfg)?;
+        self.remember(&info, cfg)?;
         pool.insert(info.session.clone(), managed);
         Ok(info)
     }
@@ -595,30 +612,68 @@ impl Host {
         }
         Ok(Some(row))
     }
-    async fn submit(self: &Arc<Self>, access: Access, op: Op) -> Result<Value> {
-        // Owner lifecycle operations share the writers, but do not have replay keys.
-        let session = match &op {
+    // A terminal may open the native thread of a managed task. Share its
+    // writer without substituting the target in the grant, ledger or RPC.
+    async fn writer(&self, access: &Access, op: &Op) -> Result<String> {
+        let session = match op {
             Op::New { .. } => "@create",
             _ => op.target().context("BAD_SESSION")?,
+        };
+        if !session.starts_with("codex-") && !session.starts_with("claude-") {
+            return Ok(session.into());
         }
-        .to_owned();
+        let reference = || {
+            self.routes
+                .read()
+                .unwrap()
+                .get(session)
+                .and_then(|r| r.thread_ref.clone())
+        };
+        let id = if let Some(id) = reference() {
+            id
+        } else {
+            // A persistent grant can be used before the first list after restart.
+            if !self
+                .managed
+                .lock()
+                .await
+                .values()
+                .any(|m| matches!(m, Managed::Cli(_)))
+            {
+                return Ok(session.into());
+            }
+            self.list(access).await?;
+            reference().context("STALE_BINDING")?
+        };
+        let owner = self.managed_thread(&id).await;
+        let mut routes = self.routes.write().unwrap();
+        let route = routes.get_mut(session).context("STALE_BINDING")?;
+        // Closing the idle managed handle must not split an existing live queue.
+        if let Some(owner) = owner {
+            route.writer = Some(owner.session);
+        }
+        Ok(route.writer.as_deref().unwrap_or(session).into())
+    }
+    async fn submit(self: &Arc<Self>, access: Access, op: Op) -> Result<Value> {
         if let Some(id) = op.command_id()
             && let Some(row) = self.lookup(&access, id, Some(&op)).await?
         {
             return Ok(row);
         }
+        let session = self.writer(&access, &op).await?;
         let (reply, rx) = oneshot::channel();
         {
             let mut queues = self.queues.lock().await;
             queues.retain(|_, s| !s.is_closed());
             ensure!(queues.len() < 256 || queues.contains_key(&session), "BUSY");
-            let tx = queues.entry(session).or_insert_with(|| {
+            let tx = queues.entry(session).or_insert_with_key(|writer| {
+                let writer = writer.clone();
                 let (tx, mut rx) = mpsc::channel::<Job>(32);
                 let host = Arc::downgrade(self);
                 tokio::spawn(async move {
                     while let Ok(Some(job)) = timeout(Duration::from_secs(120), rx.recv()).await {
                         let Some(host) = host.upgrade() else { break };
-                        let result = host.write(&job.access, &job.op).await;
+                        let result = host.write(&job.access, &job.op, &writer).await;
                         let _ = job.reply.send(result);
                     }
                 });
@@ -629,7 +684,7 @@ impl Host {
         }
         rx.await?
     }
-    async fn write(&self, a: &Access, op: &Op) -> Result<Value> {
+    async fn write(&self, a: &Access, op: &Op, writer: &str) -> Result<Value> {
         if let Some(key) = op.target() {
             ensure!(self.in_scope(a, key), "DENIED");
         }
@@ -658,10 +713,15 @@ impl Host {
         }
         if let Op::Close { session } = op {
             ensure!(a.peer == LOCAL, "DENIED");
-            let mut pool = self.managed.lock().await;
-            let m = pool.get(session).context("NOT_MANAGED")?;
+            let m = self
+                .managed
+                .lock()
+                .await
+                .get(session)
+                .cloned()
+                .context("NOT_MANAGED")?;
             ensure!(m.info().await.state != "active", "BUSY");
-            pool.remove(session);
+            self.managed.lock().await.remove(session);
             self.routes.write().unwrap().remove(session);
             return Ok(json!({"closed":true}));
         }
@@ -697,6 +757,12 @@ impl Host {
                 }
                 if let Op::Create { project, .. } = op {
                     return self.create(a, op, project.as_deref()).await;
+                }
+                if op.target() != Some(writer) && !matches!(op, Op::Resolve { .. }) {
+                    let owner = self.managed.lock().await.get(writer).cloned();
+                    if let Some(owner) = owner {
+                        ensure!(owner.info().await.state != "active", "BUSY");
+                    }
                 }
                 if !op.attachments().is_empty() {
                     let prepared = self.uploads.prepare(a, op).await?;
