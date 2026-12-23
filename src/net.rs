@@ -16,7 +16,7 @@ use tokio::{
     sync::Semaphore,
     time::{Duration, timeout},
 };
-const ALPN: &[u8] = b"agent-bridge/1";
+pub(crate) const ALPN: &[u8] = b"agent-bridge/1";
 pub fn secret(dir: &Path) -> Result<SecretKey> {
     let p = dir.join("endpoint.key");
     if !p.exists() {

@@ -1,0 +1,131 @@
+//! Guide: docs/components/relay.md
+"use strict";
+const relayUI=(()=>{
+  const GiB=2**30;
+  const status={pending:"待兑换",expired:"已到期",active:"有效",paused:"已暂停",exhausted:"转发额度用尽",revoked:"已撤销"};
+  const date=t=>new Date(t*1000).toLocaleString();
+  const amount=n=>n===0?"0":n<1024**2?Math.ceil(n/1024)+" KiB":n<GiB?(n/1024**2).toFixed(1)+" MiB":+(n/GiB).toFixed(2)+" GiB";
+  const plan=m=>amount(m.bytes)+" · "+m.bps/1e6+" Mbit/s · 最多 "+m.phones+" 台手机";
+  const manage=(op,data={})=>rpc("relay_manage",{request:{op,...data}});
+  const active=node=>node.isConnected&&$("modal").open;
+  function summary(m){
+    const node=el("div",null,"relaySummary");
+    const meter=el("progress");
+    meter.max=m.bytes;meter.value=m.used;meter.setAttribute("aria-label","已用转发流量");
+    node.append(el("b",status[m.state]),el("p",m.until?"有效至 "+date(m.until):"请在 "+date(m.redeem_by)+" 前兑换"),
+      meter,el("p","已用 "+amount(m.used)+" / "+amount(m.bytes)+" · "+m.count+" / "+m.phones+" 台手机"));
+    if(m.used>=m.bytes*.8)node.append(el("p",m.used>=m.bytes?"转发已暂停，可用的直连仍可继续。":"已使用至少 80% 的转发额度。","problem"));
+    return node;
+  }
+  function usage(container){
+    const row=el("div");
+    container.append(row);
+    rpc("relay_usage").then(m=>row.append(summary(m))).catch(e=>row.append(el("p",e.message==="DENIED"?"中继资格无效，请联系管理员。":failure(e))));
+  }
+  function page(title,back,...nodes){modal(title,...nodes);parentPage(back);}
+  function confirm(title,message,run,back,danger=false){
+    const yes=button(title,danger?"border danger wide":"primary wide",async()=>{
+      const result=await run();
+      if(active(yes))await result?.();
+    });
+    page(title,back,el("p",message),yes);
+  }
+  async function settings(){
+    const panel=el("div",null,"relayPanel");
+    page("网络与中继",()=>$("settings").click(),panel);
+    try{
+      const info=await rpc("relay_info");
+      if(!active(panel))return;
+      if(info.owner)panel.append(button("中继管理","primary wide",()=>members()));
+      if(info.joined){
+        panel.append(el("p","已加入 · "+info.address));
+        usage(panel);
+        panel.append(button("配对手机","quiet wide",()=>startPairing(true)),
+          button("断开自建中继","quiet danger wide",()=>confirm("断开自建中继","这台电脑将停止使用此中继。保留手机授权和原有配对，其他成员不受影响。",async()=>{
+            await rpc("relay_leave");await refreshMode();return settings;
+          },settings,true)));
+      }else if(!info.owner){
+        const code=el("textarea");
+        code.placeholder="粘贴邀请码";code.rows=3;code.autocomplete="off";code.spellcheck=false;
+        panel.append(el("p","仅使用可信来源提供的邀请码。手机仍需单独扫码并由你确认权限。"),code,
+          button("查看邀请","primary wide",async()=>{
+            const value=code.value.trim(),m=await rpc("relay_preview",{code:value});
+            if(!active(panel))return;
+            const message="服务地址 "+m.address+"。"+(m.owner?"将以管理员身份管理此服务。":
+              plan(m)+"。"+(m.until?"有效至 "+date(m.until):"兑换后有效 "+m.duration/86400+" 天，兑换截止 "+date(m.redeem_by))+"。");
+            confirm(m.owner?"启用中继管理":"加入中继",message,async()=>{
+              await rpc("relay_join",{code:value});await refreshMode();return m.owner?()=>members():settings;
+            },settings);
+          }));
+      }
+    }catch(e){if(active(panel))panel.textContent=failure(e);}
+  }
+  async function members(after){
+    const list=el("div",null,"relayPanel");
+    page("中继管理",settings,button("创建邀请","primary wide",()=>form()),list);
+    try{
+      const data=await manage("overview",{after});
+      if(!active(list))return;
+      list.append(el("p","服务器已计入及预留 "+amount(data.held)+" / "+amount(data.max)));
+      if(!data.members.length)list.append(el("p","暂无成员。邀请只允许朋友使用中继，不能访问你的电脑。"));
+      for(const m of data.members){
+        const b=button("","relayMember",()=>detail(m));
+        b.append(el("strong",m.label),summary(m));list.append(b);
+      }
+      if(data.next)list.append(button("下一页","quiet wide",()=>members(data.next)));
+      if(after)list.append(button("回到首页","quiet wide",()=>members()));
+    }catch(e){if(active(list))list.textContent=failure(e);}
+  }
+  function showCode(result){
+    const code=el("textarea");
+    code.value=result.code;code.rows=3;code.readOnly=true;code.setAttribute("aria-label","邀请码");
+    const copy=button("复制邀请码","primary wide",async()=>{
+      await navigator.clipboard.writeText(result.code);copy.textContent="已复制";
+    });
+    page("邀请已创建",()=>members(),el("p","邀请码仅显示一次。请私下发送给朋友，在对方电脑的「网络与中继」中兑换。"),code,copy);
+  }
+  function form(m,op="invite"){
+    const box=el("div",null,"relayPanel"),inputs={};
+    function input(key,title,value,max,step=1){
+      const f=el("input");
+      f.required=true;f.value=value;f.name=key;
+      if(max){f.type="number";f.step=step;f.min=step;f.max=max;}
+      else{f.placeholder="例如 小林";f.maxLength=32;}
+      inputs[key]=f;box.append(field(title,f));
+    }
+    if(!m){input("label","备注","");input("redeem_days","兑换期限（天）",7,365);}
+    if(!m||op==="extend")input("days",m?"续期（天）":"使用期限（天）",30,3650);
+    if(!m||op==="add")input("bytes",m?"增加流量（GiB）":"总流量（GiB）",20,100000,.25);
+    if(!m||op==="limits"){input("bps","双向限速（Mbit/s）",m?m.bps/1e6:5,10000,.1);input("phones","手机上限",m?.phones||3,16);}
+    const title=({invite:"创建邀请码",add:"增加流量",extend:"续期",limits:"调整限制"})[op];
+    const save=button(title,"primary wide",async()=>{
+      const data=m?{id:m.id}:{};
+      for(const [key,f] of Object.entries(inputs)){
+        if(!f.reportValidity()||!f.value.trim()){f.focus();return;}
+        data[key]=key==="label"?f.value.trim():Math.round(Number(f.value)*(key==="bytes"?GiB:key==="bps"?1e6:1));
+      }
+      const result=await manage(op,data);
+      if(active(box))return m?members():showCode(result);
+    });
+    page(m?m.label:title,m?()=>detail(m):()=>members(),box,save);
+  }
+  function detail(m){
+    const options=el("div",null,"relayPanel");
+    const command=(op,title,description,danger=false)=>button(title,danger?"border danger wide":"quiet wide",()=>{
+      confirm(title,m.label+" · "+description,async()=>{
+        const result=await manage(op,{id:m.id});
+        return op==="replace"?()=>showCode(result):()=>members();
+      },()=>detail(m),danger);
+    });
+    if(!m.until||m.state==="pending")options.append(command("void","作废邀请","该邀请码将无法兑换。",true));
+    else{
+      options.append(button("增加流量","quiet wide",()=>form(m,"add")),button("续期","quiet wide",()=>form(m,"extend")),
+        button("调整限制","quiet wide",()=>form(m,"limits")),
+        m.state==="paused"?command("resume","恢复中继","重新允许限额内的连接。"):command("suspend","暂停中继","关闭该成员的中继连接，之后可以恢复。"));
+      if(m.state==="active")options.append(command("replace","更换电脑","旧电脑和手机的中继路线将停用。生成一次性换机码，保留余额和到期日。",true));
+      options.append(command("revoke","撤销成员","该成员的全部中继连接将关闭。已建立的直连和电脑任务可继续。",true));
+    }
+    page(m.label,()=>members(),summary(m),el("p",plan(m)),options);
+  }
+  return {settings,usage};
+})();

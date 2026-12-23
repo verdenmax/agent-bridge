@@ -210,6 +210,26 @@ fn connection_path(
 }
 
 fn target_address(target: &Value) -> Result<(EndpointAddr, Option<SocketAddrV4>)> {
+    if target["v"] == 3 {
+        let profile: bridge_relay_client::Profile =
+            serde_json::from_value(target["service"].clone()).context("BAD_TICKET")?;
+        let addr: EndpointAddr =
+            serde_json::from_value(target["to"].clone()).context("BAD_TICKET")?;
+        ensure!(
+            target["relay"] == false
+                && target.get("rendezvous").is_none()
+                && target.get("fallback").is_none()
+                && addr.addrs.len() <= 5
+                && addr.addrs.iter().all(|a| a.is_ip())
+                && addr.ip_addrs().all(|a| a.port() != 0
+                    && match a {
+                        SocketAddr::V4(s) => s.ip().is_private(),
+                        SocketAddr::V6(s) => s.ip().octets()[0] & 0xe0 == 0x20,
+                    }),
+            "BAD_TICKET"
+        );
+        return Ok((addr.with_relay_url(profile.url()?), None));
+    }
     let strict = target["v"] == 2;
     ensure!(target["v"] == 1 || strict, "BAD_TICKET");
     let addr: EndpointAddr = serde_json::from_value(target["to"].clone()).context("BAD_TICKET")?;
@@ -261,7 +281,23 @@ async fn call(key: SecretKey, raw: &[u8]) -> Result<Value> {
     ensure!(req["action"] == "rpc", "BAD_FRAME");
     let target = &req["target"];
     let (addr, server) = target_address(target)?;
-    let body = &req["body"];
+    let mut clean = req["body"].clone();
+    if target["v"] == 3 {
+        let relay: bridge_relay_client::Profile =
+            serde_json::from_value(target["service"].clone()).context("BAD_TICKET")?;
+        if clean["op"] == "pair_claim" {
+            let token = clean
+                .as_object_mut()
+                .and_then(|m| m.remove("entry"))
+                .context("BAD_TICKET")?;
+            relay
+                .request(&key, json!({"op":"claim","host":addr.id,"token":token}))
+                .await?;
+        } else if clean["op"] == "relay_usage" {
+            return Ok(json!({"ok":true,"data":relay.request(&key,json!({"op":"usage"})).await?}));
+        }
+    }
+    let body = &clean;
     ensure!(
         matches!(
             body["op"].as_str(),
@@ -317,7 +353,8 @@ fn process(seed: &[u8], raw: &[u8]) -> String {
         .unwrap_or_else(|e| {
             let message = e.to_string();
             let code = match message.as_str() {
-                "BAD_TICKET" | "BAD_FRAME" | "DENIED" | "DIRECT_FAILED" => message.as_str(),
+                "RELAY_OFFLINE" | "DEVICE_LIMIT" | "ALREADY_JOINED" | "CLAIMED" | "BAD_TICKET"
+                | "BAD_FRAME" | "DENIED" | "DIRECT_FAILED" => message.as_str(),
                 _ => "OFFLINE",
             };
             json!({"ok":false,"error":code})

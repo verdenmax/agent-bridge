@@ -1,0 +1,167 @@
+"""Two isolated installations, real pinned WebSockets, Iroh and the native phone ABI."""
+import asyncio
+import json
+import io
+import shutil
+from PIL import Image
+from playwright.async_api import async_playwright, expect
+import zxingcpp
+import os
+import socket
+import tempfile
+from contextlib import AsyncExitStack
+from pathlib import Path
+
+from bridge import Bridge, fixture_path, stop_child
+from clients import Phone, decode
+
+SERVER = Path(os.environ.get("RELAY_BIN", "relay/target/debug/bridge-relay")).resolve()
+
+
+async def action(host, op, error=None, **fields):
+    return await host.call("action", stdin=json.dumps(dict(op=op, **fields)).encode(), error=error)
+
+
+async def pair(host, *, legacy=False):
+    phone = Phone()
+    qr = decode(await action(host, "pair_start", workspace=True))
+    assert qr["v"] == (1 if legacy else 3) and not qr["relay"]
+    token = qr.pop("token")
+    extra = {}
+    if not legacy:
+        # Initial contact must traverse the relay even when the test runs on one machine.
+        qr["to"]["addrs"] = []
+        extra["entry"] = qr.pop("entry")
+    phone.target = qr
+    claim = await phone.call("pair_claim", token=token, **extra)
+    check = await action(host, "pair_check", token=token)
+    assert check["code"] == claim["code"]
+    result = await action(host, "pair_confirm", token=token, peer=check["peer"],
+                          workspace=True, write=False, interrupt=False, seconds=300)
+    assert legacy or result["relay_synced"]
+    assert (await phone.call("pair_poll", token=token))["approved"]
+    assert await phone.call("list") == []
+    return phone
+
+
+async def screens(admin, guest):
+    # Follow the actual operator -> desktop -> camera path. Only OS integration is substituted.
+    async with async_playwright() as pw:
+        browser = await pw.chromium.launch(executable_path=shutil.which("chromium") or shutil.which("google-chrome"))
+        async def page(host):
+            url = (await host.daemon.stderr.readline()).decode().split()[1]
+            view = await browser.new_page()
+            view.set_default_timeout(14000)
+            await view.goto(url)
+            await view.locator("#settings").click()
+            await view.get_by_text("网络与中继", exact=True).click()
+            return view, url.split("#")[0]
+        pc, _ = await page(admin)
+        await pc.get_by_text("中继管理", exact=True).click()
+        await pc.get_by_text("创建邀请", exact=True).click()
+        await pc.locator("input[name=label]").fill("Example")
+        await pc.get_by_role("button", name="创建邀请码").click()
+        code = await pc.get_by_label("邀请码", exact=True).input_value()
+        other, url = await page(guest)
+        await other.get_by_placeholder("粘贴邀请码").fill(code)
+        await other.get_by_text("查看邀请", exact=True).click()
+        await other.get_by_role("button", name="加入中继").click()
+        await other.locator("#dialogBody").get_by_text("配对手机", exact=True).click()
+        qr = await other.locator("canvas").screenshot()
+        barcode = zxingcpp.read_barcode(Image.open(io.BytesIO(qr)))
+        assert barcode
+        app = await browser.new_page(viewport={"width":390,"height":844})
+        app.set_default_timeout(14000)
+        phone = Phone()
+        saved = {}
+        async def native(raw):
+            req = json.loads(raw)
+            op = req["action"]
+            if op == "scan":
+                return {"ok": True, "data": barcode.text}
+            if op == "save":
+                saved.update(req["target"])
+            if op in ("save","load","notifications","noticeTarget"):
+                return {"ok": True, "data": None}
+            return await asyncio.to_thread(phone.native, req)
+        await app.expose_function("osTransport", native)
+        await app.add_init_script("""window.BridgeNative={post:async s=>
+            window.bridgeResult(JSON.parse(s).id,await window.osTransport(s))}""")
+        await app.goto(url)
+        await app.locator("#scan").click()
+        await other.get_by_text("确认连接", exact=True).click()
+        await expect(app.locator("#shell")).to_be_visible()
+        target = saved["entries"][0]["target"]
+        assert set(target) == {"v","to","service","relay"} and target["v"] == 3
+        await app.evaluate("phone.settings()")
+        await expect(app.locator(".relaySummary")).to_contain_text("有效")
+        await pc.locator("#dialogBack").click()
+        await pc.get_by_text("Example", exact=True).click()
+        await pc.get_by_text("撤销成员", exact=True).click()
+        await pc.get_by_role("button",name="撤销成员").click()
+        await expect(pc.get_by_text("创建邀请",exact=True)).to_be_visible()
+        await expect(pc.get_by_text("Example",exact=True)).to_have_count(0)
+        await browser.close()
+        print("PASS RELAY02")
+
+
+async def test(root):
+    env = dict(HOME=str(root), PATH=fixture_path(root), TMPDIR=str(root), USER="lab")
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        addr = "127.0.0.1:" + str(listener.getsockname()[1])
+    async with AsyncExitStack() as stack:
+        async def desktop(name):
+            return await stack.enter_async_context(Bridge(env, root, root/name, ("--network", "direct"), ("--ui",)))
+        owner, a, b = [await desktop(s) for s in ("owner", "a", "b")]
+        args = (SERVER, "--state", root/"relay")
+        async def setup(*cmd):
+            p = await asyncio.create_subprocess_exec(*args, *cmd, env=env, stdout=asyncio.subprocess.PIPE)
+            result, _ = await p.communicate()
+            assert p.returncode == 0
+            return result.decode().strip()
+        await setup("init", "--owner", await owner.call("identity"), "--public", addr)
+        profile = await setup("profile")
+        server = await asyncio.create_subprocess_exec(*args, "serve", "--bind", addr,
+                "--budget", str(1 << 29), "--bps", "20000000", env=env, stderr=asyncio.subprocess.PIPE)
+        stack.push_async_callback(stop_child, server)
+        ready = await asyncio.wait_for(server.stderr.readline(), 10)
+        assert b"ready" in ready, ready
+        await action(owner, "relay_join", code=profile)
+        await action(a, "relay_join", code=profile, error="DENIED")
+        async def manage(op, **fields):
+            return await action(owner, "relay_manage", request=dict(op=op, **fields))
+
+        async def invite(name):
+            return await manage("invite", label=name, bytes=1<<24, bps=5000000, days=10, redeem_days=1, phones=2)
+        existing = await pair(a, legacy=True)
+        one, two = await invite("one"), await invite("two")
+        for host, offer in ((a, one), (b, two)):
+            preview = await action(host, "relay_preview", code=offer["code"])
+            assert preview["state"] == "pending"
+            assert (await action(host, "relay_join", code=offer["code"]))["id"] == offer["id"]
+        await action(b, "relay_join", code=one["code"], error="BAD_INVITE")
+        await action(a, "relay_manage", request=dict(op="overview"), error="DENIED")
+        assert await existing.call("list") == []
+        phone_a, phone_b = await pair(a), await pair(b)
+        rows = (await manage("overview"))["members"]
+        assert len(rows) == 2 and all(m["count"] == 1 and m["used"] > 0 for m in rows)
+        assert "token" not in str(rows) and "digest" not in str(rows)
+        await manage("revoke", id=one["id"])
+        await action(a, "relay_usage", error="DENIED")
+        assert await existing.call("list") == []
+        assert (await phone_b.call("relay_usage"))["id"] == two["id"]
+        assert await phone_b.call("list") == []
+        await action(b, "revoke", peer=phone_b.native({"action":"identity"})["data"])
+        await phone_b.call("relay_usage", error="DENIED")
+        assert phone_a.target["to"]["id"] != phone_b.target["to"]["id"]
+        await screens(owner, await desktop("ui"))
+        server.terminate()
+        assert await asyncio.wait_for(server.wait(), 8) == 0
+        assert await existing.call("list") == []
+        print("PASS RELAY01")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as folder:
+        asyncio.run(test(Path(folder)))

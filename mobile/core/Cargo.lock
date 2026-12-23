@@ -176,9 +176,24 @@ name = "bridge-mobile"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bridge-relay-client",
  "iroh",
  "jni 0.22.5",
  "rustls-platform-verifier",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "bridge-relay-client"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "futures-util",
+ "iroh",
+ "iroh-relay",
+ "serde",
  "serde_json",
  "tokio",
 ]

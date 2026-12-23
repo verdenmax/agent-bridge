@@ -1,0 +1,211 @@
+//! Guide: docs/components/relay.md
+//! Owner-side control. This module is never reachable via a remote engine RPC.
+use crate::{desk::Pairing, host::Host, net, platform};
+use anyhow::{Context, Result, bail, ensure};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
+use bridge_relay_client::Profile;
+use iroh::{Endpoint, EndpointAddr, SecretKey};
+use serde_json::{Value, json};
+use std::{
+    io::Write,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+use tokio::{sync::Mutex, task::AbortHandle};
+
+struct Joined {
+    profile: Profile,
+    ep: Endpoint,
+    listener: AbortHandle,
+}
+impl Drop for Joined {
+    fn drop(&mut self) {
+        self.listener.abort();
+    }
+}
+pub struct Relay {
+    dir: PathBuf,
+    key: SecretKey,
+    member: Mutex<Option<Joined>>,
+    admin: Mutex<Option<Profile>>,
+    host: Arc<Host>,
+    pairing: Pairing,
+}
+fn read(dir: &Path, name: &str) -> Result<Option<Profile>> {
+    let path = dir.join(name);
+    if !path.try_exists()? {
+        return Ok(None);
+    }
+    Ok(Some(serde_json::from_reader(platform::private_key(
+        &path,
+    )?)?))
+}
+const ADMIN: &str = "relay-owner.json";
+const MEMBER: &str = "relay-host.json";
+impl Relay {
+    pub async fn open(
+        dir: &Path,
+        ep: &Endpoint,
+        host: Arc<Host>,
+        pairing: Pairing,
+    ) -> Result<Self> {
+        let this = Self {
+            dir: dir.to_owned(),
+            key: ep.secret_key().clone(),
+            member: Mutex::new(None),
+            admin: Mutex::new(read(dir, ADMIN)?),
+            host,
+            pairing,
+        };
+        if let Some(profile) = read(dir, MEMBER)? {
+            *this.member.lock().await = Some(this.start(profile).await?);
+        }
+        Ok(this)
+    }
+    fn save(&self, name: &str, p: &Profile) -> Result<()> {
+        let path = self.dir.join(name);
+        let tmp = self.dir.join(format!("{}.tmp", uuid::Uuid::new_v4()));
+        let mut f = platform::state_file(&tmp, true)?;
+        f.write_all(&serde_json::to_vec(p)?)?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(tmp, path)?;
+        Ok(())
+    }
+    async fn start(&self, profile: Profile) -> Result<Joined> {
+        let ep = profile
+            .endpoint(self.key.clone(), vec![net::ALPN.to_vec()])
+            .await?;
+        let listener = tokio::spawn(net::listen(
+            ep.clone(),
+            self.host.clone(),
+            self.pairing.clone(),
+            None,
+        ))
+        .abort_handle();
+        Ok(Joined {
+            profile,
+            ep,
+            listener,
+        })
+    }
+    pub async fn joined(&self) -> bool {
+        self.member.lock().await.is_some()
+    }
+    pub async fn action(&self, v: &Value) -> Result<Value> {
+        match v["op"].as_str() {
+            Some("relay_info") => {
+                let member = self.member.lock().await;
+                Ok(
+                    json!({"owner":self.admin.lock().await.is_some(),"joined":member.is_some(),
+                    "address":member.as_ref().map(|m|m.profile.addr)}),
+                )
+            }
+            Some("relay_join" | "relay_preview") => {
+                let (profile, token) = Profile::parse(v["code"].as_str().context("BAD_INVITE")?)?;
+                let preview = v["op"] == "relay_preview";
+                if token == "admin" {
+                    profile.request(&self.key, json!({"op":"overview"})).await?;
+                    if !preview {
+                        let mut admin = self.admin.lock().await;
+                        self.save(ADMIN, &profile)?;
+                        *admin = Some(profile.clone());
+                    }
+                    return Ok(json!({"owner":true,"address":profile.addr}));
+                }
+                let mut member = self.member.lock().await;
+                ensure!(
+                    member.as_ref().is_none_or(|m| m.profile == profile),
+                    "ALREADY_JOINED"
+                );
+                let mut result = profile
+                    .request(
+                        &self.key,
+                        json!({"op":if preview{"preview"}else{"redeem"},"token":token}),
+                    )
+                    .await?;
+                result["address"] = json!(profile.addr);
+                if !preview && member.is_none() {
+                    let joined = self.start(profile.clone()).await?;
+                    self.save(MEMBER, &profile)?;
+                    *member = Some(joined);
+                }
+                Ok(result)
+            }
+            Some("relay_leave") => {
+                let mut slot = self.member.lock().await;
+                ensure!(slot.is_some(), "DENIED");
+                std::fs::remove_file(self.dir.join(MEMBER))?;
+                if let Some(old) = slot.take() {
+                    old.ep.close().await;
+                }
+                Ok(json!(true))
+            }
+            Some("relay_manage") => {
+                let profile = self.admin.lock().await.clone().context("DENIED")?;
+                let cmd = &v["request"];
+                ensure!(
+                    matches!(
+                        cmd["op"].as_str(),
+                        Some(
+                            "overview"
+                                | "invite"
+                                | "suspend"
+                                | "resume"
+                                | "extend"
+                                | "add"
+                                | "replace"
+                                | "revoke"
+                                | "void"
+                                | "limits"
+                        )
+                    ),
+                    "DENIED"
+                );
+                let mut reply = profile.request(&self.key, cmd.clone()).await?;
+                if let Some(token) = reply.as_object_mut().and_then(|r| r.remove("token")) {
+                    reply["code"] = json!(format!(
+                        "abr3_{}",
+                        B64.encode(serde_json::to_vec(&json!([profile, token]))?)
+                    ));
+                }
+                Ok(reply)
+            }
+            Some("relay_usage") => self.control(json!({"op":"usage"})).await,
+            _ => bail!("DENIED"),
+        }
+    }
+    pub async fn control(&self, body: Value) -> Result<Value> {
+        let profile = self
+            .member
+            .lock()
+            .await
+            .as_ref()
+            .context("DENIED")?
+            .profile
+            .clone();
+        profile.request(&self.key, body).await
+    }
+    pub async fn ticket(&self) -> Result<Option<Value>> {
+        let member = self.member.lock().await;
+        let Some(m) = member.as_ref() else {
+            return Ok(None);
+        };
+        let entry = m.profile.request(&self.key, json!({"op":"ticket"})).await?;
+        let mut to = EndpointAddr::new(m.ep.id());
+        let addr = m.ep.addr();
+        for a in addr
+            .ip_addrs()
+            .filter(|a| match a {
+                std::net::SocketAddr::V4(s) => s.ip().is_private(),
+                std::net::SocketAddr::V6(s) => s.ip().octets()[0] & 0xe0 == 0x20,
+            })
+            .take(5)
+        {
+            to = to.with_ip_addr(*a);
+        }
+        Ok(Some(
+            json!({"v":3,"relay":false,"to":to,"service":m.profile,"entry":entry["token"]}),
+        ))
+    }
+}

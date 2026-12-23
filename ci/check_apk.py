@@ -11,7 +11,7 @@ if not __debug__:
     raise SystemExit("Assertions must be enabled")
 with ZipFile(sys.argv[1]) as apk:
     assert apk.testzip() is None
-    for name in ("app.js", "agent.js", "conversation.js", "pickers.js", "phone.js", "devices.js", "quota.js", "index.html", "style.css"):
+    for name in ("app.js", "agent.js", "conversation.js", "pickers.js", "phone.js", "devices.js", "quota.js", "relay.js", "index.html", "style.css"):
         assert apk.read("assets/"+name) == (ROOT/"ui"/name).read_bytes()
     import hashlib
     assert hashlib.sha256(apk.read("assets/mandarin.zip")).hexdigest()=="3af8b0e7e0f835ae9d414ce5df580237a3cfb08d586c9fbbb0f7ff29ad5b14ba"

@@ -556,3 +556,13 @@ body:not(.mobile) #modal.quotaPage::backdrop{background:transparent;backdrop-fil
 .pinMark+.taskSpinner{margin-left:0}
 .entry:has(.pinMark) div{flex:1}
 #count{display:block;line-height:1.65;text-wrap:balance}
+
+/* Membership and usage share the existing settings surfaces and theme tokens. */
+.relayPanel,.relayMember,.relaySummary{display:grid;gap:10px;width:100%;min-width:0;text-align:left}
+.relayPanel input{width:40%;min-width:0;padding:9px}
+.relayPanel textarea,#dialogBody textarea[readonly]{width:100%;resize:vertical;overflow-wrap:anywhere;padding:12px;border:1px solid var(--line);border-radius:14px;background:var(--bg)}
+.relaySummary{gap:5px;padding:8px 0}
+.relaySummary progress{display:block;width:100%;height:7px;accent-color:var(--accent)}
+.relayMember{padding:12px;border-radius:14px;gap:0;white-space:normal;overflow-wrap:anywhere;background:var(--bg)}
+.relayMember:hover{background:var(--hot)}
+.relayMember .relaySummary{padding:0;font-size:13px}

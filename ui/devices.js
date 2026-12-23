@@ -8,8 +8,8 @@ const computers=(()=>{
   const find=id=>book.entries.find(e=>idOf(e)===id);
   const name=entry=>entry?.name||"电脑 · "+idOf(entry).slice(0,6);
   const title=()=>name(find(book.active));
-  function route({v,relay,to,rendezvous,fallback}){
-    return {v,relay,to:{id:to.id,addrs:to.addrs},...(v===2?{rendezvous,fallback}:{})};
+  function route({v,relay,to,rendezvous,fallback,service}){
+    return {v,relay,to:{id:to.id,addrs:to.addrs},...(v===2?{rendezvous,fallback}:v===3?{service}:{})};
   }
   async function persist(entries,active,preferred,{paired=false}={}){
     const changed=active!==book.active,keepAlerts=!changed&&!paired;

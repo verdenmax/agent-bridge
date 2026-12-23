@@ -22,6 +22,7 @@ use tokio::{
 use uuid::Uuid;
 
 struct Ticket {
+    entry: Option<String>,
     token: String,
     expires: Instant,
     session: Option<String>,
@@ -32,9 +33,10 @@ struct Ticket {
 #[derive(Default, Clone)]
 pub struct Pairing(Arc<Mutex<Option<Ticket>>>);
 impl Pairing {
-    async fn issue(&self, session: Option<String>) -> String {
+    async fn issue(&self, session: Option<String>, entry: Option<String>) -> String {
         let token = Uuid::new_v4().simple().to_string();
         *self.0.lock().await = Some(Ticket {
+            entry,
             token: token.clone(),
             expires: Instant::now() + Duration::from_secs(120),
             session,
@@ -104,6 +106,8 @@ impl Pairing {
 }
 
 pub struct Actions {
+    service: Option<crate::relay::Relay>,
+    pair_writer: Mutex<()>,
     host: Arc<Host>,
     pairing: Pairing,
     project: String,
@@ -117,7 +121,7 @@ struct Console {
     secret: String,
 }
 fn manifest() -> Value {
-    json!({
+    let mut actions = json!({
         "actions":"","about":"","devices":"","pair_start":"session | workspace=true","pair_check":"token","pair_cancel":"token",
         "pair_confirm":"token peer write interrupt seconds [session workspace project machine decide files persistent]",
         "scope":"peer workspace [decide files sandbox]","revoke":"peer","list":"","catalog":"[scope_only]","quota":"harness","pin":"session pinned",
@@ -128,10 +132,17 @@ fn manifest() -> Value {
         "interrupt":"id session turn","redirect":"id session turn text",
         "upload":"session name data [offset token finish]","files":"[project folder]","read_file":"path [project]",
         "alerts":"[since]","stream":"session [since]","control":"id session command [argument]","resolve":"id session request decision [answers]"
-    })
+    });
+    let relay = json!({"relay_info":"","relay_preview":"code","relay_join":"code","relay_leave":"","relay_usage":"","relay_manage":"request"});
+    actions
+        .as_object_mut()
+        .unwrap()
+        .extend(relay.as_object().unwrap().clone());
+    actions
 }
 impl Actions {
     pub fn new(
+        service: Option<crate::relay::Relay>,
         host: Arc<Host>,
         pairing: Pairing,
         project: String,
@@ -166,6 +177,8 @@ impl Actions {
             _ => bail!("BAD_DIRECT_PAIR"),
         };
         Ok(Self {
+            service,
+            pair_writer: Mutex::new(()),
             route,
             host,
             pairing,
@@ -175,10 +188,50 @@ impl Actions {
         })
     }
     pub async fn call(&self, v: Value) -> Result<Value> {
+        let _pair_guard = if matches!(
+            v["op"].as_str(),
+            Some(
+                "pair_start"
+                    | "pair_cancel"
+                    | "pair_confirm"
+                    | "relay_join"
+                    | "relay_leave"
+                    | "revoke"
+            )
+        ) {
+            Some(self.pair_writer.lock().await)
+        } else {
+            None
+        };
         let body = match v["op"].as_str() {
+            Some(op) if op.starts_with("relay_") => {
+                return self
+                    .service
+                    .as_ref()
+                    .context("REQUIRES_DIRECT")?
+                    .action(&v)
+                    .await;
+            }
+            Some("revoke") => {
+                let mut result = self.host.handle(LOCAL, decode(v.clone())?).await?;
+                if let Some(service) = &self.service
+                    && service.joined().await
+                {
+                    result["relay_synced"] = json!(
+                        service
+                            .control(json!({"op":"detach","phone":v["peer"]}))
+                            .await
+                            .is_ok()
+                    );
+                }
+                return Ok(result);
+            }
             Some("actions") => return Ok(manifest()),
             Some("about") => {
                 let network = match self.route {
+                    _ if matches!(&self.service,Some(service) if service.joined().await) => {
+                        "member"
+                    }
                     Some(Route::Direct { fallback: true, .. }) => "auto",
                     Some(Route::Direct { .. }) => "p2p",
                     Some(Route::Forward(_)) => "forward",
@@ -204,8 +257,19 @@ impl Actions {
                     (None, Some(Value::Bool(true))) => None,
                     _ => bail!("BAD_SESSION"),
                 };
-                let token = self.pairing.issue(session).await;
-                let ticket = if let Some(Route::Direct { server, fallback }) = self.route {
+                let hosted = match &self.service {
+                    Some(s) => s.ticket().await?,
+                    None => None,
+                };
+                let entry = hosted
+                    .as_ref()
+                    .and_then(|h| h["entry"].as_str())
+                    .map(str::to_owned);
+                let token = self.pairing.issue(session, entry).await;
+                let ticket = if let Some(mut target) = hosted {
+                    target["token"] = json!(token);
+                    target
+                } else if let Some(Route::Direct { server, fallback }) = self.route {
                     let mut target = crate::net::direct_target(ep, server, fallback);
                     target["token"] = json!(token);
                     target
@@ -228,10 +292,41 @@ impl Actions {
                     json!({"token":token,"ticket":ticket,"size":qr.width(),"bits":bits,"ttl":120}),
                 );
             }
-            Some("pair_check" | "pair_cancel") => return self.pairing.owner(&v).await,
+            Some("pair_check") => return self.pairing.owner(&v).await,
+            Some("pair_cancel") => {
+                let entry = self
+                    .pairing
+                    .0
+                    .lock()
+                    .await
+                    .as_ref()
+                    .and_then(|p| p.entry.clone());
+                let result = self.pairing.owner(&v).await?;
+                if let (Some(s), Some(token)) = (&self.service, entry) {
+                    let _ = s.control(json!({"op":"cancel","token":token})).await;
+                }
+                return Ok(result);
+            }
             Some("pair_confirm") => {
                 let op = self.pairing.owner(&v).await?;
-                let result = self.host.handle(LOCAL, decode(op)?).await;
+                let mut result = self.host.handle(LOCAL, decode(op)?).await;
+                let entry = self
+                    .pairing
+                    .0
+                    .lock()
+                    .await
+                    .as_ref()
+                    .and_then(|p| p.entry.clone());
+                if let (Some(s), Some(token), Ok(grant)) = (&self.service, entry, &mut result) {
+                    let until = grant["expires"].as_u64().unwrap_or(i64::MAX as u64);
+                    grant["relay_synced"] = json!(
+                        s.control(
+                            json!({"op":"approve","phone":v["peer"],"token":token,"until":until})
+                        )
+                        .await
+                        .is_ok()
+                    );
+                }
                 let mut lock = self.pairing.0.lock().await;
                 if let Some(t) = lock.as_mut()
                     && v["token"] == t.token
@@ -287,6 +382,10 @@ impl Console {
             (&Method::GET, "/devices.js") => (
                 "text/javascript; charset=utf-8",
                 Bytes::from_static(include_bytes!("../ui/devices.js")),
+            ),
+            (&Method::GET, "/relay.js") => (
+                "text/javascript; charset=utf-8",
+                Bytes::from_static(include_bytes!("../ui/relay.js")),
             ),
             (&Method::GET, "/phone.js") => (
                 "text/javascript; charset=utf-8",

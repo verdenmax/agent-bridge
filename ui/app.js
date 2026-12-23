@@ -48,7 +48,7 @@ let sequence = 0, target, current, snapshot, ticket, about, online=false, versio
 let roster=[], lastList="", refreshing=false, pairGeneration=0;
 const pending=new Map(), drafts=new Map(), attempts=new Map(), previews=new Map(), busy=new Set();
 const names = {claude:"Claude Code",codex:"Codex",antigravity:"Antigravity"};
-const errors={DIRECT_FAILED:"未能建立 P2P 直连，未转发消息。请尝试同一 Wi-Fi 或更换网络。",DENIED:"没有权限，或电脑已撤销授权",OFFLINE:"暂时连不上电脑",STALE_BINDING:"原会话已结束，请重新选择",EXPIRED:"二维码已失效，请在电脑上重新生成",CLAIMED:"二维码已被使用，请重新生成",BAD_TICKET:"无法识别配对信息",MISMATCH:"设备或会话不匹配",BAD_FRAME:"内容过长或格式无效",BAD_INPUT:"请检查消息长度与内容",BUSY:"当前会话正在处理请求",STALE_TURN:"这一轮已结束，请检查最新状态",NOT_FOUND:"未查到该命令，请先核对原终端",READ_ONLY:"当前仅允许查看",NETWORK_DISABLED:"请用 --network direct 或 relay 启动服务",AUTH_REQUIRED:"请先在电脑上登录 Antigravity",NO_HISTORY:"正在等待第一条消息",CAMERA:"无法访问相机，请检查权限",CANCELLED:"已取消",PEER_REFUSED:"Claude Code 拒绝接收协作消息"};
+const errors={BAD_INVITE:"邀请无效、已兑换或已过期",DEVICE_LIMIT:"中继设备名额已满，请先在电脑上移除旧手机",ALREADY_JOINED:"此设备已加入其他成员，请先解除原绑定",RELAY_OFFLINE:"中继未响应或身份校验失败，请检查邀请来源和网络",RELAY_UNAVAILABLE:"中继额度或有效期不足，暂时无法配对",REQUIRES_DIRECT:"请在直连模式下配置自建中继",DIRECT_FAILED:"未能建立 P2P 直连，未转发消息。请尝试同一 Wi-Fi 或更换网络。",DENIED:"没有权限，或电脑已撤销授权",OFFLINE:"暂时连不上电脑",STALE_BINDING:"原会话已结束，请重新选择",EXPIRED:"二维码已失效，请在电脑上重新生成",CLAIMED:"二维码已被使用，请重新生成",BAD_TICKET:"无法识别配对信息",MISMATCH:"设备或会话不匹配",BAD_FRAME:"内容过长或格式无效",BAD_INPUT:"请检查消息长度与内容",BUSY:"当前会话正在处理请求",STALE_TURN:"这一轮已结束，请检查最新状态",NOT_FOUND:"未查到该命令，请先核对原终端",READ_ONLY:"当前仅允许查看",NETWORK_DISABLED:"请用 --network direct 或 relay 启动服务",AUTH_REQUIRED:"请先在电脑上登录 Antigravity",NO_HISTORY:"正在等待第一条消息",CAMERA:"无法访问相机，请检查权限",CANCELLED:"已取消",PEER_REFUSED:"Claude Code 拒绝接收协作消息"};
 Object.assign(errors,{NOTIFICATIONS:"请在 Android 系统设置中允许 Agent Bridge 发送通知",BAD_ATTACHMENT:"请使用 PNG、JPEG、WebP、GIF 或 UTF-8 文本，并检查附件大小",STALE_REQUEST:"此请求已处理或已失效",BAD_DECISION:"请检查每个问题的答案",BAD_MODEL:"该引擎当前没有这个模型，请重新选择",BAD_EFFORT:"该模型不支持此推理强度",HARNESS_UNAVAILABLE:"电脑端未找到该引擎",UNSUPPORTED:"该引擎当前不支持此操作",NATIVE_REJECTED:"引擎拒绝了此操作"});
 let catalog, modelOptions=[], decisionKey="";
 Object.assign(errors,{
@@ -782,7 +782,8 @@ async function devices(show=false){
       const row=el("div",null,"row");
       const info=el("div");info.append(el("b","手机 · "+r.peer.slice(0,8)),el("p",(r.session?"#"+short(r.session):r.machine?"整台电脑":r.project||"旧版工作区")+" · "+(r.interrupt?"读写及中断":r.write?"可读写":"只读")),el("p",r.persistent?"持续授权 · 直到撤销":new Date(r.expires*1000).toLocaleString()+" 到期"));
       row.append(info,button("权限","quiet",()=>editScope(r)),button("撤销","border danger",async()=>{
-        await rpc("revoke",{peer:r.peer});await devices(true);
+        const result=await rpc("revoke",{peer:r.peer});await devices(true);
+        if(result?.relay_synced===false)$("dialogError").textContent="电脑已撤权，中继暂未同步。";
       }));return row;
     });
     modal("已配对设备",...(lines.length?lines:[el("p","暂无已授权的设备。点击右上角的「配对手机」即可开始。")]));
@@ -822,7 +823,9 @@ $("settings").onclick=()=>{
   const refreshButton=button("刷新任务列表","settingsItem",async()=>{await Promise.all([refresh(),sidebar?.load(),loadCatalog()]);if(refreshButton.isConnected)dismiss();});refreshButton.id="refresh";
   const reset=button("恢复默认侧栏宽度","settingsItem",()=>{resetLayout();dismiss();});
   for(const [b,symbol] of [[defaults,"layers"],[computer,"scan"],[devicesButton,"devices"],[refreshButton,"refresh"],[reset,"menu"]])b.prepend(icon(symbol));
-  modal("设置",defaults,computer,devicesButton,refreshButton,...(innerWidth>760?[reset]:[]),el("p","连接方式 · "+networkMode));
+  const service=button("网络与中继","settingsItem",relayUI.settings);
+  service.prepend(icon("globe"));
+  modal("设置",defaults,computer,devicesButton,...(["off","relay"].includes(about?.network)?[]:[service]),refreshButton,...(innerWidth>760?[reset]:[]),el("p","连接方式 · "+networkMode));
 };
 function confirmDevice(q,peer,code){
   const write=el("input"),interrupt=el("input"),workspace=check("workspace",q.machine),files=fileGrant(workspace),decide=check("decide");decide.disabled=true;
@@ -844,8 +847,10 @@ function confirmDevice(q,peer,code){
     if(workspaceOnly&&!workspace.checked)throw Error("BAD_GRANT");
     const machine=workspace.checked&&scope.value==="*";
     const project=workspace.checked&&!machine?scope.value:undefined;
-    await rpc("pair_confirm",{machine,project,token:q.token,session:q.session,peer,workspace:workspace.checked,files:files.checked,decide:decide.checked,write:write.checked,interrupt:interrupt.checked,persistent:ttl.value==="persistent",seconds:ttl.value==="persistent"?3600:Number(ttl.value)});
-    ticket=null;modal("手机已连接",el("p",workspace.checked?(machine?"已授权整台电脑。":"已授权项目 · "+project):"此设备只能访问 "+q.label+"。你可以在「已配对设备」随时撤销。"),button("完成","primary wide",dismiss));
+    const grant=await rpc("pair_confirm",{machine,project,token:q.token,session:q.session,peer,workspace:workspace.checked,files:files.checked,decide:decide.checked,write:write.checked,interrupt:interrupt.checked,persistent:ttl.value==="persistent",seconds:ttl.value==="persistent"?3600:Number(ttl.value)});
+    ticket=null;
+    if(grant?.relay_synced===false){modal("电脑已授权，中继待同步",el("p","若手机不能直连，请在「已配对设备」中撤销后重新扫码。"),button("查看设备","quiet wide",()=>devices(true)));return;}
+    modal("手机已连接",el("p",workspace.checked?(machine?"已授权整台电脑。":"已授权项目 · "+project):"此设备只能访问 "+q.label+"。你可以在「已配对设备」随时撤销。"),button("完成","primary wide",dismiss));
   });
   if(workspaceOnly&&!q.machine){
     confirm.disabled=true;
@@ -876,7 +881,7 @@ async function startPairing(machine){
     const info=el("p",null,"center");
     const copy=button("复制配对信息","quiet wide",async()=>{await navigator.clipboard.writeText(json(q.ticket));copy.textContent="已复制，请勿转发";});
     canvas.style.width="min(100%,"+n*Math.max(3,Math.floor(334/n))+"px)";
-    modal("配对手机",el("p",label+" · "+(about.network==="auto"?"P2P 优先 · 失败时由自有服务器转发":about.network==="p2p"?"仅 P2P 直连 · 需要新版手机端":about.network==="forward"?"自有服务器转发 · 可跨网络":q.ticket.relay?"允许公共中继":"直连 · 请连接同一局域网")),
+    modal("配对手机",el("p",label+" · "+(q.ticket.v===3?"自建中继 · P2P 优先":about.network==="auto"?"P2P 优先 · 失败时由自有服务器转发":about.network==="p2p"?"仅 P2P 直连 · 需要新版手机端":about.network==="forward"?"自有服务器转发 · 可跨网络":q.ticket.relay?"允许公共中继":"直连 · 请连接同一局域网")),
       canvas,el("p","用手机 Agent Bridge 的「扫码配对」扫描。识别失败时可粘贴下方配对信息。","center"),info,copy);
     const end=Date.now()+q.ttl*1000;
     while(ticket===q){
@@ -929,14 +934,15 @@ async function connect(raw){
   const seq=++pairGeneration;
   try{
     let data;try{data=JSON.parse(raw);}catch{throw Error("BAD_TICKET");}
-    if(!data?.to?.id||![1,2].includes(data.v)||!/^[0-9a-f]{32}$/.test(data.token)||typeof data.relay!=="boolean")throw Error("BAD_TICKET");
+    if(!data?.to?.id||![1,2,3].includes(data.v)||!/^[0-9a-f]{32}$/.test(data.token)||typeof data.relay!=="boolean")throw Error("BAD_TICKET");
     const {to,v,token,relay}=data;
     if(data.fallback!==undefined&&(v!==2||data.fallback!=="forward"))throw Error("BAD_TICKET");
-    bindDevice(v===2?{to,v,relay,rendezvous:data.rendezvous,fallback:data.fallback}:{to,v,relay});
+    if(v===3&&(!data.service||relay||!/^[0-9a-f]{64}$/.test(data.entry)))throw Error("BAD_TICKET");
+    bindDevice(v===3?{v,to,relay,service:data.service}:v===2?{to,v,relay,rendezvous:data.rendezvous,fallback:data.fallback}:{to,v,relay});
     $("scan").hidden=true;$("welcomeError").textContent="";$("welcomeTitle").textContent="正在连接…";
     $("savedDevices").hidden=true;
     $("paste").textContent="取消配对";
-    const {code}=await rpc("pair_claim",{token});
+    const {code}=await rpc("pair_claim",{token,...(v===3?{entry:data.entry}:{})});
     if(seq!==pairGeneration)return;
     $("welcomeTitle").textContent="在电脑上确认";
     $("welcomeText").textContent="请核对两边的数字，并在电脑上选择权限。";
@@ -964,6 +970,10 @@ $("paste").onclick=()=>{
   const area=el("textarea");area.placeholder="粘贴电脑端复制的配对信息";
   modal("手动配对",el("p","仅使用自己电脑生成的内容，配对信息两分钟内有效。"),area,button("连接","primary wide",()=>{const text=area.value.trim();dismiss();connect(text);}));
 };
+async function refreshMode(){
+  about=await rpc("about");
+  networkMode=({member:"自建中继 · P2P 优先",auto:"P2P 优先 · 自动转发及恢复",p2p:"P2P 直连 · 公网仅协助建连",direct:"局域网直连",forward:"自有服务器转发",relay:"跨网模式 · 允许中继",off:"仅本机"})[about.network];
+}
 async function boot(){
   if(mobile){
     landing();$("welcome").hidden=true;
@@ -973,8 +983,7 @@ async function boot(){
   }else{
     $("shell").hidden=false;
     try{
-      about=await rpc("about");
-      networkMode=({auto:"P2P 优先 · 自动转发及恢复",p2p:"P2P 直连 · 公网仅协助建连",direct:"局域网直连",forward:"自有服务器转发",relay:"跨网模式 · 允许中继",off:"仅本机"})[about.network];
+      await refreshMode();
       enter();
     }catch(e){banner(failure(e));}
   }

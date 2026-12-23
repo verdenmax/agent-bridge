@@ -4,6 +4,7 @@ mod engine;
 mod host;
 mod net;
 mod platform;
+mod relay;
 mod store;
 mod wire;
 
@@ -142,7 +143,14 @@ async fn serve(state: &Path, cfg: Config, network: Network, ui: bool) -> Result<
     };
     let slots = Arc::new(Semaphore::new(64));
     let stop = Arc::new(tokio::sync::Notify::new());
+    let service = match &endpoint {
+        Some(ep) if network == Network::Direct => {
+            Some(relay::Relay::open(state, ep, host.clone(), pairing.clone()).await?)
+        }
+        _ => None,
+    };
     let actions = Arc::new(desk::Actions::new(
+        service,
         host.clone(),
         pairing.clone(),
         project,
@@ -201,6 +209,7 @@ async fn serve(state: &Path, cfg: Config, network: Network, ui: bool) -> Result<
                         shutdown = true;
                         Ok(json!({"stopping":true}))
                     }
+                    Op::Revoke { peer } => actions.call(json!({"op":"revoke","peer":peer})).await,
                     Op::Address => Ok(json!(ep.context("NETWORK_DISABLED")?.addr())),
                     op => host.handle(LOCAL, op).await,
                 }

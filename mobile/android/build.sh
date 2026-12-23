@@ -58,7 +58,7 @@ for abi in ${ABIS:-arm64-v8a}; do
     native/dictation.c -L"$out/lib/$abi" -lvosk -o "$out/lib/$abi/libbridge_dictation.so"
   "$ndk/llvm-strip" --strip-unneeded "$CARGO_TARGET_DIR/$target/release/libbridge_mobile.so" -o "$out/lib/$abi/libbridge_mobile.so"
 done
-cp ../../ui/{app.js,agent.js,conversation.js,pickers.js,phone.js,devices.js,quota.js,style.css,index.html} "$out/assets/"
+cp ../../ui/{app.js,agent.js,conversation.js,pickers.js,phone.js,devices.js,quota.js,relay.js,style.css,index.html} "$out/assets/"
 "$tools/aapt2" compile --dir res -o "$out/resources.zip"
 apk="$PWD/out/AgentBridge.apk"
 manifest=AndroidManifest.xml

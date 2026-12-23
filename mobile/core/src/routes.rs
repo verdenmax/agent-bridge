@@ -285,6 +285,20 @@ async fn dispatch(
                     }
                     Some(pair) if auto => pair.automatic().await?,
                     Some(pair) => pair.direct().await.context("DIRECT_FAILED")?,
+                    None if target["v"] == 3 => {
+                        let relay: bridge_relay_client::Profile =
+                            serde_json::from_value(target["service"].clone())
+                                .context("BAD_TICKET")?;
+                        let ep = relay.endpoint(key.clone(), vec![]).await?;
+                        let conn = timeout(Duration::from_secs(12), ep.connect(addr.clone(), ALPN))
+                            .await??;
+                        Link {
+                            conn,
+                            _endpoint: ep,
+                            path: Path::Direct,
+                            probe: Default::default(),
+                        }
+                    }
                     None => {
                         let ep = endpoint(key.clone(), target["relay"] == true).await?;
                         let conn = timeout(Duration::from_secs(12), ep.connect(addr.clone(), ALPN))

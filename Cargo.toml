@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+bridge-relay-client = { path = "relay/client" }
 chrono = { version = "0.4", default-features = false }
 base64 = "0.22.1"
 anyhow = "1"

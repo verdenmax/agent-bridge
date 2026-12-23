@@ -309,7 +309,7 @@ const phone=(()=>{
     const old=target,id=cycle,scope=el("p","正在读取权限…"),options=el("div");
     const active=()=>id===cycle&&target===old&&options.isConnected&&$("modal").open;
     const automatic=old.v===2&&old.fallback==="forward";
-    const policy=automatic?"P2P 优先 · 自动回切":old.v===2?"仅 P2P 直连":old.relay?"允许中继":"使用配对时的入口";
+    const policy=old.v===3?"自建中继 · P2P 优先":automatic?"P2P 优先 · 自动回切":old.v===2?"仅 P2P 直连":old.relay?"允许中继":"使用配对时的入口";
     const route=el("p","正在检查连接…");
     const probe=el("p");probe.hidden=true;
     function showPath(data){
@@ -322,6 +322,7 @@ const phone=(()=>{
     options.className="connectionOptions";
     const details=el("div",null,"connectionInfo");
     details.append(scope,el("p","连接策略 · "+policy),route,probe);
+    if(old.v===3)relayUI.usage(details);
     const routeChoice=el("div");
     modal("设置",computers.shortcut(),details,routeChoice,options,setting("检查更新","refresh",()=>{
       updates();parentPage(settings);
