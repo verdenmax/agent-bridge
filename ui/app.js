@@ -292,7 +292,7 @@ function controls(){
   $("showSessions").hidden=!!current||(!mobile&&innerWidth>760)||!catalog?.workspace;
   if(!current){status(online?"":"离线",online?"":"off");return;}
   const active=!!snapshot?.active_turn;
-  const issue=history?resumeIssue(current,snapshot):desktopBusy(current)?"Codex Desktop 正在执行，请在任务列表查看本轮进度。":"";
+  const issue=history?resumeIssue(current,snapshot):desktopBusy(current)?"Codex 正在执行，请在任务列表查看本轮进度。":"";
   const waiting=!!issue&&(snapshot?.desktop_running||desktopBusy(current));
   $("draftError").setAttribute("role",waiting?"status":"alert");
   $("composer").classList.toggle("blocked",!!issue&&!!snapshot);
@@ -1293,7 +1293,7 @@ function resumeIssue(row,page){
   if(!row.can_resume)return "没有可用的原会话标识，只能查看。";
   if(mobile&&!catalog?.write)return "当前设备仅可查看，请在电脑上授予发送权限。";
   if(mobile&&!catalog?.machine&&!row.same_project)return "此任务属于其他项目。请先在电脑继续原任务，再单独配对该会话。";
-  if(page.desktop_running||desktopBusy(row))return "Codex Desktop 正在执行，本轮结束后可继续对话。";
+  if(page.desktop_running||desktopBusy(row))return "Codex 正在执行，本轮结束后可继续对话。";
   const live=roster.find(item=>row.thread_ref&&item.thread_ref===row.thread_ref);
   if(live?.readonly_reason)return errors[live.readonly_reason]||"当前终端仅支持读取。";
   if(live?.state==="active"&&!live.actions.includes("send_peer"))return "原会话正在运行，请等待本轮结束或在已连接列表追加指令。";

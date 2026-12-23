@@ -536,7 +536,7 @@ async def screens(b, link):
             active_file=folder/f"active-{i}.jsonl"
             title="分析输入记录" if i==17 else f"检查项目 {i+1} 的测试结果"
             active_file.write_text(event("session_meta",id=f"10000000-0000-4000-8000-{i:012d}",cwd=str(b.project),
-                                         source="vscode",originator="Codex Desktop",thread_source="user")+
+                                         source="vscode",originator="codex-tui",thread_source="user")+
                                    event("event_msg",type="user_message",message=title))
         with active_file.open("a") as f:
             for no in range(216):
@@ -552,7 +552,7 @@ async def screens(b, link):
         await expect(pc.locator("#count")).to_contain_text("正在执行 1")
         await expect(active.get_by_role("img",name="正在执行")).to_be_visible()
         await active.click()
-        await expect(pc.locator("#draftError")).to_contain_text("Codex Desktop")
+        await expect(pc.locator("#draftError")).to_contain_text("Codex 正在执行")
         older=pc.locator("#previous .msg")
         await expect(older).to_have_count(0)
         await expect(pc.locator("#earlier")).to_be_attached()

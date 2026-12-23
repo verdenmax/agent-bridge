@@ -237,6 +237,12 @@ async def workspace(b,root,session,other,peer,remote):
     for terminal in ("task_complete","turn_aborted"):
         desktop.write_text(data+started+log("event_msg",type=terminal,turn_id="first"))
         assert not (await activity())["desktop_running"]
+    # A CLI-origin user thread can continue outside the loaded server.
+    for origin,source,expected in (("codex-tui","vscode",True), ("codex-tui","cli",True),
+                                   ("other","vscode",False)):
+        meta=data.replace("Codex Desktop",origin).replace("vscode",source)
+        desktop.write_text(meta+started)
+        assert (await activity())["desktop_running"] is expected
     desktop.write_text(data+started)
     os.utime(desktop,(1,1))
     assert not (await activity())["desktop_running"]

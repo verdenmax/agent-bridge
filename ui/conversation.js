@@ -65,7 +65,7 @@ function taskActivity(button,r){
   const ring=el("i",null,"taskSpinner");
   ring.setAttribute("role","img");
   ring.setAttribute("aria-label","正在执行");
-  ring.title=r.desktop_running?"Codex Desktop 正在执行 · 仅观察到本地记录":"正在执行";
+  ring.title=r.desktop_running?"Codex 正在执行 · 仅观察到本地记录":"正在执行";
   button.append(ring);
 }
 const folderName=path=>path?.split(/[\\/]/).filter(Boolean).pop()||path;

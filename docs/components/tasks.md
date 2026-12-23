@@ -44,7 +44,7 @@ JSONL 的第一条 session_meta 定义此文件身份。后续可能重放祖先
 
 ## 独立桌面会话的活动线索
 
-首条 session_meta 同时标明 Codex Desktop、vscode 与 user，且属于未归档的普通主记录时，才尝试读取运行状态。只检查最近两分钟有写入的记录，从尾部以 4 MiB 为块最多读八块，在完整事件中逆向寻找 task_started、task_complete 或 turn_aborted。开始事件须有合法的 turn_id，工具内容、更新时间本身和未写完的行都不能证明正在执行。没有新日志、超出窗口、系统时间异常或桌面进程异常退出时，标记可能缺失或短暂滞后。
+未归档、未分支的 Codex 主记录，首条 session_meta 必须标明 thread_source=user，且 originator/source 属于 Codex Desktop/vscode、codex-tui/vscode 或 codex-tui/cli，才尝试读取运行状态。创建记录的客户端不一定是当前执行者。活动日志用于观察，若同一线程有可控的运行实例，列表优先显示真实实例。只检查最近两分钟有写入的记录，从尾部以 4 MiB 为块最多读八块，在完整事件中逆向寻找 task_started、task_complete 或 turn_aborted。开始事件须有合法的 turn_id，工具内容、更新时间本身和未写完的行都不能证明正在执行。没有新日志、超出窗口、系统时间异常或桌面进程异常退出时，标记可能缺失或短暂滞后。
 
 这个线索不创建连接、不暴露原生轮次参数。历史的实际接续和每次原生派发前都会复核本地记录，发现仍在执行则返回 BUSY，避免重复启动。已连接的终端仍使用 App Server 自己的轮次校验。
 

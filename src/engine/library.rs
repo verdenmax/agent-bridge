@@ -170,10 +170,15 @@ fn indexed(path: PathBuf, engine: &'static str, m: &fs::Metadata) -> Result<Opti
                 native = Some(p["id"].as_str().context("CORRUPT_HISTORY")?.to_string());
                 project = p["cwd"].as_str().map(String::from);
                 forked = p["forked_from_id"].is_string();
-                desktop = p["originator"] == "Codex Desktop"
-                    && p["source"] == "vscode"
+                // Originator describes who created a log. A user turn can later
+                // run in a different client, outside our shared server.
+                desktop = !forked
                     && p["thread_source"] == "user"
-                    && !forked;
+                    && matches!(
+                        (p["originator"].as_str(), p["source"].as_str()),
+                        (Some("Codex Desktop"), Some("vscode"))
+                            | (Some("codex-tui"), Some("vscode" | "cli"))
+                    );
                 let spawn = &p["source"]["subagent"]["thread_spawn"];
                 // Internal approval reviews can also carry a parent_thread_id.
                 subagent = p["thread_source"] == "subagent" || spawn.is_object();
