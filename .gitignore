@@ -13,3 +13,4 @@ __pycache__/
 endpoint.key
 .env
 /dist/
+/relay/target/
