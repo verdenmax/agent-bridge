@@ -155,7 +155,10 @@ impl Host {
         {
             item.actions.extend(["stream", "upload"]);
             if a.decide {
-                item.actions.push("reviewer")
+                item.actions.push("reviewer");
+                if a.sandbox {
+                    item.actions.push("permission")
+                }
             }
         }
         if a.decide
@@ -207,7 +210,9 @@ impl Host {
     }
     async fn catalog(&self, a: &Access) -> Result<Value> {
         if !a.workspace {
-            return Ok(json!({"workspace":false,"write":a.write,"decide":a.decide}));
+            return Ok(
+                json!({"workspace":false,"write":a.write,"decide":a.decide,"sandbox":a.sandbox}),
+            );
         }
         let base = self.base_config(a);
         let mut projects = std::collections::BTreeSet::from([base.project.clone()]);
@@ -227,7 +232,7 @@ impl Host {
             harnesses[h] = json!(task::models(&base, h, &acp).await?);
         }
         Ok(
-            json!({"workspace":true,"write":a.write,"decide":a.decide,"files":a.files,"machine":a.machine(),"project":base.project,"projects":projects,
+            json!({"workspace":true,"write":a.write,"decide":a.decide,"sandbox":a.sandbox,"files":a.files,"machine":a.machine(),"project":base.project,"projects":projects,
             "defaults":self.db.preferences(a,None).await?,
             "harnesses":harnesses}),
         )
@@ -275,6 +280,8 @@ impl Host {
             );
             return Ok(accepted(info.session));
         }
+        // A running log forbids a second writer, not reuse of the original one.
+        ensure!(!prior.running, "BUSY");
         let task = Managed::Cli(Task::resume(prior, self.decisions.clone()).await?);
         Ok(accepted(self.register(&cfg, task).await?.session))
     }
@@ -388,7 +395,7 @@ impl Host {
                 tokio::task::spawn_blocking(move || files::browse(&project, &op)).await??
             }
             Op::Catalog { scope_only: true } => {
-                json!({"workspace":a.workspace,"machine":a.machine(),"write":a.write,"decide":a.decide,"files":a.files,"project":a.workspace.then(||self.base_config(&a).project)})
+                json!({"workspace":a.workspace,"machine":a.machine(),"write":a.write,"decide":a.decide,"sandbox":a.sandbox,"files":a.files,"project":a.workspace.then(||self.base_config(&a).project)})
             }
             Op::Catalog { scope_only: false } => self.catalog(&a).await?,
             Op::Configure { .. } => {
@@ -396,13 +403,14 @@ impl Host {
                 self.db.preferences(&a, Some(settings)).await?
             }
             Op::Scope {
+                sandbox,
                 peer,
                 workspace,
                 decide,
                 files,
             } => {
                 self.db
-                    .scope(peer.clone(), *workspace, *decide, *files)
+                    .scope(peer.clone(), *workspace, *decide, *files, *sandbox)
                     .await?
             }
             Op::ToolDetail {
@@ -859,6 +867,6 @@ impl Host {
             .get(target)
             .cloned()
             .context("STALE_BINDING")?;
-        m.run(op, marker).await
+        m.run(op, marker, &self.library).await
     }
 }

@@ -36,6 +36,7 @@ pub(super) struct EngineSettings {
     effort: Option<String>,
     reviewer: Option<String>,
     approval_policy: Option<String>,
+    sandbox: Option<String>,
     permission_mode: Option<String>,
 }
 fn setting(value: &Value) -> Option<String> {

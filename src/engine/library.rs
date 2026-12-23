@@ -43,7 +43,12 @@ impl Entry {
         self.desktop_started && recent(self.stamp)
     }
 }
-fn desktop_started(mut file: File, size: u64) -> Result<bool> {
+fn event_time(v: &Value) -> Option<i64> {
+    chrono::DateTime::parse_from_rfc3339(v.as_str()?)
+        .ok()
+        .map(|d| d.timestamp_millis())
+}
+fn desktop_started(mut file: File, size: u64, fork_time: Option<i64>) -> Result<bool> {
     // Tool-heavy turns can span several normal transcript pages. Scan in
     // bounded chunks and overlap only the split line at the boundary.
     let mut end = size;
@@ -52,7 +57,7 @@ fn desktop_started(mut file: File, size: u64) -> Result<bool> {
         file.seek(SeekFrom::Start(start))?;
         let mut tail = Vec::new();
         file.by_ref().take(end - start).read_to_end(&mut tail)?;
-        if let Some(state) = lifecycle(&tail, start == 0) {
+        if let Some(state) = lifecycle(&tail, start == 0, fork_time) {
             return Ok(state);
         }
         if start == 0 {
@@ -66,7 +71,7 @@ fn desktop_started(mut file: File, size: u64) -> Result<bool> {
     }
     Ok(false)
 }
-fn lifecycle(tail: &[u8], at_head: bool) -> Option<bool> {
+fn lifecycle(tail: &[u8], at_head: bool, fork_time: Option<i64>) -> Option<bool> {
     // Ignore a partial first line and an unfinished append. Plain message/tool text is not evidence.
     let offset = if at_head {
         0
@@ -83,9 +88,17 @@ fn lifecycle(tail: &[u8], at_head: bool) -> Option<bool> {
         let Ok(text) = std::str::from_utf8(line) else {
             continue;
         };
-        if !["task_started", "task_complete", "turn_aborted"]
-            .iter()
-            .any(|marker| text.contains(marker))
+        if ![
+            "task_started",
+            "turn_started",
+            "task_complete",
+            "turn_complete",
+            "turn_aborted",
+            "shutdown_complete",
+            "thread_rolled_back",
+        ]
+        .iter()
+        .any(|marker| text.contains(marker))
         {
             continue;
         }
@@ -97,8 +110,18 @@ fn lifecycle(tail: &[u8], at_head: bool) -> Option<bool> {
         }
         let p = &event["payload"];
         match p["type"].as_str() {
-            Some("task_started") => return Some(p["turn_id"].as_str().is_some_and(identifier)),
-            Some("task_complete" | "turn_aborted") => return Some(false),
+            Some("task_started" | "turn_started") => {
+                // A fork may replay an unfinished ancestor turn. Require an
+                // event timestamp in the new thread's own lifetime.
+                let local = fork_time.is_none_or(|start| {
+                    event_time(&event["timestamp"]).is_some_and(|time| time >= start)
+                });
+                return Some(local && p["turn_id"].as_str().is_some_and(identifier));
+            }
+            Some(
+                "task_complete" | "turn_complete" | "turn_aborted" | "shutdown_complete"
+                | "thread_rolled_back",
+            ) => return Some(false),
             _ => {}
         }
     }
@@ -149,6 +172,7 @@ fn indexed(path: PathBuf, engine: &'static str, m: &fs::Metadata) -> Result<Opti
     let mut title = None;
     let mut native = None;
     let mut forked = false;
+    let mut fork_time = None;
     let mut subagent = false;
     let mut desktop = false;
     let mut parent = None;
@@ -170,20 +194,18 @@ fn indexed(path: PathBuf, engine: &'static str, m: &fs::Metadata) -> Result<Opti
                 native = Some(p["id"].as_str().context("CORRUPT_HISTORY")?.to_string());
                 project = p["cwd"].as_str().map(String::from);
                 forked = p["forked_from_id"].is_string();
-                // Originator describes who created a log. A user turn can later
-                // run in a different client, outside our shared server.
-                desktop = !forked
-                    && p["thread_source"] == "user"
-                    && matches!(
-                        (p["originator"].as_str(), p["source"].as_str()),
-                        (Some("Codex Desktop"), Some("vscode"))
-                            | (Some("codex-tui"), Some("vscode" | "cli"))
-                    );
+                if forked {
+                    fork_time = event_time(&p["timestamp"]).or_else(|| event_time(&v["timestamp"]));
+                }
+
                 let spawn = &p["source"]["subagent"]["thread_spawn"];
                 // Internal approval reviews can also carry a parent_thread_id.
                 subagent = p["thread_source"] == "subagent" || spawn.is_object();
-                if p["thread_source"] == "guardian_review"
-                    || (!subagent && p["source"]["subagent"].is_object())
+                if matches!(
+                    p["thread_source"].as_str(),
+                    Some("guardian_review" | "memory_consolidation")
+                ) || p["source"].get("internal").is_some()
+                    || (!p["source"]["subagent"].is_null() && !spawn.is_object())
                 {
                     return Ok(None);
                 }
@@ -200,9 +222,18 @@ fn indexed(path: PathBuf, engine: &'static str, m: &fs::Metadata) -> Result<Opti
                         .filter(|s| !s.is_empty())
                         .or_else(|| p["agent_nickname"].as_str())
                         .map(clean);
-                    inherited = p["subagent_history_start_ordinal"].as_u64();
+                    // A paginated base lives in another file and must not be skipped twice.
+                    let base = p["history_base"]["end_ordinal_exclusive"]
+                        .as_u64()
+                        .unwrap_or(0);
+                    inherited = p["subagent_history_start_ordinal"]
+                        .as_u64()
+                        .map(|n| n.saturating_sub(base));
                     break;
                 }
+                // The creator may change or be absent. Observe every visible root
+                // with its own lifecycle evidence, including application-defined features.
+                desktop = !forked || fork_time.is_some();
             }
             if v["type"] == "event_msg" && p["type"] == "user_message" {
                 title = p["message"].as_str().map(String::from);
@@ -259,7 +290,7 @@ fn indexed(path: PathBuf, engine: &'static str, m: &fs::Metadata) -> Result<Opti
             && !subagent
             && active_root.is_some_and(|dir| dir.ends_with("sessions"))
             && recent(stamp)
-            && desktop_started(file, m.len())?,
+            && desktop_started(file, m.len(), fork_time)?,
         key,
         native,
         project,
@@ -297,6 +328,7 @@ pub struct Conversation {
     pub native: String,
     pub title: String,
     pub page: Value,
+    pub running: bool,
     pub origin: Origin,
 }
 /// A resumed binding stays tied to the same native thread, file and project across turns.
@@ -407,11 +439,11 @@ impl Library {
         tokio::task::spawn_blocking(move || {
             let fresh = verify_identity(&entry)?;
             check_source(&fresh, &data)?;
-            ensure!(!fresh.desktop_running(), "BUSY");
             config.project = PathBuf::from(&entry.project);
             let page = read_page(&entry, None)?;
             ensure!(page["resume_error"].is_null(), "CORRUPT_HISTORY");
             Ok(Conversation {
+                running: fresh.desktop_running(),
                 origin: Origin {
                     entry: entry.clone(),
                     library,
@@ -436,12 +468,29 @@ impl Library {
             e.engine == engine && Path::new(&e.project) == cfg.project,
             "STALE_BINDING"
         );
-        check_source(&verify_identity(e)?, &entries)?;
+        let fresh = verify_identity(e)?;
+        check_source(&fresh, &entries)?;
+        ensure!(!fresh.desktop_running(), "BUSY");
         Ok(Origin {
             entry: e.clone(),
             library: self.clone(),
             config: cfg.clone(),
         })
+    }
+    // A managed task can acquire a native ID after creation. Its next launch
+    // must also respect work started by a client outside the shared server.
+    pub async fn check_idle(&self, cfg: &Config, id: &str) -> Result<()> {
+        let entries = self.entries(cfg, true).await?;
+        if let Some(e) = entries
+            .values()
+            .find(|e| e.engine == "codex" && e.native == id)
+        {
+            ensure!(Path::new(&e.project) == cfg.project, "STALE_BINDING");
+            let fresh = verify_identity(e)?;
+            check_source(&fresh, &entries)?;
+            ensure!(!fresh.desktop_running(), "BUSY");
+        }
+        Ok(())
     }
     pub async fn projects(&self, cfg: &Config) -> Result<BTreeSet<PathBuf>> {
         Ok(self
@@ -523,7 +572,7 @@ impl Library {
                     json!({"engine":e.engine,"project":e.project,"session":e.key,
                         "thread_ref":binding("ref",e.engine,&e.native),"title":e.title,
                         "desktop_running":e.desktop_running(),"subagent":e.subagent,"updated":e.stamp,"state":"history","actions":["transcript"],
-                        "can_fork":(machine||local) && valid && Path::new(&e.project).is_absolute(),"can_resume":valid && Path::new(&e.project).is_absolute(),
+                        "can_fork":!e.desktop_running() && (machine||local) && valid && Path::new(&e.project).is_absolute(),"can_resume":valid && Path::new(&e.project).is_absolute(),
                         "same_project":local})
                 };
                 let page = selected
@@ -686,24 +735,22 @@ fn read_window(
     let meta = f.metadata()?;
     let end = before.unwrap_or(meta.len());
     ensure!(end <= meta.len(), "BAD_CURSOR");
-    let start = end.saturating_sub(BLOCK);
+    let mut floor = 0;
+    if let Some(n) = inherited {
+        let mut input = BufReader::new(f.by_ref().take(end));
+        for _ in 0..n {
+            let len = input.skip_until(b'\n')?;
+            if len == 0 {
+                break;
+            }
+            floor += len as u64;
+        }
+    }
+    let start = end.saturating_sub(BLOCK).max(floor);
     f.seek(SeekFrom::Start(start))?;
     let mut data = vec![];
     f.take(end - start).read_to_end(&mut data)?;
     let mut cursor = end;
-    // Only a window starting at the actual file head can interpret a line ordinal.
-    let data = if let Some(n) = inherited
-        && start == 0
-    {
-        let prefix = data
-            .split_inclusive(|b| *b == b'\n')
-            .take(n.min(data.len() as u64) as usize)
-            .map(|line| line.len())
-            .sum::<usize>();
-        &data[prefix..]
-    } else {
-        &data[..]
-    };
     let mut blocks = vec![];
     let mut count = 0;
     let mut calls = BTreeSet::new();
@@ -714,7 +761,7 @@ fn read_window(
     let mut page_full = false;
     for line in data.split_inclusive(|c| *c == b'\n').rev() {
         let next = cursor - line.len() as u64;
-        if next == start && start > 0 {
+        if next == start && start > floor {
             // A single oversized line can cross the entire window. It is not proof of damage.
             if cursor == end {
                 skipped = true;
@@ -792,7 +839,7 @@ fn read_window(
         }
         cursor = next;
     }
-    if start == 0 && inherited.is_some() && cursor == end - data.len() as u64 {
+    if cursor <= floor {
         cursor = 0;
     }
     let mut events = vec![];

@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+chrono = { version = "0.4", default-features = false }
 base64 = "0.22.1"
 rustix = {version="1",features=["fs"]}
 anyhow = "1"

@@ -27,7 +27,7 @@
 | `library` | project、query、sort、offset、parent 可选 | 需工作区，按目录筛选，全量排序后每页 60 条。sort 支持 recent、oldest、title、project |
 | `transcript` | session，before 可选 | 单会话可读该运行绑定的历史页。读取 log 需工作区授权。before 取上次返回值 |
 | `tool-detail` | session、call，offset、before、raw 可选 | 需工作区。JSON op 为 tool_detail。分块读取使用同一页的 before，客户端核对各块返回的 revision 一致 |
-| `scope` | peer、workspace，可选 decide、files | 本机替换已配对设备的附加权限。JSON 必须传 workspace，另两个开关省略时关闭。已按项目或整机授权的设备不能用此操作切换范围 |
+| `scope` | peer、workspace，可选 decide、files、sandbox | 本机替换已配对设备的附加权限。JSON 必须传 workspace，附加开关省略时关闭。已按项目或整机授权的设备不能用此操作切换范围 |
 | `control` | session、command、id，可选 argument | 已驻留或已启动的受管 Codex 的 compact、rename、review 需工作区写入，observe 与 detach 需决策权限 |
 | `resolve` | session、request、decision、id，重复 --answer | 需写和 decide。approve、deny、answer。JSON answers 是按问题顺序排列的字符串数组 |
 | `identity` | 无 | 输出本地 Iroh 公钥，未创建则生成 |
@@ -43,7 +43,7 @@
 | `files` | 可选 project、folder | 机主或另授 files 的工作区设备。当前项目的目录列表 |
 | `read-file` | path，可选 project | 同 files，JSON 名 read_file，返回受限的文本或图片预览 |
 | `watch` | session，可选 --since 和 --settled（排除另行订阅的临时文本） | 运行实例沿用 history 权限，log 需工作区授权。首次或有变化时返回 cursor 与 snapshot，未变化只返回 cursor |
-| `send` | session，text，id，可选 model、effort、reviewer、attachments | 受支持的写设备。Codex 新轮或 Claude 协作消息，ACP 使用受管会话 |
+| `send` | session，text，id，可选 model、effort、reviewer、permission、attachments | 受支持的写设备。Codex 新轮或 Claude 协作消息，ACP 使用受管会话 |
 | `steer` | session，turn，text，id，可选 attachments | 受支持的写设备。只向 Codex 指定的活动轮追问 |
 | `redirect` | session，turn，text，id | Claude 高优先级改方向。需与 interrupt 相同的授权。turn 为观察到的忙碌区间，操作会投递新消息 |
 | `interrupt` | session，turn，id | 仅本机或同时有写入和中断权限的同目标设备。turn 必须是观察到的 active_turn，过期拒绝，按 id 去重 |
@@ -63,11 +63,11 @@
 2. transcript 接受 log 引用，不接入进程。检查 resume_error，包括 CORRUPT_HISTORY、AMBIGUOUS_HISTORY、STALE_BINDING 和 PROJECT_UNAVAILABLE。预检通过仍可能在发送时被引擎拒绝。
 3. 发送时通过本地 action 或设备操作提交 `{"op":"create","id":"bind-1","resume":"log-…"}`。禁止混传 fork 或引擎选项。检查返回的 session 和 actions，再以新的命令 ID 调用 send。本机和获整机写权限的设备可以跨项目接续，项目写权限只限授权目录。失败不自动改走分支。详见[任务](components/tasks.md)。
 
-transcript 最新窗口及受管任务 history 的 engine_settings 可包含 model、effort、reviewer、approval_policy、permission_mode。字段缺失或为 null 表示没有证据。stream 带有内容的帧在顶层提供 Codex 设置，优先于日志。模型目录可选 default_effort 表示该型号默认值。不得将展示值自动写回 send 或视为修改设备授权。
+transcript 最新窗口及受管任务 history 的 engine_settings 可包含 model、effort、reviewer、approval_policy、sandbox、permission_mode。字段缺失或为 null 表示没有证据。stream 带有内容的帧在顶层提供 Codex 设置，优先于日志。模型目录可选 default_effort 表示该型号默认值。不得将展示值自动写回 send 或视为修改设备授权。
 
 ## 配对与界面
 
-启用 --ui 时本机输出带私有片段的控制台 URL。HTTP POST /rpc 的 Host、Origin 和 X-Bridge 必须匹配当前服务实例。专用请求为 about、devices、pair_start、pair_check、pair_confirm、pair_cancel。pair_start 必须二选一，传运行中的 session 或仅传 workspace=true。后者在 pair_confirm 时还须再次明确 workspace=true 且不传 session。about.network 可取 off、direct、relay、forward、p2p。forward 沿用 v1 票据，连接地址只含外部 UDP 入口和主机公钥。p2p 使用下文的 v2 票据。普通操作仅开放明确的白名单。手机只经 Iroh 接入，增加两个只接受 op 和 token 的握手请求 pair_claim 和 pair_poll。详见[客户端](components/clients.md)。
+启用 --ui 时本机输出带私有片段的控制台 URL。HTTP POST /rpc 的 Host、Origin 和 X-Bridge 必须匹配当前服务实例。专用请求为 about、devices、pair_start、pair_check、pair_confirm、pair_cancel。pair_start 必须二选一，传运行中的 session 或仅传 workspace=true。后者在 pair_confirm 时还须再次明确 workspace=true 且不传 session。about.network 可取 off、direct、relay、forward、p2p、auto。forward 沿用 v1 票据，连接地址只含外部 UDP 入口和主机公钥。p2p 和 auto 使用下文的 v2 票据。普通操作仅开放明确的白名单。手机只经 Iroh 接入，增加两个只接受 op 和 token 的握手请求 pair_claim 和 pair_poll。详见[客户端](components/clients.md)。
 
 watch 校验 since 为 64 位十六进制串。运行实例对完整授权视图计算摘要，包括模型、工具和停止原因，轮询预算约三秒。log 使用 transcript.observation 比较文件状态。下次请求传返回的 cursor，别传嵌套 snapshot.revision。断线重新获取，无持久化事件回放。受管 ACP 另提供 current_model。
 
@@ -94,6 +94,8 @@ watch 校验 since 为 64 位十六进制串。运行实例对完整授权视图
 
 ### 观察任务状态
 
+Codex 的 send 可选 `permission`，与仅切换审批人的 `reviewer` 互斥。user 与 auto_review 请求工作区写入、按需审批及相应审批人。full_access 请求完全访问、不发起审批。仅在 actions 含 permission 时提供预设。远程还需整机、写入、决策和单独的 sandbox 授权。catalog、scope_only 和 devices 的 sandbox 是设备授权，engine_settings.sandbox 是引擎观察值。两者不相互推导。
+
 list 中的 state 和 actions 分别表达运行状态与可用操作。未通过共享服务版本准入的 Codex 记录可另带 readonly_reason=UNSUPPORTED_VERSION，展示时说明原因。客户端仍必须依据 actions 和授权决定可用操作。
 
 library 的单项与 transcript 可带 desktop_running。library 的 desktop_active 是当前授权及筛选范围内、分页前具有活动线索的历史 session 键，便于刷新已加载的其他页。desktop_tasks 提供其中最多 60 条摘要。状态仍为 history，不提供 active_turn，也不代表可以发送、追加或中断。缺少这些可选字段时沿用旧版行为。
@@ -106,8 +108,10 @@ history 或 watch.snapshot 中有 before 时，可用 transcript(session,before)
 
 ### 直连票据 v2
 
-启用严格直连时，pair_start 返回的 ticket 包含 v=2、relay=false、to、rendezvous、token。to 里的候选地址仅允许不同于协调端 IP 的私有 IPv4 和 2000::/3 内的 IPv6。拒绝公网 IPv4 和中继地址。获授权的设备经 Iroh 调用 catalog 时可收到不带 token 的 direct_target，包括 scope_only=true 的查询。手机切换旧路线前要核对主机公钥，用同一设备身份验证 list，成功后才保存新路线。切换路线不会扩大授权。自建转发模式返回 forward_target，供手机判断选中的 IP 路径是否经过转发。无外部入口明确返回 null。旧主机未提供任何路径信息时，手机不根据私网 IP 猜测直连。BRIDGE_DIRECT_PAIR 仅接受 1 或 0，未设时沿用旧策略，配置错误会拒绝启动。
+启用严格直连时，pair_start 返回的 ticket 包含 v=2、relay=false、to、rendezvous、token。to 里的候选地址仅允许不同于协调端 IP 的私有 IPv4 和 2000::/3 内的 IPv6。拒绝公网 IPv4 和中继地址。获授权的设备经 Iroh 调用 catalog 时可收到不带 token 的 direct_target，包括 scope_only=true 的查询。手机切换旧路线前要核对主机公钥，用同一设备身份验证 list，成功后才保存新路线。切换路线不会扩大授权。自建转发模式返回 forward_target，供手机判断选中的 IP 路径是否经过转发。无外部入口明确返回 null。旧主机未提供任何路径信息时，手机不根据私网 IP 猜测直连。BRIDGE_DIRECT_PAIR 接受 1、auto 或 0，未设时沿用旧策略，配置错误会拒绝启动。
+
+auto 票据及 direct_target 增加 `"fallback":"forward"`，仍要求 relay=false，只能转发到 rendezvous。省略 fallback 的 v2 继续严格直连，未知值拒绝。旧设备必须主动选择新策略或重新扫码。只有白名单内的只读请求在传输错误时允许重试一次，拒绝授权不触发重试。写入结果未知时按原 ID 查询状态。
 
 手机通信库按本次 QUIC 连接选中的路径，在 catalog 响应中补充 connection_path。值为 lan、ipv6、p2p、forward、relay 之一。无法识别时返回 null，界面只显示连接策略。about.network 表示主机配置，不能据此判断当前流量经过哪条路径。
 
-探测帧全为固定二进制，带 16 字节随机数。ABQ2 带机主公钥前缀，ABC2 发挑战，ABR2 原样证明可回包。协调端沿机主管理通道送 ABN2，电脑以 ABH2 和独立票据登记，ABD2 给手机回送观察地址，ABP2 双向探测，电脑返回 ABA2 确认收到手机探测。协调端不处理业务 RPC。线上参数不包含用户名称、会话、文件或审批。版本 1 的 relay、forward、LAN 保留各自语义。
+探测帧全为固定二进制，带 16 字节随机数。ABQ2 带机主公钥前缀，ABC2 发挑战，ABR2 原样证明可回包。协调端沿机主管理通道送 ABN2，电脑以 ABH2 和独立票据登记，ABD2 给手机回送观察地址，ABP2 双向探测，电脑返回 ABA2 确认收到手机探测。协调模块不解析业务 RPC。协调帧不包含用户名称、会话、文件或审批。版本 1 的 relay、forward、LAN 保留各自语义。

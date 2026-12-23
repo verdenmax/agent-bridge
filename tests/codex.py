@@ -324,7 +324,7 @@ async def exercise(env, model, project, master, screen, tui):
             photo=await call(*rest,"--offset","30")
             await call(*rest,"--offset","30",error="BAD_ATTACHMENT")
             note=await call("upload",session,"note.txt","RklMRV9TRU5USU5FTA==","--finish")
-            send=("send",session,"FROMPHONE","--id",f"stream-{n}","--reviewer",reviewer,
+            send=("send",session,"FROMPHONE","--id",f"stream-{n}","--reviewer" if n==17 else "--permission",reviewer,
                   "--attachment",photo["token"],"--attachment",note["token"])
             start=await call(*send)
             assert (await call(*send))["state"]==start["state"]

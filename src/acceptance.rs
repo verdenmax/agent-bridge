@@ -11,6 +11,7 @@ fn send(session: &str, id: &str, text: &str) -> Op {
     Op::Send {
         effort: None,
         reviewer: None,
+        permission: None,
         attachments: vec![],
         parts: vec![],
         session: session.into(),
@@ -514,6 +515,56 @@ async fn persistent_device_requires_explicit_opt_in_and_can_be_revoked() {
     assert!(devices[0]["expires"].is_null());
     let a = store.access("p").await.unwrap();
     assert!(a.decide && !a.workspace && !a.interrupt && !a.files);
+    let preset=decode(json!({"op":"send","session":"codex-s","text":"test","id":"mode","permission":"full_access"})).unwrap();
+    assert!(!a.permits(&preset));
+    for (profile, reviewer, policy, sandbox) in [
+        ("user", "user", "on-request", "workspaceWrite"),
+        ("auto_review", "auto_review", "on-request", "workspaceWrite"),
+        ("full_access", "user", "never", "dangerFullAccess"),
+    ] {
+        let request=decode(json!({"op":"send","session":"codex-s","text":"test","id":"profile","permission":profile})).unwrap();
+        request.validate().unwrap();
+        let mut params = json!({});
+        crate::engine::codex::apply_permission(&mut params, &request);
+        assert_eq!(params["sandboxPolicy"]["type"], sandbox);
+        assert_eq!(params["approvalPolicy"], policy);
+        assert_eq!(params["approvalsReviewer"], reviewer);
+    }
+    assert!(
+        store
+            .scope("p".into(), false, true, false, true)
+            .await
+            .is_err()
+    );
+    store
+        .grant_access(
+            "whole".into(),
+            None,
+            true,
+            false,
+            3600,
+            crate::store::GrantOptions {
+                scope_root: "*".into(),
+                workspace: true,
+                decide: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(!store.access("whole").await.unwrap().permits(&preset));
+    store
+        .scope("whole".into(), true, true, false, true)
+        .await
+        .unwrap();
+    let allowed = store.access("whole").await.unwrap();
+    assert!(allowed.permits(&preset));
+    store
+        .scope("whole".into(), true, true, false, false)
+        .await
+        .unwrap();
+    assert!(store.check(&allowed).await.is_err());
+    assert!(!store.access("whole").await.unwrap().permits(&preset));
     store.revoke("p".into()).await.unwrap();
     assert!(store.check(&a).await.is_err());
 }
@@ -543,12 +594,21 @@ async fn workspace_pairing_has_no_implicit_session_or_cross_project_fallback() {
     .unwrap();
     let a = db.access("p").await.unwrap();
     assert!(a.workspace && a.session.is_none() && !a.permits(&send("s", "m", "test")));
-    assert!(db.scope("p".into(), false, false, false).await.is_err());
+    assert!(
+        db.scope("p".into(), false, false, false, false)
+            .await
+            .is_err()
+    );
     let other = Store::open(&path)
         .unwrap()
         .for_project(&temp.path().join("other"));
     assert!(other.access("p").await.is_err());
-    assert!(other.scope("p".into(), true, false, false).await.is_err());
+    assert!(
+        other
+            .scope("p".into(), true, false, false, false)
+            .await
+            .is_err()
+    );
     assert_eq!(other.devices().await.unwrap(), json!([]));
     db.revoke("p".into()).await.unwrap();
     assert!(db.check(&a).await.is_err());

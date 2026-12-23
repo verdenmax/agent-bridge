@@ -125,10 +125,10 @@ impl Managed {
             Self::Cli(m) => m.info().await,
         }
     }
-    pub async fn run(&self, op: &Op, marker: &str) -> Result<Value> {
+    pub async fn run(&self, op: &Op, marker: &str, library: &library::Library) -> Result<Value> {
         match self {
             Self::Acp(m) => m.run(op, marker).await,
-            Self::Cli(m) => m.run(op, marker).await,
+            Self::Cli(m) => m.run(op, marker, library).await,
         }
     }
 }
@@ -309,7 +309,7 @@ impl Task {
             .stderr(Stdio::null());
         c
     }
-    async fn run(&self, op: &Op, marker: &str) -> Result<Value> {
+    async fn run(&self, op: &Op, marker: &str, library: &library::Library) -> Result<Value> {
         ensure!(
             (op.reviewer().is_none() && op.attachments().is_empty()) || self.engine == "codex",
             "UNSUPPORTED"
@@ -420,6 +420,11 @@ impl Task {
                     origin.verify().await?;
                 } else {
                     check_project(&self.cfg.project)?;
+                    if self.engine == "codex"
+                        && let Some(id) = &native
+                    {
+                        library.check_idle(&self.cfg, id).await?;
+                    }
                 }
                 if let Some(id) = &native {
                     // A terminal could have opened this conversation since attachment.
@@ -639,9 +644,7 @@ impl Task {
                             }
                         }
                         drop(s);
-                        if let Some(who) = op.reviewer() {
-                            p["approvalsReviewer"] = json!(who);
-                        }
+                        codex::apply_permission(&mut p, op);
                         put(w, json!({"id":3,"method":"turn/start","params":p})).await?;
                     }
                     Some(3) => {

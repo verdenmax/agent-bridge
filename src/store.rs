@@ -34,6 +34,7 @@ pub struct Access {
     pub scope_root: String,
     pub decide: bool,
     pub files: bool,
+    pub sandbox: bool,
 }
 impl Access {
     pub fn machine(&self) -> bool {
@@ -53,6 +54,7 @@ impl Access {
             scope_root: String::new(),
             decide: true,
             files: true,
+            sandbox: true,
         }
     }
     pub fn permits(&self, op: &Op) -> bool {
@@ -87,7 +89,11 @@ impl Access {
             Op::History { .. } | Op::Watch { .. } | Op::Models { .. } => target,
             Op::Interrupt { .. } | Op::Redirect { .. } => self.write && self.interrupt && target,
             Op::Send { .. } | Op::Steer { .. } => {
-                self.write && target && (op.reviewer().is_none() || self.decide)
+                self.write
+                    && target
+                    && (op.reviewer().is_none() || self.decide)
+                    && (op.permission().is_none()
+                        || (self.sandbox && self.machine() && self.workspace))
             }
             _ => false,
         }
@@ -116,6 +122,12 @@ impl Store {
         if !db.column_exists(None, "grants", "can_files")? {
             db.execute(
                 "ALTER TABLE grants ADD COLUMN can_files INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
+        }
+        if !db.column_exists(None, "grants", "can_sandbox")? {
+            db.execute(
+                "ALTER TABLE grants ADD COLUMN can_sandbox INTEGER NOT NULL DEFAULT 0",
                 [],
             )?;
         }
@@ -175,7 +187,9 @@ impl Store {
         workspace: bool,
         decide: bool,
         files: bool,
+        sandbox: bool,
     ) -> Result<Value> {
+        ensure!(!sandbox || workspace && decide, "BAD_GRANT");
         ensure!(!files || workspace, "BAD_GRANT");
         let scope = if workspace {
             self.1.clone()
@@ -185,13 +199,13 @@ impl Store {
         self.db(move |db| {
             ensure!(
                 db.execute(
-                    "UPDATE grants SET workspace=CASE WHEN scope_root='' THEN ? ELSE workspace END,decide=?,can_files=?,rev=? WHERE peer=? AND until_ts>? AND (writable=1 OR ?=0)
+                    "UPDATE grants SET workspace=CASE WHEN scope_root='' THEN ? ELSE workspace END,decide=?,can_files=?,can_sandbox=?,rev=? WHERE peer=? AND until_ts>? AND (writable=1 OR ?=0) AND (?=0 OR scope_root='*')
                     AND (session<>'' OR (workspace=? AND workspace<>'') OR (scope_root<>'' AND ?=1))",
-                    params![scope,decide,files, Uuid::new_v4().to_string(), peer, now(),decide,scope,workspace]
+                    params![scope,decide,files,sandbox, Uuid::new_v4().to_string(), peer, now(),decide,sandbox,scope,workspace]
                 )? == 1,
                 "DENIED"
             );
-            Ok(json!({"workspace":workspace,"decide":decide,"files":files}))
+            Ok(json!({"workspace":workspace,"decide":decide,"files":files,"sandbox":sandbox}))
         })
         .await
     }
@@ -270,11 +284,11 @@ impl Store {
     pub async fn devices(&self) -> Result<Value> {
         let project = self.1.clone();
         self.db(move |db| {
-            let mut q = db.prepare("SELECT peer,NULLIF(session,''),writable,can_interrupt,until_ts,workspace,decide,can_files,scope_root FROM grants WHERE until_ts>? AND (session<>'' OR workspace=? OR scope_root<>'') ORDER BY until_ts DESC")?;
+            let mut q = db.prepare("SELECT peer,NULLIF(session,''),writable,can_interrupt,until_ts,workspace,decide,can_files,scope_root,can_sandbox FROM grants WHERE until_ts>? AND (session<>'' OR workspace=? OR scope_root<>'') ORDER BY until_ts DESC")?;
             let rows = q.query_map(params![now(),project], |r| { let root=r.get::<_,String>(8)?;let expiry=r.get::<_,i64>(4)?; Ok(json!({
                 "peer": r.get::<_,String>(0)?, "session": r.get::<_,Option<String>>(1)?,
                 "write": r.get::<_,bool>(2)?, "interrupt": r.get::<_,bool>(3)?,
-                "expires": (expiry!=UNTIL_REVOKED).then_some(expiry), "persistent":expiry==UNTIL_REVOKED, "machine":root=="*", "project":Path::new(&root).is_absolute().then_some(&root),"workspace": !root.is_empty()||r.get::<_,String>(5)?==project, "decide":r.get::<_,bool>(6)?, "files":r.get::<_,bool>(7)?
+                "expires": (expiry!=UNTIL_REVOKED).then_some(expiry), "persistent":expiry==UNTIL_REVOKED, "machine":root=="*", "project":Path::new(&root).is_absolute().then_some(&root),"workspace": !root.is_empty()||r.get::<_,String>(5)?==project, "decide":r.get::<_,bool>(6)?, "files":r.get::<_,bool>(7)?, "sandbox":r.get::<_,bool>(9)?
             }))})?.collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(Value::Array(rows))
         }).await
@@ -293,14 +307,14 @@ impl Store {
         let project = self.1.clone();
         self.db(move |db| {
             db.query_row(
-                "SELECT NULLIF(session,''),writable,rev,can_interrupt,workspace,decide,can_files,scope_root FROM grants WHERE peer=? AND until_ts>? AND (session<>'' OR workspace=? OR scope_root<>'')",
+                "SELECT NULLIF(session,''),writable,rev,can_interrupt,workspace,decide,can_files,scope_root,can_sandbox FROM grants WHERE peer=? AND until_ts>? AND (session<>'' OR workspace=? OR scope_root<>'')",
                 params![peer, now(),project],
                 |r| {
                     Ok(Access {
                         peer: peer.clone(),
                         session: r.get(0)?,
                         write: r.get(1)?,
-                        revision: r.get(2)?,decide:r.get(5)?,files:r.get(6)?,
+                        revision: r.get(2)?,decide:r.get(5)?,files:r.get(6)?,sandbox:r.get(8)?,
                         interrupt: r.get(3)?,
                         scope_root:r.get(7)?,workspace: !r.get::<_,String>(7)?.is_empty()||r.get::<_,String>(4)?==project,
                     })

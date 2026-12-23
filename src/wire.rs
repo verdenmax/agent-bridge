@@ -150,6 +150,10 @@ pub enum Op {
     /// Explicitly enable or disable workspace access for a paired device.
     Scope {
         peer: String,
+        /// Allow Codex permission presets on a trusted whole-machine grant.
+        #[serde(default)]
+        #[arg(long)]
+        sandbox: bool,
         #[serde(default)]
         #[arg(long)]
         decide: bool,
@@ -187,6 +191,10 @@ pub enum Op {
         #[arg(long)]
         #[serde(skip_serializing_if = "Option::is_none")]
         reviewer: Option<String>,
+        /// Explicit Codex preset. Unlike reviewer, also sets sandbox and approval policy.
+        #[arg(long, conflicts_with = "reviewer")]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        permission: Option<String>,
         #[arg(long)]
         #[serde(skip_serializing_if = "Option::is_none")]
         effort: Option<String>,
@@ -353,7 +361,21 @@ impl Op {
         }
         items
     }
+    pub fn permission(&self) -> Option<&str> {
+        if let Self::Send { permission, .. } = self {
+            permission.as_deref()
+        } else {
+            None
+        }
+    }
     pub fn reviewer(&self) -> Option<&str> {
+        if let Some(mode) = self.permission() {
+            return Some(if mode == "auto_review" {
+                "auto_review"
+            } else {
+                "user"
+            });
+        }
         if let Self::Send { reviewer, .. } = self {
             reviewer.as_deref()
         } else {
@@ -361,6 +383,19 @@ impl Op {
         }
     }
     pub fn validate(&self) -> Result<()> {
+        if let Some(mode) = self.permission() {
+            ensure!(
+                matches!(mode, "user" | "auto_review" | "full_access")
+                    && !matches!(
+                        self,
+                        Self::Send {
+                            reviewer: Some(_),
+                            ..
+                        }
+                    ),
+                "BAD_PERMISSION"
+            );
+        }
         if let Some(review) = self.reviewer() {
             ensure!(matches!(review, "user" | "auto_review"), "BAD_REVIEWER");
         }

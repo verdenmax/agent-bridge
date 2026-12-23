@@ -88,6 +88,7 @@ impl Client {
             "approvalsReviewer",
             "reasoningEffort",
             "approvalPolicy",
+            "sandbox",
         ] {
             t[key] = joined[key].take();
         }
@@ -174,6 +175,7 @@ pub async fn list(cfg: &Config) -> Result<Vec<Info>> {
                 .iter()
                 .all(|k| t[*k].as_str().is_none_or(str::is_empty));
         if spare
+            || t["status"]["type"] == "notLoaded"
             || t["ephemeral"] == true
             || !user_thread(t)
             || t["id"] != key
@@ -184,7 +186,8 @@ pub async fn list(cfg: &Config) -> Result<Vec<Info>> {
         let id = key.as_str();
         ensure!(seen.insert(id.to_string()), "AMBIGUOUS");
         let busy = t["status"]["type"] == "active";
-        let ops = if !c.certified {
+        let unavailable = !busy && t["status"]["type"] != "idle";
+        let ops = if !c.certified || unavailable {
             vec!["history"]
         } else if busy {
             vec!["history", "models", "steer", "interrupt", "observe"]
@@ -205,9 +208,19 @@ pub async fn list(cfg: &Config) -> Result<Vec<Info>> {
             &c.instance,
             id,
             ops,
-            if busy { "active" } else { "idle" },
+            if busy {
+                "active"
+            } else if unavailable {
+                "offline"
+            } else {
+                "idle"
+            },
         );
-        info.readonly_reason = (!c.certified).then_some("UNSUPPORTED_VERSION");
+        info.readonly_reason = if unavailable {
+            Some("READ_ONLY")
+        } else {
+            (!c.certified).then_some("UNSUPPORTED_VERSION")
+        };
         info.project = Some(cwd);
         info.title = t["name"]
             .as_str()
@@ -221,7 +234,13 @@ pub async fn list(cfg: &Config) -> Result<Vec<Info>> {
 }
 // codex-tui 0.177.4 can advertise source=vscode on a shared server.
 fn user_thread(t: &Value) -> bool {
-    t["source"] == "cli" || (t["source"] == "vscode" && t["originator"] == "codex-tui")
+    t["ephemeral"] != true
+        && t["parentThreadId"].is_null()
+        && !matches!(
+            t["threadSource"].as_str(),
+            Some("subagent" | "guardian_review" | "memory_consolidation")
+        )
+        && (t["source"] == "cli" || (t["source"] == "vscode" && t["originator"] == "codex-tui"))
 }
 fn active(t: &Value) -> Option<String> {
     t["turns"]
@@ -591,7 +610,7 @@ pub async fn run(cfg: &Config, op: &Op, marker: &str, observers: &Observers) -> 
         let (method, params) = control(&id, command, argument)?;
         let joined = c.join_loaded(cfg, &id).await?;
         ensure!(
-            active(&joined).is_none() && joined["status"]["type"] != "active",
+            active(&joined).is_none() && joined["status"]["type"] == "idle",
             "BUSY"
         );
         c.call(method, params).await?;
@@ -607,9 +626,7 @@ pub async fn run(cfg: &Config, op: &Op, marker: &str, observers: &Observers) -> 
     }
     op.message().context("UNSUPPORTED")?;
     let mut p = json!({"threadId":id,"clientUserMessageId":marker,"input":op.input()});
-    if let Some(who) = op.reviewer() {
-        p["approvalsReviewer"] = json!(who);
-    }
+    apply_permission(&mut p, op);
     let method = match op {
         Op::Send { model, effort, .. } => {
             if let Some(m) = model {
@@ -638,10 +655,7 @@ pub async fn run(cfg: &Config, op: &Op, marker: &str, observers: &Observers) -> 
     let t = &joined;
     match op {
         Op::Steer { turn, .. } => ensure!(active(t).as_ref() == Some(turn), "STALE_TURN"),
-        _ => ensure!(
-            active(t).is_none() && t["status"]["type"] != "active",
-            "BUSY"
-        ),
+        _ => ensure!(active(t).is_none() && t["status"]["type"] == "idle", "BUSY"),
     }
     let r = c.call(method, p).await?;
     let turn = r
@@ -691,11 +705,30 @@ pub(super) fn model_options(items: Vec<Value>) -> Vec<Value> {
         .collect()
 }
 
+// A legacy reviewer request must never change sandbox policy. Explicit presets
+// are authorized separately by the owner and apply only to a new turn.
+pub(crate) fn apply_permission(params: &mut Value, op: &Op) {
+    if let Some(who) = op.reviewer() {
+        params["approvalsReviewer"] = json!(who);
+    }
+    if let Some(permission) = op.permission() {
+        let full = permission == "full_access";
+        params["approvalPolicy"] = json!(if full { "never" } else { "on-request" });
+        params["sandboxPolicy"] = if full {
+            json!({"type":"dangerFullAccess"})
+        } else {
+            json!({"type":"workspaceWrite","networkAccess":false})
+        };
+    }
+}
 pub(super) fn settings(v: &Value) -> EngineSettings {
     EngineSettings {
         model: setting(&v["model"]),
         effort: setting(&v["effort"]).or_else(|| setting(&v["reasoningEffort"])),
         reviewer: setting(&v["approvals_reviewer"]).or_else(|| setting(&v["approvalsReviewer"])),
+        sandbox: ["sandbox_policy", "sandboxPolicy", "sandbox"]
+            .into_iter()
+            .find_map(|key| setting(&v[key]["type"]).or_else(|| setting(&v[key]))),
         approval_policy: setting(&v["approval_policy"]).or_else(|| setting(&v["approvalPolicy"])),
         ..Default::default()
     }

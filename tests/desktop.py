@@ -176,6 +176,8 @@ async def workspace(b,root,session,other,peer,remote):
     (records/"parent.jsonl").write_text(original)
     agent="10000000-0000-4000-8000-000000000004"
     header=log("session_meta",id=agent,cwd=str(root),thread_source="subagent",agent_path="/root/audit",parent_thread_id=parent,forked_from_id=parent,subagent_history_start_ordinal=3)
+    for role in ("review","compact","memory_consolidation"):
+        (records/(role+".jsonl")).write_text(log("session_meta",id=parent,cwd=str(root),source={"subagent":role})+original)
     (records/"guardian.jsonl").write_text(log("session_meta",id="10000000-0000-4000-8000-000000000005",cwd=str(root),thread_source="guardian_review",source={"subagent":{"other":"guardian_review"}},parent_thread_id=parent))
     (records/"agent.jsonl").write_text(header+original+log("response_item",type="message",role="assistant",content=[{"text":"Analysis finished"}]))
     (records/"child.jsonl").write_text(log("session_meta",id=child,cwd=str(elsewhere),forked_from_id=parent)+original)
@@ -238,10 +240,24 @@ async def workspace(b,root,session,other,peer,remote):
         desktop.write_text(data+started+log("event_msg",type=terminal,turn_id="first"))
         assert not (await activity())["desktop_running"]
     # A CLI-origin user thread can continue outside the loaded server.
-    for origin,source,expected in (("codex-tui","vscode",True), ("codex-tui","cli",True),
-                                   ("other","vscode",False)):
+    for origin,source in (("codex-tui","vscode"), ("codex-tui","cli"), ("other","exec"),
+                          ("other","mcp"), ("other","custom")):
         meta=data.replace("Codex Desktop",origin).replace("vscode",source)
         desktop.write_text(meta+started)
+        assert (await activity())["desktop_running"]
+    desktop.write_text(data.replace('"thread_source": "user"','"thread_source": "automation"')+started)
+    assert (await activity())["desktop_running"]
+    legacy=log("session_meta",id=parent,cwd=str(root),source="cli")+log("event_msg",type="user_message",message="desktop-active")
+    desktop.write_text(legacy+started.replace("task_started","turn_started"))
+    assert (await activity())["desktop_running"]
+    desktop.write_text(legacy+started+log("event_msg",type="turn_complete",turn_id="first"))
+    assert not (await activity())["desktop_running"]
+    fork=log("session_meta",id="10000000-0000-4000-8000-000000000006",cwd=str(root),source="vscode",thread_source="user",
+             timestamp="2026-01-02T00:00:00Z",forked_from_id=parent)+log("event_msg",type="user_message",message="desktop-active")
+    for day,expected in (("01",False),("03",True)):
+        event=json.loads(started)
+        event["timestamp"]=f"2026-01-{day}T00:00:00Z"
+        desktop.write_text(fork+json.dumps(event)+"\n")
         assert (await activity())["desktop_running"] is expected
     desktop.write_text(data+started)
     os.utime(desktop,(1,1))

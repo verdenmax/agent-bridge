@@ -40,11 +40,11 @@ create 先通过命令账本，再分配绑定。Codex 与 Claude 的会话在�
 
 ## Codex 派生记录
 
-JSONL 的第一条 session_meta 定义此文件身份。后续可能重放祖先头，禁止覆盖 UUID 和工作目录。普通 fork 保留独立条目。有 thread_spawn 或 thread_source=subagent 标记时按父引用和项目归组，排除内部 guardian_review，缺失可见父项则仍可检索。library 的 parent 参数只接收不透明 thread_ref。子线程仅供查看，不能绕过主线程恢复或分支。分页窗口包含文件头时按 subagent_history_start_ordinal 跳过继承前缀。真正同引擎同 UUID 的多个来源仍返回 AMBIGUOUS_HISTORY。
+JSONL 的第一条 session_meta 定义此文件身份。后续可能重放祖先头，禁止覆盖 UUID 和工作目录。普通 fork 保留独立条目。有 thread_spawn 或 thread_source=subagent 标记时按父引用和项目归组，排除内部 guardian_review，缺失可见父项则仍可检索。library 的 parent 参数只接收不透明 thread_ref。子线程仅供查看，不能绕过主线程恢复或分支。子线程分页按 subagent_history_start_ordinal 减去外置 history_base 已覆盖的行数，确定本文件继承前缀的字节边界。向前翻页也不能越界。真正同引擎同 UUID 的多个来源仍返回 AMBIGUOUS_HISTORY。
 
-## 独立桌面会话的活动线索
+## Codex 原生会话的活动线索
 
-未归档、未分支的 Codex 主记录，首条 session_meta 必须标明 thread_source=user，且 originator/source 属于 Codex Desktop/vscode、codex-tui/vscode 或 codex-tui/cli，才尝试读取运行状态。创建记录的客户端不一定是当前执行者。活动日志用于观察，若同一线程有可控的运行实例，列表优先显示真实实例。只检查最近两分钟有写入的记录，从尾部以 4 MiB 为块最多读八块，在完整事件中逆向寻找 task_started、task_complete 或 turn_aborted。开始事件须有合法的 turn_id，工具内容、更新时间本身和未写完的行都不能证明正在执行。没有新日志、超出窗口、系统时间异常或桌面进程异常退出时，标记可能缺失或短暂滞后。
+按 [Codex 协议的来源与线程角色](https://github.com/openai/codex/blob/main/codex-rs/protocol/src/protocol.rs#L3346-L3446) 区分用户执行和内部工作。观察所有可见、未归档的根任务，包括命令行、编辑器、Exec、MCP、自定义或缺失客户端标识。排除子任务、审批、记忆整理、内部和后台子进程。分支只认可带时间戳且发生在本分支创建后的开始事件。创建记录的客户端不一定是当前执行者。活动日志用于观察，若同一线程有可控的运行实例，列表优先显示真实实例。只检查最近两分钟有写入的记录，从尾部以 4 MiB 为块最多读八块，在完整事件中逆向寻找 task_started 或 turn_started，遇 task_complete、turn_complete、turn_aborted、shutdown_complete 或 thread_rolled_back 即停止。开始事件须有合法的 turn_id，工具内容、更新时间本身和未写完的行都不能证明正在执行。没有新日志、超出窗口、系统时间异常或桌面进程异常退出时，标记可能缺失或短暂滞后。
 
 这个线索不创建连接、不暴露原生轮次参数。历史的实际接续和每次原生派发前都会复核本地记录，发现仍在执行则返回 BUSY，避免重复启动。已连接的终端仍使用 App Server 自己的轮次校验。
 
@@ -52,4 +52,4 @@ JSONL 的第一条 session_meta 定义此文件身份。后续可能重放祖先
 
 历史索引按行读到第一条可用标题或子任务头即停，512 KiB 是上限。刷新时核对设备、inode、大小和纳秒级 ctime，跳过未变化的已解析记录和已确认的内部审批记录。读取错误不记为内部任务。LIB04 验证文件重写后重新分类。发送前仍须重新读取和核验来源。
 
-运行中的 Desktop 任务在用户界面上置顶，协议身份保持 log。watch 对指定日志先核对授权、文件身份和元数据版本。记录变化才重读最新一页。展示不授予追加、终止、审批或模型切换权限。
+正在执行的原生日志任务在用户界面上置顶，协议身份保持 log。watch 对指定日志先核对授权、文件身份和元数据版本。记录变化才重读最新一页。展示不授予追加、终止、审批或模型切换权限。
