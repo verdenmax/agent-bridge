@@ -422,11 +422,41 @@ async def reap_fixture(home):
     raise RuntimeError("test-owned process survived teardown")
 
 
+async def reap_macos(home):
+    # macOS has no prctl or pidfds. Match the exact executable under this
+    # freshly created temporary package root, and recheck the path before signaling.
+    lib=ctypes.CDLL("/usr/lib/libproc.dylib")
+    def owned(pid):
+        buf=ctypes.create_string_buffer(4096)
+        if lib.proc_pidpath(pid,buf,len(buf))<=0:
+            return False
+        binary=Path(os.fsdecode(buf.value))
+        return binary.name=="codex" and binary.is_relative_to(home/"packages"/"app-server-daemon")
+    for attempt in range(30):
+        proc=await asyncio.create_subprocess_exec("/bin/ps","-U",str(os.getuid()),"-o","pid=",stdout=asyncio.subprocess.PIPE)
+        lines,_=await proc.communicate()
+        check(proc.returncode==0,"cannot inspect fixture teardown")
+        children=[pid for pid in map(int,lines.split()) if owned(pid)]
+        if not children:
+            return
+        for pid in children:
+            try:
+                if owned(pid):
+                    os.kill(pid,signal.SIGTERM if attempt<20 else signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        await asyncio.sleep(.1)
+    raise RuntimeError("test-owned macOS package survived teardown")
+
+
 async def run(root, scenario=None):
-    # Standalone Linux test runner (also used by the Android emulator gate).
+    # Standalone test runner, also used by the Android emulator and macOS gates.
     check(root.name.startswith("cx-") and not any(root.iterdir()), "expected a fresh test root")
-    subreaper = 36  # Linux PR_SET_CHILD_SUBREAPER
-    check(ctypes.CDLL(None).prctl(subreaper, 1, 0, 0, 0) == 0, "cannot track detached children")
+    if sys.platform=="linux":
+        subreaper = 36  # Linux PR_SET_CHILD_SUBREAPER
+        check(ctypes.CDLL(None).prctl(subreaper, 1, 0, 0, 0) == 0, "cannot track detached children")
+    else:
+        check(sys.platform=="darwin","no fixture teardown on this platform")
     loop = asyncio.get_running_loop()
     task = asyncio.current_task()
     loop.add_signal_handler(signal.SIGTERM, task.cancel)
@@ -435,7 +465,8 @@ async def run(root, scenario=None):
         await asyncio.wait_for(experiment(root, scenario or exercise), 140 if scenario is None else 420)
     finally:
         loop.remove_signal_handler(signal.SIGTERM)
-        await reap_fixture(root.resolve() / "home" / ".codex")
+        reap = reap_fixture if sys.platform=="linux" else reap_macos
+        await reap(root.resolve() / "home" / ".codex")
 
 
 async def experiment(root, exercise):

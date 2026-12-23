@@ -3,10 +3,9 @@
 const phone=(()=>{
   let dictation=null;
   function sync(ready,active,lock,sendable){
-    $("mic").hidden=!sendable;
+    $("mic").hidden=!sendable||(!$("stop").hidden&&!$("send").hidden)||!$("redirect").hidden;
     $("mic").disabled=!ready||lock;
     $("send").disabled||=!!dictation;
-    if(active&&has("interrupt")&&!$("text").value&&!selected.length)$("send").hidden=true;
     if(dictation&&(!sendable||!ready))cancel();
   }
   function stopUI(){

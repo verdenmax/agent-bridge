@@ -175,7 +175,7 @@ function mergeParts(prior,items){
 let liveSettings=null, catalogModel="";
 function sessionSettings(){
   const saved=snapshot?.engine_settings||{}, configured=snapshot?.settings||{};
-  const native=liveSettings||saved;
+  const native=liveSettings?{...saved,...liveSettings}:saved;
   const model=native.model||snapshot?.current_model||snapshot?.last_model||configured.model||catalogModel;
   const sameModel=!model||model===configured.model;
   const effort=native.effort||(sameModel&&configured.effort)||"";
@@ -191,28 +191,20 @@ function sessionSettings(){
 }
 function showSettings(){
   const {modelText,reviewText,reviewer,permission}=sessionSettings();
-  const menu=$("reviewer"),model=$("model"),facts=$("sessionFacts");
+  const menu=$("reviewer"),model=$("model");
   const unknown=current?.state==="history"?"未记录":"未确认";
-  const label=reviewer?reviewText:["审批人"+unknown,reviewText].filter(Boolean).join(" · ");
+  const label=permission||(reviewer?reviewText:["审批人"+unknown,reviewText].filter(Boolean).join(" · "));
   menu.dataset.active=reviewer;
   if(menu.options[0].text!==label)menu.options[0].text=label;
   const option=modelText||"模型"+unknown;
   if(model.options.length&&model.options[0].text!==option)model.options[0].text=option;
-  const parts=[];
-  if($("modelPicker").hidden&&modelText)parts.push(modelText);
-  if(mobile||menu.hidden){
-    const override=menu.selectedOptions[0];
-    if(menu.value&&mobile&&!menu.hidden)parts.push(override.text);
-    else if(reviewText)parts.push(reviewText);
-  }
-  if(permission)parts.push(permission);
-  const text=parts.join(" · ");
-  if(facts.textContent!==text)facts.textContent=text;
-  facts.hidden=!text;
+  menu.dataset.detail=permission||reviewText;
 }
 function liveOptions(frame){
-  const next=frame?.model||frame?.reviewer?
-    {model:frame.model,reviewer:frame.reviewer,effort:frame.effort,approval_policy:frame.approval_policy}:null;
+  // A transport gap or delta without settings is not a model change.
+  if(!frame?.model&&!frame?.reviewer&&!frame?.effort&&!frame?.approval_policy)return;
+  const next=frame.model&&frame.model!==liveSettings?.model?{}:{...liveSettings};
+  for(const k of ["model","reviewer","effort","approval_policy"])if(frame[k])next[k]=frame[k];
   if(json(next)===json(liveSettings))return;
   liveSettings=next;controls();
 }
@@ -245,7 +237,7 @@ async function stream(session,id){
 $("modelPicker").onclick=()=>{
   const id=version,rows=modelOptions;
   pickers.models($("modelPicker"),rows,$("model"),$("effort"),sessionSettings(),controls,
-    ()=>version===id&&rows===modelOptions&&has("send_with_model")&&!$("modelPicker").hidden);
+    ()=>version===id&&rows===modelOptions&&has("send_with_model")&&!$("modelPicker").hidden&&!$("modelPicker").disabled);
 };
 $("policy").onclick=()=>{
   const id=version,mode=$("reviewer");
@@ -256,17 +248,22 @@ $("policy").onclick=()=>{
 };
 function syncPickers(ready,lock){
   const policy=$("policy"),mode=$("reviewer"),trigger=$("modelPicker");
-  policy.hidden=!["reviewer","observe","detach","receiving"].some(has);
-  policy.disabled=trigger.disabled=!ready||lock;
+  const observed=sessionSettings();
+  policy.hidden=!mode.dataset.detail&&!["reviewer","observe","detach","receiving"].some(has);
+  policy.disabled=!ready||lock;
+  const canSelect=has("send_with_model")&&!snapshot?.active_turn&&$("model").options.length>1;
+  trigger.hidden=!canSelect&&!observed.model&&!$("model").value;
+  trigger.disabled=!ready||lock||!canSelect;
   const who=mode.value||mode.dataset.active;
-  const label=who==="user"?"由我审批":who==="auto_review"?"Approve for me":"审批方式";
+  const label=observed.permission||(who==="user"?"由我审批":who==="auto_review"?"Approve for me":"审批方式");
   if(policy.title!==label){
     policy.title=label;policy.setAttribute("aria-label","权限管理 · "+label);
     policy.classList.toggle("auto",who==="auto_review");
     policy.replaceChildren(icon("shield"),el("span",label));
   }
 
-  pickers.label(trigger,modelOptions,$("model"),$("effort"),sessionSettings());
+  pickers.label(trigger,modelOptions,$("model"),$("effort"),observed);
+  trigger.setAttribute("aria-label",(canSelect?"选择模型和推理强度":"当前模型")+" · "+trigger.title);
   pickers.check();
 }
 function confirmReviewer(choice){
@@ -311,9 +308,12 @@ function controls(){
   }
   $("send").disabled=!ready||lock||!sendable||(!selected.length&&!$("text").value.trim());
   $("redirect").hidden=!(active&&has("redirect"));$("redirect").disabled=$("send").disabled;
-  $("send").hidden=!sendable&&ready;
-  $("stop").hidden=!(active&&has("interrupt"));$("stop").disabled=lock||!ready;
-  $("modelPicker").hidden=!has("send_with_model")||active||$("model").options.length<2;
+  const canStop=active&&has("interrupt");
+  const hasInput=!!($("text").value.trim()||selected.length);
+  $("send").hidden=(!sendable&&ready)||(canStop&&!hasInput);
+  const action=active&&has("steer")?"追加指令":"发送";
+  $("send").title=action;$("send").setAttribute("aria-label",action);
+  $("stop").hidden=!canStop;$("stop").disabled=lock||!ready;
 
   if(snapshot?.pending?.length)status("待处理","busy");
   else if(ready&&(has("detach")||has("receiving")))status(active?"处理中 · 已订阅":"已订阅","busy");
@@ -582,7 +582,7 @@ async function submit(op){
     if(["new","history","resume","help","status"].includes(name)){$("text").value="";resize();}
     if(name==="new")return taskDialog();
     if(["history","resume"].includes(name))return library();
-    if(name==="model" && !$("modelPicker").hidden){$("text").value="";resize();$("modelPicker").click();return;}
+    if(name==="model" && !$("modelPicker").hidden&&!$("modelPicker").disabled){$("text").value="";resize();$("modelPicker").click();return;}
     return commandMenu(name,words.join(" "));
   }
   if(op==="send"&&/^\/[a-z][a-z0-9_-]*(?:\s|$)/i.test(text.trim())){
@@ -595,8 +595,8 @@ async function submit(op){
   const args={id:r.id,session};
   if(op!=="send")args.turn=turn;
   if(op!=="interrupt")args.text=text;
-  if(op==="send"&&!$("modelPicker").hidden&&$("model").value)args.model=$("model").value;
-  if(op==="send"&&has("reviewer")&&$("reviewer").value)args.reviewer=$("reviewer").value;
+  if(op==="send"&&has("send_with_model")&&!snapshot?.active_turn&&$("model").value)args.model=$("model").value;
+  if(op==="send"&&has("reviewer")&&!snapshot?.active_turn&&$("reviewer").value)args.reviewer=$("reviewer").value;
   if(args.model&&$("effort").value)args.effort=$("effort").value;
   busy.add(session);attempts.set(session,r);controls();
   let linked=null;

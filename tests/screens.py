@@ -72,6 +72,32 @@ async def screens(b, link):
         links=pc.locator("#recent .log")
         await expect(links).to_have_count(2)
         await expect(pc.locator("#pair")).to_be_enabled()
+        async def check_composer(page):
+            # Exercise the same capability transition as an externally steered Codex turn.
+            positions=await page.evaluate("""()=>{
+              const original=[current,snapshot,liveSettings,$("text").value];
+              const sample=()=>{
+                controls();
+                const b=$("modelPicker"),r=b.getBoundingClientRect();
+                return [r.x,r.width,b.textContent,b.hidden,$("stop").hidden,$("send").hidden];
+              };
+              current={...current,actions:["history","steer","interrupt","reviewer","upload","send_with_model"]};
+              liveSettings={model:"gpt-5.5",effort:"high",reviewer:"user",approval_policy:"never"};
+              snapshot={...snapshot,active_turn:null};
+              $("text").value="";
+              const idle=sample();
+              snapshot.active_turn="append";
+              current.actions=current.actions.filter(a=>a!=="send_with_model");
+              const busy=sample();
+              $("text").value="继续";
+              liveOptions({parts:[]});
+              const typing=sample();
+              [current,snapshot,liveSettings,$("text").value]=original;
+              controls();return [idle,busy,typing];
+            }""")
+            idle,busy,typing=positions
+            assert idle[:4]==busy[:4]==typing[:4] and not idle[3] and idle[1]>0,positions
+            assert busy[4:]==[False,True] and typing[4:]==[False,False],positions
         await capture(pc,"empty-session")
         bar=pc.locator("#splitter")
         x=int(await bar.get_attribute("aria-valuenow"))
@@ -126,12 +152,15 @@ async def screens(b, link):
         await check_surface(pc,"#choicePanel")
         await capture(pc,"title-menu")
         await pc.keyboard.press("Escape")
+        await check_composer(pc)
         await capture(pc,"history-draft")
         await pc.locator("#filter").fill("Start 1")
         await expect(links).to_have_count(1)
         await links.first.click()
         await expect(pc.locator("#draftError")).to_contain_text("目录")
-        await expect(pc.locator("#sessionFacts")).to_have_text("other")
+        await expect(pc.locator("#sessionFacts")).to_have_count(0)
+        await expect(pc.locator("#modelPicker")).to_have_text("other")
+        await expect(pc.locator("#modelPicker")).to_be_disabled()
         await capture(pc,"history-error")
         await expect(pc.locator("#send")).to_be_disabled()
         await expect(pc.locator("#pair")).to_be_enabled()
@@ -317,8 +346,10 @@ async def screens(b, link):
         await capture(app,"phone-list")
         await app.locator("#dialogBody .log").filter(has_text="Start 0").click()
         await expect(app.locator("#text")).to_be_enabled()
-        await expect(app.locator("#sessionFacts")).to_contain_text("Approve for me")
+        await expect(app.locator("#sessionFacts")).to_have_count(0)
+        await expect(app.locator("#policy")).to_have_attribute("title","Approve for me")
         await expect(app.locator("#modelPicker")).to_have_attribute("title",re.compile(".*5\\.5.*High",re.I))
+        await check_composer(app)
         await app.emulate_media(color_scheme="dark")
         await app.locator("#modelPicker").click()
         await expect(app.locator("#effortRange")).to_have_attribute("aria-valuetext","High")

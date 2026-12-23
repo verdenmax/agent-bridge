@@ -144,7 +144,6 @@ summary{cursor:pointer;color:var(--accent);overflow-wrap:anywhere}
 .mobile .toolbar{gap:6px;flex-wrap:wrap}
 .mobile #send,.mobile #stop{background:#171717;color:white;border-radius:22px}
 .mobile #send:disabled{background:#e6e6e6;color:white;opacity:1}
-.mobile #send{margin-left:auto}
 
 .mobile #receipt{color:#787878;font-size:11px}
 .mobile .delta{padding:0;border:none}
@@ -159,8 +158,6 @@ summary{cursor:pointer;color:var(--accent);overflow-wrap:anywhere}
 .mobile .cut.partial{display:flex}
 .mobile #messages:has(.welcomePrompt){display:grid;place-content:center;min-height:48dvh}
 .mobile .welcomePrompt{font-size:21px;font-weight:600;color:#202020}
-.mobile #stop{margin-left:auto}
-.mobile #stop:not([hidden])~#send{margin-left:0}
 
 /* Phone controls and the inspection sheet share the desktop action state. */
 .mobile #hint{display:none}
@@ -170,7 +167,6 @@ summary{cursor:pointer;color:var(--accent);overflow-wrap:anywhere}
 .mobile #policy{background:#f4f4f4}
 .mobile #policy.auto{color:#126147;background:#ddf7ed}
 .mobile #policy svg,.mobile #mic svg,.mobile #attach svg{width:21px;height:21px}
-.mobile #mic:not([hidden])~#send,.mobile #mic:not([hidden])~#stop{margin-left:0}
 .mobile #stop,.mobile #redirect{padding:6px 9px;font-size:13px}
 .mobile #text{min-height:52px}
 .mobile #composer.listening .toolbar,.mobile #composer.listening #text{display:none}
@@ -274,9 +270,6 @@ summary{cursor:pointer;color:var(--accent);overflow-wrap:anywhere}
   #roster{display:flex;gap:4px}
 }
 
-#sessionFacts{color:var(--muted);font-size:12px;line-height:1.5;overflow-wrap:anywhere;padding:0 3px 8px}
-.mobile #sessionFacts{font-size:13px;padding:0 5px 6px}
-#sessionFacts:empty{display:none}
 
 /* Anchored controls are shared with the task editor and phone. */
 
@@ -291,7 +284,6 @@ summary{cursor:pointer;color:var(--accent);overflow-wrap:anywhere}
 #policy:hover,#modelPicker:hover,.taskPicker:hover,#modelPicker[aria-expanded=true],#policy[aria-expanded=true],.taskPicker:is(:hover,[aria-expanded=true]){background:var(--chip-hover)}
 .taskPicker{max-width:66%}
 .mobile #modelPicker{font-size:13px;flex-shrink:1;min-width:0;max-width:none;padding:5px 8px}
-.mobile #modelPicker[hidden]~#mic{margin-left:auto}
 #choicePanel{--range:#1185fc;position:fixed;inset:auto;margin:0;width:min(310px,100vw - 24px);max-width:none;box-sizing:border-box;padding:6px;border-radius:20px;color:var(--ink);background:var(--surface);border:1px solid var(--stroke);box-shadow:0 10px 35px #10122522;overflow:auto;overscroll-behavior:contain}
 #choicePanel[aria-label="审批方式"]{width:min(418px,100vw - 24px)}
 #choicePanel::backdrop{background:transparent;backdrop-filter:none}
@@ -394,3 +386,11 @@ summary{cursor:pointer;color:var(--accent);overflow-wrap:anywhere}
 .agentWork .record .tool span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .agentWork .tool{width:100%;justify-content:flex-start}
 #receipt:empty,.mobile #receipt:empty{min-height:0;height:0}
+
+/* Reserve two equal action slots. Steer and stop never displace the model. */
+.composerActions{display:flex;align-items:center;justify-content:flex-end;flex:0 0 78px;gap:6px;height:36px}
+#modelPicker[hidden]~.composerActions{margin-left:auto}
+#modelPicker:disabled{color:var(--ink);opacity:1;cursor:default;background:var(--chip)}
+.composerActions :is(#stop,#redirect,#send,#mic){flex:0 0 36px;width:36px;height:36px;padding:7px;margin:0;border-radius:50%}
+.composerActions #stop svg{width:16px;height:16px;fill:currentColor}
+#modelPicker small{overflow:hidden;text-overflow:ellipsis}

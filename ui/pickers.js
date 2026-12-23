@@ -165,7 +165,7 @@ const pickers=(()=>{
         row(title,description,()=>{close();confirm(key);},selected===key));
       items.push(list(choices,"审批方式"));
       if(mode.value)items.push(row("取消下一轮变更",null,()=>{mode.value="";change();close();}));
-    }else items.push(el("p","当前轮次结束后可切换审批方式。"));
+    }else if(has("reviewer")&&snapshot?.active_turn)items.push(el("p","当前轮次结束后可切换审批方式。"));
     if(flags.subscribe){
       const cmd=flags.subscribe;
       items.push(row(cmd==="observe"?"接收审批与提问":"停止接收审批",null,()=>{close();subscribe(cmd);}));
