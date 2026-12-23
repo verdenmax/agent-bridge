@@ -13,6 +13,7 @@ CASES = ROOT / "ci" / "cases.txt"
 RUN = {
     "host": ["desktop.py"],
     "clients": ["clients.py"],
+    "relay": ["relay.py"],
     "phone-cli": ["phone_cli.py"],
     "screens": ["screens.py"],
     "agy": ["desktop.py", "--real"],
@@ -141,8 +142,13 @@ def main():
     for suite,params in RUN.items():
         if args.host_only and suite!="host":
             continue
+        if suite=="relay":
+            command=["cargo","test","--locked","--manifest-path","relay/Cargo.toml","--bin","bridge-relay","--","--color","never"]
+            checks=rust_cases(execute(command,timeout=600))
+        else:
+            checks=[]
         output=execute([sys.executable,"-B","tests/"+params[0],*params[1:]])
-        cases=[k for line in output.splitlines() if line.startswith("PASS ") for k in line.split()[1:]]
+        cases=checks+[k for line in output.splitlines() if line.startswith("PASS ") for k in line.split()[1:]]
         match(plan[suite],cases)
         passed[suite]=sorted(cases)
         print("PASS",suite,*cases,flush=True)

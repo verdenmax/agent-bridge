@@ -24,3 +24,5 @@
 新模块在文件开头用 `//! Guide: docs/…md` 指向具体说明，同时增加影响表记录。行为变化时更新最近一层的事实，再向上核对产品与系统约束，向下核对协议、反例与 CI。只改变实现细节时不重复改写上层文档。
 
 运行 `cargo fmt --all -- --check`、`cargo clippy --locked --all-targets -- -D warnings`、`cargo build --locked`、`python3 ci/check_docs.py` 和对应准入层。完整命令见测试指南。按可验证的功能分批提交，提交前看 `git diff --cached --check`。交接说明行为变动、已运行的测试和仍未验证的部分。
+
+涉及邀请码、流量、撤销或网络路由时先看[独立中继边界](docs/components/relay.md)。不得将部署身份写进仓库或将中继资格用作机主授权。改动后构建 relay/Cargo.toml 并运行对应准入。

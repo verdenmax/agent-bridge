@@ -31,6 +31,10 @@ jobs:
           cargo fmt --all -- --check
           cargo clippy --locked --all-targets -- -D warnings
           cargo build --locked
+          cargo fmt --manifest-path relay/Cargo.toml -- --check
+          cargo fmt --manifest-path relay/client/Cargo.toml -- --check
+          cargo clippy --manifest-path relay/Cargo.toml --locked --all-targets -- -D warnings
+          cargo build --manifest-path relay/Cargo.toml --locked
           python3 ci/check_docs.py
           cargo fmt --manifest-path mobile/core/Cargo.toml -- --check
           cargo clippy --locked --manifest-path mobile/core/Cargo.toml -- -D warnings

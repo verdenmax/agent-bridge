@@ -14,10 +14,12 @@ def table(name):
             yield [v.strip() for v in raw.strip("|").split("|")]
 
 
+MODULES = ("src", "relay/src", "relay/client/src")
+
 def impact():
     for start, related, behavior, anchors in table("impact.md"):
         file = start.strip("`")
-        require((ROOT / file).resolve().is_relative_to(ROOT / "src") and file.endswith(".rs"),
+        require(any((ROOT / file).resolve().is_relative_to(ROOT / folder) for folder in MODULES) and file.endswith(".rs"),
                 f"invalid Rust module {file}")
         deps = re.findall(r"`([^`]+)`", related)
         guide = re.search(r"^//! Guide: (docs/\S+\.md)$", (ROOT / file).read_text(), re.M)
@@ -97,7 +99,7 @@ def main():
                     f"{file} missing dependency {dep}")
         for anchor in anchors:
             require(anchor in available, f"{file} unknown test {anchor}")
-    match([str(p.relative_to(ROOT)) for p in (ROOT / "src").rglob("*.rs")], mapped)
+    match([str(p.relative_to(ROOT)) for folder in MODULES for p in (ROOT / folder).rglob("*.rs")], mapped)
 
     binary = os.environ.get("BRIDGE_BIN", str(ROOT / "target/debug/agent-bridge"))
     help_text = subprocess.check_output([binary, "--help"], text=True)

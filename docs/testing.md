@@ -65,7 +65,8 @@ RES02 对照真实 Codex 与 Claude Code 的历史设置及恢复后的实际模
 | clients | 10 | 真实手机通信库和主机、二维码、回环 UDP 转发与直连协调、越权、撤权与活动订阅 |
 | screens | 23 | Chromium 双视窗、确认、发言和工具、切模型、重新连接、中断与撤权 |
 | phone-cli | 1 | 真实 Claude 前台、独立手机端密钥、扫码、协作收件、断开与原有草稿 |
-| 合计 | 188 | 另外检查 Rust 格式与 Clippy、JavaScript 语法和文档完整性 |
+| relay | 5 | [独立中继](components/relay.md)的兑换、时间与流量边界、实时隔离及双机手机扫码 |
+| 合计 | 193 | 另外检查 Rust 格式与 Clippy、JavaScript 语法和文档完整性 |
 
 AG09 至 AG11 单独运行 `python3 tests/shared.py`，见[共享终端验证边界](components/antigravity.md)。
 
