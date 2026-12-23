@@ -1,5 +1,5 @@
 """Run against a real process on local sockets and optionally a real agy handshake."""
-from bridge import Bridge, BIN
+from bridge import Bridge, fixture_path
 from pathlib import Path
 import asyncio
 import json
@@ -11,12 +11,12 @@ import tempfile
 async def workspace(b,root,session,other,peer,remote):
     # Exercise public owner, agent and paired phone transports using the same operations.
     actions=await b.call("actions")
-    assert all(op in actions for op in ["catalog","create","resolve","pair_start","tool_detail"])
+    assert all(op in actions for op in ["catalog","create","resolve","pair_start","tool_detail","cancel"])
     assert not {"grant","shutdown","address"} & actions.keys()
-    proc=await asyncio.create_subprocess_exec(BIN,"--state",b.state,"action",env=b.env,
-        stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE)
-    out,_=await proc.communicate(b'{"op":"catalog"}')
-    assert json.loads(out)["data"]["defaults"]["harness"]=="codex"
+    catalog=await b.call("action",stdin=b'{"op":"catalog"}')
+    assert catalog["defaults"]["harness"]=="codex"
+    model,=catalog["harnesses"]["codex"]
+    assert model["id"]=="gpt-5.5" and model["efforts"]==["low","medium","high","xhigh"]
     await remote("library",error="DENIED")
     await remote("tool-detail",session,"x","--raw",error="DENIED")
     await remote("create","--id","make",error="DENIED")
@@ -106,6 +106,15 @@ async def workspace(b,root,session,other,peer,remote):
         assert page["next"]==len(full.encode())
     assert "PRIVATE" in full and json.loads(full)[1]["output"]==output
     assert "PRIVATE" not in (await remote("tool-detail",key,"z"))["text"]
+    # Place the tool result on the 96th row. Its call must stay with it across the page edge.
+    tail=log("response_item",type="message",role="user",content=[{"text":"tail"}])
+    path.write_text(data+tail*95)
+    raw=(await remote("tool-detail",key,"z","--raw"))["text"]
+    assert '"arguments"' in raw and '"output"' in raw
+    # Rewriting an existing inode must not redirect an issued log key to a different project.
+    path.write_text(data.replace(str(root),str(elsewhere)))
+    await remote("transcript",key,error="STALE_BINDING")
+    path.write_text(data)
     # A healthy preview can go stale before the first send.
     assert not view.get("resume_error")
     bound=await remote("create","--resume",key,"--id","healthy")
@@ -247,13 +256,13 @@ async def main(root):
             assert await b.call("list")==[]
             print("PASS AG01 AG08")
             return
-    env["PATH"]=str(root)+":"+env["PATH"]
-    (root/"agy").symlink_to(Path(__file__).resolve().with_name("acp_stub.py"))
+    env["PATH"]=fixture_path(root)
     async with Bridge(env,root,state,("--network","direct")) as b:
         p=await b.call("probe")
         assert p["protocol"]==1 and p["resume"]
         session=(await b.call("new"))["session"]
         other=(await b.call("new","--resume","session-b"))["session"]
+        await b.call("new","--resume","session-b",error="BUSY")
         assert session!=other and len(await b.call("list"))==2
         assert (await b.call("models",session))["models"]==["a","b"]
         assert (await b.call("send",session,"no","--model","c","--id","bad"))["detail"]=="BAD_MODEL"

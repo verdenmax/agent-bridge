@@ -1,4 +1,4 @@
-from bridge import Bridge
+from bridge import Bridge, stop_child
 import asyncio
 import ctypes
 import sys
@@ -25,6 +25,7 @@ def check(condition, message):
 
 TOOL = "--tool" in sys.argv
 INTERRUPT = "--interrupt" in sys.argv
+BASELINE = "0.177.4"
 SERVER = "0.180.0" if "--server-180" in sys.argv else "0.179.0" if "--updated-server" in sys.argv else None
 SERVER_ENV = {"0.179.0":"LAB_CODEX_SERVER","0.180.0":"LAB_CODEX_SERVER_180"}
 
@@ -426,18 +427,26 @@ async def reap_macos(home):
     # macOS has no prctl or pidfds. Match the exact executable under this
     # freshly created temporary package root, and recheck the path before signaling.
     lib=ctypes.CDLL("/usr/lib/libproc.dylib")
-    def owned(pid):
+    def executable(pid):
         buf=ctypes.create_string_buffer(4096)
         if lib.proc_pidpath(pid,buf,len(buf))<=0:
-            return False
-        binary=Path(os.fsdecode(buf.value))
-        return binary.name=="codex" and binary.is_relative_to(home/"packages"/"app-server-daemon")
+            return None
+        return Path(os.fsdecode(buf.value))
+    def owned(pid):
+        binary=executable(pid)
+        return binary is not None and binary.name=="codex" and binary.is_relative_to(home/"packages"/"app-server-daemon")
+    check(executable(os.getpid()) is not None,"cannot inspect macOS executable paths")
+    quiet=0
     for attempt in range(30):
-        proc=await asyncio.create_subprocess_exec("/bin/ps","-U",str(os.getuid()),"-o","pid=",stdout=asyncio.subprocess.PIPE)
-        lines,_=await proc.communicate()
+        proc=await asyncio.create_subprocess_exec("/bin/ps","-x","-U",str(os.getuid()),"-o","pid=",stdout=asyncio.subprocess.PIPE)
+        try:
+            lines,_=await asyncio.wait_for(proc.communicate(),3)
+        finally:
+            await stop_child(proc)
         check(proc.returncode==0,"cannot inspect fixture teardown")
         children=[pid for pid in map(int,lines.split()) if owned(pid)]
-        if not children:
+        quiet=0 if children else quiet+1
+        if quiet>=3:
             return
         for pid in children:
             try:
@@ -451,22 +460,26 @@ async def reap_macos(home):
 
 async def run(root, scenario=None):
     # Standalone test runner, also used by the Android emulator and macOS gates.
+    root = root.resolve()
     check(root.name.startswith("cx-") and not any(root.iterdir()), "expected a fresh test root")
     if sys.platform=="linux":
+        check(Path(f"/proc/self/task/{os.getpid()}/children").is_file(), "cannot inspect adopted children")
         subreaper = 36  # Linux PR_SET_CHILD_SUBREAPER
         check(ctypes.CDLL(None).prctl(subreaper, 1, 0, 0, 0) == 0, "cannot track detached children")
     else:
         check(sys.platform=="darwin","no fixture teardown on this platform")
     loop = asyncio.get_running_loop()
-    task = asyncio.current_task()
+    task = asyncio.create_task(experiment(root, scenario or exercise))
     loop.add_signal_handler(signal.SIGTERM, task.cancel)
     try:
         # Reserve teardown time before the outer CI process timeout.
-        await asyncio.wait_for(experiment(root, scenario or exercise), 140 if scenario is None else 420)
+        await asyncio.wait_for(task, 140 if scenario is None else 420)
     finally:
-        loop.remove_signal_handler(signal.SIGTERM)
         reap = reap_fixture if sys.platform=="linux" else reap_macos
-        await reap(root.resolve() / "home" / ".codex")
+        try:
+            await reap(root / "home" / ".codex")
+        finally:
+            loop.remove_signal_handler(signal.SIGTERM)
 
 
 async def experiment(root, exercise):
@@ -559,13 +572,12 @@ required = true
                   "Codex needs the full codex-package distribution to start the shared server")
             raise RuntimeError(f"Codex exited before the first model request ({tui.returncode})")
         check(socket_path.is_socket(), "没有发现本次隔离实验的共享服务")
-        if SERVER:
-            version = await spawn("app-server", "daemon", "version")
-            stdout, stderr = await asyncio.wait_for(version.communicate(), 12)
-            check(version.returncode == 0, f"读取临时服务版本失败 {stderr!r}")
-            versions = json.loads(stdout)
-            check(versions["cliVersion"] == "0.177.4" and versions["appServerVersion"] == SERVER,
-                  "没有复现指定的 CLI 与共享服务版本组合")
+        version = await spawn("app-server", "daemon", "version")
+        stdout, stderr = await asyncio.wait_for(version.communicate(), 12)
+        check(version.returncode == 0, f"读取临时服务版本失败 {stderr!r}")
+        versions = json.loads(stdout)
+        check(versions["cliVersion"] == BASELINE and versions["appServerVersion"] == (SERVER or BASELINE),
+              "没有复现指定的 CLI 与共享服务版本组合")
         await exercise(env, model, project, master, screen, tui)
     finally:
         for gate in [*model.release.values(),*model.chunks.values()]:

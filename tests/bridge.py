@@ -1,10 +1,51 @@
 """Black box. Tests use the real executable and its public client, never engine internals."""
 import asyncio
+from contextlib import suppress
 import json
 import os
 from pathlib import Path
+import sys
+
+if not __debug__:
+    raise SystemExit("Assertions must be enabled")
 
 BIN = str(Path(os.environ.get("BRIDGE_BIN", "target/debug/agent-bridge")).resolve())
+
+
+def fixture_path(root):
+    """Keep catalog probes in synthetic suites off the operator's PATH."""
+    tools = root / "bin"
+    tools.mkdir(mode=0o700)
+    (tools / "python3").symlink_to(sys.executable)
+    (tools / "agy").symlink_to(Path(__file__).resolve().with_name("acp_stub.py"))
+    # The host's stdio fallback needs a model list for the history picker.
+    stub = tools / "codex"
+    stub.write_text("""#!/usr/bin/env python3
+import json, sys
+assert sys.argv[1:] == ["app-server", "--listen", "stdio://"]
+for line in sys.stdin:
+    req = json.loads(line)
+    if req["method"] == "initialized":
+        continue
+    if req["method"] == "initialize":
+        result = {"userAgent": "catalog-fixture"}
+    else:
+        assert req["method"] == "model/list"
+        result = {"data": [{"id": "gpt-5.5", "defaultReasoningEffort": "medium",
+                            "supportedReasoningEfforts": [{"reasoningEffort": level}
+                                for level in ("low", "medium", "high", "xhigh")]}], "nextCursor": None}
+    print(json.dumps({"id": req["id"], "result": result}), flush=True)
+""")
+    stub.chmod(0o700)
+    return str(tools)
+
+
+async def stop_child(proc):
+    if proc.returncode is None:
+        with suppress(ProcessLookupError):
+            proc.kill()
+        # Drain pipes too. wait() alone can block on a large, interrupted response.
+        await proc.communicate()
 
 
 class Bridge:
@@ -19,27 +60,34 @@ class Bridge:
         self.daemon = await asyncio.create_subprocess_exec(
             BIN, "--state", self.state, *self.flags, "serve", "--project", str(self.project), *self.serve_flags,
             env=self.env, stderr=asyncio.subprocess.PIPE)
-        ready = await asyncio.wait_for(self.daemon.stderr.readline(), 10)
-        assert b"ready" in ready, ready
+        try:
+            ready = await asyncio.wait_for(self.daemon.stderr.readline(), 10)
+            assert b"ready" in ready, ready
+        except BaseException:
+            # A failed __aenter__ never receives __aexit__.
+            await stop_child(self.daemon)
+            raise
         return self
 
     async def __aexit__(self, *args):
         if self.daemon.returncode is None:
             try:
-                await self.call("shutdown")
+                await asyncio.wait_for(self.call("shutdown"), 6)
                 # Allow outstanding QUIC streams to drain after the last browser closes.
                 await asyncio.wait_for(self.daemon.wait(), 10)
             finally:
-                if self.daemon.returncode is None:
-                    self.daemon.kill()
-                    await self.daemon.wait()
+                await stop_child(self.daemon)
 
-    async def call(self, *args, error=None, state=None, to=None):
+    async def call(self, *args, error=None, state=None, to=None, stdin=None):
         prefix = ["--to", json.dumps(to)] if to else []
         proc = await asyncio.create_subprocess_exec(
             BIN, "--state", str(state or self.state), *prefix, *args, env=self.env,
+            stdin=asyncio.subprocess.PIPE if stdin is not None else None,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
-        out, err = await asyncio.wait_for(proc.communicate(), 40)
+        try:
+            out, err = await asyncio.wait_for(proc.communicate(stdin), 40)
+        finally:
+            await stop_child(proc)
         assert out, (args[0], err)
         v = json.loads(out)
         if error:

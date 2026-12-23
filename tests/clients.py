@@ -10,7 +10,7 @@ from pathlib import Path
 import aiohttp
 from PIL import Image
 import zxingcpp
-from bridge import BIN, Bridge
+from bridge import Bridge, fixture_path
 
 ROOT = Path(__file__).resolve().parents[1]
 LIB = os.environ.get("MOBILE_LIB", ROOT / "mobile/core/target/debug/libbridge_mobile.so")
@@ -186,6 +186,7 @@ async def direct(b,link,root):
         token=phone.target.pop("token")
         assert phone.target["v"]==2 and phone.target["relay"] is False
         assert phone.target["rendezvous"]==root.address and root.address not in str(phone.target["to"])
+        advertised=json.loads(json.dumps(phone.target))
         # Simulate disjoint LANs. The only reachable candidate must come from rendezvous.
         phone.target["to"]["addrs"]=[]
         phone.target["relay"]=True
@@ -201,6 +202,8 @@ async def direct(b,link,root):
         assert (await phone.call("pair_poll",token=token))["approved"]
         scope=await phone.call("catalog",scope_only=True)
         assert scope["machine"] and "harnesses" not in scope
+        assert scope["direct_target"]==advertised
+        assert scope["connection_path"] in ("p2p", "lan", "ipv6")
         key=(await local("new"))["session"]
         await phone.call("send",id="direct",session=key,text="direct only")
         await b.until(key,lambda s:"used a" in str(s))
@@ -266,8 +269,7 @@ async def forwarded(b, link, root):
 async def main(experiment=protocol, forward=None):
     with tempfile.TemporaryDirectory(dir=os.environ.get("LAB_TMPDIR","/tmp")) as tmp:
         root = Path(tmp)
-        env = dict(HOME=tmp, PATH=tmp+":"+os.environ["PATH"], TMPDIR=tmp, USER="lab")
-        (root/"agy").symlink_to(ROOT/"tests/acp_stub.py")
+        env = dict(HOME=tmp, PATH=fixture_path(root), TMPDIR=tmp, USER="lab")
         if forward:
             env["BRIDGE_FORWARD_ADDR"] = forward.address
             if isinstance(forward,Direct):env["BRIDGE_DIRECT_PAIR"]="1"

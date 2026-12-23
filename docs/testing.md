@@ -18,11 +18,19 @@ python3 ci/check_docs.py
 python3 ci/admission.py --host-only
 ```
 
-host-only 运行生产模块的 Rust 测试、真实守护进程、两端 Iroh、本机 CLI、SQLite 重启和 ACP 夹具，不需要外部模型或真实 CLI。使用可写、足够短的 Unix socket 路径。临时盘受限时设置 LAB_TMPDIR 和 TMPDIR。
+host-only 运行生产模块的 Rust 测试、真实守护进程、两端 Iroh、本机客户端、SQLite 重启与协议夹具。host、clients 和 screens 的守护进程共用[隔离的 PATH](../tests/bridge.py)，其中只有 Python、ACP 夹具和只回答模型目录查询的 Codex stdio 替身。不会调用电脑上已安装的引擎。使用可写、足够短的 Unix socket 路径。临时盘受限时设置 LAB_TMPDIR 和 TMPDIR。
 
 ### Codex 混合版本
 
-基线用 CLI 0.177.4 自带的共享服务。额外设置 LAB_CODEX_SERVER 指向 0.179.0 完整发行包的 bin/codex，运行 `python3 tests/codex.py --updated-server`，再分别增加 `--tool`、`--interrupt`。测试只在临时 HOME 内预先启动新服务，再启动旧 CLI。核对两个实际版本后，复用原有的发言、工具和中断断言。带 @0.179.0 后缀的编号独立计数。另将 LAB_CODEX_SERVER_180 指向 0.180.0 完整包的 bin/codex，将 --updated-server 换成 --server-180，使用相同的三组命令验证 @0.180.0。完整桌面工作流通过 TEST_UPDATED_CODEX=1 启用两个经过摘要检查的升级包。
+基线用 CLI 0.177.4 自带的共享服务。每次启动均核对 cliVersion 和 appServerVersion，包括 macOS 和 Android 模拟器所用的基线。Linux 完整准入还需两个独立的升级包，先在临时 HOME 内启动指定服务，再启动旧 CLI。三种组合复用发言、工具和中断断言。
+
+| 共享服务 | 完整发行包中的 bin/codex | 测试命令 |
+|---|---|---|
+| 0.177.4 | PATH 上的 codex | `python3 tests/codex.py` |
+| 0.179.0 | LAB_CODEX_SERVER | `python3 tests/codex.py --updated-server` |
+| 0.180.0 | LAB_CODEX_SERVER_180 | `python3 tests/codex.py --server-180` |
+
+每条命令各运行三次，先按表执行，再分别加 `--tool` 和 `--interrupt`。升级组合的编号带 @0.179.0 或 @0.180.0 后缀。完整桌面工作流通过 `TEST_UPDATED_CODEX=1 bash ci/bootstrap.sh` 下载并校验两个升级包，本地运行完整套件也要设置两个服务路径。
 
 ### 完整运行
 
@@ -36,7 +44,7 @@ python3 ci/admission.py --report /tmp/agent-bridge-result.json
 
 PAIR07 在空项目用真实移动核心申请工作区，验证错配、漏勾、只读、创建后可见、越权拒绝与撤销。Rust 同时检验跨项目隔离和禁止无目标降权。
 
-LIB03 验证全量排序、错误参数、项目权限以及预览和分配后损坏的日志不会触发首轮。RES01 在 Codex 两版服务和 Claude 真 CLI 上分别验证运行实例复用、已关闭会话恢复和原上下文保留，使用回环模型核对请求。
+LIB03 验证全量排序、错误参数与跨项目拒绝。预览后即使日志仍在同一个 inode，改写为另一项目也要拒绝读取。预览和分配后损坏的日志不会触发首轮。TOOL10 检查第 96 条可见记录的工具调用与结果仍可一起读取。RES01 在 Codex 三版服务和 Claude 真 CLI 上分别验证运行实例复用、已关闭会话恢复和原上下文保留，使用回环模型核对请求。
 
 RES02 对照真实 Codex 与 Claude Code 的历史设置及恢复后的实际模型请求，另外验证 Codex 审批人及推理强度。UI14、UI15、UI16 在双端浏览器验证空列表配对、历史筛选与延迟发言、错误提示、草稿以及具体设置展示。浏览器用例只在拒绝路径拦截最后一次 send，原生接续由 RES01 与 RES02 独立验证。
 
@@ -54,10 +62,10 @@ RES02 对照真实 Codex 与 Claude Code 的历史设置及恢复后的实际模
 | claude、claude-tool、claude-refuse、claude-legacy、claude-redirect、claude-native | 19 | 原版终端、真实收件箱、模拟 Messages、回显 MCP、拒收和旧版 |
 | claude-sdk | 2 | 真实 SDK 恢复历史、两个进程独立切模型与中断、原草稿保留 |
 | claude-background、claude-migrate | 6 | 后台会话与两个真实 attach 终端、原生迁移、Iroh 写入及隔离 |
-| clients | 9 | 真实手机通信库和主机、二维码、专用 UDP 转发、越权、撤权与活动订阅 |
+| clients | 9 | 真实手机通信库和主机、二维码、回环 UDP 转发与直连协调、越权、撤权与活动订阅 |
 | screens | 21 | Chromium 双视窗、确认、发言和工具、切模型、重新连接、中断与撤权 |
 | phone-cli | 1 | 真实 Claude 前台、独立手机端密钥、扫码、协作收件、断开与原有草稿 |
-| 合计 | 185 | 另外执行类型检查、格式、Clippy 与文档完整性检查 |
+| 合计 | 185 | 另外检查 Rust 格式与 Clippy、JavaScript 语法和文档完整性 |
 
 AG09 至 AG11 单独运行 `python3 tests/shared.py`，见[共享终端验证边界](components/antigravity.md)。
 
@@ -73,7 +81,7 @@ RED01 至 RED03 通过真实 Claude 2.1.355 检查改方向时旧请求断开、
 
 INT01 至 INT03 覆盖真实 Codex 跨端指定轮次中断、旧轮次拒绝、授权、去重和保留草稿，ACP 夹具覆盖活动 marker 及撤回路径。单跑 `python3 tests/codex.py --interrupt`。
 
-AG01 对应协议和版本，AG02 新建与显式恢复，AG03 模型目录及切换，AG04 忙时拒绝，AG05 取消，AG06 权限请求默认拒绝，AG07 关闭、重启与旧绑定，AG08 未授权拒绝。NET01 检查 Iroh 本机真实端点，PAIR、POL 检查设备授权与隔离，ENG 检查已有进程、草稿和断开，SEND 检查幂等及并发，MOD 检查模型语义，TOOL09 检查同一工具在两种真实 CLI 中调用一次并将正确结果送回模型侧。
+AG01 对应协议和版本，AG02 检查新建、显式恢复和重复恢复返回 BUSY，AG03 模型目录及切换，AG04 忙时拒绝，AG05 取消，AG06 权限请求默认拒绝，AG07 关闭、重启与旧绑定，AG08 未授权拒绝。NET01 检查 Iroh 本机真实端点，PAIR、POL 检查设备授权与隔离，ENG 检查已有进程、草稿和断开，SEND 检查幂等及并发，MOD 检查模型语义，TOOL09 检查同一工具在两种真实 CLI 中调用一次并将正确结果送回模型侧。
 
 ### 复现和修改
 
@@ -85,7 +93,7 @@ AG01 对应协议和版本，AG02 新建与显式恢复，AG03 模型目录及�
 
 ## 桌面平台与发布
 
-[分平台构建](../.github/workflows/packages.yml) 在两种 Linux 架构运行主机测试，并用[启动测试](../tests/launch.py)检查 Linux 与 WSL 内部脚本在复杂路径下的行为。Mac 在 Apple Silicon 编译及检查通用二进制，运行主机、Codex 和 Claude Code 原终端测试。Intel 分支只做交叉编译和架构检查。Windows 检查启动器输入。WSL 内使用同一套 Linux 二进制，仍需真实 Windows 的 WSL 转发和交互验收。
+[分平台构建](../.github/workflows/packages.yml) 在两种 Linux 架构运行主机测试，并用[启动测试](../tests/launch.py)检查 Linux 与 WSL 内部脚本在复杂路径下的行为。Mac 在 Apple Silicon 编译并检查通用二进制，运行主机、Codex 和 Claude Code 默认终端场景。工具、中断和升级组合另由 Linux 完整工作流验证。Intel Mac 只做交叉编译和架构检查。Windows 检查启动器输入。WSL 内使用同一套 Linux 二进制，仍需真实 Windows 的 WSL 转发和交互验收。
 
 [发布流程](../.github/workflows/release.yml) 仅接受 v开头的三段版本号和 -beta.序号。先将代码合入 main，再为完全相同的提交创建标签。三个工作流必须已经成功。使用 GitHub Actions 的产物下载，不从开发目录拿临时二进制。[组装脚本](../packaging/assemble.sh) 将 Linux 包内的服务原样放入 Windows 压缩包，生成各安装包校验值。发布作业通过[签名步骤](../ci/sign_android.sh)替换测试签名，同时核对版本、包名、载荷和对齐。CI 用一次性密钥执行[正反测试](../ci/test_sign_android.sh)，与发布密钥隔离。更新平台范围时同步[发布说明](releases/desktop.md)。
 
@@ -95,9 +103,11 @@ DEC03 与 DEC04 使用独立设备密钥连接已有 Codex。测试原终端先�
 
 ## 实时和移动准入
 
-LIVE04 在回环模型暂缓完成事件时检查真实 Codex 的增量。DEC05 检查原生审批方式回读和重新加入。FILE02 检查真实模型请求中的图片与文本，同时覆盖自带及更新后的 App Server。FILE01 和 POL07 检查独立文件权限、路径边界和审批拒绝。UI08 覆盖手机文件预览、折叠、审批偏好和提醒开关。Rust 的流式用例限制长文本后短更新的实际字节数并验证游标失效恢复。移动工作流另验 JNI、文件选择器、提醒服务启动和撤权后退出。浏览器替身不证明系统通知已送达。
+LIVE04 在回环模型暂缓完成事件时检查真实 Codex 的增量。DEC05 检查原生审批方式回读和重新加入。FILE02 检查真实模型请求中的图片与文本，同时覆盖自带及更新后的 App Server。FILE01 和 POL07 检查独立文件权限、路径边界和审批拒绝。UI08 覆盖手机文件预览、折叠、审批偏好和提醒开关。Rust 的流式用例限制长文本后短更新的实际字节数并验证游标失效恢复。移动工作流检查 JNI 导出和文件选择器入口是否打包，并在模拟器验证提醒服务启动和撤权后退出。系统选取实际文件仍需另验。
 
 NET03 让手机在等待一次 watch 期间复用连接读取 list，再撤销设备并验证等待中的请求和新请求都被拒绝。持久授权用例跨 SQLite 重开并验证撤销。移动工作流要求真实 Android 通知栏中出现不含问题原文的待办通知，再通过 WebView 回答真实 Codex 发来的提问，并核对电脑端草稿可继续发送。
+
+NET04 使用回环 UDP，移除直连候选并校验 v2 拒绝中继。手机通信库完成握手后关闭协调套接字，再测试确认、权限、写入、读回和撤权。获授权后的 catalog(scope_only=true) 返回的 direct_target 应与原票据移除 token 后一致，connection_path 必须显示直连。断开后重拨必须报 DIRECT_FAILED。此测试不能替代两个真实运营商网络的验证。
 
 UI09 验证听写预览、取消与迟到回调、替换选区、拒绝麦克风和不自动发送。UI10 验证搜索与命令详情、纯文本渲染、危险链接、成组步骤和复制入口。UI11 验证 GitHub 版本排序、错误来源、损坏的订阅、签名失败和分步确认。UI12 将同一会话动作注入两个替身，检查参数一致、不可重绑、错误不重发。UI13 验证取消审批方式变更保留原选择、录音中撤权清空草稿、旧引用不能重新投递。运行 `python3 tests/screens.py`。操作系统服务由[设备替身](../tests/phone_ui.py)提供，会话经过移动核心、Iroh 和主机。真实麦克风、安装授权和系统安装器需要另外验收。
 
@@ -109,16 +119,14 @@ SCOPE01 在同一设备切换单个任务、整机和项目范围，验证跨项
 
 UI18 覆盖侧栏尺寸保存和复位、标题菜单和职责分离。UI19 验证正文出现前后工具展开状态，保留用户手动展开的选择。UI20 验证两种消息复制、历史时间、子任务查看以及主草稿保留。界面准入使用隔离的 Chromium 与 WebView 替身，原生安装路径还要通过 Android 工作流。
 
-LIB05 使用桌面记录检查开始、正常结束、取消、过期和拒绝并发恢复。UI21 在系统深色偏好下检查浅色桌面菜单，并在手机切换主题时核对已打开的菜单、文字与背景。UI22 覆盖任务运行和结束、保持打开的手机任务抽屉、减少动态效果、滚轮和独立桌面会话。长列表刷新时验证原位置和历史写入限制。
+LIB05 使用桌面记录检查开始、追加、正常结束、取消、过期、观察游标和拒绝并发恢复。history_bounds_and_escapes 验证受管会话追加后的旧游标、边界与伪造游标。
+
+UI21 在系统深色偏好下检查浅色桌面菜单，并在手机切换主题时核对已打开的菜单、文字与背景。双端输入栏检查覆盖空闲、运行和输入追加文字时的模型位置与内容，避免重复呈现设置。
+
+UI22 覆盖任务运行和结束、保持打开的手机任务抽屉、减少动态效果、滚轮和独立桌面会话。检查顶部去重、仅查看标签、运行中的输出刷新、任务归位和写入限制。长列表刷新时保留位置，在 216 条消息的日志上验证两次向上加载、顺序和滚动锚点。
 
 ### 测试目录生命周期
 
-Linux 下 Codex CLI 与 Android 模拟器入口共用独立的子进程回收逻辑。daemon stop 后仍可能有脱离进程组的更新器。测试进程先成为 subreaper，只处理自身已接管且可执行文件或 CODEX_HOME 在本轮私有目录的后代，使用 pidfd 退出并等待回收。成功、异常、超时都在删除目录前验证，超时未清空视为失败。禁止按系统进程名或用户主目录批量清理。Android 打包在退出时清理本次 mktemp 目录，保留产物、密钥和依赖缓存。
+测试主机启动失败、客户端超时或取消时，驱动会终止并等待自己启动的进程。桌面准入超时先发 SIGTERM，最多留 40 秒供驱动退出，再强制终止。超时一律判失败。
 
-UI22 同时验证 216 条消息分两次向上加载、顺序和滚动锚点。history_bounds_and_escapes 验证受管会话追加后的旧游标、边界与伪造游标。
-
-NET04 以回环 UDP 代替公网，去掉 LAN 候选并校验 v2 拒绝中继。手机通信库完成握手后关闭协调套接字，再测试确认、权限、写入、读回和撤权。断开后重拨必须报 DIRECT_FAILED。此测试不能替代两个真实运营商网络的验证。
-
-LIB05 校验观察游标、追加内容、运行与结束。LIB03 拒绝跨项目观察。UI22 检查顶部去重、仅查看标签、运行中的输出刷新、任务归位和历史懒加载。
-
-网页和手机复用 UI21 输入栏检查，验证空闲、运行、输入追加文字时的模型位置和内容一致，不能重复呈现设置。macOS 终端准入按测试私有目录下的确切程序路径回收独立进程，仅 Linux 使用 prctl 和 pidfd。
+Codex 的 daemon stop 后仍可能有脱离进程组的更新器。Linux 终端和 Android 模拟器共用 subreaper，只向自己接管且可执行文件或 CODEX_HOME 属于本次私有目录的后代发送 pidfd 信号。macOS 检查当前用户的进程，包括没有终端的进程，发信号前再次核实程序位于本次私有服务包内。两端都连续检查三次无匹配后才结束，未清空视为失败。禁止按系统进程名或用户主目录批量清理。Android 打包在退出时清理本次 mktemp 目录，保留产物、密钥和依赖缓存。

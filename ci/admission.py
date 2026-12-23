@@ -73,12 +73,26 @@ def match(expected, actual):
     require(expected==actual, f"missing {expected-actual}, extra {actual-expected}")
 
 
+def rust_cases(output):
+    names = re.findall(r"^test ([\w:]+) \.\.\. ok$", output, re.M)
+    summary = re.findall(
+        r"^test result: ok\. (\d+) passed; (\d+) failed; (\d+) ignored; (\d+) measured; (\d+) filtered out;",
+        output, re.M)
+    require(summary == [(str(len(names)), "0", "0", "0", "0")],
+            "missing or inconsistent Rust summary, or ignored/filtered tests")
+    return names
+
+
 def self_test(plan):
     # A previous revision may predate new suites, but never drop its registered checks.
     old = read("rust first\ncodex before", baseline=True)
     compare(old, {**old, "new-suite":{"extra"}})
     broken = {**plan,"codex":set()}
+    sample = "test first ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;"
+    match(["first"], rust_cases(sample))
     for fn,args in [(compare,(plan,broken)),(match,(["a"],[])),(match,(["a"],["a","a"])),(read,("",)),
+                    (rust_cases,(sample.replace("0 ignored","10 ignored"),)),
+                    (rust_cases,(sample.replace("0 filtered","20 filtered"),)),
                     (compare,(old,{"rust":{"first"}})),(read,("rust first\ncodex before",))]:
         try:
             fn(*args)
@@ -88,13 +102,23 @@ def self_test(plan):
 
 
 def execute(cmd, timeout=180):
-    result = subprocess.run(cmd, cwd=ROOT, text=True, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, timeout=timeout)
-    if result.returncode:
+    with subprocess.Popen(cmd, cwd=ROOT, text=True, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT) as proc:
+        try:
+            output, _ = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            # Give fixture signal handlers a chance to reap detached children.
+            proc.terminate()
+            try:
+                proc.communicate(timeout=40)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            raise SystemExit(f"timed out {cmd}") from None
+    if proc.returncode:
         # These harnesses use only isolated synthetic fixtures. Do not log request history.
-        print("\n".join(result.stdout.splitlines()[-14:]), file=sys.stderr)
+        print("\n".join(output.splitlines()[-14:]), file=sys.stderr)
         raise SystemExit(f"failed {cmd}")
-    return result.stdout
+    return output
 
 
 def main():
@@ -110,8 +134,7 @@ def main():
         compare(read(args.base.read_text(), baseline=True),plan)
     command = ["cargo","test","--locked","--bin","agent-bridge","--","--color","never"]
     output=execute(command, timeout=1000)
-    require("0 ignored" in output and "0 filtered out" in output,"ignored or filtered Rust tests")
-    rust=re.findall(r"^test ([\w:]+) \.\.\. ok$",output,re.M)
+    rust=rust_cases(output)
     match(plan["rust"],rust)
     passed={"rust":sorted(rust)}
     print("PASS rust",len(rust),flush=True)

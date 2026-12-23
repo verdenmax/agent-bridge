@@ -37,7 +37,7 @@ flowchart TD
   R -->|返回前复核授权| H
 ```
 
-配置[外部转发入口](components/clients.md)只影响配对码里的目的地址。外部节点按来源双向转发加密数据报，终端身份验证、读写授权、幂等账本和会话内容仍由电脑处理。
+配置[外部转发入口](components/clients.md)后，v1 票据让外部节点按来源双向转发加密数据报。启用[严格直连](components/edge.md)后，v2 票据只将外部入口用于协调，业务流量直达电脑。两种模式均由电脑验证终端身份与读写授权，管理幂等账本和会话内容。
 
 | 状态 | 所有者 | 重启后的行为 |
 |---|---|---|
@@ -46,7 +46,7 @@ flowchart TD
 | 设备授权、命令记录 | Store，进程内一个 SQLite 连接，阻塞工作放入 Tokio 阻塞池 | 写事务启用 WAL 和 FULL。未决 dispatching 转 unknown |
 | 同一会话的提交顺序 | Host 按运行绑定创建消费者 | 内存队列不跨重启。仅已取得派发资格的请求有持久化记录 |
 | ACP 进程、当前轮次、最近事件 | 每个 Managed 的单独任务 | 服务关闭时终止自己创建的子进程。恢复历史必须显式指定原生 ID |
-| UI 视图 | 客户端和适配器的规范化快照 | 重读 history，按 revision 比较。当前没有持久的逐事件增量游标 |
+| UI 视图 | 客户端和适配器的规范化快照 | 重读 history 或 transcript，后续用 watch 返回的 cursor 观察变化。当前没有持久的逐事件增量游标 |
 
 ## 一次远端发送的完整路径
 
@@ -59,19 +59,19 @@ flowchart TD
 5. `Host::dispatch` 只走一个适配器，重查运行绑定。派发超时为 12 秒，不能由此推断未送达。适配器返回证据后 `Store::finish` 条件更新。客户端即使失去连接也要保留原 ID。
 6. 状态读回和网络回应前复核授权。若授权已在提交后撤销，原生动作仍可能继续，但新读写已被拒绝。Claude 的 unknown 可按匹配的原生消息 ID 补证，其他通道无证据时保留未知。
 
-`interrupt` 与 `redirect` 带目标轮次或忙碌区间和独立命令 ID，走与发言相同的授权、排队和账本，在原生派发前复核轮次。`new / close / cancel` 属于本机受管进程生命周期操作，不享有消息 ID 的幂等承诺。请勿自动重试。原生 PC 可以绕过服务直接输入，跨端最终顺序由引擎决定。
+`interrupt` 与 `redirect` 带目标轮次或忙碌区间和独立命令 ID，走与发言相同的授权、排队和账本，在原生派发前复核轮次。`new / close / cancel` 属于本机受管进程生命周期操作，不享有消息 ID 的幂等承诺。new 进入创建队列，拒绝重复恢复已受管的 ACP 会话。close 进入目标会话的写队列。请勿自动重试。原生 PC 可以绕过服务直接输入，跨端最终顺序由引擎决定。
 
 ## 适配器边界
 
 ### [Codex](components/codex.md)
 
-只连接 `$CODEX_HOME/app-server-control/app-server-control.sock`。Unix 对端用户、PID、启动时刻、本次系统启动 ID 与原生 thread ID 形成绑定。分页读取驻留 ID，按 ID 读取轻量元数据，排除非交互线程和没有标题及预览的空闲预加载线程。实测原版 TUI 的 source 可能是 vscode，需结合 originator=codex-tui。历史通过 thread/read，发言前再次验证驻留和 thread/resume 返回的身份。忙时追加带 expectedTurnId。新消息选模型前读取目标提供商的目录。普通操作使用短连接，手动订阅审批使用限时连接，关闭本客户端不会调用 daemon stop。存在原生状态在校验后变化的竞态。
+已有终端只连接 `$CODEX_HOME/app-server-control/app-server-control.sock`。先检查 Unix 对端用户，再用进程身份与原生 thread ID 形成绑定。Linux 和 WSL2 将系统启动 ID、PID 和进程启动计数组合，macOS 使用 PID 和微秒级进程启动时间。分页读取驻留 ID，按 ID 读取轻量元数据，排除非交互线程和没有标题及预览的空闲预加载线程。实测原版 TUI 的 source 可能是 vscode，需结合 originator=codex-tui。历史先用 thread/read 核对身份，再用 thread/turns/list 分页。旧服务不提供完整页时回退到含轮次的 thread/read。发言前再次验证驻留和 thread/resume 返回的身份。忙时追加带 expectedTurnId。新消息选模型前读取目标提供商的目录。普通操作使用短连接，手动订阅审批使用限时连接，关闭本客户端不会调用 daemon stop。存在原生状态在校验后变化的竞态。
 
 ### [Claude Code](components/claude.md)
 
-读取指定配置目录的 sessions 登记，核对前台交互或后台类型、工作目录、启动时刻、UUID 和收件箱进程。已有终端的设备写路径仅支持已验证的 Linux peer v1。后台另有仅限机主本地的原生 join 路径，共享输入框，不进入设备协议。历史恢复或 /bg 迁移不能沿用原授权。用随机消息 ID 与会话内 origin.msg_id 关联。peer 消息可能有 isMeta 标记，因此先识别 peer，再过滤其他内部记录。明确拒收不会切换到备用路径。普通投递 next 和忙时改方向 now 由不同的操作选择，详见[协作、证据与官方控制](components/claude.md)。
+读取指定配置目录的 sessions 登记，核对前台交互或后台类型、工作目录、启动时刻、UUID 和收件箱进程。Linux、WSL2 和 macOS 都要求可核实的进程身份、受支持的 CLI 版本和 peer v1 收件箱才开放设备写入。后台另有仅限机主本地的原生 join 路径，共享输入框，不进入设备协议。历史恢复或 /bg 迁移不能沿用原授权。用随机消息 ID 与会话内 origin.msg_id 关联。peer 消息可能有 isMeta 标记，因此先识别 peer，再过滤其他内部记录。明确拒收不会切换到备用路径。普通投递 next 和忙时改方向 now 由不同的操作选择，详见[协作、证据与官方控制](components/claude.md)。
 
-历史按 UUID 在 projects 下寻找唯一记录，读取最后 4 MiB 且只解析完整行。半行和解析缺口用 partial 提示。每次按需重读，不持续追踪旧文件描述符。超大历史早期消息可能超出对账窗口。
+历史按 UUID 在 projects 下寻找唯一记录。每页读取至多 4 MiB 且只解析完整行，使用 before 向前翻页。半行和解析缺口用 partial 提示。每次按需重读，不持续追踪旧文件描述符。早期消息可能超出最近一页的对账窗口。
 
 ### [Antigravity](components/antigravity.md)
 
