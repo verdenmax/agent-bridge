@@ -1,5 +1,6 @@
 from bridge import Bridge
 import asyncio
+import ctypes
 import sys
 import fcntl
 import json
@@ -372,7 +373,72 @@ async def exercise(env, model, project, master, screen, tui):
     passed("ENG01/codex ENG02/codex ENG03/codex CX01 CX02 MOD02 MOD03 SEND01/codex SEND02/codex")
 
 
-async def run(root, exercise=exercise):
+def isolated_children(home):
+    # A detached updater changes process group and can outlive "daemon stop".
+    # Only consider children adopted by this fixture, never a system-wide name match.
+    ids = set()
+    for file in Path("/proc/self/task").glob("*/children"):
+        try:
+            ids.update(map(int, file.read_text().split()))
+        except FileNotFoundError:
+            pass
+    for pid in ids:
+        p = Path("/proc") / str(pid)
+        try:
+            if os.waitpid(pid, os.WNOHANG)[0]:
+                continue
+            with_pid = os.pidfd_open(pid)
+        except (ChildProcessError, ProcessLookupError):
+            continue
+        try:
+            try:
+                path = (p / "exe").readlink()
+                if p.stat().st_uid != os.getuid():
+                    continue
+                if not path.is_relative_to(home) and b"CODEX_HOME=" + os.fsencode(home) not in (p / "environ").read_bytes().split(b"\0"):
+                    continue
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+            yield with_pid
+        finally:
+            os.close(with_pid)
+
+
+async def reap_fixture(home):
+    # The parent may itself have children. Recheck after reparenting, including on failure.
+    quiet = 0
+    for attempt in range(60):
+        quiet += 1
+        for pidfd in isolated_children(home):
+            quiet = 0
+            try:
+                signal.pidfd_send_signal(pidfd, signal.SIGTERM if attempt < 30 else signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        if quiet >= 3:
+            print("隔离测试后台进程已回收")
+            return
+        await asyncio.sleep(.05)
+    raise RuntimeError("test-owned process survived teardown")
+
+
+async def run(root, scenario=None):
+    # Standalone Linux test runner (also used by the Android emulator gate).
+    check(root.name.startswith("cx-") and not any(root.iterdir()), "expected a fresh test root")
+    subreaper = 36  # Linux PR_SET_CHILD_SUBREAPER
+    check(ctypes.CDLL(None).prctl(subreaper, 1, 0, 0, 0) == 0, "cannot track detached children")
+    loop = asyncio.get_running_loop()
+    task = asyncio.current_task()
+    loop.add_signal_handler(signal.SIGTERM, task.cancel)
+    try:
+        # Reserve teardown time before the outer CI process timeout.
+        await asyncio.wait_for(experiment(root, scenario or exercise), 140 if scenario is None else 420)
+    finally:
+        loop.remove_signal_handler(signal.SIGTERM)
+        await reap_fixture(root.resolve() / "home" / ".codex")
+
+
+async def experiment(root, exercise):
     exe = shutil.which("codex")
     check(exe, "请先安装 Codex CLI")
     home, project, tmp = root / "home", root / "project", root / "tmp"

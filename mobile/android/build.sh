@@ -9,6 +9,7 @@ cache="${ANDROID_CACHE:-$PWD/out/cache}"
 ndk="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
 mkdir -p "$cache" out
 out="$(mktemp -d "$PWD/out/build.XXXXXXXX")"
+trap 'rm -rf -- "$out"' EXIT
 mkdir -p "$out/dex" "$out/classes" "$out/assets"
 dependency(){
   if [ ! -f "$cache/$1" ]; then
