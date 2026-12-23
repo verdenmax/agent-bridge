@@ -67,6 +67,7 @@ impl Access {
                 .is_some_and(|id| Some(id) == self.session.as_deref());
         match op {
             Op::List | Op::Status { .. } | Op::Catalog { .. } => true,
+            Op::Quota { .. } => self.workspace && self.machine(),
             Op::Alerts { .. } => self.write && self.decide,
             Op::Files { .. } | Op::ReadFile { .. } => self.workspace && self.files,
             Op::Upload { .. } | Op::Stream { .. } => self.write && target,

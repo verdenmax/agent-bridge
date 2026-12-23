@@ -199,6 +199,7 @@ async fn dispatch(
         Some(
             "list"
                 | "catalog"
+                | "quota"
                 | "watch"
                 | "history"
                 | "library"

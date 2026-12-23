@@ -11,12 +11,13 @@ import tempfile
 async def workspace(b,root,session,other,peer,remote):
     # Exercise public owner, agent and paired phone transports using the same operations.
     actions=await b.call("actions")
-    assert all(op in actions for op in ["catalog","create","resolve","pair_start","tool_detail","cancel"])
+    assert all(op in actions for op in ["catalog","quota","create","resolve","pair_start","tool_detail","cancel"])
     assert not {"grant","shutdown","address"} & actions.keys()
     catalog=await b.call("action",stdin=b'{"op":"catalog"}')
     assert catalog["defaults"]["harness"]=="codex"
     model,=catalog["harnesses"]["codex"]
     assert model["id"]=="gpt-5.5" and model["efforts"]==["low","medium","high","xhigh"]
+    await remote("quota","codex",error="DENIED")
     await remote("library",error="DENIED")
     await remote("tool-detail",session,"x","--raw",error="DENIED")
     await remote("create","--id","make",error="DENIED")
@@ -155,6 +156,7 @@ async def workspace(b,root,session,other,peer,remote):
     assert (await remote("history",new["session"]))["settings"]["model"]=="sonnet"
     await b.call("grant",peer,"--project",str(elsewhere),"--write","--files")
     scoped=await remote("catalog")
+    await remote("quota","codex",error="DENIED")
     assert not scoped["machine"] and scoped["projects"]==[str(elsewhere)]
     assert (await remote("library"))["projects"]==[str(elsewhere)]
     assert [s["session"] for s in await remote("list")]==[new["session"]]

@@ -120,7 +120,7 @@ fn manifest() -> Value {
     json!({
         "actions":"","about":"","devices":"","pair_start":"session | workspace=true","pair_check":"token","pair_cancel":"token",
         "pair_confirm":"token peer write interrupt seconds [session workspace project machine decide files persistent]",
-        "scope":"peer workspace [decide files sandbox]","revoke":"peer","list":"","catalog":"[scope_only]",
+        "scope":"peer workspace [decide files sandbox]","revoke":"peer","list":"","catalog":"[scope_only]","quota":"harness",
         "configure":"harness [model effort]","create":"id [project harness model effort fork] | id resume",
         "new":"[resume]","close":"session","cancel":"session","library":"[project query sort offset parent]","transcript":"session [before]",
         "tool_detail":"session call [offset before raw]","watch":"session [since settled]","history":"session",
@@ -279,6 +279,10 @@ impl Console {
             (&Method::GET, "/pickers.js") => (
                 "text/javascript",
                 Bytes::from_static(include_bytes!("../ui/pickers.js")),
+            ),
+            (&Method::GET, "/quota.js") => (
+                "text/javascript; charset=utf-8",
+                Bytes::from_static(include_bytes!("../ui/quota.js")),
             ),
             (&Method::GET, "/devices.js") => (
                 "text/javascript; charset=utf-8",

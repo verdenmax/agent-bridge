@@ -134,7 +134,7 @@ function modal(title,...children) {
   parentPage(null);
   drawer=null;
   pickers.close();
-  $("modal").classList.remove("toolSheet","taskEditor","navDrawer","settingsPage");
+  $("modal").classList.remove("toolSheet","taskEditor","navDrawer","settingsPage","quotaPage");
   $("modal").scrollTop=$("dialogBody").scrollTop=0;
   $("dialogTitle").textContent=title;$("dialogError").textContent="";
   $("dialogBody").replaceChildren(...children);if(!$("modal").open)$("modal").showModal();
@@ -421,7 +421,7 @@ function select(row,initialText=""){
   $("empty").hidden=!!row;
   $("emptyTitle").textContent=mobile&&!catalog?.workspace?"会话已结束":"继续对话，或开始新任务";
   $("emptyBody").textContent=mobile&&!catalog?.workspace?"回到电脑重新选择一个会话，生成新的配对码。":"从会话列表选择历史记录，发送下一条消息时会自动连接原任务。";
-  banner("");header();renderList();controls();subagents();
+  banner("");header();renderList();controls();subagents();quota.sync();
   if(row&&row.state!=="history"){watch(row.session,id,initialText);models(row.session,id);if(row.engine==="codex")stream(row.session,id);}
 }
 function installModels(rows){
@@ -866,7 +866,7 @@ async function startPairing(machine){
 }
 function landing(error=""){
   if(mobile)phone.cancel();
-  ++version;++cycle;++pairGeneration;
+  ++version;++cycle;++pairGeneration;quota.reset();
   refreshing=false;liveSettings=null;catalogModel="";modelOptions=[];catalogAt=0;
   $("switcher").classList.remove("waiting");
   $("footer").hidden=$("scroll").hidden=$("empty").hidden=$("agents").hidden=true;
@@ -988,7 +988,7 @@ function applyScope(data,full=false){
   if(replaced||lostFiles||lostDecide||lostSandbox){
     dismiss();$("dialogBody").replaceChildren();
     if(replaced){
-      ++cycle;refreshing=false;roster=[];lastList="";select(null);
+      ++cycle;quota.reset();refreshing=false;roster=[];lastList="";select(null);
       drafts.clear();previews.clear();namesByThread.clear();attempts.clear();desktopEnds.clear();desktopRefs.clear();
     }
     if(lostFiles){
@@ -1001,6 +1001,7 @@ function applyScope(data,full=false){
     }
   }
   $("create").hidden=!(data.workspace&&data.write);
+  quota.sync();
   if(current?.state==="history"&&snapshot)historyOptions(current,snapshot);
   controls();
 }
@@ -1164,7 +1165,7 @@ async function recheckGrant(){
 async function workspaceMenu(){
   const top=el("p","正在读取工作区…");
   modal(mobile?computers.title():"会话与历史",top);
-  if(mobile)$("modal").classList.add("navDrawer");
+  if(mobile){$("modal").classList.add("navDrawer");quota.sync();}
   try{
     const data=await readScope();
     if(!top.isConnected||!$("modal").open)return;
@@ -1520,5 +1521,6 @@ function commandMenu(chosen,arg=""){
   if(usage)usage.append(el("summary","用量"),el("pre",JSON.stringify(snapshot.usage,null,2)));
 }
 pickers.init();
+quota.init();
 if(mobile)phone.init();
 boot();

@@ -12,6 +12,7 @@ pub mod decision;
 pub mod files;
 pub mod library;
 pub mod live;
+pub mod quota;
 pub mod shared;
 pub mod task;
 

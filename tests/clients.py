@@ -90,6 +90,7 @@ async def protocol(b, link):
         assert (await phone.call("pair_poll",token=token))["approved"]
         assert not await phone.call("list")
         assert (await phone.call("library"))["total"]==0
+        await phone.call("quota",harness="codex",error="DENIED")
         await phone.call("create",id="blocked",error="DENIED")
         temp=(await local("new"))["session"]
         row,=await phone.call("list")

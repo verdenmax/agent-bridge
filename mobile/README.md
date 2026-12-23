@@ -94,3 +94,7 @@ Codex 输入框的加号可选图片和文本。电脑另行授予项目文件�
 构建独立 Preview 时设置 `BRIDGE_PREVIEW=1`。包名 app.agentbridge.preview，使用独立的安装文件授权域和数据。保留原签名，勿把密钥、凭据或开发者机器上的安装包提交进仓库。升级前同步 AndroidManifest 的 versionCode 和 versionName、iOS 的 version.txt 与工程版本。发布标签必须等于 v 加 Android versionName。
 
 [发布工作流](../.github/workflows/release.yml) 对已通过 main 检查的产物签名。仓库管理员需在仓库的 Actions secrets 配置 BRIDGE_ANDROID_KEYSTORE_BASE64 和 BRIDGE_ANDROID_STORE_PASSWORD，并保护发布标签和工作流。当前发布作业未指定 GitHub Environment，仅在环境级配置的密钥不可用。密钥库只含一个签名条目且密钥与库密码相同。缺少配置会阻止发布。Preview 另用 BRIDGE_PREVIEW_KEYSTORE_BASE64 和 BRIDGE_PREVIEW_STORE_PASSWORD，未配置 Preview 密钥则只发布标准渠道。切勿复用 CI 的临时测试密钥作为发行密钥。标准 APK 运行模拟器测试，Preview 验证资源、JNI、签名与包名。
+
+## 额度
+
+左侧目录底部点设置旁的圆环查看三种引擎的额度。需要整机查看权限。切换电脑后重新读取。圆环的含义见[机主双端](../docs/components/clients.md)。

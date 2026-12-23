@@ -492,6 +492,52 @@ impl Library {
         }
         Ok(())
     }
+    // A recent local observation can fill in for an unavailable Codex control socket.
+    // Only inspect a few indexed tails, without trusting file names or scanning the full history.
+    pub(super) async fn codex_limits(&self, cfg: &Config) -> Result<Option<Value>> {
+        let entries = self.entries(cfg, false).await?;
+        let cfg_path = cfg.codex.join("sessions");
+        Ok(tokio::task::spawn_blocking(move || {
+            let mut logs = entries
+                .values()
+                .filter(|e| e.engine == "codex" && !e.subagent && e.path.starts_with(&cfg_path))
+                .collect::<Vec<_>>();
+            logs.sort_unstable_by_key(|e| std::cmp::Reverse(e.stamp));
+            logs.into_iter()
+                .take(4)
+                .filter_map(|entry| {
+                    let mut f = checked(&entry.path).ok()?;
+                    let meta = f.metadata().ok()?;
+                    if meta.dev() != entry.dev || meta.ino() != entry.ino {
+                        return None;
+                    }
+                    f.seek(SeekFrom::Start(meta.len().saturating_sub(512 * 1024)))
+                        .ok()?;
+                    let mut bytes = vec![];
+                    f.take(512 * 1024).read_to_end(&mut bytes).ok()?;
+                    bytes.rsplit(|b| *b == b'\n').find_map(|line| {
+                        if !line.windows(13).any(|v| v == b"\"rate_limits\"") {
+                            return None;
+                        }
+                        let row: Value = serde_json::from_slice(line).ok()?;
+                        let p = &row["payload"];
+                        let stamp = event_time(&row["timestamp"])?;
+                        (row["type"] == "event_msg"
+                            && p["type"] == "token_count"
+                            && p["rate_limits"].is_object())
+                        .then(|| {
+                            (
+                                stamp,
+                                json!({"observed":stamp/1000,"rateLimits":p["rate_limits"]}),
+                            )
+                        })
+                    })
+                })
+                .max_by_key(|(t, _)| *t)
+                .map(|(_, v)| v)
+        })
+        .await?)
+    }
     pub async fn projects(&self, cfg: &Config) -> Result<BTreeSet<PathBuf>> {
         Ok(self
             .entries(cfg, false)

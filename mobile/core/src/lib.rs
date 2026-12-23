@@ -230,6 +230,7 @@ async fn call(key: SecretKey, raw: &[u8]) -> Result<Value> {
                     | "pair_poll"
                     | "list"
                     | "catalog"
+                    | "quota"
                     | "configure"
                     | "create"
                     | "library"

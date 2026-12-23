@@ -91,6 +91,10 @@ pub enum Op {
         #[arg(long)]
         id: String,
     },
+    /// Read account quota for one harness without starting a turn.
+    Quota {
+        harness: String,
+    },
     /// Available engines, per-model effort options and project defaults.
     Catalog {
         /// Refresh access without probing engines or scanning projects.

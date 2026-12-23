@@ -15,6 +15,13 @@ def event(update_kind, **attrs):
     output(method="session/update", params=dict(sessionId=sid,update=dict(sessionUpdate=update_kind,**attrs)))
 
 
+if sys.argv[1:] == ["usage","--json"]:
+    print(json.dumps({"command":{"name":"usage","data":{"groups":[
+        {"name":"Gemini Models","buckets":[{"window":"weekly","remaining_fraction":0.61}]},
+        {"name":"Claude and GPT models","buckets":[{"window":"5h","remaining_amount":12}]}
+    ]}}}))
+    sys.exit(0)
+
 assert sys.argv[1:] == ["acp", "--disable-telemetry"]
 sid = str(uuid.uuid4())
 model = "a"

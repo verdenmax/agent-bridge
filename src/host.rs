@@ -34,6 +34,7 @@ pub struct Host {
     queues: Mutex<HashMap<String, mpsc::Sender<Job>>>,
     managed: Mutex<HashMap<String, Managed>>,
     library: Library,
+    quotas: crate::engine::quota::Quotas,
     // Immutable project binding per discovered session. Engine adapters revalidate cwd on use.
     routes: std::sync::RwLock<HashMap<String, Route>>,
     decisions: Decisions,
@@ -48,6 +49,7 @@ impl Host {
             queues: Mutex::default(),
             managed: Mutex::default(),
             library: Library::default(),
+            quotas: Default::default(),
             routes: Default::default(),
             decisions: Decisions::default(),
             observers: codex::Observers::default(),
@@ -394,6 +396,7 @@ impl Host {
                 let project = self.select_project(&a, project.as_deref())?.project;
                 tokio::task::spawn_blocking(move || files::browse(&project, &op)).await??
             }
+            Op::Quota { harness } => self.quotas.read(&self.cfg, &self.library, harness).await?,
             Op::Catalog { scope_only: true } => {
                 json!({"workspace":a.workspace,"machine":a.machine(),"write":a.write,"decide":a.decide,"sandbox":a.sandbox,"files":a.files,"project":a.workspace.then(||self.base_config(&a).project)})
             }

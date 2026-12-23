@@ -21,6 +21,7 @@
 | `serve` | --project，--agy 和 --ui 可选 | 本机启动，--project 为新任务回退目录，默认当前目录，单状态目录独占锁 |
 | `actions` | 无 | 本机发现与网页共用的动作及参数 |
 | `action` | 标准输入中的一个 JSON 对象 | 仅本机，走相同动作处理器，禁止 --to |
+| `quota` | harness | 只读账户额度，限本机或整机授权。参数为 codex、claude 或 antigravity。返回套餐、剩余窗口、重置时间、可用余额和来源，无法获取时明确标注 |
 | `catalog` | 可选 --scope-only | 查询授权范围。工作区默认还返回项目、默认设置和引擎选项。传 scope_only=true 可跳过项目扫描与模型查询 |
 | `configure` | harness，可选 model、effort | 需工作区写权限，保存当前授权范围的默认选项 |
 | `create` | id，project、harness、model、effort、fork 可选，或仅 id 和 resume | 需工作区写权限。fork 创建同项目分支，resume 接入或恢复原会话 |

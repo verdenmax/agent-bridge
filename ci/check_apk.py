@@ -11,7 +11,7 @@ if not __debug__:
     raise SystemExit("Assertions must be enabled")
 with ZipFile(sys.argv[1]) as apk:
     assert apk.testzip() is None
-    for name in ("app.js", "agent.js", "conversation.js", "pickers.js", "phone.js", "devices.js", "index.html", "style.css"):
+    for name in ("app.js", "agent.js", "conversation.js", "pickers.js", "phone.js", "devices.js", "quota.js", "index.html", "style.css"):
         assert apk.read("assets/"+name) == (ROOT/"ui"/name).read_bytes()
     dex=apk.read("classes.dex")
     assert b"ReleasePolicyTest" not in dex

@@ -682,6 +682,12 @@ pub async fn run(cfg: &Config, op: &Op, marker: &str, observers: &Observers) -> 
     Ok(json!({"state":"accepted","detail":turn}))
 }
 
+pub(super) async fn quota(cfg: &Config) -> Result<Value> {
+    let mut c = Client::open(cfg).await?;
+    ensure!(c.certified, "UNSUPPORTED_VERSION");
+    c.call("account/rateLimits/read", json!({})).await
+}
+
 pub(super) async fn options(cfg: &Config) -> Result<Vec<Value>> {
     let mut c = Client::open(cfg).await?;
     ensure!(c.certified, "UNSUPPORTED_VERSION");

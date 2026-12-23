@@ -1,0 +1,91 @@
+//! Guide: docs/components/clients.md
+"use strict";
+// A ring always refers to one harness. Different plans never share a denominator.
+const quota=(()=>{
+  const cache=new Map(),buttons=()=>document.querySelectorAll(".quotaRing");
+  const selected=()=>current?.engine||catalog?.defaults?.harness||"codex";
+  const allowed=()=>!mobile||catalog?.machine===true;
+  const format=n=>n.toLocaleString("zh-CN",{maximumFractionDigits:2});
+  const percent=n=>n>0&&n<1?"<1%":n<100&&n>99?">99%":Math.round(n)+"%";
+  const messages={missing:"未安装对应的 CLI",sign_in:"请先在电脑上登录",no_plan:"当前账户未提供套餐额度",unavailable:"暂时无法读取额度",offline:"暂时连不上电脑",denied:"需要整台电脑的查看权限"};
+  function fetchQuota(harness){
+    const old=cache.get(harness);
+    if(old&&old.until>Date.now())return old.promise;
+    const next={until:Date.now()+45000};
+    next.promise=rpc("quota",{harness}).catch(e=>{
+      next.until=Date.now()+5000;
+      return {status:e.message==="DENIED"?"denied":e.message==="OFFLINE"?"offline":"unavailable"};
+    }).then(data=>{
+      next.view=data;
+      if(cache.get(harness)===next&&harness===selected())paint(data);
+      return data;
+    });
+    cache.set(harness,next);
+    return next.promise;
+  }
+  function paint(data){
+    const limited=data?.windows?.filter(w=>Number.isFinite(w.remaining)).sort((a,b)=>a.remaining-b.remaining)[0];
+    const value=limited?.remaining;
+    const text=limited?limited.label+"剩余 "+percent(value):data?.unlimited?"不限量":
+      Number.isFinite(data?.credits)?"余额 "+format(data.credits):"查看账户额度";
+    for(const b of buttons()){
+      b.title=names[selected()]+" · "+text;
+      b.setAttribute("aria-label",b.title);
+      b.classList.toggle("unknown",value===undefined);
+      b.classList.toggle("low",value!==undefined&&value<=10);
+      b.style.setProperty("--quota",(value||0)+"%");
+    }
+  }
+  function sync(){
+    const key=selected();
+    paint(allowed()?cache.get(key)?.view:null);
+    if(allowed()&&(!mobile||$("modal").classList.contains("navDrawer")&&$("modal").open))fetchQuota(key);
+  }
+  function render(node,data){
+    const head=node.querySelector("h3");
+    if(data.plan)head.append(el("small",data.plan[0].toUpperCase()+data.plan.slice(1)+" 套餐"));
+    node.replaceChildren(head);
+    if(data.status!=="ok"){
+      node.append(el("p",messages[data.status]||messages.unavailable));return;
+    }
+    function line(label,value,time){
+      const row=el("div",null,"quotaLine");
+      row.append(el("span",label),el("b",value));
+      if(time)row.append(el("small",clockLabel(time,true)+" 重置"));
+      node.append(row);
+    }
+    for(const w of data.windows){
+      const value=Number.isFinite(w.remaining)?percent(w.remaining):format(w.count);
+      line(w.label,"剩余 "+value,w.resets);
+    }
+    if(data.unlimited||Number.isFinite(data.credits))line("额度",data.unlimited?"不限量":format(data.credits));
+    if(data.observed)node.append(el("p","来自本地记录 · "+clockLabel(data.observed,true)));
+  }
+  function open(){
+    const list=el("div",null,"quotaList"),id=cycle;
+    list.setAttribute("aria-live","polite");
+    modal("账户额度",list);
+    $("modal").classList.add("quotaPage");
+    if(mobile)parentPage(workspaceMenu);
+    if(!allowed()){list.append(el("p",messages.denied));return;}
+    for(const key of ["codex","claude","antigravity"]){
+      const node=el("section"),head=el("h3",names[key]);
+      head.prepend(badge(key));
+      node.append(head,el("p","正在读取…"));list.append(node);
+      fetchQuota(key).then(data=>{
+        if(id===cycle&&node.isConnected&&$("modal").open&&allowed())render(node,data);
+      });
+    }
+  }
+  function init(){
+    for(const b of buttons())b.onclick=open;
+    paint(null);
+    $("modal").addEventListener("click",event=>{
+      const box=$("modal");
+      if(event.target!==box||!box.classList.contains("quotaPage"))return;
+      const r=box.getBoundingClientRect();
+      if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)dismiss();
+    });
+  }
+  return {init,sync,reset:()=>{cache.clear();paint(null);}};
+})();

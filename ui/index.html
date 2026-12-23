@@ -9,6 +9,7 @@
 <script src="agent.js" defer></script>
 <script src="pickers.js" defer></script>
 <script src="devices.js" defer></script>
+<script src="quota.js" defer></script>
 <script src="phone.js" defer></script>
 <script src="conversation.js" defer></script>
 <script src="app.js" defer></script>
@@ -51,7 +52,8 @@
   <div class="navActions"><button id="new" class="primary" data-icon="plus">新建任务</button></div>
   <div class="caption" id="count" hidden></div>
   <nav id="sessionPane"><div id="roster"></div><div id="recent"></div></nav>
-  <button class="sideButton" id="settings" data-icon="settings">设置</button>
+  <div class="railFooter"><button class="sideButton" id="settings" data-icon="settings">设置</button>
+   <button class="quotaRing" aria-label="查看账户额度" aria-haspopup="dialog"></button></div>
  </aside>
  <div id="splitter" role="separator" aria-orientation="vertical" aria-label="调整任务列表宽度" aria-controls="sessionPane" tabindex="0" title="拖动调整宽度，双击恢复默认"></div>
  <main>
@@ -113,6 +115,7 @@
  <article id="agentMessages" class="agentWork"></article>
 </dialog>
 <dialog id="modal" aria-labelledby="dialogTitle"><div class="dialogTop"><button class="quiet" id="dialogBack" aria-label="返回上一级" data-icon="back" hidden></button><h2 id="dialogTitle"></h2><button class="quiet" id="close" data-icon="x" aria-label="关闭"></button></div><div id="dialogBody"></div><div class="problem" id="dialogError" role="alert"></div>
- <button id="disconnect" class="quiet" aria-label="设置" data-icon="settings" hidden>设置</button>
+ <div class="railFooter"><button id="disconnect" class="quiet" aria-label="设置" data-icon="settings" hidden>设置</button>
+  <button class="quotaRing" aria-label="查看账户额度" aria-haspopup="dialog"></button></div>
 </dialog>
 </body></html>

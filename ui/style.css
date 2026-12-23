@@ -332,7 +332,7 @@ body.mobile{--gutter:clamp(16px,5vw,24px);position:relative;overflow:hidden}
 #splitter{position:absolute;z-index:2;top:0;bottom:0;left:var(--rail);width:10px;transform:translateX(-50%);cursor:col-resize;touch-action:none}
 #splitter:focus-visible,#splitter:hover,.dragging #splitter{background:linear-gradient(90deg,transparent 40%,var(--accent) 40% 60%,transparent 60%)}
 .dragging{user-select:none;cursor:col-resize}
-#settings{flex-shrink:0;border-top:1px solid var(--line);border-radius:0;margin:4px 0}
+#settings{flex:1;margin:4px 0;min-width:0}
 .settingsItem{width:100%;justify-content:flex-start;gap:12px;padding:12px}
 #settings:hover,.settingsItem:hover{background:var(--bg)}
 #taskProject,#pairScope,#projectPath{min-width:0;max-width:74%;text-overflow:ellipsis}
@@ -424,7 +424,7 @@ body.mobile{--gutter:clamp(16px,5vw,24px);position:relative;overflow:hidden}
 #modelPicker small{overflow:hidden;text-overflow:ellipsis}
 
 /* On phones only the navigation drawer owns the fixed settings action. */
-#modal:not(.navDrawer) #disconnect{display:none}
+#modal:not(.navDrawer) .railFooter{display:none}
 .mobile #switcher,.mobile #close,.mobile #agentClose,.mobile #dialogBack{
   width:48px;height:48px;flex:none;border-radius:50%;padding:0;color:var(--ink)
 }
@@ -454,8 +454,8 @@ body.mobile{--gutter:clamp(16px,5vw,24px);position:relative;overflow:hidden}
 .mobile .navDrawer .historyPanel input{background:var(--chip);border:none;border-radius:24px;height:48px;font-size:16px;padding-inline:16px}
 .mobile .navDrawer .historyFilters select{min-height:44px;border-radius:14px;font-size:14px}
 .mobile .navDrawer #disconnect{
-  flex:none;justify-content:flex-start;gap:16px;padding:8px calc(var(--gutter) + 10px);border-radius:0;
-  border-top:1px solid var(--line);width:100%;min-height:60px;font-size:16px;color:var(--ink)
+  flex:1;justify-content:flex-start;gap:16px;padding:8px calc(var(--gutter) + 10px);border-radius:0;
+  min-width:0;min-height:60px;font-size:16px;color:var(--ink)
 }
 .mobile #disconnect svg,.mobile .computers svg,.mobile .deviceRow svg{width:22px;height:22px;flex:none}
 .mobile #savedDevices{margin:6px auto;min-height:48px}
@@ -498,3 +498,39 @@ body.mobile{--gutter:clamp(16px,5vw,24px);position:relative;overflow:hidden}
 .mobile button{transition:background-color 130ms ease-out}
 @media(prefers-color-scheme:dark){.mobile #modal .danger{color:#ffb4ab}}
 @media(prefers-reduced-motion:reduce){.mobile button{transition:none}}
+
+.railFooter{display:flex;align-items:center;flex:none;border-top:1px solid var(--line);gap:8px}
+.railFooter .quotaRing{
+  position:relative;width:48px;height:48px;padding:0;flex:none;border-radius:50%;
+  --meter:var(--ink);color:var(--meter)
+}
+.quotaRing:hover,.quotaRing:active{background:var(--chip-hover)}
+.quotaRing.low{--meter:var(--warning)}
+.quotaRing:before{
+  content:"";width:25px;height:25px;border-radius:50%;
+  background:conic-gradient(var(--meter) var(--quota),var(--track) 0);
+  -webkit-mask:radial-gradient(circle,transparent 52%,#000 56%);
+  mask:radial-gradient(circle,transparent 52%,#000 56%)
+}
+.quotaRing:after{content:"";position:absolute;width:8px;height:8px;border-radius:2px;background:currentColor;transform:rotate(45deg)}
+.quotaRing.unknown:after{background:transparent;border:1.5px solid var(--secondary)}
+.mobile .navDrawer .railFooter{padding-right:var(--gutter)}
+body:not(.mobile) #modal.quotaPage{
+  position:fixed;margin:0;inset:auto auto 74px 18px;max-height:calc(100dvh - 98px);
+  width:min(365px,100vw - 36px);padding:14px 20px 18px;border:1px solid var(--stroke);
+  box-shadow:0 10px 40px #15152224
+}
+body:not(.mobile) #modal.quotaPage::backdrop{background:transparent;backdrop-filter:none}
+.quotaPage .dialogTop{margin-bottom:2px}
+.quotaPage h2{font-size:17px}
+.quotaList section{padding:14px 0}
+.quotaList section:last-child{padding-bottom:2px}
+.quotaList section+section{border-top:1px solid var(--line)}
+.quotaList h3,.quotaLine{display:flex;align-items:center;gap:9px;margin:0;font-size:15px}
+.quotaList h3 small{margin-left:auto;font-weight:400;color:var(--secondary)}
+.quotaList .badge{width:26px;height:26px;border-radius:9px}
+.quotaLine{justify-content:space-between;flex-wrap:wrap;gap:0 8px;margin-top:9px;font-size:14px}
+.quotaLine b{font-weight:550;font-variant-numeric:tabular-nums}
+.quotaLine small{flex-basis:100%;color:var(--secondary)}
+.quotaList p{margin-top:8px;line-height:1.5;color:var(--secondary)}
+@media(max-width:760px){aside .railFooter{grid-row:1;grid-column:2;border:none;gap:0}#settings{padding-inline:6px}}

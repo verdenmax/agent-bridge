@@ -53,6 +53,23 @@ async def screens(b, link):
                 {"type":"turn_context","payload":{"model":"gpt-5.5","effort":"high","approvals_reviewer":"auto_review","approval_policy":"on-request"} if index==0 else {"model":"other"}},
                 {"timestamp":"2026-01-02T03:04:05Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"text":"Start "+str(index)}]}}
             ]))+"\n")
+        # A native Codex observation and two different CLI quota formats, all in the fixture home.
+        import datetime
+        sample={"timestamp":datetime.datetime.now(datetime.timezone.utc).isoformat(),"type":"event_msg",
+                "payload":{"type":"token_count","rate_limits":{"plan_type":"pro",
+                "secondary":{"used_percent":57,"window_minutes":10080},
+                "credits":{"balance":"22118"},"private":"never return me"}}}
+        with (folder/"rollout-0.jsonl").open("a") as log: log.write(json.dumps(sample)+"\n")
+        usage=b.project/"bin"/"claude"
+        usage.write_text("""#!/usr/bin/env python3
+import sys,json
+req=json.loads(sys.stdin.read())
+assert req["type"]=="control_request" and req["request"]=={"subtype":"get_usage","skip_behaviors":True}
+print(json.dumps({"type":"control_response","response":{"request_id":req["request_id"],"subtype":"success",
+    "response":{"subscription_type":"max","rate_limits_available":True,"rate_limits":{"five_hour":{"utilization":13}},
+                "behaviors":"never return me"}}}))
+""")
+        usage.chmod(0o700)
         parent="00000000-0000-4000-8000-000000000000"
         (folder/"worker.jsonl").write_text("\n".join(map(json.dumps,[
             {"type":"session_meta","payload":{"id":"00000000-0000-4000-8000-000000000002","cwd":str(b.project),"thread_source":"subagent","agent_path":"/root/test_runner","parent_thread_id":parent,"forked_from_id":parent}},
@@ -477,6 +494,16 @@ async def screens(b, link):
         await app.locator("#switcher").click()
         await expect(app.locator("#dialogBody .log")).to_have_count(2)
         await capture(app,"phone-list")
+        for page,selector,tag in [(pc,"aside","desktop"),(app,"#modal","phone")]:
+            await page.locator(selector+" .quotaRing").click()
+            await expect(page.locator(".quotaList section")).to_have_count(3)
+            for value in ("剩余 43%","22,118","剩余 87%","剩余 61%","剩余 12"):
+                await expect(page.locator(".quotaList")).to_contain_text(value)
+            assert "never return me" not in str(await page.evaluate("rpc('quota',{harness:'codex'})"))
+            await capture(page,tag+"-quota")
+            await page.locator("#close").click()
+        await app.locator("#switcher").click()
+        await expect(app.locator("#dialogBody .log")).to_have_count(2)
         await app.set_viewport_size({"width":640,"height":310})
         await app.locator("#modal").evaluate("d=>Promise.all(d.getAnimations().map(a=>a.finished))")
         assert await app.evaluate("""()=>{
@@ -711,7 +738,7 @@ async def screens(b, link):
         await expect(pc.locator("#send")).to_be_enabled()
         assert await pane.evaluate("p=>p.scrollTop>0")
         assert not errors, errors
-        print("PASS UI02 UI03 UI04 UI05 UI06 UI07 UI08 UI09 UI10 UI11 UI12 UI13 UI14 UI15 UI16 UI17 UI18 UI19 UI20 UI21 UI22 UI23")
+        print("PASS UI02 UI03 UI04 UI05 UI06 UI07 UI08 UI09 UI10 UI11 UI12 UI13 UI14 UI15 UI16 UI17 UI18 UI19 UI20 UI21 UI22 UI23 UI24")
         await browser.close()
         assert (await asyncio.to_thread(phone.native,{"action":"disconnect"}))["ok"]
 
