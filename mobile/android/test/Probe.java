@@ -34,6 +34,22 @@ public final class Probe extends Instrumentation {
         if(answer==null)throw new AssertionError("host ended");
         return answer;
     }
+    // Deterministic on headless AVDs with hardware keyboards. Exercise real
+    // WindowInsets dispatch and WebView measurement without installing an IME.
+    private void keyboard(Activity app)throws Exception{
+        if(Build.VERSION.SDK_INT<30)return;
+        View root=app.findViewById(android.R.id.content);
+        int height=Integer.parseInt(js("innerHeight"));
+        runOnMainSync(()->{
+            WindowInsets keyboard=new WindowInsets.Builder(root.getRootWindowInsets())
+                .setInsets(WindowInsets.Type.ime(),android.graphics.Insets.of(0,0,0,root.getHeight()/3))
+                .setVisible(WindowInsets.Type.ime(),true).build();
+            root.dispatchApplyWindowInsets(keyboard);
+        });
+        until("innerHeight<"+height+"*0.9 && document.getElementById('send').getBoundingClientRect().bottom<=innerHeight+1",12);
+        runOnMainSync(()->root.dispatchApplyWindowInsets(root.getRootWindowInsets()));
+        until("Math.abs(innerHeight-"+height+")<=1",12);
+    }
     @Override public void onStart(){
         Bundle result=new Bundle();
         try(Socket channel=new Socket("127.0.0.1",43017)){
@@ -73,6 +89,7 @@ public final class Probe extends Instrumentation {
                 js("document.getElementById('modelPicker').click();document.querySelector('.pickerModel')?.click();Array.from(document.querySelectorAll('[data-model]')).find(b=>b.dataset.model==='gpt-5.5').click();document.getElementById('choicePanel').close()");
                 until("document.getElementById('model').value==='gpt-5.5'",5);
             }
+            if(cx)keyboard(app);
             note.println("received");
             js("document.getElementById('text').value='"+marker+"';document.getElementById('text').dispatchEvent(new Event('input',{bubbles:true}));");
             until("!document.getElementById('send').disabled",15);

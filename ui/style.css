@@ -67,6 +67,7 @@ summary{cursor:pointer;color:var(--accent);overflow-wrap:anywhere}
 .decision pre{background:#fff;max-height:19vh}
 .choice{white-space:normal;text-align:left;justify-content:flex-start;background:#fff;width:100%}
 .choice:hover{border-color:var(--accent)}
+body.mobile{position:relative;overflow:hidden}
 .mobile #shell,.mobile #welcome{padding-top:calc(env(safe-area-inset-top,0px) + 14px)}
 .mobile #switcher{display:flex}
 .mobile #create{display:flex}
@@ -168,7 +169,15 @@ summary{cursor:pointer;color:var(--accent);overflow-wrap:anywhere}
 .mobile #policy.auto{color:#126147;background:#ddf7ed}
 .mobile #policy svg,.mobile #mic svg,.mobile #attach svg{width:21px;height:21px}
 .mobile #stop,.mobile #redirect{padding:6px 9px;font-size:13px}
-.mobile #text{min-height:52px}
+.mobile #text{min-height:52px;max-height:clamp(52px,26dvh,140px);font-size:16px}
+.mobile #footer{flex:none}
+@media(max-height:360px){
+  .mobile #shell{padding-top:env(safe-area-inset-top,0px)}
+  .mobile #agents:not([open]){padding-block:0}
+  .mobile #text{min-height:32px;max-height:52px}
+  .mobile #composer{padding-block:5px}
+  .mobile #footer{padding-block:2px}
+}
 .mobile #composer.listening .toolbar,.mobile #composer.listening #text{display:none}
 #dictation{display:flex;align-items:center;gap:10px;min-height:66px}
 #dictation>div{flex:1;min-width:0;overflow-wrap:anywhere}

@@ -321,14 +321,15 @@ function controls(){
   const sendable=!waiting&&(history?!issue:has("send_peer")||(active?has("steer"):has("send")));
   const blocked=errors[current.readonly_reason]||(active||executing(current)?"当前轮次正在运行":"此会话为只读");
   status(!ready?(online?"同步中":"离线"):active?"处理中":"",!ready?"off":active?"busy":"");
-  $("text").disabled=!ready||!sendable;
-  $("text").placeholder=!ready?"等待连接…":!sendable?blocked:active&&has("steer")?"追加到当前轮次…":has("send_peer")?"发送协作消息…":"发送消息…";
+  // Never briefly disable a focused draft while reconciling a read-only turn.
+  $("text").disabled=!ready||(history||issue?!!blockedIssue||lock:!sendable);
   if(history||issue){
     status(!online?"离线":!snapshot?"检查中":"",issue?"off":"");
-    $("text").disabled=!ready||!!blockedIssue||lock;
     $("text").placeholder=!snapshot?"正在检查原会话…":blockedIssue?"":lock?"正在连接原会话…":"继续对话…";
     const message=blockedIssue||attempts.get(current.session)?.problem;
     $("draftError").hidden=!snapshot||!message;$("draftError").textContent=message||"";
+  }else{
+    $("text").placeholder=!ready?"等待连接…":!sendable?blocked:active&&has("steer")?"追加到当前轮次…":has("send_peer")?"发送协作消息…":"发送消息…";
   }
   $("send").disabled=!ready||lock||!sendable||(!selected.length&&!$("text").value.trim());
   $("redirect").hidden=!(active&&has("redirect"));$("redirect").disabled=$("send").disabled;

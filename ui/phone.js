@@ -28,7 +28,32 @@ const phone=(()=>{
     ctx.finishing=true;
     native({action:"finishVoice",token:ctx.token}).catch(()=>{if(dictation===ctx)cancel();});
   }
-  async function record(){
+  function voiceError(code,ctx,system){
+    const items=[el("p",failure(Error(code)))];
+    const valid=()=>ctx.id===version&&$("text").value===ctx.draft;
+    if(window.BridgeNative){
+      const permission=code==="SPEECH_PERMISSION";
+      if(permission||["SPEECH_SERVICE_PERMISSION","SPEECH_UNAVAILABLE","SPEECH_LANGUAGE"].includes(code)){
+        items.push(button(permission?"打开应用权限设置":"打开系统语音设置","border wide",async()=>{
+          await native({action:permission?"microphoneSettings":"recognitionSettings"});
+        }));
+      }
+      if(!system&&["SPEECH_SERVICE_PERMISSION","SPEECH_FAILURE","SPEECH_LANGUAGE","SPEECH_NETWORK"].includes(code)){
+        items.push(el("p","也可以重新说一次，使用系统默认服务。该服务可能联网处理语音。"),
+          button("使用系统识别重试","border wide",()=>{
+            dismiss();
+            if(!valid())return;
+            $("text").setSelectionRange(ctx.start,ctx.end);record(true);
+          }));
+      }
+    }
+    items.push(button("用键盘输入","primary wide",()=>{
+      dismiss();
+      if(valid())$("text").focus();
+    }),el("p","也可以使用输入法自带的麦克风。"));
+    modal("语音输入",...items);
+  }
+  async function record(system=false){
     if(dictation||!current||$("mic").disabled||$("mic").hidden)return;
     const box=$("text");
     const ctx={token:nonce(),id:version,draft:box.value,start:box.selectionStart,end:box.selectionEnd};
@@ -37,7 +62,7 @@ const phone=(()=>{
     $("voiceState").textContent="正在启动麦克风…";$("finishVoice").disabled=true;
     box.blur();controls();
     try{
-      const result=await native({action:"dictate",token:ctx.token});
+      const result=await native({action:"dictate",token:ctx.token,...(system?{system:true}:{})});
       if(dictation!==ctx||ctx.id!==version)return;
       if(typeof result!=="string"||!result.trim())throw Error("NO_SPEECH");
       if(box.value!==ctx.draft)throw Error("输入框已改变，未覆盖原稿");
@@ -48,7 +73,7 @@ const phone=(()=>{
     }catch(e){
       if(dictation!==ctx)return;
       if(e.message==="OFFLINE")native({action:"cancelVoice",token:ctx.token}).catch(()=>{});
-      if(e.message!=="CANCELLED")modal("语音输入",el("p",failure(e)),el("p","也可以用系统键盘的麦克风输入。"));
+      if(e.message!=="CANCELLED")voiceError(e.message==="OFFLINE"?"SPEECH_FAILURE":e.message,ctx,system);
     }finally{
       if(dictation===ctx)stopUI();
     }
@@ -59,9 +84,43 @@ const phone=(()=>{
     $("finishVoice").disabled=false;
     $("hearing").textContent=partial||"说完后点 ✓，转写结果可以编辑";
   }
+  // WKWebView and some Android WebViews only resize the visual viewport.
+  // Use its visible rectangle once. Never subtract an already applied IME inset.
+  function followViewport(){
+    const viewport=window.visualViewport;
+    if(!viewport)return;
+    const style=document.body.style;
+    let frame;
+    function update(){
+      frame=null;
+      const clipped=viewport.scale===1&&viewport.height>0&&viewport.height<innerHeight-1;
+      const h=clipped?Math.floor(viewport.height)+"px":"";
+      const top=clipped?Math.round(viewport.offsetTop)+"px":"";
+      if(style.height===h&&style.top===top)return;
+      const follow=current&&nearEnd();
+      style.height=h;style.top=top;
+      if(follow)end();
+    }
+    const schedule=()=>{frame??=requestAnimationFrame(update);};
+    viewport.addEventListener("resize",schedule);
+    viewport.addEventListener("scroll",schedule);
+    window.addEventListener("resize",schedule);
+    update();
+  }
   function init(){
+    followViewport();
     Object.assign(errors,{NO_HANDLER:"没有可用的系统应用处理此操作。",NO_SPEECH:"没有听清，请再试一次。",SPEECH_PERMISSION:"请在系统设置中允许麦克风和语音识别。",SPEECH_UNAVAILABLE:"当前设备未提供可用的系统语音识别服务。",SPEECH_FAILURE:"语音服务暂不可用，请检查网络和系统语言设置。",UPDATE_FAILED:"暂时无法连接 GitHub，请稍后重试。",BAD_UPDATE:"安装包校验失败，已停止安装。",SIGNATURE:"签名或应用标识与当前版本不同，无法覆盖安装。",INSTALL_PERMISSION:"请允许本应用安装更新，返回后再次点击安装。"});
-    $("mic").onclick=record;
+    if(window.BridgeNative)Object.assign(errors,{
+      SPEECH_PERMISSION:"应用没有麦克风权限。请在应用权限中将麦克风设为「仅在使用时允许」，返回后再点麦克风。",
+      SPEECH_SERVICE_PERMISSION:"应用已有麦克风权限，但系统语音服务拒绝了请求。请检查默认语音服务及其麦克风权限。",
+      SPEECH_AUDIO:"无法录音。请检查系统麦克风总开关，或关闭正在占用麦克风的应用。",
+      SPEECH_BUSY:"系统识别服务正忙，请稍后再试。",
+      SPEECH_LANGUAGE:"当前识别服务不支持系统语言，或尚未安装对应的离线语音包。",
+      SPEECH_NETWORK:"系统识别服务网络不可用，请检查网络或离线语音包。",
+      SPEECH_UNAVAILABLE:"没有可供应用调用的语音识别服务。请安装或启用系统语音识别服务。",
+      NO_SPEECH:"没有听清。请检查系统麦克风总开关后再试。"
+    });
+    $("mic").onclick=()=>record();
     $("finishVoice").onclick=finish;$("cancelVoice").onclick=cancel;
     $("welcomeSettings").hidden=false;$("welcomeSettings").onclick=updates;
     window.voicePreview=preview;

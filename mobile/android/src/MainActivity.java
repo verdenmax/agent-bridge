@@ -142,11 +142,16 @@ public final class MainActivity extends Activity {
         window.setNavigationBarColor(night?Color.BLACK:Color.WHITE);
         window.getDecorView().setSystemUiVisibility(night?0:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         web=new WebView(this);
-        if(Build.VERSION.SDK_INT>=35) {
-            web.setOnApplyWindowInsetsListener((v,insets)->{
-                android.graphics.Insets i=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
+        if(Build.VERSION.SDK_INT>=30){
+            window.setDecorFitsSystemWindows(false);
+            // Resize the measured WebView, including versions that ignore IME
+            // padding. Pass zeroed insets down on both keyboard show and hide.
+            View root=findViewById(android.R.id.content);
+            int handled=WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime();
+            root.setOnApplyWindowInsetsListener((v,insets)->{
+                android.graphics.Insets i=insets.getInsets(handled);
                 v.setPadding(i.left,i.top,i.right,i.bottom);
-                return WindowInsets.CONSUMED;
+                return new WindowInsets.Builder(insets).setInsets(handled,android.graphics.Insets.NONE).build();
             });
         }
         web.getSettings().setAllowFileAccess(false);
@@ -191,6 +196,7 @@ public final class MainActivity extends Activity {
                 switch(local.optString("action")){
                     case "appInfo":case "releases":case "checkAsset":case "downloadUpdate":
                     case "installUpdate":case "openLink":updates.handle(call,local);return;
+                    case "microphoneSettings":case "recognitionSettings":
                     case "dictate":case "finishVoice":case "cancelVoice":
                         runOnUiThread(()->speech.perform(call,local));return;
                 }

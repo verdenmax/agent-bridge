@@ -8,7 +8,7 @@ class Device:
         self.page = page
         self.voice = {}
         self.steps = []
-        self.deny = False
+        self.speech_error = None
         self.fail_download = False
 
     async def local(self, req):
@@ -26,9 +26,12 @@ class Device:
             if action=="downloadUpdate" and self.fail_download:
                 return {"ok":False,"error":"SIGNATURE"}
             value = True
+        elif action in ("microphoneSettings","recognitionSettings"):
+            self.steps.append(action)
+            value = True
         elif action == "dictate":
-            if self.deny:
-                return {"ok":False,"error":"SPEECH_PERMISSION"}
+            if self.speech_error and not req.get("system"):
+                return {"ok":False,"error":self.speech_error}
             event = self.voice[req["token"]] = asyncio.Event()
             await self.page.evaluate("token=>window.voicePreview(token,'请核对')",req["token"])
             await asyncio.wait_for(event.wait(),12)
@@ -70,6 +73,29 @@ class Device:
             }
         }""")
 
+    async def keyboard(self,capture):
+        page=self.page
+        box=page.locator("#text")
+        await box.fill("键盘打开时的草稿")
+        # Some WebViews resize the visible rectangle but keep the layout viewport.
+        await page.evaluate("""()=>{
+          Object.defineProperty(visualViewport,"height",{configurable:true,value:360});
+          visualViewport.dispatchEvent(new Event("resize"));
+        }""")
+        await page.wait_for_function("""()=>{
+          const field=document.querySelector("#text"), send=document.querySelector("#send");
+          return field===document.activeElement&&field.getBoundingClientRect().top>=0&&
+            send.getBoundingClientRect().bottom<=360&&!send.disabled;
+        }""")
+        await capture(page,"phone-keyboard")
+        await page.evaluate("""()=>{
+          delete visualViewport.height;
+          visualViewport.dispatchEvent(new Event("resize"));
+        }""")
+        await page.wait_for_function("()=>document.querySelector('#footer').getBoundingClientRect().bottom>=innerHeight-2")
+        await expect(box).to_have_value("键盘打开时的草稿")
+        await box.fill("")
+
     async def speech(self,capture):
         page = self.page
         box = page.locator("#text")
@@ -84,12 +110,23 @@ class Device:
         await page.locator("#mic").click()
         await page.locator("#finishVoice").click()
         await expect(box).to_have_value("请核对手机端。")
-        self.deny = True
-        await page.locator("#mic").click()
-        await expect(page.locator("#dialogBody")).to_contain_text("麦克风")
-        await page.locator("#close").click()
-        await expect(box).to_have_value("请核对手机端。")
-        self.deny = False
+        for code, button, action in [
+            ("SPEECH_PERMISSION","打开应用权限设置","microphoneSettings"),
+            ("SPEECH_SERVICE_PERMISSION","打开系统语音设置","recognitionSettings")
+        ]:
+            self.speech_error = code
+            await page.locator("#mic").click()
+            await expect(page.locator("#dialogBody")).to_contain_text("麦克风")
+            await page.get_by_text(button,exact=True).click()
+            await expect(page.get_by_text(button,exact=True)).to_be_enabled()
+            assert self.steps[-1] == action
+            await expect(box).to_have_value("请核对手机端。")
+            if code=="SPEECH_PERMISSION":
+                await page.locator("#close").click()
+        await page.get_by_text("使用系统识别重试",exact=True).click()
+        await expect(page.locator("#hearing")).to_have_text("请核对")
+        await page.locator("#cancelVoice").click()
+        self.speech_error = None
         await box.fill("")
 
     async def tools(self,capture):
