@@ -661,10 +661,14 @@ pub(super) fn claude_page(
 ) -> Result<Value> {
     let meta = path.symlink_metadata()?;
     let entry = indexed(path, "claude", &meta)?.context("NO_HISTORY")?;
-    ensure!(
-        entry.native == sid && Path::new(&entry.project) == project,
-        "STALE_BINDING"
-    );
+    ensure!(entry.native == sid, "STALE_BINDING");
+    let recorded = Path::new(&entry.project);
+    if !recorded.is_absolute() && before.is_none() {
+        // A new /bg log may contain only mode records. Trust the verified
+        // registration for liveness, never for access to unscoped content.
+        return Ok(json!({"events": [], "partial": true}));
+    }
+    ensure!(recorded == project, "STALE_BINDING");
     read_page(&entry, before)
 }
 fn read_window(
