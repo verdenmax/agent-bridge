@@ -17,16 +17,8 @@ final class Launcher: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ note: Notification) {
         NSApp.activate(ignoringOtherApps: true)
-        let picker = NSOpenPanel()
-        picker.canChooseFiles = false
-        picker.canChooseDirectories = true
-        picker.allowsMultipleSelection = false
-        picker.message = "选择 Codex 或 Claude Code 原终端所在的项目文件夹"
-        picker.prompt = "选择项目"
-        guard picker.runModal() == .OK, let project = picker.url else { quit(); return }
-
         let choice = NSAlert()
-        choice.messageText = "连接到 " + project.lastPathComponent
+        choice.messageText = "选择连接方式"
         choice.informativeText = "同一网络可选直连。跨网模式允许使用 Iroh 公共中继和地址发现。手机仍需在电脑上确认。"
         for button in ["直连", "允许中继", "仅本机", "取消"] { choice.addButton(withTitle: button) }
         let idx = choice.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
@@ -49,8 +41,8 @@ final class Launcher: NSObject, NSApplicationDelegate {
         let log = Pipe()
         server.environment = env
         server.executableURL = binary
-        server.currentDirectoryURL = project
-        server.arguments = ["--network", ["direct","relay","off"][idx], "serve", "--ui", "--project", project.path]
+        server.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
+        server.arguments = ["--network", ["direct","relay","off"][idx], "serve", "--ui"]
         server.standardError = log
         server.standardOutput = FileHandle.nullDevice
         do { try server.run() } catch { fail(error.localizedDescription); return }

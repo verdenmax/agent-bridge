@@ -100,7 +100,7 @@ class Device:
               {name:"commandExecution",status:"done",input:JSON.stringify({command:"head -55 docs/guide.md",cwd:"/project"}),output:"# Guide\\nPlease review the changes.\\n<img src=x>",meta:"exitCode: 0"},
               {name:"webSearch",status:"done",input:JSON.stringify({action:{url:"https://developer.android.com/reference/android/speech/SpeechRecognizer"}})},
               {name:"web_search_call",status:"running",input:JSON.stringify({query:"javascript:alert(1)"})}
-            ],new Set());
+            ],new Set(),true);
             log.id="sample";$("messages").append(log);
         }""")
         buttons = page.locator("#sample .activity")

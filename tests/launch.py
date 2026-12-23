@@ -9,7 +9,7 @@ import tempfile
 import urllib.request
 
 
-def check(root, binary, mode):
+def check(root, binary, mode, fallback=False):
     project = root / "项目 $folder and ' ;"
     project.mkdir()
     folder = root / "解压目录 $x y"
@@ -26,6 +26,9 @@ def check(root, binary, mode):
         command = [folder / "start-wsl.sh"]
     env = dict(HOME=str(home), PATH="/usr/local/bin:/usr/bin:/bin", AB_FOLDER=str(folder),
                AB_PROJECT=str(project), AB_MODE="direct")
+    if fallback:
+        env.pop("AB_PROJECT")
+        project=home
     service = subprocess.Popen(command, env=env, cwd=root, stderr=subprocess.PIPE, text=True)
     try:
         assert "ready" in service.stderr.readline()
@@ -51,3 +54,5 @@ if __name__ == "__main__":
     for mode in ("linux", "wsl"):
         with tempfile.TemporaryDirectory(dir="/tmp", prefix="ab-") as temp:
             check(Path(temp), Path(os.environ["BRIDGE_BIN"]).resolve(), mode)
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="ab-") as temp:
+        check(Path(temp), Path(os.environ["BRIDGE_BIN"]).resolve(), "wsl", True)

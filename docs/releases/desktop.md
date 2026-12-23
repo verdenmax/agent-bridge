@@ -1,14 +1,16 @@
 # Agent Bridge 机主预览版
 
-保留电脑原终端，选择它的实际项目目录。启动目录决定工作区的写入范围。电脑可从左栏选择其他目录的历史并发送消息来接续。只提供机主访问。
+本版支持按电脑发现任务，跨项目搜索和续聊。新建时选择项目、引擎、模型及推理强度。网页可调整侧栏宽度，点标题打开操作菜单，消息下方可查看时间与复制内容。连续工具在回复开始后收起。修复了 Codex 子 Agent 继承父记录时的身份冲突，可在主对话输入框上方查看子任务。
+
+默认面向机主。项目、整机与单个任务可以分别授权。已有设备不会自动扩大权限。
 
 ## 选择安装包
 
 | 设备 | 文件 | 使用方法 |
 |---|---|---|
-| Android 8+ | `AgentBridge-Android.apk` | ARM64 或 x86_64，需现代 Android System WebView。安装测试包后点「扫码配对」或粘贴配对信息。 |
-| Mac | `AgentBridge-macOS-universal.zip` | macOS 13 以上，包含 Apple Silicon 和 Intel。解压打开 Agent Bridge.app，选择目录与网络模式。菜单栏可重新打开控制台或停止服务。 |
-| Windows | `AgentBridge-Windows-WSL2.zip` | 需要 WSL2。默认发行版使用 Ubuntu 24.04 或兼容的 glibc 2.39+ 环境。解压整个目录到本地磁盘，双击 AgentBridge.exe，输入项目路径。 |
+| Android 8+ | `AgentBridge-Android.apk` | ARM64 或 x86_64，需现代 Android System WebView。安装后点「扫码配对」或粘贴配对信息。 |
+| Mac | `AgentBridge-macOS-universal.zip` | macOS 13 以上，包含 Apple Silicon 和 Intel。解压打开 Agent Bridge.app，选择网络模式。菜单栏可重新打开控制台或停止服务。 |
+| Windows | `AgentBridge-Windows-WSL2.zip` | 需要 WSL2。默认发行版使用 Ubuntu 24.04 或兼容的 glibc 2.39+ 环境。解压整个目录到本地磁盘，双击 AgentBridge.exe，选择网络模式。 |
 | Linux | `AgentBridge-Linux-x86_64.tar.gz` 或 `AgentBridge-Linux-aarch64.tar.gz` | 在 glibc 2.39+ 的对应架构解压。进入解压目录，用下面的命令启动。 |
 
 ```bash
@@ -17,11 +19,11 @@
 
 也可以使用 `./agent-bridge --network relay serve --ui --project /absolute/path/to/project`。Mac 的命令行程序在 `Agent Bridge.app/Contents/MacOS/agent-bridge`。Linux 和 Windows 用电脑浏览器打开终端打印的完整私有链接，按 Ctrl+C 结束。仅本机使用时将网络模式改为 `off`。
 
-**Windows 范围**　先运行 `wsl.exe -l -v` 确认默认发行版。Codex 或 Claude Code 和桥接服务必须在同一个 WSL2 发行版、同一用户下运行。可输入 WSL 终端 `pwd -P` 显示的 Linux 路径，也可以使用对应的 Windows 盘符路径。启动器不接管 PowerShell 原生进程。要求 WSL 的 localhost 转发可用。手机无法直连 WSL 虚拟网卡时，重启桥接服务选择允许中继，无需重启原 CLI。
+**Windows 范围**　先运行 `wsl.exe -l -v` 确认默认发行版。Codex 或 Claude Code 和桥接服务必须在同一个 WSL2 发行版、同一用户下运行。在网页新建任务时选择 WSL 内的工作目录。启动器不接管 PowerShell 原生进程。要求 WSL 的 localhost 转发可用。手机无法直连 WSL 虚拟网卡时，重启桥接服务选择允许中继，无需重启原 CLI。
 
 ## 配对与权限
 
-同一网络先试直连。跨网时，允许中继会启用 Iroh 公共中继和地址发现。保持电脑、桥接服务和 CLI 运行。点「配对手机」，在两分钟内扫码，在电脑核对六位数字并确认。默认只读。发消息可能触发工具操作，停止或改方向需额外授权。单会话授权只对应一个运行实例。没有运行实例时也可配对，须在电脑勾选工作区授权。它可读所有项目历史，另勾选允许发送后可续聊启动项目。可在「已配对设备」撤销。控制台链接和扫码信息都不要转发。
+同一网络先试直连。跨网时，允许中继会启用 Iroh 公共中继和地址发现。保持电脑、桥接服务和 CLI 运行。点「配对手机」，在两分钟内扫码，在电脑核对六位数字并确认。默认只读。发消息可能触发工具操作，停止或改方向需额外授权。单会话授权只对应一个运行实例。没有运行实例时也可配对，在电脑确认项目或整机范围，另授写权限才可创建与续聊。可在「设置 → 已配对设备」撤销。控制台链接和扫码信息都不要转发。
 
 已接入 Codex CLI 0.177.4（共享服务 0.177.4 或 0.179.0）和 Claude Code 2.1.355。Claude 普通前台以协作消息加入，2.1.198 只读。Antigravity 受管对话需要本机已登录的 agy，无法直接接管任意现有终端。Android 模拟器使用手动配对，未做真机镜头和跨运营商实测。iOS 工程随源码提供，需要自己的 Apple 签名。
 

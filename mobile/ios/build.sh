@@ -19,7 +19,7 @@ if ! xcodebuild -project AgentBridge.xcodeproj -scheme AgentBridge -sdk iphoneos
   exit 1
 fi
 app=build/DerivedData/Build/Products/Debug-iphoneos/AgentBridge.app
-for file in index.html app.js agent.js pickers.js phone.js style.css; do cmp "../../ui/$file" "$app/ui/$file"; done
+for file in index.html app.js agent.js conversation.js pickers.js phone.js style.css; do cmp "../../ui/$file" "$app/ui/$file"; done
 cmp version.txt "$app/version.txt"
 for key in NSMicrophoneUsageDescription NSSpeechRecognitionUsageDescription; do
   plutil -extract "$key" raw "$app/Info.plist" > /dev/null

@@ -69,7 +69,7 @@ public final class Probe extends Instrumentation {
                 until("!document.getElementById('policy').disabled && !document.getElementById('policy').hidden",15);
                 js("document.getElementById('policy').click();Array.from(document.querySelectorAll('#choicePanel button')).find(b=>b.innerText==='接收审批与提问').click();document.querySelector('dialog button.primary').click()");
                 until("document.getElementById('live').textContent.includes('已订阅')",20);
-                until("!document.getElementById('modelWrap').hidden",15);
+                until("!document.getElementById('modelPicker').hidden",15);
                 js("document.getElementById('modelPicker').click();document.querySelector('.pickerModel')?.click();Array.from(document.querySelectorAll('[data-model]')).find(b=>b.dataset.model==='gpt-5.5').click();document.getElementById('choicePanel').close()");
                 until("document.getElementById('model').value==='gpt-5.5'",5);
             }

@@ -28,10 +28,9 @@ class Launcher {
             string wsl = Path.Combine(Environment.SystemDirectory, "wsl.exe");
             if (!File.Exists(wsl)) throw new Exception("请先安装 WSL2 和 Ubuntu 24.04 或更新版本。");
             Console.WriteLine("Agent Bridge  ·  Windows / WSL2");
-            Console.WriteLine("仅连接默认 WSL2 发行版里的终端。请先在该环境启动 Codex 或 Claude Code。");
-            Console.Write("输入原终端的项目完整路径，例如 /home/me/repo 或 C:\\work\\repo\n> ");
-            string folder = (Console.ReadLine() ?? "").Trim().Trim('"');
-            if (!Project(folder)) throw new Exception("需要完整路径。");
+            Console.WriteLine("连接默认 WSL2 发行版里的终端，在网页中选择任务。");
+            string folder = Environment.GetEnvironmentVariable("AB_PROJECT") ?? "";
+            if (folder != "" && !Project(folder)) throw new Exception("AB_PROJECT 需要完整路径。");
             Console.Write("选择网络 [1] 直连  [2] 允许 Iroh 公共中继和地址发现  [3] 仅本机\n手机无法直连 WSL2 时请选择 2。默认 1\n> ");
             string answer = Console.ReadLine();
             if (answer != "" && answer != "1" && answer != "2" && answer != "3")
@@ -49,7 +48,7 @@ class Launcher {
             Console.WriteLine("在 Windows 浏览器打开下方 Open 后的完整私有链接。保持窗口运行，按 Ctrl+C 结束。");
             using (var process = Process.Start(p)) {
                 process.WaitForExit();
-                if (process.ExitCode != 0) throw new Exception("请检查默认发行版、项目目录和 glibc 版本。");
+                if (process.ExitCode != 0) throw new Exception("请检查默认发行版和 glibc 版本。");
             }
             return 0;
         } catch (Exception e) {

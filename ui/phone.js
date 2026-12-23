@@ -109,11 +109,7 @@ const phone=(()=>{
     }else code.textContent=text;
     row.append(code);
     const copy=button("","quiet copyPart",async()=>{
-      if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(text);
-      else{
-        const field=el("textarea");field.value=text;row.append(field);field.select();
-        const copied=document.execCommand("copy");field.remove();if(!copied)throw Error("请长按选择文字复制");
-      }
+      await copyText(text,row);
       copy.replaceChildren(icon("check"));setTimeout(()=>copy.replaceChildren(icon("copy")),1200);
     });
     copy.setAttribute("aria-label","复制"+label);copy.append(icon("copy"));row.append(copy);return row;
@@ -227,5 +223,5 @@ const phone=(()=>{
       actions.append(retry);retry.click();
     }catch(e){status.textContent=failure(e);}
   }
-  return {init,controls:sync,tool,updates,cancel,recording:()=>!!dictation,nextTag};
+  return {init,controls:sync,tool,describe,updates,cancel,recording:()=>!!dictation,nextTag};
 })();

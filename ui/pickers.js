@@ -22,7 +22,7 @@ const pickers=(()=>{
     const up=r.top-top>Math.min(260,bottom-r.bottom)||r.top-top>bottom-r.bottom;
     const available=up?r.top-top:bottom-r.bottom;
     box.style.maxHeight=Math.max(105,Math.min(420,available-22))+"px";
-    const left=anchor.id==="policy"?r.left:r.right-box.offsetWidth;
+    const left=["commands","policy"].includes(anchor.id)?r.left:r.right-box.offsetWidth;
     box.style.left=Math.max(edge,Math.min(innerWidth-edge-box.offsetWidth,left))+"px";
     box.style.top=Math.max(top+edge,Math.min(bottom-edge-box.offsetHeight,up?r.top-box.offsetHeight-8:r.bottom+8))+"px";
   }
@@ -35,6 +35,10 @@ const pickers=(()=>{
       if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)close();
     };
     box.onkeydown=e=>{
+      if(!e.ctrlKey&&!e.metaKey&&!e.altKey&&e.key.length===1){
+        const action=Array.from(box.querySelectorAll("button[data-key]")).find(b=>b.dataset.key===e.key.toUpperCase());
+        if(action){e.preventDefault();action.click();return;}
+      }
       if(!["ArrowUp","ArrowDown","Home","End"].includes(e.key)||e.target.tagName==="INPUT")return;
       const choices=Array.from(box.querySelectorAll("button:enabled"));
       const i=choices.indexOf(document.activeElement);
@@ -109,11 +113,11 @@ const pickers=(()=>{
       const description=fallback.id?[fallback.name,strength(fallback.level)].filter(Boolean).join(" · "):"使用引擎推荐的配置";
       const choices=[row("默认",description,()=>{choose("");close();},!model.value)];
       for(const m of rows){
-        const option=row(m.name||m.id,m.name&&m.name!==m.id?m.id:null,()=>{
+        const option=row(m.name||m.id,null,()=>{
           if(model.value!==m.id)choose(m.id);
           if(m.efforts?.length>1)overview();else close();
         },model.value===m.id);
-        option.dataset.model=m.id;choices.push(option);
+        option.dataset.model=m.id;option.title=m.id;choices.push(option);
       }
       draw("选择模型",[header,list(choices,"可用模型")],overview);
     }
@@ -169,5 +173,24 @@ const pickers=(()=>{
     items.push(el("p",mode.value?"下次发送时生效，可能影响电脑端后续轮次。":mode.options[0].text));
     draw("审批方式",items);
   }
-  return {init,close,check,models,permissions,label,strength};
+  function actions(trigger,groups,allowed,title="会话操作",previous=null){
+    begin(trigger,allowed);
+    const items=[];
+    for(const group of groups.filter(group=>group.length)){
+      if(items.length)items.push(el("hr"));
+      for(const [symbol,label,run,key] of group){
+        const node=button("","actionRow",async()=>{
+          if(!check())return;
+          close();await run();
+        });
+        node.append(icon(symbol),el("span",label));
+        if(key==="›")node.append(icon("chevron"));
+        else if(key){node.dataset.key=key;node.append(el("kbd",key));}
+        if(symbol==="stop")node.classList.add("danger");
+        items.push(node);
+      }
+    }
+    draw(title,items,previous);
+  }
+  return {init,close,check,models,permissions,label,strength,actions};
 })();

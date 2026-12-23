@@ -39,8 +39,14 @@ async def screens(b, link):
                 {"type":"session_meta","payload":{"cwd":cwd,"id":f"00000000-0000-4000-8000-00000000000{index}"}},
                 {"type":"turn_context","payload":{"model":"obsolete","effort":"low","approvals_reviewer":"user"}},
                 {"type":"turn_context","payload":{"model":"gpt-5.5","effort":"high","approvals_reviewer":"auto_review","approval_policy":"on-request"} if index==0 else {"model":"other"}},
-                {"type":"response_item","payload":{"type":"message","role":"user","content":[{"text":"Start "+str(index)}]}}
+                {"timestamp":"2026-01-02T03:04:05Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"text":"Start "+str(index)}]}}
             ]))+"\n")
+        parent="00000000-0000-4000-8000-000000000000"
+        (folder/"worker.jsonl").write_text("\n".join(map(json.dumps,[
+            {"type":"session_meta","payload":{"id":"00000000-0000-4000-8000-000000000002","cwd":str(b.project),"thread_source":"subagent","agent_path":"/root/test_runner","parent_thread_id":parent,"forked_from_id":parent}},
+            {"type":"session_meta","payload":{"id":parent,"cwd":str(b.project)}},
+            {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"text":"Verified by worker"}]}}
+        ]))+"\n")
         await pc.goto(link)
         await pc.evaluate("""() => {
             const root=document.createElement('div');
@@ -53,6 +59,14 @@ async def screens(b, link):
         await expect(links).to_have_count(2)
         await expect(pc.locator("#pair")).to_be_enabled()
         await capture(pc,"empty-session")
+        bar=pc.locator("#splitter")
+        x=int(await bar.get_attribute("aria-valuenow"))
+        await bar.press("ArrowRight")
+        await expect(bar).to_have_attribute("aria-valuenow",str(x+16))
+        await pc.reload()
+        await expect(bar).to_have_attribute("aria-valuenow",str(x+16))
+        await bar.dblclick()
+        await expect(bar).to_have_attribute("aria-valuenow",str(x))
         await pc.locator("#pair").click()
         qr=await pc.locator("canvas").screenshot()
         ticket=json.loads(zxingcpp.read_barcode(Image.open(io.BytesIO(qr))).text)
@@ -63,11 +77,13 @@ async def screens(b, link):
         confirm=pc.get_by_text("确认连接",exact=True)
         await expect(confirm).to_be_disabled()
         await pc.locator("#workspace").check()
+        await pc.locator("#pairScope").select_option("*")
         await confirm.click()
         await pc.get_by_text("完成",exact=True).click()
         assert (await phone.call("pair_poll",token=token))["approved"]
         assert len((await phone.call("library"))["items"])==2
         await phone.call("create",id="deny",error="DENIED")
+        await pc.locator("#settings").click()
         await pc.locator("#devices").click()
         await pc.get_by_text("撤销",exact=True).click()
         await expect(pc.locator("#dialogBody")).to_contain_text("暂无已授权")
@@ -82,6 +98,19 @@ async def screens(b, link):
         await expect(pc.locator("#reviewer")).to_have_value("")
         await expect(pc.locator("#model option").first).to_have_text("gpt-5.5 · high")
         await expect(pc.locator("#model")).to_have_value("")
+        await expect(pc.locator("#sessionTitle")).to_have_text("Start 0")
+        await expect(pc.locator("#sessionMeta")).to_contain_text(str(b.project))
+        await expect(pc.locator("#live")).to_be_hidden()
+        await expect(pc.locator("#messages time")).to_have_count(1)
+        await pc.locator("#agents summary").click()
+        await pc.get_by_text("test_runner",exact=True).click()
+        await expect(pc.locator(".agentWork")).to_contain_text("Verified by worker")
+        await pc.locator("#close").click()
+        await expect(pc.locator("#text")).to_have_value("继续原会话")
+        await pc.locator("#commands").click()
+        await expect(pc.locator("#choicePanel")).to_contain_text("新建分支")
+        await capture(pc,"title-menu")
+        await pc.keyboard.press("Escape")
         await capture(pc,"history-draft")
         await pc.locator("#filter").fill("Start 1")
         await expect(links).to_have_count(1)
@@ -113,8 +142,7 @@ async def screens(b, link):
         assert len(sent)==1 and sent[0]["session"]==resumed["session"] and sent[0]["text"]=="继续原会话"
         await expect(pc.locator("#text")).to_have_value("继续原会话")
         await b.call("close",resumed["session"])
-        await pc.get_by_text("返回会话",exact=True).click()
-        await pc.locator("#create").click()
+        await pc.locator("#new").click()
         await expect(pc.locator("#harness")).to_have_value("codex")
         await pc.locator(".taskOptions summary").click()
         await pc.locator("#harness").select_option("claude")
@@ -128,9 +156,23 @@ async def screens(b, link):
         assert not await pc.locator("#taskModel").input_value()
         assert not await pc.locator("#taskEffort").input_value()
         await pc.locator("#startTask").click()
+        await expect(pc.locator("#modal")).not_to_be_visible(timeout=12000)
         await pc.locator("#text").wait_for()
         await expect(pc.locator("#text")).to_be_enabled(timeout=12000)
         key=(await b.call("list"))[0]["session"]
+        await pc.evaluate("""()=>{
+          const events=["a","b","c"].map((id,i)=>({kind:"tool",id,name:"commandExecution",input:JSON.stringify({command:"git status "+id}),output:"result "+i,status:i===2?"running":"done"}));
+          window.demoView={active_turn:"synthetic",events};draw(demoView);
+        }""")
+        await expect(pc.locator("#messages>.activityLog .record")).to_have_count(3)
+        await capture(pc,"tools-running")
+        await pc.evaluate("""()=>{demoView.events[2].status="done";liveAssistant=true;draw(demoView)}""")
+        await expect(pc.locator("#messages .steps:not([open])")).to_have_count(1)
+        await pc.locator("#messages .steps>summary").click()
+        await pc.evaluate("""()=>{liveAssistant=false;draw({...demoView,active_turn:null,events:demoView.events.concat({role:"assistant",text:"已检查工作目录。"})})}""")
+        await expect(pc.locator("#messages .steps[open] .record")).to_have_count(3)
+        await capture(pc,"tools-expanded")
+        await pc.evaluate("draw(snapshot)")
         await pc.locator("#text").fill("请检查本次变更，确认测试结果。")
         await pc.locator("#send").click()
         await pc.get_by_text("used a",exact=True).wait_for()
@@ -176,6 +218,7 @@ async def screens(b, link):
         await pc.locator("#canInterrupt").check()
         await expect(pc.locator("#fileGrant")).to_be_disabled()
         await pc.locator("#workspace").check()
+        await pc.locator("#pairScope").select_option("*")
         await pc.locator("#fileGrant").check()
         await pc.locator("#decide").check()
         await expect(pc.locator("#duration")).to_have_value("3600")
@@ -198,6 +241,12 @@ async def screens(b, link):
         await app.locator("#send").click()
         await pc.get_by_text("used b",exact=True).wait_for()
         await app.get_by_text("used b",exact=True).wait_for()
+        await pc.context.grant_permissions(["clipboard-write","clipboard-read"])
+        await pc.bring_to_front()
+        for selector in (".msg.me",".msg:not(.me)"):
+            row=pc.locator("#messages "+selector).last
+            await row.locator(".copyAnswer").click()
+            assert await pc.evaluate("navigator.clipboard.readText()")==await row.locator(".bubble").inner_text()
         await capture(pc,"desktop")
         await capture(app,"phone")
         assert await app.locator("header").evaluate("h=>h.getBoundingClientRect().top>=12")
@@ -264,7 +313,8 @@ async def screens(b, link):
         assert not await app.get_by_text("新建分支",exact=True).count()
         await expect(app.locator("#draftError")).to_be_visible()
         await expect(app.locator("#text")).to_be_disabled()
-        await app.get_by_text("返回会话",exact=True).click()
+        await app.locator("#switcher").click()
+        await app.locator("#dialogBody > .entry").first.click()
         await app.get_by_text("allowed once",exact=True).wait_for()
         await app.reload()
         await app.get_by_text("used b",exact=True).wait_for()
@@ -286,6 +336,7 @@ async def screens(b, link):
         await app.locator("#switcher").click()
         await app.locator("#dialogBody").get_by_text("新建任务",exact=True).click()
         await app.locator("#startTask").click()
+        await expect(app.locator("#modal")).not_to_be_visible(timeout=12000)
         await app.locator("#policy").click()
         await app.locator("#choicePanel .choiceRow").last.wait_for()
         await capture(app,"phone-permissions")
@@ -308,6 +359,7 @@ async def screens(b, link):
         await app.evaluate("window.oldSession=agentClient.session(current.session)")
         await app.locator("#mic").click()
         await expect(app.locator("#hearing")).to_have_text("请核对")
+        await pc.locator("#settings").click()
         await pc.locator("#devices").click()
         await pc.get_by_text("撤销",exact=True).click()
         await app.locator("#scan").wait_for()
@@ -324,7 +376,7 @@ async def screens(b, link):
             await asyncio.sleep(.1)
         assert not await app.evaluate("pending.size")
         assert not errors, errors
-        print("PASS UI02 UI03 UI04 UI05 UI06 UI07 UI08 UI09 UI10 UI11 UI12 UI13 UI14 UI15 UI16 UI17")
+        print("PASS UI02 UI03 UI04 UI05 UI06 UI07 UI08 UI09 UI10 UI11 UI12 UI13 UI14 UI15 UI16 UI17 UI18 UI19 UI20")
         await browser.close()
 
 

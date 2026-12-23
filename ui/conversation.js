@@ -1,0 +1,271 @@
+"use strict";
+// Guide: docs/components/clients.md. Shared, read-only conversation rendering.
+// The controller owns session selection, stream cursors, permissions and all engine writes.
+let childPoll=0,childKey="";
+function clearChildren(){
+  childPoll=0;childKey="";
+  const panel=$("agents");panel.hidden=true;panel.open=false;panel.lastElementChild.replaceChildren();
+}
+async function subagents(){
+  const ref=current?.thread_ref,id=version,panel=$("agents");
+  if(!ref||!catalog?.workspace||current.engine!=="codex"||current.subagent||childPoll>Date.now())return;
+  childPoll=Date.now()+16000;
+  try{
+    const page=await rpc("library",{parent:ref});
+    if(id!==version||current?.thread_ref!==ref||!catalog?.workspace)return;
+    const next=json(page);if(childKey===next)return;
+    childKey=next;panel.hidden=!page.total;
+    panel.firstElementChild.textContent="子 Agent · "+page.total;
+    const list=panel.lastElementChild;
+    list.replaceChildren();
+    function append(data){
+      for(const r of data.items){
+        const open=button("","agentRow",()=>childView(r));
+        open.append(icon("fork"),el("span",r.title.replace(/^子 Agent · /,"")),el("time",clockLabel(r.updated,true)),icon("chevron"));list.append(open);
+      }
+      if(data.next!=null){
+        const more=button("查看更多","quiet",async()=>{
+          const batch=await rpc("library",{parent:ref,offset:data.next});
+          if(id===version&&more.isConnected){more.remove();append(batch);}
+        });
+        list.append(more);
+      }
+    }
+    append(page);
+  }catch(err){if(version===id&&err.message==="DENIED")clearChildren();}
+}
+async function childView(row,before){
+  const session=row.session,id=version,body=el("div","正在加载…","agentWork");
+  modal(row.title,body);
+  const page=await rpc("transcript",{session,before});
+  if(!body.isConnected||!$("modal").open||id!==version)return;
+  body.replaceChildren();
+  if(page.before!=null)body.append(button("更早的记录","quiet",()=>childView(row,page.before)));
+  for(const event of page.events){
+    if(event.kind==="tool"){
+      body.append(toolCard(event,false,{session,before}));continue;
+    }
+    const text=el("div",null,"bubble");
+    if(event.role==="assistant")renderResponse(text,event.text||"");else text.textContent=event.text;
+    body.append(text,messageFooter(event,event.role==="assistant"));
+  }
+  if(!body.childElementCount)body.append(el("p","暂未收到子任务输出"));
+  if(before!=null)body.append(button("回到最新一页","quiet",()=>childView(row)));
+  $("modal").scrollTop=$("modal").scrollHeight;
+}
+
+const executing=r=>["active","busy"].includes(r.state);
+const folderName=path=>path?.split(/[\\/]/).filter(Boolean).pop()||path;
+const namesByThread=new Map();
+function taskTitle(r){
+  return r.title||namesByThread.get(r.thread_ref)?.title||previews.get(r.session)||"新任务 · "+short(r.session);
+}
+function taskTime(r){return r.updated||namesByThread.get(r.thread_ref)?.updated;}
+function clockLabel(value,exact=false){
+  const date=new Date(typeof value==="number"&&value<1e11?value*1000:value);
+  if(!value||!Number.isFinite(date.valueOf()))return "";
+  const now=new Date(),day=date.toDateString()===now.toDateString()?"":date.toLocaleDateString("zh-CN",{month:"numeric",day:"numeric",year:date.getFullYear()!==now.getFullYear()?"numeric":undefined});
+  return [day,(!day||exact)?date.toLocaleTimeString("zh-CN",{hour:"2-digit",minute:"2-digit",hour12:false}):""].filter(Boolean).join(" ");
+}
+function taskEntry(r){
+  const b=el("button",null,"entry"+(r.session===current?.session?" selected":""));
+  const d=el("div"),title=taskTitle(r),desc=[r.pending_count?"待处理":"",folderName(r.project)||names[r.engine],clockLabel(taskTime(r))].filter(Boolean);
+  d.append(el("b",title),el("small",desc.join(" · ")));
+  b.append(badge(r.engine),d,el("i",null,"dot "+(r.state==="offline"?"off":executing(r)?"busy":"")));
+  b.title=[title,names[r.engine],r.project,clockLabel(taskTime(r),true)].filter(Boolean).join(" · ");
+  b.onclick=()=>{if($("modal").open)dismiss();select(r);};
+  return b;
+}
+function liveLabel(rows){
+  const running=rows.filter(executing).length,connected=rows.filter(r=>r.state!=="offline").length;
+  return [connected?"已连接 "+connected:"",running?"正在执行 "+running:"",rows.length>connected?"离线 "+(rows.length-connected):""].filter(Boolean).join(" · ");
+}
+function renderList(){
+  sidebar?.highlight();
+  const term=$("filter").value.trim().toLowerCase(),project=$("sideProject")?.value;
+  const rows=roster.filter(r=>(!project||project===r.project)&&[names[r.engine],r.session,taskTitle(r),r.project].join(" ").toLowerCase().includes(term));
+  $("count").textContent=liveLabel(rows);$("count").hidden=!rows.length;
+  $("roster").replaceChildren(...rows.map(taskEntry));
+}
+function header(){
+  $("commands").hidden=!current;$("homeTitle").hidden=!!current;
+  const meta=$("sessionMeta");
+  if(!current){meta.textContent=$("sessionTitle").textContent=meta.title=$("commands").title="";return;}
+  const title=snapshot?.name||taskTitle(current);
+  $("sessionTitle").textContent=title;$("commands").title=title;
+  meta.textContent=[names[current.engine],current.project].filter(Boolean).join("  ·  ");
+  meta.title=[meta.textContent,clockLabel(taskTime(current),true)].filter(Boolean).join(" · ");
+}
+
+// A deliberately small block renderer. Tool and model content never become HTML.
+function inline(node,text){
+  for(const part of text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/g)){
+    if(part.length>1&&part.startsWith("`")&&part.endsWith("`"))node.append(el("code",part.slice(1,-1)));
+    else if(part.length>3&&part.startsWith("**")&&part.endsWith("**"))node.append(el("strong",part.slice(2,-2)));
+    else node.append(part);
+  }
+}
+function renderResponse(node,text){
+  const lines=text.split("\n"),cells=line=>line.trim().replace(/^\||\|$/g,"").split("|").map(s=>s.trim());
+  for(let i=0;i<lines.length;i++){
+    const line=lines[i],heading=line.match(/^(#{1,5})\s+(.+)/);
+    if(line.startsWith("```")){
+      const language=line.slice(3).trim(),code=[];
+      while(++i<lines.length&&!lines[i].startsWith("```"))code.push(lines[i]);
+      const block=el("div",null,"snippet"),bar=el("div",language||"代码");
+      if(navigator.clipboard?.writeText){
+        const copy=button("复制","quiet",async()=>{
+          await navigator.clipboard.writeText(code.join("\n"));copy.textContent="已复制";
+        });
+        bar.append(copy);
+      }
+      block.append(bar,el("pre",code.join("\n")));node.append(block);continue;
+    }
+    if(line.includes("|")&&lines[i+1]?.includes("|")&&cells(lines[i+1]).every(s=>/^:?-{2,}:?$/.test(s))){
+      const wrap=el("div",null,"markdownTable"),table=el("table");
+      const add=(line,tag)=>{
+        const row=el("tr");
+        for(const s of cells(line)){const cell=el(tag);inline(cell,s);row.append(cell);}
+        table.append(row);
+      };
+      add(line,"th");i++;
+      while(lines[i+1]?.includes("|"))add(lines[++i],"td");
+      wrap.append(table);node.append(wrap);continue;
+    }
+    if(heading){
+      const title=el(heading[1].length<3?"h3":"h4");inline(title,heading[2]);node.append(title);continue;
+    }
+    if(/^\s*[-*] /.test(line)){
+      const list=el("ul");
+      do{const li=el("li");inline(li,lines[i].replace(/^\s*[-*] /,""));list.append(li);}
+      while(/^\s*[-*] /.test(lines[i+1])&&++i);
+      node.append(list);continue;
+    }
+    if(line.startsWith("> ")){
+      const quote=el("blockquote");inline(quote,line.slice(2));node.append(quote);continue;
+    }
+    inline(node,line);
+    if(i+1<lines.length)node.append("\n");
+  }
+}
+async function copyText(text,parent){
+  try{await navigator.clipboard.writeText(text);return;}
+  catch{
+    const field=el("textarea");field.value=text;field.className="clipboardFallback";
+    const prior=document.activeElement;parent.append(field);
+    try{field.select();if(!document.execCommand("copy"))throw Error("复制失败，请长按选择文字复制");}
+    finally{field.remove();prior?.focus({preventScroll:true});}
+  }
+}
+function messageFooter(e,agent){
+  const bar=el("div",null,"messageFooter");
+  const time=clockLabel(e.timestamp,true);
+  if(time){
+    const stamp=el("time",time);
+    stamp.title=({turn:"引擎轮次时间",received:"电脑收到消息的时间",native:"消息时间"})[e.time_source]||"消息时间";
+    bar.append(stamp);
+  }
+  if(e.text){
+    const copy=button("","quiet copyAnswer",async()=>{
+      await copyText(e.text,bar);
+      copy.replaceChildren(icon("check"));setTimeout(()=>copy.replaceChildren(icon("copy")),1400);
+    });
+    copy.title=e.truncated?"复制可见部分":agent?"复制回复":"复制消息";
+    copy.setAttribute("aria-label",copy.title);copy.append(icon("copy"));bar.append(copy);
+  }
+  return bar;
+}
+function draw(view){
+  const events=view.events.filter(e=>!e.streaming||!liveAssistant);
+  const bottom=nearEnd();
+  const out=view.partial&&view.before==null?[el("div","仅显示最近的部分记录","cut partial")]:[];
+  if(current.state==="history"&&view.before!=null)out.unshift(button("查看更早的消息","border earlier",()=>archive(current,view.before)));
+  const expanded=new Set(Array.from($("messages").querySelectorAll("details[open]"),d=>d.dataset.id));
+  const first=events.find(e=>e.role==="user"||e.role==="peer");
+  if(first && !previews.has(current.session)){
+    previews.set(current.session,first.text.trim().slice(0,44));renderList();
+  }
+  if(!events.length&&!snapshot?.active_turn)out.push(el("p",current.state==="history"?"此页没有可显示的消息":mobile?"想让 "+names[current.engine]+" 做什么？":"会话已连接，等待第一条消息。","center welcomePrompt"));
+  for(let i=0;i<events.length;i++) {
+    const e=events[i];
+    if(e.kind==="tool"){
+      const group=[e];
+      while(events[i+1]?.kind==="tool"&&events[i+1].turn===e.turn)group.push(events[++i]);
+      const tail=i===events.length-1;
+      const live=tail&&!!view.active_turn&&!liveAssistant&&(!e.turn||e.turn===view.active_turn);
+      out.push(toolGroup(group,expanded,live));continue;
+    }
+    if(["system","summary","plan"].includes(e.role)){
+      const note=el("details",null,"note");note.open=e.role!=="summary";
+      note.append(el("summary",({system:"系统提示",summary:"思考摘要",plan:"执行计划"})[e.role]),el("pre",e.text));out.push(note);continue;
+    }
+    const agent=e.role==="assistant", row=el("section",null,agent?"msg":"msg me");
+    if(agent)row.append(badge(current.engine));
+    const wrap=el("div",null,"copy");
+    const label=agent?names[current.engine]:e.role==="peer"?"协作消息":"我";
+    const bubble=el("div",null,"bubble");
+    if(agent)renderResponse(bubble,e.text||"");
+    else bubble.textContent=e.text||"";
+    if(e.truncated)bubble.append(el("small"," … 已截断"));
+    row.setAttribute("aria-label",label);
+    if(e.role==="peer")wrap.append(el("div",label,"who"));
+    wrap.append(bubble,messageFooter(e,agent));
+    row.append(wrap);out.push(row);
+  }
+  $("messages").replaceChildren(...out);header();decisions(view.pending||[]);
+  if(bottom)end();
+  else $("latest").hidden=false;
+}
+
+// Keep original records on the host. Expanded cards request pages lazily.
+function toolGroup(group,expanded,live=false){
+  const stack=el("div",null,"activityLog");
+  stack.append(...group.map(e=>toolCard(e,expanded.has(e.id))));
+  if(live||group.length===1)return stack;
+  const list=el("details",null,"steps"),title=el("summary");
+  list.dataset.id="steps-"+(group[0].id||"");list.open=expanded.has(list.dataset.id);
+  const failed=group.filter(e=>["failed","denied"].includes(e.status)).length;
+  const view=phone.describe(group[0]);
+  const description=group.every(e=>phone.describe(e).command)?"运行了 "+group.length+" 条命令":"使用了 "+group.length+" 个工具步骤";
+  title.append(icon(view.icon),el("span",description));
+  if(failed)title.append(el("small",failed+" 步未成功","failed"));
+  list.append(title,stack);
+  return list;
+}
+function toolCard(event,open,origin){
+  if(mobile&&!origin)return phone.tool(event);
+  const box=el("details",null,"record"),bar=el("summary",null,"tool");
+  box.dataset.id=event.id||"";box.open=open;
+  const description=phone.describe(event);bar.title=description.label;
+  bar.append(icon(description.icon),el("span",description.label),el("small",({running:"执行中",done:"已完成",failed:"失败",denied:"已拒绝"})[event.status]||"未知",event.status));
+  box.append(bar);
+  for(const [key,label] of [["input","输入"],["output","输出"],["meta","执行信息"]]){
+    if(event[key])box.append(el("small",label),el("pre",event[key]));
+  }
+  if(event.truncated)box.append(el("small","长内容已折叠。可查看完整记录。"));
+  if(event.record){
+    const session=origin?.session||current.session,before=origin?origin.before:snapshot.pageEnd;
+    box.append(button("查看完整记录","quiet",()=>toolRecord(session,before,event.id,false)));
+  }else if(!event.input&&!event.output&&!event.meta)box.append(el("small","当前授权或引擎未提供详情。"));
+  return box;
+}
+async function toolRecord(session,before,call,raw){
+  const content=el("pre","", "source"),actions=el("div",null,"recordActions");
+  const binding=version;
+  let offset=0,revision;
+  const more=button("加载更多","border",load);
+  async function load(){
+    if(binding!==version||!current)throw Error("STALE_BINDING");
+    const page=await rpc("tool_detail",{session,before,call,offset,raw});
+    if(binding!==version||!content.isConnected||!$("modal").open)return;
+    if(revision&&revision!==page.revision)throw Error("工具仍在更新，请重新打开记录");
+    revision=page.revision;offset=page.next;content.append(page.text);more.hidden=offset==null;
+  }
+  const toggle=button(raw?"返回脱敏视图":"查看原始数据","quiet",()=>{
+    if(raw)return toolRecord(session,before,call,false);
+    modal("确认查看原始数据",el("p","可能含密钥、文件内容和个人信息。请确认周围环境安全。"),button("仅本次查看","primary wide",()=>toolRecord(session,before,call,true)));
+  });
+  more.hidden=true;actions.append(more,toggle);
+  modal(raw?"原始工具记录":"工具记录",el("p",raw?"完整引擎数据":"已遮挡部分敏感字段。命令输出仍可能包含隐私。"),content,actions);
+  await load();
+}

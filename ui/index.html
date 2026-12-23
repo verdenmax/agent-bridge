@@ -9,6 +9,7 @@
 <script src="agent.js" defer></script>
 <script src="pickers.js" defer></script>
 <script src="phone.js" defer></script>
+<script src="conversation.js" defer></script>
 <script src="app.js" defer></script>
 </head>
 <body>
@@ -34,7 +35,7 @@
 <section id="welcome" hidden>
  <div class="brand"></div>
  <div class="intro"><div class="illustration"></div>
- <h1 id="welcomeTitle">连接你的电脑</h1><p id="welcomeText">在电脑上点击「配对手机」，扫描二维码。没有运行中的会话也可以配对工作区。</p>
+ <h1 id="welcomeTitle">连接你的电脑</h1><p id="welcomeText">在电脑上点击「配对手机」，扫描二维码。没有在线任务也能配对。</p>
  <div id="digits" hidden></div><button id="scan" class="primary wide" data-icon="scan">扫码配对</button>
  <button id="paste" class="quiet">粘贴配对信息</button>
  <div id="welcomeError" class="problem" role="alert"></div></div>
@@ -44,30 +45,33 @@
 <div id="shell" hidden>
  <aside>
   <div class="brand"></div>
-  <div class="project"><i data-icon="folder"></i><b id="project"></b><i class="dot"></i></div>
   <div class="search"><i data-icon="search"></i><input id="filter" placeholder="搜索会话或项目" maxlength="256" aria-label="搜索会话" autocomplete="off"><kbd>/</kbd></div>
   <div class="navActions"><button id="new" class="primary" data-icon="plus">新建任务</button></div>
-  <div class="caption">运行中 <span id="count">0</span><button id="defaults" class="quiet" data-icon="layers">默认设置</button></div>
+  <div class="caption" id="count" hidden></div>
   <nav id="sessionPane"><div id="roster"></div><div id="recent"></div></nav>
-  <button class="sideButton" id="devices" data-icon="devices">已配对设备<span id="paired"></span></button>
-  <div class="net"><i class="dot"></i><span id="mode">正在连接</span><button class="quiet" id="refresh" data-icon="refresh" title="刷新" aria-label="刷新"></button></div>
+  <button class="sideButton" id="settings" data-icon="settings">设置</button>
  </aside>
+ <div id="splitter" role="separator" aria-orientation="vertical" aria-label="调整任务列表宽度" aria-controls="sessionPane" tabindex="0" title="拖动调整宽度，双击恢复默认"></div>
  <main>
   <header>
    <button id="switcher" class="quiet" title="会话与历史" aria-label="会话与历史" data-icon="menu"></button>
-   <div class="heading" id="heading">会话</div>
+   <div class="heading" id="heading">
+    <button id="commands" aria-haspopup="dialog" aria-label="会话操作" hidden><b id="sessionTitle"></b><i data-icon="chevron"></i></button>
+    <span id="homeTitle">全部任务</span>
+    <small id="sessionMeta"></small>
+   </div>
    <span id="live" class="status">同步中</span>
-   <button class="quiet" id="commands" title="会话操作" aria-label="会话操作" data-icon="more" hidden></button>
    <button class="border" id="pair" data-icon="scan" disabled>配对手机</button>
    <button id="disconnect" class="quiet" title="设置" aria-label="设置" data-icon="settings" hidden></button>
   </header>
   <div id="banner" role="alert" hidden></div>
-  <div id="empty" hidden><div class="illustration"></div><h2 id="emptyTitle">等待会话接入</h2><p id="emptyBody">在当前项目中启动 Codex 或 Claude Code，正在运行的会话会自动出现在这里。</p>
+  <div id="empty" hidden><div class="illustration"></div><h2 id="emptyTitle">等待会话接入</h2><p id="emptyBody">从左侧选择任务，或新建一个任务。</p>
    <button id="create" class="primary" data-icon="plus">新建任务</button>
    <button id="showSessions" class="quiet" data-icon="menu" hidden>查看会话</button></div>
   <div id="scroll" hidden><article id="messages" role="log" aria-live="polite"></article><article id="flow" hidden></article></div>
+  <details id="agents" hidden><summary></summary><div></div></details>
   <div id="decisions" hidden></div>
-  <div id="archiveBar" hidden></div>
+  <div id="archiveBar" hidden><button id="recentPage" class="quiet">回到最新一页</button></div>
   <div id="footer" hidden>
    <button id="latest" class="border" data-icon="down" hidden>回到最新</button>
    <div id="composer">
@@ -75,7 +79,7 @@
     <div id="draftError" role="alert" hidden></div>
     <input type="file" id="picker" multiple hidden>
     <div id="attachments" hidden></div>
-    <div id="options" class="row">
+    <div id="options" hidden>
      <select id="reviewer" aria-label="审批方式" hidden><option value="">审批方式未确认</option><option value="user">由我审批</option><option value="auto_review">Approve for me</option></select>
 
     </div>
@@ -90,7 +94,7 @@
      <button class="quiet" id="policy" aria-label="权限管理" data-icon="shield" hidden></button>
      <span id="hint"></span>
      <button class="quiet" id="modelPicker" aria-label="选择模型和推理强度" hidden></button>
-     <label id="modelWrap" hidden><i data-icon="layers"></i><select id="model" aria-label="模型"></select></label>
+     <select id="model" aria-label="模型" hidden></select>
      <select id="effort" aria-label="推理强度" hidden></select>
      <button class="quiet" id="mic" data-icon="mic" aria-label="语音输入" hidden></button>
      <button id="stop" class="border" data-icon="stop" hidden>停止</button>

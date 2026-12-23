@@ -13,6 +13,6 @@ chmod 700 "$cache"
 copy=$(mktemp "$cache/bridge.XXXXXXXX")
 trap 'unlink "$copy"' EXIT
 install -m 700 "$AB_FOLDER/agent-bridge-$arch" "$copy"
-cd -- "$AB_PROJECT"
+cd -- "${AB_PROJECT:-$HOME}"
 export PATH="$HOME/.local/bin:$PATH"
 "$copy" --network "$AB_MODE" serve --ui --project "$PWD"
