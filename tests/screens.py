@@ -36,6 +36,8 @@ async def screens(b, link):
         for index,cwd in enumerate([str(b.project),"/example/second"]):
             (folder/f"rollout-{index}.jsonl").write_text("\n".join(map(json.dumps,[
                 {"type":"session_meta","payload":{"cwd":cwd,"id":f"00000000-0000-4000-8000-00000000000{index}"}},
+                {"type":"turn_context","payload":{"model":"obsolete","effort":"low","approvals_reviewer":"user"}},
+                {"type":"turn_context","payload":{"model":"gpt-5.5","effort":"high","approvals_reviewer":"auto_review","approval_policy":"on-request"} if index==0 else {"model":"other"}},
                 {"type":"response_item","payload":{"type":"message","role":"user","content":[{"text":"Start "+str(index)}]}}
             ]))+"\n")
         await pc.goto(link)
@@ -45,6 +47,72 @@ async def screens(b, link):
             if(!root.querySelector("h3")||!root.querySelector("li strong")||!root.querySelector("td")||root.querySelector("img"))
                 throw new Error("unsafe message formatting");
         }""")
+        # No live terminal, no implicit grant, no create on preview or typing.
+        links=pc.locator("#recent .log")
+        await expect(links).to_have_count(2)
+        await expect(pc.locator("#pair")).to_be_enabled()
+        await capture(pc,"empty-session")
+        await pc.locator("#pair").click()
+        qr=await pc.locator("canvas").screenshot()
+        ticket=json.loads(zxingcpp.read_barcode(Image.open(io.BytesIO(qr))).text)
+        token=ticket.pop("token")
+        phone.target=ticket
+        code=await phone.call("pair_claim",token=token)
+        await expect(pc.locator(".digits")).to_have_text(code["code"])
+        confirm=pc.get_by_text("确认连接",exact=True)
+        await expect(confirm).to_be_disabled()
+        await pc.locator("#workspace").check()
+        await confirm.click()
+        await pc.get_by_text("完成",exact=True).click()
+        assert (await phone.call("pair_poll",token=token))["approved"]
+        assert len((await phone.call("library"))["items"])==2
+        await phone.call("create",id="deny",error="DENIED")
+        await pc.locator("#devices").click()
+        await pc.get_by_text("撤销",exact=True).click()
+        await expect(pc.locator("#dialogBody")).to_contain_text("暂无已授权")
+        await pc.locator("#close").click()
+        await pc.locator("#sideOrder").select_option("title")
+        await expect(links.first).to_contain_text("Start 0")
+        await links.first.click()
+        await expect(pc.locator("#text")).to_be_enabled()
+        await pc.locator("#text").fill("继续原会话")
+        assert not await b.call("list")
+        await expect(pc.locator("#reviewer option").first).to_have_text("Approve for me · 按需请求")
+        await expect(pc.locator("#reviewer")).to_have_value("")
+        await expect(pc.locator("#model option").first).to_have_text("gpt-5.5 · high")
+        await expect(pc.locator("#model")).to_have_value("")
+        await capture(pc,"history-draft")
+        await pc.locator("#filter").fill("Start 1")
+        await expect(links).to_have_count(1)
+        await links.first.click()
+        await expect(pc.locator("#draftError")).to_contain_text("目录")
+        await expect(pc.locator("#sessionFacts")).to_have_text("other")
+        await capture(pc,"history-error")
+        await expect(pc.locator("#send")).to_be_disabled()
+        await expect(pc.locator("#pair")).to_be_enabled()
+        await pc.locator("#filter").fill("")
+        await expect(links).to_have_count(2)
+        await links.first.click()
+        await expect(pc.locator("#text")).to_have_value("继续原会话")
+        assert not await b.call("list")
+        # Intercept only the final engine call. The binding is resolved by the real host.
+        sent=[]
+        async def observe_send(route):
+            req=route.request.post_data_json
+            if req["op"]=="send":
+                sent.append(req)
+                await route.fulfill(json={"ok":True,"data":{"state":"rejected","detail":"BUSY"}})
+            else: await route.continue_()
+        await pc.route("**/rpc",observe_send)
+        await pc.locator("#send").click()
+        await expect(pc.locator("#receipt")).to_contain_text("当前会话正在处理")
+        await pc.unroute("**/rpc",observe_send)
+        resumed,=await b.call("list")
+        assert not {"reviewer","model","effort"}.intersection(sent[0]),sent
+        assert len(sent)==1 and sent[0]["session"]==resumed["session"] and sent[0]["text"]=="继续原会话"
+        await expect(pc.locator("#text")).to_have_value("继续原会话")
+        await b.call("close",resumed["session"])
+        await pc.get_by_text("返回会话",exact=True).click()
         await pc.locator("#create").click()
         await expect(pc.locator("#harness")).to_have_value("codex")
         await pc.locator(".taskOptions summary").click()
@@ -157,12 +225,25 @@ async def screens(b, link):
         await capture(app,"task")
         await app.locator("#close").click()
         await app.locator("#switcher").click()
-        await app.get_by_text("浏览所有项目历史",exact=True).click()
+        await expect(app.locator("#dialogBody .log")).to_have_count(2)
+        await capture(app,"phone-list")
+        await app.locator("#dialogBody .log").filter(has_text="Start 0").click()
+        await expect(app.locator("#text")).to_be_enabled()
+        await expect(app.locator("#sessionFacts")).to_contain_text("Approve for me")
+        await expect(app.locator("#mobileModel")).to_contain_text("gpt-5.5 · high")
+        await expect(app.locator("#reviewer")).to_have_value("")
+        await capture(app,"phone-history")
+        await app.locator("#policy").click()
+        await expect(app.locator("#dialogBody")).to_contain_text("按需请求")
+        await app.locator("#close").click()
+        await app.locator("#switcher").click()
         await app.locator("#projectFilter").select_option("/example/second")
         await expect(app.locator(".results .log")).to_have_count(1)
         await app.locator(".results .log").click()
         await expect(app.locator("#messages")).to_contain_text("Start 1")
         assert not await app.get_by_text("新建分支",exact=True).count()
+        await expect(app.locator("#draftError")).to_be_visible()
+        await expect(app.locator("#text")).to_be_disabled()
         await app.get_by_text("返回会话",exact=True).click()
         await app.get_by_text("allowed once",exact=True).wait_for()
         await app.reload()
@@ -223,7 +304,7 @@ async def screens(b, link):
             await asyncio.sleep(.1)
         assert not await app.evaluate("pending.size")
         assert not errors, errors
-        print("PASS UI02 UI03 UI04 UI05 UI06 UI07 UI08 UI09 UI10 UI11 UI12 UI13")
+        print("PASS UI02 UI03 UI04 UI05 UI06 UI07 UI08 UI09 UI10 UI11 UI12 UI13 UI14 UI15 UI16")
         await browser.close()
 
 

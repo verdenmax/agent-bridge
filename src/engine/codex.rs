@@ -75,7 +75,12 @@ impl Client {
             "STALE_BINDING"
         );
         let mut t = t;
-        for key in ["model", "approvalsReviewer", "reasoningEffort"] {
+        for key in [
+            "model",
+            "approvalsReviewer",
+            "reasoningEffort",
+            "approvalPolicy",
+        ] {
             t[key] = joined[key].take();
         }
         Ok(t)
@@ -428,7 +433,7 @@ pub async fn run(cfg: &Config, op: &Op, marker: &str, observers: &Observers) -> 
         .unwrap_or(&r["turn"]["id"])
         .as_str()
         .context("UNKNOWN_RESULT")?;
-    if op.reviewer().is_some() {
+    if op.reviewer().is_some() || matches!(op, Op::Send { model: Some(_), .. }) {
         // A successful write cannot be reported as failed if the optional read-back fails.
         let confirmed = tokio::time::timeout(Duration::from_millis(900), c.join_loaded(cfg, &id))
             .await
@@ -460,11 +465,20 @@ pub(super) fn model_options(items: Vec<Value>) -> Vec<Value> {
                 .flatten()
                 .filter_map(|v| v["reasoningEffort"].as_str())
                 .collect::<Vec<_>>();
-            Some(json!({"id":id,"efforts":efforts}))
+            Some(json!({"id":id,"efforts":efforts,"default_effort":setting(&m["defaultReasoningEffort"])}))
         })
         .collect()
 }
 
+pub(super) fn settings(v: &Value) -> EngineSettings {
+    EngineSettings {
+        model: setting(&v["model"]),
+        effort: setting(&v["effort"]).or_else(|| setting(&v["reasoningEffort"])),
+        reviewer: setting(&v["approvals_reviewer"]).or_else(|| setting(&v["approvalsReviewer"])),
+        approval_policy: setting(&v["approval_policy"]).or_else(|| setting(&v["approvalPolicy"])),
+        ..Default::default()
+    }
+}
 pub(super) fn record(v: &Value, rows: &mut Vec<Value>) {
     let p = &v["payload"];
     if v["type"] == "event_msg" {

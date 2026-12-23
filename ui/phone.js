@@ -8,7 +8,7 @@ const phone=(()=>{
     const auto=active==="auto_review";
     const panel=$("policy");
     panel.classList.toggle("auto",auto);
-    panel.setAttribute("aria-label","权限管理 · "+(auto?"Approve for me":active?"默认权限":"沿用引擎设置"));
+    panel.setAttribute("aria-label","权限管理 · "+(auto?"Approve for me":active?"由我审批":mode.options[0].text));
     panel.title=panel.getAttribute("aria-label");
   }
   function sync(ready,active,lock,sendable){
@@ -18,8 +18,8 @@ const phone=(()=>{
     indicate();
     model.hidden=$("modelWrap").hidden;
     model.disabled=!ready||lock;
-    const name=$("model").value||snapshot?.current_model||snapshot?.last_model||"默认模型";
-    const effort=$("effort").value;
+    const name=$("model").value||$("model").options[0]?.text||"模型未确认";
+    const effort=$("model").value?$("effort").value:"";
     const title=name+(effort?" · "+effort:"");
     if(model.title!==title){
       model.title=title;model.replaceChildren(el("span",title),icon("chevron"));
@@ -47,8 +47,8 @@ const phone=(()=>{
         if(active===key)row.append(icon("check"));
         items.push(row);
       }
-      if(mode.value)items.push(button("取消下一轮变更","quiet wide",()=>{mode.value="";indicate();dismiss();}));
-      items.push(el("p",mode.value?"下次发送时生效，可能影响电脑端后续轮次。":"当前 · "+mode.options[0].text));
+      if(mode.value)items.push(button("取消下一轮变更","quiet wide",()=>{mode.value="";controls();dismiss();}));
+      items.push(el("p",mode.value?"下次发送时生效，可能影响电脑端后续轮次。":mode.options[0].text));
     }else if(has("reviewer"))items.push(el("p","当前轮次结束后可切换审批方式。"));
     if(has("observe")||has("detach")){
       const cmd=has("observe")?"observe":"detach";
@@ -64,7 +64,10 @@ const phone=(()=>{
     model.id="phoneModel";level.id="phoneEffort";
     for(const item of source.options)model.add(new Option(item.text,item.value));
     model.value=source.value;
-    const update=()=>{efforts(level,modelOptions,model.value,model.value===source.value?$("effort").value:"");};
+    const update=()=>{
+      efforts(level,modelOptions,model.value,model.value===source.value?$("effort").value:"");
+      if(!model.value)level.options[0].text=sessionSettings().strength||"未记录强度";
+    };
     model.onchange=update;update();
     const fields=el("section",null,"taskOptions");
     fields.append(field("模型",model),field("推理强度",level));

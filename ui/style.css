@@ -226,3 +226,40 @@ summary{cursor:pointer;color:var(--accent);overflow-wrap:anywhere}
   .mobile .callBox em{color:#ee99ba}.mobile .callBox strong{color:#e6cd8c}
   .mobile dialog::backdrop{background:#000a}
 }
+
+/* One rail for live sessions and the account history. */
+#sessionPane{scrollbar-width:thin;overscroll-behavior:contain}
+.historyPanel{min-width:0}
+.historyPanel .caption{padding:12px 4px 6px;font-weight:600;gap:6px;display:flex;align-items:center}
+.historyPanel .caption span{font-size:11px;font-weight:500}
+.historyFilters{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px;margin:0 0 9px}
+.historyFilters select,.historyPanel input{border:1px solid var(--line);border-radius:10px;padding:8px;font:13px system-ui;background:transparent;color:inherit;min-width:0;max-width:100%;text-overflow:ellipsis}
+.historyPanel input{width:100%;margin-top:12px}
+.historyPanel .period{font-size:12px;color:var(--muted);padding:12px 8px 5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.historyPanel .log{gap:9px;padding:9px 8px;margin:0;border-radius:12px;align-items:center}
+.historyPanel .log .badge{width:27px;height:27px;border-radius:9px}
+.historyPanel .log .badge svg{width:15px;height:15px}
+.historyPanel .log div{flex:1;overflow:hidden}
+.historyPanel .log b{font-size:14px;font-weight:500}
+.historyPanel .log small{font-size:12px;margin-top:3px}
+.historyPanel .results{overflow:visible;max-height:none}
+#draftError{overflow-wrap:anywhere;color:#b33626;font-size:13px;padding:2px 4px 9px}
+#archiveBar{width:min(100%,860px);margin:0 auto;gap:3px;padding:4px 32px 0;justify-content:end}
+.logProject{min-width:0;flex:1;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;direction:ltr;text-align:left}
+#archiveBar .quiet{font-size:12px}
+#empty #showSessions{margin-top:10px}
+#sessionPane #roster:not(:empty){border-bottom:1px solid var(--line);padding:0 0 8px}
+@media(max-width:760px){
+  #sessionPane #recent{display:none}
+  #roster{display:flex;gap:4px}
+  #archiveBar{padding:2px 13px}
+}
+@media(prefers-color-scheme:dark){
+  .mobile #draftError{color:#ffac9c}
+  .mobile .historyPanel .log.selected,.mobile .historyPanel .log:hover{background:#424242}
+}
+
+#sessionFacts{color:var(--muted);font-size:12px;line-height:1.5;overflow-wrap:anywhere;padding:0 3px 8px}
+.mobile #sessionFacts{font-size:13px;padding:0 5px 6px}
+#sessionFacts:empty{display:none}
+#archiveBar .logProject{display:block;padding-inline:0}

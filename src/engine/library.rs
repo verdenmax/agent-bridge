@@ -298,6 +298,12 @@ impl Library {
                 let before = *before;
                 tokio::task::spawn_blocking(move || {
                     let mut page = read_page(&entry, before)?;
+                    if before.is_some() {
+                        // Browsing an older page must not substitute its settings for the latest turn.
+                        let mut latest = read_page(&entry, None)?;
+                        page["engine_settings"] = latest["engine_settings"].take();
+                        page["resume_error"] = latest["resume_error"].take();
+                    }
                     if let Err(err) = check_source(&entry, &data) {
                         page["resume_error"] = json!(err.to_string());
                     }
@@ -356,6 +362,9 @@ fn read_page(e: &Entry, before: Option<u64>) -> Result<Value> {
     let mut count = 0;
     let mut skipped = false;
     let mut malformed = false;
+    let mut settings = EngineSettings::default();
+    let mut context_seen = false;
+    let mut page_full = false;
     for line in data.split_inclusive(|c| *c == b'\n').rev() {
         let next = cursor - line.len() as u64;
         if next == start && start > 0 {
@@ -370,8 +379,31 @@ fn read_page(e: &Entry, before: Option<u64>) -> Result<Value> {
         if let Ok(v) = serde_json::from_slice::<Value>(line)
             && v.is_object()
         {
+            if before.is_none() && !context_seen {
+                if e.engine == "codex" && v["type"] == "turn_context" {
+                    settings = codex::settings(&v["payload"]);
+                    context_seen = true;
+                } else if e.engine == "claude" && v["sessionId"] == e.native {
+                    let mut found = EngineSettings::default();
+                    claude::settings(&v, &mut found);
+                    if settings.model.is_none() && found.model.is_some() {
+                        settings.model = found.model;
+                        settings.effort = found.effort;
+                    }
+                    settings.permission_mode = settings.permission_mode.or(found.permission_mode);
+                    context_seen = settings.permission_mode.is_some() && settings.model.is_some();
+                }
+            }
+            if page_full {
+                if context_seen {
+                    break;
+                }
+                continue;
+            }
             if e.engine == "claude" {
-                claude::record(&v, &mut rows)
+                if v["sessionId"] == e.native {
+                    claude::record(&v, &mut rows)
+                }
             } else {
                 codex::record(&v, &mut rows)
             }
@@ -379,8 +411,13 @@ fn read_page(e: &Entry, before: Option<u64>) -> Result<Value> {
             malformed = true;
             skipped = true;
         }
-        if count > 0 && count + rows.len() > 96 {
-            break;
+        if page_full || (count > 0 && count + rows.len() > 96) {
+            if before.is_some() || context_seen {
+                break;
+            }
+            // Keep looking for the turn context inside this bounded buffer, without moving the cursor.
+            page_full = true;
+            continue;
         }
         count += rows.len();
         if !rows.is_empty() {
@@ -393,6 +430,9 @@ fn read_page(e: &Entry, before: Option<u64>) -> Result<Value> {
         push(&mut events, v)
     }
     let mut page = json!({"events":events,"before":(cursor>0).then_some(cursor),"partial":skipped || cursor>0,"session":e.key});
+    if before.is_none() {
+        page["engine_settings"] = json!(settings);
+    }
     if malformed && before.is_none() {
         page["resume_error"] = json!("CORRUPT_HISTORY");
     }

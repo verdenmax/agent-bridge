@@ -38,6 +38,8 @@ PAIR07 在空项目用真实移动核心申请工作区，验证错配、漏勾�
 
 LIB03 验证全量排序、错误参数、项目权限以及预览和分配后损坏的日志不会触发首轮。RES01 在 Codex 两版服务和 Claude 真 CLI 上分别验证运行实例复用、已关闭会话恢复和原上下文保留，使用回环模型核对请求。
 
+RES02 对照真实 Codex 与 Claude Code 的历史设置及恢复后的实际模型请求，另外验证 Codex 审批人及推理强度。UI14、UI15、UI16 在双端浏览器验证空列表配对、历史筛选与延迟发言、错误提示、草稿以及具体设置展示。浏览器用例只在拒绝路径拦截最后一次 send，原生接续由 RES01 与 RES02 独立验证。
+
 ## 当前覆盖
 
 | 套件 | 检查点 | 证据来源 |
@@ -46,15 +48,15 @@ LIB03 验证全量排序、错误参数、项目权限以及预览和分配后�
 | host | 28 | 生产二进制、真实本机 Iroh 两端、ACP 子进程夹具、重启和伪造字段拒绝 |
 | agy-shared | 3 | 真 CLI 空目录、无服务器及认证拒绝。正向参数与交互终端使用替身 |
 | agy | 2 | 真 agy ACP 握手、无凭据时创建会话被拒 |
-| codex、codex-tool、codex-interrupt | 21 | 原版交互终端、真实共享服务、模拟 Responses、回显 MCP |
-| codex-updated、codex-updated-tool、codex-updated-interrupt | 21 | 旧 CLI 连接已独立更新的共享服务，复用全部 Codex 断言 |
-| claude、claude-tool、claude-refuse、claude-legacy、claude-redirect、claude-native | 18 | 原版终端、真实收件箱、模拟 Messages、回显 MCP、拒收和旧版 |
+| codex、codex-tool、codex-interrupt | 22 | 原版交互终端、真实共享服务、模拟 Responses、回显 MCP |
+| codex-updated、codex-updated-tool、codex-updated-interrupt | 22 | 旧 CLI 连接已独立更新的共享服务，复用全部 Codex 断言 |
+| claude、claude-tool、claude-refuse、claude-legacy、claude-redirect、claude-native | 19 | 原版终端、真实收件箱、模拟 Messages、回显 MCP、拒收和旧版 |
 | claude-sdk | 2 | 真实 SDK 恢复历史、两个进程独立切模型与中断、原草稿保留 |
 | claude-background、claude-migrate | 6 | 后台会话与两个真实 attach 终端、原生迁移、Iroh 写入及隔离 |
 | clients | 8 | 真实手机通信库和主机、二维码、专用 UDP 转发、越权、撤权与活动订阅 |
-| screens | 12 | Chromium 双视窗、确认、发言和工具、切模型、重新连接、中断与撤权 |
+| screens | 15 | Chromium 双视窗、确认、发言和工具、切模型、重新连接、中断与撤权 |
 | phone-cli | 1 | 真实 Claude 前台、独立手机端密钥、扫码、协作收件、断开与原有草稿 |
-| 合计 | 147 | 另外执行类型检查、格式、Clippy 与文档完整性检查 |
+| 合计 | 153 | 另外执行类型检查、格式、Clippy 与文档完整性检查 |
 
 AG09 至 AG11 单独运行 `python3 tests/shared.py`，见[共享终端验证边界](components/antigravity.md)。
 

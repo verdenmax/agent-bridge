@@ -144,6 +144,7 @@ struct State {
     settings: Value,
     native: Option<String>,
     origin: Option<library::Origin>,
+    observed: Value,
     active: Option<String>,
     stop: Option<oneshot::Sender<()>>,
     events: Vec<Value>,
@@ -181,6 +182,7 @@ impl Task {
                 name: None,
                 native: None,
                 origin: None,
+                observed: Value::Null,
                 active: None,
                 stop: None,
                 events: vec![],
@@ -202,6 +204,7 @@ impl Task {
             let mut s = task.state.lock().await;
             s.native = Some(prior.native);
             s.origin = Some(prior.origin);
+            s.observed = prior.page["engine_settings"].take();
             s.name = Some(prior.title);
             s.partial = prior.page["partial"] == true;
             s.events = serde_json::from_value(prior.page["events"].take())?;
@@ -291,6 +294,7 @@ impl Task {
                 }
                 let mut v = snapshot(rows, s.active.clone(), s.partial);
                 v["name"] = json!(s.name);
+                v["engine_settings"] = self.live.observed().unwrap_or_else(|| s.observed.clone());
                 v["settings"] = s.settings.clone();
                 v["current_model"] = s.settings["model"].clone();
                 v["stop_reason"] = json!(s.stopped);
@@ -486,6 +490,11 @@ impl Task {
                             return Ok(());
                         }
                         s.partial |= s.events.len() >= 128;
+                        let mut settings = EngineSettings::default();
+                        claude::settings(&v, &mut settings);
+                        if settings.model.is_some() {
+                            s.observed = json!(settings);
+                        }
                         claude::record(&v, &mut s.events);
                     }
                 }

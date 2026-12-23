@@ -344,10 +344,15 @@ async def exercise(env, model, project, master, screen, tui):
         print("routing on rejoin",actual.get("reviewer"),flush=True)
         assert actual["reviewer"] in {"auto_review","guardian_subagent"}
         passed("LIVE04/codex DEC05/codex FILE02/codex")
+        displayed=(await b.call("transcript",original["session"]))["engine_settings"]
+        assert displayed["model"]==actual["model"]==TARGET,displayed
+        assert displayed["reviewer"] in {"auto_review","guardian_subagent"}
         linked=await b.call("create","--resume",original["session"],"--id","live-link")
         assert linked["session"]==key and len(model.inputs)==18
         ref=next(r["thread_ref"] for r in await b.call("list") if r["session"]==task)
         prior=next(r for r in logs["items"] if r["thread_ref"]==ref)
+        displayed=(await b.call("transcript",prior["session"]))["engine_settings"]
+        assert (displayed["model"],displayed["effort"],displayed["reviewer"])==(TARGET,"medium","user"),displayed
         await b.call("close",task)
         attached=await b.call("create","--resume",prior["session"],"--id","resume-1")
         resumed=attached["session"]
@@ -358,7 +363,10 @@ async def exercise(env, model, project, master, screen, tui):
         await b.until(resumed,lambda s:not s["active_turn"] and "MOCKREPLY19" in str(s))
         assert model.inputs[-1]==model.inputs[-2]+["FROMPHONE"],model.inputs[-2:]
         assert tui.returncode is None
-        passed("RES01/codex")
+        observed=await b.call("stream",resumed)
+        assert model.models[-1]==displayed["model"]==observed["model"]
+        assert (observed["effort"],observed["reviewer"])==("medium","user"),observed
+        passed("RES01/codex RES02/codex")
     passed("ENG01/codex ENG02/codex ENG03/codex CX01 CX02 MOD02 MOD03 SEND01/codex SEND02/codex")
 
 

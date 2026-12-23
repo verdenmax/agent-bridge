@@ -22,6 +22,18 @@ pub struct Config {
     pub claude: PathBuf,
     pub agy: PathBuf,
 }
+// Observations only. Never deserialize a saved transcript as a send option or grant.
+#[derive(Default, Serialize, Clone)]
+pub(super) struct EngineSettings {
+    model: Option<String>,
+    effort: Option<String>,
+    reviewer: Option<String>,
+    approval_policy: Option<String>,
+    permission_mode: Option<String>,
+}
+fn setting(value: &Value) -> Option<String> {
+    value.as_str().filter(|s| identifier(s)).map(String::from)
+}
 #[derive(Serialize)]
 pub struct Info {
     pub session: String,

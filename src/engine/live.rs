@@ -15,8 +15,7 @@ struct Frame {
     items: Vec<Part>,
     // Keep offsets, never copies of the transcript. Stale cursors get one full refresh.
     recent: VecDeque<Checkpoint>,
-    reviewer: Option<String>,
-    model: Option<String>,
+    settings: EngineSettings,
     cursor: String,
 }
 struct Checkpoint {
@@ -53,10 +52,13 @@ impl Feed {
             ..Frame::default()
         });
     }
+    pub fn observed(&self) -> Option<Value> {
+        let frame = self.0.borrow();
+        frame.settings.model.as_ref().map(|_| json!(frame.settings))
+    }
     pub fn settings(&self, v: &Value) {
         self.0.send_modify(|f| {
-            f.reviewer = v["approvalsReviewer"].as_str().map(String::from);
-            f.model = v["model"].as_str().map(String::from);
+            f.settings = codex::settings(v);
             f.publish();
         });
     }
@@ -151,6 +153,9 @@ impl Feed {
                 json!({"id":p.id,"role":p.kind,"text":&p.text[offset..],"clipped":p.clipped,"append":offset>0})
             })
             .collect::<Vec<_>>();
-        json!({"cursor":frame.cursor,"parts":items,"reviewer":frame.reviewer,"model":frame.model})
+        let mut data = json!(frame.settings);
+        data["cursor"] = json!(frame.cursor);
+        data["parts"] = Value::Array(items);
+        data
     }
 }

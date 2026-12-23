@@ -48,6 +48,13 @@ const names = {claude:"Claude Code",codex:"Codex",antigravity:"Antigravity"};
 const errors={DENIED:"没有权限，或电脑已撤销授权",OFFLINE:"暂时连不上电脑",STALE_BINDING:"原会话已结束，请重新选择",EXPIRED:"二维码已失效，请在电脑上重新生成",CLAIMED:"二维码已被使用，请重新生成",BAD_TICKET:"无法识别配对信息",MISMATCH:"设备或会话不匹配",BAD_FRAME:"内容过长或格式无效",BAD_INPUT:"请检查消息长度与内容",BUSY:"当前会话正在处理请求",STALE_TURN:"这一轮已结束，请检查最新状态",NOT_FOUND:"未查到该命令，请先核对原终端",READ_ONLY:"当前仅允许查看",NETWORK_DISABLED:"请用 --network direct 或 relay 启动服务",AUTH_REQUIRED:"请先在电脑上登录 Antigravity",NO_HISTORY:"正在等待第一条消息",CAMERA:"无法访问相机，请检查权限",CANCELLED:"已取消",PEER_REFUSED:"Claude Code 拒绝接收协作消息"};
 Object.assign(errors,{NOTIFICATIONS:"请在 Android 系统设置中允许 Agent Bridge 发送通知",BAD_ATTACHMENT:"请使用 PNG、JPEG、WebP、GIF 或 UTF-8 文本，并检查附件大小",STALE_REQUEST:"此请求已处理或已失效",BAD_DECISION:"请检查每个问题的答案",BAD_MODEL:"该引擎当前没有这个模型，请重新选择",BAD_EFFORT:"该模型不支持此推理强度",HARNESS_UNAVAILABLE:"电脑端未找到该引擎",UNSUPPORTED:"该引擎当前不支持此操作",NATIVE_REJECTED:"引擎拒绝了此操作"});
 let catalog, modelOptions=[], decisionKey="", previous;
+Object.assign(errors,{
+  PROJECT_UNAVAILABLE:"原项目目录已不存在或路径已改变，无法继续。",
+  CORRUPT_HISTORY:"会话记录损坏或缺少有效标识，无法继续。",
+  AMBIGUOUS_HISTORY:"存在多份相同标识的记录，无法确定原会话。",
+  BAD_GRANT:"请明确授权工作区后再连接。",
+  OFFLINE_OR_BUSY:"引擎暂不可用，请稍后重试。"
+});
 const nonce=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join("");
 const failure = e => errors[e.message] || e.message || "操作失败";
 const delay = ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -121,8 +128,10 @@ $("modal").oncancel=e=>{e.preventDefault();dismiss();};
 function status(label,cls=""){
   $("live").textContent=label;$("live").className="status "+cls;
 }
+let sidebar;
 function renderList(){
   $("count").textContent=roster.length;
+  sidebar?.highlight();
   const term=$("filter").value.trim().toLowerCase();
   const items=[];
   for (const r of roster) {
@@ -134,7 +143,7 @@ function renderList(){
     b.title="#"+short(r.session)+" · "+desc;
     b.onclick=()=>select(r);items.push(b);
   }
-  $("roster").replaceChildren(...(items.length?items:[el("p",term?"没有匹配的会话":"还没有运行中的会话")]));
+  $("roster").replaceChildren(...items);
 }
 function header(){
   $("heading").replaceChildren();
@@ -203,7 +212,7 @@ function draw(view){
   if(first && !previews.has(current.session)){
     previews.set(current.session,first.text.trim().slice(0,44));renderList();
   }
-  if(!events.length&&!snapshot?.active_turn)out.push(el("p",mobile?"想让 "+names[current.engine]+" 做什么？":"会话已连接，等待第一条消息。","center welcomePrompt"));
+  if(!events.length&&!snapshot?.active_turn)out.push(el("p",current.state==="history"?"此页没有可显示的消息":mobile?"想让 "+names[current.engine]+" 做什么？":"会话已连接，等待第一条消息。","center welcomePrompt"));
   for(let i=0;i<events.length;i++) {
     const e=events[i];
     if(e.kind==="tool"){
@@ -264,24 +273,65 @@ function mergeParts(prior,items){
     return {...p,text:base.text+p.text};
   });
 }
-function displayReviewer(value){
-  const mode=({user:"user",auto_review:"auto_review",guardian_subagent:"auto_review"})[value];
-  const menu=$("reviewer");
-  menu.dataset.active=mode||"";
-  menu.options[0].text=mode?"引擎 · "+(mode==="user"?"由我审批":"Approve for me"):"沿用引擎设置";
-  if(mobile)phone.indicate();
+// Native observations describe the session. Only a deliberate selection becomes a write option.
+let liveSettings=null, catalogModel="";
+function sessionSettings(){
+  const saved=snapshot?.engine_settings||{}, configured=snapshot?.settings||{};
+  const native=liveSettings||saved;
+  const model=native.model||snapshot?.current_model||snapshot?.last_model||configured.model||catalogModel;
+  const sameModel=!model||model===configured.model;
+  const effort=native.effort||(sameModel&&configured.effort)||"";
+  const fallback=modelOptions.find(m=>m.id===model)?.default_effort;
+  const strength=effort||(fallback?"默认 "+fallback:"");
+  const modelText=[model,strength].filter(Boolean).join(" · ");
+  const who=native.reviewer||configured.reviewer;
+  const reviewer=who==="user"?"user":["auto_review","guardian_subagent"].includes(who)?"auto_review":"";
+  const policy=({"on-request":"按需请求","on-failure":"失败时询问",untrusted:"非可信操作时询问",never:"不发起审批"})[native.approval_policy];
+  const reviewText=[reviewer==="user"?"由我审批":reviewer?"Approve for me":"",policy].filter(Boolean).join(" · ");
+  const permission=({default:"默认权限",auto:"自动模式",plan:"计划模式",acceptEdits:"接受编辑",bypassPermissions:"跳过权限检查",dontAsk:"不询问"})[native.permission_mode];
+  return {modelText,reviewText,reviewer,permission,strength};
+}
+function showSettings(){
+  const {modelText,reviewText,reviewer,permission}=sessionSettings();
+  const menu=$("reviewer"),model=$("model"),facts=$("sessionFacts");
+  const unknown=current?.state==="history"?"未记录":"未确认";
+  const label=reviewer?reviewText:["审批人"+unknown,reviewText].filter(Boolean).join(" · ");
+  menu.dataset.active=reviewer;
+  if(menu.options[0].text!==label)menu.options[0].text=label;
+  const option=modelText||"模型"+unknown;
+  if(model.options.length&&model.options[0].text!==option)model.options[0].text=option;
+  const parts=[];
+  if($("modelWrap").hidden&&modelText)parts.push(modelText);
+  if(mobile||menu.hidden){
+    const override=menu.selectedOptions[0];
+    if(menu.value&&mobile&&!menu.hidden)parts.push(override.text);
+    else if(reviewText)parts.push(reviewText);
+  }
+  if(permission)parts.push(permission);
+  const text=parts.join(" · ");
+  if(facts.textContent!==text)facts.textContent=text;
+  facts.hidden=!text;
+}
+function liveOptions(frame){
+  const next=frame?.model||frame?.reviewer?
+    {model:frame.model,reviewer:frame.reviewer,effort:frame.effort,approval_policy:frame.approval_policy}:null;
+  if(json(next)===json(liveSettings))return;
+  liveSettings=next;controls();
+}
+function projectFiles(){
+  return catalog?.files&&!current?.external&&current?.same_project!==false;
 }
 async function stream(session,id){
   let since,parts=[];
   while(id===version){
-    if(!has("stream")&&streamReady){displayReviewer();streamReady=false;since=undefined;parts=[];renderFlow([]);}
+    if(!has("stream")&&streamReady){liveOptions(null);streamReady=false;since=undefined;parts=[];renderFlow([]);}
     if(document.hidden||!has("stream")){await delay(900);continue;}
     try{
       const frame=await rpc("stream",{session,since});
       if(id!==version)return;
       if(frame.parts){
         streamReady=true;
-        displayReviewer(frame.reviewer);
+        liveOptions(frame);
         parts=mergeParts(parts,frame.parts);renderFlow(parts);
       }
       since=frame.cursor;
@@ -289,7 +339,7 @@ async function stream(session,id){
     }catch{
       if(id!==version)return;
       since=undefined;parts=[];streamReady=false;
-      renderFlow([]);displayReviewer();
+      renderFlow([]);liveOptions(null);
       await delay(1600);
     }
   }
@@ -308,27 +358,39 @@ function confirmReviewer(choice){
     button("下一轮使用","primary wide",()=>{
       const menu=$("reviewer");
       if(id!==version||menu.disabled||menu.hidden||!has("reviewer"))throw Error("STALE_BINDING");
-      menu.value=choice;if(mobile)phone.indicate();dismiss();
+      menu.value=choice;controls();dismiss();
     }));
 }
 function controls(){
   $("commands").hidden=!current||current.state==="history";
-  if(current?.state==="history"){$("pair").disabled=true;status("历史记录","off");return;}
-  $("pair").disabled=!current||!online||about?.network==="off"||current.state==="offline";
+  const history=current?.state==="history";
+  $("pair").disabled=!online||!about||about.network==="off";
+  $("pair").title=!online?"电脑服务暂不可用":about?.network==="off"?"电脑服务未开启网络连接":
+    !current||history||current.state==="offline"?"配对工作区，无需启动任务":"配对当前会话";
+  $("draftError").hidden=true;
+  $("showSessions").hidden=!!current||(!mobile&&innerWidth>760)||!catalog?.workspace;
   if(!current){status(online?"已连接":"离线",online?"":"off");return;}
   const active=!!snapshot?.active_turn;
+  const issue=history?resumeIssue(current,snapshot):"";
   const ready=online&&!!snapshot&&current.state!=="offline";
   const lock=busy.has(current.session);
   $("reviewer").hidden=!has("reviewer")||active;
-  $("reviewer").disabled=!ready||lock;
+  $("reviewer").disabled=!ready||lock||!!issue;
   $("observe").hidden=!has("observe");
   $("observe").disabled=!ready;
-  $("attach").hidden=!has("upload")&&!catalog?.files;
+  $("attach").hidden=(!has("upload")&&!projectFiles())||!!issue;
   $("attach").disabled=lock||!ready;
-  const sendable=has("send")||has("send_peer")||(active&&has("steer"));
+  const sendable=history?!issue:has("send")||has("send_peer")||(active&&has("steer"));
   status(!ready?(online?"同步中":"离线"):active?"处理中":"已连接",!ready?"off":active?"busy":"");
   $("text").disabled=!ready||!sendable;
   $("text").placeholder=!ready?"等待连接…":!sendable?(active?"当前轮次正在运行":"此会话为只读"):active&&has("steer")?"追加到当前轮次…":has("send_peer")?"发送协作消息…":"发送消息…";
+  if(history){
+    status(!online?"离线":!snapshot?"检查中":issue?"仅查看":"历史会话",issue?"off":"");
+    $("text").disabled=!ready||!!issue||lock;
+    $("text").placeholder=!snapshot?"正在检查原会话…":issue?"暂时无法发送":lock?"正在连接原会话…":"继续对话…";
+    const message=issue||attempts.get(current.session)?.problem;
+    $("draftError").hidden=!snapshot||!message;$("draftError").textContent=message||"";
+  }
   $("send").disabled=!ready||lock||!sendable||(!selected.length&&!$("text").value.trim());
   $("redirect").hidden=!(active&&has("redirect"));$("redirect").disabled=$("send").disabled;
   $("send").hidden=active&&has("interrupt")&&!sendable;
@@ -338,6 +400,7 @@ function controls(){
   if(snapshot?.pending?.length)status("待处理","busy");
   else if(ready&&(has("detach")||has("receiving")))status(active?"处理中 · 已订阅":"已订阅","busy");
   $("hint").textContent=has("send_peer")?(active?"发送将排队":"协作消息"):(active&&has("steer")?"追加指令":snapshot?.last_model||"");
+  showSettings();
   if(mobile)phone.controls(ready,active,lock,sendable);
   receipt();
 }
@@ -361,16 +424,16 @@ function select(row){
     }
   }
   const id=++version;
-  if(current?.state!=="history"&&current)drafts.set(current.session,$("text").value);
+  if(current)drafts.set(current.session,$("text").value);
   current=row;snapshot=null;modelOptions=[];$("effort").replaceChildren();
-  streamReady=false;resetFiles();renderFlow([]);$("reviewer").value="";displayReviewer();
+  streamReady=false;resetFiles();renderFlow([]);$("reviewer").value="";liveSettings=null;catalogModel="";
   decisions([]);$("archiveBar").hidden=true;
   $("text").value=drafts.get(row?.session)||"";
   $("messages").replaceChildren();$("latest").hidden=true;$("model").replaceChildren(new Option("默认模型",""));
   $("footer").hidden=$("scroll").hidden=!row;
   $("empty").hidden=!!row;
-  $("emptyTitle").textContent=mobile&&!catalog?.workspace?"会话已结束":"等待会话接入";
-  $("emptyBody").textContent=mobile&&!catalog?.workspace?"回到电脑重新选择一个会话，生成新的配对码。":"在当前项目中启动 Codex 或 Claude Code，正在运行的会话会自动出现在这里。";
+  $("emptyTitle").textContent=mobile&&!catalog?.workspace?"会话已结束":"继续对话，或开始新任务";
+  $("emptyBody").textContent=mobile&&!catalog?.workspace?"回到电脑重新选择一个会话，生成新的配对码。":"从会话列表选择历史记录，发送下一条消息时会自动连接原任务。";
   banner("");header();renderList();controls();
   if(row&&row.state!=="history"){watch(row.session,id);models(row.session,id);if(row.engine==="codex")stream(row.session,id);}
 }
@@ -379,9 +442,9 @@ async function models(session,id){
   try{
     const list=await rpc("models",{session});
     if(id!==version)return;
-    modelOptions=list.options||[];
+    catalogModel=list.current||"";modelOptions=list.options||[];
     const options=list.models.map(m=>new Option(m,m));
-    $("model").replaceChildren(new Option(list.current?"当前 · "+(snapshot?.current_model||list.current):"默认模型",""),...options);
+    $("model").replaceChildren(new Option("",""),...options);
     controls();
   }catch{/* The engine may not expose a catalog while busy. */}
 }
@@ -395,7 +458,6 @@ async function watch(session,id){
       if(data.snapshot){
         const changed=!!snapshot?.active_turn!==!!data.snapshot.active_turn;
         snapshot=data.snapshot;since=data.cursor;
-        if(snapshot.current_model&&$("model").options.length)$("model").options[0].text="当前 · "+snapshot.current_model;
         draw(snapshot);
         if(changed)refresh();
       }
@@ -440,14 +502,16 @@ async function refresh(){
     document.title=(waiting?"("+waiting+") ":"")+"Agent Bridge";
     if(current?.state==="history"){
       if(mobile&&!list.length&&!(await loadCatalog()).workspace){dismiss();select(null);return;}
+      if(snapshot&&current?.state==="history")historyOptions(current,snapshot);
       renderList();controls();return;
     }
     if(!next && (current||list.length)) select(current?null:list[0]);
     else if(next){
       const load=!has("models")&&next.actions.includes("models");
+      if(current.title)next.title=current.title;
       current=next;if(load)models(current.session,version);
     }else if(!list.length&&$("empty").hidden)select(null);
-    if(lastList!==json(list)){renderList();lastList=json(list);}
+    if(lastList!==json(list)){renderList();lastList=json(list);sidebar?.redraw();}
     if(!current)banner("");
     controls();
   }catch(e){
@@ -456,10 +520,11 @@ async function refresh(){
     online=false;controls();banner(failure(e)+"，正在重试…");
   }finally{refreshing=false;}
 }
-$("filter").oninput=renderList;$("refresh").onclick=refresh;
+$("filter").oninput=()=>{renderList();sidebar?.search();};
+$("refresh").onclick=()=>{refresh();sidebar?.load();};
 $("new").onclick=$("create").onclick=()=>taskDialog();
 $("defaults").onclick=()=>taskDialog(true);
-$("library").onclick=()=>library();
+$("showSessions").onclick=workspaceMenu;
 $("switcher").onclick=workspaceMenu;
 $("commands").onclick=commandMenu;
 $("model").onchange=()=>{
@@ -519,7 +584,7 @@ $("attach").onclick=()=>{
   if(has("upload"))items.push(button("添加图片或文件","border wide",()=>{
     dismiss();pickerVersion=version;$("picker").click();
   }),el("p","支持常用图片和 UTF-8 文本。单个文本不超过 256 KiB，最多 4 个附件，共 8 MiB。发送后内容会交给当前模型。"));
-  if(catalog?.files)items.push(button("浏览项目文件","border wide",()=>browse()));
+  if(projectFiles())items.push(button("浏览项目文件","border wide",()=>browse()));
   modal("添加到对话",...items);
 };
 async function upload(session,file,guard){
@@ -571,7 +636,9 @@ async function browse(folder=""){
 async function submit(op){
   if(!current||busy.has(current.session)||!online||!snapshot)return;
   if(mobile&&phone.recording()&&op!=="interrupt")return;
-  const session=current.session, turn=snapshot.active_turn;
+  const source=current;
+  let session=source.session;
+  const turn=snapshot.active_turn;
   const text=$("text").value;
   if(op!=="interrupt"&&((!text.trim()&&!selected.length)||new TextEncoder().encode(text).length>32768)){
     banner("请输入消息，长度不超过 32 KiB。");return;
@@ -587,6 +654,7 @@ async function submit(op){
   if(op==="send"&&/^\/[a-z][a-z0-9_-]*(?:\s|$)/i.test(text.trim())){
     banner("当前会话未开放这条命令。打开会话操作查看可用命令。");return;
   }
+  if(source.state==="history"&&resumeIssue(source,snapshot))return;
   const files=op!=="interrupt"?selected.slice():[];
   const guard=version;
   const r={id:nonce(),message:"正在提交…"};
@@ -597,6 +665,30 @@ async function submit(op){
   if(op==="send"&&has("reviewer")&&$("reviewer").value)args.reviewer=$("reviewer").value;
   if(args.model&&!$("effort").hidden&&$("effort").value)args.effort=$("effort").value;
   busy.add(session);attempts.set(session,r);controls();
+  let linked=null;
+  if(source.state==="history"){
+    r.message="正在确认原会话…";receipt();
+    try{
+      const row=await rpc("create",{resume:source.session,id:nonce()});
+      if(guard!==version)return;
+      if(!row.session)throw Error(row.detail==="NO_HISTORY"?"找不到原会话，请刷新列表":row.detail||"STALE_BINDING");
+      if(!row.actions.some(a=>a==="send"||a==="send_peer"))throw Error(row.state==="active"?"BUSY":"READ_ONLY");
+      if(busy.has(row.session))throw Error("BUSY");
+      if(files.length&&!row.actions.includes("upload"))throw Error("BAD_ATTACHMENT");
+      if(args.model&&!row.actions.includes("send_with_model"))throw Error("BAD_MODEL");
+      if(args.reviewer&&!row.actions.includes("reviewer"))throw Error("DENIED");
+      session=args.session=row.session;linked=row;
+      busy.add(session);attempts.set(session,r);
+    }catch(e){
+      if(version===guard){
+        r.problem=failure(e)+" · 未发送，草稿已保留";r.message="";
+        $("draftError").textContent=r.problem;$("draftError").hidden=false;
+      }
+      return;
+    }finally{
+      if(!linked){busy.delete(source.session);if(version===guard)controls();}
+    }
+  }
   if(files.length){
     try{
       args.attachments=[];
@@ -608,12 +700,21 @@ async function submit(op){
       if(version!==guard)throw Error("会话已切换，消息未发送");
     }catch(e){
       r.message=failure(e)+" · 消息未发送";
-      busy.delete(session);controls();return;
+      busy.delete(session);busy.delete(source.session);controls();return;
     }
   }
   try{
+    if(guard!==version)return;
     const res=await rpc(op,args);record(r,res);
-    if(op!=="interrupt"&&res.state!=="rejected"){
+    if(linked&&res.state==="rejected")r.problem=r.message+" · 草稿已保留";
+    if(linked&&["submitted","accepted","recorded"].includes(res.state)){
+      if(guard===version){
+        $("text").value="";select({...linked,title:source.title});resize();
+      }
+      if(drafts.get(source.session)===text)drafts.delete(source.session);
+      sidebar?.load();
+    }
+    if(op!=="interrupt"&&!linked&&res.state!=="rejected"){
       if(version===guard&&files.length)resetFiles();
       if(current?.session===session&&args.reviewer)$("reviewer").value="";
       if(current?.session===session&&args.model===$("model").value){$("model").value="";$("model").onchange();}
@@ -621,7 +722,7 @@ async function submit(op){
       if(drafts.get(session)===text)drafts.delete(session);
     }
   }catch(e){r.message=failure(e)+" · 请先核对";r.check=true;}
-  finally{busy.delete(session);controls();refresh();}
+  finally{busy.delete(session);busy.delete(source.session);controls();refresh();}
 }
 $("send").onclick=()=>submit(snapshot?.active_turn&&has("steer")?"steer":"send");
 $("stop").onclick=()=>submit("interrupt");
@@ -638,12 +739,12 @@ async function devices(show=false){
     if(!show)return;
     const lines=list.map(r=>{
       const row=el("div",null,"row");
-      const info=el("div");info.append(el("b","手机 · "+r.peer.slice(0,8)),el("p","#"+short(r.session)+" · "+(r.interrupt?"读写及中断":r.write?"可读写":"只读")),el("p",r.persistent?"持续授权 · 直到撤销":new Date(r.expires*1000).toLocaleString()+" 到期"));
+      const info=el("div");info.append(el("b","手机 · "+r.peer.slice(0,8)),el("p",(r.session?"#"+short(r.session):"工作区")+" · "+(r.interrupt?"读写及中断":r.write?"可读写":"只读")),el("p",r.persistent?"持续授权 · 直到撤销":new Date(r.expires*1000).toLocaleString()+" 到期"));
       row.append(info,button("权限","quiet",()=>editScope(r)),button("撤销","border danger",async()=>{
         await rpc("revoke",{peer:r.peer});await devices(true);
       }));return row;
     });
-    modal("已配对设备",...(lines.length?lines:[el("p","暂无已授权的设备。选中一个会话后，点击右上角的「配对手机」。")]));
+    modal("已配对设备",...(lines.length?lines:[el("p","暂无已授权的设备。点击右上角的「配对手机」即可开始。")]));
   }catch(e){banner(failure(e));}
 }
 $("devices").onclick=()=>devices(true);
@@ -656,22 +757,31 @@ function confirmDevice(q,peer,code){
   const warning=el("p","持续授权会在服务重启后保留，丢失手机请立即在「已配对设备」撤销。","problem");
   warning.hidden=true;ttl.id="duration";ttl.onchange=()=>warning.hidden=ttl.value!=="persistent";
   function item(name,field){const l=el("label",name,"row");l.append(field);return l;}
+  const workspaceOnly=!q.session;
+  const confirm=button("确认连接","primary wide",async()=>{
+    if(workspaceOnly&&!workspace.checked)throw Error("BAD_GRANT");
+    await rpc("pair_confirm",{token:q.token,session:q.session,peer,workspace:workspace.checked,files:files.checked,decide:decide.checked,write:write.checked,interrupt:interrupt.checked,persistent:ttl.value==="persistent",seconds:ttl.value==="persistent"?3600:Number(ttl.value)});
+    ticket=null;devices();modal("手机已连接",el("p",workspace.checked?"已授权工作区和所有项目历史。":"此设备只能访问 "+q.label+"。你可以在「已配对设备」随时撤销。"),button("完成","primary wide",dismiss));
+  });
+  if(workspaceOnly){
+    confirm.disabled=true;
+    workspace.addEventListener("change",()=>confirm.disabled=!workspace.checked);
+  }
   modal("确认是你的手机",el("p","核对手机上的六位数字。仅当两端一致时确认。"),
-    el("div",code,"digits"),el("p",q.label+" · #"+short(q.session)),
-    item("允许发送消息",write),item("允许停止或改方向",interrupt),item("工作区和所有项目历史",workspace),item("允许查看当前项目文件",files),item("允许审批和回答问题",decide),item("授权时长",ttl),warning,
+    el("div",code,"digits"),el("p",q.label),
+    item("允许发送消息",write),item("允许停止或改方向",interrupt),item(workspaceOnly?"授权工作区和所有项目历史（必选）":"工作区和所有项目历史",workspace),item("允许查看当前项目文件",files),item("允许审批和回答问题",decide),item("授权时长",ttl),warning,
     el("p","默认只读。发送可调用本机工具。开启工作区后可读原始工具记录，写权限也将用于当前项目的全部会话、创建和设置。"),
-    button("确认连接","primary wide",async()=>{
-      await rpc("pair_confirm",{token:q.token,session:q.session,peer,workspace:workspace.checked,files:files.checked,decide:decide.checked,write:write.checked,interrupt:interrupt.checked,persistent:ttl.value==="persistent",seconds:ttl.value==="persistent"?3600:Number(ttl.value)});
-      ticket=null;devices();modal("手机已连接",el("p",workspace.checked?"已授权工作区和所有项目历史。":"此设备只能访问 "+q.label+" · #"+short(q.session)+"。你可以在「已配对设备」随时撤销。"),button("完成","primary wide",dismiss));
-    }));
+    confirm);
 }
 $("pair").onclick=async()=>{
-  const session=current.session,label=names[current.engine];
-  modal("配对手机",el("p","正在生成一次性二维码…"));
+  const session=current&&!["offline","history"].includes(current.state)?current.session:undefined;
+  const label=session?names[current.engine]+" · #"+short(session)+(current.external?" · "+current.project:""):"工作区 · "+about.project+" · 所有项目历史";
+  const loading=el("p","正在生成一次性二维码…");
+  modal("配对手机",loading);
   let q;
   try{
-    q={...await rpc("pair_start",{session}),session,label};
-    if(!$("modal").open){rpc("pair_cancel",{token:q.token}).catch(()=>{});return;}
+    q={...await rpc("pair_start",session?{session}:{workspace:true}),session,label};
+    if(!loading.isConnected||!$("modal").open){rpc("pair_cancel",{token:q.token}).catch(()=>{});return;}
     ticket=q;
     const canvas=el("canvas"),n=q.size+8;
     canvas.width=canvas.height=n*5;
@@ -680,7 +790,7 @@ $("pair").onclick=async()=>{
     const info=el("p",null,"center");
     const copy=button("复制配对信息","quiet wide",async()=>{await navigator.clipboard.writeText(json(q.ticket));copy.textContent="已复制，请勿转发";});
     canvas.style.width="min(100%,"+n*Math.max(3,Math.floor(334/n))+"px)";
-    modal("配对手机",el("p",label+" · #"+short(session)+" · "+(about.network==="forward"?"自有服务器转发 · 可跨网络":q.ticket.relay?"允许公共中继":"直连 · 请连接同一局域网")),
+    modal("配对手机",el("p",label+" · "+(about.network==="forward"?"自有服务器转发 · 可跨网络":q.ticket.relay?"允许公共中继":"直连 · 请连接同一局域网")),
       canvas,el("p","用手机 Agent Bridge 的「扫码配对」扫描。识别失败时可粘贴下方配对信息。","center"),info,copy);
     const end=Date.now()+q.ttl*1000;
     while(ticket===q){
@@ -704,7 +814,7 @@ function landing(error=""){
   $("text").value="";$("messages").replaceChildren();$("roster").replaceChildren();
   $("shell").hidden=true;$("welcome").hidden=false;$("digits").hidden=true;
   $("welcomeTitle").textContent="连接你的电脑";
-  $("welcomeText").textContent="在电脑端选中一个会话，点击「配对手机」，然后扫描屏幕上的二维码。";
+  $("welcomeText").textContent="在电脑上点击「配对手机」，扫描二维码。没有运行中的会话也可以配对工作区。";
   $("scan").hidden=false;$("paste").textContent="粘贴配对信息";$("welcomeError").textContent=error;
 }
 let noticeSession;
@@ -718,6 +828,9 @@ window.bridgeNotice=async()=>{
 function enter(){
   $("welcome").hidden=true;$("shell").hidden=false;
   $("create").hidden=mobile;$("disconnect").hidden=!mobile;$("pair").hidden=mobile;
+  if(!mobile){
+    sidebar=historyPanel($("filter"));$("recent").replaceChildren(sidebar.root);sidebar.load();
+  }
   refresh();loadCatalog().catch(()=>{});window.bridgeNotice();
 }
 async function connect(raw){
@@ -795,9 +908,12 @@ async function boot(){
 async function loadCatalog(){
   const id=cycle, data=await rpc("catalog");
   if(id!==cycle)throw Error("DENIED");
-  catalog=data;controls();
+  catalog=data;
+  if(current?.state==="history"&&snapshot)historyOptions(current,snapshot);
+  controls();
   $("create").hidden=!(data.workspace&&data.write);
-  if(mobile&&!current&&data.workspace){$("emptyTitle").textContent="开始一个任务";$("emptyBody").textContent="从左上角查看历史，或在此项目新建任务。";}
+  $("showSessions").hidden=!!current||(!mobile&&innerWidth>760)||!data.workspace;
+  if(mobile&&!current&&data.workspace){$("emptyTitle").textContent="继续对话";$("emptyBody").textContent="选择历史会话，或在当前项目新建任务。";}
   return data;
 }
 function check(id, enabled=false){
@@ -814,7 +930,7 @@ function fileGrant(space,enabled=false){
 }
 function editScope(r){
   const space=check("scopeWorkspace",r.workspace),files=fileGrant(space,r.files), decide=check("scopeDecide",r.decide);
-  decide.disabled=!r.write;
+  decide.disabled=!r.write;space.disabled=!r.session;
   modal("设备权限",el("p","手机 · "+r.peer.slice(0,8)),
     field("工作区和所有项目历史",space),field("允许查看当前项目文件",files),
     el("p","可读本机所有项目的历史和原始工具记录，可能包含敏感数据。可写设备还可以在当前项目创建任务、操作其他会话和修改默认设置。"),
@@ -825,8 +941,9 @@ function editScope(r){
     }));
 }
 function efforts(select,options,model,preferred=""){
-  const values=options.find(o=>o.id===model)?.efforts||[];
-  select.replaceChildren(new Option("默认强度",""),...values.map(v=>new Option(v,v)));
+  const row=options.find(o=>o.id===model),values=row?.efforts||[];
+  const label=row?.default_effort?"默认 "+row.default_effort:"默认强度";
+  select.replaceChildren(new Option(label,""),...values.map(v=>new Option(v,v)));
   if(values.includes(preferred))select.value=preferred;
   select.disabled=values.length===0;
 }
@@ -886,58 +1003,146 @@ async function workspaceMenu(){
     if(data.workspace){
       top.textContent=data.project;
       if(data.write)buttons.push(button("新建任务","primary wide",()=>taskDialog()));
-      if(data.files)buttons.push(button("浏览项目文件","border wide",()=>browse()));
-      buttons.push(button("浏览所有项目历史","border wide",library));
+      if(projectFiles())buttons.push(button("浏览项目文件","border wide",()=>browse()));
+
       if(data.write)buttons.push(button("默认设置","quiet wide",()=>taskDialog(true)));
     }else top.textContent="仅限已配对会话。可在电脑的「已配对设备」中开启工作区。";
-    $("dialogBody").replaceChildren(top,...buttons,el("p","当前会话 · "+roster.length),
+    $("dialogBody").replaceChildren(top,...buttons,el("p","运行中 · "+roster.length),
       ...roster.map(r=>button((r.pending_count?"待处理 · ":"")+names[r.engine]+" · "+(previews.get(r.session)||short(r.session)),"entry",()=>{dismiss();select(r);})));
+    if(data.workspace){
+      const panel=historyPanel();$("dialogBody").append(panel.root);await panel.load();
+    }
   }catch(err){top.textContent=failure(err);}
 }
-async function library(){
-  const project=el("select"),q=el("input"),result=el("div",null,"results"),total=el("p"),search=el("div",null,"filters");
-  project.id="projectFilter";q.placeholder="搜索标题、引擎或目录";q.id="query";q.type="search";
-  project.add(new Option("所有项目",""));
-  let sequence=0, debounce;
-  async function load(offset=0){
-    const seq=++sequence;
-    try{
-      const page=await rpc("library",{project:project.value,query:q.value,offset});
-      if(seq!==sequence||!result.isConnected)return;
-      if(project.length===1)for(const path of page.projects)project.add(new Option(path,path));
-      total.textContent=page.total+" 条会话 · 按最近更新排序";
-      if(!offset)result.replaceChildren();
-      result.querySelector(".more")?.remove();
-      for(const r of page.items){
-        const open=button("","entry log",async()=>{await archive(r);});
-        const content=el("div");content.append(el("b",r.title),el("small",r.project),el("small",names[r.engine]+" · "+new Date(r.updated).toLocaleString()));
-        open.append(badge(r.engine),content);result.append(open);
-      }
-      if(page.next!=null)result.append(button("更多会话","more quiet wide",()=>load(page.next)));
-    }catch(err){total.textContent=failure(err);}
+// One account index for the desktop rail and the phone drawer. Server sorts before pagination.
+function historyPanel(search){
+  const compact=!!search, root=el("section",null,"historyPanel"),filters=el("div",null,"historyFilters");
+  const q=search||el("input"),project=el("select"),sort=el("select"),list=el("div",null,"results");
+  const count=el("span","…"),caption=el("div","历史会话","caption");
+  caption.append(count);
+  if(!compact){
+    q.type="search";q.placeholder="搜索会话或项目";q.maxLength=256;
+    q.setAttribute("aria-label","搜索历史");root.append(q);
   }
-  q.oninput=()=>{clearTimeout(debounce);debounce=setTimeout(()=>load(),220);};
-  project.onchange=()=>load();
-  search.append(q,project);modal("历史会话",search,total,result);
-  await load();
+  project.id=compact?"sideProject":"projectFilter";sort.id=compact?"sideOrder":"historyOrder";
+  project.setAttribute("aria-label","按项目筛选");sort.setAttribute("aria-label","会话排序");
+  project.add(new Option("所有项目",""));
+  for(const [value,name] of [["recent","最近更新"],["oldest","最早更新"],["title","标题"],["project","项目"]])sort.add(new Option(name,value));
+  filters.append(project,sort);root.append(caption,filters,list);
+  let seq=0,timer,rows=[],next=null;
+  const highlight=()=>{
+    for(const b of list.querySelectorAll(".log"))b.classList.toggle("selected",b.dataset.session===current?.session);
+  };
+  function group(r){
+    if(sort.value==="project")return r.project;
+    if(sort.value==="title")return "";
+    const now=new Date(),then=new Date(r.updated);
+    const days=(Date.UTC(now.getFullYear(),now.getMonth(),now.getDate())-Date.UTC(then.getFullYear(),then.getMonth(),then.getDate()))/86400000;
+    return days<=0?"今天":days===1?"昨天":days<7?"过去 7 天":days<30?"过去 30 天":then.getFullYear()+" 年 "+(then.getMonth()+1)+" 月";
+  }
+  function drawRows(){
+    const nodes=[],live=new Map(roster.filter(r=>r.thread_ref).map(r=>[r.thread_ref,r]));
+    for(const row of rows){
+      const item=live.get(row.thread_ref);
+      if(item&&!previews.has(item.session))previews.set(item.session,row.title);
+    }
+    if(compact)renderList();
+    let previous="";
+    for(const r of rows){
+      if(compact&&r.session!==current?.session&&live.has(r.thread_ref)&&!q.value&&!project.value)continue;
+      const label=group(r);
+      if(label&&label!==previous)nodes.push(el("div",label,"period"));
+      previous=label;
+      const open=button("","entry log",()=>archive(r)),body=el("div");
+      open.dataset.session=r.session;open.title=r.title+" · "+r.project;
+      const folder=r.project.split("/").filter(Boolean).pop()||r.project;
+      body.append(el("b",r.title),el("small",folder+" · "+new Date(r.updated).toLocaleDateString("zh-CN",{month:"short",day:"numeric"})));
+      open.append(badge(r.engine),body);nodes.push(open);
+    }
+    if(next!=null)nodes.push(button("加载更多","more quiet wide",()=>load(next)));
+    if(!nodes.length)nodes.push(el("p",rows.length?"已在运行中显示":q.value||project.value?"没有匹配的会话":"尚无历史会话"));
+    list.replaceChildren(...nodes);highlight();
+  }
+  async function load(offset=0){
+    const generation=++seq;
+    if(!rows.length)list.replaceChildren(el("p","正在读取历史…"));
+    try{
+      const page=await rpc("library",{project:project.value,query:q.value.trim(),sort:sort.value,offset});
+      if(seq!==generation||!root.isConnected)return;
+      if(!offset){
+        const value=project.value;
+        project.replaceChildren(new Option("所有项目",""),...page.projects.map(path=>new Option(path,path)));
+        project.value=value;
+      }
+      rows=offset?rows.concat(page.items):page.items;next=page.next;
+      count.textContent=page.total;drawRows();
+    }catch(err){
+      if(seq!==generation||!root.isConnected)return;
+      count.textContent="";list.replaceChildren(el("p",failure(err)),button("重试","quiet",()=>load()));
+    }
+  }
+  function searchChanged(){
+    seq++;clearTimeout(timer);timer=setTimeout(()=>load(),220);
+  }
+  if(!compact)q.oninput=searchChanged;
+  sort.onchange=project.onchange=()=>{clearTimeout(timer);load();};
+  return {root,load,highlight,search:searchChanged,redraw:drawRows};
 }
+function library(){
+  const panel=historyPanel();modal("会话",panel.root);return panel.load();
+}
+function resumeIssue(row,page){
+  if(!page)return "正在检查原会话…";
+  if(page.resume_error==="NO_HISTORY")return "找不到原会话，请刷新列表。";
+  if(page.resume_error)return errors[page.resume_error]||"无法读取原会话，请重试。";
+  if(!row.can_resume)return "没有可用的原会话标识，只能查看。";
+  if(mobile&&!catalog?.write)return "当前设备仅可查看，请在电脑上授予发送权限。";
+  if(mobile&&!row.same_project)return "此任务属于其他项目。请先在电脑继续原任务，再单独配对该会话。";
+  const live=roster.find(item=>row.thread_ref&&item.thread_ref===row.thread_ref);
+  if(live?.state==="active"&&!live.actions.includes("send_peer"))return "原会话正在运行，请等待本轮结束或在运行中列表追加指令。";
+  if(live&&!live.actions.some(a=>["send","send_peer","steer"].includes(a)))return "当前终端仅支持读取。";
+  return "";
+}
+let reading=0;
 async function archive(row,before){
-  const id=version;
-  try{
-    const page=await rpc("transcript",{session:row.session,before});
-    if(id!==version)return;
-    if(current?.state!=="history")previous=current?.session;
-    if($("modal").open)dismiss();
-    select(row);snapshot={...page,pageEnd:before};
-    $("footer").hidden=true;$("archiveBar").hidden=false;
-    const back=button("返回会话","quiet",()=>select(roster.find(r=>r.session===previous)||roster[0]||null));
-    const actions=[back,button("历史列表","border",library)];
-    if(before!=null)actions.push(button("最新","quiet",()=>archive(row)));
-    if(row.can_fork&&catalog?.write)actions.push(button("新建分支","primary",()=>taskDialog(false,row)));
-    $("archiveBar").replaceChildren(...actions);draw(snapshot);end();
-  }catch(err){if($("modal").open)$("dialogError").textContent=failure(err);else banner(failure(err));}
+  if(current?.state!=="history")previous=current?.session;
+  if($("modal").open)dismiss();
+  select({...row,actions:["transcript"]});
+  const generation=++reading,id=version;
+  let page;
+  try{page=await rpc("transcript",{session:row.session,before});}
+  catch(err){
+    if(mobile&&err.message==="DENIED"){if(id===version){dismiss();select(null);refresh();}return;}
+    page={events:[],resume_error:err.message||"UNAVAILABLE"};
+  }
+  if(id!==version||generation!==reading)return;
+  snapshot={...page,pageEnd:before};
+  historyOptions(row,page);
+  $("archiveBar").hidden=false;
+  const back=button("返回会话","quiet",()=>select(roster.find(r=>r.session===previous)||roster[0]||null));
+  const location=button(row.project,"quiet logProject",()=>modal("原工作目录",el("p",row.project)));
+  location.title=row.project;
+  const actions=[location,back];
+  if(before!=null)actions.push(button("最新","quiet",()=>archive(row)));
+  if(row.can_fork&&catalog?.write&&!page.resume_error)actions.push(button("新建分支","quiet",()=>taskDialog(false,row)));
+  $("archiveBar").replaceChildren(...actions);draw(snapshot);resize();end();
 }
-
+function historyOptions(row,page){
+  const caps=["transcript"];
+  if(!resumeIssue(row,page)&&row.engine==="codex"){
+    caps.push("upload");
+    if(!mobile||catalog?.decide)caps.push("reviewer");
+  }
+  current.actions=caps;
+  const opts=catalog?.harnesses?.[row.engine]||[];
+  const matching=roster.find(r=>r.thread_ref&&r.thread_ref===row.thread_ref);
+  if(!resumeIssue(row,page)&&opts.length&&(!matching||matching.actions.includes("send_with_model"))){
+    current.actions.push("send_with_model");
+    if(modelOptions===opts||json(modelOptions)===json(opts))return;
+    modelOptions=opts;
+    $("model").replaceChildren(new Option("",""),...opts.map(m=>new Option(m.id,m.id)));
+  }
+}
 // Keep original records on the host. Expanded cards request pages lazily.
 function toolGroup(group,expanded){
   if(mobile&&group.length<=3){
@@ -1056,7 +1261,7 @@ function commandMenu(chosen,arg=""){
     }));
     return;
   }
-  const status=[names[row.engine],has("receiving")?"正在接收审批 · 由发起端管理":"",snapshot?.current_model||snapshot?.last_model||"引擎默认模型",snapshot?.settings?.effort,snapshot?.stop_reason].filter(Boolean);
+  const status=[names[row.engine],has("receiving")?"正在接收审批 · 由发起端管理":"",sessionSettings().modelText||"模型未确认",sessionSettings().reviewText,sessionSettings().permission,snapshot?.stop_reason].filter(Boolean);
   const buttons=Object.keys(commands).filter(has).map(k=>button(commands[k][0]+"  ·  /"+k,"border wide",()=>commandMenu(k)));
   if(!mobile&&/^(task|agy)-/.test(session)&&row.state!=="active")buttons.push(button("关闭受管会话","quiet wide",async()=>{
     await rpc("close",{session});dismiss();await refresh();

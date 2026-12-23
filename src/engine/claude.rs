@@ -273,6 +273,23 @@ pub(super) fn record(v: &Value, rows: &mut Vec<Value>) {
         }
     }
 }
+// A real response supplies the model and effort together. User messages only supply mode.
+pub(super) fn settings(v: &Value, out: &mut EngineSettings) {
+    if v["isSidechain"] == true {
+        return;
+    }
+    if v["type"] == "assistant"
+        && let Some(model) = setting(&v["message"]["model"])
+    {
+        out.model = Some(model);
+        out.effort = setting(&v["perTurnEffort"]).or_else(|| setting(&v["effort"]));
+    }
+    if v["type"] == "user"
+        && let Some(mode) = setting(&v["permissionMode"])
+    {
+        out.permission_mode = Some(mode);
+    }
+}
 fn read_history(dir: &Path, sid: &str, busy: Option<String>) -> Result<Value> {
     ensure!(!dir.is_symlink(), "UNSAFE_DIR");
     let mut found = None;
@@ -293,7 +310,7 @@ fn read_history(dir: &Path, sid: &str, busy: Option<String>) -> Result<Value> {
     let mut bytes = vec![];
     f.take(4 * 1024 * 1024).read_to_end(&mut bytes)?;
     let mut partial = offset != 0;
-    let mut last_model = None;
+    let mut observed = EngineSettings::default();
     let mut rows = vec![];
     for row in bytes.split_inclusive(|b| *b == b'\n') {
         if !row.ends_with(b"\n") {
@@ -310,17 +327,12 @@ fn read_history(dir: &Path, sid: &str, busy: Option<String>) -> Result<Value> {
         if rows.len() == 128 {
             partial = true
         }
-        if v["type"] == "assistant"
-            && let Some(model) = v["message"]["model"].as_str()
-            && !model.is_empty()
-            && model != "<synthetic>"
-        {
-            last_model = Some(clean(model));
-        }
+        settings(&v, &mut observed);
         record(&v, &mut rows);
     }
     let mut out = snapshot(rows, busy, partial);
-    out["last_model"] = json!(last_model);
+    out["last_model"] = json!(observed.model);
+    out["engine_settings"] = json!(observed);
     Ok(out)
 }
 pub async fn history(cfg: &Config, session: &str) -> Result<Value> {

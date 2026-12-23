@@ -468,7 +468,7 @@ impl Op {
         Ok(())
     }
 }
-fn identifier(s: &str) -> bool {
+pub(crate) fn identifier(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 160
         && s.bytes()
