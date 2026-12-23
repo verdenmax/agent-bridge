@@ -195,6 +195,21 @@ async def screens(b, link):
         await pc.locator("#text").fill("请检查本次变更，确认测试结果。")
         await pc.locator("#send").click()
         await pc.get_by_text("used a",exact=True).wait_for()
+        # Global pairing must ignore the selected live session and still require an owner decision.
+        await pc.locator("#settings").click()
+        await pc.locator("#pairComputer").click()
+        await expect(pc.locator("#dialogBody")).to_contain_text("整台电脑 · 所有项目与历史")
+        guest = Phone()
+        invitation=json.loads(zxingcpp.read_barcode(Image.open(io.BytesIO(await pc.locator("canvas").screenshot()))).text)
+        secret=invitation.pop("token")
+        guest.target=invitation
+        verify=await guest.call("pair_claim",token=secret)
+        await expect(pc.locator(".digits")).to_have_text(verify["code"])
+        await expect(pc.locator("#pairScope")).to_have_value("*")
+        for check in ["write","decide","canInterrupt","fileGrant"]:
+            await expect(pc.locator("#"+check)).not_to_be_checked()
+        await guest.call("list",error="DENIED")
+        await pc.locator("#close").click()
         await pc.locator("#pair").click()
         qr=await pc.locator("canvas").screenshot()
         barcode=zxingcpp.read_barcode(Image.open(io.BytesIO(qr)))

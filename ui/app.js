@@ -698,14 +698,16 @@ function layout(){
 const resetLayout=mobile?null:layout();
 $("settings").onclick=()=>{
   const defaults=button("新任务默认设置","settingsItem",()=>taskDialog(true));defaults.id="defaults";
+  const computer=button("全局配对手机","settingsItem",()=>startPairing(true));
+  computer.id="pairComputer";computer.disabled=$("pair").disabled;computer.title=$("pair").disabled?$("pair").title:"所有项目与历史，默认只读";
   const devicesButton=button("已配对设备","settingsItem",()=>devices(true));devicesButton.id="devices";
   const refreshButton=button("刷新任务列表","settingsItem",async()=>{await Promise.all([refresh(),sidebar?.load()]);dismiss();});refreshButton.id="refresh";
   const reset=button("恢复默认侧栏宽度","settingsItem",()=>{resetLayout();dismiss();});
-  for(const [b,symbol] of [[defaults,"layers"],[devicesButton,"devices"],[refreshButton,"refresh"],[reset,"menu"]])b.prepend(icon(symbol));
-  modal("设置",defaults,devicesButton,refreshButton,...(innerWidth>760?[reset]:[]),el("p","连接方式 · "+networkMode));
+  for(const [b,symbol] of [[defaults,"layers"],[computer,"scan"],[devicesButton,"devices"],[refreshButton,"refresh"],[reset,"menu"]])b.prepend(icon(symbol));
+  modal("设置",defaults,computer,devicesButton,refreshButton,...(innerWidth>760?[reset]:[]),el("p","连接方式 · "+networkMode));
 };
 function confirmDevice(q,peer,code){
-  const write=el("input"),interrupt=el("input"),workspace=check("workspace"),files=fileGrant(workspace),decide=check("decide");decide.disabled=true;
+  const write=el("input"),interrupt=el("input"),workspace=check("workspace",q.machine),files=fileGrant(workspace),decide=check("decide");decide.disabled=true;
   write.type=interrupt.type="checkbox";interrupt.disabled=true;
   write.id="write";interrupt.id="canInterrupt";
   write.onchange=()=>{decide.disabled=interrupt.disabled=!write.checked;if(!write.checked)decide.checked=interrupt.checked=false;};
@@ -717,7 +719,8 @@ function confirmDevice(q,peer,code){
   const scope=el("select");scope.id="pairScope";
   for(const path of knownProjects(catalog,q.project))scope.add(new Option("项目 · "+path,path));
   scope.add(new Option("整台电脑 · 所有项目与历史","*"));
-  const choose=field("授权范围",scope);choose.hidden=true;
+  if(q.machine)scope.value="*";
+  const choose=field("授权范围",scope);choose.hidden=!workspace.checked;
   workspace.addEventListener("change",()=>choose.hidden=!workspace.checked);
   const confirm=button("确认连接","primary wide",async()=>{
     if(workspaceOnly&&!workspace.checked)throw Error("BAD_GRANT");
@@ -726,25 +729,26 @@ function confirmDevice(q,peer,code){
     await rpc("pair_confirm",{machine,project,token:q.token,session:q.session,peer,workspace:workspace.checked,files:files.checked,decide:decide.checked,write:write.checked,interrupt:interrupt.checked,persistent:ttl.value==="persistent",seconds:ttl.value==="persistent"?3600:Number(ttl.value)});
     ticket=null;modal("手机已连接",el("p",workspace.checked?(machine?"已授权整台电脑。":"已授权项目 · "+project):"此设备只能访问 "+q.label+"。你可以在「已配对设备」随时撤销。"),button("完成","primary wide",dismiss));
   });
-  if(workspaceOnly){
+  if(workspaceOnly&&!q.machine){
     confirm.disabled=true;
     workspace.addEventListener("change",()=>confirm.disabled=!workspace.checked);
   }
   modal("确认是你的手机",el("p","核对手机上的六位数字。仅当两端一致时确认。"),
     el("div",code,"digits"),el("p",q.label),
-    item("允许发送消息",write),item("允许停止或改方向",interrupt),item(workspaceOnly?"授权项目或整台电脑（必选）":"扩大到项目或整台电脑",workspace),choose,item("允许浏览授权项目文件",files),item("允许审批和回答问题",decide),item("授权时长",ttl),warning,
+    item("允许发送消息",write),item("允许停止或改方向",interrupt),...(q.machine?[]:[item(workspaceOnly?"授权项目或整台电脑（必选）":"扩大到项目或整台电脑",workspace)]),choose,item("允许浏览授权项目文件",files),item("允许审批和回答问题",decide),item("授权时长",ttl),warning,
     el("p","默认只读。项目及整机授权包含范围内的历史与原始工具记录。允许发送后可调用电脑工具，工具可访问范围取决于引擎沙箱。"),
     confirm);
 }
-$("pair").onclick=async()=>{
-  const session=current&&!["offline","history"].includes(current.state)?current.session:undefined;
+$("pair").onclick=()=>startPairing(false);
+async function startPairing(machine){
+  const session=!machine&&current&&!["offline","history"].includes(current.state)?current.session:undefined;
   const project=current?.project||$("sideProject")?.value||catalog?.project;
-  const label=session?"当前任务 · "+taskTitle(current):"扫码后在电脑上选择授权范围";
+  const label=machine?"整台电脑 · 所有项目与历史":session?"当前任务 · "+taskTitle(current):"扫码后在电脑上选择授权范围";
   const loading=el("p","正在生成一次性二维码…");
   modal("配对手机",loading);
   let q;
   try{
-    q={...await rpc("pair_start",session?{session}:{workspace:true}),session,label,project};
+    q={...await rpc("pair_start",session?{session}:{workspace:true}),session,label,project,machine};
     if(!loading.isConnected||!$("modal").open){rpc("pair_cancel",{token:q.token}).catch(()=>{});return;}
     ticket=q;
     const canvas=el("canvas"),n=q.size+8;
@@ -767,7 +771,7 @@ $("pair").onclick=async()=>{
       await delay(800);
     }
   }catch(e){if($("modal").open&&(!q||ticket===q))$("dialogError").textContent=failure(e);}
-};
+}
 function landing(error=""){
   if(mobile)phone.cancel();
   ++version;++cycle;++pairGeneration;
