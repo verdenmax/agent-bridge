@@ -190,7 +190,7 @@ async fn serve(state: &Path, cfg: Config, network: Network, ui: bool) -> Result<
         None
     };
     eprintln!("agent-bridge ready");
-    if let Some(link) = console {
+    if let Some((link, _)) = &console {
         eprintln!("Open {link}");
     }
     loop {
@@ -237,6 +237,10 @@ async fn serve(state: &Path, cfg: Config, network: Network, ui: bool) -> Result<
                 stop.notify_one()
             }
         });
+    }
+    if let Some((_, listener)) = console {
+        listener.abort();
+        let _ = listener.await;
     }
     fs::remove_file(path)?;
     // The owner socket is gone. Give QUIC time to acknowledge close packets,

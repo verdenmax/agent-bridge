@@ -166,11 +166,14 @@ fn connection_path(
     let TransportAddr::Ip(addr) = path.remote_addr() else {
         return None;
     };
-    if !strict
-        && (catalog["forward_target"] == addr.to_string()
-            || catalog["direct_target"]["rendezvous"] == addr.to_string())
-    {
-        return Some("forward");
+    if !strict {
+        // Old hosts omitted route evidence. A private IP can itself be a forwarder.
+        let forward = catalog
+            .get("forward_target")
+            .or_else(|| catalog["direct_target"].get("rendezvous"))?;
+        if forward == &addr.to_string() {
+            return Some("forward");
+        }
     }
     match addr {
         SocketAddr::V4(v) if v.ip().is_private() => Some("lan"),

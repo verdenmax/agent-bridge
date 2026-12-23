@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use std::{convert::Infallible, sync::Arc};
 use tokio::{
     net::TcpListener,
-    sync::{Mutex, Semaphore},
+    sync::Mutex,
     time::{Duration, Instant, timeout},
 };
 use uuid::Uuid;
@@ -318,7 +318,7 @@ impl Console {
             .body(Full::new(data))?)
     }
 }
-pub async fn start(actions: Arc<Actions>) -> Result<String> {
+pub async fn start(actions: Arc<Actions>) -> Result<(String, tokio::task::JoinHandle<()>)> {
     let socket = TcpListener::bind(("127.0.0.1", 0)).await?;
     let authority = socket.local_addr()?.to_string();
     let secret = Uuid::new_v4().simple().to_string();
@@ -328,15 +328,15 @@ pub async fn start(actions: Arc<Actions>) -> Result<String> {
         authority,
         secret,
     });
-    tokio::spawn(async move {
-        let slots = Arc::new(Semaphore::new(32));
+    let listener = tokio::spawn(async move {
+        let mut clients = tokio::task::JoinSet::new();
         while let Ok((stream, _)) = socket.accept().await {
-            let Ok(slot) = slots.clone().try_acquire_owned() else {
+            while clients.try_join_next().is_some() {}
+            if clients.len() >= 32 {
                 continue;
-            };
+            }
             let console = console.clone();
-            tokio::spawn(async move {
-                let _slot = slot;
+            clients.spawn(async move {
                 let service = service_fn(move |req| {
                     let c = console.clone();
                     async move {
@@ -359,5 +359,5 @@ pub async fn start(actions: Arc<Actions>) -> Result<String> {
             });
         }
     });
-    Ok(link)
+    Ok((link, listener))
 }

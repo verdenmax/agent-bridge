@@ -106,7 +106,7 @@ history 或 watch.snapshot 中有 before 时，可用 transcript(session,before)
 
 ### 直连票据 v2
 
-启用严格直连时，pair_start 返回的 ticket 包含 v=2、relay=false、to、rendezvous、token。to 里的候选地址仅允许不同于协调端 IP 的私有 IPv4 和 2000::/3 内的 IPv6。拒绝公网 IPv4 和中继地址。获授权的设备经 Iroh 调用 catalog 时可收到不带 token 的 direct_target，包括 scope_only=true 的查询。手机切换旧路线前要核对主机公钥，用同一设备身份验证 list，成功后才保存新路线。切换路线不会扩大授权。旧版自建转发模式返回 forward_target，供手机判断选中的 IP 路径是否经过转发。BRIDGE_DIRECT_PAIR 仅接受 1 或 0，未设时沿用旧策略，配置错误会拒绝启动。
+启用严格直连时，pair_start 返回的 ticket 包含 v=2、relay=false、to、rendezvous、token。to 里的候选地址仅允许不同于协调端 IP 的私有 IPv4 和 2000::/3 内的 IPv6。拒绝公网 IPv4 和中继地址。获授权的设备经 Iroh 调用 catalog 时可收到不带 token 的 direct_target，包括 scope_only=true 的查询。手机切换旧路线前要核对主机公钥，用同一设备身份验证 list，成功后才保存新路线。切换路线不会扩大授权。自建转发模式返回 forward_target，供手机判断选中的 IP 路径是否经过转发。无外部入口明确返回 null。旧主机未提供任何路径信息时，手机不根据私网 IP 猜测直连。BRIDGE_DIRECT_PAIR 仅接受 1 或 0，未设时沿用旧策略，配置错误会拒绝启动。
 
 手机通信库按本次 QUIC 连接选中的路径，在 catalog 响应中补充 connection_path。值为 lan、ipv6、p2p、forward、relay 之一。无法识别时返回 null，界面只显示连接策略。about.network 表示主机配置，不能据此判断当前流量经过哪条路径。
 

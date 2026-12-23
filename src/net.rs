@@ -126,16 +126,17 @@ pub async fn listen(endpoint: Endpoint, host: Arc<Host>, pairing: Pairing, route
                             pairing.claim(&peer, &value).await
                         } else {
                             let op = decode(value)?;
-                            let offer = route.filter(|_| matches!(op, Op::Catalog { .. }));
+                            let catalog = matches!(op, Op::Catalog { .. });
                             let mut result = host.handle(&peer, op).await;
-                            if let (Some(route), Ok(view)) = (offer, &mut result) {
+                            if catalog && let Ok(view) = &mut result {
                                 match route {
-                                    Route::Direct(server) => {
+                                    Some(Route::Direct(server)) => {
                                         view["direct_target"] = direct_target(&ep, server)
                                     }
-                                    Route::Forward(addr) => {
+                                    Some(Route::Forward(addr)) => {
                                         view["forward_target"] = Value::String(addr.to_string())
                                     }
+                                    None => view["forward_target"] = Value::Null,
                                 }
                             }
                             result
