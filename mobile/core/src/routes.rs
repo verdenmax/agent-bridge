@@ -1,0 +1,292 @@
+//! Guide: docs/components/clients.md
+//! One owner per route. Each RPC keeps its link alive until its own stream finishes.
+use super::{ALPN, direct, endpoint};
+use anyhow::{Context, Result, ensure};
+use iroh::{
+    Endpoint, EndpointAddr, SecretKey,
+    endpoint::{Connection, presets},
+};
+use serde_json::{Value, json};
+use std::{
+    net::SocketAddrV4,
+    sync::{Arc, Weak},
+    time::Duration,
+};
+use tokio::{
+    sync::Mutex,
+    task::JoinSet,
+    time::{sleep, timeout},
+};
+
+static SHARED: Mutex<Option<Shared>> = Mutex::const_new(None);
+// Serialize only cold dials. A probe never takes the dial lock.
+static DIAL: Mutex<u64> = Mutex::const_new(0);
+
+#[derive(Clone, Copy, PartialEq)]
+enum Path {
+    Legacy,
+    Direct,
+    Forward,
+}
+
+struct Link {
+    conn: Connection,
+    _endpoint: Endpoint,
+    path: Path,
+}
+impl Link {
+    async fn exchange(&self, bytes: &[u8]) -> Result<Value> {
+        let (mut send, mut recv) = self.conn.open_bi().await?;
+        send.write_all(bytes).await?;
+        send.finish()?;
+        let reply = recv.read_to_end(4 * 1024 * 1024).await?;
+        Ok(serde_json::from_slice(&reply)?)
+    }
+}
+
+struct Shared {
+    local: iroh::EndpointId,
+    target: Value,
+    link: Arc<Link>,
+    // Dropping the slot cancels its one recovery loop, including a pending dial.
+    _recovery: JoinSet<()>,
+}
+
+pub(super) async fn disconnect() {
+    let mut generation = DIAL.lock().await;
+    *generation = generation.wrapping_add(1);
+    SHARED.lock().await.take();
+    if let Some((_, ep)) = super::ENDPOINT.lock().await.take() {
+        ep.close().await;
+    }
+}
+
+#[derive(Clone)]
+struct Pair {
+    key: SecretKey,
+    addr: EndpointAddr,
+    server: SocketAddrV4,
+}
+
+impl Pair {
+    async fn direct(&self) -> Result<Link> {
+        let (ep, conn) = direct(self.key.clone(), self.addr.clone(), self.server).await?;
+        Ok(Link {
+            conn,
+            _endpoint: ep,
+            path: Path::Direct,
+        })
+    }
+
+    async fn forwarded(&self) -> Result<Link> {
+        // Pin the same host identity and the single advertised coordinator.
+        // A new Minimal endpoint cannot inherit a direct path or use N0.
+        let ep = Endpoint::builder(presets::Minimal)
+            .secret_key(self.key.clone())
+            .bind()
+            .await?;
+        let target = EndpointAddr::new(self.addr.id).with_ip_addr(self.server.into());
+        let conn = timeout(Duration::from_secs(8), ep.connect(target, ALPN)).await??;
+        Ok(Link {
+            conn,
+            _endpoint: ep,
+            path: Path::Forward,
+        })
+    }
+
+    async fn automatic(&self) -> Result<Link> {
+        // Race handshakes only. The winner alone receives the caller's request.
+        let direct = self.direct();
+        tokio::pin!(direct);
+        tokio::select! {
+            result = &mut direct => return match result {
+                Ok(link) => Ok(link),
+                Err(_) => self.forwarded().await,
+            },
+            _ = sleep(Duration::from_millis(1400)) => {}
+        }
+        let forward = self.forwarded();
+        tokio::pin!(forward);
+        tokio::select! {
+            biased;
+            result = &mut direct => match result { Ok(link) => Ok(link), Err(_) => forward.await },
+            result = &mut forward => match result { Ok(link) => Ok(link), Err(_) => direct.await },
+        }
+    }
+
+    async fn recover(self, original: Weak<Link>) {
+        let mut delay = 2;
+        loop {
+            sleep(Duration::from_secs(delay)).await;
+            if original
+                .upgrade()
+                .is_none_or(|link| link.conn.close_reason().is_some())
+            {
+                return;
+            }
+            delay = (delay * 2).min(30);
+            let Ok(next) = self.direct().await else {
+                continue;
+            };
+            // A handshake alone says nothing about the current grant or the response path.
+            let check = next.exchange(br#"{"op":"catalog","scope_only":true}"#);
+            let Ok(Ok(reply)) = timeout(Duration::from_secs(4), check).await else {
+                continue;
+            };
+            if reply["ok"] != true || reply["multiplex"] != true {
+                continue;
+            }
+            let mut pool = SHARED.lock().await;
+            if let Some(slot) = pool.as_mut()
+                && original.ptr_eq(&Arc::downgrade(&slot.link))
+            {
+                slot.link = Arc::new(next);
+            }
+            return;
+        }
+    }
+}
+
+async fn evict(link: &Arc<Link>) {
+    let mut pool = SHARED.lock().await;
+    if pool.as_ref().is_some_and(|s| Arc::ptr_eq(&s.link, link)) {
+        pool.take();
+    }
+}
+
+pub(super) async fn request(
+    key: SecretKey,
+    target: &Value,
+    addr: EndpointAddr,
+    server: Option<SocketAddrV4>,
+    body: &Value,
+    bytes: &[u8],
+) -> Result<Value> {
+    let local = key.public();
+    let auto = target.get("fallback").is_some();
+    ensure!(
+        !auto || (server.is_some() && target["fallback"] == "forward"),
+        "BAD_TICKET"
+    );
+    let pair = server.map(|server| Pair {
+        key: key.clone(),
+        addr: addr.clone(),
+        server,
+    });
+    // Only explicitly read-only requests can be replayed after transport loss.
+    let read = matches!(
+        body["op"].as_str(),
+        Some(
+            "list"
+                | "catalog"
+                | "watch"
+                | "history"
+                | "library"
+                | "transcript"
+                | "tool_detail"
+                | "models"
+                | "status"
+                | "files"
+                | "read_file"
+                | "alerts"
+                | "pair_poll"
+        )
+    );
+    let quick = body["op"] == "list"
+        || body["op"] == "watch"
+        || (body["op"] == "catalog" && body["scope_only"] == true);
+    let mut retry = None;
+    loop {
+        let lock = DIAL.lock().await;
+        let generation = *lock;
+        let mut guard = Some(lock);
+        let warm = SHARED
+            .lock()
+            .await
+            .as_ref()
+            .filter(|s| {
+                s.local == local && &s.target == target && s.link.conn.close_reason().is_none()
+            })
+            .map(|s| s.link.clone());
+        let reused = warm.is_some();
+        let link = match warm {
+            Some(link) => {
+                guard.take();
+                link
+            }
+            None => {
+                // An old read may outlive a disconnect or a change of target.
+                // It must never reinstall the previous route.
+                if let Some((previous, _)) = retry {
+                    ensure!(previous == generation, "OFFLINE");
+                }
+                let link = match &pair {
+                    Some(pair) if matches!(retry, Some((_, Path::Direct))) => {
+                        pair.forwarded().await?
+                    }
+                    Some(pair) if auto => pair.automatic().await?,
+                    Some(pair) => pair.direct().await.context("DIRECT_FAILED")?,
+                    None => {
+                        let ep = endpoint(key.clone(), target["relay"] == true).await?;
+                        let conn = timeout(Duration::from_secs(12), ep.connect(addr.clone(), ALPN))
+                            .await??;
+                        Link {
+                            conn,
+                            _endpoint: ep,
+                            path: Path::Legacy,
+                        }
+                    }
+                };
+                Arc::new(link)
+            }
+        };
+        let response = if quick && auto {
+            timeout(Duration::from_secs(6), link.exchange(bytes))
+                .await
+                .context("OFFLINE")
+                .and_then(|r| r)
+        } else {
+            link.exchange(bytes).await
+        };
+        let mut result = match response {
+            Ok(result) => result,
+            Err(err) => {
+                evict(&link).await;
+                if auto && read && retry.is_none() {
+                    retry = Some((generation, link.path));
+                    continue;
+                }
+                return Err(err);
+            }
+        };
+        if body["op"] == "catalog" && result["ok"] == true && result["data"].is_object() {
+            let path = match link.path {
+                Path::Forward => Some("forward"),
+                _ => super::connection_path(&link.conn, link.path == Path::Direct, &result["data"]),
+            };
+            result["data"]["connection_path"] = json!(path);
+        }
+        if let Some(mut lock) = guard {
+            if result["multiplex"] == true && result["ok"] == true {
+                let mut pool = SHARED.lock().await;
+                let mut recovery = JoinSet::new();
+                if link.path == Path::Forward
+                    && let Some(pair) = pair
+                {
+                    recovery.spawn(pair.recover(Arc::downgrade(&link)));
+                }
+                *lock = generation.wrapping_add(1);
+                *pool = Some(Shared {
+                    local,
+                    target: target.clone(),
+                    link,
+                    _recovery: recovery,
+                });
+            } else {
+                link.conn.close(0u32.into(), b"done");
+            }
+        }
+        result["reused"] = json!(reused);
+        return Ok(result);
+    }
+}

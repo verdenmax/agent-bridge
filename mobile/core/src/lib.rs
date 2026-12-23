@@ -13,14 +13,7 @@ use std::{
 use tokio::{runtime::Runtime, sync::Mutex, time::timeout};
 
 const ALPN: &[u8] = b"agent-bridge/1";
-// A host opts in with its first successful reply. Old hosts serve one stream per connection.
-struct Shared {
-    local: iroh::EndpointId,
-    target: Value,
-    conn: iroh::endpoint::Connection,
-    _direct: Option<Endpoint>,
-}
-static SHARED: Mutex<Option<Shared>> = Mutex::const_new(None);
+mod routes;
 static RT: OnceLock<Runtime> = OnceLock::new();
 static ENDPOINT: Mutex<Option<(bool, Endpoint)>> = Mutex::const_new(None);
 async fn endpoint(key: SecretKey, relay: bool) -> Result<Endpoint> {
@@ -40,9 +33,7 @@ async fn endpoint(key: SecretKey, relay: bool) -> Result<Endpoint> {
     *slot = Some((relay, ep.clone()));
     Ok(ep)
 }
-// A rendezvous address must never enter the QUIC address list. Use a fresh
-// endpoint so an old forwarded path to the same key cannot be reused.
-static DIAL: Mutex<()> = Mutex::const_new(());
+// Strict direct dialing never places the broker in the QUIC candidate list.
 fn candidate(server: SocketAddrV4, bytes: &[u8]) -> Result<SocketAddr> {
     let ip = Ipv4Addr::new(bytes[0], bytes[1], bytes[2], bytes[3]);
     let port = u16::from_be_bytes([bytes[4], bytes[5]]);
@@ -190,11 +181,7 @@ async fn call(key: SecretKey, raw: &[u8]) -> Result<Value> {
         return Ok(json!({"ok":true,"data":key.public().to_string()}));
     }
     if req["action"] == "disconnect" {
-        let _dial = DIAL.lock().await;
-        SHARED.lock().await.take();
-        if let Some((_, ep)) = ENDPOINT.lock().await.take() {
-            ep.close().await;
-        }
+        routes::disconnect().await;
         return Ok(json!({"ok":true,"data":true}));
     }
     ensure!(req["action"] == "rpc", "BAD_FRAME");
@@ -269,64 +256,7 @@ async fn call(key: SecretKey, raw: &[u8]) -> Result<Value> {
     );
     let data = serde_json::to_vec(body)?;
     ensure!(data.len() <= 64 * 1024, "BAD_FRAME");
-    let local = key.public();
-    let mut guard = Some(DIAL.lock().await);
-    let shared = SHARED
-        .lock()
-        .await
-        .as_ref()
-        .filter(|s| s.local == local && &s.target == target && s.conn.close_reason().is_none())
-        .map(|s| s.conn.clone());
-    let reused = shared.is_some();
-    let mut hold = None;
-    let conn = match shared {
-        Some(c) => {
-            guard.take();
-            c
-        }
-        None if server.is_some() => {
-            let (ep, conn) = direct(key, addr, server.context("BAD_TICKET")?)
-                .await
-                .context("DIRECT_FAILED")?;
-            hold = Some(ep);
-            conn
-        }
-        None => {
-            timeout(
-                Duration::from_secs(12),
-                endpoint(key, relay).await?.connect(addr, ALPN),
-            )
-            .await??
-        }
-    };
-    let (mut send, mut recv) = conn.open_bi().await?;
-    send.write_all(&data).await?;
-    send.finish()?;
-    let reply = recv.read_to_end(4 * 1024 * 1024).await?;
-    let mut result: Value = serde_json::from_slice(&reply)?;
-    if body["op"] == "catalog" && result["ok"] == true && result["data"].is_object() {
-        result["data"]["connection_path"] = json!(connection_path(&conn, strict, &result["data"]));
-    }
-    if !reused {
-        if result["multiplex"] == true && result["ok"] == true {
-            let mut pool = SHARED.lock().await;
-            if !pool.as_ref().is_some_and(|s| {
-                s.local == local && &s.target == target && s.conn.close_reason().is_none()
-            }) {
-                *pool = Some(Shared {
-                    local,
-                    _direct: hold,
-                    target: target.clone(),
-                    conn,
-                });
-            }
-        } else {
-            conn.close(0u32.into(), b"done");
-        }
-    }
-    drop(guard);
-    result["reused"] = json!(reused);
-    Ok(result)
+    routes::request(key, target, addr, server, body, &data).await
 }
 fn process(seed: &[u8], raw: &[u8]) -> String {
     let run = || -> Result<Value> {

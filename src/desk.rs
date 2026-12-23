@@ -120,11 +120,11 @@ fn manifest() -> Value {
     json!({
         "actions":"","about":"","devices":"","pair_start":"session | workspace=true","pair_check":"token","pair_cancel":"token",
         "pair_confirm":"token peer write interrupt seconds [session workspace project machine decide files persistent]",
-        "scope":"peer workspace [decide files]","revoke":"peer","list":"","catalog":"[scope_only]",
+        "scope":"peer workspace [decide files sandbox]","revoke":"peer","list":"","catalog":"[scope_only]",
         "configure":"harness [model effort]","create":"id [project harness model effort fork] | id resume",
         "new":"[resume]","close":"session","cancel":"session","library":"[project query sort offset parent]","transcript":"session [before]",
         "tool_detail":"session call [offset before raw]","watch":"session [since settled]","history":"session",
-        "models":"session","status":"id","send":"id session text [model effort reviewer attachments]","steer":"id session turn text [attachments]",
+        "models":"session","status":"id","send":"id session text [model effort reviewer permission attachments]","steer":"id session turn text [attachments]",
         "interrupt":"id session turn","redirect":"id session turn text",
         "upload":"session name data [offset token finish]","files":"[project folder]","read_file":"path [project]",
         "alerts":"[since]","stream":"session [since]","control":"id session command [argument]","resolve":"id session request decision [answers]"
@@ -156,11 +156,12 @@ impl Actions {
             })
             .transpose()?;
         let route = match std::env::var("BRIDGE_DIRECT_PAIR").as_deref() {
-            Ok("1") => Some(Route::Direct(
-                forward
+            Ok(mode @ ("1" | "auto")) => Some(Route::Direct {
+                server: forward
                     .filter(|s| s.is_ipv4())
                     .context("RENDEZVOUS_REQUIRES_IPV4")?,
-            )),
+                fallback: mode == "auto",
+            }),
             Ok("0") | Err(std::env::VarError::NotPresent) => forward.map(Route::Forward),
             _ => bail!("BAD_DIRECT_PAIR"),
         };
@@ -178,7 +179,8 @@ impl Actions {
             Some("actions") => return Ok(manifest()),
             Some("about") => {
                 let network = match self.route {
-                    Some(Route::Direct(_)) => "p2p",
+                    Some(Route::Direct { fallback: true, .. }) => "auto",
+                    Some(Route::Direct { .. }) => "p2p",
                     Some(Route::Forward(_)) => "forward",
                     None if self.relay => "relay",
                     None if self.endpoint.is_some() => "direct",
@@ -203,8 +205,8 @@ impl Actions {
                     _ => bail!("BAD_SESSION"),
                 };
                 let token = self.pairing.issue(session).await;
-                let ticket = if let Some(Route::Direct(server)) = self.route {
-                    let mut target = crate::net::direct_target(ep, server);
+                let ticket = if let Some(Route::Direct { server, fallback }) = self.route {
+                    let mut target = crate::net::direct_target(ep, server, fallback);
                     target["token"] = json!(token);
                     target
                 } else {

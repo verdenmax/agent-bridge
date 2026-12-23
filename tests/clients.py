@@ -155,6 +155,8 @@ rendezvous=runpy.run_path(str(ROOT/"packaging/rendezvous.py"))
 
 
 class Direct(asyncio.DatagramProtocol):
+    mode = "1"
+
     def connection_made(self, transport):
         self.transport=transport
         self.endpoint=transport.get_extra_info("sockname")
@@ -233,6 +235,73 @@ class Forward(asyncio.DatagramProtocol):
             self.transport.sendto(data, self.upstream)
 
 
+class Gateway(Forward):
+    """Same UDP socket for coordination and fallback, with an independent direct path."""
+    mode = "auto"
+    reachable = False
+    forwarded = 0
+
+    def datagram_received(self, data, address):
+        if len(data) == 36 and data[:4] in (b"ABQ2", b"ABR2", b"ABH2"):
+            if self.reachable:
+                self.broker.receive(self.transport, data, address, self.desktop.start)
+            return
+        self.forwarded += len(data)
+        super().datagram_received(data, address)
+
+
+async def automatic(b, link, root):
+    host = await b.call("address")
+    port = next(int(a["Ip"].split(":")[1]) for a in host["addrs"] if "Ip" in a and "[" not in a["Ip"])
+    root.upstream = ("127.0.0.1", port)
+    root.broker = rendezvous["Broker"](host["id"], local_test=True)
+    root.desktop = rendezvous["Desktop"](("127.0.0.1", int(root.address.split(":")[1])), root.upstream)
+    addr, secret = link.split("#")
+    async with aiohttp.ClientSession(headers={"X-Bridge":secret, "Origin":addr[:-1]}) as http:
+        async def local(op, **args):
+            async with http.post(addr+"rpc", json=dict(op=op, **args)) as res:
+                result = await res.json()
+                assert result["ok"], op
+                return result["data"]
+
+        assert (await local("about"))["network"] == "auto"
+        phone = Phone()
+        phone.target = decode(await local("pair_start", workspace=True))
+        token = phone.target.pop("token")
+        assert phone.target["fallback"] == "forward" and phone.target["relay"] is False
+        phone.target["to"]["addrs"] = []
+        phone.target["fallback"] = "untrusted"
+        await phone.call("pair_claim", token=token, error="BAD_TICKET")
+        phone.target["fallback"] = "forward"
+        code = await phone.call("pair_claim", token=token)
+        claim = await local("pair_check", token=token)
+        assert code["code"] == claim["code"] and root.forwarded
+        await local("pair_confirm", token=token, peer=claim["peer"], workspace=True,
+                    machine=True, write=True, interrupt=False, seconds=120)
+        scope = await phone.call("catalog", scope_only=True)
+        assert scope["connection_path"] == "forward" and scope["direct_target"]["fallback"] == "forward"
+        key = (await local("new"))["session"]
+        first = await phone.call("watch", session=key)
+        pending = asyncio.create_task(phone.call("watch", session=key, since=first["cursor"]))
+        await asyncio.sleep(.1)
+        assert not pending.done()
+        root.reachable = True
+        async with asyncio.timeout(32):
+            while (await phone.call("catalog", scope_only=True))["connection_path"] not in ("p2p","lan","ipv6"):
+                await asyncio.sleep(.2)
+        await phone.call("send", id="once", session=key, text="seamless")
+        await pending
+        await b.until(key, lambda s:"used a" in str(s))
+        assert Path(b.project, "calls").read_text().splitlines() == ["seamless a"]
+        root.transport.close()
+        assert "seamless" in str(await phone.call("history", session=key))
+        await local("revoke", peer=claim["peer"])
+        await phone.call("history", session=key, error="DENIED")
+        await b.call("close", key)
+        await asyncio.to_thread(phone.native, dict(action="disconnect"))
+        print("PASS NET05")
+
+
 async def forwarded(b, link, root):
     host = await b.call("address")
     ip = next(a["Ip"] for a in host["addrs"] if "Ip" in a and ":" in a["Ip"] and "[" not in a["Ip"])
@@ -274,7 +343,8 @@ async def main(experiment=protocol, forward=None):
         env = dict(HOME=tmp, PATH=fixture_path(root), TMPDIR=tmp, USER="lab")
         if forward:
             env["BRIDGE_FORWARD_ADDR"] = forward.address
-            if isinstance(forward,Direct):env["BRIDGE_DIRECT_PAIR"]="1"
+            if hasattr(forward, "mode"):
+                env["BRIDGE_DIRECT_PAIR"] = forward.mode
         async with Bridge(env,root,root/"svc",("--network","direct"), ("--ui",)) as b:
             # --ui is a serve option. The bridge fixture appends it after the subcommand.
             link = (await asyncio.wait_for(b.daemon.stderr.readline(), 5)).decode().strip()
@@ -289,6 +359,12 @@ async def check_routes():
         Forward, local_addr=("127.0.0.1", 0))
     try:
         await main(forwarded, forward)
+    finally:
+        transport.close()
+    transport, gateway = await asyncio.get_running_loop().create_datagram_endpoint(
+        Gateway, local_addr=("127.0.0.1", 0))
+    try:
+        await main(automatic, gateway)
     finally:
         transport.close()
     transport, coordinator = await asyncio.get_running_loop().create_datagram_endpoint(
