@@ -80,11 +80,19 @@ const pickers=(()=>{
     const group=el("div");group.setAttribute("role","radiogroup");group.setAttribute("aria-label",label);
     group.append(...items);return group;
   }
+  // History, live frames and a delayed catalog all describe the same model ID.
+  // Only format known public IDs. Never rewrite what we send to the engine.
+  function displayName(id,name){
+    if(name&&name!==id)return name;
+    const gpt=/^gpt-(\d+(?:\.\d+)?)(?:-([a-z]+(?:-[a-z]+)*))?$/.exec(id||"");
+    if(!gpt)return name||id||"默认模型";
+    return "GPT-"+gpt[1]+(gpt[2]?" "+gpt[2].split("-").map(s=>s[0].toUpperCase()+s.slice(1)).join(" "):"");
+  }
   function selection(rows,model,effort,observed){
     const id=model.value||observed?.model||rows.find(r=>r.is_default)?.id;
     const option=rows.find(r=>r.id===id);
     const level=model.value?effort.value:observed?.effort;
-    return {id,option,name:option?.name||id||"默认模型",level:level||option?.default_effort||""};
+    return {id,option,name:displayName(id,option?.name||observed?.modelName),level:level||option?.default_effort||""};
   }
   function label(trigger,rows,model,effort,observed){
     const s=selection(rows,model,effort,observed);
@@ -94,7 +102,7 @@ const pickers=(()=>{
       trigger.setAttribute("aria-label","选择模型和推理强度 · "+title);
       trigger.replaceChildren(el("span",s.name),el("small",strength(s.level)));
     }
-    trigger.setAttribute("aria-haspopup","dialog");
+    if(!trigger.hasAttribute("aria-haspopup"))trigger.setAttribute("aria-haspopup","dialog");
   }
   function models(trigger,rows,model,effort,observed,change,allowed){
     begin(trigger,allowed);
@@ -113,7 +121,7 @@ const pickers=(()=>{
       const description=fallback.id?[fallback.name,strength(fallback.level)].filter(Boolean).join(" · "):"使用引擎推荐的配置";
       const choices=[row("默认",description,()=>{choose("");close();},!model.value)];
       for(const m of rows){
-        const option=row(m.name||m.id,null,()=>{
+        const option=row(displayName(m.id,m.name),null,()=>{
           if(model.value!==m.id)choose(m.id);
           if(m.efforts?.length>1)overview();else close();
         },model.value===m.id);
@@ -161,8 +169,18 @@ const pickers=(()=>{
     const items=[el("div","如何审批操作？","pickerHeading")];
     if(flags.edit){
       const selected=mode.value||mode.dataset.active;
-      const choices=[["user","由我审批","需要人工审批时，由你决定。"],["auto_review","Approve for me","由 Codex 评估请求，仍可能需要你确认。"]].map(([key,title,description])=>
-        row(title,description,()=>{close();confirm(key);},selected===key));
+      const choices=[
+        ["user","由我审批",flags.presets?"在工作区外写入或联网时请求你的批准。":"把需要人工审批的操作交给你。"],
+        ["auto_review","Approve for me","由 Codex 评估操作，必要时再询问你。"],
+        ["full_access","完全访问",flags.presets?"不再询问，允许联网和访问电脑上的任意文件。":"需在电脑设置中单独授予整机设备切换沙箱的权限。"]
+      ].map(([key,title,description])=>{
+        const item=row(title,description,()=>{close();confirm(key,flags.presets);},selected===key);
+        if(key==="full_access"){
+          item.classList.add("fullAccess");
+          item.disabled=!flags.presets;
+        }
+        return item;
+      });
       items.push(list(choices,"审批方式"));
       if(mode.value)items.push(row("取消下一轮变更",null,()=>{mode.value="";change();close();}));
     }else if(has("reviewer")&&snapshot?.active_turn)items.push(el("p","当前轮次结束后可切换审批方式。"));
@@ -193,5 +211,5 @@ const pickers=(()=>{
     }
     draw(title,items,previous);
   }
-  return {init,close,check,models,permissions,label,strength,actions};
+  return {init,close,check,models,permissions,label,strength,actions,displayName};
 })();

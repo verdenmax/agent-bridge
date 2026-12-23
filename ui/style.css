@@ -2,7 +2,7 @@
 /* Components inherit the page palette, including dialogs in the top layer. */
 :root{
   color-scheme:light;
-  --surface:#fff;--hot:#f0f1f5;--secondary:#646b7e;--stroke:#dedfe4;
+  --warning:#ac4200;--surface:#fff;--hot:#f0f1f5;--secondary:#646b7e;--stroke:#dedfe4;
   --chip:#f1f2f6;--chip-hover:#e8e9ef;--track:#e5e7ec;
   --thumb:rgba(52,57,74,.18);--thumb-hover:rgba(52,57,74,.35);
 }
@@ -204,7 +204,7 @@ summary{cursor:pointer;color:var(--accent);overflow-wrap:anywhere}
 .callMeta{margin-top:16px}.callMeta summary{color:var(--muted);font-size:14px}
 @media(prefers-color-scheme:dark){
   .mobile{
-    --surface:#303030;--hot:#404040;--secondary:#bcbcbc;--stroke:#515151;
+    --warning:#ff944d;--surface:#303030;--hot:#404040;--secondary:#bcbcbc;--stroke:#515151;
     --chip:#404040;--chip-hover:#515151;--track:#515151;
     --thumb:rgba(255,255,255,.16);--thumb-hover:rgba(255,255,255,.33);
   }
@@ -294,6 +294,7 @@ summary{cursor:pointer;color:var(--accent);overflow-wrap:anywhere}
 #choicePanel p{font-size:13px}
 #choicePanel button{border-radius:14px;padding:8px 10px;width:100%;color:inherit;background:transparent;text-align:left;line-height:1.35;font-weight:400;font-size:16px;justify-content:space-between;white-space:normal}
 #choicePanel button:hover:enabled,#choicePanel button:focus-visible{background:var(--hot)}
+#choicePanel .choiceRow.fullAccess,#choicePanel .choiceRow.fullAccess small,body #policy.fullAccess{color:var(--warning)}
 #choicePanel .choiceRow>span{display:block;overflow-wrap:anywhere}
 #choicePanel .choiceRow small{display:block;color:var(--secondary);font-size:14px;margin-top:2px}
 #choicePanel svg{color:var(--secondary);flex:none}
@@ -366,7 +367,7 @@ summary{cursor:pointer;color:var(--accent);overflow-wrap:anywhere}
 .mobile #sessionMeta{font-size:11px;text-align:left;text-overflow:ellipsis}
 @media(min-width:761px){
   body:not(.mobile) article,body:not(.mobile) #footer{padding-inline:clamp(22px,3vw,60px)}
-  body:not(.mobile) :is(#messages,#previous)>.activityLog{margin-left:43px}
+  body:not(.mobile) :is(#messages,#previous,.agentWork div)>.activityLog{margin-left:43px}
   body:not(.mobile) .msg:not(.me) .copy{max-width:min(calc(100% - 48px),96ch)}
   body:not(.mobile) .me .copy{max-width:min(80%,82ch)}
   #empty #create{display:none}
@@ -385,10 +386,18 @@ summary{cursor:pointer;color:var(--accent);overflow-wrap:anywhere}
 .agentRow span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .agentRow time{font-size:12px;color:var(--muted)}
 .agentRow svg:last-child{transform:rotate(-90deg)}
-.agentWork .record{margin:6px 0}
-.agentWork .record .tool span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.agentWork .tool{width:100%;justify-content:flex-start}
-/* Keep the receipt line and two action slots reserved during submit, steer and stop. */
+#agentDialog[open]{width:min(var(--reader-width),95vw);height:min(88dvh,100% - 32px);padding:0;overflow:hidden;display:flex;flex-direction:column}
+#agentDialog .dialogTop{flex:none;gap:12px;min-width:0;padding:10px 16px;margin:0;border-bottom:1px solid var(--line)}
+#agentTitle{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#agentClose{flex:none;height:40px;width:40px}
+#agentMessages{overflow:auto;overscroll-behavior:contain;overflow-anchor:none;min-height:0;flex:1;width:100%;max-width:none;padding:18px clamp(12px,3vw,42px)}
+#agentMessages .bubble p{font-size:inherit;color:inherit;line-height:inherit}
+.mobile #agentDialog[open]{width:100%;padding-bottom:env(safe-area-inset-bottom,0px)}
+.mobile #agentDialog .dialogTop{padding-top:16px}
+#hint.executionHint{display:block;min-width:0;flex:0 0 auto;color:var(--muted);font-size:12px;white-space:nowrap}
+.toolbar{container-type:inline-size}
+#hint.executionHint:before{content:"";display:inline-block;width:6px;height:6px;margin-right:5px;vertical-align:2px;background:currentColor;border-radius:50%}
+@container(min-width:660px){#hint.executionHint:after{content:" · 本轮结束后可发送"}}
 .composerActions{display:flex;align-items:center;justify-content:flex-end;flex:0 0 78px;gap:6px;height:36px}
 #modelPicker[hidden]~.composerActions{margin-left:auto}
 #modelPicker:disabled{color:var(--ink);opacity:1;cursor:default;background:var(--chip)}

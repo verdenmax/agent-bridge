@@ -57,6 +57,10 @@ async def screens(b, link):
         (folder/"worker.jsonl").write_text("\n".join(map(json.dumps,[
             {"type":"session_meta","payload":{"id":"00000000-0000-4000-8000-000000000002","cwd":str(b.project),"thread_source":"subagent","agent_path":"/root/test_runner","parent_thread_id":parent,"forked_from_id":parent}},
             {"type":"session_meta","payload":{"id":parent,"cwd":str(b.project)}},
+            {"type":"response_item","payload":{"type":"function_call","call_id":"one","name":"read","arguments":"child-only"}},
+            {"type":"response_item","payload":{"type":"function_call_output","call_id":"one","output":"child first"}},
+            {"type":"response_item","payload":{"type":"function_call","call_id":"two","name":"read","arguments":"second"}},
+            {"type":"response_item","payload":{"type":"function_call_output","call_id":"two","output":"child second"}},
             {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"text":"Verified by worker"}]}}
         ]))+"\n")
         # Desktop stays light even if the OS requests dark surfaces.
@@ -145,6 +149,21 @@ async def screens(b, link):
         await expect(pc.locator("#reviewer")).to_have_value("")
         await expect(pc.locator("#model option").first).to_have_text("gpt-5.5 · high")
         await expect(pc.locator("#model")).to_have_value("")
+        # Late model catalogs must not replace the ID rendering with a different visible label.
+        await pc.evaluate("""()=>{
+          const b=document.createElement("button"), observed={model:"gpt-5.4-mini",effort:"xhigh"};
+          const render=rows=>pickers.label(b,rows,{value:""},null,observed);
+          render([]);
+          const before=b.firstChild;
+          render([{id:observed.model,name:"GPT-5.4 Mini"}]);
+          if(b.title!=="GPT-5.4 Mini · Extra High"||b.firstChild!==before)throw Error("label changed");
+        }""")
+        await pc.locator("#policy").click()
+        await expect(pc.locator('#choicePanel [role="radio"]')).to_have_count(3)
+        await pc.locator("#choicePanel .fullAccess").click()
+        await expect(pc.locator("#dialogBody")).to_contain_text("不再请求批准")
+        await pc.locator("#close").click()
+        await expect(pc.locator("#reviewer")).to_have_value("")
         await expect(pc.locator("#sessionTitle")).to_have_text("Start 0")
         await expect(pc.locator("#sessionMeta")).to_contain_text(str(b.project))
         await expect(pc.locator("#live")).to_be_hidden()
@@ -152,7 +171,22 @@ async def screens(b, link):
         await pc.locator("#agents summary").click()
         await pc.get_by_text("test_runner",exact=True).click()
         await expect(pc.locator(".agentWork")).to_contain_text("Verified by worker")
-        await pc.locator("#close").click()
+        reader=pc.locator("#agentDialog")
+        await expect(reader.locator(".msg .copyAnswer")).to_have_count(1)
+        await expect(reader.locator(".steps")).to_have_count(1)
+        assert await reader.evaluate("d=>d.clientWidth>=document.querySelector('#scroll').clientWidth-48")
+        await reader.locator(".steps>summary").click()
+        await reader.locator(".record>summary").first.click()
+        await reader.get_by_text("查看工具记录",exact=True).first.click()
+        await expect(pc.locator("#modal .source")).to_contain_text("child-only")
+        await pc.keyboard.press("Escape")
+        await expect(reader).to_be_visible()
+        await capture(pc,"child-agent")
+        await pc.locator("#agentClose").click()
+        await expect(reader).to_be_hidden()
+        await pc.get_by_text("test_runner",exact=True).click()
+        await pc.keyboard.press("Escape")
+        await expect(reader).to_be_hidden()
         await expect(pc.locator("#text")).to_have_value("继续原会话")
         await pc.locator("#commands").click()
         await expect(pc.locator("#choicePanel")).to_contain_text("新建分支")
@@ -420,7 +454,8 @@ async def screens(b, link):
         await capture(app,"phone-history")
         await app.locator("#policy").click()
         await expect(app.locator("#choicePanel")).to_contain_text("按需请求")
-        await expect(app.locator("#choicePanel [role=radio]")).to_have_count(2)
+        await expect(app.locator("#choicePanel [role=radio]")).to_have_count(3)
+        await expect(app.locator("#choicePanel .fullAccess")).to_be_disabled()
         await check_surface(app,"#choicePanel",dark=True)
         await capture(app,"approval-options")
         await app.keyboard.press("Escape")
@@ -490,6 +525,7 @@ async def screens(b, link):
         await app.locator("#policy").click()
         await app.locator("#choicePanel .choiceRow").last.wait_for()
         await check_surface(app,"#choicePanel")
+        await expect(app.locator("#choicePanel .fullAccess")).to_be_disabled()
         await capture(app,"phone-permissions")
         await app.locator("#choicePanel .choiceRow").filter(has_text="Approve for me").click()
         await app.get_by_text("下一轮使用",exact=True).click()
@@ -552,7 +588,12 @@ async def screens(b, link):
         await expect(pc.locator("#count")).to_contain_text("正在执行 1")
         await expect(active.get_by_role("img",name="正在执行")).to_be_visible()
         await active.click()
-        await expect(pc.locator("#draftError")).to_contain_text("Codex 正在执行")
+        await expect(pc.locator("#draftError")).to_be_hidden()
+        await expect(pc.locator("#hint")).to_have_text("执行中")
+        await expect(pc.locator("#text")).to_be_enabled()
+        await pc.locator("#text").fill("等本轮结束后再发")
+        await expect(pc.locator("#send")).to_be_visible()
+        await expect(pc.locator("#send")).to_be_disabled()
         older=pc.locator("#previous .msg")
         await expect(older).to_have_count(0)
         await expect(pc.locator("#earlier")).to_be_attached()
@@ -593,6 +634,9 @@ async def screens(b, link):
         await expect(active).to_have_count(0)
         await expect(pc.locator("#recent .log.selected")).to_contain_text("分析输入记录")
         await expect(pc.locator("#text")).to_be_enabled()
+        await expect(pc.locator("#hint")).to_be_empty()
+        await expect(pc.locator("#text")).to_have_value("等本轮结束后再发")
+        await expect(pc.locator("#send")).to_be_enabled()
         assert await pane.evaluate("p=>p.scrollTop>0")
         assert not errors, errors
         print("PASS UI02 UI03 UI04 UI05 UI06 UI07 UI08 UI09 UI10 UI11 UI12 UI13 UI14 UI15 UI16 UI17 UI18 UI19 UI20 UI21 UI22")

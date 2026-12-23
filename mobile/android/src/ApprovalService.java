@@ -60,13 +60,16 @@ public final class ApprovalService extends Service {
         try{
             MainActivity.init(getApplicationContext());
             byte[] key=read("device.key");
-            JSONObject target=new JSONObject(new String(read("host.json"),StandardCharsets.UTF_8));
+            String peer=new JSONObject(new String(read("host.json"),StandardCharsets.UTF_8)).getJSONObject("to").getString("id");
             String since=null;
             int failures=0;
             boolean online=false;
             while(!closed){
                 try{
                     if(!manager.areNotificationsEnabled()||manager.getNotificationChannel(DECISIONS).getImportance()==NotificationManager.IMPORTANCE_NONE)break;
+                    // Follow a route preference change only for the same paired host.
+                    JSONObject target=new JSONObject(new String(read("host.json"),StandardCharsets.UTF_8));
+                    if(!peer.equals(target.getJSONObject("to").getString("id")))break;
                     JSONObject body=new JSONObject().put("op","alerts").put("since",since);
                     JSONObject req=new JSONObject().put("action","rpc").put("target",target).put("body",body);
                     byte[] raw=MainActivity.transport(key,req.toString().getBytes(StandardCharsets.UTF_8));

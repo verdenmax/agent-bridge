@@ -210,8 +210,14 @@ public final class MainActivity extends Activity {
                             result(id,true,host.isFile()?new JSONObject(new String(Files.readAllBytes(host.toPath()),StandardCharsets.UTF_8)):JSONObject.NULL);
                             break;
                         case "save":
-                            stopService(new Intent(MainActivity.this,ApprovalService.class));
-                            save(host,req.getJSONObject("target").toString().getBytes(StandardCharsets.UTF_8));
+                            JSONObject dest=req.getJSONObject("target");
+                            if(req.optBoolean("routeOnly")){
+                                JSONObject old=new JSONObject(new String(Files.readAllBytes(host.toPath()),StandardCharsets.UTF_8));
+                                if(!old.getJSONObject("to").getString("id").equals(dest.getJSONObject("to").getString("id"))){
+                                    result(id,false,"STALE_BINDING");break;
+                                }
+                            }else stopService(new Intent(MainActivity.this,ApprovalService.class));
+                            save(host,dest.toString().getBytes(StandardCharsets.UTF_8));
                             result(id,true,true);break;
                         case "forget":stopService(new Intent(MainActivity.this,ApprovalService.class));Files.deleteIfExists(host.toPath());result(id,true,true);break;
                         default:
@@ -313,6 +319,12 @@ public final class MainActivity extends Activity {
                 });
             });
         }catch(RuntimeException e){finishScan(false,"CAMERA");}
+    }
+    @Override public void onBackPressed(){
+        if(web==null){super.onBackPressed();return;}
+        web.evaluateJavascript("window.bridgeBack?.()===true", handled->{
+            if(!"true".equals(handled)&&!isFinishing())super.onBackPressed();
+        });
     }
     @Override protected void onPause(){if(scanner!=null)finishScan(false,"CANCELLED");super.onPause();}
     @Override protected void onStop(){speech.cancel();super.onStop();}

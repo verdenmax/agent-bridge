@@ -4,6 +4,10 @@
 let childPoll=0,childKey="";
 function clearChildren(){
   childPoll=0;childKey="";
+  if($("agentDialog").open){
+    if($("modal").open)dismiss();
+    closeChild();
+  }
   const panel=$("agents");panel.hidden=true;panel.open=false;panel.lastElementChild.replaceChildren();
 }
 async function subagents(){
@@ -34,24 +38,50 @@ async function subagents(){
     append(page);
   }catch(err){if(version===id&&err.message==="DENIED")clearChildren();}
 }
-async function childView(row,before){
-  const session=row.session,id=version,body=el("div","正在加载…","agentWork");
-  modal(row.title,body);
-  const page=await rpc("transcript",{session,before});
-  if(!body.isConnected||!$("modal").open||id!==version)return;
-  body.replaceChildren();
-  if(page.before!=null)body.append(button("更早的记录","quiet",()=>childView(row,page.before)));
-  for(const event of page.events){
-    if(event.kind==="tool"){
-      body.append(toolCard(event,false,{session,before}));continue;
-    }
-    const text=el("div",null,"bubble");
-    if(event.role==="assistant")renderResponse(text,event.text||"");else text.textContent=event.text;
-    body.append(text,messageFooter(event,event.role==="assistant"));
+// The child owns only its reader and cursor. Tool details use the normal
+// modal above this dialog, so dismissing a record never loses the thread.
+function closeChild(){
+  $("agentDialog").close();
+  $("agentMessages").onscroll=null;
+  $("agentMessages").replaceChildren();
+}
+async function childView(row){
+  const dialog=$("agentDialog"),scroll=$("agentMessages"),id=version;
+  const body=el("div"),older=el("div"),more=button("加载中…","quiet earlier",load);
+  const active=()=>id===version&&dialog.open&&body.isConnected;
+  let cursor,loading=false,top=0,failed=false;
+  $("agentTitle").textContent=row.title;
+  dialog.style.setProperty("--reader-width",Math.max(280,$("scroll").clientWidth-32)+"px");
+  scroll.replaceChildren(more,older,body);
+  dialog.showModal();
+  scroll.onscroll=()=>{
+    const up=scroll.scrollTop<top;top=scroll.scrollTop;
+    if(up&&top<90&&cursor!=null&&!failed)load();
+  };
+  async function load(){
+    if(loading||!active())return;
+    loading=true;more.disabled=true;failed=false;
+    try{
+      const page=await rpc("transcript",{session:row.session,before:cursor});
+      if(!active())return;
+      if(cursor!=null&&page.before===cursor)throw Error("BAD_CURSOR");
+      const height=scroll.scrollHeight,y=scroll.scrollTop;
+      const rows=messageNodes(page.events.map(e=>({...e,pageEnd:cursor})),page,row,body);
+      const first=cursor==null;
+      if(first)body.replaceChildren(...rows);
+      else older.prepend(...rows);
+      cursor=page.before;
+      more.hidden=cursor==null;more.textContent="加载更早的消息";
+      if(first&&!rows.length&&more.hidden)body.append(el("p","暂未收到子任务输出","center"));
+      scroll.scrollTop=first?scroll.scrollHeight:y+scroll.scrollHeight-height;
+      top=scroll.scrollTop;
+    }catch(e){
+      if(!active())return;
+      if(e.message==="DENIED"){closeChild();if(mobile)await recheckGrant();return;}
+      failed=true;more.textContent=failure(e)+" · 重试";
+    }finally{loading=false;more.disabled=false;}
   }
-  if(!body.childElementCount)body.append(el("p","暂未收到子任务输出"));
-  if(before!=null)body.append(button("回到最新一页","quiet",()=>childView(row)));
-  $("modal").scrollTop=$("modal").scrollHeight;
+  await load();
 }
 
 const executing=r=>["active","busy"].includes(r.state);
@@ -265,11 +295,11 @@ function draw(view){
   else $("latest").hidden=false;
   pages.top=$("scroll").scrollTop;
 }
-function messageNodes(events,view){
+function messageNodes(events,view,thread=current,container=$("messages")){
   const out=[];
-  const expanded=new Set(Array.from($("messages").querySelectorAll("details[open]"),d=>d.dataset.id));
+  const expanded=new Set(Array.from(container.querySelectorAll("details[open]"),d=>d.dataset.id));
   const first=events.find(e=>e.role==="user"||e.role==="peer");
-  if(first && !previews.has(current.session)){
+  if(thread===current&&first&&!previews.has(current.session)){
     previews.set(current.session,first.text.trim().slice(0,44));renderList();
   }
   for(let i=0;i<events.length;i++) {
@@ -278,17 +308,17 @@ function messageNodes(events,view){
       const group=[e];
       while(events[i+1]?.kind==="tool"&&events[i+1].turn===e.turn)group.push(events[++i]);
       const tail=i===events.length-1;
-      const live=tail&&!!view.active_turn&&!liveAssistant&&(!e.turn||e.turn===view.active_turn);
-      out.push(toolGroup(group,expanded,live));continue;
+      const live=tail&&!!view.active_turn&&(thread!==current||!liveAssistant)&&(!e.turn||e.turn===view.active_turn);
+      out.push(toolGroup(group,expanded,live,thread.session));continue;
     }
     if(["system","summary","plan"].includes(e.role)){
       const note=el("details",null,"note");note.open=e.role!=="summary";
       note.append(el("summary",({system:"系统提示",summary:"思考摘要",plan:"执行计划"})[e.role]),el("pre",e.text));out.push(note);continue;
     }
     const agent=e.role==="assistant", row=el("section",null,agent?"msg":"msg me");
-    if(agent)row.append(badge(current.engine));
+    if(agent)row.append(badge(thread.engine));
     const wrap=el("div",null,"copy");
-    const label=agent?names[current.engine]:e.role==="peer"?"协作消息":"我";
+    const label=agent?names[thread.engine]:e.role==="peer"?"协作消息":"我";
     const bubble=el("div",null,"bubble");
     if(agent)renderResponse(bubble,e.text||"");
     else bubble.textContent=e.text||"";
@@ -302,9 +332,9 @@ function messageNodes(events,view){
 }
 
 // Keep original records on the host. Expanded cards request pages lazily.
-function toolGroup(group,expanded,live=false){
+function toolGroup(group,expanded,live,session){
   const stack=el("div",null,"activityLog");
-  stack.append(...group.map(e=>toolCard(e,expanded.has(e.id))));
+  stack.append(...group.map(e=>toolCard(e,expanded.has(e.id),session)));
   if(live||group.length===1)return stack;
   const list=el("details",null,"steps"),title=el("summary");
   list.dataset.id="steps-"+(group[0].id||"");list.open=expanded.has(list.dataset.id);
@@ -316,8 +346,8 @@ function toolGroup(group,expanded,live=false){
   list.append(title,stack);
   return list;
 }
-function toolCard(event,open,origin){
-  if(mobile&&!origin)return phone.tool(event);
+function toolCard(event,open,session=current.session){
+  if(mobile)return phone.tool(event,session);
   const box=el("details",null,"record"),bar=el("summary",null,"tool");
   box.dataset.id=event.id||"";box.open=open;
   const description=phone.describe(event);bar.title=description.label;
@@ -328,7 +358,7 @@ function toolCard(event,open,origin){
   }
   if(event.truncated)box.append(el("small","预览已截断。"));
   if(event.record){
-    const session=origin?.session||current.session,before=origin?origin.before:event.pageEnd;
+    const before=event.pageEnd;
     box.append(button("查看工具记录","quiet",()=>toolRecord(session,before,event.id,false)));
   }else if(!event.input&&!event.output&&!event.meta)box.append(el("small","当前授权或引擎未提供详情。"));
   return box;

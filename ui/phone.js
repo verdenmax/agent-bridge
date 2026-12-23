@@ -113,14 +113,14 @@ const phone=(()=>{
     });
     copy.setAttribute("aria-label","复制"+label);copy.append(icon("copy"));row.append(copy);return row;
   }
-  function tool(e){
-    const view=describe(e),row=button("","activity",()=>details(e,view));
+  function tool(e,session=current.session){
+    const view=describe(e),row=button("","activity",()=>details(e,view,session));
     row.append(icon(view.icon),el("span",view.label));
     row.classList.add(e.status||"unknown");
     row.title=view.label;
     return row;
   }
-  function details(e,view){
+  function details(e,view,session){
     const parts=[],box=el("div",null,"callBox");
     if(view.queries?.length){
       for(const q of view.queries){
@@ -146,7 +146,7 @@ const phone=(()=>{
     }
     if(e.truncated)parts.push(el("p","预览已截断。"));
     if(e.record){
-      const session=current.session,before=e.pageEnd;
+      const before=e.pageEnd;
       parts.push(button("查看工具记录","border wide",()=>toolRecord(session,before,e.id,false)));
     }else if(!box.childElementCount)parts.push(el("p","没有可查看的详情。请检查电脑端工作区权限。"));
     modal(view.title,...parts);$("modal").classList.add("toolSheet");
