@@ -22,7 +22,7 @@ host-only 运行生产模块的 Rust 测试、真实守护进程、两端 Iroh�
 
 ### Codex 混合版本
 
-基线用 CLI 0.177.4 自带的共享服务。额外设置 LAB_CODEX_SERVER 指向 0.179.0 完整发行包的 bin/codex，运行 `python3 tests/codex.py --updated-server`，再分别增加 `--tool`、`--interrupt`。测试只在临时 HOME 内预先启动新服务，再启动旧 CLI。核对两个实际版本后，复用原有的发言、工具和中断断言。带 @0.179.0 后缀的编号独立计数。完整桌面工作流通过 TEST_UPDATED_CODEX=1 启用第二个经过摘要检查的包。
+基线用 CLI 0.177.4 自带的共享服务。额外设置 LAB_CODEX_SERVER 指向 0.179.0 完整发行包的 bin/codex，运行 `python3 tests/codex.py --updated-server`，再分别增加 `--tool`、`--interrupt`。测试只在临时 HOME 内预先启动新服务，再启动旧 CLI。核对两个实际版本后，复用原有的发言、工具和中断断言。带 @0.179.0 后缀的编号独立计数。另将 LAB_CODEX_SERVER_180 指向 0.180.0 完整包的 bin/codex，将 --updated-server 换成 --server-180，使用相同的三组命令验证 @0.180.0。完整桌面工作流通过 TEST_UPDATED_CODEX=1 启用两个经过摘要检查的升级包。
 
 ### 完整运行
 
@@ -50,13 +50,14 @@ RES02 对照真实 Codex 与 Claude Code 的历史设置及恢复后的实际模
 | agy | 2 | 真 agy ACP 握手、无凭据时创建会话被拒 |
 | codex、codex-tool、codex-interrupt | 22 | 原版交互终端、真实共享服务、模拟 Responses、回显 MCP |
 | codex-updated、codex-updated-tool、codex-updated-interrupt | 22 | 旧 CLI 连接已独立更新的共享服务，复用全部 Codex 断言 |
+| codex-180、codex-180-tool、codex-180-interrupt | 22 | 同一组终端与交互断言，校验实际共享服务为 0.180.0 |
 | claude、claude-tool、claude-refuse、claude-legacy、claude-redirect、claude-native | 19 | 原版终端、真实收件箱、模拟 Messages、回显 MCP、拒收和旧版 |
 | claude-sdk | 2 | 真实 SDK 恢复历史、两个进程独立切模型与中断、原草稿保留 |
 | claude-background、claude-migrate | 6 | 后台会话与两个真实 attach 终端、原生迁移、Iroh 写入及隔离 |
 | clients | 8 | 真实手机通信库和主机、二维码、专用 UDP 转发、越权、撤权与活动订阅 |
 | screens | 19 | Chromium 双视窗、确认、发言和工具、切模型、重新连接、中断与撤权 |
 | phone-cli | 1 | 真实 Claude 前台、独立手机端密钥、扫码、协作收件、断开与原有草稿 |
-| 合计 | 159 | 另外执行类型检查、格式、Clippy 与文档完整性检查 |
+| 合计 | 181 | 另外执行类型检查、格式、Clippy 与文档完整性检查 |
 
 AG09 至 AG11 单独运行 `python3 tests/shared.py`，见[共享终端验证边界](components/antigravity.md)。
 

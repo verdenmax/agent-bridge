@@ -20,7 +20,7 @@
 
 ## 独立升级的后台服务
 
-终端和共享服务可以独立升级。能力判断依据共享服务初始化返回的版本。实测组合为 CLI 0.177.4 加 App Server 0.177.4 或 0.179.0。其他服务版本只提供历史。排查时使用 `codex app-server daemon version` 对比 cliVersion 和 appServerVersion。保持用户原服务运行，在临时 HOME 中验证新组合。
+终端和共享服务可以独立升级。能力判断依据共享服务初始化返回的版本。实测组合为 CLI 0.177.4 加 App Server 0.177.4、0.179.0 或 0.180.0。其他服务版本只提供历史。排查时使用 `codex app-server daemon version` 对比 cliVersion 和 appServerVersion。保持用户原服务运行，在临时 HOME 中验证新组合。
 
 ## 中断一轮
 

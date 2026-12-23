@@ -19,15 +19,21 @@ test -x "$package/bin/codex"
 test -x "$package/bin/codex-exec-server"
 ln -s "$package/bin/codex" bin/codex
 if [[ "${TEST_UPDATED_CODEX:-0}" == 1 ]]; then
-  curl -fsSL --connect-timeout 15 --max-time 240 --retry 2 --retry-all-errors -o server.tar.zst https://github.com/openai/codex/releases/download/rust-v0.179.0/codex-package-x86_64-unknown-linux-musl.tar.zst
-  echo "daf02ac341775c7f08048d370ea7f65d7c9faeac4f6b88827a5cf5bd57a7e1c9  server.tar.zst" | sha256sum --check -
-  mkdir server
-  tar --zstd -xf server.tar.zst -C server
-  manifest="$(find "$dir/server" -name codex-package.json -type f)"
-  test -f "$manifest"
-  server="$(dirname "$manifest")/bin/codex"
-  test -x "$server"
-  printf 'LAB_CODEX_SERVER=%s\n' "$server" >> "$GITHUB_ENV"
+  shared_server(){
+    local version=$1 digest=$2 env_name=$3 dst="$dir/server-$1" manifest server
+    mkdir "$dst"
+    curl -fsSL --connect-timeout 15 --max-time 240 --retry 2 --retry-all-errors -o "$dst/server.tar.zst" \
+      "https://github.com/openai/codex/releases/download/rust-v$version/codex-package-x86_64-unknown-linux-musl.tar.zst"
+    echo "$digest  $dst/server.tar.zst" | sha256sum --check -
+    tar --zstd -xf "$dst/server.tar.zst" -C "$dst"
+    manifest="$(find "$dst" -name codex-package.json -type f)"
+    test -f "$manifest"
+    server="$(dirname "$manifest")/bin/codex"
+    test -x "$server"
+    printf '%s=%s\n' "$env_name" "$server" >> "$GITHUB_ENV"
+  }
+  shared_server 0.179.0 daf02ac341775c7f08048d370ea7f65d7c9faeac4f6b88827a5cf5bd57a7e1c9 LAB_CODEX_SERVER
+  shared_server 0.180.0 dcc97abc0a36f577c9705f9906e3fdfb041561389dacf1e1ed18e3f09f0128a1 LAB_CODEX_SERVER_180
 fi
 curl -fsSL --connect-timeout 15 --max-time 240 --retry 2 --retry-all-errors -o claude.tgz https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.355.tgz
 echo "b117921a1b74f2c6a3f97325ec3ca185cdc0180ab8d83eeba8441947632f831f  claude.tgz" | sha256sum --check -

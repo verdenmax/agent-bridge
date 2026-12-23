@@ -24,12 +24,13 @@ def check(condition, message):
 
 TOOL = "--tool" in sys.argv
 INTERRUPT = "--interrupt" in sys.argv
-UPDATED_SERVER = "--updated-server" in sys.argv
+SERVER = "0.180.0" if "--server-180" in sys.argv else "0.179.0" if "--updated-server" in sys.argv else None
+SERVER_ENV = {"0.179.0":"LAB_CODEX_SERVER","0.180.0":"LAB_CODEX_SERVER_180"}
 
 
 def passed(ids):
     # Same contract for the shared daemon bundled with the CLI and after auto-update.
-    suffix = "@0.179.0" if UPDATED_SERVER else ""
+    suffix = f"@{SERVER}" if SERVER else ""
     print("PASS", *(case + suffix for case in ids.split()))
 
 BASE, TARGET = "gpt-5.4", "gpt-5.5"
@@ -448,9 +449,9 @@ required = true
 
     loop.add_reader(master, read_screen)
     try:
-        if UPDATED_SERVER:
+        if SERVER:
             starter = await spawn("app-server", "daemon", "start",
-                                  binary=os.environ["LAB_CODEX_SERVER"])
+                                  binary=os.environ[SERVER_ENV[SERVER]])
             stdout, stderr = await asyncio.wait_for(starter.communicate(), 12)
             check(starter.returncode == 0, f"临时服务启动失败 {stderr!r}")
         tui = await spawn("PCFIRST", terminal=slave)
@@ -461,12 +462,12 @@ required = true
                   "Codex needs the full codex-package distribution to start the shared server")
             raise RuntimeError(f"Codex exited before the first model request ({tui.returncode})")
         check(socket_path.is_socket(), "没有发现本次隔离实验的共享服务")
-        if UPDATED_SERVER:
+        if SERVER:
             version = await spawn("app-server", "daemon", "version")
             stdout, stderr = await asyncio.wait_for(version.communicate(), 12)
             check(version.returncode == 0, f"读取临时服务版本失败 {stderr!r}")
             versions = json.loads(stdout)
-            check(versions["cliVersion"] == "0.177.4" and versions["appServerVersion"] == "0.179.0",
+            check(versions["cliVersion"] == "0.177.4" and versions["appServerVersion"] == SERVER,
                   "没有复现指定的 CLI 与共享服务版本组合")
         await exercise(env, model, project, master, screen, tui)
     finally:

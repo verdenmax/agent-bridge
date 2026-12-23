@@ -38,7 +38,12 @@ impl Client {
             .as_str()
             .unwrap_or("")
             .split_whitespace()
-            .any(|p| p.ends_with("/0.177.4") || p.ends_with("/0.179.0"));
+            .any(|p| {
+                matches!(
+                    p.rsplit_once('/'),
+                    Some((_, "0.177.4" | "0.179.0" | "0.180.0"))
+                )
+            });
         c.ws.send(Message::text(r#"{"method":"initialized"}"#))
             .await?;
         Ok(c)

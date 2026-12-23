@@ -8,7 +8,7 @@ Linux、macOS 和 Windows（WSL2）上的编程会话桥接服务。保持原版
 
 | 引擎 | 接入方式 | 可用范围 |
 |---|---|---|
-| Codex CLI 0.177.4 | 已驻留的共享 App Server 0.177.4 或 0.179.0 | 查历史、空闲发送、忙时追加与按轮中断、模型和强度、工具详情、改名、压缩、审查、实时增量、持续审批订阅、审批方式切换、图片和文本附件 |
+| Codex CLI 0.177.4 | 已驻留的共享 App Server 0.177.4、0.179.0 或 0.180.0 | 查历史、空闲发送、忙时追加与按轮中断、模型和强度、工具详情、改名、压缩、审查、实时增量、持续审批订阅、审批方式切换、图片和文本附件 |
 | Claude Code 2.1.355 | 前台与后台的 inbox v1、JSONL，后台另可本机 attach | 协作消息、忙时打断并改方向、历史、最近回复模型、工具详情。2.1.198 已验证只读。普通 peer 不可切模型或审批 |
 | Antigravity 1.5.30 / 1.6.2 | 受管 agy acp。1.6.2 可另用本机共享客户端 | 握手、创建与恢复、模型选择、提交、取消、关闭。完整交互以协议夹具验证，真实 CLI 验证到登录边界 |
 
@@ -97,4 +97,4 @@ python3 ci/check_docs.py
 python3 ci/admission.py --host-only
 ```
 
-完整检查由 [GitHub Actions](.github/workflows/admission.yml) 安装固定版本的五个 CLI 工件和一个仅供测试的 Agent SDK，在临时用户目录运行真实交互式终端与本地模拟模型。具体哪些检查使用真实进程，哪些使用夹具，见[测试指南](docs/testing.md)。
+完整检查由 [GitHub Actions](.github/workflows/admission.yml) 安装固定版本的六个 CLI 工件和一个仅供测试的 Agent SDK，在临时用户目录运行真实交互式终端与本地模拟模型。具体哪些检查使用真实进程，哪些使用夹具，见[测试指南](docs/testing.md)。
