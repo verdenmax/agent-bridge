@@ -1,12 +1,15 @@
 //! Guide: docs/components/edge.md
 use crate::{desk::Pairing, host::Host, reply, wire::*};
 use anyhow::{Result, ensure};
-use iroh::{Endpoint, EndpointAddr, SecretKey, endpoint::presets};
+use iroh::{
+    Endpoint, EndpointAddr, SecretKey,
+    endpoint::{BindOpts, presets},
+};
 use serde_json::Value;
 use std::{
     fs::{self, OpenOptions},
     io::Write,
-    net::SocketAddr,
+    net::{Ipv4Addr, Ipv6Addr, SocketAddr},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::Path,
     sync::Arc,
@@ -39,14 +42,40 @@ pub fn secret(dir: &Path) -> Result<SecretKey> {
         .map_err(|_| anyhow::anyhow!("BAD_KEY"))?;
     Ok(SecretKey::from_bytes(&bytes))
 }
-pub async fn endpoint(dir: &Path, relay: bool) -> Result<Endpoint> {
+pub async fn listener(dir: &Path, relay: bool) -> Result<Endpoint> {
+    let key = secret(dir)?;
+    if !relay {
+        // Retain the paired LAN/IPv6 destination across service restarts. This
+        // high port is only a preference, never an identity or an access check.
+        let public = key.public();
+        let bytes = public.as_bytes();
+        let port = 0xc000 | u16::from_be_bytes([bytes[0], bytes[1]]);
+        let preferred = Endpoint::builder(presets::Minimal)
+            .clear_ip_transports()
+            .bind_addr((Ipv4Addr::UNSPECIFIED, port))?
+            .bind_addr_with_opts(
+                (Ipv6Addr::UNSPECIFIED, port),
+                BindOpts::default().set_is_required(false),
+            )?
+            .secret_key(key.clone())
+            .alpns(vec![ALPN.to_vec()])
+            .bind()
+            .await;
+        if let Ok(ep) = preferred {
+            return Ok(ep);
+        }
+    }
+    // A busy port must not prevent the owner console from starting.
+    ephemeral(key, relay).await
+}
+async fn ephemeral(key: SecretKey, relay: bool) -> Result<Endpoint> {
     let builder = if relay {
         Endpoint::builder(presets::N0)
     } else {
         Endpoint::builder(presets::Minimal)
     };
     Ok(builder
-        .secret_key(secret(dir)?)
+        .secret_key(key)
         .alpns(vec![ALPN.to_vec()])
         .bind()
         .await?)
@@ -153,7 +182,7 @@ pub async fn listen(endpoint: Endpoint, host: Arc<Host>, pairing: Pairing, route
 }
 pub async fn remote(dir: &Path, relay: bool, to: &str, op: Op) -> Result<Value> {
     let addr: EndpointAddr = serde_json::from_str(to)?;
-    let ep = endpoint(dir, relay).await?;
+    let ep = ephemeral(secret(dir)?, relay).await?;
     let conn = ep.connect(addr, ALPN).await?;
     let (mut send, mut recv) = conn.open_bi().await?;
     send.write_all(&serde_json::to_vec(&op)?).await?;

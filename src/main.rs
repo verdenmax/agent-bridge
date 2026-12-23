@@ -163,7 +163,7 @@ async fn serve(state: &Path, cfg: Config, network: Network, ui: bool) -> Result<
     }
     let listener = UnixListener::bind(&path)?;
     let endpoint = if network != Network::Off {
-        Some(net::endpoint(state, network == Network::Relay).await?)
+        Some(net::listener(state, network == Network::Relay).await?)
     } else {
         None
     };
