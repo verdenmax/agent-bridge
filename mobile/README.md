@@ -34,7 +34,7 @@
 
 测试目标为现代 Android System WebView，最低 API 26。相机用系统预览和 ZXing 离线解码。持久化身份位于本应用独占的 noBackupFilesDir，未启用硬件密钥保护。不使用传入 Intent 指定的任意网址。WebView 只加载随包发布并列入[允许清单](android/src/MainActivity.java)的界面资源。Iroh 与平台证书验证器在应用启动时取得 Android Application Context。
 
-Linux x86-64 下需要 Rust 1.96、JDK 17、Android SDK 平台 35、构建工具 35.0.0、NDK r27d、zip、unzip 和 curl。
+Linux x86-64 下需要 Rust 1.96、JDK 17、Android SDK 平台 35、构建工具 35.0.0、NDK r27d、zip、unzip 和 curl。下载依赖失败时，Maven Central 文件改走 Google 的镜像，rustls AAR 改走 jsDelivr。两条路径共用固定的 SHA-256，校验失败停止构建，校验通过才进入缓存。
 
 ```bash
 rustup target add aarch64-linux-android x86_64-linux-android

@@ -12,10 +12,22 @@ out="$(mktemp -d "$PWD/out/build.XXXXXXXX")"
 trap 'rm -rf -- "$out"' EXIT
 mkdir -p "$out/dex" "$out/classes" "$out/assets"
 dependency(){
-  if [ ! -f "$cache/$1" ]; then
-    curl --retry 2 -fsSL --max-time 120 -o "$cache/$1" "$3"
+  local name="$1" sha="$2" url="$3" mirror
+  if [ -f "$cache/$name" ]; then
+    echo "$sha  $cache/$name" | sha256sum -c -
+    return
   fi
-  echo "$2  $cache/$1" | sha256sum -c -
+  case "$url" in
+    https://repo.maven.apache.org/*) mirror="https://maven-central.storage-download.googleapis.com/${url#https://repo.maven.apache.org/}" ;;
+    https://raw.githubusercontent.com/rustls/rustls-platform-verifier/maven-archive/*)
+      mirror="https://cdn.jsdelivr.net/gh/rustls/rustls-platform-verifier@maven-archive/${url#*/maven-archive/}" ;;
+    *) return 1 ;;
+  esac
+  # A transport failure can use a mirror. A checksum mismatch always stops the build.
+  curl --retry 2 -fsSL --max-time 120 -o "$out/$name" "$url" ||
+    curl --retry 2 -fsSL --max-time 120 -o "$out/$name" "$mirror"
+  echo "$sha  $out/$name" | sha256sum -c -
+  mv "$out/$name" "$cache/$name"
 }
 dependency zxing.jar 8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82 https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar
 dependency verifier.aar aa021794230fbc2f0be355999e2cf67398dd563de066a2e17001ffbd0b69101b https://raw.githubusercontent.com/rustls/rustls-platform-verifier/maven-archive/android-release-support/maven/org/rustls/rustls-platform-verifier/0.2.0/rustls-platform-verifier-0.2.0.aar
