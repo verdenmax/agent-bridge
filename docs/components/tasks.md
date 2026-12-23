@@ -41,3 +41,9 @@ create 先通过命令账本，再分配绑定。Codex 与 Claude 的会话在�
 ## Codex 派生记录
 
 JSONL 的第一条 session_meta 定义此文件身份。后续可能重放祖先头，禁止覆盖 UUID 和工作目录。普通 fork 保留独立条目。有 thread_spawn 或 thread_source=subagent 标记时按父引用和项目归组，排除内部 guardian_review，缺失可见父项则仍可检索。library 的 parent 参数只接收不透明 thread_ref。子线程仅供查看，不能绕过主线程恢复或分支。分页窗口包含文件头时按 subagent_history_start_ordinal 跳过继承前缀。真正同引擎同 UUID 的多个来源仍返回 AMBIGUOUS_HISTORY。
+
+## 独立桌面会话的活动线索
+
+首条 session_meta 同时标明 Codex Desktop、vscode 与 user，且属于未归档的普通主记录时，才尝试读取运行状态。只检查最近两分钟有写入的记录，在末尾最多 4 MiB 的完整事件中逆向寻找 task_started、task_complete 或 turn_aborted。开始事件须有合法的 turn_id，工具内容、更新时间本身和未写完的行都不能证明正在执行。没有新日志、超出窗口、系统时间异常或桌面进程异常退出时，标记可能缺失或短暂滞后。
+
+这个线索不创建连接、不暴露原生轮次参数。历史的实际接续和首次派发前都会复核本地记录，发现仍在执行则返回 BUSY，避免重复启动。已连接的终端仍使用 App Server 自己的轮次校验。

@@ -19,6 +19,7 @@ struct Entry {
     subagent: bool,
     parent: Option<String>,
     inherited: Option<u64>,
+    desktop_started: bool,
     path: PathBuf,
     project: String,
     engine: &'static str,
@@ -27,6 +28,62 @@ struct Entry {
     dev: u64,
     ino: u64,
     size: u64,
+}
+// A Desktop transcript is an observation, never an app-server binding or a turn handle.
+fn recent(stamp: u64) -> bool {
+    let Ok(now) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) else {
+        return false;
+    };
+    (now.as_millis() as u64)
+        .checked_sub(stamp)
+        .is_some_and(|age| age < 120_000)
+}
+impl Entry {
+    fn desktop_running(&self) -> bool {
+        self.desktop_started && recent(self.stamp)
+    }
+}
+fn desktop_started(mut file: File, size: u64) -> Result<bool> {
+    let start = size.saturating_sub(BLOCK);
+    file.seek(SeekFrom::Start(start))?;
+    let mut tail = Vec::new();
+    file.take(size - start).read_to_end(&mut tail)?;
+    // Ignore a partial first line and an unfinished append. Plain message/tool text is not evidence.
+    let offset = if start == 0 {
+        0
+    } else {
+        tail.iter()
+            .position(|b| *b == b'\n')
+            .map_or(tail.len(), |i| i + 1)
+    };
+    let lines = tail[offset..].split_inclusive(|b| *b == b'\n');
+    for line in lines.rev() {
+        if !line.ends_with(b"\n") {
+            continue;
+        }
+        let Ok(text) = std::str::from_utf8(line) else {
+            continue;
+        };
+        if !["task_started", "task_complete", "turn_aborted"]
+            .iter()
+            .any(|marker| text.contains(marker))
+        {
+            continue;
+        }
+        let Ok(event) = serde_json::from_str::<Value>(text) else {
+            continue;
+        };
+        if event["type"] != "event_msg" {
+            continue;
+        }
+        let p = &event["payload"];
+        match p["type"].as_str() {
+            Some("task_started") => return Ok(p["turn_id"].as_str().is_some_and(identifier)),
+            Some("task_complete" | "turn_aborted") => return Ok(false),
+            _ => {}
+        }
+    }
+    Ok(false)
 }
 fn checked(path: &Path) -> Result<File> {
     let f = File::options()
@@ -70,12 +127,19 @@ fn indexed(path: PathBuf, engine: &'static str, prev: &HashMap<PathBuf, Entry>) 
         return Ok(old.clone());
     }
     let mut bytes = vec![];
-    checked(&path)?.take(512 * 1024).read_to_end(&mut bytes)?;
+    let mut file = checked(&path)?;
+    let actual = file.metadata()?;
+    ensure!(
+        actual.dev() == m.dev() && actual.ino() == m.ino(),
+        "STALE_BINDING"
+    );
+    file.by_ref().take(512 * 1024).read_to_end(&mut bytes)?;
     let mut project = None;
     let mut title = None;
     let mut native = None;
     let mut forked = false;
     let mut subagent = false;
+    let mut desktop = false;
     let mut parent = None;
     let mut inherited = None;
     let mut agent_name = None;
@@ -91,6 +155,10 @@ fn indexed(path: PathBuf, engine: &'static str, prev: &HashMap<PathBuf, Entry>) 
                 native = Some(p["id"].as_str().context("CORRUPT_HISTORY")?.to_string());
                 project = p["cwd"].as_str().map(String::from);
                 forked = p["forked_from_id"].is_string();
+                desktop = p["originator"] == "Codex Desktop"
+                    && p["source"] == "vscode"
+                    && p["thread_source"] == "user"
+                    && !forked;
                 let spawn = &p["source"]["subagent"]["thread_spawn"];
                 // Internal approval reviews can also carry a parent_thread_id.
                 subagent = p["thread_source"] == "subagent" || spawn.is_object();
@@ -159,7 +227,16 @@ fn indexed(path: PathBuf, engine: &'static str, prev: &HashMap<PathBuf, Entry>) 
         .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| format!("{engine} · {}", native.chars().take(8).collect::<String>()));
+    let active_root = path
+        .ancestors()
+        .take(5)
+        .find(|dir| dir.ends_with("sessions") || dir.ends_with("archived_sessions"));
     Ok(Entry {
+        desktop_started: desktop
+            && !subagent
+            && active_root.is_some_and(|dir| dir.ends_with("sessions"))
+            && recent(stamp)
+            && desktop_started(file, m.len())?,
         key,
         native,
         project: project.unwrap_or_else(|| "未记录项目".into()),
@@ -206,7 +283,7 @@ impl Origin {
     pub async fn verify(&self) -> Result<()> {
         let entry = self.0.clone();
         tokio::task::spawn_blocking(move || {
-            check_metadata(&entry)?;
+            ensure!(!check_metadata(&entry)?.desktop_running(), "BUSY");
             let page = read_page(&entry, None)?;
             ensure!(page["resume_error"].is_null(), "CORRUPT_HISTORY");
             Ok(())
@@ -261,7 +338,7 @@ impl Library {
         ensure!(owner || Path::new(&entry.project) == cfg.project, "DENIED");
         let mut config = cfg.clone();
         tokio::task::spawn_blocking(move || {
-            check_source(&entry, &data)?;
+            ensure!(!check_source(&entry, &data)?.desktop_running(), "BUSY");
             config.project = PathBuf::from(&entry.project);
             let page = read_page(&entry, None)?;
             ensure!(page["resume_error"].is_null(), "CORRUPT_HISTORY");
@@ -372,13 +449,20 @@ impl Library {
                     let valid=!e.subagent && uuid::Uuid::parse_str(&e.native).is_ok();
                     json!({"engine":e.engine,"project":e.project,"session":e.key,
                         "thread_ref":binding("ref",e.engine,&e.native),"title":e.title,
-                        "subagent":e.subagent,"updated":e.stamp,"state":"history","actions":["transcript"],
+                        "desktop_running":e.desktop_running(),"subagent":e.subagent,"updated":e.stamp,"state":"history","actions":["transcript"],
                         "can_fork":(machine||local) && valid && Path::new(&e.project).is_absolute(),"can_resume":valid && Path::new(&e.project).is_absolute(),
                         "same_project":local})
                 }).collect::<Vec<_>>();
+                // The visible page may use a different sort order, or include older pages.
+                // Return only matching, in-scope keys; a key alone never grants an operation.
+                let desktop_active: Vec<_> = selected
+                    .iter()
+                    .filter(|e| e.desktop_running())
+                    .map(|e| &e.key)
+                    .collect();
                 let next = start + page.len();
                 Ok(
-                    json!({"items":page,"projects":projects,"total":selected.len(),"next":(next<selected.len()).then_some(next)}),
+                    json!({"items":page,"desktop_active":desktop_active,"projects":projects,"total":selected.len(),"next":(next<selected.len()).then_some(next)}),
                 )
             }
             Op::Transcript { session, before } => {
@@ -397,8 +481,9 @@ impl Library {
                         page["engine_settings"] = latest["engine_settings"].take();
                         page["resume_error"] = latest["resume_error"].take();
                     }
-                    if let Err(err) = check_source(&entry, &data) {
-                        page["resume_error"] = json!(err.to_string());
+                    match check_source(&entry, &data) {
+                        Ok(fresh) => page["desktop_running"] = json!(fresh.desktop_running()),
+                        Err(err) => page["resume_error"] = json!(err.to_string()),
                     }
                     Ok(page)
                 })
@@ -409,7 +494,7 @@ impl Library {
     }
 }
 // A preview may be readable even if its original working directory has disappeared.
-fn check_source(entry: &Entry, entries: &Entries) -> Result<()> {
+fn check_source(entry: &Entry, entries: &Entries) -> Result<Entry> {
     ensure!(!entry.subagent, "READ_ONLY");
     ensure!(
         entries
@@ -421,7 +506,7 @@ fn check_source(entry: &Entry, entries: &Entries) -> Result<()> {
     );
     check_metadata(entry)
 }
-fn check_metadata(entry: &Entry) -> Result<()> {
+fn check_metadata(entry: &Entry) -> Result<Entry> {
     let fresh = indexed(entry.path.clone(), entry.engine, &Entries::new())
         .map_err(|_| anyhow::anyhow!("CORRUPT_HISTORY"))?;
     ensure!(
@@ -439,7 +524,7 @@ fn check_metadata(entry: &Entry) -> Result<()> {
             && project.canonicalize().is_ok_and(|p| p == project),
         "PROJECT_UNAVAILABLE"
     );
-    Ok(())
+    Ok(fresh)
 }
 fn read_page(e: &Entry, before: Option<u64>) -> Result<Value> {
     let mut f = checked(&e.path)?;

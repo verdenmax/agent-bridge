@@ -53,6 +53,7 @@ let catalog, modelOptions=[], decisionKey="";
 Object.assign(errors,{
   PROJECT_UNAVAILABLE:"原项目目录已不存在或路径已改变，无法继续。",
   CORRUPT_HISTORY:"会话记录损坏或缺少有效标识，无法继续。",
+  UNSUPPORTED_VERSION:"当前 Codex 共享服务版本尚未通过验证，仅可查看。",
   AMBIGUOUS_HISTORY:"存在多份相同标识的记录，无法确定原会话。",
   BAD_GRANT:"请明确授权工作区后再连接。",
   OFFLINE_OR_BUSY:"引擎暂不可用，请稍后重试。"
@@ -113,6 +114,7 @@ function banner(message){
   $("banner").textContent=message;$("banner").hidden=!message;
 }
 function modal(title,...children) {
+  drawer=null;
   pickers.close();
   $("modal").classList.remove("toolSheet");
   $("modal").scrollTop=0;
@@ -120,6 +122,7 @@ function modal(title,...children) {
   $("dialogBody").replaceChildren(...children);if(!$("modal").open)$("modal").showModal();
 }
 function dismiss(){
+  drawer=null;
   pickers.close();
   if(ticket){
     const {token}=ticket;ticket=null;
@@ -132,7 +135,7 @@ $("modal").oncancel=e=>{e.preventDefault();dismiss();};
 function status(label,cls=""){
   $("live").hidden=!label;$("live").textContent=label;$("live").className="status "+cls;
 }
-let sidebar;
+let sidebar,drawer;
 function nearEnd(){const s=$("scroll");return s.scrollHeight-s.scrollTop-s.clientHeight<85;}
 function end(){$("scroll").scrollTop=$("scroll").scrollHeight;$("latest").hidden=true;}
 $("latest").onclick=end;
@@ -288,9 +291,10 @@ function controls(){
   $("attach").hidden=(!has("upload")&&!projectFiles())||!!issue;
   $("attach").disabled=lock||!ready;
   const sendable=history?!issue:has("send")||has("send_peer")||(active&&has("steer"));
+  const blocked=errors[current.readonly_reason]||(active||executing(current)?"当前轮次正在运行":"此会话为只读");
   status(!ready?(online?"同步中":"离线"):active?"处理中":"",!ready?"off":active?"busy":"");
   $("text").disabled=!ready||!sendable;
-  $("text").placeholder=!ready?"等待连接…":!sendable?(active?"当前轮次正在运行":"此会话为只读"):active&&has("steer")?"追加到当前轮次…":has("send_peer")?"发送协作消息…":"发送消息…";
+  $("text").placeholder=!ready?"等待连接…":!sendable?blocked:active&&has("steer")?"追加到当前轮次…":has("send_peer")?"发送协作消息…":"发送消息…";
   if(history){
     status(!online?"离线":!snapshot?"检查中":"",issue?"off":"");
     $("text").disabled=!ready||!!issue||lock;
@@ -412,10 +416,16 @@ async function refresh(){
     const waiting=list.reduce((n,row)=>n+(row.pending_count||0),0);
     $("switcher").classList.toggle("waiting",!!waiting);
     document.title=(waiting?"("+waiting+") ":"")+"Agent Bridge";
+    const key=json(list);
+    if(lastList!==key){
+      lastList=key;
+      renderList();sidebar?.redraw();drawer?.panel?.redraw();
+    }
+    refreshDesktop();
     if(current?.state==="history"){
       if(mobile&&!list.length&&!(await loadCatalog()).workspace){dismiss();select(null);return;}
       if(snapshot&&current?.state==="history")historyOptions(current,snapshot);
-      renderList();controls();return;
+      controls();return;
     }
     if(!next && (current||list.length)) select(current?null:list[0]);
     else if(next){
@@ -423,13 +433,13 @@ async function refresh(){
       if(!next.title&&current.title)next.title=current.title;
       current=next;header();if(load)models(current.session,version);
     }else if(!list.length&&$("empty").hidden)select(null);
-    if(lastList!==json(list)){renderList();lastList=json(list);sidebar?.redraw();}
     if(!current&&online)banner("");
     controls();
   }catch(e){
     if(c!==cycle)return;
     if(mobile&&e.message==="DENIED")return landing("设备未获授权，请在电脑上重新配对。");
-    online=false;controls();banner(failure(e)+"，正在重试…");
+    online=false;lastList="";renderList();sidebar?.redraw();drawer?.panel?.redraw();
+    controls();banner(failure(e)+"，正在重试…");
   }finally{refreshing=false;}
 }
 $("filter").oninput=()=>{renderList();sidebar?.search();};
@@ -762,7 +772,7 @@ function landing(error=""){
   if(mobile)phone.cancel();
   ++version;++cycle;++pairGeneration;
   if($("modal").open)dismiss();
-  noticeSession=null;bindDevice(null);current=null;online=false;snapshot=null;roster=[];lastList="";
+  nextActivity=0;drawer=null;noticeSession=null;bindDevice(null);current=null;online=false;snapshot=null;roster=[];lastList="";
   document.title="Agent Bridge";catalog=null;pickers.close();clearChildren();decisions([]);$("dialogBody").replaceChildren();$("archiveBar").hidden=true;header();
   streamReady=false;resetFiles();renderFlow([]);drafts.clear();previews.clear();namesByThread.clear();attempts.clear();
   $("text").value="";$("messages").replaceChildren();$("roster").replaceChildren();
@@ -824,6 +834,10 @@ $("paste").onclick=()=>{
   modal("手动配对",el("p","仅使用自己电脑生成的内容，配对信息两分钟内有效。"),area,button("连接","primary wide",()=>{const text=area.value.trim();dismiss();connect(text);}));
 };
 $("disconnect").onclick=async()=>{
+  // A newly paired session may render before its capabilities arrive.
+  const generation=cycle;
+  if(!catalog)try{await loadCatalog();}catch{/* Keep local disconnect available offline. */}
+  if(generation!==cycle||!target)return;
   const options=[button("检查更新","border wide",phone.updates)];
   if(catalog?.workspace&&catalog.write)options.unshift(button("新任务默认设置","border wide",()=>taskDialog(true)));
   if(window.BridgeNative){
@@ -860,7 +874,17 @@ async function boot(){
 }
 
 // Workspace actions are discovered on the host. Never infer grants from a saved device.
-async function loadCatalog(){
+let catalogRequest;
+function loadCatalog(){
+  if(catalogRequest?.generation===cycle)return catalogRequest.promise;
+  const generation=cycle;
+  const promise=readCatalog().finally(()=>{
+    if(catalogRequest?.generation===generation)catalogRequest=null;
+  });
+  catalogRequest={generation,promise};
+  return promise;
+}
+async function readCatalog(){
   const id=cycle, data=await rpc("catalog");
   if(id!==cycle)throw Error("DENIED");
   catalog=data;subagents();
@@ -981,7 +1005,7 @@ async function workspaceMenu(){
   const top=el("p","正在读取工作区…");modal("会话与历史",top);
   try{
     const data=await loadCatalog();
-    if(!top.isConnected)return;
+    if(!top.isConnected||!$("modal").open)return;
     const buttons=[];
     if(data.workspace){
       top.textContent=data.machine?"":data.project;top.hidden=!top.textContent;
@@ -990,10 +1014,11 @@ async function workspaceMenu(){
 
 
     }else top.textContent="仅限已配对的任务。需要更多项目时请在电脑端重新配对。";
-    $("dialogBody").replaceChildren(top,...buttons,...(roster.length?[el("p",liveLabel(roster))]:[]),...roster.map(taskEntry));
-    if(data.workspace){
-      const panel=historyPanel();$("dialogBody").append(panel.root);await panel.load();
-    }
+    const count=el("p"),list=el("div",null,"liveTasks"),panel=data.workspace?historyPanel():null;
+    $("dialogBody").replaceChildren(top,...buttons,count,list);
+    drawer={count,list,panel};
+    renderList();
+    if(panel){$("dialogBody").append(panel.root);await panel.load();}
   }catch(err){top.textContent=failure(err);}
 }
 // One account index for the desktop rail and the phone drawer. Server sorts before pagination.
@@ -1028,7 +1053,7 @@ function historyPanel(search){
 
       if(row.thread_ref)namesByThread.set(row.thread_ref,{title:row.title,updated:row.updated});
     }
-    if(compact){renderList();header();}
+    if(compact){header();}
     let previous="";
     for(const r of rows){
       if(r.session!==current?.session&&live.has(r.thread_ref)&&!q.value&&!project.value)continue;
@@ -1039,7 +1064,9 @@ function historyPanel(search){
       open.dataset.session=r.session;open.title=r.title+" · "+r.project;
       const folder=folderName(r.project);
       body.append(el("b",r.title),el("small",[folder,clockLabel(r.updated)].filter(Boolean).join(" · ")));
-      open.append(badge(r.engine),body);nodes.push(open);
+      open.append(badge(r.engine),body);
+      taskActivity(open,live.get(r.thread_ref)||r);
+      nodes.push(open);
     }
     if(next!=null)nodes.push(button("加载更多","more quiet wide",()=>load(next)));
     if(!nodes.length)nodes.push(el("p",rows.length?"已在上方列出":q.value||project.value?"没有匹配的会话":"尚无历史会话"));
@@ -1057,7 +1084,7 @@ function historyPanel(search){
         project.value=value;
       }
       rows=offset?rows.concat(page.items):page.items;next=page.next;
-      count.textContent=page.total;drawRows();
+      count.textContent=page.total;drawRows();if(compact)renderList();
     }catch(err){
       if(seq!==generation||!root.isConnected)return;
       count.textContent="";list.replaceChildren(el("p",failure(err)),button("重试","quiet",()=>load()));
@@ -1068,7 +1095,42 @@ function historyPanel(search){
   }
   if(!compact)q.oninput=searchChanged;
   sort.onchange=project.onchange=()=>{clearTimeout(timer);load();};
-  return {root,load,highlight,search:searchChanged,redraw:drawRows};
+  function activity(latest,page){
+    // New desktop tasks may enter the first page, but don't move rows under a reader.
+    const pane=compact?$("sessionPane"):$("modal");
+    if(!pane.scrollTop&&!root.contains(document.activeElement)&&!q.value&&!project.value&&sort.value==="recent"
+        &&rows.length<=60&&page.items.some(r=>latest.has(r.session)&&!rows.some(old=>old.session===r.session))){
+      rows=page.items;next=page.next;count.textContent=page.total;drawRows();return;
+    }
+    const live=new Set(roster.map(r=>r.thread_ref).filter(Boolean));
+    for(const r of rows){
+      if(live.has(r.thread_ref))continue;
+      const active=latest.has(r.session);
+      if(r.desktop_running===active)continue;
+      r.desktop_running=active;
+      const node=list.querySelector('[data-session="'+CSS.escape(r.session)+'"]');
+      if(node)taskActivity(node,r);
+    }
+  }
+  return {root,load,highlight,search:searchChanged,redraw:drawRows,activity};
+}
+// Match the host index TTL. Never poll a full transcript to animate a list.
+let nextActivity=0;
+async function refreshDesktop(){
+  const panel=drawer?.panel||sidebar;
+  if(!catalog?.workspace||(!panel&&current?.state!=="history")||Date.now()<nextActivity)return;
+  const generation=cycle;
+  nextActivity=Date.now()+16000;
+  try{
+    const page=await rpc("library",{sort:"recent",offset:0});
+    if(generation!==cycle||!online||!page.desktop_active)return;
+    const latest=new Set(page.desktop_active);
+    sidebar?.activity(latest,page);drawer?.panel?.activity(latest,page);
+    if(current?.state==="history"&&snapshot&&!!snapshot.desktop_running!==latest.has(current.session)){
+      snapshot.desktop_running=latest.has(current.session);
+      historyOptions(current,snapshot);controls();
+    }
+  }catch{/* A background read never clears an existing search or changes authorization. */}
 }
 function library(){
   const panel=historyPanel();modal("会话",panel.root);return panel.load();
@@ -1082,6 +1144,8 @@ function resumeIssue(row,page){
   if(mobile&&!catalog?.write)return "当前设备仅可查看，请在电脑上授予发送权限。";
   if(mobile&&!catalog?.machine&&!row.same_project)return "此任务属于其他项目。请先在电脑继续原任务，再单独配对该会话。";
   const live=roster.find(item=>row.thread_ref&&item.thread_ref===row.thread_ref);
+  if(!live&&page.desktop_running)return "Codex Desktop 正在执行，当前只能查看。请等本轮结束后再继续。";
+  if(live?.readonly_reason)return errors[live.readonly_reason]||"当前终端仅支持读取。";
   if(live?.state==="active"&&!live.actions.includes("send_peer"))return "原会话正在运行，请等待本轮结束或在已连接列表追加指令。";
   if(live&&!live.actions.some(a=>["send","send_peer","steer"].includes(a)))return "当前终端仅支持读取。";
   return "";

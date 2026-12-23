@@ -204,6 +204,7 @@ pub async fn list(cfg: &Config) -> Result<Vec<Info>> {
             ops,
             if busy { "active" } else { "idle" },
         );
+        info.readonly_reason = (!c.certified).then_some("UNSUPPORTED_VERSION");
         info.project = Some(cwd);
         info.title = t["name"]
             .as_str()

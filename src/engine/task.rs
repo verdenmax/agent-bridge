@@ -235,6 +235,7 @@ impl Task {
             engine: self.engine,
             session: self.key.clone(),
             thread_ref: s.native.as_ref().map(|id| binding("ref", self.engine, id)),
+            readonly_reason: None,
             actions,
             state: state.into(),
         }

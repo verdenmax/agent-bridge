@@ -46,6 +46,8 @@ pub struct Info {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thread_ref: Option<String>,
     pub engine: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub readonly_reason: Option<&'static str>,
     pub actions: Vec<&'static str>,
     pub state: String,
 }
@@ -64,6 +66,7 @@ impl Info {
             session: binding(engine, instance, id),
             thread_ref: Some(binding("ref", engine, id)),
             engine,
+            readonly_reason: None,
             actions,
             state: state.into(),
         }

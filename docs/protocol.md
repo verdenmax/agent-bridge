@@ -91,3 +91,9 @@ watch 校验 since 为 64 位十六进制串。对完整 history 计算摘要，
 历史事件的 kind 为 text 或 tool。单会话授权只含工具摘要。有 workspace 时可用 tool_detail 读取完整工具对象。决策由独立的 pending、resolve 和 decide 权限控制。列表的 pending_count 仅向有权决策的一端展示。Claude 的 peer 事件含用于对账的 marker。当前 revision 只反映 events、active_turn 和 partial，Codex 另查 last_turn，Claude 另查 last_model 和 active_turn，读取 ACP 时还要比较 stop_reason、offline。不要用 revision 充当授权凭据或连续游标。
 
 同一 action 可用 JSON 参数 project 指定规范绝对目录，resume 从日志取得目录，禁止与 project 混传。pair_confirm 对项目或整机要求 workspace=true，并传 project 或 machine=true。单个任务仍按票据确认。library(parent=thread_ref) 只返回同项目的直接子 Agent。时间字段 updated 为毫秒，事件 timestamp 保留原生 ISO 时间或 Unix 时间，time_source 区分 native、turn 和 received，缺失不填。
+
+### 观察任务状态
+
+list 中的 state 和 actions 分别表达运行状态与可用操作。未通过共享服务版本准入的 Codex 记录可另带 readonly_reason=UNSUPPORTED_VERSION，展示时说明原因。客户端仍必须依据 actions 和授权决定可用操作。
+
+library 的单项与 transcript 可带 desktop_running。library 的 desktop_active 是当前授权及筛选范围内、分页前具有活动线索的历史 session 键，便于刷新已加载的其他页。两者都只用于提示。state 仍为 history，不提供 active_turn，也不代表可以发送、追加或中断。缺少这些可选字段时沿用旧版行为。

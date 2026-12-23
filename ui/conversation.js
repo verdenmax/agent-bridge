@@ -55,6 +55,17 @@ async function childView(row,before){
 }
 
 const executing=r=>["active","busy"].includes(r.state);
+function taskActivity(button,r){
+  const running=online&&(executing(r)||r.desktop_running);
+  const indicator=button.querySelector(".taskSpinner");
+  if(!running){indicator?.remove();return;}
+  if(indicator)return;
+  const ring=el("i",null,"taskSpinner");
+  ring.setAttribute("role","img");
+  ring.setAttribute("aria-label","正在执行");
+  ring.title=r.desktop_running?"Codex Desktop 正在执行 · 仅观察到本地记录":"正在执行";
+  button.append(ring);
+}
 const folderName=path=>path?.split(/[\\/]/).filter(Boolean).pop()||path;
 const namesByThread=new Map();
 function taskTitle(r){
@@ -69,19 +80,26 @@ function clockLabel(value,exact=false){
 }
 function taskEntry(r){
   const b=el("button",null,"entry"+(r.session===current?.session?" selected":""));
-  const d=el("div"),title=taskTitle(r),desc=[r.pending_count?"待处理":"",folderName(r.project)||names[r.engine],clockLabel(taskTime(r))].filter(Boolean);
+  const d=el("div"),title=taskTitle(r),desc=[r.state==="offline"?"离线":r.pending_count?"待处理":"",folderName(r.project)||names[r.engine],clockLabel(taskTime(r))].filter(Boolean);
   d.append(el("b",title),el("small",desc.join(" · ")));
-  b.append(badge(r.engine),d,el("i",null,"dot "+(r.state==="offline"?"off":executing(r)?"busy":"")));
+  b.append(badge(r.engine),d);
+  taskActivity(b,r);
   b.title=[title,names[r.engine],r.project,clockLabel(taskTime(r),true)].filter(Boolean).join(" · ");
   b.onclick=()=>{if($("modal").open)dismiss();select(r);};
   return b;
 }
 function liveLabel(rows){
+  if(!online)return rows.length?"连接中断":"";
   const running=rows.filter(executing).length,connected=rows.filter(r=>r.state!=="offline").length;
   return [connected?"已连接 "+connected:"",running?"正在执行 "+running:"",rows.length>connected?"离线 "+(rows.length-connected):""].filter(Boolean).join(" · ");
 }
 function renderList(){
-  sidebar?.highlight();
+  if(drawer){
+    drawer.count.textContent=liveLabel(roster);
+    drawer.list.replaceChildren(...roster.map(taskEntry));
+  }
+  if(!sidebar)return;
+  sidebar.highlight();
   const term=$("filter").value.trim().toLowerCase(),project=$("sideProject")?.value;
   const rows=roster.filter(r=>(!project||project===r.project)&&[names[r.engine],r.session,taskTitle(r),r.project].join(" ").toLowerCase().includes(term));
   $("count").textContent=liveLabel(rows);$("count").hidden=!rows.length;

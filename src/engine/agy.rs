@@ -288,6 +288,7 @@ impl Managed {
             thread_ref: None,
             session: self.key.clone(),
             engine: "antigravity",
+            readonly_reason: None,
             actions: ops,
             state: state.into(),
         }

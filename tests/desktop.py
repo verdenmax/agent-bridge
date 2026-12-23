@@ -185,6 +185,33 @@ async def workspace(b,root,session,other,peer,remote):
     assert rejected["detail"]=="AMBIGUOUS_HISTORY",rejected
     print("PASS LIB04")
 
+    # Activity in a Desktop log is observable but never a shared server binding.
+    desktop=root/".codex"/"sessions"/"desktop.jsonl"
+    desktop.parent.mkdir(exist_ok=True)
+    data=log("session_meta",id="10000000-0000-4000-8000-000000000006",cwd=str(root),
+             source="vscode",originator="Codex Desktop",thread_source="user")
+    data+=log("event_msg",type="user_message",message="desktop-active")
+    started=log("event_msg",type="task_started",turn_id="first")
+    desktop.write_text(data+started+log("response_item",type="message",text="task_complete"))
+    async def activity():
+        # Refresh the index without waiting for the cache TTL.
+        await b.call("create","--resume","log-absent","--id","refresh-"+str(desktop.stat().st_mtime_ns))
+        page=await b.call("library","--query","desktop-active")
+        row,=page["items"]
+        assert page["desktop_active"]==([row["session"]] if row["desktop_running"] else [])
+        return row
+    row=await activity()
+    assert row["desktop_running"] and row["state"]=="history" and row["actions"]==["transcript"]
+    assert (await b.call("transcript",row["session"]))["desktop_running"]
+    assert (await b.call("create","--resume",row["session"],"--id","busy-desktop"))["detail"]=="BUSY"
+    for terminal in ("task_complete","turn_aborted"):
+        desktop.write_text(data+started+log("event_msg",type=terminal,turn_id="first"))
+        assert not (await activity())["desktop_running"]
+    desktop.write_text(data+started)
+    os.utime(desktop,(1,1))
+    assert not (await activity())["desktop_running"]
+    print("PASS LIB05")
+
 
 async def main(root):
     env={"HOME":str(root),"PATH":os.environ["PATH"],"TMPDIR":str(root),

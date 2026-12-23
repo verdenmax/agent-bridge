@@ -13,13 +13,25 @@ import zxingcpp
 from clients import Phone, main
 from phone_ui import Device, agent_contract
 
+async def check_surface(page, selector, *, dark=False):
+    # Check what the user sees, including native dialog defaults and top-layer menus.
+    node=page.locator(selector)
+    await expect(node).to_be_visible()
+    assert await node.evaluate("""(node,dark)=>{
+        const style=getComputedStyle(node);
+        const light=color=>color.match(/\\d+/g).slice(0,3).every(x=>+x>175);
+        return style.backgroundColor!=="rgba(0, 0, 0, 0)" &&
+            light(style.backgroundColor)!==dark && light(style.color)===dark;
+    }""",dark), (selector,dark)
+
+
 async def screens(b, link):
     errors = []
     phone = Phone()
     store = {}
     captures = os.environ.get("CAPTURE_DIR")
     async with async_playwright() as pw:
-        browser = await pw.chromium.launch(executable_path=shutil.which("chromium") or shutil.which("google-chrome"))
+        browser = await pw.chromium.launch(ignore_default_args=["--hide-scrollbars"], executable_path=shutil.which("chromium") or shutil.which("google-chrome"))
         async def view(w,h):
             page = await browser.new_page(viewport={"width":w,"height":h})
             page.on("pageerror",lambda e:errors.append(str(e)))
@@ -47,6 +59,8 @@ async def screens(b, link):
             {"type":"session_meta","payload":{"id":parent,"cwd":str(b.project)}},
             {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"text":"Verified by worker"}]}}
         ]))+"\n")
+        # Desktop stays light even if the OS requests dark surfaces.
+        await pc.emulate_media(color_scheme="dark")
         await pc.goto(link)
         await pc.evaluate("""() => {
             const root=document.createElement('div');
@@ -109,6 +123,7 @@ async def screens(b, link):
         await expect(pc.locator("#text")).to_have_value("继续原会话")
         await pc.locator("#commands").click()
         await expect(pc.locator("#choicePanel")).to_contain_text("新建分支")
+        await check_surface(pc,"#choicePanel")
         await capture(pc,"title-menu")
         await pc.keyboard.press("Escape")
         await capture(pc,"history-draft")
@@ -147,7 +162,11 @@ async def screens(b, link):
         await pc.locator(".taskOptions summary").click()
         await pc.locator("#harness").select_option("claude")
         await pc.locator("#taskPicker").click()
+        await check_surface(pc,"#modal")
+        await check_surface(pc,"#choicePanel")
+        await capture(pc,"desktop-model-list")
         await pc.locator('[data-model="sonnet"]').click()
+        await check_surface(pc,"#choicePanel")
         await pc.locator("#effortRange").press("End")
         await expect(pc.locator("#taskEffort")).to_have_value("high")
         await pc.keyboard.press("Escape")
@@ -291,7 +310,13 @@ async def screens(b, link):
         await capture(app,"model-effort")
         await app.locator(".pickerModel").click()
         await expect(app.locator('#choicePanel [aria-checked=true]')).to_contain_text("默认")
+        await check_surface(app,"#choicePanel",dark=True)
         await capture(app,"model-list")
+        await app.emulate_media(color_scheme="light")
+        await check_surface(app,"#choicePanel")
+        assert await app.locator("#choicePanel .choiceRow").first.evaluate("n=>getComputedStyle(n).color===getComputedStyle(document.body).color")
+        await capture(app,"phone-light-list")
+        await app.emulate_media(color_scheme="dark")
         await app.keyboard.press("Escape")
         await app.locator("#effortRange").press("End")
         await expect(app.locator("#model")).to_have_value("gpt-5.5")
@@ -302,6 +327,7 @@ async def screens(b, link):
         await app.locator("#policy").click()
         await expect(app.locator("#choicePanel")).to_contain_text("按需请求")
         await expect(app.locator("#choicePanel [role=radio]")).to_have_count(2)
+        await check_surface(app,"#choicePanel",dark=True)
         await capture(app,"approval-options")
         await app.keyboard.press("Escape")
         await app.emulate_media(color_scheme="light")
@@ -314,13 +340,27 @@ async def screens(b, link):
         await expect(app.locator("#draftError")).to_be_visible()
         await expect(app.locator("#text")).to_be_disabled()
         await app.locator("#switcher").click()
-        await app.locator("#dialogBody > .entry").first.click()
+        await app.locator("#dialogBody .liveTasks .entry").first.click()
         await app.get_by_text("allowed once",exact=True).wait_for()
         await app.reload()
         await app.get_by_text("used b",exact=True).wait_for()
+        await app.locator("#switcher").click()
+        await expect(app.locator("#dialogBody .entry:not(.log)").first).to_be_visible()
+        running=pc.locator("#roster").get_by_role("img",name="正在执行")
+        await expect(running).to_have_count(0)
         await pc.locator("#text").fill("wait")
         await pc.locator("#send").click()
+        await expect(running).to_be_visible()
+        await expect(pc.locator("#count")).to_contain_text("正在执行 1")
+        await expect(app.locator("#dialogBody").get_by_role("img",name="正在执行")).to_be_visible()
+        assert await running.evaluate("n=>n.getAnimations().some(a=>a.playState==='running')")
+        await capture(pc,"running-task")
+        await pc.emulate_media(reduced_motion="reduce")
+        await expect(running).to_have_css("animation-name","none")
+        await pc.emulate_media(reduced_motion="no-preference")
+        await app.locator("#close").click()
         await app.locator("#stop").click()
+        await expect(running).to_have_count(0)
         await b.until(key,lambda s:s["stop_reason"]=="cancelled")
         await b.call("send",key,"<img src=x onerror=alert(1)>","--id","html")
         await app.get_by_text("<img src=x onerror=alert(1)>", exact=True).wait_for()
@@ -339,6 +379,7 @@ async def screens(b, link):
         await expect(app.locator("#modal")).not_to_be_visible(timeout=12000)
         await app.locator("#policy").click()
         await app.locator("#choicePanel .choiceRow").last.wait_for()
+        await check_surface(app,"#choicePanel")
         await capture(app,"phone-permissions")
         await app.locator("#choicePanel .choiceRow").filter(has_text="Approve for me").click()
         await app.get_by_text("下一轮使用",exact=True).click()
@@ -375,8 +416,49 @@ async def screens(b, link):
             if not await app.evaluate("pending.size"): break
             await asyncio.sleep(.1)
         assert not await app.evaluate("pending.size")
+        await pc.bring_to_front()
+        await pc.locator("#close").click()
+        # A desktop-only task can run without a shared CLI. Keep the rail scrollable
+        # and remove the indicator on completion without moving the reader.
+        def event(kind,**data):
+            return json.dumps({"type":kind,"payload":data},ensure_ascii=False)+"\n"
+        for i in range(18):
+            active_file=folder/f"active-{i}.jsonl"
+            title="分析输入记录" if i==17 else f"检查项目 {i+1} 的测试结果"
+            active_file.write_text(event("session_meta",id=f"10000000-0000-4000-8000-{i:012d}",cwd=str(b.project),
+                                         source="vscode",originator="Codex Desktop",thread_source="user")+
+                                   event("event_msg",type="user_message",message=title))
+        with active_file.open("a") as f:
+            f.write(event("event_msg",type="task_started",turn_id="native"))
+        await b.call("create","--resume","log-missing","--id","index-start")
+        await pc.locator("#sideOrder").select_option("recent")
+        await expect(pc.locator("#recent .log")).to_have_count(20)
+        pane=pc.locator("#sessionPane")
+        active=pc.locator("#recent .log").filter(has_text="分析输入记录")
+        await expect(active.get_by_role("img",name="正在执行")).to_be_visible()
+        await active.click()
+        await expect(pc.locator("#draftError")).to_contain_text("Codex Desktop")
+        await expect(pc.locator("#send")).to_be_disabled()
+        await expect(pc.locator("#stop")).to_be_hidden()
+        await pane.evaluate("p=>p.scrollTop=0")
+        assert await pane.evaluate("""p=>{
+            const thumb=getComputedStyle(p,'::-webkit-scrollbar-thumb');
+            return p.scrollHeight>p.clientHeight && p.scrollWidth<=p.clientWidth &&
+                   thumb.backgroundColor!=='rgba(0, 0, 0, 0)' && parseFloat(thumb.borderRadius)>0
+        }""")
+        await capture(pc,"desktop-running")
+        await pane.hover()
+        await pc.mouse.wheel(0,200)
+        await expect(pc.locator("#roster .entry").first).not_to_be_in_viewport()
+        with active_file.open("a") as f:
+            f.write(event("event_msg",type="task_complete",turn_id="native"))
+        await b.call("create","--resume","log-missing","--id","index-stop")
+        await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+        await expect(active.get_by_role("img",name="正在执行")).to_have_count(0)
+        await expect(pc.locator("#text")).to_be_enabled()
+        assert await pane.evaluate("p=>p.scrollTop>0")
         assert not errors, errors
-        print("PASS UI02 UI03 UI04 UI05 UI06 UI07 UI08 UI09 UI10 UI11 UI12 UI13 UI14 UI15 UI16 UI17 UI18 UI19 UI20")
+        print("PASS UI02 UI03 UI04 UI05 UI06 UI07 UI08 UI09 UI10 UI11 UI12 UI13 UI14 UI15 UI16 UI17 UI18 UI19 UI20 UI21 UI22")
         await browser.close()
 
 
