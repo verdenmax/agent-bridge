@@ -26,3 +26,9 @@
 Mac 和 Windows 启动器直接选择网络模式。目录在创建任务时指定。无显式目录时用本机或 WSL 用户目录作为回退，兼容 Windows 的 AB_PROJECT 覆盖。启动路径不作为会话发现条件。Linux 启动脚本仍支持位置参数。
 
 transcript 的 before 对调用者是不透明的整数。在线会话由 Host 派给已绑定引擎，log 仍须工作区授权。不得将工具原始数据随滚动页面直接下发。
+
+### 自建协调服务与严格直连
+
+[协调模块](../../packaging/rendezvous.py) 是单机主的集成模块，需要已有的可信控制通道。公网一侧在接收 UDP 后先调用 Broker(host_id).receive(udp,data,addr,notify)，实例常驻，返回 true 表示已消费。notify(frame) 只经已认证的机主管理通道交给电脑的 Desktop(broker,destination).start(frame)。broker 是公网 UDP 地址，destination 固定为本机 Iroh IPv4 回环入口。可用本机 address 的 id 和 IPv4 端口初始化。NET04 给出集成例。公网入口仍须限速。两个参数都是运行期配置，禁止提交私有部署信息。
+
+启用以上模块后，使用 --network direct、BRIDGE_FORWARD_ADDR 和 BRIDGE_DIRECT_PAIR=1。在这个组合中地址只进入 rendezvous，二维码 v2 的 to 只含机主公钥和可选内网候选。手机先尝试局域网，然后双方用一次性随机数和回包挑战确认观察到的 UDP 地址，双向探测。电脑直接在本机 UDP 适配器与 Iroh 间传包，手机使用打通的本地端口建立独立 Iroh 连接，身份验证和权限校验保持不变。协调地址不加入 QUIC 候选，不启用公共中继。连接成功后断开协调通道不影响当前连接，前提是电脑适配器进程继续存活。新建连接、网络切换或断线重拨可能再次需要协调。禁用 UDP、对称 NAT 等可能导致失败，不保证所有网络打通。

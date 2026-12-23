@@ -110,6 +110,7 @@ pub struct Actions {
     endpoint: Option<Endpoint>,
     relay: bool,
     forward: Option<std::net::SocketAddr>,
+    direct_pair: bool,
 }
 struct Console {
     actions: Arc<Actions>,
@@ -152,7 +153,13 @@ impl Actions {
                 Ok::<_, anyhow::Error>(addr)
             })
             .transpose()?;
+        let direct_pair = std::env::var("BRIDGE_DIRECT_PAIR").is_ok_and(|s| s == "1");
+        ensure!(
+            !direct_pair || forward.is_some_and(|s| s.is_ipv4()),
+            "RENDEZVOUS_REQUIRES_IPV4"
+        );
         Ok(Self {
+            direct_pair,
             host,
             pairing,
             project,
@@ -166,7 +173,7 @@ impl Actions {
             Some("actions") => return Ok(manifest()),
             Some("about") => {
                 return Ok(json!({"project":self.project,
-                "network":if self.forward.is_some() {"forward"} else if self.relay {"relay"} else if self.endpoint.is_some() {"direct"} else {"off"}}));
+                "network":if self.direct_pair {"p2p"} else if self.forward.is_some() {"forward"} else if self.relay {"relay"} else if self.endpoint.is_some() {"direct"} else {"off"}}));
             }
             Some("devices") => return self.host.db.devices().await,
             Some("pair_start") => {
@@ -184,12 +191,27 @@ impl Actions {
                     (None, Some(Value::Bool(true))) => None,
                     _ => bail!("BAD_SESSION"),
                 };
-                let to = match self.forward {
-                    Some(addr) => iroh::EndpointAddr::new(ep.id()).with_ip_addr(addr),
-                    None => ep.addr(),
-                };
                 let token = self.pairing.issue(session).await;
-                let ticket = json!({"v":1,"to":to,"relay":self.relay,"token":token});
+                let ticket = if self.direct_pair {
+                    let mut to = iroh::EndpointAddr::new(ep.id());
+                    for ip in ep
+                        .addr()
+                        .ip_addrs()
+                        .filter(
+                            |ip| matches!(ip,std::net::SocketAddr::V4(v) if v.ip().is_private()),
+                        )
+                        .take(6)
+                    {
+                        to = to.with_ip_addr(*ip);
+                    }
+                    json!({"v":2,"to":to,"rendezvous":self.forward,"relay":false,"token":token})
+                } else {
+                    let to = match self.forward {
+                        Some(addr) => iroh::EndpointAddr::new(ep.id()).with_ip_addr(addr),
+                        None => ep.addr(),
+                    };
+                    json!({"v":1,"to":to,"relay":self.relay,"token":token})
+                };
                 let qr = QrCode::new(serde_json::to_vec(&ticket)?)?;
                 let bits: String = qr
                     .to_colors()

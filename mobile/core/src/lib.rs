@@ -6,6 +6,7 @@ use iroh::{Endpoint, EndpointAddr, SecretKey, endpoint::presets};
 use serde_json::{Value, json};
 use std::{
     ffi::{CStr, CString, c_char},
+    net::{Ipv4Addr, SocketAddr, SocketAddrV4},
     sync::OnceLock,
     time::Duration,
 };
@@ -17,6 +18,7 @@ struct Shared {
     local: iroh::EndpointId,
     target: Value,
     conn: iroh::endpoint::Connection,
+    _direct: Option<Endpoint>,
 }
 static SHARED: Mutex<Option<Shared>> = Mutex::const_new(None);
 static RT: OnceLock<Runtime> = OnceLock::new();
@@ -38,6 +40,88 @@ async fn endpoint(key: SecretKey, relay: bool) -> Result<Endpoint> {
     *slot = Some((relay, ep.clone()));
     Ok(ep)
 }
+// A rendezvous address must never enter the QUIC address list. Use a fresh
+// endpoint so an old forwarded path to the same key cannot be reused.
+static DIAL: Mutex<()> = Mutex::const_new(());
+async fn punch(server: SocketAddrV4, host: iroh::EndpointId) -> Result<(SocketAddr, SocketAddr)> {
+    let udp = tokio::net::UdpSocket::bind("0.0.0.0:0").await?;
+    let random = SecretKey::generate().public();
+    let nonce = &random.as_bytes()[..16];
+    let mut probe = [0u8; 36];
+    probe[..4].copy_from_slice(b"ABQ2");
+    probe[4..20].copy_from_slice(nonce);
+    probe[20..].copy_from_slice(&host.as_bytes()[..16]);
+    let mut buf = [0u8; 64];
+    let mut candidate = None;
+    let mut tick = tokio::time::interval(Duration::from_millis(300));
+    loop {
+        tokio::select! {
+            _=tick.tick()=> {
+                if let Some(peer)=candidate {udp.send_to(&probe[..20],peer).await?;}
+                else {udp.send_to(&probe,server).await?;}
+            }
+            result=udp.recv_from(&mut buf)=>{
+                let (len,from)=result?;
+                if len<20||&buf[4..20]!=nonce {continue;}
+                if from==SocketAddr::V4(server) {
+                    if candidate.is_some(){continue;}
+                    match (&buf[..4],len){
+                        (b"ABC2",36)=>{
+                            probe[..4].copy_from_slice(b"ABR2");
+                            probe[20..].copy_from_slice(&buf[20..36]);
+                            udp.send_to(&probe,server).await?;
+                        }
+                        (b"ABD2",26) if &probe[..4]==b"ABR2"=>{
+                            let ip=Ipv4Addr::new(buf[20],buf[21],buf[22],buf[23]);
+                            let port=u16::from_be_bytes([buf[24],buf[25]]);
+                            ensure!(port>=1024 && !ip.is_unspecified() && !ip.is_multicast() && !ip.is_broadcast()
+                                && (server.ip().is_loopback()||(!ip.is_loopback()&&!ip.is_link_local()&&!ip.is_private()&&ip!=*server.ip())),"BAD_ROUTE");
+                            let peer=SocketAddr::from((ip,port));
+                            ensure!(peer!=SocketAddr::V4(server),"BAD_ROUTE");
+                            candidate=Some(peer);
+                            probe[..4].copy_from_slice(b"ABP2");
+                            udp.send_to(&probe[..20],peer).await?;
+                        }
+                        _=>{}
+                    }
+                } else if candidate==Some(from)&&len==20&&&buf[..4]==b"ABP2" {
+                    return Ok((udp.local_addr()?,from));
+                }
+            }
+        }
+    }
+}
+async fn direct(
+    key: SecretKey,
+    addr: EndpointAddr,
+    server: SocketAddrV4,
+) -> Result<(Endpoint, iroh::endpoint::Connection)> {
+    if !addr.is_empty() {
+        let lan = Endpoint::builder(presets::Minimal)
+            .secret_key(key.clone())
+            .bind()
+            .await?;
+        if let Ok(Ok(conn)) =
+            timeout(Duration::from_millis(650), lan.connect(addr.clone(), ALPN)).await
+        {
+            return Ok((lan, conn));
+        }
+    }
+    let (local, peer) = timeout(Duration::from_secs(6), punch(server, addr.id)).await??;
+    // Reuse the punched UDP port. A bind race fails this attempt, never the route policy.
+    let ep = Endpoint::builder(presets::Minimal)
+        .clear_ip_transports()
+        .bind_addr(local)?
+        .secret_key(key)
+        .bind()
+        .await?;
+    let conn = timeout(
+        Duration::from_secs(5),
+        ep.connect(EndpointAddr::new(addr.id).with_ip_addr(peer), ALPN),
+    )
+    .await??;
+    Ok((ep, conn))
+}
 async fn call(key: SecretKey, raw: &[u8]) -> Result<Value> {
     ensure!(raw.len() <= 96 * 1024, "BAD_FRAME");
     let req: Value = serde_json::from_slice(raw)?;
@@ -45,6 +129,7 @@ async fn call(key: SecretKey, raw: &[u8]) -> Result<Value> {
         return Ok(json!({"ok":true,"data":key.public().to_string()}));
     }
     if req["action"] == "disconnect" {
+        let _dial = DIAL.lock().await;
         SHARED.lock().await.take();
         if let Some((_, ep)) = ENDPOINT.lock().await.take() {
             ep.close().await;
@@ -53,7 +138,8 @@ async fn call(key: SecretKey, raw: &[u8]) -> Result<Value> {
     }
     ensure!(req["action"] == "rpc", "BAD_FRAME");
     let target = &req["target"];
-    ensure!(target["v"] == 1, "BAD_TICKET");
+    let strict = target["v"] == 2;
+    ensure!(target["v"] == 1 || strict, "BAD_TICKET");
     let addr: EndpointAddr = serde_json::from_value(target["to"].clone()).context("BAD_TICKET")?;
     let relay = target["relay"].as_bool().context("BAD_TICKET")?;
     ensure!(
@@ -65,6 +151,26 @@ async fn call(key: SecretKey, raw: &[u8]) -> Result<Value> {
             && addr.relay_urls().all(|u| u.scheme() == "https"),
         "BAD_TICKET"
     );
+    let server = if strict {
+        let server = target["rendezvous"]
+            .as_str()
+            .and_then(|s| s.parse::<SocketAddrV4>().ok())
+            .context("BAD_TICKET")?;
+        ensure!(
+            !relay
+                && !server.ip().is_unspecified()
+                && !server.ip().is_multicast()
+                && !server.ip().is_broadcast()
+                && server.port() != 0
+                && addr.ip_addrs().all(
+                    |a| matches!(a,SocketAddr::V4(s) if s.ip().is_private() && s.ip()!=server.ip())
+                ),
+            "BAD_TICKET"
+        );
+        Some(server)
+    } else {
+        None
+    };
     let body = &req["body"];
     ensure!(
         matches!(
@@ -100,17 +206,35 @@ async fn call(key: SecretKey, raw: &[u8]) -> Result<Value> {
     );
     let data = serde_json::to_vec(body)?;
     ensure!(data.len() <= 64 * 1024, "BAD_FRAME");
-    let ep = endpoint(key, relay).await?;
+    let local = key.public();
+    let mut guard = Some(DIAL.lock().await);
     let shared = SHARED
         .lock()
         .await
         .as_ref()
-        .filter(|s| s.local == ep.id() && &s.target == target && s.conn.close_reason().is_none())
+        .filter(|s| s.local == local && &s.target == target && s.conn.close_reason().is_none())
         .map(|s| s.conn.clone());
     let reused = shared.is_some();
+    let mut hold = None;
     let conn = match shared {
-        Some(c) => c,
-        None => timeout(Duration::from_secs(12), ep.connect(addr, ALPN)).await??,
+        Some(c) => {
+            guard.take();
+            c
+        }
+        None if server.is_some() => {
+            let (ep, conn) = direct(key, addr, server.context("BAD_TICKET")?)
+                .await
+                .context("DIRECT_FAILED")?;
+            hold = Some(ep);
+            conn
+        }
+        None => {
+            timeout(
+                Duration::from_secs(12),
+                endpoint(key, relay).await?.connect(addr, ALPN),
+            )
+            .await??
+        }
     };
     let (mut send, mut recv) = conn.open_bi().await?;
     send.write_all(&data).await?;
@@ -121,10 +245,11 @@ async fn call(key: SecretKey, raw: &[u8]) -> Result<Value> {
         if result["multiplex"] == true && result["ok"] == true {
             let mut pool = SHARED.lock().await;
             if !pool.as_ref().is_some_and(|s| {
-                s.local == ep.id() && &s.target == target && s.conn.close_reason().is_none()
+                s.local == local && &s.target == target && s.conn.close_reason().is_none()
             }) {
                 *pool = Some(Shared {
-                    local: ep.id(),
+                    local,
+                    _direct: hold,
                     target: target.clone(),
                     conn,
                 });
@@ -133,6 +258,7 @@ async fn call(key: SecretKey, raw: &[u8]) -> Result<Value> {
             conn.close(0u32.into(), b"done");
         }
     }
+    drop(guard);
     result["reused"] = json!(reused);
     Ok(result)
 }
@@ -153,7 +279,7 @@ fn process(seed: &[u8], raw: &[u8]) -> String {
         .unwrap_or_else(|e| {
             let message = e.to_string();
             let code = match message.as_str() {
-                "BAD_TICKET" | "BAD_FRAME" | "DENIED" => message.as_str(),
+                "BAD_TICKET" | "BAD_FRAME" | "DENIED" | "DIRECT_FAILED" => message.as_str(),
                 _ => "OFFLINE",
             };
             json!({"ok":false,"error":code})

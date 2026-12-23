@@ -101,3 +101,7 @@ library 的单项与 transcript 可带 desktop_running。library 的 desktop_act
 ### 按需翻页
 
 history 或 watch.snapshot 中有 before 时，可用 transcript(session,before) 取早一页，保留每页请求游标供 tool_detail 使用。position 仅用于同一绑定内衔接视图，before 缺失表示无可继续读取的页。partial 也可能表示记录损坏、超出保留窗口或尾行未完成。单会话授权只可翻该绑定的页，不能打开 log 或读取工具原文。catalog 支持可选 scope_only，仅返回访问范围。
+
+### 直连票据 v2
+
+pair_start 在启用严格直连时返回 v=2、relay=false、to、rendezvous、token。拒绝 v2 内的 relay 和混入公网的 to。探测帧全为固定二进制，带 16 字节随机数。ABQ2 带机主公钥前缀，ABC2 发挑战，ABR2 原样证明可回包。协调端沿机主控制通道送 ABN2，电脑以 ABH2 和独立票据登记，ABD2 给手机回送观察地址，ABP2 双向探测。协调端不处理业务 RPC。线上参数不包含用户名称、会话、文件或审批。版本 1 的 relay、forward、LAN 保留各自语义。

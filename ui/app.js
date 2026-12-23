@@ -47,7 +47,7 @@ let sequence = 0, target, current, snapshot, ticket, about, online=false, versio
 let roster=[], lastList="", refreshing=false, pairGeneration=0;
 const pending=new Map(), drafts=new Map(), attempts=new Map(), previews=new Map(), busy=new Set();
 const names = {claude:"Claude Code",codex:"Codex",antigravity:"Antigravity"};
-const errors={DENIED:"没有权限，或电脑已撤销授权",OFFLINE:"暂时连不上电脑",STALE_BINDING:"原会话已结束，请重新选择",EXPIRED:"二维码已失效，请在电脑上重新生成",CLAIMED:"二维码已被使用，请重新生成",BAD_TICKET:"无法识别配对信息",MISMATCH:"设备或会话不匹配",BAD_FRAME:"内容过长或格式无效",BAD_INPUT:"请检查消息长度与内容",BUSY:"当前会话正在处理请求",STALE_TURN:"这一轮已结束，请检查最新状态",NOT_FOUND:"未查到该命令，请先核对原终端",READ_ONLY:"当前仅允许查看",NETWORK_DISABLED:"请用 --network direct 或 relay 启动服务",AUTH_REQUIRED:"请先在电脑上登录 Antigravity",NO_HISTORY:"正在等待第一条消息",CAMERA:"无法访问相机，请检查权限",CANCELLED:"已取消",PEER_REFUSED:"Claude Code 拒绝接收协作消息"};
+const errors={DIRECT_FAILED:"未能建立 P2P 直连，未转发消息。请尝试同一 Wi-Fi 或更换网络。",DENIED:"没有权限，或电脑已撤销授权",OFFLINE:"暂时连不上电脑",STALE_BINDING:"原会话已结束，请重新选择",EXPIRED:"二维码已失效，请在电脑上重新生成",CLAIMED:"二维码已被使用，请重新生成",BAD_TICKET:"无法识别配对信息",MISMATCH:"设备或会话不匹配",BAD_FRAME:"内容过长或格式无效",BAD_INPUT:"请检查消息长度与内容",BUSY:"当前会话正在处理请求",STALE_TURN:"这一轮已结束，请检查最新状态",NOT_FOUND:"未查到该命令，请先核对原终端",READ_ONLY:"当前仅允许查看",NETWORK_DISABLED:"请用 --network direct 或 relay 启动服务",AUTH_REQUIRED:"请先在电脑上登录 Antigravity",NO_HISTORY:"正在等待第一条消息",CAMERA:"无法访问相机，请检查权限",CANCELLED:"已取消",PEER_REFUSED:"Claude Code 拒绝接收协作消息"};
 Object.assign(errors,{NOTIFICATIONS:"请在 Android 系统设置中允许 Agent Bridge 发送通知",BAD_ATTACHMENT:"请使用 PNG、JPEG、WebP、GIF 或 UTF-8 文本，并检查附件大小",STALE_REQUEST:"此请求已处理或已失效",BAD_DECISION:"请检查每个问题的答案",BAD_MODEL:"该引擎当前没有这个模型，请重新选择",BAD_EFFORT:"该模型不支持此推理强度",HARNESS_UNAVAILABLE:"电脑端未找到该引擎",UNSUPPORTED:"该引擎当前不支持此操作",NATIVE_REJECTED:"引擎拒绝了此操作"});
 let catalog, modelOptions=[], decisionKey="";
 Object.assign(errors,{
@@ -769,7 +769,7 @@ async function startPairing(machine){
     const info=el("p",null,"center");
     const copy=button("复制配对信息","quiet wide",async()=>{await navigator.clipboard.writeText(json(q.ticket));copy.textContent="已复制，请勿转发";});
     canvas.style.width="min(100%,"+n*Math.max(3,Math.floor(334/n))+"px)";
-    modal("配对手机",el("p",label+" · "+(about.network==="forward"?"自有服务器转发 · 可跨网络":q.ticket.relay?"允许公共中继":"直连 · 请连接同一局域网")),
+    modal("配对手机",el("p",label+" · "+(about.network==="p2p"?"仅 P2P 直连 · 需要新版手机端":about.network==="forward"?"自有服务器转发 · 可跨网络":q.ticket.relay?"允许公共中继":"直连 · 请连接同一局域网")),
       canvas,el("p","用手机 Agent Bridge 的「扫码配对」扫描。识别失败时可粘贴下方配对信息。","center"),info,copy);
     const end=Date.now()+q.ttl*1000;
     while(ticket===q){
@@ -816,9 +816,9 @@ async function connect(raw){
   const seq=++pairGeneration;
   try{
     let data;try{data=JSON.parse(raw);}catch{throw Error("BAD_TICKET");}
-    if(!data?.to?.id||data.v!==1||!/^[0-9a-f]{32}$/.test(data.token)||typeof data.relay!=="boolean")throw Error("BAD_TICKET");
+    if(!data?.to?.id||![1,2].includes(data.v)||!/^[0-9a-f]{32}$/.test(data.token)||typeof data.relay!=="boolean")throw Error("BAD_TICKET");
     const {to,v,token,relay}=data;
-    bindDevice({to,v,relay});
+    bindDevice(v===2?{to,v,relay,rendezvous:data.rendezvous}:{to,v,relay});
     $("scan").hidden=true;$("welcomeError").textContent="";$("welcomeTitle").textContent="正在连接…";
     $("paste").textContent="取消配对";
     const {code}=await rpc("pair_claim",{token});
@@ -854,6 +854,17 @@ $("disconnect").onclick=async()=>{
   if(!catalog)try{await loadCatalog();}catch{/* Keep local disconnect available offline. */}
   if(generation!==cycle||!target)return;
   const options=[button("检查更新","border wide",phone.updates)];
+  if(target.v===2)options.push(el("p","仅 P2P 直连 · 不通过服务器转发消息"));
+  else if(!target.relay&&target.to.addrs?.length===1&&target.to.addrs[0].Ip){
+    options.push(button("切换为仅 P2P 直连","border wide",async()=>{
+      const old=target,id=cycle;
+      const direct={v:2,relay:false,to:{id:old.to.id,addrs:[]},rendezvous:old.to.addrs[0].Ip};
+      await native({action:"rpc",target:direct,body:{op:"list"}});
+      if(target!==old||id!==cycle)return;
+      await native({action:"save",target:direct});
+      if(target===old&&id===cycle){bindDevice(direct);dismiss();refresh();}
+    }),el("p","适用于旧版自有服务器配对。验证直连成功后保存，不改变授权范围。"));
+  }
   if(catalog?.workspace&&catalog.write)options.unshift(button("新任务默认设置","border wide",()=>taskDialog(true)));
   if(window.BridgeNative){
     try{
@@ -880,7 +891,7 @@ async function boot(){
     $("shell").hidden=false;
     try{
       about=await rpc("about");
-      networkMode=({direct:"局域网直连",forward:"自有服务器转发",relay:"跨网模式 · 允许中继",off:"仅本机"})[about.network];
+      networkMode=({p2p:"P2P 直连 · 公网仅协助建连",direct:"局域网直连",forward:"自有服务器转发",relay:"跨网模式 · 允许中继",off:"仅本机"})[about.network];
       enter();
     }catch(e){banner(failure(e));}
   }

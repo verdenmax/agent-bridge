@@ -4,6 +4,7 @@ import ctypes
 import json
 import os
 import tempfile
+import runpy
 from pathlib import Path
 
 import aiohttp
@@ -150,6 +151,68 @@ async def protocol(b, link):
         print("PASS UI01 PAIR05 PAIR06 PAIR07 LIVE01 LIVE02 NET03")
 
 
+rendezvous=runpy.run_path(str(ROOT/"packaging/rendezvous.py"))
+
+
+class Direct(asyncio.DatagramProtocol):
+    def connection_made(self, transport):
+        self.transport=transport
+        self.endpoint=transport.get_extra_info("sockname")
+        self.address="%s:%s" % self.endpoint
+        self.probes=0
+        self.unexpected=0
+
+    def datagram_received(self,data,address):
+        self.probes+=1
+        if not self.broker.receive(self.transport,data,address,self.desktop.start):
+            self.unexpected+=1
+
+
+async def direct(b,link,root):
+    host=await b.call("address")
+    port=next(int(a["Ip"].split(":")[1]) for a in host["addrs"] if "Ip" in a and "[" not in a["Ip"])
+    root.broker=rendezvous["Broker"](host["id"],local_test=True)
+    root.desktop=rendezvous["Desktop"](root.endpoint,("127.0.0.1",port))
+    url,secret=link.split("#")
+    async with aiohttp.ClientSession(headers={"X-Bridge":secret,"Origin":url[:-1]}) as http:
+        async def local(op,**args):
+            async with http.post(url+"rpc",json=dict(op=op,**args)) as r:
+                reply=await r.json()
+                assert reply["ok"],op
+                return reply["data"]
+        assert (await local("about"))["network"]=="p2p"
+        phone=Phone()
+        phone.target=decode(await local("pair_start",workspace=True))
+        token=phone.target.pop("token")
+        assert phone.target["v"]==2 and phone.target["relay"] is False
+        assert phone.target["rendezvous"]==root.address and root.address not in str(phone.target["to"])
+        # Simulate disjoint LANs. The only reachable candidate must come from rendezvous.
+        phone.target["to"]["addrs"]=[]
+        phone.target["relay"]=True
+        await phone.call("pair_claim",token=token,error="BAD_TICKET")
+        phone.target["relay"]=False
+        code=await phone.call("pair_claim",token=token)
+        claim=await local("pair_check",token=token)
+        assert code["code"]==claim["code"] and root.probes and not root.unexpected
+        root.transport.close()
+        await phone.call("list",error="DENIED")
+        await local("pair_confirm",token=token,peer=claim["peer"],workspace=True,machine=True,
+                    write=True,interrupt=False,seconds=60)
+        assert (await phone.call("pair_poll",token=token))["approved"]
+        scope=await phone.call("catalog",scope_only=True)
+        assert scope["machine"] and "harnesses" not in scope
+        key=(await local("new"))["session"]
+        await phone.call("send",id="direct",session=key,text="direct only")
+        await b.until(key,lambda s:"used a" in str(s))
+        assert "direct only" in str(await phone.call("history",session=key))
+        await local("revoke",peer=claim["peer"])
+        await phone.call("history",session=key,error="DENIED")
+        await b.call("close",key)
+        await asyncio.to_thread(phone.native,dict(action="disconnect"))
+        await phone.call("list",error="DIRECT_FAILED")
+        print("PASS NET04")
+
+
 class Forward(asyncio.DatagramProtocol):
     """A single synthetic phone. Forward only to the isolated daemon's UDP port."""
     upstream = None
@@ -207,6 +270,7 @@ async def main(experiment=protocol, forward=None):
         (root/"agy").symlink_to(ROOT/"tests/acp_stub.py")
         if forward:
             env["BRIDGE_FORWARD_ADDR"] = forward.address
+            if isinstance(forward,Direct):env["BRIDGE_DIRECT_PAIR"]="1"
         async with Bridge(env,root,root/"svc",("--network","direct"), ("--ui",)) as b:
             # --ui is a serve option. The bridge fixture appends it after the subcommand.
             link = (await asyncio.wait_for(b.daemon.stderr.readline(), 5)).decode().strip()
@@ -221,6 +285,12 @@ async def check_routes():
         Forward, local_addr=("127.0.0.1", 0))
     try:
         await main(forwarded, forward)
+    finally:
+        transport.close()
+    transport, coordinator = await asyncio.get_running_loop().create_datagram_endpoint(
+        Direct, local_addr=("127.0.0.1", 0))
+    try:
+        await main(direct,coordinator)
     finally:
         transport.close()
 

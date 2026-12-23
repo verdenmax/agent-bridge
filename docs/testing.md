@@ -54,10 +54,10 @@ RES02 对照真实 Codex 与 Claude Code 的历史设置及恢复后的实际模
 | claude、claude-tool、claude-refuse、claude-legacy、claude-redirect、claude-native | 19 | 原版终端、真实收件箱、模拟 Messages、回显 MCP、拒收和旧版 |
 | claude-sdk | 2 | 真实 SDK 恢复历史、两个进程独立切模型与中断、原草稿保留 |
 | claude-background、claude-migrate | 6 | 后台会话与两个真实 attach 终端、原生迁移、Iroh 写入及隔离 |
-| clients | 8 | 真实手机通信库和主机、二维码、专用 UDP 转发、越权、撤权与活动订阅 |
+| clients | 9 | 真实手机通信库和主机、二维码、专用 UDP 转发、越权、撤权与活动订阅 |
 | screens | 21 | Chromium 双视窗、确认、发言和工具、切模型、重新连接、中断与撤权 |
 | phone-cli | 1 | 真实 Claude 前台、独立手机端密钥、扫码、协作收件、断开与原有草稿 |
-| 合计 | 184 | 另外执行类型检查、格式、Clippy 与文档完整性检查 |
+| 合计 | 185 | 另外执行类型检查、格式、Clippy 与文档完整性检查 |
 
 AG09 至 AG11 单独运行 `python3 tests/shared.py`，见[共享终端验证边界](components/antigravity.md)。
 
@@ -116,3 +116,5 @@ LIB05 使用桌面记录检查开始、正常结束、取消、过期和拒绝�
 Linux 下 Codex CLI 与 Android 模拟器入口共用独立的子进程回收逻辑。daemon stop 后仍可能有脱离进程组的更新器。测试进程先成为 subreaper，只处理自身已接管且可执行文件或 CODEX_HOME 在本轮私有目录的后代，使用 pidfd 退出并等待回收。成功、异常、超时都在删除目录前验证，超时未清空视为失败。禁止按系统进程名或用户主目录批量清理。Android 打包在退出时清理本次 mktemp 目录，保留产物、密钥和依赖缓存。
 
 UI22 同时验证 216 条消息分两次向上加载、顺序和滚动锚点。history_bounds_and_escapes 验证受管会话追加后的旧游标、边界与伪造游标。
+
+NET04 以回环 UDP 代替公网，去掉 LAN 候选并校验 v2 拒绝中继。手机通信库完成握手后关闭协调套接字，再测试确认、权限、写入、读回和撤权。断开后重拨必须报 DIRECT_FAILED。此测试不能替代两个真实运营商网络的验证。
