@@ -82,7 +82,8 @@ jobs:
           try {
             ./packaging/windows/build.ps1 2>&1 | Tee-Object "$env:RUNNER_TEMP/native.log"
           } catch {
-            Get-Content "$env:RUNNER_TEMP/native.log" -Tail 22 | ForEach-Object {
+            # The public job page only shows a few annotations. Keep the final exception.
+            Get-Content "$env:RUNNER_TEMP/native.log" -Tail 8 | ForEach-Object {
               $line = "$_" -replace '%','%25' -replace 'http://127\.0\.0\.1:\d+/#\S+', '[local]'
               Write-Host "::error title=Windows::$line"
             }
