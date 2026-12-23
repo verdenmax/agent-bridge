@@ -4,7 +4,7 @@ use super::*;
 use std::{
     collections::{BTreeSet, HashMap},
     fs::{self, File},
-    io::{Read, Seek, SeekFrom},
+    io::{BufRead, BufReader, Read, Seek, SeekFrom},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::Path,
     sync::Arc,
@@ -130,29 +130,21 @@ fn discover(dir: &Path, level: u8, paths: &mut Vec<PathBuf>) {
         }
     }
 }
-fn indexed(path: PathBuf, engine: &'static str, prev: &HashMap<PathBuf, Entry>) -> Result<Entry> {
-    let m = path.symlink_metadata()?;
-    ensure!(m.is_file() && m.uid() == uid()?, "UNSAFE_FILE");
+fn indexed(path: PathBuf, engine: &'static str, m: &fs::Metadata) -> Result<Option<Entry>> {
     let stamp = m
         .modified()?
         .duration_since(std::time::UNIX_EPOCH)?
         .as_millis() as u64;
-    if let Some(old) = prev.get(&path)
-        && old.ino == m.ino()
-        && old.dev == m.dev()
-        && old.stamp == stamp
-        && old.size == m.len()
-    {
-        return Ok(old.clone());
-    }
-    let mut bytes = vec![];
     let mut file = checked(&path)?;
     let actual = file.metadata()?;
     ensure!(
         actual.dev() == m.dev() && actual.ino() == m.ino(),
         "STALE_BINDING"
     );
-    file.by_ref().take(512 * 1024).read_to_end(&mut bytes)?;
+    // Most files yield their identity in the first few lines. The cap protects
+    // against giant records, it is not a request to read 512 KiB per file.
+    let mut input = BufReader::with_capacity(32 * 1024, file.by_ref().take(512 * 1024));
+    let mut line = Vec::new();
     let mut project = None;
     let mut title = None;
     let mut native = None;
@@ -162,8 +154,12 @@ fn indexed(path: PathBuf, engine: &'static str, prev: &HashMap<PathBuf, Entry>) 
     let mut parent = None;
     let mut inherited = None;
     let mut agent_name = None;
-    for line in bytes.split(|b| *b == b'\n') {
-        let Ok(v) = serde_json::from_slice::<Value>(line) else {
+    loop {
+        line.clear();
+        if input.read_until(b'\n', &mut line)? == 0 {
+            break;
+        }
+        let Ok(v) = serde_json::from_slice::<Value>(&line) else {
             continue;
         };
         if engine == "codex" {
@@ -181,11 +177,11 @@ fn indexed(path: PathBuf, engine: &'static str, prev: &HashMap<PathBuf, Entry>) 
                 let spawn = &p["source"]["subagent"]["thread_spawn"];
                 // Internal approval reviews can also carry a parent_thread_id.
                 subagent = p["thread_source"] == "subagent" || spawn.is_object();
-                ensure!(
-                    p["thread_source"] != "guardian_review"
-                        && (subagent || !p["source"]["subagent"].is_object()),
-                    "INTERNAL_THREAD"
-                );
+                if p["thread_source"] == "guardian_review"
+                    || (!subagent && p["source"]["subagent"].is_object())
+                {
+                    return Ok(None);
+                }
                 if subagent {
                     parent = p["parent_thread_id"]
                         .as_str()
@@ -250,7 +246,7 @@ fn indexed(path: PathBuf, engine: &'static str, prev: &HashMap<PathBuf, Entry>) 
         .ancestors()
         .take(5)
         .find(|dir| dir.ends_with("sessions") || dir.ends_with("archived_sessions"));
-    Ok(Entry {
+    Ok(Some(Entry {
         desktop_started: desktop
             && !subagent
             && active_root.is_some_and(|dir| dir.ends_with("sessions"))
@@ -285,7 +281,7 @@ fn indexed(path: PathBuf, engine: &'static str, prev: &HashMap<PathBuf, Entry>) 
         dev: m.dev(),
         ino: m.ino(),
         size: m.len(),
-    })
+    }))
 }
 pub struct Conversation {
     pub cfg: Config,
@@ -320,21 +316,45 @@ impl Origin {
 }
 type Entries = HashMap<PathBuf, Entry>;
 #[derive(Default)]
-pub struct Library(Mutex<Option<(Instant, Arc<Entries>)>>);
+struct Index {
+    entries: Arc<Entries>,
+    // A matching stamp with no visible entry denotes a verified internal thread.
+    // Transient IO or parse errors are never memoized.
+    stamps: HashMap<PathBuf, (u64, u64, u64, i64, i64)>,
+}
+impl Index {
+    fn visit(&mut self, old: &Index, path: PathBuf, engine: &'static str) -> Result<()> {
+        let m = path.symlink_metadata()?;
+        ensure!(m.is_file() && m.uid() == uid()?, "UNSAFE_FILE");
+        let stamp = (m.dev(), m.ino(), m.len(), m.ctime(), m.ctime_nsec());
+        let entry = if old.stamps.get(&path) == Some(&stamp) {
+            old.entries.get(&path).cloned()
+        } else {
+            indexed(path.clone(), engine, &m)?
+        };
+        self.stamps.insert(path.clone(), stamp);
+        if let Some(e) = entry {
+            Arc::make_mut(&mut self.entries).insert(path, e);
+        }
+        Ok(())
+    }
+}
+#[derive(Default)]
+pub struct Library(Mutex<Option<(Instant, Arc<Index>)>>);
 impl Library {
     async fn entries(&self, cfg: &Config, refresh: bool) -> Result<Arc<Entries>> {
         let mut slot = self.0.lock().await;
         if let Some((at, data)) = &*slot
             && !refresh
-            && !data.is_empty()
+            && !data.entries.is_empty()
             && at.elapsed() < Duration::from_secs(15)
         {
-            return Ok(data.clone());
+            return Ok(data.entries.clone());
         }
         let old = slot.as_ref().map(|(_, v)| v.clone()).unwrap_or_default();
         let cfg = cfg.clone();
         let data = tokio::task::spawn_blocking(move || {
-            let mut entries = Entries::new();
+            let mut index = Index::default();
             for (folder, engine, depth) in [
                 (cfg.codex.join("sessions"), "codex", 3),
                 (cfg.codex.join("archived_sessions"), "codex", 3),
@@ -343,16 +363,14 @@ impl Library {
                 let mut paths = vec![];
                 discover(&folder, depth, &mut paths);
                 for path in paths {
-                    if let Ok(entry) = indexed(path, engine, &old) {
-                        entries.insert(entry.path.clone(), entry);
-                    }
+                    let _ = index.visit(&old, path, engine);
                 }
             }
-            Arc::new(entries)
+            Arc::new(index)
         })
         .await?;
         *slot = Some((Instant::now(), data.clone()));
-        Ok(data)
+        Ok(data.entries.clone())
     }
     /// Re-read the indexed metadata before creating a writable binding. Never accept a client path.
     pub async fn conversation(&self, cfg: &Config, key: &str, owner: bool) -> Result<Conversation> {
@@ -534,8 +552,13 @@ fn check_source(entry: &Entry, entries: &Entries) -> Result<Entry> {
     check_metadata(entry)
 }
 fn check_metadata(entry: &Entry) -> Result<Entry> {
-    let fresh = indexed(entry.path.clone(), entry.engine, &Entries::new())
-        .map_err(|_| anyhow::anyhow!("CORRUPT_HISTORY"))?;
+    let fresh = indexed(
+        entry.path.clone(),
+        entry.engine,
+        &entry.path.symlink_metadata().context("CORRUPT_HISTORY")?,
+    )
+    .and_then(|e| e.context("INTERNAL_THREAD"))
+    .map_err(|_| anyhow::anyhow!("CORRUPT_HISTORY"))?;
     ensure!(
         fresh.key == entry.key && fresh.project == entry.project,
         "STALE_BINDING"

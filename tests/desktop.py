@@ -183,6 +183,12 @@ async def workspace(b,root,session,other,peer,remote):
     (records/"copy.jsonl").write_text(original)
     rejected=await b.call("create","--id","ambiguous","--resume",main["session"])
     assert rejected["detail"]=="AMBIGUOUS_HISTORY",rejected
+    # Hidden entries are cached only while unchanged. A rewrite must be reclassified.
+    hidden=records/"guardian.jsonl"
+    hidden.write_text(log("session_meta",id="10000000-0000-4000-8000-000000000005",cwd=str(root))+
+                      log("event_msg",type="user_message",message="index-reclassified"))
+    await b.call("create","--resume","log-absent","--id","invalidate-guardian")
+    assert len((await b.call("library","--query","index-reclassified"))["items"])==1
     print("PASS LIB04")
 
     # Activity in a Desktop log is observable but never a shared server binding.
