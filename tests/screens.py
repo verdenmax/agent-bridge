@@ -488,6 +488,7 @@ async def screens(b, link):
         assert not errors, errors
         print("PASS UI02 UI03 UI04 UI05 UI06 UI07 UI08 UI09 UI10 UI11 UI12 UI13 UI14 UI15 UI16 UI17 UI18 UI19 UI20 UI21 UI22")
         await browser.close()
+        assert (await asyncio.to_thread(phone.native,{"action":"disconnect"}))["ok"]
 
 
 if __name__ == "__main__":

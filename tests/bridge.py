@@ -27,7 +27,8 @@ class Bridge:
         if self.daemon.returncode is None:
             try:
                 await self.call("shutdown")
-                await asyncio.wait_for(self.daemon.wait(), 4)
+                # Allow outstanding QUIC streams to drain after the last browser closes.
+                await asyncio.wait_for(self.daemon.wait(), 10)
             finally:
                 if self.daemon.returncode is None:
                     self.daemon.kill()

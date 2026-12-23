@@ -200,6 +200,9 @@ async def workspace(b,root,session,other,peer,remote):
         row,=page["items"]
         assert page["desktop_active"]==([row["session"]] if row["desktop_running"] else [])
         return row
+    with desktop.open("a") as out:
+        # Complete tool output may push the lifecycle marker past the latest 4 MiB page.
+        out.write(log("response_item",type="message",role="assistant",text="x"*65536)*68)
     row=await activity()
     assert row["desktop_running"] and row["state"]=="history" and row["actions"]==["transcript"]
     assert (await b.call("transcript",row["session"]))["desktop_running"]

@@ -44,12 +44,31 @@ impl Entry {
     }
 }
 fn desktop_started(mut file: File, size: u64) -> Result<bool> {
-    let start = size.saturating_sub(BLOCK);
-    file.seek(SeekFrom::Start(start))?;
-    let mut tail = Vec::new();
-    file.take(size - start).read_to_end(&mut tail)?;
+    // Tool-heavy turns can span several normal transcript pages. Scan in
+    // bounded chunks and overlap only the split line at the boundary.
+    let mut end = size;
+    for _ in 0..8 {
+        let start = end.saturating_sub(BLOCK);
+        file.seek(SeekFrom::Start(start))?;
+        let mut tail = Vec::new();
+        file.by_ref().take(end - start).read_to_end(&mut tail)?;
+        if let Some(state) = lifecycle(&tail, start == 0) {
+            return Ok(state);
+        }
+        if start == 0 {
+            break;
+        }
+        let overlap = tail
+            .iter()
+            .position(|b| *b == b'\n')
+            .map_or(0, |i| (i + 1).min(8192));
+        end = start + overlap as u64;
+    }
+    Ok(false)
+}
+fn lifecycle(tail: &[u8], at_head: bool) -> Option<bool> {
     // Ignore a partial first line and an unfinished append. Plain message/tool text is not evidence.
-    let offset = if start == 0 {
+    let offset = if at_head {
         0
     } else {
         tail.iter()
@@ -78,12 +97,12 @@ fn desktop_started(mut file: File, size: u64) -> Result<bool> {
         }
         let p = &event["payload"];
         match p["type"].as_str() {
-            Some("task_started") => return Ok(p["turn_id"].as_str().is_some_and(identifier)),
-            Some("task_complete" | "turn_aborted") => return Ok(false),
+            Some("task_started") => return Some(p["turn_id"].as_str().is_some_and(identifier)),
+            Some("task_complete" | "turn_aborted") => return Some(false),
             _ => {}
         }
     }
-    Ok(false)
+    None
 }
 fn checked(path: &Path) -> Result<File> {
     let f = File::options()
