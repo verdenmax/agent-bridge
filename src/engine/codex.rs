@@ -414,15 +414,48 @@ impl Recent {
         Ok(view)
     }
 }
-async fn recent(c: &mut Client, t: &Value, before: Option<u64>) -> Result<Value> {
+// A hint only skips newer native batches. It contains no events, is scoped to
+// one process/thread binding, and never replaces finding the exact event again.
+struct PageHint {
+    session: String,
+    position: u64,
+    cursor: String,
+}
+async fn recent(
+    c: &mut Client,
+    t: &Value,
+    session: &str,
+    before: Option<u64>,
+    observers: &Observers,
+) -> Result<Value> {
     let mut window = Recent {
         seek: before,
         ..Default::default()
     };
-    let mut cursor = Value::Null;
-    for _ in 0..64 {
-        let page=c.call("thread/turns/list",json!({"threadId":t["id"],"limit":4,"itemsView":"full","sortDirection":"desc","cursor":cursor})).await?;
+    let mut cursor = match before {
+        Some(position) => observers
+            .pages
+            .lock()
+            .await
+            .iter()
+            .rev()
+            .find(|p| p.session == session && p.position == position)
+            .map_or(Value::Null, |p| json!(p.cursor)),
+        None => Value::Null,
+    };
+    let mut anchor = Value::Null;
+    for batch in 1..=64 {
+        let page = c
+            .call(
+                "thread/turns/list",
+                json!({
+                    "threadId":t["id"], "limit":4, "itemsView":"full",
+                    "sortDirection":"desc", "cursor":cursor
+                }),
+            )
+            .await?;
         let turns = page["data"].as_array().context("BAD_PAGE")?;
+        let previous = window.rows.len();
         for turn in turns {
             ensure!(
                 turn["itemsView"] == "full" && turn["items"].is_array(),
@@ -430,19 +463,42 @@ async fn recent(c: &mut Client, t: &Value, before: Option<u64>) -> Result<Value>
             );
             window.turn(turn);
             if window.more {
-                return window.finish(t);
+                break;
             }
         }
-        if page["nextCursor"].is_null() {
-            return window.finish(t);
+        // The extra item proving there is more may be in a different batch.
+        if window.rows.len() > previous {
+            anchor = cursor.clone();
+        }
+        if window.more || page["nextCursor"].is_null() {
+            break;
         }
         ensure!(
             page["nextCursor"].is_string() && cursor != page["nextCursor"],
             "BAD_CURSOR"
         );
+        if batch == 64 {
+            ensure!(!window.rows.is_empty(), "TOO_MANY_PAGES");
+            window.more = true;
+        }
         cursor = page["nextCursor"].clone();
     }
-    bail!("TOO_MANY_PAGES")
+    let view = window.finish(t)?;
+    if let (Some(position), Some(cursor)) = (view["before"].as_u64(), anchor.as_str())
+        && cursor.len() <= 2048
+    {
+        let mut pages = observers.pages.lock().await;
+        pages.retain(|p| p.session != session || p.position != position);
+        if pages.len() == 256 {
+            pages.pop_front();
+        }
+        pages.push_back(PageHint {
+            session: session.to_owned(),
+            position,
+            cursor: cursor.to_owned(),
+        });
+    }
+    Ok(view)
 }
 pub(super) fn control(
     id: &str,
@@ -485,7 +541,15 @@ pub async fn run(cfg: &Config, op: &Op, marker: &str, observers: &Observers) -> 
         } else {
             None
         };
-        match recent(&mut c, t, before).await {
+        match recent(
+            &mut c,
+            t,
+            op.target().context("STALE_BINDING")?,
+            before,
+            observers,
+        )
+        .await
+        {
             Err(e) if matches!(e.to_string().as_str(), "NATIVE_REJECTED" | "BAD_PAGE") => {
                 // Older servers may have no complete turns endpoint. Never serve summaries as a transcript.
                 let full = c
@@ -592,7 +656,12 @@ pub async fn run(cfg: &Config, op: &Op, marker: &str, observers: &Observers) -> 
             .ok()
             .and_then(Result::ok)
             .unwrap_or(Value::Null);
-        if let Some(sub) = observers.0.lock().await.get(op.target().unwrap()) {
+        if let Some(sub) = observers
+            .subscriptions
+            .lock()
+            .await
+            .get(op.target().unwrap())
+        {
             sub.feed.settings(&confirmed);
         }
     }
@@ -741,10 +810,13 @@ struct Subscription {
     stop: oneshot::Sender<()>,
 }
 #[derive(Default)]
-pub struct Observers(Mutex<std::collections::HashMap<String, Subscription>>);
+pub struct Observers {
+    subscriptions: Mutex<std::collections::HashMap<String, Subscription>>,
+    pages: Mutex<std::collections::VecDeque<PageHint>>,
+}
 impl Observers {
     pub async fn subscription(&self, key: &str, caller: &Access) -> Option<&'static str> {
-        let all = self.0.lock().await;
+        let all = self.subscriptions.lock().await;
         let sub = all.get(key)?;
         if sub.stop.is_closed() {
             return None;
@@ -758,7 +830,7 @@ impl Observers {
         })
     }
     pub async fn detach(&self, key: &str, a: &Access) -> Result<()> {
-        let mut all = self.0.lock().await;
+        let mut all = self.subscriptions.lock().await;
         if let Some(s) = all.get(key) {
             ensure!(
                 a.peer == LOCAL
@@ -784,7 +856,7 @@ impl Observers {
         owner: Option<Access>,
     ) -> Result<live::Feed> {
         {
-            let mut all = self.0.lock().await;
+            let mut all = self.subscriptions.lock().await;
             all.retain(|_, s| !s.stop.is_closed());
             if let Some(sub) = all.get(key) {
                 *sub.seen.lock().await = Instant::now();
@@ -814,7 +886,7 @@ impl Observers {
         let seen = Arc::new(Mutex::new(Instant::now()));
         let owner = Arc::new(Mutex::new(owner));
         {
-            let mut all = self.0.lock().await;
+            let mut all = self.subscriptions.lock().await;
             if let Some(other) = all.get(key)
                 && !other.stop.is_closed()
             {

@@ -291,23 +291,32 @@ pub struct Conversation {
     pub page: Value,
     pub origin: Origin,
 }
-/// Held only until the first native launch. A delayed send must still point at the same file.
+/// A resumed binding stays tied to the same native thread, file and project across turns.
 #[derive(Clone)]
-pub struct Origin(Entry);
+pub struct Origin {
+    entry: Entry,
+    library: Library,
+    config: Config,
+}
 impl Origin {
     pub async fn older(&self, before: u64) -> Result<Value> {
-        let entry = self.0.clone();
+        let entry = self.entry.clone();
         tokio::task::spawn_blocking(move || {
             ensure!(before <= entry.size, "BAD_CURSOR");
-            read_page(&entry, Some(before))
+            let page = read_page(&entry, Some(before))?;
+            verify_identity(&entry)?;
+            Ok(page)
         })
         .await?
     }
     pub async fn verify(&self) -> Result<()> {
-        let entry = self.0.clone();
+        let entries = self.library.entries(&self.config, true).await?;
+        let entry = self.entry.clone();
         tokio::task::spawn_blocking(move || {
-            ensure!(!check_metadata(&entry)?.desktop_running(), "BUSY");
             let page = read_page(&entry, None)?;
+            let fresh = verify_identity(&entry)?;
+            check_source(&fresh, &entries)?;
+            ensure!(!fresh.desktop_running(), "BUSY");
             ensure!(page["resume_error"].is_null(), "CORRUPT_HISTORY");
             Ok(())
         })
@@ -339,8 +348,9 @@ impl Index {
         Ok(())
     }
 }
-#[derive(Default)]
-pub struct Library(Mutex<Option<(Instant, Arc<Index>)>>);
+type CachedIndex = Option<(Instant, Arc<Index>)>;
+#[derive(Clone, Default)]
+pub struct Library(Arc<Mutex<CachedIndex>>);
 impl Library {
     async fn entries(&self, cfg: &Config, refresh: bool) -> Result<Arc<Entries>> {
         let mut slot = self.0.lock().await;
@@ -381,14 +391,21 @@ impl Library {
             .context("NO_HISTORY")?
             .clone();
         ensure!(owner || Path::new(&entry.project) == cfg.project, "DENIED");
+        let library = self.clone();
         let mut config = cfg.clone();
         tokio::task::spawn_blocking(move || {
-            ensure!(!check_source(&entry, &data)?.desktop_running(), "BUSY");
+            let fresh = verify_identity(&entry)?;
+            check_source(&fresh, &data)?;
+            ensure!(!fresh.desktop_running(), "BUSY");
             config.project = PathBuf::from(&entry.project);
             let page = read_page(&entry, None)?;
             ensure!(page["resume_error"].is_null(), "CORRUPT_HISTORY");
             Ok(Conversation {
-                origin: Origin(entry.clone()),
+                origin: Origin {
+                    entry: entry.clone(),
+                    library,
+                    config: config.clone(),
+                },
                 cfg: config,
                 engine: entry.engine,
                 native: entry.native,
@@ -408,7 +425,7 @@ impl Library {
             e.engine == engine && Path::new(&e.project) == cfg.project,
             "STALE_BINDING"
         );
-        check_source(e, &entries)?;
+        check_source(&verify_identity(e)?, &entries)?;
         let meta = checked(&e.path)?.metadata()?;
         ensure!(meta.dev() == e.dev && meta.ino() == e.ino, "STALE_BINDING");
         Ok(uuid::Uuid::parse_str(&e.native)
@@ -564,9 +581,12 @@ impl Library {
                         page["engine_settings"] = latest["engine_settings"].take();
                         page["resume_error"] = latest["resume_error"].take();
                     }
-                    match check_source(&entry, &data) {
-                        Ok(fresh) => page["desktop_running"] = json!(fresh.desktop_running()),
-                        Err(err) => page["resume_error"] = json!(err.to_string()),
+                    // Authorize the live source before returning any bytes. A cached key
+                    // cannot authorize a replacement even if it reused the same inode.
+                    let fresh = verify_identity(&entry)?;
+                    page["desktop_running"] = json!(fresh.desktop_running());
+                    if let Err(err) = check_source(&fresh, &data) {
+                        page["resume_error"] = json!(err.to_string());
                     }
                     if before.is_none() {
                         page["observation"] = json!(cursor);
@@ -581,19 +601,18 @@ impl Library {
     }
 }
 // A preview may be readable even if its original working directory has disappeared.
-fn check_source(entry: &Entry, entries: &Entries) -> Result<Entry> {
+fn check_source(entry: &Entry, entries: &Entries) -> Result<()> {
     ensure!(!entry.subagent, "READ_ONLY");
     ensure!(
-        entries
-            .values()
-            .filter(|e| e.engine == entry.engine && e.native == entry.native)
-            .count()
-            == 1,
+        entries.get(&entry.path).is_some_and(|e| e.key == entry.key)
+            && !entries.values().any(|e| e.path != entry.path
+                && e.engine == entry.engine
+                && e.native == entry.native),
         "AMBIGUOUS_HISTORY"
     );
-    check_metadata(entry)
+    verify_project(entry)
 }
-fn check_metadata(entry: &Entry) -> Result<Entry> {
+fn verify_identity(entry: &Entry) -> Result<Entry> {
     let fresh = indexed(
         entry.path.clone(),
         entry.engine,
@@ -602,21 +621,21 @@ fn check_metadata(entry: &Entry) -> Result<Entry> {
     .and_then(|e| e.context("INTERNAL_THREAD"))
     .map_err(|_| anyhow::anyhow!("CORRUPT_HISTORY"))?;
     ensure!(
-        fresh.key == entry.key && fresh.project == entry.project,
+        fresh.key == entry.key
+            && fresh.project == entry.project
+            && fresh.subagent == entry.subagent
+            && fresh.parent == entry.parent
+            && fresh.inherited == entry.inherited,
         "STALE_BINDING"
     );
+    Ok(fresh)
+}
+fn verify_project(entry: &Entry) -> Result<()> {
     ensure!(
         uuid::Uuid::parse_str(&entry.native).is_ok_and(|id| id.to_string() == entry.native),
         "CORRUPT_HISTORY"
     );
-    let project = Path::new(&entry.project);
-    ensure!(
-        project.is_absolute()
-            && project.is_dir()
-            && project.canonicalize().is_ok_and(|p| p == project),
-        "PROJECT_UNAVAILABLE"
-    );
-    Ok(fresh)
+    check_project(Path::new(&entry.project))
 }
 fn read_page(e: &Entry, before: Option<u64>) -> Result<Value> {
     let f = checked(&e.path)?;
@@ -656,6 +675,7 @@ pub(super) fn read_window(
     };
     let mut blocks = vec![];
     let mut count = 0;
+    let mut calls = BTreeSet::new();
     let mut skipped = false;
     let mut malformed = false;
     let mut settings = EngineSettings::default();
@@ -712,7 +732,19 @@ pub(super) fn read_window(
             malformed = true;
             skipped = true;
         }
-        if page_full || (count > 0 && count + rows.len() > 96) {
+        // Measure visible rows, not wire fragments. The matching call and result
+        // share one slot even when they land exactly at the page boundary.
+        let mut added = 0;
+        for row in &rows {
+            if row["kind"] == "tool"
+                && let Some(id) = row["id"].as_str()
+                && !calls.insert(id.to_owned())
+            {
+                continue;
+            }
+            added += 1;
+        }
+        if page_full || (count > 0 && count + added > 96) {
             if before.is_some() || context_seen {
                 break;
             }
@@ -723,7 +755,7 @@ pub(super) fn read_window(
         for (index, event) in rows.iter_mut().enumerate() {
             event["position"] = json!(format!("{next}-{index}"));
         }
-        count += rows.len();
+        count += added;
         if !rows.is_empty() {
             blocks.push(rows);
         }

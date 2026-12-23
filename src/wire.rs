@@ -761,7 +761,19 @@ pub fn project_view(mut view: Value, details: bool) -> Value {
                     );
                 }
                 if !details {
-                    obj.retain(|k, _| matches!(k.as_str(), "kind" | "id" | "name" | "status"));
+                    obj.retain(|k, _| {
+                        matches!(
+                            k.as_str(),
+                            "kind"
+                                | "id"
+                                | "name"
+                                | "status"
+                                | "position"
+                                | "turn"
+                                | "timestamp"
+                                | "time_source"
+                        )
+                    });
                 }
             }
         }

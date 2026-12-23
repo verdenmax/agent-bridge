@@ -110,4 +110,4 @@ history 或 watch.snapshot 中有 before 时，可用 transcript(session,before)
 
 手机通信库按本次 QUIC 连接选中的路径，在 catalog 响应中补充 connection_path。值为 lan、ipv6、p2p、forward、relay 之一。无法识别时返回 null，界面只显示连接策略。about.network 表示主机配置，不能据此判断当前流量经过哪条路径。
 
-探测帧全为固定二进制，带 16 字节随机数。ABQ2 带机主公钥前缀，ABC2 发挑战，ABR2 原样证明可回包。协调端沿机主管理通道送 ABN2，电脑以 ABH2 和独立票据登记，ABD2 给手机回送观察地址，ABP2 双向探测。协调端不处理业务 RPC。线上参数不包含用户名称、会话、文件或审批。版本 1 的 relay、forward、LAN 保留各自语义。
+探测帧全为固定二进制，带 16 字节随机数。ABQ2 带机主公钥前缀，ABC2 发挑战，ABR2 原样证明可回包。协调端沿机主管理通道送 ABN2，电脑以 ABH2 和独立票据登记，ABD2 给手机回送观察地址，ABP2 双向探测，电脑返回 ABA2 确认收到手机探测。协调端不处理业务 RPC。线上参数不包含用户名称、会话、文件或审批。版本 1 的 relay、forward、LAN 保留各自语义。
