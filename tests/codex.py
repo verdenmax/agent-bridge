@@ -208,6 +208,40 @@ async def interrupt_original(env, model, project, master, screen, tui):
     passed("INT01/codex INT02/codex INT03/codex")
 
 
+async def branch_while_active(b, model, session, remote):
+    # Check both handles through the same contract. The model holds the parent
+    # open until the child has actually responded through its own native thread.
+    n = len(model.inputs) + 1
+    model.started[n], model.release[n] = asyncio.Event(), asyncio.Event()
+    async def row():
+        return next(r for r in await remote("list") if r["session"] == session)
+    available = (await remote("models",session))["models"]
+    assert TARGET in available, available
+    await b.call("send", session, "PCAGAIN", "--id", f"parent-{n}")
+    await asyncio.wait_for(model.started[n].wait(), 10)
+    try:
+        parent = await row()
+        actions = set(parent["actions"])
+        assert {"models", "fork"} <= actions
+        assert actions.isdisjoint({"send", "send_with_model", "compact", "review", "close"})
+        turn = (await remote("history",session))["active_turn"]
+        assert turn and (await remote("models",session))["models"] == available
+        fork = ("create","--harness","codex","--fork",session,"--id",f"fork-{n}")
+        child = await remote(*fork)
+        assert child["thread_ref"] != parent["thread_ref"]
+        assert (await remote(*fork))["session"] == child["session"] and len(model.inputs) == n
+        assert "PCAGAIN" in str(await remote("history",child["session"]))
+        await remote("send",child["session"],"FROMQUEUE","--id",f"child-{n}")
+        await b.until(child["session"], lambda s:not s["active_turn"] and f"MOCKREPLY{n+1}" in str(s))
+        assert model.inputs[-1] == model.inputs[-2] + ["FROMQUEUE"]
+        assert (await remote("history",session))["active_turn"] == turn
+    finally:
+        model.release[n].set()
+    parent_view = await b.until(session,lambda s:not s["active_turn"] and f"MOCKREPLY{n}" in str(s))
+    assert f"MOCKREPLY{n+1}" not in str(parent_view)
+    assert f"MOCKREPLY{n}" not in str(await remote("history",child["session"]))
+
+
 async def exercise(env, model, project, master, screen, tui):
     if INTERRUPT:
         await interrupt_original(env, model, project, master, screen, tui)
@@ -441,6 +475,13 @@ async def exercise(env, model, project, master, screen, tui):
         observed=await b.call("stream",resumed)
         assert model.models[-1]==displayed["model"]==observed["model"]
         assert (observed["effort"],observed["reviewer"])==("medium","user"),observed
+        await remote("create","--harness","codex","--fork",key,"--id","unauthorized",error="DENIED")
+        await b.call("grant",peer,"--workspace","--write")
+        new = await b.call("create","--harness","codex","--id","fresh-live")
+        assert "fork" not in new["actions"]
+        for source in (new["session"], key):
+            await branch_while_active(b,model,source,remote)
+        assert tui.returncode is None
         passed("RES01/codex RES02/codex")
     passed("ENG01/codex ENG02/codex ENG03/codex CX01 CX02 MOD02 MOD03 SEND01/codex SEND02/codex")
 

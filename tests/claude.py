@@ -33,7 +33,7 @@ wd = root / "app"
 for d in [CF, wd, root / "tmp", run / "tmp", run / "xdg"]:
     d.mkdir(mode=0o700, parents=True)
 markers = re.compile(
-    r"PCFIRST|MOBILEONE|PCDRAFT|MOBILEBUSY|MOBILEATREST|PCEND|SECONDFIRST|SECONDNEW|MAINGATE"
+    r"PCFIRST|MOBILEONE|PCDRAFT|MOBILEBUSY|MOBILEATREST|PCEND|SECONDFIRST|SECONDNEW|MAINGATE|FORKPAUSE"
 )
 requests = []
 models = []
@@ -66,7 +66,9 @@ async def message(req):
         models.append(obj['model'])
 
         reply = "MODELREPLY" + str(len(requests))
-        if "MAINGATE" in marks and not gate.is_set():
+        if marks[-1]=="FORKPAUSE":
+            await asyncio.wait_for(gate.wait(), 25)
+        elif "MAINGATE" in marks and not gate.is_set():
             if redirect_mode:
                 if len(requests) == 2:
                     async with asyncio.timeout(25):
@@ -335,6 +337,7 @@ async def exercise(tui):
     await type_pc("PCEND")
     assert await until(lambda:"MODELREPLY6" in plain(),8)
     assert requests[-1]==["PCFIRST","MOBILEONE","PCDRAFT","MAINGATE","MOBILEBUSY","PCEND"]
+    live_context = requests[-1]
     async with Bridge({**env,"PATH":str(cc.parent)+":"+env["PATH"]},wd,run/"managed") as b:
         created=await b.call("create","--id","make","--harness","claude","--model","sonnet","--effort","medium")
         key=created["session"]
@@ -343,6 +346,9 @@ async def exercise(tui):
         assert snap.get("pending"),snap
         q=snap["pending"][0]
         assert q["kind"]=="question"
+        active = next(r for r in await b.call("list") if r["session"] == key)
+        assert "models" in active["actions"] and "send_with_model" not in active["actions"]
+        assert "sonnet" in (await b.call("models",key))["models"]
         assert (await b.call("resolve",key,q["request"],"answer","--answer","Project","--id","reply"))["state"]=="submitted"
         await b.until(key,lambda s:not s["active_turn"] and "MODELREPLY8" in str(s))
         await b.call("send",key,"SECONDNEW","--id","continue")
@@ -367,6 +373,28 @@ async def exercise(tui):
         await b.until(resumed["session"],lambda s:not s["active_turn"] and "MODELREPLY10" in str(s))
         assert requests[-1]==["SECONDFIRST","SECONDNEW","SECONDNEW"] and tui.returncode is None
         assert models[-1]==displayed["model"],models
+        # A connected session replaces its log in the task list. Both sources
+        # must still support native branching without sending to the parent.
+        for parent in (live,resumed):
+            expected = live_context
+            if parent is resumed:
+                gate.clear()
+                await b.call("send",parent["session"],"FORKPAUSE","--id","fork-pause")
+                assert await until(lambda:requests[-1][-1]=="FORKPAUSE")
+                expected = requests[-1]
+            source = next(r for r in await b.call("list") if r["session"] == parent["session"])
+            assert "fork" in source["actions"]
+            fork = ("create","--harness","claude","--fork",parent["session"],"--id","fork-"+parent["session"])
+            child = (await b.call(*fork))["session"]
+            assert child != parent["session"] and (await b.call(*fork))["session"] == child
+            await b.call("send",child,"SECONDNEW","--id","send-"+child)
+            result = await b.until(child,lambda s:not s["active_turn"])
+            assert result["stop_reason"]=="completed" and requests[-1] == expected+["SECONDNEW"], requests[-1]
+            fresh = next(r for r in await b.call("list") if r["session"] == child)
+            assert fresh["thread_ref"] != parent["thread_ref"] and tui.returncode is None
+        assert (await b.call("history",resumed["session"]))["active_turn"]
+        gate.set()
+        await b.until(resumed["session"],lambda s:not s["active_turn"])
         print("PASS RES01/claude RES02/claude")
     print("PASS ENG01/claude ENG02/claude ENG03/claude CC01 CC02 MOD05 SEND01/claude SEND02/claude")
 

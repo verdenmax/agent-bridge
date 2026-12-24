@@ -240,18 +240,21 @@ impl Task {
     async fn info(&self) -> Info {
         let s = self.state.lock().await;
         let (state, mut actions) = if s.active.is_some() {
-            ("active", vec!["history", "interrupt"])
+            ("active", vec!["history", "models", "interrupt"])
         } else if s.stopped.is_some() && s.native.is_none() {
             ("offline", vec!["history"])
         } else {
             ("idle", vec!["history", "send", "models", "send_with_model"])
         };
         let mut readonly_reason = None;
+        // A branch reads published history, independently of the parent's writer.
+        if s.native.is_some() {
+            actions.push("fork");
+        }
         if self.engine == "codex" {
             if state == "idle"
                 && let Some(id) = s.native.as_deref()
             {
-                actions.push("fork");
                 if codex::writer_busy(&self.cfg, id) {
                     readonly_reason = Some("WRITER_BUSY");
                     actions.retain(|a| !matches!(*a, "send" | "send_with_model"));
@@ -715,6 +718,12 @@ impl Task {
                         let mut s = self.state.lock().await;
                         if let Some(id) = v["session_id"].as_str().filter(|id| !id.is_empty()) {
                             Uuid::parse_str(id)?;
+                            ensure!(
+                                self.fork
+                                    .as_ref()
+                                    .is_none_or(|parent| parent.native() != id),
+                                "STALE_BINDING"
+                            );
                             ensure!(
                                 s.native.as_deref().is_none_or(|prev| prev == id),
                                 "STALE_BINDING"

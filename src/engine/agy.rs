@@ -285,10 +285,13 @@ impl Managed {
         } else {
             ops.push("send");
             if !v.models.is_empty() {
-                ops.extend(["models", "send_with_model"])
+                ops.push("send_with_model")
             }
             "idle"
         };
+        if !v.dead && !v.models.is_empty() {
+            ops.push("models");
+        }
         Info {
             managed: true,
             project: None,

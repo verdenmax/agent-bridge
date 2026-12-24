@@ -319,7 +319,7 @@ impl Host {
             fork: Some(key), ..
         } = op
         {
-            let source_ref = if key.starts_with("task-") || key.starts_with("codex-") {
+            let source_ref = if !key.starts_with("log-") {
                 ensure!(
                     self.in_scope(a, key) && self.config_for(key).project == cfg.project,
                     "DENIED"
@@ -331,7 +331,7 @@ impl Host {
                     .find(|item| item.session == *key)
                     .context("STALE_BINDING")?;
                 ensure!(
-                    info.engine == "codex" && info.actions.contains(&"fork"),
+                    spec["harness"] == info.engine && info.actions.contains(&"fork"),
                     "UNSUPPORTED"
                 );
                 Some(info.thread_ref.context("STALE_BINDING")?)

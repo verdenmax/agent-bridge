@@ -150,7 +150,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await confirm.click()
         await pc.get_by_text("完成",exact=True).click()
         assert (await phone.call("pair_poll",token=token))["approved"]
-        assert len((await phone.call("library"))["items"])==2
+        readonly = (await phone.call("library"))["items"]
+        assert len(readonly)==2 and not any(row["can_fork"] for row in readonly)
+        await phone.call("create",harness="codex",fork=readonly[0]["session"],id="deny-fork",error="DENIED")
         await phone.call("create",id="deny",error="DENIED")
         await pc.locator("#settings").click()
         await pc.locator("#devices").click()

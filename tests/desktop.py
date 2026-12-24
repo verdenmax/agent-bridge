@@ -364,6 +364,9 @@ async def main(root):
         assert (root/"calls").read_text().count("once a")==1
         await b.until(session,lambda s:not s["active_turn"])
         await remote("send",session,"wait","--id","6")
+        active = (await remote("list"))[0]["actions"]
+        assert "models" in active and "send_with_model" not in active
+        assert (await remote("models",session))["models"] == ["a","b"]
         turn=(await remote("history",session))["active_turn"]
         assert turn
         await remote("cancel",session,error="DENIED")
