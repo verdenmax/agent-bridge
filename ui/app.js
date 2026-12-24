@@ -831,7 +831,7 @@ function installationText(name,info){
   if(info.sources.includes("desktop"))return errors.HARNESS_DESKTOP_ONLY;
   if(info.status==="incomplete")return errors.HARNESS_WRAPPER_ONLY;
   const cli={codex:"codex.exe",claude:"claude.exe",antigravity:"agy.exe"}[name];
-  return "未找到 "+cli+"。请在 Windows 安装 "+names[name]+" CLI，或在 WSL 内运行 Bridge。";
+  return "未找到 "+cli+"。请安装 Windows 版 "+names[name]+" CLI。若装在 WSL 中，请在对应发行版内启动 Bridge。";
 }
 // Only the owner can see executable paths or explicitly start a WSL check.
 async function engineSettings(){
@@ -839,7 +839,7 @@ async function engineSettings(){
   const active=()=>$("modal").open&&list.isConnected;
   async function inspect(){
     const result=await rpc("engine_check");
-    catalogAt=-Infinity;if(catalog)delete catalog.harnesses;
+    if(catalog)catalog={...catalog,harnesses:null};
     if(!active())return;
     $("dialogError").textContent="";
     list.replaceChildren();
@@ -871,7 +871,7 @@ async function engineSettings(){
   });
   list.textContent="正在检查 Windows 安装…";wsl.setAttribute("role","status");
   modal("引擎检测",list,button("重新检测","border wide",inspect),
-    el("p","WSL 与 Windows 分开运行。检查可能启动已停止的发行版。"),scan,wsl);
+    el("p","WSL 与 Windows 分开运行。检查可能启动已停止的发行版。","wslNotice"),scan,wsl);
   try{await inspect();}catch(e){if(active())list.textContent=failure(e);}
 }
 const resetLayout=mobile?null:layout();

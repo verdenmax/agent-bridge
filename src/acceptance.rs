@@ -634,6 +634,10 @@ fn windows_engine_discovery() {
     };
     let report = |dirs: &Layout| dirs.inspect().remove("codex").unwrap();
     assert_eq!(report(&dirs).report(false)["status"], "not_found");
+    let other = tmp.path().join("unrelated");
+    create(&other.join("resources/app.asar"));
+    dirs.search.push(other);
+    assert_eq!(report(&dirs).report(false)["status"], "not_found");
     create(&bin.join("codex.cmd"));
     create(&bin.join("codex.ps1"));
     assert_eq!(
@@ -672,6 +676,8 @@ fn windows_engine_discovery() {
     let native = bin.join("codex.exe");
     create(&native);
     assert_eq!(report(&dirs).program().unwrap(), native);
+    std::fs::remove_file(native).unwrap();
+    assert_eq!(report(&dirs).program().unwrap(), nested);
     dirs.overrides.insert("codex", bin.join("codex.cmd"));
     assert_eq!(
         report(&dirs).program().unwrap_err().to_string(),

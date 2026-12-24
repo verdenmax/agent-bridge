@@ -27,7 +27,7 @@
 
 ## Windows 受管引擎发现
 
-[安装来源](../../src/platform/engines.rs)单独记录候选证据、选中的来源与程序。原终端连接、历史索引、模型列表、账号登录都不能证明 Windows 可以启动新的 CLI。机主进程共享一份 30 秒的[安装清单](../../src/platform/windows/install.rs)，在阻塞线程扫描。仅本机 engine_check 可立即刷新。刷新不能改变现有子进程，不安装程序，不提交用户消息。
+[安装来源](../../src/platform/engines.rs)单独记录候选证据、选中的来源与程序。原终端连接、历史索引、模型列表、账号登录都不能证明 Windows 可以启动新的 CLI。机主进程共享一份 30 秒的[安装清单](../../src/platform/windows/install.rs)，在阻塞线程扫描。本机 engine_check 可立即刷新。创建时再次确认文件仍存在，丢失或未命中时重查安装来源。刷新不能改变现有子进程，不安装程序，不提交用户消息。
 
 1. 机主指定的 BRIDGE_CODEX_EXE、BRIDGE_CLAUDE_EXE 或自定义 --agy 要给出绝对 exe 路径。指定错误时拒绝切换到其他程序。
 2. 在绝对 PATH 目录和用户常用 bin 中寻找原生 exe。npm 只通过已知包布局查找真实程序，涵盖嵌套、提升及旧版 vendor 结构。忽略相对 PATH，不从任务项目推断安装位置，不执行 cmd、ps1 或 npm 脚本。

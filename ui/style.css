@@ -573,3 +573,4 @@ body:not(.mobile) #modal.quotaPage::backdrop{background:transparent;backdrop-fil
 .detectedEngine p,.detectedEngine code,.installHint{color:var(--secondary);font-size:13px;line-height:1.55}
 .detectedEngine code{display:block;white-space:pre-wrap;user-select:text}
 .installHint:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 2px;overflow-wrap:anywhere}
+#dialogBody .wslNotice{margin:14px 0 8px}

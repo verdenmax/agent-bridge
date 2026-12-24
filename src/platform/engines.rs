@@ -9,7 +9,7 @@ use std::{
 
 #[derive(Default)]
 pub struct Engine {
-    pub executable: Option<PathBuf>,
+    executable: Option<PathBuf>,
     selected: Option<&'static str>,
     sources: Vec<&'static str>,
     denied: bool,
@@ -105,7 +105,12 @@ impl Layout {
             }
             let mut prefixes = self.npm.clone();
             for dir in self.search.iter().filter(|d| d.is_absolute()) {
-                if name == "codex" && dir.join("resources/app.asar").is_file() {
+                if name == "codex"
+                    && dir.join("resources/app.asar").is_file()
+                    && ["Codex.exe", "ChatGPT.exe", "resources/codex.exe"]
+                        .iter()
+                        .any(|file| dir.join(file).is_file())
+                {
                     // app/Codex.exe is the GUI, not the CLI.
                     found.note("desktop");
                     found.candidate("desktop", dir.join("resources/codex.exe"));

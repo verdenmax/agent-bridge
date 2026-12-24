@@ -14,7 +14,7 @@ Linux、macOS 和 Windows（原生 x64 或 WSL2）上的编程会话桥接服务
 
 ## Windows 原生测试版
 
-在 [Desktop packages](https://github.com/verdenmax/agent-bridge/actions/workflows/packages.yml) 选择通过的构建，下载 windows 产物。解压其中的 `AgentBridge-Windows-x64.zip`，双击 `AgentBridge.exe`。使用 Windows 本机已登录的引擎。原生版和 WSL2 版分别配对。Windows 上已打开的 Claude Code 终端只读，受管任务可以交互。详见[运行方式和限制](docs/releases/desktop.md)。
+在 [Desktop packages](https://github.com/verdenmax/agent-bridge/actions/workflows/packages.yml) 选择通过的构建，下载 windows 产物。解压其中的 `AgentBridge-Windows-x64.zip`，双击 `AgentBridge.exe`。打开「设置 → 引擎检测」核对当前选用的 CLI 和安装路径。Bridge 不自动安装或登录引擎。仅装在 WSL 中时，点「检查 WSL」确认发行版。原生版和 WSL2 版分别配对。Windows 上已打开的 Claude Code 终端只读，受管任务可以交互。详见[运行方式和限制](docs/releases/desktop.md)。
 
 ## 远程对话
 

@@ -4,6 +4,7 @@
 use super::identity::wide;
 use crate::platform::engines::{Inventory, Layout};
 use anyhow::{Context, Result, ensure};
+use futures_util::{StreamExt, stream};
 use serde_json::{Value, json};
 use std::{
     env,
@@ -71,7 +72,9 @@ fn layout(agy: PathBuf) -> Layout {
         dirs.npm.push(PathBuf::from(appdata).join("npm"));
     }
     if let Some(local) = env::var_os("LOCALAPPDATA") {
-        let programs = PathBuf::from(local).join("Programs");
+        let local = PathBuf::from(local);
+        dirs.search.push(local.join("Microsoft/WinGet/Links"));
+        let programs = local.join("Programs");
         for name in ["Codex", "ChatGPT"] {
             let dir = programs.join(name);
             if dir.join(format!("{name}.exe")).is_file()
@@ -177,25 +180,33 @@ pub async fn check_wsl() -> Result<Value> {
         .await
         .context("WSL_UNAVAILABLE")?;
     let names = super::super::engines::distributions(&raw);
-    let mut rows = vec![];
-    for name in names.iter().take(8) {
-        let result = wsl(
-            &exe,
-            &["--distribution", name, "--exec", "/bin/sh", "-c", CHECK],
-        )
+    // At most two cold starts at a time, within the owner IPC request deadline.
+    let partial = names.len() > 8;
+    let rows: Vec<_> = stream::iter(names.into_iter().take(8))
+        .map(move |name| {
+            let exe = exe.clone();
+            async move {
+                let result = wsl(
+                    &exe,
+                    &["--distribution", &name, "--exec", "/bin/sh", "-c", CHECK],
+                )
+                .await;
+                let tools = result.ok().map(|bytes| {
+                    String::from_utf8_lossy(&bytes)
+                        .lines()
+                        .filter_map(|v| match v.trim() {
+                            "codex" => Some("codex"),
+                            "claude" => Some("claude"),
+                            "agy" => Some("antigravity"),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>()
+                });
+                json!({"distribution":name,"harnesses":tools})
+            }
+        })
+        .buffered(2)
+        .collect()
         .await;
-        let tools = result.ok().map(|bytes| {
-            String::from_utf8_lossy(&bytes)
-                .lines()
-                .filter_map(|v| match v.trim() {
-                    "codex" => Some("codex"),
-                    "claude" => Some("claude"),
-                    "agy" => Some("antigravity"),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-        });
-        rows.push(json!({"distribution":name,"harnesses":tools}));
-    }
-    Ok(json!({"items":rows,"partial":names.len()>rows.len()}))
+    Ok(json!({"items":rows,"partial":partial}))
 }

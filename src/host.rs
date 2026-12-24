@@ -212,7 +212,7 @@ impl Host {
         // Saving a preference never requires the engine to be installed.
         #[cfg(windows)]
         if matches!(op, Op::Create { .. }) {
-            cfg.program(selection.engine).await?;
+            cfg.check_installation(selection.engine).await?;
         }
         let acp = if selection.engine == "antigravity" {
             self.acp_models(a).await
