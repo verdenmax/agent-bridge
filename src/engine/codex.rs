@@ -139,7 +139,7 @@ impl Client {
             }
         })
     }
-    async fn check_turn(&mut self, id: &str, expected: &str) -> Result<()> {
+    async fn latest_turn(&mut self, id: &str) -> Result<Value> {
         let page = self
             .preflight(
                 "thread/turns/list",
@@ -148,7 +148,15 @@ impl Client {
                 }),
             )
             .await?;
-        let last = &page["data"][0];
+        Ok(page["data"]
+            .as_array()
+            .context("BAD_PAGE")?
+            .first()
+            .cloned()
+            .unwrap_or(Value::Null))
+    }
+    async fn check_turn(&mut self, id: &str, expected: &str) -> Result<()> {
+        let last = self.latest_turn(id).await?;
         ensure!(
             last["status"] == "inProgress" && last["id"] == expected,
             "STALE_TURN"
@@ -450,8 +458,8 @@ pub(super) fn item(rows: &mut Vec<Value>, i: &Value) {
 }
 // Anchor an older page to the first visible item, never to a distance from the
 // moving tail. 13 hex digits remain exactly representable in a JS number.
-fn position(turn: &Value, index: usize, part: usize) -> u64 {
-    let key = digest(format!("{}:{index}:{part}", turn["id"]));
+fn position(turn: &Value, index: impl std::fmt::Display, part: usize) -> u64 {
+    let key = digest(format!("{turn}:{index}:{part}"));
     u64::from_str_radix(&key[..13], 16).unwrap()
 }
 #[derive(Default)]
@@ -463,46 +471,50 @@ struct Recent {
     active: Option<String>,
 }
 impl Recent {
-    fn turn(&mut self, turn: &Value) {
+    fn latest(&mut self, turn: &Value) {
         if self.last.is_none() {
             self.last = Some(json!({"id":turn["id"],"status":turn["status"]}));
             if turn["status"] == "inProgress" {
                 self.active = turn["id"].as_str().map(str::to_owned);
             }
         }
-        let Some(items) = turn["items"].as_array() else {
-            return;
-        };
-        for (index, i) in items.iter().enumerate().rev() {
-            let mut batch = Vec::new();
-            item(&mut batch, i);
-            for (part, mut event) in batch.into_iter().enumerate().rev() {
-                let pos = position(turn, index, part);
-                if let Some(seek) = self.seek {
-                    if seek == pos {
-                        self.seek = None;
-                    }
-                    continue;
+    }
+    fn entry(
+        &mut self,
+        turn: &Value,
+        i: &Value,
+        key: impl std::fmt::Display,
+        start: &Value,
+        end: &Value,
+    ) {
+        let mut batch = Vec::new();
+        item(&mut batch, i);
+        for (part, mut event) in batch.into_iter().enumerate().rev() {
+            let pos = position(turn, &key, part);
+            if let Some(seek) = self.seek {
+                if seek == pos {
+                    self.seek = None;
                 }
-                if self.rows.len() == 128 {
-                    self.more = true;
-                    return;
-                }
-                event["position"] = json!(pos);
-                if let Some(id) = turn["id"].as_str() {
-                    event["turn"] = json!(clean(id));
-                }
-                let time = if event["role"] == "assistant" && turn["completedAt"].is_number() {
-                    &turn["completedAt"]
-                } else {
-                    &turn["startedAt"]
-                };
-                self.rows
-                    .push(match i.get("timestamp").or_else(|| i.get("createdAt")) {
-                        Some(at) => stamped(event, at, "native"),
-                        None => stamped(event, time, "turn"),
-                    });
+                continue;
             }
+            if self.rows.len() == 128 {
+                self.more = true;
+                return;
+            }
+            event["position"] = json!(pos);
+            if let Some(id) = turn.as_str() {
+                event["turn"] = json!(clean(id));
+            }
+            let time = if event["role"] == "assistant" && end.is_number() {
+                end
+            } else {
+                start
+            };
+            self.rows
+                .push(match i.get("timestamp").or_else(|| i.get("createdAt")) {
+                    Some(at) => stamped(event, at, "native"),
+                    None => stamped(event, time, "turn"),
+                });
         }
     }
     fn finish(self, t: &Value) -> Result<Value> {
@@ -552,25 +564,62 @@ async fn recent(
             .map_or(Value::Null, |p| json!(p.cursor)),
         None => Value::Null,
     };
+    let by_item = t["historyMode"] == "paginated";
+    if by_item {
+        let head = c.latest_turn(t["id"].as_str().context("BAD_PAGE")?).await?;
+        if !head.is_null() {
+            window.latest(&head);
+        }
+    }
     let mut anchor = Value::Null;
     for batch in 1..=64 {
-        let page = c
-            .call(
-                "thread/turns/list",
-                json!({
-                    "threadId":t["id"], "limit":4, "itemsView":"full",
-                    "sortDirection":"desc", "cursor":cursor
-                }),
-            )
-            .await?;
-        let turns = page["data"].as_array().context("BAD_PAGE")?;
+        let mut params = json!({"threadId":t["id"],"sortDirection":"desc","cursor":cursor});
+        let method = if by_item {
+            params["limit"] = json!(64);
+            "thread/items/list"
+        } else {
+            params["limit"] = json!(4);
+            params["itemsView"] = json!("full");
+            "thread/turns/list"
+        };
+        let page = c.call(method, params).await?;
         let previous = window.rows.len();
-        for turn in turns {
-            ensure!(
-                turn["itemsView"] == "full" && turn["items"].is_array(),
-                "BAD_PAGE"
-            );
-            window.turn(turn);
+        for entry in page["data"].as_array().context("BAD_PAGE")? {
+            if by_item {
+                let item = &entry["item"];
+                ensure!(
+                    entry["turnId"].is_string() && item["id"].is_string(),
+                    "BAD_PAGE"
+                );
+                window.entry(
+                    &entry["turnId"],
+                    item,
+                    &item["id"],
+                    &entry["startedAtMs"],
+                    &entry["completedAtMs"],
+                );
+            } else {
+                ensure!(entry["itemsView"] == "full", "BAD_PAGE");
+                window.latest(entry);
+                for (index, item) in entry["items"]
+                    .as_array()
+                    .context("BAD_PAGE")?
+                    .iter()
+                    .enumerate()
+                    .rev()
+                {
+                    window.entry(
+                        &entry["id"],
+                        item,
+                        index,
+                        &entry["startedAt"],
+                        &entry["completedAt"],
+                    );
+                    if window.more {
+                        break;
+                    }
+                }
+            }
             if window.more {
                 break;
             }
@@ -627,7 +676,13 @@ pub(super) fn control(
         _ => bail!("UNSUPPORTED"),
     })
 }
-pub async fn run(cfg: &Config, op: &Op, marker: &str, observers: &Observers) -> Result<Value> {
+pub async fn run(
+    cfg: &Config,
+    op: &Op,
+    marker: &str,
+    observers: &Observers,
+    library: &library::Library,
+) -> Result<Value> {
     // Failure to establish the shared control channel precedes all user writes.
     let mut c = Client::open(cfg).await.context("OFFLINE_OR_BUSY")?;
     let id = c
@@ -651,41 +706,54 @@ pub async fn run(cfg: &Config, op: &Op, marker: &str, observers: &Observers) -> 
         } else {
             None
         };
-        match recent(
-            &mut c,
-            t,
-            op.target().context("STALE_BINDING")?,
-            before,
-            observers,
-        )
-        .await
-        {
-            Err(e) if matches!(e.to_string().as_str(), "NATIVE_REJECTED" | "BAD_PAGE") => {
-                // Older servers may have no complete turns endpoint. Never serve summaries as a transcript.
-                let full = c
-                    .call("thread/read", json!({"threadId":id,"includeTurns":true}))
-                    .await?;
-                let thread = &full["thread"];
-                ensure!(
-                    thread["id"] == id
-                        && same_dir(&thread["cwd"], &cfg.project)
-                        && user_thread(thread),
-                    "STALE_BINDING"
-                );
-                let mut window = Recent {
-                    seek: before,
-                    ..Default::default()
-                };
-                for turn in thread["turns"].as_array().context("BAD_PAGE")?.iter().rev() {
-                    window.turn(turn);
-                    if window.more {
-                        break;
-                    }
-                }
-                return window.finish(thread);
+        // Native positions use 52 bits. Keep file offsets in a separate JS-safe
+        // namespace, so a retry cannot reinterpret a native cursor as a byte offset.
+        let offset = before.and_then(|pos| pos.checked_sub(MEMORY_BASE));
+        if offset.is_none() {
+            match recent(
+                &mut c,
+                t,
+                op.target().context("STALE_BINDING")?,
+                before,
+                observers,
+            )
+            .await
+            {
+                Err(e)
+                    if before.is_none()
+                        && (matches!(e.to_string().as_str(), "NATIVE_REJECTED" | "BAD_PAGE")
+                            || matches!(
+                                e.downcast_ref::<tokio_tungstenite::tungstenite::Error>(),
+                                Some(tokio_tungstenite::tungstenite::Error::Capacity(_))
+                            )) => {}
+                result => return result,
             }
-            result => return result,
         }
+        // A rejected or oversized first page must never trigger an even larger
+        // full-history read. Validate the local source using the same rules as resume.
+        let local = library.codex_branch(cfg, &id).await?;
+        let mut page = match offset {
+            Some(offset) => local.origin.older(offset).await?,
+            None => local.page,
+        };
+        let active = if t["status"]["type"] == "active" {
+            // Capacity errors close the socket. Only the original server can attest a live turn.
+            let mut fresh = Client::open(cfg).await?;
+            ensure!(fresh.instance == c.instance, "STALE_BINDING");
+            let last = fresh.latest_turn(&id).await?;
+            if last["status"] == "inProgress" {
+                last["id"].as_str().map(str::to_owned)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let mut view = snapshot(serde_json::from_value(page["events"].take())?, active, true);
+        view["before"] = json!(page["before"].as_u64().map(|v| v + MEMORY_BASE));
+        view["name"] = t["name"].clone();
+        view["model_provider"] = t["modelProvider"].clone();
+        return Ok(view);
     }
     ensure!(c.certified, "UNSUPPORTED_VERSION");
     if matches!(op, Op::Models { .. }) {

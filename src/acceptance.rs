@@ -121,6 +121,24 @@ async fn eng_instance_identity() {
         assert_eq!(live.readonly_reason, Some("READ_ONLY"));
     }
 
+    #[cfg(unix)]
+    {
+        // A leftover socket can still pass discovery after its listener exits.
+        use std::os::unix::{fs::PermissionsExt, net::UnixListener};
+        let socket = sessions.join(format!("{pid}.sock"));
+        fs::set_permissions(&sessions, fs::Permissions::from_mode(0o700)).unwrap();
+        drop(UnixListener::bind(&socket).unwrap());
+        registration["peerProtocol"] = json!(1);
+        registration["messagingSocketPath"] = json!(socket);
+        fs::write(&file, registration.to_string()).unwrap();
+        let s = task::attached(&cfg, "claude", &id).await.unwrap().unwrap();
+        assert!(s.actions.contains(&"send_peer"));
+        let err = claude::send(&cfg, &s.session, "sample", "marker", None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.to_string(), "CLAUDE_INBOX_UNAVAILABLE");
+    }
+
     // Project identity is checked again before launch. A rejected selection cannot
     // change the next turn's model or add a pending message to the transcript.
     let host = Host::new(cfg.clone(), db());

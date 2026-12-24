@@ -987,6 +987,8 @@ impl Host {
                         | "CODEX_START_FAILED"
                         | "CODEX_OPEN_TIMEOUT"
                         | "CODEX_EXITED"
+                        | "CLAUDE_INBOX_UNAVAILABLE"
+                        | "AGY_MODEL_UNCONFIRMED"
                         | "CODEX_PREFLIGHT_FAILED"
                         | "CODEX_IO_FAILED"
                         | "CODEX_OUTPUT_CLOSED"
@@ -1047,7 +1049,14 @@ impl Host {
             bail!("UNSUPPORTED")
         }
         if target.starts_with("codex-") {
-            return codex::run(&self.config_for(target), op, marker, &self.observers).await;
+            return codex::run(
+                &self.config_for(target),
+                op,
+                marker,
+                &self.observers,
+                &self.library,
+            )
+            .await;
         }
         if target.starts_with("claude-") {
             let cfg = self.config_for(target);
