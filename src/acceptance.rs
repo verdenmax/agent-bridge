@@ -75,7 +75,15 @@ async fn eng_instance_identity() {
     let root = crate::platform::canonical_project(dir.path()).unwrap();
     let cfg = Config {
         #[cfg(windows)]
-        installations: Default::default(),
+        installations: {
+            // Exercise Windows preflight without a global PATH mutation or a real CLI.
+            // The moved project must reject the send before this file can be launched.
+            let exe = root.join("claude.exe");
+            fs::write(&exe, b"not executable").unwrap();
+            let mut layout = crate::platform::engines::Layout::default();
+            layout.overrides.insert("claude", exe);
+            crate::platform::Installations::fixture(layout).await.into()
+        },
         project: root.join("project"),
         codex: root.join("codex"),
         claude: root.join("claude"),
@@ -105,8 +113,13 @@ async fn eng_instance_identity() {
     fs::write(&file, registration.to_string()).unwrap();
     let live = task::attached(&cfg, "claude", &id).await.unwrap().unwrap();
     assert_eq!(live.actions.contains(&"claude_join"), cfg!(unix));
+    assert!(live.actions.contains(&"fork"));
+    assert!(!live.actions.contains(&"send_peer"));
     #[cfg(windows)]
-    assert_eq!(live.actions, vec!["history"]);
+    {
+        assert_eq!(live.actions, vec!["history", "fork"]);
+        assert_eq!(live.readonly_reason, Some("READ_ONLY"));
+    }
 
     // Project identity is checked again before launch. A rejected selection cannot
     // change the next turn's model or add a pending message to the transcript.
