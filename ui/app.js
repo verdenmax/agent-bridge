@@ -64,6 +64,7 @@ Object.assign(errors,{
   CODEX_EXITED:"Codex 进程提前退出，消息未发送。请在电脑终端运行 codex 检查启动提示。",
   CODEX_OPEN_TIMEOUT:"Codex 在 18 秒内未能建立会话，消息未发送。请检查电脑上的 Codex 能否正常启动。",
   CODEX_OUTPUT_CLOSED:"Codex 在启动时关闭了输出，消息未发送。",
+  CODEX_PREFLIGHT_FAILED:"读取 Codex 会话状态失败，本次操作尚未发送。请稍后重试。",
   CODEX_IO_FAILED:"无法与 Codex 启动进程通信，消息未发送。",
   CODEX_OVERSIZE:"Codex 启动时的单条响应超过 16 MiB，消息未发送。",
   CODEX_TRUNCATED:"Codex 启动时的响应不完整，消息未发送。",

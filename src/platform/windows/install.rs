@@ -27,6 +27,17 @@ pub struct Installations {
 }
 
 impl Installations {
+    #[cfg(test)]
+    pub async fn fixture(layout: Layout) -> Self {
+        let installations = Self::default();
+        installations
+            .cache
+            .read(None, move || layout)
+            .await
+            .unwrap();
+        installations
+    }
+
     // Create, resume and later turns can run long after the form was opened.
     // Re-resolve only before spawning. A launch is never retried on another CLI.
     pub async fn program(&self, agy: &Path, name: &str) -> Result<PathBuf> {

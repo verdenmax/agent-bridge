@@ -14,7 +14,17 @@ devices = json.load(sys.stdin)["devices"]
 runtimes = sorted((r for r in devices if ".iOS-" in r), reverse=True)
 print(next(d["udid"] for r in runtimes for d in devices[r] if d["name"].startswith("iPhone")))
 ')
-xcodebuild -project AgentBridge.xcodeproj -scheme AgentBridge -configuration Debug \
+if ! xcodebuild -project AgentBridge.xcodeproj -scheme AgentBridge -configuration Debug \
   -destination "platform=iOS Simulator,id=$udid" -derivedDataPath build/SimulatorData \
-  -parallel-testing-enabled NO -only-testing:AgentBridgeTests test 2>&1 | tee build/simulator.log
-grep -Eq 'testSessionMenuAndNativeBridge.*passed' build/simulator.log
+  -parallel-testing-enabled NO -only-testing:AgentBridgeTests test 2>&1 | tee build/simulator.log; then
+  # Expose a short failure reason on the public run, never the complete log.
+  awk '/error:|Undefined symbols|^ld:|Test Case .*failed|Testing failed|Testing cancelled|XCTAssert|XCTUnwrap|unexpected signal|test runner exited|encountered an error/ && n++ < 8 {
+    gsub(/%/, "%25")
+    print "::error title=iOS Simulator::" substr($0,1,380)
+  }' build/simulator.log
+  exit 1
+fi
+grep -Eq 'testSessionMenuAndNativeBridge.*passed' build/simulator.log || {
+  echo "::error title=iOS Simulator::Missing passing testSessionMenuAndNativeBridge result"
+  exit 1
+}

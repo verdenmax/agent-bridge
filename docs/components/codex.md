@@ -2,6 +2,12 @@
 
 [系统](../architecture.md) · [源文件](../../src/engine/codex.rs) · [模型与工具](../flows/model-tool.md) · [真实终端测试](../../tests/codex.py)
 
+## 控制与历史分页
+
+共享终端的命令和订阅只读取 thread/read 的元数据，thread/resume 指定 excludeTurns。发送和控制查看驻留状态，追加和中断再用 thread/turns/list 读取最新一轮的 ID 与状态，limit 为 1，itemsView 为 notLoaded。会话总长度不应影响这些操作。按需加载的完整条目只用于渲染和翻页。
+
+WebSocket 在写前检查阶段断开时返回 CODEX_PREFLIGHT_FAILED，操作尚未发出。实际用户命令发出后丢失回执仍为 unknown，禁止自动重发。见 [SEND13/codex](../../tests/clients.py)。
+
 ## 历史匹配
 
 [工作区](tasks.md) 请求继续时核对 loaded 与原生 UUID。驻留但不属于可识别交互线程时阻止受管恢复。已关闭会话由 Task 单独恢复。RES01 同时验证两种路径和没有重复推理。

@@ -25,12 +25,29 @@ final class ConsoleTests: XCTestCase {
         let script = try String(contentsOf: file, encoding: .utf8)
         let menu = try await web.evaluateJavaScript(script)
         XCTAssertEqual(menu as? Bool, true)
-        // Verify the app, Keychain and Rust ABI without logging device identities.
-        let result = try await web.callAsyncJavaScript("""
-            const info = await native({action:"appInfo"});
-            const first = await native({action:"identity"});
-            return info.version.startsWith("v") && !!first && first === await native({action:"identity"});
-            """, arguments: [:], in: nil, in: .page)
-        XCTAssertEqual(result as? Bool, true)
+        // Keep the identity in the page. Only a non-sensitive stage name crosses
+        // XCTest's boundary, even when the asynchronous native reply fails.
+        _ = try await web.evaluateJavaScript("""
+            window.bridgeProbe = "version";
+            (async () => {
+                const info = await native({action:"appInfo"});
+                if (!info.version.startsWith("v")) return "invalid version";
+                window.bridgeProbe = "identity";
+                const first = await native({action:"identity"});
+                if (typeof first !== "string" || !first) return "empty identity";
+                window.bridgeProbe = "repeat identity";
+                const second = await native({action:"identity"});
+                return first === second ? "passed" : "unstable identity";
+            })().then(stage => window.bridgeProbe = stage,
+                      () => window.bridgeProbe += " failed");
+            true;
+            """)
+        var stage = "starting"
+        for _ in 0..<300 {
+            stage = try await web.evaluateJavaScript("window.bridgeProbe") as? String ?? "missing probe"
+            if !["version", "identity", "repeat identity"].contains(stage) { break }
+            try await Task.sleep(nanoseconds: 200_000_000)
+        }
+        XCTAssertEqual(stage, "passed")
     }
 }
