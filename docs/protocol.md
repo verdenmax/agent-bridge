@@ -36,7 +36,7 @@ Windows 允许新建任务的完整 catalog 增加 installations，复用 engine
 | `transcript` | session，before 可选 | 单会话可读该运行绑定的历史页。读取 log 需工作区授权。before 取上次返回值 |
 | `tool-detail` | session、call，offset、before、raw 可选 | 需工作区。JSON op 为 tool_detail。分块读取使用同一页的 before，客户端核对各块返回的 revision 一致 |
 | `scope` | peer、workspace，可选 decide、files、sandbox | 本机替换已配对设备的附加权限。JSON 必须传 workspace，附加开关省略时关闭。已按项目或整机授权的设备不能用此操作切换范围 |
-| `control` | session、command、id，可选 argument | 已驻留或已启动的受管 Codex 的 compact、rename、review 需工作区写入，observe 与 detach 需决策权限 |
+| `control` | session、command、id，可选 argument | 已驻留或已启动的受管 Codex 的 compact、rename、review 需工作区写入。普通对话运行中可按 actions 改名，压缩与内联审查要求空闲。observe 与 detach 需决策权限 |
 | `resolve` | session、request、decision、id，重复 --answer | 需写和 decide。approve、deny、answer。JSON answers 是按问题顺序排列的字符串数组 |
 | `identity` | 无 | 输出本地 Iroh 公钥，未创建则生成 |
 | `agy-active` | 无 | 本机查询账户级活动 ID 和服务状态，不接受 --to。无对应 JSON 操作 |

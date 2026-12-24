@@ -113,8 +113,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
               // A different device starts a turn before we send our overrides.
               $("model").add(pending);$("model").value=pending.value;$("reviewer").value="auto_review";
               snapshot.active_turn="append";
-              current.actions=["history","steer","interrupt","reviewer","upload"];
+              current={...current,managed:true,state:"active",can_fork:false,
+                actions:["history","models","steer","interrupt","reviewer","upload","rename","fork"]};
               const busy=sample();
+              commandMenu();
+              const menu=[...document.querySelectorAll("#choicePanel .actionRow span")].map(x=>x.textContent);
+              pickers.close();
               $("text").value="继续";
               attempts.set(current.session,{message:"正在提交…"});
               liveOptions({parts:[]});
@@ -122,9 +126,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
               pending.remove();
               if(prior)attempts.set(current.session,prior);else attempts.delete(current.session);
               [current,snapshot,liveSettings,$("text").value,$("model").value,$("reviewer").value]=original;
-              controls();return [idle,busy,typing];
+              controls();return [idle,busy,typing,menu];
             }""")
-            idle,busy,typing=positions
+            idle,busy,typing,menu=positions
+            assert {"新建分支","重命名"} <= set(menu), menu
+            assert set(menu).isdisjoint({"断开 Bridge 连接","压缩上下文","审查本地修改"}), menu
             assert idle[:6]==busy[:6]==typing[:6] and not idle[4] and idle[2]>0,positions
             assert busy[6:]==[False,True] and typing[6:]==[False,False],positions
         await capture(pc,"empty-session")

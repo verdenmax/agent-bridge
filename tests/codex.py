@@ -222,10 +222,18 @@ async def branch_while_active(b, model, session, remote):
     try:
         parent = await row()
         actions = set(parent["actions"])
-        assert {"models", "fork"} <= actions
+        assert {"models", "fork", "rename"} <= actions
         assert actions.isdisjoint({"send", "send_with_model", "compact", "review", "close"})
         turn = (await remote("history",session))["active_turn"]
         assert turn and (await remote("models",session))["models"] == available
+        title = f"Live {n}"
+        rename = ("control",session,"rename","--argument",title,"--id",f"name-{n}")
+        receipt = await remote(*rename)
+        assert receipt["state"] == "accepted" and await remote(*rename) == receipt, receipt
+        await b.until(session,lambda s:s.get("name")==title and s["active_turn"]==turn)
+        for command in ("compact","review"):
+            blocked = await remote("control",session,command,"--id",f"{command}-{n}")
+            assert blocked["detail"] == "BUSY", blocked
         fork = ("create","--harness","codex","--fork",session,"--id",f"fork-{n}")
         child = await remote(*fork)
         assert child["thread_ref"] != parent["thread_ref"]
@@ -238,7 +246,7 @@ async def branch_while_active(b, model, session, remote):
     finally:
         model.release[n].set()
     parent_view = await b.until(session,lambda s:not s["active_turn"] and f"MOCKREPLY{n}" in str(s))
-    assert f"MOCKREPLY{n+1}" not in str(parent_view)
+    assert parent_view["name"] == title and f"MOCKREPLY{n+1}" not in str(parent_view)
     assert f"MOCKREPLY{n}" not in str(await remote("history",child["session"]))
 
 
