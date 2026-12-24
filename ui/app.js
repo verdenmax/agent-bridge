@@ -68,6 +68,7 @@ Object.assign(errors,{
   AGY_MODEL_UNCONFIRMED:"Antigravity 未确认模型切换，消息尚未发送。请重新连接并确认模型。",
   CODEX_PREFLIGHT_FAILED:"读取 Codex 会话状态失败，本次操作尚未发送。请稍后重试。",
   CODEX_IO_FAILED:"无法与 Codex 启动进程通信，消息未发送。",
+  CODEX_HISTORY_OVERSIZE:"单条历史记录过大，无法继续向前翻页。可以在原终端查看，不影响发送新消息。",
   CODEX_OVERSIZE:"Codex 启动时的单条响应超过 16 MiB，消息未发送。",
   CODEX_TRUNCATED:"Codex 启动时的响应不完整，消息未发送。",
   CODEX_INVALID_RESPONSE:"Codex 启动时返回的数据格式有误，消息未发送。请检查 CLI 版本。",

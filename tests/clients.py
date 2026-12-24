@@ -369,7 +369,7 @@ async def codex_receipts(b, _link):
                   historyMode="paginated",preview="long",status={"type":"idle"})
     entries = [dict(turnId="old",startedAtMs=1720000000000,
                     item=dict(type="agentMessage",id=str(n),text=str(n))) for n in reversed(range(151))]
-    writes, full = [], []
+    writes, full, retries = [], [], []
 
     async def serve(request):
         ws = web.WebSocketResponse()
@@ -395,7 +395,10 @@ async def codex_receipts(b, _link):
                 result = {"data":[dict(id="old",status="completed")]}
             elif method == "thread/items/list":
                 assert params["sortDirection"] == "desc" and 0 < params["limit"] <= 64
-                if stop == "bad-page":
+                if stop == "large-page" and params["limit"] > 16:
+                    retries.append(params["cursor"])
+                    result = {"data":[],"padding":"x"*(16<<20)}
+                elif stop == "bad-page":
                     result = {"data":None}
                 else:
                     end = int(params.get("cursor") or len(entries))
@@ -409,7 +412,13 @@ async def codex_receipts(b, _link):
                 result = {"turn":{"id":"new-turn"}}
             else:
                 raise AssertionError(method)
-            await ws.send_json(dict(id=req["id"],result=result))
+            try:
+                await ws.send_json(dict(id=req["id"],result=result))
+            except ConnectionError:
+                # A reader rejecting the oversized frame may close before the body drains.
+                if "padding" not in result:
+                    raise
+                break
         await ws.close()
         return ws
 
@@ -432,7 +441,10 @@ async def codex_receipts(b, _link):
         recent = await b.call("history",key)
         assert len(recent["events"]) == 128 and recent["events"][-1]["timestamp"] == 1720000000000
         entries.insert(0,dict(turnId="old",item=dict(type="agentMessage",id="151",text="new")))
+        # Only an older batch overflows. Retry a smaller read on the same cursor.
+        stop="large-page"
         older = await b.call("transcript",key,"--before",str(recent["before"]))
+        assert len(retries) == 1 and len(writes) == 2
         assert [int(e["text"]) for e in older["events"]+recent["events"]] == list(range(151))
         assert not older.get("before")
         # A failed page may only fall back to the validated, project-scoped log.

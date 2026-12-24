@@ -139,6 +139,34 @@ impl Client {
             }
         })
     }
+    async fn metadata(&mut self, cfg: &Config, id: &str) -> Result<Value> {
+        let meta = self
+            .preflight("thread/read", json!({"threadId":id,"includeTurns":false}))
+            .await?;
+        let t = &meta["thread"];
+        ensure!(
+            t["id"] == id && same_dir(&t["cwd"], &cfg.project) && user_thread(t),
+            "STALE_BINDING"
+        );
+        Ok(meta)
+    }
+    // A capacity error closes the socket. Revalidate the complete binding before
+    // reusing an opaque history cursor. This path never resumes or writes a turn.
+    async fn reopen_reader(&mut self, cfg: &Config, t: &Value) -> Result<()> {
+        let id = t["id"].as_str().context("STALE_BINDING")?;
+        let mut fresh = Self::open(cfg).await?;
+        ensure!(
+            fresh.instance == self.instance && fresh.loaded().await?.iter().any(|s| s == id),
+            "STALE_BINDING"
+        );
+        let meta = fresh.metadata(cfg, id).await?;
+        ensure!(
+            meta["thread"]["historyMode"] == t["historyMode"],
+            "STALE_BINDING"
+        );
+        *self = fresh;
+        Ok(())
+    }
     async fn latest_turn(&mut self, id: &str) -> Result<Value> {
         let page = self
             .preflight(
@@ -150,7 +178,7 @@ impl Client {
             .await?;
         Ok(page["data"]
             .as_array()
-            .context("BAD_PAGE")?
+            .context("CODEX_PREFLIGHT_FAILED")?
             .first()
             .cloned()
             .unwrap_or(Value::Null))
@@ -192,17 +220,23 @@ impl Client {
         let mut items = vec![];
         for _ in 0..64 {
             let page = self.preflight(method, p.clone()).await?;
-            items.extend(page["data"].as_array().context("BAD_PAGE")?.iter().cloned());
+            items.extend(
+                page["data"]
+                    .as_array()
+                    .context("CODEX_PREFLIGHT_FAILED")?
+                    .iter()
+                    .cloned(),
+            );
             if page["nextCursor"].is_null() {
                 return Ok(items);
             }
             ensure!(
                 page["nextCursor"].is_string() && page["nextCursor"] != p["cursor"],
-                "BAD_CURSOR"
+                "CODEX_PREFLIGHT_FAILED"
             );
             p["cursor"] = page["nextCursor"].clone();
         }
-        bail!("TOO_MANY_PAGES")
+        bail!("CODEX_PREFLIGHT_FAILED")
     }
     async fn loaded(&mut self) -> Result<Vec<String>> {
         Ok(self
@@ -544,6 +578,7 @@ struct PageHint {
 }
 async fn recent(
     c: &mut Client,
+    cfg: &Config,
     t: &Value,
     session: &str,
     before: Option<u64>,
@@ -571,18 +606,31 @@ async fn recent(
             window.latest(&head);
         }
     }
+    let mut limit = if by_item { 64u32 } else { 4 };
     let mut anchor = Value::Null;
     for batch in 1..=64 {
-        let mut params = json!({"threadId":t["id"],"sortDirection":"desc","cursor":cursor});
+        let mut params =
+            json!({"threadId":t["id"],"sortDirection":"desc","cursor":cursor,"limit":limit});
         let method = if by_item {
-            params["limit"] = json!(64);
             "thread/items/list"
         } else {
-            params["limit"] = json!(4);
             params["itemsView"] = json!("full");
             "thread/turns/list"
         };
-        let page = c.call(method, params).await?;
+        let page = match c.call(method, params).await {
+            Err(e)
+                if matches!(
+                    e.downcast_ref::<tokio_tungstenite::tungstenite::Error>(),
+                    Some(tokio_tungstenite::tungstenite::Error::Capacity(_))
+                ) =>
+            {
+                ensure!(limit > 1 && batch < 64, "CODEX_HISTORY_OVERSIZE");
+                limit /= 4;
+                c.reopen_reader(cfg, t).await?;
+                continue;
+            }
+            other => other?,
+        };
         let previous = window.rows.len();
         for entry in page["data"].as_array().context("BAD_PAGE")? {
             if by_item {
@@ -692,14 +740,8 @@ pub async fn run(
         .find(|s| Some(binding("codex", &c.instance, s).as_str()) == op.target())
         .context("STALE_BINDING")?;
     let read = matches!(op, Op::History { .. } | Op::Transcript { .. });
-    let meta = c
-        .preflight("thread/read", json!({"threadId":id,"includeTurns":false}))
-        .await?;
+    let meta = c.metadata(cfg, &id).await?;
     let t = &meta["thread"];
-    ensure!(
-        t["id"] == id && same_dir(&t["cwd"], &cfg.project) && user_thread(t),
-        "STALE_BINDING"
-    );
     if read {
         let before = if let Op::Transcript { before, .. } = op {
             *before
@@ -712,6 +754,7 @@ pub async fn run(
         if offset.is_none() {
             match recent(
                 &mut c,
+                cfg,
                 t,
                 op.target().context("STALE_BINDING")?,
                 before,
@@ -721,11 +764,10 @@ pub async fn run(
             {
                 Err(e)
                     if before.is_none()
-                        && (matches!(e.to_string().as_str(), "NATIVE_REJECTED" | "BAD_PAGE")
-                            || matches!(
-                                e.downcast_ref::<tokio_tungstenite::tungstenite::Error>(),
-                                Some(tokio_tungstenite::tungstenite::Error::Capacity(_))
-                            )) => {}
+                        && matches!(
+                            e.to_string().as_str(),
+                            "NATIVE_REJECTED" | "BAD_PAGE" | "CODEX_HISTORY_OVERSIZE"
+                        ) => {}
                 result => return result,
             }
         }
@@ -738,9 +780,8 @@ pub async fn run(
         };
         let active = if t["status"]["type"] == "active" {
             // Capacity errors close the socket. Only the original server can attest a live turn.
-            let mut fresh = Client::open(cfg).await?;
-            ensure!(fresh.instance == c.instance, "STALE_BINDING");
-            let last = fresh.latest_turn(&id).await?;
+            c.reopen_reader(cfg, t).await?;
+            let last = c.latest_turn(&id).await?;
             if last["status"] == "inProgress" {
                 last["id"].as_str().map(str::to_owned)
             } else {
