@@ -429,6 +429,50 @@ fn native_tool(i: &Value, id: &Value, label: &Value, status: &str) -> Value {
     }
     native(detail(e, "meta", &meta), i)
 }
+// Async questions are delivered as ordinary assistant messages. They have
+// no server request id. Only the typed envelope can create a reply card.
+fn followup(item: &Value) -> Option<Value> {
+    if item["delivery"] != "async" {
+        return None;
+    }
+    let id = item["id"]
+        .as_str()
+        .filter(|s| !s.is_empty() && s.len() <= 512)?;
+    let qs = item["questions"].as_array()?;
+    if qs.is_empty() || qs.len() > 32 || serde_json::to_vec(qs).ok()?.len() > 8192 {
+        return None;
+    }
+    let mut questions = vec![];
+    let mut lines = vec![];
+    for q in qs {
+        if q["isSecret"] == true {
+            return None;
+        }
+        let title = clean(q["title"].as_str()?);
+        if title.trim().is_empty() {
+            return None;
+        }
+        lines.push(title.clone());
+        let mut options = vec![];
+        if !q["options"].is_null() {
+            for option in q["options"].as_array()? {
+                let label = clean(option.as_str()?);
+                if label.trim().is_empty() || options.len() >= 32 {
+                    return None;
+                }
+                lines.push(format!("- {label}"));
+                options.push(json!({"label":label}));
+            }
+        }
+        questions.push(json!({"question":title,"options":options}));
+    }
+    let mut event = text_event(
+        "assistant",
+        item["text"].as_str().unwrap_or(&lines.join("\n")),
+    );
+    event["followup"] = json!({"id":id,"questions":questions});
+    Some(event)
+}
 pub(super) fn item(rows: &mut Vec<Value>, i: &Value) {
     let name = i["type"].as_str().unwrap_or_default();
     match name {
@@ -442,7 +486,9 @@ pub(super) fn item(rows: &mut Vec<Value>, i: &Value) {
             }
         }
         "agentMessage" => {
-            if let Some(s) = i["text"].as_str() {
+            if let Some(event) = followup(i) {
+                push(rows, event)
+            } else if let Some(s) = i["text"].as_str() {
                 push(rows, text_event("assistant", s))
             }
         }
@@ -495,6 +541,23 @@ pub(super) fn item(rows: &mut Vec<Value>, i: &Value) {
 fn position(turn: &Value, index: impl std::fmt::Display, part: usize) -> u64 {
     let key = digest(format!("{turn}:{index}:{part}"));
     u64::from_str_radix(&key[..13], 16).unwrap()
+}
+// Flags are evidence of a wait, never an actionable request or an authorization.
+fn waiting_on(t: &Value) -> Option<&'static str> {
+    let status = &t["status"];
+    if status["type"] != "active" {
+        return None;
+    }
+    let flags = status["activeFlags"].as_array()?;
+    match (
+        flags.iter().any(|s| s == "waitingOnApproval"),
+        flags.iter().any(|s| s == "waitingOnUserInput"),
+    ) {
+        (true, true) => Some("both"),
+        (true, false) => Some("approval"),
+        (false, true) => Some("question"),
+        _ => None,
+    }
 }
 #[derive(Default)]
 struct Recent {
@@ -560,6 +623,9 @@ impl Recent {
         let mut view = snapshot(rows, self.active, self.more);
         if self.more {
             view["before"] = view["events"][0]["position"].clone();
+        }
+        if let Some(kind) = waiting_on(t) {
+            view["waiting_on"] = json!(kind);
         }
         view["name"] = t["name"].clone();
         view["model_provider"] = t["modelProvider"].clone();
@@ -792,6 +858,9 @@ pub async fn run(
         };
         let mut view = snapshot(serde_json::from_value(page["events"].take())?, active, true);
         view["before"] = json!(page["before"].as_u64().map(|v| v + MEMORY_BASE));
+        if let Some(kind) = waiting_on(t) {
+            view["waiting_on"] = json!(kind);
+        }
         view["name"] = t["name"].clone();
         view["model_provider"] = t["modelProvider"].clone();
         return Ok(view);
@@ -949,6 +1018,12 @@ pub(super) fn record(v: &Value, rows: &mut Vec<Value>) {
 fn decode_record(v: &Value, rows: &mut Vec<Value>) {
     let p = &v["payload"];
     if v["type"] == "event_msg" {
+        if p["type"] == "item_completed"
+            && p["item"]["type"] == "AgentMessage"
+            && let Some(event) = followup(&p["item"])
+        {
+            push(rows, event)
+        }
         if p["type"] == "turn_aborted" {
             push(rows, text_event("system", "本轮已中断"))
         }
@@ -1167,7 +1242,7 @@ impl Observers {
                         let Some(Ok(frame))=msg else{break};
                         let Message::Text(s)=frame else{continue};
                         let Ok(v)=serde_json::from_str::<Value>(&s) else{break};
-                        if v["params"]["threadId"]!=id{continue}
+                        if !decision::same_thread(&v,&id){continue}
                         let Some(method)=v["method"].as_str() else{continue};
                         updates.ingest(method,&v["params"]);
                         match method{

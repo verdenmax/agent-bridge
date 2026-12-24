@@ -10,6 +10,7 @@ pub mod claude;
 pub mod codex;
 pub mod decision;
 pub mod files;
+mod forms;
 pub mod library;
 pub mod live;
 pub mod quota;

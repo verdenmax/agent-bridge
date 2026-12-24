@@ -96,6 +96,33 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#pair")).to_be_enabled()
         async def check_composer(page):
             assert await page.evaluate(Path(__file__).with_name("menu_contract.js").read_text(encoding="utf-8"))
+            await page.evaluate("""()=>{
+              const saved=[current,snapshot,$("text").value,catalog];
+              try{
+                current={...current,session:"card",engine:"codex",state:"active",actions:["steer","interrupt"]};
+                catalog={...catalog,write:true};
+                const event={kind:"text",role:"assistant",text:"Choose",followup:{id:"test-live",questions:[
+                  {question:"Choose",options:[{label:"First"},{label:"Second"},{label:"Third"}]}]}};
+                snapshot={events:[event],active_turn:"turn"};draw(snapshot);controls();
+                const box=$("decisions");
+                const choose=box.querySelectorAll(".choice")[1];
+                if(!choose?.getBoundingClientRect().width||$("messages").textContent.includes("Choose"))
+                  throw Error("invisible or duplicated choice");
+                $("text").value="original";choose.click();
+                draw({...snapshot,events:[event,{kind:"text",role:"assistant",text:"more"}]});
+                if(box.querySelector("input").value!=="Second")throw Error("lost draft");
+                box.querySelector(".primary").click();
+                if(!box.hidden||!$("text").value.startsWith("original")||!$("text").value.endsWith("Second"))
+                  throw Error("wrong reply channel");
+                current.state="history";snapshot.active_turn=null;draw(snapshot);
+                if($("messages").querySelectorAll(".replyCard .choice").length!==3||!box.hidden)throw Error("history choices");
+                draw({events:[{kind:"text",role:"assistant",text:"Choose - First - Second"}]});
+                if($("messages").querySelector(".replyCard")||!box.hidden)throw Error("forged controls");
+              }finally{
+                [current,snapshot,$("text").value,catalog]=saved;
+                deferredQuestions.clear();resetPages();draw(snapshot);resize();
+              }
+            }""")
             # Exercise the same capability transition as an externally steered Codex turn.
             positions=await page.evaluate("""()=>{
               const original=[current,snapshot,liveSettings,$("text").value,$("model").value,$("reviewer").value];
@@ -933,7 +960,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             branches=[r for r in await b.call("list") if r.get("title","").startswith("分支")]
             assert len(branches)==1 and "branch draft" not in str(await b.call("history",branches[0]["session"]))
         assert not errors, errors
-        print("PASS UI02 UI03 UI04 UI05 UI06 UI07 UI08 UI09 UI10 UI11 UI12 UI13 UI14 UI15 UI16 UI17 UI18 UI19 UI20 UI21 UI22 UI23 UI24")
+        print("PASS UI02 UI03 UI04 UI05 UI06 UI07 UI08 UI09 UI10 UI11 UI12 UI13 UI14 UI15 UI16 UI17 UI18 UI19 UI20 UI21 UI22 UI23 UI24 UI25")
         await browser.close()
         assert (await asyncio.to_thread(phone.native,{"action":"disconnect"}))["ok"]
 

@@ -49,6 +49,7 @@ class MockModel:
         self.models = []
         self.media = {}
         self.ask_at = {5,7,10}
+        self.async_at = None
         self.chunks={n:asyncio.Event() for n in (17,18)}
         self.tool_result = []
         self.started = {i: asyncio.Event() for i in (1, 3, 14)}
@@ -93,6 +94,11 @@ class MockModel:
             msg = {"type":"function_call","id":"fc_test","call_id":f"call_ask{n}","name":"request_user_input",
                    "arguments":json.dumps({"questions":[{"id":"scope","header":"Scope","question":"Pick a scope",
                                 "options":[{"label":"Project","description":"Only here."},{"label":"Other","description":"Other."}]}]}),"status":"completed"}
+        if n == self.async_at:
+            assert any(t.get("name")=="request_user_input_async" for t in data["tools"])
+            msg={"type":"function_call","id":"fc_test","call_id":"call_followup","name":"request_user_input_async",
+                 "arguments":json.dumps({"questions":[{"title":"Choose a scope?","options":["Project","Home","Account"]}]}),
+                 "status":"completed"}
         if n == 12:
             assert any(t.get("name")=="exec_command" for t in data["tools"])
             msg={"type":"function_call","id":"fc_test","call_id":"call_permission","name":"exec_command",
@@ -491,7 +497,39 @@ async def exercise(env, model, project, master, screen, tui):
             await branch_while_active(b,model,source,remote)
         assert tui.returncode is None
         passed("RES01/codex RES02/codex FORK01/codex")
+        await async_question(b,env,model,remote)
+        passed("DEC06/codex")
     passed("ENG01/codex ENG02/codex ENG03/codex CX01 CX02 MOD02 MOD03 SEND01/codex SEND02/codex")
+
+
+async def async_question(b,env,model,remote):
+    # Ask the actual CLI to emit a non-blocking question. No account catalog,
+    # recorded prompts or private models are needed for the capability flag.
+    home=Path(env["CODEX_HOME"])
+    catalog=home/"test-models.json"
+    catalog.write_text(json.dumps({"models":[dict(slug=BASE,display_name="Lab",description="Fixture",
+        default_reasoning_level="medium",supported_reasoning_levels=[dict(effort="medium",description="Lab")],
+        shell_type="unified_exec",visibility="list",supported_in_api=True,priority=1,base_instructions="Test",
+        supports_reasoning_summaries=False,support_verbosity=False,truncation_policy=dict(mode="tokens",limit=10000),
+        context_window=128000,experimental_supported_tools=["request_user_input_async"],input_modalities=["text"])]}))
+    config=home/"config.toml"
+    config.write_text(f"model_catalog_json = {json.dumps(str(catalog))}\n"+config.read_text())
+    model.ask_at.clear()
+    model.async_at=len(model.inputs)+1
+    session=(await b.call("create","--harness","codex","--id","followup-task"))["session"]
+    receipt=await b.call("send",session,"FROMPHONE","--id","followup-q")
+    assert receipt["state"]=="submitted",receipt
+    await b.until(session,lambda s:not s["active_turn"])
+    def check_card(view):
+        q,=[e["followup"] for e in view["events"] if "followup" in e]
+        assert not view.get("pending") and q["questions"]==[{"question":"Choose a scope?",
+              "options":[{"label":s} for s in ("Project","Home","Account")]}]
+    check_card(await remote("history",session))
+    assert (await remote("send",session,"PCAGAIN","--id","followup-a"))["state"]=="submitted"
+    await b.until(session,lambda s:not s["active_turn"])
+    assert model.inputs[-1][-1]=="PCAGAIN"
+    log=(await b.call("close",session))["history"]["session"]
+    check_card(await remote("transcript",log))
 
 
 def isolated_children(home):

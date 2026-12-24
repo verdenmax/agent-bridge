@@ -312,15 +312,20 @@ function draw(view){
     else if(at<0){resetPages();pages.cursor=view.before;}
   }
   pages.tail=events;pageControl();
-  const out=messageNodes(events,view);
+  const latest=events.findLast(e=>e.followup||e.role==="user"||e.role==="peer");
+  const q=latest?.followup;
+  const prompt=q&&current.state!=="history"&&!view.pending?.length&&!view.waiting_on&&catalog?.write!==false&&
+    !deferredQuestions.has(json([current.session,q.id]))?q:null;
+  const out=messageNodes(events,{...view,prompt});
   if(!events.length&&!snapshot?.active_turn&&view.before==null&&!pages.loaded)out.push(el("p",current.state==="history"?"没有可显示的消息":"想让 "+names[current.engine]+" 做什么？","center welcomePrompt"));
-  $("messages").replaceChildren(...out);header();decisions(view.pending||[]);
+  $("messages").replaceChildren(...out);header();decisions(view.pending||[],prompt,view.waiting_on);
   if(bottom)end();
   else $("latest").hidden=false;
   pages.top=$("scroll").scrollTop;
 }
 function messageNodes(events,view,thread=current,container=$("messages")){
   const out=[];
+  const replies=new Map(Array.from(container.querySelectorAll(".replyCard"),node=>[node.dataset.request,node]));
   const expanded=new Set(Array.from(container.querySelectorAll("details[open]"),d=>d.dataset.id));
   const first=events.find(e=>e.role==="user"||e.role==="peer");
   if(thread===current&&first&&!previews.has(current.session)){
@@ -328,6 +333,8 @@ function messageNodes(events,view,thread=current,container=$("messages")){
   }
   for(let i=0;i<events.length;i++) {
     const e=events[i];
+    // While pinned, the card already presents the entire structured question.
+    if(view.prompt && e.followup===view.prompt)continue;
     if(e.kind==="tool"){
       const group=[e];
       while(events[i+1]?.kind==="tool"&&events[i+1].turn===e.turn)group.push(events[++i]);
@@ -344,7 +351,9 @@ function messageNodes(events,view,thread=current,container=$("messages")){
     const wrap=el("div",null,"copy");
     const label=agent?names[thread.engine]:e.role==="peer"?"协作消息":"我";
     const bubble=el("div",null,"bubble");
-    if(agent)renderResponse(bubble,e.text||"");
+    if(agent&&e.followup&&thread===current&&catalog?.write!==false&&e.followup!==view.prompt){
+      bubble.append(replies.get(json([thread.session,e.followup.id]))||followupCard(e.followup,thread));
+    }else if(agent)renderResponse(bubble,e.text||"");
     else bubble.textContent=e.text||"";
     if(e.truncated)bubble.append(el("small"," … 已截断"));
     row.setAttribute("aria-label",label);
