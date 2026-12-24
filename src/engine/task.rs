@@ -265,6 +265,7 @@ impl Task {
             }
         }
         Info {
+            managed: true,
             project: None,
             title: s.name.clone(),
             updated: s

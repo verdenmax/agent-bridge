@@ -39,6 +39,21 @@ fn recent(stamp: u64) -> bool {
         .is_some_and(|age| age < 120_000)
 }
 impl Entry {
+    fn describe(&self, cfg: &Config, machine: bool, writable: bool, pinned: bool) -> Value {
+        let local = Path::new(&self.project) == cfg.project;
+        let valid = !self.subagent && uuid::Uuid::parse_str(&self.native).is_ok();
+        let can_resume = valid && Path::new(&self.project).is_absolute();
+        json!({
+            "engine": self.engine, "project": self.project, "session": self.key,
+            "thread_ref": binding("ref", self.engine, &self.native), "title": self.title,
+            "desktop_running": self.desktop_running(), "subagent": self.subagent,
+            "updated": self.stamp, "state": "history", "actions": ["transcript"],
+            "can_fork": (self.engine == "codex" || !self.desktop_running()) && (machine || local) && can_resume,
+            "can_resume": can_resume, "same_project": local, "pinned": pinned,
+            "can_pin": writable && !self.subagent && (machine || local)
+        })
+    }
+
     fn pin_key(&self) -> String {
         pin_key(&self.project, &binding("ref", self.engine, &self.native))
     }
@@ -436,6 +451,26 @@ impl Library {
         *slot = Some((Instant::now(), data.clone()));
         Ok(data.entries.clone())
     }
+    // Only the local owner can close. Never select a lookalike by title or list position.
+    pub async fn closed_history(
+        &self,
+        cfg: &Config,
+        project: &Path,
+        reference: &str,
+        pins: &HashSet<String>,
+    ) -> Option<Value> {
+        let data = self.entries(cfg, true).await.ok()?;
+        let mut matches = data.values().filter(|e| {
+            !e.subagent
+                && Path::new(&e.project) == project
+                && binding("ref", e.engine, &e.native) == reference
+        });
+        let entry = matches.next()?;
+        if matches.next().is_some() {
+            return None;
+        }
+        Some(entry.describe(cfg, true, true, pins.contains(&entry.pin_key())))
+    }
     /// Re-read the indexed metadata before creating a writable binding. Never accept a client path.
     pub async fn conversation(&self, cfg: &Config, key: &str, owner: bool) -> Result<Conversation> {
         self.matching(cfg, (!owner).then_some("DENIED"), |e| e.key == key)
@@ -664,15 +699,7 @@ impl Library {
                     selected.sort_by_cached_key(|e| !pinned(e));
                 }
                 let start = offset.unwrap_or_default().min(selected.len());
-                let describe = |e: &&Entry| {
-                    let local = Path::new(&e.project) == cfg.project;
-                    let valid = !e.subagent && uuid::Uuid::parse_str(&e.native).is_ok();
-                    json!({"engine":e.engine,"project":e.project,"session":e.key,
-                        "thread_ref":binding("ref",e.engine,&e.native),"title":e.title,
-                        "desktop_running":e.desktop_running(),"subagent":e.subagent,"updated":e.stamp,"state":"history","actions":["transcript"],
-                        "can_fork":(e.engine=="codex" || !e.desktop_running()) && (machine||local) && valid && Path::new(&e.project).is_absolute(),"can_resume":valid && Path::new(&e.project).is_absolute(),
-                        "pinned":pinned(e),"can_pin":pins.writable&&!e.subagent&&(machine||local),"same_project":local})
-                };
+                let describe = |e: &&Entry| e.describe(cfg, machine, pins.writable, pinned(e));
                 let page = selected
                     .iter()
                     .skip(start)

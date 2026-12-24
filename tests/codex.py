@@ -214,7 +214,10 @@ async def exercise(env, model, project, master, screen, tui):
         return
     async with Bridge(env, project.parent, project.parent / "state") as b:
         key = await b.find("codex")
-        assert next(r for r in await b.call("list") if r["session"]==key)["project"]==str(project)
+        original_cli=next(r for r in await b.call("list") if r["session"]==key)
+        assert original_cli["project"]==str(project)
+        assert not original_cli["managed"] and "close" not in original_cli["actions"]
+        await b.call("close",key,error="NOT_MANAGED")
         assert (await b.call("control",key,"observe","--id","observe"))["state"]=="accepted"
         snap = await b.call("history", key)
         assert "PCFIRST" in str(snap)
@@ -286,11 +289,14 @@ async def exercise(env, model, project, master, screen, tui):
         model.answered=False
         created=await b.call("create","--id","make")
         assert created["engine"]=="codex"
+        assert created["managed"] and "close" in created["actions"]
         task=created["session"]
         start=await b.call("send",task,"FROMPHONE","--id","new-prompt","--model",TARGET,"--effort","medium")
         assert start["state"]=="submitted",(start,await b.call("models",task))
         snap=await b.until(task,lambda v:v.get("pending") or not v["active_turn"])
         assert snap.get("pending"),snap
+        assert "close" not in next(r for r in await b.call("list") if r["session"]==task)["actions"]
+        await b.call("close",task,error="BUSY")
         q=snap["pending"][0]
         assert q["kind"]=="question"
         assert (await b.call("resolve",task,q["request"],"answer","--answer","Project","--id","yes"))["state"]=="submitted"
@@ -403,7 +409,10 @@ async def exercise(env, model, project, master, screen, tui):
         prior=next(r for r in logs["items"] if r["thread_ref"]==ref)
         displayed=(await b.call("transcript",prior["session"]))["engine_settings"]
         assert (displayed["model"],displayed["effort"],displayed["reviewer"])==(TARGET,"medium","user"),displayed
-        await b.call("close",task)
+        closed=await b.call("close",task)
+        assert closed["closed"] and closed["history"]["session"]==prior["session"]
+        active={r["session"] for r in await b.call("list")}
+        assert key in active and task not in active and tui.returncode is None
         attached=await b.call("create","--resume",prior["session"],"--id","resume-1")
         resumed=attached["session"]
         assert len(model.inputs)==18 and attached["thread_ref"]==ref

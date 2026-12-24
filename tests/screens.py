@@ -285,7 +285,25 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         assert not {"reviewer","model","effort"}.intersection(sent[0]),sent
         assert len(sent)==1 and sent[0]["session"]==resumed["session"] and sent[0]["text"]=="继续原会话"
         await expect(pc.locator("#text")).to_have_value("继续原会话")
-        await b.call("close",resumed["session"])
+        async def disconnect(select_binding):
+            await expect(pc.locator("#roster .entry")).to_contain_text("Bridge")
+            if select_binding:
+                await pc.locator("#roster .entry").click()
+                await expect(pc.locator("#text")).to_have_value("继续原会话")
+            await pc.locator("#commands").click()
+            await pc.locator("#choicePanel").get_by_text("断开 Bridge 连接",exact=True).click()
+            await pc.get_by_role("button",name="确认断开").click()
+            await expect(pc.locator("#roster .entry")).to_have_count(0)
+            await expect(pc.locator("#count")).to_be_hidden()
+            await expect(pc.locator("#recent .log.selected")).to_contain_text("Start 0")
+            await expect(pc.locator("#text")).to_have_value("继续原会话")
+            await expect(pc.locator("#send")).to_be_enabled()
+            assert not await b.call("list")
+        await disconnect(False)
+        history=await pc.locator("#recent .log.selected").get_attribute("data-session")
+        await b.call("create","--resume",history,"--id","disconnect-again")
+        await pc.evaluate("refresh()")
+        await disconnect(True)
         # A slow first discovery must not block editing. Reopening a warm form
         # must not rediscover the engines or lose defaults.
         requests=[]

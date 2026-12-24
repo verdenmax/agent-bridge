@@ -152,6 +152,9 @@ impl Host {
         Ok(out)
     }
     async fn capabilities(&self, item: &mut Info, a: &Access) {
+        if item.managed && a.peer == LOCAL && item.state != "active" {
+            item.actions.push("close");
+        }
         if item.engine == "codex"
             && item
                 .actions
@@ -821,10 +824,29 @@ impl Host {
                 .get(session)
                 .cloned()
                 .context("NOT_MANAGED")?;
-            ensure!(m.info().await.state != "active", "BUSY");
+            let info = m.info().await;
+            ensure!(info.state != "active", "BUSY");
+            let cfg = self.config_for(session);
             self.managed.lock().await.remove(session);
             self.routes.write().unwrap().remove(session);
-            return Ok(json!({"closed":true}));
+            drop(m);
+            let mut result = json!({"closed": true});
+            // A missing or ambiguous log must not turn a successful close into a retry.
+            if let Some(reference) = info.thread_ref
+                && matches!(info.engine, "codex" | "claude")
+                && let Some(history) = self
+                    .library
+                    .closed_history(
+                        &self.cfg,
+                        &cfg.project,
+                        &reference,
+                        &self.db.pins().await.unwrap_or_default(),
+                    )
+                    .await
+            {
+                result["history"] = history;
+            }
+            return Ok(result);
         }
         let id = op.command_id().context("UNSUPPORTED")?;
         if let Some(marker) = self.db.begin(a, op).await? {

@@ -289,6 +289,7 @@ impl Managed {
             "idle"
         };
         Info {
+            managed: true,
             project: None,
             title: None,
             updated: v

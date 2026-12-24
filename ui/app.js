@@ -22,6 +22,7 @@ const paths = {
   devices:"M11 17H2V4h17v3M5 21h6m-3-4v4m6-11h8v12h-8zM18 19h.1",
   scan:"M3 9V4h5m8 0h5v5m0 6v5h-5M8 20H3v-5M5 12h14",
   refresh:"M20 10a8 8 0 1 0-.8 6M20 4v6h-6",lock:"M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3m-4 4v3",
+  unlink:"m3 3 3 3m6-4v3M2 12h3m16 9-3-3m-6 4v-3m10-7h-3M9 14l-1 1a4 4 0 0 0 6 6l2-2M15 10l1-1a4 4 0 0 0-6-6L8 5",
   stop:"M5 5h14v14H5z",layers:"M12 2 2 7l10 5 10-5-10-5M2 12l10 5 10-5M2 17l10 5 10-5",
   codex:"M8 5 2 12l6 7m8-14 6 7-6 7M14 4l-4 16",
   claude:"M12 2v20M2 12h20M5 5l14 14M5 19 19 5M8 3l8 18M3 8l18 8M3 16l18-8M8 21l8-18",
@@ -45,7 +46,7 @@ const ios = window.webkit?.messageHandlers?.bridge;
 const mobile = Boolean(window.BridgeNative || ios);
 document.body.classList.toggle("mobile",mobile);
 let sequence = 0, target, current, snapshot, ticket, about, online=false, version=0, cycle=0;
-let roster=[], lastList="", refreshing=false, pairGeneration=0;
+let roster=[], lastList="", refreshing=false, pairGeneration=0, closing=null;
 const pending=new Map(), drafts=new Map(), attempts=new Map(), previews=new Map(), busy=new Set();
 const names = {claude:"Claude Code",codex:"Codex",antigravity:"Antigravity"};
 const errors={BAD_INVITE:"邀请无效、已兑换或已过期",DEVICE_LIMIT:"中继设备名额已满，请先在电脑上移除旧手机",ALREADY_JOINED:"此设备已加入其他成员，请先解除原绑定",RELAY_OFFLINE:"中继未响应或身份校验失败，请检查邀请来源和网络",RELAY_UNAVAILABLE:"中继额度或有效期不足，暂时无法配对",REQUIRES_DIRECT:"请在直连模式下配置自建中继",DIRECT_FAILED:"未能建立 P2P 直连，未转发消息。请尝试同一 Wi-Fi 或更换网络。",DENIED:"没有权限，或电脑已撤销授权",OFFLINE:"暂时连不上电脑",STALE_BINDING:"原会话已结束，请重新选择",EXPIRED:"二维码已失效，请在电脑上重新生成",CLAIMED:"二维码已被使用，请重新生成",BAD_TICKET:"无法识别配对信息",MISMATCH:"设备或会话不匹配",BAD_FRAME:"内容过长或格式无效",BAD_INPUT:"请检查消息长度与内容",BUSY:"当前会话正在处理请求",STALE_TURN:"这一轮已结束，请检查最新状态",NOT_FOUND:"未查到该命令，请先核对原终端",READ_ONLY:"当前仅允许查看",NETWORK_DISABLED:"请用 --network direct 或 relay 启动服务",AUTH_REQUIRED:"请先在电脑上登录 Antigravity",NO_HISTORY:"正在等待第一条消息",CAMERA:"无法访问相机，请检查权限",CANCELLED:"已取消",PEER_REFUSED:"Claude Code 拒绝接收协作消息"};
@@ -533,6 +534,8 @@ async function refresh(){
       if(snapshot)historyOptions(current,snapshot);
       controls();return;
     }
+    // close can finish before the refresh that raced it. Let its reply restore the log.
+    if(!next&&closing&&current?.session===closing)return;
     if(!next && (current||list.length)) select(current?null:list[0]);
     else if(next){
       const load=!has("models")&&next.actions.includes("models");
@@ -1580,6 +1583,45 @@ async function setPin(row,pinned){
     }
   }finally{pinning.delete(session);}
 }
+// A rejected first send can leave the log selected with a new, idle binding.
+function disconnectTarget(row){
+  if(!row||mobile||!online||snapshot?.active_turn||busy.has(row.session)||attempts.get(row.session)?.check)return;
+  const handle=row.state==="history"?connected(row):row;
+  if(handle?.managed&&handle.actions.includes("close")&&!busy.has(handle.session)&&!attempts.get(handle.session)?.check)return handle;
+}
+function confirmDisconnect(row,valid){
+  const session=row.session,acp=row.engine==="antigravity";
+  const note=acp?"将结束 Bridge 启动的 Antigravity 进程。":
+    "仅移除 Bridge 的续聊入口。已有历史会保留，原终端不受影响。";
+  const extra=row.pinned?"这条会话已置顶，断开后仍会置顶。":"";
+  const warning=selected.length||$("text").value.trim()?"请先保存未发送的草稿和附件。":"";
+  modal("断开 Bridge 连接",el("p",note+extra+warning),button("确认断开","border wide",async()=>{
+    if(!valid()||disconnectTarget(current)?.session!==session)throw Error("STALE_BINDING");
+    if(closing)throw Error("BUSY");
+    const source=current.session;
+    closing=session;busy.add(source);controls();
+    try{
+      const result=await rpc("close",{session});
+      if(!result.closed)throw Error("STALE_BINDING");
+      if(!valid())return;
+      dismiss();
+      roster=roster.filter(r=>r.session!==session);
+      lastList="";
+      const history=result.history;
+      if(source===session){
+        if(history&&threadKey(history)===threadKey(row)){
+          drafts.set(history.session,$("text").value);
+          await archive(history);
+        }else select(null);
+      }
+      sidebar?.redraw();
+      sidebar?.load();
+      flash("已断开 Bridge 连接");
+    }finally{
+      closing=null;busy.delete(source);controls();refresh();
+    }
+  }));
+}
 function commandMenu(chosen,arg=""){
   const row=current, session=row.session;
   const commands={observe:["接收审批与提问","在这里回答已有 Codex 终端转来的审批与提问。电脑仍可回答，不会自动批准。停止接收、终端断开或授权失效后结束。"],
@@ -1603,7 +1645,7 @@ function commandMenu(chosen,arg=""){
     modal(name,el("p",hint),...(chosen==="rename"?[input]:[]),confirm);
     return;
   }
-  const status=[names[row.engine],has("receiving")?"正在接收审批 · 由发起端管理":"",sessionSettings().modelText||"模型未确认",sessionSettings().reviewText,sessionSettings().permission,snapshot?.stop_reason].filter(Boolean);
+  const status=[names[row.engine],connectionSource(row.state==="history"?connected(row)||row:row),has("receiving")?"正在接收审批 · 由发起端管理":"",sessionSettings().modelText||"模型未确认",sessionSettings().reviewText,sessionSettings().permission,snapshot?.stop_reason].filter(Boolean);
   if(!["status","help"].includes(chosen)){
     const anchor=$("commands"),id=version;
     const valid=()=>current?.session===session&&id===version;
@@ -1626,12 +1668,8 @@ function commandMenu(chosen,arg=""){
       if(has(key))actions.push([symbol,commands[key][0],()=>commandMenu(key)]);
     }
     const close=[];
-    if(!mobile&&/^(task|agy)-/.test(session)&&row.state!=="active"&&!snapshot?.active_turn)close.push(["stop","关闭受管会话",()=>{
-      modal("关闭受管会话",el("p","将停止 Bridge 对此任务的管理，未发送的草稿不会保存。"),button("确认关闭","border wide danger",async()=>{
-        if(!valid())throw Error("STALE_BINDING");
-        await rpc("close",{session});dismiss();await refresh();
-      }));
-    }]);
+    const handle=disconnectTarget(row);
+    if(handle)close.push(["unlink","断开 Bridge 连接",()=>confirmDisconnect(handle,valid)]);
     const caps=json(row.actions);
     pickers.actions(anchor,[first,actions,close],()=>valid()&&json(current.actions)===caps&&pinned===!!current.pinned);
     return;

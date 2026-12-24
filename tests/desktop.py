@@ -145,7 +145,9 @@ async def workspace(b,root,session,other,peer,remote):
     new=await remote("create","--id","make")
     assert await remote("create","--id","make")==new
     assert (await b.call("history",new["session"]))["settings"]["effort"]=="high"
-    await b.call("close",new["session"])
+    assert new["managed"] and "close" not in new["actions"]
+    await remote("close",new["session"],error="DENIED")
+    assert await b.call("close",new["session"])=={"closed":True}
     new=await remote("create","--harness","antigravity","--model","b","--id","agy")
     assert (await remote("history",new["session"]))["current_model"]=="b"
     await b.call("close",new["session"])

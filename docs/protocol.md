@@ -53,11 +53,17 @@
 | `new` | resume 可选 | 本机创建受管 Antigravity 会话，或指定原生 ID 恢复。已受管的同一原生会话返回 BUSY。不能传桥接 session 引用 |
 | `probe` | 无 | 本机启动短时 agy ACP 握手，不创建会话 |
 | `cancel` | session | 仅本机请求取消受管 ACP 当前轮，最终结果看 history |
-| `close` | session | 仅本机关闭空闲或失联的受管会话 |
+| `close` | session | 仅本机断开 Bridge 管理的空闲或失联绑定，成功返回 closed 为 true。唯一匹配到历史时附带 history 行。拒绝关闭原终端或活动任务 |
 | `address` | 无 | 本机输出 Iroh 地址对象。可用 CLI 全局 --qr 渲染 |
 | `grant` | peer，session、--project 或 --machine 三选一，可选 write、interrupt、seconds、decide、files、persistent | 仅本机。兼容旧 --workspace，禁止把已有设备自动升级为整机 |
 | `revoke` | peer | 本机使指定设备当前授权失效 |
 | `shutdown` | 无 | 仅本机关闭服务，原终端保留，受管子进程随服务退出 |
+
+## 连接归属与断开
+
+`list` 和 `create` 返回的活动行中，`managed` 表示绑定是否归 Bridge 管理。调用方按 `actions` 是否包含 `close` 展示断开操作，不能从 session 字符串推断权限。本机 Agent 与网页共用 `{"op":"close","session":"task-…"}`。服务端在该绑定的写队列中重查归属与状态。原生终端返回 NOT_MANAGED，忙碌返回 BUSY，手机请求返回 DENIED。
+
+成功后旧 session 失效。可选的 `history` 与 `library` 的行格式相同，只有同项目、同引擎、同原生标识的唯一主会话可返回。无历史时仍可断开。需要继续时再使用历史行的 session 执行 create/resume。审批退订沿用 control 的 detach，不会移除任务。
 
 ## 置顶
 

@@ -127,6 +127,8 @@ async def protocol(b, link):
         assert (await local("devices"))[0]["session"] == key
         row, = await phone.call("list")
         assert row["session"] == key and "send" in row["actions"]
+        assert row["managed"] and "close" not in row["actions"]
+        await phone.call("close", session=key, error="DENIED")
         await phone.call("watch", session=other, error="DENIED")
         await phone.call("watch", session=key, since="bad", error="BAD_CURSOR")
         start = await phone.call("watch", session=key)
