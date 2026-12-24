@@ -313,7 +313,7 @@ function draw(view){
   }
   pages.tail=events;pageControl();
   const out=messageNodes(events,view);
-  if(!events.length&&!snapshot?.active_turn&&view.before==null&&!pages.loaded)out.push(el("p",current.state==="history"?"没有可显示的消息":mobile?"想让 "+names[current.engine]+" 做什么？":"会话已连接，等待第一条消息。","center welcomePrompt"));
+  if(!events.length&&!snapshot?.active_turn&&view.before==null&&!pages.loaded)out.push(el("p",current.state==="history"?"没有可显示的消息":"想让 "+names[current.engine]+" 做什么？","center welcomePrompt"));
   $("messages").replaceChildren(...out);header();decisions(view.pending||[]);
   if(bottom)end();
   else $("latest").hidden=false;

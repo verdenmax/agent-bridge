@@ -61,6 +61,21 @@ let catalog, modelOptions=[], decisionKey="";
 Object.assign(errors,{
   WRITER_BUSY:"Codex App 或其他客户端仍占用此对话，暂时无法发送。",
   CODEX_START_FAILED:"无法启动 Codex 通信服务，消息未发送。",
+  CODEX_EXITED:"Codex 进程提前退出，消息未发送。请在电脑终端运行 codex 检查启动提示。",
+  CODEX_OPEN_TIMEOUT:"Codex 在 18 秒内未能建立会话，消息未发送。请检查电脑上的 Codex 能否正常启动。",
+  CODEX_OUTPUT_CLOSED:"Codex 在启动时关闭了输出，消息未发送。",
+  CODEX_IO_FAILED:"无法与 Codex 启动进程通信，消息未发送。",
+  CODEX_OVERSIZE:"Codex 启动时的单条响应超过 16 MiB，消息未发送。",
+  CODEX_TRUNCATED:"Codex 启动时的响应不完整，消息未发送。",
+  CODEX_INVALID_RESPONSE:"Codex 启动时返回的数据格式有误，消息未发送。请检查 CLI 版本。",
+  CODEX_NO_THREAD:"Codex 没有返回会话 ID，消息未发送。请检查 CLI 版本。",
+  CODEX_INVALID_THREAD:"Codex 返回的会话 ID 或工作目录格式有误，消息未发送。",
+  CODEX_INIT_REFUSED:"Codex 拒绝初始化，请检查 CLI 版本与本机配置。",
+  CODEX_THREAD_REFUSED:"Codex 拒绝打开此会话，请检查原会话和项目权限。",
+  CODEX_AUTH_REQUIRED:"Codex 需要登录，请在电脑上检查登录状态。",
+  CODEX_MODEL_UNAVAILABLE:"Codex 无法使用所选模型，请检查模型和账号权限。",
+  CODEX_MODELS_FAILED:"Codex 没有返回有效的模型列表，无法核对所选模型。",
+  CODEX_MODELS_TIMEOUT:"读取 Codex 模型列表超时，无法核对所选模型。",
   PROJECT_UNAVAILABLE:"原项目目录已不存在或路径已改变，无法继续。",
   MISSING_HISTORY_BASE:"找不到此分支的原始对话，或原始对话不在当前项目。",
   CORRUPT_HISTORY:"会话记录损坏或缺少有效标识，无法继续。",
@@ -393,9 +408,10 @@ function receipt(){
   showReceipt($("receipt"),attempts.get(current?.session));
 }
 function showReceipt(out,r){
+  out.classList.toggle("receiptIssue",!!r?.message&&(r.failed||r.check));
   out.replaceChildren(r?.message||"");
   if(r?.check)out.append(button("查询状态","quiet",async()=>{
-    try{record(r,await rpc("status",{id:r.id}));}catch(e){r.message=failure(e);}
+    try{record(r,await rpc("status",{id:r.id}),true);}catch(e){r.message=failure(e);}
     if(out===$("receipt"))receipt();else showReceipt(out,r);
   }));
 }
@@ -417,13 +433,30 @@ function replaceAction(action,r){
   const report=el("div",null,"problem");
   action.replaceWith(report);showReceipt(report,r);
 }
-function record(r,res){
+const uncertainReason={
+  TIMEOUT:"等待操作回执超时",
+  DISPATCH_RESTARTED:"电脑端 Bridge 在保存回执前重启",
+  DISCONNECTED:"引擎连接中断，未收到完整回执",
+  UNKNOWN_RESULT:"引擎未确认本次操作",
+  INVALID_RESPONSE:"引擎返回的回执格式有误",
+  VERIFY_BRANCH:"无法确认分支是否已建立，请检查任务列表",
+  BAD_ACP:"Antigravity 未返回有效回执",
+  BAD_ACP_FRAME:"Antigravity 的响应中断或过大",
+  PEER_UNCONFIRMED:"Claude Code 尚未确认收到协作消息",
+  VERIFY_STATUS:"电脑端未能确认操作结果"
+};
+function record(r,res,queried=false){
+  r.failed=res.state==="rejected";
   r.check=["dispatching","unknown"].includes(res.state);
   if(["accepted","recorded","submitted"].includes(res.state)){
     // Successful transport receipts are transient. Uncertain commands retain their status action.
     setTimeout(()=>{if(!r.check){r.message="";if(attempts.get(current?.session)===r)receipt();}},3200);
   }
-  r.message=({accepted:"引擎已接收",submitted:"已提交，等待引擎更新",recorded:"已写入历史",unknown:"结果未知，请先核对",dispatching:"正在派发",rejected:errors[res.detail]||"引擎拒绝了操作"})[res.state]||"请核对原终端";
+  r.message=({accepted:"引擎已接收",submitted:"已提交，等待引擎更新",recorded:"已写入历史",dispatching:"正在派发",rejected:errors[res.detail]||"引擎拒绝了操作"})[res.state]||"请核对原终端";
+  if(res.state==="unknown"){
+    const why=Object.hasOwn(uncertainReason,res.detail)?uncertainReason[res.detail]:uncertainReason.VERIFY_STATUS;
+    r.message=(queried?"尚无新回执。":"")+why+"。操作可能已执行，请先核对，避免重复提交。";
+  }
   if(r.op==="create"&&res.state==="accepted")r.message="任务已连接，消息尚未发送。请在任务列表核对。";
 }
 function select(row,initialText=""){
@@ -453,7 +486,14 @@ function select(row,initialText=""){
   $("emptyTitle").textContent=mobile&&!catalog?.workspace?"会话已结束":"继续对话，或开始新任务";
   $("emptyBody").textContent=mobile&&!catalog?.workspace?"回到电脑重新选择一个会话，生成新的配对码。":"从会话列表选择历史记录，发送下一条消息时会自动连接原任务。";
   banner("");header();renderList();controls();subagents();quota.sync();
-  if(row&&row.state!=="history"){watch(row.session,id,initialText);models(row.session,id);if(row.engine==="codex")stream(row.session,id);}
+  if(row&&row.state!=="history"){
+    // The new-task form just read the available models. Starting a second
+    // app-server for this menu can race the first turn on a cold Windows host.
+    const known=initialText&&row.engine==="codex"&&catalog?.harnesses?.codex;
+    if(known)installModels(known);else models(row.session,id);
+    watch(row.session,id,initialText);
+    if(row.engine==="codex")stream(row.session,id);
+  }
 }
 function installModels(rows){
   if(modelOptions===rows||json(modelOptions)===json(rows))return;
@@ -756,7 +796,7 @@ async function submit(op){
     if(desktopBusy(current)){r.message="本轮正在执行，未发送，草稿已保留";return;}
     const res=await rpc(op,args);record(r,res);
     if(res.state==="rejected"&&res.detail==="WRITER_BUSY"&&guard===version){markOccupied(r);return;}
-    if(linked&&res.state==="rejected")r.problem=r.message+" · 草稿已保留";
+    if(linked&&res.state==="rejected")r.message+=" · 草稿已保留";
     if(linked&&["submitted","accepted","recorded"].includes(res.state)){
       if(guard===version){
         $("text").value="";select({...linked,title:source.title});resize();

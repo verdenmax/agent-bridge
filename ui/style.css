@@ -574,3 +574,5 @@ body:not(.mobile) #modal.quotaPage::backdrop{background:transparent;backdrop-fil
 .detectedEngine code{display:block;white-space:pre-wrap;user-select:text}
 .installHint:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 2px;overflow-wrap:anywhere}
 #dialogBody .wslNotice{margin:14px 0 8px}
+
+#footer #receipt.receiptIssue{color:var(--warning);font-size:13px;line-height:1.5}

@@ -304,6 +304,39 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await b.call("create","--resume",history,"--id","disconnect-again")
         await pc.evaluate("refresh()")
         await disconnect(True)
+        # A failed startup is final for this request, with the original draft intact.
+        (b.project/"startup").write_text("missing")
+        events=[]
+        async def startup(route):
+            body=route.request.post_data_json
+            if body["op"] in ("models","send","status"):
+                events.append(body["op"])
+            await route.continue_()
+        await pc.locator("#new").click()
+        await expect(pc.locator("#harness")).to_have_value("codex")
+        await pc.locator("#prompt").fill("首次启动草稿")
+        await pc.route("**/rpc",startup)
+        await pc.locator("#startTask").click()
+        await expect(pc.locator("#receipt")).to_contain_text("没有返回会话 ID")
+        await expect(pc.locator("#receipt button")).to_have_count(0)
+        await expect(pc.locator("#text")).to_have_value("首次启动草稿")
+        assert events==["send"],events
+        await pc.unroute("**/rpc",startup)
+        await capture(pc,"startup-rejected")
+        # The same UI must not invite a blind retry when a side effect is possible.
+        await pc.evaluate("""()=>{
+          const r=attempts.get(current.session);
+          record(r,{state:'unknown',detail:'DISPATCH_RESTARTED'});
+          receipt();
+        }""")
+        await expect(pc.locator("#receipt")).to_contain_text("重启")
+        await pc.locator("#receipt").get_by_text("查询状态").click()
+        await expect(pc.locator("#receipt")).to_contain_text("没有返回会话 ID")
+        assert (b.project/"opened").read_text().splitlines()==["missing"]
+        session=await pc.evaluate("current.session")
+        await b.call("close",session)
+        await pc.evaluate("refresh()")
+        await expect(pc.locator("#roster .entry")).to_have_count(0)
         # Same catalog contract as a Windows machine. Missing tools should never
         # discard the prompt or prevent selecting another installed harness.
         await pc.evaluate("""()=>{
