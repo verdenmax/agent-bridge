@@ -266,10 +266,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         assert not await b.call("list")
         # Drop a real create receipt. A status lookup must not send the draft.
         sent,bind,queried=[],[],[]
+        resume=asyncio.Event()
         async def observe_send(route):
             req=route.request.post_data_json
             if req["op"]=="create" and not bind:
                 bind.append(req["id"])
+                await resume.wait()
                 await route.fetch()
                 return await route.abort()
             if req["op"]=="status": queried.append(req["id"])
@@ -278,8 +280,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 await route.fulfill(json={"ok":True,"data":{"state":"rejected","detail":"BUSY"}})
             else: await route.continue_()
         await pc.route("**/rpc",observe_send)
-        await pc.locator("#send").click()
+        try:
+            await pc.locator("#send").click()
+            await expect(pc.locator("#outgoing .bubble")).to_have_text("继续原会话")
+            await expect(pc.locator("#text")).to_have_value("")
+            await expect(pc.locator("#send")).to_be_disabled()
+        finally:
+            resume.set()
         await pc.locator("#receipt").get_by_text("查询状态").click()
+        await expect(pc.locator("#outgoing")).to_be_hidden()
+        await expect(pc.locator("#text")).to_have_value("继续原会话")
         await expect(pc.locator("#receipt")).to_contain_text("消息尚未发送")
         assert queried==bind and not sent
         await pc.locator("#send").click()
@@ -440,34 +450,83 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#prompt").fill(prompt)
         # Let watch arrive before any competing history read. Once editable,
         # the composer belongs to the next draft, never to the create action.
-        edited=asyncio.Event()
+        edited,created,ack=asyncio.Event(),asyncio.Event(),asyncio.Event()
         async def delay_history(route):
-            if route.request.post_data_json["op"]=="history": await edited.wait()
+            op=route.request.post_data_json["op"]
+            if op=="create": await created.wait()
+            if op=="history": await edited.wait()
+            if op=="send":
+                await edited.wait()
+                result=await route.fetch()
+                await ack.wait()
+                return await route.fulfill(response=result)
             await route.continue_()
         await pc.route("**/rpc",delay_history)
         try:
             await pc.locator("#startTask").click()
+            await expect(pc.locator("#modal .me .bubble")).to_have_text(prompt)
+            created.set()
             await expect(pc.locator("#modal")).not_to_be_visible(timeout=12000)
+            await expect(pc.locator("#outgoing .bubble")).to_have_text(prompt)
+            await expect(pc.locator("#text")).to_have_value("")
             await pc.locator("#text").fill(draft)
-        finally:
             edited.set()
+            # The real watch can overtake the write receipt. Display exactly one copy.
+            await expect(pc.locator("#messages .me .bubble")).to_have_text([prompt])
+            await expect(pc.locator("#outgoing")).to_be_hidden()
+        finally:
+            created.set();edited.set();ack.set()
         await pc.get_by_text("used a",exact=True).wait_for()
         await pc.unroute("**/rpc",delay_history)
         await expect(pc.locator("#messages .me .bubble")).to_have_text([prompt])
         await expect(pc.locator("#text")).to_have_value(draft)
+        await expect(pc.locator("#send")).to_be_enabled()
+        # Repeating a previous message must survive stale redraws. A later edit
+        # must also survive rejection, even when the two drafts are identical.
+        release=asyncio.Event()
+        async def reject(route):
+            if route.request.post_data_json["op"]!="send": return await route.continue_()
+            await release.wait()
+            await route.fulfill(json={"ok":True,"data":{"state":"rejected","detail":"BUSY"}})
+        await pc.route("**/rpc",reject)
+        try:
+            await pc.locator("#text").fill(prompt)
+            await pc.locator("#text").press("Enter")
+            await pc.evaluate("draw(snapshot)")
+            await expect(pc.locator("#scroll .me .bubble")).to_have_text([prompt,prompt])
+            await pc.locator("#text").fill(draft)
+        finally:
+            release.set()
+        await expect(pc.locator("#outgoing")).to_be_hidden()
+        await expect(pc.locator("#text")).to_have_value(draft)
+        await pc.locator("#receipt").get_by_text("查看未发送的消息").click()
+        await expect(pc.locator("#modal .bubble")).to_have_text(prompt)
+        await pc.locator("#close").click()
+        await pc.unroute("**/rpc",reject)
         await pc.locator("#text").fill("")
         key=(await b.call("list"))[0]["session"]
         await pc.evaluate("""()=>{
-          const events=["a","b","c"].map((id,i)=>({kind:"tool",id,name:"commandExecution",input:JSON.stringify({command:"git status "+id}),output:"result "+i,status:i===2?"running":"done"}));
+          const events=Array.from({length:8},(_,i)=>({kind:"tool",id:"cmd"+i,name:"commandExecution",input:JSON.stringify({command:"git status "+i}),output:"result "+i,status:i===7?"running":i===5?"failed":"done"}));
+          events.splice(5,0,...[5,6].map(position=>({role:"system",position,text:"已压缩上下文"})));
+          events.unshift({role:"system",position:0,text:"本轮已中断"});
           window.demoView={active_turn:"synthetic",events};draw(demoView);
         }""")
-        await expect(pc.locator("#messages>.activityLog .record")).to_have_count(3)
+        await expect(pc.locator("#messages>.activityLog .record")).to_have_count(8)
+        await expect(pc.locator("#messages .compaction")).to_have_text("已压缩上下文 × 2")
+        await pc.locator("#messages .note>summary").click()
         await capture(pc,"tools-running")
-        await pc.evaluate("""()=>{demoView.events[2].status="done";liveAssistant=true;draw(demoView)}""")
+        await pc.evaluate("""()=>{demoView.events.at(-1).status="done";liveAssistant=true;draw(demoView)}""")
+        await expect(pc.locator("#messages .note")).to_have_count(1)
+        await expect(pc.locator("#messages .note[open]")).to_have_count(0)
         await expect(pc.locator("#messages .steps:not([open])")).to_have_count(1)
+        await expect(pc.locator("#messages .steps>summary")).to_contain_text("运行了 8 条命令")
+        await expect(pc.locator("#messages .steps .failed").first).to_contain_text("1 步未成功")
+        await capture(pc,"tools-folded")
         await pc.locator("#messages .steps>summary").click()
         await pc.evaluate("""()=>{liveAssistant=false;draw({...demoView,active_turn:null,events:demoView.events.concat({role:"assistant",text:"已检查工作目录。"})})}""")
-        await expect(pc.locator("#messages .steps[open] .record")).to_have_count(3)
+        await expect(pc.locator("#messages .steps[open] .record")).to_have_count(8)
+        await expect(pc.locator("#messages .steps .compaction")).to_be_visible()
+        await expect(pc.locator("#messages .note[open]")).to_have_count(0)
         await capture(pc,"tools-expanded")
         await pc.evaluate("draw(snapshot)")
         # Global pairing must ignore the selected live session and still require an owner decision.

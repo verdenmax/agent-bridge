@@ -314,7 +314,7 @@ function draw(view){
   pages.tail=events;pageControl();
   const out=messageNodes(events,view);
   if(!events.length&&!snapshot?.active_turn&&view.before==null&&!pages.loaded)out.push(el("p",current.state==="history"?"没有可显示的消息":"想让 "+names[current.engine]+" 做什么？","center welcomePrompt"));
-  $("messages").replaceChildren(...out);header();decisions(view.pending||[]);
+  $("messages").replaceChildren(...out);syncOutgoing(events);header();decisions(view.pending||[]);
   if(bottom)end();
   else $("latest").hidden=false;
   pages.top=$("scroll").scrollTop;
@@ -322,49 +322,87 @@ function draw(view){
 function messageNodes(events,view,thread=current,container=$("messages")){
   const out=[];
   const expanded=new Set(Array.from(container.querySelectorAll("details[open]"),d=>d.dataset.id));
+  const notes=new Map(Array.from(container.querySelectorAll(".note"),n=>[n.dataset.key,n.open]));
   const first=events.find(e=>e.role==="user"||e.role==="peer");
   if(thread===current&&first&&!previews.has(current.session)){
     previews.set(current.session,first.text.trim().slice(0,44));renderList();
   }
   for(let i=0;i<events.length;i++) {
     const e=events[i];
-    if(e.kind==="tool"){
+    if(activity(e)){
       const group=[e];
-      while(events[i+1]?.kind==="tool"&&events[i+1].turn===e.turn)group.push(events[++i]);
+      let turn=e.turn;
+      while(activity(events[i+1])){
+        const next=events[i+1];
+        if(turn&&next.turn&&turn!==next.turn)break;
+        turn??=next.turn;
+        group.push(events[++i]);
+      }
       const tail=i===events.length-1;
-      const live=tail&&!!view.active_turn&&(thread!==current||!liveAssistant)&&(!e.turn||e.turn===view.active_turn);
+      const live=tail&&!!view.active_turn&&(thread!==current||!liveAssistant)&&(!turn||turn===view.active_turn);
       out.push(toolGroup(group,expanded,live,thread.session));continue;
     }
     if(["system","summary","plan"].includes(e.role)){
-      const note=el("details",null,"note");note.open=e.role!=="summary";
+      const note=el("details",null,"note");
+      note.dataset.key=json([e.role,e.turn,e.position??e.id??[e.timestamp,i]]);
+      note.open=notes.get(note.dataset.key)??(e.role!=="summary");
       note.append(el("summary",({system:"系统提示",summary:"思考摘要",plan:"执行计划"})[e.role]),el("pre",e.text));out.push(note);continue;
     }
-    const agent=e.role==="assistant", row=el("section",null,agent?"msg":"msg me");
-    if(agent)row.append(badge(thread.engine));
-    const wrap=el("div",null,"copy");
-    const label=agent?names[thread.engine]:e.role==="peer"?"协作消息":"我";
-    const bubble=el("div",null,"bubble");
-    if(agent)renderResponse(bubble,e.text||"");
-    else bubble.textContent=e.text||"";
-    if(e.truncated)bubble.append(el("small"," … 已截断"));
-    row.setAttribute("aria-label",label);
-    if(e.role==="peer")wrap.append(el("div",label,"who"));
-    wrap.append(bubble,messageFooter(e,agent));
-    row.append(wrap);out.push(row);
+    out.push(messageRow(e,thread));
   }
   return out;
 }
+function messageRow(e,thread,status){
+  const agent=e.role==="assistant",row=el("section",null,agent?"msg":"msg me");
+  if(agent)row.append(badge(thread.engine));
+  const wrap=el("div",null,"copy");
+  const label=agent?names[thread.engine]:e.role==="peer"?"协作消息":"我";
+  const bubble=el("div",null,"bubble");
+  if(agent)renderResponse(bubble,e.text||"");
+  else bubble.textContent=e.text||"";
+  if(e.truncated)bubble.append(el("small"," … 已截断"));
+  row.setAttribute("aria-label",label);
+  if(e.role==="peer")wrap.append(el("div",label,"who"));
+  const footer=messageFooter(e,agent);
+  if(status)footer.prepend(el("span",status));
+  wrap.append(bubble,footer);
+  row.append(wrap);return row;
+}
+// Local delivery feedback never enters the transcript, tool cursors or task title.
+function showOutgoing(text,status){
+  const pane=$("outgoing");
+  pane.hidden=!text;
+  if(!text){pane.replaceChildren();return;}
+  if(pane.querySelector(".bubble")?.textContent===text){
+    pane.querySelector(".messageFooter span").textContent=status;
+  }else pane.replaceChildren(messageRow({role:"user",text},null,status));
+}
 
+// Only this specific progress event may join tools. Errors and decisions stay separate.
+function activity(e){
+  return e?.kind==="tool"||e?.role==="system"&&e.text==="已压缩上下文";
+}
 // Keep original records on the host. Expanded cards request pages lazily.
 function toolGroup(group,expanded,live,session){
-  const stack=el("div",null,"activityLog");
-  stack.append(...group.map(e=>toolCard(e,expanded.has(e.id),session)));
-  if(live||group.length===1)return stack;
+  const stack=el("div",null,"activityLog"),tools=[];
+  for(let i=0;i<group.length;i++){
+    const e=group[i];
+    if(e.role!=="system"){
+      tools.push(e);stack.append(toolCard(e,expanded.has(e.id),session));
+    }else{
+      const start=i;
+      while(group[i+1]?.role==="system")i++;
+      const line=el("div",null,"compaction");
+      line.append(icon("compact"),el("span",e.text+(i>start?" × "+(i-start+1):"")));
+      stack.append(line);
+    }
+  }
+  if(live||!tools.length||group.length===1)return stack;
   const list=el("details",null,"steps"),title=el("summary");
-  list.dataset.id="steps-"+(group[0].id||"");list.open=expanded.has(list.dataset.id);
-  const failed=group.filter(e=>["failed","denied"].includes(e.status)).length;
-  const view=phone.describe(group[0]);
-  const description=group.every(e=>phone.describe(e).command)?"运行了 "+group.length+" 条命令":"使用了 "+group.length+" 个工具步骤";
+  list.dataset.id="steps-"+(tools[0].id||tools[0].position||"");list.open=expanded.has(list.dataset.id);
+  const failed=tools.filter(e=>["failed","denied"].includes(e.status)).length;
+  const view=phone.describe(tools[0]);
+  const description=tools.every(e=>phone.describe(e).command!==undefined)?"运行了 "+tools.length+" 条命令":"使用了 "+tools.length+" 个工具步骤";
   title.append(icon(view.icon),el("span",description));
   if(failed)title.append(el("small",failed+" 步未成功","failed"));
   list.append(title,stack);

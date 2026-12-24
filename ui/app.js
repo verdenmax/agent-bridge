@@ -412,13 +412,20 @@ function controls(){
   receipt();
 }
 function receipt(){
-  showReceipt($("receipt"),attempts.get(current?.session));
+  const r=attempts.get(current?.session);
+  showReceipt($("receipt"),r?.outgoing&&!r.check&&!r.failed&&!r.problem?null:r);
 }
 function showReceipt(out,r){
   out.classList.toggle("receiptIssue",!!r?.message&&(r.failed||r.check));
   out.replaceChildren(r?.message||"");
+  if(r?.unsent)out.append(button("查看未发送的消息","quiet",()=>{
+    modal("未发送的消息",messageRow({role:"user",text:r.unsent},null));
+  }));
   if(r?.check)out.append(button("查询状态","quiet",async()=>{
-    try{record(r,await rpc("status",{id:r.id}),true);}catch(e){r.message=failure(e);}
+    try{
+      record(r,await rpc("status",{id:r.id}),true);
+      if(r.outgoing)finishOutgoing(r);
+    }catch(e){r.message=failure(e);}
     if(out===$("receipt"))receipt();else showReceipt(out,r);
   }));
 }
@@ -455,7 +462,8 @@ const uncertainReason={
 function record(r,res,queried=false){
   r.failed=res.state==="rejected";
   r.check=["dispatching","unknown"].includes(res.state);
-  if(["accepted","recorded","submitted"].includes(res.state)){
+  r.accepted=["accepted","recorded","submitted"].includes(res.state);
+  if(r.accepted){
     // Successful transport receipts are transient. Uncertain commands retain their status action.
     setTimeout(()=>{if(!r.check){r.message="";if(attempts.get(current?.session)===r)receipt();}},3200);
   }
@@ -466,6 +474,7 @@ function record(r,res,queried=false){
   }
   if(r.op==="create"&&res.state==="accepted")r.message="任务已连接，消息尚未发送。请在任务列表核对。";
 }
+let firstDraft="";
 function select(row,initialText=""){
   pickers.close();clearChildren();
   if(mobile){
@@ -477,7 +486,7 @@ function select(row,initialText=""){
   }
   const id=++version;
   if(current){
-    const draft=$("text").value;
+    const draft=firstDraft||$("text").value;
     drafts.set(current.session,draft);
     if(row&&row.session!==current.session&&threadKey(row)===threadKey(current)&&draft&&!drafts.get(row.session)){
       drafts.set(row.session,draft);
@@ -486,8 +495,10 @@ function select(row,initialText=""){
   current=row;snapshot=null;modelOptions=[];$("effort").replaceChildren();
   streamReady=false;resetFiles();renderFlow([]);$("reviewer").value="";liveSettings=null;catalogModel="";
   decisions([]);resetPages();
-  $("text").value=initialText||drafts.get(row?.session)||"";
+  firstDraft=initialText;
+  $("text").value=firstDraft?"":drafts.get(row?.session)||"";
   $("messages").replaceChildren();$("latest").hidden=true;$("model").replaceChildren(new Option("默认模型",""));
+  syncOutgoing();
   $("footer").hidden=$("scroll").hidden=!row;
   $("empty").hidden=!!row;
   $("emptyTitle").textContent=mobile&&!catalog?.workspace?"会话已结束":"继续对话，或开始新任务";
@@ -522,14 +533,20 @@ async function models(session,id){
 }
 async function watch(session,id,initialText=""){
   let since,backoff=900;
+  function releaseDraft(){
+    if(!firstDraft||id!==version)return;
+    if(!$("text").value)$("text").value=firstDraft;
+    firstDraft="";syncOutgoing();
+  }
   while(id===version){
-    if(document.hidden){initialText="";await delay(1000);continue;}
+    if(document.hidden){initialText="";releaseDraft();await delay(1000);continue;}
     // Only the very first read may release the prompt confirmed in the create dialog.
     // A retry, intervening edit, or session switch leaves a draft for manual review.
     const first=initialText;initialText="";
     try{
       const data=await rpc("watch",{session,since,settled:streamReady||undefined});
       if(id!==version)return;
+      releaseDraft();
       if(data.snapshot){
         const changed=!!snapshot?.active_turn!==!!data.snapshot.active_turn;
         snapshot=data.snapshot;since=data.cursor;
@@ -537,11 +554,12 @@ async function watch(session,id,initialText=""){
         if(changed)refresh();
       }
       online=true;backoff=900;banner("");controls();
-      if(first&&data.snapshot&&!snapshot.active_turn&&has("send")&&!$("send").disabled&&
+      if(first&&!document.hidden&&data.snapshot&&!snapshot.active_turn&&has("send")&&!$("send").disabled&&
         $("text").value===first&&!selected.length)submit("send");
       await delay(data.snapshot?280:100);
     }catch(e){
       if(id!==version)return;
+      releaseDraft();
       if(mobile&&e.message==="DENIED"){
         await recheckGrant();
         if(id!==version)return;
@@ -722,6 +740,45 @@ async function browse(folder=""){
   if(result.partial)root.append(el("p","仅列出前 500 项。"));
 }
 
+// Match only a new user/peer event. Existing identical turns, tool output and
+// assistant quotations are not an echo. A visual match is never a write receipt.
+function echoKeys(events,draft){
+  const keys=[];
+  for(const e of events){
+    if(e.role!=="user"&&e.role!=="peer")continue;
+    if(e.text!==draft.caption&&e.text!==draft.text&&
+      !(e.truncated&&e.text&&draft.caption.startsWith(e.text))&&
+      !(draft.files&&e.text==="[图片附件]"&&!draft.text))continue;
+    keys.push(json([e.role,e.turn,e.position??e.id??e.timestamp??keys.length]));
+  }
+  return keys;
+}
+function syncOutgoing(events){
+  if(firstDraft)return showOutgoing(firstDraft,"正在连接…");
+  const r=attempts.get(current?.session),draft=r?.outgoing;
+  if(!draft)return showOutgoing();
+  if(events&&draft.dispatched&&echoKeys(events,draft).some(key=>!draft.before.has(key))){
+    draft.visible=true;
+    if(r.accepted)delete r.outgoing;
+  }
+  if(draft.visible)return showOutgoing();
+  showOutgoing(draft.caption,r.check?"待核对":r.accepted?"已提交，正在同步…":r.message);
+}
+function finishOutgoing(r){
+  const draft=r.outgoing;
+  if(!draft||draft.generation!==cycle)return;
+  const here=attempts.get(current?.session)===r;
+  if(!draft.dispatched||!r.accepted&&!r.check){
+    // A failed resume or upload never dispatched the text. A later draft wins.
+    delete r.outgoing;
+    if(here&&!$("text").value){
+      $("text").value=draft.text;resize();
+    }else if(!here&&!drafts.get(draft.session))drafts.set(draft.session,draft.text);
+    else if(draft.text)r.unsent=draft.text;
+    if(here&&selected.length)$("attachments").hidden=false;
+  }else if(r.accepted&&draft.visible)delete r.outgoing;
+  if(here)syncOutgoing();
+}
 async function submit(op){
   if(!current||busy.has(current.session)||desktopBusy(current)||writerBusy(current,snapshot)||!online||!snapshot)return;
   if(mobile&&phone.recording()&&op!=="interrupt")return;
@@ -757,10 +814,17 @@ async function submit(op){
     args[key]=$("reviewer").value;
   }
   if(args.model&&$("effort").value)args.effort=$("effort").value;
-  busy.add(session);attempts.set(session,r);controls();
+  busy.add(session);attempts.set(session,r);
+  if(op!=="interrupt"){
+    const caption=files.length?"["+files.length+" 个附件] "+text:text;
+    r.outgoing={text,caption,files:files.length,session,generation:cycle};
+    r.outgoing.before=new Set(echoKeys(snapshot.events,r.outgoing));
+    drafts.delete(session);$("text").value="";$("attachments").hidden=true;
+    syncOutgoing();resize();end();
+  }else controls();
   let linked=null;
   if(source.state==="history"){
-    r.message="正在确认原会话…";receipt();
+    r.message="正在确认原会话…";syncOutgoing();
     try{
       const row=await command("create",{resume:source.session},pending=>Object.assign(r,pending));
       if(!row)return;
@@ -781,7 +845,7 @@ async function submit(op){
       }
       return;
     }finally{
-      if(!linked){busy.delete(source.session);if(current?.session===source.session)controls();}
+      if(!linked){busy.delete(source.session);finishOutgoing(r);if(current?.session===source.session)controls();}
     }
   }
   if(files.length){
@@ -789,37 +853,37 @@ async function submit(op){
       args.attachments=[];
       for(const file of files){
         r.message="正在发送附件 "+(args.attachments.length+1)+" / "+files.length;
-        if(version===guard)receipt();
+        if(version===guard)syncOutgoing();
         args.attachments.push(await upload(session,file,guard));
       }
       if(version!==guard)throw Error("会话已切换，消息未发送");
     }catch(e){
       r.message=failure(e)+" · 消息未发送";
-      busy.delete(session);busy.delete(source.session);controls();return;
+      busy.delete(session);busy.delete(source.session);finishOutgoing(r);controls();return;
     }
   }
   try{
     if(guard!==version)return;
     if(desktopBusy(current)){r.message="本轮正在执行，未发送，草稿已保留";return;}
+    if(r.outgoing){
+      r.outgoing.dispatched=true;r.message="发送中…";syncOutgoing();
+    }
     const res=await rpc(op,args);record(r,res);
     if(res.state==="rejected"&&res.detail==="WRITER_BUSY"&&guard===version){markOccupied(r);return;}
     if(linked&&res.state==="rejected")r.message+=" · 草稿已保留";
-    if(linked&&["submitted","accepted","recorded"].includes(res.state)){
+    if(linked&&r.accepted){
       if(guard===version){
-        $("text").value="";select({...linked,title:source.title});resize();
+        select({...linked,title:source.title});resize();
       }
-      if(drafts.get(source.session)===text)drafts.delete(source.session);
       sidebar?.load();
     }
-    if(op!=="interrupt"&&!linked&&["submitted","accepted","recorded"].includes(res.state)){
+    if(op!=="interrupt"&&!linked&&r.accepted){
       if(version===guard&&files.length)resetFiles();
       if(version===guard&&(args.permission||args.reviewer))$("reviewer").value="";
       if(version===guard&&args.model===$("model").value){$("model").value="";$("model").onchange();}
-      if(current?.session===session&&$("text").value===text){$("text").value="";resize();}
-      if(drafts.get(session)===text)drafts.delete(session);
     }
   }catch(e){r.message=failure(e)+" · 请先核对";r.check=true;}
-  finally{busy.delete(session);busy.delete(source.session);controls();refresh();}
+  finally{busy.delete(session);busy.delete(source.session);finishOutgoing(r);controls();refresh();}
 }
 $("send").onclick=()=>submit(snapshot?.active_turn&&has("steer")?"steer":"send");
 $("stop").onclick=()=>submit("interrupt");
@@ -1016,7 +1080,7 @@ function landing(error=""){
   nextActivity=0;drawer=null;noticeSession=null;bindDevice(null);current=null;online=false;snapshot=null;roster=[];lastList="";
   document.title="Agent Bridge";catalog=null;pickers.close();clearChildren();decisions([]);$("dialogBody").replaceChildren();resetPages();header();
   streamReady=false;resetFiles();renderFlow([]);drafts.clear();previews.clear();namesByThread.clear();attempts.clear();desktopEnds.clear();desktopRefs.clear();
-  $("text").value="";$("messages").replaceChildren();$("roster").replaceChildren();
+  firstDraft="";showOutgoing();$("text").value="";$("messages").replaceChildren();$("roster").replaceChildren();
   $("shell").hidden=true;$("welcome").hidden=false;$("digits").hidden=true;
   $("welcomeTitle").textContent="连接你的电脑";
   $("welcomeText").textContent="在电脑上点击「配对手机」，扫描二维码。没有在线任务也能配对。";
@@ -1285,7 +1349,14 @@ async function taskDialog(settings=false){
       }
       if(new TextEncoder().encode(text).length>32768)throw Error("BAD_INPUT");
       if(!project.value())throw Error("请选择项目目录");
-      const row=await command("create",{project:project.value(),...spec},r=>replaceAction(go,r));
+      const preview=text&&messageRow({role:"user",text},null,"正在创建任务…");
+      if(preview)prompt.replaceWith(preview);
+      let row;
+      try{
+        row=await command("create",{project:project.value(),...spec},r=>replaceAction(go,r));
+      }finally{
+        if(preview)preview.replaceWith(prompt);
+      }
       if(!row)return;
       if(!row.session||!row.actions)throw Error(row.detail||row.state);
       if(!go.isConnected||!$("modal").open){await refresh();return;}

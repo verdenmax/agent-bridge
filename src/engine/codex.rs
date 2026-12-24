@@ -407,7 +407,7 @@ pub(super) fn item(rows: &mut Vec<Value>, i: &Value) {
                     text_event(if name == "plan" { "plan" } else { "system" }, s),
                 );
             }
-            if name == "contextCompaction" {
+            if name == "contextCompaction" && i["text"] != "已压缩上下文" {
                 push(rows, text_event("system", "已压缩上下文"))
             }
             for s in i["summary"]

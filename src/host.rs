@@ -14,7 +14,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc};
 use tokio::{
-    sync::{Mutex, mpsc, oneshot},
+    sync::{Mutex, broadcast, mpsc, oneshot},
     time::{Duration, timeout},
 };
 
@@ -32,6 +32,8 @@ pub struct Host {
     pub db: Store,
     cfg: Config,
     queues: Mutex<HashMap<String, mpsc::Sender<Job>>>,
+    // Wake hints only. The reader still builds its own authorized view.
+    changes: broadcast::Sender<String>,
     managed: Mutex<HashMap<String, Managed>>,
     library: Library,
     quotas: crate::engine::quota::Quotas,
@@ -47,6 +49,7 @@ impl Host {
             cfg,
             db,
             queues: Mutex::default(),
+            changes: broadcast::channel(64).0,
             managed: Mutex::default(),
             library: Library::default(),
             quotas: Default::default(),
@@ -699,12 +702,22 @@ impl Host {
             } => {
                 let mut out = json!({"cursor":since});
                 let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+                // Subscribe before the first read so a concurrent write cannot get lost.
+                let mut changes = self.changes.subscribe();
                 for attempt in 0..5 {
                     if attempt > 0 {
                         if tokio::time::Instant::now() + Duration::from_millis(750) > deadline {
                             break;
                         }
-                        tokio::time::sleep(Duration::from_millis(750)).await;
+                        // External clients may also write. Keep the bounded poll as fallback.
+                        let _ = timeout(Duration::from_millis(750), async {
+                            while let Ok(key) = changes.recv().await {
+                                if key == *session {
+                                    break;
+                                }
+                            }
+                        })
+                        .await;
                         self.db.check(&a).await?;
                     }
                     let started = tokio::time::Instant::now();
@@ -1023,6 +1036,11 @@ impl Host {
                 Err(_) => ("unknown", "TIMEOUT".to_owned()),
             };
             self.db.finish(marker, state, detail).await?;
+            if state != "rejected"
+                && let Some(session) = op.target()
+            {
+                let _ = self.changes.send(session.to_owned());
+            }
         }
         self.lookup(a, id, Some(op)).await?.context("NOT_FOUND")
     }

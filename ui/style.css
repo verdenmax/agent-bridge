@@ -106,6 +106,9 @@ body.mobile{--gutter:clamp(16px,5vw,24px);position:relative;overflow:hidden}
 .markdownTable th{background:var(--bg)}
 
 #flow{padding-top:0}
+#messages:has(.welcomePrompt):has(+#outgoing:not([hidden])){display:none}
+#messages:not(:empty)+#outgoing{padding-top:0}
+.taskEditor .msg.me{max-height:45dvh;overflow:auto}
 .delta{margin:0 0 12px;border-left:2px solid #8279dc;padding-left:12px}
 .delta b{color:#5749ba;font-size:12px}
 .delta pre{margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.65}
@@ -370,6 +373,8 @@ body.mobile{--gutter:clamp(16px,5vw,24px);position:relative;overflow:hidden}
 .toast{position:fixed;bottom:20%;left:50%;transform:translateX(-50%);border-radius:18px;background:var(--ink);color:var(--bg);padding:6px 14px}
 .clipboardFallback{position:fixed;opacity:0;width:1px;height:1px}
 .activityLog{min-width:0;margin:6px 0 15px}
+.compaction{display:flex;align-items:center;gap:7px;font-size:14px;color:var(--muted);padding:5px 0}
+.compaction svg{width:17px;height:17px}
 .activityLog .record{padding:0;margin:5px 0;max-width:100%}
 .activityLog .record[open]{padding:10px}
 .activityLog .tool{background:transparent;border:none;border-radius:0;padding:4px 0}
