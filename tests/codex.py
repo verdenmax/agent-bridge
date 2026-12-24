@@ -375,8 +375,23 @@ async def exercise(env, model, project, master, screen, tui):
         os.write(master,b"\r")
         q=(await b.until(key,lambda v:v.get("pending")))["pending"][0]
         assert q["kind"]=="approval" and "BRIDGE_TEST" in str(q)
-        reply=await remote("resolve",key,q["request"],"deny","--id","no")
+        choices=q.get("decisions",["approve","deny"])
+        assert "approve" in choices and ({"deny","cancel"} & set(choices)), choices
+        decline="deny" if "deny" in choices else "cancel"
+        if decline=="cancel":
+            # A non-interrupting refusal was not offered. Do not silently
+            # upgrade an older client's refusal into an interruption.
+            invalid=await remote("resolve",key,q["request"],"deny","--id","not-offered")
+            assert invalid["detail"]=="BAD_DECISION",invalid
+            assert (await b.call("history",key))["pending"][0]["request"]==q["request"]
+        reply=await remote("resolve",key,q["request"],decline,"--id","no")
         assert reply["state"]=="submitted",reply
+        if decline=="cancel":
+            await b.until(key,lambda v:not v.get("pending") and not v["active_turn"])
+            assert len(model.inputs)==12, "cancel should not auto-continue"
+            os.write(master,b"PCAGAIN")
+            await asyncio.sleep(.35)
+            os.write(master,b"\r")
         await wait_for(lambda:b"MOCKREPLY13" in screen)
         assert tui.returncode is None
         passed("DEC03/codex DEC04/codex")
