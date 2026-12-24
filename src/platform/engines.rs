@@ -5,6 +5,8 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, Instant},
 };
 
 #[derive(Default)]
@@ -81,6 +83,32 @@ impl Engine {
 pub type Inventory = BTreeMap<&'static str, Engine>;
 
 #[derive(Default)]
+pub struct InventoryCache(tokio::sync::Mutex<Option<(Instant, Arc<Inventory>)>>);
+
+impl InventoryCache {
+    // A catalog or manual refresh needs a new snapshot. Before launching, a
+    // cached selection is usable only while the executable is still a file.
+    pub async fn read(
+        &self,
+        launch: Option<&str>,
+        capture: impl FnOnce() -> Layout + Send + 'static,
+    ) -> anyhow::Result<Arc<Inventory>> {
+        let mut slot = self.0.lock().await;
+        if let Some(name) = launch
+            && let Some((time, data)) = &*slot
+            && time.elapsed() < Duration::from_secs(30)
+            && let Some(path) = data.get(name).and_then(|entry| entry.executable.as_ref())
+            && tokio::fs::metadata(path).await.is_ok_and(|m| m.is_file())
+        {
+            return Ok(data.clone());
+        }
+        let data = tokio::task::spawn_blocking(move || Arc::new(capture().inspect())).await?;
+        *slot = Some((Instant::now(), data.clone()));
+        Ok(data)
+    }
+}
+
+#[derive(Clone, Default)]
 pub struct Layout {
     pub search: Vec<PathBuf>,
     pub npm: Vec<PathBuf>,
@@ -104,6 +132,7 @@ impl Layout {
                 return (key, found);
             }
             let mut prefixes = self.npm.clone();
+            let mut desktop = Vec::new();
             for dir in self.search.iter().filter(|d| d.is_absolute()) {
                 if name == "codex"
                     && dir.join("resources/app.asar").is_file()
@@ -112,8 +141,7 @@ impl Layout {
                         .any(|file| dir.join(file).is_file())
                 {
                     // app/Codex.exe is the GUI, not the CLI.
-                    found.note("desktop");
-                    found.candidate("desktop", dir.join("resources/codex.exe"));
+                    desktop.push(dir);
                     continue;
                 }
                 let exe = dir.join(format!("{name}.exe"));
@@ -128,15 +156,17 @@ impl Layout {
                     },
                     exe,
                 );
-                if ["cmd", "ps1"]
-                    .iter()
-                    .any(|ext| dir.join(format!("{name}.{ext}")).is_file())
-                {
+                if wrapper(dir, name) {
                     found.note("wrapper");
-                    prefixes.push(dir.clone());
+                    if !prefixes.contains(dir) {
+                        prefixes.push(dir.clone());
+                    }
                 }
             }
             for prefix in prefixes.iter().filter(|d| d.is_absolute()) {
+                if !self.search.contains(prefix) && wrapper(prefix, name) {
+                    found.note("wrapper");
+                }
                 let modules = prefix.join("node_modules");
                 if name == "codex" {
                     codex_npm(&mut found, &modules);
@@ -155,7 +185,7 @@ impl Layout {
                 }
             }
             if name == "codex" {
-                for dir in &self.desktop {
+                for dir in desktop.into_iter().chain(&self.desktop) {
                     found.note("desktop");
                     found.candidate("desktop", dir.join("resources/codex.exe"));
                 }
@@ -164,6 +194,12 @@ impl Layout {
         })
         .collect()
     }
+}
+
+fn wrapper(dir: &Path, name: &str) -> bool {
+    ["cmd", "ps1"]
+        .iter()
+        .any(|ext| dir.join(format!("{name}.{ext}")).is_file())
 }
 
 const ARCH: &str = if cfg!(target_arch = "aarch64") {

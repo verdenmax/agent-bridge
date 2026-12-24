@@ -1246,12 +1246,12 @@ async function taskDialog(settings=false,source=null){
       installHint.append(el("span",installationText(h.value,info)));
       if(!info.selected){
         installHint.append(button("重新检测","quiet",async()=>{
-          if(!mobile)await rpc("engine_check");
+          const key=h.value;
           const latest=await loadCatalog();
-          if(!open())return;
+          if(!open()||!latest.workspace||!latest.write)return;
+          options[key]=latest.harnesses[key];
           installed=latest.installations;
-          Object.assign(options,latest.harnesses);
-          setModels();
+          if(h.value===key)setModels();
         }));
       }
     };

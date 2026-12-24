@@ -354,6 +354,20 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#harness").select_option("claude")
         await expect(pc.locator("#startTask")).to_be_enabled()
         await expect(pc.locator("#prompt")).to_have_value("保留草稿")
+        await pc.locator("#harness").select_option("codex")
+        async def refreshed(route):
+            if route.request.post_data_json["op"]!="catalog":
+                return await route.continue_()
+            result=await route.fetch()
+            body=await result.json()
+            body["data"]["installations"]={"codex":dict(status="found",selected="npm",sources=["npm"])}
+            await route.fulfill(response=result,json=body)
+        await pc.route("**/rpc",refreshed)
+        await pc.get_by_text("重新检测",exact=True).click()
+        await expect(pc.locator(".installHint")).to_contain_text("npm")
+        await expect(pc.locator("#startTask")).to_be_enabled()
+        await expect(pc.locator("#prompt")).to_have_value("保留草稿")
+        await pc.unroute("**/rpc",refreshed)
         await pc.locator("#close").click()
         async def engine_check(route):
             op=route.request.post_data_json["op"]

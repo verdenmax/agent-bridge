@@ -90,6 +90,8 @@ trust_level = "trusted"
         assert "桌面记录" in str(await b.call("transcript",log["session"]))
         assert (await b.call("action",stdin=json.dumps({"op":"pin","session":log["session"],"pinned":True}).encode()))["pinned"]
         assert (await b.call("read-file","notes.txt"))["text"]=="中文预览"
+        extended="\\\\?\\"+str(project)
+        assert (await b.call("read-file","notes.txt","--project",extended))["text"]=="中文预览"
         for name in ("../outside/private.txt","junction/private.txt","alias.txt","notes.txt:other","CON","notes.txt."):
             await b.call("read-file",name,error="DENIED")
         print("PASS Windows console, owner IPC, project files and history",flush=True)
@@ -112,26 +114,36 @@ trust_level = "trusted"
         assert failed==await b.call("status","startup-exit")
         assert not (await b.call("history",empty))["events"] and not model.inputs
         await b.call("close",empty)
-        wrong.unlink()
-        shutil.copytree(cli.parent,payload)
-        result=await inspect(b)
-        assert result["selected"]=="npm" and Path(result["path"])==payload/"codex.exe",result
-        catalog=await b.call("catalog")
-        assert "path" not in catalog["installations"]["codex"]
-        assert catalog["harnesses"]["codex"],"npm CLI failed model discovery"
-        print("PASS Windows wrapper-only rejection, npm discovery and refresh",flush=True)
-        row=await b.call("create","--harness","codex","--id","windows-task")
+        # Change the installation between create and send. A directory at the
+        # previous location must not count as a working exe during the cache TTL.
+        row=await b.call("create","--harness","codex","--project",extended,"--id","windows-task")
+        assert row["project"]==str(project)
         session=row["session"]
+        wrong.unlink()
+        wrong.mkdir()
+        shutil.copytree(cli.parent,payload)
         await b.call("grant",peer,session,"--write")
         remote=dict(state=phone,to=addr)
         assert (await b.call("list",**remote))[0]["session"]==session
         await b.call("library",error="DENIED",**remote)
         outcome=await b.call("send",session,"PCFIRST","--id","first",**remote)
         assert outcome["state"] in {"accepted","submitted"},outcome
+        assert outcome==await b.call("status","first",**remote)
+        assert outcome==await b.call("send",session,"PCFIRST","--id","first",**remote)
         await b.until(session,lambda v:"MOCKREPLY1" in str(v) and not v["active_turn"])
         assert model.inputs==[["PCFIRST"]]
+        catalog=await b.call("catalog")
+        assert "path" not in catalog["installations"]["codex"]
+        assert catalog["installations"]["codex"]["selected"]=="npm"
+        assert catalog["harnesses"]["codex"],"npm CLI failed model discovery"
+        result=await inspect(b)
+        assert result["selected"]=="npm" and Path(result["path"])==payload/"codex.exe",result
+        print("PASS Windows wrapper rejection, early exit and refreshed npm launch",flush=True)
         await b.call("revoke",peer)
         await b.call("list",error="DENIED",**remote)
+        await b.call("status","first",error="DENIED",**remote)
+        saved=(await b.call("close",session))["history"]
+        assert "MOCKREPLY1" in str(await b.call("transcript",saved["session"]))
         print("PASS Windows native Codex turn, remote scope and revocation",flush=True)
     env["PATH"]=str(cli.parent)+os.pathsep+env["PATH"]
     async with Bridge(env,project,state) as b:
@@ -139,7 +151,14 @@ trust_level = "trusted"
         assert native["selected"]=="native" and "npm" in native["sources"],native
         assert await b.call("identity")==first
         assert (await b.call("library"))["items"][0]["pinned"]
-        print("PASS Windows restart and persistence",flush=True)
+        reopened=await b.call("create","--resume",saved["session"],"--id","resume")
+        assert reopened["thread_ref"]==saved["thread_ref"] and len(model.inputs)==1
+        key=reopened["session"]
+        again=await b.call("send",key,"PCAGAIN","--id","second")
+        assert again["state"]=="submitted",again
+        await b.until(key,lambda v:"MOCKREPLY2" in str(v) and not v["active_turn"])
+        assert model.inputs==[["PCFIRST"],["PCFIRST","PCAGAIN"]],model.inputs
+        print("PASS Windows restart, persistence and original Codex conversation",flush=True)
 
 
 async def main(root):

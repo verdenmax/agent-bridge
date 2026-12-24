@@ -27,8 +27,8 @@ pub struct Config {
 }
 impl Config {
     #[cfg(windows)]
-    pub async fn engine_report(&self, local: bool, refresh: bool) -> Result<Value> {
-        let items = self.installations.read(&self.agy, refresh).await?;
+    pub async fn engine_report(&self, local: bool) -> Result<Value> {
+        let items = self.installations.read(&self.agy, None).await?;
         Ok(Value::Object(
             items
                 .iter()
@@ -37,22 +37,8 @@ impl Config {
         ))
     }
     #[cfg(windows)]
-    pub async fn check_installation(&self, name: &str) -> Result<()> {
-        // An updater might have moved a versioned package since the catalog read.
-        if let Ok(path) = self.program(name).await
-            && tokio::fs::try_exists(path).await.unwrap_or(false)
-        {
-            return Ok(());
-        }
-        let fresh = self.installations.read(&self.agy, true).await?;
-        fresh.get(name).context("BAD_HARNESS")?.program()?;
-        Ok(())
-    }
-    #[cfg(windows)]
     pub async fn program(&self, name: &str) -> Result<PathBuf> {
-        let items = self.installations.read(&self.agy, false).await?;
-        let entry = items.get(name).context("BAD_HARNESS")?;
-        entry.program()
+        self.installations.program(&self.agy, name).await
     }
     #[cfg(unix)]
     pub async fn program(&self, name: &str) -> Result<PathBuf> {

@@ -2,7 +2,7 @@
 //! Windows-only inventory. Package paths come from the current user's registered
 //! families. WSL is a separate execution boundary, probed only by local request.
 use super::identity::wide;
-use crate::platform::engines::{Inventory, Layout};
+use crate::platform::engines::{Inventory, InventoryCache, Layout};
 use anyhow::{Context, Result, ensure};
 use futures_util::{StreamExt, stream};
 use serde_json::{Value, json};
@@ -13,9 +13,9 @@ use std::{
     path::{Path, PathBuf},
     ptr::null_mut,
     sync::Arc,
-    time::{Duration, Instant},
+    time::Duration,
 };
-use tokio::{process::Command, sync::Mutex, time::timeout};
+use tokio::{process::Command, time::timeout};
 use windows_sys::Win32::{
     Storage::Packaging::Appx::{GetPackagePathByFullName, GetPackagesByPackageFamily},
     System::SystemInformation::GetSystemDirectoryW,
@@ -23,22 +23,25 @@ use windows_sys::Win32::{
 
 #[derive(Default)]
 pub struct Installations {
-    cache: Mutex<Option<(Instant, Arc<Inventory>)>>,
+    cache: InventoryCache,
 }
 
 impl Installations {
-    pub async fn read(&self, agy: &Path, refresh: bool) -> Result<Arc<Inventory>> {
-        let mut slot = self.cache.lock().await;
-        if !refresh
-            && let Some((time, data)) = &*slot
-            && time.elapsed() < Duration::from_secs(30)
-        {
-            return Ok(data.clone());
-        }
+    // Create, resume and later turns can run long after the form was opened.
+    // Re-resolve only before spawning. A launch is never retried on another CLI.
+    pub async fn program(&self, agy: &Path, name: &str) -> Result<PathBuf> {
+        self.read(agy, Some(name))
+            .await?
+            .get(name)
+            .context("BAD_HARNESS")?
+            .program()
+    }
+
+    // An explicit inventory request (no launch target) always reads current
+    // installations. Scope polls never call this method.
+    pub async fn read(&self, agy: &Path, required: Option<&str>) -> Result<Arc<Inventory>> {
         let agy = agy.to_owned();
-        let data = tokio::task::spawn_blocking(move || Arc::new(layout(agy).inspect())).await?;
-        *slot = Some((Instant::now(), data.clone()));
-        Ok(data)
+        self.cache.read(required, move || layout(agy)).await
     }
 }
 

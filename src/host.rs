@@ -74,6 +74,8 @@ impl Host {
     fn select_project(&self, a: &Access, project: Option<&str>) -> Result<Config> {
         let mut cfg = self.base_config(a);
         if let Some(path) = project {
+            #[cfg(windows)]
+            let path = crate::platform::native_path(path);
             ensure!(
                 a.machine() || cfg.project == std::path::Path::new(path),
                 "DENIED"
@@ -212,7 +214,7 @@ impl Host {
         // Saving a preference never requires the engine to be installed.
         #[cfg(windows)]
         if matches!(op, Op::Create { .. }) {
-            cfg.check_installation(selection.engine).await?;
+            cfg.program(selection.engine).await?;
         }
         let acp = if selection.engine == "antigravity" {
             self.acp_models(a).await
@@ -223,7 +225,7 @@ impl Host {
     }
     #[cfg(windows)]
     pub async fn engine_check(&self) -> Result<Value> {
-        self.cfg.engine_report(true, true).await
+        self.cfg.engine_report(true).await
     }
 
     async fn catalog(&self, a: &Access) -> Result<Value> {
@@ -255,7 +257,7 @@ impl Host {
         #[cfg(windows)]
         if a.write {
             let mut result = result;
-            result["installations"] = base.engine_report(false, false).await?;
+            result["installations"] = base.engine_report(false).await?;
             return Ok(result);
         }
         Ok(result)
@@ -608,8 +610,11 @@ impl Host {
                 let scope_root = if *machine {
                     "*".to_string()
                 } else if let Some(root) = project {
-                    self.select_project(&a, Some(root))?;
-                    root.clone()
+                    self.select_project(&a, Some(root))?
+                        .project
+                        .to_str()
+                        .context("PROJECT_UNAVAILABLE")?
+                        .to_owned()
                 } else {
                     String::new()
                 };

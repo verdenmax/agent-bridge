@@ -617,9 +617,9 @@ async fn workspace_pairing_has_no_implicit_session_or_cross_project_fallback() {
     assert!(db.check(&a).await.is_err());
 }
 
-#[test]
-fn windows_engine_discovery() {
-    use crate::platform::engines::{Layout, distributions};
+#[tokio::test]
+async fn windows_engine_discovery() {
+    use crate::platform::engines::{InventoryCache, Layout, distributions};
     let tmp = tempdir().unwrap();
     let bin = tmp.path().join("npm 空格");
     let app = tmp.path().join("OpenAI.Codex/app");
@@ -661,7 +661,8 @@ fn windows_engine_discovery() {
     };
     let nested=bin.join(format!("node_modules/@openai/codex/node_modules/@openai/codex-win32-{arch}/vendor/{target}-pc-windows-msvc/bin/codex.exe"));
     create(&nested);
-    dirs.search.pop();
+    // Desktop resources are fallback candidates, even if the GUI is on PATH.
+    assert_eq!(report(&dirs).program().unwrap(), nested);
     let npm = report(&dirs);
     assert_eq!(npm.program().unwrap(), nested);
     assert_eq!(npm.report(true)["selected"], "npm");
@@ -675,8 +676,20 @@ fn windows_engine_discovery() {
     let native = bin.join("codex.exe");
     create(&native);
     assert_eq!(report(&dirs).program().unwrap(), native);
-    std::fs::remove_file(native).unwrap();
-    assert_eq!(report(&dirs).program().unwrap(), nested);
+    let cache = InventoryCache::default();
+    let initial = dirs.clone();
+    let first = cache.read(None, move || initial).await.unwrap();
+    let still = cache
+        .read(Some("codex"), || panic!("unexpected rescan"))
+        .await
+        .unwrap();
+    assert!(std::sync::Arc::ptr_eq(&first, &still));
+    std::fs::remove_file(&native).unwrap();
+    std::fs::create_dir(&native).unwrap();
+    let changed = dirs.clone();
+    let refreshed = cache.read(Some("codex"), move || changed).await.unwrap();
+    assert_eq!(refreshed["codex"].program().unwrap(), nested);
+    assert_eq!(first["codex"].program().unwrap(), native);
     dirs.overrides.insert("codex", bin.join("codex.cmd"));
     assert_eq!(
         report(&dirs).program().unwrap_err().to_string(),
@@ -688,4 +701,32 @@ fn windows_engine_discovery() {
         .collect();
     assert_eq!(distributions(&data), ["Ubuntu", "Debian"]);
     assert_eq!(distributions(b"Ubuntu\n--bad\n"), ["Ubuntu"]);
+
+    // A custom npm prefix may not yet be in the desktop process's PATH.
+    let prefix = tmp.path().join("npm global");
+    create(&prefix.join("claude.ps1"));
+    let layout = Layout {
+        npm: vec![prefix.clone()],
+        ..Default::default()
+    };
+    assert_eq!(
+        layout.inspect()["claude"]
+            .program()
+            .unwrap_err()
+            .to_string(),
+        "HARNESS_WRAPPER_ONLY"
+    );
+    let claude = prefix.join(format!(
+        "node_modules/@anthropic-ai/claude-code-win32-{arch}/claude.exe"
+    ));
+    create(&claude);
+    let codex = prefix.join(format!(
+        "node_modules/@openai/codex-win32-{arch}/vendor/{target}-pc-windows-msvc/codex/codex.exe"
+    ));
+    create(&codex);
+    assert_eq!(layout.inspect()["claude"].program().unwrap(), claude);
+    assert_eq!(layout.inspect()["codex"].program().unwrap(), codex);
+    let agy = bin.join("agy.exe");
+    create(&agy);
+    assert_eq!(dirs.inspect()["antigravity"].program().unwrap(), agy);
 }
