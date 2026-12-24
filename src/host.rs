@@ -987,6 +987,7 @@ impl Host {
                         | "CODEX_START_FAILED"
                         | "CODEX_OPEN_TIMEOUT"
                         | "CODEX_EXITED"
+                        | "CODEX_PREFLIGHT_FAILED"
                         | "CODEX_IO_FAILED"
                         | "CODEX_OUTPUT_CLOSED"
                         | "CODEX_OVERSIZE"

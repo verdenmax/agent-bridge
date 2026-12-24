@@ -8,6 +8,7 @@ import runpy
 from pathlib import Path
 
 import aiohttp
+from aiohttp import web
 from PIL import Image
 import zxingcpp
 from bridge import Bridge, fixture_path
@@ -359,7 +360,65 @@ async def main(experiment=protocol, forward=None):
             await experiment(b, link.split(" ",1)[1], *args)
 
 
+async def codex_receipts(b, _link):
+    # Simulate a resident CLI whose full transcript no longer fits a WebSocket
+    # frame. No history payload belongs on the path to a user write.
+    folder = b.project/".codex"/"app-server-control"
+    folder.mkdir(parents=True,exist_ok=True)
+    thread = dict(id="resident",cwd=str(b.project),source="cli",preview="long",status={"type":"idle"})
+    writes, full = [], []
+
+    async def serve(request):
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        async for message in ws:
+            req = message.json()
+            method, params = req["method"], req.get("params",{})
+            if method == "initialized":
+                continue
+            if method == "initialize":
+                result = {"userAgent":"codex/0.180.0"}
+            elif method == "thread/loaded/list":
+                result = {"data":[thread["id"]]}
+            elif method in ("thread/read","thread/resume"):
+                if method == "thread/resume" and stop == "before":
+                    break
+                result = {"thread":thread}
+                if params.get("includeTurns") or method == "thread/resume" and not params.get("excludeTurns"):
+                    full.append(method)
+                    result = {"thread":dict(thread,turns=[{"text":"x"*(16<<20)}])}
+            elif method == "turn/start":
+                writes.append(params["clientUserMessageId"])
+                if stop == "after":
+                    break
+                result = {"turn":{"id":"new-turn"}}
+            else:
+                raise AssertionError(method)
+            await ws.send_json(dict(id=req["id"],result=result))
+        await ws.close()
+        return ws
+
+    app = web.Application()
+    app.router.add_get("/",serve)
+    server = web.AppRunner(app)
+    await server.setup()
+    try:
+        await web.UnixSite(server,str(folder/"app-server-control.sock")).start()
+        row, = await b.call("list")
+        for stop, state, detail, count in [("never","accepted","new-turn",1),
+                ("before","rejected","CODEX_PREFLIGHT_FAILED",1),("after","unknown","DISCONNECTED",2)]:
+            args = ("send",row["session"],"sample","--id","long-"+stop)
+            receipt = await b.call(*args)
+            assert not full, full
+            assert (receipt["state"],receipt["detail"]) == (state,detail), receipt
+            assert await b.call(*args) == receipt and len(writes) == count
+        print("PASS SEND13/codex")
+    finally:
+        await server.cleanup()
+
+
 async def check_routes():
+    await main(codex_receipts)
     await main()
     transport, forward = await asyncio.get_running_loop().create_datagram_endpoint(
         Forward, local_addr=("127.0.0.1", 0))

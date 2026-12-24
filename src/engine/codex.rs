@@ -122,12 +122,47 @@ impl Client {
         }
         bail!("DISCONNECTED")
     }
+    // Only requests preceding a user command may report certain non-delivery.
+    // Never pass turn/start, steer, interrupt or a control through this path.
+    async fn preflight(&mut self, method: &str, params: Value) -> Result<Value> {
+        self.call(method, params).await.map_err(|err| {
+            if err.is::<tokio_tungstenite::tungstenite::Error>()
+                || err.is::<serde_json::Error>()
+                || matches!(
+                    err.to_string().as_str(),
+                    "DISCONNECTED" | "INVALID_RESPONSE"
+                )
+            {
+                anyhow::anyhow!("CODEX_PREFLIGHT_FAILED")
+            } else {
+                err
+            }
+        })
+    }
+    async fn check_turn(&mut self, id: &str, expected: &str) -> Result<()> {
+        let page = self
+            .preflight(
+                "thread/turns/list",
+                json!({
+                    "threadId":id, "sortDirection":"desc", "limit":1, "itemsView":"notLoaded"
+                }),
+            )
+            .await?;
+        let last = &page["data"][0];
+        ensure!(
+            last["status"] == "inProgress" && last["id"] == expected,
+            "STALE_TURN"
+        );
+        Ok(())
+    }
     async fn join_loaded(&mut self, cfg: &Config, id: &str) -> Result<Value> {
         ensure!(
             self.loaded().await?.iter().any(|s| s == id),
             "STALE_BINDING"
         );
-        let mut joined = self.call("thread/resume", json!({"threadId":id})).await?;
+        let mut joined = self
+            .preflight("thread/resume", json!({"threadId":id,"excludeTurns":true}))
+            .await?;
         let t = joined["thread"].take();
         ensure!(
             t["id"] == id && same_dir(&t["cwd"], &cfg.project) && user_thread(&t),
@@ -148,7 +183,7 @@ impl Client {
     async fn pages(&mut self, method: &str, mut p: Value) -> Result<Vec<Value>> {
         let mut items = vec![];
         for _ in 0..64 {
-            let page = self.call(method, p.clone()).await?;
+            let page = self.preflight(method, p.clone()).await?;
             items.extend(page["data"].as_array().context("BAD_PAGE")?.iter().cloned());
             if page["nextCursor"].is_null() {
                 return Ok(items);
@@ -305,15 +340,6 @@ fn user_thread(t: &Value) -> bool {
             Some("subagent" | "guardian_review" | "memory_consolidation")
         )
         && (t["source"] == "cli" || (t["source"] == "vscode" && t["originator"] == "codex-tui"))
-}
-fn active(t: &Value) -> Option<String> {
-    t["turns"]
-        .as_array()?
-        .iter()
-        .rev()
-        .find(|x| x["status"] == "inProgress")?["id"]
-        .as_str()
-        .map(str::to_owned)
 }
 fn native_tool(i: &Value, id: &Value, label: &Value, status: &str) -> Value {
     let mut fields = json!({});
@@ -612,10 +638,7 @@ pub async fn run(cfg: &Config, op: &Op, marker: &str, observers: &Observers) -> 
         .context("STALE_BINDING")?;
     let read = matches!(op, Op::History { .. } | Op::Transcript { .. });
     let meta = c
-        .call(
-            "thread/read",
-            json!({"threadId":id,"includeTurns":!read && !matches!(op,Op::Models{..})}),
-        )
+        .preflight("thread/read", json!({"threadId":id,"includeTurns":false}))
         .await?;
     let t = &meta["thread"];
     ensure!(
@@ -678,7 +701,7 @@ pub async fn run(cfg: &Config, op: &Op, marker: &str, observers: &Observers) -> 
         let (method, params) = control(&id, command, argument)?;
         let joined = c.join_loaded(cfg, &id).await?;
         ensure!(
-            (active(&joined).is_none() && joined["status"]["type"] == "idle")
+            joined["status"]["type"] == "idle"
                 || (command == "rename" && joined["status"]["type"] == "active"),
             "BUSY"
         );
@@ -686,9 +709,9 @@ pub async fn run(cfg: &Config, op: &Op, marker: &str, observers: &Observers) -> 
         return Ok(json!({"state":"accepted","detail":command}));
     }
     if let Op::Interrupt { turn, .. } = op {
-        ensure!(active(t).as_ref() == Some(turn), "STALE_TURN");
-        let joined = c.join_loaded(cfg, &id).await?;
-        ensure!(active(&joined).as_ref() == Some(turn), "STALE_TURN");
+        c.check_turn(&id, turn).await?;
+        c.join_loaded(cfg, &id).await?;
+        c.check_turn(&id, turn).await?;
         c.call("turn/interrupt", json!({"threadId":id,"turnId":turn}))
             .await?;
         return Ok(json!({"state":"accepted","detail":turn}));
@@ -721,10 +744,9 @@ pub async fn run(cfg: &Config, op: &Op, marker: &str, observers: &Observers) -> 
         _ => bail!("UNSUPPORTED"),
     };
     let joined = c.join_loaded(cfg, &id).await?;
-    let t = &joined;
     match op {
-        Op::Steer { turn, .. } => ensure!(active(t).as_ref() == Some(turn), "STALE_TURN"),
-        _ => ensure!(active(t).is_none() && t["status"]["type"] == "idle", "BUSY"),
+        Op::Steer { turn, .. } => c.check_turn(&id, turn).await?,
+        _ => ensure!(joined["status"]["type"] == "idle", "BUSY"),
     }
     let r = c.call(method, p).await?;
     let turn = r

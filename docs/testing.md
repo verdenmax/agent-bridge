@@ -68,11 +68,13 @@ TASK02 用同一空任务模拟 Codex 提前退出、返回无效或截断数据
 | claude、claude-tool、claude-refuse、claude-legacy、claude-redirect、claude-native | 20 | 原版终端、真实收件箱、模拟 Messages、回显 MCP、拒收和旧版 |
 | claude-sdk | 2 | 真实 SDK 恢复历史、两个进程独立切模型与中断、原草稿保留 |
 | claude-background、claude-migrate | 6 | 后台会话与两个真实 attach 终端、原生迁移、Iroh 写入及隔离 |
-| clients | 10 | 真实手机通信库和主机、二维码、回环 UDP 转发与直连协调、越权、撤权与活动订阅 |
+| clients | 11 | 真实手机通信库和主机、二维码、回环 UDP 转发与直连协调、越权、撤权与活动订阅 |
 | screens | 23 | Chromium 双视窗、确认、发言和工具、切模型、重新连接、中断与撤权 |
 | phone-cli | 1 | 真实 Claude 前台、独立手机端密钥、扫码、协作收件、断开与原有草稿 |
 | relay | 5 | [独立中继](components/relay.md)的兑换、时间与流量边界、实时隔离及双机手机扫码 |
-| 合计 | 199 | 另外检查 Rust 格式与 Clippy、JavaScript 语法和文档完整性 |
+| 合计 | 200 | 另外检查 Rust 格式与 Clippy、JavaScript 语法和文档完整性 |
+
+SEND13/codex 用共享服务协议夹具模拟超过 16 MiB 的全量历史。发送前不得下载历史，写前断线明确拒绝，写后丢回执保持未知，相同请求 ID 都不重复派发。真实共享服务的三个版本再验证追加、停止、审批和正常发言。
 
 AG09 至 AG11 单独运行 `python3 tests/shared.py`，见[共享终端验证边界](components/antigravity.md)。
 
