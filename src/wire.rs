@@ -432,7 +432,7 @@ impl Op {
         {
             ensure!(
                 identifier(request)
-                    && matches!(decision.as_str(), "approve" | "deny" | "answer")
+                    && matches!(decision.as_str(), "approve" | "deny" | "answer" | "cancel")
                     && answers.len() <= 32
                     && answers.iter().all(|s| s.len() <= 4096),
                 "BAD_INPUT"

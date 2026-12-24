@@ -1808,7 +1808,7 @@ function decisions(items,followup,waiting){
     }else{
       if(q.reason)body.append(el("p",q.reason));
       const details=Object.fromEntries(Object.entries(q).filter(([key,val])=>
-        !["request","kind","title","reason","questions"].includes(key)&&val!=null));
+        !["request","kind","title","reason","questions","decisions"].includes(key)&&val!=null));
       if(Object.keys(details).length)body.append(el("pre",JSON.stringify(details,null,2)));
       const related=q.item?snapshot?.events.find(e=>e.kind==="tool"&&e.id===q.item):null;
       if(related)body.append(toolCard(related,true));
@@ -1831,9 +1831,14 @@ function decisions(items,followup,waiting){
     };
     const bar=el("div",null,"row");
     // The whole request stays locked through acknowledgement, including the clicked button.
-    const deny=el("button",question?"跳过":"拒绝","border danger"),allow=el("button",question?"提交回答":"允许本次","primary");
-    deny.onclick=()=>reply("deny");allow.onclick=()=>reply(question?"answer":"approve");
-    bar.append(deny,allow);
+    const labels={cancel:"取消本轮",deny:question?"跳过":"拒绝",answer:"提交回答",approve:"允许本次"};
+    const available=q.decisions||(question?["deny","answer"]:["deny","approve"]);
+    for(const action of ["cancel","deny","answer","approve"]){
+      if(!available.includes(action))continue;
+      const b=el("button",labels[action],action==="answer"||action==="approve"?"primary":"border danger");
+      b.onclick=()=>reply(action);
+      bar.append(b);
+    }
     body.append(bar,alert);panel.append(body);
   }
 }

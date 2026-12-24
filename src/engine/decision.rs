@@ -181,18 +181,31 @@ fn prompt(v: &Value) -> Option<Value> {
                 if !p["command"].is_string() && !p["networkApprovalContext"].is_object() {
                     return None;
                 }
-                if let Some(choices) = p["availableDecisions"].as_array()
-                    && !choices.contains(&json!("accept"))
-                {
-                    return None;
-                }
                 let title = match p["kind"].as_str() {
                     Some("writeStdin") => "向终端写入内容",
                     Some("humanCommand") => "需要人工确认命令",
                     _ if p["networkApprovalContext"].is_object() => "访问网络",
                     _ => "执行命令",
                 };
-                json!({"title":title,"arguments":p["command"],"cwd":p["cwd"],"reason":p["reason"],"network":p["networkApprovalContext"],"permissions":p["additionalPermissions"]})
+                let mut view = json!({"title":title,"arguments":p["command"],"cwd":p["cwd"],"reason":p["reason"],"network":p["networkApprovalContext"],"permissions":p["additionalPermissions"]});
+                // A cancelled approval interrupts the turn. Never treat it as a decline.
+                if !p["availableDecisions"].is_null() {
+                    let offered = p["availableDecisions"].as_array()?;
+                    let allowed: Vec<_> = offered
+                        .iter()
+                        .filter_map(|choice| match choice.as_str()? {
+                            "decline" => Some("deny"),
+                            "accept" => Some("approve"),
+                            "cancel" => Some("cancel"),
+                            _ => None,
+                        })
+                        .collect();
+                    if allowed.is_empty() {
+                        return None;
+                    }
+                    view["decisions"] = json!(allowed);
+                }
+                view
             }
             "item/fileChange/requestApproval" => {
                 json!({"title":"修改文件","reason":p["reason"],"root":p["grantRoot"],"item":p["itemId"]})
@@ -250,12 +263,20 @@ fn prompt(v: &Value) -> Option<Value> {
 fn answer(frame: &Value, decision: &str, answers: &[String]) -> Result<Value> {
     let accept = decision == "approve";
     let decline = decision == "deny";
-    let question = prompt(frame).context("UNSUPPORTED")?["kind"] == "question";
+    let view = prompt(frame).context("UNSUPPORTED")?;
+    let question = view["kind"] == "question";
+    let id = native_id(frame);
+    if let Some(choices) = view["decisions"].as_array() {
+        ensure!(choices.iter().any(|c| c == decision), "BAD_DECISION");
+        if decision == "cancel" {
+            ensure!(answers.is_empty(), "BAD_DECISION");
+            return Ok(json!({"id":id,"result":{"decision":"cancel"}}));
+        }
+    }
     ensure!(
-        decline || ((decision == "answer" && question) || (accept && !question)),
+        decline || (decision == "answer" && question) || (accept && !question),
         "BAD_DECISION"
     );
-    let id = native_id(frame);
     if forms::is_form(frame) {
         let result = forms::result(frame, decline, answers)?;
         return Ok(if claude(frame) {

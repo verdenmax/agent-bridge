@@ -474,6 +474,12 @@ async fn native_interactions_round_trip() {
             json!({"decision":"accept"}),
         ),
         (
+            json!({"id":"n","method":"item/commandExecution/requestApproval","params":{"command":"echo ok","availableDecisions":["acceptForSession","cancel"]}}),
+            "cancel",
+            json!([]),
+            json!({"decision":"cancel"}),
+        ),
+        (
             json!({"id":"n","method":"item/fileChange/requestApproval","params":{"itemId":"f"}}),
             "approve",
             json!([]),
@@ -550,6 +556,23 @@ async fn native_interactions_round_trip() {
             )
             .unwrap()
         };
+        if decision == "cancel" {
+            assert_eq!(posted[0]["decisions"], json!(["cancel"]));
+        }
+        for invalid in if decision == "cancel" {
+            &["approve", "deny"][..]
+        } else {
+            &["cancel"][..]
+        } {
+            let forged = decode(json!({"op":"resolve","session":"s","id":"invalid","request":key,"decision":invalid})).unwrap();
+            assert!(
+                tokio::time::timeout(std::time::Duration::from_secs(1), hub.resolve(&forged))
+                    .await
+                    .unwrap()
+                    .is_err()
+            );
+            assert_eq!(hub.list("s").await, posted);
+        }
         if values.as_array().unwrap().len() == 3 {
             assert!(hub.resolve(&op(json!(["5", "true", "[]"]))).await.is_err());
             assert_eq!(hub.list("s").await, posted);

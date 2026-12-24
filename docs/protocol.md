@@ -37,7 +37,7 @@ Windows 允许新建任务的完整 catalog 增加 installations，复用 engine
 | `tool-detail` | session、call，offset、before、raw 可选 | 需工作区。JSON op 为 tool_detail。分块读取使用同一页的 before，客户端核对各块返回的 revision 一致 |
 | `scope` | peer、workspace，可选 decide、files、sandbox | 本机替换已配对设备的附加权限。JSON 必须传 workspace，附加开关省略时关闭。已按项目或整机授权的设备不能用此操作切换范围 |
 | `control` | session、command、id，可选 argument | 已驻留或已启动的受管 Codex 的 compact、rename、review 需工作区写入。普通对话运行中可按 actions 改名，压缩与内联审查要求空闲。observe 与 detach 需决策权限 |
-| `resolve` | session、request、decision、id，重复 --answer | 需写和 decide。approve、deny、answer。JSON answers 是按问题顺序排列的字符串数组 |
+| `resolve` | session、request、decision、id，重复 --answer | 需写和 decide。approve、deny、answer，原始请求明确提供时可选 cancel。JSON answers 是按问题顺序排列的字符串数组 |
 | `identity` | 无 | 输出本地 Iroh 公钥，未创建则生成 |
 | `agy-active` | 无 | 本机查询账户级活动 ID 和服务状态，不接受 --to。无对应 JSON 操作 |
 | `claude-join` | session，--project 可选，默认当前目录 | 本机 TTY 使用 list 的运行绑定加入已有后台 Claude。成功后进入原生界面，不返回 JSON |
@@ -123,7 +123,7 @@ watch 校验 since 为 64 位十六进制串。运行实例对完整授权视图
 
 history、watch 和 transcript 的事件可以包含 `followup.id` 和 `followup.questions`。每题提供 question 和 options，选项提供 label。该 ID 只定位原消息，不能交给 resolve。人和自动化客户端都通过原有会话写入能力回复，历史需先恢复。waiting_on 为 question、approval 或 both 时表示 Codex 报告等待。实际可回答的请求以 pending 为准。
 
-resolve 只接受当前设备有权处理的原始请求。MCP 表单按下发问题顺序传 answers。可选字段用空字符串留空，布尔字段用 true 或 false，数字用数字文本，多选数组用 JSON 字符串数组。拒绝时不传答案。提交无效不会消费请求。见[交互路径](components/tasks.md)。
+resolve 只接受当前设备有权处理的原始请求。存在 pending[].decisions 时，人和自动化只能从中选择。deny 拒绝当前操作，cancel 拒绝操作并中断本轮。缺省不提供 cancel。MCP 表单按下发问题顺序传 answers。可选字段用空字符串留空，布尔字段用 true 或 false，数字用数字文本，多选数组用 JSON 字符串数组。拒绝时不传答案。提交无效不会消费请求。见[交互路径](components/tasks.md)。
 
 ## 展示与操作
 

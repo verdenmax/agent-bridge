@@ -38,6 +38,9 @@
     decisions([question,{request:"test-two",kind:"approval",title:"Check command"}]);
     if(box.querySelector("input").value!=="A, B"||!box.textContent.includes("允许本次")||
       !box.textContent.includes("拒绝"))throw Error("parallel decisions");
+    decisions([{request:"restricted",kind:"approval",title:"Check command",decisions:["cancel"]}]);
+    if(box.querySelectorAll("button").length!==1||!box.textContent.includes("取消本轮"))
+      throw Error("unavailable command decision");
     decisions([]);
     if(!box.hidden||box.children.length)throw Error("stale decision");
     decisions([],null,"approval");
