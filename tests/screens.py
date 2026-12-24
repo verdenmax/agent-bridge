@@ -481,8 +481,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#messages .me .bubble")).to_have_text([prompt])
         await expect(pc.locator("#text")).to_have_value(draft)
         await expect(pc.locator("#send")).to_be_enabled()
-        # Repeating a previous message must survive stale redraws. A later edit
-        # must also survive rejection, even when the two drafts are identical.
+        # A repeat must survive stale redraws. A later edit must survive rejection.
         release=asyncio.Event()
         async def reject(route):
             if route.request.post_data_json["op"]!="send": return await route.continue_()
@@ -521,6 +520,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#messages .steps:not([open])")).to_have_count(1)
         await expect(pc.locator("#messages .steps>summary")).to_contain_text("运行了 8 条命令")
         await expect(pc.locator("#messages .steps .failed").first).to_contain_text("1 步未成功")
+        await pc.evaluate("""()=>{liveAssistant=false;draw(demoView)}""")
+        await expect(pc.locator("#messages .steps:not([open])")).to_have_count(1)
         await capture(pc,"tools-folded")
         await pc.locator("#messages .steps>summary").click()
         await pc.evaluate("""()=>{liveAssistant=false;draw({...demoView,active_turn:null,events:demoView.events.concat({role:"assistant",text:"已检查工作目录。"})})}""")

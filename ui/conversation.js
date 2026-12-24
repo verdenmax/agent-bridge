@@ -322,6 +322,7 @@ function draw(view){
 function messageNodes(events,view,thread=current,container=$("messages")){
   const out=[];
   const expanded=new Set(Array.from(container.querySelectorAll("details[open]"),d=>d.dataset.id));
+  const settled=new Set(Array.from(container.querySelectorAll(".steps"),d=>d.dataset.id));
   const notes=new Map(Array.from(container.querySelectorAll(".note"),n=>[n.dataset.key,n.open]));
   const first=events.find(e=>e.role==="user"||e.role==="peer");
   if(thread===current&&first&&!previews.has(current.session)){
@@ -340,7 +341,7 @@ function messageNodes(events,view,thread=current,container=$("messages")){
       }
       const tail=i===events.length-1;
       const live=tail&&!!view.active_turn&&(thread!==current||!liveAssistant)&&(!turn||turn===view.active_turn);
-      out.push(toolGroup(group,expanded,live,thread.session));continue;
+      out.push(toolGroup(group,expanded,live,thread.session,settled));continue;
     }
     if(["system","summary","plan"].includes(e.role)){
       const note=el("details",null,"note");
@@ -383,7 +384,7 @@ function activity(e){
   return e?.kind==="tool"||e?.role==="system"&&e.text==="已压缩上下文";
 }
 // Keep original records on the host. Expanded cards request pages lazily.
-function toolGroup(group,expanded,live,session){
+function toolGroup(group,expanded,live,session,settled){
   const stack=el("div",null,"activityLog"),tools=[];
   for(let i=0;i<group.length;i++){
     const e=group[i];
@@ -397,9 +398,12 @@ function toolGroup(group,expanded,live,session){
       stack.append(line);
     }
   }
-  if(live||!tools.length||group.length===1)return stack;
+  if(!tools.length||group.length===1)return stack;
+  const key="steps-"+(tools[0].id||tools[0].position||"");
+  // The transient stream can clear before the final snapshot. Keep the user's choice.
+  if(live&&!settled?.has(key))return stack;
   const list=el("details",null,"steps"),title=el("summary");
-  list.dataset.id="steps-"+(tools[0].id||tools[0].position||"");list.open=expanded.has(list.dataset.id);
+  list.dataset.id=key;list.open=expanded.has(key);
   const failed=tools.filter(e=>["failed","denied"].includes(e.status)).length;
   const view=phone.describe(tools[0]);
   const description=tools.every(e=>phone.describe(e).command!==undefined)?"运行了 "+tools.length+" 条命令":"使用了 "+tools.length+" 个工具步骤";

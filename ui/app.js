@@ -413,7 +413,7 @@ function controls(){
 }
 function receipt(){
   const r=attempts.get(current?.session);
-  showReceipt($("receipt"),r?.outgoing&&!r.check&&!r.failed&&!r.problem?null:r);
+  showReceipt($("receipt"),r?.outgoing&&!r.check?null:r);
 }
 function showReceipt(out,r){
   out.classList.toggle("receiptIssue",!!r?.message&&(r.failed||r.check));
@@ -463,6 +463,10 @@ function record(r,res,queried=false){
   r.failed=res.state==="rejected";
   r.check=["dispatching","unknown"].includes(res.state);
   r.accepted=["accepted","recorded","submitted"].includes(res.state);
+  if(r.accepted&&r.outgoing&&!queried){
+    // The conversation already conveys successful delivery. No transient footer reflow.
+    r.message="";return;
+  }
   if(r.accepted){
     // Successful transport receipts are transient. Uncertain commands retain their status action.
     setTimeout(()=>{if(!r.check){r.message="";if(attempts.get(current?.session)===r)receipt();}},3200);
@@ -748,8 +752,8 @@ function echoKeys(events,draft){
     if(e.role!=="user"&&e.role!=="peer")continue;
     if(e.text!==draft.caption&&e.text!==draft.text&&
       !(e.truncated&&e.text&&draft.caption.startsWith(e.text))&&
-      !(draft.files&&e.text==="[图片附件]"&&!draft.text))continue;
-    keys.push(json([e.role,e.turn,e.position??e.id??e.timestamp??keys.length]));
+      !(draft.files&&!draft.text.trim()&&(e.text==="[图片附件]"||e.text?.startsWith("附件 "))))continue;
+    keys.push(json([e.role,e.turn,e.position??e.id??[e.timestamp,keys.length]]));
   }
   return keys;
 }
@@ -766,7 +770,7 @@ function syncOutgoing(events){
 }
 function finishOutgoing(r){
   const draft=r.outgoing;
-  if(!draft||draft.generation!==cycle)return;
+  if(!draft||r.generation!==cycle)return;
   const here=attempts.get(current?.session)===r;
   if(!draft.dispatched||!r.accepted&&!r.check){
     // A failed resume or upload never dispatched the text. A later draft wins.
@@ -775,9 +779,11 @@ function finishOutgoing(r){
       $("text").value=draft.text;resize();
     }else if(!here&&!drafts.get(draft.session))drafts.set(draft.session,draft.text);
     else if(draft.text)r.unsent=draft.text;
-    if(here&&selected.length)$("attachments").hidden=false;
   }else if(r.accepted&&draft.visible)delete r.outgoing;
-  if(here)syncOutgoing();
+  if(here){
+    if(selected.length)$("attachments").hidden=false;
+    syncOutgoing();
+  }
 }
 async function submit(op){
   if(!current||busy.has(current.session)||desktopBusy(current)||writerBusy(current,snapshot)||!online||!snapshot)return;
@@ -803,7 +809,7 @@ async function submit(op){
   if(source.state==="history"&&resumeIssue(source,snapshot))return;
   const files=op!=="interrupt"?selected.slice():[];
   const guard=version;
-  const r={id:nonce(),message:"正在提交…"};
+  const r={id:nonce(),generation:cycle,message:"正在提交…"};
   const args={id:r.id,session};
   if(op!=="send")args.turn=turn;
   if(op!=="interrupt")args.text=text;
@@ -817,11 +823,16 @@ async function submit(op){
   busy.add(session);attempts.set(session,r);
   if(op!=="interrupt"){
     const caption=files.length?"["+files.length+" 个附件] "+text:text;
-    r.outgoing={text,caption,files:files.length,session,generation:cycle};
+    r.outgoing={text,caption,files:files.length,session};
     r.outgoing.before=new Set(echoKeys(snapshot.events,r.outgoing));
     drafts.delete(session);$("text").value="";$("attachments").hidden=true;
     syncOutgoing();resize();end();
-  }else controls();
+  }else{syncOutgoing();controls();}
+  function finish(){
+    if(r.generation!==cycle)return;
+    busy.delete(session);busy.delete(source.session);
+    finishOutgoing(r);controls();
+  }
   let linked=null;
   if(source.state==="history"){
     r.message="正在确认原会话…";syncOutgoing();
@@ -845,7 +856,7 @@ async function submit(op){
       }
       return;
     }finally{
-      if(!linked){busy.delete(source.session);finishOutgoing(r);if(current?.session===source.session)controls();}
+      if(!linked)finish();
     }
   }
   if(files.length){
@@ -859,7 +870,7 @@ async function submit(op){
       if(version!==guard)throw Error("会话已切换，消息未发送");
     }catch(e){
       r.message=failure(e)+" · 消息未发送";
-      busy.delete(session);busy.delete(source.session);finishOutgoing(r);controls();return;
+      finish();return;
     }
   }
   try{
@@ -868,7 +879,9 @@ async function submit(op){
     if(r.outgoing){
       r.outgoing.dispatched=true;r.message="发送中…";syncOutgoing();
     }
-    const res=await rpc(op,args);record(r,res);
+    const res=await rpc(op,args);
+    if(r.generation!==cycle)return;
+    record(r,res);
     if(res.state==="rejected"&&res.detail==="WRITER_BUSY"&&guard===version){markOccupied(r);return;}
     if(linked&&res.state==="rejected")r.message+=" · 草稿已保留";
     if(linked&&r.accepted){
@@ -882,8 +895,11 @@ async function submit(op){
       if(version===guard&&(args.permission||args.reviewer))$("reviewer").value="";
       if(version===guard&&args.model===$("model").value){$("model").value="";$("model").onchange();}
     }
-  }catch(e){r.message=failure(e)+" · 请先核对";r.check=true;}
-  finally{busy.delete(session);busy.delete(source.session);finishOutgoing(r);controls();refresh();}
+  }catch(e){
+    if(["DENIED","BAD_INPUT","BAD_ATTACHMENT","ID_CONFLICT","READ_ONLY","BUSY"].includes(e.message)){
+      r.message=failure(e);r.failed=true;
+    }else{r.message=failure(e)+" · 请先核对";r.check=true;}
+  }finally{finish();if(r.generation===cycle)refresh();}
 }
 $("send").onclick=()=>submit(snapshot?.active_turn&&has("steer")?"steer":"send");
 $("stop").onclick=()=>submit("interrupt");
@@ -1070,7 +1086,7 @@ async function startPairing(machine){
 }
 function landing(error=""){
   if(mobile)phone.cancel();
-  ++version;++cycle;++pairGeneration;quota.reset();
+  ++version;++cycle;++pairGeneration;busy.clear();quota.reset();
   refreshing=false;liveSettings=null;catalogModel="";modelOptions=[];catalogAt=0;
   $("switcher").classList.remove("waiting");
   $("footer").hidden=$("scroll").hidden=$("empty").hidden=$("agents").hidden=true;
@@ -1196,7 +1212,7 @@ function applyScope(data,full=false){
   if(replaced||lostFiles||lostDecide||lostSandbox){
     dismiss();$("dialogBody").replaceChildren();
     if(replaced){
-      ++cycle;quota.reset();refreshing=false;roster=[];lastList="";select(null);
+      ++cycle;busy.clear();quota.reset();refreshing=false;roster=[];lastList="";select(null);
       drafts.clear();previews.clear();namesByThread.clear();attempts.clear();desktopEnds.clear();desktopRefs.clear();
     }
     if(lostFiles){
