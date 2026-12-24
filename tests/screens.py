@@ -748,12 +748,29 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(running).to_have_css("animation-name","none")
         await pc.emulate_media(reduced_motion="no-preference")
         await app.locator("#close").click()
+        # Both clients branch in the source engine, regardless of new-task defaults.
+        async def fork_from_menu(page):
+            draft="尚未发送的草稿"
+            await page.locator("#text").fill(draft)
+            if page == pc:
+                await expect(page.locator("#send")).to_be_disabled()
+                await expect(page.locator("#stop")).to_be_enabled()
+            await page.locator("#commands").click()
+            await page.locator("#choicePanel").get_by_text("新建分支",exact=True).click()
+            await page.wait_for_function("key=>current?.session!==key && !!snapshot",arg=key)
+            child=await page.evaluate("current.session")
+            assert child!=key and await page.evaluate("current.engine")=="antigravity"
+            await expect(page.locator("#text")).to_have_value(draft)
+            assert not (await b.call("history",child))["events"]
+        await fork_from_menu(pc)
+        assert (await b.call("history",key))["active_turn"]
         await app.locator("#stop").click()
         await expect(running).to_have_count(0)
         await b.until(key,lambda s:s["stop_reason"]=="cancelled")
         await b.call("send",key,"<img src=x onerror=alert(1)>","--id","html")
         await app.get_by_text("<img src=x onerror=alert(1)>", exact=True).wait_for()
         assert not await app.locator("#messages img").count()
+        await fork_from_menu(app)
         await app.evaluate("""() => {
             const events=[{kind:"tool",name:"read",id:"1",status:"done",input:"file"},
                           {kind:"tool",name:"patch",id:"2",status:"failed",output:"no"}];

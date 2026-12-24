@@ -378,17 +378,19 @@ function controls(){
   $("attach").hidden=(!has("upload")&&!projectFiles())||!!blockedIssue;
   $("attach").disabled=lock||!ready;
   const sendable=!waiting&&(history?!issue:has("send_peer")||(active?has("steer"):has("send")));
+  // Keep the next draft editable while the engine cannot accept an in-turn message.
+  const draftOnly=active&&!sendable&&catalog?.write&&(current.managed||canBranch(current));
   const blocked=errors[current.readonly_reason]||(active||executing(current)?"当前轮次正在运行":"此会话为只读");
   status(!ready?(online?"同步中":"离线"):active?"处理中":"",!ready?"off":active?"busy":"");
   // Never briefly disable a focused draft while reconciling a read-only turn.
-  $("text").disabled=!ready||(history||issue?!!blockedIssue||lock:!sendable);
+  $("text").disabled=!ready||(history||issue?!!blockedIssue||lock:!sendable&&!draftOnly);
   if(history||issue){
     status(!online?"离线":!snapshot?"检查中":"",issue?"off":"");
     $("text").placeholder=!snapshot?"正在检查原会话…":blockedIssue?"":lock?"正在连接原会话…":"继续对话…";
     const message=blockedIssue||attempts.get(current.session)?.problem;
     $("draftError").hidden=!snapshot||!message;$("draftError").textContent=message||"";
   }else{
-    $("text").placeholder=!ready?"等待连接…":!sendable?blocked:active&&has("steer")?"追加到当前轮次…":has("send_peer")?"发送协作消息…":"发送消息…";
+    $("text").placeholder=!ready?"等待连接…":draftOnly?"写下草稿，本轮结束后可发送…":!sendable?blocked:active&&has("steer")?"追加到当前轮次…":has("send_peer")?"发送协作消息…":"发送消息…";
   }
   $("send").disabled=!ready||lock||!sendable||(!selected.length&&!$("text").value.trim());
   $("redirect").hidden=!(active&&has("redirect"));$("redirect").disabled=$("send").disabled;
@@ -406,7 +408,7 @@ function controls(){
   $("hint").title=running?"Codex 正在执行，本轮结束后可发送。":"";
   $("hint").textContent=running?"执行中":has("send_peer")?(active?"发送将排队":"协作消息"):(active&&has("steer")?"追加指令":"");
   showSettings();syncPickers(ready,lock);
-  if(mobile)phone.controls(ready,active,lock,sendable||waiting);
+  if(mobile)phone.controls(ready,active,lock,sendable||waiting||draftOnly);
   receipt();
 }
 function receipt(){
@@ -1195,25 +1197,25 @@ function efforts(select,options,model,preferred=""){
 function knownProjects(data,preferred){
   return [...new Set([preferred,...(data?.projects||[]),...roster.map(r=>r.project),data?.project].filter(Boolean))];
 }
-function projectField(data,source){
-  const paths=knownProjects(data,source?.project||$("sideProject")?.value||current?.project||data.project);
+function projectField(data){
+  const paths=knownProjects(data,$("sideProject")?.value||current?.project||data.project);
   const control=el("select");control.id="taskProject";
   paths.forEach(path=>control.add(new Option(path,path)));
   const other=el("input");other.placeholder="输入电脑上的绝对路径";other.id="projectPath";other.hidden=true;
-  if(!source&&data.machine)control.add(new Option("其他目录…",""));
+  if(data.machine)control.add(new Option("其他目录…",""));
   control.onchange=()=>{other.hidden=!!control.value;if(!other.hidden)other.focus();};
-  const fixed=source||!data.machine;
+  const fixed=!data.machine;
   const node=fixed?el("p",paths[0],"fixedProject"):field("项目",control);
   return {nodes:[node,other],value:()=>control.value||other.value.trim()};
 }
-async function taskDialog(settings=false,source=null){
+async function taskDialog(settings=false){
   const top=el("p"),projectSlot=el("div"),settingsSlot=el("div"),prompt=el("textarea");
   prompt.placeholder="想让它完成什么？也可以稍后输入";prompt.id="prompt";prompt.maxLength=32000;
   prompt.setAttribute("aria-label","任务内容");
   const pending=el("button",settings?"保存默认设置":"创建任务","primary wide");
   pending.disabled=true;settingsSlot.append(pending);
   const open=()=>top.isConnected&&$("modal").open;
-  modal(settings?"默认设置":source?"从历史新建分支":"新建任务",
+  modal(settings?"默认设置":"新建任务",
     top,...(settings?[]:[projectSlot,prompt]),settingsSlot);
   if(!settings){
     $("modal").classList.add("taskEditor");
@@ -1223,11 +1225,11 @@ async function taskDialog(settings=false,source=null){
     const data=await taskCatalog();
     if(!open())return;
     if(!data.workspace||!data.write)throw Error("DENIED");
-    const options=data.harnesses, defaults=data.defaults,project=projectField(data,source);
+    const options=data.harnesses, defaults=data.defaults,project=projectField(data);
     const h=el("select"),m=el("select"),e=el("select"),section=el("details",null,"taskOptions"),title=el("summary");
     h.id="harness";m.id="taskModel";e.id="taskEffort";section.open=settings;
     for(const key of Object.keys(names))if(options[key])h.add(new Option(names[key],key));
-    h.value=source?.engine||defaults.harness;h.disabled=!!source;
+    h.value=defaults.harness;
     const trigger=el("button",null,"taskPicker");trigger.type="button";trigger.id="taskPicker";
     m.hidden=e.hidden=true;
     const summary=()=>{
@@ -1266,7 +1268,7 @@ async function taskDialog(settings=false,source=null){
       m.disabled=!rows.length;
       if(saved&&rows.some(x=>x.id===defaults.model))m.value=defaults.model;
       efforts(e,rows,m.value,saved?defaults.effort:"");summary();
-      top.textContent=settings?(data.machine?"应用于这台电脑上新建的任务。":"仅应用于已授权的项目。"):source?source.title:h.value==="antigravity"&&!rows.length?"首次连接后可从会话中选择模型。":"";
+      top.textContent=settings?(data.machine?"应用于这台电脑上新建的任务。":"仅应用于已授权的项目。"):h.value==="antigravity"&&!rows.length?"首次连接后可从会话中选择模型。":"";
       top.hidden=!top.textContent;trigger.parentElement?.toggleAttribute("hidden",!rows.length);showInstall();
     };
     h.onchange=setModels;m.onchange=()=>{efforts(e,options[h.value],m.value);summary();};e.onchange=summary;
@@ -1283,7 +1285,7 @@ async function taskDialog(settings=false,source=null){
       }
       if(new TextEncoder().encode(text).length>32768)throw Error("BAD_INPUT");
       if(!project.value())throw Error("请选择项目目录");
-      const row=await command("create",{project:project.value(),...spec,fork:source?.session},r=>replaceAction(go,r));
+      const row=await command("create",{project:project.value(),...spec},r=>replaceAction(go,r));
       if(!row)return;
       if(!row.session||!row.actions)throw Error(row.detail||row.state);
       if(!go.isConnected||!$("modal").open){await refresh();return;}
@@ -1299,7 +1301,7 @@ async function taskDialog(settings=false,source=null){
       $("dialogError").textContent=failure(err);
       pending.replaceWith(button("重新读取任务选项","border wide",()=>{
         const draft=prompt.value;
-        taskDialog(settings,source);
+        taskDialog(settings);
         if(!settings&&$("prompt"))$("prompt").value=draft;
       }));
     }
@@ -1508,7 +1510,7 @@ async function branchChat(){
   const session=row.session;
   busy.add(session);branching=id;controls();
   try{
-    const child=await command("create",{fork:session,harness:"codex",project:row.project,model:"",effort:""},
+    const child=await command("create",{fork:session,harness:row.engine,project:row.project,model:"",effort:""},
       r=>{if(generation===cycle)attempts.set(session,r);});
     if(!child||id!==version)return;
     if(!child.session||!child.actions)throw Error(child.detail||"STALE_BINDING");
@@ -1787,7 +1789,7 @@ function commandMenu(chosen,arg=""){
     first.push(["copy","复制",()=>pickers.actions(anchor,[copies],valid,"复制",back),"›"]);
     first.push(["info","会话详情",()=>commandMenu("status"),"I"]);
     const actions=[];
-    if(canBranch(row))actions.push(["fork","新建分支",row.engine==="codex"?branchChat:()=>taskDialog(false,row)]);
+    if(canBranch(row))actions.push(["fork","新建分支",branchChat]);
     for(const [key,symbol] of [["compact","compact"],["review","search"]]){
       if(has(key))actions.push([symbol,commands[key][0],()=>commandMenu(key)]);
     }
