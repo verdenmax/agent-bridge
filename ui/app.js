@@ -50,7 +50,13 @@ let roster=[], lastList="", refreshing=false, pairGeneration=0, closing=null;
 const pending=new Map(), drafts=new Map(), attempts=new Map(), previews=new Map(), busy=new Set();
 const names = {claude:"Claude Code",codex:"Codex",antigravity:"Antigravity"};
 const errors={BAD_INVITE:"邀请无效、已兑换或已过期",DEVICE_LIMIT:"中继设备名额已满，请先在电脑上移除旧手机",ALREADY_JOINED:"此设备已加入其他成员，请先解除原绑定",RELAY_OFFLINE:"中继未响应或身份校验失败，请检查邀请来源和网络",RELAY_UNAVAILABLE:"中继额度或有效期不足，暂时无法配对",REQUIRES_DIRECT:"请在直连模式下配置自建中继",DIRECT_FAILED:"未能建立 P2P 直连，未转发消息。请尝试同一 Wi-Fi 或更换网络。",DENIED:"没有权限，或电脑已撤销授权",OFFLINE:"暂时连不上电脑",STALE_BINDING:"原会话已结束，请重新选择",EXPIRED:"二维码已失效，请在电脑上重新生成",CLAIMED:"二维码已被使用，请重新生成",BAD_TICKET:"无法识别配对信息",MISMATCH:"设备或会话不匹配",BAD_FRAME:"内容过长或格式无效",BAD_INPUT:"请检查消息长度与内容",BUSY:"当前会话正在处理请求",STALE_TURN:"这一轮已结束，请检查最新状态",NOT_FOUND:"未查到该命令，请先核对原终端",READ_ONLY:"当前仅允许查看",NETWORK_DISABLED:"请用 --network direct 或 relay 启动服务",AUTH_REQUIRED:"请先在电脑上登录 Antigravity",NO_HISTORY:"正在等待第一条消息",CAMERA:"无法访问相机，请检查权限",CANCELLED:"已取消",PEER_REFUSED:"Claude Code 拒绝接收协作消息"};
-Object.assign(errors,{NOTIFICATIONS:"请在 Android 系统设置中允许 Agent Bridge 发送通知",BAD_ATTACHMENT:"请使用 PNG、JPEG、WebP、GIF 或 UTF-8 文本，并检查附件大小",STALE_REQUEST:"此请求已处理或已失效",BAD_DECISION:"请检查每个问题的答案",BAD_MODEL:"该引擎当前没有这个模型，请重新选择",BAD_EFFORT:"该模型不支持此推理强度",HARNESS_UNAVAILABLE:"电脑端未找到该引擎",UNSUPPORTED:"该引擎当前不支持此操作",NATIVE_REJECTED:"引擎拒绝了此操作"});
+Object.assign(errors,{NOTIFICATIONS:"请在 Android 系统设置中允许 Agent Bridge 发送通知",BAD_ATTACHMENT:"请使用 PNG、JPEG、WebP、GIF 或 UTF-8 文本，并检查附件大小",STALE_REQUEST:"此请求已处理或已失效",BAD_DECISION:"请检查每个问题的答案",BAD_MODEL:"该引擎当前没有这个模型，请重新选择",BAD_EFFORT:"该模型不支持此推理强度",HARNESS_UNAVAILABLE:"电脑未找到可启动的 CLI。请检查安装位置，安装后重新打开 Bridge。",
+  HARNESS_DENIED:"系统拒绝启动引擎，请检查程序权限和系统安全策略。",
+  HARNESS_START_FAILED:"无法启动引擎，请检查可执行文件、系统架构和运行环境。",
+  HARNESS_BAD_PATH:"配置的 CLI 路径无效，请在电脑上检查程序位置。",
+  HARNESS_WRAPPER_ONLY:"仅找到启动脚本或不完整的安装包，请检查原生程序是否已安装。",
+  HARNESS_DESKTOP_ONLY:"已发现桌面应用，但没有找到可用的 Codex CLI。请安装独立版。",
+  WSL_UNAVAILABLE:"未能列出 WSL 发行版，请在电脑上用 wsl --list --verbose 检查安装状态。",UNSUPPORTED:"该引擎当前不支持此操作",NATIVE_REJECTED:"引擎拒绝了此操作"});
 let catalog, modelOptions=[], decisionKey="";
 Object.assign(errors,{
   WRITER_BUSY:"Codex App 或其他客户端仍占用此对话，暂时无法发送。",
@@ -817,6 +823,57 @@ function layout(){
   window.addEventListener("resize",()=>apply(width,false));apply(width,false);
   return ()=>apply(0);
 }
+const installSources={native:"Windows 原生",npm:"npm",desktop:"桌面应用",configured:"指定路径",wrapper:"启动脚本"};
+function installationText(name,info){
+  if(info.selected)return "当前选用 · "+installSources[info.selected];
+  if(info.status==="denied")return errors.HARNESS_DENIED;
+  if(info.sources.includes("configured"))return errors.HARNESS_BAD_PATH;
+  if(info.sources.includes("desktop"))return errors.HARNESS_DESKTOP_ONLY;
+  if(info.status==="incomplete")return errors.HARNESS_WRAPPER_ONLY;
+  const cli={codex:"codex.exe",claude:"claude.exe",antigravity:"agy.exe"}[name];
+  return "未找到 "+cli+"。请在 Windows 安装 "+names[name]+" CLI，或在 WSL 内运行 Bridge。";
+}
+// Only the owner can see executable paths or explicitly start a WSL check.
+async function engineSettings(){
+  const list=el("div"),wsl=el("div");
+  const active=()=>$("modal").open&&list.isConnected;
+  async function inspect(){
+    const result=await rpc("engine_check");
+    catalogAt=-Infinity;if(catalog)delete catalog.harnesses;
+    if(!active())return;
+    $("dialogError").textContent="";
+    list.replaceChildren();
+    for(const [name,info] of Object.entries(result)){
+      const item=el("section",null,"detectedEngine"),title=el("b",names[name]);
+      title.prepend(badge(name));
+      item.append(title,el("p",installationText(name,info)));
+      if(info.path)item.append(el("code",info.path));
+      const extra=info.sources.filter(k=>k!==info.selected&&k!=="wrapper").map(k=>installSources[k]);
+      if(extra.length&&info.selected)item.append(el("p","同时检测到"+extra.join("、")));
+      list.append(item);
+    }
+  }
+  const scan=button("检查 WSL","border",async()=>{
+    wsl.textContent="正在检查 WSL…";
+    try{
+      const report=await rpc("check_wsl");
+      if(!active())return;
+      $("dialogError").textContent="";
+      wsl.replaceChildren();
+      for(const row of report.items){
+        const engines=row.harnesses;
+        wsl.append(el("p",row.distribution+" · "+(engines===null?"未能检查":engines.map(key=>names[key]).join("、")||"常用目录未发现 CLI")));
+      }
+      if(!report.items.length)wsl.textContent="未发现可检查的 WSL 发行版。";
+      if(report.partial)wsl.append(el("p","仅检查前 8 个发行版。"));
+      if(report.items.some(r=>r.harnesses?.length))wsl.append(el("p","请在对应发行版内启动 Bridge，使用 Linux 项目路径。"));
+    }catch(e){wsl.textContent=failure(e);}
+  });
+  list.textContent="正在检查 Windows 安装…";wsl.setAttribute("role","status");
+  modal("引擎检测",list,button("重新检测","border wide",inspect),
+    el("p","WSL 与 Windows 分开运行。检查可能启动已停止的发行版。"),scan,wsl);
+  try{await inspect();}catch(e){if(active())list.textContent=failure(e);}
+}
 const resetLayout=mobile?null:layout();
 $("settings").onclick=()=>{
   const defaults=button("新任务默认设置","settingsItem",()=>taskDialog(true));defaults.id="defaults";
@@ -828,7 +885,9 @@ $("settings").onclick=()=>{
   for(const [b,symbol] of [[defaults,"layers"],[computer,"scan"],[devicesButton,"devices"],[refreshButton,"refresh"],[reset,"menu"]])b.prepend(icon(symbol));
   const service=button("网络与中继","settingsItem",relayUI.settings);
   service.prepend(icon("globe"));
-  modal("设置",defaults,computer,devicesButton,...(["off","relay"].includes(about?.network)?[]:[service]),refreshButton,...(innerWidth>760?[reset]:[]),el("p","连接方式 · "+networkMode));
+  const checks=button("引擎检测","settingsItem",engineSettings);
+  checks.prepend(icon("code"));checks.id="engineCheck";
+  modal("设置",defaults,...(about?.windows?[checks]:[]),computer,devicesButton,...(["off","relay"].includes(about?.network)?[]:[service]),refreshButton,...(innerWidth>760?[reset]:[]),el("p","连接方式 · "+networkMode));
 };
 function confirmDevice(q,peer,code){
   const write=el("input"),interrupt=el("input"),workspace=check("workspace",q.machine),files=fileGrant(workspace),decide=check("decide");decide.disabled=true;
@@ -1137,6 +1196,25 @@ async function taskDialog(settings=false,source=null){
       const key=h.value;
       pickers.models(trigger,options[key],m,e,null,summary,()=>h.value===key&&$("modal").open&&section.open);
     };
+    const installHint=el("div",null,"installHint");
+    let installed=data.installations;
+    const showInstall=()=>{
+      const info=installed?.[h.value];
+      installHint.replaceChildren();installHint.hidden=!info;
+      go.disabled=!settings&&!!info&&!info.selected;
+      if(!info)return;
+      installHint.append(el("span",installationText(h.value,info)));
+      if(!info.selected){
+        installHint.append(button("重新检测","quiet",async()=>{
+          if(!mobile)await rpc("engine_check");
+          const latest=await loadCatalog();
+          if(!open())return;
+          installed=latest.installations;
+          Object.assign(options,latest.harnesses);
+          setModels();
+        }));
+      }
+    };
     const setModels=()=>{
       const rows=options[h.value], saved=defaults.harness===h.value;
       m.replaceChildren(new Option("使用引擎默认值",""),...rows.map(x=>new Option(x.id,x.id)));
@@ -1144,9 +1222,9 @@ async function taskDialog(settings=false,source=null){
       if(saved&&rows.some(x=>x.id===defaults.model))m.value=defaults.model;
       efforts(e,rows,m.value,saved?defaults.effort:"");summary();
       top.textContent=settings?(data.machine?"应用于这台电脑上新建的任务。":"仅应用于已授权的项目。"):source?source.title:h.value==="antigravity"&&!rows.length?"首次连接后可从会话中选择模型。":"";
-      top.hidden=!top.textContent;trigger.parentElement?.toggleAttribute("hidden",!rows.length);
+      top.hidden=!top.textContent;trigger.parentElement?.toggleAttribute("hidden",!rows.length);showInstall();
     };
-    h.onchange=setModels;m.onchange=()=>{efforts(e,options[h.value],m.value);summary();};e.onchange=summary;setModels();
+    h.onchange=setModels;m.onchange=()=>{efforts(e,options[h.value],m.value);summary();};e.onchange=summary;
     section.append(title,field("引擎",h),field("模型与强度",trigger),m,e);trigger.parentElement.hidden=m.disabled;
     const go=button(settings?"保存默认设置":"创建任务","primary wide",async()=>{
       const spec={harness:h.value,model:m.value,effort:e.value},text=prompt.value.trim();
@@ -1169,7 +1247,8 @@ async function taskDialog(settings=false,source=null){
     });
     go.id="startTask";
     projectSlot.replaceChildren(...project.nodes);
-    settingsSlot.replaceChildren(section,go);
+    settingsSlot.replaceChildren(section,installHint,go);
+    setModels();
   }catch(err){
     if(open()){
       $("dialogError").textContent=failure(err);

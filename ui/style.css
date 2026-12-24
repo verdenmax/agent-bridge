@@ -566,3 +566,10 @@ body:not(.mobile) #modal.quotaPage::backdrop{background:transparent;backdrop-fil
 .relayMember{padding:12px;border-radius:14px;gap:0;white-space:normal;overflow-wrap:anywhere;background:var(--bg)}
 .relayMember:hover{background:var(--hot)}
 .relayMember .relaySummary{padding:0;font-size:13px}
+
+/* Installation evidence is secondary to the task. Long paths stay inside the dialog. */
+.detectedEngine{padding:12px 0;border-bottom:1px solid var(--stroke);overflow-wrap:anywhere}
+.detectedEngine b{display:flex;align-items:center;gap:8px}
+.detectedEngine p,.detectedEngine code,.installHint{color:var(--secondary);font-size:13px;line-height:1.55}
+.detectedEngine code{display:block;white-space:pre-wrap;user-select:text}
+.installHint:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 2px;overflow-wrap:anywhere}

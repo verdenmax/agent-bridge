@@ -304,6 +304,44 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await b.call("create","--resume",history,"--id","disconnect-again")
         await pc.evaluate("refresh()")
         await disconnect(True)
+        # Same catalog contract as a Windows machine. Missing tools should never
+        # discard the prompt or prevent selecting another installed harness.
+        await pc.evaluate("""()=>{
+          about.windows=true;
+          catalog.installations={
+            codex:{status:"incomplete",selected:null,sources:["desktop"]},
+            claude:{status:"found",selected:"native",sources:["native"]}};
+          catalogAt=performance.now();
+        }""")
+        await pc.locator("#new").click()
+        await pc.locator("#prompt").fill("保留草稿")
+        await expect(pc.locator(".installHint")).to_contain_text("桌面应用")
+        await expect(pc.locator("#startTask")).to_be_disabled()
+        await pc.locator(".taskOptions summary").click()
+        await pc.locator("#harness").select_option("claude")
+        await expect(pc.locator("#startTask")).to_be_enabled()
+        await expect(pc.locator("#prompt")).to_have_value("保留草稿")
+        await pc.locator("#close").click()
+        async def engine_check(route):
+            op=route.request.post_data_json["op"]
+            if op=="engine_check":
+                data={"codex":dict(status="found",selected="npm",sources=["npm","desktop"],
+                                   path="C:/Users/Example/npm/node_modules/@openai/codex/bin/codex.exe")}
+            elif op=="check_wsl":
+                data={"items":[dict(distribution="Ubuntu",harnesses=["codex"])]}
+            else:
+                return await route.continue_()
+            await route.fulfill(json={"ok":True,"data":data})
+        await pc.route("**/rpc",engine_check)
+        await pc.locator("#settings").click()
+        await pc.locator("#engineCheck").click()
+        await expect(pc.locator(".detectedEngine")).to_contain_text("npm")
+        await pc.get_by_text("检查 WSL",exact=True).click()
+        await expect(pc.locator("#dialogBody")).to_contain_text("Ubuntu · Codex")
+        await capture(pc,"windows-engines")
+        await pc.locator("#close").click()
+        await pc.unroute("**/rpc",engine_check)
+        await pc.evaluate("delete about.windows; delete catalog.installations")
         # A slow first discovery must not block editing. Reopening a warm form
         # must not rediscover the engines or lose defaults.
         requests=[]

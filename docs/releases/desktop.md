@@ -32,7 +32,7 @@
 
 ### Windows 原生版
 
-使用普通用户，在 Windows 上安装并登录需要的引擎。先在 PowerShell 用 <code>where.exe codex.exe</code> 检查路径。仅有 .cmd 或 .ps1 包装脚本时，需把真正的 .exe 所在目录加入用户 PATH，再启动 Bridge。Claude Code 与 Antigravity 分别需要 claude.exe 和 agy.exe。已打开的 Claude 终端在 Windows 上仅供查看，继续对话请使用受管任务。Codex 正在由别的程序写入时，请等待释放或新建分支。
+使用普通用户，在 Windows 上安装并登录需要的引擎。打开「设置 → 引擎检测」查看选用的程序及其他安装来源。Bridge 不会自动安装 CLI。支持识别原生程序、npm 包中的 Codex 及部分桌面安装附带的 CLI。仅有脚本或仅有桌面应用时，请安装[独立 CLI](https://learn.chatgpt.com/docs/codex/cli) 并登录。若更改了 PATH，请重新启动 Bridge。自定义安装可在启动前用 BRIDGE_CODEX_EXE 指定完整的 exe 路径。点「检查 WSL」可能启动发行版，WSL 中的 CLI 请搭配同一发行版内的 Bridge。Claude Code 与 Antigravity 分别需要 claude.exe 和 agy.exe。已打开的 Claude 终端在 Windows 上仅供查看，继续对话请使用受管任务。Codex 正在由别的程序写入时，请等待释放或新建分支。
 
 双击时使用当前用户目录作为初始项目，默认使用「直连或邀请码」模式。新建任务可选择其他本地盘符目录。保持终端打开，浏览器未打开时复制终端完整私有链接。按 Ctrl+C 停止。使用 Iroh 公共中继时可在解压目录指定项目启动。
 
