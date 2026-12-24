@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import uuid
 
-from aiohttp import ClientSession, web
+from aiohttp import ClientSession, ClientTimeout, web
 from bridge import BIN, Bridge
 from codex import BASE, MockModel, async_question, branch_while_active
 
@@ -70,9 +70,9 @@ trust_level = "trusted"
         return rows["codex"]
 
     async with Bridge(env,project,state,("--network","direct"),("--ui",)) as b:
-        link=(await b.daemon.stderr.readline()).decode().strip().split(" ",1)[1]
+        link=(await asyncio.wait_for(b.daemon.stderr.readline(),10)).decode().strip().split(" ",1)[1]
         base,token=link.split("/#")
-        async with ClientSession() as web_client:
+        async with ClientSession(timeout=ClientTimeout(total=15)) as web_client:
             async with web_client.get(base+"/") as page:
                 assert page.status==200 and "Agent Bridge" in await page.text()
             async with web_client.post(base+"/rpc",json={"op":"list"},headers={"Origin":base}) as denied:
@@ -182,7 +182,7 @@ async def main(root):
     try:
         site=web.TCPSite(runner,"127.0.0.1",0)
         await site.start()
-        await exercise(root,model,runner.addresses[0][1])
+        await asyncio.wait_for(exercise(root,model,runner.addresses[0][1]),300)
     finally:
         await runner.cleanup()
 
