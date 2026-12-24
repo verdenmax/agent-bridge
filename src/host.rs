@@ -976,6 +976,11 @@ impl Host {
                         | "CODEX_MODEL_UNAVAILABLE"
                         | "CODEX_MODELS_TIMEOUT"
                         | "CODEX_MODELS_FAILED"
+                        | "AGY_INIT_TIMEOUT"
+                        | "AGY_INVALID_RESPONSE"
+                        | "AGY_INIT_FAILED"
+                        | "AGY_UNSUPPORTED_PROTOCOL"
+                        | "AGY_UNSUPPORTED_VERSION"
                         | "NATIVE_REJECTED"
                         | "OFFLINE_OR_BUSY" => ("rejected", reason),
                         // These can occur after a command has crossed the engine boundary.

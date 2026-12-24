@@ -315,7 +315,7 @@ async def main(root):
         async with Bridge(env, root, state) as b:
             p=await b.call("probe")
             assert p["protocol"]==1 and p["resume"] and not p["attach_existing_tui"],p
-            assert p["version"] in ("1.5.30","1.6.2"),p
+            assert p["version"] in ("1.5.30","1.6.2","1.6.3"),p
             print("AGY",p)
             await b.call("new",error="AUTH_REQUIRED")
             assert await b.call("list")==[]
@@ -323,9 +323,23 @@ async def main(root):
             return
     env["PATH"]=fixture_path(root)
     async with Bridge(env,root,state,("--network","direct")) as b:
+        # Only the handshake can prove that session/new has not run.
+        start=root/"acp-startup"
+        for case,state_name,reason in [
+            ("bad-initialize","rejected","AGY_INVALID_RESPONSE"),
+            ("1.99.0","rejected","AGY_UNSUPPORTED_VERSION"),
+            ("lost-receipt","unknown","BAD_ACP_FRAME"),
+        ]:
+            start.write_text(case)
+            result=await b.call("create","--harness","antigravity","--id","init-"+case)
+            assert (result["state"],result["detail"])==(state_name,reason),result
+            assert result==await b.call("status","init-"+case)
+        assert not await b.call("list") and not (root/"calls").exists()
+        start.write_text("1.5.30")
         p=await b.call("probe")
         assert p["protocol"]==1 and p["resume"]
         session=(await b.call("new"))["session"]
+        start.unlink()
         other=(await b.call("new","--resume","session-b"))["session"]
         await b.call("new","--resume","session-b",error="BUSY")
         assert session!=other and len(await b.call("list"))==2

@@ -133,7 +133,6 @@ impl Managed {
 }
 use super::decision::{Channel, Decisions, Reply};
 use tokio::{
-    io::AsyncBufReadExt,
     process::{Child, ChildStdin, ChildStdout},
     sync::mpsc,
 };
@@ -690,7 +689,7 @@ impl Task {
         let mut seq = 3;
         let mut submitted = std::collections::HashMap::new();
         loop {
-            tokio::select! {
+            let v = tokio::select! {
                 Some(intent)=steering.recv()=>{
                     if intent.ack.is_closed(){continue}
                     seq+=1;
@@ -699,10 +698,8 @@ impl Task {
                     continue
                 }
                 Some(reply)=replies.recv()=>{put(w,reply.body).await?;let _=reply.ack.send(());continue}
-                n=read_frame(r,&mut buf)=>{n?;}
-            }
-            let v = decode_frame(&buf)?;
-            buf.clear();
+                frame=read_frame(r,&mut buf,16 << 20)=>frame?
+            };
             if !cx {
                 match v["type"].as_str() {
                     Some("control_request") => {
@@ -920,9 +917,7 @@ async fn stdio_call(
     put(w, json!({"id":id,"method":method,"params":params})).await?;
     let mut buf = vec![];
     loop {
-        buf.clear();
-        read_frame(r, &mut buf).await?;
-        let mut v = decode_frame(&buf)?;
+        let mut v = read_frame(r, &mut buf, 16 << 20).await?;
         if !v["method"].is_null() {
             if !v["id"].is_null() {
                 put(
@@ -961,31 +956,8 @@ async fn open_failure(child: &mut Child, err: anyhow::Error) -> anyhow::Error {
     }
     anyhow::anyhow!(reason)
 }
-fn decode_frame(buf: &[u8]) -> Result<Value> {
-    let bytes = buf.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(buf);
-    serde_json::from_slice(bytes).context("ENGINE_INVALID_JSON")
-}
 async fn put(w: &mut ChildStdin, v: Value) -> Result<()> {
     w.write_all(format!("{v}\n").as_bytes()).await?;
     w.flush().await?;
     Ok(())
-}
-async fn read_frame(r: &mut BufReader<ChildStdout>, buf: &mut Vec<u8>) -> Result<()> {
-    use tokio::io::AsyncReadExt;
-    const LIMIT: usize = 16 << 20;
-    loop {
-        ensure!(buf.len() <= LIMIT, "ENGINE_OVERSIZE");
-        let n = r
-            .take((LIMIT + 1 - buf.len()) as u64)
-            .read_until(b'\n', buf)
-            .await?;
-        ensure!(buf.len() <= LIMIT, "ENGINE_OVERSIZE");
-        ensure!(n > 0 || !buf.is_empty(), "ENGINE_EOF");
-        ensure!(buf.last() == Some(&b'\n'), "ENGINE_TRUNCATED");
-        // Empty CRLF separators are not messages. Never skip non-JSON output.
-        if !buf.iter().all(u8::is_ascii_whitespace) {
-            return Ok(());
-        }
-        buf.clear();
-    }
 }

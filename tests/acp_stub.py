@@ -25,14 +25,24 @@ if sys.argv[1:] == ["usage","--json"]:
 assert sys.argv[1:] == ["acp", "--disable-telemetry"]
 sid = str(uuid.uuid4())
 model = "a"
+mode=Path("acp-startup").read_text() if Path("acp-startup").exists() else ""
 for line in sys.stdin:
     req = json.loads(line)
     method, key, p = req.get("method"), req.get("id"), req.get("params", {})
     if method == "initialize":
-        output(id=key,result=dict(protocolVersion=1,agentInfo=dict(name="fixture", version="1.5.30"),
+        if mode=="bad-initialize":
+            print("private local diagnostic",flush=True)
+            sys.exit(1)
+        # A redirected Windows process can write CRLF separators and a UTF-8 BOM.
+        print(chr(13))
+        print(chr(0xfeff),end="")
+        version=mode if mode.startswith("1.") else "1.6.3"
+        output(id=key,result=dict(protocolVersion=1,agentInfo=dict(name="fixture", version=version),
                                 agentCapabilities=dict(sessionCapabilities=dict(resume={}))))
     elif method in ("session/new", "session/resume"):
         assert p["cwd"] == os.getcwd() and not p["mcpServers"]
+        if mode=="lost-receipt":
+            sys.exit(1)
         if "sessionId" in p:
             sid=p["sessionId"]
         output(id=key,result=dict(sessionId=sid,models=dict(currentModelId=model,

@@ -4,7 +4,7 @@
 
 ## 既有会话的本机交互入口
 
-[shared.rs](../../src/engine/shared.rs) 独立于受管子进程。本机进程只调用官方 CLI，使用当前用户 PATH 中的 agy 1.6.2，沿用调用者当前目录。检查顺序如下。
+[shared.rs](../../src/engine/shared.rs) 独立于受管子进程。本机进程只调用官方 CLI，允许 agy 1.6.2 和 1.6.3，沿用调用者当前目录。Windows 复用原生安装检测，Unix 使用 PATH。单次调用只解析一次程序位置，版本检查、状态、目录与最终加入都使用它。
 
 1. `agy-active` 读取 server status 和 conversations list --limit 0。后者是账户级目录，[官方状态说明](https://antigravity.google/docs/cli/conversations/) 中的 active 包括另一 CLI 或 App 已打开的对话。仅输出完整 UUID 和服务器状态。未知表格、重复 ID 变化必须拒绝，不通过标题猜测。
 2. `agy-join` 需要真实终端，通过 exec 将这次本机命令替换为 `agy --server agentview`，机主在新终端自行确认目标。[共享服务器](https://antigravity.google/docs/cli/agent-view/) 的 --server 选项要求已有服务。传入完整 UUID 时，先复查 active，再交给 --server --conversation。状态复查和客户端打开之间有竞态，不能保证任意已开会话属于同一个共享服务。有疑问用选择器核对。
@@ -13,6 +13,8 @@
 [隔离实测](../../tests/shared.py) 在无账号 HOME 下验证真 CLI 的空目录、未运行、未登录和非交互 --server 被拒绝。参数测试使用独立替身。没有验证真账号下的双端发送。可在已登录且已使用共享服务的测试项目中，先由 A 发送标记一，在 B 执行 agy-join 打开同一对话后发送标记二，B 用 /detach 离开，最后 A 继续发送标记三。核对同一 ID、三个标记的顺序、A 的草稿和服务器进程。未完成这组验证前不得宣称真机正向准入。
 
 ## 受管 ACP 进程和绑定
+
+受管 ACP 兼容 1.5.30、1.6.2 和 1.6.3。三个引擎共用有长度上限的逐行 JSON 读取器，容许空白行、CRLF 和 UTF-8 BOM。ACP 每条上限 8 MiB，其他两个引擎为 16 MiB。初始化阶段最多等 8 秒，失败时尚未请求新建或恢复会话。发送 session/new 后断线则保留待核对回执。
 
 本机通过 new 创建一个 agy acp 子进程。也可显式指定已停止的原生会话 ID，请求恢复。恢复得到新运行绑定，旧授权不能自动转移。恢复后的历史初始标记 partial。当前无法直接加入用户另一个正在运行的 agy TUI。
 

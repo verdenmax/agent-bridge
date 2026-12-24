@@ -57,6 +57,34 @@ fn spawn_error(e: std::io::Error) -> anyhow::Error {
         _ => "HARNESS_START_FAILED",
     })
 }
+
+// Keep partial bytes across select! cancellation. Windows launchers may add
+// empty CRLF lines or a UTF-8 BOM, but never skip non-JSON diagnostics.
+async fn read_frame(
+    reader: &mut (impl tokio::io::AsyncBufRead + Unpin),
+    buf: &mut Vec<u8>,
+    limit: usize,
+) -> Result<Value> {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt};
+    loop {
+        ensure!(buf.len() <= limit, "ENGINE_OVERSIZE");
+        let n = reader
+            .take((limit + 1 - buf.len()) as u64)
+            .read_until(b'\n', buf)
+            .await?;
+        ensure!(buf.len() <= limit, "ENGINE_OVERSIZE");
+        ensure!(n > 0 || !buf.is_empty(), "ENGINE_EOF");
+        ensure!(buf.last() == Some(&b'\n'), "ENGINE_TRUNCATED");
+        let line = buf.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(buf);
+        if !line.iter().all(u8::is_ascii_whitespace) {
+            let value = serde_json::from_slice(line).context("ENGINE_INVALID_JSON")?;
+            buf.clear();
+            return Ok(value);
+        }
+        buf.clear();
+    }
+}
+
 pub fn check_project(path: &Path) -> Result<()> {
     ensure!(
         path.is_absolute()

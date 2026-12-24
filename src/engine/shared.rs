@@ -9,9 +9,20 @@ use tokio::{
 };
 use uuid::Uuid;
 
-async fn read(args: &[&str]) -> Result<String> {
+// The local join is a standalone command, separate from the running host.
+// Resolve once so that version, status and join address the same program.
+async fn program() -> Result<PathBuf> {
+    #[cfg(windows)]
+    return crate::platform::Installations::default()
+        .program(Path::new("agy"), "antigravity")
+        .await;
+    #[cfg(unix)]
+    Ok("agy".into())
+}
+
+async fn read(exe: &Path, args: &[&str]) -> Result<String> {
     timeout(Duration::from_secs(12), async {
-        let mut child = Command::new("agy")
+        let mut child = Command::new(exe)
             .args(args)
             .env("NO_COLOR", "1")
             .env("LANG", "C.UTF-8")
@@ -79,17 +90,21 @@ pub(crate) fn active_ids(output: &str) -> Result<Vec<String>> {
     Ok(ids)
 }
 
-async fn check_version() -> Result<()> {
+async fn check_version(exe: &Path) -> Result<()> {
     ensure!(
-        read(&["--version"]).await? == "1.6.2",
+        agy::shared_version(&read(exe, &["--version"]).await?),
         "UNSUPPORTED_VERSION"
     );
     Ok(())
 }
 
 pub async fn active() -> Result<Value> {
-    check_version().await?;
-    let state = read(&["server", "status"]).await?;
+    inspect(&program().await?).await
+}
+
+async fn inspect(exe: &Path) -> Result<Value> {
+    check_version(exe).await?;
+    let state = read(exe, &["server", "status"]).await?;
     let status = state
         .lines()
         .find_map(|l| l.trim().strip_prefix("Status: "))
@@ -99,7 +114,7 @@ pub async fn active() -> Result<Value> {
         "running" | "active" => "running",
         _ => "unknown",
     };
-    let ids = active_ids(&read(&["conversations", "list", "--limit", "0"]).await?)?;
+    let ids = active_ids(&read(exe, &["conversations", "list", "--limit", "0"]).await?)?;
     Ok(json!({"scope":"local_account","shared_server":server,"active_ids":ids}))
 }
 
@@ -108,12 +123,13 @@ pub async fn join(id: Option<&str>) -> Result<()> {
         std::io::stdin().is_terminal() && std::io::stdout().is_terminal(),
         "TERMINAL_REQUIRED"
     );
-    let mut client = std::process::Command::new("agy");
+    let exe = program().await?;
+    let mut client = std::process::Command::new(&exe);
     // This flag makes an absent daemon fatal instead of starting a second runtime.
     client.arg("--server");
     if let Some(id) = id {
         ensure!(uuid(id), "BAD_SESSION");
-        let found = active().await?;
+        let found = inspect(&exe).await?;
         ensure!(found["shared_server"] != "inactive", "NO_SHARED_SERVER");
         ensure!(
             found["active_ids"]
@@ -125,7 +141,7 @@ pub async fn join(id: Option<&str>) -> Result<()> {
         );
         client.args(["--conversation", id]);
     } else {
-        check_version().await?;
+        check_version(&exe).await?;
         client.arg("agentview");
     }
     #[cfg(unix)]

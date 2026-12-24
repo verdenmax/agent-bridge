@@ -34,7 +34,7 @@ host-only 运行生产模块的 Rust 测试、真实守护进程、两端 Iroh�
 
 ### 完整运行
 
-完整套件需要 Node.js 20 以上和 LAB_SDK_ENTRY 指向官方 @anthropic-ai/claude-agent-sdk 0.3.355 的 sdk.mjs。SDK 仅用于测试。CI 核对压缩包哈希以及 SDK 清单中的 Linux CLI 哈希。在 Python 环境安装 `aiohttp==3.13.3 playwright==1.57.0 zxing-cpp==2.3.0 pillow==11.3.0`，确保 PATH 中有 Chromium 或 Google Chrome。运行 `cargo build --locked --manifest-path mobile/core/Cargo.toml`。自定义 target 路径时把 MOBILE_LIB 指向生成的 libbridge_mobile.so。让 PATH 上的 codex 指向 0.177.4 完整发行包内的 bin/codex。共享服务需要 codex-package.json 和配套组件，单独的可执行文件即使能输出版本也可能无法启动。完整套件使用 agy 1.6.2。1.5.30 只支持单独验证受管 ACP。LAB_CLAUDE 和 LAB_OLD_CLAUDE 分别指向 2.1.355 与 2.1.198 的官方 Linux 可执行文件。GitHub Runner 由 [bootstrap.sh](../ci/bootstrap.sh) 下载校验。该脚本只为一次性 Runner 准备，在本地用临时目录设置 RUNNER_TEMP、GITHUB_PATH 和 GITHUB_ENV 后也可以执行，注意把生成的环境变量应用到后续步骤。
+完整套件需要 Node.js 20 以上和 LAB_SDK_ENTRY 指向官方 @anthropic-ai/claude-agent-sdk 0.3.355 的 sdk.mjs。SDK 仅用于测试。CI 核对压缩包哈希以及 SDK 清单中的 Linux CLI 哈希。在 Python 环境安装 `aiohttp==3.13.3 playwright==1.57.0 zxing-cpp==2.3.0 pillow==11.3.0`，确保 PATH 中有 Chromium 或 Google Chrome。运行 `cargo build --locked --manifest-path mobile/core/Cargo.toml`。自定义 target 路径时把 MOBILE_LIB 指向生成的 libbridge_mobile.so。让 PATH 上的 codex 指向 0.177.4 完整发行包内的 bin/codex。共享服务需要 codex-package.json 和配套组件，单独的可执行文件即使能输出版本也可能无法启动。CI 固定使用 agy 1.6.2，同一组本机套件也可验证 1.6.3。1.5.30 只支持单独验证受管 ACP。LAB_CLAUDE 和 LAB_OLD_CLAUDE 分别指向 2.1.355 与 2.1.198 的官方 Linux 可执行文件。GitHub Runner 由 [bootstrap.sh](../ci/bootstrap.sh) 下载校验。该脚本只为一次性 Runner 准备，在本地用临时目录设置 RUNNER_TEMP、GITHUB_PATH 和 GITHUB_ENV 后也可以执行，注意把生成的环境变量应用到后续步骤。
 
 ```bash
 python3 ci/admission.py --report /tmp/agent-bridge-result.json
@@ -86,7 +86,7 @@ RED01 至 RED03 通过真实 Claude 2.1.355 检查改方向时旧请求断开、
 
 INT01 至 INT03 覆盖真实 Codex 跨端指定轮次中断、旧轮次拒绝、授权、去重和保留草稿，ACP 夹具覆盖活动 marker 及撤回路径。单跑 `python3 tests/codex.py --interrupt`。
 
-AG01 对应协议和版本，AG02 检查新建、显式恢复和重复恢复返回 BUSY，AG03 模型目录及切换，AG04 忙时拒绝，AG05 取消，AG06 权限请求默认拒绝，AG07 关闭、重启与旧绑定，AG08 未授权拒绝。NET01 检查 Iroh 本机真实端点，PAIR、POL 检查设备授权与隔离，ENG 检查已有进程、草稿和断开，SEND 检查幂等及并发，MOD 检查模型语义，TOOL09 检查同一工具在两种真实 CLI 中调用一次并将正确结果送回模型侧。
+AG01 对应协议和版本。夹具对照初始化失败、未验证版本和创建请求后断线，验证 Windows 换行、编码标记和回执边界。AG02 检查新建、显式恢复和重复恢复返回 BUSY，AG03 模型目录及切换，AG04 忙时拒绝，AG05 取消，AG06 权限请求默认拒绝，AG07 关闭、重启与旧绑定，AG08 未授权拒绝。NET01 检查 Iroh 本机真实端点，PAIR、POL 检查设备授权与隔离，ENG 检查已有进程、草稿和断开，SEND 检查幂等及并发，MOD 检查模型语义，TOOL09 检查同一工具在两种真实 CLI 中调用一次并将正确结果送回模型侧。
 
 ### 复现和修改
 

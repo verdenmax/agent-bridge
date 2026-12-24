@@ -113,6 +113,7 @@ watch 校验 since 为 64 位十六进制串。运行实例对完整授权视图
 | rejected | CODEX_INVALID_RESPONSE、CODEX_TRUNCATED、CODEX_OVERSIZE、CODEX_NO_THREAD、CODEX_INVALID_THREAD | 启动响应格式、完整性、大小或线程信息不符合协议 |
 | rejected | CODEX_INIT_REFUSED、CODEX_THREAD_REFUSED、CODEX_AUTH_REQUIRED、CODEX_MODEL_UNAVAILABLE、WRITER_BUSY | 引擎明确拒绝初始化、打开会话、身份、模型或写入 |
 | rejected | CODEX_MODELS_TIMEOUT、CODEX_MODELS_FAILED、BAD_MODEL | 模型目录读取超时、没有有效目录、所选模型不在目录内 |
+| rejected | AGY_INIT_TIMEOUT、AGY_INIT_FAILED、AGY_INVALID_RESPONSE、AGY_UNSUPPORTED_PROTOCOL、AGY_UNSUPPORTED_VERSION | Antigravity 初始化超时、通信失败、无效响应、协议或程序版本不兼容。此阶段尚未请求会话 |
 | unknown | DISPATCH_RESTARTED、TIMEOUT、DISCONNECTED、INVALID_RESPONSE、VERIFY_BRANCH、PEER_UNCONFIRMED | 重启、等待超时、断连、回执无效、分支或协作消息尚未确认。保留原 ID 核对 |
 
 同设备同 ID 同意图返回旧结果。目标、文本、模型或轮次变化会返回 ID_CONFLICT。未知结果并不禁止用户显式发起其他命令。没有跨设备的全局顺序承诺。命令摘要保留在本机 SQLite，当前没有自动过期清理。

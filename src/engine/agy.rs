@@ -3,12 +3,16 @@
 use super::*;
 use std::{process::Stdio, sync::Arc};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    io::{AsyncWriteExt, BufReader},
     process::{Child, ChildStdin, ChildStdout, Command},
     sync::{Mutex, mpsc, oneshot},
     time::{Duration, timeout},
 };
 use uuid::Uuid;
+
+pub(super) fn shared_version(version: &str) -> bool {
+    matches!(version, "1.6.2" | "1.6.3")
+}
 
 struct Pipe {
     input: ChildStdin,
@@ -23,20 +27,16 @@ async fn put(w: &mut ChildStdin, v: Value) -> Result<()> {
     Ok(())
 }
 impl Pipe {
-    // Keep partial bytes across select! cancellation when a UI action arrives mid-frame.
     async fn read(&mut self) -> Result<Value> {
-        const CAP: usize = 8 << 20;
-        let n = (&mut self.out)
-            .take((CAP + 1 - self.frame.len()) as u64)
-            .read_until(b'\n', &mut self.frame)
-            .await?;
-        ensure!(
-            n > 0 && self.frame.len() <= CAP && self.frame.last() == Some(&b'\n'),
-            "BAD_ACP_FRAME"
-        );
-        let v = serde_json::from_slice(&self.frame)?;
-        self.frame.clear();
-        Ok(v)
+        read_frame(&mut self.out, &mut self.frame, 8 << 20)
+            .await
+            .map_err(|err| {
+                if err.to_string() == "ENGINE_INVALID_JSON" {
+                    anyhow::anyhow!("BAD_ACP")
+                } else {
+                    anyhow::anyhow!("BAD_ACP_FRAME")
+                }
+            })
     }
     async fn start(cfg: &Config) -> Result<(Self, Value)> {
         let mut child = Command::new(cfg.program("antigravity").await?)
@@ -58,8 +58,18 @@ impl Pipe {
             n: 0,
             frame: vec![],
         };
-        let v=p.rpc("initialize",json!({"protocolVersion":1,"clientCapabilities":{},"clientInfo":{"name":"agent-bridge","version":"0.1"}})).await?;
-        ensure!(v["protocolVersion"] == 1, "UNSUPPORTED_PROTOCOL");
+        // No session/new, resume or prompt has been sent yet. Later errors
+        // keep the normal uncertain-delivery rules.
+        let params = json!({"protocolVersion":1,"clientCapabilities":{},"clientInfo":{"name":"agent-bridge","version":"0.1"}});
+        let v = timeout(Duration::from_secs(8), p.rpc("initialize", params))
+            .await
+            .context("AGY_INIT_TIMEOUT")?
+            .map_err(|err| match err.to_string().as_str() {
+                "AUTH_REQUIRED" | "NATIVE_REJECTED" => err,
+                "BAD_ACP" => anyhow::anyhow!("AGY_INVALID_RESPONSE"),
+                _ => anyhow::anyhow!("AGY_INIT_FAILED"),
+            })?;
+        ensure!(v["protocolVersion"] == 1, "AGY_UNSUPPORTED_PROTOCOL");
         Ok((p, v))
     }
     async fn request(&mut self, method: &str, params: Value) -> Result<u64> {
@@ -78,6 +88,9 @@ impl Pipe {
             if v.get("method").is_some() {
                 self.reject(&v).await?;
                 continue;
+            }
+            if method == "initialize" {
+                ensure!(v["id"] == id, "BAD_ACP");
             }
             if v["id"] == id {
                 if v.get("error").is_some() {
@@ -193,12 +206,10 @@ impl Managed {
         decisions: decision::Decisions,
     ) -> Result<Self> {
         let (mut p, init) = Pipe::start(cfg).await?;
+        let version = init["agentInfo"]["version"].as_str().unwrap_or_default();
         ensure!(
-            matches!(
-                init["agentInfo"]["version"].as_str(),
-                Some("1.5.30" | "1.6.2")
-            ),
-            "UNSUPPORTED_VERSION"
+            version == "1.5.30" || shared_version(version),
+            "AGY_UNSUPPORTED_VERSION"
         );
         let mut params = json!({"cwd":cfg.project,"mcpServers":[]});
         let method = if let Some(id) = &resume {
