@@ -312,15 +312,20 @@ function draw(view){
     else if(at<0){resetPages();pages.cursor=view.before;}
   }
   pages.tail=events;pageControl();
-  const out=messageNodes(events,view);
+  const latest=events.findLast(e=>e.followup||e.role==="user"||e.role==="peer");
+  const q=latest?.followup;
+  const prompt=q&&current.state!=="history"&&!view.pending?.length&&!view.waiting_on&&catalog?.write!==false&&
+    !deferredQuestions.has(json([current.session,q.id]))?q:null;
+  const out=messageNodes(events,{...view,prompt});
   if(!events.length&&!snapshot?.active_turn&&view.before==null&&!pages.loaded)out.push(el("p",current.state==="history"?"没有可显示的消息":"想让 "+names[current.engine]+" 做什么？","center welcomePrompt"));
-  $("messages").replaceChildren(...out);syncOutgoing(events);header();decisions(view.pending||[]);
+  $("messages").replaceChildren(...out);syncOutgoing(events);header();decisions(view.pending||[],prompt,view.waiting_on);
   if(bottom)end();
   else $("latest").hidden=false;
   pages.top=$("scroll").scrollTop;
 }
 function messageNodes(events,view,thread=current,container=$("messages")){
   const out=[];
+  const replies=new Map(Array.from(container.querySelectorAll(".replyCard"),node=>[node.dataset.request,node]));
   const expanded=new Set(Array.from(container.querySelectorAll("details[open]"),d=>d.dataset.id));
   const settled=new Set(Array.from(container.querySelectorAll(".steps"),d=>d.dataset.id));
   const notes=new Map(Array.from(container.querySelectorAll(".note"),n=>[n.dataset.key,n.open]));
@@ -330,6 +335,7 @@ function messageNodes(events,view,thread=current,container=$("messages")){
   }
   for(let i=0;i<events.length;i++) {
     const e=events[i];
+    if(view.prompt && e.followup===view.prompt)continue;
     if(activity(e)){
       const group=[e];
       let turn=e.turn;
@@ -349,17 +355,19 @@ function messageNodes(events,view,thread=current,container=$("messages")){
       note.open=notes.get(note.dataset.key)??(e.role!=="summary");
       note.append(el("summary",({system:"系统提示",summary:"思考摘要",plan:"执行计划"})[e.role]),el("pre",e.text));out.push(note);continue;
     }
-    out.push(messageRow(e,thread));
+    out.push(messageRow(e,thread,null,replies));
   }
   return out;
 }
-function messageRow(e,thread,status){
+function messageRow(e,thread,status,replies){
   const agent=e.role==="assistant",row=el("section",null,agent?"msg":"msg me");
   if(agent)row.append(badge(thread.engine));
   const wrap=el("div",null,"copy");
   const label=agent?names[thread.engine]:e.role==="peer"?"协作消息":"我";
   const bubble=el("div",null,"bubble");
-  if(agent)renderResponse(bubble,e.text||"");
+  if(agent&&e.followup&&thread===current&&catalog?.write!==false){
+    bubble.append(replies.get(json([thread.session,e.followup.id]))||followupCard(e.followup,thread));
+  }else if(agent)renderResponse(bubble,e.text||"");
   else bubble.textContent=e.text||"";
   if(e.truncated)bubble.append(el("small"," … 已截断"));
   row.setAttribute("aria-label",label);

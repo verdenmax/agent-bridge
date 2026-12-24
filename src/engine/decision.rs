@@ -119,11 +119,37 @@ fn questions(v: &Value) -> &Value {
         &v["params"]["questions"]
     }
 }
+// Legacy approval frames identify the thread by conversationId. No other
+// request can use the legacy key to bypass a missing or foreign threadId.
+pub(super) fn same_thread(v: &Value, thread: &str) -> bool {
+    if thread.is_empty() {
+        return false;
+    }
+    let p = &v["params"];
+    if matches!(
+        v["method"].as_str(),
+        Some("applyPatchApproval" | "execCommandApproval")
+    ) {
+        p["conversationId"] == thread && (p["threadId"].is_null() || p["threadId"] == thread)
+    } else {
+        p["threadId"] == thread
+    }
+}
+pub(super) fn unavailable() -> Value {
+    received(text_event(
+        "system",
+        "引擎请求了不支持或需保密的交互，Bridge 未授权。请在原客户端检查。",
+    ))
+}
 fn prompt(v: &Value) -> Option<Value> {
+    if forms::is_form(v) {
+        return forms::prompt(v);
+    }
     let p = &v["params"];
     let mut info = if claude(v) {
         let r = &v["request"];
-        if r["subtype"] != "can_use_tool" {
+        if r["subtype"] != "can_use_tool" || !r["tool_name"].is_string() || !r["input"].is_object()
+        {
             return None;
         }
         json!({"title":r["tool_name"],"arguments":r["input"],"reason":r["description"]})
@@ -139,6 +165,18 @@ fn prompt(v: &Value) -> Option<Value> {
                 }
                 json!({"title":p["toolCall"]["title"],"arguments":p["toolCall"]["rawInput"]})
             }
+            "execCommandApproval" => {
+                if !p["command"].is_array() {
+                    return None;
+                }
+                json!({"title":"执行命令","arguments":p["command"],"cwd":p["cwd"],"reason":p["reason"]})
+            }
+            "applyPatchApproval" => {
+                if !p["fileChanges"].is_object() {
+                    return None;
+                }
+                json!({"title":"修改文件","arguments":p["fileChanges"],"root":p["grantRoot"],"reason":p["reason"]})
+            }
             "item/commandExecution/requestApproval" => {
                 if !p["command"].is_string() && !p["networkApprovalContext"].is_object() {
                     return None;
@@ -148,7 +186,13 @@ fn prompt(v: &Value) -> Option<Value> {
                 {
                     return None;
                 }
-                json!({"title":"执行命令","arguments":p["command"],"cwd":p["cwd"],"reason":p["reason"],"network":p["networkApprovalContext"]})
+                let title = match p["kind"].as_str() {
+                    Some("writeStdin") => "向终端写入内容",
+                    Some("humanCommand") => "需要人工确认命令",
+                    _ if p["networkApprovalContext"].is_object() => "访问网络",
+                    _ => "执行命令",
+                };
+                json!({"title":title,"arguments":p["command"],"cwd":p["cwd"],"reason":p["reason"],"network":p["networkApprovalContext"],"permissions":p["additionalPermissions"]})
             }
             "item/fileChange/requestApproval" => {
                 json!({"title":"修改文件","reason":p["reason"],"root":p["grantRoot"],"item":p["itemId"]})
@@ -157,7 +201,7 @@ fn prompt(v: &Value) -> Option<Value> {
                 if !p["permissions"].is_object() {
                     return None;
                 }
-                json!({"title":"本轮额外权限","reason":p["reason"],"arguments":p["permissions"]})
+                json!({"title":"本轮额外权限","reason":p["reason"],"arguments":p["permissions"],"cwd":p["cwd"]})
             }
             "item/tool/requestUserInput" => json!({"title":"需要你补充信息"}),
             _ => return None,
@@ -178,6 +222,24 @@ fn prompt(v: &Value) -> Option<Value> {
         {
             return None;
         }
+        let mut ids = std::collections::HashSet::new();
+        for q in qs {
+            let id = if claude(v) {
+                q["question"].as_str()?
+            } else {
+                q["id"].as_str()?
+            };
+            if id.is_empty()
+                || !ids.insert(id)
+                || (!q["options"].is_null()
+                    && q["options"]
+                        .as_array()?
+                        .iter()
+                        .any(|o| !o["label"].is_string()))
+            {
+                return None;
+            }
+        }
         info["kind"] = json!("question");
         info["questions"] = json!(qs);
     } else {
@@ -193,6 +255,15 @@ fn answer(frame: &Value, decision: &str, answers: &[String]) -> Result<Value> {
         decline || ((decision == "answer" && question) || (accept && !question)),
         "BAD_DECISION"
     );
+    let id = native_id(frame);
+    if forms::is_form(frame) {
+        let result = forms::result(frame, decline, answers)?;
+        return Ok(if claude(frame) {
+            json!({"type":"control_response","response":{"subtype":"success","request_id":id,"response":result}})
+        } else {
+            json!({"id":id,"result":result})
+        });
+    }
     let mut map = serde_json::Map::new();
     if !decline && question {
         let qs = questions(frame).as_array().context("BAD_DECISION")?;
@@ -216,7 +287,6 @@ fn answer(frame: &Value, decision: &str, answers: &[String]) -> Result<Value> {
     } else {
         ensure!(answers.is_empty(), "BAD_DECISION")
     }
-    let id = native_id(frame);
     if claude(frame) {
         let mut input = frame["request"]["input"].clone();
         if question {
@@ -233,21 +303,27 @@ fn answer(frame: &Value, decision: &str, answers: &[String]) -> Result<Value> {
     }
     let p = &frame["params"];
     let result = match frame["method"].as_str() {
+        Some("applyPatchApproval" | "execCommandApproval") => {
+            if accept {
+                json!({"decision":"approved"})
+            } else {
+                json!({"decision":{"denied":{"rejection":"Denied by owner"}}})
+            }
+        }
         Some("item/tool/requestUserInput") => json!({"answers":map}),
         Some("item/permissions/requestApproval") => {
             json!({"permissions":if accept {p["permissions"].clone()}else{json!({})},"scope":"turn"})
         }
         Some("session/request_permission") => {
-            let outcome = if accept {
-                let item = p["options"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .find(|o| o["kind"] == "allow_once")
-                    .context("BAD_DECISION")?;
-                json!({"outcome":"selected","optionId":item["optionId"]})
-            } else {
-                json!({"outcome":"cancelled"})
+            let kind = if accept { "allow_once" } else { "reject_once" };
+            let choice = p["options"].as_array().and_then(|opts| {
+                opts.iter()
+                    .find(|o| o["kind"] == kind && o["optionId"].is_string())
+            });
+            let outcome = match choice {
+                Some(item) => json!({"outcome":"selected","optionId":item["optionId"]}),
+                None if decline => json!({"outcome":"cancelled"}),
+                None => bail!("BAD_DECISION"),
             };
             return Ok(json!({"jsonrpc":"2.0","id":id,"result":{"outcome":outcome}}));
         }

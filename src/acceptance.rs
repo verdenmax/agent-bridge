@@ -451,6 +451,140 @@ async fn decisions_once_cancel_deny_and_secrets() {
 }
 
 #[tokio::test]
+async fn native_interactions_round_trip() {
+    use crate::engine::decision::Decisions;
+    let schema = json!({"type":"object","required":["enabled","count","items"],"properties":{
+        "enabled":{"type":"boolean"},"count":{"type":"integer","minimum":1,"maximum":3},
+        "items":{"type":"array","items":{"type":"string","enum":["a","b"]}}
+    }});
+    let form = json!({"action":"accept","content":{"enabled":true,"count":2,"items":["a"]}});
+    let hub = Decisions::default();
+    let (channel, mut replies) = hub.channel("s");
+    for (request, decision, values, expected) in [
+        (
+            json!({"id":"n","method":"item/commandExecution/requestApproval","params":{"networkApprovalContext":{"host":"example.test"}}}),
+            "deny",
+            json!([]),
+            json!({"decision":"decline"}),
+        ),
+        (
+            json!({"id":"n","method":"item/commandExecution/requestApproval","params":{"kind":"writeStdin","command":"echo ok"}}),
+            "approve",
+            json!([]),
+            json!({"decision":"accept"}),
+        ),
+        (
+            json!({"id":"n","method":"item/fileChange/requestApproval","params":{"itemId":"f"}}),
+            "approve",
+            json!([]),
+            json!({"decision":"accept"}),
+        ),
+        (
+            json!({"id":"n","method":"item/permissions/requestApproval","params":{"permissions":{"network":{"enabled":true}}}}),
+            "approve",
+            json!([]),
+            json!({"permissions":{"network":{"enabled":true}},"scope":"turn"}),
+        ),
+        (
+            json!({"id":"n","method":"item/permissions/requestApproval","params":{"permissions":{"network":{"enabled":true}}}}),
+            "deny",
+            json!([]),
+            json!({"permissions":{},"scope":"turn"}),
+        ),
+        (
+            json!({"id":"n","method":"execCommandApproval","params":{"command":["echo","ok"]}}),
+            "approve",
+            json!([]),
+            json!({"decision":"approved"}),
+        ),
+        (
+            json!({"id":"n","method":"applyPatchApproval","params":{"fileChanges":{"file":{}}}}),
+            "deny",
+            json!([]),
+            json!({"decision":{"denied":{"rejection":"Denied by owner"}}}),
+        ),
+        (
+            json!({"id":"n","method":"item/tool/requestUserInput","params":{"questions":[{"id":"scope","question":"Choose"}]}}),
+            "answer",
+            json!(["Project"]),
+            json!({"answers":{"scope":{"answers":["Project"]}}}),
+        ),
+        (
+            json!({"id":"n","method":"mcpServer/elicitation/request","params":{"mode":"form","serverName":"lab","message":"Choose","requestedSchema":schema}}),
+            "answer",
+            json!(["2", "true", "[\"a\"]"]),
+            form.clone(),
+        ),
+        (
+            json!({"type":"control_request","request_id":"n","request":{"subtype":"elicitation","mcp_server_name":"lab","message":"Choose","requested_schema":schema}}),
+            "answer",
+            json!(["2", "true", "[\"a\"]"]),
+            form,
+        ),
+        (
+            json!({"type":"control_request","request_id":"n","request":{"subtype":"can_use_tool","tool_name":"ExitPlanMode","input":{"plan":"check"}}}),
+            "approve",
+            json!([]),
+            json!({"behavior":"allow","updatedInput":{"plan":"check"}}),
+        ),
+        (
+            json!({"type":"control_request","request_id":"n","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"Pick","multiSelect":true}]}}}),
+            "answer",
+            json!(["A, B"]),
+            json!({"behavior":"allow","updatedInput":{"questions":[{"question":"Pick","multiSelect":true}],"answers":{"Pick":"A, B"}}}),
+        ),
+        (
+            json!({"id":"n","method":"session/request_permission","params":{"options":[{"kind":"allow_once","optionId":"one"},{"kind":"reject_once","optionId":"no"}]}}),
+            "deny",
+            json!([]),
+            json!({"outcome":{"outcome":"selected","optionId":"no"}}),
+        ),
+    ] {
+        assert!(channel.offer(&request).await);
+        let posted = hub.list("s").await;
+        let key = &posted[0]["request"];
+        let op = |answers: Value| {
+            decode(
+                json!({"op":"resolve","session":"s","id":"one","request":key,
+            "decision":decision,"answers":answers}),
+            )
+            .unwrap()
+        };
+        if values.as_array().unwrap().len() == 3 {
+            assert!(hub.resolve(&op(json!(["5", "true", "[]"]))).await.is_err());
+            assert_eq!(hub.list("s").await, posted);
+        }
+        let op = op(values);
+        let accept = async {
+            let reply = replies.recv().await.unwrap();
+            let value = if request["type"] == "control_request" {
+                &reply.body["response"]["response"]
+            } else {
+                &reply.body["result"]
+            };
+            assert_eq!(value, &expected);
+            reply.ack.send(()).unwrap();
+        };
+        let (result, _) = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            tokio::join!(hub.resolve(&op), accept)
+        })
+        .await
+        .unwrap();
+        assert!(result.is_ok() && hub.list("s").await.is_empty());
+    }
+    for unsupported in [
+        json!({"id":"n","method":"session/request_permission","params":{"options":[{"kind":"allow_always","optionId":"always"}]}}),
+        json!({"id":"n","method":"mcpServer/elicitation/request","params":{"mode":"url","url":"https://example.test"}}),
+        json!({"id":"n","method":"mcpServer/elicitation/request","params":{"mode":"form","message":"Login","serverName":"lab","requestedSchema":{"type":"object","properties":{"password":{"type":"string"}}}}}),
+        json!({"id":"n","method":"account/chatgptAuthTokens/refresh"}),
+        json!({"id":"n","method":"attestation/generate"}),
+        json!({"id":"n","method":"item/tool/call"}),
+    ] {
+        assert!(!channel.offer(&unsupported).await);
+    }
+}
+
+#[tokio::test]
 async fn stream_sends_only_new_bytes_and_recovers_without_the_old_cursor() {
     let feed = crate::engine::live::Feed::default();
     let delta = |kind: &str, text: &str| feed.ingest(kind, &json!({"itemId":"step","delta":text}));

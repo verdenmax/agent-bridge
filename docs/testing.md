@@ -58,21 +58,25 @@ TASK02 用同一空任务模拟 Codex 提前退出、返回无效或截断数据
 
 | 套件 | 检查点 | 证据来源 |
 |---|---:|---|
-| rust | 26 | 真实解析器、授权、SQLite、命令竞态、进程身份、视图、工具关联 |
+| rust | 27 | 真实解析器、授权、SQLite、命令竞态、进程身份、视图、工具关联 |
 | host | 32 | 生产二进制、真实本机 Iroh 两端、ACP 子进程夹具、重启和伪造字段拒绝 |
 | agy-shared | 3 | 真 CLI 空目录、无服务器及认证拒绝。正向参数与交互终端使用替身 |
 | agy | 2 | 真 agy ACP 握手、无凭据时创建会话被拒 |
-| codex、codex-tool、codex-interrupt | 23 | 原版交互终端、真实共享服务、模拟 Responses、回显 MCP |
-| codex-updated、codex-updated-tool、codex-updated-interrupt | 23 | 旧 CLI 连接已独立更新的共享服务，复用全部 Codex 断言 |
-| codex-180、codex-180-tool、codex-180-interrupt | 23 | 同一组终端与交互断言，校验实际共享服务为 0.180.0 |
+| codex、codex-tool、codex-interrupt | 24 | 原版交互终端、真实共享服务、模拟 Responses、回显 MCP |
+| codex-updated、codex-updated-tool、codex-updated-interrupt | 24 | 旧 CLI 连接已独立更新的共享服务，复用全部 Codex 断言 |
+| codex-180、codex-180-tool、codex-180-interrupt | 24 | 同一组终端与交互断言，校验实际共享服务为 0.180.0 |
 | claude、claude-tool、claude-refuse、claude-legacy、claude-redirect、claude-native | 20 | 原版终端、真实收件箱、模拟 Messages、回显 MCP、拒收和旧版 |
 | claude-sdk | 2 | 真实 SDK 恢复历史、两个进程独立切模型与中断、原草稿保留 |
 | claude-background、claude-migrate | 6 | 后台会话与两个真实 attach 终端、原生迁移、Iroh 写入及隔离 |
 | clients | 12 | 真实手机通信库和主机、二维码、回环 UDP 转发与直连协调、越权、撤权与活动订阅 |
-| screens | 23 | Chromium 双视窗、确认、发言和工具、切模型、重新连接、中断与撤权 |
+| screens | 24 | Chromium 双视窗、确认、发言和工具、切模型、重新连接、中断与撤权 |
 | phone-cli | 1 | 真实 Claude 前台、独立手机端密钥、扫码、协作收件、断开与原有草稿 |
 | relay | 5 | [独立中继](components/relay.md)的兑换、时间与流量边界、实时隔离及双机手机扫码 |
-| 合计 | 201 | 另外检查 Rust 格式与 Clippy、JavaScript 语法和文档完整性 |
+| 合计 | 206 | 另外检查 Rust 格式与 Clippy、JavaScript 语法和文档完整性 |
+
+DEC06/codex 在三个版本组合里用合成模型目录启用异步提问。真实受管 CLI 发出三个选项，远端读取并发送普通回复，关闭受管连接后再次从日志核对。共享服务版本只改变原终端，不改变受管 CLI 版本。Windows 原生包也用相同的 async_question 在独立用户目录中检验读写和历史。UI25 在两个视口复核输入草稿、历史卡片、文字不能伪造请求。原生 WebView 共用的菜单测试也覆盖请求并存、选择、清除与仅原终端可处理的提示。
+
+native_interactions_round_trip 对照三引擎原生请求与回包，涵盖权限、阻塞式提问、可选项、表单、取消及拒绝。需要原生回执的交互继续由 DEC01 至 DEC05、Claude 与 ACP 测试覆盖。合成帧可验证协议转换，无法替代第三方服务和真实设备的验证。
 
 PAGE01/codex 在同一轮内跨越多批条目，首屏和翻页之间追加新消息，在旧页模拟超过单帧上限的响应，验证缩小批次后不重发消息，检查顺序、时间、锚点和本地回退不丢行、不重叠。eng_instance_identity 也检查 Claude 失效套接字，ACP 主机准入区分切换模型时断线和发出请求后没有回执。
 

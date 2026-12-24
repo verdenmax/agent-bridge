@@ -4,6 +4,8 @@
 
 [Android 和 iOS 构建](../../mobile/README.md) · [Android 外壳](../../mobile/android/src/MainActivity.java) · [iOS 外壳](../../mobile/ios/AgentBridge.swift) · [手机与真实 CLI 准入](../../tests/phone_cli.py) · [Android 安装后同会话测试](../../tests/android_ui.py)
 
+会话消息里的 followup 使用和阻塞式问题相同的选项控件。进行中的最近一条提问可以在输入框上方作答，稍后回复后保留消息卡片。选择填入草稿不会提交、不会替换已有草稿，切换设备后不转发。pending 只展示持有原请求的决定，优先于非阻塞问题。只有等待状态时提示在原终端处理，可从该处主动订阅。
+
 ## 谁保管身份
 
 [手机通信库](../../mobile/core/src/lib.rs) 从原生外壳取得 32 字节设备密钥，在 Rust 内创建 Iroh Endpoint。安卓 JNI 和 iOS C 接口调用相同的 process。网页只获得异步操作结果。Linux 测试以 C 接口运行同一份库，用不同于主机的临时身份通过 Iroh 连接。测试端不直接操作数据库。

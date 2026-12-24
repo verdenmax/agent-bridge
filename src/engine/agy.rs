@@ -456,7 +456,10 @@ async fn drive(
                     if v["method"]=="session/update" && v["params"]["sessionId"]==id {
                         view.lock().await.update(&v["params"]["update"]);
                     }
-                    if prompt.is_some() && v["method"]=="session/request_permission" && v["params"]["sessionId"]==id && requests.offer(&v).await{continue}
+                    if prompt.is_some() && v["method"]=="session/request_permission" && v["params"]["sessionId"]==id {
+                        if requests.offer(&v).await{continue}
+                        view.lock().await.events.append(decision::unavailable());
+                    }
                     p.reject(&v).await?;
                 }else if prompt.is_some() && v["id"].as_u64()==prompt{
                     requests.clear(None).await;prompt=None;

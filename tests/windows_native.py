@@ -10,7 +10,7 @@ import uuid
 
 from aiohttp import ClientSession, web
 from bridge import BIN, Bridge
-from codex import BASE, MockModel, branch_while_active
+from codex import BASE, MockModel, async_question, branch_while_active
 
 
 async def exercise(root, model, port):
@@ -165,6 +165,8 @@ trust_level = "trusted"
         async def call(*args):
             return await b.call(*args,**remote)
         await branch_while_active(b,model,key,call)
+        await async_question(b,env,model,call)
+        print("PASS DEC06/codex Windows native",flush=True)
         await b.call("revoke",peer)
         print("PASS FORK01/codex Windows native",flush=True)
 

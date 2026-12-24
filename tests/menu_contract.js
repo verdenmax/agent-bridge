@@ -29,8 +29,25 @@
       }
       pickers.close();
     }
+    // The production question renderer runs in both native WebViews too.
+    const question={request:"test-one",kind:"question",title:"Choose",questions:[
+      {question:"Select scopes",multiSelect:true,options:[{label:"A"},{label:"B"}]}]};
+    decisions([question]);
+    const box=$("decisions"),choices=box.querySelectorAll(".choice");
+    choices[0].click();choices[1].click();
+    decisions([question,{request:"test-two",kind:"approval",title:"Check command"}]);
+    if(box.querySelector("input").value!=="A, B"||!box.textContent.includes("允许本次")||
+      !box.textContent.includes("拒绝"))throw Error("parallel decisions");
+    decisions([]);
+    if(!box.hidden||box.children.length)throw Error("stale decision");
+    decisions([],null,"approval");
+    if(!box.querySelector(".terminalWait")||box.querySelector(".primary"))throw Error("invented approval");
+    decisions([],{id:"test-async",questions:[{question:"Pick one",options:[{label:"A"},{label:"B"},{label:"C"}]}]});
+    if(box.querySelectorAll(".choice").length!==3||!box.textContent.includes("填入回复")||
+      box.textContent.includes("允许本次"))throw Error("async question routing");
     return true;
   } finally {
+    decisions([]);
     pickers.close();
     [current, snapshot, catalog, online, trigger.hidden, trigger.disabled, shell.hidden] = before;
   }

@@ -48,6 +48,22 @@ Codex 通过 thread/fork 立即取得新 ID。父会话可以继续执行，已�
 
 Windows 本地盘符路径可能带有扩展前缀。新建任务、文件预览和项目授权与原生记录使用同一种盘符表示，再比较项目范围。目录规范化与文件访问检查仍然生效。
 
+## 交互如何回到原引擎
+
+| 来源 | 客户端展示 | 返回通道 |
+|---|---|---|
+| Codex 的异步助手消息 | 结构化选择卡，历史仍可填写 | 普通消息草稿，经用户确认后走 send 或 steer |
+| Codex 需要答复的用户问题 | 选项和文本框 | 按问题 ID 回答，跳过返回空答案 |
+| Codex 命令、网络、标准输入、文件修改和额外权限 | 展示操作、原因、路径或权限 | 当次同意或拒绝，额外权限最长为本轮 |
+| Codex 旧版命令和补丁审批 | 使用同一决策卡 | 检查 conversationId，使用旧版决定格式 |
+| Claude Code 的 can_use_tool | 普通工具及退出计划展示操作，AskUserQuestion 支持多选 | 由原控制请求返回，保留工具的其他输入 |
+| Codex 与 Claude 的 MCP 表单 | 校验文本、数字、布尔、枚举和枚举数组 | 由 [表单适配器](../../src/engine/forms.rs) 按原字段和类型组织答案 |
+| Antigravity ACP | 仅在提供单次授权时显示许可卡 | 选原生 allow_once 或 reject_once，缺少单次拒绝时取消 |
+
+需要审批权的操作由 [决策通道](../../src/engine/decision.rs) 持有。共享终端要事先主动订阅，退出、撤权或原端已决时丢弃过期请求。只取得日志、审批状态或异步问题的场景不提供批准按钮。Claude Peer Inbox 与独立图形客户端不保证把原有交互交给 Bridge。未开放的外部登录、凭据、证明、动态工具和长期许可不自动代答。受管通道遇到不支持的交互会提示用户。MCP 表单只接受日常非敏感字段，用户不应填写密钥或个人凭据。
+
+协议对照见 [Codex App Server](https://developers.openai.com/codex/app-server/)、[Claude Code 用户输入](https://code.claude.com/docs/en/agent-sdk/user-input) 与 [ACP 权限请求](https://agentclientprotocol.com/protocol/tool-calls)。升级时同时检查原生请求清单、消息内嵌字段和历史记录格式。
+
 ## 任务与配置
 
 桌面、手机和机主本地自动化共享 catalog、configure、create 和 send。机主与明确授权整机的设备共用默认设置。仅项目授权可保存本项目的覆盖值，未设置则继承电脑默认。未配置时选 Codex，空模型和空强度交给引擎。切换引擎会丢弃上一引擎的选择，换模型只保留新模型支持的强度。配置仅影响后续创建。目标目录缺少某个已保存的选项时应明确重选。Antigravity 从已握手的受管会话拿模型目录，未拿到目录时只允许原生默认。Claude 使用受支持的 CLI 别名，具体可用性受账户和版本影响。

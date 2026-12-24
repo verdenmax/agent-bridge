@@ -886,6 +886,9 @@ async function submit(op){
     const res=await rpc(op,args);
     if(r.generation!==cycle)return;
     record(r,res);
+    if(op==="steer"&&res.state==="rejected"&&res.detail==="STALE_TURN"){
+      r.message="原轮次已结束，未追加消息。草稿已保留，请核对最新回复后再发送。";
+    }
     if(res.state==="rejected"&&res.detail==="WRITER_BUSY"&&guard===version){markOccupied(r);return;}
     if(linked&&res.state==="rejected")r.message+=" · 草稿已保留";
     if(linked&&r.accepted){
@@ -1721,38 +1724,92 @@ function historyOptions(row,page){
     installModels(opts);
   }
 }
-function decisions(items){
-  const panel=$("decisions"),key=json(items.map(q=>q.request));
+// A blocking question belongs to its live request. A non-blocking question
+// only prepares a normal message. Never manufacture a decision from chat text.
+function questionFields(body,questions){
+  const answers=[];
+  for(const item of questions){
+    const input=el("input");
+    input.placeholder=item.optional?"可选":"输入回答";
+    input.maxLength=4096;input.setAttribute("aria-label",item.question);
+    body.append(el("p",item.question));
+    if(item.description)body.append(el("small",item.description));
+    const picked=new Set(),choices=[];
+    function sync(){for(const b of choices)b.setAttribute("aria-pressed",String(picked.has(b.dataset.value)));}
+    for(const opt of item.options||[]){
+      const value=opt.value??opt.label;
+      const choice=button(opt.label,"border choice",()=>{
+        if(!item.multiSelect)picked.clear();
+        if(picked.has(value))picked.delete(value);else picked.add(value);
+        input.value=item.array?json([...picked]):[...picked].join(", ");
+        sync();
+      });
+      choice.dataset.value=value;choices.push(choice);
+      choice.title=opt.description||"";body.append(choice);
+      if(opt.description)body.append(el("small",opt.description));
+    }
+    sync();input.oninput=()=>{picked.clear();sync();};
+    answers.push(input);body.append(input);
+  }
+  return answers;
+}
+function followupCard(q,thread,pinned=false){
+  const body=el("section",null,"decision replyCard");
+  body.dataset.request=json([thread.session,q.id]);
+  body.append(el("b","回复提问"));
+  const answers=questionFields(body,q.questions);
+  const status=el("small","选择或输入后填入草稿，确认发送才会回复。");
+  const bar=el("div",null,"row");
+  const defer=()=>{
+    deferredQuestions.add(body.dataset.request);
+    if(deferredQuestions.size>64)deferredQuestions.delete(deferredQuestions.values().next().value);
+    draw(snapshot);
+  };
+  if(pinned)bar.append(button("稍后回复","quiet",defer));
+  bar.append(button("填入回复","primary",()=>{
+    if(!body.isConnected||thread.session!==current?.session)return;
+    const box=$("text");
+    if(box.disabled){status.textContent="当前无法发送，请先检查会话状态和写入权限。";return;}
+    const chunks=answers.flatMap((input,i)=>input.value.trim()?["「"+q.questions[i].question+"」"+input.value.trim()]:[]);
+    if(!chunks.length){status.textContent="请先选择或输入回答。";return;}
+    const draft=[box.value,...chunks].filter(Boolean).join("\n");
+    if(new TextEncoder().encode(draft).length>32768){status.textContent="草稿过长，请先精简。";return;}
+    box.value=draft;
+    if(pinned)defer();
+    resize();box.focus();
+  }));
+  body.append(status,bar);
+  return body;
+}
+const deferredQuestions=new Set();
+function decisions(items,followup,waiting){
+  const notice=!items.length&&waiting&&({question:"回答问题",approval:"审批",both:"审批和回答问题"})[waiting];
+  const subscribe=notice&&has("observe");
+  const panel=$("decisions"),key=json([current?.session,items.map(q=>q.request),followup?.id,notice,subscribe]);
   if(key===decisionKey)return;
-  // Other prompts may arrive while an answer is awaiting confirmation.
   const existing=new Map(Array.from(panel.children,node=>[node.dataset.request,node]));
-  decisionKey=key;panel.hidden=!items.length;panel.replaceChildren();
+  decisionKey=key;panel.hidden=!items.length&&!followup&&!notice;panel.replaceChildren();
+  if(notice){
+    const body=el("section",null,"decision terminalWait");
+    body.append(el("b","原终端正在等待"+notice),el("p","当前连接没有收到可回答的请求。请在原终端处理。"));
+    if(subscribe)body.append(button("接收审批与提问","border",()=>commandMenu("observe")));
+    panel.append(body);
+  }
+  if(followup)panel.append(existing.get(json([current.session,followup.id]))||followupCard(followup,current,true));
   for(const q of items){
     if(existing.has(q.request)){panel.append(existing.get(q.request));continue;}
-    const session=current.session,body=el("section",null,"decision"),answers=[];
+    const session=current.session,body=el("section",null,"decision");
     body.dataset.request=q.request;
     body.append(el("b",q.title));
     const question=q.kind==="question";
+    const answers=question?questionFields(body,q.questions):[];
     if(question){
-      for(const item of q.questions){
-        const input=el("input");input.placeholder="输入回答";input.maxLength=4096;
-        body.append(el("p",item.question));
-        const picked=new Set();
-        for(const opt of item.options||[]){
-          const choice=button(opt.label,"border choice",()=>{
-            if(!item.multiSelect)picked.clear();
-            if(picked.has(opt.label))picked.delete(opt.label);else picked.add(opt.label);
-            input.value=[...picked].join(", ");input.focus();
-          });
-          choice.title=opt.description||"";body.append(choice);
-          if(opt.description)body.append(el("small",opt.description));
-        }
-        answers.push(input);body.append(input);
-      }
+      if(q.reason)body.prepend(el("p",q.reason));
     }else{
       if(q.reason)body.append(el("p",q.reason));
-      const details={...q};for(const k of ["request","kind","title","reason"])delete details[k];
-      body.append(el("pre",JSON.stringify(details,null,2)));
+      const details=Object.fromEntries(Object.entries(q).filter(([key,val])=>
+        !["request","kind","title","reason","questions"].includes(key)&&val!=null));
+      if(Object.keys(details).length)body.append(el("pre",JSON.stringify(details,null,2)));
       const related=q.item?snapshot?.events.find(e=>e.kind==="tool"&&e.id===q.item):null;
       if(related)body.append(toolCard(related,true));
     }

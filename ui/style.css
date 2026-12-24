@@ -581,3 +581,13 @@ body:not(.mobile) #modal.quotaPage::backdrop{background:transparent;backdrop-fil
 #dialogBody .wslNotice{margin:14px 0 8px}
 
 #footer #receipt.receiptIssue{color:var(--warning);font-size:13px;line-height:1.5}
+
+/* Questions and request-bound approvals share readable controls in both shells. */
+#decisions .decision,.bubble .replyCard{background:var(--bg);border-color:var(--line);color:var(--ink);text-align:left}
+.decision+.decision{margin-top:10px}
+.decision .choice{min-height:40px;white-space:normal;overflow-wrap:anywhere;text-align:left;max-width:100%;margin:3px 5px 3px 0}
+.decision .choice[aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--accent);color:var(--accent)}
+.decision .row{flex-wrap:wrap;justify-content:flex-end;gap:8px}
+.decision input{margin:6px 0;min-width:0}
+.decision p{white-space:pre-wrap;margin:8px 0}
+.decision pre,.decision input{color:var(--ink);background:var(--bg)}

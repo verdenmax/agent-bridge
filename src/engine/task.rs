@@ -760,6 +760,11 @@ impl Task {
                 match v["type"].as_str() {
                     Some("control_request") => {
                         if !requests.offer(&v).await {
+                            self.state
+                                .lock()
+                                .await
+                                .events
+                                .append(super::decision::unavailable());
                             put(w,json!({"type":"control_response","response":{"subtype":"error","request_id":v["request_id"],"error":"Unsupported request"}})).await?
                         }
                     }
@@ -841,7 +846,15 @@ impl Task {
             }
             let p = &v["params"];
             if v["id"].is_number() || v["id"].is_string() {
-                if thread.is_empty() || p["threadId"] != thread || !requests.offer(&v).await {
+                let bound = super::decision::same_thread(&v, &thread);
+                if !bound || !requests.offer(&v).await {
+                    if bound {
+                        self.state
+                            .lock()
+                            .await
+                            .events
+                            .append(super::decision::unavailable());
+                    }
                     put(w,json!({"id":v["id"],"error":{"code":-32601,"message":"Unsupported request"}})).await?;
                 }
                 continue;

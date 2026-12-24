@@ -438,7 +438,12 @@ async def codex_receipts(b, _link):
             assert await b.call(*args) == receipt and len(writes) == count
         print("PASS SEND13/codex")
         key = row["session"]
+        thread["status"]={"type":"active","activeFlags":["waitingOnUserInput","waitingOnApproval"]}
+        waiting=await b.call("history",key)
+        assert waiting["waiting_on"]=="both" and not waiting.get("pending")
+        thread["status"]={"type":"idle"}
         recent = await b.call("history",key)
+        assert not recent.get("waiting_on")
         assert len(recent["events"]) == 128 and recent["events"][-1]["timestamp"] == 1720000000000
         entries.insert(0,dict(turnId="old",item=dict(type="agentMessage",id="151",text="new")))
         # Only an older batch overflows. Retry a smaller read on the same cursor.

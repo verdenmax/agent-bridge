@@ -119,6 +119,12 @@ watch 校验 since 为 64 位十六进制串。运行实例对完整授权视图
 
 同设备同 ID 同意图返回旧结果。目标、文本、模型或轮次变化会返回 ID_CONFLICT。未知结果并不禁止用户显式发起其他命令。没有跨设备的全局顺序承诺。命令摘要保留在本机 SQLite，当前没有自动过期清理。
 
+## 交互输入
+
+history、watch 和 transcript 的事件可以包含 `followup.id` 和 `followup.questions`。每题提供 question 和 options，选项提供 label。该 ID 只定位原消息，不能交给 resolve。人和自动化客户端都通过原有会话写入能力回复，历史需先恢复。waiting_on 为 question、approval 或 both 时表示 Codex 报告等待。实际可回答的请求以 pending 为准。
+
+resolve 只接受当前设备有权处理的原始请求。MCP 表单按下发问题顺序传 answers。可选字段用空字符串留空，布尔字段用 true 或 false，数字用数字文本，多选数组用 JSON 字符串数组。拒绝时不传答案。提交无效不会消费请求。见[交互路径](components/tasks.md)。
+
 ## 展示与操作
 
 `actions` 是当前可显示动作。`claude_join` 只在本机列表标记后台候选项，加入时检查客户端版本和实时任务。普通前台返回 NOT_BACKGROUND，失效返回 STALE_BINDING。无对应网络 op。`send_peer` 使用 send 操作且不能指定 model。`send_with_model` 需要在 send 中带 model。`models` 仅表示可以读取目录。`steer` 和 `interrupt` 使用 history.active_turn。后者仅表示停止本轮，不关闭进程。Codex 请求受理后核对 last_turn.id 与 last_turn.status=interrupted。ACP 提交后看 stop_reason。较新的轮次可能覆盖最新状态，不能把后续轮次的结束当作旧轮次的证据。最终决定以派发时权限和目标状态为准。
