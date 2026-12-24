@@ -502,6 +502,19 @@ async def exercise(env, model, project, master, screen, tui):
     passed("ENG01/codex ENG02/codex ENG03/codex CX01 CX02 MOD02 MOD03 SEND01/codex SEND02/codex")
 
 
+def check_request_coverage(path):
+    # Newly introduced server requests need an explicit forwarding or refusal
+    # decision in native_interactions_round_trip, even when old flows still pass.
+    methods = {method for entry in json.loads(path.read_text())["oneOf"]
+               for method in entry["properties"]["method"]["enum"]}
+    interactive = {"item/commandExecution/requestApproval", "item/fileChange/requestApproval",
+                   "item/tool/requestUserInput", "item/permissions/requestApproval",
+                   "mcpServer/elicitation/request", "applyPatchApproval", "execCommandApproval"}
+    local_only = {"item/tool/call", "account/chatgptAuthTokens/refresh", "attestation/generate"}
+    changed = methods ^ (interactive | local_only)
+    check(not changed, f"Review Codex request coverage and native decision tests: {sorted(changed)}")
+
+
 async def async_question(b,env,model,remote):
     # Ask the actual CLI to emit a non-blocking question. No account catalog,
     # recorded prompts or private models are needed for the capability flag.
@@ -717,6 +730,13 @@ required = true
 
     loop.add_reader(master, read_screen)
     try:
+        if not TOOL and not INTERRUPT:
+            schema = root / "protocol"
+            generate = await spawn("app-server", "generate-json-schema", "--out", str(schema),
+                                   binary=os.environ[SERVER_ENV[SERVER]] if SERVER else exe)
+            _, stderr = await asyncio.wait_for(generate.communicate(), 15)
+            check(generate.returncode == 0, f"Cannot inspect Codex requests {stderr!r}")
+            check_request_coverage(schema / "ServerRequest.json")
         if SERVER:
             starter = await spawn("app-server", "daemon", "start",
                                   binary=os.environ[SERVER_ENV[SERVER]])
