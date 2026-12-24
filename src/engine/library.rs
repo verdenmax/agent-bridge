@@ -48,7 +48,7 @@ impl Entry {
             "thread_ref": binding("ref", self.engine, &self.native), "title": self.title,
             "desktop_running": self.desktop_running(), "subagent": self.subagent,
             "updated": self.stamp, "state": "history", "actions": ["transcript"],
-            "can_fork": (self.engine == "codex" || !self.desktop_running()) && (machine || local) && can_resume,
+            "can_fork": writable && (self.engine == "codex" || !self.desktop_running()) && (machine || local) && can_resume,
             "can_resume": can_resume, "same_project": local, "pinned": pinned,
             "can_pin": writable && !self.subagent && (machine || local)
         })
@@ -531,7 +531,7 @@ impl Library {
         let source = self
             .matching(cfg, Some("STALE_BINDING"), |e| match source_ref {
                 Some(reference) => {
-                    e.engine == "codex" && binding("ref", e.engine, &e.native) == reference
+                    e.engine == engine && binding("ref", e.engine, &e.native) == reference
                 }
                 None => e.key == key,
             })

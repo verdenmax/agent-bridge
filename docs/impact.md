@@ -37,7 +37,7 @@
 | `src/engine/task.rs` | `src/host.rs` `src/store.rs` `src/engine/codex.rs` `src/engine/claude.rs` `src/engine/decision.rs` `ui/app.js` | 默认设置、切换、受管轮次、重用原生 ID | TASK01/codex TASK01/claude TASK02 TASK03/codex UI06 RES01/claude RES01/codex RES02/codex RES02/claude |
 | `src/engine/decision.rs` | `src/engine/task.rs` `src/engine/codex.rs` `src/engine/agy.rs` `src/host.rs` `src/store.rs` `ui/app.js` | 请求归属、原生回复和并发撤销 | DEC01 DEC02 DEC03/codex DEC04/codex UI07 acceptance::decisions_once_cancel_deny_and_secrets LIB03 |
 | `src/engine/library.rs` | `src/host.rs` `src/engine/codex.rs` `src/engine/claude.rs` `src/wire.rs` `ui/app.js` | 账户记录、分页、文件身份、延迟恢复、会话设置与分支 | LIB01 LIB02 TOOL10 POL06 LIB03 RES01/codex RES01/claude UI15 RES02/codex RES02/claude |
-| `src/engine/agy.rs` | `src/host.rs` `src/wire.rs` `tests/acp_stub.py` `tests/desktop.py` `ci/bootstrap.sh` | 子进程生命周期、异步回包、权限请求、模型配置和取消 | INT01/antigravity INT02/antigravity AG01 AG02 AG03 AG04 AG05 AG06 AG07 AG08 LIB03 |
+| `src/engine/agy.rs` | `src/host.rs` `src/wire.rs` `tests/acp_stub.py` `tests/desktop.py` `ci/bootstrap.sh` | 子进程生命周期、分支身份、异步回包、权限请求、模型配置和取消 | FORK01/antigravity INT01/antigravity INT02/antigravity AG01 AG02 AG03 AG04 AG05 AG06 AG07 AG08 LIB03 |
 | `src/engine/shared.rs` | `src/main.rs` `src/engine/mod.rs` `src/acceptance.rs` `tests/shared.py` `ci/bootstrap.sh` | 账户目录与项目隔离、活动状态误判、共享终端启动参数和旧版兼容 | AG09 AG10 AG11 acceptance::shared_strict_active_inventory |
 | `src/acceptance.rs` | `ci/cases.txt` `ci/admission.py` `ci/check_docs.py` `.github/workflows/admission.yml` | 测试被忽略、换名、删掉或错误复用时要阻断 | acceptance::send_concurrent_duplicates_have_one_winner |
 

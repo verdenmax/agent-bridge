@@ -57,20 +57,20 @@ TASK02 用同一空任务模拟 Codex 提前退出、返回无效或截断数据
 | 套件 | 检查点 | 证据来源 |
 |---|---:|---|
 | rust | 26 | 真实解析器、授权、SQLite、命令竞态、进程身份、视图、工具关联 |
-| host | 31 | 生产二进制、真实本机 Iroh 两端、ACP 子进程夹具、重启和伪造字段拒绝 |
+| host | 32 | 生产二进制、真实本机 Iroh 两端、ACP 子进程夹具、重启和伪造字段拒绝 |
 | agy-shared | 3 | 真 CLI 空目录、无服务器及认证拒绝。正向参数与交互终端使用替身 |
 | agy | 2 | 真 agy ACP 握手、无凭据时创建会话被拒 |
-| codex、codex-tool、codex-interrupt | 22 | 原版交互终端、真实共享服务、模拟 Responses、回显 MCP |
-| codex-updated、codex-updated-tool、codex-updated-interrupt | 22 | 旧 CLI 连接已独立更新的共享服务，复用全部 Codex 断言 |
-| codex-180、codex-180-tool、codex-180-interrupt | 22 | 同一组终端与交互断言，校验实际共享服务为 0.180.0 |
-| claude、claude-tool、claude-refuse、claude-legacy、claude-redirect、claude-native | 19 | 原版终端、真实收件箱、模拟 Messages、回显 MCP、拒收和旧版 |
+| codex、codex-tool、codex-interrupt | 23 | 原版交互终端、真实共享服务、模拟 Responses、回显 MCP |
+| codex-updated、codex-updated-tool、codex-updated-interrupt | 23 | 旧 CLI 连接已独立更新的共享服务，复用全部 Codex 断言 |
+| codex-180、codex-180-tool、codex-180-interrupt | 23 | 同一组终端与交互断言，校验实际共享服务为 0.180.0 |
+| claude、claude-tool、claude-refuse、claude-legacy、claude-redirect、claude-native | 20 | 原版终端、真实收件箱、模拟 Messages、回显 MCP、拒收和旧版 |
 | claude-sdk | 2 | 真实 SDK 恢复历史、两个进程独立切模型与中断、原草稿保留 |
 | claude-background、claude-migrate | 6 | 后台会话与两个真实 attach 终端、原生迁移、Iroh 写入及隔离 |
 | clients | 10 | 真实手机通信库和主机、二维码、回环 UDP 转发与直连协调、越权、撤权与活动订阅 |
 | screens | 23 | Chromium 双视窗、确认、发言和工具、切模型、重新连接、中断与撤权 |
 | phone-cli | 1 | 真实 Claude 前台、独立手机端密钥、扫码、协作收件、断开与原有草稿 |
 | relay | 5 | [独立中继](components/relay.md)的兑换、时间与流量边界、实时隔离及双机手机扫码 |
-| 合计 | 194 | 另外检查 Rust 格式与 Clippy、JavaScript 语法和文档完整性 |
+| 合计 | 199 | 另外检查 Rust 格式与 Clippy、JavaScript 语法和文档完整性 |
 
 AG09 至 AG11 单独运行 `python3 tests/shared.py`，见[共享终端验证边界](components/antigravity.md)。
 
@@ -104,7 +104,21 @@ AG01 对应协议和版本。夹具对照初始化失败、未验证版本和创
 
 ## 工作区回归
 
+FORK01 检查会话切换成已连接绑定后仍能分支。Codex 在第一轮和后续轮次暂停模型响应，用远程授权从受管任务和共享 CLI 实际分支，检查幂等、父子并行和互不串消息。改名后轮次 ID 不变，压缩和内联审查返回 BUSY，桌面和手机标题菜单遵循相同的能力集合。Claude Code 从原终端及运行中的受管任务分别发送到子会话，核对真实模型请求中的继承范围和原生 ID。模型列表在运行中仍应可读，三个引擎分别通过 Codex、Claude 和桌面 ACP 用例验证。只读和单任务授权必须同时隐藏并拒绝分支。
+
 DEC03 与 DEC04 使用独立设备密钥连接已有 Codex。测试原终端先回答后拒绝过期回复，以及远程拒绝命令并在终端继续。TASK03 检查受管改名、按轮追加及历史分支隔离。RES01 用独立的真实 app-server 打开已结束的会话，验证空闲持锁时拒绝写入、显式分支、释放后接续和原终端存活。TASK03 还从共享终端创建分支，并在运行绑定与历史之间交叉置顶、取消置顶。TASK01 使用原版 Codex 与 Claude CLI 加本机模型，核对新建、提问、回答和下一轮上下文。Codex 还检查已经运行的终端收到同一条回复。TASK02、POL06、ACT01、LIB01、LIB02、TOOL10 检查本地动作、默认配置、范围降级、跨项目只读、符号链接与大段 UTF-8 工具返回。DEC01、DEC02、UI06、UI07 使用 ACP 夹具验证权限请求、重复答案拒绝、手机留白和选项联动。真实云模型、不同平台的系统后台与外部转发网络仍需另验。
+
+## 跨平台会话操作
+
+| 入口 | 测试与证据 |
+| --- | --- |
+| Linux 桌面、macOS 终端、原生 Windows 安装包 | [共享轮次测试](../tests/codex.py) 在真实 Codex 与回环模型上运行。三者均检查运行中改名、远程分支、重复命令、父子并行和拒绝会中断任务的命令。Windows 使用受管任务，Linux 与 macOS 还验证共享 CLI。 |
+| Linux 两种架构与 macOS 包 | [桌面进程测试](../tests/desktop.py) 验证 ACP 受管分支成功、拒绝和设备范围。Linux 与 macOS 另跑真实 Claude Code。 |
+| 桌面浏览器、Android WebView、iOS WKWebView | [同一组菜单用例](../tests/menu_contract.js) 对照三个引擎的运行态、空闲态、无分支能力和只读授权，逐项核对按钮。由浏览器、Android 仪器测试和 iOS 宿主测试分别载入，正式包不携带测试脚本。 |
+| Android 模拟器 | 保留真实配对、原终端发言、撤权和系统内边距验证。 |
+| iOS 模拟器 | [宿主测试](../mobile/ios/ConsoleTests.swift) 运行打包的页面与原生消息桥，检查安全区、版本回读和 Rust 设备身份稳定性。设备配对、相机、通知和公网仍需实测。 |
+
+每个引擎都必须在 [CI 清单](../ci/cases.txt) 输出对应的 FORK01 结果。缺少预期能力必须失败。不要按实际返回的能力动态跳过必测项。平台原生检查由对应工作流直接调用。
 
 ## 实时和移动准入
 

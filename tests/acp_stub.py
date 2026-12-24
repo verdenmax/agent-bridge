@@ -37,13 +37,22 @@ for line in sys.stdin:
         print(chr(13))
         print(chr(0xfeff),end="")
         version=mode if mode.startswith("1.") else "1.6.3"
+        caps = {"resume":{}}
+        if not Path("no-fork").exists():
+            caps["fork"] = {}
         output(id=key,result=dict(protocolVersion=1,agentInfo=dict(name="fixture", version=version),
-                                agentCapabilities=dict(sessionCapabilities=dict(resume={}))))
-    elif method in ("session/new", "session/resume"):
+                                agentCapabilities=dict(sessionCapabilities=caps)))
+    elif method in ("session/new", "session/resume", "session/fork"):
         assert p["cwd"] == os.getcwd() and not p["mcpServers"]
         if mode=="lost-receipt":
             sys.exit(1)
-        if "sessionId" in p:
+        if method == "session/fork":
+            assert "fork" in caps and p["sessionId"] != sid
+            with Path("forks").open("a") as f:
+                print(p["sessionId"],file=f)
+            if Path("bad-child").exists():
+                sid=p["sessionId"]
+        elif "sessionId" in p:
             sid=p["sessionId"]
         output(id=key,result=dict(sessionId=sid,models=dict(currentModelId=model,
                                 availableModels=[dict(modelId=m) for m in ("a","b")])))

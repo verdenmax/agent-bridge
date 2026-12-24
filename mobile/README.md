@@ -71,6 +71,10 @@ bash mobile/ios/build.sh
 
 脚本生成 AgentBridge.xcodeproj 并尝试无签名真机架构构建。安装到 iPhone 时，在 Xcode 中选择自己的签名团队和可用 Bundle Identifier。Linux 上的 Swift 语法检查不能代替 Xcode 编译、签名和相机授权实测。
 
+### 模拟器菜单准入
+
+Android 的测试 APK 与 iOS 的 XCTest 宿主复用桌面浏览器的[菜单测试](../tests/menu_contract.js)。在安装了 iPhone 模拟器的 Apple Silicon 主机上，安装额外的 Rust 目标 `aarch64-apple-ios-sim` 后从仓库根目录运行 `bash ci/ios_ui.sh`。脚本仅选择模拟器。具体覆盖范围见[跨平台准入](../docs/testing.md#跨平台会话操作)。
+
 ## 证据边界
 
 [测试指南](../docs/testing.md) 区分桌面、双端共用代码和原生设备。浏览器场景不代表真实相机、手机公网、中继链路或 iOS 构建通过。两端都不提供锁屏直接审批、后台发言队列、好友分享或完整终端操作。前台审批依赖引擎通道与独立授权。

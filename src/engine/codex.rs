@@ -245,7 +245,15 @@ pub async fn list(cfg: &Config) -> Result<Vec<Info>> {
         let ops = if !c.certified || unavailable {
             vec!["history"]
         } else if busy {
-            vec!["history", "models", "steer", "interrupt", "observe", "fork"]
+            vec![
+                "history",
+                "models",
+                "steer",
+                "interrupt",
+                "observe",
+                "fork",
+                "rename",
+            ]
         } else {
             vec![
                 "history",
@@ -575,6 +583,9 @@ async fn recent(
     }
     Ok(view)
 }
+pub(super) fn rename(id: &str, name: &str) -> (&'static str, Value) {
+    ("thread/name/set", json!({"threadId":id,"name":name}))
+}
 pub(super) fn control(
     id: &str,
     command: &str,
@@ -586,7 +597,7 @@ pub(super) fn control(
             "review/start",
             json!({"threadId":id,"target":{"type":"uncommittedChanges"},"delivery":"inline"}),
         ),
-        "rename" => ("thread/name/set", json!({"threadId":id,"name":argument})),
+        "rename" => rename(id, argument.as_deref().context("BAD_INPUT")?),
         _ => bail!("UNSUPPORTED"),
     })
 }
@@ -667,7 +678,8 @@ pub async fn run(cfg: &Config, op: &Op, marker: &str, observers: &Observers) -> 
         let (method, params) = control(&id, command, argument)?;
         let joined = c.join_loaded(cfg, &id).await?;
         ensure!(
-            active(&joined).is_none() && joined["status"]["type"] == "idle",
+            (active(&joined).is_none() && joined["status"]["type"] == "idle")
+                || (command == "rename" && joined["status"]["type"] == "active"),
             "BUSY"
         );
         c.call(method, params).await?;

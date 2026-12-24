@@ -148,11 +148,48 @@ pub struct Task {
     origin: Option<Arc<library::Origin>>,
     fork: Option<Arc<library::Origin>>,
 }
-struct Steer {
-    input: Vec<Value>,
-    text: String,
-    marker: String,
-    ack: oneshot::Sender<bool>,
+// Only the live driver owns stdio. Metadata changes share its bounded queue
+// with turn/steer, but must never append a user message or start another turn.
+enum TurnAction {
+    Steer {
+        input: Vec<Value>,
+        text: String,
+        marker: String,
+    },
+    Rename(String),
+}
+struct TurnRequest {
+    action: TurnAction,
+    ack: oneshot::Sender<Result<()>>,
+}
+impl TurnAction {
+    fn request(&self, id: u64, thread: &str, turn: &str) -> Value {
+        match self {
+            Self::Steer { input, marker, .. } => json!({"id":id,"method":"turn/steer",
+                "params":{"threadId":thread,"expectedTurnId":turn,"clientUserMessageId":marker,"input":input}}),
+            Self::Rename(name) => {
+                let (method, params) = codex::rename(thread, name);
+                json!({"id":id,"method":method,"params":params})
+            }
+        }
+    }
+    fn apply(self, response: &Value, turn: &str, state: &mut State) -> Result<()> {
+        match self {
+            Self::Steer { text, .. } => {
+                ensure!(
+                    response["error"].is_null() && response["result"]["turnId"] == turn,
+                    "STALE_TURN"
+                );
+                state.events.append(received(text_event("user", &text)));
+            }
+            Self::Rename(name) => {
+                ensure!(response["error"].is_null(), "NATIVE_REJECTED");
+                ensure!(response["result"].is_object(), "UNKNOWN_RESULT");
+                state.name = Some(name);
+            }
+        }
+        Ok(())
+    }
 }
 fn caption(text: &str, op: &Op) -> String {
     if op.attachments().is_empty() {
@@ -162,7 +199,7 @@ fn caption(text: &str, op: &Op) -> String {
     }
 }
 struct State {
-    steer: Option<mpsc::Sender<Steer>>,
+    turn_commands: Option<mpsc::Sender<TurnRequest>>,
     name: Option<String>,
     settings: Value,
     native: Option<String>,
@@ -201,7 +238,7 @@ impl Task {
             fork: fork.map(Arc::new),
             state: Arc::new(Mutex::new(State {
                 settings,
-                steer: None,
+                turn_commands: None,
                 name: None,
                 native: None,
                 observed: Value::Null,
@@ -239,18 +276,21 @@ impl Task {
     async fn info(&self) -> Info {
         let s = self.state.lock().await;
         let (state, mut actions) = if s.active.is_some() {
-            ("active", vec!["history", "interrupt"])
+            ("active", vec!["history", "models", "interrupt"])
         } else if s.stopped.is_some() && s.native.is_none() {
             ("offline", vec!["history"])
         } else {
             ("idle", vec!["history", "send", "models", "send_with_model"])
         };
         let mut readonly_reason = None;
+        // A branch reads published history, independently of the parent's writer.
+        if s.native.is_some() {
+            actions.push("fork");
+        }
         if self.engine == "codex" {
             if state == "idle"
                 && let Some(id) = s.native.as_deref()
             {
-                actions.push("fork");
                 if codex::writer_busy(&self.cfg, id) {
                     readonly_reason = Some("WRITER_BUSY");
                     actions.retain(|a| !matches!(*a, "send" | "send_with_model"));
@@ -258,8 +298,8 @@ impl Task {
                     actions.extend(["review", "rename", "compact"]);
                 }
             }
-            if s.steer.is_some() {
-                actions.push("steer")
+            if s.turn_commands.is_some() {
+                actions.extend(["steer", "rename"])
             }
         }
         Info {
@@ -479,23 +519,39 @@ impl Task {
                 v["usage"] = s.usage.clone();
                 Ok(v)
             }
-            Op::Steer { turn, text, .. } => {
-                ensure!(s.active.as_ref() == Some(turn), "STALE_TURN");
+            Op::Steer { .. } | Op::Control { .. } if s.active.is_some() => {
+                let (action, detail) = match op {
+                    Op::Steer { turn, text, .. } => {
+                        ensure!(s.active.as_ref() == Some(turn), "STALE_TURN");
+                        (
+                            TurnAction::Steer {
+                                input: op.input(),
+                                text: caption(text, op),
+                                marker: marker.into(),
+                            },
+                            turn,
+                        )
+                    }
+                    Op::Control {
+                        command,
+                        argument: Some(name),
+                        ..
+                    } if command == "rename" && self.engine == "codex" => {
+                        (TurnAction::Rename(name.clone()), command)
+                    }
+                    _ => bail!("BUSY"),
+                };
                 let (ack, answer) = oneshot::channel();
-                s.steer
+                s.turn_commands
                     .as_ref()
                     .context("STALE_TURN")?
-                    .try_send(Steer {
-                        input: op.input(),
-                        text: caption(text, op),
-                        marker: marker.into(),
-                        ack,
-                    })
+                    .try_send(TurnRequest { action, ack })
                     .map_err(|_| anyhow::anyhow!("BUSY"))?;
                 drop(s);
-                ensure!(answer.await.context("UNKNOWN_RESULT")?, "STALE_TURN");
-                Ok(json!({"state":"accepted","detail":turn}))
+                answer.await.context("UNKNOWN_RESULT")??;
+                Ok(json!({"state":"accepted","detail":detail}))
             }
+            Op::Steer { .. } => bail!("STALE_TURN"),
             Op::Interrupt { turn, .. } => {
                 ensure!(s.active.as_ref() == Some(turn), "STALE_TURN");
                 s.stop
@@ -625,7 +681,7 @@ impl Task {
                         let _ = child.kill().await;
                     }
                     let mut s = task.state.lock().await;
-                    s.steer = None;
+                    s.turn_commands = None;
                     s.active = None;
                     s.stop = None;
                     s.stopped = Some(outcome.into());
@@ -684,16 +740,16 @@ impl Task {
             put(w,json!({"type":"user","message":{"role":"user","content":text},"parent_tool_use_id":null,"session_id":""})).await?;
         }
         let mut buf = Vec::new();
-        let (steers, mut steering) = mpsc::channel::<Steer>(4);
+        let (commands, mut incoming) = mpsc::channel::<TurnRequest>(4);
         let mut native_turn = String::new();
         let mut seq = 3;
         let mut submitted = std::collections::HashMap::new();
         loop {
             let v = tokio::select! {
-                Some(intent)=steering.recv()=>{
+                Some(intent)=incoming.recv()=>{
                     if intent.ack.is_closed(){continue}
                     seq+=1;
-                    put(w,json!({"id":seq,"method":"turn/steer","params":{"threadId":thread,"expectedTurnId":native_turn,"clientUserMessageId":intent.marker,"input":intent.input}})).await?;
+                    put(w,intent.action.request(seq,&thread,&native_turn)).await?;
                     submitted.insert(seq,intent);
                     continue
                 }
@@ -712,6 +768,12 @@ impl Task {
                         let mut s = self.state.lock().await;
                         if let Some(id) = v["session_id"].as_str().filter(|id| !id.is_empty()) {
                             Uuid::parse_str(id)?;
+                            ensure!(
+                                self.fork
+                                    .as_ref()
+                                    .is_none_or(|parent| parent.native() != id),
+                                "STALE_BINDING"
+                            );
                             ensure!(
                                 s.native.as_deref().is_none_or(|prev| prev == id),
                                 "STALE_BINDING"
@@ -748,15 +810,9 @@ impl Task {
                 if let Some(id) = v["id"].as_u64()
                     && let Some(intent) = submitted.remove(&id)
                 {
-                    let ok = v["error"].is_null() && v["result"]["turnId"] == native_turn;
-                    if ok {
-                        self.state
-                            .lock()
-                            .await
-                            .events
-                            .append(received(text_event("user", &intent.text)));
-                    }
-                    let _ = intent.ack.send(ok);
+                    let mut state = self.state.lock().await;
+                    let result = intent.action.apply(&v, &native_turn, &mut state);
+                    let _ = intent.ack.send(result);
                     continue;
                 }
                 if !v["error"].is_null() {
@@ -778,7 +834,7 @@ impl Task {
                             .into();
                         let mut s = self.state.lock().await;
                         s.settings = settings.clone();
-                        s.steer = Some(steers.clone());
+                        s.turn_commands = Some(commands.clone());
                     }
                 }
                 continue;

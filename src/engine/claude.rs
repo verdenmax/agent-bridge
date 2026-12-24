@@ -123,7 +123,7 @@ fn session(registration: Registration) -> Result<Session> {
         )),
         _ => None,
     };
-    let mut ops = vec!["history"];
+    let mut ops = vec!["history", "fork"];
     if busy.is_some() {
         ops.push("redirect");
     }

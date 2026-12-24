@@ -95,6 +95,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(links).to_have_count(2)
         await expect(pc.locator("#pair")).to_be_enabled()
         async def check_composer(page):
+            assert await page.evaluate(Path(__file__).with_name("menu_contract.js").read_text(encoding="utf-8"))
             # Exercise the same capability transition as an externally steered Codex turn.
             positions=await page.evaluate("""()=>{
               const original=[current,snapshot,liveSettings,$("text").value,$("model").value,$("reviewer").value];
@@ -113,7 +114,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
               // A different device starts a turn before we send our overrides.
               $("model").add(pending);$("model").value=pending.value;$("reviewer").value="auto_review";
               snapshot.active_turn="append";
-              current.actions=["history","steer","interrupt","reviewer","upload"];
+              current={...current,managed:true,state:"active",can_fork:false,
+                actions:["history","models","steer","interrupt","reviewer","upload","rename","fork"]};
               const busy=sample();
               $("text").value="继续";
               attempts.set(current.session,{message:"正在提交…"});
@@ -150,7 +152,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await confirm.click()
         await pc.get_by_text("完成",exact=True).click()
         assert (await phone.call("pair_poll",token=token))["approved"]
-        assert len((await phone.call("library"))["items"])==2
+        readonly = (await phone.call("library"))["items"]
+        assert len(readonly)==2 and not any(row["can_fork"] for row in readonly)
+        await phone.call("create",harness="codex",fork=readonly[0]["session"],id="deny-fork",error="DENIED")
         await phone.call("create",id="deny",error="DENIED")
         await pc.locator("#settings").click()
         await pc.locator("#devices").click()

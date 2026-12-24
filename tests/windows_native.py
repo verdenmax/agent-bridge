@@ -10,7 +10,7 @@ import uuid
 
 from aiohttp import ClientSession, web
 from bridge import BIN, Bridge
-from codex import BASE, MockModel
+from codex import BASE, MockModel, branch_while_active
 
 
 async def exercise(root, model, port):
@@ -139,6 +139,7 @@ trust_level = "trusted"
         result=await inspect(b)
         assert result["selected"]=="npm" and Path(result["path"])==payload/"codex.exe",result
         print("PASS Windows wrapper rejection, early exit and refreshed npm launch",flush=True)
+        await b.call("create","--harness","codex","--fork",session,"--id","scope",error="DENIED",**remote)
         await b.call("revoke",peer)
         await b.call("list",error="DENIED",**remote)
         await b.call("status","first",error="DENIED",**remote)
@@ -146,7 +147,7 @@ trust_level = "trusted"
         assert "MOCKREPLY1" in str(await b.call("transcript",saved["session"]))
         print("PASS Windows native Codex turn, remote scope and revocation",flush=True)
     env["PATH"]=str(cli.parent)+os.pathsep+env["PATH"]
-    async with Bridge(env,project,state) as b:
+    async with Bridge(env,project,state,("--network","direct")) as b:
         native=await inspect(b)
         assert native["selected"]=="native" and "npm" in native["sources"],native
         assert await b.call("identity")==first
@@ -159,6 +160,13 @@ trust_level = "trusted"
         await b.until(key,lambda v:"MOCKREPLY2" in str(v) and not v["active_turn"])
         assert model.inputs==[["PCFIRST"],["PCFIRST","PCAGAIN"]],model.inputs
         print("PASS Windows restart, persistence and original Codex conversation",flush=True)
+        remote = dict(state=phone,to=await b.call("address"))
+        await b.call("grant",peer,"--workspace","--write")
+        async def call(*args):
+            return await b.call(*args,**remote)
+        await branch_while_active(b,model,key,call)
+        await b.call("revoke",peer)
+        print("PASS FORK01/codex Windows native",flush=True)
 
 
 async def main(root):

@@ -306,6 +306,31 @@ async def workspace(b,root,session,other,peer,remote):
     print("PASS LIB05")
 
 
+async def acp_branch(b, root, session):
+    parent = next(r for r in await b.call("list") if r["session"] == session)
+    assert "fork" in parent["actions"]
+    fork = ("create","--harness","antigravity","--fork",session,"--id")
+    child = await b.call(*fork,"branch")
+    assert child["thread_ref"] != parent["thread_ref"]
+    assert (await b.call(*fork,"branch"))["session"] == child["session"]
+    assert len((root/"forks").read_text().splitlines()) == 1
+    await b.call("send",child["session"],"child","--id","child-prompt")
+    await b.until(child["session"],lambda s:s["stop_reason"]=="end_turn")
+    await b.call("close",child["session"])
+    # A replacement binary may lack fork support or return the parent ID.
+    for flag, reason in [("no-fork","UNSUPPORTED"),("bad-child","VERIFY_BRANCH")]:
+        (root/flag).touch()
+        try:
+            result = await b.call(*fork,flag)
+            assert result["detail"] == reason, result
+            assert result == await b.call(*fork,flag)
+        finally:
+            (root/flag).unlink()
+    assert len((root/"forks").read_text().splitlines()) == 2
+    assert len(await b.call("list")) == 2
+    print("PASS FORK01/antigravity")
+
+
 async def main(root):
     env={"HOME":str(root),"PATH":os.environ["PATH"],"TMPDIR":str(root),
          "XDG_CONFIG_HOME":str(root/".config"),"XDG_DATA_HOME":str(root/".local"),
@@ -315,7 +340,7 @@ async def main(root):
         async with Bridge(env, root, state) as b:
             p=await b.call("probe")
             assert p["protocol"]==1 and p["resume"] and not p["attach_existing_tui"],p
-            assert p["version"] in ("1.5.30","1.6.2","1.6.3"),p
+            assert p["version"] in ("1.6.2","1.6.3") and p["fork"],p
             print("AGY",p)
             await b.call("new",error="AUTH_REQUIRED")
             assert await b.call("list")==[]
@@ -354,7 +379,10 @@ async def main(root):
         assert "used b" in str(s) and "FOREIGN" not in str(s) and "PRIVATE" not in str(s)
         assert [e["status"] for e in s["events"] if e["kind"]=="tool"]==["done"]
         assert (root/"calls").read_text().splitlines()==["wait a","check b"]
-        assert (await b.call("history",session))["active_turn"]
+        turn = (await b.call("history",session))["active_turn"]
+        assert turn
+        await acp_branch(b, root, session)
+        assert (await b.call("history",session))["active_turn"] == turn
         await b.call("cancel",session)
         await b.until(session,lambda s:s["stop_reason"]=="cancelled")
         await b.call("send",session,"permission","--id","4")
@@ -378,6 +406,9 @@ async def main(root):
         assert (root/"calls").read_text().count("once a")==1
         await b.until(session,lambda s:not s["active_turn"])
         await remote("send",session,"wait","--id","6")
+        active = (await remote("list"))[0]["actions"]
+        assert "models" in active and "send_with_model" not in active and "fork" not in active
+        assert (await remote("models",session))["models"] == ["a","b"]
         turn=(await remote("history",session))["active_turn"]
         assert turn
         await remote("cancel",session,error="DENIED")
