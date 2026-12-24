@@ -409,9 +409,19 @@ async fn drive(
                         if prompt.is_some(){let _=reply.send(Err(anyhow::anyhow!("BUSY")));continue}
                         if let Some(m)=model{
                             if !view.lock().await.models.contains(&m){let _=reply.send(Err(anyhow::anyhow!("BAD_MODEL")));continue}
-                            let change=timeout(Duration::from_secs(5),p.rpc("session/set_model",json!({"sessionId":id,"modelId":m}))).await?;
-                            if let Err(e)=change{let _=reply.send(Err(e));continue}
-                            view.lock().await.current=Some(m);
+                            match timeout(Duration::from_secs(5),p.rpc("session/set_model",json!({"sessionId":id,"modelId":m}))).await {
+                                Ok(Ok(_)) => view.lock().await.current=Some(m),
+                                Ok(Err(e)) if matches!(e.to_string().as_str(), "AUTH_REQUIRED" | "NATIVE_REJECTED") => {
+                                    let _=reply.send(Err(e));
+                                    continue
+                                }
+                                _ => {
+                                    // The model may have changed, but session/prompt was never written.
+                                    let _=reply.send(Err(anyhow::anyhow!("AGY_MODEL_UNCONFIRMED")));
+                                    return Ok(())
+                                }
+                            }
+                            if reply.is_closed() {continue}
                         }
                         let n=p.request("session/prompt",json!({"sessionId":id,"prompt":[{"type":"text","text":text}]})).await?;
                         prompt=Some(n);

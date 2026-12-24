@@ -27,6 +27,8 @@
 | 结束 | drive | 只使用匹配请求号的回复清空活动标记并记录 stop_reason。进程异常退出时保留已有视图，未完轮次标 unknown |
 | 关闭 | Host::handle | 仅本机可关闭非活动绑定。发送端全部释放后读循环结束，子进程随 Pipe 释放 |
 
+随发言切换模型时，先等待 session/set_model 回执。超时、断线或响应损坏都会终止该连接，并返回 AGY_MODEL_UNCONFIRMED。此时 session/prompt 未发出，模型切换本身仍需核对。
+
 ### 已连接会话的分支
 
 [ACP session/fork](https://agentclientprotocol.com/rfds/session-fork) 需要服务端明确声明能力。仅对已登记且仍在线的受管 ACP 绑定开放。客户端传 Bridge 绑定，主机核对项目与工作区写权限，在新进程再次确认能力后携带原生父 ID 请求分支。返回 ID 必须非空且独立。拒绝、超时或无效 ID 均不可回退到新建或恢复父会话。原生回复未带继承消息，视图标记为部分记录。父任务继续工作，子任务有独立的输入和取消通道。

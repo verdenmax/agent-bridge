@@ -429,16 +429,18 @@ pub async fn send(
     marker: &str,
     expected: Option<&str>,
 ) -> Result<Value> {
+    // No delivery can have occurred until the first write to the peer.
+    const UNAVAILABLE: &str = "CLAUDE_INBOX_UNAVAILABLE";
     let s = target(cfg, session).await?;
     ensure!(s.info.actions.contains(&"send_peer"), "READ_ONLY");
-    let dir = s.socket.parent().context("UNSAFE_DIR")?;
-    let m = dir.symlink_metadata()?;
+    let dir = s.socket.parent().context(UNAVAILABLE)?;
+    let m = dir.symlink_metadata().context(UNAVAILABLE)?;
     ensure!(
         m.is_dir() && m.uid() == uid()? && m.mode() & 0o077 == 0,
-        "UNSAFE_DIR"
+        UNAVAILABLE
     );
-    let mut stream = UnixStream::connect(&s.socket).await?;
-    let cred = stream.peer_cred()?;
+    let mut stream = UnixStream::connect(&s.socket).await.context(UNAVAILABLE)?;
+    let cred = stream.peer_cred().context(UNAVAILABLE)?;
     ensure!(
         cred.pid() == Some(s.pid as i32) && cred.uid() == uid()?,
         "STALE_BINDING"
@@ -446,13 +448,13 @@ pub async fn send(
     #[cfg(target_os = "macos")]
     target(cfg, session).await?;
     let path = dir.join(format!("{}.sock", Uuid::new_v4().as_u128() as u32));
-    let receipt = UnixListener::bind(&path)?;
+    let receipt = UnixListener::bind(&path).context(UNAVAILABLE)?;
     let _cleanup = Cleanup(path.clone());
     let from = format!("uds:{}", path.display());
     ensure!(
         from.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"-_:./".contains(&b)),
-        "UNSAFE_DIR"
+        UNAVAILABLE
     );
     let safe = text.replace("</cross-session-message", r"<\/cross-session-message");
     let body = format!(

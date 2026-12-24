@@ -360,6 +360,12 @@ async def main(root):
             assert (result["state"],result["detail"])==(state_name,reason),result
             assert result==await b.call("status","init-"+case)
         assert not await b.call("list") and not (root/"calls").exists()
+        start.write_text("lost-model")
+        unconfirmed=(await b.call("new"))["session"]
+        result=await b.call("send",unconfirmed,"no","--id","lost-model","--model","b")
+        assert (result["state"],result["detail"])==("rejected","AGY_MODEL_UNCONFIRMED"),result
+        assert result==await b.call("status","lost-model") and not (root/"calls").exists()
+        await b.call("close",unconfirmed)
         start.write_text("1.5.30")
         p=await b.call("probe")
         assert p["protocol"]==1 and p["resume"]

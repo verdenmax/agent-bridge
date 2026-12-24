@@ -57,6 +57,7 @@ for line in sys.stdin:
         output(id=key,result=dict(sessionId=sid,models=dict(currentModelId=model,
                                 availableModels=[dict(modelId=m) for m in ("a","b")])))
     elif method == "session/set_model":
+        if mode=="lost-model": sys.exit(1)
         assert p["sessionId"] == sid
         model=p["modelId"]
         output(id=key,result={})

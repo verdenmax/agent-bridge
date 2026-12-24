@@ -365,8 +365,11 @@ async def codex_receipts(b, _link):
     # frame. No history payload belongs on the path to a user write.
     folder = b.project/".codex"/"app-server-control"
     folder.mkdir(parents=True,exist_ok=True)
-    thread = dict(id="resident",cwd=str(b.project),source="cli",preview="long",status={"type":"idle"})
-    writes, full = [], []
+    thread = dict(id="20000000-0000-4000-8000-000000000001",cwd=str(b.project),source="cli",
+                  historyMode="paginated",preview="long",status={"type":"idle"})
+    entries = [dict(turnId="old",startedAtMs=1720000000000,
+                    item=dict(type="agentMessage",id=str(n),text=str(n))) for n in reversed(range(151))]
+    writes, full, retries = [], [], []
 
     async def serve(request):
         ws = web.WebSocketResponse()
@@ -387,6 +390,21 @@ async def codex_receipts(b, _link):
                 if params.get("includeTurns") or method == "thread/resume" and not params.get("excludeTurns"):
                     full.append(method)
                     result = {"thread":dict(thread,turns=[{"text":"x"*(16<<20)}])}
+            elif method == "thread/turns/list":
+                assert params["itemsView"] == "notLoaded" and params["limit"] == 1
+                result = {"data":[dict(id="old",status="completed")]}
+            elif method == "thread/items/list":
+                assert params["sortDirection"] == "desc" and 0 < params["limit"] <= 64
+                if stop == "large-page" and params["limit"] > 16:
+                    retries.append(params["cursor"])
+                    result = {"data":[],"padding":"x"*(16<<20)}
+                elif stop == "bad-page":
+                    result = {"data":None}
+                else:
+                    end = int(params.get("cursor") or len(entries))
+                    page = [e for e in entries if int(e["item"]["id"]) < end][:params["limit"]]
+                    cursor = page[-1]["item"]["id"]
+                    result = {"data":page,"nextCursor":cursor if cursor != "0" else None}
             elif method == "turn/start":
                 writes.append(params["clientUserMessageId"])
                 if stop == "after":
@@ -394,7 +412,13 @@ async def codex_receipts(b, _link):
                 result = {"turn":{"id":"new-turn"}}
             else:
                 raise AssertionError(method)
-            await ws.send_json(dict(id=req["id"],result=result))
+            try:
+                await ws.send_json(dict(id=req["id"],result=result))
+            except ConnectionError:
+                # A reader rejecting the oversized frame may close before the body drains.
+                if "padding" not in result:
+                    raise
+                break
         await ws.close()
         return ws
 
@@ -413,6 +437,30 @@ async def codex_receipts(b, _link):
             assert (receipt["state"],receipt["detail"]) == (state,detail), receipt
             assert await b.call(*args) == receipt and len(writes) == count
         print("PASS SEND13/codex")
+        key = row["session"]
+        recent = await b.call("history",key)
+        assert len(recent["events"]) == 128 and recent["events"][-1]["timestamp"] == 1720000000000
+        entries.insert(0,dict(turnId="old",item=dict(type="agentMessage",id="151",text="new")))
+        # Only an older batch overflows. Retry a smaller read on the same cursor.
+        stop="large-page"
+        older = await b.call("transcript",key,"--before",str(recent["before"]))
+        assert len(retries) == 1 and len(writes) == 2
+        assert [int(e["text"]) for e in older["events"]+recent["events"]] == list(range(151))
+        assert not older.get("before")
+        # A failed page may only fall back to the validated, project-scoped log.
+        stop="bad-page"
+        logs=b.project/".codex"/"sessions"
+        logs.mkdir(exist_ok=True)
+        records=[dict(type="session_meta",payload=dict(id=thread["id"],cwd=str(b.project)))]
+        records.extend(dict(type="response_item",payload=dict(type="message",role="user",
+                          content=[dict(type="input_text",text=str(n))])) for n in range(101))
+        (logs/"fallback.jsonl").write_text("".join(json.dumps(v)+"\n" for v in records))
+        recent=await b.call("history",key)
+        assert recent["partial"] and recent["before"] >= 2**52
+        older=await b.call("transcript",key,"--before",str(recent["before"]))
+        assert [int(e["text"]) for e in older["events"]+recent["events"]] == list(range(101))
+        assert not full
+        print("PASS PAGE01/codex")
     finally:
         await server.cleanup()
 
