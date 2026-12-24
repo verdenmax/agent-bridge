@@ -3,6 +3,8 @@
 //! AF_UNIX socket, independent of our named pipe and of the phone transport.
 use super::*;
 mod identity;
+mod install;
+pub use install::{Installations, check_wsl};
 mod storage;
 use identity::{check, private, wide};
 pub use identity::{identity, started};

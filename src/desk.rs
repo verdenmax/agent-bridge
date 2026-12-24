@@ -133,6 +133,11 @@ fn manifest() -> Value {
         "upload":"session name data [offset token finish]","files":"[project folder]","read_file":"path [project]",
         "alerts":"[since]","stream":"session [since]","control":"id session command [argument]","resolve":"id session request decision [answers]"
     });
+    #[cfg(windows)]
+    {
+        actions["engine_check"] = json!("");
+        actions["check_wsl"] = json!("");
+    }
     let relay = json!({"relay_info":"","relay_preview":"code","relay_join":"code","relay_leave":"","relay_usage":"","relay_manage":"request"});
     actions
         .as_object_mut()
@@ -226,6 +231,10 @@ impl Actions {
                 }
                 return Ok(result);
             }
+            #[cfg(windows)]
+            Some("engine_check") => return self.host.engine_check().await,
+            #[cfg(windows)]
+            Some("check_wsl") => return crate::platform::check_wsl().await,
             Some("actions") => return Ok(manifest()),
             Some("about") => {
                 let network = match self.route {
@@ -239,7 +248,9 @@ impl Actions {
                     None if self.endpoint.is_some() => "direct",
                     None => "off",
                 };
-                return Ok(json!({"project":self.project,"network":network}));
+                return Ok(
+                    json!({"project":self.project,"network":network,"windows":cfg!(windows)}),
+                );
             }
             Some("devices") => return self.host.db.devices().await,
             Some("pair_start") => {

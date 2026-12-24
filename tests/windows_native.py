@@ -3,6 +3,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import uuid
@@ -55,6 +56,19 @@ trust_level = "trusted"
     os.link(root/"outside/private.txt",project/"alias.txt")
     subprocess.run(["cmd.exe","/d","/c","mklink","/J",str(project/"junction"),str(root/"outside")],check=True)
 
+    # Keep the real pinned Windows binary but remove its directory from PATH.
+    # Installing the payload after an initial failure exercises refresh in the same host.
+    cli=Path(shutil.which("codex.exe",path=env["PATH"]))
+    npm=profile/"npm 包"
+    npm.mkdir()
+    (npm/"codex.cmd").write_text("@exit /b 73")
+    (npm/"codex.ps1").write_text("exit 73")
+    env["PATH"]=os.pathsep.join([str(npm),str(Path(env["SYSTEMROOT"])/"System32")])
+    payload=npm/"node_modules/@openai/codex/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin"
+    async def inspect(bridge):
+        rows=await bridge.call("action",stdin=b'{"op":"engine_check"}')
+        return rows["codex"]
+
     async with Bridge(env,project,state,("--network","direct"),("--ui",)) as b:
         link=(await b.daemon.stderr.readline()).decode().strip().split(" ",1)[1]
         base,token=link.split("/#")
@@ -82,6 +96,18 @@ trust_level = "trusted"
         phone=root/"phone"
         peer=await b.call("identity",state=phone)
         addr=await b.call("address")
+        assert "engine_check" in await b.call("actions")
+        initial=await inspect(b)
+        assert initial["status"]=="incomplete" and initial["selected"] is None,initial
+        blocked=await b.call("create","--harness","codex","--id","before-install")
+        assert blocked["detail"]=="HARNESS_WRAPPER_ONLY" and not await b.call("list"),blocked
+        shutil.copytree(cli.parent,payload)
+        result=await inspect(b)
+        assert result["selected"]=="npm" and Path(result["path"])==payload/"codex.exe",result
+        catalog=await b.call("catalog")
+        assert "path" not in catalog["installations"]["codex"]
+        assert catalog["harnesses"]["codex"],"npm CLI failed model discovery"
+        print("PASS Windows wrapper-only rejection, npm discovery and refresh",flush=True)
         row=await b.call("create","--harness","codex","--id","windows-task")
         session=row["session"]
         await b.call("grant",peer,session,"--write")
@@ -95,7 +121,10 @@ trust_level = "trusted"
         await b.call("revoke",peer)
         await b.call("list",error="DENIED",**remote)
         print("PASS Windows native Codex turn, remote scope and revocation",flush=True)
+    env["PATH"]=str(cli.parent)+os.pathsep+env["PATH"]
     async with Bridge(env,project,state) as b:
+        native=await inspect(b)
+        assert native["selected"]=="native" and "npm" in native["sources"],native
         assert await b.call("identity")==first
         assert (await b.call("library"))["items"][0]["pinned"]
         print("PASS Windows restart and persistence",flush=True)

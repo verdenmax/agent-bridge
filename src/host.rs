@@ -209,6 +209,11 @@ impl Host {
     async fn settings(&self, a: &Access, cfg: &Config, op: &Op) -> Result<Value> {
         let defaults = self.db.preferences(a, None).await?;
         let selection = task::Selection::new(&defaults, op)?;
+        // Saving a preference never requires the engine to be installed.
+        #[cfg(windows)]
+        if matches!(op, Op::Create { .. }) {
+            cfg.program(selection.engine).await?;
+        }
         let acp = if selection.engine == "antigravity" {
             self.acp_models(a).await
         } else {
@@ -216,6 +221,11 @@ impl Host {
         };
         selection.resolve(cfg, &acp).await
     }
+    #[cfg(windows)]
+    pub async fn engine_check(&self) -> Result<Value> {
+        self.cfg.engine_report(true, true).await
+    }
+
     async fn catalog(&self, a: &Access) -> Result<Value> {
         if !a.workspace {
             return Ok(
@@ -239,11 +249,16 @@ impl Host {
         for h in task::ENGINES {
             harnesses[h] = json!(task::models(&base, h, &acp).await?);
         }
-        Ok(
-            json!({"workspace":true,"write":a.write,"decide":a.decide,"sandbox":a.sandbox,"files":a.files,"machine":a.machine(),"project":base.project,"projects":projects,
+        let result = json!({"workspace":true,"write":a.write,"decide":a.decide,"sandbox":a.sandbox,"files":a.files,"machine":a.machine(),"project":base.project,"projects":projects,
             "defaults":self.db.preferences(a,None).await?,
-            "harnesses":harnesses}),
-        )
+            "harnesses":harnesses});
+        #[cfg(windows)]
+        if a.write {
+            let mut result = result;
+            result["installations"] = base.engine_report(false, false).await?;
+            return Ok(result);
+        }
+        Ok(result)
     }
     async fn managed_thread(&self, reference: &str) -> Option<Info> {
         // New tasks learn their native ID on the first turn. Read the current
@@ -925,6 +940,11 @@ impl Host {
                         | "BAD_HARNESS"
                         | "BAD_EFFORT"
                         | "HARNESS_UNAVAILABLE"
+                        | "HARNESS_DENIED"
+                        | "HARNESS_START_FAILED"
+                        | "HARNESS_BAD_PATH"
+                        | "HARNESS_WRAPPER_ONLY"
+                        | "HARNESS_DESKTOP_ONLY"
                         | "AUTH_REQUIRED"
                         | "BUSY"
                         | "STALE_TURN"

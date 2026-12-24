@@ -67,7 +67,7 @@ async fn probe(cfg: &Config, library: &library::Library, engine: &str, now: i64)
             Ok(codex_view(&data, now))
         }
         "claude" => {
-            let mut c = Command::new("claude");
+            let mut c = Command::new(cfg.program("claude").await?);
             c.args([
                 "-p",
                 "--verbose",
@@ -100,7 +100,7 @@ async fn probe(cfg: &Config, library: &library::Library, engine: &str, now: i64)
             Ok(claude_view(&result["response"]["response"], now))
         }
         "antigravity" => {
-            let mut c = Command::new(&cfg.agy);
+            let mut c = Command::new(cfg.program("antigravity").await?);
             c.args(["usage", "--json"]);
             let raw = run(c, &[]).await?;
             Ok(agy_view(&serde_json::from_slice(&raw)?, now))

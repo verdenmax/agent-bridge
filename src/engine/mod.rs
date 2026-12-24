@@ -22,6 +22,42 @@ pub struct Config {
     pub codex: PathBuf,
     pub claude: PathBuf,
     pub agy: PathBuf,
+    #[cfg(windows)]
+    pub installations: std::sync::Arc<crate::platform::Installations>,
+}
+impl Config {
+    #[cfg(windows)]
+    pub async fn engine_report(&self, local: bool, refresh: bool) -> Result<Value> {
+        let items = self.installations.read(&self.agy, refresh).await?;
+        Ok(Value::Object(
+            items
+                .iter()
+                .map(|(id, e)| ((*id).into(), e.report(local)))
+                .collect(),
+        ))
+    }
+    #[cfg(windows)]
+    pub async fn program(&self, name: &str) -> Result<PathBuf> {
+        let items = self.installations.read(&self.agy, false).await?;
+        let entry = items.get(name).context("BAD_HARNESS")?;
+        entry.program()
+    }
+    #[cfg(unix)]
+    pub async fn program(&self, name: &str) -> Result<PathBuf> {
+        match name {
+            "codex" | "claude" => Ok(name.into()),
+            "antigravity" => Ok(self.agy.clone()),
+            _ => bail!("BAD_HARNESS"),
+        }
+    }
+}
+fn spawn_error(e: std::io::Error) -> anyhow::Error {
+    use std::io::ErrorKind;
+    anyhow::anyhow!(match e.kind() {
+        ErrorKind::NotFound => "HARNESS_UNAVAILABLE",
+        ErrorKind::PermissionDenied => "HARNESS_DENIED",
+        _ => "HARNESS_START_FAILED",
+    })
 }
 pub fn check_project(path: &Path) -> Result<()> {
     ensure!(

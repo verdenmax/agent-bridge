@@ -25,6 +25,15 @@
 
 [Codex 分页分支](https://github.com/openai/codex/blob/50c90d2e9294930c2a5ee77eb106498f1e2a096e/codex-rs/thread-store/src/local/rollout_lineage/walk.rs) 可能只保存 history_base 和本地新增事件。读取时沿 thread_id 在同一项目索引内寻找唯一父记录，每段只读到 end_byte_offset。校验文件身份、行边界和循环引用，最多 64 段，合并后仍按 4 MiB 窗口分页。子 Agent 保持独立的继承过滤。没有 history_base 的旧分支直接读取自身完整记录，不再叠加父级。
 
+## Windows 受管引擎发现
+
+[安装来源](../../src/platform/engines.rs)单独记录候选证据、选中的来源与程序。原终端连接、历史索引、模型列表、账号登录都不能证明 Windows 可以启动新的 CLI。机主进程共享一份 30 秒的[安装清单](../../src/platform/windows/install.rs)，在阻塞线程扫描。仅本机 engine_check 可立即刷新。刷新不能改变现有子进程，不安装程序，不提交用户消息。
+
+1. 机主指定的 BRIDGE_CODEX_EXE、BRIDGE_CLAUDE_EXE 或自定义 --agy 要给出绝对 exe 路径。指定错误时拒绝切换到其他程序。
+2. 在绝对 PATH 目录和用户常用 bin 中寻找原生 exe。npm 只通过已知包布局查找真实程序，涵盖嵌套、提升及旧版 vendor 结构。忽略相对 PATH，不从任务项目推断安装位置，不执行 cmd、ps1 或 npm 脚本。
+3. Codex 还检查当前用户注册的 OpenAI 桌面包和常用桌面安装位置。只接受资源目录中的 CLI，不把窗口程序当作 CLI。仅发现脚本或仅发现桌面应用时保留证据，拒绝分配空任务。发现 exe 不代表已登录、协议兼容或允许执行。程序启动失败区分缺失、拒绝和其他系统错误。
+4. 手动 check_wsl 仅限机主。它会启动所检查的发行版，在非登录 shell 中用固定脚本检查常用目录中的可执行文件，不启动引擎。结果只用于诊断。Windows 主机不把项目、授权或用户消息自动移到 Linux，使用对应发行版的 Bridge 才能操作 WSL 会话。
+
 ## 任务与配置
 
 桌面、手机和机主本地自动化共享 catalog、configure、create 和 send。机主与明确授权整机的设备共用默认设置。仅项目授权可保存本项目的覆盖值，未设置则继承电脑默认。未配置时选 Codex，空模型和空强度交给引擎。切换引擎会丢弃上一引擎的选择，换模型只保留新模型支持的强度。配置仅影响后续创建。目标目录缺少某个已保存的选项时应明确重选。Antigravity 从已握手的受管会话拿模型目录，未拿到目录时只允许原生默认。Claude 使用受支持的 CLI 别名，具体可用性受账户和版本影响。

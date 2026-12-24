@@ -39,7 +39,7 @@ impl Pipe {
         Ok(v)
     }
     async fn start(cfg: &Config) -> Result<(Self, Value)> {
-        let mut child = Command::new(&cfg.agy)
+        let mut child = Command::new(cfg.program("antigravity").await?)
             .args(["acp", "--disable-telemetry"])
             .env_remove("BRIDGE_FORWARD_ADDR")
             .env_remove("UPLINK_HOST")
@@ -49,7 +49,8 @@ impl Pipe {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
-            .spawn()?;
+            .spawn()
+            .map_err(spawn_error)?;
         let mut p = Self {
             input: child.stdin.take().unwrap(),
             out: BufReader::new(child.stdout.take().unwrap()),

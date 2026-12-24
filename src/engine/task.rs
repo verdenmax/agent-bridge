@@ -282,8 +282,8 @@ impl Task {
             state: state.into(),
         }
     }
-    fn command(&self, native: Option<&str>, settings: &Value) -> Command {
-        let mut c = Command::new(self.engine);
+    async fn command(&self, native: Option<&str>, settings: &Value) -> Result<Command> {
+        let mut c = Command::new(self.cfg.program(self.engine).await?);
         if self.engine == "codex" {
             c.args(["app-server", "--listen", "stdio://"]);
         } else {
@@ -317,7 +317,7 @@ impl Task {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        c
+        Ok(c)
     }
     // Fork immediately, before accepting a prompt. The new binding, including
     // scrollback, must point at the child's own persisted rollout.
@@ -328,8 +328,9 @@ impl Task {
         let settings = self.state.lock().await.settings.clone();
         let mut child = self
             .command(None, &settings)
+            .await?
             .spawn()
-            .context("HARNESS_UNAVAILABLE")?;
+            .map_err(spawn_error)?;
         let mut w = child.stdin.take().context("NO_STDIN")?;
         let mut r = BufReader::new(child.stdout.take().context("NO_STDOUT")?);
         let id = self.open_thread(&mut w, &mut r, None, &settings).await?;
@@ -522,8 +523,9 @@ impl Task {
                 }
                 let mut child = self
                     .command(native.as_deref(), &settings)
+                    .await?
                     .spawn()
-                    .context("HARNESS_UNAVAILABLE")?;
+                    .map_err(spawn_error)?;
                 let mut input = child.stdin.take().context("NO_STDIN")?;
                 let mut output = BufReader::new(child.stdout.take().context("NO_STDOUT")?);
                 let opened = if self.engine == "codex" {
@@ -795,7 +797,7 @@ impl Task {
 // A missing shared daemon does not imply a missing CLI. This probe opens no thread.
 async fn standalone_models(cfg: &Config) -> Result<Vec<Value>> {
     check_project(&cfg.project)?;
-    let mut child = Command::new("codex")
+    let mut child = Command::new(cfg.program("codex").await?)
         .args(["app-server", "--listen", "stdio://"])
         .current_dir(&cfg.project)
         .env_remove("BRIDGE_FORWARD_ADDR")

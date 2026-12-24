@@ -7,6 +7,8 @@ use std::{
     path::{Path, PathBuf},
     time::SystemTime,
 };
+#[cfg(any(windows, test))]
+pub mod engines;
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]

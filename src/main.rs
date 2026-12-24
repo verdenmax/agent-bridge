@@ -86,6 +86,8 @@ fn project_config(project: PathBuf, agy: PathBuf) -> Result<Config> {
     let project = platform::canonical_project(&project)?;
     ensure!(project.is_dir(), "BAD_PROJECT");
     Ok(Config {
+        #[cfg(windows)]
+        installations: Default::default(),
         project,
         agy,
         codex: dir("CODEX_HOME", ".codex"),

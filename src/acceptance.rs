@@ -74,6 +74,8 @@ async fn eng_instance_identity() {
     let dir = tempdir().unwrap();
     let root = crate::platform::canonical_project(dir.path()).unwrap();
     let cfg = Config {
+        #[cfg(windows)]
+        installations: Default::default(),
         project: root.join("project"),
         codex: root.join("codex"),
         claude: root.join("claude"),
@@ -614,4 +616,71 @@ async fn workspace_pairing_has_no_implicit_session_or_cross_project_fallback() {
     assert_eq!(other.devices().await.unwrap(), json!([]));
     db.revoke("p".into()).await.unwrap();
     assert!(db.check(&a).await.is_err());
+}
+
+#[test]
+fn windows_engine_discovery() {
+    use crate::platform::engines::{Layout, distributions};
+    let tmp = tempdir().unwrap();
+    let bin = tmp.path().join("npm 空格");
+    let app = tmp.path().join("OpenAI.Codex/app");
+    let create = |file: &std::path::Path| {
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, b"discovery must not execute this").unwrap();
+    };
+    let mut dirs = Layout {
+        search: vec![".".into(), bin.clone()],
+        ..Default::default()
+    };
+    let report = |dirs: &Layout| dirs.inspect().remove("codex").unwrap();
+    assert_eq!(report(&dirs).report(false)["status"], "not_found");
+    create(&bin.join("codex.cmd"));
+    create(&bin.join("codex.ps1"));
+    assert_eq!(
+        report(&dirs).program().unwrap_err().to_string(),
+        "HARNESS_WRAPPER_ONLY"
+    );
+    dirs.desktop.push(app.clone());
+    create(&app.join("Codex.exe"));
+    create(&app.join("resources/app.asar"));
+    dirs.search.push(app.clone());
+    assert_eq!(
+        report(&dirs).program().unwrap_err().to_string(),
+        "HARNESS_DESKTOP_ONLY"
+    );
+    let bundled = app.join("resources/codex.exe");
+    create(&bundled);
+    assert_eq!(report(&dirs).program().unwrap(), bundled);
+    let (arch, target) = if cfg!(target_arch = "aarch64") {
+        ("arm64", "aarch64")
+    } else {
+        ("x64", "x86_64")
+    };
+    let nested=bin.join(format!("node_modules/@openai/codex/node_modules/@openai/codex-win32-{arch}/vendor/{target}-pc-windows-msvc/bin/codex.exe"));
+    create(&nested);
+    dirs.search.pop();
+    let npm = report(&dirs);
+    assert_eq!(npm.program().unwrap(), nested);
+    assert_eq!(npm.report(true)["selected"], "npm");
+    assert!(npm.report(false).get("path").is_none());
+    assert!(
+        npm.report(false)["sources"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("desktop"))
+    );
+    let native = bin.join("codex.exe");
+    create(&native);
+    assert_eq!(report(&dirs).program().unwrap(), native);
+    dirs.overrides.insert("codex", bin.join("codex.cmd"));
+    assert_eq!(
+        report(&dirs).program().unwrap_err().to_string(),
+        "HARNESS_BAD_PATH"
+    );
+    let data: Vec<_> = "\u{feff}Ubuntu\r\ndocker-desktop\r\nDebian\r\n"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    assert_eq!(distributions(&data), ["Ubuntu", "Debian"]);
+    assert_eq!(distributions(b"Ubuntu\n--bad\n"), ["Ubuntu"]);
 }
