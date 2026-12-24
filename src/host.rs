@@ -315,49 +315,59 @@ impl Host {
         let cfg = self.select_project(a, project)?;
         let spec = self.settings(a, &cfg, op).await?;
         ensure!(self.managed.lock().await.len() < 32, "BUSY");
-        let fork = if let Op::Create {
-            fork: Some(key), ..
-        } = op
-        {
-            let source_ref = if !key.starts_with("log-") {
-                ensure!(
-                    self.in_scope(a, key) && self.config_for(key).project == cfg.project,
-                    "DENIED"
-                );
+        let Op::Create { fork, .. } = op else {
+            bail!("UNSUPPORTED")
+        };
+        let source = fork.as_deref();
+        let live = source.filter(|key| !key.starts_with("log-"));
+        if let Some(key) = live {
+            ensure!(
+                self.in_scope(a, key) && self.config_for(key).project == cfg.project,
+                "DENIED"
+            );
+        }
+        let managed = if spec["harness"] == "antigravity" {
+            // Only an existing, in-scope handle may supply an ACP parent ID.
+            let parent = if let Some(key) = source {
+                let Some(Managed::Acp(m)) = self.managed.lock().await.get(key).cloned() else {
+                    bail!("STALE_BINDING");
+                };
+                Some(m)
+            } else {
+                None
+            };
+            let start = parent.as_ref().map_or(agy::Start::New, agy::Start::Fork);
+            let m = agy::Managed::new(&cfg, start, self.decisions.clone()).await?;
+            m.set_initial_model(spec["model"].as_str().unwrap_or_default())
+                .await?;
+            Managed::Acp(m)
+        } else {
+            let engine = spec["harness"].as_str().context("BAD_HARNESS")?;
+            let source_ref = if let Some(key) = live {
                 let info = self
                     .list(a)
                     .await?
                     .into_iter()
-                    .find(|item| item.session == *key)
+                    .find(|item| item.session == key)
                     .context("STALE_BINDING")?;
                 ensure!(
-                    spec["harness"] == info.engine && info.actions.contains(&"fork"),
+                    info.engine == engine && info.actions.contains(&"fork"),
                     "UNSUPPORTED"
                 );
                 Some(info.thread_ref.context("STALE_BINDING")?)
             } else {
                 None
             };
-            Some(
-                self.library
-                    .fork(
-                        &cfg,
-                        key,
-                        spec["harness"].as_str().unwrap_or(""),
-                        source_ref.as_deref(),
-                    )
-                    .await?,
-            )
-        } else {
-            None
-        };
-        let managed = if spec["harness"] == "antigravity" {
-            let m = agy::Managed::new(&cfg, None, self.decisions.clone()).await?;
-            m.set_initial_model(spec["model"].as_str().unwrap_or_default())
-                .await?;
-            Managed::Acp(m)
-        } else {
-            let task = Task::new(&cfg, spec, self.decisions.clone(), fork)?;
+            let origin = if let Some(key) = source {
+                Some(
+                    self.library
+                        .fork(&cfg, key, engine, source_ref.as_deref())
+                        .await?,
+                )
+            } else {
+                None
+            };
+            let task = Task::new(&cfg, spec, self.decisions.clone(), origin)?;
             Managed::Cli(task.materialize_branch(&self.library).await?)
         };
         let info = self.register(&cfg, managed).await?;
@@ -367,6 +377,14 @@ impl Host {
         let info = managed.info().await;
         let mut pool = self.managed.lock().await;
         ensure!(pool.len() < 32, "BUSY");
+        if let Managed::Acp(new) = &managed {
+            ensure!(
+                !pool
+                    .values()
+                    .any(|m| matches!(m,Managed::Acp(prior) if prior.same_session(new))),
+                "STALE_BINDING"
+            );
+        }
         self.remember(&info, cfg)?;
         pool.insert(info.session.clone(), managed);
         Ok(info)
@@ -824,7 +842,13 @@ impl Host {
             }
             let m = timeout(
                 Duration::from_secs(12),
-                agy::Managed::new(&self.cfg, resume.clone(), self.decisions.clone()),
+                agy::Managed::new(
+                    &self.cfg,
+                    resume
+                        .as_deref()
+                        .map_or(agy::Start::New, agy::Start::Resume),
+                    self.decisions.clone(),
+                ),
             )
             .await
             .context("TIMEOUT")??;

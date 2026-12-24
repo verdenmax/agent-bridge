@@ -81,7 +81,7 @@ pub(crate) fn active_ids(output: &str) -> Result<Vec<String>> {
 
 async fn check_version() -> Result<()> {
     ensure!(
-        read(&["--version"]).await? == "1.6.2",
+        matches!(read(&["--version"]).await?.as_str(), "1.6.2" | "1.6.3"),
         "UNSUPPORTED_VERSION"
     );
     Ok(())

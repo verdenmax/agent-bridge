@@ -490,7 +490,7 @@ async def exercise(env, model, project, master, screen, tui):
         for source in (new["session"], key):
             await branch_while_active(b,model,source,remote)
         assert tui.returncode is None
-        passed("RES01/codex RES02/codex")
+        passed("RES01/codex RES02/codex FORK01/codex")
     passed("ENG01/codex ENG02/codex ENG03/codex CX01 CX02 MOD02 MOD03 SEND01/codex SEND02/codex")
 
 

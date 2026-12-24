@@ -29,11 +29,20 @@ for line in sys.stdin:
     req = json.loads(line)
     method, key, p = req.get("method"), req.get("id"), req.get("params", {})
     if method == "initialize":
-        output(id=key,result=dict(protocolVersion=1,agentInfo=dict(name="fixture", version="1.5.30"),
-                                agentCapabilities=dict(sessionCapabilities=dict(resume={}))))
-    elif method in ("session/new", "session/resume"):
+        caps = {"resume":{}}
+        if not Path("no-fork").exists():
+            caps["fork"] = {}
+        output(id=key,result=dict(protocolVersion=1,agentInfo=dict(name="fixture", version="1.6.2"),
+                                agentCapabilities=dict(sessionCapabilities=caps)))
+    elif method in ("session/new", "session/resume", "session/fork"):
         assert p["cwd"] == os.getcwd() and not p["mcpServers"]
-        if "sessionId" in p:
+        if method == "session/fork":
+            assert "fork" in caps and p["sessionId"] != sid
+            with Path("forks").open("a") as f:
+                print(p["sessionId"],file=f)
+            if Path("bad-child").exists():
+                sid=p["sessionId"]
+        elif "sessionId" in p:
             sid=p["sessionId"]
         output(id=key,result=dict(sessionId=sid,models=dict(currentModelId=model,
                                 availableModels=[dict(modelId=m) for m in ("a","b")])))

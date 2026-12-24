@@ -395,7 +395,7 @@ async def exercise(tui):
         assert (await b.call("history",resumed["session"]))["active_turn"]
         gate.set()
         await b.until(resumed["session"],lambda s:not s["active_turn"])
-        print("PASS RES01/claude RES02/claude")
+        print("PASS RES01/claude RES02/claude FORK01/claude")
     print("PASS ENG01/claude ENG02/claude ENG03/claude CC01 CC02 MOD05 SEND01/claude SEND02/claude")
 
 

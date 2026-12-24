@@ -32,7 +32,7 @@ with tempfile.TemporaryDirectory(prefix="shared-",dir=os.getenv("LAB_TMPDIR","/t
     env = dict(PATH=os.environ["PATH"], HOME=d, USER="tester", LANG="C.UTF-8",
                TERM="xterm-256color", TMPDIR=d, XDG_CONFIG_HOME=d+"/.config",
                XDG_CACHE_HOME=d+"/.cache", BRIDGE_STATE=d+"/state")
-    assert run("agy","--version").strip()=="1.6.2"
+    assert run("agy","--version").strip() in ("1.6.2","1.6.3")
     assert json.loads(run(BIN,"agy-active"))["data"]=={
         "shared_server":"inactive", "active_ids":[], "scope":"local_account"}
     assert "LOCAL_ONLY" in run(BIN,"--to","{}","agy-active",success=False)

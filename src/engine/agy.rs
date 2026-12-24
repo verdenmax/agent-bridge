@@ -112,8 +112,11 @@ impl Pipe {
 }
 pub async fn probe(cfg: &Config) -> Result<Value> {
     let (_, v) = Pipe::start(cfg).await?;
+    let caps = &v["agentCapabilities"]["sessionCapabilities"];
     Ok(
-        json!({"protocol":v["protocolVersion"],"name":v["agentInfo"]["name"],"version":v["agentInfo"]["version"],"managed":true,"attach_existing_tui":false,"resume":v["agentCapabilities"]["sessionCapabilities"]["resume"].is_object()}),
+        json!({"protocol":v["protocolVersion"],"name":v["agentInfo"]["name"],
+        "version":v["agentInfo"]["version"],"managed":true,"attach_existing_tui":false,
+        "resume":caps["resume"].is_object(),"fork":caps["fork"].is_object()}),
     )
 }
 #[derive(Default)]
@@ -176,51 +179,75 @@ impl View {
     }
 }
 type Job = (Op, String, oneshot::Sender<Result<Value>>);
+pub enum Start<'a> {
+    New,
+    Resume(&'a str),
+    Fork(&'a Managed),
+}
 #[derive(Clone)]
 pub struct Managed {
     pub key: String,
     native: String,
+    supports_fork: bool,
     tx: mpsc::Sender<Job>,
     view: Arc<Mutex<View>>,
 }
 impl Managed {
+    pub fn same_session(&self, other: &Self) -> bool {
+        self.occupies(&other.native)
+    }
     pub fn occupies(&self, id: &str) -> bool {
         self.native == id && !self.tx.is_closed()
     }
     pub async fn new(
         cfg: &Config,
-        resume: Option<String>,
+        start: Start<'_>,
         decisions: decision::Decisions,
     ) -> Result<Self> {
         let (mut p, init) = Pipe::start(cfg).await?;
         ensure!(
             matches!(
                 init["agentInfo"]["version"].as_str(),
-                Some("1.5.30" | "1.6.2")
+                Some("1.5.30" | "1.6.2" | "1.6.3")
             ),
             "UNSUPPORTED_VERSION"
         );
+        let caps = &init["agentCapabilities"]["sessionCapabilities"];
+        let supports_fork = caps["fork"].is_object();
         let mut params = json!({"cwd":cfg.project,"mcpServers":[]});
-        let method = if let Some(id) = &resume {
-            ensure!(
-                init["agentCapabilities"]["sessionCapabilities"]["resume"].is_object(),
-                "UNSUPPORTED"
-            );
-            params["sessionId"] = json!(id);
-            "session/resume"
-        } else {
-            "session/new"
+        let method = match start {
+            Start::New => "session/new",
+            Start::Resume(id) => {
+                ensure!(caps["resume"].is_object(), "UNSUPPORTED");
+                params["sessionId"] = json!(id);
+                "session/resume"
+            }
+            Start::Fork(parent) => {
+                ensure!(parent.supports_fork && supports_fork, "UNSUPPORTED");
+                ensure!(!parent.tx.is_closed(), "STALE_BINDING");
+                params["sessionId"] = json!(parent.native);
+                "session/fork"
+            }
         };
         let v = p.rpc(method, params).await?;
-        let id = v["sessionId"]
-            .as_str()
-            .or(resume.as_deref())
-            .context("BAD_SESSION")?
-            .to_owned();
-        ensure!(
-            !id.is_empty() && resume.as_ref().is_none_or(|r| *r == id),
-            "STALE_BINDING"
-        );
+        let returned = v["sessionId"].as_str().filter(|s| !s.is_empty());
+        let id = match start {
+            Start::Resume(expected) => {
+                ensure!(
+                    v.get("sessionId").is_none() || returned == Some(expected),
+                    "STALE_BINDING"
+                );
+                expected
+            }
+            Start::Fork(parent) => {
+                // An ambiguous success must never bind a second writer to the parent.
+                returned
+                    .filter(|s| *s != parent.native)
+                    .context("VERIFY_BRANCH")?
+            }
+            Start::New => returned.context("BAD_SESSION")?,
+        }
+        .to_owned();
         let models = v["models"]["availableModels"]
             .as_array()
             .into_iter()
@@ -230,7 +257,7 @@ impl Managed {
         let view = Arc::new(Mutex::new(View {
             models,
             current: v["models"]["currentModelId"].as_str().map(String::from),
-            partial: resume.is_some(),
+            partial: !matches!(start, Start::New),
             ..Default::default()
         }));
         let key = binding("agy", &Uuid::new_v4().to_string(), &id);
@@ -250,6 +277,7 @@ impl Managed {
         Ok(Self {
             key,
             native,
+            supports_fork,
             tx,
             view,
         })
@@ -289,6 +317,9 @@ impl Managed {
             }
             "idle"
         };
+        if !v.dead && self.supports_fork {
+            ops.push("fork");
+        }
         if !v.dead && !v.models.is_empty() {
             ops.push("models");
         }
