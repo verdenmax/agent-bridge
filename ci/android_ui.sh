@@ -18,8 +18,9 @@ platform="${PLATFORM:-$ANDROID_HOME/platforms/android-35/android.jar}"
 out="$(mktemp -d "$dir/out/test.XXXXXXXX")"
 (
   cd "$out"
-  mkdir classes dex
-  "$tools/aapt2" link -I "$platform" --manifest "$dir/test/AndroidManifest.xml" -o base.apk
+  mkdir classes dex assets
+  cp "$dir/../../tests/menu_contract.js" assets/
+  "$tools/aapt2" link -A assets -I "$platform" --manifest "$dir/test/AndroidManifest.xml" -o base.apk
   javac --release 8 -encoding UTF-8 -cp "$platform" -d classes "$dir/test/Probe.java"
   jar cf test.jar -C classes .
   "$tools/d8" --min-api 26 --lib "$platform" --output dex test.jar

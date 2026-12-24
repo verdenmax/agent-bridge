@@ -10,7 +10,7 @@ import uuid
 
 from aiohttp import ClientSession, web
 from bridge import BIN, Bridge
-from codex import BASE, MockModel
+from codex import BASE, MockModel, branch_while_active
 
 
 async def exercise(root, model, port):
@@ -130,6 +130,12 @@ trust_level = "trusted"
         assert outcome["state"] in {"accepted","submitted"},outcome
         await b.until(session,lambda v:"MOCKREPLY1" in str(v) and not v["active_turn"])
         assert model.inputs==[["PCFIRST"]]
+        await b.call("create","--harness","codex","--fork",session,"--id","scope",error="DENIED",**remote)
+        await b.call("grant",peer,"--workspace","--write")
+        async def call(*args):
+            return await b.call(*args,**remote)
+        await branch_while_active(b,model,session,call)
+        print("PASS FORK01/codex Windows native",flush=True)
         await b.call("revoke",peer)
         await b.call("list",error="DENIED",**remote)
         print("PASS Windows native Codex turn, remote scope and revocation",flush=True)
@@ -146,6 +152,7 @@ async def main(root):
     assert os.name=="nt" and Path(BIN).name=="AgentBridge.exe"
     model=MockModel()
     model.release[1].set()
+    model.release[3].set()  # The independent child should reply immediately.
     app=web.Application()
     app.router.add_post("/v1/responses",model.respond)
     runner=web.AppRunner(app)

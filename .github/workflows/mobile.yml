@@ -78,6 +78,8 @@ jobs:
           persist-credentials: false
       - name: Build unsigned app and validate local resources
         run: |
-          rustup toolchain install 1.96.0 --profile minimal --target aarch64-apple-ios
+          rustup toolchain install 1.96.0 --profile minimal --target aarch64-apple-ios,aarch64-apple-ios-sim
           brew install xcodegen
           RUSTUP_TOOLCHAIN=1.96.0 bash mobile/ios/build.sh
+      - name: Exercise the packaged WKWebView and Rust bridge on iPhone Simulator
+        run: RUSTUP_TOOLCHAIN=1.96.0 bash ci/ios_ui.sh

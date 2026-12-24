@@ -71,6 +71,12 @@ public final class Probe extends Instrumentation {
             // The test APK only drives the embedded UI. Production Iroh carries the conversation.
             js("native({action:'appInfo'}).then(info=>window.checkedVersion=info.version)");
             until("window.checkedVersion?.startsWith('v')",15);
+            try (BufferedReader script = new BufferedReader(new InputStreamReader(
+                    getContext().getAssets().open("menu_contract.js"),"UTF-8"))) {
+                StringBuilder source=new StringBuilder();
+                for(String line;(line=script.readLine())!=null;)source.append(line).append('\n');
+                if(!"true".equals(js(source.toString())))throw new AssertionError("Session menu contract");
+            }
             String engine=request("engine",read);
             boolean cx=engine.equals("codex");
             if(cx){
