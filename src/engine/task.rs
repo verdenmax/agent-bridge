@@ -6,7 +6,7 @@ use tokio::{
     io::{AsyncWriteExt, BufReader},
     process::Command,
     sync::{Mutex, oneshot},
-    time::{Duration, timeout},
+    time::{Duration, Instant, timeout, timeout_at},
 };
 use uuid::Uuid;
 
@@ -20,14 +20,8 @@ pub async fn attached(cfg: &Config, engine: &str, id: &str) -> Result<Option<Inf
 }
 pub async fn models(cfg: &Config, engine: &str, acp: &[String]) -> Result<Vec<Value>> {
     Ok(match engine {
-        "codex" => timeout(Duration::from_secs(4), async {
-            match codex::options(cfg).await {
-                Ok(items) => items,
-                Err(_) => standalone_models(cfg).await.unwrap_or_default(),
-            }
-        })
-        .await
-        .unwrap_or_default(),
+        // Browsing the catalog must still work when one CLI is offline.
+        "codex" => codex_models(cfg).await.unwrap_or_default(),
         "claude" => vec![
             json!({"id":"opus","efforts":["low","medium","high","xhigh","max"]}),
             json!({"id":"sonnet","efforts":["low","medium","high"]}),
@@ -96,7 +90,12 @@ impl<'a> Selection<'a> {
         if model.is_empty() {
             ensure!(effort.is_empty(), "BAD_EFFORT");
         } else {
-            let models = models(cfg, engine, acp).await?;
+            // A failed catalog read cannot prove the chosen model is absent.
+            let models = if engine == "codex" {
+                codex_models(cfg).await?
+            } else {
+                models(cfg, engine, acp).await?
+            };
             let item = models
                 .iter()
                 .find(|v| v["id"] == model)
@@ -135,7 +134,7 @@ impl Managed {
 use super::decision::{Channel, Decisions, Reply};
 use tokio::{
     io::AsyncBufReadExt,
-    process::{ChildStdin, ChildStdout},
+    process::{Child, ChildStdin, ChildStdout},
     sync::mpsc,
 };
 #[derive(Clone)]
@@ -319,6 +318,35 @@ impl Task {
             .stderr(Stdio::null());
         Ok(c)
     }
+    // No turn or control command can have been sent before this returns.
+    // Only a fork may already have created a new conversation of its own.
+    async fn launch(
+        &self,
+        native: Option<&str>,
+        settings: &Value,
+    ) -> Result<(Child, ChildStdin, BufReader<ChildStdout>, Option<String>)> {
+        let mut child = self
+            .command(native, settings)
+            .await?
+            .spawn()
+            .map_err(spawn_error)?;
+        let mut input = child.stdin.take().context("HARNESS_START_FAILED")?;
+        let mut output = BufReader::new(child.stdout.take().context("HARNESS_START_FAILED")?);
+        let thread = if self.engine == "codex" {
+            Some(
+                match self
+                    .open_thread(&mut input, &mut output, native, settings)
+                    .await
+                {
+                    Ok(id) => id,
+                    Err(e) => return Err(open_failure(&mut child, e).await),
+                },
+            )
+        } else {
+            None
+        };
+        Ok((child, input, output, thread))
+    }
     // Fork immediately, before accepting a prompt. The new binding, including
     // scrollback, must point at the child's own persisted rollout.
     pub async fn materialize_branch(self, library: &library::Library) -> Result<Self> {
@@ -326,14 +354,8 @@ impl Task {
             return Ok(self);
         }
         let settings = self.state.lock().await.settings.clone();
-        let mut child = self
-            .command(None, &settings)
-            .await?
-            .spawn()
-            .map_err(spawn_error)?;
-        let mut w = child.stdin.take().context("NO_STDIN")?;
-        let mut r = BufReader::new(child.stdout.take().context("NO_STDOUT")?);
-        let id = self.open_thread(&mut w, &mut r, None, &settings).await?;
+        let (mut child, w, _r, thread) = self.launch(None, &settings).await?;
+        let id = thread.context("VERIFY_BRANCH")?;
         drop(w);
         if timeout(Duration::from_secs(2), child.wait()).await.is_err() {
             let _ = child.kill().await;
@@ -357,7 +379,17 @@ impl Task {
         native: Option<&str>,
         settings: &Value,
     ) -> Result<String> {
-        initialize(w, r).await.context("CODEX_START_FAILED")?;
+        let deadline = Instant::now() + Duration::from_secs(18);
+        timeout_at(deadline, initialize(w, r))
+            .await
+            .context("CODEX_OPEN_TIMEOUT")?
+            .map_err(|e| {
+                if e.to_string() == "NATIVE_REJECTED" {
+                    anyhow::anyhow!("CODEX_INIT_REFUSED")
+                } else {
+                    e
+                }
+            })?;
         let mut p = json!({"cwd":self.cfg.project});
         if let Some(reviewer) = settings["reviewer"].as_str() {
             p["approvalsReviewer"] = json!(reviewer)
@@ -376,20 +408,38 @@ impl Task {
         } else {
             "thread/start"
         };
-        let result = stdio_call(w, r, 2, method, p).await?;
+        // Before the fork RPC, even a timeout is a definite non-delivery.
+        // After it, only an explicit refusal rules out an existing new branch.
+        let fork = method == "thread/fork";
+        let verify = |code: &'static str| if fork { "VERIFY_BRANCH" } else { code };
+        let result = timeout_at(deadline, stdio_call(w, r, 2, method, p))
+            .await
+            .context(verify("CODEX_OPEN_TIMEOUT"))?
+            .map_err(|err| match err.to_string().as_str() {
+                "WRITER_BUSY" | "CODEX_AUTH_REQUIRED" | "CODEX_MODEL_UNAVAILABLE" => err,
+                "NATIVE_REJECTED" => anyhow::anyhow!("CODEX_THREAD_REFUSED"),
+                _ if fork => anyhow::anyhow!("VERIFY_BRANCH"),
+                _ => err,
+            })?;
         let t = &result["thread"];
-        let id = t["id"].as_str().context("NO_THREAD")?;
+        let id = t["id"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .context(verify("CODEX_NO_THREAD"))?;
+        ensure!(
+            Uuid::parse_str(id).is_ok() && t["cwd"].is_string(),
+            verify("CODEX_INVALID_THREAD")
+        );
         ensure!(
             same_dir(&t["cwd"], &self.cfg.project)
-                && Uuid::parse_str(id).is_ok()
                 && native.is_none_or(|n| n == id)
                 && self.fork.as_ref().is_none_or(|parent| id != parent.native()
                     && t["forkedFromId"]
                         .as_str()
                         .is_none_or(|from| from == parent.native())),
-            "STALE_BINDING"
+            verify("STALE_BINDING")
         );
-        ensure!(t["status"]["type"] != "active", "BUSY");
+        ensure!(t["status"]["type"] != "active", verify("BUSY"));
         self.live.settings(&result);
         Ok(id.to_owned())
     }
@@ -521,21 +571,8 @@ impl Task {
                         library.check_idle(&self.cfg, id).await?;
                     }
                 }
-                let mut child = self
-                    .command(native.as_deref(), &settings)
-                    .await?
-                    .spawn()
-                    .map_err(spawn_error)?;
-                let mut input = child.stdin.take().context("NO_STDIN")?;
-                let mut output = BufReader::new(child.stdout.take().context("NO_STDOUT")?);
-                let opened = if self.engine == "codex" {
-                    Some(
-                        self.open_thread(&mut input, &mut output, native.as_deref(), &settings)
-                            .await?,
-                    )
-                } else {
-                    None
-                };
+                let (mut child, mut input, mut output, opened) =
+                    self.launch(native.as_deref(), &settings).await?;
                 let mut s = self.state.lock().await;
                 ensure!(s.active.is_none() && s.native == native, "STALE_BINDING");
                 if let Some(id) = opened {
@@ -570,7 +607,11 @@ impl Task {
                             Err(e)=>("failed",Some(match e.to_string().as_str(){
                                 "WRITER_BUSY"=>"Codex App 或其他客户端正在占用此对话。请在原客户端关闭对话后重试，或新建分支。",
                                 "NATIVE_REJECTED"=>"引擎未能完成这一轮，请在原客户端查看错误详情。",
-                                "BAD_FRAME"=>"引擎响应中断或超过大小限制，请先核对原会话。",
+                                "ENGINE_EOF"|"ENGINE_TRUNCATED"=>"引擎在完成前断开了输出，请先核对原会话。",
+                                "ENGINE_OVERSIZE"=>"引擎单条响应超过 16 MiB，请在原会话查看结果。",
+                                "ENGINE_INVALID_JSON"=>"引擎返回的数据不是有效的 JSON，请先核对原会话。",
+                                "CODEX_AUTH_REQUIRED"=>"Codex 登录已失效或没有登录，请在电脑重新登录。",
+                                "CODEX_MODEL_UNAVAILABLE"=>"Codex 无法使用所选模型，请检查模型和账号权限。",
                                 _=>"与引擎的通信中断，请先核对原会话，再决定是否重试。"
                             }))
                         }
@@ -660,7 +701,7 @@ impl Task {
                 Some(reply)=replies.recv()=>{put(w,reply.body).await?;let _=reply.ack.send(());continue}
                 n=read_frame(r,&mut buf)=>{n?;}
             }
-            let v: Value = serde_json::from_slice(&buf)?;
+            let v = decode_frame(&buf)?;
             buf.clear();
             if !cx {
                 match v["type"].as_str() {
@@ -794,6 +835,18 @@ impl Task {
         }
     }
 }
+async fn codex_models(cfg: &Config) -> Result<Vec<Value>> {
+    let rows = timeout(Duration::from_secs(4), async {
+        match codex::options(cfg).await {
+            Ok(items) => Ok(items),
+            Err(_) => standalone_models(cfg).await,
+        }
+    })
+    .await
+    .context("CODEX_MODELS_TIMEOUT")??;
+    ensure!(!rows.is_empty(), "CODEX_MODELS_FAILED");
+    Ok(rows)
+}
 // A missing shared daemon does not imply a missing CLI. This probe opens no thread.
 async fn standalone_models(cfg: &Config) -> Result<Vec<Value>> {
     check_project(&cfg.project)?;
@@ -807,21 +860,14 @@ async fn standalone_models(cfg: &Config) -> Result<Vec<Value>> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true)
-        .spawn()?;
-    let mut w = child.stdin.take().context("NO_STDIN")?;
-    let mut r = BufReader::new(child.stdout.take().context("NO_STDOUT")?);
-    initialize(&mut w, &mut r).await?;
-    let mut rows = vec![];
-    let mut cursor = Value::Null;
-    for seq in 2..=65 {
-        let page = stdio_call(&mut w, &mut r, seq, "model/list", json!({"cursor":cursor})).await?;
-        rows.extend(page["data"].as_array().context("BAD_PAGE")?.iter().cloned());
-        cursor = page["nextCursor"].clone();
-        if cursor.is_null() {
-            break;
-        }
-    }
-    ensure!(cursor.is_null(), "BAD_PAGE");
+        .spawn()
+        .map_err(spawn_error)?;
+    let mut w = child.stdin.take().context("HARNESS_START_FAILED")?;
+    let mut r = BufReader::new(child.stdout.take().context("HARNESS_START_FAILED")?);
+    let rows = match read_models(&mut w, &mut r).await {
+        Ok(rows) => rows,
+        Err(e) => return Err(open_failure(&mut child, e).await),
+    };
     drop(w);
     if timeout(Duration::from_millis(250), child.wait())
         .await
@@ -830,6 +876,27 @@ async fn standalone_models(cfg: &Config) -> Result<Vec<Value>> {
         let _ = child.kill().await;
     }
     Ok(codex::model_options(rows))
+}
+async fn read_models(w: &mut ChildStdin, r: &mut BufReader<ChildStdout>) -> Result<Vec<Value>> {
+    initialize(w, r).await?;
+    let mut rows = vec![];
+    let mut cursor = Value::Null;
+    for seq in 2..=65 {
+        let page = stdio_call(w, r, seq, "model/list", json!({"cursor":cursor})).await?;
+        rows.extend(
+            page["data"]
+                .as_array()
+                .context("CODEX_MODELS_FAILED")?
+                .iter()
+                .cloned(),
+        );
+        cursor = page["nextCursor"].clone();
+        if cursor.is_null() {
+            break;
+        }
+    }
+    ensure!(cursor.is_null(), "CODEX_MODELS_FAILED");
+    Ok(rows)
 }
 
 async fn initialize(w: &mut ChildStdin, r: &mut BufReader<ChildStdout>) -> Result<()> {
@@ -855,7 +922,7 @@ async fn stdio_call(
     loop {
         buf.clear();
         read_frame(r, &mut buf).await?;
-        let mut v: Value = serde_json::from_slice(&buf)?;
+        let mut v = decode_frame(&buf)?;
         if !v["method"].is_null() {
             if !v["id"].is_null() {
                 put(
@@ -866,9 +933,8 @@ async fn stdio_call(
             }
             continue;
         }
-        if v["id"] != id {
-            continue;
-        }
+        // Only one request is in flight during the stdio handshake.
+        ensure!(v["id"] == id, "INVALID_RESPONSE");
         if !v["error"].is_null() {
             bail!(codex::refusal(&v["error"]))
         }
@@ -878,6 +944,27 @@ async fn stdio_call(
             .context("INVALID_RESPONSE");
     }
 }
+// Never expose stdout, stderr or an OS path in a receipt.
+async fn open_failure(child: &mut Child, err: anyhow::Error) -> anyhow::Error {
+    let reason = match err.to_string().as_str() {
+        "ENGINE_EOF" => "CODEX_OUTPUT_CLOSED",
+        "ENGINE_TRUNCATED" => "CODEX_TRUNCATED",
+        "ENGINE_OVERSIZE" => "CODEX_OVERSIZE",
+        "ENGINE_INVALID_JSON" | "INVALID_RESPONSE" => "CODEX_INVALID_RESPONSE",
+        _ if err.is::<std::io::Error>() => "CODEX_IO_FAILED",
+        _ => return err,
+    };
+    if matches!(reason, "CODEX_OUTPUT_CLOSED" | "CODEX_IO_FAILED")
+        && let Ok(Ok(_)) = timeout(Duration::from_millis(150), child.wait()).await
+    {
+        return anyhow::anyhow!("CODEX_EXITED");
+    }
+    anyhow::anyhow!(reason)
+}
+fn decode_frame(buf: &[u8]) -> Result<Value> {
+    let bytes = buf.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(buf);
+    serde_json::from_slice(bytes).context("ENGINE_INVALID_JSON")
+}
 async fn put(w: &mut ChildStdin, v: Value) -> Result<()> {
     w.write_all(format!("{v}\n").as_bytes()).await?;
     w.flush().await?;
@@ -886,13 +973,19 @@ async fn put(w: &mut ChildStdin, v: Value) -> Result<()> {
 async fn read_frame(r: &mut BufReader<ChildStdout>, buf: &mut Vec<u8>) -> Result<()> {
     use tokio::io::AsyncReadExt;
     const LIMIT: usize = 16 << 20;
-    let n = r
-        .take((LIMIT + 1 - buf.len()) as u64)
-        .read_until(b'\n', buf)
-        .await?;
-    ensure!(
-        n > 0 && buf.len() <= LIMIT && buf.last() == Some(&b'\n'),
-        "BAD_FRAME"
-    );
-    Ok(())
+    loop {
+        ensure!(buf.len() <= LIMIT, "ENGINE_OVERSIZE");
+        let n = r
+            .take((LIMIT + 1 - buf.len()) as u64)
+            .read_until(b'\n', buf)
+            .await?;
+        ensure!(buf.len() <= LIMIT, "ENGINE_OVERSIZE");
+        ensure!(n > 0 || !buf.is_empty(), "ENGINE_EOF");
+        ensure!(buf.last() == Some(&b'\n'), "ENGINE_TRUNCATED");
+        // Empty CRLF separators are not messages. Never skip non-JSON output.
+        if !buf.iter().all(u8::is_ascii_whitespace) {
+            return Ok(());
+        }
+        buf.clear();
+    }
 }

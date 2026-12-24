@@ -228,10 +228,9 @@ async fn send_restart_never_replays_uncertain() {
     drop(db);
     let db = Store::open(&path).unwrap();
     assert!(db.begin(&a, &op).await.unwrap().is_none());
-    assert_eq!(
-        db.get(&a, "q", None).await.unwrap().unwrap()["state"],
-        "unknown"
-    );
+    let receipt = db.get(&a, "q", None).await.unwrap().unwrap();
+    assert_eq!(receipt["state"], "unknown");
+    assert_eq!(receipt["detail"], "DISPATCH_RESTARTED");
     db.finish(marker.clone(), "recorded", String::new())
         .await
         .unwrap();

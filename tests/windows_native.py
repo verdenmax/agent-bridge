@@ -101,6 +101,18 @@ trust_level = "trusted"
         assert initial["status"]=="incomplete" and initial["selected"] is None,initial
         blocked=await b.call("create","--harness","codex","--id","before-install")
         assert blocked["detail"]=="HARNESS_WRAPPER_ONLY" and not await b.call("list"),blocked
+        # A launchable exe can still exit before the handshake. The packaged
+        # binary rejects "app-server" during argument parsing, before opening any state.
+        wrong=npm/"codex.exe"
+        shutil.copyfile(BIN,wrong)
+        assert (await inspect(b))["selected"]=="native"
+        empty=(await b.call("create","--harness","codex","--id","wrong-cli"))["session"]
+        failed=await b.call("send",empty,"never delivered","--id","startup-exit")
+        assert (failed["state"],failed["detail"])==("rejected","CODEX_EXITED"),failed
+        assert failed==await b.call("status","startup-exit")
+        assert not (await b.call("history",empty))["events"] and not model.inputs
+        await b.call("close",empty)
+        wrong.unlink()
         shutil.copytree(cli.parent,payload)
         result=await inspect(b)
         assert result["selected"]=="npm" and Path(result["path"])==payload/"codex.exe",result

@@ -104,6 +104,17 @@ watch 校验 since 为 64 位十六进制串。运行实例对完整授权视图
 | rejected | 原生或前置条件明确拒绝 | 读 detail，修正条件后由用户决定是否新建意图 |
 | unknown | 可能已送达 | 禁止自动重发。status 可再次核对 Claude 记录 |
 
+客户端和自动化先读 state，再解释 detail。失败原因只传稳定代码，不能把进程输出、路径或账号信息写进回执。
+
+| 结果 | 常见 detail | 解释 |
+|---|---|---|
+| rejected | HARNESS_UNAVAILABLE、HARNESS_DENIED、HARNESS_START_FAILED | 未找到程序、无权启动、启动失败 |
+| rejected | CODEX_EXITED、CODEX_OUTPUT_CLOSED、CODEX_IO_FAILED、CODEX_OPEN_TIMEOUT | 启动后提前退出、输出关闭、通信错误、建立会话超时 |
+| rejected | CODEX_INVALID_RESPONSE、CODEX_TRUNCATED、CODEX_OVERSIZE、CODEX_NO_THREAD、CODEX_INVALID_THREAD | 启动响应格式、完整性、大小或线程信息不符合协议 |
+| rejected | CODEX_INIT_REFUSED、CODEX_THREAD_REFUSED、CODEX_AUTH_REQUIRED、CODEX_MODEL_UNAVAILABLE、WRITER_BUSY | 引擎明确拒绝初始化、打开会话、身份、模型或写入 |
+| rejected | CODEX_MODELS_TIMEOUT、CODEX_MODELS_FAILED、BAD_MODEL | 模型目录读取超时、没有有效目录、所选模型不在目录内 |
+| unknown | DISPATCH_RESTARTED、TIMEOUT、DISCONNECTED、INVALID_RESPONSE、VERIFY_BRANCH、PEER_UNCONFIRMED | 重启、等待超时、断连、回执无效、分支或协作消息尚未确认。保留原 ID 核对 |
+
 同设备同 ID 同意图返回旧结果。目标、文本、模型或轮次变化会返回 ID_CONFLICT。未知结果并不禁止用户显式发起其他命令。没有跨设备的全局顺序承诺。命令摘要保留在本机 SQLite，当前没有自动过期清理。
 
 ## 展示与操作

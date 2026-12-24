@@ -29,6 +29,25 @@ for line in sys.stdin:
         continue
     if req["method"] == "initialize":
         result = {"userAgent": "catalog-fixture"}
+    elif req["method"] == "thread/start":
+        from pathlib import Path
+        case=Path("startup").read_text()
+        with Path("opened").open("a") as out:print(case,file=out)
+        if case=="exit": sys.exit(7)
+        if case=="invalid": print("private diagnostics",flush=True);sys.exit()
+        if case=="truncated": sys.stdout.write('{"id":2,');sys.exit()
+        if case=="auth":
+            print(json.dumps({"id":req["id"],"error":{"code":401,"message":"private credentials"}}),flush=True)
+            continue
+        if case=="missing":
+            print(chr(13),flush=True)
+            print(chr(0xfeff)+json.dumps({"id":req["id"],"result":{}})+chr(13),flush=True)
+            continue
+        raise AssertionError(case)
+    elif req["method"] == "turn/start":
+        from pathlib import Path
+        Path("unexpected-turn").touch()
+        sys.exit(1)
     elif req["method"] == "thread/resume":
         # A different writer arrived after the host's preflight.
         assert req["params"]["excludeTurns"]
@@ -47,6 +66,10 @@ for line in sys.stdin:
         result = {"thread":{"id":child,"forkedFromId":parent,"cwd":str(cwd)}}
     else:
         assert req["method"] == "model/list"
+        from pathlib import Path
+        if Path("bad-model-page").exists():
+            print(json.dumps({"id":req["id"],"result":{"data":None}}),flush=True)
+            continue
         result = {"data": [{"id": "gpt-5.5", "defaultReasoningEffort": "medium",
                             "supportedReasoningEfforts": [{"reasoningEffort": level}
                                 for level in ("low", "medium", "high", "xhigh")]}], "nextCursor": None}

@@ -865,7 +865,12 @@ impl Host {
         }
         let id = op.command_id().context("UNSUPPORTED")?;
         if let Some(marker) = self.db.begin(a, op).await? {
-            let r = timeout(Duration::from_secs(12), async {
+            // Leave room for managed CLI cold start + model validation, below
+            // the 30 s owner transport deadline. Other queues keep their budget.
+            let managed_start = matches!(op, Op::Send{session,..}|Op::Control{session,..} if session.starts_with("task-"))
+                || matches!(op, Op::Create { fork: Some(_), .. });
+            let budget = if managed_start { 25 } else { 12 };
+            let r = timeout(Duration::from_secs(budget), async {
                 if let Op::Control {
                     session, command, ..
                 } = op
@@ -951,8 +956,33 @@ impl Host {
                         | "MISSING_HISTORY_BASE"
                         | "WRITER_BUSY"
                         | "CODEX_START_FAILED"
+                        | "CODEX_OPEN_TIMEOUT"
+                        | "CODEX_EXITED"
+                        | "CODEX_IO_FAILED"
+                        | "CODEX_OUTPUT_CLOSED"
+                        | "CODEX_OVERSIZE"
+                        | "CODEX_TRUNCATED"
+                        | "CODEX_INVALID_RESPONSE"
+                        | "CODEX_NO_THREAD"
+                        | "CODEX_INVALID_THREAD"
+                        | "CODEX_INIT_REFUSED"
+                        | "CODEX_THREAD_REFUSED"
+                        | "CODEX_AUTH_REQUIRED"
+                        | "CODEX_MODEL_UNAVAILABLE"
+                        | "CODEX_MODELS_TIMEOUT"
+                        | "CODEX_MODELS_FAILED"
                         | "NATIVE_REJECTED"
                         | "OFFLINE_OR_BUSY" => ("rejected", reason),
+                        // These can occur after a command has crossed the engine boundary.
+                        // Persist only safe, closed-set reason codes, never the native text.
+                        "UNKNOWN_RESULT" | "DISCONNECTED" | "INVALID_RESPONSE"
+                        | "VERIFY_BRANCH" | "BAD_ACP" | "BAD_ACP_FRAME" => ("unknown", reason),
+                        _ if e.is::<tokio_tungstenite::tungstenite::Error>() => {
+                            ("unknown", "DISCONNECTED".to_owned())
+                        }
+                        _ if e.is::<serde_json::Error>() => {
+                            ("unknown", "INVALID_RESPONSE".to_owned())
+                        }
                         _ => ("unknown", "VERIFY_STATUS".to_owned()),
                     }
                 }

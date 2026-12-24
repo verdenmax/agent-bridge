@@ -496,5 +496,5 @@ pub async fn send(
             }
         }
     }
-    Ok(json!({"state":"unknown"}))
+    Ok(json!({"state":"unknown","detail":"PEER_UNCONFIRMED"}))
 }

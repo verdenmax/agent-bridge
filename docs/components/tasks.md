@@ -25,6 +25,14 @@
 
 [Codex 分页分支](https://github.com/openai/codex/blob/50c90d2e9294930c2a5ee77eb106498f1e2a096e/codex-rs/thread-store/src/local/rollout_lineage/walk.rs) 可能只保存 history_base 和本地新增事件。读取时沿 thread_id 在同一项目索引内寻找唯一父记录，每段只读到 end_byte_offset。校验文件身份、行边界和循环引用，最多 64 段，合并后仍按 4 MiB 窗口分页。子 Agent 保持独立的继承过滤。没有 history_base 的旧分支直接读取自身完整记录，不再叠加父级。
 
+## Codex 首次发言与恢复
+
+浏览引擎目录时允许单个引擎的模型列表暂时为空。显式选择模型时必须核对，读取超时或无有效目录要单独报告。只有成功读取可用模型后才判断选择是否存在。模型探测只调用 initialize 和 model/list，不分配线程。
+
+启动受管进程后，initialize 与 thread/start、thread/resume 或 thread/fork 共用 18 秒。逐行读取 stdio，允许空白行、CRLF 和 UTF-8 BOM。单行上限 16 MiB，握手期间同一时刻只有一个待答请求。收到错误、无效响应或提前退出时立即结束等待，输出管道关闭时最多等 150 毫秒确认进程是否已退出。
+
+普通发言先核对原生 ID、工作目录和空闲状态，再追加事件并提交这一轮。此前失败不会调用 turn/start。分支的副作用从 thread/fork 开始，丢失响应须先核对原生分支。派发后的流中断通过历史里的系统消息和结束状态呈现。详见[回执协议](../protocol.md)。
+
 ## Windows 受管引擎发现
 
 [安装来源](../../src/platform/engines.rs)单独记录候选证据、选中的来源与程序。原终端连接、历史索引、模型列表、账号登录都不能证明 Windows 可以启动新的 CLI。机主进程共享一份 30 秒的[安装清单](../../src/platform/windows/install.rs)，在阻塞线程扫描。本机 engine_check 可立即刷新。创建时再次确认文件仍存在，丢失或未命中时重查安装来源。刷新不能改变现有子进程，不安装程序，不提交用户消息。

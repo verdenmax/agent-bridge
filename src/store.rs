@@ -115,7 +115,7 @@ impl Store {
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
             CREATE TABLE IF NOT EXISTS grants(peer TEXT PRIMARY KEY,session TEXT NOT NULL,writable INTEGER NOT NULL,until_ts INTEGER NOT NULL,rev TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS commands(peer TEXT NOT NULL,id TEXT NOT NULL,session TEXT NOT NULL,hash TEXT NOT NULL,marker TEXT NOT NULL UNIQUE,state TEXT NOT NULL,detail TEXT NOT NULL,created INTEGER NOT NULL,PRIMARY KEY(peer,id));
-            UPDATE commands SET state='unknown' WHERE state='dispatching';")?;
+            UPDATE commands SET state='unknown',detail='DISPATCH_RESTARTED' WHERE state='dispatching';")?;
         if !db.column_exists(None, "grants", "can_interrupt")? {
             db.execute(
                 "ALTER TABLE grants ADD COLUMN can_interrupt INTEGER NOT NULL DEFAULT 0",

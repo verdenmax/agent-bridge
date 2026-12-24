@@ -27,11 +27,35 @@ pub(crate) fn writer_busy(cfg: &Config, id: &str) -> bool {
 // Native refusal is authoritative even when a writer arrived after our probe.
 // Never relay upstream error text (may contain local paths or account details).
 pub(super) fn refusal(error: &Value) -> &'static str {
-    if error["message"]
+    let msg = error["message"]
         .as_str()
-        .is_some_and(|s| s.contains("already has an active writer"))
-    {
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if msg.contains("already has an active writer") {
         "WRITER_BUSY"
+    } else if error["code"] == 401
+        || [
+            "not logged in",
+            "authentication required",
+            "please sign in",
+            "please log in",
+            "invalid api key",
+        ]
+        .iter()
+        .any(|needle| msg.contains(needle))
+    {
+        "CODEX_AUTH_REQUIRED"
+    } else if msg.contains("model")
+        && [
+            "not available",
+            "not supported",
+            "does not exist",
+            "model_not_found",
+        ]
+        .iter()
+        .any(|needle| msg.contains(needle))
+    {
+        "CODEX_MODEL_UNAVAILABLE"
     } else {
         "NATIVE_REJECTED"
     }
@@ -567,7 +591,8 @@ pub(super) fn control(
     })
 }
 pub async fn run(cfg: &Config, op: &Op, marker: &str, observers: &Observers) -> Result<Value> {
-    let mut c = Client::open(cfg).await?;
+    // Failure to establish the shared control channel precedes all user writes.
+    let mut c = Client::open(cfg).await.context("OFFLINE_OR_BUSY")?;
     let id = c
         .loaded()
         .await?
