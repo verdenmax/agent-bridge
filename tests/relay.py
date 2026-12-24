@@ -111,9 +111,15 @@ async def test(root):
         listener.bind(("127.0.0.1", 0))
         addr = "127.0.0.1:" + str(listener.getsockname()[1])
     async with AsyncExitStack() as stack:
-        async def desktop(name):
-            return await stack.enter_async_context(Bridge(env, root, root/name, ("--network", "direct"), ("--ui",)))
-        owner, a, b = [await desktop(s) for s in ("owner", "a", "b")]
+        async def desktop(name, *, admin=None, scope=stack):
+            flags = ("--ui",) if admin is None else ("--ui", "--relay-admin-state", root/admin)
+            return await scope.enter_async_context(Bridge(env, root, root/name, ("--network", "direct"), flags))
+        consoles = await stack.enter_async_context(AsyncExitStack())
+        owner = await desktop("owner", scope=consoles)
+        main = await desktop("main", scope=consoles)
+        personal = await pair(main, legacy=True)
+        device_id = await main.call("identity")
+        a, b = [await desktop(s) for s in ("a", "b")]
         args = (SERVER, "--state", root/"relay")
         async def setup(*cmd):
             p = await asyncio.create_subprocess_exec(*args, *cmd, env=env, stdout=asyncio.subprocess.PIPE)
@@ -147,6 +153,15 @@ async def test(root):
         rows = (await manage("overview"))["members"]
         assert len(rows) == 2 and all(m["count"] == 1 and m["used"] > 0 for m in rows)
         assert "token" not in str(rows) and "digest" not in str(rows)
+        # Retire the separate console. Keep both the existing phone and the server ledger.
+        await consoles.aclose()
+        owner = await desktop("main", admin="owner")
+        assert await owner.call("identity") == device_id
+        assert await personal.call("list") == []
+        await personal.call("relay_manage", request={"op": "overview"}, error="DENIED")
+        await action(owner, "relay_join", code=profile, error="DENIED")
+        assert not (root/"main"/"relay-owner.json").exists()
+        assert {m["id"] for m in (await manage("overview"))["members"]} == {one["id"], two["id"]}
         await manage("revoke", id=one["id"])
         await action(a, "relay_usage", error="DENIED")
         assert await existing.call("list") == []

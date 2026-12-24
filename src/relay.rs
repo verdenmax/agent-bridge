@@ -28,6 +28,8 @@ pub struct Relay {
     key: SecretKey,
     member: Mutex<Option<Joined>>,
     admin: Mutex<Option<Profile>>,
+    // Only relay_manage may use this key, and only with its pinned profile.
+    admin_key: Option<SecretKey>,
     host: Arc<Host>,
     pairing: Pairing,
 }
@@ -48,12 +50,28 @@ impl Relay {
         ep: &Endpoint,
         host: Arc<Host>,
         pairing: Pairing,
+        admin_state: Option<&Path>,
     ) -> Result<Self> {
+        let (admin, admin_key) = match admin_state {
+            Some(root) => {
+                ensure!(
+                    root.is_absolute() && platform::owned_dir(root),
+                    "UNSAFE_ADMIN_STATE"
+                );
+                platform::secure_dir(root)?;
+                let profile = read(root, ADMIN)?.context("MISSING_ADMIN_PROFILE")?;
+                let key = net::read_secret(root)?;
+                ensure!(key.public() != ep.id(), "EXPECTED_SEPARATE_ADMIN");
+                (Some(profile), Some(key))
+            }
+            None => (read(dir, ADMIN)?, None),
+        };
         let this = Self {
             dir: dir.to_owned(),
             key: ep.secret_key().clone(),
             member: Mutex::new(None),
-            admin: Mutex::new(read(dir, ADMIN)?),
+            admin: Mutex::new(admin),
+            admin_key,
             host,
             pairing,
         };
@@ -105,6 +123,7 @@ impl Relay {
                 let (profile, token) = Profile::parse(v["code"].as_str().context("BAD_INVITE")?)?;
                 let preview = v["op"] == "relay_preview";
                 if token == "admin" {
+                    ensure!(self.admin_key.is_none(), "DENIED");
                     profile.request(&self.key, json!({"op":"overview"})).await?;
                     if !preview {
                         let mut admin = self.admin.lock().await;
@@ -162,7 +181,8 @@ impl Relay {
                     ),
                     "DENIED"
                 );
-                let mut reply = profile.request(&self.key, cmd.clone()).await?;
+                let key = self.admin_key.as_ref().unwrap_or(&self.key);
+                let mut reply = profile.request(key, cmd.clone()).await?;
                 if let Some(token) = reply.as_object_mut().and_then(|r| r.remove("token")) {
                     reply["code"] = json!(format!(
                         "abr3_{}",

@@ -57,6 +57,9 @@ enum Command {
         /// Also print a private loopback link for the owner console.
         #[arg(long)]
         ui: bool,
+        /// Use a separate, existing relay administrator state for local management.
+        #[arg(long)]
+        relay_admin_state: Option<PathBuf>,
         #[arg(long, default_value = ".")]
         project: PathBuf,
         #[arg(long, default_value = "agy")]
@@ -123,7 +126,17 @@ async fn local(path: &Path, op: Value) -> Result<Value> {
         .await?;
     line(&mut BufReader::new(stream), MAX_REPLY as u64).await
 }
-async fn serve(state: &Path, cfg: Config, network: Network, ui: bool) -> Result<()> {
+async fn serve(
+    state: &Path,
+    cfg: Config,
+    network: Network,
+    ui: bool,
+    relay_admin_state: Option<&Path>,
+) -> Result<()> {
+    ensure!(
+        relay_admin_state.is_none() || network == Network::Direct,
+        "--relay-admin-state requires --network direct"
+    );
     let lock = platform::state_file(&state.join("daemon.lock"), false)?;
     lock.try_lock()
         .context("another bridge is using this state directory")?;
@@ -146,9 +159,9 @@ async fn serve(state: &Path, cfg: Config, network: Network, ui: bool) -> Result<
     let slots = Arc::new(Semaphore::new(64));
     let stop = Arc::new(tokio::sync::Notify::new());
     let service = match &endpoint {
-        Some(ep) if network == Network::Direct => {
-            Some(relay::Relay::open(state, ep, host.clone(), pairing.clone()).await?)
-        }
+        Some(ep) if network == Network::Direct => Some(
+            relay::Relay::open(state, ep, host.clone(), pairing.clone(), relay_admin_state).await?,
+        ),
         _ => None,
     };
     let actions = Arc::new(desk::Actions::new(
@@ -252,6 +265,7 @@ async fn main() -> Result<()> {
             qr: false,
             command: Command::Serve {
                 ui: true,
+                relay_admin_state: None,
                 project: platform::home().into(),
                 agy: "agy".into(),
             },
@@ -264,8 +278,20 @@ async fn main() -> Result<()> {
     let state = cli.state.unwrap_or_else(platform::default_state);
     platform::secure_dir(&state)?;
     let r = match cli.command {
-        Command::Serve { project, agy, ui } => {
-            return serve(&state, project_config(project, agy)?, cli.network, ui).await;
+        Command::Serve {
+            project,
+            agy,
+            ui,
+            relay_admin_state,
+        } => {
+            return serve(
+                &state,
+                project_config(project, agy)?,
+                cli.network,
+                ui,
+                relay_admin_state.as_deref(),
+            )
+            .await;
         }
         Command::ClaudeJoin { session, project } => {
             ensure!(

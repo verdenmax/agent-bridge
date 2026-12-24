@@ -26,6 +26,18 @@ bridge-relay --state "$STATE" serve --bind "$BIND" --budget "$TOTAL_BYTES" --bps
 
 全局预算是本次安装的累计上限，包含所有成员已用及尚未结清的预留。按计划上调预算并重启独立服务。另行监控云出口和费用。部署使用进程管理器，正常停止发 SIGTERM。灰度时沿用已有设备的 v1/v2，另用临时状态验收 v3。关闭新服务即可停止提供新入口，旧入口和配对库不用回滚。旧应用不能识别 v3，须先更新两端。退出中继只删除该电脑上的中继配置，不删除原有设备授权。
 
+### 从独立管理台合并到主控制台
+
+已有独立管理员时，保留原管理员和主服务两个私有状态目录。用原来的主服务启动参数，加上一个只由本机启动配置指定的绝对路径。示例命令如下。
+
+```sh
+agent-bridge --state "$MAIN_STATE" --network direct serve --ui --relay-admin-state "$OWNER_STATE"
+```
+
+主服务继续用自己的设备身份配对、连接和兑换成员邀请。只有本机 `relay_manage` 使用管理员目录里原有的 `endpoint.key` 和 `relay-owner.json`，不复制文件、不启动第二个监听端点。启用此选项后不能从网页替换管理员配置。目录权限不安全、文件缺失或身份与主服务相同时启动失败。去掉该参数可恢复主服务原有启动方式。
+
+先确认主服务没有正在执行的受管任务和待处理审批，再切换。对照两边的「中继管理」或 `relay_manage` 的 `overview`，核对成员、待兑换邀请、额度和期限后，即可停止旧管理台。保留管理员目录和私有备份。服务器账本与两台控制台的生命周期独立，无需重新初始化服务、重新发码或重新配对。持有本机主控制台私有链接或有权调用本机 action 的用户也能执行管理操作。
+
 ## 身份与路由
 
 - 原生端只用邀请内的 IP 和私有根证书校验此服务，不向系统安装证书。中继身份由证书校验，客户端身份由 Iroh URL 绑定握手 v3 核实。服务身份与用户设备公钥独立。控制连接仅接收发给自身的一次控制请求，从不注册为转发连接。管理入口绑定管理员设备，临时或正式成员都无管理权限。
@@ -42,4 +54,4 @@ bridge-relay --state "$STATE" serve --bind "$BIND" --budget "$TOTAL_BYTES" --bps
 
 网页和本机 Agent 均走 action。relay_info 查询本机状态，relay_preview 和 relay_join 接受 code，relay_usage 查询自己的额度，relay_leave 移除本机配置。relay_manage 的 request.op 支持 overview（按 next 作为 after 翻页）、invite（label、redeem_days、days、bytes、bps、phones）、void、suspend、resume、extend、add、limits、replace、revoke。修改成员时传 id。含邀请码的输入只从私有标准输入提交，避免终端历史记录。手机仅能查询所属成员用量。
 
-本机先构建桌面、mobile/core 和 relay，再执行 cargo test --manifest-path relay/Cargo.toml --locked 与 python3 tests/relay.py。[策略测试](../../relay/src/tests.rs) 覆盖并发、时限、跨组、队列撤销和重启记账。[集成测试](../../tests/relay.py) 复用真实手机 ABI 与二维码解码，验证旧入口共存、跨组撤销、界面和不保存临时票据。回环和服务器探测不能代替手机流量下的端到端实测。
+本机先构建桌面、mobile/core 和 relay，再执行 cargo test --manifest-path relay/Cargo.toml --locked 与 python3 tests/relay.py。[策略测试](../../relay/src/tests.rs) 覆盖并发、时限、跨组、队列撤销和重启记账。[集成测试](../../tests/relay.py) 复用真实手机 ABI 与二维码解码，验证旧入口共存、跨组撤销、界面和不保存临时票据。合并管理入口时还会关闭旧管理台，用主服务原配对访问，并验证成员保留、管理写入和手机拒绝管理。回环和服务器探测不能代替手机流量下的端到端实测。

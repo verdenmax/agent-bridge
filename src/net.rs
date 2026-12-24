@@ -26,7 +26,11 @@ pub fn secret(dir: &Path) -> Result<SecretKey> {
         f.sync_all()?;
         return Ok(secret);
     }
-    let mut f = crate::platform::private_key(&p)?;
+    read_secret(dir)
+}
+/// Load an existing identity without ever provisioning a replacement.
+pub(crate) fn read_secret(dir: &Path) -> Result<SecretKey> {
+    let mut f = crate::platform::private_key(&dir.join("endpoint.key"))?;
     ensure!(f.metadata()?.len() == 32, "UNSAFE_KEY");
     let mut bytes = [0; 32];
     f.read_exact(&mut bytes)?;
