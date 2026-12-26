@@ -33,10 +33,12 @@ for line in sys.stdin:
         from pathlib import Path
         case=Path("startup").read_text()
         with Path("opened").open("a") as out:print(case,file=out)
-        if case=="refuse-permission":
-            assert req["params"]["sandbox"]=="danger-full-access" and req["params"]["approvalPolicy"]=="never"
+        if case in ("refuse-permission","unknown-state"):
+            if case=="refuse-permission":
+                assert req["params"]["sandbox"]=="danger-full-access" and req["params"]["approvalPolicy"]=="never"
+            status="idle" if case=="refuse-permission" else "futureState"
             print(json.dumps({"id":req["id"],"result":{"thread":{"id":"00000000-0000-4000-8000-000000000099",
-                "cwd":req["params"]["cwd"]},"sandbox":{"type":"readOnly"},"approvalPolicy":"never"}}),flush=True)
+                "cwd":req["params"]["cwd"],"status":{"type":status}},"sandbox":{"type":"readOnly"},"approvalPolicy":"never"}}),flush=True)
             continue
         if case=="exit": sys.exit(7)
         if case=="invalid": print("private diagnostics",flush=True);sys.exit()
@@ -68,7 +70,7 @@ for line in sys.stdin:
         child = "00000000-0000-4000-8000-000000000009"
         header = {"type":"session_meta","payload":{"id":child,"forked_from_id":parent,"cwd":str(cwd)}}
         source.with_name("branch.jsonl").write_text(json.dumps(header)+chr(10)+source.read_text())
-        result = {"thread":{"id":child,"forkedFromId":parent,"cwd":str(cwd)}}
+        result = {"thread":{"id":child,"forkedFromId":parent,"cwd":str(cwd),"status":{"type":"idle"}}}
     else:
         assert req["method"] == "model/list"
         from pathlib import Path

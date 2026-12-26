@@ -392,7 +392,7 @@ async def codex_receipts(b, _link):
                     result = {"thread":dict(thread,turns=[{"text":"x"*(16<<20)}])}
             elif method == "thread/turns/list":
                 assert params["itemsView"] == "notLoaded" and params["limit"] == 1
-                result = {"data":[dict(id="old",status="completed")]}
+                result = {"data":[dict(id="old",status=latest)]}
             elif method == "thread/items/list":
                 assert params["sortDirection"] == "desc" and 0 < params["limit"] <= 64
                 if stop == "large-page" and params["limit"] > 16:
@@ -429,6 +429,7 @@ async def codex_receipts(b, _link):
     try:
         await web.UnixSite(server,str(folder/"app-server-control.sock")).start()
         row, = await b.call("list")
+        latest="completed"
         for stop, state, detail, count in [("never","accepted","new-turn",1),
                 ("before","rejected","CODEX_PREFLIGHT_FAILED",1),("after","unknown","DISCONNECTED",2)]:
             args = ("send",row["session"],"sample","--id","long-"+stop)
@@ -503,13 +504,17 @@ async def codex_receipts(b, _link):
         fallback=await phone.call("history",session=live["session"])
         assert fallback["partial"] and fallback["events"][-1]["text"]=="100"
         stop="never"
+        assert (await b.call("control",live["session"],"detach","--id","detach-moved"))["state"]=="accepted"
+        # A stale thread error cannot override a newer running or unrecognized turn.
+        thread["status"]={"type":"systemError"}
+        for latest in ("inProgress","futureTurn"):
+            blocked=await phone.call("send",session=live["session"],text="unsent",id="conflict-"+latest)
+            assert blocked["state"]=="rejected" and len(writes)==3,blocked
         thread["status"]={"type":"futureState"}
         unknown,=await phone.call("list")
         assert "send" not in unknown["actions"] and unknown["state"]!="offline"
         assert (await phone.call("send",session=live["session"],text="unsent",id="unknown"))["state"]=="rejected"
         assert len(writes)==3
-        thread["status"]={"type":"idle"}
-        assert (await b.call("control",live["session"],"detach","--id","detach-moved"))["state"]=="accepted"
         print("PASS RES03/codex")
     finally:
         await server.cleanup()

@@ -145,7 +145,8 @@ async def workspace(b,root,session,other,peer,remote):
     # publish a user message, leak upstream text, or be replayed by a receipt read.
     task=(await b.call("create","--harness","codex","--id","boot"))["session"]
     cases={"exit":"CODEX_EXITED","invalid":"CODEX_INVALID_RESPONSE",
-           "missing":"CODEX_NO_THREAD","truncated":"CODEX_TRUNCATED","auth":"CODEX_AUTH_REQUIRED"}
+           "missing":"CODEX_NO_THREAD","truncated":"CODEX_TRUNCATED","auth":"CODEX_AUTH_REQUIRED",
+           "unknown-state":"CODEX_INVALID_THREAD"}
     for case,reason in cases.items():
         (root/"startup").write_text(case)
         op=("send",task,"never delivered","--id","boot-"+case)

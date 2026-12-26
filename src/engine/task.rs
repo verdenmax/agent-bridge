@@ -198,6 +198,11 @@ fn caption(text: &str, op: &Op) -> String {
         format!("[{} 个附件] {}", op.attachments().len(), text)
     }
 }
+// Only settings persist. A sandbox override belongs to this submission.
+struct TurnOptions {
+    settings: Value,
+    preset: Option<codex::Preset>,
+}
 struct State {
     turn_commands: Option<mpsc::Sender<TurnRequest>>,
     name: Option<String>,
@@ -362,11 +367,10 @@ impl Task {
     async fn launch(
         &self,
         native: Option<&str>,
-        settings: &Value,
-        preset: Option<codex::Preset>,
+        options: &mut TurnOptions,
     ) -> Result<(Child, ChildStdin, BufReader<ChildStdout>, Option<String>)> {
         let mut child = self
-            .command(native, settings)
+            .command(native, &options.settings)
             .await?
             .spawn()
             .map_err(spawn_error)?;
@@ -375,7 +379,7 @@ impl Task {
         let thread = if self.engine == "codex" {
             Some(
                 match self
-                    .open_thread(&mut input, &mut output, native, settings, preset)
+                    .open_thread(&mut input, &mut output, native, options)
                     .await
                 {
                     Ok(id) => id,
@@ -394,7 +398,11 @@ impl Task {
             return Ok(self);
         }
         let settings = self.state.lock().await.settings.clone();
-        let (mut child, w, _r, thread) = self.launch(None, &settings, None).await?;
+        let mut options = TurnOptions {
+            settings,
+            preset: None,
+        };
+        let (mut child, w, _r, thread) = self.launch(None, &mut options).await?;
         let id = thread.context("VERIFY_BRANCH")?;
         drop(w);
         if timeout(Duration::from_secs(2), child.wait()).await.is_err() {
@@ -408,7 +416,7 @@ impl Task {
             prior.title = format!("分支 · {}", source.title().trim_start_matches("分支 · "));
         }
         let task = Self::resume(prior, self.decisions).await?;
-        task.state.lock().await.settings = settings;
+        task.state.lock().await.settings = options.settings;
         Ok(task)
     }
     // No user message, control or local echo until Codex confirms the binding.
@@ -417,8 +425,7 @@ impl Task {
         w: &mut ChildStdin,
         r: &mut BufReader<ChildStdout>,
         native: Option<&str>,
-        settings: &Value,
-        preset: Option<codex::Preset>,
+        options: &mut TurnOptions,
     ) -> Result<String> {
         let deadline = Instant::now() + Duration::from_secs(18);
         timeout_at(deadline, initialize(w, r))
@@ -432,7 +439,18 @@ impl Task {
                 }
             })?;
         let mut p = json!({"cwd":self.cfg.project});
-        if let Some(preset) = &preset {
+        let settings = &options.settings;
+        if let Some(preset) = &mut options.preset {
+            if preset.needs_readiness() {
+                let readiness = timeout_at(
+                    deadline,
+                    stdio_call(w, r, 0, "windowsSandbox/readiness", Value::Null),
+                )
+                .await
+                .context("CODEX_OPEN_TIMEOUT")?
+                .context("CODEX_PERMISSION_UNCONFIRMED")?;
+                preset.check_windows(&readiness)?;
+            }
             preset.open(&mut p);
         }
         if let Some(reviewer) = settings["reviewer"].as_str() {
@@ -484,7 +502,8 @@ impl Task {
             verify("STALE_BINDING")
         );
         ensure!(t["status"]["type"] != "active", verify("BUSY"));
-        if let Some(preset) = preset {
+        ensure!(codex::ready(t), verify("CODEX_INVALID_THREAD"));
+        if let Some(preset) = &options.preset {
             ensure!(preset.confirmed(&result), "CODEX_PERMISSION_UNCONFIRMED");
         }
         self.live.settings(&result);
@@ -634,13 +653,12 @@ impl Task {
                         library.check_idle(&self.cfg, id).await?;
                     }
                 }
-                let (mut child, mut input, mut output, opened) = self
-                    .launch(
-                        native.as_deref(),
-                        &settings,
-                        op.permission().map(codex::Preset::new),
-                    )
-                    .await?;
+                let mut options = TurnOptions {
+                    settings,
+                    preset: op.permission().map(codex::Preset::new),
+                };
+                let (mut child, mut input, mut output, opened) =
+                    self.launch(native.as_deref(), &mut options).await?;
                 let mut s = self.state.lock().await;
                 ensure!(s.active.is_none() && s.native == native, "STALE_BINDING");
                 if let Some(id) = opened {
@@ -664,7 +682,7 @@ impl Task {
                         &mut input,
                         &mut output,
                         &op,
-                        &settings,
+                        &options,
                         &decisions,
                         &mut replies,
                     );
@@ -716,10 +734,11 @@ impl Task {
         w: &mut ChildStdin,
         r: &mut BufReader<ChildStdout>,
         op: &Op,
-        settings: &Value,
+        options: &TurnOptions,
         requests: &Channel,
         replies: &mut mpsc::Receiver<Reply>,
     ) -> Result<()> {
+        let settings = &options.settings;
         let text = op.message().map(|(_, text)| text).unwrap_or("");
         let cx = self.engine == "codex";
         let thread = if cx {
@@ -746,7 +765,7 @@ impl Task {
                         p[k] = settings[k].clone()
                     }
                 }
-                codex::apply_permission(&mut p, op);
+                codex::apply_permission(&mut p, op.reviewer(), options.preset.as_ref());
                 put(w, json!({"id":3,"method":"turn/start","params":p})).await?;
             }
         } else {

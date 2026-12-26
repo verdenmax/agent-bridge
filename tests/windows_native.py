@@ -169,6 +169,11 @@ trust_level = "trusted"
         await async_question(b,env,model,call)
         print("PASS DEC06/codex Windows native",flush=True)
         await recover_turn(b,model,key,call)
+        # Without sandbox setup Windows limits workspace writes to read-only.
+        # Use only a disposable CLI profile. No commands or privileged setup.
+        await permission_roundtrip(b,model,peer,call,[key],workspace="readOnly")
+        with (cx/"config.toml").open("a",encoding="utf-8") as cfg:
+            print('[windows]', 'sandbox = "unelevated"',sep="\n",file=cfg)
         await permission_roundtrip(b,model,peer,call,[key])
         print("PASS REC01/codex POL08/codex Windows native",flush=True)
         await b.call("revoke",peer)

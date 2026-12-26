@@ -543,19 +543,19 @@ async def recover_turn(b,model,key,remote):
     assert len(model.inputs)==n and model.inputs[-1][-1]=="PCAGAIN"
 
 
-async def permission_roundtrip(b,model,peer,remote,sessions):
+async def permission_roundtrip(b,model,peer,remote,sessions,*,workspace="workspaceWrite"):
     # Read native settings after an actual turn, never infer success from the receipt.
     await b.call("grant",peer,"--machine","--write","--decide")
     async def denied():
-        await remote("send",sessions[0],"unsent","--permission","full_access","--id","no-sandbox",error="DENIED")
+        await remote("send",sessions[0],"unsent","--permission","full_access","--id","no-sandbox-"+workspace,error="DENIED")
     await denied()
     await b.call("scope",peer,"--workspace","--decide","--sandbox")
     for i,key in enumerate(sessions):
         assert "permission" in next(r["actions"] for r in await remote("list") if r["session"]==key)
-        for mode,sandbox,approval in [("full_access","dangerFullAccess","never"),("user","workspaceWrite","on-request")]:
+        for mode,sandbox,approval in [("full_access","dangerFullAccess","never"),("user",workspace,"on-request")]:
             await remote("stream",key)
             n=len(model.inputs)+1
-            sent=await remote("send",key,"FROMPHONE","--permission",mode,"--id",f"preset-{i}-{mode}")
+            sent=await remote("send",key,"FROMPHONE","--permission",mode,"--id",f"preset-{workspace}-{i}-{mode}")
             assert sent["state"] in ("submitted","accepted"),sent
             history=await b.until(key,lambda v:not v["active_turn"] and f"MOCKREPLY{n}" in str(v))
             frame=await remote("stream",key)

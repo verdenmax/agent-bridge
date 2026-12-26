@@ -73,7 +73,7 @@ Object.assign(errors,{
   CODEX_TRUNCATED:"Codex 启动时的响应不完整，消息未发送。",
   CODEX_INVALID_RESPONSE:"Codex 启动时返回的数据格式有误，消息未发送。请检查 CLI 版本。",
   CODEX_NO_THREAD:"Codex 没有返回会话 ID，消息未发送。请检查 CLI 版本。",
-  CODEX_INVALID_THREAD:"Codex 返回的会话 ID 或工作目录格式有误，消息未发送。",
+  CODEX_INVALID_THREAD:"无法核实 Codex 会话标识、目录或状态，消息未发送。",
   CODEX_INIT_REFUSED:"Codex 拒绝初始化，请检查 CLI 版本与本机配置。",
   CODEX_PERMISSION_UNCONFIRMED:"Codex 未确认所选权限，消息未发送。请检查电脑上的权限配置。",
   CODEX_THREAD_REFUSED:"Codex 拒绝打开此会话，请检查原会话和项目权限。",
@@ -251,9 +251,10 @@ function sessionSettings(){
   const full=["danger-full-access","dangerFullAccess"].includes(native.sandbox)&&native.approval_policy==="never";
   const reviewer=full?"full_access":who==="user"?"user":["auto_review","guardian_subagent"].includes(who)?"auto_review":"";
   const policy=({"on-request":"按需请求","on-failure":"失败时询问",untrusted:"非可信操作时询问",never:"不发起审批"})[native.approval_policy];
-  const reviewText=[reviewer==="full_access"?"完全访问":reviewer==="user"?"由我审批":reviewer?"Approve for me":"",policy].filter(Boolean).join(" · ");
+  const sandbox=["readOnly","read-only"].includes(native.sandbox)?"只读沙箱":"";
+  const reviewText=[reviewer==="full_access"?"完全访问":reviewer==="user"?"由我审批":reviewer?"Approve for me":"",policy,sandbox].filter(Boolean).join(" · ");
   const permission=({default:"默认权限",auto:"自动模式",plan:"计划模式",acceptEdits:"接受编辑",bypassPermissions:"跳过权限检查",dontAsk:"不询问"})[native.permission_mode];
-  return {model,modelName,effort,modelText,reviewText,reviewer,permission,strength};
+  return {model,modelName,effort,modelText,reviewText,reviewer,permission,strength,sandbox};
 }
 function showSettings(){
   const {modelText,reviewText,reviewer,permission}=sessionSettings();
@@ -324,7 +325,8 @@ function syncPickers(ready,lock){
   // An override is for our next message. Another device can start a different turn first.
   const pending=!mode.hidden&&mode.value;
   const who=pending||mode.dataset.active;
-  const label=observed.permission||(pending?"下轮 · ":"")+(who==="full_access"?"完全访问":who==="user"?"由我审批":who==="auto_review"?"Approve for me":"审批方式");
+  const title=who==="full_access"?"完全访问":who==="user"?"由我审批":who==="auto_review"?"Approve for me":"审批方式";
+  const label=observed.permission||(pending?"下轮 · "+title:[title,observed.sandbox].filter(Boolean).join(" · "));
   if(policy.title!==label){
     policy.title=label;policy.setAttribute("aria-label","权限管理 · "+label);
     policy.classList.toggle("auto",who==="auto_review");
@@ -342,7 +344,7 @@ function confirmReviewer(choice,presets){
   if(full&&!presets)return;
   modal(full?"完全访问":choice==="user"?"由我审批":"Approve for me",
     el("p",full?"Codex 将可直接联网、读取和修改电脑上的任意文件，不再请求批准。":choice==="user"?"由你决定需要审批的请求。"+(has("observe")?"要在此处回答，请开启「接收审批与提问」。":""):"由 Codex 审查工具请求，仍可能需要人工决定。"),
-    ...(!full?[el("p",presets?"切换为工作区写入沙箱，按需请求审批。":"仅切换审批人，保留现有沙箱和审批策略。")]:[]),
+    ...(!full?[el("p",presets?"按需请求审批。Windows 沙箱未配置或需要更新时，仅允许只读访问，否则请求工作区写入。":"仅切换审批人，保留现有沙箱和审批策略。")]:[]),
     el("p","随下一条新消息请求切换，也可能影响电脑上这个会话的后续轮次。"),
     button("下一轮使用","primary wide",()=>{
       const menu=$("reviewer");
