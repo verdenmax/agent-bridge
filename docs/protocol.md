@@ -32,7 +32,7 @@ Windows 允许新建任务的完整 catalog 增加 installations，复用 engine
 | `pin` | session、pinned 布尔值 | 工作区写权限，设定或取消当前电脑的会话置顶。CLI 传 --pinned true 或 false，不会执行引擎命令。|
 | `configure` | harness，可选 model、effort | 需工作区写权限，保存当前授权范围的默认选项 |
 | `create` | id，project、harness、model、effort、fork 可选，或仅 id 和 resume | 需工作区写权限。fork 创建同项目分支，resume 接入或恢复原会话 |
-| `library` | project、query、sort、offset、parent 可选 | 需工作区，按目录筛选，全量排序后每页 60 条。sort 支持 recent、oldest、title、project |
+| `library` | project、query、sort、offset、parent 可选 | 需工作区，按目录筛选，全量排序后每页 60 条。sort 支持 recent、oldest、title、project。query 按浏览器上限接受 256 个 UTF-16 码元，可匹配标题、项目、引擎名称和可见会话 ID |
 | `transcript` | session，before 可选 | 单会话可读该运行绑定的历史页。读取 log 需工作区授权。before 取上次返回值 |
 | `tool-detail` | session、call，offset、before、raw 可选 | 需工作区。JSON op 为 tool_detail。分块读取使用同一页的 before，客户端核对各块返回的 revision 一致 |
 | `scope` | peer、workspace，可选 decide、files、sandbox | 本机替换已配对设备的附加权限。JSON 必须传 workspace，附加开关省略时关闭。已按项目或整机授权的设备不能用此操作切换范围 |

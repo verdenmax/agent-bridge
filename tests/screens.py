@@ -1052,6 +1052,36 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(pc.locator("#writerNotice")).to_be_hidden()
             branches=[r for r in await b.call("list") if r.get("title","").startswith("分支")]
             assert len(branches)==1 and "branch draft" not in str(await b.call("history",branches[0]["session"]))
+        # Searching invalidates the old cursor. Inserting a task between pages
+        # must not duplicate the boundary or omit the new task.
+        def task(i):
+            (folder/f"page-{i}.jsonl").write_text(
+                event("session_meta",id=f"20000000-0000-4000-8000-{i:012d}",cwd=str(b.project))+
+                event("event_msg",type="user_message",message=f"分页任务 {i:02d}"))
+        for i in range(1,63):task(i)
+        await b.call("create","--resume","log-missing","--id","page-first")
+        await pc.locator("#sideOrder").select_option("title")
+        search,more=pc.locator("#filter"),pc.locator("#recent .more")
+        await search.fill("分页任务")
+        await expect(links).to_have_count(60)
+        await search.fill("分页任务 62")
+        await expect(more).to_be_hidden()
+        await expect(links).to_have_count(1)
+        await expect(links).to_contain_text("分页任务 62")
+        await search.fill("分页任务")
+        await expect(links).to_have_count(60)
+        task(0)
+        await b.call("create","--resume","log-missing","--id","page-insert")
+        await more.click()
+        await expect(links.locator("b")).to_have_text([f"分页任务 {i:02d}" for i in range(63)])
+        await links.last.click()
+        await expect(pc.locator("#sessionTitle")).to_have_text("分页任务 62")
+        for label in ("置顶","取消置顶"):
+            await pc.locator("#commands").click()
+            await pc.locator("#choicePanel").get_by_text(label,exact=True).click()
+            await expect(pc.locator(".toast").last).to_contain_text(label)
+        await expect(links.last).to_have_class(re.compile("selected"))
+        await expect(links).to_have_count(63)
         assert not errors, errors
         print("PASS UI02 UI03 UI04 UI05 UI06 UI07 UI08 UI09 UI10 UI11 UI12 UI13 UI14 UI15 UI16 UI17 UI18 UI19 UI20 UI21 UI22 UI23 UI24 UI25")
         await browser.close()

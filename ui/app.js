@@ -430,7 +430,8 @@ function receipt(){
   const out=$("receipt");
   showReceipt(out,r?.outgoing&&!r.check?null:r);
   if(!current||!unconfirmed.size)return;
-  const prior=[...unconfirmed].filter(a=>a!==r&&a.thread===threadKey(current));
+  // Before the first turn has a native thread_ref the binding ID already exists.
+  const prior=[...unconfirmed].filter(a=>a!==r&&(a.session===current.session||a.thread===threadKey(current)));
   if(!prior.length)return;
   out.append(button("此前 "+prior.length+" 项待核对 · 查询状态","quiet",()=>{
     sessionModal("待核对的操作",...prior.map(a=>{
@@ -660,7 +661,6 @@ async function refresh(){
     controls();banner(failure(e)+"，正在重试…");
   }finally{if(c===cycle)refreshing=false;}
 }
-$("filter").oninput=()=>{renderList();sidebar?.search();};
 
 $("new").onclick=$("create").onclick=()=>taskDialog();
 
@@ -849,7 +849,7 @@ async function submit(op){
   if(source.state==="history"&&resumeIssue(source,snapshot))return;
   const files=op!=="interrupt"?selected.slice():[];
   const guard=version;
-  const r={id:nonce(),generation:cycle,message:"正在提交…",thread:threadKey(source),
+  const r={id:nonce(),generation:cycle,message:"正在提交…",session,thread:threadKey(source),
     label:op==="interrupt"?"停止当前轮次":text||"附件消息"};
   const args={id:r.id,session};
   if(op!=="send")args.turn=turn;
@@ -895,7 +895,7 @@ async function submit(op){
       if(files.length&&!row.actions.includes("upload"))throw Error("BAD_ATTACHMENT");
       if(args.model&&!row.actions.includes("send_with_model"))throw Error("BAD_MODEL");
       if((args.reviewer&&!row.actions.includes("reviewer"))||(args.permission&&!row.actions.includes("permission")))throw Error("DENIED");
-      session=args.session=row.session;linked=row;
+      session=args.session=r.session=row.session;linked=row;
       busy.add(session);attempts.set(session,r);
     }catch(e){
       if(version===guard){
@@ -1497,12 +1497,12 @@ function historyPanel(search){
   project.add(new Option("所有项目",""));
   for(const [value,name] of [["recent","最近更新"],["oldest","最早更新"],["title","标题"],["project","项目"]])sort.add(new Option(name,value));
   filters.append(project,sort);root.append(caption,filters,list);
-  let seq=0,timer,rows=[],next=null,activeRows=[];
+  let seq=0,timer,rows=[],next=null,activeRows=[],total=0,loading=false,loadError="";
   const atTop=()=>compact||drawer?.panel?.root===root;
   function matches(row){
     const term=q.value.trim().toLowerCase();
     return (!project.value||project.value===row.project)&&
-      (!term||[row.engine,names[row.engine],row.session,taskTitle(row),row.project].join(" ").toLowerCase().includes(term));
+      (!term||[row.engine,names[row.engine],row.session,taskTitle(row),row.project].some(s=>s?.toLowerCase().includes(term)));
   }
   function pins(){
     if(!atTop())return [];
@@ -1546,48 +1546,73 @@ function historyPanel(search){
       taskActivity(open,binding||r);
       nodes.push(open);
     }
-    if(next!=null)nodes.push(button("加载更多","more quiet wide",()=>load(next)));
-    if(!nodes.length)nodes.push(el("p",rows.length?"已在上方列出":q.value||project.value?"没有匹配的会话":"尚无历史会话"));
+    if(loadError)nodes.push(el("p",loadError),button("重试","quiet",()=>load(next||0)));
+    else if(next!=null){
+      const more=button("加载更多","more quiet wide",()=>load(next));
+      more.disabled=loading;nodes.push(more);
+    }
+    if(!nodes.length&&!rows.length)nodes.push(el("p",loading?"正在读取历史…":q.value||project.value?"没有匹配的会话":"尚无历史会话"));
     list.replaceChildren(...nodes);highlight();
   }
-  async function load(offset=0){
+  async function load(offset=0,depth=offset?0:rows.length){
     if(!root.isConnected)return;
+    clearTimeout(timer);
     const generation=++seq;
-    if(!rows.length)list.replaceChildren(el("p","正在读取历史…"));
+    const filter={project:project.value,query:q.value.trim(),sort:sort.value};
+    const result=new Map(offset?rows.map(r=>[r.session,r]):[]);
+    loading=true;loadError="";
+    if(!rows.length)drawRows();
     try{
-      const page=await rpc("library",{project:project.value,query:q.value.trim(),sort:sort.value,offset});
-      if(seq!==generation||!root.isConnected)return;
+      let page,cursor=offset;
+      do{
+        page=await rpc("library",{...filter,offset:cursor});
+        if(seq!==generation||!root.isConnected)return;
+        // A new or reordered task can move the page boundary. Rebuild the
+        // visible range once, without changing the server's fixed page size.
+        if(offset&&(page.total!==total||page.items.some(r=>result.has(r.session))))
+          return load(0,offset+page.items.length);
+        for(const row of page.items)result.set(row.session,row);
+        if(page.next==null||page.next<=cursor)break;
+        cursor=page.next;
+      }while(cursor<depth);
       if(!offset){
-        const value=project.value;
-        project.replaceChildren(new Option("所有项目",""),...page.projects.map(path=>new Option(path,path)));
-        project.value=value;
+        const paths=new Set(page.projects);
+        if(filter.project)paths.add(filter.project);
+        project.replaceChildren(new Option("所有项目",""),...[...paths].map(path=>new Option(path,path)));
+        project.value=filter.project;
       }
-      rows=offset?rows.concat(page.items):page.items;next=page.next;
-      activeRows=trackDesktop(page,!!q.value||!!project.value);
-      count.textContent=page.total;drawRows();if(atTop())renderList();
+      rows=[...result.values()];next=page.next;total=page.total;
+      activeRows=trackDesktop(page,!!filter.query||!!filter.project);
+      count.textContent=total;
     }catch(err){
       if(seq!==generation||!root.isConnected)return;
-      count.textContent="";list.replaceChildren(el("p",failure(err)),button("重试","quiet",()=>load()));
+      if(!rows.length)count.textContent="";
+      loadError=failure(err);
     }
+    loading=false;drawRows();if(atTop())renderList();
   }
-  function searchChanged(){
-    seq++;clearTimeout(timer);timer=setTimeout(()=>load(),220);
+  function reset(debounce){
+    ++seq;clearTimeout(timer);
+    rows=[];next=null;loading=true;loadError="";count.textContent="…";
+    if(atTop())renderList();
+    if(debounce){drawRows();timer=setTimeout(()=>load(),220);}
+    else load();
   }
-  if(!compact)q.oninput=searchChanged;
-  sort.onchange=project.onchange=()=>{clearTimeout(timer);load();};
+  q.oninput=()=>reset(true);
+  sort.onchange=project.onchange=()=>reset(false);
   function activity(page,tasks=trackDesktop(page)){
     const latest=new Set(page.desktop_active);
     let redraw=!!activeRows.length;
     activeRows=tasks;
     for(const r of rows)r.desktop_running=latest.has(r.session);
     const pane=compact?$("sessionPane"):$("dialogBody");
-    if(!pane.scrollTop&&!root.contains(document.activeElement)&&!q.value&&!project.value&&sort.value==="recent"&&rows.length<=60){
+    if(!loading&&!pane.scrollTop&&!root.contains(document.activeElement)&&!q.value&&!project.value&&sort.value==="recent"&&rows.length<=60){
       redraw||=next!==page.next||json(rows)!==json(page.items);
-      rows=page.items;next=page.next;count.textContent=page.total;
+      rows=page.items;next=page.next;total=page.total;count.textContent=total;loadError="";
     }
     if(redraw||activeRows.length){drawRows();renderList();}
   }
-  return {root,load,highlight,search:searchChanged,redraw:drawRows,activity,observed,matches,pins};
+  return {root,load,highlight,redraw:drawRows,activity,observed,matches,pins};
 }
 // Observe a selected Desktop log without attaching to its engine. A metadata
 // cursor avoids downloading the visible window until the source changes.

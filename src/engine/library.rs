@@ -654,7 +654,7 @@ impl Library {
                     .filter(|e| allowed(e))
                     .map(|e| e.project.as_str())
                     .collect::<BTreeSet<_>>();
-                let q = query.as_deref().unwrap_or("").to_lowercase();
+                let q = query.as_deref().unwrap_or("").trim().to_lowercase();
                 let mut selected = data
                     .values()
                     .filter(|e| allowed(e))
@@ -675,9 +675,11 @@ impl Library {
                             .as_ref()
                             .is_none_or(|p| p.is_empty() || *p == e.project)
                             && (q.is_empty()
-                                || format!("{} {} {}", e.title, e.project, e.engine)
-                                    .to_lowercase()
-                                    .contains(&q))
+                                || e.key.contains(&q)
+                                || e.engine.contains(&q)
+                                || (e.engine == "claude" && "claude code".contains(&q))
+                                || e.title.to_lowercase().contains(&q)
+                                || e.project.to_lowercase().contains(&q))
                     })
                     .collect::<Vec<_>>();
                 selected.sort_unstable_by(|a, b| {
