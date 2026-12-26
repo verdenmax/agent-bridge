@@ -660,6 +660,12 @@ async function refresh(){
       renderList();sidebar?.redraw();drawer?.panel?.redraw();
     }
     refreshDesktop();
+    if(current&&!next&&(current.state==="history"||current.session.startsWith("codex-"))){
+      const live=connected(current);
+      if(live?.session.startsWith("codex-")&&!busy.has(current.session)&&!attempts.get(current.session)?.check&&!selected.length){
+        select(live);return;
+      }
+    }
     if(current?.state==="history"){
       if(snapshot)historyOptions(current,snapshot);
       controls();return;
@@ -1580,12 +1586,13 @@ function historyPanel(search,filtersState){
     sort.value=filtersState.sort;
   }
   filters.append(project,sort);root.append(caption,filters,list);
-  let seq=0,timer,rows=[],next=null,activeRows=[],total=0,loading=false,loadError="";
+  let seq=0,timer,rows=[],next=null,activeRows=[],total,loading=false,loadError="";
+  let projects=[],projectList="";
   const atTop=()=>compact||drawer?.panel?.root===root;
   function matches(row){
     const term=q.value.trim().toLowerCase();
     return (!project.value||project.value===row.project)&&
-      (!term||[row.engine,names[row.engine],row.session,taskTitle(row),row.project].some(s=>s?.toLowerCase().includes(term)));
+      (!term||[row.engine,names[row.engine],row.session,taskTitle(row),namesByThread.get(threadKey(row))?.title,row.project].some(s=>s?.toLowerCase().includes(term)));
   }
   function pins(){
     if(!atTop())return [];
@@ -1606,21 +1613,30 @@ function historyPanel(search,filtersState){
     return days<=0?"今天":days===1?"昨天":days<7?"过去 7 天":days<30?"过去 30 天":then.getFullYear()+" 年 "+(then.getMonth()+1)+" 月";
   }
   function drawRows(){
-    const nodes=[],live=new Map(roster.filter(r=>r.thread_ref).map(r=>[r.thread_ref,r]));
+    const nodes=[],live=new Map(roster.filter(r=>r.thread_ref).map(r=>[threadKey(r),r]));
+    const paths=[...new Set([...projects,...roster.map(r=>r.project).filter(Boolean),...(project.value?[project.value]:[])])].sort();
+    if(projectList!==json(paths)){
+      projectList=json(paths);
+      const value=project.value;
+      project.replaceChildren(new Option("所有项目",""),...paths.map(path=>new Option(path,path)));
+      project.value=paths.includes(value)?value:"";
+    }
     for(const row of rows){
       if(row.session===current?.session)current.pinned=!!row.pinned;
-      if(row.thread_ref)namesByThread.set(row.thread_ref,{title:row.title,updated:row.updated});
+      if(row.thread_ref)namesByThread.set(threadKey(row),{title:row.title,updated:row.updated});
     }
     if(compact){header();}
     const promoted=new Set(atTop()?topTasks({observed,matches,pins}).map(threadKey):[]);
-    let previous="";
+    let previous="",hidden=0;
     for(const row of rows){
-      const r=historyRow(row);
-      if(promoted.has(threadKey(r)))continue;
-      const binding=live.get(r.thread_ref);
+      const key=threadKey(row),binding=live.get(key);
+      if(promoted.has(key))continue;
+      if(binding&&binding.project!==row.project&&(atTop()||!matches(binding))){hidden++;continue;}
+      const r=binding?.session.startsWith("codex-")?binding:historyRow(row);
       const label=group(r);
       if(label&&label!==previous)nodes.push(el("div",label,"period"));
       previous=label;
+      if(r===binding){nodes.push(taskEntry(r));continue;}
       const open=button("","entry log",()=>archive(r)),body=el("div");
       open.dataset.session=r.session;open.title=r.title+" · "+r.project;
       const folder=folderName(r.project);
@@ -1629,12 +1645,13 @@ function historyPanel(search,filtersState){
       taskActivity(open,binding||r);
       nodes.push(open);
     }
+    if(total!=null)count.textContent=total-hidden;
     if(loadError)nodes.push(el("p",loadError),button("重试","quiet",()=>load(next||0)));
     else if(next!=null){
       const more=button("加载更多","more quiet wide",()=>load(next));
       more.disabled=loading;nodes.push(more);
     }
-    if(!nodes.length&&!rows.length)nodes.push(el("p",loading?"正在读取历史…":q.value||project.value?"没有匹配的会话":"尚无历史会话"));
+    if(!nodes.length&&rows.length===hidden)nodes.push(el("p",loading?"正在读取历史…":q.value||project.value?"没有匹配的会话":"尚无历史会话"));
     list.replaceChildren(...nodes);highlight();
   }
   async function load(offset=0,depth=offset?0:rows.length){
@@ -1658,15 +1675,9 @@ function historyPanel(search,filtersState){
         if(page.next==null||page.next<=cursor)break;
         cursor=page.next;
       }while(cursor<depth);
-      if(!offset){
-        const paths=new Set(page.projects);
-        if(filter.project)paths.add(filter.project);
-        project.replaceChildren(new Option("所有项目",""),...[...paths].map(path=>new Option(path,path)));
-        project.value=filter.project;
-      }
+      if(!offset)projects=page.projects;
       rows=[...result.values()];next=page.next;total=page.total;
       activeRows=trackDesktop(page,!!filter.query||!!filter.project);
-      count.textContent=total;
     }catch(err){
       if(seq!==generation||!root.isConnected)return;
       if(!rows.length)count.textContent="";
@@ -1677,7 +1688,7 @@ function historyPanel(search,filtersState){
   function reset(debounce){
     if(filtersState)Object.assign(filtersState,{query:q.value,project:project.value,sort:sort.value});
     ++seq;clearTimeout(timer);
-    rows=[];next=null;loading=true;loadError="";count.textContent="…";
+    rows=[];next=null;total=null;loading=true;loadError="";count.textContent="…";
     if(atTop())renderList();
     if(debounce){drawRows();timer=setTimeout(()=>load(),220);}
     else load();
@@ -1691,8 +1702,8 @@ function historyPanel(search,filtersState){
     for(const r of rows)r.desktop_running=latest.has(r.session);
     const pane=compact?$("sessionPane"):$("dialogBody");
     if(!loading&&!pane.scrollTop&&!root.contains(document.activeElement)&&!q.value&&!project.value&&sort.value==="recent"&&rows.length<=60){
-      redraw||=next!==page.next||json(rows)!==json(page.items);
-      rows=page.items;next=page.next;total=page.total;count.textContent=total;loadError="";
+      redraw||=next!==page.next||total!==page.total||json(projects)!==json(page.projects)||json(rows)!==json(page.items);
+      rows=page.items;next=page.next;total=page.total;projects=page.projects;loadError="";
     }
     if(redraw||activeRows.length){drawRows();renderList();}
   }
@@ -1704,10 +1715,6 @@ let nextActivity=0,observing;
 // The account index may lag a completed watch by one cache interval. Use the
 // newer observation for both the promoted row and its ordinary history entry.
 let rechecked=null,checkingWriter=null,branching=null;
-function connected(row){
-  const match=r=>r.thread_ref&&r.thread_ref===row.thread_ref&&r.engine===row.engine&&r.project===row.project;
-  return roster.find(r=>match(r)&&r.session.startsWith("codex-"))||roster.find(match);
-}
 function writerBusy(row,page){
   if(row?.engine!=="codex"||!page||mobile&&!catalog?.write)return false;
   if(row.state!=="history")return row.readonly_reason==="WRITER_BUSY";
@@ -1844,6 +1851,8 @@ let reading=0;
 async function archive(row){
 
   if($("modal").open)dismiss();
+  const live=connected(row);
+  if(live?.session.startsWith("codex-"))return select(live);
   select({...row,actions:["transcript"]});
   const generation=++reading,id=version;
   let page;

@@ -466,6 +466,41 @@ async def codex_receipts(b, _link):
         assert [int(e["text"]) for e in older["events"]+recent["events"]] == list(range(101))
         assert not full
         print("PASS PAGE01/codex")
+
+        # The same loaded thread changes cwd without changing its log or server.
+        stop="never"
+        old,=(await b.call("library"))["items"]
+        assert (await b.call("control",key,"observe","--id","before-move"))["state"]=="accepted"
+        other=b.project/"moved"
+        other.mkdir()
+        thread.update(cwd=str(other),name="Current title")
+        live,=await b.call("list")
+        assert old["thread_ref"]==live["thread_ref"]==row["thread_ref"]
+        assert live["project"]==str(other) and live["session"]!=key
+        assert (await b.call("send",key,"stale","--id","old-route"))["detail"]=="STALE_BINDING"
+        assert (await b.call("control",key,"observe","--id","old-feed"))["detail"]=="STALE_BINDING"
+        assert (await b.call("control",live["session"],"observe","--id","new-feed"))["state"]=="accepted"
+        phone=Phone()
+        peer=phone.native(dict(action="identity"))["data"]
+        phone.target=dict(v=1,to=await b.call("address"),relay=False)
+        await b.call("grant",peer,"--project",str(b.project),"--write")
+        assert not await phone.call("list")
+        await phone.call("history",session=live["session"],error="DENIED")
+        denied=await phone.call("create",resume=old["session"],id="wrong-project")
+        assert denied["detail"]=="DENIED",denied
+        await b.call("grant",peer,"--project",str(other),"--write")
+        assert (await phone.call("list"))[0]["session"]==live["session"]
+        assert not (await phone.call("library"))["items"]
+        await phone.call("transcript",session=old["session"],error="DENIED")
+        await b.call("grant",peer,"--machine","--write")
+        link=await phone.call("create",resume=old["session"],id="moved")
+        assert link["session"]==live["session"] and link["project"]==str(other),link
+        assert "send" in link["actions"] and len(writes)==2
+        sent=await phone.call("send",session=link["session"],text="from phone",id="moved-send")
+        assert sent["state"]=="accepted" and len(writes)==3
+        assert len(await b.call("list"))==1
+        assert (await b.call("control",live["session"],"detach","--id","detach-moved"))["state"]=="accepted"
+        print("PASS RES03/codex")
     finally:
         await server.cleanup()
 

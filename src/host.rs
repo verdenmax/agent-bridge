@@ -25,6 +25,9 @@ struct Job {
 }
 struct Route {
     cfg: Config,
+    // The server/UUID binding can outlive its cwd. Keep the native lookup
+    // separate from the project-specific handle used by grants and receipts.
+    codex_source: Option<String>,
     thread_ref: Option<String>,
     writer: Option<String>,
 }
@@ -67,6 +70,14 @@ impl Host {
             .map_or(&self.cfg, |route| &route.cfg)
             .clone()
     }
+    fn codex_source(&self, key: &str) -> String {
+        self.routes
+            .read()
+            .unwrap()
+            .get(key)
+            .and_then(|route| route.codex_source.clone())
+            .unwrap_or_else(|| key.to_owned())
+    }
     fn base_config(&self, a: &Access) -> Config {
         let mut cfg = self.cfg.clone();
         if let Some(root) = a.project() {
@@ -98,10 +109,23 @@ impl Host {
                         r.cfg.project == a.project().unwrap_or(&self.cfg.project)
                     })))
     }
-    fn remember(&self, info: &Info, cfg: &Config) -> Result<()> {
+    fn remember(&self, info: &mut Info, cfg: &Config) -> Result<()> {
         let mut routes = self.routes.write().unwrap();
+        let mut codex_source = None;
+        if info.engine == "codex"
+            && !info.managed
+            && let Some(prior) = routes.get(&info.session)
+            && prior.cfg.project != cfg.project
+        {
+            // Never rebind the old handle. A delayed send or a single-session
+            // grant issued for the old project must not follow a directory move.
+            let path = cfg.project.to_str().context("PROJECT_UNAVAILABLE")?;
+            let key = binding("codex", &info.session, path);
+            codex_source = Some(std::mem::replace(&mut info.session, key));
+        }
         let route = routes.entry(info.session.clone()).or_insert_with(|| Route {
             cfg: cfg.clone(),
+            codex_source,
             thread_ref: info.thread_ref.clone(),
             writer: None,
         });
@@ -133,7 +157,7 @@ impl Host {
         let mut out = Self::running(&self.cfg).await;
         // Cache only bindings, never conversation content. A transient probe failure must not
         // redirect an already selected foreign session to the fallback working directory.
-        out.retain(|r| {
+        out.retain_mut(|r| {
             let Some(project) = r.project.clone() else {
                 return false;
             };
@@ -146,6 +170,7 @@ impl Host {
             )
             .is_ok()
         });
+        self.observers.reconcile(&out).await;
         let managed: Vec<_> = self.managed.lock().await.values().cloned().collect();
         for m in managed {
             out.push(m.info().await)
@@ -294,9 +319,21 @@ impl Host {
         let live = task::attached(&cfg, prior.engine, &prior.native).await?;
         let reference = binding("ref", prior.engine, &prior.native);
         let managed = self.managed_thread(&reference).await;
-        if let Some(live) = live {
+        if let Some(mut live) = live {
+            let project = live.project.as_ref().context("STALE_BINDING")?;
+            // The log was authorized in its original project. Independently
+            // authorize the target supplied by the loaded thread, never the UI.
+            if project != &cfg.project {
+                ensure!(prior.engine == "codex" && a.machine(), "DENIED");
+                check_project(project)?;
+            }
+            let cfg = Config {
+                project: project.clone(),
+                ..cfg
+            };
             ensure!(managed.is_none_or(|m| m.state != "active"), "BUSY");
-            self.remember(&live, &cfg)?;
+            self.remember(&mut live, &cfg)?;
+            self.observers.reconcile(std::slice::from_ref(&live)).await;
             return Ok(accepted(live.session));
         }
         if prior.engine == "codex" && managed.as_ref().is_none_or(|m| m.state != "active") {
@@ -379,7 +416,7 @@ impl Host {
         Ok(json!({"state":"accepted","detail":info.session}))
     }
     async fn register(&self, cfg: &Config, managed: Managed) -> Result<Info> {
-        let info = managed.info().await;
+        let mut info = managed.info().await;
         let mut pool = self.managed.lock().await;
         ensure!(pool.len() < 32, "BUSY");
         if let Managed::Acp(new) = &managed {
@@ -390,7 +427,7 @@ impl Host {
                 "STALE_BINDING"
             );
         }
-        self.remember(&info, cfg)?;
+        self.remember(&mut info, cfg)?;
         pool.insert(info.session.clone(), managed);
         Ok(info)
     }
@@ -480,6 +517,7 @@ impl Host {
                     .subscribe(
                         &self.config_for(session),
                         session,
+                        &self.codex_source(session),
                         self.decisions.clone(),
                         self.db.clone(),
                         None,
@@ -595,16 +633,17 @@ impl Host {
                     let key = result["detail"].as_str().context("BAD_SESSION")?;
                     ensure!(self.in_scope(&a, key), "DENIED");
                     let managed = self.managed.lock().await.get(key).cloned();
-                    let mut info = if let Some(m) = managed {
-                        m.info().await
+                    let info = if let Some(m) = managed {
+                        let mut info = m.info().await;
+                        self.capabilities(&mut info, &a).await;
+                        info
                     } else {
-                        Self::running(&self.config_for(key))
-                            .await
+                        self.list(&a)
+                            .await?
                             .into_iter()
                             .find(|r| r.session == key)
                             .context("STALE_BINDING")?
                     };
-                    self.capabilities(&mut info, &a).await;
                     self.row(info, &a)
                 } else {
                     result
@@ -801,13 +840,15 @@ impl Host {
             reference().context("STALE_BINDING")?
         };
         let owner = self.managed_thread(&id).await;
+        // A changed cwd creates a new authorization handle, not another writer.
+        let source = self.codex_source(session);
         let mut routes = self.routes.write().unwrap();
-        let route = routes.get_mut(session).context("STALE_BINDING")?;
+        let route = routes.get_mut(&source).context("STALE_BINDING")?;
         // Closing the idle managed handle must not split an existing live queue.
         if let Some(owner) = owner {
             route.writer = Some(owner.session);
         }
-        Ok(route.writer.as_deref().unwrap_or(session).into())
+        Ok(route.writer.clone().unwrap_or(source))
     }
     async fn submit(self: &Arc<Self>, access: Access, op: Op) -> Result<Value> {
         if let Some(id) = op.command_id()
@@ -926,6 +967,7 @@ impl Host {
                             .subscribe(
                                 &self.config_for(session),
                                 session,
+                                &self.codex_source(session),
                                 self.decisions.clone(),
                                 self.db.clone(),
                                 Some(a.clone()),
@@ -1069,6 +1111,7 @@ impl Host {
         if target.starts_with("codex-") {
             return codex::run(
                 &self.config_for(target),
+                &self.codex_source(target),
                 op,
                 marker,
                 &self.observers,

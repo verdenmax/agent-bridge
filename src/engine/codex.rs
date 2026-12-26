@@ -276,7 +276,9 @@ pub(super) async fn attached(cfg: &Config, id: &str) -> Result<Option<Info>> {
     let info = list(cfg)
         .await?
         .into_iter()
-        .find(|row| row.session == key && row.project.as_ref() == Some(&cfg.project))
+        // Return the actual cwd. The host checks both the historical grant and
+        // this live target before attaching. A moved writer is still a writer.
+        .find(|row| row.session == key)
         .context("READ_ONLY")?;
     Ok(Some(info))
 }
@@ -792,6 +794,7 @@ pub(super) fn control(
 }
 pub async fn run(
     cfg: &Config,
+    source: &str,
     op: &Op,
     marker: &str,
     observers: &Observers,
@@ -803,7 +806,7 @@ pub async fn run(
         .loaded()
         .await?
         .into_iter()
-        .find(|s| Some(binding("codex", &c.instance, s).as_str()) == op.target())
+        .find(|s| binding("codex", &c.instance, s) == source)
         .context("STALE_BINDING")?;
     let read = matches!(op, Op::History { .. } | Op::Transcript { .. });
     let meta = c.metadata(cfg, &id).await?;
@@ -1118,6 +1121,7 @@ use tokio::{
     time::{Duration, Instant},
 };
 struct Subscription {
+    thread_ref: String,
     feed: live::Feed,
     owner: Arc<Mutex<Option<Access>>>,
     seen: Arc<Mutex<Instant>>,
@@ -1129,6 +1133,17 @@ pub struct Observers {
     pages: Mutex<std::collections::VecDeque<PageHint>>,
 }
 impl Observers {
+    // A missing row may just be a failed probe. Only a positive observation
+    // of a replacement binding invalidates the old feed and its decision owner.
+    pub async fn reconcile(&self, live: &[Info]) {
+        self.subscriptions.lock().await.retain(|key, sub| {
+            !live.iter().any(|row| {
+                row.engine == "codex"
+                    && row.thread_ref.as_ref() == Some(&sub.thread_ref)
+                    && row.session != *key
+            })
+        });
+    }
     pub async fn subscription(&self, key: &str, caller: &Access) -> Option<&'static str> {
         let all = self.subscriptions.lock().await;
         let sub = all.get(key)?;
@@ -1165,6 +1180,7 @@ impl Observers {
         &self,
         cfg: &Config,
         key: &str,
+        source: &str,
         decisions: decision::Decisions,
         db: Store,
         owner: Option<Access>,
@@ -1190,8 +1206,9 @@ impl Observers {
             .loaded()
             .await?
             .into_iter()
-            .find(|id| binding("codex", &c.instance, id) == key)
+            .find(|id| binding("codex", &c.instance, id) == source)
             .context("STALE_BINDING")?;
+        c.metadata(cfg, &id).await?;
         let joined = c.join_loaded(cfg, &id).await?;
         let (stop, mut done) = oneshot::channel();
         let (requests, mut replies) = decisions.channel(key);
@@ -1214,6 +1231,7 @@ impl Observers {
             all.insert(
                 key.into(),
                 Subscription {
+                    thread_ref: binding("ref", "codex", &id),
                     feed: feed.clone(),
                     owner: owner.clone(),
                     seen: seen.clone(),
