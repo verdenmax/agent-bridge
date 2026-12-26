@@ -101,7 +101,7 @@ const relayUI=(()=>{
     const code=el("textarea");
     code.value=result.code;code.rows=3;code.readOnly=true;code.setAttribute("aria-label","邀请码");
     const copy=button("复制邀请码","primary wide",async()=>{
-      await navigator.clipboard.writeText(result.code);copy.textContent="已复制";
+      await copyText(result.code,copy.parentElement);copy.textContent="已复制";
     });
     page("邀请已创建",()=>members(),el("p","邀请码仅显示一次。请私下发送给朋友，在对方电脑的「网络与中继」中兑换。"),code,copy);
   }

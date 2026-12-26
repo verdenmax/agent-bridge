@@ -786,6 +786,18 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             row=pc.locator("#messages "+selector).last
             await row.locator(".copyAnswer").click()
             assert await pc.evaluate("navigator.clipboard.readText()")==await row.locator(".bubble").inner_text()
+        # Browsers without the async Clipboard API still support a user-initiated copy.
+        await pc.evaluate("""()=>{
+          Object.defineProperty(navigator,"clipboard",{value:null,configurable:true});
+          const node=document.createElement('div');
+          renderResponse(node,"```js\\nlet answer = 42;\\n```");
+          sessionModal("代码",node);
+        }""")
+        await pc.locator("#modal .snippet button").click()
+        await expect(pc.locator("#modal .snippet button")).to_have_text("已复制")
+        await pc.evaluate("delete navigator.clipboard")
+        assert await pc.evaluate("navigator.clipboard.readText()")=="let answer = 42;"
+        await pc.locator("#close").click()
         await capture(pc,"desktop")
         await capture(app,"phone")
         assert await app.locator("header").evaluate("h=>h.getBoundingClientRect().top>=12")

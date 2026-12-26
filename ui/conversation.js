@@ -224,13 +224,12 @@ function renderResponse(node,text){
       const language=line.slice(3).trim(),code=[];
       while(++i<lines.length&&!lines[i].startsWith("```"))code.push(lines[i]);
       const block=el("div",null,"snippet"),bar=el("div",language||"代码");
-      if(navigator.clipboard?.writeText){
-        const copy=button("复制","quiet",async()=>{
-          await navigator.clipboard.writeText(code.join("\n"));copy.textContent="已复制";
-        });
-        bar.append(copy);
-      }
-      block.append(bar,el("pre",code.join("\n")));node.append(block);continue;
+      const source=code.join("\n");
+      const copy=button("复制","quiet",async()=>{
+        await copyText(source,bar);copy.textContent="已复制";
+      });
+      bar.append(copy);
+      block.append(bar,el("pre",source));node.append(block);continue;
     }
     if(line.includes("|")&&lines[i+1]?.includes("|")&&cells(lines[i+1]).every(s=>/^:?-{2,}:?$/.test(s))){
       const wrap=el("div",null,"markdownTable"),table=el("table");
@@ -262,10 +261,13 @@ function renderResponse(node,text){
 async function copyText(text,parent){
   try{await navigator.clipboard.writeText(text);return;}
   catch{
+    if(!parent?.isConnected||parent.closest("dialog:not([open])"))throw Error("复制已取消");
     const field=el("textarea");field.value=text;field.className="clipboardFallback";
     const prior=document.activeElement;parent.append(field);
-    try{field.select();if(!document.execCommand("copy"))throw Error("复制失败，请长按选择文字复制");}
+    try{field.select();if(document.execCommand?.("copy"))return;}
+    catch{/* Some WebViews expose the method but forbid it. */}
     finally{field.remove();prior?.focus({preventScroll:true});}
+    throw Error("浏览器未允许复制，请检查剪贴板权限");
   }
 }
 function messageFooter(e,agent){

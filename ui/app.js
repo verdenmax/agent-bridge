@@ -1269,7 +1269,7 @@ async function startPairing(machine){
     const ctx=canvas.getContext("2d");ctx.fillStyle="#fff";ctx.fillRect(0,0,n*5,n*5);ctx.fillStyle="#151a31";
     for(let i=0;i<q.bits.length;i++)if(q.bits[i]==="1")ctx.fillRect((i%q.size+4)*5,(Math.floor(i/q.size)+4)*5,5,5);
     const info=el("p",null,"center");
-    const copy=button("复制配对信息","quiet wide",async()=>{await navigator.clipboard.writeText(json(q.ticket));copy.textContent="已复制，请勿转发";});
+    const copy=button("复制配对信息","quiet wide",async()=>{await copyText(json(q.ticket),copy.parentElement);copy.textContent="已复制，请勿转发";});
     canvas.style.width="min(100%,"+n*Math.max(3,Math.floor(334/n))+"px)";
     modal("配对手机",el("p",label+" · "+(q.ticket.v===3?"自建中继 · P2P 优先":about.network==="auto"?"P2P 优先 · 失败时由自有服务器转发":about.network==="p2p"?"仅 P2P 直连 · 需要新版手机端":about.network==="forward"?"自有服务器转发 · 可跨网络":q.ticket.relay?"允许公共中继":"直连 · 请连接同一局域网")),
       canvas,el("p","用手机 Agent Bridge 的「扫码配对」扫描。识别失败时可粘贴下方配对信息。","center"),info,copy);
