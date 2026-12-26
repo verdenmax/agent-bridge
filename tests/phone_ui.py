@@ -42,6 +42,9 @@ class Device:
         elif action in ("microphoneSettings","recognitionSettings"):
             self.steps.append(action)
             value = True
+        elif action in ("readMessage","stopReading","shareMessage"):
+            self.steps.append({k:v for k,v in req.items() if k!="id"})
+            value = True
         elif action == "dictate":
             if self.speech_error and not req.get("system"):
                 return {"ok":False,"error":self.speech_error}
@@ -262,6 +265,46 @@ class Device:
         await page.locator("#cancelVoice").click()
         self.speech_error = None
         await box.fill("")
+
+    async def message_actions(self,capture):
+        page=self.page
+        text="请继续检查手机端。"
+        row=page.locator("#messages .msg").filter(has_text=text).first
+        trigger=row.locator(".messageMore")
+        panel=page.locator("#choicePanel")
+        await page.locator("#text").fill("另一条草稿")
+        await row.locator(".bubble").dispatch_event("pointerdown",dict(pointerType="touch",isPrimary=True,pointerId=1,clientX=180,clientY=300))
+        await expect(panel.locator(".actionRow")).to_have_text(["复制","选择文本","朗读","分享"])
+        await capture(page,"message-actions")
+        async def choose(label):
+            await panel.get_by_text(label,exact=True).click()
+        await choose("选择文本")
+        field=page.locator(".messageEdit")
+        await expect(field).to_have_value(text)
+        await field.fill("只编辑这份副本")
+        await field.evaluate("e=>e.setSelectionRange(1,3)")
+        await page.get_by_text("复制所选",exact=True).click()
+        assert await page.evaluate("navigator.clipboard.readText()")=="编辑"
+        await trigger.click()
+        await choose("选择文本")
+        await expect(field).to_have_value(text)
+        await capture(page,"message-selection")
+        await page.locator("#close").click()
+        await trigger.click()
+        await choose("朗读")
+        request=self.steps[-1]
+        assert request==dict(action="readMessage",token=request["token"],text=text)
+        await page.locator(".readStop").click()
+        assert self.steps[-1]==dict(action="stopReading",token=request["token"])
+        for label,kind in [("文本","text"),("图片","image"),("PDF","pdf")]:
+            await trigger.click()
+            await choose("分享")
+            await expect(page.locator(".sharePreview")).to_have_text(text)
+            await page.locator(".shareChoices").get_by_text(label).click()
+            await expect(page.locator("#modal")).to_be_hidden()
+            assert self.steps[-1]==dict(action="shareMessage",format=kind,text=text)
+        await expect(page.locator("#text")).to_have_value("另一条草稿")
+        await page.locator("#text").fill("")
 
     async def tools(self,capture):
         page = self.page

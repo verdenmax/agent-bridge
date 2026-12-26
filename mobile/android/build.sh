@@ -58,7 +58,7 @@ for abi in ${ABIS:-arm64-v8a}; do
     native/dictation.c -L"$out/lib/$abi" -lvosk -o "$out/lib/$abi/libbridge_dictation.so"
   "$ndk/llvm-strip" --strip-unneeded "$CARGO_TARGET_DIR/$target/release/libbridge_mobile.so" -o "$out/lib/$abi/libbridge_mobile.so"
 done
-cp ../../ui/{app.js,agent.js,conversation.js,pickers.js,phone.js,devices.js,quota.js,relay.js,style.css,index.html} "$out/assets/"
+cp ../../ui/{app.js,agent.js,conversation.js,message-actions.js,pickers.js,phone.js,devices.js,quota.js,relay.js,style.css,index.html} "$out/assets/"
 "$tools/aapt2" compile --dir res -o "$out/resources.zip"
 apk="$PWD/out/AgentBridge.apk"
 manifest=AndroidManifest.xml
@@ -67,7 +67,7 @@ if [ "${BRIDGE_PREVIEW:-0}" = 1 ]; then
   apk="$PWD/out/AgentBridgePreview.apk"
   manifest="$out/AndroidManifest.xml"
   sed -e 's/android:label="Agent Bridge"/android:label="Agent Bridge Preview"/' \
-      -e 's/app.agentbridge.updates/app.agentbridge.preview.updates/' AndroidManifest.xml > "$manifest"
+      -e 's/app.agentbridge.updates/app.agentbridge.preview.updates/' -e 's/app.agentbridge.messages/app.agentbridge.preview.messages/' AndroidManifest.xml > "$manifest"
   rename=(--rename-manifest-package app.agentbridge.preview)
 fi
 "$tools/aapt2" link "${rename[@]}" -I "$platform" --manifest "$manifest" -A "$out/assets" -o "$out/base.apk" "$out/resources.zip"
@@ -89,5 +89,6 @@ authority=app.agentbridge.updates
 if [ "${BRIDGE_PREVIEW:-0}" = 1 ]; then authority=app.agentbridge.preview.updates; fi
 "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml > "$out/tree"
 grep -Fq "=\"$authority\"" "$out/tree"
+grep -Fq "=\"${authority%.updates}.messages\"" "$out/tree"
 grep -Fq 'app.agentbridge.MainActivity' "$out/tree"
 echo "$apk"

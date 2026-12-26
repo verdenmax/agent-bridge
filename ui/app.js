@@ -29,6 +29,9 @@ const paths = {
   antigravity:"M2 18C8 18 7 5 12 5s4 13 10 13M9 16q3-5 6 0",
   menu:"M3 6h18M3 12h13M3 18h18",more:"M4 12h.1M12 12h.1M20 12h.1",
   copy:"M8 8h12v12H8zM15 5V3H3v12h2",
+  select:"M7 4h10M12 4v16M7 20h10M3 6V4h1M3 10v4m0 4v2h1M21 6V4h-1M21 10v4m0 4v2h-1",
+  speaker:"M3 9h4l5-5v16l-5-5H3zM16 8q4 4 0 8M19 5q7 7 0 14",
+  share:"M12 15V3m-5 5 5-5 5 5M5 12H3v9h18v-9h-2",
   tool:"m4 6 6 6-6 6m9 0h7"
 };
 function icon(name) {
@@ -60,6 +63,10 @@ Object.assign(errors,{NOTIFICATIONS:"请在 Android 系统设置中允许 Agent 
   WSL_UNAVAILABLE:"未能列出 WSL 发行版，请在电脑上用 wsl --list --verbose 检查安装状态。",UNSUPPORTED:"该引擎当前不支持此操作",NATIVE_REJECTED:"引擎拒绝了此操作"});
 let catalog, modelOptions=[];
 Object.assign(errors,{
+  SHARE_FAILED:"无法生成或分享消息，请检查可用空间和分享应用。",
+  IMAGE_TOO_LONG:"图片过长，请选择 PDF 或分享文本。",
+  DOCUMENT_TOO_LONG:"这段内容过长，请选择部分文字后复制。",
+  NO_READER:"无法朗读，请检查系统语音引擎和语言包。",
   WRITER_BUSY:"Codex App 或其他客户端仍占用此对话，暂时无法发送。",
   CODEX_START_FAILED:"无法启动 Codex 通信服务，消息未发送。",
   CODEX_EXITED:"Codex 进程提前退出，消息未发送。请在电脑终端运行 codex 检查启动提示。",
@@ -640,6 +647,7 @@ function record(r,res,queried=false){
 }
 let firstDraft="",watchError="";
 function select(row,initialText=""){
+  messageActions.stop();
   pickers.close();clearChildren();
   if(dialogSession===version)dismiss();
   if(mobile){
@@ -1324,6 +1332,7 @@ async function startPairing(machine){
 // Neither a device change nor a workspace replacement may inherit the
 // previous binding's drafts, prompts or unconfirmed command identities.
 function clearWorkspaceMemory(){
+  messageActions.stop();
   dispatching.clear();
   railFilter.depth=0;
   $("taskCheck").hidden=true;

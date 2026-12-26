@@ -61,6 +61,7 @@ private enum Device {
 final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHandler {
     private var web: WKWebView!
     private let speech = Dictation()
+    private let messages = MessageActions()
     private let page = Bundle.main.url(forResource:"index", withExtension:"html", subdirectory:"ui")!
     private let store = UserDefaults.standard
 
@@ -91,7 +92,7 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         decisionHandler(action.targetFrame?.isMainFrame == true && action.request.url == page ? .allow : .cancel)
     }
-    @objc private func cancelDictation() { speech.cancel() }
+    @objc private func cancelDictation() { speech.cancel();messages.background() }
     private func deliver(_ id:Int, _ result:[String:Any]) {
         web.callAsyncJavaScript("window.bridgeResult(id, result)", arguments:["id":id,"result":result],
                                 in:nil, in:.page, completionHandler:nil)
@@ -102,6 +103,23 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
               let request = try? JSONSerialization.jsonObject(with:Data(text.utf8)) as? [String:Any],
               let id = request["id"] as? Int, let action = request["action"] as? String else {return}
         switch action {
+        case "readMessage", "stopReading":
+            guard let token=request["token"] as? String,token.count==32 else {
+                deliver(id,["ok":false,"error":"BAD_INPUT"]);return
+            }
+            if action=="stopReading" {messages.stop(token)}
+            else if let body=request["text"] as? String,!body.isEmpty {
+                messages.read(body,token:token){ [weak self] key,failed in
+                    self?.web.callAsyncJavaScript("window.messageReadEnded(token,failed)",
+                        arguments:["token":key,"failed":failed],in:nil,in:.page,completionHandler:nil)
+                }
+            }else{deliver(id,["ok":false,"error":"BAD_INPUT"]);return}
+            deliver(id,["ok":true,"data":true])
+        case "shareMessage":
+            guard let body=request["text"] as? String,!body.isEmpty,let format=request["format"] as? String else {
+                deliver(id,["ok":false,"error":"BAD_INPUT"]);return
+            }
+            messages.share(body,format:format,on:self){ [weak self] result in self?.deliver(id,result) }
         case "dictate", "finishVoice", "cancelVoice":
             guard let token=request["token"] as? String, token.count == 32 else {
                 deliver(id,["ok":false,"error":"BAD_INPUT"]);return

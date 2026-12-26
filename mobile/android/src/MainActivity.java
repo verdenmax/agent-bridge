@@ -37,6 +37,10 @@ public final class MainActivity extends Activity {
     private final ExecutorService io=Executors.newFixedThreadPool(5);
     private WebView web;
     private final Updates updates=new Updates(this);
+    private final MessageActions messages=new MessageActions(this,io);
+    void readEnded(String token,boolean failed){
+        if(web!=null)web.evaluateJavascript("window.messageReadEnded("+JSONObject.quote(token)+","+failed+")",null);
+    }
     private final Dictation speech=new Dictation(this);
     void level(String token,int percent){
         if(web!=null)web.evaluateJavascript("window.voiceLevel("+JSONObject.quote(token)+","+percent+"/100)",null);
@@ -186,7 +190,7 @@ public final class MainActivity extends Activity {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
                 String url=r.getUrl().toString();
                 String file=url.startsWith(ORIGIN)?url.substring(ORIGIN.length()):"";
-                String mime=file.equals("index.html")?"text/html":file.equals("style.css")?"text/css":(file.equals("app.js")||file.equals("phone.js")||file.equals("devices.js")||file.equals("quota.js")||file.equals("relay.js")||file.equals("agent.js")||file.equals("conversation.js")||file.equals("pickers.js"))?"text/javascript":null;
+                String mime=file.equals("index.html")?"text/html":file.equals("style.css")?"text/css":(file.equals("app.js")||file.equals("phone.js")||file.equals("devices.js")||file.equals("quota.js")||file.equals("relay.js")||file.equals("agent.js")||file.equals("conversation.js")||file.equals("message-actions.js")||file.equals("pickers.js"))?"text/javascript":null;
                 if (mime!=null && r.getMethod().equals("GET")) {
                     try { return new WebResourceResponse(mime,"UTF-8",getAssets().open(file)); }
                     catch(IOException ignored){}
@@ -221,6 +225,8 @@ public final class MainActivity extends Activity {
                     case "load":case "save":case "forget":case "disconnect":pool=localState;break;
                     case "appInfo":case "releases":case "checkAsset":case "downloadUpdate":
                     case "installUpdate":case "openLink":updates.handle(call,local);return;
+                    case "readMessage":case "stopReading":case "shareMessage":
+                        runOnUiThread(()->messages.perform(call,local));return;
                     case "microphoneSettings":case "recognitionSettings":
                     case "dictate":case "finishVoice":case "cancelVoice":
                         runOnUiThread(()->speech.perform(call,local));return;
@@ -368,7 +374,7 @@ public final class MainActivity extends Activity {
         });
     }
     @Override protected void onPause(){if(scanner!=null)finishScan(false,"CANCELLED");super.onPause();}
-    @Override protected void onStop(){speech.cancel();OfflineSpeech.background();super.onStop();}
+    @Override protected void onStop(){messages.background();speech.cancel();OfflineSpeech.background();super.onStop();}
     @Override protected void onDestroy(){
         speech.cancel();
         releaseCamera();

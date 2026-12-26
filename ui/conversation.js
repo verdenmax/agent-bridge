@@ -41,6 +41,7 @@ async function subagents(){
 // The child owns only its reader and cursor. Tool details use the normal
 // modal above this dialog, so dismissing a record never loses the thread.
 function closeChild(){
+  messageActions.stop();
   $("agentDialog").close();
   $("agentMessages").onscroll=null;
   $("agentMessages").replaceChildren();
@@ -457,6 +458,7 @@ function messageRow(e,thread,status,replies){
   row.setAttribute("aria-label",label);
   if(e.role==="peer")wrap.append(el("div",label,"who"));
   const footer=messageFooter(e,agent);
+  if(thread&&e.text&&!e.followup)messageActions.bind(bubble,footer,e.text,e.truncated);
   if(status)footer.prepend(el("span",status));
   wrap.append(bubble,footer);
   row.append(wrap);return row;

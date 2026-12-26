@@ -4,6 +4,9 @@ import android.content.*;
 import android.os.*;
 import android.view.*;
 import android.webkit.WebView;
+import android.net.Uri;
+import android.graphics.BitmapFactory;
+import android.graphics.pdf.PdfRenderer;
 import java.util.concurrent.*;
 import java.net.*;
 import java.io.*;
@@ -50,6 +53,47 @@ public final class Probe extends Instrumentation {
         runOnMainSync(()->root.dispatchApplyWindowInsets(root.getRootWindowInsets()));
         until("Math.abs(innerHeight-"+height+")<=1",12);
     }
+    // Observe the OS boundary, never launch a recipient from an admission test.
+    private void checkShares()throws Exception{
+        ArrayBlockingQueue<Intent> captured=new ArrayBlockingQueue<>(1);
+        ActivityMonitor monitor=new ActivityMonitor(){
+            @Override public ActivityResult onStartActivity(Intent intent){
+                if(!Intent.ACTION_CHOOSER.equals(intent.getAction()))return null;
+                captured.offer(intent);
+                return new ActivityResult(Activity.RESULT_CANCELED,null);
+            }
+        };
+        addMonitor(monitor);
+        try{
+            for(String format:new String[]{"text","image","pdf"}){
+                js("native({action:'shareMessage',format:'"+format+"',text:'一条消息'+('"+format+"'==='pdf'?'\\nline'.repeat(100):'')})");
+                Intent chooser=captured.poll(30,TimeUnit.SECONDS);
+                if(chooser==null)throw new AssertionError("missing chooser "+format);
+                Intent send=chooser.getParcelableExtra(Intent.EXTRA_INTENT);
+                if(send==null||!Intent.ACTION_SEND.equals(send.getAction()))throw new AssertionError("share intent");
+                if(format.equals("text")){
+                    if(!"一条消息".equals(send.getStringExtra(Intent.EXTRA_TEXT)))throw new AssertionError("shared text");
+                    continue;
+                }
+                Uri uri=send.getParcelableExtra(Intent.EXTRA_STREAM);
+                if(uri==null||!"app.agentbridge.messages".equals(uri.getAuthority())||
+                   (send.getFlags()&(Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                     !=Intent.FLAG_GRANT_READ_URI_PERMISSION)throw new AssertionError("attachment grant");
+                ContentResolver resolver=getTargetContext().getContentResolver();
+                try(ParcelFileDescriptor file=resolver.openFileDescriptor(uri,"r")){
+                    if(format.equals("pdf")){
+                        PdfRenderer pdf=new PdfRenderer(file);
+                        try{if(pdf.getPageCount()<2)throw new AssertionError("single-page PDF");}
+                        finally{pdf.close();}
+                    }else{
+                        BitmapFactory.Options meta=new BitmapFactory.Options();
+                        meta.inJustDecodeBounds=true;BitmapFactory.decodeFileDescriptor(file.getFileDescriptor(),null,meta);
+                        if(meta.outWidth!=1080||meta.outHeight<=96)throw new AssertionError("image export");
+                    }
+                }
+            }
+        }finally{removeMonitor(monitor);}
+    }
     @Override public void onStart(){
         Bundle result=new Bundle();
         try(Socket channel=new Socket("127.0.0.1",43017)){
@@ -80,6 +124,7 @@ public final class Probe extends Instrumentation {
             String engine=request("engine",read);
             boolean cx=engine.equals("codex");
             if(cx){
+                checkShares();
                 // Empty emulator, no speech service required. Use the real microphone lifecycle,
                 // decoder and JNI. Never infer transcription accuracy from a silent emulator.
                 js("window.prevVoice=window.voicePreview;window.prevLevel=window.voiceLevel;"+

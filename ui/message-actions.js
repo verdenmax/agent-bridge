@@ -1,0 +1,166 @@
+//! Guide: docs/components/clients.md
+"use strict";
+// Device-only affordances. Capture the selected message value, never serialize
+// the row, a transcript, a thread ID or HTML from a conversation.
+const messageActions=(()=>{
+  let reading,hold;
+  const live=button=>button.isConnected&&(!button.closest("dialog")||button.closest("dialog").open);
+  function clearHold(){clearTimeout(hold?.timer);hold=null;}
+  function bind(bubble,footer,text,truncated){
+    const more=button("","quiet messageMore",()=>menu());
+    more.title="消息操作";more.setAttribute("aria-label",more.title);
+    more.setAttribute("aria-haspopup","dialog");more.append(icon("more"));footer.append(more);
+    function menu(at){
+      clearHold();
+      if(!live(more))return;
+      const playing=reading?.source===more;
+      pickers.actions(more,[[
+        ["copy",truncated?"复制可见部分":"复制",async()=>{await copyText(text,footer);flash("已复制");}],
+        ["select","选择文本",()=>edit(text)],
+        [playing?"stop":"speaker",playing?"停止朗读":"朗读",()=>playing?stop():speak(more,text)],
+        ["share","分享",()=>share(text,truncated),"›"]
+      ]],()=>live(more),"消息操作",null,at);
+    }
+    const interactive=event=>event.target.closest("button,a,summary,input,textarea,select");
+    const point=event=>({left:event.clientX,top:event.clientY,bottom:event.clientY});
+    bubble.oncontextmenu=event=>{
+      if(interactive(event)||!mobile&&window.getSelection()?.toString())return;
+      event.preventDefault();
+      if(!$("choicePanel").open)menu(point(event));
+    };
+    bubble.onpointerdown=event=>{
+      clearHold();
+      if(event.pointerType==="mouse"||!event.isPrimary||interactive(event))return;
+      const at=point(event);
+      hold={id:event.pointerId,at,timer:setTimeout(()=>menu(at),480)};
+    };
+    bubble.onpointermove=event=>{
+      if(hold?.id===event.pointerId&&Math.hypot(event.clientX-hold.at.left,event.clientY-hold.at.top)>10)clearHold();
+    };
+    bubble.onpointerup=bubble.onpointercancel=bubble.onpointerleave=clearHold;
+  }
+  // Keep edits local to this one invocation. The clipboard shortcut also
+  // works without having to open the system selection toolbar.
+  function edit(original){
+    const field=el("textarea",null,"messageEdit");
+    field.value=original;field.spellcheck=false;
+    field.rows=Math.max(4,Math.min(14,original.split("\n").length+Math.floor(original.length/24)));
+    field.setAttribute("aria-label","临时编辑的消息");
+    const reset=button("还原","quiet",()=>{field.value=original;field.setSelectionRange(0,0);field.scrollTop=0;sync();});
+    const all=button("全选","quiet",()=>{field.focus();field.select();sync();});
+    const copy=button("","primary",async()=>{
+      const value=field.value.slice(field.selectionStart,field.selectionEnd)||field.value;
+      await copyText(value,$("dialogBody"));
+      if(inDialog(field)){dismiss();flash("已复制");}
+    });
+    const sync=()=>{
+      copy.textContent=field.selectionStart!==field.selectionEnd?"复制所选":"复制全文";
+      copy.disabled=all.disabled=!field.value;reset.disabled=field.value===original;
+    };
+    field.oninput=field.onselect=field.onkeyup=field.onmouseup=field.onselectionchange=sync;
+    const bar=el("div",null,"row messageEditActions");
+    bar.append(all,reset,copy);
+    sessionModal("选择文本",el("p","仅编辑这份副本，原消息保持不变。"),field,bar);
+    field.scrollTop=0;sync();
+  }
+
+  function ended(token,code){
+    if(reading?.token!==token)return;
+    reading.control.remove();reading=null;
+    if(code)flash("朗读失败，请检查系统语音引擎和语言包。");
+  }
+  function stop(){
+    clearHold();
+    if(!reading)return;
+    const {token}=reading;
+    ended(token);
+    if(mobile)native({action:"stopReading",token}).catch(()=>{});
+    else window.speechSynthesis?.cancel();
+  }
+  function checked(request){
+    if(!fitsBytes(json(request),99000))throw Error("这条消息过长，请先选择部分文字。");
+    return native(request);
+  }
+  async function speak(source,text){
+    if(mobile&&phone.recording())throw Error("请先完成或取消语音输入。");
+    stop();
+    const token=nonce(),control=button("停止朗读","quiet readStop",stop);
+    control.prepend(icon("stop"));
+    (source.closest("#agentDialog")?.querySelector(".dialogTop")||document.querySelector("main header")).append(control);
+    reading={source,token,control};
+    try{
+      if(mobile)await checked({action:"readMessage",text,token});
+      else{
+        if(!window.speechSynthesis)throw Error("当前浏览器不支持朗读。");
+        const item=new SpeechSynthesisUtterance(text);
+        item.onend=()=>ended(token);
+        item.onerror=()=>ended(token,true);
+        window.speechSynthesis.speak(item);
+      }
+    }catch(err){
+      if(reading?.token!==token)return;
+      ended(token);throw err;
+    }
+  }
+  window.messageReadEnded=ended;
+  document.addEventListener("visibilitychange",()=>{if(document.hidden)stop();});
+  window.addEventListener("pagehide",stop);
+
+  function share(text,truncated){
+    const intro=el("p",truncated?"仅分享当前可见的这部分文字。":"只包含这条消息，不附带其他对话。");
+    const preview=el("pre",text,"sharePreview");
+    const choices=el("div",null,"shareChoices");
+    const formats=[["text",mobile||navigator.share?"分享文本":"复制文本"],["image",mobile?"分享图片":"保存图片"],["pdf",mobile?"分享 PDF":"打印或另存为 PDF"]];
+    for(const [format,label] of formats){
+      const action=button(label,"border wide",async()=>{
+        if(!inDialog(choices)||choices.inert)return;
+        choices.inert=true;$("dialogError").textContent="";
+        try{
+          if(mobile)await checked({action:"shareMessage",format,text});
+          else if(format==="text"){
+            if(navigator.share)await navigator.share({text});
+            else{await copyText(text,choices);flash("已复制");}
+          }else if(format==="image")await saveImage(text,choices);
+          else printMessage(text);
+          if(inDialog(choices))dismiss();
+        }catch(err){if(err.name!=="AbortError"&&err.message!=="CANCELLED")throw err;}
+        finally{choices.inert=false;}
+      });
+      choices.append(action);
+    }
+    sessionModal("分享这条消息",intro,preview,choices);
+    if(text.length>1800||text.split("\n").length>60)preview.after(el("p","长消息建议使用 PDF，可自动分页。"));
+  }
+  function printMessage(text){
+    const page=el("pre",text,"printMessage");document.body.append(page);
+    try{window.print();}finally{page.remove();}
+  }
+  async function saveImage(text,origin){
+    const canvas=el("canvas"),ctx=canvas.getContext("2d");
+    if(!ctx)throw Error("当前浏览器无法生成图片。");
+    const font="30px system-ui",lines=[];
+    ctx.font=font;
+    const parts=Intl.Segmenter?new Intl.Segmenter(undefined,{granularity:"grapheme"}):null;
+    for(const line of text.split(/\r?\n/)){
+      let run="";
+      for(const item of parts?parts.segment(line):line){
+        const ch=parts?item.segment:item;
+        if(run&&ctx.measureText(run+ch).width>984){lines.push(run);run="";}
+        run+=ch;
+        if(lines.length>165)break;
+      }
+      lines.push(run);
+      if(lines.length>165)throw Error("图片过长，请选择 PDF。");
+    }
+    canvas.width=1080;canvas.height=lines.length*48+96;
+    ctx.fillStyle="white";ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.fillStyle="#202124";ctx.font=font;ctx.textBaseline="top";
+    lines.forEach((value,i)=>ctx.fillText(value,48,48+i*48));
+    const blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/png"));
+    if(!blob)throw Error("无法生成图片，请选择 PDF。");
+    if(!inDialog(origin))return;
+    const link=el("a");link.download="message.png";link.href=URL.createObjectURL(blob);
+    link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+  }
+  return {bind,stop};
+})();

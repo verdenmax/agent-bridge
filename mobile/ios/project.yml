@@ -12,6 +12,7 @@ targets:
     sources:
       - path: AgentBridge.swift
       - path: Dictation.swift
+      - path: MessageActions.swift
       - path: version.txt
         buildPhase: resources
       - path: ../../ui

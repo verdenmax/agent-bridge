@@ -65,6 +65,7 @@ const phone=(()=>{
   }
   async function record(system=false,offline=false){
     if(dictation||!current||$("mic").disabled||$("mic").hidden)return;
+    messageActions.stop();
     const box=$("text");
     const ctx={token:nonce(),id:version,draft:box.value,start:box.selectionStart,end:box.selectionEnd};
     dictation=ctx;

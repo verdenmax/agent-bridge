@@ -927,6 +927,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator("#modal")).to_be_hidden()
         await expect(app.locator("#text")).to_be_enabled()
         await device_ui.tools(capture)
+        await device_ui.message_actions(capture)
         await app.locator("#messages .activity").first.click()
         await capture(app,"tool")
         await app.get_by_text("查看工具记录",exact=True).first.click()

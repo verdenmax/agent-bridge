@@ -648,3 +648,35 @@ body:not(.mobile) #modal.quotaPage::backdrop{background:transparent;backdrop-fil
 .decision input{margin:6px 0;min-width:0}
 .decision p{white-space:pre-wrap;margin:8px 0}
 .decision pre,.decision input{color:var(--ink);background:var(--bg)}
+
+/* One-message context actions. Preserve normal scrolling and selection in
+   the editor. Use the same palette as the other menus in both themes. */
+.messageFooter .messageMore{color:inherit;border-radius:50%;padding:6px}
+.messageMore svg{stroke-width:3}
+.mobile .msg .bubble:has(+ .messageFooter .messageMore){-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+.mobile .messageFooter :is(.messageMore,.copyAnswer){width:44px;height:44px;padding:10px}
+.mobile .messageFooter{gap:2px;margin-top:0}
+#choicePanel[aria-label="消息操作"]{width:min(224px,100vw - 32px);padding:4px;border-radius:18px}
+#choicePanel[aria-label="消息操作"] .actionRow{min-height:48px;font-size:16px;padding-inline:14px}
+#choicePanel[aria-label="消息操作"] .actionRow+.actionRow{position:relative}
+#choicePanel[aria-label="消息操作"] .actionRow+.actionRow:before{content:"";position:absolute;inset:0 8px auto;height:1px;background:var(--line)}
+body:not(.mobile) #modal:has(.messageEdit,.sharePreview){width:min(620px,96vw)}
+#modal textarea.messageEdit{
+  display:block;resize:vertical;width:100%;font:16px/1.65 system-ui;
+  background:var(--chip);color:var(--ink);field-sizing:content;
+  min-height:clamp(80px,16dvh,136px);max-height:min(52dvh,max(80px,var(--visible-height,100dvh) - 240px));
+  border:0;border-radius:14px
+}
+.mobile #modal textarea.messageEdit{resize:none}
+.messageEditActions{gap:6px;justify-content:flex-start}
+.messageEditActions button{min-height:44px}
+.messageEditActions .primary{margin-left:auto;border-radius:24px}
+#modal pre.sharePreview{font:15px/1.6 system-ui;max-height:28dvh;padding:12px 14px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--chip);border-radius:14px}
+.shareChoices .wide{margin-top:8px;min-height:48px}
+.readStop{font-size:14px;min-height:44px;color:var(--ink)}
+.printMessage{display:none}
+@media print{
+  body:has(.printMessage){height:auto;overflow:visible}
+  body:has(.printMessage)>:not(.printMessage){display:none!important}
+  .printMessage{display:block;white-space:pre-wrap;overflow-wrap:anywhere;font:12pt/1.6 system-ui;color:#151515}
+}
