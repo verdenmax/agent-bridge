@@ -322,9 +322,14 @@ class Device:
         await choose("选择文本")
         field=page.locator(".messageEdit")
         await expect(field).to_have_value(text)
-        await field.fill("只编辑这份副本")
+        viewport=page.viewport_size
+        await page.set_viewport_size({"width":568,"height":230})
+        await field.fill("只编辑这份副本"*24)
         await field.evaluate("e=>e.setSelectionRange(1,3)")
-        await page.get_by_text("复制所选",exact=True).click()
+        copy=page.get_by_text("复制所选",exact=True)
+        await expect(copy).to_be_in_viewport(ratio=1)
+        await copy.click()
+        await page.set_viewport_size(viewport)
         assert await page.evaluate("navigator.clipboard.readText()")=="编辑"
         await trigger.click()
         await choose("选择文本")

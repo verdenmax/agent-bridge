@@ -737,7 +737,17 @@ body:not(.mobile) #modal:has(.messageEdit,.sharePreview){width:min(620px,96vw)}
   min-height:clamp(80px,16dvh,136px);max-height:min(52dvh,max(80px,var(--visible-height,100dvh) - 240px));
   border:0;border-radius:14px
 }
-.mobile #modal textarea.messageEdit{resize:none}
+/* Under the keyboard only the editable copy should scroll. Preserve a
+   labelled one-line editor before falling back to a scrollable sheet. */
+.mobile #modal:has(.messageEdit){padding-block:12px calc(8px + env(safe-area-inset-bottom,0px))}
+.mobile #modal:has(.messageEdit) .dialogTop{margin-bottom:4px}
+.mobile #modal #dialogBody:has(.messageEdit){display:flex;flex-direction:column;gap:6px}
+.mobile #modal textarea.messageEdit{
+  resize:none;margin:0;flex:1 1 auto;
+  min-height:clamp(52px,var(--visible-height,100dvh) - 238px,136px);
+  max-height:min(52dvh,max(52px,var(--visible-height,100dvh) - 180px))
+}
+.mobile #modal .messageEditActions{margin-top:0;flex:none}
 .messageEditActions{gap:6px;justify-content:flex-start}
 .messageEditActions button{min-height:44px}
 .messageEditActions .primary{margin-left:auto;border-radius:24px}
