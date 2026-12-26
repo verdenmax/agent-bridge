@@ -71,6 +71,39 @@ async def check_live_pages(pc,append):
         await expect(pc.locator("#messages .bubble").last).to_be_in_viewport()
 
 
+async def check_default_save(pc):
+    # The host commits, the owner closes the editor, then delivery fails.
+    saved,release=asyncio.Event(),asyncio.Event()
+    async def lose_ack(route):
+        if route.request.post_data_json["op"]!="configure":return await route.continue_()
+        response=await route.fetch()
+        assert (await response.json())["ok"]
+        saved.set()
+        await release.wait()
+        await route.abort()
+    await pc.route("**/rpc",lose_ack)
+    try:
+        await pc.locator("#settings").click()
+        await pc.locator("#defaults").click()
+        await pc.locator("#harness").select_option("claude")
+        await pc.locator("#startTask").click()
+        await asyncio.wait_for(saved.wait(),5)
+        await pc.locator("#close").click()
+        await pc.locator("#new").click()
+        await pc.locator("#prompt").fill("保留草稿")
+        await expect(pc.locator("#startTask")).to_have_count(0)
+    finally:
+        release.set()
+    await expect(pc.locator("#harness")).to_have_value("claude")
+    await expect(pc.locator("#prompt")).to_have_value("保留草稿")
+    await pc.unroute("**/rpc",lose_ack)
+    await pc.locator("#close").click()
+    await pc.locator("#settings").click()
+    await pc.locator("#defaults").click()
+    await pc.locator("#harness").select_option("codex")
+    await pc.locator("#startTask").click()
+    await expect(pc.locator("#modal")).to_be_hidden()
+
 async def screens(b, link):
     errors = []
     phone = Phone()
@@ -569,6 +602,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#close").click()
         await pc.unroute("**/rpc",engine_check)
         await pc.evaluate("delete about.windows; delete catalog.installations")
+        await check_default_save(pc)
         # A slow first discovery must not block editing. Reopening a warm form
         # must not rediscover the engines or lose defaults.
         requests=[]

@@ -1423,7 +1423,24 @@ async function boot(){
 }
 
 // Workspace actions are discovered on the host. Never infer grants from a saved device.
-let catalogRequest,catalogAt=0,defaultsRevision=0;
+let catalogRequest,catalogAt=0,defaultsRevision=0,defaultsWrite;
+async function saveDefaults(spec){
+  if(defaultsWrite?.generation===cycle)throw Error("BUSY");
+  const generation=cycle,promise=rpc("configure",spec);
+  defaultsWrite={generation,promise};
+  let saved;
+  try{saved=await promise;}
+  finally{
+    if(defaultsWrite?.promise===promise)defaultsWrite=null;
+    if(generation===cycle){
+      // A lost response may already have changed the host. Invalidate the
+      // old selection and every discovery started before this write settled.
+      ++defaultsRevision;
+      if(catalog?.workspace)catalog={...catalog,defaults:saved};
+      quota.sync();
+    }
+  }
+}
 // A form owns a snapshot. Only refresh future forms in the background,
 // never replace this draft or a user-selected project while they type.
 function taskCatalog(){
@@ -1435,12 +1452,12 @@ function taskCatalog(){
   return catalog;
 }
 function loadCatalog(){
-  if(catalogRequest?.generation===cycle)return catalogRequest.promise;
+  if(catalogRequest?.generation===cycle&&catalogRequest.revision===defaultsRevision)return catalogRequest.promise;
   const generation=cycle;
   const promise=readCatalog().finally(()=>{
-    if(catalogRequest?.generation===generation)catalogRequest=null;
+    if(catalogRequest?.promise===promise)catalogRequest=null;
   });
-  catalogRequest={generation,promise};
+  catalogRequest={generation,promise,revision:defaultsRevision};
   return promise;
 }
 function applyScope(data,full=false){
@@ -1477,7 +1494,10 @@ function applyScope(data,full=false){
 async function readCatalog(){
   const id=cycle, revision=defaultsRevision, data=await rpc("catalog");
   if(id!==cycle)throw Error("DENIED");
-  if(revision!==defaultsRevision&&catalog?.defaults&&data.workspace)data.defaults=catalog.defaults;
+  if(revision!==defaultsRevision&&data.workspace){
+    if(!catalog?.defaults)return loadCatalog();
+    data.defaults=catalog.defaults;
+  }
   catalogAt=performance.now();
   applyScope(data,true);subagents();
   return data;
@@ -1549,6 +1569,13 @@ async function taskDialog(settings=false,initialText=""){
     prompt.focus();
   }
   try{
+    if(defaultsWrite?.generation===cycle){
+      top.textContent="正在保存默认设置…";
+      // The prompt remains editable. An uncertain write forces a fresh read.
+      await defaultsWrite.promise.catch(()=>{});
+      if(!open())return;
+      top.textContent="";
+    }
     const data=await taskCatalog();
     if(!open())return;
     if(!data.workspace||!data.write)throw Error("DENIED");
@@ -1623,12 +1650,8 @@ async function taskDialog(settings=false,initialText=""){
     async function commit(){
       const generation=cycle,spec={harness:h.value,model:m.value,effort:e.value};
       if(settings){
-        const saved=await rpc("configure",spec);
-        if(generation!==cycle)return;
-        ++defaultsRevision;
-        if(catalog?.workspace)catalog={...catalog,defaults:saved};
-        quota.sync();
-        if(open())dismiss();
+        await saveDefaults(spec);
+        if(generation===cycle&&open())dismiss();
         return;
       }
       const text=prompt.value.trim().replace(/^\/new(?:\s+|$)/,"");
