@@ -81,15 +81,24 @@ async function subagents(extend=false){
 // modal above this dialog, so dismissing a record never loses the thread.
 function closeChild(){
   messageActions.stop();
-  $("agentDialog").close();
+  const dialog=$("agentDialog");
+  dialog.close();
   $("agentMessages").onscroll=null;
   $("agentMessages").replaceChildren();
+  // The list may have been refreshed or resized while the child was open.
+  if(childPage&&$("agents").open){
+    const source=[...$("agents").querySelectorAll(".agentRow")].find(n=>n.dataset.session===dialog.dataset.session);
+    source?.focus({preventScroll:true});
+    source?.scrollIntoView({block:"nearest"});
+  }
+  delete dialog.dataset.session;
 }
-async function childView(row){
+function childView(row){
   const dialog=$("agentDialog"),scroll=$("agentMessages"),id=version;
   const body=el("div"),older=el("div"),more=button("加载中…","quiet earlier",load);
   const active=()=>id===version&&dialog.open&&body.isConnected;
   let cursor,loading=false,top=0,failed=false;
+  dialog.dataset.session=row.session;
   $("agentTitle").textContent=row.title;
   dialog.style.setProperty("--reader-width",Math.max(280,$("scroll").clientWidth-32)+"px");
   scroll.replaceChildren(more,older,body);
@@ -121,7 +130,7 @@ async function childView(row){
       failed=true;more.textContent=failure(e)+" · 重试";
     }finally{loading=false;more.disabled=false;}
   }
-  await load();
+  load();
 }
 
 const executing=r=>["active","busy"].includes(r.state);
