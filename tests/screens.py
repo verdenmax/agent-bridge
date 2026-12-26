@@ -230,6 +230,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
               current={...current,managed:true,state:"active",can_fork:false,
                 actions:["history","models","steer","interrupt","reviewer","upload","rename","fork"]};
               const busy=sample();
+              commandMenu("rename");
+              const title=$("dialogBody").querySelector(".rename");
+              title.value="题".repeat(167);title.dispatchEvent(new Event("input"));
+              if(title.maxLength===500||!$("dialogError").textContent.includes("500 字节"))throw Error("name truncated");
+              title.value="题".repeat(166)+"AB";title.dispatchEvent(new Event("input"));
+              if($("dialogError").textContent)throw Error("valid name rejected");
+              dismiss();
               // A local command during an active turn must not steer or upload.
               $("text").value="/status";resize();$("send").click();
               if(!$("modal").open||$("dialogTitle").textContent!=="会话详情"||$("text").value)throw Error("local command escaped");

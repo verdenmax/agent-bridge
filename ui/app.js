@@ -549,6 +549,7 @@ function showReceipt(out,r,onSettled){
       record(r,result,true);
       if(!r.check){
         unconfirmed.delete(r);
+        if(r.accepted&&r.commandDraft)consumeCommandDraft(r.session,r.commandDraft);
         if(r.creation){
           if(r.accepted)keepFirstDraft(result.detail,r.creation.text);
           updateTaskChecks();
@@ -825,7 +826,9 @@ $("picker").onchange=()=>{
 };
 // The protocol counts UTF-8 bytes. HTML maxlength silently cuts a paste in
 // UTF-16 code units, so check the complete replacement before accepting it.
-const fitsMessage=text=>text.length<=32768&&new TextEncoder().encode(text).length<=32768;
+const byteEncoder=new TextEncoder();
+const fitsBytes=(text,limit)=>text.length<=limit&&byteEncoder.encode(text).length<=limit;
+const fitsMessage=text=>fitsBytes(text,32768);
 function pasteMessage(e){
   const box=e.currentTarget,data=e.clipboardData;
   if(!data)return;
@@ -2221,7 +2224,7 @@ function decisions(items,followup,waiting,replies){
     const reply=async decision=>{
       if(current?.session!==session||!body.isConnected||pending())return;
       const generation=cycle;
-      if(decision==="answer"&&answers.some(a=>new TextEncoder().encode(a.value).length>4096)){
+      if(decision==="answer"&&answers.some(a=>!fitsBytes(a.value,4096))){
         alert.textContent="每项回答最多 4 KiB，请精简后再提交。";return;
       }
       const r={session,request:q.request,label:question?"回答问题":"审批操作",message:"正在提交…"};
@@ -2314,6 +2317,17 @@ function confirmDisconnect(row,valid){
     }
   }));
 }
+function consumeCommandDraft(session,draft){
+  if(!draft)return;
+  if(current?.session===session&&$("text").value===draft){$("text").value="";resize();}
+  if(drafts.get(session)===draft)drafts.delete(session);
+}
+function titleError(value){
+  if(!value)return "请输入会话名称";
+  if(!fitsBytes(value,500))return "会话名称最多 500 字节，请缩短后再确认。";
+  if(/[\x00-\x1f\x7f-\x9f]/.test(value))return "会话名称不能包含控制字符";
+  return "";
+}
 function commandMenu(chosen,arg="",draft=""){
   const row=current, session=row.session;
   const commands={observe:["接收审批与提问","在这里回答已有 Codex 终端转来的审批与提问。电脑仍可回答，不会自动批准。停止接收、终端断开或授权失效后结束。"],
@@ -2323,15 +2337,19 @@ function commandMenu(chosen,arg="",draft=""){
     rename:["重命名会话","输入新的会话名称。"]};
   if(has(chosen)&&Object.prototype.hasOwnProperty.call(commands,chosen)){
     const [name,hint]=commands[chosen], input=el("input");
-    input.value=arg||$("sessionTitle").textContent;input.maxLength=500;input.className="rename";
+    input.value=arg||$("sessionTitle").textContent;input.className="rename";
     input.setAttribute("aria-label","会话名称");
     const confirm=button("确认","primary wide",async()=>{
-      if(current?.session!==session||!has(chosen))throw Error("STALE_BINDING");
+      if(current?.session!==session)throw Error("STALE_BINDING");
+      if(!has(chosen))throw Error(snapshot?.active_turn||["active","busy"].includes(current.state)?
+        "当前任务正在执行，请等本轮结束后再试。":"当前会话的可用操作已变化，请重新打开会话菜单。");
       const argument=chosen==="rename"?input.value.trim():undefined;
-      if(chosen==="rename"&&!argument)throw Error("请输入会话名称");
+      const invalid=chosen==="rename"&&titleError(argument);
+      if(invalid){input.focus();throw Error(invalid);}
       const generation=cycle;
       const res=await command("control",{session,command:chosen,argument},r=>{
         if(generation!==cycle)return;
+        r.commandDraft=draft;
         rememberAction(row,name,r);
         if(!inDialog(confirm))return;
         const report=el("div",null,"problem");
@@ -2339,14 +2357,18 @@ function commandMenu(chosen,arg="",draft=""){
       });
       if(!res||generation!==cycle)return;
       if(!["accepted","submitted"].includes(res.state))throw Error(res.detail||res.state);
+      consumeCommandDraft(session,draft);
       // List/watch own the title. An older acknowledgement can arrive last.
       if(!inDialog(confirm))return;
       dismiss();
-      if(draft&&current?.session===session&&$("text").value===draft){$("text").value="";resize();}
       await refresh();
     });
     sessionModal(name,el("p",hint),...(chosen==="rename"?[input]:[]),confirm);
-    if(chosen==="rename"){input.focus();input.select();}
+    if(chosen==="rename"){
+      input.oninput=()=>{$("dialogError").textContent=titleError(input.value.trim());};
+      input.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing)confirm.click();};
+      input.focus();input.select();
+    }
     return;
   }
   const status=[names[row.engine],connectionSource(row.state==="history"?connected(row)||row:row),has("receiving")?"正在接收审批 · 由发起端管理":"",sessionSettings().modelText||"模型未确认",sessionSettings().reviewText,sessionSettings().permission,snapshot?.stop_reason].filter(Boolean);
