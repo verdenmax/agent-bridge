@@ -133,7 +133,7 @@ async fn eng_instance_identity() {
         fs::write(&file, registration.to_string()).unwrap();
         let s = task::attached(&cfg, "claude", &id).await.unwrap().unwrap();
         assert!(s.actions.contains(&"send_peer"));
-        let err = claude::send(&cfg, &s.session, "sample", "marker", None)
+        let err = claude::send(&cfg, &s.session, "sample", "marker", None, false)
             .await
             .unwrap_err();
         assert_eq!(err.to_string(), "CLAUDE_INBOX_UNAVAILABLE");

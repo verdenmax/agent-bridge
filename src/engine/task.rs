@@ -363,6 +363,7 @@ impl Task {
         &self,
         native: Option<&str>,
         settings: &Value,
+        preset: Option<codex::Preset>,
     ) -> Result<(Child, ChildStdin, BufReader<ChildStdout>, Option<String>)> {
         let mut child = self
             .command(native, settings)
@@ -374,7 +375,7 @@ impl Task {
         let thread = if self.engine == "codex" {
             Some(
                 match self
-                    .open_thread(&mut input, &mut output, native, settings)
+                    .open_thread(&mut input, &mut output, native, settings, preset)
                     .await
                 {
                     Ok(id) => id,
@@ -393,14 +394,14 @@ impl Task {
             return Ok(self);
         }
         let settings = self.state.lock().await.settings.clone();
-        let (mut child, w, _r, thread) = self.launch(None, &settings).await?;
+        let (mut child, w, _r, thread) = self.launch(None, &settings, None).await?;
         let id = thread.context("VERIFY_BRANCH")?;
         drop(w);
         if timeout(Duration::from_secs(2), child.wait()).await.is_err() {
             let _ = child.kill().await;
         }
         let mut prior = library
-            .codex_branch(&self.cfg, &id)
+            .codex_history(&self.cfg, &id, false)
             .await
             .context("VERIFY_BRANCH")?;
         if let Some(source) = &self.fork {
@@ -417,6 +418,7 @@ impl Task {
         r: &mut BufReader<ChildStdout>,
         native: Option<&str>,
         settings: &Value,
+        preset: Option<codex::Preset>,
     ) -> Result<String> {
         let deadline = Instant::now() + Duration::from_secs(18);
         timeout_at(deadline, initialize(w, r))
@@ -430,6 +432,9 @@ impl Task {
                 }
             })?;
         let mut p = json!({"cwd":self.cfg.project});
+        if let Some(preset) = &preset {
+            preset.open(&mut p);
+        }
         if let Some(reviewer) = settings["reviewer"].as_str() {
             p["approvalsReviewer"] = json!(reviewer)
         }
@@ -479,6 +484,9 @@ impl Task {
             verify("STALE_BINDING")
         );
         ensure!(t["status"]["type"] != "active", verify("BUSY"));
+        if let Some(preset) = preset {
+            ensure!(preset.confirmed(&result), "CODEX_PERMISSION_UNCONFIRMED");
+        }
         self.live.settings(&result);
         Ok(id.to_owned())
     }
@@ -626,8 +634,13 @@ impl Task {
                         library.check_idle(&self.cfg, id).await?;
                     }
                 }
-                let (mut child, mut input, mut output, opened) =
-                    self.launch(native.as_deref(), &settings).await?;
+                let (mut child, mut input, mut output, opened) = self
+                    .launch(
+                        native.as_deref(),
+                        &settings,
+                        op.permission().map(codex::Preset::new),
+                    )
+                    .await?;
                 let mut s = self.state.lock().await;
                 ensure!(s.active.is_none() && s.native == native, "STALE_BINDING");
                 if let Some(id) = opened {

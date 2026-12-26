@@ -282,6 +282,15 @@ pub(super) async fn attached(cfg: &Config, id: &str) -> Result<Option<Info>> {
         .context("READ_ONLY")?;
     Ok(Some(info))
 }
+// systemError reports the preceding turn's failure on a still-loaded
+// thread. Only known resting states may accept a new turn.
+fn ready(thread: &Value) -> bool {
+    matches!(
+        thread["status"]["type"].as_str(),
+        Some("idle" | "systemError")
+    )
+}
+
 pub async fn list(cfg: &Config) -> Result<Vec<Info>> {
     let mut c = Client::open(cfg).await?;
     let loaded = c.loaded().await?;
@@ -320,7 +329,7 @@ pub async fn list(cfg: &Config) -> Result<Vec<Info>> {
         let id = key.as_str();
         ensure!(seen.insert(id.to_string()), "AMBIGUOUS");
         let busy = t["status"]["type"] == "active";
-        let unavailable = !busy && t["status"]["type"] != "idle";
+        let unavailable = !busy && !ready(t);
         let ops = if !c.certified || unavailable {
             vec!["history"]
         } else if busy {
@@ -354,7 +363,7 @@ pub async fn list(cfg: &Config) -> Result<Vec<Info>> {
             if busy {
                 "active"
             } else if unavailable {
-                "offline"
+                "unknown"
             } else {
                 "idle"
             },
@@ -799,6 +808,7 @@ pub async fn run(
     marker: &str,
     observers: &Observers,
     library: &library::Library,
+    machine: bool,
 ) -> Result<Value> {
     // Failure to establish the shared control channel precedes all user writes.
     let mut c = Client::open(cfg).await.context("OFFLINE_OR_BUSY")?;
@@ -842,7 +852,7 @@ pub async fn run(
         }
         // A rejected or oversized first page must never trigger an even larger
         // full-history read. Validate the local source using the same rules as resume.
-        let local = library.codex_branch(cfg, &id).await?;
+        let local = library.codex_history(cfg, &id, machine).await?;
         let mut page = match offset {
             Some(offset) => local.origin.older(offset).await?,
             None => local.page,
@@ -882,8 +892,7 @@ pub async fn run(
         let (method, params) = control(&id, command, argument)?;
         let joined = c.join_loaded(cfg, &id).await?;
         ensure!(
-            joined["status"]["type"] == "idle"
-                || (command == "rename" && joined["status"]["type"] == "active"),
+            ready(&joined) || (command == "rename" && joined["status"]["type"] == "active"),
             "BUSY"
         );
         c.call(method, params).await?;
@@ -927,7 +936,12 @@ pub async fn run(
     let joined = c.join_loaded(cfg, &id).await?;
     match op {
         Op::Steer { turn, .. } => c.check_turn(&id, turn).await?,
-        _ => ensure!(joined["status"]["type"] == "idle", "BUSY"),
+        _ => {
+            ensure!(ready(&joined), "BUSY");
+            if joined["status"]["type"] == "systemError" {
+                ensure!(c.latest_turn(&id).await?["status"] != "inProgress", "BUSY");
+            }
+        }
     }
     let r = c.call(method, p).await?;
     let turn = r
@@ -989,14 +1003,44 @@ pub(crate) fn apply_permission(params: &mut Value, op: &Op) {
     if let Some(who) = op.reviewer() {
         params["approvalsReviewer"] = json!(who);
     }
-    if let Some(permission) = op.permission() {
-        let full = permission == "full_access";
-        params["approvalPolicy"] = json!(if full { "never" } else { "on-request" });
-        params["sandboxPolicy"] = if full {
-            json!({"type":"dangerFullAccess"})
+    if let Some(preset) = op.permission().map(Preset::new) {
+        params["approvalPolicy"] = json!(preset.approval);
+        params["sandboxPolicy"] = json!({"type":preset.policy});
+        if preset.policy == "workspaceWrite" {
+            params["sandboxPolicy"]["networkAccess"] = json!(false);
+        }
+    }
+}
+
+// Thread startup and turn/start use different wire spellings. A managed
+// process starts anew each turn, so pass only the current, authorized choice.
+pub(super) struct Preset {
+    mode: &'static str,
+    policy: &'static str,
+    approval: &'static str,
+}
+impl Preset {
+    pub fn new(permission: &str) -> Self {
+        if permission == "full_access" {
+            Self {
+                mode: "danger-full-access",
+                policy: "dangerFullAccess",
+                approval: "never",
+            }
         } else {
-            json!({"type":"workspaceWrite","networkAccess":false})
-        };
+            Self {
+                mode: "workspace-write",
+                policy: "workspaceWrite",
+                approval: "on-request",
+            }
+        }
+    }
+    pub fn open(&self, params: &mut Value) {
+        params["sandbox"] = json!(self.mode);
+        params["approvalPolicy"] = json!(self.approval);
+    }
+    pub fn confirmed(&self, result: &Value) -> bool {
+        result["sandbox"]["type"] == self.policy && result["approvalPolicy"] == self.approval
     }
 }
 pub(super) fn settings(v: &Value) -> EngineSettings {

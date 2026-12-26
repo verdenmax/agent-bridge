@@ -131,11 +131,11 @@ resolve 只接受当前设备有权处理的原始请求。存在 pending[].deci
 
 历史事件的 kind 为 text 或 tool。单会话授权只含工具摘要。有 workspace 时可用 tool_detail 读取完整工具对象。决策由独立的 pending、resolve 和 decide 权限控制。列表的 pending_count 仅向有权决策的一端展示。Claude 的 peer 事件含用于对账的 marker。当前 revision 只反映 events、active_turn 和 partial，Codex 另查 last_turn，Claude 另查 last_model 和 active_turn，读取 ACP 时还要比较 stop_reason、offline。不要用 revision 充当授权凭据或连续游标。
 
-同一 action 可用 JSON 参数 project 指定规范绝对目录，resume 从日志取得原项目，禁止与 project 混传。已加载的 Codex 线程若更换了工作目录，主机同时校验日志与当前目录的权限。以返回的 session 和 project 为准，不能用 thread_ref 派发。pair_confirm 对项目或整机要求 workspace=true，并传 project 或 machine=true。单个任务仍按票据确认。library(parent=thread_ref) 只返回同项目的直接子 Agent。时间字段 updated 为毫秒，事件 timestamp 保留原生 ISO 时间或 Unix 时间，time_source 区分 native、turn 和 received，缺失不填。
+同一 action 可用 JSON 参数 project 指定规范绝对目录，resume 从日志取得原项目，禁止与 project 混传。已加载的 Codex 或已登记的 Claude Code 会话若更换了工作目录，主机同时校验日志与当前目录的权限。以返回的 session 和 project 为准，不能用 thread_ref 派发。pair_confirm 对项目或整机要求 workspace=true，并传 project 或 machine=true。单个任务仍按票据确认。library(parent=thread_ref) 只返回同项目的直接子 Agent。时间字段 updated 为毫秒，事件 timestamp 保留原生 ISO 时间或 Unix 时间，time_source 区分 native、turn 和 received，缺失不填。
 
 ### 观察任务状态
 
-Codex 的 send 可选 `permission`，与仅切换审批人的 `reviewer` 互斥。user 与 auto_review 请求工作区写入、按需审批及相应审批人。full_access 请求完全访问、不发起审批。仅在 actions 含 permission 时提供预设。远程还需整机、写入、决策和单独的 sandbox 授权。catalog、scope_only 和 devices 的 sandbox 是设备授权，engine_settings.sandbox 是引擎观察值。两者不相互推导。
+Codex 的 send 可选 `permission`，与仅切换审批人的 `reviewer` 互斥。user 与 auto_review 请求工作区写入、按需审批及相应审批人。full_access 请求完全访问、不发起审批。仅在 actions 含 permission 时提供预设。远程还需整机、写入、决策和单独的 sandbox 授权。catalog、scope_only 和 devices 的 sandbox 是设备授权，engine_settings.sandbox 是引擎观察值。两者不相互推导。受管 Codex 返回 CODEX_PERMISSION_UNCONFIRMED 表示引擎未确认请求的沙箱或审批策略，消息尚未发送。
 
 list 中的 state 和 actions 分别表达运行状态与可用操作。未通过共享服务版本准入的 Codex 记录可另带 readonly_reason=UNSUPPORTED_VERSION，展示时说明原因。客户端仍必须依据 actions 和授权决定可用操作。
 

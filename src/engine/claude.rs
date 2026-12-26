@@ -192,12 +192,7 @@ pub(super) async fn attached(cfg: &Config, id: &str) -> Result<Option<Info>> {
         let mut matches = scan(&cfg, Some(&id))?.into_iter().map(|s| s.info);
         let found = matches.next();
         ensure!(matches.next().is_none(), "STALE_BINDING");
-        ensure!(
-            found
-                .as_ref()
-                .is_none_or(|s| s.project.as_ref() == Some(&cfg.project)),
-            "STALE_BINDING"
-        );
+        // Return the observed directory. Host authorizes the source and target.
         Ok(found)
     })
     .await?
@@ -213,7 +208,13 @@ async fn target(cfg: &Config, session: &str) -> Result<Session> {
     tokio::task::spawn_blocking(move || {
         scan(&cfg, None)?
             .into_iter()
-            .find(|s| s.info.session == session && s.info.project.as_ref() == Some(&cfg.project))
+            .find(|s| {
+                s.info.project.as_ref() == Some(&cfg.project)
+                    && (s.info.session == session
+                        || s.info
+                            .project_session(&cfg.project)
+                            .is_ok_and(|id| id == session))
+            })
             .context("STALE_BINDING")
     })
     .await?
@@ -363,7 +364,7 @@ pub(super) fn settings(v: &Value, out: &mut EngineSettings) {
 }
 fn read_history(
     dir: &Path,
-    project: &Path,
+    project: Option<&Path>,
     sid: &str,
     busy: Option<String>,
     before: Option<u64>,
@@ -392,17 +393,22 @@ fn read_history(
     out["last_model"] = out["engine_settings"]["model"].clone();
     Ok(out)
 }
-pub async fn history(cfg: &Config, session: &str) -> Result<Value> {
-    page(cfg, session, None).await
-}
-pub async fn page(cfg: &Config, session: &str, before: Option<u64>) -> Result<Value> {
+pub async fn page(
+    cfg: &Config,
+    session: &str,
+    before: Option<u64>,
+    machine: bool,
+) -> Result<Value> {
     let s = target(cfg, session).await?;
     let dir = cfg.claude.join("projects");
-    let project = cfg.project.clone();
-    tokio::task::spawn_blocking(move || read_history(&dir, &project, &s.id, s.busy, before)).await?
+    let project = (!machine).then(|| cfg.project.clone());
+    tokio::task::spawn_blocking(move || {
+        read_history(&dir, project.as_deref(), &s.id, s.busy, before)
+    })
+    .await?
 }
-pub async fn seen(cfg: &Config, session: &str, marker: &str) -> bool {
-    history(cfg, session).await.is_ok_and(|h| {
+pub async fn seen(cfg: &Config, session: &str, marker: &str, machine: bool) -> bool {
+    page(cfg, session, None, machine).await.is_ok_and(|h| {
         h["events"].as_array().is_some_and(|rows| {
             rows.iter()
                 .any(|e| e["role"] == "peer" && e["marker"] == marker)
@@ -418,7 +424,14 @@ impl Drop for Cleanup {
     }
 }
 #[cfg(windows)]
-pub async fn send(_: &Config, _: &str, _: &str, _: &str, _: Option<&str>) -> Result<Value> {
+pub async fn send(
+    _: &Config,
+    _: &str,
+    _: &str,
+    _: &str,
+    _: Option<&str>,
+    _: bool,
+) -> Result<Value> {
     bail!("READ_ONLY")
 }
 #[cfg(unix)]
@@ -428,6 +441,7 @@ pub async fn send(
     text: &str,
     marker: &str,
     expected: Option<&str>,
+    machine: bool,
 ) -> Result<Value> {
     // No delivery can have occurred until the first write to the peer.
     const UNAVAILABLE: &str = "CLAUDE_INBOX_UNAVAILABLE";
@@ -445,8 +459,6 @@ pub async fn send(
         cred.pid() == Some(s.pid as i32) && cred.uid() == uid()?,
         "STALE_BINDING"
     );
-    #[cfg(target_os = "macos")]
-    target(cfg, session).await?;
     let path = dir.join(format!("{}.sock", Uuid::new_v4().as_u128() as u32));
     let receipt = UnixListener::bind(&path).context(UNAVAILABLE)?;
     let _cleanup = Cleanup(path.clone());
@@ -460,10 +472,10 @@ pub async fn send(
     let body = format!(
         "<cross-session-message from=\"{from}\" from-name=\"Agent Bridge\">\n{safe}\n</cross-session-message>"
     );
+    // The process may keep the same socket while changing project.
+    let latest = target(cfg, session).await?;
     let priority = if let Some(turn) = expected {
         ensure!(s.busy.as_deref() == Some(turn), "STALE_TURN");
-        // Refresh after connecting. The receiver cannot perform an atomic turn check.
-        let latest = target(cfg, session).await?;
         ensure!(latest.busy.as_deref() == Some(turn), "STALE_TURN");
         "now"
     } else {
@@ -473,7 +485,7 @@ pub async fn send(
     stream.write_all(format!("{msg}\n").as_bytes()).await?;
     stream.shutdown().await?;
     for _ in 0..8 {
-        if seen(cfg, session, marker).await {
+        if seen(cfg, session, marker, machine).await {
             return Ok(json!({"state":"recorded"}));
         }
         if let Ok(Ok((conn, _))) = timeout(Duration::from_millis(90), receipt.accept()).await

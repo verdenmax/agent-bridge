@@ -50,6 +50,7 @@ class MockModel:
         self.media = {}
         self.ask_at = {5,7,10}
         self.async_at = None
+        self.fail_once = False
         self.chunks={n:asyncio.Event() for n in (17,18)}
         self.tool_result = []
         self.started = {i: asyncio.Event() for i in (1, 3, 14)}
@@ -64,6 +65,9 @@ class MockModel:
             return web.Response(text="data: " + json.dumps(event) + "\n\n",
                                 content_type="text/event-stream")
 
+        if self.fail_once:
+            self.fail_once = False
+            return web.json_response({"error":{"message":"isolated failure","type":"invalid_request_error"}},status=400)
         self.models.append(data.get("model"))
         self.inputs.append(MARKERS.findall(json.dumps(data.get("input"))))
         n = len(self.inputs)
@@ -514,7 +518,52 @@ async def exercise(env, model, project, master, screen, tui):
         passed("RES01/codex RES02/codex FORK01/codex")
         await async_question(b,env,model,remote)
         passed("DEC06/codex")
+        await recover_turn(b,model,key,remote)
+        passed("REC01/codex")
+        await permission_roundtrip(b,model,peer,remote,[key,new["session"]])
+        passed("POL08/codex")
     passed("ENG01/codex ENG02/codex ENG03/codex CX01 CX02 MOD02 MOD03 SEND01/codex SEND02/codex")
+
+
+async def recover_turn(b,model,key,remote):
+    # A real failed turn leaves the loaded thread in systemError.
+    model.fail_once=True
+    start=await remote("send",key,"Fail this turn","--id","fail-once")
+    assert start["state"] in ("accepted","submitted"),start
+    live=key.startswith("codex-")
+    def failed(view):
+        return view.get("last_turn",{}).get("status")=="failed" if live else view.get("stop_reason")=="failed"
+    await b.until(key,lambda v: not v["active_turn"] and failed(v))
+    row=next(r for r in await remote("list") if r["session"]==key)
+    assert row["state"]=="idle" and "send" in row["actions"] and "interrupt" not in row["actions"],row
+    n=len(model.inputs)+1
+    result=await remote("send",key,"PCAGAIN","--id","recover-once")
+    assert result["state"] in ("accepted","submitted"),result
+    await b.until(key,lambda v:not v["active_turn"] and f"MOCKREPLY{n}" in str(v))
+    assert len(model.inputs)==n and model.inputs[-1][-1]=="PCAGAIN"
+
+
+async def permission_roundtrip(b,model,peer,remote,sessions):
+    # Read native settings after an actual turn, never infer success from the receipt.
+    await b.call("grant",peer,"--machine","--write","--decide")
+    async def denied():
+        await remote("send",sessions[0],"unsent","--permission","full_access","--id","no-sandbox",error="DENIED")
+    await denied()
+    await b.call("scope",peer,"--workspace","--decide","--sandbox")
+    for i,key in enumerate(sessions):
+        assert "permission" in next(r["actions"] for r in await remote("list") if r["session"]==key)
+        for mode,sandbox,approval in [("full_access","dangerFullAccess","never"),("user","workspaceWrite","on-request")]:
+            await remote("stream",key)
+            n=len(model.inputs)+1
+            sent=await remote("send",key,"FROMPHONE","--permission",mode,"--id",f"preset-{i}-{mode}")
+            assert sent["state"] in ("submitted","accepted"),sent
+            history=await b.until(key,lambda v:not v["active_turn"] and f"MOCKREPLY{n}" in str(v))
+            frame=await remote("stream",key)
+            for actual in (frame,history.get("engine_settings",frame)):
+                assert (actual.get("sandbox"),actual.get("approval_policy"))==(sandbox,approval),actual
+            assert len(model.inputs)==n
+    await b.call("scope",peer,"--workspace","--decide")
+    await denied()
 
 
 def check_request_coverage(path):

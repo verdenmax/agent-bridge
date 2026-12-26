@@ -127,6 +127,16 @@ pub struct Info {
     pub state: String,
 }
 impl Info {
+    // A terminal can keep its process and thread while changing cwd. The
+    // scoped handle also has to be resolvable by the local claude-join CLI.
+    pub fn project_session(&self, project: &Path) -> Result<String> {
+        Ok(binding(
+            self.engine,
+            &self.session,
+            project.to_str().context("PROJECT_UNAVAILABLE")?,
+        ))
+    }
+
     fn new(
         engine: &'static str,
         instance: &str,

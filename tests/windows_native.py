@@ -1,5 +1,6 @@
 """Run from an unpacked Windows build with no WSL or Linux host binary."""
 import asyncio
+from moved import moved_claude
 import json
 import os
 from pathlib import Path
@@ -10,7 +11,7 @@ import uuid
 
 from aiohttp import ClientSession, ClientTimeout, web
 from bridge import BIN, Bridge
-from codex import BASE, MockModel, async_question, branch_while_active
+from codex import BASE, MockModel, async_question, branch_while_active, recover_turn, permission_roundtrip
 
 
 async def exercise(root, model, port):
@@ -162,13 +163,19 @@ trust_level = "trusted"
         print("PASS Windows restart, persistence and original Codex conversation",flush=True)
         remote = dict(state=phone,to=await b.call("address"))
         await b.call("grant",peer,"--workspace","--write")
-        async def call(*args):
-            return await b.call(*args,**remote)
+        async def call(*args,**kwargs):
+            return await b.call(*args,**remote,**kwargs)
         await branch_while_active(b,model,key,call)
         await async_question(b,env,model,call)
         print("PASS DEC06/codex Windows native",flush=True)
+        await recover_turn(b,model,key,call)
+        await permission_roundtrip(b,model,peer,call,[key])
+        print("PASS REC01/codex POL08/codex Windows native",flush=True)
         await b.call("revoke",peer)
         print("PASS FORK01/codex Windows native",flush=True)
+
+
+    await moved_claude(env,root)
 
 
 async def main(root):
