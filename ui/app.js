@@ -96,7 +96,8 @@ Object.assign(errors,{
   OFFLINE_OR_BUSY:"引擎暂不可用，请稍后重试。"
 });
 const nonce=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join("");
-const failure = e => errors[e.message] || (/^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.)$/i.test(e.message)?"连接中断，请检查网络":e.message) || "操作失败";
+const networkFailure=e=>/^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.)$/i.test(e.message);
+const failure = e => errors[e.message] || (networkFailure(e)?"连接中断，请检查网络":e.message) || "操作失败";
 const inDialog=node=>node.isConnected&&$("modal").open;
 const delay = ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const short = s=>s.slice(s.indexOf("-")+1,s.indexOf("-")+9);
@@ -212,7 +213,8 @@ function status(label,cls=""){
   $("live").hidden=!label;$("live").textContent=label;$("live").className="status "+cls;
 }
 let sidebar,drawer;
-// The owner has one set of filters whether the list is docked or in a drawer.
+// Desktop keeps filters across layouts. Phone remembers only the unfiltered
+// page depth until the computer or workspace changes.
 const railFilter={query:"",project:"",sort:"recent"};
 const compactWindow=matchMedia("(max-width: 760px), (max-height: 340px)");
 $("sessionPane").onscroll=()=>{
@@ -732,6 +734,7 @@ async function refresh(){
       if(row){if($("modal").open)dismiss();select(row);return;}
     }
     const next=list.find(r=>r.session===current?.session);
+    if(next?.can_pin)recovered("pin:"+next.pinned);
     const waiting=list.reduce((n,row)=>n+(row.pending_count||0),0);
     $("switcher").classList.toggle("waiting",!!waiting);
     document.title=(waiting?"("+waiting+") ":"")+"Agent Bridge";
@@ -1294,6 +1297,7 @@ async function startPairing(machine){
   }
 }
 function landing(error=""){
+  railFilter.depth=0;
   if(mobile)phone.cancel();
   $("taskCheck").hidden=true;
   ++version;++cycle;++pairGeneration;busy.clear();quota.reset();
@@ -1475,6 +1479,7 @@ function applyScope(data,full=false){
   if(replaced||lostFiles||lostDecide||lostSandbox){
     dismiss();$("dialogBody").replaceChildren();
     if(replaced){
+      railFilter.depth=0;
       ++cycle;busy.clear();quota.reset();refreshing=false;roster=[];lastList="";select(null);
       $("taskCheck").hidden=true;
       drafts.clear();previews.clear();namesByThread.clear();attempts.clear();unconfirmed.clear();desktopEnds.clear();desktopRefs.clear();
@@ -1781,7 +1786,7 @@ async function workspaceMenu(focusSearch=false){
 
 
     }else top.textContent="仅限已配对的任务。需要更多项目时请在电脑端重新配对。";
-    const count=el("p"),list=el("div",null,"liveTasks"),panel=data.workspace?historyPanel(null,mobile?null:railFilter):null;
+    const count=el("p"),list=el("div",null,"liveTasks"),panel=data.workspace?historyPanel(null,railFilter):null;
     $("dialogBody").replaceChildren(top,...buttons,count,list);
     drawer={count,list,panel};
     renderList();
@@ -1789,6 +1794,10 @@ async function workspaceMenu(focusSearch=false){
       $("dialogBody").append(panel.root);
       if(focusSearch)panel.root.querySelector("input").focus();
       await panel.load();
+      const body=$("dialogBody");
+      if(drawer?.panel===panel&&!focusSearch&&!body.scrollTop&&!body.contains(document.activeElement)){
+        body.querySelector(".entry.selected")?.scrollIntoView({block:"nearest"});
+      }
     }
   }catch(err){
     if(inDialog(top))top.replaceWith(el("p",failure(err)),button("重试","quiet",()=>workspaceMenu(focusSearch)));
@@ -1903,9 +1912,13 @@ function historyPanel(search,filtersState){
         if(page.next==null||page.next<=cursor)break;
         cursor=page.next;
       }while(cursor<depth);
-      if(!offset)projects=page.projects;
+      if(!offset){
+        projects=page.projects;
+        const selected=result.get(current?.session);
+        if(selected)recovered("pin:"+selected.pinned);
+      }
       rows=[...result.values()];next=page.next;total=page.total;
-      if(filtersState)filtersState.depth=rows.length;
+      if(filtersState&&(!mobile||!filter.query&&!filter.project&&filter.sort==="recent"))filtersState.depth=rows.length;
       activeRows=trackDesktop(page,!!filter.query||!!filter.project);
     }catch(err){
       if(seq!==generation||!root.isConnected)return;
@@ -1915,12 +1928,13 @@ function historyPanel(search,filtersState){
     loading=false;drawRows();if(atTop())renderList();
   }
   function reset(debounce){
-    if(filtersState)Object.assign(filtersState,{query:q.value,project:project.value,sort:sort.value,depth:0,top:0});
+    if(filtersState&&!mobile)Object.assign(filtersState,{query:q.value,project:project.value,sort:sort.value,depth:0,top:0});
     ++seq;clearTimeout(timer);
     rows=[];next=null;total=null;loading=true;loadError="";count.textContent="…";
     if(atTop())renderList();
-    if(debounce){drawRows();timer=setTimeout(()=>load(),220);}
-    else load();
+    // A new search starts on page one even when the original drawer was deep.
+    if(debounce){drawRows();timer=setTimeout(()=>load(0,0),220);}
+    else load(0,0);
   }
   q.oninput=()=>reset(true);
   sort.onchange=project.onchange=()=>reset(false);
@@ -2270,12 +2284,19 @@ async function setPin(row,pinned){
     const result=await rpc("pin",{session,pinned});
     if(generation!==cycle)return;
     if(result.pinned!==pinned)throw Error("STALE_BINDING");
-    if(current?.session===session)current.pinned=pinned;
+    if(current?.session===session){
+      current.pinned=pinned;
+      recovered("pin:"+pinned);
+    }
     await Promise.all([refresh(),sidebar?.load(),drawer?.panel?.load()]);
     if(generation===cycle&&current?.session===session){
       if(pinned&&sidebar)$("sessionPane").scrollTop=0;
       flash(pinned?"已置顶":"已取消置顶");
     }
+  }catch(e){
+    if(generation!==cycle||current?.session!==session)return;
+    if(!networkFailure(e)&&!["OFFLINE","DIRECT_FAILED"].includes(e.message))throw e;
+    banner(failure(e)+"，请重新打开或刷新任务列表核对。","pin:"+pinned);
   }finally{pinning.delete(session);}
 }
 // A rejected first send can leave the log selected with a new, idle binding.

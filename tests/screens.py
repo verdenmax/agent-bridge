@@ -1294,7 +1294,21 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(links.locator("b")).to_have_text([f"分页任务 {i:02d}" for i in range(63)])
         await links.last.click()
         await expect(pc.locator("#sessionTitle")).to_have_text("分页任务 62")
-        for label in ("置顶","取消置顶"):
+        # The write reaches the host. Only the acknowledgement is lost.
+        async def lose_pin(route):
+            if route.request.post_data_json["op"]!="pin":return await route.continue_()
+            await route.fetch()
+            await route.abort("connectionreset")
+        await pc.route("**/rpc",lose_pin)
+        await pc.locator("#commands").click()
+        await pc.keyboard.press("p")
+        await expect(pc.locator("#banner")).to_contain_text("核对")
+        await pc.unroute("**/rpc",lose_pin)
+        await pc.locator("#settings").click()
+        await pc.locator("#refresh").click()
+        await expect(pc.locator("#roster .pinMark")).to_have_count(1)
+        await expect(pc.locator("#banner")).to_be_hidden()
+        for label in ("取消置顶","置顶","取消置顶"):
             await pc.locator("#commands").click()
             await pc.locator("#choicePanel").get_by_text(label,exact=True).click()
             await expect(pc.locator(".toast").last).to_contain_text(label)
@@ -1308,6 +1322,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 await pc.locator("#switcher").click()
             await expect(pc.get_by_role("searchbox")).to_have_value("分页任务")
             await expect(pc.locator("#historyOrder")).to_have_value("title")
+            await expect(pc.locator("#dialogBody .entry.selected")).to_be_in_viewport(ratio=1)
             await expect(pc.locator("#modal #disconnect")).to_be_in_viewport(ratio=1)
             await expect(pc.locator("#modal .quotaRing")).to_be_in_viewport(ratio=1)
         await pc.locator("#projectFilter").select_option("/example/second")
