@@ -186,7 +186,6 @@ trust_level = "trusted"
 async def main(root):
     assert os.name=="nt" and Path(BIN).name=="AgentBridge.exe"
     model=MockModel()
-    model.release[1].set()
     app=web.Application()
     app.router.add_post("/v1/responses",model.respond)
     runner=web.AppRunner(app)
