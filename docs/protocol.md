@@ -49,6 +49,8 @@ Windows 允许新建任务的完整 catalog 增加 installations，复用 engine
 | `stream` | session，可选 --since | 已授权写入的 Codex 会话，返回临时增量视图和引擎报告的审批方式。命令和补丁输出另需工作区权限 |
 | `upload` | session、name、data，可选 token、offset、finish | 写权限。按偏移追加 Base64 块，完成后取得只读的附件引用 |
 | `files` | 可选 project、folder | 机主或另授 files 的工作区设备。当前项目的目录列表 |
+| `attachment` | session、id，可选 offset | 在同一授权下先读消息，使用 attachments 中的内容 ID 读取分块。授权设备和会话不匹配会拒绝 |
+| `file-chunk` | path，可选 project、offset、version | 同 files，JSON 名 file_chunk，续读必须带首块 version。两个接口均返回 offset、size、version、Base64 data 和 next，结束时 next 为 null |
 | `read-file` | path，可选 project | 同 files，JSON 名 read_file，返回受限的文本或图片预览 |
 | `watch` | session，可选 --since 和 --settled（排除另行订阅的临时文本） | 运行实例沿用 history 权限，log 需工作区授权。首次或有变化时返回 cursor 与 snapshot，未变化只返回 cursor |
 | `send` | session，text，id，可选 model、effort、reviewer、permission、attachments | 受支持的写设备。Codex 新轮或 Claude 协作消息，ACP 使用受管会话 |

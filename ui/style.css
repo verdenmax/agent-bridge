@@ -133,11 +133,7 @@ body.mobile{--gutter:clamp(16px,5vw,24px);position:relative;overflow:hidden}
 .delta pre{margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.65}
 
 #attach{width:34px;height:34px;flex-shrink:0;padding:6px;border-radius:50%;color:#242424;background:#f1f1f1}
-#attachments{display:flex;gap:7px;overflow-x:auto;margin-bottom:10px}
-.chip{display:flex;align-items:center;flex:none;max-width:225px;border:1px solid var(--line);border-radius:14px;padding:6px 8px;gap:7px;font-size:13px}
-.chip span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.chip img{width:38px;height:38px;object-fit:cover;border-radius:8px}
-.chip button{padding:4px}
+#attachments{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:7px;max-height:24dvh;overflow:auto;margin-bottom:10px}
 .filePreview{max-width:100%;max-height:48dvh;display:block;margin:0 auto}
 .copyAnswer{padding:6px 3px;color:#747474;font-size:12px}
 .copyAnswer svg{width:16px;height:16px}
@@ -739,3 +735,43 @@ body:not(.mobile) #modal:has(.messageEdit,.sharePreview){width:min(620px,96vw)}
   body:has(.printMessage)>:not(.printMessage){display:none!important}
   .printMessage{display:block;white-space:pre-wrap;overflow-wrap:anywhere;font:12pt/1.6 system-ui;color:#151515}
 }
+/* Message attachments, local references and the shared file viewer. */
+.fileCards{display:flex;flex-wrap:wrap;gap:8px;max-width:100%;margin:4px 0 6px}
+.me .fileCards{justify-content:flex-end}
+.fileCard,.fileCard.chip{display:inline-flex;align-items:center;width:244px;max-width:100%;gap:0;vertical-align:middle;line-height:1.35;padding:3px;border:1px solid var(--stroke);border-radius:16px;background:var(--surface);color:var(--ink);text-align:left;overflow:hidden}
+.fileCard.chip{width:100%;max-width:230px}
+.me .fileCards+.bubble{width:fit-content;max-width:100%;margin-left:auto}
+.mobile .fileCard.chip .fileOpen{gap:6px;padding:4px}
+.mobile .fileCard.chip .fileMark{width:32px;height:32px}
+.mobile .fileCard.chip button:not(.fileOpen){width:36px}
+.fileCard button{background:transparent;color:inherit;padding:6px;display:flex;align-items:center;min-height:42px;justify-content:center;border-radius:12px}
+.fileCard button:is(:hover,:focus-visible){background:var(--hot)}
+.fileCard .fileOpen{flex:1;justify-content:flex-start;min-width:0;text-align:left;gap:10px}
+.fileCard .fileOpen>span{display:block}
+.fileCard .fileLabel{flex:1;min-width:0}
+.fileCard .fileLabel :is(b,small){display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fileCard .fileLabel b{font-size:14px;font-weight:550}
+.fileCard .fileLabel small{font-size:12px;margin-top:3px;color:var(--secondary)}
+.fileCard .fileOpen .fileMark{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:10px;background:var(--chip);color:var(--ink);overflow:hidden}
+.fileMark svg{width:22px;height:22px}
+.fileCard .fileMark img{width:100%;height:100%;object-fit:cover}
+.fileCard button:not(.fileOpen){width:40px;flex:none;color:var(--secondary)}
+.bubble .fileLink{display:inline;max-width:100%;padding:0 3px;background:var(--chip);color:var(--ink);font:inherit;font-size:.94em;border-radius:5px;overflow-wrap:anywhere;white-space:normal;text-decoration:underline;text-underline-offset:3px}
+.fileLink svg{display:inline-block;width:14px;height:14px;vertical-align:-2px;margin:0 4px 0 0}
+#fileViewer{width:min(800px,94vw);padding:20px;max-height:90dvh;overflow:hidden}
+#fileViewer[open]{display:flex;flex-direction:column}
+#fileViewer .dialogTop{margin:0;gap:10px;flex:none;min-width:0}
+#fileTitle{flex:1;min-width:0;font-size:18px;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+#fileClose{width:42px;height:42px;flex:none;color:var(--ink)}
+#fileBody{display:flex;flex-direction:column;min-height:0;overflow:auto;gap:12px}
+#fileBody .fileInfo{margin:0;font-size:13px;color:var(--secondary);overflow-wrap:anywhere;max-height:13dvh;overflow:auto;flex:none}
+#fileBody .unavailable{padding:32px 10px;text-align:center}
+#fileBody .problem:empty{display:none}
+#fileBody pre{margin:0;max-height:62dvh;min-height:min(130px,25dvh);tab-size:4;line-height:1.65;font-size:13px;white-space:pre;overflow:auto;color:var(--ink);background:var(--bg);border-radius:12px}
+#fileBody mark{color:inherit;background:color-mix(in srgb,var(--accent) 20%,transparent)}
+.fileCanvas{width:100%;height:min(58dvh,640px);min-height:130px;overflow:auto;background:var(--bg);border-radius:13px;overscroll-behavior:contain}
+.fileCanvas img.filePreview{width:100%;height:100%;max-height:none;max-width:none;object-fit:contain;cursor:zoom-in}
+.fileActions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;flex:none}
+.fileActions button{min-height:42px;font-size:14px;padding:10px 15px}
+.mobile #fileViewer{width:100%;padding:10px var(--gutter) calc(16px + env(safe-area-inset-bottom,0px));max-height:calc(95dvh - env(safe-area-inset-top,0px))}
+.mobile .fileActions button{flex:1 0 auto;padding:10px 12px;min-height:46px}

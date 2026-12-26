@@ -65,6 +65,7 @@ async def message(req):
     if ordinary:
         if fail_turn.is_set():
             return web.json_response({"type":"error","error":{"type":"invalid_request_error","message":"fixture failure"}},status=400)
+        if len(requests)==8 and marks[-1]=="SECONDNEW": assert "FILE_SENTINEL" in text
         requests.append(marks)
         models.append(obj['model'])
 
@@ -354,9 +355,15 @@ async def exercise(tui):
         assert "sonnet" in (await b.call("models",key))["models"]
         assert (await b.call("resolve",key,q["request"],"answer","--answer","Project","--id","reply"))["state"]=="submitted"
         await b.until(key,lambda s:not s["active_turn"] and "MODELREPLY8" in str(s))
-        await b.call("send",key,"SECONDNEW","--id","continue")
+        assert "upload" in next(r for r in await b.call("list") if r["session"]==key)["actions"]
+        note=await b.call("upload",key,"note.txt","RklMRV9TRU5USU5FTA==","--finish")
+        await b.call("send",key,"SECONDNEW","--id","continue","--attachment",note["token"])
         await b.until(key,lambda s:not s["active_turn"] and "MODELREPLY9" in str(s))
         assert requests[-1]==["SECONDFIRST","SECONDNEW"] and tui.returncode is None
+        view=await b.call("history",key)
+        part=next(e for e in view["events"] if e.get("attachments"))
+        assert part["text"]=="SECONDNEW"
+        assert (await b.call("attachment",key,part["attachments"][0]["id"]))["data"]=="RklMRV9TRU5USU5FTA=="
         print("PASS TASK01/claude")
         logs=(await b.call("library","--project",str(wd)))["items"]
         rows=await b.call("list")

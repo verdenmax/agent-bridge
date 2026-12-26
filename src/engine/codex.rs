@@ -389,7 +389,7 @@ pub async fn list(cfg: &Config) -> Result<Vec<Info>> {
         info.project = Some(cwd);
         info.title = t["name"]
             .as_str()
-            .or_else(|| t["preview"].as_str())
+            .or_else(|| t["preview"].as_str().map(files::title_preview))
             .filter(|s| !s.is_empty())
             .map(|s| clean(s).chars().take(110).collect());
         info.updated = t["updatedAt"].as_u64().and_then(|t| t.checked_mul(1000));
@@ -416,6 +416,7 @@ fn native_tool(i: &Value, id: &Value, label: &Value, status: &str) -> Value {
         "query",
         "changes",
         "path",
+        "savedPath",
         "server",
         "tool",
         "action",
@@ -447,7 +448,7 @@ fn native_tool(i: &Value, id: &Value, label: &Value, status: &str) -> Value {
         "contentItems",
         "content_items",
     ] {
-        if !i[k].is_null() {
+        if !(i[k].is_null() || k == "result" && i["type"] == "imageGeneration") {
             e = detail(e, "output", &i[k]);
         }
     }
@@ -501,11 +502,10 @@ pub(super) fn item(rows: &mut Vec<Value>, i: &Value) {
     let name = i["type"].as_str().unwrap_or_default();
     match name {
         "userMessage" => {
-            for b in i["content"].as_array().into_iter().flatten() {
-                if matches!(b["type"].as_str(), Some("image" | "localImage")) {
-                    push(rows, text_event("user", "[图片附件]"))
-                } else if let Some(s) = b["text"].as_str() {
-                    push(rows, text_event("user", s))
+            if let Some(blocks) = i["content"].as_array() {
+                let e = files::user_message(blocks);
+                if e["text"] != "" || e["attachments"].is_array() {
+                    push(rows, e);
                 }
             }
         }
@@ -513,7 +513,11 @@ pub(super) fn item(rows: &mut Vec<Value>, i: &Value) {
             if let Some(event) = followup(i) {
                 push(rows, event)
             } else if let Some(s) = i["text"].as_str() {
-                push(rows, text_event("assistant", s))
+                let mut event = text_event("assistant", s);
+                if let Some(cwd) = i["fileEnvironment"]["cwd"].as_str() {
+                    event["cwd"] = json!(clean(cwd));
+                }
+                push(rows, event)
             }
         }
         "mcpToolCall"
@@ -536,7 +540,13 @@ pub(super) fn item(rows: &mut Vec<Value>, i: &Value) {
             } else {
                 json!(name)
             };
-            push(rows, native_tool(i, &i["id"], &label, status));
+            let mut event = native_tool(i, &i["id"], &label, status);
+            if name == "imageGeneration"
+                && let Some(file) = i["result"].as_str().and_then(files::photo)
+            {
+                event["attachments"] = json!([file]);
+            }
+            push(rows, event);
         }
         "plan" | "reasoning" | "contextCompaction" | "enteredReviewMode" | "exitedReviewMode" => {
             if let Some(s) = i["text"].as_str() {
@@ -1096,7 +1106,7 @@ pub(super) fn settings(v: &Value) -> EngineSettings {
         ..Default::default()
     }
 }
-pub(super) fn record(v: &Value, rows: &mut Vec<Value>) {
+pub(crate) fn record(v: &Value, rows: &mut Vec<Value>) {
     let mut batch = Vec::new();
     decode_record(v, &mut batch);
     for e in batch {
@@ -1122,20 +1132,26 @@ fn decode_record(v: &Value, rows: &mut Vec<Value>) {
     }
     match p["type"].as_str().unwrap_or_default() {
         "message" => {
-            if let Some(role @ ("assistant" | "user")) = p["role"].as_str() {
-                for content in p["content"].as_array().into_iter().flatten() {
-                    if content["type"] == "input_image" {
-                        push(rows, text_event(role, "[图片附件]"))
-                    } else if let Some(s) = content["text"].as_str() {
-                        if role == "user"
-                            && (s.starts_with("<environment_context>")
-                                || s.starts_with("# AGENTS.md instructions"))
-                        {
-                            continue;
+            if let Some(blocks) = p["content"].as_array() {
+                if p["role"] == "user" {
+                    let event = files::user_message(blocks);
+                    if event["text"] != "" || event["attachments"].is_array() {
+                        push(rows, event);
+                    }
+                } else if p["role"] == "assistant" {
+                    for block in blocks {
+                        if let Some(s) = block["text"].as_str() {
+                            push(rows, text_event("assistant", s))
                         }
-                        push(rows, text_event(role, s))
                     }
                 }
+            }
+        }
+        "image_generation_call" => {
+            if let Some(file) = p["result"].as_str().and_then(files::photo) {
+                let mut event = text_event("assistant", "");
+                event["attachments"] = json!([file]);
+                push(rows, event)
             }
         }
         "function_call" | "custom_tool_call" => {

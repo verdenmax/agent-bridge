@@ -66,7 +66,9 @@ impl Uploads {
             bail!("UNSUPPORTED")
         };
         ensure!(
-            session.starts_with("codex-") || session.starts_with("task-"),
+            session.starts_with("codex-")
+                || session.starts_with("task-")
+                || session.starts_with("agy-"),
             "UNSUPPORTED"
         );
         ensure!(
@@ -131,7 +133,7 @@ impl Uploads {
         }
         Ok(json!({"token":id,"offset":u.data.len(),"finished":finish}))
     }
-    pub async fn prepare(&self, a: &Access, op: &Op) -> Result<Op> {
+    pub async fn prepare(&self, a: &Access, op: &Op) -> Result<(Op, Labels)> {
         let mut files = Vec::new();
         let mut size = 0;
         let entries = self.0.lock().await;
@@ -151,14 +153,25 @@ impl Uploads {
             let (Op::Send { parts, .. } | Op::Steer { parts, .. }) = &mut prepared else {
                 bail!("UNSUPPORTED")
             };
+            let mut ids = vec![];
+            let mut names = vec![];
             for (name, data) in files {
+                names.push(name.clone());
                 let mut part = content(&data)?;
                 if let Some(text) = part["text"].as_str() {
                     part["text"] = json!(format!("附件 {name}\n{text}"))
                 }
-                parts.push(part);
+                let mime = image(&data).unwrap_or("text/plain");
+                let file = intern(&name, mime, data);
+                ids.push(file["id"].as_str().unwrap().to_string());
+                parts.push(PreparedPart {
+                    input: Arc::new(part),
+                    file,
+                });
             }
-            Ok(prepared)
+            let text = prepared.message().unwrap().1;
+            let signature = signature(ids, text);
+            Ok((prepared, Labels { signature, names }))
         })
         .await?
     }
@@ -193,7 +206,7 @@ fn allowed(name: &str) -> bool {
 pub fn browse(root: &Path, op: &Op) -> Result<Value> {
     let (path, is_file) = match op {
         Op::Files { folder, .. } => (folder.as_deref().unwrap_or(""), false),
-        Op::ReadFile { path, .. } => (path.as_str(), true),
+        Op::ReadFile { path, .. } | Op::FileChunk { path, .. } => (path.as_str(), true),
         _ => bail!("UNSUPPORTED"),
     };
     ensure!(
@@ -209,6 +222,12 @@ pub fn browse(root: &Path, op: &Op) -> Result<Value> {
     let (mut rows, file) =
         crate::platform::browse(root, path, is_file, allowed).context("DENIED")?;
     if let Some(f) = file {
+        if let Op::FileChunk {
+            offset, version, ..
+        } = op
+        {
+            return project_chunk(f, *offset, version.as_deref());
+        }
         ensure!(f.metadata()?.len() <= PREVIEW as u64, "DENIED");
         let mut data = vec![];
         f.take(PREVIEW as u64 + 1).read_to_end(&mut data)?;
@@ -274,4 +293,286 @@ fn unix_browse(root: &Path, path: &str, is_file: bool) -> Result<Listing> {
         }
     }
     Ok((rows, None))
+}
+
+// Bytes never enter the timeline, watch cursor or replay ledger. Parsers intern
+// immutable content only. The host issues read rights separately, after projection.
+use std::{
+    collections::VecDeque,
+    sync::{LazyLock, Mutex as Lock},
+};
+const CHUNK: usize = 192 * 1024;
+const DOWNLOAD: usize = 32 * 1024 * 1024;
+
+fn chunk(data: &[u8], offset: usize, size: usize, version: &str) -> Value {
+    let end = offset + data.len();
+    json!({"offset":offset,"size":size,"next":(end<size).then_some(end),
+           "version":version,"data":STANDARD.encode(data)})
+}
+fn project_chunk(mut file: std::fs::File, offset: usize, version: Option<&str>) -> Result<Value> {
+    use std::io::Seek;
+    let stamp = crate::platform::file_stamp(&file)?;
+    ensure!(stamp.len <= DOWNLOAD as u64, "FILE_TOO_LARGE");
+    let size = stamp.len as usize;
+    let key = digest(format!(
+        "{}:{}:{}:{:?}:{:?}",
+        stamp.dev, stamp.ino, size, stamp.changed, stamp.modified
+    ));
+    ensure!(version.map_or(offset == 0, |v| v == key), "FILE_CHANGED");
+    ensure!(offset == 0 || offset < size, "BAD_CURSOR");
+    let mut bytes = vec![0; CHUNK.min(size - offset)];
+    file.seek(std::io::SeekFrom::Start(offset as u64))?;
+    file.read_exact(&mut bytes).context("FILE_CHANGED")?;
+    ensure!(crate::platform::file_stamp(&file)? == stamp, "FILE_CHANGED");
+    Ok(chunk(&bytes, offset, size, &key))
+}
+
+#[derive(Default)]
+struct Blobs {
+    bytes: usize,
+    entries: VecDeque<(String, Arc<Vec<u8>>)>,
+}
+static CONTENT: LazyLock<Lock<Blobs>> = LazyLock::new(Default::default);
+fn intern(name: &str, mime: &str, bytes: Arc<Vec<u8>>) -> Value {
+    let id = digest(bytes.as_slice());
+    let meta = json!({"id":id,"name":name,"mime":mime,"size":bytes.len()});
+    let mut pool = CONTENT.lock().unwrap();
+    if let Some(i) = pool.entries.iter().position(|(k, _)| *k == id) {
+        let hit = pool.entries.remove(i).unwrap();
+        pool.entries.push_back(hit);
+    } else {
+        pool.bytes += bytes.len();
+        pool.entries.push_back((id, bytes));
+        while pool.bytes > 64 * 1024 * 1024 || pool.entries.len() > 1024 {
+            pool.bytes -= pool.entries.pop_front().unwrap().1.len();
+        }
+    }
+    meta
+}
+
+// A content hash is not a capability. Only references generated by trusted
+// adapters and actually projected to this session + grant may be dereferenced.
+#[derive(Default)]
+pub struct Issued(Lock<VecDeque<(String, String)>>);
+impl Issued {
+    fn scope(a: &Access, session: &str) -> String {
+        binding("view", &a.revision, &binding("peer", &a.peer, session))
+    }
+    pub fn show(&self, a: &Access, session: &str, view: &Value) {
+        let Some(events) = view["events"].as_array() else {
+            return;
+        };
+        let mut ids = events
+            .iter()
+            .flat_map(|e| e["attachments"].as_array().into_iter().flatten())
+            .filter_map(|f| f["id"].as_str())
+            .peekable();
+        if ids.peek().is_none() {
+            return;
+        }
+        let scope = Self::scope(a, session);
+        let mut issued = self.0.lock().unwrap();
+        for id in ids {
+            let key = (scope.clone(), id.to_owned());
+            if let Some(i) = issued.iter().position(|k| k == &key) {
+                issued.remove(i);
+            }
+            issued.push_back(key);
+            if issued.len() > 4096 {
+                issued.pop_front();
+            }
+        }
+    }
+    pub fn read(&self, a: &Access, session: &str, id: &str, offset: usize) -> Result<Value> {
+        ensure!(
+            self.0
+                .lock()
+                .unwrap()
+                .contains(&(Self::scope(a, session), id.to_owned())),
+            "DENIED"
+        );
+        let bytes = CONTENT
+            .lock()
+            .unwrap()
+            .entries
+            .iter()
+            .find(|(key, _)| key == id)
+            .map(|(_, data)| data.clone())
+            .context("FILE_EXPIRED")?;
+        ensure!(offset < bytes.len(), "BAD_CURSOR");
+        Ok(chunk(
+            &bytes[offset..bytes.len().min(offset + CHUNK)],
+            offset,
+            bytes.len(),
+            id,
+        ))
+    }
+}
+
+pub(super) fn photo(encoded: &str) -> Option<Value> {
+    let encoded = if encoded.starts_with("data:") {
+        encoded.split_once(";base64,")?.1
+    } else {
+        encoded
+    };
+    if encoded.len() > MAX.div_ceil(3) * 4 {
+        return None;
+    }
+    let bytes = STANDARD.decode(encoded).ok()?;
+    let mime = image(&bytes)?;
+    let ext = mime.strip_prefix("image/")?;
+    Some(intern(&format!("图片.{ext}"), mime, Arc::new(bytes)))
+}
+
+// Indexing the sidebar must not decode images or put an attached document's
+// content in the conversation title. Prefer the human prompt, then a label.
+pub(super) fn title_preview(text: &str) -> &str {
+    if text.starts_with("附件 ") {
+        text.lines().next().unwrap_or(text)
+    } else {
+        text
+    }
+}
+pub(super) fn title(content: &Value) -> Option<String> {
+    if let Some(s) = content.as_str() {
+        return Some(title_preview(s).to_owned());
+    }
+    let mut fallback = None;
+    for block in content.as_array()? {
+        if let Some(s) = block["text"].as_str().filter(|s| !s.trim().is_empty()) {
+            let label = title_preview(s);
+            if label == s {
+                return Some(s.to_string());
+            }
+            fallback = Some(label);
+        } else if matches!(
+            block["type"].as_str(),
+            Some("image" | "input_image" | "localImage")
+        ) {
+            fallback.get_or_insert("图片附件");
+        }
+    }
+    fallback.map(str::to_owned)
+}
+pub struct Labels {
+    pub signature: String,
+    pub names: Vec<String>,
+}
+fn signature(ids: Vec<String>, text: &str) -> String {
+    digest(serde_json::to_vec(&(ids, clean(text))).unwrap())
+}
+pub fn message_key(event: &Value) -> Option<String> {
+    if event["role"] != "user" {
+        return None;
+    }
+    let ids = event["attachments"]
+        .as_array()?
+        .iter()
+        .map(|f| f["id"].as_str().map(str::to_owned))
+        .collect::<Option<Vec<_>>>()?;
+    Some(signature(
+        ids,
+        if event["_ambiguous"] == true {
+            ""
+        } else {
+            event["text"].as_str()?
+        },
+    ))
+}
+// This path runs under the session writer lock. No image decoding, hashing
+// or copying of payloads here, and no guessing where user prose starts.
+pub(super) fn outgoing(op: &Op) -> Value {
+    let mut e = text_event("user", op.message().map_or("", |m| m.1));
+    if !op.parts().is_empty() {
+        e["attachments"] = Value::Array(op.parts().iter().map(|p| p.file.clone()).collect());
+    }
+    e
+}
+
+pub(super) fn user_message(blocks: &[Value]) -> Value {
+    let mut text = Vec::new();
+    let mut attachments = Vec::new();
+    for b in blocks {
+        match b["type"].as_str() {
+            Some("image" | "input_image" | "localImage") => {
+                let data = b["url"]
+                    .as_str()
+                    .or(b["image_url"].as_str())
+                    .or(b["source"]["data"].as_str());
+                if attachments.len() >= 8 {
+                    text.push("[图片附件]");
+                    continue;
+                }
+                if let Some(file) = data.and_then(photo) {
+                    attachments.push(file);
+                } else if let Some(path) = b["path"].as_str() {
+                    attachments.push(json!({"path":clean(path)}));
+                } else {
+                    text.push("[图片附件]");
+                }
+            }
+            _ => {
+                if let Some(s) = b["text"].as_str() {
+                    if b["type"] == "input_text"
+                        && (s.starts_with("<environment_context>")
+                            || s.starts_with("# AGENTS.md instructions"))
+                    {
+                        continue;
+                    }
+                    if attachments.len() < 4
+                        && let Some((name, body)) =
+                            s.strip_prefix("附件 ").and_then(|s| s.split_once('\n'))
+                        && !name.trim().is_empty()
+                        && name.len() <= 240
+                        && !name.contains(['/', '\\'])
+                        && !name.chars().any(char::is_control)
+                        && !body.is_empty()
+                        && body.len() <= 256 * 1024
+                    {
+                        attachments.push(intern(
+                            name,
+                            "text/plain",
+                            Arc::new(body.as_bytes().to_vec()),
+                        ));
+                    } else {
+                        text.push(s);
+                    }
+                }
+            }
+        }
+    }
+    let mut event = text_event("user", &text.join("\n"));
+    if !attachments.is_empty() {
+        // A single ordinary typed message can look exactly like the legacy
+        // attachment prefix. Preserve its text unless the upload ledger agrees.
+        if blocks.len() == 1 && attachments[0]["mime"] == "text/plain" {
+            event = text_event("user", blocks[0]["text"].as_str().unwrap_or_default());
+            event["_ambiguous"] = json!(true);
+        }
+        event["attachments"] = json!(attachments);
+    }
+    event
+}
+
+pub(super) fn prompt(op: &Op, claude: bool) -> Vec<Value> {
+    op.input()
+        .into_iter()
+        .map(|item| {
+            if item["type"] != "image" {
+                return item;
+            }
+            let (mime, data) = item["url"]
+                .as_str()
+                .unwrap()
+                .strip_prefix("data:")
+                .unwrap()
+                .split_once(";base64,")
+                .unwrap();
+            if claude {
+                json!({"type":"image","source":{"type":"base64","media_type":mime,"data":data}})
+            } else {
+                json!({"type":"image","mimeType":mime,"data":data})
+            }
+        })
+        .collect()
 }

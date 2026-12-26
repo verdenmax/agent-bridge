@@ -169,22 +169,27 @@ const phone=(()=>{
     window.voiceLevel=volume;
     document.addEventListener("visibilitychange",()=>{if(document.hidden)cancel();});
     window.addEventListener("pagehide",cancel);
-    const dialog=$("modal");
+    bindSheet($("modal"),dismiss);
+    bindSheet($("fileViewer"),messageFiles.close);
+    bindSheet($("agentDialog"),closeChild);
+  }
+  function bindSheet(dialog,close){
     dialog.addEventListener("click",e=>{
       if(e.target!==dialog)return;
       const rect=dialog.getBoundingClientRect();
-      if(e.clientX>rect.right||e.clientY<rect.top)dismiss();
+      if(e.clientX<rect.left||e.clientX>rect.right||e.clientY<rect.top||e.clientY>rect.bottom)close();
     });
     let start;
-    dialog.ontouchstart=e=>{
+    dialog.addEventListener("touchstart",e=>{
       start=e.touches.length===1&&(dialog.classList.contains("navDrawer")||e.target.closest(".dialogTop"))?e.touches[0]:null;
-    };
-    dialog.ontouchend=e=>{
+    },{passive:true});
+    dialog.addEventListener("touchcancel",()=>{start=null;});
+    dialog.addEventListener("touchend",e=>{
       if(!start)return;
       const dx=e.changedTouches[0].clientX-start.clientX,dy=e.changedTouches[0].clientY-start.clientY;
       start=null;
-      if(dialog.classList.contains("navDrawer")?dx < -64&&-dx>Math.abs(dy)*1.5:dy>60&&dy>Math.abs(dx))dismiss();
-    };
+      if(dialog.classList.contains("navDrawer")?dx < -64&&-dx>Math.abs(dy)*1.5:dy>60&&dy>Math.abs(dx))close();
+    },{passive:true});
   }
 
   // Project only already-authorized, redacted fields. Full records still require tool_detail.
@@ -223,15 +228,17 @@ const phone=(()=>{
     });
     copy.setAttribute("aria-label","复制"+label);copy.append(icon("copy"));row.append(copy);return row;
   }
-  function tool(e,session=current.session){
-    const view=describe(e),row=button("","activity",()=>details(e,view,session));
+  function tool(e,session=current.session,thread=current){
+    const view=describe(e),row=button("","activity",()=>details(e,view,session,thread));
     row.append(icon(view.icon),el("span",view.label));
     row.classList.add(e.status||"unknown");
     row.title=view.label;
     return row;
   }
-  function details(e,view,session){
+  function details(e,view,session,thread){
     const parts=[],box=el("div",null,"callBox");
+    const files=messageFiles.tool(e,thread);
+    if(files)parts.push(files);
     if(view.queries?.length){
       for(const q of view.queries){
         const label=el("div",null,"queryText");label.append(el("b","查询"));

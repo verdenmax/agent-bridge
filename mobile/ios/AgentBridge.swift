@@ -58,12 +58,56 @@ private enum Device {
     }
 }
 
-final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHandler {
+final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHandler, UIDocumentPickerDelegate {
     private var web: WKWebView!
     private let speech = Dictation()
     private let messages = MessageActions()
     private let page = Bundle.main.url(forResource:"index", withExtension:"html", subdirectory:"ui")!
     private let store = UserDefaults.standard
+    private var exportBytes=Data()
+    private var exportToken:String?
+    private var exportCall:Int?
+    private var exportFolder:URL?
+
+    private func savePart(_ id:Int, _ request:[String:Any]) {
+        guard exportCall==nil else {deliver(id,["ok":false,"error":"BUSY"]);return}
+        guard let token=request["token"] as? String, !token.isEmpty,
+              let offset=request["offset"] as? Int,
+              let name=request["name"] as? String, !name.isEmpty, name != ".", name != "..",
+              name.utf8.count<=255, !name.contains("/"), !name.contains("\\"), !name.contains("\0"),
+              let encoded=request["data"] as? String, let data=Data(base64Encoded:encoded), data.count<=32768,
+              let finish=request["finish"] as? Bool,
+              offset==0 || (token==exportToken && offset==exportBytes.count),
+              offset<=32*1024*1024-data.count else {
+            deliver(id,["ok":false,"error":"SAVE_FAILED"]);return
+        }
+        if offset==0 {exportBytes=Data();exportToken=token}
+        exportBytes.append(data)
+        guard finish else {deliver(id,["ok":true,"data":true]);return}
+        let dir=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+        exportFolder=dir
+        exportCall=id
+        do {
+            try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:false)
+            let url=dir.appendingPathComponent(name,isDirectory:false)
+            try exportBytes.write(to:url,options:.completeFileProtection)
+            exportBytes=Data()
+            let picker=UIDocumentPickerViewController(forExporting:[url],asCopy:true)
+            picker.delegate=self
+            present(picker,animated:true)
+        } catch {finishSave("SAVE_FAILED")}
+    }
+    private func finishSave(_ error:String?=nil) {
+        guard let id=exportCall else {return}
+        if let dir=exportFolder {try? FileManager.default.removeItem(at:dir)}
+        exportCall=nil;exportFolder=nil;exportBytes=Data();exportToken=nil
+        if let error=error {deliver(id,["ok":false,"error":error])}
+        else {deliver(id,["ok":true,"data":true])}
+    }
+    func documentPickerWasCancelled(_ controller:UIDocumentPickerViewController){finishSave("CANCELLED")}
+    func documentPicker(_ controller:UIDocumentPickerViewController,didPickDocumentsAt urls:[URL]){
+        finishSave(urls.isEmpty ? "CANCELLED" : nil)
+    }
 
     override var prefersStatusBarHidden: Bool { false }
     override func viewDidLoad() {
@@ -123,6 +167,7 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
                 deliver(id,["ok":false,"error":"BAD_INPUT"]);return
             }
             messages.share(body,format:format,on:self){ [weak self] result in self?.deliver(id,result) }
+        case "savePart":savePart(id,request)
         case "dictate", "finishVoice", "cancelVoice":
             guard let token=request["token"] as? String, token.count == 32 else {
                 deliver(id,["ok":false,"error":"BAD_INPUT"]);return

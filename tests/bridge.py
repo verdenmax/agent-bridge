@@ -158,3 +158,22 @@ class Bridge:
                 return snap
             await asyncio.sleep(.1)
         raise AssertionError("state did not converge: " + str(snap)[:600])
+
+
+async def file_chunks(call,project):
+    """The CLI, owner API and phone must agree on byte offsets and immutable versions."""
+    import base64
+    name="分块 测试.bin"
+    path=project/name
+    data=bytes(range(256))*1000
+    path.write_bytes(data)
+    start=await call("file-chunk",name)
+    assert 0<start["next"]<start["size"]==len(data)
+    args=("file-chunk",name,"--offset",str(start["next"]))
+    await call(*args,error="FILE_CHANGED")
+    args+=("--version",start["version"])
+    end=await call(*args)
+    assert not end["next"] and base64.b64decode(start["data"])+base64.b64decode(end["data"])==data
+    path.write_bytes(data+b"x")
+    await call(*args,error="FILE_CHANGED")
+    path.unlink()

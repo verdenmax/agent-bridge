@@ -45,6 +45,7 @@ pub struct Host {
     decisions: Decisions,
     observers: codex::Observers,
     uploads: files::Uploads,
+    issued: files::Issued,
 }
 impl Host {
     pub fn new(cfg: Config, db: Store) -> Arc<Self> {
@@ -60,6 +61,7 @@ impl Host {
             decisions: Decisions::default(),
             observers: codex::Observers::default(),
             uploads: files::Uploads::default(),
+            issued: Default::default(),
         })
     }
     fn config_for(&self, key: &str) -> Config {
@@ -196,6 +198,9 @@ impl Host {
                     item.actions.push("permission")
                 }
             }
+        }
+        if item.managed && item.engine == "claude" && item.actions.contains(&"send") {
+            item.actions.push("upload");
         }
         if a.decide
             && item.actions.contains(&"observe")
@@ -429,6 +434,69 @@ impl Host {
         pool.insert(info.session.clone(), managed);
         Ok(info)
     }
+    async fn media_scopes(&self, session: &str) -> Vec<String> {
+        let mut scopes = vec![session.to_owned()];
+        let task = self.managed.lock().await.get(session).cloned();
+        let reference = if let Some(task) = task {
+            task.info().await.thread_ref
+        } else {
+            self.routes
+                .read()
+                .unwrap()
+                .get(session)
+                .and_then(|r| r.thread_ref.clone())
+        };
+        if let Some(reference) = reference
+            && let Some(project) = self.config_for(session).project.to_str()
+        {
+            scopes.push(pin_key(project, &reference));
+        }
+        scopes
+    }
+    async fn label_media(&self, session: &str, page: &mut Value) -> Result<()> {
+        let identity = page.as_object_mut().and_then(|v| v.remove("_media_scope"));
+        let Some(events) = page.get_mut("events").and_then(Value::as_array_mut) else {
+            return Ok(());
+        };
+        let keys: Vec<_> = events.iter().filter_map(files::message_key).collect();
+        if keys.is_empty() {
+            return Ok(());
+        }
+        let scopes = if let Some(Value::String(s)) = identity {
+            vec![s]
+        } else {
+            self.media_scopes(session).await
+        };
+        let labels = self.db.media_names(scopes, keys).await?;
+        for (event, names) in events
+            .iter_mut()
+            .filter(|e| files::message_key(e).is_some())
+            .zip(labels)
+        {
+            if event
+                .as_object_mut()
+                .unwrap()
+                .remove("_ambiguous")
+                .is_some()
+            {
+                if names.is_empty() {
+                    event.as_object_mut().unwrap().remove("attachments");
+                    continue;
+                }
+                event["text"] = json!("");
+                event["truncated"] = json!(false);
+            }
+            for (file, name) in event["attachments"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .zip(names)
+            {
+                file["name"] = json!(name);
+            }
+        }
+        Ok(())
+    }
     async fn view(&self, a: &Access, session: &str, settled: bool) -> Result<Value> {
         let mut source = self
             .dispatch(
@@ -455,7 +523,18 @@ impl Host {
         if let Some(key) = op.target() {
             ensure!(self.in_scope(&a, key), "DENIED");
         }
-        let v = match &op {
+        let visible = match &op {
+            Op::History { session }
+            | Op::Watch { session, .. }
+            | Op::Transcript { session, .. } => Some(session.clone()),
+            _ => None,
+        };
+        let mut v = match &op {
+            Op::Attachment {
+                session,
+                id,
+                offset,
+            } => self.issued.read(&a, session, id, *offset)?,
             Op::Pin { session, pinned } => {
                 let key = if session.starts_with("log-") {
                     self.library
@@ -532,7 +611,9 @@ impl Host {
                 task.feed()?.poll(since.as_deref(), a.workspace).await
             }
             Op::Upload { .. } => self.uploads.append(&a, &op).await?,
-            Op::Files { project, .. } | Op::ReadFile { project, .. } => {
+            Op::Files { project, .. }
+            | Op::ReadFile { project, .. }
+            | Op::FileChunk { project, .. } => {
                 let project = self.select_project(&a, project.as_deref())?.project;
                 tokio::task::spawn_blocking(move || files::browse(&project, &op)).await??
             }
@@ -787,6 +868,15 @@ impl Host {
             | Op::Redirect { .. } => self.submit(a.clone(), op).await?,
             _ => bail!("UNSUPPORTED"),
         };
+        if let Some(session) = visible {
+            let page = if v["snapshot"].is_object() {
+                &mut v["snapshot"]
+            } else {
+                &mut v
+            };
+            self.label_media(&session, page).await?;
+            self.issued.show(&a, &session, page);
+        }
         self.db.check(&a).await?;
         Ok(v)
     }
@@ -993,8 +1083,14 @@ impl Host {
                     }
                 }
                 if !op.attachments().is_empty() {
-                    let prepared = self.uploads.prepare(a, op).await?;
-                    return self.dispatch(a, &prepared, &marker).await;
+                    let (prepared, labels) = self.uploads.prepare(a, op).await?;
+                    let result = self.dispatch(a, &prepared, &marker).await?;
+                    if matches!(result["state"].as_str(), Some("accepted" | "submitted")) {
+                        let scopes = self.media_scopes(op.target().unwrap()).await;
+                        // A label cache failure must never turn a native acknowledgement into a retry.
+                        let _ = self.db.remember_names(scopes, labels).await;
+                    }
+                    return Ok(result);
                 }
                 self.dispatch(a, op, &marker).await
             })
@@ -1123,6 +1219,7 @@ impl Host {
             .await;
         }
         if target.starts_with("claude-") {
+            ensure!(op.attachments().is_empty(), "UNSUPPORTED");
             let cfg = self.config_for(target);
             return match op {
                 Op::Send {

@@ -88,6 +88,15 @@
       [field.value,mode.value,liveSettings,watchError]=saved;
       if(saved[4]===undefined)delete mode.dataset.intent;else mode.dataset.intent=saved[4];
     }
+    // The packaged file renderer must resolve only within the selected project.
+    const thread={engine:"codex",session:"file-test",project:"C:/work"};
+    const reply=messageRow({role:"assistant",text:"[source](C:/work/main.rs#L8) [outside](../a.md)"},thread);
+    const upload=messageRow({role:"user",text:"",attachments:[
+        {id:"test",name:"note.txt",size:11,mime:"text/plain"}]},thread);
+    if(reply.querySelectorAll(".fileLink").length!==1||!reply.querySelector(".fileLink").title.includes("main.rs")||
+       !upload.querySelector(".fileCard .fileSave")||upload.querySelector(".bubble")){
+      throw Error("message files");
+    }
     // The production question renderer runs in both native WebViews too.
     const question={request:"test-one",kind:"question",title:"Choose",questions:[
       {question:"Select scopes",multiSelect:true,options:[{label:"A"},{label:"B"}]}]};

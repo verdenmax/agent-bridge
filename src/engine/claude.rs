@@ -308,6 +308,16 @@ fn decode_record(v: &Value, rows: &mut Vec<Value>) {
     if let Some(s) = blocks.as_str() {
         push(rows, text_event(role, s))
     }
+    if role == "user"
+        && let Some(parts) = blocks.as_array()
+        && !parts.is_empty()
+        && parts
+            .iter()
+            .all(|b| matches!(b["type"].as_str(), Some("text" | "image")))
+    {
+        push(rows, files::user_message(parts));
+        return;
+    }
     for b in blocks.as_array().into_iter().flatten() {
         match b["type"].as_str() {
             Some("text") => {

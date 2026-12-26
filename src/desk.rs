@@ -204,6 +204,7 @@ fn manifest() -> Value {
         "models":"session","status":"id","send":"id session text [model effort reviewer permission attachments]","steer":"id session turn text [attachments]",
         "interrupt":"id session turn","redirect":"id session turn text",
         "upload":"session name data [offset token finish]","files":"[project folder]","read_file":"path [project]",
+        "file_chunk":"path [project offset version]","attachment":"session id [offset]",
         "alerts":"[since]","stream":"session [since]","control":"id session command [argument]","resolve":"id session request decision [answers]"
     });
     #[cfg(windows)]
@@ -435,6 +436,10 @@ impl Console {
                 "text/javascript; charset=utf-8",
                 Bytes::from_static(include_bytes!("../ui/agent.js")),
             ),
+            (&Method::GET, "/files.js") => (
+                "text/javascript; charset=utf-8",
+                Bytes::from_static(include_bytes!("../ui/files.js")),
+            ),
             (&Method::GET, "/conversation.js") => (
                 "text/javascript; charset=utf-8",
                 Bytes::from_static(include_bytes!("../ui/conversation.js")),
@@ -495,7 +500,7 @@ impl Console {
             .header("cache-control","no-store")
             .header("referrer-policy","no-referrer")
             .header("x-content-type-options","nosniff")
-            .header("content-security-policy","default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+            .header("content-security-policy","default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data: blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
             .body(Full::new(data))?)
     }
 }

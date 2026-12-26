@@ -36,10 +36,14 @@ async def workspace(b,root,session,other,peer,remote):
     await b.call("scope",peer,"--workspace","--files")
     assert (await remote("files","--folder","manual"))["items"]==[{"name":"readme.md","directory":False}]
     assert (await remote("read-file","manual/readme.md"))["text"]=="project preview"
+    from bridge import file_chunks
+    await file_chunks(remote,root)
     for path in ["manual/link","manual/.env","manual/alias/readme.md","../anything","/absolute","manual/../manual/readme.md"]:
         await remote("read-file",path,error="DENIED")
+        await remote("file-chunk",path,error="DENIED")
     await b.call("scope",peer,"--workspace")
     await remote("read-file","manual/readme.md",error="DENIED")
+    await remote("file-chunk","manual/readme.md",error="DENIED")
     print("PASS FILE01 POL07")
     assert not (await remote("history",other)).get("pending")
     answer=("resolve",other,q,"approve","--id","answer")
@@ -70,7 +74,8 @@ async def workspace(b,root,session,other,peer,remote):
     cfg.mkdir(parents=True)
     elsewhere=root/"foreign"
     elsewhere.mkdir()
-    (cfg/(native+".jsonl")).write_text(json.dumps(dict(sessionId=native,cwd=str(elsewhere),type="user",message={"content":"Foreign"}))+"\n")
+    (cfg/(native+".jsonl")).write_text(json.dumps(dict(sessionId=native,cwd=str(elsewhere),type="user",message={"content":[
+        {"type":"text","text":"附件 note.txt\nnot-in-the-title"},{"type":"text","text":"Foreign"}]}))+"\n")
     archive=await remote("library")
     assert archive["total"]==2 and set(archive["projects"])=={str(root),str(elsewhere)},archive
     local=(await remote("library","--project",str(root),"--query","find"))["items"][0]
@@ -389,9 +394,13 @@ async def main(root):
         assert not (root/"calls").exists()
         assert (await b.call("send",session,"wait","--id","1"))["state"]=="submitted"
         assert (await b.call("send",session,"no","--id","2"))["detail"]=="BUSY"
-        op=("send",other,"check","--id","3","--model","b")
+        assert "upload" in next(r for r in await b.call("list") if r["session"]==other)["actions"]
+        photo=await b.call("upload",other,"sample.png","iVBORw0KGgo=","--finish")
+        op=("send",other,"check","--id","3","--model","b","--attachment",photo["token"])
         await asyncio.gather(*[b.call(*op) for _ in range(8)])
         s=await b.until(other,lambda s:s["stop_reason"]=="end_turn")
+        file=next(e["attachments"][0] for e in s["events"] if e.get("attachments"))
+        assert file["name"]=="sample.png" and (await b.call("attachment",other,file["id"]))["data"]=="iVBORw0KGgo="
         assert "used b" in str(s) and "FOREIGN" not in str(s) and "PRIVATE" not in str(s)
         assert [e["status"] for e in s["events"] if e["kind"]=="tool"]==["done"]
         assert (root/"calls").read_text().splitlines()==["wait a","check b"]

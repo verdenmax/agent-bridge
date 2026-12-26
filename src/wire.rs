@@ -14,6 +14,14 @@ pub const MAX_REQUEST: u64 = 64 * 1024;
 pub const MAX_REPLY: usize = 4 * 1024 * 1024;
 pub const LOCAL: &str = "owner-local";
 
+// Never deserialized. Keep local presentation metadata separate from the
+// native payload, and share large encoded images across the dispatch queue.
+#[derive(Clone, Debug)]
+pub struct PreparedPart {
+    pub input: std::sync::Arc<Value>,
+    pub file: Value,
+}
+
 #[derive(Subcommand, Debug, Serialize, Deserialize, Clone)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Op {
@@ -47,6 +55,25 @@ pub enum Op {
         #[serde(skip_serializing_if = "Option::is_none")]
         project: Option<String>,
         path: String,
+    },
+    /// Read immutable content previously shown in an authorized conversation.
+    Attachment {
+        session: String,
+        id: String,
+        #[arg(long, default_value_t = 0)]
+        #[serde(default)]
+        offset: usize,
+    },
+    /// Download one version-checked chunk of a project file.
+    FileChunk {
+        path: String,
+        #[arg(long)]
+        project: Option<String>,
+        #[arg(long, default_value_t = 0)]
+        #[serde(default)]
+        offset: usize,
+        #[arg(long)]
+        version: Option<String>,
     },
     /// Subscribe to a compact view of in-progress Codex items.
     Stream {
@@ -197,7 +224,7 @@ pub enum Op {
         attachments: Vec<String>,
         #[arg(skip)]
         #[serde(skip)]
-        parts: Vec<Value>,
+        parts: Vec<PreparedPart>,
         #[arg(long)]
         #[serde(skip_serializing_if = "Option::is_none")]
         reviewer: Option<String>,
@@ -222,7 +249,7 @@ pub enum Op {
         attachments: Vec<String>,
         #[arg(skip)]
         #[serde(skip)]
-        parts: Vec<Value>,
+        parts: Vec<PreparedPart>,
         session: String,
         turn: String,
         text: String,
@@ -320,6 +347,7 @@ impl Op {
             Self::Create { .. } => Some("@create"),
             Self::Pin { session, .. }
             | Self::Upload { session, .. }
+            | Self::Attachment { session, .. }
             | Self::ToolDetail { session, .. }
             | Self::Resolve { session, .. }
             | Self::Control { session, .. }
@@ -360,11 +388,18 @@ impl Op {
             _ => &[],
         }
     }
+    pub fn parts(&self) -> &[PreparedPart] {
+        match self {
+            Self::Send { parts, .. } | Self::Steer { parts, .. } => parts,
+            _ => &[],
+        }
+    }
     pub fn input(&self) -> Vec<Value> {
-        let mut items = match self {
-            Self::Send { parts, .. } | Self::Steer { parts, .. } => parts.clone(),
-            _ => vec![],
-        };
+        let mut items: Vec<_> = self
+            .parts()
+            .iter()
+            .map(|part| (*part.input).clone())
+            .collect();
         if let Some((_, text)) = self.message()
             && !text.trim().is_empty()
         {
@@ -796,6 +831,14 @@ pub fn project_view(mut view: Value, details: bool) -> Value {
         // Expand recent text while preserving room for outstanding decisions and transport metadata.
         let mut extra = 640 * 1024;
         for event in events.iter_mut().rev().filter(|e| e["kind"] == "text") {
+            if !details {
+                event.as_object_mut().unwrap().remove("cwd");
+                if let Some(files) = event.get_mut("attachments").and_then(Value::as_array_mut) {
+                    for file in files.iter_mut().filter(|f| f["path"].is_string()) {
+                        *file = json!({"unavailable":true});
+                    }
+                }
+            }
             if let Some(text) = event.as_object_mut().and_then(|e| e.remove("_text"))
                 && details
             {
@@ -882,7 +925,7 @@ pub fn push(rows: &mut Vec<Value>, event: Value) {
                 .unwrap()
                 .extend(extra.iter().cloned());
         }
-        for key in ["input", "output", "meta", "truncated"] {
+        for key in ["input", "output", "meta", "truncated", "attachments"] {
             if !event[key].is_null() {
                 old[key] = event[key].clone();
             }

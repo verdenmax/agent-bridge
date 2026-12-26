@@ -13,6 +13,7 @@
 <script src="relay.js" defer></script>
 <script src="phone.js" defer></script>
 <script src="message-actions.js" defer></script>
+<script src="files.js" defer></script>
 <script src="conversation.js" defer></script>
 <script src="app.js" defer></script>
 </head>
@@ -125,6 +126,10 @@
  </main>
 </div>
 <dialog id="choicePanel"></dialog>
+<dialog id="fileViewer" aria-labelledby="fileTitle">
+ <div class="dialogTop"><h2 id="fileTitle"></h2><button class="quiet" id="fileClose" data-icon="x" aria-label="关闭预览"></button></div>
+ <div id="fileBody"></div>
+</dialog>
 <dialog id="agentDialog" aria-labelledby="agentTitle">
  <div class="dialogTop"><h2 id="agentTitle"></h2><button class="quiet" id="agentClose" data-icon="x" aria-label="关闭子 Agent"></button></div>
  <article id="agentMessages" class="agentWork"></article>

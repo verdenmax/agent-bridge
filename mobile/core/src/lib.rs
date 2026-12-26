@@ -321,6 +321,8 @@ async fn call(key: SecretKey, raw: &[u8]) -> Result<Value> {
                     | "upload"
                     | "files"
                     | "read_file"
+                    | "file_chunk"
+                    | "attachment"
                     | "watch"
                     | "history"
                     | "models"

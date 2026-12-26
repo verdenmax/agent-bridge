@@ -659,9 +659,29 @@ async fn uploads_require_same_session_peer_and_grant_and_cannot_inject_native_in
     let op = decode(data.clone()).unwrap();
     op.validate().unwrap();
     assert_eq!(
-        files.prepare(&owner, &op).await.unwrap().input()[0]["text"],
+        files.prepare(&owner, &op).await.unwrap().0.input()[0]["text"],
         "附件 input.txt\nabc"
     );
+    let issued = crate::engine::files::Issued::default();
+    let mut rows = Vec::new();
+    crate::engine::codex::record(
+        &json!({"type":"response_item","payload":{"type":"message","role":"user","content":[
+            {"type":"input_image","image_url":"data:image/png;base64,iVBORw0KGgo="},
+            {"type":"input_text","text":"inspect"}
+        ]}}),
+        &mut rows,
+    );
+    let view = project_view(snapshot(rows, None, false), false);
+    let id = view["events"][0]["attachments"][0]["id"].as_str().unwrap();
+    assert!(!view.to_string().contains("base64"));
+    assert!(issued.read(&owner, "codex-s", id, 0).is_err());
+    issued.show(&owner, "codex-s", &view);
+    assert_eq!(
+        issued.read(&owner, "codex-s", id, 0).unwrap()["data"],
+        "iVBORw0KGgo="
+    );
+    assert!(issued.read(&owner, "codex-t", id, 0).is_err());
+    assert!(issued.read(&owner, "codex-s", id, usize::MAX).is_err());
     for other in [
         Access {
             peer: "phone".into(),
@@ -673,6 +693,7 @@ async fn uploads_require_same_session_peer_and_grant_and_cannot_inject_native_in
         },
     ] {
         assert!(files.prepare(&other, &op).await.is_err());
+        assert!(issued.read(&other, "codex-s", id, 0).is_err());
     }
     data["session"] = json!("codex-t");
     assert!(
