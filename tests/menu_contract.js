@@ -29,31 +29,62 @@
       }
       pickers.close();
     }
-    // A moved Codex thread has one visible entry. Its log is still an
+    // A moved thread has one visible entry. Its log is still an
     // independent read handle and may have a different title and pin.
     const savedRoster=roster;
-    const old={engine:"codex",session:"log-before",thread_ref:"ref-test",state:"history",
-      project:"C:\\Users\\sample",title:"Original title",actions:["transcript"],pinned:true};
+    for(const engine of ["codex","claude","antigravity"]){
+      const old={engine,session:"log-before",thread_ref:"ref-test",state:"history",
+        project:"C:\\Users\\sample",title:"Original title",actions:["transcript"],pinned:true};
+      try{
+        const live={...old,session:engine+"-now",project:"C:\\work\\example",title:"Active title",
+          actions:["send"],state:"idle",managed:false,pinned:false};
+        const idle={...old,state:"idle",session:"task-before",managed:true};
+        if(engine==="antigravity")live.managed=true;
+        roster=live.managed?[live]:[idle,live];
+        const search=document.createElement("input"),panel=historyPanel(search);
+        panel.activity({projects:[old.project],items:[old],total:1,desktop_active:[old.session]},[old]);
+        const rows=topTasks(panel);
+        if(rows.length!==1||rows[0].session!==live.session||rows[0].project!==live.project||
+          taskTitle(rows[0])!==live.title||connected(old)!==live||writerBusy(old,{writer_busy:true}))
+          throw Error("moved "+engine+" entry lost its live binding");
+        const project=panel.root.querySelector("select");
+        for(const [path,term,expected] of [[old.project,"",0],[live.project,"",1],["","Original title",1]]){
+          project.value=path;search.value=term;panel.redraw();
+          if(project.value!==path||topTasks(panel).length!==expected||panel.root.querySelector(".entry"))
+            throw Error("moved "+engine+" entry failed project or title filter");
+        }
+        for(const other of [{engine:"other"},{thread_ref:"another"},{thread_ref:null}]){
+          if(connected({...old,...other}))throw Error("unrelated live binding");
+        }
+      }finally{roster=savedRoster;namesByThread.delete(threadKey(old));renderList();}
+    }
+    // Failure of the preceding turn does not disable a fresh message. A
+    // pending permission override is distinct from the live engine reading.
+    const field=$("text"),mode=$("reviewer");
+    const saved=[field.value,mode.value,liveSettings,watchError,mode.dataset.intent];
     try{
-      const live={...old,session:"codex-now",project:"C:\\work\\example",title:"Active title",
-        actions:["send"],state:"idle",managed:false,pinned:false};
-      roster=[live];
-      const search=document.createElement("input"),panel=historyPanel(search);
-      panel.activity({projects:[old.project],items:[old],total:1,desktop_active:[old.session]},[old]);
-      const rows=topTasks(panel);
-      if(rows.length!==1||rows[0].session!==live.session||rows[0].project!==live.project||
-        taskTitle(rows[0])!==live.title||connected(old)!==live||writerBusy(old,{writer_busy:true}))
-        throw Error("moved Codex entry lost its live binding");
-      const project=panel.root.querySelector("select");
-      for(const [path,term,expected] of [[old.project,"",0],[live.project,"",1],["","Original title",1]]){
-        project.value=path;search.value=term;panel.redraw();
-        if(project.value!==path||topTasks(panel).length!==expected||panel.root.querySelector(".entry"))
-          throw Error("moved Codex entry failed project or title filter");
-      }
-      for(const other of [{engine:"claude"},{thread_ref:"another"},{thread_ref:null}]){
-        if(connected({...old,...other}))throw Error("unrelated live binding");
-      }
-    }finally{roster=savedRoster;namesByThread.delete(threadKey(old));renderList();}
+      current={session:"codex-recovered",engine:"codex",state:"idle",managed:false,
+        actions:["send","history","reviewer","permission"]};
+      catalog={workspace:true,machine:true,write:true,decide:true,sandbox:true};
+      snapshot={events:[],active_turn:null,last_turn:{status:"failed"}};
+      watchError="";field.value="Try again";mode.value="";
+      liveSettings={sandbox:"workspaceWrite",approval_policy:"on-request",reviewer:"user"};
+      controls();
+      if(field.disabled||$("send").disabled||$("send").hidden||$("draftError").hidden)
+        throw Error("recoverable turn blocked");
+      mode.dataset.intent="permission";mode.value="full_access";controls();
+      if(!$("policy").title.includes("下轮")||sessionSettings().reviewer==="full_access")
+        throw Error("premature full access");
+      mode.value="";liveOptions({sandbox:"dangerFullAccess",approval_policy:"never",reviewer:"user"});
+      if($("policy").title!=="完全访问")throw Error("missing full access");
+      liveOptions({sandbox:"workspaceWrite",approval_policy:"on-request",reviewer:"user"});
+      if($("policy").title!=="由我审批")throw Error("stale full access");
+      watchError="session unavailable";controls();
+      if(!online||!$("send").disabled)throw Error("engine failure affected device");
+    }finally{
+      [field.value,mode.value,liveSettings,watchError]=saved;
+      if(saved[4]===undefined)delete mode.dataset.intent;else mode.dataset.intent=saved[4];
+    }
     // The production question renderer runs in both native WebViews too.
     const question={request:"test-one",kind:"question",title:"Choose",questions:[
       {question:"Select scopes",multiSelect:true,options:[{label:"A"},{label:"B"}]}]};
@@ -78,5 +109,6 @@
     decisions([]);
     pickers.close();
     [current, snapshot, catalog, online, trigger.hidden, trigger.disabled, shell.hidden] = before;
+    header();controls();
   }
 })()

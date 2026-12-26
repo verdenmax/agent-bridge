@@ -75,6 +75,7 @@ Object.assign(errors,{
   CODEX_NO_THREAD:"Codex 没有返回会话 ID，消息未发送。请检查 CLI 版本。",
   CODEX_INVALID_THREAD:"Codex 返回的会话 ID 或工作目录格式有误，消息未发送。",
   CODEX_INIT_REFUSED:"Codex 拒绝初始化，请检查 CLI 版本与本机配置。",
+  CODEX_PERMISSION_UNCONFIRMED:"Codex 未确认所选权限，消息未发送。请检查电脑上的权限配置。",
   CODEX_THREAD_REFUSED:"Codex 拒绝打开此会话，请检查原会话和项目权限。",
   CODEX_AUTH_REQUIRED:"Codex 需要登录，请在电脑上检查登录状态。",
   CODEX_MODEL_UNAVAILABLE:"Codex 无法使用所选模型，请检查模型和账号权限。",
@@ -321,8 +322,9 @@ function syncPickers(ready,lock){
   trigger.hidden=!observed.model&&(!canSelect||!snapshot);
   trigger.disabled=!ready||lock||!canSelect;
   // An override is for our next message. Another device can start a different turn first.
-  const who=(!mode.hidden&&mode.value)||mode.dataset.active;
-  const label=observed.permission||(who==="full_access"?"完全访问":who==="user"?"由我审批":who==="auto_review"?"Approve for me":"审批方式");
+  const pending=!mode.hidden&&mode.value;
+  const who=pending||mode.dataset.active;
+  const label=observed.permission||(pending?"下轮 · ":"")+(who==="full_access"?"完全访问":who==="user"?"由我审批":who==="auto_review"?"Approve for me":"审批方式");
   if(policy.title!==label){
     policy.title=label;policy.setAttribute("aria-label","权限管理 · "+label);
     policy.classList.toggle("auto",who==="auto_review");
@@ -364,7 +366,7 @@ function controls(){
   const waiting=occupied||!!snapshot&&!!issue&&(history?!resumeIssue(current,snapshot,true):desktopBusy(current));
   const blockedIssue=waiting?"":issue;
   $("composer").classList.toggle("blocked",!!blockedIssue&&!!snapshot);
-  const ready=online&&!!snapshot&&current.state!=="offline";
+  const ready=online&&!watchError&&!!snapshot&&current.state!=="offline";
   const lock=busy.has(current.session);
   $("writerNotice").hidden=!occupied;
   if(occupied){
@@ -395,6 +397,10 @@ function controls(){
     $("draftError").hidden=!snapshot||!message;$("draftError").textContent=message||"";
   }else{
     $("text").placeholder=!ready?"等待连接…":draftOnly?"写下草稿，本轮结束后可发送…":!sendable?blocked:active&&has("steer")?"追加到当前轮次…":has("send_peer")?"发送协作消息…":"发送消息…";
+  }
+  if(ready&&!active&&sendable&&snapshot.last_turn?.status==="failed"){
+    $("draftError").textContent="上一轮未完成，可以继续发送。";
+    $("draftError").hidden=false;
   }
   $("send").disabled=!ready||lock||!sendable||(!selected.length&&!$("text").value.trim());
   $("redirect").hidden=!(active&&has("redirect"));$("redirect").disabled=$("send").disabled;
@@ -482,7 +488,7 @@ function record(r,res,queried=false){
   }
   if(r.op==="create"&&res.state==="accepted")r.message="任务已连接，消息尚未发送。请在任务列表核对。";
 }
-let firstDraft="";
+let firstDraft="",watchError="";
 function select(row,initialText=""){
   pickers.close();clearChildren();
   if(mobile){
@@ -500,7 +506,7 @@ function select(row,initialText=""){
       drafts.set(row.session,draft);
     }
   }
-  current=row;snapshot=null;modelOptions=[];$("effort").replaceChildren();
+  current=row;snapshot=null;watchError="";modelOptions=[];$("effort").replaceChildren();
   streamReady=false;resetFiles();renderFlow([]);$("reviewer").value="";liveSettings=null;catalogModel="";
   decisions([]);resetPages();
   firstDraft=initialText;
@@ -561,7 +567,7 @@ async function watch(session,id,initialText=""){
         draw(snapshot);
         if(changed)refresh();
       }
-      online=true;backoff=900;banner("");controls();
+      watchError="";online=true;backoff=900;banner("");controls();
       if(first&&!document.hidden&&data.snapshot&&!snapshot.active_turn&&has("send")&&!$("send").disabled&&
         $("text").value===first&&!selected.length)submit("send");
       await delay(data.snapshot?280:100);
@@ -573,8 +579,11 @@ async function watch(session,id,initialText=""){
         if(id!==version)return;
         since=undefined;await refresh();await delay(backoff);continue;
       }
-      if(e.message==="NO_HISTORY"){snapshot={events:[]};draw(snapshot);controls();}
-      else{online=false;controls();banner(failure(e)+"，正在重新连接…");}
+      // A single engine read cannot describe the connection to the whole host.
+      since=undefined;
+      if(e.message==="NO_HISTORY"){watchError="";snapshot={events:[]};draw(snapshot);banner("");}
+      else{watchError=failure(e);banner(watchError+"，正在重新读取会话…");}
+      controls();
       await delay(backoff);backoff=Math.min(8000,backoff*2);
     }
   }
@@ -609,9 +618,9 @@ async function refresh(){
       renderList();sidebar?.redraw();drawer?.panel?.redraw();
     }
     refreshDesktop();
-    if(current&&!next&&(current.state==="history"||current.session.startsWith("codex-"))){
+    if(current&&!next&&(current.state==="history"||terminal(current))){
       const live=connected(current);
-      if(live?.session.startsWith("codex-")&&!busy.has(current.session)&&!attempts.get(current.session)?.check&&!selected.length){
+      if(terminal(live)&&!busy.has(current.session)&&!attempts.get(current.session)?.check&&!selected.length){
         select(live);return;
       }
     }
@@ -899,7 +908,7 @@ async function submit(op){
     if(linked&&res.state==="rejected")r.message+=" · 草稿已保留";
     if(linked&&r.accepted){
       if(guard===version){
-        select({...linked,title:source.title});resize();
+        select({...linked,title:linked.title||source.title});resize();
       }
       sidebar?.load();
     }
@@ -1489,7 +1498,7 @@ function historyPanel(search){
     return days<=0?"今天":days===1?"昨天":days<7?"过去 7 天":days<30?"过去 30 天":then.getFullYear()+" 年 "+(then.getMonth()+1)+" 月";
   }
   function drawRows(){
-    const nodes=[],live=new Map(roster.filter(r=>r.thread_ref).map(r=>[threadKey(r),r]));
+    const nodes=[],live=bindings(roster);
     const paths=[...new Set([...projects,...roster.map(r=>r.project).filter(Boolean)])].sort();
     if(projectList!==json(paths)){
       projectList=json(paths);
@@ -1508,7 +1517,7 @@ function historyPanel(search){
       const key=threadKey(row),binding=live.get(key);
       if(promoted.has(key))continue;
       if(binding&&binding.project!==row.project&&(atTop()||!matches(binding))){hidden++;continue;}
-      const r=binding?.session.startsWith("codex-")?binding:historyRow(row);
+      const r=terminal(binding)?binding:historyRow(row);
       const label=group(r);
       if(label&&label!==previous)nodes.push(el("div",label,"period"));
       previous=label;
@@ -1572,7 +1581,7 @@ function writerBusy(row,page){
   if(row.state!=="history")return row.readonly_reason==="WRITER_BUSY";
   const live=connected(row);
   // A shared interactive writer is the preferred route, even though it owns a lock.
-  if(live&&(live.session.startsWith("codex-")||live.state==="active"))return false;
+  if(live&&(terminal(live)||live.state==="active"))return false;
   return !!page.writer_busy||live?.readonly_reason==="WRITER_BUSY";
 }
 function markOccupied(r){
@@ -1704,7 +1713,7 @@ async function archive(row){
 
   if($("modal").open)dismiss();
   const live=connected(row);
-  if(live?.session.startsWith("codex-"))return select(live);
+  if(terminal(live))return select(live);
   select({...row,actions:["transcript"]});
   const generation=++reading,id=version;
   let page;

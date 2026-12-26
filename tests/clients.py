@@ -499,6 +499,16 @@ async def codex_receipts(b, _link):
         sent=await phone.call("send",session=link["session"],text="from phone",id="moved-send")
         assert sent["state"]=="accepted" and len(writes)==3
         assert len(await b.call("list"))==1
+        stop="bad-page"
+        fallback=await phone.call("history",session=live["session"])
+        assert fallback["partial"] and fallback["events"][-1]["text"]=="100"
+        stop="never"
+        thread["status"]={"type":"futureState"}
+        unknown,=await phone.call("list")
+        assert "send" not in unknown["actions"] and unknown["state"]!="offline"
+        assert (await phone.call("send",session=live["session"],text="unsent",id="unknown"))["state"]=="rejected"
+        assert len(writes)==3
+        thread["status"]={"type":"idle"}
         assert (await b.call("control",live["session"],"detach","--id","detach-moved"))["state"]=="accepted"
         print("PASS RES03/codex")
     finally:

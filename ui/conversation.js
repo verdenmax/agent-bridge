@@ -114,15 +114,34 @@ function clockLabel(value,exact=false){
 // and never use this display key as a dispatch target.
 function threadKey(r){
   if(!r.thread_ref)return r.session;
-  // Codex can change cwd while keeping the same native thread. Other
-  // adapters still require a matching project when resolving a history row.
-  return json(r.engine==="codex"?[r.engine,r.thread_ref]:[r.engine,r.project,r.thread_ref]);
+  return json([r.engine,r.thread_ref]);
+}
+// Use the same winner in the rail, search, history dialogs and open conversation.
+// A delivery or approval already in flight belongs to its original binding.
+const terminal=r=>r?.managed===false&&r.state!=="history";
+function priority(r){
+  if(r.pending_count)return 6;
+  if(executing(r))return 5;
+  if(r.state==="history")return r.desktop_running?3:0;
+  if(r.state==="offline")return 1;
+  return terminal(r)?4:2;
+}
+function bindings(rows){
+  const result=new Map();
+  for(const r of rows){
+    const key=threadKey(r),prior=result.get(key);
+    if(!prior||priority(r)>priority(prior))result.set(key,r);
+  }
+  return result;
 }
 function connected(row){
   if(!row?.thread_ref)return;
   const key=threadKey(row);
-  const match=r=>threadKey(r)===key;
-  return roster.find(r=>r.session.startsWith("codex-")&&match(r))||roster.find(match);
+  let best;
+  for(const r of roster){
+    if(r.thread_ref&&threadKey(r)===key&&(!best||priority(r)>priority(best)))best=r;
+  }
+  return best;
 }
 const actionable=r=>r.state!=="offline"&&(r.pending_count||
   r.actions.some(a=>["send","send_peer","steer","interrupt","redirect","cancel"].includes(a)));
@@ -149,13 +168,7 @@ function taskEntry(r){
 // Group running tasks in one place. Observed rows never enter the control roster.
 function topTasks(panel){
   const observed=panel?.observed()||[],pins=panel?.pins()||[];
-  const rows=new Map();
-  // A pin changes position only. It must never replace a usable binding or a live observation.
-  const rank=r=>executing(r)?4:r.state==="history"?(r.desktop_running?2:0):idleTask(r)?1:3;
-  for(const r of [...roster,...observed,...pins]){
-    const key=threadKey(r),existing=rows.get(key);
-    if(!existing||rank(r)>rank(existing))rows.set(key,r);
-  }
+  const rows=bindings([...roster,...observed,...pins]);
   const pinned=[],running=[],idle=[];
   // Pick the binding before filtering so an old cwd cannot bring the log back.
   for(const r of rows.values()){

@@ -44,6 +44,7 @@ screen = bytearray()
 gate = asyncio.Event()
 redirect_mode = "--redirect" in sys.argv
 previous_closed = asyncio.Event()
+fail_turn = asyncio.Event()
 
 
 def say(*a):
@@ -62,6 +63,8 @@ async def message(req):
     ordinary = bool(marks) and tools > 3
     say("REQUEST", req.path, obj.get("model"), tools, marks, "stream", obj.get("stream"))
     if ordinary:
+        if fail_turn.is_set():
+            return web.json_response({"type":"error","error":{"type":"invalid_request_error","message":"fixture failure"}},status=400)
         requests.append(marks)
         models.append(obj['model'])
 
@@ -396,6 +399,16 @@ async def exercise(tui):
         gate.set()
         await b.until(resumed["session"],lambda s:not s["active_turn"])
         print("PASS RES01/claude RES02/claude FORK01/claude")
+        session=resumed["session"]
+        fail_turn.set()
+        await b.call("send",session,"SECONDNEW","--id","fail-turn")
+        await b.until(session,lambda s:not s["active_turn"] and s["stop_reason"]=="failed")
+        fail_turn.clear()
+        row=next(r for r in await b.call("list") if r["session"]==session)
+        assert row["state"]=="idle" and "send" in row["actions"]
+        await b.call("send",session,"SECONDNEW","--id","next-turn")
+        await b.until(session,lambda s:not s["active_turn"] and s["stop_reason"]=="completed")
+        print("PASS REC01/claude")
     print("PASS ENG01/claude ENG02/claude ENG03/claude CC01 CC02 MOD05 SEND01/claude SEND02/claude")
 
 

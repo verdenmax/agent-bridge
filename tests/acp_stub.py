@@ -67,6 +67,9 @@ for line in sys.stdin:
         text=p["prompt"][0]["text"]
         with Path("calls").open("a") as f:
             print(text,model,file=f)
+        if text == "failed-turn":
+            output(id=prompt,error=dict(code=-32603,message="fixture failure"))
+            continue
         if text == "wait":
             continue
         if text == "ask":

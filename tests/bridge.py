@@ -33,6 +33,11 @@ for line in sys.stdin:
         from pathlib import Path
         case=Path("startup").read_text()
         with Path("opened").open("a") as out:print(case,file=out)
+        if case=="refuse-permission":
+            assert req["params"]["sandbox"]=="danger-full-access" and req["params"]["approvalPolicy"]=="never"
+            print(json.dumps({"id":req["id"],"result":{"thread":{"id":"00000000-0000-4000-8000-000000000099",
+                "cwd":req["params"]["cwd"]},"sandbox":{"type":"readOnly"},"approvalPolicy":"never"}}),flush=True)
+            continue
         if case=="exit": sys.exit(7)
         if case=="invalid": print("private diagnostics",flush=True);sys.exit()
         if case=="truncated": sys.stdout.write('{"id":2,');sys.exit()

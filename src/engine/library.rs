@@ -476,8 +476,13 @@ impl Library {
         self.matching(cfg, (!owner).then_some("DENIED"), |e| e.key == key)
             .await
     }
-    pub(super) async fn codex_branch(&self, cfg: &Config, native: &str) -> Result<Conversation> {
-        self.matching(cfg, Some("STALE_BINDING"), |e| {
+    pub(super) async fn codex_history(
+        &self,
+        cfg: &Config,
+        native: &str,
+        machine: bool,
+    ) -> Result<Conversation> {
+        self.matching(cfg, (!machine).then_some("STALE_BINDING"), |e| {
             e.engine == "codex" && e.native == native
         })
         .await
@@ -877,11 +882,11 @@ fn read_page(e: &Entry, before: Option<u64>, entries: &Entries) -> Result<Value>
     Ok(page)
 }
 // A live Claude registration proves the process directory. The transcript
-// selected by UUID must independently belong to that same directory.
+// selected by UUID must independently be in scope for this caller.
 pub(super) fn claude_page(
     path: PathBuf,
     sid: &str,
-    project: &Path,
+    project: Option<&Path>,
     before: Option<u64>,
 ) -> Result<Value> {
     let meta = path_stamp(&path)?;
@@ -893,7 +898,10 @@ pub(super) fn claude_page(
         // registration for liveness, never for access to unscoped content.
         return Ok(json!({"events": [], "partial": true}));
     }
-    ensure!(recorded == project, "STALE_BINDING");
+    ensure!(
+        recorded.is_absolute() && project.is_none_or(|p| p == recorded),
+        "STALE_BINDING"
+    );
     read_page(&entry, before, &Entries::new())
 }
 fn read_window(

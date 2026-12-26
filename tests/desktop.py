@@ -2,6 +2,7 @@
 from bridge import Bridge, fixture_path
 from pathlib import Path
 import asyncio
+from moved import moved_claude
 import json
 import os
 import sys
@@ -152,6 +153,9 @@ async def workspace(b,root,session,other,peer,remote):
         assert (receipt["state"],receipt["detail"])==("rejected",reason),receipt
         assert receipt==await b.call("status",op[-1])==await b.call(*op)
     assert (root/"opened").read_text().splitlines()==list(cases)
+    (root/"startup").write_text("refuse-permission")
+    blocked=await b.call("send",task,"never delivered","--permission","full_access","--id","blocked")
+    assert (blocked["state"],blocked["detail"])==("rejected","CODEX_PERMISSION_UNCONFIRMED"),blocked
     assert not (root/"unexpected-turn").exists()
     assert not (await b.call("history",task))["events"]
     await b.call("close",task)
@@ -385,6 +389,13 @@ async def main(root):
         assert "used b" in str(s) and "FOREIGN" not in str(s) and "PRIVATE" not in str(s)
         assert [e["status"] for e in s["events"] if e["kind"]=="tool"]==["done"]
         assert (root/"calls").read_text().splitlines()==["wait a","check b"]
+        await b.call("send",other,"failed-turn","--id","fail-turn")
+        await b.until(other,lambda s:s["stop_reason"]=="error" and not s["offline"])
+        row=next(r for r in await b.call("list") if r["session"]==other)
+        assert row["state"]=="idle" and "send" in row["actions"]
+        await b.call("send",other,"recover","--id","next-turn")
+        await b.until(other,lambda s:s["stop_reason"]=="end_turn")
+        print("PASS REC01/antigravity")
         turn = (await b.call("history",session))["active_turn"]
         assert turn
         await acp_branch(b, root, session)
@@ -444,6 +455,8 @@ async def main(root):
         writer.close()
         print("PASS AG07 POL03")
 
+
+    await moved_claude(env,root)
 
 if __name__=="__main__":
     with tempfile.TemporaryDirectory(dir=os.getenv("LAB_TMPDIR","/tmp"),prefix="br-") as d:

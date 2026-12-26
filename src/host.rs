@@ -27,7 +27,7 @@ struct Route {
     cfg: Config,
     // The server/UUID binding can outlive its cwd. Keep the native lookup
     // separate from the project-specific handle used by grants and receipts.
-    codex_source: Option<String>,
+    native_source: Option<String>,
     thread_ref: Option<String>,
     writer: Option<String>,
 }
@@ -70,12 +70,12 @@ impl Host {
             .map_or(&self.cfg, |route| &route.cfg)
             .clone()
     }
-    fn codex_source(&self, key: &str) -> String {
+    fn native_source(&self, key: &str) -> String {
         self.routes
             .read()
             .unwrap()
             .get(key)
-            .and_then(|route| route.codex_source.clone())
+            .and_then(|route| route.native_source.clone())
             .unwrap_or_else(|| key.to_owned())
     }
     fn base_config(&self, a: &Access) -> Config {
@@ -111,21 +111,19 @@ impl Host {
     }
     fn remember(&self, info: &mut Info, cfg: &Config) -> Result<()> {
         let mut routes = self.routes.write().unwrap();
-        let mut codex_source = None;
-        if info.engine == "codex"
-            && !info.managed
+        let mut native_source = None;
+        if !info.managed
             && let Some(prior) = routes.get(&info.session)
             && prior.cfg.project != cfg.project
         {
             // Never rebind the old handle. A delayed send or a single-session
             // grant issued for the old project must not follow a directory move.
-            let path = cfg.project.to_str().context("PROJECT_UNAVAILABLE")?;
-            let key = binding("codex", &info.session, path);
-            codex_source = Some(std::mem::replace(&mut info.session, key));
+            let key = info.project_session(&cfg.project)?;
+            native_source = Some(std::mem::replace(&mut info.session, key));
         }
         let route = routes.entry(info.session.clone()).or_insert_with(|| Route {
             cfg: cfg.clone(),
-            codex_source,
+            native_source,
             thread_ref: info.thread_ref.clone(),
             writer: None,
         });
@@ -324,7 +322,7 @@ impl Host {
             // The log was authorized in its original project. Independently
             // authorize the target supplied by the loaded thread, never the UI.
             if project != &cfg.project {
-                ensure!(prior.engine == "codex" && a.machine(), "DENIED");
+                ensure!(a.machine(), "DENIED");
                 check_project(project)?;
             }
             let cfg = Config {
@@ -434,6 +432,7 @@ impl Host {
     async fn view(&self, a: &Access, session: &str, settled: bool) -> Result<Value> {
         let mut source = self
             .dispatch(
+                a,
                 &Op::History {
                     session: session.into(),
                 },
@@ -517,7 +516,7 @@ impl Host {
                     .subscribe(
                         &self.config_for(session),
                         session,
-                        &self.codex_source(session),
+                        &self.native_source(session),
                         self.decisions.clone(),
                         self.db.clone(),
                         None,
@@ -579,6 +578,7 @@ impl Host {
                         .await?
                 } else if before.is_some() {
                     self.dispatch(
+                        &a,
                         &Op::Transcript {
                             session: session.clone(),
                             before: *before,
@@ -588,6 +588,7 @@ impl Host {
                     .await?
                 } else {
                     self.dispatch(
+                        &a,
                         &Op::History {
                             session: session.clone(),
                         },
@@ -598,7 +599,7 @@ impl Host {
                 tool_page(&view, call, offset.unwrap_or(0), *raw)?
             }
             Op::Transcript { session, .. } if !session.starts_with("log-") => {
-                project_view(self.dispatch(&op, "").await?, a.workspace)
+                project_view(self.dispatch(&a, &op, "").await?, a.workspace)
             }
             Op::Library { .. } => project_view(
                 self.library
@@ -775,7 +776,7 @@ impl Host {
                 out
             }
             Op::History { session } => self.view(&a, session, false).await?,
-            Op::Models { .. } | Op::Cancel { .. } => self.dispatch(&op, "").await?,
+            Op::Models { .. } | Op::Cancel { .. } => self.dispatch(&a, &op, "").await?,
             Op::New { .. }
             | Op::Close { .. }
             | Op::Control { .. }
@@ -797,7 +798,7 @@ impl Host {
         let marker = row["marker"].as_str().unwrap();
         if row["state"] == "unknown"
             && sess.starts_with("claude-")
-            && claude::seen(&self.config_for(sess), sess, marker).await
+            && claude::seen(&self.config_for(sess), sess, marker, a.machine()).await
         {
             self.db
                 .finish(marker.into(), "recorded", String::new())
@@ -841,7 +842,7 @@ impl Host {
         };
         let owner = self.managed_thread(&id).await;
         // A changed cwd creates a new authorization handle, not another writer.
-        let source = self.codex_source(session);
+        let source = self.native_source(session);
         let mut routes = self.routes.write().unwrap();
         let route = routes.get_mut(&source).context("STALE_BINDING")?;
         // Closing the idle managed handle must not split an existing live queue.
@@ -967,7 +968,7 @@ impl Host {
                             .subscribe(
                                 &self.config_for(session),
                                 session,
-                                &self.codex_source(session),
+                                &self.native_source(session),
                                 self.decisions.clone(),
                                 self.db.clone(),
                                 Some(a.clone()),
@@ -993,9 +994,9 @@ impl Host {
                 }
                 if !op.attachments().is_empty() {
                     let prepared = self.uploads.prepare(a, op).await?;
-                    return self.dispatch(&prepared, &marker).await;
+                    return self.dispatch(a, &prepared, &marker).await;
                 }
-                self.dispatch(op, &marker).await
+                self.dispatch(a, op, &marker).await
             })
             .await;
             let (state, detail) = match r {
@@ -1054,6 +1055,7 @@ impl Host {
                         | "CODEX_INVALID_THREAD"
                         | "CODEX_INIT_REFUSED"
                         | "CODEX_THREAD_REFUSED"
+                        | "CODEX_PERMISSION_UNCONFIRMED"
                         | "CODEX_AUTH_REQUIRED"
                         | "CODEX_MODEL_UNAVAILABLE"
                         | "CODEX_MODELS_TIMEOUT"
@@ -1089,7 +1091,7 @@ impl Host {
         }
         self.lookup(a, id, Some(op)).await?.context("NOT_FOUND")
     }
-    async fn dispatch(&self, op: &Op, marker: &str) -> Result<Value> {
+    async fn dispatch(&self, a: &Access, op: &Op, marker: &str) -> Result<Value> {
         let target = op.target().context("BAD_SESSION")?;
         if matches!(op, Op::Resolve { .. }) {
             return self.decisions.resolve(op).await;
@@ -1111,11 +1113,12 @@ impl Host {
         if target.starts_with("codex-") {
             return codex::run(
                 &self.config_for(target),
-                &self.codex_source(target),
+                &self.native_source(target),
                 op,
                 marker,
                 &self.observers,
                 &self.library,
+                a.machine(),
             )
             .await;
         }
@@ -1124,12 +1127,14 @@ impl Host {
             return match op {
                 Op::Send {
                     model: None, text, ..
-                } => claude::send(&cfg, target, text, marker, None).await,
+                } => claude::send(&cfg, target, text, marker, None, a.machine()).await,
                 Op::Redirect { turn, text, .. } => {
-                    claude::send(&cfg, target, text, marker, Some(turn)).await
+                    claude::send(&cfg, target, text, marker, Some(turn), a.machine()).await
                 }
-                Op::Transcript { before, .. } => claude::page(&cfg, target, *before).await,
-                Op::History { .. } => claude::history(&cfg, target).await,
+                Op::Transcript { before, .. } => {
+                    claude::page(&cfg, target, *before, a.machine()).await
+                }
+                Op::History { .. } => claude::page(&cfg, target, None, a.machine()).await,
                 _ => bail!("UNSUPPORTED"),
             };
         }
