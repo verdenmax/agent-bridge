@@ -197,24 +197,31 @@ class Device:
     async def keyboard(self,capture):
         page=self.page
         box=page.locator("#text")
-        await box.fill("键盘打开时的草稿")
-        # Some WebViews resize the visible rectangle but keep the layout viewport.
-        await page.evaluate("""()=>{
-          Object.defineProperty(visualViewport,"height",{configurable:true,value:360});
-          visualViewport.dispatchEvent(new Event("resize"));
-        }""")
-        await page.wait_for_function("""()=>{
-          const field=document.querySelector("#text"), send=document.querySelector("#send");
-          return field===document.activeElement&&field.getBoundingClientRect().top>=0&&
-            send.getBoundingClientRect().bottom<=360&&!send.disabled;
-        }""")
-        await capture(page,"phone-keyboard")
-        await page.evaluate("""()=>{
-          delete visualViewport.height;
-          visualViewport.dispatchEvent(new Event("resize"));
-        }""")
-        await page.wait_for_function("()=>document.querySelector('#footer').getBoundingClientRect().bottom>=innerHeight-2")
-        await expect(box).to_have_value("键盘打开时的草稿")
+        # Some WebViews resize only the visible rectangle. Exercises the
+        # same composer with a taller draft and a panned visual viewport.
+        for lines,height,offset in [(1,360,0),(6,268,20)]:
+            draft="\n".join(["键盘打开时的草稿"]*lines)
+            await box.fill(draft)
+            await page.evaluate("""([height,offset])=>{
+              Object.defineProperty(visualViewport,"height",{configurable:true,value:height});
+              Object.defineProperty(visualViewport,"offsetTop",{configurable:true,value:offset});
+              visualViewport.dispatchEvent(new Event("resize"));
+            }""",[height,offset])
+            await page.wait_for_function("""()=>{
+              const field=document.querySelector("#text"),send=document.querySelector("#send");
+              const r=send.getBoundingClientRect(),v=visualViewport;
+              return field===document.activeElement&&field.getBoundingClientRect().top>=v.offsetTop&&
+                r.bottom<=v.height+v.offsetTop&&!send.disabled&&
+                send.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+            }""")
+            if lines==1:await capture(page,"phone-keyboard")
+            await page.evaluate("""()=>{
+              delete visualViewport.height;
+              delete visualViewport.offsetTop;
+              visualViewport.dispatchEvent(new Event("resize"));
+            }""")
+            await page.wait_for_function("()=>document.querySelector('#footer').getBoundingClientRect().bottom>=innerHeight-2")
+            await expect(box).to_have_value(draft)
         await box.fill("")
 
     async def speech(self,capture):
