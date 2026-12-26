@@ -63,7 +63,7 @@ async function subagents(extend=false){
       open.append(icon("fork"),el("span",r.title.replace(/^子 Agent · /,"")),el("time",clockLabel(r.updated,true)),icon("chevron"));
       return open;
     });
-    if(page.next!=null)nodes.push(button("查看更多","more quiet",()=>subagents(true),true));
+    if(page.next!=null)nodes.push(button("查看更多","more quiet",()=>subagents(true),{keepFocus:true}));
     replaceTaskRows(panel.lastElementChild,nodes);
   }catch(err){
     if(!active())return;

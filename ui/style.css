@@ -397,7 +397,7 @@ body.mobile{--gutter:clamp(16px,5vw,24px);position:relative;overflow:hidden}
 .me .messageFooter{justify-content:flex-end}
 .copyAnswer{padding:7px;color:inherit}
 .mobile .copyAnswer{padding:9px}
-.toast{position:fixed;bottom:20%;left:50%;transform:translateX(-50%);border-radius:18px;background:var(--ink);color:var(--bg);padding:6px 14px}
+.toast{pointer-events:none;position:fixed;bottom:20%;left:50%;transform:translateX(-50%);border-radius:18px;background:var(--ink);color:var(--bg);padding:6px 14px}
 .clipboardFallback{position:fixed;opacity:0;width:1px;height:1px}
 .activityLog{min-width:0;margin:6px 0 15px}
 .compaction{display:flex;align-items:center;gap:7px;font-size:14px;color:var(--muted);padding:5px 0}
@@ -614,6 +614,9 @@ body:not(.mobile) #modal.quotaPage::backdrop{background:transparent;backdrop-fil
 
 /* A conflict belongs to the thread. Keep the draft and its controls in place. */
 .latestAnchor{position:relative;z-index:1;flex:none;height:0}
+@media(max-height:400px){
+  #latest{left:auto;right:8px;transform:none;top:-40px;width:36px;height:36px;font-size:0;gap:0;padding:6px}
+}
 #footer{container-type:inline-size}
 /* In a short viewport the transcript, questions and composer must each
    remain reachable. Keep the jump button outside any scrolling footer. */

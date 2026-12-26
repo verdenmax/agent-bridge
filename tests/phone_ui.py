@@ -74,7 +74,8 @@ class Device:
         await expect(page.locator("#dialogBody")).to_contain_text("签名")
         assert not await page.get_by_text("确认安装",exact=True).count()
         self.fail_download = False
-        await download.click()
+        await download.dblclick()
+        assert self.steps[-1][0]=="downloadUpdate"
         await page.get_by_text("确认安装",exact=True).click()
         await expect(page.locator("#dialogBody")).to_contain_text("系统安装")
         assert self.steps[-2:] == [("downloadUpdate","v0.1.0-beta.10"),("installUpdate","v0.1.0-beta.10")]
@@ -149,7 +150,10 @@ class Device:
         await page.locator(".computers").click()
         await expect(page.locator(".deviceRow").last).to_contain_text("工作电脑")
         await page.locator(".deviceEdit").last.click()
-        await page.get_by_text("设为默认电脑",exact=True).click()
+        await expect(page.get_by_text("保存",exact=True)).to_be_disabled()
+        await page.get_by_label("电脑名称").fill("工作电脑二")
+        await page.get_by_text("保存并设为默认电脑",exact=True).click()
+        await expect(page.locator(".deviceRow").last).to_contain_text("工作电脑二")
         await expect(page.locator(".deviceRow").last).to_contain_text("默认电脑")
         await capture(page,"phone-computers")
         self.save_gate=asyncio.Event()

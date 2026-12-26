@@ -149,7 +149,7 @@ async function rpc(op,{session,...args}={}){
 function badge(engine){
   const n=el("i",null,"badge "+engine);n.append(icon(engine));return n;
 }
-function button(label,cls,fn,keepFocus=false){
+function button(label,cls,fn,{keepFocus=false}={}){
   const b=el("button",label,cls);
   b.onclick=async()=>{
     if(b.getAttribute("aria-disabled")==="true")return;
@@ -1962,9 +1962,9 @@ function historyPanel(search,filtersState){
       nodes.push(open);
     }
     if(total!=null)count.textContent=total-hidden;
-    if(loadError)nodes.push(el("p",loadError),button("重试","more quiet",()=>load(next||0),true));
+    if(loadError)nodes.push(el("p",loadError),button("重试","more quiet",()=>load(next||0),{keepFocus:true}));
     else if(next!=null){
-      const more=button("加载更多","more quiet wide",()=>load(next),true);
+      const more=button("加载更多","more quiet wide",()=>load(next),{keepFocus:true});
       more.disabled=loading;nodes.push(more);
     }
     if(!nodes.length&&rows.length===hidden)nodes.push(el("p",loading?"正在读取历史…":q.value||project.value?"没有匹配的会话":"尚无历史会话"));
@@ -2198,7 +2198,9 @@ function historyOptions(row,page){
   }
 }
 function flash(text){
-  const tip=el("div",text,"toast");tip.setAttribute("role","status");document.body.append(tip);setTimeout(()=>tip.remove(),1400);
+  const tip=el("div",text,"toast");tip.setAttribute("role","status");
+  const host=$("modal").open?$("modal"):$("agentDialog").open?$("agentDialog"):document.body;
+  host.append(tip);setTimeout(()=>tip.remove(),1400);
 }
 const pinning=new Set();
 async function setPin(row,pinned){

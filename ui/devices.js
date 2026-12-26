@@ -127,18 +127,27 @@ const computers=(()=>{
     const field=el("input",null,"rename");
     field.type="text";field.maxLength=32;field.value=draft;
     field.setAttribute("aria-label","电脑名称");field.autocomplete="off";
-    const save=button("保存","primary wide",async()=>{
+    const id=idOf(entry);
+    async function apply(preferred){
       const value=field.value.trim();
       if(!value)throw Error("请填写电脑名称");
-      const entries=book.entries.map(e=>idOf(e)===idOf(entry)?{...e,name:value}:e);
-      await persist(entries,book.active,book.preferred);
+      const entries=value===name(entry)?book.entries:book.entries.map(e=>idOf(e)===id?{...e,name:value}:e);
+      field.readOnly=true;
+      try{await persist(entries,book.active,preferred);}
+      finally{field.readOnly=false;}
       refreshList(field);
-    });
+    }
+    const save=button("保存","primary wide",()=>apply(book.preferred));
+    const prefer=button("设为默认电脑","border wide",()=>apply(id));
+    function sync(){
+      const value=field.value.trim(),changed=value!==name(entry);
+      save.disabled=!value||!changed;
+      prefer.disabled=!value;
+      prefer.textContent=changed?"保存并设为默认电脑":"设为默认电脑";
+    }
+    field.oninput=sync;sync();
     field.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing)save.click();};
-    const options=[];
-    if(idOf(entry)!==book.preferred)options.push(button("设为默认电脑","border wide",async()=>{
-      await persist(book.entries,book.active,idOf(entry));refreshList(field);
-    }));
+    const options=id===book.preferred?[]:[prefer];
     options.push(button("忘记这台电脑","quiet danger wide",()=>{
       const confirm=button("确认忘记","border danger wide",()=>forget(entry,confirm));
       const cancel=()=>edit(entry,field.value);

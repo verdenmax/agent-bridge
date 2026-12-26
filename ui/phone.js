@@ -295,6 +295,12 @@ const phone=(()=>{
     const info=el("p","正在读取版本…"),status=el("p","仅在你点检查时访问本项目的 GitHub Releases。");
     const actions=el("div");
     const visit=button("查看 GitHub 发布页","quiet wide",()=>native({action:"openLink",url:releases}));
+    status.setAttribute("role","status");status.tabIndex=-1;
+    function offer(next){
+      const focused=actions.contains(document.activeElement);
+      actions.replaceChildren(next);
+      if(focused)status.focus({preventScroll:true});
+    }
     modal("应用更新",info,status,actions,visit);
     const active=()=>actions.isConnected&&$("modal").open;
     try{
@@ -316,19 +322,26 @@ const phone=(()=>{
             try{
               await native({action:"installUpdate",tag});status.textContent="请在系统安装界面确认更新。";
             }catch(e){status.textContent=failure(e);}
-          });
+          },{keepFocus:true});
           const download=button("下载更新","primary wide",async()=>{
+            const tapped=performance.now();
             status.textContent="正在下载并校验 "+tag+"…";
             try{
               await native({action:"downloadUpdate",tag});
               if(!active())return;
               status.textContent=tag+" 已校验。安装会退出当前应用，请先保存草稿。";
-              actions.replaceChildren(install);
+              // A second tap on the download button must never launch the installer.
+              const remaining=500-(performance.now()-tapped);
+              if(remaining>0){
+                install.disabled=true;
+                setTimeout(()=>{install.disabled=false;},remaining);
+              }
+              offer(install);
             }catch(e){status.textContent=failure(e);}
-          });
-          actions.replaceChildren(download);
+          },{keepFocus:true});
+          offer(download);
         }catch(e){status.textContent=failure(e);}
-      });
+      },{keepFocus:true});
       actions.append(retry);retry.click();
     }catch(e){status.textContent=failure(e);}
   }
@@ -411,18 +424,38 @@ const phone=(()=>{
     showPath(data);
     if(automatic)scheduleRoute();
     if(old.v!==2)offerRoute(data?.direct_target);
-    if(window.BridgeNative){
-      try{
-        const enabled=await native({action:"notifications"});
-        if(!active())return;
-        if(enabled||data?.write&&data.decide)options.append(setting(enabled?"停止后台提醒":"开启后台审批提醒","bell",async()=>{
-          if(!enabled)await rpc("alerts");
-          if(!active())return;
-          await native({action:"notifications",enabled:!enabled,peer:old.to.id});
-          if(active())dismiss();
-        }),el("p","仅提醒当前电脑，切换后需重新开启。已有 Codex 终端还需开启「接收审批与提问」。"));
-      }catch{/* A previous app version can still disconnect. */}
+    if(window.BridgeNative&&!ios)noticeSettings(options,old,data,active);
+  }
+  function noticeSettings(options,old,data,active){
+    const state=el("p","正在检查后台提醒…"),panel=el("div");
+    const help=el("p","已有 Codex 终端还需开启「接收审批与提问」。");
+    let enabled;
+    async function change(){
+      const read=enabled===undefined;
+      if(!read&&!enabled)await rpc("alerts");
+      if(!active())return;
+      const request=read?{}:{enabled:!enabled,peer:old.to.id};
+      const value=await native({action:"notifications",...request});
+      if(!active())return;
+      if(typeof value!=="boolean")throw Error("暂时无法读取后台提醒状态。");
+      enabled=value;
+      if(!enabled&&!(data?.write&&data.decide)){panel.remove();return;}
+      toggle.hidden=help.hidden=false;
+      toggle.replaceChildren(icon("bell"),enabled?"停止后台提醒":"开启后台审批提醒");
+      state.textContent=enabled?"已开启，仅提醒当前电脑。切换电脑后需重新开启。":"后台审批提醒已关闭。";
+      $("dialogError").textContent="";
     }
+    const toggle=button("重试读取后台提醒","settingsItem",change,{keepFocus:true});
+    toggle.prepend(icon("bell"));
+    toggle.hidden=help.hidden=true;
+    state.setAttribute("role","status");
+    panel.append(toggle,state,help);
+    options.append(panel);
+    change().catch(()=>{
+      if(!active())return;
+      toggle.hidden=false;
+      state.textContent="暂时无法读取后台提醒状态。";
+    });
   }
   return {init,settings,controls:sync,tool,describe,updates,cancel,recording:()=>!!dictation,nextTag};
 })();
