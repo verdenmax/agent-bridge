@@ -149,15 +149,16 @@ async function rpc(op,{session,...args}={}){
 function badge(engine){
   const n=el("i",null,"badge "+engine);n.append(icon(engine));return n;
 }
-function button(label,cls,fn){
+function button(label,cls,fn,keepFocus=false){
   const b=el("button",label,cls);
   b.onclick=async()=>{
+    if(b.getAttribute("aria-disabled")==="true")return;
     const owner=cycle,dialog=b.closest("#modal");
     try{
       const result=fn();
       if(!result?.then)return;
-      b.disabled=true;
-      try{await result;}finally{b.disabled=false;}
+      if(keepFocus)b.setAttribute("aria-disabled","true");else b.disabled=true;
+      try{await result;}finally{if(keepFocus)b.removeAttribute("aria-disabled");else b.disabled=false;}
     }catch(e){
       if(owner!==cycle||dialog&&!inDialog(b)||e.message==="STALE_BINDING"&&!b.isConnected)return;
       if($("modal").open)$("dialogError").textContent=failure(e);else banner(failure(e));
@@ -187,7 +188,9 @@ function modal(title,...children) {
   $("modal").classList.remove("toolSheet","taskEditor","navDrawer","settingsPage","quotaPage");
   $("modal").scrollTop=$("dialogBody").scrollTop=0;
   $("dialogTitle").textContent=title;$("dialogError").textContent="";
-  $("dialogBody").replaceChildren(...children);if(!$("modal").open)$("modal").showModal();
+  $("dialogBody").replaceChildren(...children);
+  if(!$("modal").open)$("modal").showModal();
+  else $("dialogTitle").focus({preventScroll:true});
 }
 // Controls which act on the current conversation must expire with that view.
 function sessionModal(title,...children){
@@ -1959,41 +1962,31 @@ function historyPanel(search,filtersState){
       nodes.push(open);
     }
     if(total!=null)count.textContent=total-hidden;
-    if(loadError)nodes.push(el("p",loadError),button("重试","quiet",()=>load(next||0)));
+    if(loadError)nodes.push(el("p",loadError),button("重试","more quiet",()=>load(next||0),true));
     else if(next!=null){
-      const more=button("加载更多","more quiet wide",()=>load(next));
+      const more=button("加载更多","more quiet wide",()=>load(next),true);
       more.disabled=loading;nodes.push(more);
     }
     if(!nodes.length&&rows.length===hidden)nodes.push(el("p",loading?"正在读取历史…":q.value||project.value?"没有匹配的会话":"尚无历史会话"));
-    list.replaceChildren(...nodes);highlight();
+    replaceTaskRows(list,nodes);highlight();
   }
   async function load(offset=0,depth=offset?0:rows.length||filtersState?.depth||0){
     if(!root.isConnected)return;
     clearTimeout(timer);
     const generation=++seq;
     const filter={project:project.value,query:q.value.trim(),sort:sort.value};
-    const result=new Map(offset?rows.map(r=>[r.session,r]):[]);
     loading=true;loadError="";
     if(!rows.length)drawRows();
     try{
-      let page,cursor=offset;
-      do{
-        page=await rpc("library",{...filter,offset:cursor});
-        if(seq!==generation||!root.isConnected)return;
-        // A new or reordered task can move the page boundary. Rebuild the
-        // visible range once, without changing the server's fixed page size.
-        if(offset&&(page.total!==total||page.items.some(r=>result.has(r.session))))
-          return load(0,offset+page.items.length);
-        for(const row of page.items)result.set(row.session,row);
-        if(page.next==null||page.next<=cursor)break;
-        cursor=page.next;
-      }while(cursor<depth);
-      if(!offset){
+      const active=()=>seq===generation&&root.isConnected;
+      const page=await libraryRange(filter,active,depth,offset?{items:rows,next:offset,total}:null);
+      if(!page||!active())return;
+      if(!offset||page.total!==total){
         projects=page.projects;
-        const selected=result.get(current?.session);
+        const selected=page.items.find(row=>row.session===current?.session);
         if(selected)recovered("pin:"+selected.pinned);
       }
-      rows=[...result.values()];next=page.next;total=page.total;
+      rows=page.items;next=page.next;total=page.total;
       if(filtersState&&(!mobile||!filter.query&&!filter.project&&filter.sort==="recent"))filtersState.depth=rows.length;
       activeRows=trackDesktop(page,!!filter.query||!!filter.project);
     }catch(err){

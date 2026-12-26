@@ -1308,8 +1308,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(links).to_have_count(60)
         task(0)
         await b.call("create","--resume","log-missing","--id","page-insert")
-        await more.click()
+        await more.press("Enter")
         await expect(links.locator("b")).to_have_text([f"分页任务 {i:02d}" for i in range(63)])
+        next_row=links.filter(has_text="分页任务 61")
+        await expect(next_row).to_be_focused()
+        await pc.evaluate("sidebar.redraw();renderList()")
+        await expect(next_row).to_be_focused()
         await links.last.click()
         await expect(pc.locator("#sessionTitle")).to_have_text("分页任务 62")
         # The write reaches the host. Only the acknowledgement is lost.

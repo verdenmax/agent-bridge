@@ -1,42 +1,75 @@
 "use strict";
 // Guide: docs/components/clients.md. Shared, read-only conversation rendering.
 // The controller owns session selection, stream cursors, permissions and all engine writes.
-let childPoll=0,childKey="";
+// A single library cursor for both the task lists and the read-only child
+// viewer. Rebuild a moving boundary once. Never replay a write or mix filters.
+async function libraryRange(filter,active,depth,previous=null,rebuild=true){
+  const rows=new Map(previous?.items.map(r=>[r.session,r]));
+  let cursor=previous?.next??0,total=previous?.total,page;
+  do{
+    page=await rpc("library",{...filter,offset:cursor});
+    if(!active())return;
+    if(cursor&&(page.total!==total||page.items.some(r=>rows.has(r.session)))){
+      if(!rebuild)throw Error("会话列表正在变化，请重新加载。");
+      return libraryRange(filter,active,Math.max(depth,cursor+page.items.length),null,false);
+    }
+    total=page.total;
+    for(const r of page.items)rows.set(r.session,r);
+    if(page.next==null||page.next<=cursor)break;
+    cursor=page.next;
+  }while(cursor<depth);
+  return {...page,items:[...rows.values()]};
+}
+function replaceTaskRows(list,nodes){
+  const focused=document.activeElement;
+  const owned=list.contains(focused),more=owned&&focused.matches(".more");
+  const last=more?[...list.querySelectorAll("[data-session]")].at(-1)?.dataset.session:null;
+  list.replaceChildren(...nodes);
+  if(!owned)return;
+  if(more){
+    // Only carry keyboard focus forward if it stayed on the load button.
+    const entries=nodes.filter(n=>n.dataset.session);
+    const next=entries[entries.findIndex(n=>n.dataset.session===last)+1]||list.querySelector(".more");
+    next?.focus({preventScroll:true});
+    next?.scrollIntoView({block:"nearest"});
+  }else if(focused.dataset.session){
+    nodes.find(n=>n.dataset.session===focused.dataset.session)?.focus({preventScroll:true});
+  }
+}
+let childPoll=0,childPage;
 function clearChildren(){
-  childPoll=0;childKey="";
+  childPoll=0;childPage=null;
   if($("agentDialog").open){
     if($("modal").open)dismiss();
     closeChild();
   }
   const panel=$("agents");panel.hidden=true;panel.open=false;panel.lastElementChild.replaceChildren();
 }
-async function subagents(){
-  const ref=current?.thread_ref,id=version,panel=$("agents");
-  if(!ref||!catalog?.workspace||current.engine!=="codex"||current.subagent||childPoll>Date.now())return;
+async function subagents(extend=false){
+  const ref=current?.thread_ref,id=version,panel=$("agents"),previous=childPage;
+  if(!ref||!catalog?.workspace||current.engine!=="codex"||current.subagent)return;
+  if(extend?previous?.next==null:childPoll>Date.now())return;
   childPoll=Date.now()+16000;
+  const active=()=>id===version&&current?.thread_ref===ref&&catalog?.workspace&&childPage===previous;
   try{
-    const page=await rpc("library",{parent:ref});
-    if(id!==version||current?.thread_ref!==ref||!catalog?.workspace)return;
-    const next=json(page);if(childKey===next)return;
-    childKey=next;panel.hidden=!page.total;
+    const depth=panel.open?previous?.items.length:0;
+    const page=await libraryRange({parent:ref},active,depth,extend?previous:null);
+    if(!page||!active()||json(page)===json(previous))return;
+    childPage=page;panel.hidden=!page.total;
     panel.firstElementChild.textContent="子 Agent · "+page.total;
-    const list=panel.lastElementChild;
-    list.replaceChildren();
-    function append(data){
-      for(const r of data.items){
-        const open=button("","agentRow",()=>childView(r));
-        open.append(icon("fork"),el("span",r.title.replace(/^子 Agent · /,"")),el("time",clockLabel(r.updated,true)),icon("chevron"));list.append(open);
-      }
-      if(data.next!=null){
-        const more=button("查看更多","quiet",async()=>{
-          const batch=await rpc("library",{parent:ref,offset:data.next});
-          if(id===version&&more.isConnected){more.remove();append(batch);}
-        });
-        list.append(more);
-      }
-    }
-    append(page);
-  }catch(err){if(version===id&&err.message==="DENIED")clearChildren();}
+    const nodes=page.items.map(r=>{
+      const open=button("","agentRow",()=>childView(r));
+      open.dataset.session=r.session;
+      open.append(icon("fork"),el("span",r.title.replace(/^子 Agent · /,"")),el("time",clockLabel(r.updated,true)),icon("chevron"));
+      return open;
+    });
+    if(page.next!=null)nodes.push(button("查看更多","more quiet",()=>subagents(true),true));
+    replaceTaskRows(panel.lastElementChild,nodes);
+  }catch(err){
+    if(!active())return;
+    if(err.message==="DENIED")clearChildren();
+    else if(extend)throw err;
+  }
 }
 // The child owns only its reader and cursor. Tool details use the normal
 // modal above this dialog, so dismissing a record never loses the thread.
@@ -195,13 +228,13 @@ function renderList(){
   if(drawer){
     const rows=topTasks(drawer.panel);
     drawer.count.textContent=liveLabel(rows);
-    drawer.list.replaceChildren(...rows.map(taskEntry));
+    replaceTaskRows(drawer.list,rows.map(taskEntry));
   }
   if(!sidebar)return;
   sidebar.highlight();
   const rows=topTasks(sidebar);
   $("count").textContent=liveLabel(rows);$("count").hidden=!$("count").textContent;
-  $("roster").replaceChildren(...rows.map(taskEntry));
+  replaceTaskRows($("roster"),rows.map(taskEntry));
 }
 function header(){
   $("commands").hidden=!current;$("homeTitle").hidden=!!current;
