@@ -148,20 +148,21 @@ const phone=(()=>{
     update();
   }
   // Growing attachments and decision panels can shrink the footer even
-  // without a viewport event. Keep both the caret and the actions in reach
-  // while composing, without following scrolls through files or older replies.
+  // without a viewport event. When dictating, the transcript can grow and
+  // the textarea loses focus. Keep recording and task controls together.
   function followDraft(){
     const footer=$("footer"),text=$("text"),bar=footer.querySelector(".toolbar");
     function fit(){
-      if(document.activeElement!==text||footer.scrollHeight<=footer.clientHeight)return;
+      if((!dictation&&document.activeElement!==text)||footer.scrollHeight<=footer.clientHeight)return;
       const box=footer.getBoundingClientRect();
-      const top=text.getBoundingClientRect().top-box.top;
-      const bottom=bar.getBoundingClientRect().bottom-box.bottom;
+      const entry=(dictation?$("cancelVoice"):text).getBoundingClientRect();
+      const top=entry.top-box.top;
+      const bottom=Math.max(entry.bottom,bar.getBoundingClientRect().bottom)-box.bottom;
       if(top<0)footer.scrollTop+=Math.floor(top);
       else if(bottom>0)footer.scrollTop+=Math.min(Math.floor(top),Math.ceil(bottom)+3);
     }
     const observer=new ResizeObserver(fit);
-    observer.observe(footer);observer.observe($("composer"));
+    observer.observe(footer);observer.observe($("composer"));observer.observe($("dictation"));
     text.addEventListener("focus",()=>requestAnimationFrame(fit));
   }
   function init(){

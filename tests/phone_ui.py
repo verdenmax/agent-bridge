@@ -264,7 +264,12 @@ class Device:
         }""")
         await page.locator("#mic").click()
         await expect(page.locator("#hearing")).to_have_text("请核对")
-        await expect(page.locator("#stop")).to_be_visible()
+        viewport=page.viewport_size
+        await page.set_viewport_size({"width":568,"height":260})
+        await page.evaluate("token=>voicePreview(token,'测试很长的转写。'.repeat(20))",next(reversed(self.voice)))
+        for control in ("#stop","#finishVoice","#cancelVoice"):
+            await expect(page.locator(control)).to_be_in_viewport(ratio=1)
+        await page.set_viewport_size(viewport)
         await page.evaluate("()=>{[current,snapshot]=testTurn;delete window.testTurn;controls()}")
         await page.locator("#finishVoice").click()
         await expect(box).to_have_value("草稿请核对手机端。")

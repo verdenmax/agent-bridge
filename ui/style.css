@@ -649,13 +649,18 @@ body:not(.mobile) #modal.quotaPage::backdrop{background:transparent;backdrop-fil
   .mobile #banner{max-height:12cqh}
 }
 @container phoneScreen (max-height:280px){
+  .mobile header{padding-block:0}
   .mobile #scroll{min-height:26px}
+  .mobile #agents summary{padding-block:3px;line-height:20px}
+  .mobile #agents:not([open]){min-height:27px}
+  .mobile #hearing{max-height:1.5em;margin-block:0 3px}
   .mobile #attachments{max-height:62px}
   .mobile #decisions{margin-block:0}
   .mobile #composer #text{max-height:32px}
   .mobile #footer{max-height:78cqh}
 }
 @container phoneScreen (max-height:500px){
+  .mobile #footer:has(.listening){min-height:108px}
   .mobile #footer:has(#text:focus){min-height:calc(clamp(32px,15cqh,68px) + 60px)}
   .mobile #composer:has(#attachments:not([hidden])) #attach{position:relative}
   .mobile #composer:has(#attachments:not([hidden])) #attach:after{
