@@ -718,11 +718,7 @@ async function refresh(){
   try{
     const list=await rpc("list");
     if(stale())return;
-    // With no live rows the list carries no grant fields. History also needs
-    // the independent decision grant, which cannot be inferred from any engine.
-    if(mobile&&catalog&&(!list.length||current?.state==="history"||snapshot?.pending?.length||
-      !!list[0].workspace!==catalog.workspace||!!list[0].files!==!!catalog.files||
-      list.some(r=>r.actions.includes("stream")&&(r.actions.includes("reviewer")!==catalog.decide||r.actions.includes("permission")!==!!catalog.sandbox)))){
+    if(mobile&&needsScope(list)){
       await readScope();
       if(stale())return;
     }
@@ -1342,12 +1338,24 @@ async function connect(raw){
     $("welcomeTitle").textContent="在电脑上确认";
     $("welcomeText").textContent="请核对两边的数字，并在电脑上选择权限。";
     $("digits").textContent=code;$("digits").hidden=false;
-    const deadline=Date.now()+125000;
+    const deadline=Date.now()+125000,help=$("welcomeText").textContent;
+    let wait=900;
     while(seq===pairGeneration){
-      if(Date.now()>deadline)throw Error("EXPIRED");
-      await delay(900);if(seq!==pairGeneration)return;
-      const result=await rpc("pair_poll",{token});
+      await delay(wait);
       if(seq!==pairGeneration)return;
+      if(Date.now()>deadline)throw Error("EXPIRED");
+      // Only the poll is repeatable. The host holds a separate receipt per peer.
+      let result;
+      try{result=await rpc("pair_poll",{token});}
+      catch(e){
+        if(seq!==pairGeneration)return;
+        if(!["OFFLINE","RELAY_OFFLINE","DIRECT_FAILED"].includes(e.message))throw e;
+        $("welcomeText").textContent="连接中断，正在重新查询配对结果…";
+        wait=Math.min(wait*2,3600);
+        continue;
+      }
+      if(seq!==pairGeneration)return;
+      wait=900;$("welcomeText").textContent=help;
       if(result.approved){
         $("paste").disabled=true;
         await computers.remember(target);
@@ -1677,6 +1685,15 @@ async function taskDialog(settings=false,initialText=""){
     }
   }
 }
+function needsScope(list){
+  // A failed initial catalog must not permanently hide workspace actions.
+  // Recheck grants without re-enumerating engines on every list refresh.
+  if(!catalog)return catalogRequest?.generation!==cycle;
+  return !list.length||current?.state==="history"||snapshot?.pending?.length||
+    !!list[0].workspace!==catalog.workspace||!!list[0].files!==!!catalog.files||
+    list.some(r=>r.actions.includes("stream")&&(r.actions.includes("reviewer")!==catalog.decide||
+      r.actions.includes("permission")!==!!catalog.sandbox));
+}
 async function readScope(){
   const id=cycle;
   let data;
@@ -1694,7 +1711,10 @@ async function readScope(){
 async function recheckGrant(){
   const id=cycle,client=agentClient;
   try{await readScope();}
-  catch{if(id===cycle&&client===agentClient)landing("当前授权已失效，请重新配对。");}
+  catch(e){
+    if(id===cycle&&client===agentClient)landing(e.message==="DENIED"?"当前授权已失效，请重新配对。":
+      "无法确认当前权限，请稍后从已配对的电脑重新连接。");
+  }
 }
 async function workspaceMenu(focusSearch=false){
   const top=el("p","正在读取工作区…");

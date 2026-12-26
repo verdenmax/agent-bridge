@@ -667,7 +667,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         barcode=zxingcpp.read_barcode(Image.open(io.BytesIO(qr)))
         assert barcode
         device_ui = Device(app)
+        claims=approved=0
         async def native(raw):
+            nonlocal claims,approved
             v = json.loads(raw)
             action=v["action"]
             local = await device_ui.local(v)
@@ -686,7 +688,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             if action == "forget":
                 store.clear()
                 return {"ok":True}
-            return await asyncio.to_thread(phone.native,v)
+            result=await asyncio.to_thread(phone.native,v)
+            op=v.get("body",{}).get("op")
+            if op=="pair_claim": claims+=1
+            if op=="pair_poll" and result.get("ok") and result["data"]["approved"]:
+                approved+=1
+                if approved==1: return {"ok":False,"error":"OFFLINE"}
+            return result
 
         await app.expose_function("osTransport",native)
         await app.add_init_script("""window.BridgeNative={post:async(raw)=>{
@@ -714,6 +722,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.get_by_text("确认连接", exact=True).click()
         await pc.get_by_text("完成",exact=True).click()
         await app.get_by_text("used a",exact=True).wait_for()
+        assert (claims,approved)==(1,2)
         assert '"token"' not in json.dumps(store["target"])
         # Reopen an older single-route installation before adding a second real host.
         store["target"]=store["target"]["entries"][0]["target"]
