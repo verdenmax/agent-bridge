@@ -26,6 +26,51 @@ async def check_surface(page, selector, *, dark=False):
     }""",dark), (selector,dark)
 
 
+async def check_live_pages(pc,append):
+    """Keep reading in place both before and after crossing a page boundary."""
+    reading=pc.get_by_text("History line 165",exact=True)
+    async def read_during_append(text):
+        await reading.evaluate("line=>line.scrollIntoView({block:'center'})")
+        y=(await reading.bounding_box())["y"]
+        await append(text)
+        assert abs((await reading.bounding_box())["y"]-y)<2
+
+    scroll,earlier=pc.locator("#scroll"),pc.locator("#earlier")
+    await expect(pc.locator("#previous .msg")).to_have_count(0)
+    await read_during_append("History line 216")
+
+    # The live window advances both during the failed request and before retry.
+    requested,release=asyncio.Event(),asyncio.Event()
+    async def drop_page(route):
+        body=route.request.post_data_json
+        if body["op"]=="transcript" and body.get("before") is not None and not requested.is_set():
+            requested.set()
+            await release.wait()
+            return await route.abort()
+        await route.continue_()
+    await pc.route("**/rpc",drop_page)
+    try:
+        await scroll.evaluate("s=>s.scrollTop=40")
+        await asyncio.wait_for(requested.wait(),5)
+        await append("History line 217")
+    finally:
+        release.set()
+    await expect(earlier).to_contain_text("重试")
+    await pc.unroute("**/rpc",drop_page)
+    await append("History line 218")
+    await earlier.click()
+    await pc.wait_for_function("()=>document.getElementById('scroll').scrollTop>1000")
+    await scroll.evaluate("s=>s.scrollTop=0")
+    await expect(earlier).to_be_hidden()
+    assert await scroll.locator(".bubble").all_text_contents()==[f"History line {i}" for i in range(219)]
+
+    await read_during_append("Desktop live update")
+    await pc.locator("#latest").click()
+    for width,height in [(568,320),(1250,820)]:
+        await pc.set_viewport_size({"width":width,"height":height})
+        await expect(pc.locator("#messages .bubble").last).to_be_in_viewport()
+
+
 async def screens(b, link):
     errors = []
     phone = Phone()
@@ -1127,35 +1172,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#text")).to_be_focused()
         await expect(pc.locator("#send")).to_be_visible()
         await expect(pc.locator("#send")).to_be_disabled()
-        older=pc.locator("#previous .msg")
-        await expect(older).to_have_count(0)
-        await expect(pc.locator("#earlier")).to_be_attached()
-        reading=pc.get_by_text("History line 165",exact=True)
-        await reading.evaluate("line=>line.scrollIntoView({block:'center'})")
-        y=(await reading.bounding_box())["y"]
-        with active_file.open("a") as f:
-            f.write(event("response_item",type="message",role="assistant",content=[{"text":"History line 216"}]))
-        await pc.evaluate("refreshDesktop()")
-        await expect(pc.locator("#messages .bubble").last).to_have_text("History line 216")
-        assert abs((await reading.bounding_box())["y"]-y)<2
-        await pc.locator("#scroll").evaluate("s=>s.scrollTop=40")
-        await expect(older).to_have_count(96)
-        assert await pc.locator("#scroll").evaluate("s=>s.scrollTop>1000")
-        await pc.locator("#scroll").evaluate("s=>s.scrollTop=0")
-        await expect(pc.locator("#earlier")).to_be_hidden()
-        await expect(pc.locator("#scroll .msg[aria-label='Codex']")).to_have_count(217)
-        assert await pc.locator("#scroll .bubble").all_text_contents()==[f"History line {i}" for i in range(217)]
-        await reading.evaluate("line=>line.scrollIntoView({block:'center'})")
-        y=(await reading.bounding_box())["y"]
-        with active_file.open("a") as f:
-            f.write(event("response_item",type="message",role="assistant",content=[{"text":"Desktop live update"}]))
-        await pc.evaluate("async()=>{await refreshDesktop()}")
-        await expect(pc.locator("#messages")).to_contain_text("Desktop live update")
-        assert abs((await reading.bounding_box())["y"]-y)<2
-        await pc.locator("#latest").click()
-        for width,height in [(568,320),(1250,820)]:
-            await pc.set_viewport_size({"width":width,"height":height})
-            await expect(pc.locator("#messages .bubble").last).to_be_in_viewport()
+        async def push_line(text):
+            with active_file.open("a") as f:
+                f.write(event("response_item",type="message",role="assistant",content=[{"text":text}]))
+            await pc.evaluate("refreshDesktop()")
+            await expect(pc.locator("#messages .bubble").last).to_have_text(text)
+        await check_live_pages(pc,push_line)
         await expect(pc.locator("#send")).to_be_disabled()
         await expect(pc.locator("#stop")).to_be_hidden()
         await pane.evaluate("p=>p.scrollTop=0")

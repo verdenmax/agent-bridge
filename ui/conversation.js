@@ -313,7 +313,9 @@ function prependRows(rows){
 async function loadEarlier(){
   const state=pages, before=state.cursor;
   if(state.busy||before==null||!current||!snapshot)return;
-  state.busy=true;state.failed=false;pageControl();
+  // Pin the cursor from the first request through a retry. Displaced rows
+  // already belong to the previous page even if its response is lost.
+  state.paging=true;state.busy=true;state.failed=false;pageControl();
   try{
     const page=await rpc("transcript",{session:current.session,before});
     if(pages!==state)return;
@@ -321,7 +323,7 @@ async function loadEarlier(){
     const scroll=$("scroll"), height=scroll.scrollHeight,top=scroll.scrollTop;
     const events=page.events.map(e=>({...e,pageEnd:before}));
     prependRows(messageNodes(events,{}));
-    state.loaded=true;state.cursor=page.before;
+    state.cursor=page.before;
     pageControl();
     scroll.scrollTop=top+scroll.scrollHeight-height;
     state.top=scroll.scrollTop;
@@ -363,7 +365,7 @@ function draw(view){
   const bottom=nearEnd(),container=$("messages");
   let displaced;
   // Retain the rows displaced from the current window when a new turn arrives.
-  if(!pages.loaded&&!pages.busy)pages.cursor=view.before;
+  if(!pages.paging)pages.cursor=view.before;
   else if(pages.tail?.length&&events.length&&events[0].position!=null){
     const at=pages.tail.findIndex(e=>e.position===events[0].position);
     if(at>0)displaced=messageNodes(pages.tail.slice(0,at).map(e=>({...e,pageEnd:view.before})),{},{container});
@@ -380,7 +382,7 @@ function draw(view){
   if(view.readFailed){
     const row=current;
     out.push(button("读取会话失败，点击重试","border earlier",()=>archive(row)));
-  }else if(!events.length&&!snapshot?.active_turn&&view.before==null&&!pages.loaded)out.push(el("p",current.state==="history"?"没有可显示的消息":"想让 "+names[current.engine]+" 做什么？","center welcomePrompt"));
+  }else if(!events.length&&!snapshot?.active_turn&&view.before==null&&!pages.paging)out.push(el("p",current.state==="history"?"没有可显示的消息":"想让 "+names[current.engine]+" 做什么？","center welcomePrompt"));
   const restore=bottom?null:readingAnchor(out);
   pageControl();
   if(displaced){
