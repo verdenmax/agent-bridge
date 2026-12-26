@@ -27,24 +27,70 @@ struct Ticket {
     expires: Instant,
     session: Option<String>,
     consumed: bool,
-    approved: bool,
     claim: Option<(String, String)>,
 }
+// A new QR supersedes only an unconfirmed ticket. A phone may still be
+// polling a completed grant. These receipts never authorize any operation.
+struct PairReceipt {
+    token: String,
+    peer: String,
+    expires: Instant,
+}
+#[derive(Default)]
+struct PairState {
+    pending: Option<Ticket>,
+    receipts: Vec<PairReceipt>,
+}
+impl PairState {
+    fn receipt(&mut self, token: &Value) -> Option<&PairReceipt> {
+        let now = Instant::now();
+        self.receipts.retain(|r| r.expires > now);
+        self.receipts.iter().find(|r| *token == r.token)
+    }
+}
 #[derive(Default, Clone)]
-pub struct Pairing(Arc<Mutex<Option<Ticket>>>);
+pub struct Pairing(Arc<Mutex<PairState>>);
 impl Pairing {
     async fn issue(&self, session: Option<String>, entry: Option<String>) -> String {
         let token = Uuid::new_v4().simple().to_string();
-        *self.0.lock().await = Some(Ticket {
+        self.0.lock().await.pending = Some(Ticket {
             entry,
             token: token.clone(),
             expires: Instant::now() + Duration::from_secs(120),
             session,
             consumed: false,
-            approved: false,
             claim: None,
         });
         token
+    }
+    async fn entry(&self) -> Option<String> {
+        self.0.lock().await.pending.as_ref()?.entry.clone()
+    }
+    async fn finish(&self, token: &Value, approved: bool) {
+        let mut state = self.0.lock().await;
+        if state.pending.as_ref().is_none_or(|t| *token != t.token) {
+            return;
+        }
+        if let Some(Ticket {
+            token,
+            claim: Some((peer, _)),
+            ..
+        }) = state.pending.take()
+            && approved
+        {
+            let now = Instant::now();
+            state.receipts.retain(|r| r.expires > now && r.peer != peer);
+            const MAX_RECEIPTS: usize = 32;
+            state.receipts.truncate(MAX_RECEIPTS - 1);
+            state.receipts.insert(
+                0,
+                PairReceipt {
+                    token,
+                    peer,
+                    expires: now + Duration::from_secs(30),
+                },
+            );
+        }
     }
     pub async fn claim(&self, peer: &str, v: &Value) -> Result<Value> {
         ensure!(
@@ -53,14 +99,19 @@ impl Pairing {
             "BAD_FIELD"
         );
         let mut lock = self.0.lock().await;
-        let t = lock.as_mut().context("EXPIRED")?;
+        if let Some(receipt) = lock.receipt(&v["token"]) {
+            ensure!(v["op"] == "pair_poll", "CLAIMED");
+            ensure!(receipt.peer == peer, "DENIED");
+            return Ok(json!({"approved":true}));
+        }
+        let t = lock.pending.as_mut().context("EXPIRED")?;
         ensure!(
             t.expires > Instant::now() && v["token"] == t.token,
             "EXPIRED"
         );
         if v["op"] == "pair_poll" {
             ensure!(t.claim.as_ref().is_some_and(|(p, _)| p == peer), "DENIED");
-            return Ok(json!({"approved":t.approved}));
+            return Ok(json!({"approved":false}));
         }
         ensure!(t.claim.is_none(), "CLAIMED");
         let code = format!("{:06}", Uuid::new_v4().as_u128() % 1_000_000);
@@ -69,7 +120,8 @@ impl Pairing {
     }
     async fn owner(&self, v: &Value) -> Result<Value> {
         let mut lock = self.0.lock().await;
-        let t = lock.as_mut().context("EXPIRED")?;
+        ensure!(lock.receipt(&v["token"]).is_none(), "CLAIMED");
+        let t = lock.pending.as_mut().context("EXPIRED")?;
         ensure!(!t.consumed, "CLAIMED");
         ensure!(
             t.expires > Instant::now() && v["token"] == t.token,
@@ -81,7 +133,7 @@ impl Pairing {
                 None => json!({}),
             }),
             Some("pair_cancel") => {
-                lock.take();
+                lock.pending.take();
                 Ok(json!({}))
             }
             Some("pair_confirm") => {
@@ -219,6 +271,12 @@ impl Actions {
             }
             Some("revoke") => {
                 let mut result = self.host.handle(LOCAL, decode(v.clone())?).await?;
+                self.pairing
+                    .0
+                    .lock()
+                    .await
+                    .receipts
+                    .retain(|r| v["peer"] != r.peer);
                 if let Some(service) = &self.service
                     && service.joined().await
                 {
@@ -305,13 +363,7 @@ impl Actions {
             }
             Some("pair_check") => return self.pairing.owner(&v).await,
             Some("pair_cancel") => {
-                let entry = self
-                    .pairing
-                    .0
-                    .lock()
-                    .await
-                    .as_ref()
-                    .and_then(|p| p.entry.clone());
+                let entry = self.pairing.entry().await;
                 let result = self.pairing.owner(&v).await?;
                 if let (Some(s), Some(token)) = (&self.service, entry) {
                     let _ = s.control(json!({"op":"cancel","token":token})).await;
@@ -321,13 +373,7 @@ impl Actions {
             Some("pair_confirm") => {
                 let op = self.pairing.owner(&v).await?;
                 let mut result = self.host.handle(LOCAL, decode(op)?).await;
-                let entry = self
-                    .pairing
-                    .0
-                    .lock()
-                    .await
-                    .as_ref()
-                    .and_then(|p| p.entry.clone());
+                let entry = self.pairing.entry().await;
                 if let (Some(s), Some(token), Ok(grant)) = (&self.service, entry, &mut result) {
                     let until = grant["expires"].as_u64().unwrap_or(i64::MAX as u64);
                     grant["relay_synced"] = json!(
@@ -338,17 +384,7 @@ impl Actions {
                         .is_ok()
                     );
                 }
-                let mut lock = self.pairing.0.lock().await;
-                if let Some(t) = lock.as_mut()
-                    && v["token"] == t.token
-                {
-                    if result.is_ok() {
-                        t.approved = true;
-                        t.expires = Instant::now() + Duration::from_secs(30);
-                    } else {
-                        lock.take();
-                    }
-                }
+                self.pairing.finish(&v["token"], result.is_ok()).await;
                 return result;
             }
             Some(op) if manifest().get(op).is_some() => v,

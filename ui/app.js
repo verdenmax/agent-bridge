@@ -50,7 +50,7 @@ let roster=[], lastList="", refreshing=false, pairGeneration=0, closing=null;
 const pending=new Map(), drafts=new Map(), attempts=new Map(), previews=new Map(), busy=new Set();
 const unconfirmed=new Set();
 const names = {claude:"Claude Code",codex:"Codex",antigravity:"Antigravity"};
-const errors={BAD_INVITE:"邀请无效、已兑换或已过期",DEVICE_LIMIT:"中继设备名额已满，请先在电脑上移除旧手机",ALREADY_JOINED:"此设备已加入其他成员，请先解除原绑定",RELAY_OFFLINE:"中继未响应或身份校验失败，请检查邀请来源和网络",RELAY_UNAVAILABLE:"中继额度或有效期不足，暂时无法配对",REQUIRES_DIRECT:"请在直连模式下配置自建中继",DIRECT_FAILED:"未能建立 P2P 直连，未转发消息。请尝试同一 Wi-Fi 或更换网络。",DENIED:"没有权限，或电脑已撤销授权",OFFLINE:"暂时连不上电脑",STALE_BINDING:"原会话已结束，请重新选择",EXPIRED:"二维码已失效，请在电脑上重新生成",CLAIMED:"二维码已被使用，请重新生成",BAD_TICKET:"无法识别配对信息",MISMATCH:"设备或会话不匹配",BAD_FRAME:"内容过长或格式无效",BAD_INPUT:"请检查消息长度与内容",BUSY:"当前会话正在处理请求",STALE_TURN:"这一轮已结束，请检查最新状态",NOT_FOUND:"未查到该命令，请先核对原终端",READ_ONLY:"当前仅允许查看",NETWORK_DISABLED:"请用 --network direct 或 relay 启动服务",AUTH_REQUIRED:"请先在电脑上登录 Antigravity",NO_HISTORY:"正在等待第一条消息",CAMERA:"无法访问相机，请检查权限",CANCELLED:"已取消",PEER_REFUSED:"Claude Code 拒绝接收协作消息"};
+const errors={BAD_INVITE:"邀请无效、已兑换或已过期",DEVICE_LIMIT:"中继设备名额已满，请先在电脑上移除旧手机",ALREADY_JOINED:"此设备已加入其他成员，请先解除原绑定",RELAY_OFFLINE:"中继未响应或身份校验失败，请检查邀请来源和网络",RELAY_UNAVAILABLE:"中继暂不可用，请检查是否已暂停、过期或额度不足。",REQUIRES_DIRECT:"请在直连模式下配置自建中继",DIRECT_FAILED:"未能建立 P2P 直连，未转发消息。请尝试同一 Wi-Fi 或更换网络。",DENIED:"没有权限，或电脑已撤销授权",OFFLINE:"暂时连不上电脑",STALE_BINDING:"原会话已结束，请重新选择",EXPIRED:"二维码已失效，请在电脑上重新生成",CLAIMED:"二维码已被使用，请重新生成",BAD_TICKET:"无法识别配对信息",MISMATCH:"设备或会话不匹配",BAD_FRAME:"内容过长或格式无效",BAD_INPUT:"请检查消息长度与内容",BUSY:"当前会话正在处理请求",STALE_TURN:"这一轮已结束，请检查最新状态",NOT_FOUND:"未查到该命令，请先核对原终端",READ_ONLY:"当前仅允许查看",NETWORK_DISABLED:"请用 --network direct 或 relay 启动服务",AUTH_REQUIRED:"请先在电脑上登录 Antigravity",NO_HISTORY:"正在等待第一条消息",CAMERA:"无法访问相机，请检查权限",CANCELLED:"已取消",PEER_REFUSED:"Claude Code 拒绝接收协作消息"};
 Object.assign(errors,{NOTIFICATIONS:"请在 Android 系统设置中允许 Agent Bridge 发送通知",BAD_ATTACHMENT:"请使用 PNG、JPEG、WebP、GIF 或 UTF-8 文本，并检查附件大小",STALE_REQUEST:"此请求已处理或已失效",BAD_DECISION:"请检查每个问题的答案",BAD_MODEL:"该引擎当前没有这个模型，请重新选择",BAD_EFFORT:"该模型不支持此推理强度",HARNESS_UNAVAILABLE:"电脑未找到可启动的 CLI。请检查安装位置，安装后重新打开 Bridge。",
   HARNESS_DENIED:"系统拒绝启动引擎，请检查程序权限和系统安全策略。",
   HARNESS_START_FAILED:"无法启动引擎，请检查可执行文件、系统架构和运行环境。",
@@ -95,7 +95,8 @@ Object.assign(errors,{
   OFFLINE_OR_BUSY:"引擎暂不可用，请稍后重试。"
 });
 const nonce=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join("");
-const failure = e => errors[e.message] || e.message || "操作失败";
+const failure = e => errors[e.message] || (/^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.)$/i.test(e.message)?"连接中断，请检查网络":e.message) || "操作失败";
+const inDialog=node=>node.isConnected&&$("modal").open;
 const delay = ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const short = s=>s.slice(s.indexOf("-")+1,s.indexOf("-")+9);
 const has=action=>current?.actions.includes(action)&&
@@ -146,11 +147,11 @@ function badge(engine){
 function button(label,cls,fn){
   const b=el("button",label,cls);
   b.onclick=async()=>{
-    const owner=cycle;
+    const owner=cycle,dialog=b.closest("#modal");
     b.disabled=true;
     try{await fn();}
     catch(e){
-      if(owner!==cycle||e.message==="STALE_BINDING"&&!b.isConnected)return;
+      if(owner!==cycle||dialog&&!inDialog(b)||e.message==="STALE_BINDING"&&!b.isConnected)return;
       if($("modal").open)$("dialogError").textContent=failure(e);else banner(failure(e));
     }finally{b.disabled=false;}
   };
@@ -631,7 +632,7 @@ async function watch(session,id,initialText=""){
     if(document.hidden){initialText="";releaseDraft();await delay(1000);continue;}
     // Only the very first read may release the prompt confirmed in the create dialog.
     // A retry, intervening edit, or session switch leaves a draft for manual review.
-    const first=initialText;initialText="";
+    const first=initialText,client=agentClient;initialText="";
     try{
       const data=await rpc("watch",{session,since,settled:streamReady||undefined});
       if(id!==version)return;
@@ -649,6 +650,7 @@ async function watch(session,id,initialText=""){
     }catch(e){
       if(id!==version)return;
       releaseDraft();
+      if(client!==agentClient){since=undefined;continue;}
       if(mobile&&e.message==="DENIED"){
         await recheckGrant();
         if(id!==version)return;
@@ -661,18 +663,19 @@ async function watch(session,id,initialText=""){
   }
 }
 async function refresh(){
-  if(refreshing || (mobile&&!target))return;
-  const c=cycle,id=version;refreshing=true;
+  if(refreshing===agentClient || (mobile&&!target))return;
+  const c=cycle,id=version,client=agentClient;refreshing=client;
+  const stale=()=>c!==cycle||id!==version||client!==agentClient;
   try{
     const list=await rpc("list");
-    if(c!==cycle||id!==version)return;
+    if(stale())return;
     // With no live rows the list carries no grant fields. History also needs
     // the independent decision grant, which cannot be inferred from any engine.
     if(mobile&&catalog&&(!list.length||current?.state==="history"||snapshot?.pending?.length||
       !!list[0].workspace!==catalog.workspace||!!list[0].files!==!!catalog.files||
       list.some(r=>r.actions.includes("stream")&&(r.actions.includes("reviewer")!==catalog.decide||r.actions.includes("permission")!==!!catalog.sandbox)))){
       await readScope();
-      if(c!==cycle||id!==version)return;
+      if(stale())return;
     }
     online=true;roster=list;subagents();
     if(noticeSession){
@@ -712,11 +715,11 @@ async function refresh(){
     if(!current&&online)banner("");
     controls();
   }catch(e){
-    if(c!==cycle)return;
+    if(stale())return;
     if(mobile&&e.message==="DENIED"){await recheckGrant();return;}
     online=false;lastList="";renderList();sidebar?.redraw();drawer?.panel?.redraw();
     controls();banner(failure(e)+"，正在重试…");
-  }finally{if(c===cycle)refreshing=false;}
+  }finally{if(c===cycle&&refreshing===client)refreshing=false;}
 }
 
 $("new").onclick=$("create").onclick=()=>taskDialog();
@@ -1032,20 +1035,27 @@ $("redirect").onclick=()=>{
   }));
 };
 
-async function devices(show=false){
+async function devices(){
+  const loading=el("p","正在读取设备…");
+  modal("已配对设备",loading);
   try{
     const list=await rpc("devices");
-    if(!show)return;
+    if(!inDialog(loading))return;
     const lines=list.map(r=>{
       const row=el("div",null,"row");
       const info=el("div");info.append(el("b","手机 · "+r.peer.slice(0,8)),el("p",(r.session?"#"+short(r.session):r.machine?"整台电脑":r.project||"旧版工作区")+" · "+(r.interrupt?"读写及中断":r.write?"可读写":"只读")),el("p",r.persistent?"持续授权 · 直到撤销":new Date(r.expires*1000).toLocaleString()+" 到期"));
       row.append(info,button("权限","quiet",()=>editScope(r)),button("撤销","border danger",async()=>{
-        const result=await rpc("revoke",{peer:r.peer});await devices(true);
-        if(result?.relay_synced===false)$("dialogError").textContent="电脑已撤权，中继暂未同步。";
+        const result=await rpc("revoke",{peer:r.peer});
+        if(!inDialog(row))return;
+        const shown=await devices();
+        if(shown&&result?.relay_synced===false)$("dialogError").textContent="电脑已撤权，中继暂未同步。";
       }));return row;
     });
-    modal("已配对设备",...(lines.length?lines:[el("p","暂无已授权的设备。点击右上角的「配对手机」即可开始。")]));
-  }catch(e){banner(failure(e));}
+    loading.replaceWith(...(lines.length?lines:[el("p","暂无已授权的设备。点击右上角的「配对手机」即可开始。")]));
+    return true;
+  }catch(e){
+    if(inDialog(loading))loading.replaceWith(el("p",failure(e)),button("重试","quiet",devices));
+  }
 }
 let networkMode="";
 function layout(){
@@ -1128,7 +1138,7 @@ function desktopSettings(){
   const defaults=button("新任务默认设置","settingsItem",()=>taskDialog(true));defaults.id="defaults";
   const computer=button("全局配对手机","settingsItem",()=>startPairing(true));
   computer.id="pairComputer";computer.disabled=$("pair").disabled;computer.title=$("pair").disabled?$("pair").title:"所有项目与历史，默认只读";
-  const devicesButton=button("已配对设备","settingsItem",()=>devices(true));devicesButton.id="devices";
+  const devicesButton=button("已配对设备","settingsItem",devices);devicesButton.id="devices";
   const refreshButton=button("刷新任务列表","settingsItem",async()=>{await Promise.all([refresh(),sidebar?.load(),loadCatalog()]);if(refreshButton.isConnected)dismiss();});refreshButton.id="refresh";
   const reset=button("恢复默认侧栏宽度","settingsItem",()=>{resetLayout();dismiss();});
   for(const [b,symbol] of [[defaults,"layers"],[computer,"scan"],[devicesButton,"devices"],[refreshButton,"refresh"],[reset,"menu"]])b.prepend(icon(symbol));
@@ -1156,24 +1166,32 @@ function confirmDevice(q,peer,code){
   if(q.machine)scope.value="*";
   const choose=field("授权范围",scope);choose.hidden=!workspace.checked;
   workspace.addEventListener("change",()=>choose.hidden=!workspace.checked);
+  const form=el("fieldset",null,"dialogFields");
   const confirm=button("确认连接","primary wide",async()=>{
+    if(ticket!==q||!inDialog(form))return;
     if(workspaceOnly&&!workspace.checked)throw Error("BAD_GRANT");
     const machine=workspace.checked&&scope.value==="*";
     const project=workspace.checked&&!machine?scope.value:undefined;
-    const grant=await rpc("pair_confirm",{machine,project,token:q.token,session:q.session,peer,workspace:workspace.checked,files:files.checked,decide:decide.checked,write:write.checked,interrupt:interrupt.checked,persistent:ttl.value==="persistent",seconds:ttl.value==="persistent"?3600:Number(ttl.value)});
+    form.disabled=true;
+    let grant;
+    try{
+      grant=await rpc("pair_confirm",{machine,project,token:q.token,session:q.session,peer,workspace:workspace.checked,files:files.checked,decide:decide.checked,write:write.checked,interrupt:interrupt.checked,persistent:ttl.value==="persistent",seconds:ttl.value==="persistent"?3600:Number(ttl.value)});
+    }finally{form.disabled=false;}
+    if(ticket!==q||!inDialog(form))return;
     ticket=null;
-    if(grant?.relay_synced===false){modal("电脑已授权，中继待同步",el("p","若手机不能直连，请在「已配对设备」中撤销后重新扫码。"),button("查看设备","quiet wide",()=>devices(true)));return;}
+    if(grant?.relay_synced===false){modal("电脑已授权，中继待同步",el("p","若手机不能直连，请在「已配对设备」中撤销后重新扫码。"),button("查看设备","quiet wide",devices));return;}
     modal("手机已连接",el("p",workspace.checked?(machine?"已授权整台电脑。":"已授权项目 · "+project):"此设备只能访问 "+q.label+"。你可以在「已配对设备」随时撤销。"),button("完成","primary wide",dismiss));
   });
   if(workspaceOnly&&!q.machine){
     confirm.disabled=true;
     workspace.addEventListener("change",()=>confirm.disabled=!workspace.checked);
   }
-  modal("确认是你的手机",el("p","核对手机上的六位数字。仅当两端一致时确认。"),
+  form.append(el("p","核对手机上的六位数字。仅当两端一致时确认。"),
     el("div",code,"digits"),el("p",q.label),
     item("允许发送消息",write),item("允许停止或改方向",interrupt),...(q.machine?[]:[item(workspaceOnly?"授权项目或整台电脑（必选）":"扩大到项目或整台电脑",workspace)]),choose,item("允许浏览授权项目文件",files),item("允许审批和回答问题",decide),item("授权时长",ttl),warning,
     el("p","默认只读。项目及整机授权包含范围内的历史与原始工具记录。允许发送后可调用电脑工具，工具可访问范围取决于引擎沙箱。"),
     confirm);
+  modal("确认是你的手机",form);
 }
 $("pair").onclick=()=>startPairing(false);
 async function startPairing(machine){
@@ -1206,7 +1224,11 @@ async function startPairing(machine){
       if(result.peer){confirmDevice(q,result.peer,result.code);return;}
       await delay(800);
     }
-  }catch(e){if($("modal").open&&(!q||ticket===q))$("dialogError").textContent=failure(e);}
+  }catch(e){
+    if(q?ticket!==q:!inDialog(loading))return;
+    dismiss();
+    modal("配对手机",el("p",failure(e),"problem"),button("重新生成","border wide",()=>startPairing(machine)));
+  }
 }
 function landing(error=""){
   if(mobile)phone.cancel();
@@ -1349,6 +1371,8 @@ function applyScope(data,full=false){
     }
   }
   $("create").hidden=!(data.workspace&&data.write);
+  if(previous&&(!previous.decide&&data.decide||!previous.write&&data.write)&&
+     $("modal").open&&$("modal").classList.contains("settingsPage"))phone.settings(data);
   quota.sync();
   if(current?.state==="history"&&snapshot)historyOptions(current,snapshot);
   controls();
@@ -1387,7 +1411,7 @@ function editScope(r){
       el("p","包括完全访问，允许不经审批联网、读写任意文件。可能影响电脑上的后续轮次。")]:[]),
     button("保存权限","primary wide",async()=>{
       await rpc("scope",{peer:r.peer,workspace:space.checked,files:files.checked,decide:decide.checked,sandbox:sandbox.checked});
-      await devices(true);
+      if(inDialog(space))await devices();
     }));
 }
 function efforts(select,options,model,preferred=""){
@@ -1414,7 +1438,7 @@ function projectField(data,preferred){
 async function taskDialog(settings=false,initialText=""){
   const projectHint=(drawer?.panel?.project()??railFilter.project)||current?.project;
   const top=el("p"),projectSlot=el("div"),settingsSlot=el("div"),prompt=el("textarea");
-  const form=el("fieldset",null,"taskForm");
+  const form=el("fieldset",null,"dialogFields");
   prompt.value=initialText;
   prompt.placeholder="想让它完成什么？也可以稍后输入";prompt.id="prompt";prompt.maxLength=32000;
   prompt.setAttribute("aria-label","任务内容");
@@ -1581,9 +1605,9 @@ async function readScope(){
 // Updating a grant invalidates in-flight reads. A fresh request distinguishes
 // a changed scope from a revoked device without retrying the original action.
 async function recheckGrant(){
-  const id=cycle;
+  const id=cycle,client=agentClient;
   try{await readScope();}
-  catch{if(id===cycle)landing("当前授权已失效，请重新配对。");}
+  catch{if(id===cycle&&client===agentClient)landing("当前授权已失效，请重新配对。");}
 }
 async function workspaceMenu(focusSearch=false){
   const top=el("p","正在读取工作区…");

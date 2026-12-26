@@ -180,8 +180,31 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(confirm).to_be_disabled()
         await pc.locator("#workspace").check()
         await pc.locator("#pairScope").select_option("*")
-        await confirm.click()
-        await pc.get_by_text("完成",exact=True).click()
+        # Closing a pending confirmation and starting a second pairing must
+        # isolate the tickets, even when the first grant already succeeded.
+        granted,release=asyncio.Event(),asyncio.Event()
+        async def late_confirmation(route):
+            if route.request.post_data_json["op"]!="pair_confirm":return await route.continue_()
+            reply=await route.fetch()
+            granted.set()
+            await release.wait()
+            await route.fulfill(response=reply)
+        await pc.route("**/rpc",late_confirmation)
+        try:
+            async with pc.expect_response(lambda r:r.request.method=="POST" and r.request.post_data_json["op"]=="pair_confirm") as response:
+                await confirm.click()
+                await asyncio.wait_for(granted.wait(),5)
+                await expect(pc.locator("#workspace")).to_be_disabled()
+                await pc.locator("#close").click()
+                await pc.locator("#pair").click()
+                await expect(pc.locator("canvas")).to_be_visible()
+                release.set()
+            assert (await (await response.value).json())["ok"]
+            await expect(pc.locator("canvas")).to_be_visible()
+        finally:
+            release.set()
+            await pc.unroute("**/rpc",late_confirmation)
+        await pc.locator("#close").click()
         assert (await phone.call("pair_poll",token=token))["approved"]
         readonly = (await phone.call("library"))["items"]
         assert len(readonly)==2 and not any(row["can_fork"] for row in readonly)
@@ -1146,6 +1169,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator(f'#roster [data-session="{session}"]').click()
         await expect(pc.locator("#text")).to_have_value("仅保留为新任务草稿")
         assert checked_ids==[identifier] and not dispatched
+        await pc.unroute("**/rpc",lose_create)
         assert not errors, errors
         print("PASS UI02 UI03 UI04 UI05 UI06 UI07 UI08 UI09 UI10 UI11 UI12 UI13 UI14 UI15 UI16 UI17 UI18 UI19 UI20 UI21 UI22 UI23 UI24 UI25")
         await browser.close()

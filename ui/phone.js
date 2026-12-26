@@ -130,7 +130,7 @@ const phone=(()=>{
       SPEECH_UNAVAILABLE:"系统语音识别服务不可用，可使用内置中文离线识别。",
       NO_SPEECH:"没有听清。请检查系统麦克风总开关后再试。"
     });
-    $("disconnect").onclick=settings;
+    $("disconnect").onclick=()=>settings();
     $("mic").onclick=()=>record();
     $("finishVoice").onclick=finish;$("cancelVoice").onclick=cancel;
     $("welcomeSettings").hidden=false;$("welcomeSettings").onclick=updates;
@@ -304,7 +304,7 @@ const phone=(()=>{
     const b=button(text,"settingsItem",action);
     b.prepend(icon(symbol));return b;
   }
-  async function settings(){
+  async function settings(grant){
     // Forgetting a computer is local, even when the network is unavailable.
     const old=target,id=cycle,scope=el("p","正在读取权限…"),options=el("div");
     const active=()=>id===cycle&&target===old&&options.isConnected&&$("modal").open;
@@ -368,7 +368,7 @@ const phone=(()=>{
     }
     if(old.v===2)offerRoute(old);
     let data;
-    try{data=await (!catalog&&catalogRequest?.generation===cycle?catalogRequest.promise:readScope());}
+    try{data=grant||await (!catalog&&catalogRequest?.generation===cycle?catalogRequest.promise:readScope());}
     catch(e){if(active())scope.textContent=failure(e);}
     if(!active())return;
     if(data){

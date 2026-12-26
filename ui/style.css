@@ -43,7 +43,7 @@ body:not(.mobile) #modal.taskEditor{width:min(680px,94vw);padding:26px 30px 28px
 .mobile #modal:not(.navDrawer){max-height:calc(var(--visible-height,100dvh) - env(safe-area-inset-top,0px) - 12px);
   bottom:max(0px,100% - var(--visible-height,100dvh) - var(--visible-top,0px))}
 .mobile #modal.taskEditor #prompt{min-height:88px;height:clamp(96px,26dvh,220px)}
-.taskForm{min-width:0;border:0;margin:0;padding:0}
+.dialogFields{min-width:0;border:0;margin:0;padding:0}
 .taskOptions{background:var(--bg);padding:13px;border-radius:12px;margin-top:14px}
 summary{cursor:pointer;color:var(--accent);overflow-wrap:anywhere}
 .taskOptions select{max-width:65%;background:white;border:1px solid var(--line)}
