@@ -471,7 +471,10 @@ function questionFields(body,questions){
   for(const item of questions){
     const input=el("input");
     input.placeholder=item.optional?"可选":"输入回答";
-    if(item.array&&item.options?.length)input.type="hidden";
+    if(item.array&&item.options?.length){
+      input.type="hidden";
+      if(!item.optional)input.value="[]";
+    }
     input.setAttribute("aria-label",item.question);
     body.append(el("p",item.question));
     if(item.description)body.append(el("small",item.description));

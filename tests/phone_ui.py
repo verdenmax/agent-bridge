@@ -149,7 +149,14 @@ class Device:
         await page.get_by_text("设为默认电脑",exact=True).click()
         await expect(page.locator(".deviceRow").last).to_contain_text("默认电脑")
         await capture(page,"phone-computers")
-        await page.locator(".deviceSelect").first.click()
+        self.save_gate=asyncio.Event()
+        try:
+            await page.locator(".deviceSelect").first.click()
+            await page.locator("#close").click()
+            await expect(page.locator("#shell")).to_have_js_property("inert",True)
+        finally:
+            self.save_gate.set()
+        await expect(page.locator("#shell")).to_have_js_property("inert",False)
         await page.emulate_media(color_scheme="light")
         await expect(page.locator("#text")).to_have_value("留在第一台的草稿")
         await page.locator("#receipt").get_by_text("查询状态").click()

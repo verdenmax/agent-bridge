@@ -11,22 +11,34 @@ const computers=(()=>{
   function route({v,relay,to,rendezvous,fallback,service}){
     return {v,relay,to:{id:to.id,addrs:to.addrs},...(v===2?{rendezvous,fallback}:v===3?{service}:{})};
   }
+  function checkSwitch(){
+    if(busy.size||dispatching.size)throw Error("正在提交操作，收到回执后再切换电脑。");
+  }
   async function persist(entries,active,preferred,{paired=false}={}){
     const changed=active!==book.active,keepAlerts=!changed&&!paired;
-    if(saving||(!keepAlerts&&busy.size))throw Error("BUSY");
+    if(saving)throw Error("BUSY");
+    if(!keepAlerts)checkSwitch();
+    // The OS save is asynchronous. Closing its dialog must not re-enable
+    // dispatch against the outgoing computer while the route is changing.
+    const switching=changed&&!paired&&!!book.active;
+    if(switching)$("shell").inert=true;
     saving=true;
     try{
       const next={entries,active,preferred};
       if(entries.length)await native({action:"save",target:next,routeOnly:keepAlerts});
       else await native({action:"forget"});
-      if(changed&&!paired&&book.active){
+      if(switching){
+        leave();
         // Stop presenting the old host before cancelling its pending dials and watches.
         landing();$("welcome").hidden=true;
         await native({action:"disconnect"}).catch(()=>{});
       }
       book=next;
       $("savedDevices").hidden=!entries.length;
-    }finally{saving=false;}
+    }finally{
+      if(switching)$("shell").inert=false;
+      saving=false;
+    }
   }
   function leave(){
     if(target&&target.to.id===book.active&&!$("shell").hidden){
@@ -92,11 +104,7 @@ const computers=(()=>{
     if(saving)throw Error("BUSY");
     const id=idOf(entry);
     if(id===target?.to.id&&!$("shell").hidden){dismiss();return;}
-    const previous=book.active;
-    if(id!==previous){
-      leave();
-      await persist(book.entries,id,book.preferred);
-    }
+    if(id!==book.active)await persist(book.entries,id,book.preferred);
     open();
   }
   // A native save may finish after the user has opened an unrelated dialog.
@@ -156,7 +164,8 @@ const computers=(()=>{
       row.append(action,more);list.append(row);
     }
     const add=button("添加电脑","quiet addComputer",()=>{
-      if(busy.size||saving)throw Error("BUSY");
+      if(saving)throw Error("BUSY");
+      checkSwitch();
       leave();landing();
     });
     add.prepend(icon("plus"));

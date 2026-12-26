@@ -101,6 +101,8 @@
     typing.focus();typing.setSelectionRange(1,1);
     decisions([question]);
     if(document.activeElement!==typing||typing.selectionStart!==1)throw Error("reply interrupted by another decision");
+    decisions([{...question,request:"array",questions:[{...question.questions[0],array:true}]}]);
+    if(box.querySelector("input").value!=="[]")throw Error("initial array value");
     decisions([{...question,request:"optional",questions:[{...question.questions[0],optional:true,array:true}]}]);
     const option=box.querySelector(".choice"),answer=box.querySelector("input");
     option.click();

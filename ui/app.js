@@ -567,8 +567,10 @@ function showReceipt(out,r,onSettled){
   }));
 }
 // Keep the original command ID even when there is no live session yet.
+const dispatching=new Set();
 async function command(op,args,uncertain){
   const r={id:nonce(),op};
+  dispatching.add(r.id);
   try{
     const result=await rpc(op,{...args,id:r.id});
     if(!["dispatching","unknown"].includes(result.state))return result;
@@ -576,7 +578,7 @@ async function command(op,args,uncertain){
   }catch(e){
     if(errors[e.message]&&!["OFFLINE","DIRECT_FAILED"].includes(e.message))throw e;
     r.message=failure(e)+" · 请先核对";r.check=true;
-  }
+  }finally{dispatching.delete(r.id);}
   uncertain(r);
   return null;
 }
@@ -1322,6 +1324,7 @@ async function startPairing(machine){
 // Neither a device change nor a workspace replacement may inherit the
 // previous binding's drafts, prompts or unconfirmed command identities.
 function clearWorkspaceMemory(){
+  dispatching.clear();
   railFilter.depth=0;
   $("taskCheck").hidden=true;
   drafts.clear();deferredQuestions.clear();previews.clear();namesByThread.clear();
