@@ -183,6 +183,19 @@ impl Client {
             .cloned()
             .unwrap_or(Value::Null))
     }
+    async fn check_ready(&mut self, id: &str, thread: &Value) -> Result<()> {
+        ensure!(ready(thread), "BUSY");
+        if thread["status"]["type"] == "systemError" {
+            // A stale failure must not mask a new turn. Do not guess if the
+            // newest turn is missing or uses an unfamiliar protocol state.
+            match self.latest_turn(id).await?["status"].as_str() {
+                Some("completed" | "interrupted" | "failed") => (),
+                Some("inProgress") => bail!("BUSY"),
+                _ => bail!("CODEX_PREFLIGHT_FAILED"),
+            }
+        }
+        Ok(())
+    }
     async fn check_turn(&mut self, id: &str, expected: &str) -> Result<()> {
         let last = self.latest_turn(id).await?;
         ensure!(
@@ -284,7 +297,7 @@ pub(super) async fn attached(cfg: &Config, id: &str) -> Result<Option<Info>> {
 }
 // systemError reports the preceding turn's failure on a still-loaded
 // thread. Only known resting states may accept a new turn.
-fn ready(thread: &Value) -> bool {
+pub(super) fn ready(thread: &Value) -> bool {
     matches!(
         thread["status"]["type"].as_str(),
         Some("idle" | "systemError")
@@ -891,10 +904,9 @@ pub async fn run(
     {
         let (method, params) = control(&id, command, argument)?;
         let joined = c.join_loaded(cfg, &id).await?;
-        ensure!(
-            ready(&joined) || (command == "rename" && joined["status"]["type"] == "active"),
-            "BUSY"
-        );
+        if command != "rename" || joined["status"]["type"] != "active" {
+            c.check_ready(&id, &joined).await?;
+        }
         c.call(method, params).await?;
         return Ok(json!({"state":"accepted","detail":command}));
     }
@@ -908,7 +920,15 @@ pub async fn run(
     }
     op.message().context("UNSUPPORTED")?;
     let mut p = json!({"threadId":id,"clientUserMessageId":marker,"input":op.input()});
-    apply_permission(&mut p, op);
+    let mut preset = op.permission().map(Preset::new);
+    if let Some(profile) = preset.as_mut().filter(|p| p.needs_readiness()) {
+        let readiness = c
+            .preflight("windowsSandbox/readiness", Value::Null)
+            .await
+            .context("CODEX_PERMISSION_UNCONFIRMED")?;
+        profile.check_windows(&readiness)?;
+    }
+    apply_permission(&mut p, op.reviewer(), preset.as_ref());
     let method = match op {
         Op::Send { model, effort, .. } => {
             if let Some(m) = model {
@@ -936,12 +956,7 @@ pub async fn run(
     let joined = c.join_loaded(cfg, &id).await?;
     match op {
         Op::Steer { turn, .. } => c.check_turn(&id, turn).await?,
-        _ => {
-            ensure!(ready(&joined), "BUSY");
-            if joined["status"]["type"] == "systemError" {
-                ensure!(c.latest_turn(&id).await?["status"] != "inProgress", "BUSY");
-            }
-        }
+        _ => c.check_ready(&id, &joined).await?,
     }
     let r = c.call(method, p).await?;
     let turn = r
@@ -999,14 +1014,18 @@ pub(super) fn model_options(items: Vec<Value>) -> Vec<Value> {
 
 // A legacy reviewer request must never change sandbox policy. Explicit presets
 // are authorized separately by the owner and apply only to a new turn.
-pub(crate) fn apply_permission(params: &mut Value, op: &Op) {
-    if let Some(who) = op.reviewer() {
+pub(crate) fn apply_permission(
+    params: &mut Value,
+    reviewer: Option<&str>,
+    preset: Option<&Preset>,
+) {
+    if let Some(who) = reviewer {
         params["approvalsReviewer"] = json!(who);
     }
-    if let Some(preset) = op.permission().map(Preset::new) {
+    if let Some(preset) = preset {
         params["approvalPolicy"] = json!(preset.approval);
         params["sandboxPolicy"] = json!({"type":preset.policy});
-        if preset.policy == "workspaceWrite" {
+        if preset.policy != "dangerFullAccess" {
             params["sandboxPolicy"]["networkAccess"] = json!(false);
         }
     }
@@ -1014,7 +1033,7 @@ pub(crate) fn apply_permission(params: &mut Value, op: &Op) {
 
 // Thread startup and turn/start use different wire spellings. A managed
 // process starts anew each turn, so pass only the current, authorized choice.
-pub(super) struct Preset {
+pub(crate) struct Preset {
     mode: &'static str,
     policy: &'static str,
     approval: &'static str,
@@ -1035,12 +1054,34 @@ impl Preset {
             }
         }
     }
+    pub fn needs_readiness(&self) -> bool {
+        cfg!(windows) && self.policy == "workspaceWrite"
+    }
+    // Resolve once before opening the thread or starting a turn. Never
+    // request workspace write again after Windows has limited it to read-only.
+    pub fn check_windows(&mut self, readiness: &Value) -> Result<()> {
+        ensure!(
+            self.policy == "workspaceWrite",
+            "CODEX_PERMISSION_UNCONFIRMED"
+        );
+        match readiness["status"].as_str() {
+            Some("ready") => (),
+            Some("notConfigured" | "updateRequired") => {
+                self.mode = "read-only";
+                self.policy = "readOnly";
+            }
+            _ => bail!("CODEX_PERMISSION_UNCONFIRMED"),
+        }
+        Ok(())
+    }
     pub fn open(&self, params: &mut Value) {
         params["sandbox"] = json!(self.mode);
         params["approvalPolicy"] = json!(self.approval);
     }
     pub fn confirmed(&self, result: &Value) -> bool {
-        result["sandbox"]["type"] == self.policy && result["approvalPolicy"] == self.approval
+        result["sandbox"]["type"] == self.policy
+            && result["approvalPolicy"] == self.approval
+            && (self.policy == "dangerFullAccess" || result["sandbox"]["networkAccess"] != true)
     }
 }
 pub(super) fn settings(v: &Value) -> EngineSettings {

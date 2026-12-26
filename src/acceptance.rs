@@ -716,10 +716,34 @@ async fn persistent_device_requires_explicit_opt_in_and_can_be_revoked() {
         let request=decode(json!({"op":"send","session":"codex-s","text":"test","id":"profile","permission":profile})).unwrap();
         request.validate().unwrap();
         let mut params = json!({});
-        crate::engine::codex::apply_permission(&mut params, &request);
+        use crate::engine::codex::{Preset, apply_permission};
+        let mut preset = Preset::new(request.permission().unwrap());
+        apply_permission(&mut params, request.reviewer(), Some(&preset));
         assert_eq!(params["sandboxPolicy"]["type"], sandbox);
         assert_eq!(params["approvalPolicy"], policy);
         assert_eq!(params["approvalsReviewer"], reviewer);
+        if profile != "full_access" {
+            for status in ["ready", "notConfigured", "updateRequired"] {
+                let mut p = Preset::new(profile);
+                p.check_windows(&json!({"status":status})).unwrap();
+                let mut open = json!({});
+                p.open(&mut open);
+                apply_permission(&mut params, request.reviewer(), Some(&p));
+                let (mode, policy) = if status == "ready" {
+                    ("workspace-write", "workspaceWrite")
+                } else {
+                    ("read-only", "readOnly")
+                };
+                assert_eq!(open["sandbox"], mode);
+                assert_eq!(
+                    params["sandboxPolicy"],
+                    json!({"type":policy,"networkAccess":false})
+                );
+                assert_eq!(params["approvalPolicy"], "on-request");
+                assert_eq!(params["approvalsReviewer"], reviewer);
+            }
+            assert!(preset.check_windows(&json!({"status":"unknown"})).is_err());
+        }
     }
     assert!(
         store

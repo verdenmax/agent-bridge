@@ -42,19 +42,22 @@ MARKERS = re.compile(r"PCFIRST|STEERPHONE|FROMPHONE|FROMQUEUE|PCAGAIN|STALEINPUT
 
 
 class MockModel:
-    """在第一轮和第二轮各暂停一次，让测试能精确控制追加消息的时机。"""
+    """Default to text. Each scenario arms only the interactions it will handle."""
 
     def __init__(self):
         self.inputs = []
         self.models = []
         self.media = {}
-        self.ask_at = {5,7,10}
+        self.ask_at = set()
+        self.approval_once = False
         self.async_at = None
         self.fail_once = False
-        self.chunks={n:asyncio.Event() for n in (17,18)}
+        self.chunks = {}
         self.tool_result = []
-        self.started = {i: asyncio.Event() for i in (1, 3, 14)}
-        self.release = {i: asyncio.Event() for i in (1, 3, 14)}
+        self.started, self.release = {}, {}
+
+    def pause(self, n):
+        self.started[n], self.release[n] = asyncio.Event(), asyncio.Event()
 
     async def respond(self, request):
         data = await request.json()
@@ -71,7 +74,7 @@ class MockModel:
         self.models.append(data.get("model"))
         self.inputs.append(MARKERS.findall(json.dumps(data.get("input"))))
         n = len(self.inputs)
-        if n in (17,18):
+        if n in self.chunks:
             blocks=[p for item in data["input"] if item.get("role")=="user" for p in item.get("content",[]) if isinstance(p,dict)]
             self.media[n]=(any(p.get("type")=="input_image" and p.get("image_url","").startswith("data:image/") for p in blocks),
                            any("FILE_SENTINEL" in p.get("text","") for p in blocks))
@@ -103,7 +106,8 @@ class MockModel:
             msg={"type":"function_call","id":"fc_test","call_id":"call_followup","name":"request_user_input_async",
                  "arguments":json.dumps({"questions":[{"title":"Choose a scope?","options":["Project","Home","Account"]}]}),
                  "status":"completed"}
-        if n == 12:
+        if self.approval_once:
+            self.approval_once = False
             assert any(t.get("name")=="exec_command" for t in data["tools"])
             msg={"type":"function_call","id":"fc_test","call_id":"call_permission","name":"exec_command",
                  "arguments":json.dumps({"cmd":"echo BRIDGE_TEST","sandbox_permissions":"require_escalated",
@@ -222,7 +226,7 @@ async def branch_while_active(b, model, session, remote):
     # Check both handles through the same contract. The model holds the parent
     # open until the child has actually responded through its own native thread.
     n = len(model.inputs) + 1
-    model.started[n], model.release[n] = asyncio.Event(), asyncio.Event()
+    model.pause(n)
     async def row():
         return next(r for r in await remote("list") if r["session"] == session)
     available = (await remote("models",session))["models"]
@@ -264,6 +268,10 @@ async def exercise(env, model, project, master, screen, tui):
     if INTERRUPT:
         await interrupt_original(env, model, project, master, screen, tui)
         return
+    model.pause(3)
+    model.pause(14)
+    model.ask_at = {5, 7, 10}
+    model.chunks = {n:asyncio.Event() for n in (17, 18)}
     async with Bridge(env, project.parent, project.parent / "state") as b:
         key = await b.find("codex")
         original_cli=next(r for r in await b.call("list") if r["session"]==key)
@@ -373,6 +381,7 @@ async def exercise(env, model, project, master, screen, tui):
         await b.until(key,lambda v:not v.get("pending"))
         late=await remote("resolve",key,q["request"],"answer","--answer","Other","--id","late")
         assert late["detail"]=="STALE_REQUEST",late
+        model.approval_once = True
         await asyncio.sleep(.4)
         os.write(master,b"PCAGAIN")
         await asyncio.sleep(.35)
@@ -543,19 +552,19 @@ async def recover_turn(b,model,key,remote):
     assert len(model.inputs)==n and model.inputs[-1][-1]=="PCAGAIN"
 
 
-async def permission_roundtrip(b,model,peer,remote,sessions):
+async def permission_roundtrip(b,model,peer,remote,sessions,*,workspace="workspaceWrite"):
     # Read native settings after an actual turn, never infer success from the receipt.
     await b.call("grant",peer,"--machine","--write","--decide")
     async def denied():
-        await remote("send",sessions[0],"unsent","--permission","full_access","--id","no-sandbox",error="DENIED")
+        await remote("send",sessions[0],"unsent","--permission","full_access","--id","no-sandbox-"+workspace,error="DENIED")
     await denied()
     await b.call("scope",peer,"--workspace","--decide","--sandbox")
     for i,key in enumerate(sessions):
         assert "permission" in next(r["actions"] for r in await remote("list") if r["session"]==key)
-        for mode,sandbox,approval in [("full_access","dangerFullAccess","never"),("user","workspaceWrite","on-request")]:
+        for mode,sandbox,approval in [("full_access","dangerFullAccess","never"),("user",workspace,"on-request")]:
             await remote("stream",key)
             n=len(model.inputs)+1
-            sent=await remote("send",key,"FROMPHONE","--permission",mode,"--id",f"preset-{i}-{mode}")
+            sent=await remote("send",key,"FROMPHONE","--permission",mode,"--id",f"preset-{workspace}-{i}-{mode}")
             assert sent["state"] in ("submitted","accepted"),sent
             history=await b.until(key,lambda v:not v["active_turn"] and f"MOCKREPLY{n}" in str(v))
             frame=await remote("stream",key)
@@ -743,6 +752,7 @@ async def experiment(root, exercise):
         return process
 
     model = MockModel()
+    model.pause(1)
     app = web.Application()
     app.router.add_post("/v1/responses", model.respond)
     runner = web.AppRunner(app)

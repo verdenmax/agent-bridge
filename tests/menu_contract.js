@@ -79,6 +79,9 @@
       if($("policy").title!=="完全访问")throw Error("missing full access");
       liveOptions({sandbox:"workspaceWrite",approval_policy:"on-request",reviewer:"user"});
       if($("policy").title!=="由我审批")throw Error("stale full access");
+      liveOptions({sandbox:"readOnly",approval_policy:"on-request",reviewer:"user"});
+      if(!$("policy").title.includes("只读沙箱")||field.disabled||$("send").disabled)
+        throw Error("read-only sandbox is a writable conversation");
       watchError="session unavailable";controls();
       if(!online||!$("send").disabled)throw Error("engine failure affected device");
     }finally{
