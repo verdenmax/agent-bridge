@@ -207,6 +207,21 @@ function status(label,cls=""){
   $("live").hidden=!label;$("live").textContent=label;$("live").className="status "+cls;
 }
 let sidebar,drawer;
+// The owner has one set of filters whether the list is docked or in a drawer.
+const railFilter={query:"",project:"",sort:"recent"};
+const compactWindow=matchMedia("(max-width: 760px)");
+function mountSidebar(){
+  if(mobile)return;
+  sidebar=compactWindow.matches?null:historyPanel($("filter"),railFilter);
+  $("recent").replaceChildren(...(sidebar?[sidebar.root]:[]));
+  $("roster").replaceChildren();
+  if(sidebar){renderList();sidebar.load();}
+}
+compactWindow.addEventListener("change",()=>{
+  if(mobile||$("shell").hidden)return;
+  if(drawer)dismiss();
+  mountSidebar();controls();
+});
 function nearEnd(){const s=$("scroll");return s.scrollHeight-s.scrollTop-s.clientHeight<85;}
 function end(){$("scroll").scrollTop=$("scroll").scrollHeight;$("latest").hidden=true;}
 $("latest").onclick=end;
@@ -367,7 +382,15 @@ function controls(){
   $("draftError").hidden=true;
   if(!current)$("writerNotice").hidden=true;
   $("showSessions").hidden=!!current||(!mobile&&innerWidth>760)||!catalog?.workspace;
-  if(!current){status(online?"":"离线",online?"":"off");return;}
+  if(!current){
+    const ended=mobile&&catalog&&!catalog.workspace;
+    const readOnly=catalog&&!catalog.write;
+    $("emptyTitle").textContent=ended?"会话已结束":readOnly?"查看对话":"继续对话，或开始新任务";
+    $("emptyBody").textContent=ended?"回到电脑重新选择一个会话，生成新的配对码。":
+      readOnly?"从任务菜单选择对话，当前设备仅可查看。":
+      mobile||!sidebar?"从左上角选择任务，或新建一个任务。":"从会话列表选择历史记录，发送下一条消息时会自动连接原任务。";
+    status(online?"":"离线",online?"":"off");return;
+  }
   const active=!!snapshot?.active_turn;
   const issue=history?resumeIssue(current,snapshot):writerBusy(current,snapshot)?errors.WRITER_BUSY:desktopBusy(current)?"Codex 正在执行，请在任务列表查看本轮进度。":"";
   const occupied=!!snapshot&&issue===errors.WRITER_BUSY;
@@ -539,8 +562,6 @@ function select(row,initialText=""){
   syncOutgoing();
   $("footer").hidden=$("scroll").hidden=!row;
   $("empty").hidden=!!row;
-  $("emptyTitle").textContent=mobile&&!catalog?.workspace?"会话已结束":"继续对话，或开始新任务";
-  $("emptyBody").textContent=mobile&&!catalog?.workspace?"回到电脑重新选择一个会话，生成新的配对码。":"从会话列表选择历史记录，发送下一条消息时会自动连接原任务。";
   banner("");header();renderList();controls();subagents();quota.sync();
   if(row&&row.state!=="history"){
     // The new-task form just read the available models. Starting a second
@@ -664,8 +685,7 @@ async function refresh(){
 
 $("new").onclick=$("create").onclick=()=>taskDialog();
 
-$("showSessions").onclick=workspaceMenu;
-$("switcher").onclick=workspaceMenu;
+$("showSessions").onclick=$("switcher").onclick=()=>workspaceMenu();
 $("commands").onclick=()=>commandMenu();
 $("model").onchange=()=>{
   efforts($("effort"),modelOptions,$("model").value);controls();
@@ -678,7 +698,10 @@ $("text").onkeydown=e=>{
   if(!mobile&&e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();$("send").click();}
 };
 document.onkeydown=e=>{
-  if(!mobile&&!$("choicePanel").open&&e.key==="/"&&!$("modal").open&&!/TEXTAREA|INPUT/.test(e.target.tagName)){e.preventDefault();$("filter").focus();}
+  if(!mobile&&!$("choicePanel").open&&e.key==="/"&&!$("modal").open&&!/TEXTAREA|INPUT/.test(e.target.tagName)){
+    e.preventDefault();
+    if(sidebar)$("filter").focus();else workspaceMenu(true);
+  }
 };
 // Drafts keep local File handles only while this session is selected. Upload on send.
 let selected=[], pickerVersion=0;
@@ -1065,7 +1088,7 @@ async function engineSettings(){
   try{await inspect();}catch(e){if(active())list.textContent=failure(e);}
 }
 const resetLayout=mobile?null:layout();
-$("settings").onclick=()=>{
+function desktopSettings(){
   const defaults=button("新任务默认设置","settingsItem",()=>taskDialog(true));defaults.id="defaults";
   const computer=button("全局配对手机","settingsItem",()=>startPairing(true));
   computer.id="pairComputer";computer.disabled=$("pair").disabled;computer.title=$("pair").disabled?$("pair").title:"所有项目与历史，默认只读";
@@ -1078,7 +1101,9 @@ $("settings").onclick=()=>{
   const checks=button("引擎检测","settingsItem",engineSettings);
   checks.prepend(icon("code"));checks.id="engineCheck";
   modal("设置",defaults,...(about?.windows?[checks]:[]),computer,devicesButton,...(["off","relay"].includes(about?.network)?[]:[service]),refreshButton,...(innerWidth>760?[reset]:[]),el("p","连接方式 · "+networkMode));
-};
+}
+$("settings").onclick=desktopSettings;
+if(!mobile)$("disconnect").onclick=desktopSettings;
 function confirmDevice(q,peer,code){
   const write=el("input"),interrupt=el("input"),workspace=check("workspace",q.machine),files=fileGrant(workspace),decide=check("decide");decide.disabled=true;
   write.type=interrupt.type="checkbox";interrupt.disabled=true;
@@ -1117,7 +1142,7 @@ function confirmDevice(q,peer,code){
 $("pair").onclick=()=>startPairing(false);
 async function startPairing(machine){
   const session=!machine&&current&&!["offline","history"].includes(current.state)?current.session:undefined;
-  const project=current?.project||$("sideProject")?.value||catalog?.project;
+  const project=current?.project||railFilter.project||catalog?.project;
   const label=machine?"整台电脑 · 所有项目与历史":session?"当前任务 · "+taskTitle(current):"扫码后在电脑上选择授权范围";
   const loading=el("p","正在生成一次性二维码…");
   modal("配对手机",loading);
@@ -1176,10 +1201,8 @@ window.bridgeNotice=async()=>{
 };
 function enter(){
   $("welcome").hidden=true;$("shell").hidden=false;
-  $("create").hidden=mobile;$("disconnect").hidden=!mobile;$("pair").hidden=mobile;
-  if(!mobile){
-    sidebar=historyPanel($("filter"));$("recent").replaceChildren(sidebar.root);sidebar.load();
-  }
+  $("create").hidden=mobile;$("disconnect").hidden=false;$("pair").hidden=mobile;
+  mountSidebar();
   refresh();loadCatalog().catch(()=>{});window.bridgeNotice();
 }
 async function connect(raw){
@@ -1298,7 +1321,6 @@ async function readCatalog(){
   if(revision!==defaultsRevision&&catalog?.defaults&&data.workspace)data.defaults=catalog.defaults;
   catalogAt=performance.now();
   applyScope(data,true);subagents();
-  if(mobile&&!current&&data.workspace){$("emptyTitle").textContent="继续对话";$("emptyBody").textContent="从左上角选择任务，或新建一个任务。";}
   return data;
 }
 function check(id, enabled=false){
@@ -1340,8 +1362,8 @@ function efforts(select,options,model,preferred=""){
 function knownProjects(data,preferred){
   return [...new Set([preferred,...(data?.projects||[]),...roster.map(r=>r.project),data?.project].filter(Boolean))];
 }
-function projectField(data){
-  const paths=knownProjects(data,$("sideProject")?.value||current?.project||data.project);
+function projectField(data,preferred){
+  const paths=knownProjects(data,data.machine&&preferred||data.project);
   const control=el("select");control.id="taskProject";
   paths.forEach(path=>control.add(new Option(path,path)));
   const other=el("input");other.placeholder="输入电脑上的绝对路径";other.id="projectPath";other.hidden=true;
@@ -1352,6 +1374,7 @@ function projectField(data){
   return {nodes:[node,other],value:()=>control.value||other.value.trim()};
 }
 async function taskDialog(settings=false,initialText=""){
+  const projectHint=(drawer?.panel?.project()??railFilter.project)||current?.project;
   const top=el("p"),projectSlot=el("div"),settingsSlot=el("div"),prompt=el("textarea");
   const form=el("fieldset",null,"taskForm");
   prompt.value=initialText;
@@ -1370,7 +1393,7 @@ async function taskDialog(settings=false,initialText=""){
     const data=await taskCatalog();
     if(!open())return;
     if(!data.workspace||!data.write)throw Error("DENIED");
-    const options={...data.harnesses},defaults=data.defaults,project=projectField(data);
+    const options={...data.harnesses},defaults=data.defaults,project=projectField(data,projectHint);
     const h=el("select"),m=el("select"),e=el("select"),section=el("details",null,"taskOptions"),title=el("summary");
     h.id="harness";m.id="taskModel";e.id="taskEffort";section.open=settings;
     for(const key of Object.keys(names))if(options[key])h.add(new Option(names[key],key));
@@ -1511,10 +1534,10 @@ async function recheckGrant(){
   try{await readScope();}
   catch{if(id===cycle)landing("当前授权已失效，请重新配对。");}
 }
-async function workspaceMenu(){
+async function workspaceMenu(focusSearch=false){
   const top=el("p","正在读取工作区…");
   modal(mobile?computers.title():"会话与历史",top);
-  if(mobile){$("modal").classList.add("navDrawer");quota.sync();}
+  $("modal").classList.add("navDrawer");quota.sync();
   try{
     const data=await readScope();
     if(!top.isConnected||!$("modal").open)return;
@@ -1526,15 +1549,19 @@ async function workspaceMenu(){
 
 
     }else top.textContent="仅限已配对的任务。需要更多项目时请在电脑端重新配对。";
-    const count=el("p"),list=el("div",null,"liveTasks"),panel=data.workspace?historyPanel():null;
+    const count=el("p"),list=el("div",null,"liveTasks"),panel=data.workspace?historyPanel(null,mobile?null:railFilter):null;
     $("dialogBody").replaceChildren(top,...buttons,count,list);
     drawer={count,list,panel};
     renderList();
-    if(panel){$("dialogBody").append(panel.root);await panel.load();}
+    if(panel){
+      $("dialogBody").append(panel.root);
+      if(focusSearch)panel.root.querySelector("input").focus();
+      await panel.load();
+    }
   }catch(err){top.textContent=failure(err);}
 }
 // One account index for the desktop rail and the phone drawer. Server sorts before pagination.
-function historyPanel(search){
+function historyPanel(search,filtersState){
   const compact=!!search, root=el("section",null,"historyPanel"),filters=el("div",null,"historyFilters");
   const q=search||el("input"),project=el("select"),sort=el("select"),list=el("div",null,"results");
   const count=el("span","…"),caption=el("div","历史会话","caption");
@@ -1547,6 +1574,11 @@ function historyPanel(search){
   project.setAttribute("aria-label","按项目筛选");sort.setAttribute("aria-label","会话排序");
   project.add(new Option("所有项目",""));
   for(const [value,name] of [["recent","最近更新"],["oldest","最早更新"],["title","标题"],["project","项目"]])sort.add(new Option(name,value));
+  if(filtersState){
+    q.value=filtersState.query;
+    if(filtersState.project)project.add(new Option(filtersState.project,filtersState.project,true,true));
+    sort.value=filtersState.sort;
+  }
   filters.append(project,sort);root.append(caption,filters,list);
   let seq=0,timer,rows=[],next=null,activeRows=[],total=0,loading=false,loadError="";
   const atTop=()=>compact||drawer?.panel?.root===root;
@@ -1643,6 +1675,7 @@ function historyPanel(search){
     loading=false;drawRows();if(atTop())renderList();
   }
   function reset(debounce){
+    if(filtersState)Object.assign(filtersState,{query:q.value,project:project.value,sort:sort.value});
     ++seq;clearTimeout(timer);
     rows=[];next=null;loading=true;loadError="";count.textContent="…";
     if(atTop())renderList();
@@ -1663,7 +1696,7 @@ function historyPanel(search){
     }
     if(redraw||activeRows.length){drawRows();renderList();}
   }
-  return {root,load,highlight,redraw:drawRows,activity,observed,matches,pins};
+  return {root,load,highlight,redraw:drawRows,activity,observed,matches,pins,project:()=>project.value};
 }
 // Observe a selected Desktop log without attaching to its engine. A metadata
 // cursor avoids downloading the visible window until the source changes.

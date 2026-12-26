@@ -741,6 +741,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#send").click()
         await app.get_by_text("Read project",exact=True).wait_for()
         await capture(app,"decision")
+        await pc.set_viewport_size({"width":667,"height":375})
+        await expect(pc.locator("#decisions")).to_be_visible()
+        for selector in ("#scroll","#decisions","#text","#stop"):
+            await expect(pc.locator(selector)).to_be_in_viewport(ratio=1)
+        await pc.set_viewport_size({"width":1250,"height":820})
         # A lost desktop approval cannot be retried as a fresh command. The
         # still-pending request is answered once over the real phone transport.
         decisions=[]
@@ -1099,6 +1104,20 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(pc.locator(".toast").last).to_contain_text(label)
         await expect(links.last).to_have_class(re.compile("selected"))
         await expect(links).to_have_count(63)
+        # At the breakpoint there is one task list, with the same filters.
+        await pc.set_viewport_size({"width":720,"height":390})
+        await expect(pc.locator("aside")).to_be_hidden()
+        await pc.locator("#switcher").click()
+        await expect(pc.get_by_role("searchbox")).to_have_value("分页任务")
+        await expect(pc.locator("#historyOrder")).to_have_value("title")
+        await expect(pc.locator("#modal #disconnect")).to_be_visible()
+        await expect(pc.locator("#modal .quotaRing")).to_be_visible()
+        await pc.locator("#projectFilter").select_option("/example/second")
+        await pc.locator("#dialogBody").get_by_text("新建任务",exact=True).click()
+        await expect(pc.locator("#taskProject")).to_have_value("/example/second")
+        await pc.locator("#close").click()
+        await pc.set_viewport_size({"width":1250,"height":820})
+        await expect(pc.locator("#sideProject")).to_have_value("/example/second")
         assert not errors, errors
         print("PASS UI02 UI03 UI04 UI05 UI06 UI07 UI08 UI09 UI10 UI11 UI12 UI13 UI14 UI15 UI16 UI17 UI18 UI19 UI20 UI21 UI22 UI23 UI24 UI25")
         await browser.close()
