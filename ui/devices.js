@@ -30,9 +30,24 @@ const computers=(()=>{
   }
   function leave(){
     if(target&&target.to.id===book.active&&!$("shell").hidden){
-      if(current)drafts.set(current.session,$("text").value);
-      scratch.set(book.active,{drafts:new Map(drafts),attempts:new Map(attempts)});
+      const text=new Map(drafts);
+      if(current)text.set(current.session,firstDraft||$("text").value);
+      scratch.set(book.active,{drafts:text,attempts:new Map(attempts),pending:[...unconfirmed]});
     }
+  }
+  function restore(previous){
+    for(const [k,v] of previous.drafts)drafts.set(k,v);
+    // Preserve aliases between the latest send and the receipt list, but never
+    // reconnect a callback from a former binding to the current one.
+    const copies=new Map();
+    function copy(r){
+      if(!copies.has(r))copies.set(r,{...r,generation:cycle,checking:false,
+        outgoing:r.outgoing&&{...r.outgoing}});
+      return copies.get(r);
+    }
+    for(const [k,v] of previous.attempts)attempts.set(k,copy(v));
+    for(const r of previous.pending)if(r.check)unconfirmed.add(copy(r));
+    updateTaskChecks();
   }
   function open(){
     landing();
@@ -42,8 +57,7 @@ const computers=(()=>{
     bindDevice({...entry.target});
     const previous=scratch.get(book.active);
     if(previous){
-      for(const [k,v] of previous.drafts)drafts.set(k,v);
-      for(const [k,v] of previous.attempts)attempts.set(k,v);
+      restore(previous);
       scratch.delete(book.active);
     }
     enter();

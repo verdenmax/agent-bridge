@@ -11,9 +11,18 @@ class Device:
         self.speech_error = None
         self.fail_download = False
         self.save_gate = None
+        self.lost_send = None
 
     async def local(self, req):
         action = req["action"]
+        body=req.get("body",{})
+        if body.get("op")=="send" and self.lost_send=="armed":
+            self.lost_send=body["id"]
+            return {"ok":False,"error":"OFFLINE"}
+        if body.get("op")=="status" and self.lost_send:
+            assert body["id"]==self.lost_send
+            self.lost_send=None
+            return {"ok":True,"data":{"state":"rejected","detail":"BUSY"}}
         if action=="save" and self.save_gate:
             await self.save_gate.wait()
         if action == "appInfo":
@@ -85,6 +94,10 @@ class Device:
     async def computers(self, other, invitation, store, capture):
         page=self.page
         first=store["target"]["to"]["id"]
+        self.lost_send="armed"
+        await page.locator("#text").fill("第一台的待核对消息")
+        await page.locator("#send").click()
+        await expect(page.locator("#receipt")).to_contain_text("查询状态")
         await page.locator("#text").fill("留在第一台的草稿")
         await page.evaluate("window.prior=agentClient.session(current.session)")
         await page.locator("#switcher").click()
@@ -108,6 +121,8 @@ class Device:
         assert len(store["target"]["entries"])==2 and "token" not in str(store["target"])
         await expect(page.locator("#text")).to_have_value("")
         await expect(page.locator("#messages")).to_be_empty()
+        await expect(page.locator("#receipt")).to_be_empty()
+        await expect(page.locator("#outgoing")).to_be_hidden()
         await self.device_menu()
         await page.locator(".deviceEdit").last.click()
         await page.emulate_media(color_scheme="dark")
@@ -132,6 +147,10 @@ class Device:
         await capture(page,"phone-computers")
         await page.locator(".deviceSelect").first.click()
         await page.emulate_media(color_scheme="light")
+        await expect(page.locator("#text")).to_have_value("留在第一台的草稿")
+        await page.locator("#receipt").get_by_text("查询状态").click()
+        await expect(page.locator("#outgoing")).to_be_hidden()
+        await expect(page.locator("#receipt")).to_contain_text("查看未发送的消息")
         await expect(page.locator("#text")).to_have_value("留在第一台的草稿")
         assert await page.evaluate("""async()=>{
             try{await prior.call("history")}catch(e){return e.message==="STALE_BINDING"}
