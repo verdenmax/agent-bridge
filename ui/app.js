@@ -2097,7 +2097,7 @@ function questionFields(body,questions){
   }
   return answers;
 }
-function followupCard(q,thread,pinned=false){
+function followupCard(q,thread){
   const body=el("section",null,"decision replyCard");
   body.dataset.request=json([thread.session,q.id]);
   body.append(el("b","回复提问"));
@@ -2109,7 +2109,7 @@ function followupCard(q,thread,pinned=false){
     if(deferredQuestions.size>64)deferredQuestions.delete(deferredQuestions.values().next().value);
     draw(snapshot);
   };
-  if(pinned)bar.append(button("稍后回复","quiet",defer));
+  bar.append(button("稍后回复","quiet deferReply",defer));
   bar.append(button("填入回复","primary",()=>{
     if(!body.isConnected||thread.session!==current?.session)return;
     const box=$("text");
@@ -2119,7 +2119,7 @@ function followupCard(q,thread,pinned=false){
     const draft=[box.value,...chunks].filter(Boolean).join("\n");
     if(!fitsMessage(draft)){status.textContent="草稿过长，请先精简。";return;}
     box.value=draft;
-    if(pinned)defer();
+    if(body.parentElement===$("decisions"))defer();
     resize();box.focus();
   }));
   body.append(status,bar);
@@ -2136,22 +2136,26 @@ function syncReply(r){
   for(const field of card.querySelectorAll("button.choice,input,.row button"))field.disabled=!editable;
   showReceipt(card.querySelector(".replyStatus"),r);
 }
-function decisions(items,followup,waiting){
+function decisions(items,followup,waiting,replies){
   const notice=!items.length&&waiting&&({question:"回答问题",approval:"审批",both:"审批和回答问题"})[waiting];
   const subscribe=notice&&has("observe");
   const panel=$("decisions"),key=json([current?.session,items.map(q=>q.request),followup?.id,notice,subscribe]);
   if(key===decisionKey)return;
   const existing=new Map(Array.from(panel.children,node=>[node.dataset.request,node]));
-  decisionKey=key;panel.hidden=!items.length&&!followup&&!notice;panel.replaceChildren();
+  const rows=[];
+  decisionKey=key;panel.hidden=!items.length&&!followup&&!notice;
   if(notice){
     const body=el("section",null,"decision terminalWait");
     body.append(el("b","原终端正在等待"+notice),el("p","当前连接没有收到可回答的请求。请在原终端处理。"));
     if(subscribe)body.append(button("接收审批与提问","border",()=>commandMenu("observe")));
-    panel.append(body);
+    rows.push(body);
   }
-  if(followup)panel.append(existing.get(json([current.session,followup.id]))||followupCard(followup,current,true));
+  if(followup){
+    const id=json([current.session,followup.id]);
+    rows.push(existing.get(id)||replies?.get(id)||followupCard(followup,current));
+  }
   for(const q of items){
-    if(existing.has(q.request)){panel.append(existing.get(q.request));continue;}
+    if(existing.has(q.request)){rows.push(existing.get(q.request));continue;}
     const session=current.session,body=el("section",null,"decision");
     body.dataset.request=q.request;
     body.append(el("b",q.title));
@@ -2201,10 +2205,10 @@ function decisions(items,followup,waiting){
       b.onclick=()=>reply(action);
       bar.append(b);
     }
-    body.append(bar,alert);panel.append(body);
-    const prior=pending();
-    if(prior)syncReply(prior);
+    body.append(bar,alert);rows.push(body);
   }
+  updateRows(panel,rows);
+  for(const r of unconfirmed)if(r.request)syncReply(r);
 }
 function flash(text){
   const tip=el("div",text,"toast");tip.setAttribute("role","status");document.body.append(tip);setTimeout(()=>tip.remove(),1400);

@@ -114,12 +114,15 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 if(!choose?.getBoundingClientRect().width||$("messages").textContent.includes("Choose"))
                   throw Error("invisible or duplicated choice");
                 $("text").value="original";choose.click();
+                draw({...snapshot,pending:[{kind:"approval",request:"check-1",title:"Read file"}]});
+                if($("messages").querySelector(".replyCard input")?.value!=="Second")throw Error("answer lost during approval");
                 draw({...snapshot,events:[event,{kind:"text",role:"assistant",text:"more"}]});
                 if(box.querySelector("input").value!=="Second")throw Error("lost draft");
                 box.querySelector(".primary").click();
                 if(!box.hidden||!$("text").value.startsWith("original")||!$("text").value.endsWith("Second"))
                   throw Error("wrong reply channel");
                 current.state="history";snapshot.active_turn=null;draw(snapshot);
+                if($("messages").querySelector(".replyCard input")?.value!=="Second")throw Error("lost deferred reply");
                 if($("messages").querySelectorAll(".replyCard .choice").length!==3||!box.hidden)throw Error("history choices");
                 draw({events:[{kind:"text",role:"assistant",text:"Choose - First - Second"}]});
                 if($("messages").querySelector(".replyCard")||!box.hidden)throw Error("forged controls");
@@ -1127,13 +1130,21 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         older=pc.locator("#previous .msg")
         await expect(older).to_have_count(0)
         await expect(pc.locator("#earlier")).to_be_attached()
+        reading=pc.get_by_text("History line 165",exact=True)
+        await reading.evaluate("line=>line.scrollIntoView({block:'center'})")
+        y=(await reading.bounding_box())["y"]
+        with active_file.open("a") as f:
+            f.write(event("response_item",type="message",role="assistant",content=[{"text":"History line 216"}]))
+        await pc.evaluate("refreshDesktop()")
+        await expect(pc.locator("#messages .bubble").last).to_have_text("History line 216")
+        assert abs((await reading.bounding_box())["y"]-y)<2
         await pc.locator("#scroll").evaluate("s=>s.scrollTop=40")
         await expect(older).to_have_count(96)
         assert await pc.locator("#scroll").evaluate("s=>s.scrollTop>1000")
         await pc.locator("#scroll").evaluate("s=>s.scrollTop=0")
         await expect(pc.locator("#earlier")).to_be_hidden()
-        await expect(pc.locator("#scroll .msg[aria-label='Codex']")).to_have_count(216)
-        assert await pc.locator("#scroll .bubble").all_text_contents()==[f"History line {i}" for i in range(216)]
+        await expect(pc.locator("#scroll .msg[aria-label='Codex']")).to_have_count(217)
+        assert await pc.locator("#scroll .bubble").all_text_contents()==[f"History line {i}" for i in range(217)]
         await pc.locator("#latest").click()
         for width,height in [(568,320),(1250,820)]:
             await pc.set_viewport_size({"width":width,"height":height})

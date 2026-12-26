@@ -336,15 +336,26 @@ async function loadEarlier(){
 }
 // Reconcile just the live window. Unchanged rows keep the browser selection,
 // keyboard focus and horizontal scroll. Earlier pages own their own cursors.
-function updateRows(container,rows){
+function updateRows(container,rows,viewport){
   if(!container.childElementCount){container.replaceChildren(...rows);return;}
   const keep=new Set(rows);
-  for(const node of [...container.children])if(!keep.has(node))node.remove();
+  const children=[...container.children];
+  // A rolling transcript can drop its first records while the reader is
+  // halfway through it. Anchor to a visible survivor, not to the new height.
+  const bounds=viewport?.getBoundingClientRect();
+  const anchor=bounds&&children.find(node=>{
+    if(!keep.has(node))return false;
+    const rect=node.getBoundingClientRect();
+    return rect.bottom>bounds.top&&rect.top<bounds.bottom;
+  });
+  const top=anchor?.getBoundingClientRect().top;
+  for(const node of children)if(!keep.has(node))node.remove();
   let next=container.firstChild;
   for(const node of rows){
     if(node===next)next=node.nextSibling;
     else container.insertBefore(node,next);
   }
+  if(anchor)viewport.scrollTop+=anchor.getBoundingClientRect().top-top;
 }
 function draw(view){
   const events=view.events.filter(e=>!e.streaming||!liveAssistant);
@@ -361,12 +372,15 @@ function draw(view){
   const q=latest?.followup;
   const prompt=q&&current.state!=="history"&&!view.pending?.length&&!view.waiting_on&&catalog?.write!==false&&
     !deferredQuestions.has(json([current.session,q.id]))?q:null;
-  const out=messageNodes(events,{...view,prompt},current,$("messages"));
+  const replies=new Map(Array.from(document.querySelectorAll("#messages .replyCard,#decisions .replyCard"),
+    node=>[node.dataset.request,node]));
+  const out=messageNodes(events,{...view,prompt,replies},current,$("messages"));
   if(view.readFailed){
     const row=current;
     out.push(button("读取会话失败，点击重试","border earlier",()=>archive(row)));
   }else if(!events.length&&!snapshot?.active_turn&&view.before==null&&!pages.loaded)out.push(el("p",current.state==="history"?"没有可显示的消息":"想让 "+names[current.engine]+" 做什么？","center welcomePrompt"));
-  updateRows($("messages"),out);syncOutgoing(events);header();decisions(view.pending||[],prompt,view.waiting_on);
+  updateRows($("messages"),out,bottom?null:$("scroll"));
+  syncOutgoing(events);header();decisions(view.pending||[],prompt,view.waiting_on,replies);
   if(bottom)end();
   else $("latest").hidden=false;
   pages.top=$("scroll").scrollTop;
@@ -386,7 +400,6 @@ function messageNodes(events,view,thread=current,container=document.createDocume
     rows.set(key,node);
     return node;
   }
-  const replies=new Map(Array.from(container.querySelectorAll(".replyCard"),node=>[node.dataset.request,node]));
   const expanded=new Set(Array.from(container.querySelectorAll("details[open]"),d=>d.dataset.id));
   const settled=new Set(Array.from(container.querySelectorAll(".steps"),d=>d.dataset.id));
   const notes=new Map(Array.from(container.querySelectorAll(".note"),n=>[n.dataset.key,n.open]));
@@ -416,8 +429,7 @@ function messageNodes(events,view,thread=current,container=document.createDocume
       note.open=notes.get(note.dataset.key)??(e.role!=="summary");
       note.append(el("summary",({system:"系统提示",summary:"思考摘要",plan:"执行计划"})[e.role]),el("pre",e.text));out.push(note);continue;
     }
-    const build=()=>messageRow(e,thread,null,replies);
-    out.push(e.followup?build():row(e,i,e,build));
+    out.push(row(e,i,e.followup?[e,catalog?.write!==false]:e,()=>messageRow(e,thread,null,view.replies)));
   }
   if(liveWindow)pages.rows=rows;
   return out;
@@ -429,7 +441,7 @@ function messageRow(e,thread,status,replies){
   const label=agent?names[thread.engine]:e.role==="peer"?"协作消息":"我";
   const bubble=el("div",null,"bubble");
   if(agent&&e.followup&&thread===current&&catalog?.write!==false){
-    bubble.append(replies.get(json([thread.session,e.followup.id]))||followupCard(e.followup,thread));
+    bubble.append(replies?.get(json([thread.session,e.followup.id]))||followupCard(e.followup,thread));
   }else if(agent)renderResponse(bubble,e.text||"");
   else bubble.textContent=e.text||"";
   if(e.truncated)bubble.append(el("small"," … 已截断"));
