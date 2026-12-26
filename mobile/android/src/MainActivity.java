@@ -232,6 +232,10 @@ public final class MainActivity extends Activity {
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setCacheMode(WebSettings.LOAD_NO_CACHE);
         web.setWebViewClient(new WebViewClient(){
+            @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){
+                if(v==web)showRecovery(v);
+                return true;
+            }
             @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){ return true; }
             @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
                 String url=r.getUrl().toString();
@@ -249,11 +253,42 @@ public final class MainActivity extends Activity {
         setContentView(web);
         web.loadUrl(ORIGIN+"index.html");
     }
+    // A terminated renderer cannot be reused. Retrying creates a fresh owner
+    // so late transport replies cannot match request IDs in the new page.
+    private void showRecovery(WebView lost){
+        web=null;
+        picker=null;notificationRequest=0;
+        exportCall=0;exportBytes=null;exportToken=null;
+        if(scanRequest!=0)finishScan(false,"CANCELLED");
+        messages.background();speech.cancel();OfflineSpeech.background();
+        ViewGroup parent=(ViewGroup)lost.getParent();
+        if(parent!=null)parent.removeView(lost);
+        lost.destroy();
+        if(isFinishing()||isDestroyed())return;
+        ScrollView scroll=new ScrollView(this);
+        scroll.setFillViewport(true);
+        LinearLayout column=new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        column.setGravity(Gravity.CENTER);
+        int space=Math.round(24*getResources().getDisplayMetrics().density);
+        column.setPadding(space,space,space,space);
+        TextView message=new TextView(this);
+        message.setText("页面进程已停止。未发送的草稿可能丢失，重新打开后请先核对最近的操作。");
+        message.setPadding(0,0,0,space);
+        message.setTextSize(17);
+        Button retry=new Button(this);
+        retry.setText("重新打开");
+        retry.setOnClickListener(v->{v.setEnabled(false);recreate();});
+        column.addView(message);column.addView(retry);
+        scroll.addView(column);
+        setContentView(scroll);
+    }
+    private void withPage(Runnable action){
+        runOnUiThread(()->{if(web!=null&&!isFinishing())action.run();});
+    }
     private void respond(int id, JSONObject result) {
         final String quoted=JSONObject.quote(result.toString()).replace("\u2028","\\u2028").replace("\u2029","\\u2029");
-        runOnUiThread(()->{
-            if(web!=null && !isFinishing()) web.evaluateJavascript("window.bridgeResult("+id+",JSON.parse("+quoted+"))",null);
-        });
+        withPage(()->web.evaluateJavascript("window.bridgeResult("+id+",JSON.parse("+quoted+"))",null));
     }
     void result(int id, boolean ok, Object data) {
         try { respond(id,new JSONObject().put("ok",ok).put(ok?"data":"error",data)); }
@@ -272,15 +307,15 @@ public final class MainActivity extends Activity {
                 if(raw.length()>100000&&!("shareMessage".equals(local.optString("action"))&&
                     "pdf".equals(local.optString("format")))){result(call,false,"BAD_INPUT");return;}
                 switch(local.optString("action")){
-                    case "savePart":runOnUiThread(()->savePart(call,local));return;
+                    case "savePart":withPage(()->savePart(call,local));return;
                     case "load":case "save":case "forget":case "disconnect":pool=localState;break;
                     case "appInfo":case "releases":case "checkAsset":case "downloadUpdate":
                     case "installUpdate":case "openLink":updates.handle(call,local);return;
                     case "readMessage":case "stopReading":case "shareMessage":
-                        runOnUiThread(()->messages.perform(call,local));return;
+                        withPage(()->messages.perform(call,local));return;
                     case "microphoneSettings":case "recognitionSettings":
                     case "dictate":case "finishVoice":case "cancelVoice":
-                        runOnUiThread(()->speech.perform(call,local));return;
+                        withPage(()->speech.perform(call,local));return;
                 }
             }catch(Exception e){return;}
             pool.execute(()->{
@@ -289,8 +324,8 @@ public final class MainActivity extends Activity {
                     JSONObject req=new JSONObject(raw);
                     final int index=id=req.getInt("id");
                     switch(req.getString("action")){
-                        case "notifications":runOnUiThread(()->notifications(index,req));break;
-                        case "noticeTarget":runOnUiThread(()->{
+                        case "notifications":withPage(()->notifications(index,req));break;
+                        case "noticeTarget":withPage(()->{
                             if(req.optBoolean("peek")){
                                 result(index,true,restored?req.optString("active"):noticePeer==null?JSONObject.NULL:noticePeer);
                                 restored=false;
@@ -299,7 +334,7 @@ public final class MainActivity extends Activity {
                             boolean same=noticePeer!=null&&noticePeer.equals(req.optString("peer"));
                             result(index,true,same&&notice!=null?notice:JSONObject.NULL);notice=noticePeer=null;
                         });break;
-                        case "scan":runOnUiThread(()->scan(index));break;
+                        case "scan":withPage(()->scan(index));break;
                         case "load":
                             result(id,true,host.isFile()?new JSONObject(new String(Files.readAllBytes(host.toPath()),StandardCharsets.UTF_8)):JSONObject.NULL);
                             break;
@@ -332,6 +367,7 @@ public final class MainActivity extends Activity {
     }
     @Override public void onRequestPermissionsResult(int code,String[] p,int[] grants){
         super.onRequestPermissionsResult(code,p,grants);
+        if(web==null)return;
         if(code==Dictation.PERMISSION){
             speech.permission(grants.length==1&&grants[0]==PackageManager.PERMISSION_GRANTED);return;
         }

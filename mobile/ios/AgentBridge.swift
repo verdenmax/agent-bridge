@@ -60,6 +60,7 @@ private enum Device {
 
 final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHandler, UIDocumentPickerDelegate {
     private var web: WKWebView!
+    private var pageLost = false
     private let speech = Dictation()
     private let messages = MessageActions()
     private let page = Bundle.main.url(forResource:"index", withExtension:"html", subdirectory:"ui")!
@@ -136,13 +137,44 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         decisionHandler(action.targetFrame?.isMainFrame == true && action.request.url == page ? .allow : .cancel)
     }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard webView === web, !pageLost else {return}
+        pageLost = true
+        webView.configuration.userContentController.removeScriptMessageHandler(forName:"bridge")
+        cancelDictation()
+        if presentedViewController is Scanner {dismiss(animated:false)}
+        webView.removeFromSuperview()
+        // Replacing the root also isolates callbacks from the old request sequence.
+        let retry = UIButton(type:.system)
+        retry.setTitle("重新打开",for:.normal)
+        retry.addTarget(self,action:#selector(reopen),for:.touchUpInside)
+        let message = UITextView()
+        message.isEditable=false
+        message.text="页面进程已停止。未发送的草稿可能丢失，重新打开后请先核对最近的操作。"
+        message.font = .preferredFont(forTextStyle:.body)
+        message.adjustsFontForContentSizeCategory=true
+        let panel=UIStackView(arrangedSubviews:[message,retry])
+        panel.axis = .vertical
+        panel.translatesAutoresizingMaskIntoConstraints=false
+        view.addSubview(panel)
+        let safe=view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            panel.topAnchor.constraint(equalTo:safe.topAnchor,constant:24),
+            panel.bottomAnchor.constraint(equalTo:safe.bottomAnchor,constant:-24),
+            panel.leadingAnchor.constraint(equalTo:safe.leadingAnchor,constant:24),
+            panel.trailingAnchor.constraint(equalTo:safe.trailingAnchor,constant:-24),
+            retry.heightAnchor.constraint(greaterThanOrEqualToConstant:48)
+        ])
+    }
+    @objc private func reopen() {view.window?.rootViewController = Console()}
     @objc private func cancelDictation() { speech.cancel();messages.background() }
     private func deliver(_ id:Int, _ result:[String:Any]) {
+        guard !pageLost else {return}
         web.callAsyncJavaScript("window.bridgeResult(id, result)", arguments:["id":id,"result":result],
                                 in:nil, in:.page, completionHandler:nil)
     }
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.frameInfo.isMainFrame, web.url == page,
+        guard !pageLost, message.frameInfo.isMainFrame, web.url == page,
               let text = message.body as? String, text.utf8.count <= 642*1024,
               let request = try? JSONSerialization.jsonObject(with:Data(text.utf8)) as? [String:Any],
               let id = request["id"] as? Int, let action = request["action"] as? String else {return}
@@ -235,7 +267,7 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
         case "scan":
             AVCaptureDevice.requestAccess(for:.video) { [weak self] allowed in
                 DispatchQueue.main.async {
-                    guard let owner = self else {return}
+                    guard let owner = self, !owner.pageLost else {return}
                     guard allowed, owner.presentedViewController == nil else {
                         owner.deliver(id,["ok":false,"error":"CAMERA"]);return
                     }

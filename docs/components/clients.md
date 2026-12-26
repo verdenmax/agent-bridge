@@ -136,6 +136,8 @@ if (row) {
 
 [手机视图](../../ui/phone.js) 读取共用 controls 状态。模型和推理强度按引擎目录联动，提交复用同一份表单。审批偏好先确认，再随下一条新消息提交。订阅现有终端的审批请求是独立开关。Approve for me 仍受沙箱与原引擎限制。手机不自行批准。
 
+[Android WebView](https://developer.android.com/develop/ui/views/layout/webapps/handle-termination) 或 [iOS WebKit](https://developer.apple.com/documentation/webkit/wknavigationdelegate/webviewwebcontentprocessdidterminate(_:)) 报告页面进程终止时，外壳停止本页采集、朗读和回调，给出原生重开入口。用户确认后重建页面及请求所有者，保留已保存的设备，不回放写入。页面内未保存的草稿可能丢失。模拟器检查时，在隔离应用终止渲染进程，核对提示、手动重开和不重复发送。
+
 手机对话区以可见容器为准分配消息列表、输入框与动作栏的高度。键盘弹起后先收紧多行草稿和空回执占位，保留发送及语音入口。附件和审批卡片同时出现时，输入框聚焦后仅调整页脚内部的可见区域，手动滚动时不抢回位置。Android 11 及以上由原生内容容器应用系统栏、刘海和软键盘的合并边距，传给 WebView 的相应边距归零，旧系统保留 adjustResize。若系统只收缩可视区域，手机页面跟随 visualViewport 的实际高度和偏移。键盘关闭后恢复，避免扣两次高度。轮询时不能临时禁用仍可编辑的草稿，以免丢失输入焦点。参见 [Android WebView 窗口边距](https://developer.android.com/develop/ui/views/layout/webapps/understand-window-insets)。
 
 Android 中文环境或缺少系统识别服务时，使用[内置离线识别](../../mobile/android/src/OfflineSpeech.java)。点按且获得权限后立即以 16 kHz 单声道启动录音，硬件确认开始后才显示计时。采集与识别各有一个串行线程，前者每 80 ms 交付一帧，后者解压签名包内的模型并调用 [Vosk 接口](../../mobile/android/native/dictation.c)。首帧与结束标记在同一队列中有序交付，最多缓存本次 75 秒音频，约 2.4 MB。每次新建解码器，只复用模型权重，闲置两分钟或进入后台释放。录音不落盘、不上传，取消或切后台时丢弃本次结果。其他语言沿用系统识别。若应用已有录音权限而服务拒绝，保留草稿并分别引导检查语音服务和应用权限。系统识别重试只在用户点击后开始新录音。设置动作仅在设备端允许两个固定目的地。详见 [Android 识别接口](https://developer.android.com/reference/android/speech/SpeechRecognizer) 和 [离线选项](https://developer.android.com/reference/android/speech/RecognizerIntent#EXTRA_PREFER_OFFLINE)。iOS 使用系统 Speech 框架，支持设备识别时显式选用。
