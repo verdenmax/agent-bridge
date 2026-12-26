@@ -1118,6 +1118,34 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#close").click()
         await pc.set_viewport_size({"width":1250,"height":820})
         await expect(pc.locator("#sideProject")).to_have_value("/example/second")
+        # An uncertain create outlives the editor. Status identifies the new
+        # binding, but only the user may dispatch the first message.
+        await pc.locator("#sideProject").select_option(str(b.project))
+        await search.fill("")
+        created_ids,checked_ids,dispatched=[],[],[]
+        async def lose_create(route):
+            req=route.request.post_data_json
+            if req["op"]=="create":
+                reply=await (await route.fetch()).json()
+                created_ids.append((req["id"],reply["data"]["session"]))
+                return await route.abort()
+            if req["op"]=="status":checked_ids.append(req["id"])
+            if req["op"]=="send":dispatched.append(req["id"])
+            await route.continue_()
+        await pc.route("**/rpc",lose_create)
+        await pc.locator("#new").click()
+        await pc.locator("#prompt").fill("仅保留为新任务草稿")
+        await pc.locator("#startTask").click()
+        await expect(pc.locator("#dialogBody")).to_contain_text("查询状态")
+        await pc.locator("#close").click()
+        await pc.locator("#taskCheck").click()
+        await pc.locator("#dialogBody").get_by_text("查询状态").click()
+        await expect(pc.locator("#dialogBody")).to_contain_text("消息尚未发送")
+        await pc.locator("#close").click()
+        (identifier,session),=created_ids
+        await pc.locator(f'#roster [data-session="{session}"]').click()
+        await expect(pc.locator("#text")).to_have_value("仅保留为新任务草稿")
+        assert checked_ids==[identifier] and not dispatched
         assert not errors, errors
         print("PASS UI02 UI03 UI04 UI05 UI06 UI07 UI08 UI09 UI10 UI11 UI12 UI13 UI14 UI15 UI16 UI17 UI18 UI19 UI20 UI21 UI22 UI23 UI24 UI25")
         await browser.close()

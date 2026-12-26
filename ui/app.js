@@ -466,7 +466,27 @@ function receipt(){
     }));
   }));
 }
-function showReceipt(out,r){
+// A create response can be lost before a session ID is available. Its
+// draft stays local until a receipt identifies the actual binding.
+function keepFirstDraft(session,text){
+  if(!session||!text||drafts.get(session))return;
+  if(current?.session!==session)drafts.set(session,text);
+  else if(!firstDraft&&!$("text").value&&!selected.length){$("text").value=text;resize();}
+}
+function updateTaskChecks(){
+  $("taskCheck").hidden=![...unconfirmed].some(r=>r.creation);
+}
+$("taskCheck").onclick=()=>{
+  const entries=[];
+  for(const r of unconfirmed){
+    if(!r.creation)continue;
+    const report=el("div",null,"problem");
+    entries.push(el("b",r.creation.project),el("p",r.creation.text),report);
+    showReceipt(report,r);
+  }
+  modal("核对新任务",...entries);
+};
+function showReceipt(out,r,onSettled){
   out.classList.toggle("receiptIssue",!!r?.message&&(r.failed||r.check));
   out.replaceChildren(r?.message||"");
   if(r?.unsent)out.append(button("查看未发送的消息","quiet",()=>{
@@ -474,14 +494,24 @@ function showReceipt(out,r){
   }));
   if(r?.check)out.append(button("查询状态","quiet",async()=>{
     if(r.checking)return;
+    const generation=cycle;
     r.checking=true;
     try{
-      record(r,await rpc("status",{id:r.id}),true);
-      if(!r.check)unconfirmed.delete(r);
+      const result=await rpc("status",{id:r.id});
+      if(generation!==cycle)return;
+      record(r,result,true);
+      if(!r.check){
+        unconfirmed.delete(r);
+        if(r.creation){
+          if(r.accepted)keepFirstDraft(result.detail,r.creation.text);
+          updateTaskChecks();
+        }
+        onSettled?.(r);
+      }
       if(r.outgoing)finishOutgoing(r);
     }catch(e){r.message=failure(e);}
     finally{r.checking=false;}
-    if(out!==$("receipt"))showReceipt(out,r);
+    if(out!==$("receipt"))showReceipt(out,r,onSettled);
     receipt();
   }));
 }
@@ -1180,6 +1210,7 @@ async function startPairing(machine){
 }
 function landing(error=""){
   if(mobile)phone.cancel();
+  $("taskCheck").hidden=true;
   ++version;++cycle;++pairGeneration;busy.clear();quota.reset();
   refreshing=false;liveSettings=null;catalogModel="";modelOptions=[];catalogAt=0;
   $("switcher").classList.remove("waiting");
@@ -1305,6 +1336,7 @@ function applyScope(data,full=false){
     dismiss();$("dialogBody").replaceChildren();
     if(replaced){
       ++cycle;busy.clear();quota.reset();refreshing=false;roster=[];lastList="";select(null);
+      $("taskCheck").hidden=true;
       drafts.clear();previews.clear();namesByThread.clear();attempts.clear();unconfirmed.clear();desktopEnds.clear();desktopRefs.clear();
     }
     if(lostFiles){
@@ -1399,7 +1431,8 @@ async function taskDialog(settings=false,initialText=""){
     const data=await taskCatalog();
     if(!open())return;
     if(!data.workspace||!data.write)throw Error("DENIED");
-    const options={...data.harnesses},defaults=data.defaults,project=projectField(data,projectHint);
+    let options=data.harnesses,installed=data.installations;
+    const defaults=data.defaults,project=projectField(data,projectHint);
     const h=el("select"),m=el("select"),e=el("select"),section=el("details",null,"taskOptions"),title=el("summary");
     h.id="harness";m.id="taskModel";e.id="taskEffort";section.open=settings;
     for(const key of Object.keys(names))if(options[key])h.add(new Option(names[key],key));
@@ -1426,7 +1459,6 @@ async function taskDialog(settings=false,initialText=""){
       pickers.models(trigger,options[key],m,e,null,chosen,()=>h.value===key&&open()&&section.open&&!form.disabled);
     };
     const installHint=el("div",null,"installHint");
-    let installed=data.installations;
     const showInstall=()=>{
       const info=installed?.[h.value];
       installHint.replaceChildren();installHint.hidden=!info;
@@ -1435,34 +1467,38 @@ async function taskDialog(settings=false,initialText=""){
       installHint.append(el("span",installationText(h.value,info)));
       if(!info.selected){
         installHint.append(button("重新检测","quiet",async()=>{
-          const key=h.value;
-          const latest=await loadCatalog();
-          if(!open()||!latest.workspace||!latest.write)return;
-          options[key]=latest.harnesses[key];
-          installed=latest.installations;
-          if(h.value===key)setModels();
+          $("dialogError").textContent="";
+          form.disabled=true;
+          try{
+            const latest=await loadCatalog();
+            if(!open()||!latest.workspace||!latest.write)return;
+            options=latest.harnesses;installed=latest.installations;
+            setModels(missing.hidden?{model:m.value,effort:e.value}:defaults);
+          }catch(e){if(open())throw e;}
+          finally{form.disabled=false;}
         }));
       }
     };
-    const setModels=()=>{
-      const rows=options[h.value], saved=defaults.harness===h.value;
+    const setModels=(saved=defaults.harness===h.value?defaults:{})=>{
+      const rows=options[h.value]||[];
       m.replaceChildren(new Option("使用引擎默认值",""),...rows.map(x=>new Option(x.id,x.id)));
       m.disabled=!rows.length;
-      if(saved&&rows.some(x=>x.id===defaults.model))m.value=defaults.model;
-      efforts(e,rows,m.value,saved?defaults.effort:"");summary();
-      const unavailable=saved&&((defaults.model&&!m.value)||(defaults.effort&&!e.value));
+      if(rows.some(x=>x.id===saved.model))m.value=saved.model;
+      efforts(e,rows,m.value,saved.effort);summary();
+      const unavailable=(saved.model&&!m.value)||(saved.effort&&!e.value);
       missing.hidden=!unavailable;
       if(unavailable){
         section.open=true;
-        const old=[defaults.model,pickers.strength(defaults.effort)].filter(Boolean).join(" · ");
+        const old=[saved.model,pickers.strength(saved.effort)].filter(Boolean).join(" · ");
         missing.replaceChildren(el("span","已保存的 "+old+" 暂不可用，请重新选择。"),
           button("使用引擎默认值","quiet",()=>{m.value="";m.onchange();}));
       }
       top.textContent=settings?(data.machine?"应用于这台电脑上新建的任务。":"仅应用于已授权的项目。"):h.value==="antigravity"&&!rows.length?"首次连接后可从会话中选择模型。":"";
       top.hidden=!top.textContent;trigger.parentElement?.toggleAttribute("hidden",!rows.length);showInstall();
     };
-    h.onchange=setModels;m.onchange=()=>{efforts(e,options[h.value],m.value);chosen();};e.onchange=chosen;
+    h.onchange=()=>setModels();m.onchange=()=>{efforts(e,options[h.value],m.value);chosen();};e.onchange=chosen;
     section.append(title,field("引擎",h),field("模型与强度",trigger),m,e);trigger.parentElement.hidden=m.disabled;
+    const report=el("div",null,"problem");
     async function commit(){
       const generation=cycle,spec={harness:h.value,model:m.value,effort:e.value};
       if(settings){
@@ -1482,7 +1518,17 @@ async function taskDialog(settings=false,initialText=""){
       if(preview)prompt.replaceWith(preview);
       let row;
       try{
-        row=await command("create",{project:project.value(),...spec},r=>replaceAction(go,r));
+        const path=project.value();
+        row=await command("create",{project:path,...spec},r=>{
+          if(generation!==cycle)return;
+          r.creation={text,project:path};
+          unconfirmed.add(r);updateTaskChecks();
+          if(!open())return;
+          go.hidden=true;
+          showReceipt(report,r,receipt=>{
+            if(open()&&receipt.failed){form.disabled=false;go.hidden=false;updateAction();}
+          });
+        });
       }finally{
         if(preview)preview.replaceWith(prompt);
       }
@@ -1490,10 +1536,7 @@ async function taskDialog(settings=false,initialText=""){
       if(!row.session||!row.actions)throw Error(row.detail||row.state);
       if(!open()){
         // Closing the editor stops the automatic first send, even if create succeeded.
-        if(text&&!drafts.get(row.session)){
-          if(current?.session!==row.session)drafts.set(row.session,text);
-          else if(!$("text").value){$("text").value=text;resize();}
-        }
+        keepFirstDraft(row.session,text);
         await refresh();return;
       }
       dismiss();select(row,text);
@@ -1501,15 +1544,17 @@ async function taskDialog(settings=false,initialText=""){
     }
     const go=button(pending.textContent,"primary wide",async()=>{
       form.disabled=true;
+      report.replaceChildren();
       go.textContent=settings?"正在保存…":"正在创建任务…";
       $("dialogError").textContent="";
       try{await commit();}
       catch(e){if(open())throw e;}
-      finally{form.disabled=false;go.textContent=pending.textContent;}
+      finally{form.disabled=go.hidden;go.textContent=pending.textContent;}
     });
     go.id="startTask";
     projectSlot.replaceChildren(...project.nodes);
     settingsSlot.replaceChildren(section,missing,installHint,go);
+    form.after(report);
     setModels();
   }catch(err){
     if(open()){
