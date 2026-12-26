@@ -683,9 +683,18 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await app.get_by_text("添加图片或文件",exact=True).click()
         await (await choice.value).set_files([{"name":"图.png","mimeType":"image/png","buffer":photo},
                                                {"name":"笔记.txt","mimeType":"text/plain","buffer":b"only-in-preview"}])
+        await expect(app.locator("#attachments .chip")).to_have_count(2)
+        assert await app.locator("#attachments").evaluate("tray=>tray.scrollWidth<=tray.clientWidth")
+        await capture(app,"phone-draft-files")
         await app.get_by_label("预览 笔记.txt").click()
         await expect(app.locator("#fileBody pre")).to_have_text("only-in-preview")
-        await app.keyboard.press("Escape")
+        await app.evaluate("""()=>{
+            const bar=document.querySelector('#fileViewer .dialogTop');
+            function finger(y){return new Touch({identifier:0,target:bar,clientX:130,clientY:y});}
+            bar.dispatchEvent(new TouchEvent('touchstart',{bubbles:true,touches:[finger(400)]}));
+            bar.dispatchEvent(new TouchEvent('touchend',{bubbles:true,changedTouches:[finger(505)]}));
+        }""")
+        await expect(app.locator("#fileViewer")).not_to_be_visible()
         await app.locator("#text").fill("预览附件")
         await app.locator("#send").click()
         for page,name in [(app,"phone"),(pc,"desktop")]:
@@ -720,9 +729,15 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         assert await pc.evaluate(r"""()=>{
           const node=document.createElement('div');
           node.textContent=String.raw`[ok](C:\work\src\main.rs:8) [encoded](docs/a%20b.md#L4) [escape](%2e%2e/a.md) [other](C:/work2/src.rs) [bad](file://bad/demo)`;
+          node.append(" src/native.rs:25");
           messageFiles.links(node,{project:'C:/work'});
           return [...node.querySelectorAll('button')].map(b=>b.title).join('|');
-        }""")=="src/main.rs · 第 8 行|docs/a b.md · 第 4 行"
+        }""")=="src/main.rs · 第 8 行|docs/a b.md · 第 4 行|src/native.rs · 第 25 行"
+        assert await pc.evaluate("""()=>{
+          const node=messageFiles.tool({name:"fileChange",input:JSON.stringify({changes:[
+            {path:"/work/src/main.rs"},{path:"/work/src/main.rs"},{path:"/outside.txt"}]})},{project:"/work"});
+          return node.querySelectorAll(".fileCard").length===1&&node.querySelector("b").innerText==="main.rs";
+        }""")
         print("PASS UI26")
 
         await app.locator("#attach").click()

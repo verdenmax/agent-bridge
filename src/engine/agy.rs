@@ -432,7 +432,7 @@ async fn drive(
                         let n=p.request("session/prompt",json!({"sessionId":id,"prompt":files::prompt(&op,false)})).await?;
                         prompt=Some(n);
                         let mut v=view.lock().await;v.active=Some(marker);v.stop=None;
-                        v.events.append(received(files::user_message(&op.input())));
+                        v.events.append(received(files::outgoing(&op)));
                         let _=reply.send(Ok(json!({"state":"submitted"})));
                     }
                     Op::Cancel{..} | Op::Interrupt{..} =>{

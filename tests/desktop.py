@@ -74,7 +74,8 @@ async def workspace(b,root,session,other,peer,remote):
     cfg.mkdir(parents=True)
     elsewhere=root/"foreign"
     elsewhere.mkdir()
-    (cfg/(native+".jsonl")).write_text(json.dumps(dict(sessionId=native,cwd=str(elsewhere),type="user",message={"content":"Foreign"}))+"\n")
+    (cfg/(native+".jsonl")).write_text(json.dumps(dict(sessionId=native,cwd=str(elsewhere),type="user",message={"content":[
+        {"type":"text","text":"附件 note.txt\nnot-in-the-title"},{"type":"text","text":"Foreign"}]}))+"\n")
     archive=await remote("library")
     assert archive["total"]==2 and set(archive["projects"])=={str(root),str(elsewhere)},archive
     local=(await remote("library","--project",str(root),"--query","find"))["items"][0]

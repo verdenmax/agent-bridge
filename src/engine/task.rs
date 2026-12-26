@@ -151,7 +151,11 @@ pub struct Task {
 // Only the live driver owns stdio. Metadata changes share its bounded queue
 // with turn/steer, but must never append a user message or start another turn.
 enum TurnAction {
-    Steer { input: Vec<Value>, marker: String },
+    Steer {
+        input: Vec<Value>,
+        event: Value,
+        marker: String,
+    },
     Rename(String),
 }
 struct TurnRequest {
@@ -171,12 +175,12 @@ impl TurnAction {
     }
     fn apply(self, response: &Value, turn: &str, state: &mut State) -> Result<()> {
         match self {
-            Self::Steer { input, .. } => {
+            Self::Steer { event, .. } => {
                 ensure!(
                     response["error"].is_null() && response["result"]["turnId"] == turn,
                     "STALE_TURN"
                 );
-                state.events.append(received(files::user_message(&input)));
+                state.events.append(received(event));
             }
             Self::Rename(name) => {
                 ensure!(response["error"].is_null(), "NATIVE_REJECTED");
@@ -542,6 +546,7 @@ impl Task {
                         (
                             TurnAction::Steer {
                                 input: op.input(),
+                                event: files::outgoing(op),
                                 marker: marker.into(),
                             },
                             turn,
@@ -660,7 +665,7 @@ impl Task {
                 s.stopped = None;
 
                 if !text.is_empty() || !op.attachments().is_empty() {
-                    s.events.append(received(files::user_message(&op.input())));
+                    s.events.append(received(files::outgoing(op)));
                 }
                 let task = self.clone();
                 let op = op.clone();

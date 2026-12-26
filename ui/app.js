@@ -758,6 +758,7 @@ function echoKeys(events,draft){
   const keys=[];
   for(const e of events){
     if(e.role!=="user"&&e.role!=="peer")continue;
+    if(e.attachments&&e.attachments.length!==draft.files)continue;
     if(e.text!==draft.caption&&e.text!==draft.text&&
       !(e.truncated&&e.text&&draft.caption.startsWith(e.text))&&
       !(draft.files&&!draft.text.trim()&&(e.text==="[图片附件]"||e.text?.startsWith("附件 "))))continue;
@@ -876,6 +877,7 @@ async function submit(op){
         args.attachments.push(await upload(session,file,guard));
       }
       if(version!==guard)throw Error("会话已切换，消息未发送");
+      if(!projectFiles()&&files.some(file=>fromProject.has(file)))throw Error("DENIED");
     }catch(e){
       r.message=failure(e)+" · 消息未发送";
       finish();return;
@@ -1228,7 +1230,11 @@ function applyScope(data,full=false){
       drafts.clear();previews.clear();namesByThread.clear();attempts.clear();desktopEnds.clear();desktopRefs.clear();
     }
     if(lostFiles){
-      selected=selected.filter(file=>!fromProject.has(file));renderFiles();
+      for(const attempt of attempts.values()){
+        const draft=attempt.outgoing;
+        if(draft?.local)draft.local=draft.local.filter(file=>!fromProject.has(file));
+      }
+      selected=selected.filter(file=>!fromProject.has(file));renderFiles();syncOutgoing();
     }
     if(lostSandbox)$("reviewer").value="";
     if(lostDecide){

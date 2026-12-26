@@ -156,13 +156,18 @@ impl Uploads {
             let mut ids = vec![];
             let mut names = vec![];
             for (name, data) in files {
-                ids.push(digest(data.as_slice()));
                 names.push(name.clone());
                 let mut part = content(&data)?;
                 if let Some(text) = part["text"].as_str() {
                     part["text"] = json!(format!("附件 {name}\n{text}"))
                 }
-                parts.push(part);
+                let mime = image(&data).unwrap_or("text/plain");
+                let file = intern(&name, mime, data);
+                ids.push(file["id"].as_str().unwrap().to_string());
+                parts.push(PreparedPart {
+                    input: Arc::new(part),
+                    file,
+                });
             }
             let text = prepared.message().unwrap().1;
             let signature = signature(ids, text);
@@ -328,8 +333,8 @@ struct Blobs {
     entries: VecDeque<(String, Arc<Vec<u8>>)>,
 }
 static CONTENT: LazyLock<Lock<Blobs>> = LazyLock::new(Default::default);
-fn intern(name: &str, mime: &str, bytes: Vec<u8>) -> Value {
-    let id = digest(&bytes);
+fn intern(name: &str, mime: &str, bytes: Arc<Vec<u8>>) -> Value {
+    let id = digest(bytes.as_slice());
     let meta = json!({"id":id,"name":name,"mime":mime,"size":bytes.len()});
     let mut pool = CONTENT.lock().unwrap();
     if let Some(i) = pool.entries.iter().position(|(k, _)| *k == id) {
@@ -337,7 +342,7 @@ fn intern(name: &str, mime: &str, bytes: Vec<u8>) -> Value {
         pool.entries.push_back(hit);
     } else {
         pool.bytes += bytes.len();
-        pool.entries.push_back((id, Arc::new(bytes)));
+        pool.entries.push_back((id, bytes));
         while pool.bytes > 64 * 1024 * 1024 || pool.entries.len() > 1024 {
             pool.bytes -= pool.entries.pop_front().unwrap().1.len();
         }
@@ -416,9 +421,39 @@ pub(super) fn photo(encoded: &str) -> Option<Value> {
     let bytes = STANDARD.decode(encoded).ok()?;
     let mime = image(&bytes)?;
     let ext = mime.strip_prefix("image/")?;
-    Some(intern(&format!("图片.{ext}"), mime, bytes))
+    Some(intern(&format!("图片.{ext}"), mime, Arc::new(bytes)))
 }
 
+// Indexing the sidebar must not decode images or put an attached document's
+// content in the conversation title. Prefer the human prompt, then a label.
+pub(super) fn title_preview(text: &str) -> &str {
+    if text.starts_with("附件 ") {
+        text.lines().next().unwrap_or(text)
+    } else {
+        text
+    }
+}
+pub(super) fn title(content: &Value) -> Option<String> {
+    if let Some(s) = content.as_str() {
+        return Some(title_preview(s).to_owned());
+    }
+    let mut fallback = None;
+    for block in content.as_array()? {
+        if let Some(s) = block["text"].as_str().filter(|s| !s.trim().is_empty()) {
+            let label = title_preview(s);
+            if label == s {
+                return Some(s.to_string());
+            }
+            fallback = Some(label);
+        } else if matches!(
+            block["type"].as_str(),
+            Some("image" | "input_image" | "localImage")
+        ) {
+            fallback.get_or_insert("图片附件");
+        }
+    }
+    fallback.map(str::to_owned)
+}
 pub struct Labels {
     pub signature: String,
     pub names: Vec<String>,
@@ -444,6 +479,16 @@ pub fn message_key(event: &Value) -> Option<String> {
         },
     ))
 }
+// This path runs under the session writer lock. No image decoding, hashing
+// or copying of payloads here, and no guessing where user prose starts.
+pub(super) fn outgoing(op: &Op) -> Value {
+    let mut e = text_event("user", op.message().map_or("", |m| m.1));
+    if !op.parts().is_empty() {
+        e["attachments"] = Value::Array(op.parts().iter().map(|p| p.file.clone()).collect());
+    }
+    e
+}
+
 pub(super) fn user_message(blocks: &[Value]) -> Value {
     let mut text = Vec::new();
     let mut attachments = Vec::new();
@@ -484,7 +529,11 @@ pub(super) fn user_message(blocks: &[Value]) -> Value {
                         && !body.is_empty()
                         && body.len() <= 256 * 1024
                     {
-                        attachments.push(intern(name, "text/plain", body.as_bytes().to_vec()));
+                        attachments.push(intern(
+                            name,
+                            "text/plain",
+                            Arc::new(body.as_bytes().to_vec()),
+                        ));
                     } else {
                         text.push(s);
                     }

@@ -130,12 +130,19 @@ trust_level = "trusted"
         remote=dict(state=phone,to=addr)
         assert (await b.call("list",**remote))[0]["session"]==session
         await b.call("library",error="DENIED",**remote)
-        outcome=await b.call("send",session,"PCFIRST","--id","first",**remote)
+        note=await b.call("upload",session,"输入.txt","RklMRV9TRU5USU5FTA==","--finish",**remote)
+        first=("send",session,"PCFIRST","--id","first","--attachment",note["token"])
+        outcome=await b.call(*first,**remote)
         assert outcome["state"] in {"accepted","submitted"},outcome
         assert outcome==await b.call("status","first",**remote)
-        assert outcome==await b.call("send",session,"PCFIRST","--id","first",**remote)
+        assert outcome==await b.call(*first,**remote)
         await b.until(session,lambda v:"MOCKREPLY1" in str(v) and not v["active_turn"])
         assert model.inputs==[["PCFIRST"]]
+        view=await b.call("history",session,**remote)
+        part=next(e["attachments"][0] for e in view["events"] if e.get("attachments"))
+        assert part["name"]=="输入.txt"
+        assert (await b.call("attachment",session,part["id"],**remote))["data"]=="RklMRV9TRU5USU5FTA=="
+        await b.call("file-chunk","notes.txt",error="DENIED",**remote)
         catalog=await b.call("catalog")
         assert "path" not in catalog["installations"]["codex"]
         assert catalog["installations"]["codex"]["selected"]=="npm"
@@ -147,6 +154,7 @@ trust_level = "trusted"
         await b.call("revoke",peer)
         await b.call("list",error="DENIED",**remote)
         await b.call("status","first",error="DENIED",**remote)
+        await b.call("attachment",session,part["id"],error="DENIED",**remote)
         saved=(await b.call("close",session))["history"]
         assert "MOCKREPLY1" in str(await b.call("transcript",saved["session"]))
         print("PASS Windows native Codex turn, remote scope and revocation",flush=True)

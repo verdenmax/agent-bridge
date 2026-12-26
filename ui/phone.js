@@ -137,22 +137,27 @@ const phone=(()=>{
     window.voicePreview=preview;
     document.addEventListener("visibilitychange",()=>{if(document.hidden)cancel();});
     window.addEventListener("pagehide",cancel);
-    const dialog=$("modal");
+    bindSheet($("modal"),dismiss);
+    bindSheet($("fileViewer"),messageFiles.close);
+    bindSheet($("agentDialog"),closeChild);
+  }
+  function bindSheet(dialog,close){
     dialog.addEventListener("click",e=>{
       if(e.target!==dialog)return;
       const rect=dialog.getBoundingClientRect();
-      if(e.clientX>rect.right||e.clientY<rect.top)dismiss();
+      if(e.clientX<rect.left||e.clientX>rect.right||e.clientY<rect.top||e.clientY>rect.bottom)close();
     });
     let start;
-    dialog.ontouchstart=e=>{
+    dialog.addEventListener("touchstart",e=>{
       start=e.touches.length===1&&(dialog.classList.contains("navDrawer")||e.target.closest(".dialogTop"))?e.touches[0]:null;
-    };
-    dialog.ontouchend=e=>{
+    },{passive:true});
+    dialog.addEventListener("touchcancel",()=>{start=null;});
+    dialog.addEventListener("touchend",e=>{
       if(!start)return;
       const dx=e.changedTouches[0].clientX-start.clientX,dy=e.changedTouches[0].clientY-start.clientY;
       start=null;
-      if(dialog.classList.contains("navDrawer")?dx < -64&&-dx>Math.abs(dy)*1.5:dy>60&&dy>Math.abs(dx))dismiss();
-    };
+      if(dialog.classList.contains("navDrawer")?dx < -64&&-dx>Math.abs(dy)*1.5:dy>60&&dy>Math.abs(dx))close();
+    },{passive:true});
   }
 
   // Project only already-authorized, redacted fields. Full records still require tool_detail.

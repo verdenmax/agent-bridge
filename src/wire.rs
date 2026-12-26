@@ -14,6 +14,14 @@ pub const MAX_REQUEST: u64 = 64 * 1024;
 pub const MAX_REPLY: usize = 4 * 1024 * 1024;
 pub const LOCAL: &str = "owner-local";
 
+// Never deserialized. Keep local presentation metadata separate from the
+// native payload, and share large encoded images across the dispatch queue.
+#[derive(Clone, Debug)]
+pub struct PreparedPart {
+    pub input: std::sync::Arc<Value>,
+    pub file: Value,
+}
+
 #[derive(Subcommand, Debug, Serialize, Deserialize, Clone)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Op {
@@ -216,7 +224,7 @@ pub enum Op {
         attachments: Vec<String>,
         #[arg(skip)]
         #[serde(skip)]
-        parts: Vec<Value>,
+        parts: Vec<PreparedPart>,
         #[arg(long)]
         #[serde(skip_serializing_if = "Option::is_none")]
         reviewer: Option<String>,
@@ -241,7 +249,7 @@ pub enum Op {
         attachments: Vec<String>,
         #[arg(skip)]
         #[serde(skip)]
-        parts: Vec<Value>,
+        parts: Vec<PreparedPart>,
         session: String,
         turn: String,
         text: String,
@@ -380,11 +388,18 @@ impl Op {
             _ => &[],
         }
     }
+    pub fn parts(&self) -> &[PreparedPart] {
+        match self {
+            Self::Send { parts, .. } | Self::Steer { parts, .. } => parts,
+            _ => &[],
+        }
+    }
     pub fn input(&self) -> Vec<Value> {
-        let mut items = match self {
-            Self::Send { parts, .. } | Self::Steer { parts, .. } => parts.clone(),
-            _ => vec![],
-        };
+        let mut items: Vec<_> = self
+            .parts()
+            .iter()
+            .map(|part| (*part.input).clone())
+            .collect();
         if let Some((_, text)) = self.message()
             && !text.trim().is_empty()
         {

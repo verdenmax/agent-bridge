@@ -389,7 +389,7 @@ pub async fn list(cfg: &Config) -> Result<Vec<Info>> {
         info.project = Some(cwd);
         info.title = t["name"]
             .as_str()
-            .or_else(|| t["preview"].as_str())
+            .or_else(|| t["preview"].as_str().map(files::title_preview))
             .filter(|s| !s.is_empty())
             .map(|s| clean(s).chars().take(110).collect());
         info.updated = t["updatedAt"].as_u64().and_then(|t| t.checked_mul(1000));

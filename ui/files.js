@@ -6,7 +6,7 @@ const messageFiles=(()=>{
   const size=n=>n>=MiB?(n/MiB).toFixed(1)+" MiB":n>=1024?Math.ceil(n/1024)+" KiB":n+" B";
   const type=f=>f.name.match(/\.([\da-z]{1,9})$/i)?.[1].toUpperCase()||"文件";
   const info=f=>[type(f),Number.isInteger(f.size)?size(f.size):null,f.line?"第 "+f.line+" 行":null].filter(Boolean).join(" · ");
-  let generation=0,activeURL;
+  let generation=0,cacheVersion=0,activeURL;
   const thumbs=new Map(), pendingThumbs=new Map();
   function close(){
     generation++;
@@ -19,7 +19,7 @@ const messageFiles=(()=>{
   }
   function reset(){
     close();
-    thumbs.clear();pendingThumbs.clear();
+    cacheVersion++;thumbs.clear();pendingThumbs.clear();
     visible?.disconnect();
   }
   function projectRef(raw,thread,cwd){
@@ -50,7 +50,7 @@ const messageFiles=(()=>{
     return {project:root,path,name:parts.at(-1),line:suffix?Number(suffix[1]):null};
   }
 
-  // Convert explicit local Markdown links and standalone code paths only.
+  // Recognize Markdown links and standalone file paths with a directory component.
   // Never rewrite fenced examples, remote links, URL fragments or ordinary prose.
   function links(node,thread,cwd){
     const walker=document.createTreeWalker(node,NodeFilter.SHOW_TEXT),nodes=[];
@@ -58,18 +58,19 @@ const messageFiles=(()=>{
     for(const text of nodes){
       if(text.parentElement.closest("pre,.snippet,button"))continue;
       const code=text.parentElement.tagName==="CODE";
-      const rule=code?/^((?:[\w.-]+[\\/]|[a-z]:[\\/]|\/).+\.[\w-]+(?:(?:#L|:)\d+)?)$/ig:
-        /(!?)\[([^\]\n]{1,256})\]\((<[^>\n]{1,2048}>|(?:[^()\n]|\([^()\n]*\)){1,2048})\)/g;
+      const rule=code?/^((?:[a-z]:)?[^\n<>:]{1,2048}\.[a-z][\w-]{0,11}(?:(?:#L|:)\d+)?)$/ig:
+        /(!?)\[([^\]\n]{1,256})\]\((<[^>\n]{1,2048}>|(?:[^()\n]|\([^()\n]*\)){1,2048})\)|(?:^|[\s，。；：])((?:[a-zA-Z]:[\\/]|\/|(?:\.|[\w-]+)[\\/])[\w\u3400-\u9fff./\\-]{1,512}\.[\w-]{1,12}(?:(?:#L|:)\d+)?)(?=$|[\s,，。；：)]|\.$)/g;
       const source=text.data,fragment=document.createDocumentFragment();
       let pos=0;
       for(const match of source.matchAll(rule)){
-        const raw=code?match[1]:match[3].replace(/^<|>$/g,"");
+        const raw=code?match[1]:match[4]||match[3].replace(/^<|>$/g,"");
+        if(code&&!/[\\/]/.test(raw)&&!/^[-\w.]+\.(md|py|rs|toml|tsx?|jsx?|json|go|java|cpp|c|h|css|html|yaml|yml|sh|txt|csv|pdf|png|jpe?g)(?:#L\d+|:\d+)?$/i.test(raw))continue;
         const f=projectRef(raw,thread,cwd);
         if(!f)continue;
-        fragment.append(source.slice(pos,match.index));
+        fragment.append(source.slice(pos,match.index+(match[4]?match[0].length-match[4].length:0)));
         if(!code&&match[1])fragment.append(card(f));
         else{
-          const label=code?raw:match[2]||f.name;
+          const label=code||match[4]?raw:match[2]||f.name;
           const b=button(label,"fileLink",()=>open(f));
           b.title=f.path+(f.line?" · 第 "+f.line+" 行":"");b.prepend(icon("document"));
           fragment.append(b);
@@ -110,9 +111,9 @@ const messageFiles=(()=>{
     }
   });
   function thumbnail(box,f){
-    if(!imageType.test(f.mime)||!f.local&&f.size>512*1024)return;
-    const id=version,owner=cycle;
-    const live=()=>id===version&&owner===cycle;
+    if(!imageType.test(f.mime)||(!f.local&&f.size>512*1024))return;
+    const epoch=cacheVersion;
+    const live=()=>epoch===cacheVersion;
     const show=src=>{
       if(!live()||!box.isConnected)return;
       const img=el("img");img.alt="";img.onload=()=>box.replaceChildren(img);img.src=src;
@@ -216,7 +217,7 @@ const messageFiles=(()=>{
       img.style.width=zoom*100+"%";img.style.height=zoom*100+"%";
     };
     const distance=e=>Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);
-    frame.ontouchstart=e=>{if(e.touches.length===2)initial=distance(e)/zoom;};
+    frame.addEventListener("touchstart",e=>{if(e.touches.length===2)initial=distance(e)/zoom;},{passive:true});
     frame.addEventListener("touchmove",e=>{
       if(e.touches.length===2&&initial>0){e.preventDefault();scale(distance(e)/initial);}
     },{passive:false});
@@ -231,7 +232,7 @@ const messageFiles=(()=>{
       a.href=url;a.download=name;document.body.append(a);a.click();a.remove();
       setTimeout(()=>URL.revokeObjectURL(url),30000);return;
     }
-    const token=crypto.getRandomValues(new Uint32Array(4)).join("-");
+    const token=nonce();
     let offset=0;
     do{
       const end=Math.min(offset+32768,blob.size);
@@ -253,7 +254,7 @@ const messageFiles=(()=>{
       if(!live())return;
       const {mime,text}=await inspect(blob);
       if(!live())return;
-      status.textContent=info({...f,size:blob.size})+(f.path?" · "+f.path:"");
+      status.textContent=info({...f,size:blob.size})+(f.path&&f.path!==f.name?" · "+f.path:"");
       if(imageType.test(mime))body.append(picture(blob,mime));
       else if(text!==undefined)body.append(textPreview(text,f.line));
       else body.append(el("p","此文件可下载后用系统应用打开。","unavailable"));

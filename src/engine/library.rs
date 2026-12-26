@@ -254,13 +254,11 @@ fn indexed(path: PathBuf, engine: &'static str, m: &Stamp) -> Result<Option<Entr
                 desktop = !forked || fork_time.is_some();
             }
             if v["type"] == "event_msg" && p["type"] == "user_message" {
-                title = p["message"].as_str().map(String::from);
+                title = files::title(&p["message"]);
             }
             if v["type"] == "response_item" && p["role"] == "user" && title.is_none() {
-                title = p["content"][0]["text"]
-                    .as_str()
-                    .filter(|s| !s.trim_start().starts_with(['<', '#']))
-                    .map(String::from);
+                title =
+                    files::title(&p["content"]).filter(|s| !s.trim_start().starts_with(['<', '#']));
             }
         } else {
             if v["isSidechain"] == true {
@@ -275,10 +273,7 @@ fn indexed(path: PathBuf, engine: &'static str, m: &Stamp) -> Result<Option<Entr
                 }
                 if v["type"] == "user" && v["isMeta"] != true {
                     let body = &v["message"]["content"];
-                    title = body
-                        .as_str()
-                        .or_else(|| body[0]["text"].as_str())
-                        .map(String::from);
+                    title = files::title(body);
                 }
             }
         }
