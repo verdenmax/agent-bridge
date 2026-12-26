@@ -230,6 +230,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
 """)
         usage.chmod(0o700)
         parent="00000000-0000-4000-8000-000000000000"
+        (b.project/"worker.md").write_text("source line")
         (folder/"worker.jsonl").write_text("\n".join(map(json.dumps,[
             {"type":"session_meta","payload":{"id":"00000000-0000-4000-8000-000000000002","cwd":str(b.project),"thread_source":"subagent","agent_path":"/root/test_runner","parent_thread_id":parent,"forked_from_id":parent}},
             {"type":"session_meta","payload":{"id":parent,"cwd":str(b.project)}},
@@ -237,7 +238,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             {"type":"response_item","payload":{"type":"function_call_output","call_id":"one","output":"child first"}},
             {"type":"response_item","payload":{"type":"function_call","call_id":"two","name":"read","arguments":"second"}},
             {"type":"response_item","payload":{"type":"function_call_output","call_id":"two","output":"child second"}},
-            {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"text":"Verified by worker"}]}}
+            {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"text":"Verified by worker [结果](worker.md#L1)"}]}}
         ]))+"\n")
         # Desktop stays light even if the OS requests dark surfaces.
         await pc.emulate_media(color_scheme="dark")
@@ -384,6 +385,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.keyboard.press("Escape")
         await expect(reader).to_be_visible()
         await capture(pc,"child-agent")
+        await reader.locator(".fileLink").click()
+        await pc.locator("#fileViewer").get_by_text("引用路径",exact=True).click()
+        await expect(reader).to_be_hidden()
+        await expect(pc.locator("#text")).to_have_value("继续原会话 @worker.md ")
+        await pc.locator("#text").fill("继续原会话")
+        await pc.get_by_text("test_runner",exact=True).click()
         await pc.locator("#agentClose").click()
         await expect(reader).to_be_hidden()
         await pc.get_by_text("test_runner",exact=True).click()
@@ -957,6 +964,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await capture(page,name+"-attachments")
             await file_links.click()
             await expect(page.locator("#fileViewer mark")).to_have_text("UI preview safe <script>demo</script>")
+            await page.keyboard.press("/")
+            await expect(page.locator("#modal")).to_be_hidden()
             await capture(page,name+"-file")
             await page.locator("#fileClose").click()
             await page.get_by_label("预览 test.png").click()

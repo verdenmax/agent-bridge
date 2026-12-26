@@ -829,7 +829,7 @@ $("text").onkeydown=e=>{
 };
 document.onkeydown=e=>{
   if(e.key!=="/"||e.ctrlKey||e.metaKey||e.altKey||e.isComposing||$("shell").hidden||
-     $("choicePanel").open||$("agentDialog").open||/TEXTAREA|INPUT|SELECT/.test(e.target.tagName))return;
+     $("choicePanel").open||$("agentDialog").open||$("fileViewer").open||/TEXTAREA|INPUT|SELECT/.test(e.target.tagName))return;
   if($("modal").open&&!drawer?.panel)return;
   e.preventDefault();
   if(drawer?.panel)drawer.panel.search.focus();

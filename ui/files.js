@@ -6,10 +6,11 @@ const messageFiles=(()=>{
   const size=n=>n>=MiB?(n/MiB).toFixed(1)+" MiB":n>=1024?Math.ceil(n/1024)+" KiB":n+" B";
   const type=f=>f.name.match(/\.([\da-z]{1,9})$/i)?.[1].toUpperCase()||"文件";
   const info=f=>[type(f),Number.isInteger(f.size)?size(f.size):null,f.line?"第 "+f.line+" 行":null].filter(Boolean).join(" · ");
-  let generation=0,cacheVersion=0,activeURL;
+  let generation=0,cacheVersion=0,activeURL,lineObserver;
   const thumbs=new Map(), pendingThumbs=new Map();
   function close(){
     generation++;
+    lineObserver?.disconnect();lineObserver=null;
     const dialog=$("fileViewer");
     if(dialog.open)dialog.close();
     $("fileBody").replaceChildren();
@@ -201,7 +202,14 @@ const messageFiles=(()=>{
     if(line&&line<=lines.length){
       const focus=el("mark",lines[line-1]||" ");
       pre.append(line>1?lines.slice(0,line-1).join("\n")+"\n":"",focus,"\n"+lines.slice(line).join("\n"));
-      requestAnimationFrame(()=>focus.scrollIntoView({block:"center"}));
+      // Keep the requested line in view on rotation, until the reader takes over.
+      const center=()=>{if(focus.isConnected)focus.scrollIntoView({block:"center",inline:"nearest"});};
+      if(window.ResizeObserver){
+        const observer=lineObserver=new ResizeObserver(center);
+        observer.observe(pre);
+        for(const event of ["wheel","pointerdown","keydown"])
+          pre.addEventListener(event,()=>observer.disconnect(),{once:true,passive:true});
+      }else requestAnimationFrame(center);
     }else pre.textContent=text||"空文件";
     return pre;
   }
@@ -259,6 +267,7 @@ const messageFiles=(()=>{
       else if(text!==undefined)body.append(textPreview(text,f.line));
       else body.append(el("p","此文件可下载后用系统应用打开。","unavailable"));
       const result=el("div",null,"problem");
+      result.setAttribute("role","alert");
       const exportFile=async()=>{
         result.textContent="";
         try{await save(blob,f.name,live);if(download&&live())close();}
@@ -266,15 +275,21 @@ const messageFiles=(()=>{
       };
       const downloadButton=button(mobile?"保存到设备":"下载","primary",exportFile);
       downloadButton.prepend(icon("download"));
-      const returnToChat=()=>{close();if($("modal").open)dismiss();};
-      if(f.path&&f.project===current?.project&&projectFiles()&&!$("text").disabled){
+      const canReference=()=>live()&&f.path&&f.project===current?.project&&projectFiles()&&!$("text").disabled;
+      const returnToChat=()=>{
+        close();
+        if($("modal").open)dismiss();
+        if($("agentDialog").open)closeChild();
+        resize();$("text").focus();
+      };
+      if(canReference()){
         actions.append(button("引用路径","border",()=>{
-          if(!live()||!projectFiles())return;
-          $("text").value+=($("text").value?" ":"")+"@"+f.path+" ";returnToChat();resize();$("text").focus();
+          if(!canReference()){result.textContent="当前无法引用项目文件。";return;}
+          $("text").value+=($("text").value?" ":"")+"@"+f.path+" ";returnToChat();
         }));
         if(has("upload")&&blob.size&&blob.size<=8*MiB&&(imageType.test(mime)||text!==undefined&&blob.size<=262144)){
           actions.append(button("作为附件添加","border",()=>{
-            if(!live()||!projectFiles())return;
+            if(!canReference()||!has("upload")){result.textContent="当前无法添加附件。";return;}
             const file=new File([blob],f.name,{type:mime});
             fromProject.add(file);
             try{addFiles([file]);returnToChat();}catch(e){result.textContent=failure(e);}
