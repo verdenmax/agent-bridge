@@ -329,7 +329,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#sideOrder").select_option("title")
         await expect(links.first).to_contain_text("Start 0")
         # First-page failures should offer the same recovery as a later page.
-        interrupted={"transcript","tool_detail"}
+        interrupted={"transcript","tool_detail","file_chunk"}
         async def lose_first_read(route):
             op=route.request.post_data_json["op"]
             if op in interrupted:
@@ -381,11 +381,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#modal").get_by_role("button",name="重试").click()
         await expect(pc.locator("#modal .source")).to_contain_text("child-only")
         await expect(pc.locator("#dialogError")).to_be_empty()
-        await pc.unroute("**/rpc",lose_first_read)
         await pc.keyboard.press("Escape")
         await expect(reader).to_be_visible()
         await capture(pc,"child-agent")
         await reader.locator(".fileLink").click()
+        await pc.locator("#fileViewer").get_by_role("button",name="重试").click()
+        await pc.unroute("**/rpc",lose_first_read)
         await pc.locator("#fileViewer").get_by_text("引用路径",exact=True).click()
         await expect(reader).to_be_hidden()
         await expect(pc.locator("#text")).to_have_value("继续原会话 @worker.md ")
@@ -963,6 +964,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(page.locator("#outgoing")).not_to_be_visible()
             await capture(page,name+"-attachments")
             await file_links.click()
+            await expect(file_links).to_be_enabled()
             await expect(page.locator("#fileViewer mark")).to_have_text("UI preview safe <script>demo</script>")
             await page.keyboard.press("/")
             await expect(page.locator("#modal")).to_be_hidden()

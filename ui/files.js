@@ -250,14 +250,22 @@ const messageFiles=(()=>{
       offset=end;
     }while(offset<blob.size);
   }
-  async function open(f,download=false){
+  // Opening the modal is synchronous. Its read must never disable the
+  // trigger that the browser restores focus to when the user presses Esc.
+  function open(f,download=false){
     close();
     const guard=generation,id=version,viewer=$("fileViewer"),body=$("fileBody");
     const live=()=>guard===generation&&id===version&&viewer.open;
     const status=el("p","正在读取…","fileInfo"),actions=el("div",null,"fileActions");
     status.setAttribute("role","status");
     $("fileTitle").textContent=f.name;body.append(status);viewer.showModal();
-    try{
+    render().catch(e=>{
+      if(!live())return;
+      status.textContent=e.message==="DENIED"?"无法读取文件，请检查项目范围和文件权限。":failure(e);
+      if(!["DENIED","FILE_TOO_LARGE","FILE_EXPIRED"].includes(e.message))
+        body.append(button("重试","border",()=>{if(live())open(f,download);}));
+    });
+    async function render(){
       const blob=await read(f,live,(n,total)=>{status.textContent="正在读取 "+size(n)+" / "+size(total);});
       if(!live())return;
       const {mime,text}=await inspect(blob);
@@ -298,8 +306,6 @@ const messageFiles=(()=>{
       }
       actions.append(downloadButton);body.append(actions,result);
       if(download)downloadButton.click();
-    }catch(e){
-      if(live())status.textContent=e.message==="DENIED"?"无法读取文件，请检查项目范围和文件权限。":failure(e);
     }
   }
   return {card,cards,open,close,reset,links,tool};

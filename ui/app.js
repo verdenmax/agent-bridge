@@ -925,15 +925,26 @@ async function browse(folder="",id=version){
   sessionModal("项目文件",el("p",folder||"当前项目"),root);
   const project=current?.project||catalog?.project;
   const valid=node=>id===version&&node.isConnected&&$("modal").open&&projectFiles()&&project===(current?.project||catalog?.project);
-  const result=await rpc("files",{folder,project});
+  if(folder)parentPage(()=>browse(folder.split("/").slice(0,-1).join("/"),id));
+  else if(!current)parentPage(workspaceMenu);
+  else parentPage(()=>$("attach").click());
+  const status=el("p","正在读取目录…");status.setAttribute("role","status");root.append(status);
+  let result;
+  try{result=await rpc("files",{folder,project});}
+  catch(e){
+    if(!valid(root))return;
+    status.textContent=failure(e);
+    if(e.message!=="DENIED")root.append(button("重试","border wide",()=>browse(folder,id)));
+    return;
+  }
   if(!valid(root))return;
-  if(folder)root.append(button("‹  上一级","quiet wide",()=>browse(folder.split("/").slice(0,-1).join("/"),id)));
+  status.remove();
   for(const entry of result.items){
     const path=(folder?folder+"/":"")+entry.name;
-    const open=button(entry.name,"entry log",async()=>{
+    const open=button(entry.name,"entry log",()=>{
       if(!valid(root))return;
       if(entry.directory)return browse(path,id);
-      await messageFiles.open({path,project,name:entry.name});
+      messageFiles.open({path,project,name:entry.name});
     });
     if(entry.directory)open.prepend(icon("folder"));root.append(open);
   }
