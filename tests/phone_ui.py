@@ -1,5 +1,6 @@
 """OS boundary fixtures only. Existing Host + native transport stay live in screens.py."""
 import asyncio
+import re
 from playwright.async_api import expect
 
 
@@ -208,10 +209,30 @@ class Device:
         await box.fill("草稿")
         await page.locator("#mic").click()
         await expect(page.locator("#hearing")).to_have_text("请核对")
+        await expect(page.locator("#voiceTime")).to_have_text(re.compile(r"^\d{2}:\d{2}$"))
+        await page.evaluate("""token=>{
+          for(let i=0;i<48;i++)voiceLevel(token,(i%8)*(i%5)/28);
+        }""",next(iter(self.voice)))
         await expect(page.locator("#send")).to_be_disabled()
         await capture(page,"phone-voice")
         await page.locator("#cancelVoice").click()
         await expect(box).to_have_value("草稿")
+        await expect(page.locator("#voiceMeter")).to_be_hidden()
+        # While the engine works, dictation remains independent of both
+        # interrupt and steer. Finishing it is still just a draft edit.
+        await page.evaluate("""()=>{
+          window.testTurn=[current,snapshot];
+          current={...current,managed:true,state:"active",actions:["history","steer","interrupt"]};
+          snapshot={...snapshot,active_turn:"test-turn"};controls();
+        }""")
+        await expect(page.locator("#stop")).to_be_in_viewport(ratio=1)
+        await expect(page.locator("#send")).to_be_enabled()
+        await page.locator("#mic").click()
+        await expect(page.locator("#hearing")).to_have_text("请核对")
+        await expect(page.locator("#stop")).to_be_visible()
+        await page.evaluate("()=>{[current,snapshot]=testTurn;delete window.testTurn;controls()}")
+        await page.locator("#finishVoice").click()
+        await expect(box).to_have_value("草稿请核对手机端。")
         await box.evaluate("el=>el.select()")
         await page.locator("#mic").click()
         await page.locator("#finishVoice").click()

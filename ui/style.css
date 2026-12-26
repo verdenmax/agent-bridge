@@ -205,13 +205,22 @@ body.mobile{--gutter:clamp(16px,5vw,24px);position:relative;overflow:hidden}
   .mobile #composer{padding-block:5px}
   .mobile #footer{padding-block:2px}
 }
-.mobile #composer.listening .toolbar,.mobile #composer.listening #text{display:none}
-#dictation{display:flex;align-items:center;gap:10px;min-height:66px}
-#dictation>div{flex:1;min-width:0;overflow-wrap:anywhere}
-#dictation b{font-size:14px}
-#hearing{display:block;color:var(--muted);font-size:13px;max-height:84px;overflow:auto}
-#dictation button{border-radius:50%;width:38px;height:38px;padding:6px}
-#dictation #cancelVoice{background:var(--bg)}
+.mobile #composer.listening :is(#text,.toolbar>:not(.composerActions),.composerActions>:not(#stop)),
+.mobile #composer.listening .toolbar:not(:has(#stop:not([hidden]))){display:none}
+.mobile #composer.listening .composerActions{margin:auto;flex-basis:auto}
+.mobile #composer.listening #stop{width:auto;flex-basis:auto;padding-inline:12px}
+.mobile #composer.listening #stop:after{content:"停止任务"}
+#dictation{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;align-items:center;column-gap:12px}
+#hearing{grid-column:1/-1;overflow-wrap:anywhere;font-size:16px;line-height:1.5;max-height:4.5em;overflow:auto}
+#hearing:not(:empty){margin:2px 6px 12px}
+#voiceState{color:var(--secondary);font-size:14px;text-align:center}
+#voiceMeter,#wave{display:flex;align-items:center}
+#voiceMeter{gap:12px}
+#wave{flex:1;overflow:hidden;height:32px;gap:3px;justify-content:flex-end}
+#wave i{height:3px;width:3px;background:var(--ink);border-radius:3px}
+#voiceTime{font:500 14px system-ui;font-variant-numeric:tabular-nums;letter-spacing:.2px}
+#dictation button{border-radius:50%;width:44px;height:44px;padding:10px}
+#dictation #cancelVoice{background:var(--chip);color:var(--ink)}
 .mobile #welcomeSettings{margin:0 auto;color:var(--muted)}
 .mobile .pickRow{width:100%;text-align:left;justify-content:space-between;padding:14px 2px;white-space:normal}
 .pickRow b,.pickRow small{display:block}.pickRow small{font-size:13px;color:var(--muted);margin-top:3px}
@@ -436,6 +445,15 @@ body.mobile{--gutter:clamp(16px,5vw,24px);position:relative;overflow:hidden}
 #modelPicker:disabled{color:var(--ink);opacity:1;cursor:default;background:var(--chip)}
 .composerActions :is(#stop,#redirect,#send,#mic){flex:0 0 36px;width:36px;height:36px;padding:7px;margin:0;border-radius:50%}
 .composerActions #stop svg{width:16px;height:16px;fill:currentColor}
+/* A third running action uses the text row. The microphone stays put and
+   the model label keeps its width when a draft is appended. */
+.mobile .composerActions{position:relative}
+.mobile #composer:not(.listening) .composerActions:has(#mic:not([hidden])):has(#send:not([hidden])) :is(#stop,#redirect){
+  position:absolute;bottom:calc(100% + 7px);right:0
+}
+.mobile #composer:has(#mic:not([hidden])):has(#send:not([hidden])):has(:is(#stop,#redirect):not([hidden])) #text{
+  padding-right:42px
+}
 #modelPicker small{overflow:hidden;text-overflow:ellipsis}
 .bubble .deferReply{display:none}
 

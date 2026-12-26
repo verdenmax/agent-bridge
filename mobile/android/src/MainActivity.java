@@ -38,6 +38,9 @@ public final class MainActivity extends Activity {
     private WebView web;
     private final Updates updates=new Updates(this);
     private final Dictation speech=new Dictation(this);
+    void level(String token,int percent){
+        if(web!=null)web.evaluateJavascript("window.voiceLevel("+JSONObject.quote(token)+","+percent+"/100)",null);
+    }
     void preview(String token,String text){
         String value=JSONObject.quote(text).replace("\u2028","\\u2028").replace("\u2029","\\u2029");
         if(web!=null)web.evaluateJavascript("window.voicePreview("+JSONObject.quote(token)+","+value+")",null);
@@ -365,7 +368,7 @@ public final class MainActivity extends Activity {
         });
     }
     @Override protected void onPause(){if(scanner!=null)finishScan(false,"CANCELLED");super.onPause();}
-    @Override protected void onStop(){speech.cancel();super.onStop();}
+    @Override protected void onStop(){speech.cancel();OfflineSpeech.background();super.onStop();}
     @Override protected void onDestroy(){
         speech.cancel();
         releaseCamera();

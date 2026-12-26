@@ -3,12 +3,14 @@
 const phone=(()=>{
   let dictation=null;
   function sync(ready,active,lock,sendable){
-    $("mic").hidden=!sendable||(!$("stop").hidden&&!$("send").hidden)||!$("redirect").hidden;
+    $("mic").hidden=!sendable;
     $("mic").disabled=!ready||lock;
     $("send").disabled||=!!dictation;
+    $("redirect").disabled||=!!dictation;
     if(dictation&&(!sendable||!ready))cancel();
   }
   function stopUI(){
+    stopMeter();
     dictation=null;
     $("composer").classList.remove("listening");$("dictation").hidden=true;
     $("hearing").textContent="";
@@ -23,6 +25,7 @@ const phone=(()=>{
   }
   function finish(){
     if(!dictation)return;
+    stopMeter();
     $("finishVoice").disabled=true;$("voiceState").textContent="正在转写…";
     const ctx=dictation;
     ctx.finishing=true;
@@ -85,11 +88,38 @@ const phone=(()=>{
       if(dictation===ctx)stopUI();
     }
   }
+  // Start the clock on native capture readiness, not on the tap. Levels are
+  // normalized locally. No PCM or model result goes through the transport.
+  function stopMeter(){
+    clearInterval(dictation?.timer);
+    $("voiceMeter").hidden=true;$("voiceState").hidden=false;
+    $("wave").replaceChildren();
+  }
   function preview(token,partial){
-    if(!dictation||token!==dictation.token||dictation.finishing)return;
-    $("voiceState").textContent="正在听…";
-    $("finishVoice").disabled=false;
-    $("hearing").textContent=partial||"说完后点 ✓，转写结果可以编辑";
+    const ctx=dictation;
+    if(!ctx||token!==ctx.token||ctx.finishing)return;
+    if(!ctx.timer){
+      const start=performance.now();
+      const tick=()=>{
+        const s=Math.floor((performance.now()-start)/1000);
+        $("voiceTime").textContent=String(Math.floor(s/60)).padStart(2,"0")+":"+String(s%60).padStart(2,"0");
+      };
+      tick();ctx.timer=setInterval(tick,1000);
+      $("voiceState").hidden=true;$("voiceMeter").hidden=false;
+      $("finishVoice").disabled=false;
+      $("wave").replaceChildren(...Array.from({length:48},()=>el("i")));
+    }
+    const hearing=$("hearing");
+    if(hearing.textContent!==partial){
+      hearing.textContent=partial;
+      hearing.scrollTop=hearing.scrollHeight;
+    }
+  }
+  function volume(token,level){
+    if(!dictation?.timer||token!==dictation.token||dictation.finishing||!Number.isFinite(level))return;
+    const wave=$("wave"),bar=wave.firstElementChild;
+    bar.style.height=3+Math.round(25*Math.min(1,Math.max(0,level)))+"px";
+    wave.append(bar);
   }
   // WKWebView and some Android WebViews only resize the visual viewport.
   // Use its visible rectangle once. Never subtract an already applied IME inset.
@@ -135,6 +165,7 @@ const phone=(()=>{
     $("finishVoice").onclick=finish;$("cancelVoice").onclick=cancel;
     $("welcomeSettings").hidden=false;$("welcomeSettings").onclick=updates;
     window.voicePreview=preview;
+    window.voiceLevel=volume;
     document.addEventListener("visibilitychange",()=>{if(document.hidden)cancel();});
     window.addEventListener("pagehide",cancel);
     const dialog=$("modal");

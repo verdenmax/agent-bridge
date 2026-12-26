@@ -120,13 +120,13 @@ if (row) {
 
 Android 11 及以上由原生内容容器应用系统栏、刘海和软键盘的合并边距，传给 WebView 的相应边距归零，旧系统保留 adjustResize。若系统只收缩可视区域，手机页面跟随 visualViewport 的实际高度和偏移。键盘关闭后恢复，避免扣两次高度。轮询时不能临时禁用仍可编辑的草稿，以免丢失输入焦点。参见 [Android WebView 窗口边距](https://developer.android.com/develop/ui/views/layout/webapps/understand-window-insets)。
 
-Android 中文环境或缺少系统识别服务时，使用[内置离线识别](../../mobile/android/src/OfflineSpeech.java)。单一后台线程准备签名包内的固定模型，以 16 kHz 单声道录入并调用[Vosk 接口](../../mobile/android/native/dictation.c)。模型只解压一次，录音不落盘、不上传，取消或切后台时抛弃本次结果。其他语言沿用系统识别。若应用已有录音权限而服务拒绝，保留草稿并分别引导检查语音服务和应用权限。系统识别重试只在用户点击后开始新录音。设置动作仅在设备端允许两个固定目的地。详见 [Android 识别接口](https://developer.android.com/reference/android/speech/SpeechRecognizer) 和 [离线选项](https://developer.android.com/reference/android/speech/RecognizerIntent#EXTRA_PREFER_OFFLINE)。iOS 使用系统 Speech 框架，支持设备识别时显式选用。
+Android 中文环境或缺少系统识别服务时，使用[内置离线识别](../../mobile/android/src/OfflineSpeech.java)。点按且获得权限后立即以 16 kHz 单声道启动录音，硬件确认开始后才显示计时。采集与识别各有一个串行线程，前者每 80 ms 交付一帧，后者解压签名包内的模型并调用 [Vosk 接口](../../mobile/android/native/dictation.c)。首帧与结束标记在同一队列中有序交付，最多缓存本次 75 秒音频，约 2.4 MB。每次新建解码器，只复用模型权重，闲置两分钟或进入后台释放。录音不落盘、不上传，取消或切后台时丢弃本次结果。其他语言沿用系统识别。若应用已有录音权限而服务拒绝，保留草稿并分别引导检查语音服务和应用权限。系统识别重试只在用户点击后开始新录音。设置动作仅在设备端允许两个固定目的地。详见 [Android 识别接口](https://developer.android.com/reference/android/speech/SpeechRecognizer) 和 [离线选项](https://developer.android.com/reference/android/speech/RecognizerIntent#EXTRA_PREFER_OFFLINE)。iOS 使用系统 Speech 框架，支持设备识别时显式选用。
 
 同一轮连续工具在执行时逐项展示，开始输出正文或结束时收成一组。上下文压缩放在组内原位置，连续压缩标次数，不计入命令数。失败数在收起时仍可见。正文、明确的轮次边界及其他系统提示隔开工具组。刷新同一阅读区时按事件位置保留系统提示、计划、摘要的展开或收起选择。审批与提问始终独立。
 
 手机底部弹窗只滚动内容区。标题、拖动手柄和关闭按钮保持在顶部，长工具输出、子任务工具详情和原始记录均可直接关闭。下滑手柄关闭，滚动正文不触发关闭。
 
-单步直接查看，避免重复展开。命令和结果分区复制，搜索链接仅在用户点按时交给系统浏览器。详情只渲染已脱敏文本，原记录继续经 tool_detail 核权。听写仅在机主点按后启动，局部结果显示在录音栏，最终文字插入当前选区。录音 token 与页面版本同时匹配才能写入草稿。切会话、撤权、后台或取消均停止听写，禁止自动发送。
+单步直接查看，避免重复展开。命令和结果分区复制，搜索链接仅在用户点按时交给系统浏览器。详情只渲染已脱敏文本，原记录继续经 tool_detail 核权。听写仅在机主点按后启动，局部结果和实际音量显示在录音栏，最终文字插入录音前的选区。任务运行中保留听写入口。停止任务、取消录音和完成听写是独立操作，任务自行结束不应中断录音。录音 token 与页面版本同时匹配才能写入草稿。切会话、撤权、后台或取消均停止听写，禁止自动发送。
 
 ## 模型、推理强度与审批
 

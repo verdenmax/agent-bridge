@@ -109,6 +109,8 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
             if action == "dictate" {
                 speech.start(token, preview:{ [weak self] text in
                     self?.web.callAsyncJavaScript("window.voicePreview(token, text)",arguments:["token":token,"text":text],in:nil,in:.page,completionHandler:nil)
+                },level:{ [weak self] value in
+                    self?.web.callAsyncJavaScript("window.voiceLevel(token, value)",arguments:["token":token,"value":value],in:nil,in:.page,completionHandler:nil)
                 },reply:{ [weak self] result in self?.deliver(id,result) })
             } else {
                 speech.stop(token, cancel:action == "cancelVoice")

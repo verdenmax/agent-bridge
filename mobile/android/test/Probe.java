@@ -82,12 +82,21 @@ public final class Probe extends Instrumentation {
             if(cx){
                 // Empty emulator, no speech service required. Use the real microphone lifecycle,
                 // decoder and JNI. Never infer transcription accuracy from a silent emulator.
-                js("window.prevVoice=window.voicePreview;window.voicePreview=()=>{window.micReady=true};"+
+                js("window.prevVoice=window.voicePreview;window.prevLevel=window.voiceLevel;"+
+                    "window.voicePreview=()=>{window.micReady=true};"+
+                    "window.voiceLevel=(t,v)=>{if(t===testToken&&v>=0&&v<=1)window.frameReady=true};"+
                     "window.testToken='b'.repeat(32);native({action:'dictate',token:testToken,offline:true})"+
                     ".then(()=>window.voiceDone='unexpected').catch(e=>window.voiceDone=e.message)");
                 until("window.micReady||window.voiceDone",35);
-                until("window.micReady",2);
-                js("native({action:'cancelVoice',token:testToken});window.voicePreview=window.prevVoice");
+                until("window.micReady&&window.frameReady",5);
+                // Finish while the model may still be starting. Capture readiness
+                // alone no longer proves that the JNI decoder loaded successfully.
+                js("native({action:'finishVoice',token:testToken})");
+                until("window.voiceDone==='NO_SPEECH'",35);
+                js("window.voiceDone=null;window.frameReady=false;window.testToken='c'.repeat(32);"+
+                    "native({action:'dictate',token:testToken,offline:true}).catch(e=>window.voiceDone=e.message)");
+                until("window.frameReady",8);
+                js("native({action:'cancelVoice',token:testToken});window.voicePreview=window.prevVoice;window.voiceLevel=window.prevLevel");
                 until("window.voiceDone==='CANCELLED'",5);
             }
             String marker=cx?"FROMPHONE":"MOBILEONE";

@@ -45,15 +45,16 @@ final class Dictation {
         if(request.optString("action").equals("dictate")){
             if(active!=null||requesting){owner.result(id,false,"BUSY");return;}
             boolean system=request.optBoolean("system");
+            boolean local=!system&&(request.optBoolean("offline")||"zh".equals(Locale.getDefault().getLanguage()));
             boolean onDevice=false;
-            if(!system&&Build.VERSION.SDK_INT>=31){
+            if(!local&&!system&&Build.VERSION.SDK_INT>=31){
                 try{onDevice=SpeechRecognizer.isOnDeviceRecognitionAvailable(owner);}
                 catch(RuntimeException ignored){/* Try a regular recognition service. */}
             }
             active=new Session(id,token,system,onDevice);
             try{
-                boolean available=onDevice||SpeechRecognizer.isRecognitionAvailable(owner);
-                if(!system&&(request.optBoolean("offline")||"zh".equals(Locale.getDefault().getLanguage())||!available)){
+                boolean available=!local&&(onDevice||SpeechRecognizer.isRecognitionAvailable(owner));
+                if(local||(!system&&!available)){
                     active.offline=new OfflineSpeech();
                 }else if(!available){active.done(false,"SPEECH_UNAVAILABLE");return;}
                 if(!permitted()){
@@ -103,8 +104,10 @@ final class Dictation {
                     offline.start(owner,new OfflineSpeech.Listener(){
                         public void preview(String text){
                             if(active!=Session.this||finishing)return;
-                            listening();
-                            if(!text.isEmpty())owner.preview(token,text);
+                            if(!ready)listening();else owner.preview(token,text);
+                        }
+                        public void level(int percent){
+                            if(active==Session.this&&!finishing)owner.level(token,percent);
                         }
                         public void complete(boolean ok,String value){done(ok,value);}
                     });
@@ -126,7 +129,7 @@ final class Dictation {
         void finish(){
             if(finishing||(recognizer==null&&offline==null))return;
             finishing=true;
-            timer.removeCallbacks(timeout);timer.postDelayed(timeout,10000);
+            timer.removeCallbacks(timeout);timer.postDelayed(timeout,offline!=null?30000:10000);
             if(offline!=null){offline.finish();return;}
             try{recognizer.stopListening();}catch(RuntimeException e){done(false,"SPEECH_FAILURE");}
         }
@@ -164,7 +167,9 @@ final class Dictation {
             }
         }
         @Override public void onBeginningOfSpeech(){listening();}
-        @Override public void onRmsChanged(float rms){}
+        @Override public void onRmsChanged(float rms){
+            if(active==this&&ready&&!finishing)owner.level(token,Math.round(Math.max(0,Math.min(100,rms*9))));
+        }
         @Override public void onBufferReceived(byte[] data){}
         @Override public void onEndOfSpeech(){}
         @Override public void onEvent(int event,Bundle data){}

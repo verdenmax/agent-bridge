@@ -96,8 +96,10 @@
     </div>
     <textarea id="text" aria-describedby="draftError" placeholder="发送消息…" aria-label="消息" rows="2"></textarea>
     <div id="dictation" hidden>
+     <div id="hearing" aria-live="polite"></div>
      <button class="quiet" id="cancelVoice" data-icon="x" aria-label="取消语音输入"></button>
-     <div><b id="voiceState"></b><span id="hearing" aria-live="polite"></span></div>
+     <span id="voiceState" role="status"></span>
+     <div id="voiceMeter" hidden><div id="wave" aria-hidden="true"></div><time id="voiceTime" aria-label="录音时长"></time></div>
      <button id="finishVoice" class="primary" data-icon="check" aria-label="完成语音输入"></button>
     </div>
     <div class="toolbar">
