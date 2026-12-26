@@ -768,7 +768,7 @@ async fn persistent_device_requires_explicit_opt_in_and_can_be_revoked() {
     }
     assert!(
         store
-            .scope("p".into(), false, true, false, true)
+            .scope("p".into(), false, true, false, true, None)
             .await
             .is_err()
     );
@@ -790,15 +790,36 @@ async fn persistent_device_requires_explicit_opt_in_and_can_be_revoked() {
         .unwrap();
     assert!(!store.access("whole").await.unwrap().permits(&preset));
     store
-        .scope("whole".into(), true, true, false, true)
+        .scope("whole".into(), true, true, false, true, None)
         .await
         .unwrap();
     let allowed = store.access("whole").await.unwrap();
     assert!(allowed.permits(&preset));
     store
-        .scope("whole".into(), true, true, false, false)
+        .scope(
+            "whole".into(),
+            true,
+            true,
+            false,
+            false,
+            Some(allowed.revision.clone()),
+        )
         .await
         .unwrap();
+    // An older editor must not restore revoked sandbox rights while changing files.
+    let stale = store
+        .scope(
+            "whole".into(),
+            true,
+            true,
+            true,
+            true,
+            Some(allowed.revision.clone()),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(stale.to_string(), "STALE_GRANT");
+    assert!(!store.access("whole").await.unwrap().files);
     assert!(store.check(&allowed).await.is_err());
     assert!(!store.access("whole").await.unwrap().permits(&preset));
     store.revoke("p".into()).await.unwrap();
@@ -831,7 +852,7 @@ async fn workspace_pairing_has_no_implicit_session_or_cross_project_fallback() {
     let a = db.access("p").await.unwrap();
     assert!(a.workspace && a.session.is_none() && !a.permits(&send("s", "m", "test")));
     assert!(
-        db.scope("p".into(), false, false, false, false)
+        db.scope("p".into(), false, false, false, false, None)
             .await
             .is_err()
     );
@@ -841,7 +862,7 @@ async fn workspace_pairing_has_no_implicit_session_or_cross_project_fallback() {
     assert!(other.access("p").await.is_err());
     assert!(
         other
-            .scope("p".into(), true, false, false, false)
+            .scope("p".into(), true, false, false, false, None)
             .await
             .is_err()
     );

@@ -627,6 +627,7 @@ impl Host {
                 self.db.preferences(&a, Some(settings)).await?
             }
             Op::Scope {
+                if_revision,
                 sandbox,
                 peer,
                 workspace,
@@ -634,7 +635,14 @@ impl Host {
                 files,
             } => {
                 self.db
-                    .scope(peer.clone(), *workspace, *decide, *files, *sandbox)
+                    .scope(
+                        peer.clone(),
+                        *workspace,
+                        *decide,
+                        *files,
+                        *sandbox,
+                        if_revision.clone(),
+                    )
                     .await?
             }
             Op::ToolDetail {

@@ -101,6 +101,7 @@ Object.assign(errors,{
   CORRUPT_HISTORY:"会话记录损坏或缺少有效标识，无法继续。",
   UNSUPPORTED_VERSION:"当前 Codex 共享服务版本尚未通过验证，仅可查看。",
   AMBIGUOUS_HISTORY:"存在多份相同标识的记录，无法确定原会话。",
+  STALE_GRANT:"设备权限已更改或失效，请重新核对后再修改。",
   BAD_GRANT:"请明确授权工作区后再连接。",
   OFFLINE_OR_BUSY:"引擎暂不可用，请稍后重试。"
 });

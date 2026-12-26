@@ -212,16 +212,30 @@ const phoneAccess=(()=>{
     space.onchange=()=>{files.disabled=!space.checked;if(!space.checked)files.checked=false;};
     return files;
   }
+  // Leaving a confirmation does not cancel a write. Any reopened device list
+  // must wait for that write before it can offer another permission edit.
+  let changing;
+  async function change(op,params,source){
+    if(changing)return;
+    const label=op==="revoke"?"正在撤销权限…":"正在保存权限…";
+    source.textContent=label;
+    const done=rpc(op,params).then(
+      result=>result?.relay_synced===false?"电脑已撤权，中继暂未同步。":"",
+      e=>pairInterrupted(e)?"未收到操作结果，请核对设备当前权限。":failure(e));
+    changing={label,done};
+    const note=await done;
+    changing=null;
+    if(inDialog(source))await devices(note);
+  }
   function editScope(r){
     const files=check("fileGrant",r.workspace&&r.files),decide=check("scopeDecide",r.decide);
     decide.disabled=!r.write;
     const sandbox=check("scopeSandbox",r.sandbox);
     const save=button("保存权限","primary wide",async()=>{
+      if(!r.revision)throw Error("STALE_GRANT");
       files.disabled=decide.disabled=sandbox.disabled=true;
-      try{
-        await rpc("scope",{peer:r.peer,workspace:r.workspace,files:files.checked,decide:decide.checked,sandbox:sandbox.checked});
-        if(inDialog(decide))await devices();
-      }finally{files.disabled=false;decide.disabled=!r.write;changed();}
+      await change("scope",{peer:r.peer,if_revision:r.revision,workspace:r.workspace,
+        files:files.checked,decide:decide.checked,sandbox:sandbox.checked},save);
     });
     function changed(){
       sandbox.disabled=!decide.checked;
@@ -239,24 +253,31 @@ const phoneAccess=(()=>{
       ...(r.workspace||r.write?[save]:[]));
     parentPage(devices);
   }
-  async function devices(){
-    const loading=el("p","正在读取设备…");
+  async function devices(note=""){
+    const pending=changing;
+    const loading=el("p",pending?.label||"正在读取设备…");
+    loading.setAttribute("role","status");
     modal("已配对设备",loading);
     parentPage(desktopSettings);
     try{
+      if(pending){
+        note=await pending.done;
+        if(!inDialog(loading))return;
+        loading.textContent="正在读取设备…";
+      }
+      $("dialogError").textContent=note;
       const list=await rpc("devices");
       if(!inDialog(loading))return;
       const lines=list.map(r=>{
         const row=el("div",null,"row");
         const info=el("div");info.append(el("b","手机 · "+r.peer.slice(0,8)),el("p",(r.session?"#"+short(r.session):r.machine?"整台电脑":r.project||"旧版工作区")+" · "+(r.interrupt?"读写及中断":r.write?"可读写":"只读")),el("p",r.persistent?"持续授权 · 直到撤销":new Date(r.expires*1000).toLocaleString()+" 到期"));
         const revoke=button("撤销","border danger",()=>{
+          const cancel=button("取消","quiet wide",devices);
           const confirm=button("确认撤销","border danger wide",async()=>{
-            const result=await rpc("revoke",{peer:r.peer});
-            if(!inDialog(confirm))return;
-            const shown=await devices();
-            if(shown&&result?.relay_synced===false)$("dialogError").textContent="电脑已撤权，中继暂未同步。";
+            cancel.disabled=true;
+            await change("revoke",{peer:r.peer},confirm);
           });
-          modal("撤销设备权限？",info.cloneNode(true),el("p","该手机将无法继续访问这台电脑。恢复访问需要重新配对。"),button("取消","quiet wide",devices),confirm);
+          modal("撤销设备权限？",info.cloneNode(true),el("p","该手机将无法继续访问这台电脑。恢复访问需要重新配对。"),cancel,confirm);
           parentPage(devices);
         });
         const edit=button("权限","quiet",()=>editScope(r));

@@ -318,6 +318,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(save_scope).to_be_enabled()
         await pc.locator("#fileGrant").uncheck()
         await expect(save_scope).to_be_disabled()
+        # Another owner window replaced the grant while this editor was open.
+        await pc.evaluate("""async()=>{
+          const [r]=await rpc("devices");
+          await rpc("scope",{peer:r.peer,workspace:r.workspace,if_revision:r.revision});
+        }""")
+        await pc.locator("#fileGrant").check()
+        await save_scope.click()
+        await expect(pc.locator("#dialogError")).to_contain_text("设备权限已更改")
+        await pc.get_by_text("权限",exact=True).click()
+        await expect(pc.locator("#fileGrant")).not_to_be_checked()
         await pc.locator("#dialogBack").click()
         await expect(pc.locator("#dialogTitle")).to_have_text("已配对设备")
         await pc.get_by_text("撤销",exact=True).click()

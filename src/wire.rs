@@ -187,6 +187,9 @@ pub enum Op {
     /// Explicitly enable or disable workspace access for a paired device.
     Scope {
         peer: String,
+        /// Require the grant revision shown in this owner device snapshot.
+        #[arg(long)]
+        if_revision: Option<String>,
         /// Allow Codex permission presets on a trusted whole-machine grant.
         #[serde(default)]
         #[arg(long)]
