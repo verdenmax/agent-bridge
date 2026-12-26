@@ -5,7 +5,13 @@ import CoreText
 
 /// A device-local request contains the selected string, never a conversation or a path.
 final class MessageActions: NSObject, AVSpeechSynthesizerDelegate {
-    private let speaker=AVSpeechSynthesizer()
+    // Dictation configures the shared session for recording only. Let iOS
+    // own playback and interruptions independently after the mic is released.
+    private let speaker:AVSpeechSynthesizer = {
+        let synth=AVSpeechSynthesizer()
+        synth.usesApplicationAudioSession=false
+        return synth
+    }()
     private var current:AVSpeechUtterance?
     private var key:String?
     private var finished:((String,Bool)->Void)?

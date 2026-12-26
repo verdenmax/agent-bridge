@@ -15,6 +15,17 @@ final class ConsoleTests: XCTestCase {
         XCTAssertThrowsError(try MessageActions.image(String(repeating:text,count:4)))
     }
     @MainActor
+    func testPageLossOffersManualRecovery() throws {
+        let owner=Console()
+        let web=try XCTUnwrap(owner.view.subviews.compactMap { $0 as? WKWebView }.first)
+        owner.webViewWebContentProcessDidTerminate(web)
+        XCTAssertNil(web.superview)
+        let panel=try XCTUnwrap(owner.view.subviews.compactMap { $0 as? UIStackView }.first)
+        let retry=try XCTUnwrap(panel.arrangedSubviews.compactMap { $0 as? UIButton }.first)
+        XCTAssertEqual(retry.currentTitle,"重新打开")
+        XCTAssertTrue(retry.isEnabled)
+    }
+    @MainActor
     func testSessionMenuAndNativeBridge() async throws {
         let window = try XCTUnwrap(UIApplication.shared.windows.first(where: { $0.isKeyWindow }))
         let view = try XCTUnwrap(window.rootViewController?.view)
