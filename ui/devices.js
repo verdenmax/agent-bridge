@@ -85,8 +85,12 @@ const computers=(()=>{
     }
     open();
   }
-  async function forget(entry){
-    const id=idOf(entry),entries=book.entries.filter(e=>e!==entry);
+  // A native save may finish after the user has opened an unrelated dialog.
+  function refreshList(origin){
+    if(inDialog(origin)||$("modal").open&&$("dialogBody").querySelector(".deviceList"))manage();
+  }
+  async function forget(entry,origin){
+    const id=idOf(entry),entries=book.entries.filter(e=>idOf(e)!==id);
     const remaining=entries.length?idOf(entries[0]):undefined;
     const active=id!==book.active?book.active:id===book.preferred?remaining:book.preferred;
     const preferred=id===book.preferred?active:book.preferred;
@@ -95,7 +99,7 @@ const computers=(()=>{
     scratch.delete(id);
     if(!entries.length)landing();
     else if(changed)open();
-    else manage();
+    else refreshList(origin);
   }
   function edit(entry){
     const field=el("input",null,"rename");
@@ -104,18 +108,19 @@ const computers=(()=>{
     const save=button("保存","primary wide",async()=>{
       const value=field.value.trim();
       if(!value)throw Error("请填写电脑名称");
-      const entries=book.entries.map(e=>e===entry?{...e,name:value}:e);
+      const entries=book.entries.map(e=>idOf(e)===idOf(entry)?{...e,name:value}:e);
       await persist(entries,book.active,book.preferred);
-      manage();
+      refreshList(field);
     });
     field.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing)save.click();};
     const options=[];
     if(idOf(entry)!==book.preferred)options.push(button("设为默认电脑","border wide",async()=>{
-      await persist(book.entries,book.active,idOf(entry));manage();
+      await persist(book.entries,book.active,idOf(entry));refreshList(field);
     }));
     options.push(button("忘记这台电脑","quiet danger wide",()=>{
+      const confirm=button("确认忘记","border danger wide",()=>forget(entry,confirm));
       modal("忘记「"+name(entry)+"」？",el("p","只从本机移除这台电脑。若要撤销授权，请在电脑上打开「已配对设备」。"),
-        button("确认忘记","border danger wide",()=>forget(entry)),button("取消","quiet wide",()=>edit(entry)));
+        confirm,button("取消","quiet wide",()=>edit(entry)));
       parentPage(()=>edit(entry));
     }));
     modal("管理电脑",el("p","电脑名称仅在本机显示"),field,save,...options);

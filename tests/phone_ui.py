@@ -10,9 +10,12 @@ class Device:
         self.steps = []
         self.speech_error = None
         self.fail_download = False
+        self.save_gate = None
 
     async def local(self, req):
         action = req["action"]
+        if action=="save" and self.save_gate:
+            await self.save_gate.wait()
         if action == "appInfo":
             value = {"name":"Agent Bridge Preview","version":"v0.1.0-beta.2"}
         elif action == "releases":
@@ -110,7 +113,19 @@ class Device:
         await page.emulate_media(color_scheme="dark")
         await page.get_by_label("电脑名称").fill("工作电脑")
         await capture(page,"phone-rename-dark")
-        await page.get_by_text("保存",exact=True).click()
+        # Closing the editor does not cancel an OS save or let it reopen the page.
+        self.save_gate=asyncio.Event()
+        try:
+            await page.get_by_text("保存",exact=True).click()
+            await page.locator("#close").click()
+            await page.locator("#switcher").click()
+        finally:
+            self.save_gate.set()
+        await page.wait_for_function("()=>computers.title()==='工作电脑'")
+        await expect(page.locator("#modal.navDrawer")).to_be_visible()
+        await page.locator("#disconnect").click()
+        await page.locator(".computers").click()
+        await expect(page.locator(".deviceRow").last).to_contain_text("工作电脑")
         await page.locator(".deviceEdit").last.click()
         await page.get_by_text("设为默认电脑",exact=True).click()
         await expect(page.locator(".deviceRow").last).to_contain_text("默认电脑")
