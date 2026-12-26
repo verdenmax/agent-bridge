@@ -1166,14 +1166,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(pc.locator(".toast").last).to_contain_text(label)
         await expect(links.last).to_have_class(re.compile("selected"))
         await expect(links).to_have_count(63)
-        # At the breakpoint there is one task list, with the same filters.
-        await pc.set_viewport_size({"width":720,"height":390})
-        await expect(pc.locator("aside")).to_be_hidden()
-        await pc.locator("#switcher").click()
-        await expect(pc.get_by_role("searchbox")).to_have_value("分页任务")
-        await expect(pc.locator("#historyOrder")).to_have_value("title")
-        await expect(pc.locator("#modal #disconnect")).to_be_visible()
-        await expect(pc.locator("#modal .quotaRing")).to_be_visible()
+        # Narrow and short windows share one drawer with accessible actions.
+        for width,height in [(900,240),(720,390)]:
+            await pc.set_viewport_size({"width":width,"height":height})
+            await expect(pc.locator("aside")).to_be_hidden()
+            if not await pc.locator("#modal").is_visible():
+                await pc.locator("#switcher").click()
+            await expect(pc.get_by_role("searchbox")).to_have_value("分页任务")
+            await expect(pc.locator("#historyOrder")).to_have_value("title")
+            await expect(pc.locator("#modal #disconnect")).to_be_in_viewport(ratio=1)
+            await expect(pc.locator("#modal .quotaRing")).to_be_in_viewport(ratio=1)
         await pc.locator("#projectFilter").select_option("/example/second")
         await pc.locator("#dialogBody").get_by_text("新建任务",exact=True).click()
         await expect(pc.locator("#taskProject")).to_have_value("/example/second")

@@ -214,12 +214,13 @@ function status(label,cls=""){
 let sidebar,drawer;
 // The owner has one set of filters whether the list is docked or in a drawer.
 const railFilter={query:"",project:"",sort:"recent"};
-const compactWindow=matchMedia("(max-width: 760px)");
+const compactWindow=matchMedia("(max-width: 760px), (max-height: 340px)");
 $("sessionPane").onscroll=()=>{
   if(sidebar&&!compactWindow.matches)railFilter.top=$("sessionPane").scrollTop;
 };
 function mountSidebar(){
   if(mobile)return;
+  $("shell").classList.toggle("compact",compactWindow.matches);
   sidebar=compactWindow.matches?null:historyPanel($("filter"),railFilter);
   $("recent").replaceChildren(...(sidebar?[sidebar.root]:[]));
   $("roster").replaceChildren();
@@ -233,7 +234,7 @@ function mountSidebar(){
 }
 compactWindow.addEventListener("change",()=>{
   if(mobile||$("shell").hidden)return;
-  if(drawer)dismiss();
+  if($("modal").classList.contains("navDrawer"))dismiss();
   mountSidebar();controls();
 });
 function nearEnd(){
@@ -414,7 +415,7 @@ function controls(){
     !current||history||current.state==="offline"?"配对手机，可选择整台电脑或单个项目":"配对当前会话";
   $("draftError").hidden=true;
   if(!current)$("writerNotice").hidden=true;
-  $("showSessions").hidden=!!current||(!mobile&&innerWidth>760)||!catalog?.workspace;
+  $("showSessions").hidden=!!current||!!sidebar||!catalog?.workspace;
   if(!current){
     const ended=mobile&&catalog&&!catalog.workspace;
     const readOnly=catalog&&!catalog.write;
@@ -1198,7 +1199,7 @@ function desktopSettings(){
   service.prepend(icon("globe"));
   const checks=button("引擎检测","settingsItem",engineSettings);
   checks.prepend(icon("code"));checks.id="engineCheck";
-  modal("设置",defaults,...(about?.windows?[checks]:[]),computer,devicesButton,...(["off","relay"].includes(about?.network)?[]:[service]),refreshButton,...(innerWidth>760?[reset]:[]),el("p","连接方式 · "+networkMode));
+  modal("设置",defaults,...(about?.windows?[checks]:[]),computer,devicesButton,...(["off","relay"].includes(about?.network)?[]:[service]),refreshButton,...(sidebar?[reset]:[]),el("p","连接方式 · "+networkMode));
 }
 $("settings").onclick=desktopSettings;
 if(!mobile)$("disconnect").onclick=desktopSettings;
