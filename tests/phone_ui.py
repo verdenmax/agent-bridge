@@ -237,6 +237,13 @@ class Device:
         }""")
         await expect(page.locator("#stop")).to_be_in_viewport(ratio=1)
         await expect(page.locator("#send")).to_be_enabled()
+        # The actions can change while typing. Each must remain independently tappable.
+        assert await page.locator(".composerActions button:visible").evaluate_all("""buttons=>{
+            const boxes=buttons.map(b=>b.getBoundingClientRect());
+            return boxes.length===3 && boxes.every((r,i)=>r.width>=48 && r.height>=48 &&
+              buttons[i].contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)) &&
+              boxes.every((o,j)=>i===j || r.right<=o.left || o.right<=r.left || r.bottom<=o.top || o.bottom<=r.top));
+        }""")
         await page.locator("#mic").click()
         await expect(page.locator("#hearing")).to_have_text("请核对")
         await expect(page.locator("#stop")).to_be_visible()

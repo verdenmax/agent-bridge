@@ -62,9 +62,11 @@
   <header>
    <button id="switcher" class="quiet" title="任务菜单" aria-label="任务菜单" aria-haspopup="dialog" data-icon="menu"></button>
    <div class="heading" id="heading">
-    <button id="commands" aria-haspopup="dialog" aria-label="会话操作" hidden><b id="sessionTitle"></b><i data-icon="chevron"></i></button>
+    <button id="commands" aria-haspopup="dialog" aria-label="会话操作" aria-labelledby="sessionTitle commands" aria-describedby="sessionMeta" hidden>
+     <span><b id="sessionTitle"></b><i data-icon="chevron"></i></span>
+     <small id="sessionMeta"></small>
+    </button>
     <span id="homeTitle">全部任务</span>
-    <small id="sessionMeta"></small>
    </div>
    <span id="live" class="status">同步中</span>
    <button class="border" id="pair" data-icon="scan" disabled>配对手机</button>

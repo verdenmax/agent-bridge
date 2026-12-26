@@ -118,6 +118,18 @@ if (row) {
 
 ## 手机交互
 
+复用组件时，按下表核对触控、焦点和反馈。屏幕准入验证交互结果，系统权限、读屏、分享目标及键盘动画还要在对应平台验收。
+
+| 组件 | 核对要点 | 参考 |
+| --- | --- | --- |
+| 按钮、标题、工具栏 | 合并标题与路径的点击区域。手机高频操作预留 48 CSS 像素触区，图标可以更小。窄屏允许模型和强度分行 | [Android 无障碍](https://developer.android.com/guide/topics/ui/accessibility/apps)、[Apple 按钮](https://developer.apple.com/design/human-interface-guidelines/buttons) |
+| 侧栏、搜索、任务列表 | 按键可用，轮询不丢焦点，下一页从旧末行继续，当前行不被遮挡 | [Android 导航抽屉](https://developer.android.com/develop/ui/compose/components/drawer)、[焦点可见性](https://www.w3.org/WAI/WCAG22/Understanding/focus-not-obscured-minimum.html) |
+| 菜单、开关、滑块、折叠组 | 手势有按钮替代，状态能读出，滑块提供档位文字和方向键操作 | [Apple 上下文菜单](https://developer.apple.com/design/human-interface-guidelines/context-menus)、[WAI 控件模式](https://www.w3.org/WAI/ARIA/apg/patterns/) |
+| 弹窗、底部面板、警告 | 内容可滚动，关闭入口可见，返回逐层退出。高代价操作先明确目标和取消路径 | [Apple 面板](https://developer.apple.com/design/human-interface-guidelines/sheets)、[对话框焦点](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/) |
+| 表单、系统栏、键盘 | 控件名称独立于占位符，浅深主题分别核对文字与底色，键盘展开仍可操作 | [Android 系统边距](https://developer.android.com/develop/ui/views/layout/edge-to-edge)、[Apple 文本框](https://developer.apple.com/design/human-interface-guidelines/text-fields) |
+| 进度、错误、通知、权限 | 等待有反馈，失败可理解和恢复，麦克风仅按需申请 | [Android 运行时权限](https://developer.android.com/training/permissions/requesting)、[Apple 反馈](https://developer.apple.com/design/human-interface-guidelines/feedback) |
+| 单条消息分享 | 预览要发送的内容，交由系统选择目标，文件仅临时可读 | [Android 分享](https://developer.android.com/training/sharing/send)、[Apple 活动视图](https://developer.apple.com/design/human-interface-guidelines/activity-views) |
+
 [手机视图](../../ui/phone.js) 读取共用 controls 状态。模型和推理强度按引擎目录联动，提交复用同一份表单。审批偏好先确认，再随下一条新消息提交。订阅现有终端的审批请求是独立开关。Approve for me 仍受沙箱与原引擎限制。手机不自行批准。
 
 Android 11 及以上由原生内容容器应用系统栏、刘海和软键盘的合并边距，传给 WebView 的相应边距归零，旧系统保留 adjustResize。若系统只收缩可视区域，手机页面跟随 visualViewport 的实际高度和偏移。键盘关闭后恢复，避免扣两次高度。轮询时不能临时禁用仍可编辑的草稿，以免丢失输入焦点。参见 [Android WebView 窗口边距](https://developer.android.com/develop/ui/views/layout/webapps/understand-window-insets)。

@@ -1461,7 +1461,7 @@ async function withdrawPairing(){
 }
 $("paste").onclick=()=>{
   if($("scan").hidden){withdrawPairing();return;}
-  const area=el("textarea");area.placeholder="粘贴电脑端复制的配对信息";
+  const area=el("textarea");area.placeholder="粘贴电脑端复制的配对信息";area.setAttribute("aria-label","配对信息");area.spellcheck=false;area.autocomplete="off";
   modal("手动配对",el("p","仅使用自己电脑生成的内容，配对信息两分钟内有效。"),area,button("连接","primary wide",()=>{const text=area.value.trim();dismiss();connect(text);}));
 };
 async function refreshMode(){
@@ -1643,7 +1643,7 @@ function projectField(data,preferred){
   const paths=knownProjects(data,data.machine&&preferred||data.project);
   const control=el("select");control.id="taskProject";
   paths.forEach(path=>control.add(new Option(path,path)));
-  const other=el("input");other.placeholder="输入电脑上的绝对路径";other.id="projectPath";other.hidden=true;
+  const other=el("input");other.placeholder="输入电脑上的绝对路径";other.id="projectPath";other.setAttribute("aria-label","电脑上的项目绝对路径");other.hidden=true;
   if(data.machine)control.add(new Option("其他目录…",""));
   control.onchange=()=>{other.hidden=!!control.value;if(!other.hidden)other.focus();};
   const fixed=!data.machine;
