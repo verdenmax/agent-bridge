@@ -35,8 +35,7 @@ dialog{background:var(--surface);width:min(390px,92vw);color:inherit;max-height:
 .navActions .primary{flex:1}
 #switcher{display:none}
 /* The task list and its controls switch together, including short split views. */
-#shell.compact{display:flex;flex-direction:column}
-#shell.compact main{flex:1}
+#shell.compact{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
 #shell.compact aside,#shell.compact #splitter,body:not(.mobile) #shell:not(.compact) #empty #create{display:none}
 #shell.compact #switcher{display:flex}
 @media(max-height:340px){
@@ -418,9 +417,8 @@ body.mobile{--gutter:clamp(16px,5vw,24px);position:relative;overflow:hidden}
 .mobile #agentDialog[open]{width:100%;padding-bottom:env(safe-area-inset-bottom,0px)}
 .mobile #agentDialog .dialogTop{padding-top:16px}
 #hint.executionHint{display:block;min-width:0;flex:0 0 auto;color:var(--muted);font-size:12px;white-space:nowrap}
-.toolbar{container-type:inline-size}
 #hint.executionHint:before{content:"";display:inline-block;width:6px;height:6px;margin-right:5px;vertical-align:2px;background:currentColor;border-radius:50%}
-@container(min-width:660px){#hint.executionHint:after{content:" · 本轮结束后可发送"}}
+@container(min-width:696px){#hint.executionHint:after{content:" · 本轮结束后可发送"}}
 .composerActions{display:flex;align-items:center;justify-content:flex-end;flex:0 0 78px;gap:6px;height:36px}
 #modelPicker[hidden]~.composerActions{margin-left:auto}
 #modelPicker:disabled{color:var(--ink);opacity:1;cursor:default;background:var(--chip)}

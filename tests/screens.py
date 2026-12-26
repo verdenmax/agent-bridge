@@ -304,6 +304,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(links).to_have_count(2)
         await check_composer(pc)
         await capture(pc,"history-draft")
+        # A compact transition must leave real hit targets, not just visible styles.
+        for width,height in [(900,341),(900,240),(1250,820)]:
+            await pc.set_viewport_size({"width":width,"height":height})
+            await expect(pc.locator("aside")).to_be_visible(visible=height>340)
+            for selector in ("#attach","#policy","#modelPicker","#send"):
+                await expect(pc.locator(selector)).to_be_in_viewport(ratio=1)
+        await expect(pc.locator("#text")).to_have_value("继续原会话")
         lockfile=b.project/".codex"/"thread-writer-locks"/(parent+".lock")
         lockfile.parent.mkdir(exist_ok=True)
         async def occupied(page,label):
