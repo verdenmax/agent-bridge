@@ -844,6 +844,7 @@ function resetFiles(){
 }
 function renderFiles(){
   const tray=$("attachments");tray.hidden=!selected.length;tray.replaceChildren();
+  $("attach").dataset.count=selected.length;
   for(const file of selected){
     const chip=messageFiles.card({local:file,name:file.name,size:file.size,mime:file.type},true);
     const remove=button("","quiet",()=>{

@@ -879,7 +879,6 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.get_by_text("停止后台提醒",exact=True)).to_be_visible()
         assert store.get("enabled")
         await app.locator("#close").click()
-        await device_ui.keyboard(capture)
         await device_ui.speech(capture)
         await app.locator("#modelPicker").click()
         assert not await app.locator("#effortRange").count()
@@ -936,6 +935,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator("#attachments .chip")).to_have_count(2)
         assert await app.locator("#attachments").evaluate("tray=>tray.scrollWidth<=tray.clientWidth")
         await capture(app,"phone-draft-files")
+        await device_ui.keyboard(capture)
         await app.get_by_label("预览 笔记.txt").click()
         await expect(app.locator("#fileBody pre")).to_have_text("only-in-preview")
         await app.evaluate("""()=>{
@@ -962,6 +962,14 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await page.get_by_label("预览 test.png").click()
             await expect(page.locator(".fileCanvas img")).to_be_visible()
             await page.keyboard.press("Escape")
+        # Sharing a message must never include its uploaded files or the
+        # contents of the local preview. Reuse the existing OS boundary.
+        attached=app.locator("#messages .me").filter(has_text="预览附件").last
+        await attached.locator(".messageMore").click()
+        await app.locator("#choicePanel").get_by_text("分享",exact=True).click()
+        await app.get_by_text("分享文本",exact=True).click()
+        await expect(app.locator("#modal")).to_be_hidden()
+        assert device_ui.steps[-1]==dict(action="shareMessage",format="text",text="预览附件")
         async with pc.expect_download() as ticket:
             await pc.get_by_label("下载 笔记.txt").click()
         downloaded=await ticket.value

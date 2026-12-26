@@ -147,8 +147,25 @@ const phone=(()=>{
     window.addEventListener("resize",schedule);
     update();
   }
+  // Growing attachments and decision panels can shrink the footer even
+  // without a viewport event. Keep both the caret and the actions in reach
+  // while composing, without following scrolls through files or older replies.
+  function followDraft(){
+    const footer=$("footer"),text=$("text"),bar=footer.querySelector(".toolbar");
+    function fit(){
+      if(document.activeElement!==text||footer.scrollHeight<=footer.clientHeight)return;
+      const box=footer.getBoundingClientRect();
+      const top=text.getBoundingClientRect().top-box.top;
+      const bottom=bar.getBoundingClientRect().bottom-box.bottom;
+      if(top<0)footer.scrollTop+=Math.floor(top);
+      else if(bottom>0)footer.scrollTop+=Math.min(Math.floor(top),Math.ceil(bottom)+3);
+    }
+    const observer=new ResizeObserver(fit);
+    observer.observe(footer);observer.observe($("composer"));
+    text.addEventListener("focus",()=>requestAnimationFrame(fit));
+  }
   function init(){
-    followViewport();
+    followViewport();followDraft();
     Object.assign(errors,{NO_HANDLER:"没有可用的系统应用处理此操作。",NO_SPEECH:"没有听清，请再试一次。",SPEECH_PERMISSION:"请在系统设置中允许麦克风和语音识别。",SPEECH_UNAVAILABLE:"当前设备未提供可用的系统语音识别服务。",SPEECH_FAILURE:"语音服务暂不可用，请检查网络和系统语言设置。",UPDATE_FAILED:"暂时无法连接 GitHub，请稍后重试。",BAD_UPDATE:"安装包校验失败，已停止安装。",SIGNATURE:"签名或应用标识与当前版本不同，无法覆盖安装。",INSTALL_PERMISSION:"请允许本应用安装更新，返回后再次点击安装。"});
     if(window.BridgeNative)Object.assign(errors,{
       SPEECH_PERMISSION:"应用没有麦克风权限。请在应用权限中将麦克风设为「仅在使用时允许」，返回后再点麦克风。",

@@ -649,9 +649,19 @@ body:not(.mobile) #modal.quotaPage::backdrop{background:transparent;backdrop-fil
   .mobile #banner{max-height:12cqh}
 }
 @container phoneScreen (max-height:280px){
-  .mobile #scroll{min-height:5cqh}
+  .mobile #scroll{min-height:26px}
+  .mobile #attachments{max-height:62px}
+  .mobile #decisions{margin-block:0}
   .mobile #composer #text{max-height:32px}
   .mobile #footer{max-height:78cqh}
+}
+@container phoneScreen (max-height:500px){
+  .mobile #footer:has(#text:focus){min-height:calc(clamp(32px,15cqh,68px) + 60px)}
+  .mobile #composer:has(#attachments:not([hidden])) #attach{position:relative}
+  .mobile #composer:has(#attachments:not([hidden])) #attach:after{
+    content:attr(data-count);position:absolute;right:-4px;top:-3px;width:16px;line-height:16px;
+    font-size:11px;background:var(--ink);color:var(--surface);border-radius:50%
+  }
 }
 #writerNotice{display:flex;align-items:center;gap:14px;border:1px solid var(--stroke);border-radius:18px;padding:15px 18px;margin-bottom:10px;background:var(--surface);color:var(--ink)}
 #writerNotice b{font-weight:600}
@@ -743,7 +753,8 @@ body:not(.mobile) #modal:has(.messageEdit,.sharePreview){width:min(620px,96vw)}
 .me .fileCards+.bubble{width:fit-content;max-width:100%;margin-left:auto}
 .mobile .fileCard.chip .fileOpen{gap:6px;padding:4px}
 .mobile .fileCard.chip .fileMark{width:32px;height:32px}
-.mobile .fileCard.chip button:not(.fileOpen){width:36px}
+.mobile .fileCard button:not(.fileOpen){width:48px}
+.mobile .fileCard button{min-height:48px}
 .fileCard button{background:transparent;color:inherit;padding:6px;display:flex;align-items:center;min-height:42px;justify-content:center;border-radius:12px}
 .fileCard button:is(:hover,:focus-visible){background:var(--hot)}
 .fileCard .fileOpen{flex:1;justify-content:flex-start;min-width:0;text-align:left;gap:10px}
@@ -774,4 +785,5 @@ body:not(.mobile) #modal:has(.messageEdit,.sharePreview){width:min(620px,96vw)}
 .fileActions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;flex:none}
 .fileActions button{min-height:42px;font-size:14px;padding:10px 15px}
 .mobile #fileViewer{width:100%;padding:10px var(--gutter) calc(16px + env(safe-area-inset-bottom,0px));max-height:calc(95dvh - env(safe-area-inset-top,0px))}
-.mobile .fileActions button{flex:1 0 auto;padding:10px 12px;min-height:46px}
+.mobile .fileActions button{flex:1 0 auto;padding:10px 12px;min-height:48px}
+.mobile #fileClose{width:48px;height:48px}

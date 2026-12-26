@@ -136,7 +136,7 @@ if (row) {
 
 [手机视图](../../ui/phone.js) 读取共用 controls 状态。模型和推理强度按引擎目录联动，提交复用同一份表单。审批偏好先确认，再随下一条新消息提交。订阅现有终端的审批请求是独立开关。Approve for me 仍受沙箱与原引擎限制。手机不自行批准。
 
-手机对话区以可见容器为准分配消息列表、输入框与动作栏的高度。键盘弹起后先收紧多行草稿和空回执占位，保留发送及语音入口。Android 11 及以上由原生内容容器应用系统栏、刘海和软键盘的合并边距，传给 WebView 的相应边距归零，旧系统保留 adjustResize。若系统只收缩可视区域，手机页面跟随 visualViewport 的实际高度和偏移。键盘关闭后恢复，避免扣两次高度。轮询时不能临时禁用仍可编辑的草稿，以免丢失输入焦点。参见 [Android WebView 窗口边距](https://developer.android.com/develop/ui/views/layout/webapps/understand-window-insets)。
+手机对话区以可见容器为准分配消息列表、输入框与动作栏的高度。键盘弹起后先收紧多行草稿和空回执占位，保留发送及语音入口。附件和审批卡片同时出现时，输入框聚焦后仅调整页脚内部的可见区域，手动滚动时不抢回位置。Android 11 及以上由原生内容容器应用系统栏、刘海和软键盘的合并边距，传给 WebView 的相应边距归零，旧系统保留 adjustResize。若系统只收缩可视区域，手机页面跟随 visualViewport 的实际高度和偏移。键盘关闭后恢复，避免扣两次高度。轮询时不能临时禁用仍可编辑的草稿，以免丢失输入焦点。参见 [Android WebView 窗口边距](https://developer.android.com/develop/ui/views/layout/webapps/understand-window-insets)。
 
 Android 中文环境或缺少系统识别服务时，使用[内置离线识别](../../mobile/android/src/OfflineSpeech.java)。点按且获得权限后立即以 16 kHz 单声道启动录音，硬件确认开始后才显示计时。采集与识别各有一个串行线程，前者每 80 ms 交付一帧，后者解压签名包内的模型并调用 [Vosk 接口](../../mobile/android/native/dictation.c)。首帧与结束标记在同一队列中有序交付，最多缓存本次 75 秒音频，约 2.4 MB。每次新建解码器，只复用模型权重，闲置两分钟或进入后台释放。录音不落盘、不上传，取消或切后台时丢弃本次结果。其他语言沿用系统识别。若应用已有录音权限而服务拒绝，保留草稿并分别引导检查语音服务和应用权限。系统识别重试只在用户点击后开始新录音。设置动作仅在设备端允许两个固定目的地。详见 [Android 识别接口](https://developer.android.com/reference/android/speech/SpeechRecognizer) 和 [离线选项](https://developer.android.com/reference/android/speech/RecognizerIntent#EXTRA_PREFER_OFFLINE)。iOS 使用系统 Speech 框架，支持设备识别时显式选用。
 
@@ -150,7 +150,7 @@ Android 中文环境或缺少系统识别服务时，使用[内置离线识别](
 
 [消息操作](../../ui/message-actions.js) 接受该行显示所用的原文字串。长按正文或点消息底部的更多按钮打开同一菜单。鼠标右键保留已选文字的浏览器操作。移动、滚动、松开、取消触摸或切走时取消长按。按钮和输入控件不触发该手势。主任务和子任务复用这条路径。
 
-- 选择文本打开一个可编辑的临时副本。复制时选区优先，无选区则复制副本全文。还原或重新打开从本条原文开始。编辑与消息历史、发送草稿无关。
+- 选择文本打开一个可编辑的临时副本。复制时选区优先，无选区则复制副本全文。还原或重新打开从本条原文开始。编辑与消息历史、发送草稿无关。长按正文只处理消息文字。附件、预览和工具记录由文件或工具入口处理，均不跟随正文分享。
 - 朗读只保留一个设备端令牌。开始听写、切换会话、进入后台或手动停止使旧令牌失效。系统语音服务和语音包依设备而定。
 - [Android](../../mobile/android/src/MessageActions.java) 使用系统 Sharesheet，[iOS](../../mobile/ios/MessageActions.swift) 使用活动视图。单条可见原文是唯一分享内容。由用户选择应用和接收人。图片超过高度限制时提示改用按行分页的 PDF，不截去末尾。超出常规分享大小的单条长回复只提供 PDF。仅本地 PDF 导出允许接收最多 640 KiB 的正文及少量封装，原生外壳总上限为 642 KiB，普通动作和网络 RPC 不扩容。超过 250 页明确失败。Android 的[只读提供程序](../../mobile/android/src/MessageProvider.java)只授予临时导出件读取权，独立于应用更新。网页可调用系统文本分享，不可用时复制文本。另可保存图片或打印单条消息为 PDF。
 
