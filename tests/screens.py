@@ -650,6 +650,14 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#messages .steps>summary").click()
         await pc.evaluate("""()=>{liveAssistant=false;draw({...demoView,active_turn:null,events:demoView.events.concat({role:"assistant",text:"已检查工作目录。"})})}""")
         await expect(pc.locator("#messages .steps[open] .record")).to_have_count(8)
+        # Appending a message must not disrupt copying text from an earlier reply.
+        assert await pc.evaluate("""()=>{
+          const selection=getSelection(),node=document.querySelector("#messages .bubble");
+          selection.selectAllChildren(node);
+          draw({...demoView,active_turn:null,events:demoView.events.concat(
+            {role:"assistant",text:"已检查工作目录。"},{role:"assistant",text:"继续检查。"})});
+          return selection.toString()==="已检查工作目录。" && node.isConnected;
+        }""")
         await expect(pc.locator("#messages .steps .compaction")).to_be_visible()
         await expect(pc.locator("#messages .note[open]")).to_have_count(0)
         await capture(pc,"tools-expanded")

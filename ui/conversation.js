@@ -104,11 +104,15 @@ function taskTitle(r){
   return r.title||namesByThread.get(threadKey(r))?.title||previews.get(r.session)||"新任务 · "+short(r.session);
 }
 function taskTime(r){return r.updated||namesByThread.get(threadKey(r))?.updated;}
+// Creating a locale formatter per message dominates long history redraws.
+const clockTime=new Intl.DateTimeFormat("zh-CN",{hour:"2-digit",minute:"2-digit",hour12:false});
+const clockDay=new Intl.DateTimeFormat("zh-CN",{month:"numeric",day:"numeric"});
+const clockDate=new Intl.DateTimeFormat("zh-CN",{month:"numeric",day:"numeric",year:"numeric"});
 function clockLabel(value,exact=false){
   const date=new Date(typeof value==="number"&&value<1e11?value*1000:value);
   if(!value||!Number.isFinite(date.valueOf()))return "";
-  const now=new Date(),day=date.toDateString()===now.toDateString()?"":date.toLocaleDateString("zh-CN",{month:"numeric",day:"numeric",year:date.getFullYear()!==now.getFullYear()?"numeric":undefined});
-  return [day,(!day||exact)?date.toLocaleTimeString("zh-CN",{hour:"2-digit",minute:"2-digit",hour12:false}):""].filter(Boolean).join(" ");
+  const now=new Date(),day=date.toDateString()===now.toDateString()?"":(date.getFullYear()===now.getFullYear()?clockDay:clockDate).format(date);
+  return [day,(!day||exact)?clockTime.format(date):""].filter(Boolean).join(" ");
 }
 // Render one row per native thread. Never use the display title as an identity,
 // and never use this display key as a dispatch target.
@@ -330,6 +334,18 @@ async function loadEarlier(){
     if(pages===state)pageControl();
   }
 }
+// Reconcile just the live window. Unchanged rows keep the browser selection,
+// keyboard focus and horizontal scroll. Earlier pages own their own cursors.
+function updateRows(container,rows){
+  if(!container.childElementCount){container.replaceChildren(...rows);return;}
+  const keep=new Set(rows);
+  for(const node of [...container.children])if(!keep.has(node))node.remove();
+  let next=container.firstChild;
+  for(const node of rows){
+    if(node===next)next=node.nextSibling;
+    else container.insertBefore(node,next);
+  }
+}
 function draw(view){
   const events=view.events.filter(e=>!e.streaming||!liveAssistant);
   const bottom=nearEnd();
@@ -345,18 +361,31 @@ function draw(view){
   const q=latest?.followup;
   const prompt=q&&current.state!=="history"&&!view.pending?.length&&!view.waiting_on&&catalog?.write!==false&&
     !deferredQuestions.has(json([current.session,q.id]))?q:null;
-  const out=messageNodes(events,{...view,prompt});
+  const out=messageNodes(events,{...view,prompt},current,$("messages"));
   if(view.readFailed){
     const row=current;
     out.push(button("读取会话失败，点击重试","border earlier",()=>archive(row)));
   }else if(!events.length&&!snapshot?.active_turn&&view.before==null&&!pages.loaded)out.push(el("p",current.state==="history"?"没有可显示的消息":"想让 "+names[current.engine]+" 做什么？","center welcomePrompt"));
-  $("messages").replaceChildren(...out);syncOutgoing(events);header();decisions(view.pending||[],prompt,view.waiting_on);
+  updateRows($("messages"),out);syncOutgoing(events);header();decisions(view.pending||[],prompt,view.waiting_on);
   if(bottom)end();
   else $("latest").hidden=false;
   pages.top=$("scroll").scrollTop;
 }
-function messageNodes(events,view,thread=current,container=$("messages")){
+function messageNodes(events,view,thread=current,container=document.createDocumentFragment()){
   const out=[];
+  // Scope reuse to one page and one binding. Use position when available.
+  // Interactive question cards have their own request-based lifecycle.
+  const liveWindow=container===$("messages");
+  const prior=liveWindow?pages.rows:null,rows=new Map();
+  const scope=liveWindow?json([thread.session,thread.engine,new Date().toDateString()]):null;
+  function row(event,index,content,build){
+    if(!liveWindow)return build();
+    const key=json([scope,event.position??index,content]);
+    const node=prior?.get(key)||build();
+    prior?.delete(key);
+    rows.set(key,node);
+    return node;
+  }
   const replies=new Map(Array.from(container.querySelectorAll(".replyCard"),node=>[node.dataset.request,node]));
   const expanded=new Set(Array.from(container.querySelectorAll("details[open]"),d=>d.dataset.id));
   const settled=new Set(Array.from(container.querySelectorAll(".steps"),d=>d.dataset.id));
@@ -379,7 +408,7 @@ function messageNodes(events,view,thread=current,container=$("messages")){
       }
       const tail=i===events.length-1;
       const live=tail&&!!view.active_turn&&(thread!==current||!liveAssistant)&&(!turn||turn===view.active_turn);
-      out.push(toolGroup(group,expanded,live,thread.session,settled));continue;
+      out.push(row(e,i-group.length+1,[live,group],()=>toolGroup(group,expanded,live,thread.session,settled)));continue;
     }
     if(["system","summary","plan"].includes(e.role)){
       const note=el("details",null,"note");
@@ -387,8 +416,10 @@ function messageNodes(events,view,thread=current,container=$("messages")){
       note.open=notes.get(note.dataset.key)??(e.role!=="summary");
       note.append(el("summary",({system:"系统提示",summary:"思考摘要",plan:"执行计划"})[e.role]),el("pre",e.text));out.push(note);continue;
     }
-    out.push(messageRow(e,thread,null,replies));
+    const build=()=>messageRow(e,thread,null,replies);
+    out.push(e.followup?build():row(e,i,e,build));
   }
+  if(liveWindow)pages.rows=rows;
   return out;
 }
 function messageRow(e,thread,status,replies){
