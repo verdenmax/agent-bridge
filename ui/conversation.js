@@ -101,9 +101,9 @@ function taskActivity(button,r){
 const folderName=path=>path?.split(/[\\/]/).filter(Boolean).pop()||path;
 const namesByThread=new Map();
 function taskTitle(r){
-  return r.title||namesByThread.get(r.thread_ref)?.title||previews.get(r.session)||"新任务 · "+short(r.session);
+  return r.title||namesByThread.get(threadKey(r))?.title||previews.get(r.session)||"新任务 · "+short(r.session);
 }
-function taskTime(r){return r.updated||namesByThread.get(r.thread_ref)?.updated;}
+function taskTime(r){return r.updated||namesByThread.get(threadKey(r))?.updated;}
 function clockLabel(value,exact=false){
   const date=new Date(typeof value==="number"&&value<1e11?value*1000:value);
   if(!value||!Number.isFinite(date.valueOf()))return "";
@@ -112,7 +112,18 @@ function clockLabel(value,exact=false){
 }
 // Render one row per native thread. Never use the display title as an identity,
 // and never use this display key as a dispatch target.
-const threadKey=r=>r.thread_ref?json([r.engine,r.project,r.thread_ref]):r.session;
+function threadKey(r){
+  if(!r.thread_ref)return r.session;
+  // Codex can change cwd while keeping the same native thread. Other
+  // adapters still require a matching project when resolving a history row.
+  return json(r.engine==="codex"?[r.engine,r.thread_ref]:[r.engine,r.project,r.thread_ref]);
+}
+function connected(row){
+  if(!row?.thread_ref)return;
+  const key=threadKey(row);
+  const match=r=>threadKey(r)===key;
+  return roster.find(r=>r.session.startsWith("codex-")&&match(r))||roster.find(match);
+}
 const actionable=r=>r.state!=="offline"&&(r.pending_count||
   r.actions.some(a=>["send","send_peer","steer","interrupt","redirect","cancel"].includes(a)));
 function connectionSource(r){
@@ -137,17 +148,20 @@ function taskEntry(r){
 }
 // Group running tasks in one place. Observed rows never enter the control roster.
 function topTasks(panel){
-  const visible=panel?roster.filter(panel.matches):roster;
   const observed=panel?.observed()||[],pins=panel?.pins()||[];
   const rows=new Map();
   // A pin changes position only. It must never replace a usable binding or a live observation.
   const rank=r=>executing(r)?4:r.state==="history"?(r.desktop_running?2:0):idleTask(r)?1:3;
-  for(const r of [...visible,...observed,...pins]){
+  for(const r of [...roster,...observed,...pins]){
     const key=threadKey(r),existing=rows.get(key);
     if(!existing||rank(r)>rank(existing))rows.set(key,r);
   }
   const pinned=[],running=[],idle=[];
-  for(const r of rows.values())(r.pinned?pinned:executing(r)||r.desktop_running?running:idle).push(r);
+  // Pick the binding before filtering so an old cwd cannot bring the log back.
+  for(const r of rows.values()){
+    if(panel&&!panel.matches(r))continue;
+    (r.pinned?pinned:executing(r)||r.desktop_running?running:idle).push(r);
+  }
   return pinned.concat(running,idle);
 }
 function liveLabel(rows){
