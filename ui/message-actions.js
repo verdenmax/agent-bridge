@@ -77,8 +77,12 @@ const messageActions=(()=>{
     if(mobile)native({action:"stopReading",token}).catch(()=>{});
     else window.speechSynthesis?.cancel();
   }
+  // The host can expand a single message to 640 KiB. Only local PDF
+  // rendering can accept that payload, never an intent extra or a host RPC.
+  const plainLimit=99000;
   function checked(request){
-    if(!fitsBytes(json(request),99000))throw Error("这条消息过长，请先选择部分文字。");
+    const document=request.action==="shareMessage"&&request.format==="pdf";
+    if(!fitsBytes(json(request),document?641*1024:plainLimit))throw Error("这条消息过长，请先选择部分文字。");
     return native(request);
   }
   async function speak(source,text){
@@ -110,7 +114,9 @@ const messageActions=(()=>{
     const intro=el("p",truncated?"仅分享当前可见的这部分文字。":"只包含这条消息，不附带其他对话。");
     const preview=el("pre",text,"sharePreview");
     const choices=el("div",null,"shareChoices");
-    const formats=[["text",mobile||navigator.share?"分享文本":"复制文本"],["image",mobile?"分享图片":"保存图片"],["pdf",mobile?"分享 PDF":"打印或另存为 PDF"]];
+    const pdfOnly=mobile&&!fitsBytes(json({action:"shareMessage",format:"image",text}),plainLimit);
+    const formats=pdfOnly?[]:[["text",mobile||navigator.share?"分享文本":"复制文本"],["image",mobile?"分享图片":"保存图片"]];
+    formats.push(["pdf",mobile?"分享 PDF":"打印或另存为 PDF"]);
     for(const [format,label] of formats){
       const action=button(label,"border wide",async()=>{
         if(!inDialog(choices)||choices.inert)return;
@@ -129,7 +135,8 @@ const messageActions=(()=>{
       choices.append(action);
     }
     sessionModal("分享这条消息",intro,preview,choices);
-    if(text.length>1800||text.split("\n").length>60)preview.after(el("p","长消息建议使用 PDF，可自动分页。"));
+    if(pdfOnly)preview.after(el("p","这条消息很长，可将全文分页分享为 PDF。"));
+    else if(text.length>1800||text.split("\n").length>60)preview.after(el("p","长消息建议使用 PDF，可自动分页。"));
   }
   function printMessage(text){
     const page=el("pre",text,"printMessage");document.body.append(page);

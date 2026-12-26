@@ -314,6 +314,22 @@ class Device:
             await page.locator(".shareChoices").get_by_text(label).click()
             await expect(page.locator("#modal")).to_be_hidden()
             assert self.steps[-1]==dict(action="shareMessage",format=kind,text=text)
+        # A long Unicode reply can still leave the phone as a single PDF,
+        # without placing the reply or adjacent messages in an intent extra.
+        long_text="单条消息"*9000
+        await page.evaluate("""text=>{
+          const host=document.createElement("div");host.id="longReply";
+          const body=document.createElement("div"),bar=document.createElement("div");
+          host.append(body,bar);document.body.prepend(host);
+          messageActions.bind(body,bar,text,false);
+          bar.querySelector(".messageMore").click();
+        }""",long_text)
+        await choose("分享")
+        await expect(page.locator(".shareChoices button")).to_have_text(["分享 PDF"])
+        await page.get_by_text("分享 PDF",exact=True).click()
+        await expect(page.locator("#modal")).to_be_hidden()
+        assert self.steps[-1]==dict(action="shareMessage",format="pdf",text=long_text)
+        await page.locator("#longReply").evaluate("node=>node.remove()")
         await expect(page.locator("#text")).to_have_value("另一条草稿")
         await page.locator("#text").fill("")
 

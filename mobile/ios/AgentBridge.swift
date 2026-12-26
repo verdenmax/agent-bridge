@@ -99,9 +99,12 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
     }
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, web.url == page,
-              let text = message.body as? String, text.utf8.count <= 100000,
+              let text = message.body as? String, text.utf8.count <= 642*1024,
               let request = try? JSONSerialization.jsonObject(with:Data(text.utf8)) as? [String:Any],
               let id = request["id"] as? Int, let action = request["action"] as? String else {return}
+        guard text.utf8.count <= 100000 || (action=="shareMessage" && request["format"] as? String == "pdf") else {
+            deliver(id,["ok":false,"error":"BAD_INPUT"]);return
+        }
         switch action {
         case "readMessage", "stopReading":
             guard let token=request["token"] as? String,token.count==32 else {

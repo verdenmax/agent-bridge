@@ -215,12 +215,16 @@ public final class MainActivity extends Activity {
     }
     public final class Shell {
         @JavascriptInterface public void post(String raw) {
-            if(raw.length()>100000)return;
+            // Large single-message exports are rendered locally. The
+            // existing bound still applies to every other type of request.
+            if(raw.length()>642*1024)return;
             // Keep start / stop / cancellation ordered even during long polls on the I/O pool.
             ExecutorService pool=io;
             try{
                 JSONObject local=new JSONObject(raw);
                 int call=local.getInt("id");
+                if(raw.length()>100000&&!("shareMessage".equals(local.optString("action"))&&
+                    "pdf".equals(local.optString("format")))){result(call,false,"BAD_INPUT");return;}
                 switch(local.optString("action")){
                     case "load":case "save":case "forget":case "disconnect":pool=localState;break;
                     case "appInfo":case "releases":case "checkAsset":case "downloadUpdate":
