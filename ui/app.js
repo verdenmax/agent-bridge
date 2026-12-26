@@ -48,6 +48,7 @@ document.body.classList.toggle("mobile",mobile);
 let sequence = 0, target, current, snapshot, ticket, about, online=false, version=0, cycle=0;
 let roster=[], lastList="", refreshing=false, pairGeneration=0, closing=null;
 const pending=new Map(), drafts=new Map(), attempts=new Map(), previews=new Map(), busy=new Set();
+const unconfirmed=new Set();
 const names = {claude:"Claude Code",codex:"Codex",antigravity:"Antigravity"};
 const errors={BAD_INVITE:"邀请无效、已兑换或已过期",DEVICE_LIMIT:"中继设备名额已满，请先在电脑上移除旧手机",ALREADY_JOINED:"此设备已加入其他成员，请先解除原绑定",RELAY_OFFLINE:"中继未响应或身份校验失败，请检查邀请来源和网络",RELAY_UNAVAILABLE:"中继额度或有效期不足，暂时无法配对",REQUIRES_DIRECT:"请在直连模式下配置自建中继",DIRECT_FAILED:"未能建立 P2P 直连，未转发消息。请尝试同一 Wi-Fi 或更换网络。",DENIED:"没有权限，或电脑已撤销授权",OFFLINE:"暂时连不上电脑",STALE_BINDING:"原会话已结束，请重新选择",EXPIRED:"二维码已失效，请在电脑上重新生成",CLAIMED:"二维码已被使用，请重新生成",BAD_TICKET:"无法识别配对信息",MISMATCH:"设备或会话不匹配",BAD_FRAME:"内容过长或格式无效",BAD_INPUT:"请检查消息长度与内容",BUSY:"当前会话正在处理请求",STALE_TURN:"这一轮已结束，请检查最新状态",NOT_FOUND:"未查到该命令，请先核对原终端",READ_ONLY:"当前仅允许查看",NETWORK_DISABLED:"请用 --network direct 或 relay 启动服务",AUTH_REQUIRED:"请先在电脑上登录 Antigravity",NO_HISTORY:"正在等待第一条消息",CAMERA:"无法访问相机，请检查权限",CANCELLED:"已取消",PEER_REFUSED:"Claude Code 拒绝接收协作消息"};
 Object.assign(errors,{NOTIFICATIONS:"请在 Android 系统设置中允许 Agent Bridge 发送通知",BAD_ATTACHMENT:"请使用 PNG、JPEG、WebP、GIF 或 UTF-8 文本，并检查附件大小",STALE_REQUEST:"此请求已处理或已失效",BAD_DECISION:"请检查每个问题的答案",BAD_MODEL:"该引擎当前没有这个模型，请重新选择",BAD_EFFORT:"该模型不支持此推理强度",HARNESS_UNAVAILABLE:"电脑未找到可启动的 CLI。请检查安装位置，安装后重新打开 Bridge。",
@@ -158,7 +159,7 @@ function button(label,cls,fn){
 function banner(message){
   $("banner").textContent=message;$("banner").hidden=!message;
 }
-let modalBack;
+let modalBack,dialogSession=null;
 function parentPage(action){
   modalBack=action;
   $("dialogBack").hidden=!action;
@@ -166,6 +167,7 @@ function parentPage(action){
 $("dialogBack").onclick=back;
 function back(){if(modalBack)modalBack();else dismiss();}
 function modal(title,...children) {
+  dialogSession=null;
   parentPage(null);
   drawer=null;
   pickers.close();
@@ -173,6 +175,10 @@ function modal(title,...children) {
   $("modal").scrollTop=$("dialogBody").scrollTop=0;
   $("dialogTitle").textContent=title;$("dialogError").textContent="";
   $("dialogBody").replaceChildren(...children);if(!$("modal").open)$("modal").showModal();
+}
+// Controls which act on the current conversation must expire with that view.
+function sessionModal(title,...children){
+  modal(title,...children);dialogSession=version;
 }
 function dismiss(){
   drawer=null;
@@ -182,6 +188,10 @@ function dismiss(){
     rpc("pair_cancel",{token}).catch(()=>{});
   }
   $("modal").close();
+  if(dialogSession!==null){
+    dialogSession=null;
+    $("dialogBody").replaceChildren();
+  }
 }
 window.bridgeBack=()=>{
   if($("choicePanel").open){pickers.close();return true;}
@@ -338,7 +348,7 @@ function syncPickers(ready,lock){
 function confirmReviewer(choice,presets){
   const id=version,full=choice==="full_access";
   if(full&&!presets)return;
-  modal(full?"完全访问":choice==="user"?"由我审批":"Approve for me",
+  sessionModal(full?"完全访问":choice==="user"?"由我审批":"Approve for me",
     el("p",full?"Codex 将可直接联网、读取和修改电脑上的任意文件，不再请求批准。":choice==="user"?"由你决定需要审批的请求。"+(has("observe")?"要在此处回答，请开启「接收审批与提问」。":""):"由 Codex 审查工具请求，仍可能需要人工决定。"),
     ...(!full?[el("p",presets?"切换为工作区写入沙箱，按需请求审批。":"仅切换审批人，保留现有沙箱和审批策略。")]:[]),
     el("p","随下一条新消息请求切换，也可能影响电脑上这个会话的后续轮次。"),
@@ -417,7 +427,20 @@ function controls(){
 }
 function receipt(){
   const r=attempts.get(current?.session);
-  showReceipt($("receipt"),r?.outgoing&&!r.check?null:r);
+  const out=$("receipt");
+  showReceipt(out,r?.outgoing&&!r.check?null:r);
+  if(!current||!unconfirmed.size)return;
+  const prior=[...unconfirmed].filter(a=>a!==r&&a.thread===threadKey(current));
+  if(!prior.length)return;
+  out.append(button("此前 "+prior.length+" 项待核对 · 查询状态","quiet",()=>{
+    sessionModal("待核对的操作",...prior.map(a=>{
+      const caption=a.outgoing?.caption||a.label;
+      const item=el("section"),report=el("div");
+      item.append(el("p",caption),report);
+      showReceipt(report,a);
+      return item;
+    }));
+  }));
 }
 function showReceipt(out,r){
   out.classList.toggle("receiptIssue",!!r?.message&&(r.failed||r.check));
@@ -426,11 +449,16 @@ function showReceipt(out,r){
     modal("未发送的消息",messageRow({role:"user",text:r.unsent},null));
   }));
   if(r?.check)out.append(button("查询状态","quiet",async()=>{
+    if(r.checking)return;
+    r.checking=true;
     try{
       record(r,await rpc("status",{id:r.id}),true);
+      if(!r.check)unconfirmed.delete(r);
       if(r.outgoing)finishOutgoing(r);
     }catch(e){r.message=failure(e);}
-    if(out===$("receipt"))receipt();else showReceipt(out,r);
+    finally{r.checking=false;}
+    if(out!==$("receipt"))showReceipt(out,r);
+    receipt();
   }));
 }
 // Keep the original command ID even when there is no live session yet.
@@ -485,6 +513,7 @@ function record(r,res,queried=false){
 let firstDraft="";
 function select(row,initialText=""){
   pickers.close();clearChildren();
+  if(dialogSession===version)dismiss();
   if(mobile){
     phone.cancel();
     if($("modal").classList.contains("toolSheet")||$("dialogBody").querySelector(".source")){
@@ -692,12 +721,14 @@ $("text").onpaste=e=>{
   try{addFiles(e.clipboardData.files);}catch(err){modal("无法添加附件",el("p",failure(err)));}
 };
 $("attach").onclick=()=>{
+  const id=version;
   const items=[];
   if(has("upload"))items.push(button("添加图片或文件","border wide",()=>{
+    if(id!==version||!has("upload"))throw Error("STALE_BINDING");
     dismiss();pickerVersion=version;$("picker").click();
   }),el("p","支持常用图片和 UTF-8 文本。单个文本不超过 256 KiB，最多 4 个附件，共 8 MiB。发送后内容会交给当前模型。"));
-  if(projectFiles())items.push(button("浏览项目文件","border wide",()=>browse()));
-  modal("添加到对话",...items);
+  if(projectFiles())items.push(button("浏览项目文件","border wide",()=>browse("",id)));
+  sessionModal("添加到对话",...items);
 };
 async function upload(session,file,guard){
   let token,offset=0;
@@ -713,26 +744,31 @@ async function upload(session,file,guard){
   }
   return token;
 }
-async function browse(folder=""){
-  const root=el("div",null,"results"),currentVersion=version;
-  modal("项目文件",el("p",folder||"当前项目"),root);
+async function browse(folder="",id=version){
+  if(id!==version||!projectFiles())throw Error("STALE_BINDING");
+  const root=el("div",null,"results");
+  sessionModal("项目文件",el("p",folder||"当前项目"),root);
   const project=current?.project||catalog?.project;
+  const valid=node=>id===version&&node.isConnected&&$("modal").open&&projectFiles()&&project===(current?.project||catalog?.project);
   const result=await rpc("files",{folder,project});
-  if(!root.isConnected||currentVersion!==version)return;
-  if(folder)root.append(button("‹  上一级","quiet wide",()=>browse(folder.split("/").slice(0,-1).join("/"))));
+  if(!valid(root))return;
+  if(folder)root.append(button("‹  上一级","quiet wide",()=>browse(folder.split("/").slice(0,-1).join("/"),id)));
   for(const entry of result.items){
     const path=(folder?folder+"/":"")+entry.name;
     const open=button(entry.name,"entry log",async()=>{
-      if(entry.directory)return browse(path);
+      if(!valid(root))return;
+      if(entry.directory)return browse(path,id);
       const data=await rpc("read_file",{path,project});
-      if(!root.isConnected||currentVersion!==version||!$("modal").open)return;
+      if(!valid(root))return;
       const node=el(data.type==="image"?"img":"pre",data.text,"filePreview");
       if(data.type==="image")node.src=data.url;
-      const actions=[button("返回文件列表","quiet wide",()=>browse(folder))];
-      if(!$("text").disabled)actions.push(button("引用路径","border wide",()=>{
+      const actions=[button("返回文件列表","quiet wide",()=>browse(folder,id))];
+      if(current&&!$("text").disabled)actions.push(button("引用路径","border wide",()=>{
+        if(!valid(node)||$("text").disabled)throw Error("STALE_BINDING");
         $("text").value+=($("text").value?" ":"")+"@"+path+" ";dismiss();resize();$("text").focus();
       }));
       if(has("upload"))actions.push(button("作为附件添加","primary wide",()=>{
+        if(!valid(node)||!has("upload"))throw Error("STALE_BINDING");
         const bytes=data.type==="image"?Uint8Array.from(atob(data.url.split(",")[1]),c=>c.charCodeAt(0)):data.text;
         const type=data.type==="image"?data.url.slice(5,data.url.indexOf(";")):"text/plain";
         const file=new File([bytes],entry.name,{type});
@@ -740,7 +776,7 @@ async function browse(folder=""){
         fromProject.add(file);
         addFiles([file]);dismiss();
       }));
-      modal(entry.name,node,...actions);
+      sessionModal(entry.name,node,...actions);
     });
     if(entry.directory)open.prepend(icon("folder"));root.append(open);
   }
@@ -781,7 +817,7 @@ function finishOutgoing(r){
     delete r.outgoing;
     if(here&&!$("text").value){
       $("text").value=draft.text;resize();
-    }else if(!here&&!drafts.get(draft.session))drafts.set(draft.session,draft.text);
+    }else if(!here&&attempts.get(draft.session)===r&&!drafts.get(draft.session))drafts.set(draft.session,draft.text);
     else if(draft.text)r.unsent=draft.text;
   }else if(r.accepted&&draft.visible)delete r.outgoing;
   if(here){
@@ -813,7 +849,8 @@ async function submit(op){
   if(source.state==="history"&&resumeIssue(source,snapshot))return;
   const files=op!=="interrupt"?selected.slice():[];
   const guard=version;
-  const r={id:nonce(),generation:cycle,message:"正在提交…"};
+  const r={id:nonce(),generation:cycle,message:"正在提交…",thread:threadKey(source),
+    label:op==="interrupt"?"停止当前轮次":text||"附件消息"};
   const args={id:r.id,session};
   if(op!=="send")args.turn=turn;
   if(op!=="interrupt")args.text=text;
@@ -835,6 +872,14 @@ async function submit(op){
   function finish(){
     if(r.generation!==cycle)return;
     busy.delete(session);busy.delete(source.session);
+    if(r.check)unconfirmed.add(r);
+    // Once dispatched, a lost acknowledgement must not replay an attachment
+    // or an explicit permission on the next message. Keep definite failures editable.
+    if(guard===version&&r.outgoing?.dispatched&&(r.accepted||r.check)){
+      if(files.length)resetFiles();
+      if(args.permission||args.reviewer)$("reviewer").value="";
+      if(args.model===$("model").value){$("model").value="";efforts($("effort"),modelOptions,"");}
+    }
     finishOutgoing(r);controls();
   }
   let linked=null;
@@ -897,11 +942,6 @@ async function submit(op){
       }
       sidebar?.load();
     }
-    if(op!=="interrupt"&&!linked&&r.accepted){
-      if(version===guard&&files.length)resetFiles();
-      if(version===guard&&(args.permission||args.reviewer))$("reviewer").value="";
-      if(version===guard&&args.model===$("model").value){$("model").value="";$("model").onchange();}
-    }
   }catch(e){
     if(["DENIED","BAD_INPUT","BAD_ATTACHMENT","ID_CONFLICT","READ_ONLY","BUSY"].includes(e.message)){
       r.message=failure(e);r.failed=true;
@@ -912,7 +952,7 @@ $("send").onclick=()=>submit(snapshot?.active_turn&&has("steer")?"steer":"send")
 $("stop").onclick=()=>submit("interrupt");
 $("redirect").onclick=()=>{
   const turn=snapshot.active_turn,session=current.session;
-  modal("打断并改方向",el("p","当前回复会被打断，并按输入框里的新指令继续。这会发起新的模型请求。"),button("提交新指令","primary wide",()=>{
+  sessionModal("打断并改方向",el("p","当前回复会被打断，并按输入框里的新指令继续。这会发起新的模型请求。"),button("提交新指令","primary wide",()=>{
     dismiss();if(snapshot?.active_turn===turn&&current?.session===session)submit("redirect");else banner(errors.STALE_TURN);
   }));
 };
@@ -1102,7 +1142,7 @@ function landing(error=""){
   if($("modal").open)dismiss();
   nextActivity=0;drawer=null;noticeSession=null;bindDevice(null);current=null;online=false;snapshot=null;roster=[];lastList="";
   document.title="Agent Bridge";catalog=null;pickers.close();clearChildren();decisions([]);$("dialogBody").replaceChildren();resetPages();header();
-  streamReady=false;resetFiles();renderFlow([]);drafts.clear();previews.clear();namesByThread.clear();attempts.clear();desktopEnds.clear();desktopRefs.clear();
+  streamReady=false;resetFiles();renderFlow([]);drafts.clear();previews.clear();namesByThread.clear();attempts.clear();unconfirmed.clear();desktopEnds.clear();desktopRefs.clear();
   firstDraft="";showOutgoing();$("text").value="";$("messages").replaceChildren();$("roster").replaceChildren();
   $("shell").hidden=true;$("welcome").hidden=false;$("digits").hidden=true;
   $("welcomeTitle").textContent="连接你的电脑";
@@ -1220,7 +1260,7 @@ function applyScope(data,full=false){
     dismiss();$("dialogBody").replaceChildren();
     if(replaced){
       ++cycle;busy.clear();quota.reset();refreshing=false;roster=[];lastList="";select(null);
-      drafts.clear();previews.clear();namesByThread.clear();attempts.clear();desktopEnds.clear();desktopRefs.clear();
+      drafts.clear();previews.clear();namesByThread.clear();attempts.clear();unconfirmed.clear();desktopEnds.clear();desktopRefs.clear();
     }
     if(lostFiles){
       selected=selected.filter(file=>!fromProject.has(file));renderFiles();

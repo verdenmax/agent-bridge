@@ -301,9 +301,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 await resume.wait()
                 await route.fetch()
                 return await route.abort()
-            if req["op"]=="status": queried.append(req["id"])
+            if req["op"]=="status":
+                queried.append(req["id"])
+                if sent:return await route.fulfill(json={"ok":True,"data":{"state":"accepted"}})
             if req["op"]=="send":
                 sent.append(req)
+                if len(sent)==1:return await route.abort()
                 await route.fulfill(json={"ok":True,"data":{"state":"rejected","detail":"BUSY"}})
             else: await route.continue_()
         await pc.route("**/rpc",observe_send)
@@ -319,12 +322,33 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#text")).to_have_value("继续原会话")
         await expect(pc.locator("#receipt")).to_contain_text("消息尚未发送")
         assert queried==bind and not sent
+        # Lose the send response too. An unrelated draft must start clean
+        # even before the user reconciles the earlier operation.
+        await pc.locator("#policy").click()
+        await pc.locator("#choicePanel .fullAccess").click()
+        await pc.get_by_text("下一轮使用",exact=True).click()
+        await pc.locator("#attach").click()
+        async with pc.expect_file_chooser() as choose:
+            await pc.get_by_text("添加图片或文件",exact=True).click()
+        await (await choose.value).set_files({"name":"one.txt","mimeType":"text/plain","buffer":b"once"})
+        await expect(pc.locator("#attachments .chip")).to_have_count(1)
+        await pc.locator("#text").fill("只用一次")
+        await pc.locator("#send").click()
+        await expect(pc.locator("#receipt")).to_contain_text("查询状态")
+        await expect(pc.locator("#attachments .chip")).to_have_count(0)
+        await pc.locator("#text").fill("继续原会话")
         await pc.locator("#send").click()
         await expect(pc.locator("#receipt")).to_contain_text("当前会话正在处理")
+        await pc.locator("#receipt").get_by_text("查询状态").click()
+        await pc.locator("#dialogBody").get_by_text("查询状态").click()
+        await expect(pc.locator("#dialogBody")).to_contain_text("引擎已接收")
+        await pc.locator("#close").click()
         await pc.unroute("**/rpc",observe_send)
         resumed,=await b.call("list")
-        assert not {"reviewer","model","effort"}.intersection(sent[0]),sent
-        assert len(sent)==1 and sent[0]["session"]==resumed["session"] and sent[0]["text"]=="继续原会话"
+        first,second=sent
+        assert first["permission"]=="full_access" and first["attachments"] and queried[-1]==first["id"]
+        assert not {"reviewer","permission","model","effort","attachments"}.intersection(second),sent
+        assert second["session"]==resumed["session"] and second["text"]=="继续原会话"
         await expect(pc.locator("#text")).to_have_value("继续原会话")
         async def disconnect(select_binding):
             await expect(pc.locator("#roster .entry")).to_contain_text("Bridge")
@@ -680,6 +704,15 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.get_by_text("引用路径",exact=True).click()
         await expect(app.locator("#text")).to_have_value("@plan.md ")
         await app.locator("#text").fill("")
+        # The same project can be reopened under a different binding.
+        await app.locator("#attach").click()
+        await app.get_by_text("浏览项目文件",exact=True).click()
+        await app.get_by_text("plan.md",exact=True).click()
+        await expect(app.locator(".filePreview")).to_be_visible()
+        await app.evaluate("select(current)")
+        await expect(app.locator(".filePreview")).to_have_count(0)
+        await expect(app.locator("#modal")).to_be_hidden()
+        await expect(app.locator("#text")).to_be_enabled()
         await device_ui.tools(capture)
         await app.locator("#messages .activity").first.click()
         await capture(app,"tool")
