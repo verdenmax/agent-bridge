@@ -451,13 +451,19 @@ body.mobile{--gutter:clamp(16px,5vw,24px);position:relative;overflow:hidden}
 #modal.navDrawer #dialogBody{
   flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 var(--gutter) 14px;scrollbar-width:thin
 }
-#modal.navDrawer #dialogBody>p:not(:empty){margin:10px 10px 6px}
-#modal.navDrawer #dialogBody>.wide{margin:4px 0 8px;min-height:48px;border-radius:26px}
+#modal.navDrawer #dialogBody:has(.drawerTools){scroll-padding-top:60px}
+#modal.navDrawer .drawerTools{
+  position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:8px;
+  padding:4px 0 8px;background:var(--surface)
+}
+#modal.navDrawer .drawerTools .primary{min-height:48px;border-radius:24px;padding-inline:12px}
+#modal.navDrawer :is(#dialogBody,.historyPanel)>p:not(:empty){margin:10px 10px 6px}
+#modal.navDrawer .historyPanel>.wide{margin:4px 0 8px;min-height:48px;border-radius:26px}
 #modal.navDrawer .entry{min-height:56px;border-radius:18px;gap:12px;padding:8px 10px}
 #modal.navDrawer .entry b{font-size:15px;font-weight:500}
 #modal.navDrawer .entry small{font-size:12px;margin-top:3px}
 #modal.navDrawer .entry.selected{background:var(--chip);color:var(--ink)}
-#modal.navDrawer .historyPanel input{background:var(--chip);border:none;border-radius:24px;height:48px;font-size:16px;padding-inline:16px}
+#modal.navDrawer .historyPanel input{background:var(--chip);border:none;border-radius:24px;height:48px;font-size:16px;padding-inline:14px;margin:0}
 #modal.navDrawer .historyFilters select{min-height:44px;border-radius:14px;font-size:14px}
 #modal.navDrawer #disconnect{
   flex:1;justify-content:flex-start;gap:16px;padding:8px calc(var(--gutter) + 10px);border-radius:0;

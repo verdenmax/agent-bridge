@@ -807,10 +807,13 @@ $("text").onkeydown=e=>{
   if(!mobile&&e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();$("send").click();}
 };
 document.onkeydown=e=>{
-  if(!mobile&&!$("shell").hidden&&!$("choicePanel").open&&e.key==="/"&&!$("modal").open&&!/TEXTAREA|INPUT/.test(e.target.tagName)){
-    e.preventDefault();
-    if(sidebar)$("filter").focus();else workspaceMenu(true);
-  }
+  if(e.key!=="/"||e.ctrlKey||e.metaKey||e.altKey||e.isComposing||$("shell").hidden||
+     $("choicePanel").open||$("agentDialog").open||/TEXTAREA|INPUT|SELECT/.test(e.target.tagName))return;
+  if($("modal").open&&!drawer?.panel)return;
+  e.preventDefault();
+  if(drawer?.panel)drawer.panel.search.focus();
+  else if(sidebar)$("filter").focus();
+  else workspaceMenu(true);
 };
 // Drafts keep local File handles only while this session is selected. Upload on send.
 let selected=[], pickerVersion=0;
@@ -1802,26 +1805,26 @@ async function workspaceMenu(focusSearch=false){
   try{
     const data=await readScope();
     if(!top.isConnected||!$("modal").open)return;
-    const buttons=[];
-    if(data.workspace){
-      top.textContent=data.machine?"":data.project;top.hidden=!top.textContent;
-      if(data.write)buttons.push(button("新建任务","primary wide",()=>taskDialog()));
-      if(projectFiles()&&!current)buttons.push(button("浏览项目文件","border wide",()=>browse()));
-
-
-    }else top.textContent="仅限已配对的任务。需要更多项目时请在电脑端重新配对。";
+    const body=$("dialogBody");
     const count=el("p"),list=el("div",null,"liveTasks"),panel=data.workspace?historyPanel(null,railFilter):null;
-    $("dialogBody").replaceChildren(top,...buttons,count,list);
     drawer={count,list,panel};
     renderList();
-    if(panel){
-      $("dialogBody").append(panel.root);
-      if(focusSearch)panel.root.querySelector("input").focus();
-      await panel.load();
-      const body=$("dialogBody");
-      if(drawer?.panel===panel&&!focusSearch&&!body.scrollTop&&!body.contains(document.activeElement)){
-        body.querySelector(".entry.selected")?.scrollIntoView({block:"nearest"});
-      }
+    if(!panel){
+      top.textContent="仅限已配对的任务。需要更多项目时请在电脑端重新配对。";
+      body.append(count,list);
+      return;
+    }
+    const tools=el("div",null,"drawerTools");
+    tools.append(panel.search);
+    if(data.write)tools.append(button("新建任务","primary",()=>taskDialog()));
+    top.textContent=data.machine?"":data.project;top.hidden=!top.textContent;
+    panel.root.prepend(tools,top,count,list);
+    if(projectFiles()&&!current)top.after(button("浏览项目文件","border wide",()=>browse()));
+    body.replaceChildren(panel.root);
+    if(focusSearch)panel.search.focus();
+    await panel.load();
+    if(drawer?.panel===panel&&!focusSearch&&!body.scrollTop&&!body.contains(document.activeElement)){
+      body.querySelector(".entry.selected")?.scrollIntoView({block:"nearest"});
     }
   }catch(err){
     if(inDialog(top))top.replaceWith(el("p",failure(err)),button("重试","quiet",()=>workspaceMenu(focusSearch)));
@@ -1835,7 +1838,7 @@ function historyPanel(search,filtersState){
   caption.append(count);
   if(!compact){
     q.type="search";q.placeholder="搜索会话或项目";q.maxLength=256;
-    q.setAttribute("aria-label","搜索历史");root.append(q);
+    q.setAttribute("aria-label","搜索会话或项目");root.append(q);
   }
   project.id=compact?"sideProject":"projectFilter";sort.id=compact?"sideOrder":"historyOrder";
   project.setAttribute("aria-label","按项目筛选");sort.setAttribute("aria-label","会话排序");
@@ -1974,7 +1977,7 @@ function historyPanel(search,filtersState){
     }
     if(redraw||activeRows.length){drawRows();renderList();}
   }
-  return {root,load,highlight,redraw:drawRows,activity,observed,matches,pins,project:()=>project.value};
+  return {root,search:q,load,highlight,redraw:drawRows,activity,observed,matches,pins,project:()=>project.value};
 }
 // Observe a selected Desktop log without attaching to its engine. A metadata
 // cursor avoids downloading the visible window until the source changes.
