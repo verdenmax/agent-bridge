@@ -1145,14 +1145,17 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#earlier")).to_be_hidden()
         await expect(pc.locator("#scroll .msg[aria-label='Codex']")).to_have_count(217)
         assert await pc.locator("#scroll .bubble").all_text_contents()==[f"History line {i}" for i in range(217)]
-        await pc.locator("#latest").click()
-        for width,height in [(568,320),(1250,820)]:
-            await pc.set_viewport_size({"width":width,"height":height})
-            await expect(pc.locator("#messages .bubble").last).to_be_in_viewport()
+        await reading.evaluate("line=>line.scrollIntoView({block:'center'})")
+        y=(await reading.bounding_box())["y"]
         with active_file.open("a") as f:
             f.write(event("response_item",type="message",role="assistant",content=[{"text":"Desktop live update"}]))
         await pc.evaluate("async()=>{await refreshDesktop()}")
         await expect(pc.locator("#messages")).to_contain_text("Desktop live update")
+        assert abs((await reading.bounding_box())["y"]-y)<2
+        await pc.locator("#latest").click()
+        for width,height in [(568,320),(1250,820)]:
+            await pc.set_viewport_size({"width":width,"height":height})
+            await expect(pc.locator("#messages .bubble").last).to_be_in_viewport()
         await expect(pc.locator("#send")).to_be_disabled()
         await expect(pc.locator("#stop")).to_be_hidden()
         await pane.evaluate("p=>p.scrollTop=0")

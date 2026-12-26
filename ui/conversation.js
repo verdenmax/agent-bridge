@@ -66,7 +66,7 @@ async function childView(row){
       if(!active())return;
       if(cursor!=null&&page.before===cursor)throw Error("BAD_CURSOR");
       const height=scroll.scrollHeight,y=scroll.scrollTop;
-      const rows=messageNodes(page.events.map(e=>({...e,pageEnd:cursor})),page,row,body);
+      const rows=messageNodes(page.events.map(e=>({...e,pageEnd:cursor})),page,{thread:row,container:body});
       const first=cursor==null;
       if(first)body.replaceChildren(...rows);
       else older.prepend(...rows);
@@ -336,60 +336,67 @@ async function loadEarlier(){
 }
 // Reconcile just the live window. Unchanged rows keep the browser selection,
 // keyboard focus and horizontal scroll. Earlier pages own their own cursors.
-function updateRows(container,rows,viewport){
+function updateRows(container,rows){
   if(!container.childElementCount){container.replaceChildren(...rows);return;}
   const keep=new Set(rows);
   const children=[...container.children];
-  // A rolling transcript can drop its first records while the reader is
-  // halfway through it. Anchor to a visible survivor, not to the new height.
-  const bounds=viewport?.getBoundingClientRect();
-  const anchor=bounds&&children.find(node=>{
-    if(!keep.has(node))return false;
-    const rect=node.getBoundingClientRect();
-    return rect.bottom>bounds.top&&rect.top<bounds.bottom;
-  });
-  const top=anchor?.getBoundingClientRect().top;
   for(const node of children)if(!keep.has(node))node.remove();
   let next=container.firstChild;
   for(const node of rows){
     if(node===next)next=node.nextSibling;
     else container.insertBefore(node,next);
   }
-  if(anchor)viewport.scrollTop+=anchor.getBoundingClientRect().top-top;
+}
+// Measure before either page changes. Rows may leave the live window and
+// reappear in the previous page in the same update.
+function readingAnchor(rows){
+  const viewport=$("scroll"),bounds=viewport.getBoundingClientRect();
+  for(const node of rows){
+    if(!node.isConnected)continue;
+    const rect=node.getBoundingClientRect();
+    if(rect.bottom>bounds.top&&rect.top<bounds.bottom)
+      return ()=>{viewport.scrollTop+=node.getBoundingClientRect().top-rect.top;};
+  }
 }
 function draw(view){
   const events=view.events.filter(e=>!e.streaming||!liveAssistant);
-  const bottom=nearEnd();
+  const bottom=nearEnd(),container=$("messages");
+  let displaced;
   // Retain the rows displaced from the current window when a new turn arrives.
   if(!pages.loaded&&!pages.busy)pages.cursor=view.before;
   else if(pages.tail?.length&&events.length&&events[0].position!=null){
     const at=pages.tail.findIndex(e=>e.position===events[0].position);
-    if(at>0) $("previous").append(...messageNodes(pages.tail.slice(0,at).map(e=>({...e,pageEnd:view.before})),{}));
+    if(at>0)displaced=messageNodes(pages.tail.slice(0,at).map(e=>({...e,pageEnd:view.before})),{},{container});
     else if(at<0){resetPages();pages.cursor=view.before;}
   }
-  pages.tail=events;pageControl();
+  pages.tail=events;
   const latest=events.findLast(e=>e.followup||e.role==="user"||e.role==="peer");
   const q=latest?.followup;
   const prompt=q&&current.state!=="history"&&!view.pending?.length&&!view.waiting_on&&catalog?.write!==false&&
     !deferredQuestions.has(json([current.session,q.id]))?q:null;
   const replies=new Map(Array.from(document.querySelectorAll("#messages .replyCard,#decisions .replyCard"),
     node=>[node.dataset.request,node]));
-  const out=messageNodes(events,{...view,prompt,replies},current,$("messages"));
+  const out=messageNodes(events,{...view,prompt},{container,replies,liveWindow:true});
   if(view.readFailed){
     const row=current;
     out.push(button("读取会话失败，点击重试","border earlier",()=>archive(row)));
   }else if(!events.length&&!snapshot?.active_turn&&view.before==null&&!pages.loaded)out.push(el("p",current.state==="history"?"没有可显示的消息":"想让 "+names[current.engine]+" 做什么？","center welcomePrompt"));
-  updateRows($("messages"),out,bottom?null:$("scroll"));
+  const restore=bottom?null:readingAnchor(out);
+  pageControl();
+  if(displaced){
+    $("previous").hidden=false;
+    $("previous").append(...displaced);
+  }
+  updateRows(container,out);
   syncOutgoing(events);header();decisions(view.pending||[],prompt,view.waiting_on,replies);
   if(bottom)end();
-  else $("latest").hidden=false;
+  else{restore?.();$("latest").hidden=false;}
   pages.top=$("scroll").scrollTop;
 }
-function messageNodes(events,view,thread=current,container=document.createDocumentFragment()){
+function messageNodes(events,view,{thread=current,container=document.createDocumentFragment(),liveWindow=false,replies}={}){
   const out=[];
   // Scope reuse to one page and one binding. Use position when available.
   // Interactive question cards have their own request-based lifecycle.
-  const liveWindow=container===$("messages");
   const prior=liveWindow?pages.rows:null,rows=new Map();
   const scope=liveWindow?json([thread.session,thread.engine,new Date().toDateString()]):null;
   function row(event,index,content,build){
@@ -429,7 +436,7 @@ function messageNodes(events,view,thread=current,container=document.createDocume
       note.open=notes.get(note.dataset.key)??(e.role!=="summary");
       note.append(el("summary",({system:"系统提示",summary:"思考摘要",plan:"执行计划"})[e.role]),el("pre",e.text));out.push(note);continue;
     }
-    out.push(row(e,i,e.followup?[e,catalog?.write!==false]:e,()=>messageRow(e,thread,null,view.replies)));
+    out.push(row(e,i,e.followup?[e,catalog?.write!==false]:e,()=>messageRow(e,thread,null,replies)));
   }
   if(liveWindow)pages.rows=rows;
   return out;
