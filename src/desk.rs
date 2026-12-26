@@ -40,6 +40,7 @@ struct Ticket {
 struct PairReceipt {
     token: String,
     peer: String,
+    relay_synced: Option<bool>,
     expires: Instant,
 }
 #[derive(Default)]
@@ -72,7 +73,7 @@ impl Pairing {
     async fn entry(&self) -> Option<String> {
         self.0.lock().await.pending.as_ref()?.entry.clone()
     }
-    async fn finish(&self, token: &Value, approved: bool) {
+    async fn finish(&self, token: &Value, grant: Option<&Value>) {
         let mut state = self.0.lock().await;
         if state.pending.as_ref().is_none_or(|t| *token != t.token) {
             return;
@@ -82,7 +83,7 @@ impl Pairing {
             claim: Some((peer, _)),
             ..
         }) = state.pending.take()
-            && approved
+            && let Some(grant) = grant
         {
             let now = Instant::now();
             state.receipts.retain(|r| r.expires > now && r.peer != peer);
@@ -93,6 +94,7 @@ impl Pairing {
                 PairReceipt {
                     token,
                     peer,
+                    relay_synced: grant["relay_synced"].as_bool(),
                     expires: now + Duration::from_secs(30),
                 },
             );
@@ -137,7 +139,14 @@ impl Pairing {
     }
     async fn owner(&self, v: &Value) -> Result<Value> {
         let mut lock = self.0.lock().await;
-        ensure!(lock.receipt(&v["token"]).is_none(), "CLAIMED");
+        if let Some(receipt) = lock.receipt(&v["token"]) {
+            ensure!(v["op"] == "pair_check", "CLAIMED");
+            let mut result = json!({"peer":receipt.peer,"approved":true});
+            if let Some(synced) = receipt.relay_synced {
+                result["relay_synced"] = json!(synced);
+            }
+            return Ok(result);
+        }
         let t = lock.pending.as_mut().context("EXPIRED")?;
         ensure!(t.phase != TicketPhase::Confirming, "CLAIMED");
         ensure!(
@@ -271,6 +280,7 @@ impl Actions {
             v["op"].as_str(),
             Some(
                 "pair_start"
+                    | "pair_check"
                     | "pair_cancel"
                     | "pair_confirm"
                     | "relay_join"
@@ -394,7 +404,10 @@ impl Actions {
             }
             Some("pair_confirm") => {
                 let op = self.pairing.owner(&v).await?;
-                let mut result = self.host.handle(LOCAL, decode(op)?).await;
+                let mut result = match decode(op) {
+                    Ok(op) => self.host.handle(LOCAL, op).await,
+                    Err(error) => Err(error),
+                };
                 let entry = self.pairing.entry().await;
                 if let (Some(s), Some(token), Ok(grant)) = (&self.service, entry, &mut result) {
                     let until = grant["expires"].as_u64().unwrap_or(i64::MAX as u64);
@@ -406,7 +419,7 @@ impl Actions {
                         .is_ok()
                     );
                 }
-                self.pairing.finish(&v["token"], result.is_ok()).await;
+                self.pairing.finish(&v["token"], result.as_ref().ok()).await;
                 return result;
             }
             Some(op) if manifest().get(op).is_some() => v,
@@ -489,10 +502,15 @@ impl Console {
                     .map_err(|_| anyhow::anyhow!("BAD_FRAME"))?
                     .to_bytes();
                 let v: Value = serde_json::from_slice(&raw)?;
-                (
-                    "application/json",
-                    Bytes::from(reply(self.actions.call(v).await, true)?),
-                )
+                // Once the owner confirms, finish the one-use grant and its
+                // receipt even if the browser loses this HTTP connection.
+                let result = if v["op"] == "pair_confirm" {
+                    let actions = self.actions.clone();
+                    tokio::spawn(async move { actions.call(v).await }).await?
+                } else {
+                    self.actions.call(v).await
+                };
+                ("application/json", Bytes::from(reply(result, true)?))
             }
             _ => bail!("DENIED"),
         };

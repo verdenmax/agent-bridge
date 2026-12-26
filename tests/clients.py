@@ -88,6 +88,7 @@ async def protocol(b, link):
         await local("pair_confirm",**grant,error="BAD_GRANT")
         await phone.call("library",error="DENIED")
         await local("pair_confirm",**grant,workspace=True)
+        assert await local("pair_check",token=token)=={"approved":True,"peer":check["peer"]}
         # The next QR may be issued before the previous phone polls.
         other_phone=Phone()
         other_phone.target=decode(await local("pair_start",workspace=True))
@@ -116,6 +117,7 @@ async def protocol(b, link):
         await phone.call("pin",session=temp,pinned=True,error="DENIED")
         await phone.call("send",session=temp,text="NO",id="blocked",error="DENIED")
         await local("revoke",peer=check["peer"])
+        await local("pair_check",token=token,error="EXPIRED")
         await phone.call("pair_poll",token=token,error="EXPIRED")
         await phone.call("list",error="DENIED")
         await b.call("close",temp)

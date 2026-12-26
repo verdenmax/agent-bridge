@@ -853,8 +853,28 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#decide").check()
         await expect(pc.locator("#duration")).to_have_value("3600")
         await pc.locator("#duration").select_option("persistent")
+        # Interrupt a read before the click and lose the committed grant's
+        # response after it. Neither situation should require another scan.
+        interrupted_check=asyncio.Event()
+        confirms=[]
+        async def pair_loss(route):
+            op=route.request.post_data_json["op"]
+            if op=="pair_check" and not interrupted_check.is_set():
+                interrupted_check.set()
+                return await route.abort()
+            if op=="pair_confirm":
+                response=await route.fetch()
+                confirms.append((await response.json())["ok"])
+                return await route.abort()
+            await route.continue_()
+        await pc.route("**/rpc",pair_loss)
+        await asyncio.wait_for(interrupted_check.wait(),6)
+        await expect(pc.locator("#dialogBody")).to_contain_text("重新查询")
+        await expect(pc.locator("#duration")).to_have_value("persistent")
         await pc.get_by_text("确认连接", exact=True).click()
         await pc.get_by_text("完成",exact=True).click()
+        await pc.unroute("**/rpc",pair_loss)
+        assert confirms==[True]
         await app.get_by_text("used a",exact=True).wait_for()
         assert (claims,approved)==(2,2)
         assert '"token"' not in json.dumps(store["target"])

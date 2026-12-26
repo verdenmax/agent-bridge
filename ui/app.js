@@ -1266,6 +1266,12 @@ function desktopSettings(){
 }
 $("settings").onclick=desktopSettings;
 if(!mobile)$("disconnect").onclick=desktopSettings;
+const pairInterrupted=e=>networkFailure(e)||e instanceof SyntaxError||e.message==="OFFLINE";
+function checkPairedDevice(peer){
+  ticket=null;
+  modal("请核对配对结果",el("p","手机 · "+peer.slice(0,8)+" 的授权可能已生效。请先在「已配对设备」核对权限，必要时撤销。"),
+    button("查看设备","primary wide",devices));
+}
 function confirmDevice(q,peer,code){
   const write=el("input"),interrupt=el("input"),workspace=check("workspace",q.machine),files=fileGrant(workspace),decide=check("decide");decide.disabled=true;
   write.type=interrupt.type="checkbox";interrupt.disabled=true;
@@ -1292,6 +1298,18 @@ function confirmDevice(q,peer,code){
     let grant;
     try{
       grant=await rpc("pair_confirm",{machine,project,token:q.token,session:q.session,peer,workspace:workspace.checked,files:files.checked,decide:decide.checked,write:write.checked,interrupt:interrupt.checked,persistent:ttl.value==="persistent",seconds:ttl.value==="persistent"?3600:Number(ttl.value)});
+    }catch(e){
+      if(ticket!==q||!inDialog(form))return;
+      if(!pairInterrupted(e)&&e.message!=="CLAIMED")throw e;
+      // Only read back this ticket. An existing grant for the same device
+      // could predate this request and is not evidence of its success.
+      const receipt=await rpc("pair_check",{token:q.token}).catch(()=>null);
+      if(ticket!==q||!inDialog(form))return;
+      if(receipt?.approved&&receipt.peer===peer)grant=receipt;
+      else if(receipt?.peer===peer&&receipt.code===code)
+        throw Error("电脑仍在等待确认，请核对数字和权限后再次确认。");
+      else if(receipt?.withdrawn)throw Error("手机已取消此次配对。");
+      else return checkPairedDevice(peer);
     }finally{q.confirming=form.disabled=false;}
     if(ticket!==q||!inDialog(form))return;
     ticket=null;
@@ -1307,7 +1325,9 @@ function confirmDevice(q,peer,code){
     item("允许发送消息",write),item("允许停止或改方向",interrupt),...(q.machine?[]:[item(workspaceOnly?"授权项目或整台电脑（必选）":"扩大到项目或整台电脑",workspace)]),choose,item("允许浏览授权项目文件",files),item("允许审批和回答问题",decide),item("授权时长",ttl),warning,
     el("p","默认只读。项目及整机授权包含范围内的历史与原始工具记录。允许发送后可调用电脑工具，工具可访问范围取决于引擎沙箱。"),
     confirm);
-  modal("确认是你的手机",form);
+  q.connection=el("p");
+  q.connection.setAttribute("role","status");
+  modal("确认是你的手机",form,q.connection);
 }
 $("pair").onclick=()=>startPairing(false);
 async function startPairing(machine){
@@ -1338,9 +1358,18 @@ async function startPairing(machine){
       if(!q.presented)info.textContent="等待扫码 · "+sec+" 秒后过期";
       let result;
       try{result=await rpc("pair_check",{token:q.token});}
-      catch(e){if(q.confirming)continue;throw e;}
+      catch(e){
+        if(ticket!==q)return;
+        if(q.confirming)continue;
+        if(!pairInterrupted(e))throw e;
+        (q.connection||info).textContent="连接中断，正在重新查询配对状态…";
+        await delay(1200);
+        continue;
+      }
       if(ticket!==q)return;
       if(q.confirming)continue;
+      if(q.connection)q.connection.textContent="";
+      if(result.approved)return checkPairedDevice(result.peer);
       if(result.withdrawn)throw Error("手机已取消此次配对。");
       if(result.peer&&!q.presented){
         q.presented=true;
