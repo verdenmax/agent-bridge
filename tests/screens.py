@@ -104,6 +104,86 @@ async def check_default_save(pc):
     await pc.locator("#startTask").click()
     await expect(pc.locator("#modal")).to_be_hidden()
 
+
+async def check_composer(page):
+    """Run the shared menu, question cards and composer in both browser contexts."""
+    assert await page.evaluate(Path(__file__).with_name("menu_contract.js").read_text(encoding="utf-8"))
+    await page.evaluate("""()=>{
+      const saved=[current,snapshot,$("text").value,catalog];
+      try{
+        current={...current,session:"card",engine:"codex",state:"active",actions:["steer","interrupt"]};
+        catalog={...catalog,write:true};
+        const event={kind:"text",role:"assistant",text:"Choose",followup:{id:"test-live",questions:[
+          {question:"Choose",options:[{label:"First"},{label:"Second"},{label:"Third"}]}]}};
+        snapshot={events:[event],active_turn:"turn"};draw(snapshot);controls();
+        const box=$("decisions");
+        const choose=box.querySelectorAll(".choice")[1];
+        if(!choose?.getBoundingClientRect().width||$("messages").textContent.includes("Choose"))
+          throw Error("invisible or duplicated choice");
+        $("text").value="original";choose.click();
+        draw({...snapshot,pending:[{kind:"approval",request:"check-1",title:"Read file"}]});
+        if($("messages").querySelector(".replyCard input")?.value!=="Second")throw Error("answer lost during approval");
+        draw({...snapshot,events:[event,{kind:"text",role:"assistant",text:"more"}]});
+        if(box.querySelector("input").value!=="Second")throw Error("lost draft");
+        box.querySelector(".primary").click();
+        if(!box.hidden||!$("text").value.startsWith("original")||!$("text").value.endsWith("Second"))
+          throw Error("wrong reply channel");
+        current.state="history";snapshot.active_turn=null;draw(snapshot);
+        if($("messages").querySelector(".replyCard input")?.value!=="Second")throw Error("lost deferred reply");
+        if($("messages").querySelectorAll(".replyCard .choice").length!==3||!box.hidden)throw Error("history choices");
+        draw({events:[{kind:"text",role:"assistant",text:"Choose - First - Second"}]});
+        if($("messages").querySelector(".replyCard")||!box.hidden)throw Error("forged controls");
+      }finally{
+        [current,snapshot,$("text").value,catalog]=saved;
+        deferredQuestions.clear();resetPages();draw(snapshot);resize();
+      }
+    }""")
+    # Exercise the same capability transition as an externally steered Codex turn.
+    positions=await page.evaluate("""()=>{
+      const original=[current,snapshot,liveSettings,$("text").value,$("model").value,$("reviewer").value];
+      const pending=new Option("Next","next-model");
+      const prior=attempts.get(current.session);
+      const sample=()=>{
+        controls();
+        const b=$("modelPicker"),r=b.getBoundingClientRect();
+        return [r.x,r.y,r.width,b.textContent,b.hidden,$("policy").title,$("stop").hidden,$("send").hidden];
+      };
+      current={...current,state:"idle",actions:["history","send","reviewer","upload","send_with_model"]};
+      liveSettings={model:"gpt-5.5",effort:"high",reviewer:"user",approval_policy:"never"};
+      snapshot={...snapshot,active_turn:null};
+      $("text").value="";
+      const idle=sample();
+      // A different device starts a turn before we send our overrides.
+      $("model").add(pending);$("model").value=pending.value;$("reviewer").value="auto_review";
+      snapshot.active_turn="append";
+      current={...current,managed:true,state:"active",can_fork:false,
+        actions:["history","models","steer","interrupt","reviewer","upload","rename","fork"]};
+      const busy=sample();
+      commandMenu("rename");
+      const title=$("dialogBody").querySelector(".rename");
+      title.value="题".repeat(167);title.dispatchEvent(new Event("input"));
+      if(title.maxLength===500||!$("dialogError").textContent.includes("500 字节"))throw Error("name truncated");
+      title.value="题".repeat(166)+"AB";title.dispatchEvent(new Event("input"));
+      if($("dialogError").textContent)throw Error("valid name rejected");
+      dismiss();
+      // A local command during an active turn must not steer or upload.
+      $("text").value="/status";resize();$("send").click();
+      if(!$("modal").open||$("dialogTitle").textContent!=="会话详情"||$("text").value)throw Error("local command escaped");
+      dismiss();
+      $("text").value="继续";
+      attempts.set(current.session,{message:"正在提交…"});
+      liveOptions({parts:[]});
+      const typing=sample();
+      pending.remove();
+      if(prior)attempts.set(current.session,prior);else attempts.delete(current.session);
+      [current,snapshot,liveSettings,$("text").value,$("model").value,$("reviewer").value]=original;
+      controls();return [idle,busy,typing];
+    }""")
+    idle,busy,typing=positions
+    assert idle[:6]==busy[:6]==typing[:6] and not idle[4] and idle[2]>0,positions
+    assert busy[6:]==[False,True] and typing[6:]==[False,False],positions
+
+
 async def screens(b, link):
     errors = []
     phone = Phone()
@@ -177,82 +257,6 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # No live terminal, no implicit grant, no create on preview or typing.
         links=pc.locator("#recent .log")
         await expect(links).to_have_count(2)
-        async def check_composer(page):
-            assert await page.evaluate(Path(__file__).with_name("menu_contract.js").read_text(encoding="utf-8"))
-            await page.evaluate("""()=>{
-              const saved=[current,snapshot,$("text").value,catalog];
-              try{
-                current={...current,session:"card",engine:"codex",state:"active",actions:["steer","interrupt"]};
-                catalog={...catalog,write:true};
-                const event={kind:"text",role:"assistant",text:"Choose",followup:{id:"test-live",questions:[
-                  {question:"Choose",options:[{label:"First"},{label:"Second"},{label:"Third"}]}]}};
-                snapshot={events:[event],active_turn:"turn"};draw(snapshot);controls();
-                const box=$("decisions");
-                const choose=box.querySelectorAll(".choice")[1];
-                if(!choose?.getBoundingClientRect().width||$("messages").textContent.includes("Choose"))
-                  throw Error("invisible or duplicated choice");
-                $("text").value="original";choose.click();
-                draw({...snapshot,pending:[{kind:"approval",request:"check-1",title:"Read file"}]});
-                if($("messages").querySelector(".replyCard input")?.value!=="Second")throw Error("answer lost during approval");
-                draw({...snapshot,events:[event,{kind:"text",role:"assistant",text:"more"}]});
-                if(box.querySelector("input").value!=="Second")throw Error("lost draft");
-                box.querySelector(".primary").click();
-                if(!box.hidden||!$("text").value.startsWith("original")||!$("text").value.endsWith("Second"))
-                  throw Error("wrong reply channel");
-                current.state="history";snapshot.active_turn=null;draw(snapshot);
-                if($("messages").querySelector(".replyCard input")?.value!=="Second")throw Error("lost deferred reply");
-                if($("messages").querySelectorAll(".replyCard .choice").length!==3||!box.hidden)throw Error("history choices");
-                draw({events:[{kind:"text",role:"assistant",text:"Choose - First - Second"}]});
-                if($("messages").querySelector(".replyCard")||!box.hidden)throw Error("forged controls");
-              }finally{
-                [current,snapshot,$("text").value,catalog]=saved;
-                deferredQuestions.clear();resetPages();draw(snapshot);resize();
-              }
-            }""")
-            # Exercise the same capability transition as an externally steered Codex turn.
-            positions=await page.evaluate("""()=>{
-              const original=[current,snapshot,liveSettings,$("text").value,$("model").value,$("reviewer").value];
-              const pending=new Option("Next","next-model");
-              const prior=attempts.get(current.session);
-              const sample=()=>{
-                controls();
-                const b=$("modelPicker"),r=b.getBoundingClientRect();
-                return [r.x,r.y,r.width,b.textContent,b.hidden,$("policy").title,$("stop").hidden,$("send").hidden];
-              };
-              current={...current,state:"idle",actions:["history","send","reviewer","upload","send_with_model"]};
-              liveSettings={model:"gpt-5.5",effort:"high",reviewer:"user",approval_policy:"never"};
-              snapshot={...snapshot,active_turn:null};
-              $("text").value="";
-              const idle=sample();
-              // A different device starts a turn before we send our overrides.
-              $("model").add(pending);$("model").value=pending.value;$("reviewer").value="auto_review";
-              snapshot.active_turn="append";
-              current={...current,managed:true,state:"active",can_fork:false,
-                actions:["history","models","steer","interrupt","reviewer","upload","rename","fork"]};
-              const busy=sample();
-              commandMenu("rename");
-              const title=$("dialogBody").querySelector(".rename");
-              title.value="题".repeat(167);title.dispatchEvent(new Event("input"));
-              if(title.maxLength===500||!$("dialogError").textContent.includes("500 字节"))throw Error("name truncated");
-              title.value="题".repeat(166)+"AB";title.dispatchEvent(new Event("input"));
-              if($("dialogError").textContent)throw Error("valid name rejected");
-              dismiss();
-              // A local command during an active turn must not steer or upload.
-              $("text").value="/status";resize();$("send").click();
-              if(!$("modal").open||$("dialogTitle").textContent!=="会话详情"||$("text").value)throw Error("local command escaped");
-              dismiss();
-              $("text").value="继续";
-              attempts.set(current.session,{message:"正在提交…"});
-              liveOptions({parts:[]});
-              const typing=sample();
-              pending.remove();
-              if(prior)attempts.set(current.session,prior);else attempts.delete(current.session);
-              [current,snapshot,liveSettings,$("text").value,$("model").value,$("reviewer").value]=original;
-              controls();return [idle,busy,typing];
-            }""")
-            idle,busy,typing=positions
-            assert idle[:6]==busy[:6]==typing[:6] and not idle[4] and idle[2]>0,positions
-            assert busy[6:]==[False,True] and typing[6:]==[False,False],positions
         await capture(pc,"empty-session")
         bar=pc.locator("#splitter")
         x=int(await bar.get_attribute("aria-valuenow"))

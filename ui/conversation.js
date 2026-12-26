@@ -461,6 +461,138 @@ function messageRow(e,thread,status,replies){
   wrap.append(bubble,footer);
   row.append(wrap);return row;
 }
+
+let decisionKey="";
+const deferredQuestions=new Set();
+// A blocking question belongs to its live request. A non-blocking question
+// only prepares a normal message. Never manufacture a decision from chat text.
+function questionFields(body,questions){
+  const answers=[];
+  for(const item of questions){
+    const input=el("input");
+    input.placeholder=item.optional?"可选":"输入回答";
+    if(item.array&&item.options?.length)input.type="hidden";
+    input.setAttribute("aria-label",item.question);
+    body.append(el("p",item.question));
+    if(item.description)body.append(el("small",item.description));
+    const picked=new Set(),choices=[];
+    function sync(){for(const b of choices)b.setAttribute("aria-pressed",String(picked.has(b.dataset.value)));}
+    for(const opt of item.options||[]){
+      const value=opt.value??opt.label;
+      const choice=button(opt.label,"border choice",()=>{
+        const clear=picked.has(value)&&(item.multiSelect||item.optional);
+        if(!item.multiSelect)picked.clear();
+        if(clear)picked.delete(value);else picked.add(value);
+        input.value=item.array&&(!item.optional||picked.size)?json([...picked]):[...picked].join(", ");
+        sync();
+      });
+      choice.dataset.value=value;choices.push(choice);
+      choice.title=opt.description||"";body.append(choice);
+      if(opt.description)body.append(el("small",opt.description));
+    }
+    sync();input.oninput=()=>{picked.clear();sync();};
+    answers.push(input);body.append(input);
+  }
+  return answers;
+}
+function followupCard(q,thread){
+  const body=el("section",null,"decision replyCard");
+  body.dataset.request=json([thread.session,q.id]);
+  body.append(el("b","回复提问"));
+  const answers=questionFields(body,q.questions);
+  const status=el("small","选择或输入后填入草稿，确认发送才会回复。");
+  const bar=el("div",null,"row");
+  const defer=()=>{
+    deferredQuestions.add(body.dataset.request);
+    if(deferredQuestions.size>64)deferredQuestions.delete(deferredQuestions.values().next().value);
+    draw(snapshot);
+  };
+  bar.append(button("稍后回复","quiet deferReply",defer));
+  bar.append(button("填入回复","primary",()=>{
+    if(!body.isConnected||thread.session!==current?.session)return;
+    const box=$("text");
+    if(box.disabled){status.textContent="当前无法发送，请先检查会话状态和写入权限。";return;}
+    const chunks=answers.flatMap((input,i)=>input.value.trim()?["「"+q.questions[i].question+"」"+input.value.trim()]:[]);
+    if(!chunks.length){status.textContent="请先选择或输入回答。";return;}
+    const draft=[box.value,...chunks].filter(Boolean).join("\n");
+    if(!fitsMessage(draft)){status.textContent="草稿过长，请先精简。";return;}
+    box.value=draft;
+    if(body.parentElement===$("decisions"))defer();
+    resize();box.focus();
+  }));
+  body.append(status,bar);
+  return body;
+}
+// Cards can be replaced while a reply is in flight. The binding and request
+// identify the only card we may update. Do not retain its DOM or answer values.
+function syncReply(r){
+  if(current?.session!==r.session)return;
+  const card=[...$("decisions").children].find(node=>node.dataset.request===r.request);
+  if(!card)return;
+  const editable=["BAD_DECISION","BAD_INPUT"].includes(r.rejection);
+  for(const field of card.querySelectorAll("button.choice,input,.row button"))field.disabled=!editable;
+  showReceipt(card.querySelector(".replyStatus"),r);
+}
+function decisions(items,followup,waiting,replies){
+  const notice=!items.length&&waiting&&({question:"回答问题",approval:"审批",both:"审批和回答问题"})[waiting];
+  const subscribe=notice&&has("observe");
+  const panel=$("decisions"),key=json([current?.session,items.map(q=>q.request),followup?.id,notice,subscribe]);
+  if(key===decisionKey)return;
+  const existing=new Map(Array.from(panel.children,node=>[node.dataset.request,node]));
+  const rows=[];
+  decisionKey=key;panel.hidden=!items.length&&!followup&&!notice;
+  if(notice){
+    const body=el("section",null,"decision terminalWait");
+    body.append(el("b","原终端正在等待"+notice),el("p","当前连接没有收到可回答的请求。请在原终端处理。"));
+    if(subscribe)body.append(button("接收审批与提问","border",()=>commandMenu("observe")));
+    rows.push(body);
+  }
+  if(followup){
+    const id=json([current.session,followup.id]);
+    rows.push(existing.get(id)||replies?.get(id)||followupCard(followup,current));
+  }
+  for(const q of items){
+    if(existing.has(q.request)){rows.push(existing.get(q.request));continue;}
+    const session=current.session,body=el("section",null,"decision");
+    body.dataset.request=q.request;
+    body.append(el("b",q.title));
+    const question=q.kind==="question";
+    const answers=question?questionFields(body,q.questions):[];
+    if(question){
+      if(q.reason)body.prepend(el("p",q.reason));
+    }else{
+      if(q.reason)body.append(el("p",q.reason));
+      const details=Object.fromEntries(Object.entries(q).filter(([key,val])=>
+        !["request","kind","title","reason","questions","decisions"].includes(key)&&val!=null));
+      if(Object.keys(details).length)body.append(el("pre",JSON.stringify(details,null,2)));
+      const related=q.item?snapshot?.events.find(e=>e.kind==="tool"&&e.id===q.item):null;
+      if(related)body.append(toolCard(related,true));
+    }
+    const alert=el("div","","problem replyStatus");
+    const reply=decision=>{
+      if(!body.isConnected)return;
+      const values=decision==="answer"?answers.map(a=>a.value):[];
+      if(values.some(value=>!fitsBytes(value,4096))){
+        alert.textContent="每项回答最多 4 KiB，请精简后再提交。";return;
+      }
+      return resolveDecision(session,q,decision,values);
+    };
+    const bar=el("div",null,"row");
+    // The whole request stays locked through acknowledgement, including the clicked button.
+    const labels={cancel:"取消本轮",deny:question?"跳过":"拒绝",answer:"提交回答",approve:"允许本次"};
+    const available=q.decisions||(question?["deny","answer"]:["deny","approve"]);
+    for(const action of ["cancel","deny","answer","approve"]){
+      if(!available.includes(action))continue;
+      const b=el("button",labels[action],action==="answer"||action==="approve"?"primary":"border danger");
+      b.onclick=()=>reply(action);
+      bar.append(b);
+    }
+    body.append(bar,alert);rows.push(body);
+  }
+  updateRows(panel,rows);
+  for(const r of unconfirmed)if(r.request)syncReply(r);
+}
+
 // Local delivery feedback never enters the transcript, tool cursors or task title.
 function showOutgoing(text,status){
   const pane=$("outgoing");

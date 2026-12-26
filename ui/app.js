@@ -58,7 +58,7 @@ Object.assign(errors,{NOTIFICATIONS:"请在 Android 系统设置中允许 Agent 
   HARNESS_WRAPPER_ONLY:"仅找到启动脚本或不完整的安装包，请检查原生程序是否已安装。",
   HARNESS_DESKTOP_ONLY:"已发现桌面应用，但没有找到可用的 Codex CLI。请安装独立版。",
   WSL_UNAVAILABLE:"未能列出 WSL 发行版，请在电脑上用 wsl --list --verbose 检查安装状态。",UNSUPPORTED:"该引擎当前不支持此操作",NATIVE_REJECTED:"引擎拒绝了此操作"});
-let catalog, modelOptions=[], decisionKey="";
+let catalog, modelOptions=[];
 Object.assign(errors,{
   WRITER_BUSY:"Codex App 或其他客户端仍占用此对话，暂时无法发送。",
   CODEX_START_FAILED:"无法启动 Codex 通信服务，消息未发送。",
@@ -579,6 +579,26 @@ async function command(op,args,uncertain){
   }
   uncertain(r);
   return null;
+}
+// The view collects answers. Only the controller can issue the single
+// decision for a live request and keep its receipt across view changes.
+async function resolveDecision(session,{request,kind},decision,answers){
+  if(current?.session!==session||[...unconfirmed].some(r=>r.session===session&&r.request===request))return;
+  const generation=cycle;
+  const r={session,request,label:kind==="question"?"回答问题":"审批操作",message:"正在提交…"};
+  unconfirmed.add(r);syncReply(r);
+  try{
+    const result=await command("resolve",{session,request,decision,answers},receipt=>Object.assign(r,receipt));
+    if(result){
+      if(result.state!=="submitted")throw Error(result.detail||result.state);
+      r.message="已提交，等待引擎确认";
+    }
+  }catch(err){
+    r.message=failure(err);r.rejection=err.message;
+  }
+  if(generation!==cycle)return;
+  if(!r.check)unconfirmed.delete(r);
+  syncReply(r);receipt();
 }
 function rememberAction(row,label,r){
   Object.assign(r,{session:row.session,thread:threadKey(row),label});
@@ -1296,10 +1316,16 @@ async function startPairing(machine){
     modal("配对手机",el("p",failure(e),"problem"),button("重新生成","border wide",()=>startPairing(machine)));
   }
 }
-function landing(error=""){
+// Neither a device change nor a workspace replacement may inherit the
+// previous binding's drafts, prompts or unconfirmed command identities.
+function clearWorkspaceMemory(){
   railFilter.depth=0;
-  if(mobile)phone.cancel();
   $("taskCheck").hidden=true;
+  drafts.clear();deferredQuestions.clear();previews.clear();namesByThread.clear();
+  attempts.clear();unconfirmed.clear();desktopEnds.clear();desktopRefs.clear();
+}
+function landing(error=""){
+  if(mobile)phone.cancel();
   ++version;++cycle;++pairGeneration;busy.clear();quota.reset();
   refreshing=false;liveSettings=null;catalogModel="";modelOptions=[];catalogAt=0;
   $("switcher").classList.remove("waiting");
@@ -1309,7 +1335,7 @@ function landing(error=""){
   if($("modal").open)dismiss();
   nextActivity=0;drawer=null;noticeSession=null;bindDevice(null);current=null;online=false;snapshot=null;roster=[];lastList="";
   document.title="Agent Bridge";catalog=null;pickers.close();clearChildren();decisions([]);$("dialogBody").replaceChildren();resetPages();header();
-  streamReady=false;resetFiles();renderFlow([]);drafts.clear();previews.clear();namesByThread.clear();attempts.clear();unconfirmed.clear();desktopEnds.clear();desktopRefs.clear();
+  streamReady=false;resetFiles();renderFlow([]);clearWorkspaceMemory();
   firstDraft="";showOutgoing();$("text").value="";$("messages").replaceChildren();$("roster").replaceChildren();
   $("shell").hidden=true;$("welcome").hidden=false;$("digits").hidden=true;
   $("welcomeTitle").textContent="连接你的电脑";
@@ -1479,10 +1505,8 @@ function applyScope(data,full=false){
   if(replaced||lostFiles||lostDecide||lostSandbox){
     dismiss();$("dialogBody").replaceChildren();
     if(replaced){
-      railFilter.depth=0;
       ++cycle;busy.clear();quota.reset();refreshing=false;roster=[];lastList="";select(null);
-      $("taskCheck").hidden=true;
-      drafts.clear();previews.clear();namesByThread.clear();attempts.clear();unconfirmed.clear();desktopEnds.clear();desktopRefs.clear();
+      clearWorkspaceMemory();
     }
     if(lostFiles){
       selected=selected.filter(file=>!fromProject.has(file));renderFiles();
@@ -2127,150 +2151,6 @@ function historyOptions(row,page){
     current.actions.push("send_with_model");
     installModels(opts);
   }
-}
-// A blocking question belongs to its live request. A non-blocking question
-// only prepares a normal message. Never manufacture a decision from chat text.
-function questionFields(body,questions){
-  const answers=[];
-  for(const item of questions){
-    const input=el("input");
-    input.placeholder=item.optional?"可选":"输入回答";
-    if(item.array&&item.options?.length)input.type="hidden";
-    input.setAttribute("aria-label",item.question);
-    body.append(el("p",item.question));
-    if(item.description)body.append(el("small",item.description));
-    const picked=new Set(),choices=[];
-    function sync(){for(const b of choices)b.setAttribute("aria-pressed",String(picked.has(b.dataset.value)));}
-    for(const opt of item.options||[]){
-      const value=opt.value??opt.label;
-      const choice=button(opt.label,"border choice",()=>{
-        const clear=picked.has(value)&&(item.multiSelect||item.optional);
-        if(!item.multiSelect)picked.clear();
-        if(clear)picked.delete(value);else picked.add(value);
-        input.value=item.array&&(!item.optional||picked.size)?json([...picked]):[...picked].join(", ");
-        sync();
-      });
-      choice.dataset.value=value;choices.push(choice);
-      choice.title=opt.description||"";body.append(choice);
-      if(opt.description)body.append(el("small",opt.description));
-    }
-    sync();input.oninput=()=>{picked.clear();sync();};
-    answers.push(input);body.append(input);
-  }
-  return answers;
-}
-function followupCard(q,thread){
-  const body=el("section",null,"decision replyCard");
-  body.dataset.request=json([thread.session,q.id]);
-  body.append(el("b","回复提问"));
-  const answers=questionFields(body,q.questions);
-  const status=el("small","选择或输入后填入草稿，确认发送才会回复。");
-  const bar=el("div",null,"row");
-  const defer=()=>{
-    deferredQuestions.add(body.dataset.request);
-    if(deferredQuestions.size>64)deferredQuestions.delete(deferredQuestions.values().next().value);
-    draw(snapshot);
-  };
-  bar.append(button("稍后回复","quiet deferReply",defer));
-  bar.append(button("填入回复","primary",()=>{
-    if(!body.isConnected||thread.session!==current?.session)return;
-    const box=$("text");
-    if(box.disabled){status.textContent="当前无法发送，请先检查会话状态和写入权限。";return;}
-    const chunks=answers.flatMap((input,i)=>input.value.trim()?["「"+q.questions[i].question+"」"+input.value.trim()]:[]);
-    if(!chunks.length){status.textContent="请先选择或输入回答。";return;}
-    const draft=[box.value,...chunks].filter(Boolean).join("\n");
-    if(!fitsMessage(draft)){status.textContent="草稿过长，请先精简。";return;}
-    box.value=draft;
-    if(body.parentElement===$("decisions"))defer();
-    resize();box.focus();
-  }));
-  body.append(status,bar);
-  return body;
-}
-const deferredQuestions=new Set();
-// Cards can be replaced while a reply is in flight. The binding and request
-// identify the only card we may update. Do not retain its DOM or answer values.
-function syncReply(r){
-  if(current?.session!==r.session)return;
-  const card=[...$("decisions").children].find(node=>node.dataset.request===r.request);
-  if(!card)return;
-  const editable=["BAD_DECISION","BAD_INPUT"].includes(r.rejection);
-  for(const field of card.querySelectorAll("button.choice,input,.row button"))field.disabled=!editable;
-  showReceipt(card.querySelector(".replyStatus"),r);
-}
-function decisions(items,followup,waiting,replies){
-  const notice=!items.length&&waiting&&({question:"回答问题",approval:"审批",both:"审批和回答问题"})[waiting];
-  const subscribe=notice&&has("observe");
-  const panel=$("decisions"),key=json([current?.session,items.map(q=>q.request),followup?.id,notice,subscribe]);
-  if(key===decisionKey)return;
-  const existing=new Map(Array.from(panel.children,node=>[node.dataset.request,node]));
-  const rows=[];
-  decisionKey=key;panel.hidden=!items.length&&!followup&&!notice;
-  if(notice){
-    const body=el("section",null,"decision terminalWait");
-    body.append(el("b","原终端正在等待"+notice),el("p","当前连接没有收到可回答的请求。请在原终端处理。"));
-    if(subscribe)body.append(button("接收审批与提问","border",()=>commandMenu("observe")));
-    rows.push(body);
-  }
-  if(followup){
-    const id=json([current.session,followup.id]);
-    rows.push(existing.get(id)||replies?.get(id)||followupCard(followup,current));
-  }
-  for(const q of items){
-    if(existing.has(q.request)){rows.push(existing.get(q.request));continue;}
-    const session=current.session,body=el("section",null,"decision");
-    body.dataset.request=q.request;
-    body.append(el("b",q.title));
-    const question=q.kind==="question";
-    const answers=question?questionFields(body,q.questions):[];
-    if(question){
-      if(q.reason)body.prepend(el("p",q.reason));
-    }else{
-      if(q.reason)body.append(el("p",q.reason));
-      const details=Object.fromEntries(Object.entries(q).filter(([key,val])=>
-        !["request","kind","title","reason","questions","decisions"].includes(key)&&val!=null));
-      if(Object.keys(details).length)body.append(el("pre",JSON.stringify(details,null,2)));
-      const related=q.item?snapshot?.events.find(e=>e.kind==="tool"&&e.id===q.item):null;
-      if(related)body.append(toolCard(related,true));
-    }
-    const alert=el("div","","problem replyStatus");
-    const pending=()=>[...unconfirmed].find(r=>r.session===session&&r.request===q.request);
-    const reply=async decision=>{
-      if(current?.session!==session||!body.isConnected||pending())return;
-      const generation=cycle;
-      if(decision==="answer"&&answers.some(a=>!fitsBytes(a.value,4096))){
-        alert.textContent="每项回答最多 4 KiB，请精简后再提交。";return;
-      }
-      const r={session,request:q.request,label:question?"回答问题":"审批操作",message:"正在提交…"};
-      unconfirmed.add(r);syncReply(r);
-      try{
-        const res=await command("resolve",{session,request:q.request,decision,answers:decision==="answer"?answers.map(a=>a.value):[]},
-          result=>Object.assign(r,result));
-        if(res){
-          if(res.state!=="submitted")throw Error(res.detail||res.state);
-          r.message="已提交，等待引擎确认";
-        }
-      }catch(err){
-        r.message=failure(err);r.rejection=err.message;
-      }
-      if(generation!==cycle)return;
-      if(!r.check)unconfirmed.delete(r);
-      syncReply(r);receipt();
-    };
-    const bar=el("div",null,"row");
-    // The whole request stays locked through acknowledgement, including the clicked button.
-    const labels={cancel:"取消本轮",deny:question?"跳过":"拒绝",answer:"提交回答",approve:"允许本次"};
-    const available=q.decisions||(question?["deny","answer"]:["deny","approve"]);
-    for(const action of ["cancel","deny","answer","approve"]){
-      if(!available.includes(action))continue;
-      const b=el("button",labels[action],action==="answer"||action==="approve"?"primary":"border danger");
-      b.onclick=()=>reply(action);
-      bar.append(b);
-    }
-    body.append(bar,alert);rows.push(body);
-  }
-  updateRows(panel,rows);
-  for(const r of unconfirmed)if(r.request)syncReply(r);
 }
 function flash(text){
   const tip=el("div",text,"toast");tip.setAttribute("role","status");document.body.append(tip);setTimeout(()=>tip.remove(),1400);
