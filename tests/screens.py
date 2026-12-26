@@ -83,7 +83,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         ]))+"\n")
         # Desktop stays light even if the OS requests dark surfaces.
         await pc.emulate_media(color_scheme="dark")
+        # Pasting the complete link in the same tab is a fragment change.
+        await pc.goto(link.split("#")[0])
+        await expect(pc.locator("#welcomeText")).to_contain_text("重新打开")
+        await expect(pc.locator("#shell")).to_be_hidden()
         await pc.goto(link)
+        await expect(pc.locator("#pair")).to_be_enabled()
+        assert await pc.evaluate("!location.hash")
         await pc.evaluate("""() => {
             const root=document.createElement('div');
             renderResponse(root, '## Check\\n- **Done**\\n|A|B|\\n|---|---|\\n|one|two|\\n<img src=x>');
@@ -93,7 +99,6 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # No live terminal, no implicit grant, no create on preview or typing.
         links=pc.locator("#recent .log")
         await expect(links).to_have_count(2)
-        await expect(pc.locator("#pair")).to_be_enabled()
         async def check_composer(page):
             assert await page.evaluate(Path(__file__).with_name("menu_contract.js").read_text(encoding="utf-8"))
             await page.evaluate("""()=>{

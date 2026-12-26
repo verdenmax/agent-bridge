@@ -117,14 +117,10 @@ function native(req){
 }
 window.bridgeResult=(id,result)=>{pending.get(id)?.(result);pending.delete(id);};
 let auth;
-if(!mobile) {
-  auth=location.hash.slice(1)||sessionStorage.getItem("auth");
-  if(auth) sessionStorage.setItem("auth",auth);
-  history.replaceState(null,"","/");
-}
+const consoleHelp="请重新打开电脑终端打印的完整控制台链接";
 let agentClient=mobile?null:createAgentClient(async body=>{
   const res=await fetch("/rpc",{method:"POST",headers:{"X-Bridge":auth||"","Content-Type":"application/json"},body:json(body)});
-  if(!res.ok) throw Error("请重新打开电脑终端打印的控制台链接");
+  if(!res.ok) throw Error(consoleHelp);
   const data=await res.json();
   if(!data.ok) throw Error(data.error);
   return data.data;
@@ -780,7 +776,7 @@ $("text").onkeydown=e=>{
   if(!mobile&&e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();$("send").click();}
 };
 document.onkeydown=e=>{
-  if(!mobile&&!$("choicePanel").open&&e.key==="/"&&!$("modal").open&&!/TEXTAREA|INPUT/.test(e.target.tagName)){
+  if(!mobile&&!$("shell").hidden&&!$("choicePanel").open&&e.key==="/"&&!$("modal").open&&!/TEXTAREA|INPUT/.test(e.target.tagName)){
     e.preventDefault();
     if(sidebar)$("filter").focus();else workspaceMenu(true);
   }
@@ -1361,8 +1357,37 @@ $("paste").onclick=()=>{
   modal("手动配对",el("p","仅使用自己电脑生成的内容，配对信息两分钟内有效。"),area,button("连接","primary wide",()=>{const text=area.value.trim();dismiss();connect(text);}));
 };
 async function refreshMode(){
-  about=await rpc("about");
+  const key=auth,info=await rpc("about");
+  if(auth!==key)return;
+  about=info;
   networkMode=({member:"自建中继 · P2P 优先",auto:"P2P 优先 · 自动转发及恢复",p2p:"P2P 直连 · 公网仅协助建连",direct:"局域网直连",forward:"自有服务器转发",relay:"跨网模式 · 允许中继",off:"仅本机"})[about.network];
+}
+// Pasting the full link into a tab already at "/" only changes the hash.
+// Consume it before any asynchronous work. Never replace an open console.
+async function openConsole(retryKey){
+  let key=location.hash.slice(1)||retryKey;
+  if(location.hash)history.replaceState(null,"","/");
+  if(about)return;
+  if(!key)try{key=sessionStorage.getItem("auth");}catch{}
+  $("welcomeTitle").textContent="打开电脑控制台";
+  $("scan").hidden=$("paste").hidden=true;
+  $("welcomeError").replaceChildren();
+  $("welcomeText").textContent=consoleHelp+"。链接仅供本人使用。";
+  if(!/^[a-f0-9]{32}$/.test(key||"")){$("welcome").hidden=false;return;}
+  auth=key;
+  try{await refreshMode();}
+  catch(e){
+    if(key!==auth||about)return;
+    $("welcome").hidden=false;
+    if(e.message!==consoleHelp){
+      $("welcomeText").textContent=failure(e);
+      $("welcomeError").append(button("重新连接","border",()=>openConsole(key)));
+    }
+    return;
+  }
+  if(key!==auth||!$("shell").hidden)return;
+  try{sessionStorage.setItem("auth",key);}catch{}
+  enter();
 }
 async function boot(){
   if(mobile){
@@ -1371,11 +1396,8 @@ async function boot(){
     catch(e){$("welcomeError").textContent=failure(e);}
     if($("shell").hidden)$("welcome").hidden=false;
   }else{
-    $("shell").hidden=false;
-    try{
-      await refreshMode();
-      enter();
-    }catch(e){banner(failure(e));}
+    window.addEventListener("hashchange",()=>openConsole());
+    await openConsole();
   }
   setInterval(()=>{if(!document.hidden&&!$("shell").hidden)refresh();},3500);
   document.addEventListener("visibilitychange",()=>{if(!document.hidden&&!$("shell").hidden)refresh();});
