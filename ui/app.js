@@ -157,8 +157,12 @@ function button(label,cls,fn){
   };
   return b;
 }
-function banner(message){
-  $("banner").textContent=message;$("banner").hidden=!message;
+function banner(message,source="action"){
+  const node=$("banner");
+  node.dataset.source=source;node.textContent=message;node.hidden=!message;
+}
+function recovered(source){
+  if($("banner").dataset.source===source)banner("");
 }
 let modalBack,dialogSession=null;
 function parentPage(action){
@@ -211,12 +215,21 @@ let sidebar,drawer;
 // The owner has one set of filters whether the list is docked or in a drawer.
 const railFilter={query:"",project:"",sort:"recent"};
 const compactWindow=matchMedia("(max-width: 760px)");
+$("sessionPane").onscroll=()=>{
+  if(sidebar&&!compactWindow.matches)railFilter.top=$("sessionPane").scrollTop;
+};
 function mountSidebar(){
   if(mobile)return;
   sidebar=compactWindow.matches?null:historyPanel($("filter"),railFilter);
   $("recent").replaceChildren(...(sidebar?[sidebar.root]:[]));
   $("roster").replaceChildren();
-  if(sidebar){renderList();sidebar.load();}
+  if(sidebar){
+    const panel=sidebar,top=railFilter.top;
+    renderList();
+    panel.load().then(()=>{
+      if(top&&sidebar===panel&&!$("sessionPane").scrollTop)$("sessionPane").scrollTop=top;
+    });
+  }
 }
 compactWindow.addEventListener("change",()=>{
   if(mobile||$("shell").hidden)return;
@@ -226,6 +239,13 @@ compactWindow.addEventListener("change",()=>{
 function nearEnd(){const s=$("scroll");return s.scrollHeight-s.scrollTop-s.clientHeight<85;}
 function end(){$("scroll").scrollTop=$("scroll").scrollHeight;$("latest").hidden=true;}
 $("latest").onclick=end;
+// Keep following the last line while the viewport or composer changes size.
+// When the user is reading earlier messages, never pull them back down.
+new ResizeObserver(()=>{
+  if(!current||$("scroll").hidden)return;
+  if($("latest").hidden)end();
+  else $("latest").hidden=nearEnd();
+}).observe($("scroll"));
 $("scroll").onscroll=()=>{
   const top=$("scroll").scrollTop;
   $("latest").hidden=nearEnd();
@@ -643,7 +663,7 @@ async function watch(session,id,initialText=""){
         draw(snapshot);
         if(changed)refresh();
       }
-      online=true;backoff=900;banner("");controls();
+      online=true;backoff=900;recovered("watch");controls();
       if(first&&!document.hidden&&data.snapshot&&!snapshot.active_turn&&has("send")&&!$("send").disabled&&
         $("text").value===first&&!selected.length)submit("send");
       await delay(data.snapshot?280:100);
@@ -657,7 +677,7 @@ async function watch(session,id,initialText=""){
         since=undefined;await refresh();await delay(backoff);continue;
       }
       if(e.message==="NO_HISTORY"){snapshot={events:[]};draw(snapshot);controls();}
-      else{online=false;controls();banner(failure(e)+"，正在重新连接…");}
+      else{online=false;controls();banner(failure(e)+"，正在重新连接…","watch");}
       await delay(backoff);backoff=Math.min(8000,backoff*2);
     }
   }
@@ -677,7 +697,7 @@ async function refresh(){
       await readScope();
       if(stale())return;
     }
-    online=true;roster=list;subagents();
+    online=true;recovered("list");roster=list;subagents();
     if(noticeSession){
       const row=list.find(r=>r.session===noticeSession&&r.pending_count);
       noticeSession=null;
@@ -687,7 +707,7 @@ async function refresh(){
     const waiting=list.reduce((n,row)=>n+(row.pending_count||0),0);
     $("switcher").classList.toggle("waiting",!!waiting);
     document.title=(waiting?"("+waiting+") ":"")+"Agent Bridge";
-    const key=json(list);
+    const key=new Date().toDateString()+json(list);
     if(lastList!==key){
       lastList=key;
       renderList();sidebar?.redraw();drawer?.panel?.redraw();
@@ -712,13 +732,12 @@ async function refresh(){
       if(!next.title&&current.title)next.title=current.title;
       current=next;header();if(load)models(current.session,version);
     }else if(!list.length&&$("empty").hidden)select(null);
-    if(!current&&online)banner("");
     controls();
   }catch(e){
     if(stale())return;
     if(mobile&&e.message==="DENIED"){await recheckGrant();return;}
     online=false;lastList="";renderList();sidebar?.redraw();drawer?.panel?.redraw();
-    controls();banner(failure(e)+"，正在重试…");
+    controls();banner(failure(e)+"，正在重试…","list");
   }finally{if(c===cycle&&refreshing===client)refreshing=false;}
 }
 
@@ -732,7 +751,7 @@ $("model").onchange=()=>{
 function resize(){
   const box=$("text");box.style.height="auto";box.style.height=Math.min(140,box.scrollHeight)+"px";controls();
 }
-$("text").oninput=resize;
+$("text").oninput=()=>{recovered("action");resize();};
 $("text").onkeydown=e=>{
   if(!mobile&&e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();$("send").click();}
 };
@@ -1633,7 +1652,9 @@ async function workspaceMenu(focusSearch=false){
       if(focusSearch)panel.root.querySelector("input").focus();
       await panel.load();
     }
-  }catch(err){top.textContent=failure(err);}
+  }catch(err){
+    if(inDialog(top))top.replaceWith(el("p",failure(err)),button("重试","quiet",()=>workspaceMenu(focusSearch)));
+  }
 }
 // One account index for the desktop rail and the phone drawer. Server sorts before pagination.
 function historyPanel(search,filtersState){
@@ -1723,7 +1744,7 @@ function historyPanel(search,filtersState){
     if(!nodes.length&&rows.length===hidden)nodes.push(el("p",loading?"正在读取历史…":q.value||project.value?"没有匹配的会话":"尚无历史会话"));
     list.replaceChildren(...nodes);highlight();
   }
-  async function load(offset=0,depth=offset?0:rows.length){
+  async function load(offset=0,depth=offset?0:rows.length||filtersState?.depth||0){
     if(!root.isConnected)return;
     clearTimeout(timer);
     const generation=++seq;
@@ -1746,6 +1767,7 @@ function historyPanel(search,filtersState){
       }while(cursor<depth);
       if(!offset)projects=page.projects;
       rows=[...result.values()];next=page.next;total=page.total;
+      if(filtersState)filtersState.depth=rows.length;
       activeRows=trackDesktop(page,!!filter.query||!!filter.project);
     }catch(err){
       if(seq!==generation||!root.isConnected)return;
@@ -1755,7 +1777,7 @@ function historyPanel(search,filtersState){
     loading=false;drawRows();if(atTop())renderList();
   }
   function reset(debounce){
-    if(filtersState)Object.assign(filtersState,{query:q.value,project:project.value,sort:sort.value});
+    if(filtersState)Object.assign(filtersState,{query:q.value,project:project.value,sort:sort.value,depth:0,top:0});
     ++seq;clearTimeout(timer);
     rows=[];next=null;total=null;loading=true;loadError="";count.textContent="…";
     if(atTop())renderList();
@@ -1883,7 +1905,7 @@ async function refreshDesktop(){
       const tasks=trackDesktop(page);
       sidebar?.activity(page,tasks);drawer?.panel?.activity(page,tasks);
     }
-    if(id!==version||row?.state!=="history"||!snapshot||observing===id||
+    if(id!==version||row?.state!=="history"||!snapshot||snapshot.readFailed||observing===id||
       !(row.engine==="codex"||snapshot.desktop_running||page?.desktop_active?.includes(row.session)))return;
     observing=id;ownsObservation=true;
     const change=await rpc("watch",{session:row.session,since:snapshot.observation});
@@ -1928,7 +1950,7 @@ async function archive(row){
   try{page=await rpc("transcript",{session:row.session});}
   catch(err){
     if(mobile&&err.message==="DENIED"){if(id===version){dismiss();select(null);refresh();}return;}
-    page={events:[],resume_error:err.message||"UNAVAILABLE"};
+    page={events:[],resume_error:err.message||"UNAVAILABLE",readFailed:true};
   }
   if(id!==version||generation!==reading)return;
   snapshot=page;

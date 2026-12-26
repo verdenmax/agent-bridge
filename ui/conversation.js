@@ -331,7 +331,10 @@ function draw(view){
   const prompt=q&&current.state!=="history"&&!view.pending?.length&&!view.waiting_on&&catalog?.write!==false&&
     !deferredQuestions.has(json([current.session,q.id]))?q:null;
   const out=messageNodes(events,{...view,prompt});
-  if(!events.length&&!snapshot?.active_turn&&view.before==null&&!pages.loaded)out.push(el("p",current.state==="history"?"没有可显示的消息":"想让 "+names[current.engine]+" 做什么？","center welcomePrompt"));
+  if(view.readFailed){
+    const row=current;
+    out.push(button("读取会话失败，点击重试","border earlier",()=>archive(row)));
+  }else if(!events.length&&!snapshot?.active_turn&&view.before==null&&!pages.loaded)out.push(el("p",current.state==="history"?"没有可显示的消息":"想让 "+names[current.engine]+" 做什么？","center welcomePrompt"));
   $("messages").replaceChildren(...out);syncOutgoing(events);header();decisions(view.pending||[],prompt,view.waiting_on);
   if(bottom)end();
   else $("latest").hidden=false;
@@ -454,20 +457,34 @@ function toolCard(event,open,session=current.session){
 async function toolRecord(session,before,call,raw){
   const content=el("pre","", "source"),actions=el("div",null,"recordActions");
   const binding=version;
+  const active=()=>binding===version&&current&&inDialog(content);
   let offset=0,revision;
   const more=button("加载更多","border",load);
   async function load(){
-    if(binding!==version||!current)throw Error("STALE_BINDING");
-    const page=await rpc("tool_detail",{session,before,call,offset,raw});
-    if(binding!==version||!content.isConnected||!$("modal").open)return;
-    if(revision&&revision!==page.revision)throw Error("工具仍在更新，请重新打开记录");
-    revision=page.revision;offset=page.next;content.append(page.text);more.hidden=offset==null;
+    if(!active())return;
+    more.disabled=true;more.textContent="正在读取…";$("dialogError").textContent="";
+    try{
+      const page=await rpc("tool_detail",{session,before,call,offset,raw});
+      if(!active())return;
+      if(offset&&revision!==page.revision){
+        offset=0;
+        throw Error("工具记录已更新，请重试以读取最新版本");
+      }
+      if(!offset)content.replaceChildren();
+      revision=page.revision;offset=page.next;content.append(page.text);
+      more.hidden=offset==null;more.textContent="加载更多";toggle.hidden=false;
+    }catch(e){
+      if(!active())return;
+      if(mobile&&e.message==="DENIED"){dismiss();return recheckGrant();}
+      $("dialogError").textContent=failure(e);
+      more.textContent="重试";
+    }finally{more.disabled=false;}
   }
   const toggle=button(raw?"返回脱敏视图":"查看原始数据","quiet",()=>{
     if(raw)return toolRecord(session,before,call,false);
-    modal("确认查看原始数据",el("p","可能含密钥、文件内容和个人信息。请确认周围环境安全。"),button("仅本次查看","primary wide",()=>toolRecord(session,before,call,true)));
+    sessionModal("确认查看原始数据",el("p","可能含密钥、文件内容和个人信息。请确认周围环境安全。"),button("仅本次查看","primary wide",()=>toolRecord(session,before,call,true)));
   });
-  more.hidden=true;actions.append(more,toggle);
-  modal(raw?"原始工具记录":"工具记录",el("p",raw?"当前页的原始记录，可能包含敏感内容":"已遮挡部分敏感字段。命令输出仍可能包含隐私。"),content,actions);
+  toggle.hidden=!raw;actions.append(more,toggle);
+  sessionModal(raw?"原始工具记录":"工具记录",el("p",raw?"当前页的原始记录，可能包含敏感内容":"已遮挡部分敏感字段。命令输出仍可能包含隐私。"),content,actions);
   await load();
 }

@@ -217,7 +217,17 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#close").click()
         await pc.locator("#sideOrder").select_option("title")
         await expect(links.first).to_contain_text("Start 0")
+        # First-page failures should offer the same recovery as a later page.
+        interrupted={"transcript","tool_detail"}
+        async def lose_first_read(route):
+            op=route.request.post_data_json["op"]
+            if op in interrupted:
+                interrupted.remove(op)
+                return await route.abort()
+            await route.continue_()
+        await pc.route("**/rpc",lose_first_read)
         await links.first.click()
+        await pc.locator("#messages").get_by_role("button",name=re.compile("重试")).click()
         await expect(pc.locator("#text")).to_be_enabled()
         await pc.locator("#text").fill("继续原会话")
         assert not await b.call("list")
@@ -257,7 +267,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await reader.locator(".steps>summary").click()
         await reader.locator(".record>summary").first.click()
         await reader.get_by_text("查看工具记录",exact=True).first.click()
+        await pc.locator("#modal").get_by_role("button",name="重试").click()
         await expect(pc.locator("#modal .source")).to_contain_text("child-only")
+        await expect(pc.locator("#dialogError")).to_be_empty()
+        await pc.unroute("**/rpc",lose_first_read)
         await pc.keyboard.press("Escape")
         await expect(reader).to_be_visible()
         await capture(pc,"child-agent")
@@ -1048,6 +1061,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#scroll .msg[aria-label='Codex']")).to_have_count(216)
         assert await pc.locator("#scroll .bubble").all_text_contents()==[f"History line {i}" for i in range(216)]
         await pc.locator("#latest").click()
+        for width,height in [(568,320),(1250,820)]:
+            await pc.set_viewport_size({"width":width,"height":height})
+            await expect(pc.locator("#messages .bubble").last).to_be_in_viewport()
         with active_file.open("a") as f:
             f.write(event("response_item",type="message",role="assistant",content=[{"text":"Desktop live update"}]))
         await pc.evaluate("async()=>{await refreshDesktop()}")
