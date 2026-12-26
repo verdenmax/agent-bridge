@@ -191,15 +191,17 @@ const phone=(()=>{
     });
     copy.setAttribute("aria-label","复制"+label);copy.append(icon("copy"));row.append(copy);return row;
   }
-  function tool(e,session=current.session){
-    const view=describe(e),row=button("","activity",()=>details(e,view,session));
+  function tool(e,session=current.session,thread=current){
+    const view=describe(e),row=button("","activity",()=>details(e,view,session,thread));
     row.append(icon(view.icon),el("span",view.label));
     row.classList.add(e.status||"unknown");
     row.title=view.label;
     return row;
   }
-  function details(e,view,session){
+  function details(e,view,session,thread){
     const parts=[],box=el("div",null,"callBox");
+    const files=messageFiles.tool(e,thread);
+    if(files)parts.push(files);
     if(view.queries?.length){
       for(const q of view.queries){
         const label=el("div",null,"queryText");label.append(el("b","查询"));

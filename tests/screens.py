@@ -671,7 +671,60 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await capture(pc,"desktop")
         await capture(app,"phone")
         assert await app.locator("header").evaluate("h=>h.getBoundingClientRect().top>=12")
-        (b.project/"plan.md").write_text("UI preview safe <script>demo</script>")
+        (b.project/"plan.md").write_text("概要\nUI preview safe <script>demo</script>")
+        # Send through the phone bridge, then reopen from the owner's independently
+        # projected timeline. Preview and export are the same actions for both sources.
+        buf=io.BytesIO()
+        Image.new("RGB",(32,32),"#1c9568").save(buf,format="PNG")
+        photo=buf.getvalue()
+        (b.project/"test.png").write_bytes(photo)
+        await app.locator("#attach").click()
+        async with app.expect_file_chooser() as choice:
+            await app.get_by_text("添加图片或文件",exact=True).click()
+        await (await choice.value).set_files([{"name":"图.png","mimeType":"image/png","buffer":photo},
+                                               {"name":"笔记.txt","mimeType":"text/plain","buffer":b"only-in-preview"}])
+        await app.get_by_label("预览 笔记.txt").click()
+        await expect(app.locator("#fileBody pre")).to_have_text("only-in-preview")
+        await app.keyboard.press("Escape")
+        await app.locator("#text").fill("预览附件")
+        await app.locator("#send").click()
+        for page,name in [(app,"phone"),(pc,"desktop")]:
+            links=page.locator("#messages .fileLink")
+            await expect(links).to_have_count(1)
+            await expect(page.locator("#messages .me .fileCard")).to_have_count(2)
+            await expect(page.locator("#messages .me .fileCard img")).to_have_count(1)
+            await expect(page.locator("#messages")).not_to_contain_text("only-in-preview")
+            await expect(page.locator("#outgoing")).not_to_be_visible()
+            await capture(page,name+"-attachments")
+            await links.click()
+            await expect(page.locator("#fileViewer mark")).to_have_text("UI preview safe <script>demo</script>")
+            await capture(page,name+"-file")
+            await page.locator("#fileClose").click()
+            await page.get_by_label("预览 test.png").click()
+            await expect(page.locator(".fileCanvas img")).to_be_visible()
+            await page.keyboard.press("Escape")
+        async with pc.expect_download() as ticket:
+            await pc.get_by_label("下载 笔记.txt").click()
+        downloaded=await ticket.value
+        assert downloaded.suggested_filename=="笔记.txt" and (await downloaded.path()).read_bytes()==b"only-in-preview"
+        await app.emulate_media(color_scheme="dark")
+        await app.get_by_label("预览 图.png").click()
+        await expect(app.locator(".fileCanvas img")).to_be_visible()
+        await capture(app,"phone-image-dark")
+        await app.get_by_text("保存到设备",exact=True).click()
+        await expect(app.locator("#fileViewer .primary")).to_be_enabled()
+        assert device_ui.exports["图.png"]==photo
+        await app.locator("#fileClose").click()
+        await app.emulate_media(color_scheme="light")
+        # Windows and POSIX paths, encoded spaces, boundary checks and inert external URLs.
+        assert await pc.evaluate(r"""()=>{
+          const node=document.createElement('div');
+          node.textContent=String.raw`[ok](C:\work\src\main.rs:8) [encoded](docs/a%20b.md#L4) [escape](%2e%2e/a.md) [other](C:/work2/src.rs) [bad](file://bad/demo)`;
+          messageFiles.links(node,{project:'C:/work'});
+          return [...node.querySelectorAll('button')].map(b=>b.title).join('|');
+        }""")=="src/main.rs · 第 8 行|docs/a b.md · 第 4 行"
+        print("PASS UI26")
+
         await app.locator("#attach").click()
         await app.get_by_text("浏览项目文件",exact=True).click()
         await app.get_by_text("plan.md",exact=True).click()

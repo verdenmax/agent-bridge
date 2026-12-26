@@ -91,10 +91,13 @@ trust_level = "trusted"
         assert "桌面记录" in str(await b.call("transcript",log["session"]))
         assert (await b.call("action",stdin=json.dumps({"op":"pin","session":log["session"],"pinned":True}).encode()))["pinned"]
         assert (await b.call("read-file","notes.txt"))["text"]=="中文预览"
+        from bridge import file_chunks
+        await file_chunks(b.call,project)
         extended="\\\\?\\"+str(project)
         assert (await b.call("read-file","notes.txt","--project",extended))["text"]=="中文预览"
         for name in ("../outside/private.txt","junction/private.txt","alias.txt","notes.txt:other","CON","notes.txt."):
             await b.call("read-file",name,error="DENIED")
+            await b.call("file-chunk",name,error="DENIED")
         print("PASS Windows console, owner IPC, project files and history",flush=True)
         phone=root/"phone"
         peer=await b.call("identity",state=phone)

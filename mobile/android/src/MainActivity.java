@@ -48,6 +48,35 @@ public final class MainActivity extends Activity {
     private Camera camera;
     private int scanRequest;
     private ValueCallback<android.net.Uri[]> picker;
+    // Only the system picker supplies a destination. No broad storage permission.
+    private static final int EXPORT=10;
+    private ByteArrayOutputStream exportBytes;
+    private String exportToken;
+    private int exportCall;
+    private void savePart(int id,JSONObject req){
+        if(exportCall!=0){result(id,false,"BUSY");return;}
+        try{
+            String token=req.getString("token"),name=req.getString("name");
+            int offset=req.getInt("offset");
+            if(token.isEmpty()||name.isEmpty()||name.equals(".")||name.equals("..")||
+                    name.contains("/")||name.contains("\\")||name.length()>255)throw new IOException();
+            byte[] bytes=android.util.Base64.decode(req.getString("data"),android.util.Base64.NO_WRAP);
+            if(offset==0){
+                exportToken=token;
+                exportBytes=new ByteArrayOutputStream();
+            }
+            if(!token.equals(exportToken)||exportBytes==null||offset!=exportBytes.size()||
+                    bytes.length>32768||offset+bytes.length>32*1024*1024)throw new IOException();
+            exportBytes.write(bytes);
+            if(!req.getBoolean("finish")){result(id,true,true);return;}
+            exportCall=id;
+            Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,name);
+            startActivityForResult(intent,EXPORT);
+        }catch(Exception e){
+            exportBytes=null;exportToken=null;exportCall=0;result(id,false,"SAVE_FAILED");
+        }
+    }
     private int notificationRequest;
     private String notificationPeer;
     private String notice,noticePeer;
@@ -77,6 +106,23 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int code,int result,Intent data){
         super.onActivityResult(code,result,data);
+        if(code==EXPORT){
+            final int call=exportCall;
+            final ByteArrayOutputStream bytes=exportBytes;
+            exportCall=0;exportBytes=null;exportToken=null;
+            if(call==0||bytes==null)return;
+            final android.net.Uri uri=data==null?null:data.getData();
+            if(result!=RESULT_OK||uri==null||!"content".equals(uri.getScheme())){
+                result(call,false,"CANCELLED");return;
+            }
+            io.execute(()->{
+                try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
+                    bytes.writeTo(out);
+                }catch(Exception e){result(call,false,"SAVE_FAILED");return;}
+                result(call,true,true);
+            });
+            return;
+        }
         if(code!=9||picker==null)return;
         ValueCallback<android.net.Uri[]> cb=picker;picker=null;
         java.util.List<android.net.Uri> all=new java.util.ArrayList<>();
@@ -183,7 +229,7 @@ public final class MainActivity extends Activity {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
                 String url=r.getUrl().toString();
                 String file=url.startsWith(ORIGIN)?url.substring(ORIGIN.length()):"";
-                String mime=file.equals("index.html")?"text/html":file.equals("style.css")?"text/css":(file.equals("app.js")||file.equals("phone.js")||file.equals("devices.js")||file.equals("quota.js")||file.equals("relay.js")||file.equals("agent.js")||file.equals("conversation.js")||file.equals("pickers.js"))?"text/javascript":null;
+                String mime=file.equals("index.html")?"text/html":file.equals("style.css")?"text/css":(file.equals("app.js")||file.equals("phone.js")||file.equals("devices.js")||file.equals("quota.js")||file.equals("relay.js")||file.equals("files.js")||file.equals("agent.js")||file.equals("conversation.js")||file.equals("pickers.js"))?"text/javascript":null;
                 if (mime!=null && r.getMethod().equals("GET")) {
                     try { return new WebResourceResponse(mime,"UTF-8",getAssets().open(file)); }
                     catch(IOException ignored){}
@@ -215,6 +261,7 @@ public final class MainActivity extends Activity {
                 JSONObject local=new JSONObject(raw);
                 int call=local.getInt("id");
                 switch(local.optString("action")){
+                    case "savePart":runOnUiThread(()->savePart(call,local));return;
                     case "load":case "save":case "forget":case "disconnect":pool=localState;break;
                     case "appInfo":case "releases":case "checkAsset":case "downloadUpdate":
                     case "installUpdate":case "openLink":updates.handle(call,local);return;

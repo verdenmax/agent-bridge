@@ -247,6 +247,8 @@ async fn dispatch(
                 | "status"
                 | "files"
                 | "read_file"
+                | "file_chunk"
+                | "attachment"
                 | "alerts"
                 | "pair_poll"
         )

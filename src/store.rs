@@ -69,7 +69,9 @@ impl Access {
             Op::List | Op::Status { .. } | Op::Catalog { .. } => true,
             Op::Quota { .. } => self.workspace && self.machine(),
             Op::Alerts { .. } => self.write && self.decide,
-            Op::Files { .. } | Op::ReadFile { .. } => self.workspace && self.files,
+            Op::Files { .. } | Op::ReadFile { .. } | Op::FileChunk { .. } => {
+                self.workspace && self.files
+            }
             Op::Upload { .. } | Op::Stream { .. } => self.write && target,
             Op::Resolve { .. } => self.write && self.decide && target,
             Op::Control { command, .. } => {
@@ -83,7 +85,7 @@ impl Access {
             }
             Op::ToolDetail { .. } => self.workspace,
             Op::Library { .. } => self.workspace,
-            Op::Transcript { session, .. } => {
+            Op::Transcript { session, .. } | Op::Attachment { session, .. } => {
                 self.workspace || (target && !session.starts_with("log-"))
             }
             Op::Pin { .. } | Op::Create { .. } | Op::Configure { .. } => {
@@ -155,8 +157,50 @@ impl Store {
             }
         }
         db.execute_batch("CREATE TABLE IF NOT EXISTS pins(identity TEXT PRIMARY KEY);
+            CREATE TABLE IF NOT EXISTS media_names(scope TEXT,signature TEXT,names TEXT NOT NULL,PRIMARY KEY(scope,signature));
             CREATE TABLE IF NOT EXISTS preferences(project TEXT PRIMARY KEY, settings TEXT NOT NULL);")?;
         Ok(Self(Arc::new(Mutex::new(db)), "test".into()))
+    }
+    // Native inputs have bytes but lose filenames. Names are presentation metadata,
+    // never a source of file paths or read authority. Ambiguous labels stay generic.
+    pub async fn remember_names(
+        &self,
+        scopes: Vec<String>,
+        labels: crate::engine::files::Labels,
+    ) -> Result<()> {
+        self.db(move|db|{
+            let tx=db.transaction()?;
+            let names=serde_json::to_string(&labels.names)?;
+            for scope in scopes{
+                tx.execute("INSERT INTO media_names VALUES(?,?,?) ON CONFLICT(scope,signature) DO UPDATE SET names='[]' WHERE names<>excluded.names",params![scope,labels.signature,names])?;
+            }
+            tx.commit()?;
+            Ok(())
+        }).await
+    }
+    pub async fn media_names(
+        &self,
+        scopes: Vec<String>,
+        keys: Vec<String>,
+    ) -> Result<Vec<Vec<String>>> {
+        self.db(move |db| {
+            let mut q =
+                db.prepare("SELECT names FROM media_names WHERE scope=? AND signature=?")?;
+            keys.into_iter()
+                .map(|key| {
+                    for scope in &scopes {
+                        if let Some(names) = q
+                            .query_row(params![scope, key], |r| r.get::<_, String>(0))
+                            .optional()?
+                        {
+                            return Ok(serde_json::from_str(&names)?);
+                        }
+                    }
+                    Ok(vec![])
+                })
+                .collect()
+        })
+        .await
     }
     pub fn for_project(mut self, project: &Path) -> Self {
         self.1 = digest(project.as_os_str().as_encoded_bytes());

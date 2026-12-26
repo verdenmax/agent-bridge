@@ -777,6 +777,7 @@ impl Library {
                     // Authorize the live source before returning any bytes. A cached key
                     // cannot authorize a replacement even if it reused the same inode.
                     let fresh = verify_identity(&entry)?;
+                    page["_media_scope"] = json!(fresh.pin_key());
                     page["desktop_running"] = json!(fresh.desktop_running());
                     if entry.engine == "codex" {
                         page["writer_busy"] = json!(writer_busy);
@@ -928,19 +929,32 @@ fn read_window(
             floor += len as u64;
         }
     }
-    let start = end.saturating_sub(BLOCK).max(floor);
-    let mut data = Vec::with_capacity((end - start) as usize);
-    let mut offset = 0;
-    for (mut f, len) in files {
-        let from = start.saturating_sub(offset);
-        let to = end.saturating_sub(offset).min(len);
-        if from < to {
-            f.seek(SeekFrom::Start(from))?;
-            f.take(to - from).read_to_end(&mut data)?;
+    // Images can occupy more than one normal page. Only widen the window
+    // when even the final record would otherwise be lost. Leave room for
+    // base64 expansion of an 8 MiB upload and the preceding line delimiter.
+    let mut start = end.saturating_sub(BLOCK).max(floor);
+    let mut data = Vec::new();
+    loop {
+        let mut offset = 0;
+        data.clear();
+        for (f, len) in &mut files {
+            let from = start.saturating_sub(offset);
+            let to = end.saturating_sub(offset).min(*len);
+            if from < to {
+                f.seek(SeekFrom::Start(from))?;
+                f.take(to - from).read_to_end(&mut data)?;
+            }
+            offset += *len;
         }
-        offset += len;
+        ensure!(data.len() as u64 == end - start, "STALE_BINDING");
+        if start == floor
+            || end - start >= 3 * BLOCK
+            || data.strip_suffix(b"\n").unwrap_or(&data).contains(&b'\n')
+        {
+            break;
+        }
+        start = end.saturating_sub(3 * BLOCK).max(floor);
     }
-    ensure!(data.len() as u64 == end - start, "STALE_BINDING");
     let mut cursor = end;
     let mut blocks = vec![];
     let mut count = 0;

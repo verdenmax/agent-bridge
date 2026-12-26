@@ -151,11 +151,7 @@ pub struct Task {
 // Only the live driver owns stdio. Metadata changes share its bounded queue
 // with turn/steer, but must never append a user message or start another turn.
 enum TurnAction {
-    Steer {
-        input: Vec<Value>,
-        text: String,
-        marker: String,
-    },
+    Steer { input: Vec<Value>, marker: String },
     Rename(String),
 }
 struct TurnRequest {
@@ -175,12 +171,12 @@ impl TurnAction {
     }
     fn apply(self, response: &Value, turn: &str, state: &mut State) -> Result<()> {
         match self {
-            Self::Steer { text, .. } => {
+            Self::Steer { input, .. } => {
                 ensure!(
                     response["error"].is_null() && response["result"]["turnId"] == turn,
                     "STALE_TURN"
                 );
-                state.events.append(received(text_event("user", &text)));
+                state.events.append(received(files::user_message(&input)));
             }
             Self::Rename(name) => {
                 ensure!(response["error"].is_null(), "NATIVE_REJECTED");
@@ -189,13 +185,6 @@ impl TurnAction {
             }
         }
         Ok(())
-    }
-}
-fn caption(text: &str, op: &Op) -> String {
-    if op.attachments().is_empty() {
-        text.to_string()
-    } else {
-        format!("[{} 个附件] {}", op.attachments().len(), text)
     }
 }
 // Only settings persist. A sandbox override belongs to this submission.
@@ -511,7 +500,7 @@ impl Task {
     }
     async fn run(&self, op: &Op, marker: &str, library: &library::Library) -> Result<Value> {
         ensure!(
-            (op.reviewer().is_none() && op.attachments().is_empty()) || self.engine == "codex",
+            op.reviewer().is_none() || self.engine == "codex",
             "UNSUPPORTED"
         );
         if matches!(op, Op::Models { .. }) {
@@ -548,12 +537,11 @@ impl Task {
             }
             Op::Steer { .. } | Op::Control { .. } if s.active.is_some() => {
                 let (action, detail) = match op {
-                    Op::Steer { turn, text, .. } => {
+                    Op::Steer { turn, .. } => {
                         ensure!(s.active.as_ref() == Some(turn), "STALE_TURN");
                         (
                             TurnAction::Steer {
                                 input: op.input(),
-                                text: caption(text, op),
                                 marker: marker.into(),
                             },
                             turn,
@@ -672,8 +660,7 @@ impl Task {
                 s.stopped = None;
 
                 if !text.is_empty() || !op.attachments().is_empty() {
-                    s.events
-                        .append(received(text_event("user", &caption(text, op))));
+                    s.events.append(received(files::user_message(&op.input())));
                 }
                 let task = self.clone();
                 let op = op.clone();
@@ -769,7 +756,12 @@ impl Task {
                 put(w, json!({"id":3,"method":"turn/start","params":p})).await?;
             }
         } else {
-            put(w,json!({"type":"user","message":{"role":"user","content":text},"parent_tool_use_id":null,"session_id":""})).await?;
+            let content = if op.attachments().is_empty() {
+                json!(text)
+            } else {
+                json!(files::prompt(op, true))
+            };
+            put(w,json!({"type":"user","message":{"role":"user","content":content},"parent_tool_use_id":null,"session_id":""})).await?;
         }
         let mut buf = Vec::new();
         let (commands, mut incoming) = mpsc::channel::<TurnRequest>(4);

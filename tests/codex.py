@@ -465,6 +465,15 @@ async def exercise(env, model, project, master, screen, tui):
             finally:
                 model.chunks[n].set()
             await b.until(session,lambda s:not s["active_turn"] and "MOCKREPLY"+str(n) in str(s))
+            view=await call("history",session)
+            event=next(e for e in reversed(view["events"]) if e.get("attachments"))
+            assert event["text"]=="FROMPHONE" and [f["name"] for f in event["attachments"]]==["sample.png","note.txt"],event
+            assert image not in str(view) and "FILE_SENTINEL" not in str(view)
+            for f,expected in zip(event["attachments"],[image,"RklMRV9TRU5USU5FTA=="]):
+                part=await call("attachment",session,f["id"])
+                assert part["data"]==expected and part["next"] is None
+            if n==17:
+                await b.call("attachment",clone,event["attachments"][0]["id"],error="DENIED")
         assert (await remote("control",key,"detach","--id","refresh-reviewer"))["state"]=="accepted"
         actual=await remote("stream",key)
         print("routing on rejoin",actual.get("reviewer"),flush=True)
@@ -476,7 +485,11 @@ async def exercise(env, model, project, master, screen, tui):
         fork_log=next(row for row in logs["items"] if row["thread_ref"]==branch["thread_ref"])
         inherited=str(await b.call("transcript",fork_log["session"]))
         assert "PCFIRST" in inherited and "MOCKREPLY16" in inherited and "MOCKREPLY17" not in inherited
-        displayed=(await b.call("transcript",original["session"]))["engine_settings"]
+        transcript=await b.call("transcript",original["session"])
+        restored=next(e for e in reversed(transcript["events"]) if e.get("attachments"))
+        assert [f["name"] for f in restored["attachments"]]==["sample.png","note.txt"],restored
+        assert (await b.call("attachment",original["session"],restored["attachments"][0]["id"]))["data"]==image
+        displayed=transcript["engine_settings"]
         assert displayed["model"]==actual["model"]==TARGET,displayed
         assert displayed["reviewer"] in {"auto_review","guardian_subagent"}
         linked=await b.call("create","--resume",original["session"],"--id","live-link")

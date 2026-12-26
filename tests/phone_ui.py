@@ -8,12 +8,19 @@ class Device:
         self.page = page
         self.voice = {}
         self.steps = []
+        self.exports = {}
         self.speech_error = None
         self.fail_download = False
 
     async def local(self, req):
         action = req["action"]
-        if action == "appInfo":
+        if action == "savePart":
+            import base64
+            data=self.exports.setdefault(req["name"],bytearray())
+            assert req["offset"]==len(data)
+            data.extend(base64.b64decode(req["data"],validate=True))
+            value=True
+        elif action == "appInfo":
             value = {"name":"Agent Bridge Preview","version":"v0.1.0-beta.2"}
         elif action == "releases":
             value = """<feed xmlns="http://www.w3.org/2005/Atom"><entry>

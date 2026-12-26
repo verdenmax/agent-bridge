@@ -41,7 +41,7 @@ for line in sys.stdin:
         if not Path("no-fork").exists():
             caps["fork"] = {}
         output(id=key,result=dict(protocolVersion=1,agentInfo=dict(name="fixture", version=version),
-                                agentCapabilities=dict(sessionCapabilities=caps)))
+                                agentCapabilities=dict(sessionCapabilities=caps,promptCapabilities=dict(image=True))))
     elif method in ("session/new", "session/resume", "session/fork"):
         assert p["cwd"] == os.getcwd() and not p["mcpServers"]
         if mode=="lost-receipt":
@@ -64,7 +64,17 @@ for line in sys.stdin:
     elif method == "session/prompt":
         assert p["sessionId"] == sid
         prompt = key
-        text=p["prompt"][0]["text"]
+        text=p["prompt"][-1]["text"]
+        if len(p["prompt"])>1:
+            if text=="check":
+                assert p["prompt"][0]=={"type":"image","mimeType":"image/png","data":"iVBORw0KGgo="}
+            else:
+                assert text=="预览附件" and p["prompt"][0]["mimeType"]=="image/png"
+                assert p["prompt"][1]["text"]=="附件 笔记.txt\nonly-in-preview"
+                links="[查看计划](plan.md#L2) 和 ![示例](test.png)\n[越界](../outside.md) [外部](https://example.org/a)\n"+chr(96)*3+"\n[示例](plan.md)\n"+chr(96)*3
+                event("agent_message_chunk",content=dict(type="text",text=links))
+                output(id=key,result=dict(stopReason="end_turn"))
+                continue
         with Path("calls").open("a") as f:
             print(text,model,file=f)
         if text == "failed-turn":

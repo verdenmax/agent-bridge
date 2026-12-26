@@ -202,6 +202,7 @@ pub struct Managed {
     pub key: String,
     native: String,
     supports_fork: bool,
+    images: bool,
     tx: mpsc::Sender<Job>,
     view: Arc<Mutex<View>>,
 }
@@ -289,6 +290,7 @@ impl Managed {
             key,
             native,
             supports_fork,
+            images: init["agentCapabilities"]["promptCapabilities"]["image"] == true,
             tx,
             view,
         })
@@ -323,6 +325,9 @@ impl Managed {
             "active"
         } else {
             ops.push("send");
+            if self.images {
+                ops.push("upload")
+            }
             if !v.models.is_empty() {
                 ops.push("send_with_model")
             }
@@ -373,6 +378,7 @@ impl Managed {
                 Ok(json!({"models":v.models,"current":v.current,"scope":"session"}))
             }
             Op::Send { .. } | Op::Cancel { .. } | Op::Interrupt { .. } => {
+                ensure!(op.attachments().is_empty() || self.images, "UNSUPPORTED");
                 let (tx, rx) = oneshot::channel();
                 self.tx
                     .try_send((op.clone(), marker.into(), tx))
@@ -405,12 +411,12 @@ async fn drive(
                         if r.is_ok(){view.lock().await.current=Some(marker);}
                         let _=reply.send(r);
                     }
-                    Op::Send{text,model,..}=>{
+                    Op::Send{ref model,..}=>{
                         if prompt.is_some(){let _=reply.send(Err(anyhow::anyhow!("BUSY")));continue}
                         if let Some(m)=model{
-                            if !view.lock().await.models.contains(&m){let _=reply.send(Err(anyhow::anyhow!("BAD_MODEL")));continue}
+                            if !view.lock().await.models.contains(m){let _=reply.send(Err(anyhow::anyhow!("BAD_MODEL")));continue}
                             match timeout(Duration::from_secs(5),p.rpc("session/set_model",json!({"sessionId":id,"modelId":m}))).await {
-                                Ok(Ok(_)) => view.lock().await.current=Some(m),
+                                Ok(Ok(_)) => view.lock().await.current=Some(m.clone()),
                                 Ok(Err(e)) if matches!(e.to_string().as_str(), "AUTH_REQUIRED" | "NATIVE_REJECTED") => {
                                     let _=reply.send(Err(e));
                                     continue
@@ -423,10 +429,10 @@ async fn drive(
                             }
                             if reply.is_closed() {continue}
                         }
-                        let n=p.request("session/prompt",json!({"sessionId":id,"prompt":[{"type":"text","text":text}]})).await?;
+                        let n=p.request("session/prompt",json!({"sessionId":id,"prompt":files::prompt(&op,false)})).await?;
                         prompt=Some(n);
                         let mut v=view.lock().await;v.active=Some(marker);v.stop=None;
-                        v.events.append(received(text_event("user",&text)));
+                        v.events.append(received(files::user_message(&op.input())));
                         let _=reply.send(Ok(json!({"state":"submitted"})));
                     }
                     Op::Cancel{..} | Op::Interrupt{..} =>{

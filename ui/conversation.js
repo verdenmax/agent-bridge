@@ -374,7 +374,7 @@ function messageNodes(events,view,thread=current,container=$("messages")){
       }
       const tail=i===events.length-1;
       const live=tail&&!!view.active_turn&&(thread!==current||!liveAssistant)&&(!turn||turn===view.active_turn);
-      out.push(toolGroup(group,expanded,live,thread.session,settled));continue;
+      out.push(toolGroup(group,expanded,live,thread,settled));continue;
     }
     if(["system","summary","plan"].includes(e.role)){
       const note=el("details",null,"note");
@@ -394,24 +394,33 @@ function messageRow(e,thread,status,replies){
   const bubble=el("div",null,"bubble");
   if(agent&&e.followup&&thread===current&&catalog?.write!==false){
     bubble.append(replies.get(json([thread.session,e.followup.id]))||followupCard(e.followup,thread));
-  }else if(agent)renderResponse(bubble,e.text||"");
+  }else if(agent){
+    renderResponse(bubble,e.text||"");
+    messageFiles.links(bubble,thread,e.cwd);
+  }
   else bubble.textContent=e.text||"";
   if(e.truncated)bubble.append(el("small"," … 已截断"));
   row.setAttribute("aria-label",label);
   if(e.role==="peer")wrap.append(el("div",label,"who"));
   const footer=messageFooter(e,agent);
   if(status)footer.prepend(el("span",status));
-  wrap.append(bubble,footer);
+  const files=messageFiles.cards(e,thread);
+  if(files)wrap.append(files);
+  if(bubble.hasChildNodes()||!files)wrap.append(bubble);
+  wrap.append(footer);
   row.append(wrap);return row;
 }
 // Local delivery feedback never enters the transcript, tool cursors or task title.
-function showOutgoing(text,status){
+function showOutgoing(text,status,local=[]){
   const pane=$("outgoing");
-  pane.hidden=!text;
-  if(!text){pane.replaceChildren();return;}
-  if(pane.querySelector(".bubble")?.textContent===text){
+  pane.hidden=!text&&!local.length;
+  if(pane.hidden){pane.replaceChildren();delete pane.files;return;}
+  if(pane.files===local||!local.length&&pane.querySelector(".bubble")?.textContent===text){
     pane.querySelector(".messageFooter span").textContent=status;
-  }else pane.replaceChildren(messageRow({role:"user",text},null,status));
+  }else{
+    pane.files=local;
+    pane.replaceChildren(messageRow({role:"user",text,attachments:local.map(file=>({name:file.name,local:file,mime:file.type,size:file.size}))},current,status));
+  }
 }
 
 // Only this specific progress event may join tools. Errors and decisions stay separate.
@@ -419,12 +428,12 @@ function activity(e){
   return e?.kind==="tool"||e?.role==="system"&&e.text==="已压缩上下文";
 }
 // Keep original records on the host. Expanded cards request pages lazily.
-function toolGroup(group,expanded,live,session,settled){
+function toolGroup(group,expanded,live,thread,settled){
   const stack=el("div",null,"activityLog"),tools=[];
   for(let i=0;i<group.length;i++){
     const e=group[i];
     if(e.role!=="system"){
-      tools.push(e);stack.append(toolCard(e,expanded.has(e.id),session));
+      tools.push(e);stack.append(toolCard(e,expanded.has(e.id),thread));
     }else{
       const start=i;
       while(group[i+1]?.role==="system")i++;
@@ -447,13 +456,16 @@ function toolGroup(group,expanded,live,session,settled){
   list.append(title,stack);
   return list;
 }
-function toolCard(event,open,session=current.session){
-  if(mobile)return phone.tool(event,session);
+function toolCard(event,open,thread=current){
+  const session=thread.session;
+  if(mobile)return phone.tool(event,session,thread);
   const box=el("details",null,"record"),bar=el("summary",null,"tool");
   box.dataset.id=event.id||"";box.open=open;
   const description=phone.describe(event);bar.title=description.label;
   bar.append(icon(description.icon),el("span",description.label),el("small",({running:"执行中",done:"已完成",failed:"失败",denied:"已拒绝"})[event.status]||"未知",event.status));
   box.append(bar);
+  const files=messageFiles.tool(event,thread);
+  if(files)box.append(files);
   for(const [key,label] of [["input","输入"],["output","输出"],["meta","执行信息"]]){
     if(event[key])box.append(el("small",label),el("pre",event[key]));
   }

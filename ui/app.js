@@ -7,6 +7,8 @@ function el(tag, text, cls) {
   return node;
 }
 const paths = {
+  document:"M5 3h9l5 5v13H5zM14 3v6h5M9 13h6M9 17h4",
+  download:"M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4",
   bolt:"M13 2 4 14h7l-1 8 10-12h-8z",check:"M4 12l5 5L20 6",mic:"M9 6a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zM5 11a7 7 0 0 0 14 0M12 18v3",
   shield:"M12 2l8 3v6q0 7-8 11-8-4-8-11V5zM8.5 12l2.5 2.5L16 9",
   settings:"M8 6h13M3 6h1M15 12h6M3 12h8M10 18h11M3 18h3M8 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0M15 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0M10 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0",
@@ -95,6 +97,8 @@ Object.assign(errors,{
   OFFLINE_OR_BUSY:"引擎暂不可用，请稍后重试。"
 });
 const nonce=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join("");
+Object.assign(errors,{FILE_CHANGED:"文件已更新，请重新打开",FILE_TOO_LARGE:"文件超过 32 MiB，请在电脑查看",
+  FILE_EXPIRED:"附件缓存已过期，请重新打开会话",SAVE_FAILED:"未能保存文件，请检查设备空间和保存位置"});
 const failure = e => errors[e.message] || e.message || "操作失败";
 const delay = ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const short = s=>s.slice(s.indexOf("-")+1,s.indexOf("-")+9);
@@ -106,7 +110,7 @@ const json = value=>JSON.stringify(value);
 function native(req){
   return new Promise((resolve,reject)=>{
     const id=++sequence;
-    const timer=setTimeout(()=>{pending.delete(id);reject(Error("OFFLINE"));},req.action==="downloadUpdate"?240000:["scan","dictate"].includes(req.action)?120000:39000);
+    const timer=setTimeout(()=>{pending.delete(id);reject(Error("OFFLINE"));},req.action==="downloadUpdate"?240000:["scan","dictate","savePart"].includes(req.action)?120000:39000);
     pending.set(id, result=>{clearTimeout(timer);result.ok?resolve(result.data):reject(Error(result.error));});
     const message=json({id,...req});
     if(ios) ios.postMessage(message);
@@ -184,7 +188,10 @@ function dismiss(){
   }
   $("modal").close();
 }
+$("fileClose").onclick=messageFiles.close;
+$("fileViewer").oncancel=e=>{e.preventDefault();messageFiles.close();};
 window.bridgeBack=()=>{
+  if($("fileViewer").open){messageFiles.close();return true;}
   if($("choicePanel").open){pickers.close();return true;}
   if($("modal").open){back();return true;}
   if($("agentDialog").open){closeChild();return true;}
@@ -500,6 +507,7 @@ function select(row,initialText=""){
       $("dialogBody").replaceChildren();
     }
   }
+  messageFiles.reset();
   const id=++version;
   if(current){
     const draft=firstDraft||$("text").value;
@@ -677,17 +685,12 @@ function resetFiles(){
 function renderFiles(){
   const tray=$("attachments");tray.hidden=!selected.length;tray.replaceChildren();
   for(const file of selected){
-    const chip=el("div",null,"chip");
-    if(/^image\/(png|jpeg|gif|webp)$/.test(file.type)){
-      const img=el("img"),reader=new FileReader();
-      reader.onload=()=>{if(chip.isConnected)img.src=reader.result;};
-      reader.readAsDataURL(file);chip.append(img);
-    }
+    const chip=messageFiles.card({local:file,name:file.name,size:file.size,mime:file.type},true);
     const remove=button("","quiet",()=>{
       if(!busy.has(current.session)){selected=selected.filter(f=>f!==file);renderFiles();}
     });
     remove.setAttribute("aria-label","移除 "+file.name);remove.append(icon("x"));
-    chip.append(el("span",file.name),remove);tray.append(chip);
+    chip.append(remove);tray.append(chip);
   }
   controls();
 }
@@ -741,23 +744,7 @@ async function browse(folder=""){
     const path=(folder?folder+"/":"")+entry.name;
     const open=button(entry.name,"entry log",async()=>{
       if(entry.directory)return browse(path);
-      const data=await rpc("read_file",{path,project});
-      if(!root.isConnected||currentVersion!==version||!$("modal").open)return;
-      const node=el(data.type==="image"?"img":"pre",data.text,"filePreview");
-      if(data.type==="image")node.src=data.url;
-      const actions=[button("返回文件列表","quiet wide",()=>browse(folder))];
-      if(!$("text").disabled)actions.push(button("引用路径","border wide",()=>{
-        $("text").value+=($("text").value?" ":"")+"@"+path+" ";dismiss();resize();$("text").focus();
-      }));
-      if(has("upload"))actions.push(button("作为附件添加","primary wide",()=>{
-        const bytes=data.type==="image"?Uint8Array.from(atob(data.url.split(",")[1]),c=>c.charCodeAt(0)):data.text;
-        const type=data.type==="image"?data.url.slice(5,data.url.indexOf(";")):"text/plain";
-        const file=new File([bytes],entry.name,{type});
-        if(data.type==="text"&&file.size>262144)throw Error("文件较大，请引用路径");
-        fromProject.add(file);
-        addFiles([file]);dismiss();
-      }));
-      modal(entry.name,node,...actions);
+      await messageFiles.open({path,project,name:entry.name});
     });
     if(entry.directory)open.prepend(icon("folder"));root.append(open);
   }
@@ -787,7 +774,7 @@ function syncOutgoing(events){
     if(r.accepted)delete r.outgoing;
   }
   if(draft.visible)return showOutgoing();
-  showOutgoing(draft.caption,r.check?"待核对":r.accepted?"已提交，正在同步…":r.message);
+  showOutgoing(draft.text,r.check?"待核对":r.accepted?"已提交，正在同步…":r.message,draft.local);
 }
 function finishOutgoing(r){
   const draft=r.outgoing;
@@ -844,7 +831,7 @@ async function submit(op){
   busy.add(session);attempts.set(session,r);
   if(op!=="interrupt"){
     const caption=files.length?"["+files.length+" 个附件] "+text:text;
-    r.outgoing={text,caption,files:files.length,session};
+    r.outgoing={text,caption,files:files.length,local:files,session};
     r.outgoing.before=new Set(echoKeys(snapshot.events,r.outgoing));
     drafts.delete(session);$("text").value="";$("attachments").hidden=true;
     syncOutgoing();resize();end();
@@ -1110,7 +1097,7 @@ async function startPairing(machine){
 }
 function landing(error=""){
   if(mobile)phone.cancel();
-  ++version;++cycle;++pairGeneration;busy.clear();quota.reset();
+  messageFiles.reset();++version;++cycle;++pairGeneration;busy.clear();quota.reset();
   refreshing=false;liveSettings=null;catalogModel="";modelOptions=[];catalogAt=0;
   $("switcher").classList.remove("waiting");
   $("footer").hidden=$("scroll").hidden=$("empty").hidden=$("agents").hidden=true;
@@ -1233,6 +1220,7 @@ function applyScope(data,full=false){
   catalog=full||replaced?data:{...catalog,...data};
   const lostSandbox=previous?.sandbox&&!data.sandbox;
   if(previous?.write&&!data.write&&$("modal").classList.contains("taskEditor"))dismiss();
+  if(replaced||lostFiles)messageFiles.reset();
   if(replaced||lostFiles||lostDecide||lostSandbox){
     dismiss();$("dialogBody").replaceChildren();
     if(replaced){
@@ -1732,8 +1720,9 @@ async function archive(row){
 }
 function historyOptions(row,page){
   const caps=["transcript"];
+  if(!resumeIssue(row,page,true)&&["codex","claude"].includes(row.engine)&&
+    (row.engine==="codex"||!connected(row)||connected(row).actions.includes("upload")))caps.push("upload");
   if(!resumeIssue(row,page,true)&&row.engine==="codex"){
-    caps.push("upload");
     if(!mobile||catalog?.decide)caps.push("reviewer");
     if(!mobile||catalog?.sandbox)caps.push("permission");
   }
