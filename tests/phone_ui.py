@@ -261,6 +261,13 @@ class Device:
         await page.get_by_label("复制输出",exact=True).click()
         await expect(page.get_by_label("复制输出",exact=True)).to_be_enabled()
         assert await page.evaluate("navigator.clipboard.readText()")=="# Guide\nPlease review the changes.\n<img src=x>"
+        # A real long output must scroll without taking the drag handle and
+        # the only visible close action with it. Check before Playwright clicks.
+        await page.locator(".callBox .part pre").last.evaluate("el=>el.textContent+='\\nline'.repeat(120)")
+        title=await page.locator("#dialogTitle").bounding_box()
+        await page.locator(".callMeta").scroll_into_view_if_needed()
+        await expect(page.locator("#modal #close")).to_be_in_viewport(ratio=1)
+        assert (await page.locator("#dialogTitle").bounding_box())["y"]==title["y"]
         await page.locator("#close").click()
         await buttons.nth(1).click()
         await expect(page.locator("#dialogTitle")).to_have_text("网页搜索")

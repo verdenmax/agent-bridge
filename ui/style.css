@@ -48,8 +48,18 @@ body:not(.mobile) #modal.taskEditor{width:min(680px,94vw);padding:26px 30px 28px
 #modal.taskEditor #prompt{height:clamp(165px,30dvh,300px);max-height:46dvh;line-height:1.6;font-size:16px}
 #modal.taskEditor #prompt:focus{border-color:var(--accent)}
 #modal.taskEditor #taskProject{max-width:84%}
-.mobile #modal:not(.navDrawer){max-height:calc(var(--visible-height,100dvh) - env(safe-area-inset-top,0px) - 12px);
-  bottom:max(0px,100% - var(--visible-height,100dvh) - var(--visible-top,0px))}
+/* The sheet owns its handle and close button. Only the content scrolls. */
+.mobile #modal[open]:not(.navDrawer){
+  display:flex;flex-direction:column;overflow:hidden;
+  max-height:min(var(--sheet-limit,100dvh),calc(var(--visible-height,100dvh) - env(safe-area-inset-top,0px) - 12px));
+  bottom:max(0px,100% - var(--visible-height,100dvh) - var(--visible-top,0px))
+}
+.mobile #modal:not(.navDrawer) .dialogTop{flex:none}
+.mobile #modal:not(.navDrawer) #dialogBody{
+  min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;
+  padding-inline:4px;margin-inline:-4px
+}
+.mobile #dialogError{max-height:25dvh;overflow:auto;overflow-wrap:anywhere}
 .mobile #modal.taskEditor #prompt{min-height:88px;height:clamp(96px,26dvh,220px)}
 .dialogFields{min-width:0;border:0;margin:0;padding:0}
 .taskOptions{background:var(--bg);padding:13px;border-radius:12px;margin-top:14px}
@@ -215,7 +225,9 @@ body.mobile{--gutter:clamp(16px,5vw,24px);position:relative;overflow:hidden}
 .mobile dialog::backdrop{backdrop-filter:none}
 .mobile dialog .dialogTop{padding-top:9px;touch-action:pan-x;position:relative}
 .mobile .dialogTop:before{content:"";display:block;position:absolute;left:50%;top:-10px;transform:translateX(-50%);width:34px;height:4px;border-radius:4px;background:#bcbcbc}
-.mobile #modal.toolSheet{max-width:100%;width:100%;max-height:83dvh;border:none;overflow:auto;background:var(--surface)}
+.mobile #modal.toolSheet{--sheet-limit:83dvh;max-width:100%;width:100%;border:none;background:var(--surface)}
+.mobile #modal.toolSheet .dialogTop{margin-bottom:0}
+.mobile #modal.toolSheet #dialogTitle{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mobile .toolSheet h2{font:600 17px/1.5 system-ui}
 .callBox{overflow:hidden;border-radius:16px;border:1px solid var(--line);margin-top:18px}
 .callBox .part{position:relative;min-height:48px}
