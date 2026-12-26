@@ -89,7 +89,9 @@ transcript 最新窗口及受管任务 history 的 engine_settings 可包含 mod
 
 ## 配对与界面
 
-启用 --ui 时本机输出带私有片段的控制台 URL。HTTP POST /rpc 的 Host、Origin 和 X-Bridge 必须匹配当前服务实例。专用请求为 about、devices、pair_start、pair_check、pair_confirm、pair_cancel。pair_start 必须二选一，传运行中的 session 或仅传 workspace=true。后者在 pair_confirm 时还须再次明确 workspace=true 且不传 session。about.network 可取 off、direct、relay、forward、p2p、auto。forward 沿用 v1 票据，连接地址只含外部 UDP 入口和主机公钥。p2p 和 auto 使用下文的 v2 票据。普通操作仅开放明确的白名单。手机只经 Iroh 接入，增加两个只接受 op 和 token 的握手请求 pair_claim 和 pair_poll。pair_poll 只报告本次申请是否已获确认，每次读写仍检查实时授权。新二维码不覆盖其他公钥尚在有效期内的确认回执，保留上限见[客户端](components/clients.md)。
+启用 --ui 时本机输出带私有片段的控制台 URL。HTTP POST /rpc 的 Host、Origin 和 X-Bridge 必须匹配当前服务实例。专用请求为 about、devices、pair_start、pair_check、pair_confirm、pair_cancel。pair_start 必须二选一，传运行中的 session 或仅传 workspace=true。后者在 pair_confirm 时还须再次明确 workspace=true 且不传 session。about.network 可取 off、direct、relay、forward、p2p、auto。forward 沿用 v1 票据，连接地址只含外部 UDP 入口和主机公钥。p2p 和 auto 使用下文的 v2 票据。普通操作仅开放明确的白名单。手机只经 Iroh 接入，支持只接受 op 和 token 的握手请求 pair_claim、pair_poll、pair_withdraw。pair_poll 只报告本次申请是否已获确认，每次读写仍检查实时授权。新二维码不覆盖其他公钥尚在有效期内的确认回执，保留上限见[客户端](components/clients.md)。
+
+只有原申请公钥可用 `pair_withdraw` 取消待确认的配对。取消先于确认时，返回 `withdrawn=true`，控制台 `pair_check` 也得到此标记并关闭票据，旧确认无效。确认已开始则返回 CLAIMED，已有同一设备的成功回执则返回 `approved=true`。两者均不改变授权。
 
 watch 校验 since 为 64 位十六进制串。运行实例对完整授权视图计算摘要，包括模型、工具和停止原因，轮询预算约三秒。log 使用 transcript.observation 比较文件状态。下次请求传返回的 cursor，别传嵌套 snapshot.revision。断线重新获取，无持久化事件回放。受管 ACP 另提供 current_model。
 

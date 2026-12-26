@@ -21,12 +21,18 @@ use tokio::{
 };
 use uuid::Uuid;
 
+#[derive(PartialEq)]
+enum TicketPhase {
+    Open,
+    Confirming,
+    Withdrawn,
+}
 struct Ticket {
     entry: Option<String>,
     token: String,
     expires: Instant,
     session: Option<String>,
-    consumed: bool,
+    phase: TicketPhase,
     claim: Option<(String, String)>,
 }
 // A new QR supersedes only an unconfirmed ticket. A phone may still be
@@ -58,7 +64,7 @@ impl Pairing {
             token: token.clone(),
             expires: Instant::now() + Duration::from_secs(120),
             session,
-            consumed: false,
+            phase: TicketPhase::Open,
             claim: None,
         });
         token
@@ -95,12 +101,15 @@ impl Pairing {
     pub async fn claim(&self, peer: &str, v: &Value) -> Result<Value> {
         ensure!(
             v.as_object().is_some_and(|o| o.len() == 2)
-                && matches!(v["op"].as_str(), Some("pair_claim" | "pair_poll")),
+                && matches!(
+                    v["op"].as_str(),
+                    Some("pair_claim" | "pair_poll" | "pair_withdraw")
+                ),
             "BAD_FIELD"
         );
         let mut lock = self.0.lock().await;
         if let Some(receipt) = lock.receipt(&v["token"]) {
-            ensure!(v["op"] == "pair_poll", "CLAIMED");
+            ensure!(v["op"] != "pair_claim", "CLAIMED");
             ensure!(receipt.peer == peer, "DENIED");
             return Ok(json!({"approved":true}));
         }
@@ -109,8 +118,16 @@ impl Pairing {
             t.expires > Instant::now() && v["token"] == t.token,
             "EXPIRED"
         );
-        if v["op"] == "pair_poll" {
+        if v["op"] != "pair_claim" {
             ensure!(t.claim.as_ref().is_some_and(|(p, _)| p == peer), "DENIED");
+            if v["op"] == "pair_withdraw" {
+                // The first transition under this lock wins. A phone can
+                // withdraw its own request, never undo a committed grant.
+                ensure!(t.phase != TicketPhase::Confirming, "CLAIMED");
+                t.phase = TicketPhase::Withdrawn;
+                return Ok(json!({"withdrawn":true}));
+            }
+            ensure!(t.phase != TicketPhase::Withdrawn, "EXPIRED");
             return Ok(json!({"approved":false}));
         }
         ensure!(t.claim.is_none(), "CLAIMED");
@@ -122,12 +139,15 @@ impl Pairing {
         let mut lock = self.0.lock().await;
         ensure!(lock.receipt(&v["token"]).is_none(), "CLAIMED");
         let t = lock.pending.as_mut().context("EXPIRED")?;
-        ensure!(!t.consumed, "CLAIMED");
+        ensure!(t.phase != TicketPhase::Confirming, "CLAIMED");
         ensure!(
             t.expires > Instant::now() && v["token"] == t.token,
             "EXPIRED"
         );
         match v["op"].as_str() {
+            Some("pair_check") if t.phase == TicketPhase::Withdrawn => {
+                Ok(json!({"withdrawn":true}))
+            }
             Some("pair_check") => Ok(match &t.claim {
                 Some((peer, code)) => json!({"peer":peer,"code":code}),
                 None => json!({}),
@@ -137,6 +157,7 @@ impl Pairing {
                 Ok(json!({}))
             }
             Some("pair_confirm") => {
+                ensure!(t.phase != TicketPhase::Withdrawn, "EXPIRED");
                 let (peer, _) = t.claim.as_ref().context("NOT_CLAIMED")?;
                 // No ambient workspace grants. The owner must opt in at both stages.
                 ensure!(
@@ -149,7 +170,7 @@ impl Pairing {
                 let target = json!({"op":"grant","peer":peer,"session": if explicit {None} else {t.session.as_ref()},
                     "project": v["project"],"machine":v.get("machine").cloned().unwrap_or(json!(false)),
                     "persistent":v.get("persistent").cloned().unwrap_or(json!(false)), "files":v.get("files").cloned().unwrap_or(json!(false)),"workspace":v.get("workspace").cloned().unwrap_or(json!(false)), "decide":v.get("decide").cloned().unwrap_or(json!(false)), "write":v["write"],"interrupt":v["interrupt"],"seconds":v["seconds"]});
-                t.consumed = true;
+                t.phase = TicketPhase::Confirming;
                 Ok(target)
             }
             _ => bail!("UNSUPPORTED"),

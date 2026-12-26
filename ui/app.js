@@ -1143,12 +1143,19 @@ async function devices(){
     const lines=list.map(r=>{
       const row=el("div",null,"row");
       const info=el("div");info.append(el("b","手机 · "+r.peer.slice(0,8)),el("p",(r.session?"#"+short(r.session):r.machine?"整台电脑":r.project||"旧版工作区")+" · "+(r.interrupt?"读写及中断":r.write?"可读写":"只读")),el("p",r.persistent?"持续授权 · 直到撤销":new Date(r.expires*1000).toLocaleString()+" 到期"));
-      row.append(info,button("权限","quiet",()=>editScope(r)),button("撤销","border danger",async()=>{
-        const result=await rpc("revoke",{peer:r.peer});
-        if(!inDialog(row))return;
-        const shown=await devices();
-        if(shown&&result?.relay_synced===false)$("dialogError").textContent="电脑已撤权，中继暂未同步。";
-      }));return row;
+      const revoke=button("撤销","border danger",()=>{
+        const confirm=button("确认撤销","border danger wide",async()=>{
+          const result=await rpc("revoke",{peer:r.peer});
+          if(!inDialog(confirm))return;
+          const shown=await devices();
+          if(shown&&result?.relay_synced===false)$("dialogError").textContent="电脑已撤权，中继暂未同步。";
+        });
+        modal("撤销设备权限？",info.cloneNode(true),el("p","该手机将无法继续访问这台电脑。恢复访问需要重新配对。"),button("取消","quiet wide",devices),confirm);
+        parentPage(devices);
+      });
+      const edit=button("权限","quiet",()=>editScope(r));
+      for(const b of [edit,revoke])b.setAttribute("aria-label",b.textContent+" · 手机 "+r.peer.slice(0,8));
+      row.append(info,edit,revoke);return row;
     });
     loading.replaceWith(...(lines.length?lines:[el("p","暂无已授权的设备。点击右上角的「配对手机」即可开始。")]));
     return true;
@@ -1271,11 +1278,11 @@ function confirmDevice(q,peer,code){
     if(workspaceOnly&&!workspace.checked)throw Error("BAD_GRANT");
     const machine=workspace.checked&&scope.value==="*";
     const project=workspace.checked&&!machine?scope.value:undefined;
-    form.disabled=true;
+    q.confirming=form.disabled=true;
     let grant;
     try{
       grant=await rpc("pair_confirm",{machine,project,token:q.token,session:q.session,peer,workspace:workspace.checked,files:files.checked,decide:decide.checked,write:write.checked,interrupt:interrupt.checked,persistent:ttl.value==="persistent",seconds:ttl.value==="persistent"?3600:Number(ttl.value)});
-    }finally{form.disabled=false;}
+    }finally{q.confirming=form.disabled=false;}
     if(ticket!==q||!inDialog(form))return;
     ticket=null;
     if(grant?.relay_synced===false){modal("电脑已授权，中继待同步",el("p","若手机不能直连，请在「已配对设备」中撤销后重新扫码。"),button("查看设备","quiet wide",devices));return;}
@@ -1315,12 +1322,20 @@ async function startPairing(machine){
       canvas,el("p","用手机 Agent Bridge 的「扫码配对」扫描。识别失败时可粘贴下方配对信息。","center"),info,copy);
     const end=Date.now()+q.ttl*1000;
     while(ticket===q){
+      if(q.confirming){await delay(800);continue;}
       const sec=Math.ceil((end-Date.now())/1000);
       if(sec<=0)throw Error("EXPIRED");
-      info.textContent="等待扫码 · "+sec+" 秒后过期";
-      const result=await rpc("pair_check",{token:q.token});
+      if(!q.presented)info.textContent="等待扫码 · "+sec+" 秒后过期";
+      let result;
+      try{result=await rpc("pair_check",{token:q.token});}
+      catch(e){if(q.confirming)continue;throw e;}
       if(ticket!==q)return;
-      if(result.peer){confirmDevice(q,result.peer,result.code);return;}
+      if(q.confirming)continue;
+      if(result.withdrawn)throw Error("手机已取消此次配对。");
+      if(result.peer&&!q.presented){
+        q.presented=true;
+        confirmDevice(q,result.peer,result.code);
+      }
       await delay(800);
     }
   }catch(e){
@@ -1339,7 +1354,9 @@ function clearWorkspaceMemory(){
   drafts.clear();deferredQuestions.clear();previews.clear();namesByThread.clear();
   attempts.clear();unconfirmed.clear();desktopEnds.clear();desktopRefs.clear();
 }
+let pairingRequest;
 function landing(error=""){
+  pairingRequest=null;
   if(mobile)phone.cancel();
   ++version;++cycle;++pairGeneration;busy.clear();quota.reset();
   refreshing=false;liveSettings=null;catalogModel="";modelOptions=[];catalogAt=0;
@@ -1367,6 +1384,7 @@ window.bridgeNotice=async()=>{
   }catch{/* Older shells do not have a notice inbox. */}
 };
 function enter(){
+  pairingRequest=null;
   $("welcome").hidden=true;$("shell").hidden=false;
   $("create").hidden=mobile;$("disconnect").hidden=false;$("pair").hidden=mobile;
   mountSidebar();
@@ -1384,7 +1402,9 @@ async function connect(raw){
     $("scan").hidden=true;$("welcomeError").textContent="";$("welcomeTitle").textContent="正在连接…";
     $("savedDevices").hidden=true;
     $("paste").textContent="取消配对";
-    const {code}=await rpc("pair_claim",{token,...(v===3?{entry:data.entry}:{})});
+    const claim=rpc("pair_claim",{token,...(v===3?{entry:data.entry}:{})});
+    pairingRequest={token,claim};
+    const {code}=await claim;
     if(seq!==pairGeneration)return;
     $("welcomeTitle").textContent="在电脑上确认";
     $("welcomeText").textContent="请核对两边的数字，并在电脑上选择权限。";
@@ -1419,8 +1439,25 @@ $("scan").onclick=async()=>{
   try{await connect(await native({action:"scan"}));}
   catch(e){$("welcomeError").textContent=failure(e);}
 };
+async function withdrawPairing(){
+  const request=pairingRequest,seq=++pairGeneration;
+  if(!request){landing();return;}
+  $("paste").disabled=true;$("digits").hidden=true;
+  $("welcomeTitle").textContent="正在取消配对…";
+  $("welcomeText").textContent="请勿在电脑上确认。";
+  // A lost claim response doesn't mean the host never saw the request.
+  await request.claim.catch(()=>{});
+  if(seq!==pairGeneration)return;
+  let result;
+  try{result=await rpc("pair_withdraw",{token:request.token});}
+  catch(e){if(e.message==="CLAIMED")result={confirming:true};}
+  if(seq!==pairGeneration)return;
+  if(result?.withdrawn)landing();
+  else if(result?.approved||result?.confirming)landing("电脑已开始确认，请在电脑的「已配对设备」中检查并撤销。");
+  else landing("未收到电脑的取消确认。请关闭电脑配对窗口并检查「已配对设备」。");
+}
 $("paste").onclick=()=>{
-  if($("scan").hidden){landing();return;}
+  if($("scan").hidden){withdrawPairing();return;}
   const area=el("textarea");area.placeholder="粘贴电脑端复制的配对信息";
   modal("手动配对",el("p","仅使用自己电脑生成的内容，配对信息两分钟内有效。"),area,button("连接","primary wide",()=>{const text=area.value.trim();dismiss();connect(text);}));
 };

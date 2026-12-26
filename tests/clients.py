@@ -95,9 +95,17 @@ async def protocol(b, link):
         await other_phone.call("pair_claim",token=pending_token)
         await other_phone.call("pair_poll",token=token,error="DENIED")
         await phone.call("pair_poll",token=pending_token,error="DENIED")
+        await phone.call("pair_withdraw",token=pending_token,error="DENIED")
         assert not (await other_phone.call("pair_poll",token=pending_token))["approved"]
+        pending_claim=await local("pair_check",token=pending_token)
+        assert (await other_phone.call("pair_withdraw",token=pending_token))["withdrawn"]
+        assert (await local("pair_check",token=pending_token))=={"withdrawn":True}
+        await local("pair_confirm",token=pending_token,peer=pending_claim["peer"],workspace=True,
+            seconds=60,write=False,interrupt=False,error="EXPIRED")
+        await other_phone.call("list",error="DENIED")
         await local("pair_cancel",token=pending_token)
         assert (await phone.call("pair_poll",token=token))["approved"]
+        assert (await phone.call("pair_withdraw",token=token))["approved"]
         assert not await phone.call("list")
         assert (await phone.call("library"))["total"]==0
         await phone.call("quota",harness="codex",error="DENIED")

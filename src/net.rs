@@ -150,7 +150,10 @@ pub async fn listen(endpoint: Endpoint, host: Arc<Host>, pairing: Pairing, route
                         .await??;
                         let value: Value = serde_json::from_slice(&bytes)?;
                         // Sharing a transport never shares the grant of a previous request.
-                        let result = if value["op"] == "pair_claim" || value["op"] == "pair_poll" {
+                        let result = if matches!(
+                            value["op"].as_str(),
+                            Some("pair_claim" | "pair_poll" | "pair_withdraw")
+                        ) {
                             pairing.claim(&peer, &value).await
                         } else {
                             let op = decode(value)?;
