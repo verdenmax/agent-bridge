@@ -10,6 +10,7 @@ class Device:
         self.voice = {}
         self.steps = []
         self.exports = {}
+        self.unsupported = set()
         self.speech_error = None
         self.fail_download = False
         self.save_gate = None
@@ -17,6 +18,7 @@ class Device:
 
     async def local(self, req):
         action = req["action"]
+        if action in self.unsupported:return {"ok":False,"error":"UNSUPPORTED"}
         body=req.get("body",{})
         if body.get("op")=="send" and self.lost_send=="armed":
             self.lost_send=body["id"]
@@ -71,6 +73,12 @@ class Device:
 
     async def updates(self,capture):
         page = self.page
+        self.unsupported.add("appInfo")
+        await page.locator("#welcomeSettings").click()
+        await expect(page.locator("#dialogBody")).to_contain_text("手机应用不支持")
+        await expect(page.locator("#dialogBody")).not_to_contain_text("正在读取")
+        await page.locator("#close").click()
+        self.unsupported.clear()
         await page.locator("#welcomeSettings").click()
         download = page.get_by_text("下载更新",exact=True)
         await download.wait_for()
@@ -187,9 +195,12 @@ class Device:
         await page.reload()
         await page.get_by_text("used a",exact=True).wait_for()
         del store["notice"]
+        # Pre-inbox shells should still open the preferred device.
+        self.unsupported.add("noticeTarget")
         await page.reload()
         await page.locator("#switcher").wait_for()
         assert store["target"]["active"]==second
+        self.unsupported.clear()
 
     async def offline_switch(self, store):
         page=self.page

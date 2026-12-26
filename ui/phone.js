@@ -34,7 +34,7 @@ const phone=(()=>{
   function voiceError(code,ctx,system){
     const items=[el("p",failure(Error(code)))];
     const valid=()=>ctx.id===version&&$("text").value===ctx.draft;
-    if(window.BridgeNative){
+    if(window.BridgeNative&&code!=="APP_UNSUPPORTED"){
       const permission=code==="SPEECH_PERMISSION";
       if(!permission&&code!=="SPEECH_MODEL"&&code!=="SPEECH_AUDIO"){
         items.push(button("用内置中文离线识别重试","border wide",()=>{
@@ -167,7 +167,7 @@ const phone=(()=>{
   }
   function init(){
     followViewport();followDraft();
-    Object.assign(errors,{NO_HANDLER:"没有可用的系统应用处理此操作。",NO_SPEECH:"没有听清，请再试一次。",SPEECH_PERMISSION:"请在系统设置中允许麦克风和语音识别。",SPEECH_UNAVAILABLE:"当前设备未提供可用的系统语音识别服务。",SPEECH_FAILURE:"语音服务暂不可用，请检查网络和系统语言设置。",UPDATE_FAILED:"暂时无法连接 GitHub，请稍后重试。",BAD_UPDATE:"安装包校验失败，已停止安装。",SIGNATURE:"签名或应用标识与当前版本不同，无法覆盖安装。",INSTALL_PERMISSION:"请允许本应用安装更新，返回后再次点击安装。"});
+    Object.assign(errors,{APP_UNSUPPORTED:"当前手机应用不支持此操作，请先更新应用。",NO_HANDLER:"没有可用的系统应用处理此操作。",NO_SPEECH:"没有听清，请再试一次。",SPEECH_PERMISSION:"请在系统设置中允许麦克风和语音识别。",SPEECH_UNAVAILABLE:"当前设备未提供可用的系统语音识别服务。",SPEECH_FAILURE:"语音服务暂不可用，请检查网络和系统语言设置。",UPDATE_FAILED:"暂时无法连接 GitHub，请稍后重试。",BAD_UPDATE:"安装包校验失败，已停止安装。",SIGNATURE:"签名或应用标识与当前版本不同，无法覆盖安装。",INSTALL_PERMISSION:"请允许本应用安装更新，返回后再次点击安装。"});
     if(window.BridgeNative)Object.assign(errors,{
       SPEECH_PERMISSION:"应用没有麦克风权限。请在应用权限中将麦克风设为「仅在使用时允许」，返回后再点麦克风。",
       SPEECH_SERVICE_PERMISSION:"应用已有麦克风权限，但系统语音服务拒绝了请求。请检查默认语音服务及其麦克风权限。",
@@ -182,7 +182,7 @@ const phone=(()=>{
     $("disconnect").onclick=()=>settings();
     $("mic").onclick=()=>record();
     $("finishVoice").onclick=finish;$("cancelVoice").onclick=cancel;
-    $("welcomeSettings").hidden=false;$("welcomeSettings").onclick=updates;
+    $("welcomeSettings").hidden=false;$("welcomeSettings").onclick=()=>updates();
     window.voicePreview=preview;
     window.voiceLevel=volume;
     document.addEventListener("visibilitychange",()=>{if(document.hidden)cancel();});
@@ -316,7 +316,7 @@ const phone=(()=>{
     if(!seen)throw Error("UPDATE_FAILED");
     return latest===installed?null:latest;
   }
-  async function updates(){
+  async function updates(parent){
     const info=el("p","正在读取版本…"),status=el("p","仅在你点检查时访问本项目的 GitHub Releases。");
     const actions=el("div");
     const visit=button("查看 GitHub 发布页","quiet wide",()=>native({action:"openLink",url:releases}));
@@ -326,11 +326,12 @@ const phone=(()=>{
       actions.replaceChildren(next);
       if(focused)status.focus({preventScroll:true});
     }
-    modal("应用更新",info,status,actions,visit);
+    modal("应用更新",info,status,actions,visit);parentPage(parent);
     const active=()=>actions.isConnected&&$("modal").open;
     try{
       const app=await native({action:"appInfo"});
       if(!active())return;
+      if(!app?.version||!app.name)throw Error("BAD_FRAME");
       info.textContent=app.name+" · "+app.version;
       const retry=button("检查更新","primary wide",async()=>{
         status.textContent="正在检查 GitHub…";
@@ -368,7 +369,16 @@ const phone=(()=>{
         }catch(e){status.textContent=failure(e);}
       },{keepFocus:true});
       actions.append(retry);retry.click();
-    }catch(e){status.textContent=failure(e);}
+    }catch(e){
+      if(!active())return;
+      info.remove();
+      if(e.message==="APP_UNSUPPORTED"){
+        status.textContent="当前手机应用不支持检查更新，请查看 GitHub 发布页。";
+        return;
+      }
+      status.textContent="暂时无法读取本机版本。";
+      offer(button("重试读取版本","primary wide",()=>updates(parent)));
+    }
   }
   function setting(text,symbol,action){
     const b=button(text,"settingsItem",action);
@@ -394,9 +404,7 @@ const phone=(()=>{
     details.append(scope,el("p","连接策略 · "+policy),route,probe);
     if(old.v===3)relayUI.usage(details);
     const routeChoice=el("div");
-    modal("设置",computers.shortcut(),details,routeChoice,options,setting("检查更新","refresh",()=>{
-      updates();parentPage(settings);
-    }));
+    modal("设置",computers.shortcut(),details,routeChoice,options,setting("检查更新","refresh",()=>updates(settings)));
     parentPage(workspaceMenu);
     $("modal").classList.add("settingsPage");
     // Refresh the displayed route from the actual shared stream, even if settings stay open.
@@ -476,10 +484,10 @@ const phone=(()=>{
     state.setAttribute("role","status");
     panel.append(toggle,state,help);
     options.append(panel);
-    change().catch(()=>{
+    change().catch(e=>{
       if(!active())return;
-      toggle.hidden=false;
-      state.textContent="暂时无法读取后台提醒状态。";
+      toggle.hidden=e.message==="APP_UNSUPPORTED";
+      state.textContent=toggle.hidden?"当前手机应用不支持后台提醒，请先更新应用。":"暂时无法读取后台提醒状态。";
     });
   }
   return {init,settings,controls:sync,tool,describe,updates,cancel,recording:()=>!!dictation,nextTag};

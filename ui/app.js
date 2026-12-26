@@ -121,7 +121,15 @@ function native(req){
   return new Promise((resolve,reject)=>{
     const id=++sequence;
     const timer=setTimeout(()=>{pending.delete(id);reject(Error("OFFLINE"));},req.action==="downloadUpdate"?240000:["scan","dictate","savePart"].includes(req.action)?120000:39000);
-    pending.set(id, result=>{clearTimeout(timer);result.ok?resolve(result.data):reject(Error(result.error));});
+    pending.set(id,result=>{
+      clearTimeout(timer);
+      if(result.ok){resolve(result.data);return;}
+      // Only an RPC comes from a harness. Earlier shells sometimes forwarded
+      // unknown notification methods to the transport as an invalid frame.
+      const absent=req.action!=="rpc"&&(result.error==="UNSUPPORTED"||
+        result.error==="BAD_FRAME"&&["noticeTarget","notifications"].includes(req.action));
+      reject(Error(absent?"APP_UNSUPPORTED":result.error));
+    });
     const message=json({id,...req});
     if(ios) ios.postMessage(message);
     else window.BridgeNative.post(message);

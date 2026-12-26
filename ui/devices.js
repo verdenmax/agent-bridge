@@ -84,7 +84,11 @@ const computers=(()=>{
     $("savedDevices").hidden=false;
     // An alert opens only its own active host, never a matching session on a different PC.
     if(book.active!==book.preferred){
-      const notified=window.BridgeNative&&await native({action:"noticeTarget",peek:true,active:book.active});
+      let notified;
+      if(window.BridgeNative){
+        try{notified=await native({action:"noticeTarget",peek:true,active:book.active});}
+        catch(e){if(e.message!=="APP_UNSUPPORTED")throw e;}
+      }
       if(notified!==book.active)await persist(book.entries,book.preferred,book.preferred);
     }
     open();
