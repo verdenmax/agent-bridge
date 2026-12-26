@@ -55,6 +55,10 @@ fn deadlines_revocation_and_replacement_preserve_the_original_grant() {
         .control(id(1), json!({"op":"replace","id":mid}), t + 5)
         .unwrap();
     assert!(db.owner_of(id(3), t + 5).is_none());
+    let overview = json!({"op":"overview"});
+    let stale = db.control(id(1), overview.clone(), t + 86400).unwrap();
+    assert_eq!(stale["members"][0]["state"], "expired");
+    assert_eq!(stale["members"][0]["unclaimed"], true);
     let m = db
         .control(
             id(4),
@@ -64,6 +68,9 @@ fn deadlines_revocation_and_replacement_preserve_the_original_grant() {
         .unwrap();
     assert_eq!(m["used"], 400);
     assert_eq!(m["until"], t + 86400);
+    assert!(m.get("unclaimed").is_none());
+    let current = db.control(id(1), overview, t + 6).unwrap();
+    assert_eq!(current["members"][0]["unclaimed"], false);
     let first = db.control(id(4), json!({"op":"ticket"}), t + 6).unwrap();
     assert!(
         db.control(
