@@ -144,6 +144,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
               current={...current,managed:true,state:"active",can_fork:false,
                 actions:["history","models","steer","interrupt","reviewer","upload","rename","fork"]};
               const busy=sample();
+              // A local command during an active turn must not steer or upload.
+              $("text").value="/status";resize();$("send").click();
+              if(!$("modal").open||$("dialogTitle").textContent!=="会话详情"||$("text").value)throw Error("local command escaped");
+              dismiss();
               $("text").value="继续";
               attempts.set(current.session,{message:"正在提交…"});
               liveOptions({parts:[]});
@@ -405,6 +409,17 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # Same catalog contract as a Windows machine. Missing tools should never
         # discard the prompt or prevent selecting another installed harness.
         await pc.evaluate("""()=>{
+          catalog.defaults={harness:"codex",model:"retired",effort:"high"};
+          catalogAt=performance.now();
+        }""")
+        await pc.locator("#new").click()
+        await expect(pc.locator("#dialogBody")).to_contain_text("retired")
+        await expect(pc.locator("#startTask")).to_be_disabled()
+        await pc.get_by_role("button",name="使用引擎默认值",exact=True).click()
+        await expect(pc.locator("#startTask")).to_be_enabled()
+        await pc.locator("#close").click()
+        await pc.evaluate("""()=>{
+          catalog.defaults={harness:"codex"};
           about.windows=true;
           catalog.installations={
             codex:{status:"incomplete",selected:null,sources:["desktop"]},
@@ -516,6 +531,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         try:
             await pc.locator("#startTask").click()
             await expect(pc.locator("#modal .me .bubble")).to_have_text(prompt)
+            await expect(pc.locator("#harness")).to_be_disabled()
+            await expect(pc.locator("#taskProject")).to_be_disabled()
             created.set()
             await expect(pc.locator("#modal")).not_to_be_visible(timeout=12000)
             await expect(pc.locator("#outgoing .bubble")).to_have_text(prompt)

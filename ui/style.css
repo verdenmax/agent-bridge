@@ -43,6 +43,7 @@ body:not(.mobile) #modal.taskEditor{width:min(680px,94vw);padding:26px 30px 28px
 .mobile #modal:not(.navDrawer){max-height:calc(var(--visible-height,100dvh) - env(safe-area-inset-top,0px) - 12px);
   bottom:max(0px,100% - var(--visible-height,100dvh) - var(--visible-top,0px))}
 .mobile #modal.taskEditor #prompt{min-height:88px;height:clamp(96px,26dvh,220px)}
+.taskForm{min-width:0;border:0;margin:0;padding:0}
 .taskOptions{background:var(--bg);padding:13px;border-radius:12px;margin-top:14px}
 summary{cursor:pointer;color:var(--accent);overflow-wrap:anywhere}
 .taskOptions select{max-width:65%;background:white;border:1px solid var(--line)}
@@ -577,7 +578,8 @@ body:not(.mobile) #modal.quotaPage::backdrop{background:transparent;backdrop-fil
 .detectedEngine b{display:flex;align-items:center;gap:8px}
 .detectedEngine p,.detectedEngine code,.installHint{color:var(--secondary);font-size:13px;line-height:1.55}
 .detectedEngine code{display:block;white-space:pre-wrap;user-select:text}
-.installHint:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 2px;overflow-wrap:anywhere}
+:is(.installHint,.defaultWarning):not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 2px;overflow-wrap:anywhere}
+.defaultWarning{color:var(--warning);font-size:14px}
 #dialogBody .wslNotice{margin:14px 0 8px}
 
 #footer #receipt.receiptIssue{color:var(--warning);font-size:13px;line-height:1.5}

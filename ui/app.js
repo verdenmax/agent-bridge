@@ -825,6 +825,30 @@ function finishOutgoing(r){
     syncOutgoing();
   }
 }
+// Local commands never enter a turn, including steering and redirection.
+function localCommand(text){
+  const match=text.trim().match(/^\/([a-z][a-z0-9_-]*)(?:\s+([\s\S]*))?$/i);
+  if(!match)return false;
+  let [,name,arg=""]=match;
+  if(name==="resume")name="history";
+  const clear=()=>{$("text").value="";resize();};
+  if(arg&&name!=="new"&&name!=="rename"){
+    banner("这条命令不接受参数，请单独使用 /"+name+"。");
+  }else if(name==="new"&&catalog?.workspace&&catalog.write){
+    clear();taskDialog(false,arg);
+  }else if(name==="history"&&catalog?.workspace){
+    clear();library();
+  }else if(name==="model"&&!$("modelPicker").hidden&&!$("modelPicker").disabled){
+    clear();$("modelPicker").click();
+  }else if(name==="help"||name==="status"){
+    clear();commandMenu(name);
+  }else if(["compact","review","rename","observe","detach"].includes(name)&&has(name)){
+    commandMenu(name,arg,text);
+  }else{
+    banner("当前会话未开放这条命令。使用 /help 查看可用命令。");
+  }
+  return true;
+}
 async function submit(op){
   if(!current||busy.has(current.session)||desktopBusy(current)||writerBusy(current,snapshot)||!online||!snapshot)return;
   if(mobile&&phone.recording()&&op!=="interrupt")return;
@@ -835,17 +859,7 @@ async function submit(op){
   if(op!=="interrupt"&&((!text.trim()&&!selected.length)||new TextEncoder().encode(text).length>32768)){
     banner("请输入消息，长度不超过 32 KiB。");return;
   }
-  if(op==="send" && /^\/(compact|review|rename|model|status|new|history|resume|help|observe|detach)(?: |$)/.test(text.trim())){
-    const [name,...words]=text.trim().slice(1).split(" ");
-    if(["new","history","resume","help","status"].includes(name)){$("text").value="";resize();}
-    if(name==="new")return taskDialog();
-    if(["history","resume"].includes(name))return library();
-    if(name==="model" && !$("modelPicker").hidden&&!$("modelPicker").disabled){$("text").value="";resize();$("modelPicker").click();return;}
-    return commandMenu(name,words.join(" "));
-  }
-  if(op==="send"&&/^\/[a-z][a-z0-9_-]*(?:\s|$)/i.test(text.trim())){
-    banner("当前会话未开放这条命令。打开会话操作查看可用命令。");return;
-  }
+  if(op!=="interrupt"&&localCommand(text))return;
   if(source.state==="history"&&resumeIssue(source,snapshot))return;
   const files=op!=="interrupt"?selected.slice():[];
   const guard=version;
@@ -875,7 +889,8 @@ async function submit(op){
     if(r.check)unconfirmed.add(r);
     // Once dispatched, a lost acknowledgement must not replay an attachment
     // or an explicit permission on the next message. Keep definite failures editable.
-    if(guard===version&&r.outgoing?.dispatched&&(r.accepted||r.check)){
+    const newerDraft=!!$("text").value;
+    if(guard===version&&r.outgoing&&(newerDraft||r.outgoing.dispatched&&(r.accepted||r.check))){
       if(files.length)resetFiles();
       if(args.permission||args.reviewer)$("reviewer").value="";
       if(args.model===$("model").value){$("model").value="";efforts($("effort"),modelOptions,"");}
@@ -951,6 +966,7 @@ async function submit(op){
 $("send").onclick=()=>submit(snapshot?.active_turn&&has("steer")?"steer":"send");
 $("stop").onclick=()=>submit("interrupt");
 $("redirect").onclick=()=>{
+  if(localCommand($("text").value))return;
   const turn=snapshot.active_turn,session=current.session;
   sessionModal("打断并改方向",el("p","当前回复会被打断，并按输入框里的新指令继续。这会发起新的模型请求。"),button("提交新指令","primary wide",()=>{
     dismiss();if(snapshot?.active_turn===turn&&current?.session===session)submit("redirect");else banner(errors.STALE_TURN);
@@ -1335,15 +1351,17 @@ function projectField(data){
   const node=fixed?el("p",paths[0],"fixedProject"):field("项目",control);
   return {nodes:[node,other],value:()=>control.value||other.value.trim()};
 }
-async function taskDialog(settings=false){
+async function taskDialog(settings=false,initialText=""){
   const top=el("p"),projectSlot=el("div"),settingsSlot=el("div"),prompt=el("textarea");
+  const form=el("fieldset",null,"taskForm");
+  prompt.value=initialText;
   prompt.placeholder="想让它完成什么？也可以稍后输入";prompt.id="prompt";prompt.maxLength=32000;
   prompt.setAttribute("aria-label","任务内容");
   const pending=el("button",settings?"保存默认设置":"创建任务","primary wide");
   pending.disabled=true;settingsSlot.append(pending);
   const open=()=>top.isConnected&&$("modal").open;
-  modal(settings?"默认设置":"新建任务",
-    top,...(settings?[]:[projectSlot,prompt]),settingsSlot);
+  form.append(top,...(settings?[]:[projectSlot,prompt]),settingsSlot);
+  modal(settings?"默认设置":"新建任务",form);
   if(!settings){
     $("modal").classList.add("taskEditor");
     prompt.focus();
@@ -1352,11 +1370,12 @@ async function taskDialog(settings=false){
     const data=await taskCatalog();
     if(!open())return;
     if(!data.workspace||!data.write)throw Error("DENIED");
-    const options=data.harnesses, defaults=data.defaults,project=projectField(data);
+    const options={...data.harnesses},defaults=data.defaults,project=projectField(data);
     const h=el("select"),m=el("select"),e=el("select"),section=el("details",null,"taskOptions"),title=el("summary");
     h.id="harness";m.id="taskModel";e.id="taskEffort";section.open=settings;
     for(const key of Object.keys(names))if(options[key])h.add(new Option(names[key],key));
     h.value=defaults.harness;
+    if(!h.value)throw Error("默认引擎已不可用，请重新检测电脑上的引擎。");
     const trigger=el("button",null,"taskPicker");trigger.type="button";trigger.id="taskPicker";
     m.hidden=e.hidden=true;
     const summary=()=>{
@@ -1366,16 +1385,23 @@ async function taskDialog(settings=false){
       pickers.label(trigger,options[h.value]||[],m,e);
     };
     section.ontoggle=summary;
+    const missing=el("div",null,"defaultWarning");
+    missing.setAttribute("role","alert");
+    const updateAction=()=>{
+      const info=installed?.[h.value];
+      go.disabled=!missing.hidden||(!settings&&!!info&&!info.selected);
+    };
+    const chosen=()=>{missing.hidden=true;updateAction();summary();};
     trigger.onclick=()=>{
       const key=h.value;
-      pickers.models(trigger,options[key],m,e,null,summary,()=>h.value===key&&$("modal").open&&section.open);
+      pickers.models(trigger,options[key],m,e,null,chosen,()=>h.value===key&&open()&&section.open&&!form.disabled);
     };
     const installHint=el("div",null,"installHint");
     let installed=data.installations;
     const showInstall=()=>{
       const info=installed?.[h.value];
       installHint.replaceChildren();installHint.hidden=!info;
-      go.disabled=!settings&&!!info&&!info.selected;
+      updateAction();
       if(!info)return;
       installHint.append(el("span",installationText(h.value,info)));
       if(!info.selected){
@@ -1395,21 +1421,32 @@ async function taskDialog(settings=false){
       m.disabled=!rows.length;
       if(saved&&rows.some(x=>x.id===defaults.model))m.value=defaults.model;
       efforts(e,rows,m.value,saved?defaults.effort:"");summary();
+      const unavailable=saved&&((defaults.model&&!m.value)||(defaults.effort&&!e.value));
+      missing.hidden=!unavailable;
+      if(unavailable){
+        section.open=true;
+        const old=[defaults.model,pickers.strength(defaults.effort)].filter(Boolean).join(" · ");
+        missing.replaceChildren(el("span","已保存的 "+old+" 暂不可用，请重新选择。"),
+          button("使用引擎默认值","quiet",()=>{m.value="";m.onchange();}));
+      }
       top.textContent=settings?(data.machine?"应用于这台电脑上新建的任务。":"仅应用于已授权的项目。"):h.value==="antigravity"&&!rows.length?"首次连接后可从会话中选择模型。":"";
       top.hidden=!top.textContent;trigger.parentElement?.toggleAttribute("hidden",!rows.length);showInstall();
     };
-    h.onchange=setModels;m.onchange=()=>{efforts(e,options[h.value],m.value);summary();};e.onchange=summary;
+    h.onchange=setModels;m.onchange=()=>{efforts(e,options[h.value],m.value);chosen();};e.onchange=chosen;
     section.append(title,field("引擎",h),field("模型与强度",trigger),m,e);trigger.parentElement.hidden=m.disabled;
-    const go=button(settings?"保存默认设置":"创建任务","primary wide",async()=>{
-      const spec={harness:h.value,model:m.value,effort:e.value},text=prompt.value.trim();
+    async function commit(){
+      const generation=cycle,spec={harness:h.value,model:m.value,effort:e.value};
       if(settings){
-        const generation=cycle, saved=await rpc("configure",spec);
+        const saved=await rpc("configure",spec);
         if(generation!==cycle)return;
         ++defaultsRevision;
         if(catalog?.workspace)catalog={...catalog,defaults:saved};
+        quota.sync();
         if(open())dismiss();
         return;
       }
+      const text=prompt.value.trim().replace(/^\/new(?:\s+|$)/,"");
+      if(/^\/[a-z][a-z0-9_-]*(?:\s|$)/i.test(text))throw Error("请在会话中使用命令。也可以清空内容，先创建空任务。");
       if(new TextEncoder().encode(text).length>32768)throw Error("BAD_INPUT");
       if(!project.value())throw Error("请选择项目目录");
       const preview=text&&messageRow({role:"user",text},null,"正在创建任务…");
@@ -1420,23 +1457,37 @@ async function taskDialog(settings=false){
       }finally{
         if(preview)preview.replaceWith(prompt);
       }
-      if(!row)return;
+      if(!row||generation!==cycle)return;
       if(!row.session||!row.actions)throw Error(row.detail||row.state);
-      if(!go.isConnected||!$("modal").open){await refresh();return;}
+      if(!open()){
+        // Closing the editor stops the automatic first send, even if create succeeded.
+        if(text&&!drafts.get(row.session)){
+          if(current?.session!==row.session)drafts.set(row.session,text);
+          else if(!$("text").value){$("text").value=text;resize();}
+        }
+        await refresh();return;
+      }
       dismiss();select(row,text);
       await refresh();
+    }
+    const go=button(pending.textContent,"primary wide",async()=>{
+      form.disabled=true;
+      go.textContent=settings?"正在保存…":"正在创建任务…";
+      $("dialogError").textContent="";
+      try{await commit();}
+      catch(e){if(open())throw e;}
+      finally{form.disabled=false;go.textContent=pending.textContent;}
     });
     go.id="startTask";
     projectSlot.replaceChildren(...project.nodes);
-    settingsSlot.replaceChildren(section,installHint,go);
+    settingsSlot.replaceChildren(section,missing,installHint,go);
     setModels();
   }catch(err){
     if(open()){
       $("dialogError").textContent=failure(err);
       pending.replaceWith(button("重新读取任务选项","border wide",()=>{
         const draft=prompt.value;
-        taskDialog(settings);
-        if(!settings&&$("prompt"))$("prompt").value=draft;
+        taskDialog(settings,draft);
       }));
     }
   }
@@ -1966,7 +2017,7 @@ function confirmDisconnect(row,valid){
     }
   }));
 }
-function commandMenu(chosen,arg=""){
+function commandMenu(chosen,arg="",draft=""){
   const row=current, session=row.session;
   const commands={observe:["接收审批与提问","在这里回答已有 Codex 终端转来的审批与提问。电脑仍可回答，不会自动批准。停止接收、终端断开或授权失效后结束。"],
     detach:["停止接收审批","断开此终端的审批订阅，保留原会话。"],
@@ -1974,19 +2025,23 @@ function commandMenu(chosen,arg=""){
     review:["审查本地修改","检查未提交的变更。这会发起一次模型请求。"],
     rename:["重命名会话","输入新的会话名称。"]};
   if(has(chosen)&&Object.prototype.hasOwnProperty.call(commands,chosen)){
-    const [name,hint]=commands[chosen], input=el("input");input.value=arg;input.maxLength=500;input.className="rename";
+    const [name,hint]=commands[chosen], input=el("input");
+    input.value=arg||$("sessionTitle").textContent;input.maxLength=500;input.className="rename";
+    input.setAttribute("aria-label","会话名称");
     const confirm=button("确认","primary wide",async()=>{
       if(current?.session!==session||!has(chosen))throw Error("STALE_BINDING");
       const argument=chosen==="rename"?input.value.trim():undefined;
+      if(chosen==="rename"&&!argument)throw Error("请输入会话名称");
       const res=await command("control",{session,command:chosen,argument},r=>replaceAction(confirm,r));
       if(!res)return;
       if(!["accepted","submitted"].includes(res.state))throw Error(res.detail||res.state);
       if(chosen==="rename"&&current?.session===session){current.title=argument;if(snapshot)snapshot.name=current.title;header();renderList();}
       if(confirm.isConnected&&$("modal").open)dismiss();
-      if(current?.session===session&&$("text").value.startsWith("/"+chosen))$("text").value="";
+      if(draft&&current?.session===session&&$("text").value===draft){$("text").value="";resize();}
       await refresh();
     });
-    modal(name,el("p",hint),...(chosen==="rename"?[input]:[]),confirm);
+    sessionModal(name,el("p",hint),...(chosen==="rename"?[input]:[]),confirm);
+    if(chosen==="rename"){input.focus();input.select();}
     return;
   }
   const status=[names[row.engine],connectionSource(row.state==="history"?connected(row)||row:row),has("receiving")?"正在接收审批 · 由发起端管理":"",sessionSettings().modelText||"模型未确认",sessionSettings().reviewText,sessionSettings().permission,snapshot?.stop_reason].filter(Boolean);
@@ -2023,7 +2078,7 @@ function commandMenu(chosen,arg=""){
   const available=["status",...Object.keys(commands).filter(has)];
   if(catalog?.workspace){if(catalog.write)available.push("new");available.push("history");}
   if(!$("modelPicker").hidden&&!$("modelPicker").disabled)available.push("model");
-  modal("会话详情",el("p",info.join(" · ")),...(snapshot?.usage?[el("details",null,"usage")]:[]),
+  sessionModal("会话详情",el("p",info.join(" · ")),...(snapshot?.usage?[el("details",null,"usage")]:[]),
     el("p",row.engine==="claude"&&session.startsWith("claude-")?"审批和提问请在 Claude Code 原终端处理。":available.map(k=>"/"+k).join("  ")));
   const usage=$("dialogBody").querySelector(".usage");
   if(usage)usage.append(el("summary","用量"),el("pre",JSON.stringify(snapshot.usage,null,2)));
