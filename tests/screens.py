@@ -611,7 +611,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             release.set()
         await expect(pc.locator("#outgoing")).to_be_hidden()
         await expect(pc.locator("#text")).to_have_value(draft)
-        await pc.locator("#receipt").get_by_text("查看未发送的消息").click()
+        recover = pc.locator("#receipt").get_by_text("查看未发送的消息")
+        await recover.focus()
+        await pc.evaluate("controls()")
+        await expect(recover).to_be_focused()
+        await recover.click()
         await expect(pc.locator("#modal .bubble")).to_have_text(prompt)
         await pc.locator("#close").click()
         await pc.unroute("**/rpc",reject)
@@ -806,14 +810,25 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # A lost desktop approval cannot be retried as a fresh command. The
         # still-pending request is answered once over the real phone transport.
         decisions=[]
+        resolving,release_reply=asyncio.Event(),asyncio.Event()
         async def offline_approval(route):
             req=route.request.post_data_json
             if req["op"] in ("resolve","status"): decisions.append((req["op"],req["id"]))
-            if req["op"]=="resolve": return await route.abort()
+            if req["op"]=="resolve":
+                resolving.set()
+                await release_reply.wait()
+                return await route.abort()
             await route.continue_()
         await pc.route("**/rpc",offline_approval)
         allow=pc.get_by_text("允许本次",exact=True)
         await allow.click()
+        await asyncio.wait_for(resolving.wait(),5)
+        try:
+            # Reopen the same task before the first request returns.
+            await pc.evaluate("select(current)")
+            await expect(allow).to_be_disabled()
+        finally:
+            release_reply.set()
         await pc.locator("#decisions").get_by_text("查询状态").click()
         await expect(pc.locator("#decisions")).to_contain_text("未查到该命令")
         await expect(allow).to_be_disabled()

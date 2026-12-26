@@ -486,14 +486,20 @@ function controls(){
   if(mobile)phone.controls(ready,active,lock,sendable||waiting||draftOnly);
   receipt();
 }
+let receiptKey;
 function receipt(){
   const r=attempts.get(current?.session);
   const out=$("receipt");
-  showReceipt(out,r?.outgoing&&!r.check?null:r);
-  if(!current||!unconfirmed.size)return;
   // Before the first turn has a native thread_ref the binding ID already exists.
-  const prior=[...unconfirmed].filter(a=>a!==r&&(a.session===current.session||a.thread===threadKey(current))&&
-    !(a.request&&snapshot?.pending?.some(q=>q.request===a.request)));
+  const prior=current&&unconfirmed.size?[...unconfirmed].filter(a=>a.check&&a!==r&&
+    (a.session===current.session||a.thread===threadKey(current))&&
+    !(a.request&&snapshot?.pending?.some(q=>q.request===a.request))):[];
+  // A watch tick must not replace a focused button, even mid-click.
+  const shown=r?.outgoing&&!r.check?null:r;
+  const key=json([version,shown?.id,shown?.message,shown?.failed,shown?.check,!!shown?.unsent,prior.map(a=>a.id)]);
+  if(receiptKey===key)return;
+  receiptKey=key;
+  showReceipt(out,shown);
   if(!prior.length)return;
   out.append(button("此前 "+prior.length+" 项待核对 · 查询状态","quiet",()=>{
     sessionModal("待核对的操作",...prior.map(a=>{
@@ -548,9 +554,10 @@ function showReceipt(out,r,onSettled){
         onSettled?.(r);
       }
       if(r.outgoing)finishOutgoing(r);
-    }catch(e){r.message=failure(e);}
+    }catch(e){if(generation!==cycle)return;r.message=failure(e);}
     finally{r.checking=false;}
-    if(out!==$("receipt"))showReceipt(out,r,onSettled);
+    if(out!==$("receipt")&&out.isConnected&&!out.classList.contains("replyStatus"))showReceipt(out,r,onSettled);
+    if(r.request)syncReply(r);
     receipt();
   }));
 }
@@ -568,9 +575,9 @@ async function command(op,args,uncertain){
   uncertain(r);
   return null;
 }
-function replaceAction(action,r){
-  const report=el("div",null,"problem");
-  action.replaceWith(report);showReceipt(report,r);
+function rememberAction(row,label,r){
+  Object.assign(r,{session:row.session,thread:threadKey(row),label});
+  unconfirmed.add(r);receipt();
 }
 const uncertainReason={
   TIMEOUT:"等待操作回执超时",
@@ -586,6 +593,7 @@ const uncertainReason={
 };
 function record(r,res,queried=false){
   r.failed=res.state==="rejected";
+  r.rejection=r.failed?res.detail:null;
   r.check=["dispatching","unknown"].includes(res.state);
   r.accepted=["accepted","recorded","submitted"].includes(res.state);
   if(r.accepted&&r.outgoing&&!queried){
@@ -1912,7 +1920,10 @@ async function branchChat(){
   busy.add(session);branching=id;controls();
   try{
     const child=await command("create",{fork:session,harness:row.engine,project:row.project,model:"",effort:""},
-      r=>{if(generation===cycle)attempts.set(session,r);});
+      r=>{
+        if(generation!==cycle)return;
+        attempts.set(session,r);rememberAction(row,"新建分支",r);
+      });
     if(!child||id!==version)return;
     if(!child.session||!child.actions)throw Error(child.detail||"STALE_BINDING");
     // select(row, prompt) would auto-send. Carry only an editable local draft.
@@ -2093,6 +2104,16 @@ function followupCard(q,thread,pinned=false){
   return body;
 }
 const deferredQuestions=new Set();
+// Cards can be replaced while a reply is in flight. The binding and request
+// identify the only card we may update. Do not retain its DOM or answer values.
+function syncReply(r){
+  if(current?.session!==r.session)return;
+  const card=[...$("decisions").children].find(node=>node.dataset.request===r.request);
+  if(!card)return;
+  const editable=["BAD_DECISION","BAD_INPUT"].includes(r.rejection);
+  for(const field of card.querySelectorAll("button.choice,input,.row button"))field.disabled=!editable;
+  showReceipt(card.querySelector(".replyStatus"),r);
+}
 function decisions(items,followup,waiting){
   const notice=!items.length&&waiting&&({question:"回答问题",approval:"审批",both:"审批和回答问题"})[waiting];
   const subscribe=notice&&has("observe");
@@ -2124,31 +2145,29 @@ function decisions(items,followup,waiting){
       const related=q.item?snapshot?.events.find(e=>e.kind==="tool"&&e.id===q.item):null;
       if(related)body.append(toolCard(related,true));
     }
-    const alert=el("div","","problem");
-    const fields=()=>body.querySelectorAll("button.choice,input,.row button");
-    const lock=value=>fields().forEach(f=>f.disabled=value);
+    const alert=el("div","","problem replyStatus");
+    const pending=()=>[...unconfirmed].find(r=>r.session===session&&r.request===q.request);
     const reply=async decision=>{
-      if(current?.session!==session||!body.isConnected)return;
+      if(current?.session!==session||!body.isConnected||pending())return;
       const generation=cycle;
       if(decision==="answer"&&answers.some(a=>new TextEncoder().encode(a.value).length>4096)){
         alert.textContent="每项回答最多 4 KiB，请精简后再提交。";return;
       }
-      lock(true);
+      const r={session,request:q.request,label:question?"回答问题":"审批操作",message:"正在提交…"};
+      unconfirmed.add(r);syncReply(r);
       try{
         const res=await command("resolve",{session,request:q.request,decision,answers:decision==="answer"?answers.map(a=>a.value):[]},
-          r=>{
-            if(generation!==cycle)return;
-            // Store only the command and request IDs, never the answer.
-            Object.assign(r,{session,request:q.request,label:question?"回答问题":"审批操作"});
-            unconfirmed.add(r);showReceipt(alert,r);receipt();
-          });
-        if(!res)return;
-        if(res.state!=="submitted")throw Error(res.detail||res.state);
-        alert.textContent="已提交，等待引擎确认";
+          result=>Object.assign(r,result));
+        if(res){
+          if(res.state!=="submitted")throw Error(res.detail||res.state);
+          r.message="已提交，等待引擎确认";
+        }
       }catch(err){
-        alert.textContent=failure(err);
-        if(["BAD_DECISION","BAD_INPUT"].includes(err.message))lock(false);
+        r.message=failure(err);r.rejection=err.message;
       }
+      if(generation!==cycle)return;
+      if(!r.check)unconfirmed.delete(r);
+      syncReply(r);receipt();
     };
     const bar=el("div",null,"row");
     // The whole request stays locked through acknowledgement, including the clicked button.
@@ -2161,8 +2180,8 @@ function decisions(items,followup,waiting){
       bar.append(b);
     }
     body.append(bar,alert);panel.append(body);
-    const pending=[...unconfirmed].find(r=>r.session===session&&r.request===q.request);
-    if(pending){lock(true);showReceipt(alert,pending);}
+    const prior=pending();
+    if(prior)syncReply(prior);
   }
 }
 function flash(text){
@@ -2239,11 +2258,19 @@ function commandMenu(chosen,arg="",draft=""){
       if(current?.session!==session||!has(chosen))throw Error("STALE_BINDING");
       const argument=chosen==="rename"?input.value.trim():undefined;
       if(chosen==="rename"&&!argument)throw Error("请输入会话名称");
-      const res=await command("control",{session,command:chosen,argument},r=>replaceAction(confirm,r));
-      if(!res)return;
+      const generation=cycle;
+      const res=await command("control",{session,command:chosen,argument},r=>{
+        if(generation!==cycle)return;
+        rememberAction(row,name,r);
+        if(!inDialog(confirm))return;
+        const report=el("div",null,"problem");
+        confirm.replaceWith(report);showReceipt(report,r);
+      });
+      if(!res||generation!==cycle)return;
       if(!["accepted","submitted"].includes(res.state))throw Error(res.detail||res.state);
-      if(chosen==="rename"&&current?.session===session){current.title=argument;if(snapshot)snapshot.name=current.title;header();renderList();}
-      if(confirm.isConnected&&$("modal").open)dismiss();
+      // List/watch own the title. An older acknowledgement can arrive last.
+      if(!inDialog(confirm))return;
+      dismiss();
       if(draft&&current?.session===session&&$("text").value===draft){$("text").value="";resize();}
       await refresh();
     });
