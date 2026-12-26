@@ -148,12 +148,15 @@ function button(label,cls,fn){
   const b=el("button",label,cls);
   b.onclick=async()=>{
     const owner=cycle,dialog=b.closest("#modal");
-    b.disabled=true;
-    try{await fn();}
-    catch(e){
+    try{
+      const result=fn();
+      if(!result?.then)return;
+      b.disabled=true;
+      try{await result;}finally{b.disabled=false;}
+    }catch(e){
       if(owner!==cycle||dialog&&!inDialog(b)||e.message==="STALE_BINDING"&&!b.isConnected)return;
       if($("modal").open)$("dialogError").textContent=failure(e);else banner(failure(e));
-    }finally{b.disabled=false;}
+    }
   };
   return b;
 }
@@ -236,8 +239,19 @@ compactWindow.addEventListener("change",()=>{
   if(drawer)dismiss();
   mountSidebar();controls();
 });
-function nearEnd(){const s=$("scroll");return s.scrollHeight-s.scrollTop-s.clientHeight<85;}
-function end(){$("scroll").scrollTop=$("scroll").scrollHeight;$("latest").hidden=true;}
+function nearEnd(){
+  const s=$("scroll");
+  // A scroll event for the old layout may arrive before ResizeObserver.
+  // Keep the previous follow intent until the new viewport is measured.
+  return ($("latest").hidden&&(s.clientWidth!==pages.width||s.clientHeight!==pages.height))||
+    s.scrollHeight-s.scrollTop-s.clientHeight<85;
+}
+function end(){
+  const s=$("scroll");
+  s.scrollTop=s.scrollHeight;
+  pages.width=s.clientWidth;pages.height=s.clientHeight;pages.top=s.scrollTop;
+  $("latest").hidden=true;
+}
 $("latest").onclick=end;
 // Keep following the last line while the viewport or composer changes size.
 // When the user is reading earlier messages, never pull them back down.
@@ -475,7 +489,8 @@ function receipt(){
   showReceipt(out,r?.outgoing&&!r.check?null:r);
   if(!current||!unconfirmed.size)return;
   // Before the first turn has a native thread_ref the binding ID already exists.
-  const prior=[...unconfirmed].filter(a=>a!==r&&(a.session===current.session||a.thread===threadKey(current)));
+  const prior=[...unconfirmed].filter(a=>a!==r&&(a.session===current.session||a.thread===threadKey(current))&&
+    !(a.request&&snapshot?.pending?.some(q=>q.request===a.request)));
   if(!prior.length)return;
   out.append(button("此前 "+prior.length+" 项待核对 · 查询状态","quiet",()=>{
     sessionModal("待核对的操作",...prior.map(a=>{
@@ -796,11 +811,24 @@ $("picker").onchange=()=>{
   catch(e){modal("无法添加附件",el("p",failure(e)));}
   $("picker").value="";
 };
-$("text").onpaste=e=>{
-  if(!e.clipboardData?.files.length||!has("upload"))return;
+// The protocol counts UTF-8 bytes. HTML maxlength silently cuts a paste in
+// UTF-16 code units, so check the complete replacement before accepting it.
+const fitsMessage=text=>text.length<=32768&&new TextEncoder().encode(text).length<=32768;
+function pasteMessage(e){
+  const box=e.currentTarget,data=e.clipboardData;
+  if(!data)return;
+  if(box===$("text")&&data.files.length&&has("upload")){
+    e.preventDefault();
+    try{addFiles(data.files);}catch(err){modal("无法添加附件",el("p",failure(err)));}
+    return;
+  }
+  const paste=data.getData("text/plain").replace(/\r\n?/g,"\n");
+  if(fitsMessage(box.value.slice(0,box.selectionStart)+paste+box.value.slice(box.selectionEnd)))return;
   e.preventDefault();
-  try{addFiles(e.clipboardData.files);}catch(err){modal("无法添加附件",el("p",failure(err)));}
-};
+  const warning="粘贴后会超过 32 KiB，原内容已保留。请分段粘贴。";
+  if(box===$("text"))banner(warning);else $("dialogError").textContent=warning;
+}
+$("text").onpaste=pasteMessage;
 $("attach").onclick=()=>{
   const id=version;
   const items=[];
@@ -937,7 +965,7 @@ async function submit(op){
   let session=source.session;
   const turn=snapshot.active_turn;
   const text=$("text").value;
-  if(op!=="interrupt"&&((!text.trim()&&!selected.length)||new TextEncoder().encode(text).length>32768)){
+  if(op!=="interrupt"&&((!text.trim()&&!selected.length)||!fitsMessage(text))){
     banner("请输入消息，长度不超过 32 KiB。");return;
   }
   if(op!=="interrupt"&&localCommand(text))return;
@@ -1417,8 +1445,8 @@ function fileGrant(space,enabled=false){
   return files;
 }
 function editScope(r){
-  const space=check("scopeWorkspace",r.workspace),files=fileGrant(space,r.files), decide=check("scopeDecide",r.decide);
-  decide.disabled=!r.write;space.disabled=true;
+  const files=check("fileGrant",r.workspace&&r.files),decide=check("scopeDecide",r.decide);
+  decide.disabled=!r.write;
   const sandbox=check("scopeSandbox",r.sandbox);
   decide.onchange=()=>{sandbox.disabled=!decide.checked;if(sandbox.disabled)sandbox.checked=false;};
   decide.onchange();
@@ -1429,8 +1457,8 @@ function editScope(r){
     ...(r.machine&&r.write?[field("允许切换 Codex 沙箱",sandbox),
       el("p","包括完全访问，允许不经审批联网、读写任意文件。可能影响电脑上的后续轮次。")]:[]),
     button("保存权限","primary wide",async()=>{
-      await rpc("scope",{peer:r.peer,workspace:space.checked,files:files.checked,decide:decide.checked,sandbox:sandbox.checked});
-      if(inDialog(space))await devices();
+      await rpc("scope",{peer:r.peer,workspace:r.workspace,files:files.checked,decide:decide.checked,sandbox:sandbox.checked});
+      if(inDialog(decide))await devices();
     }));
 }
 function efforts(select,options,model,preferred=""){
@@ -1459,7 +1487,7 @@ async function taskDialog(settings=false,initialText=""){
   const top=el("p"),projectSlot=el("div"),settingsSlot=el("div"),prompt=el("textarea");
   const form=el("fieldset",null,"dialogFields");
   prompt.value=initialText;
-  prompt.placeholder="想让它完成什么？也可以稍后输入";prompt.id="prompt";prompt.maxLength=32000;
+  prompt.placeholder="想让它完成什么？也可以稍后输入";prompt.id="prompt";prompt.onpaste=pasteMessage;
   prompt.setAttribute("aria-label","任务内容");
   const pending=el("button",settings?"保存默认设置":"创建任务","primary wide");
   pending.disabled=true;settingsSlot.append(pending);
@@ -1555,7 +1583,7 @@ async function taskDialog(settings=false,initialText=""){
       }
       const text=prompt.value.trim().replace(/^\/new(?:\s+|$)/,"");
       if(/^\/[a-z][a-z0-9_-]*(?:\s|$)/i.test(text))throw Error("请在会话中使用命令。也可以清空内容，先创建空任务。");
-      if(new TextEncoder().encode(text).length>32768)throw Error("BAD_INPUT");
+      if(!fitsMessage(text))throw Error("任务内容超过 32 KiB，请分段发送。");
       if(!project.value())throw Error("请选择项目目录");
       const preview=text&&messageRow({role:"user",text},null,"正在创建任务…");
       if(preview)prompt.replaceWith(preview);
@@ -1980,7 +2008,8 @@ function questionFields(body,questions){
   for(const item of questions){
     const input=el("input");
     input.placeholder=item.optional?"可选":"输入回答";
-    input.maxLength=4096;input.setAttribute("aria-label",item.question);
+    if(item.array&&item.options?.length)input.type="hidden";
+    input.setAttribute("aria-label",item.question);
     body.append(el("p",item.question));
     if(item.description)body.append(el("small",item.description));
     const picked=new Set(),choices=[];
@@ -1988,9 +2017,10 @@ function questionFields(body,questions){
     for(const opt of item.options||[]){
       const value=opt.value??opt.label;
       const choice=button(opt.label,"border choice",()=>{
+        const clear=picked.has(value)&&(item.multiSelect||item.optional);
         if(!item.multiSelect)picked.clear();
-        if(picked.has(value))picked.delete(value);else picked.add(value);
-        input.value=item.array?json([...picked]):[...picked].join(", ");
+        if(clear)picked.delete(value);else picked.add(value);
+        input.value=item.array&&(!item.optional||picked.size)?json([...picked]):[...picked].join(", ");
         sync();
       });
       choice.dataset.value=value;choices.push(choice);
@@ -2022,7 +2052,7 @@ function followupCard(q,thread,pinned=false){
     const chunks=answers.flatMap((input,i)=>input.value.trim()?["「"+q.questions[i].question+"」"+input.value.trim()]:[]);
     if(!chunks.length){status.textContent="请先选择或输入回答。";return;}
     const draft=[box.value,...chunks].filter(Boolean).join("\n");
-    if(new TextEncoder().encode(draft).length>32768){status.textContent="草稿过长，请先精简。";return;}
+    if(!fitsMessage(draft)){status.textContent="草稿过长，请先精简。";return;}
     box.value=draft;
     if(pinned)defer();
     resize();box.focus();
@@ -2063,19 +2093,29 @@ function decisions(items,followup,waiting){
       if(related)body.append(toolCard(related,true));
     }
     const alert=el("div","","problem");
+    const fields=()=>body.querySelectorAll("button.choice,input,.row button");
+    const lock=value=>fields().forEach(f=>f.disabled=value);
     const reply=async decision=>{
       if(current?.session!==session||!body.isConnected)return;
-      const fields=body.querySelectorAll("button,input");
-      fields.forEach(f=>f.disabled=true);
+      const generation=cycle;
+      if(decision==="answer"&&answers.some(a=>new TextEncoder().encode(a.value).length>4096)){
+        alert.textContent="每项回答最多 4 KiB，请精简后再提交。";return;
+      }
+      lock(true);
       try{
         const res=await command("resolve",{session,request:q.request,decision,answers:decision==="answer"?answers.map(a=>a.value):[]},
-          r=>showReceipt(alert,r));
+          r=>{
+            if(generation!==cycle)return;
+            // Store only the command and request IDs, never the answer.
+            Object.assign(r,{session,request:q.request,label:question?"回答问题":"审批操作"});
+            unconfirmed.add(r);showReceipt(alert,r);receipt();
+          });
         if(!res)return;
         if(res.state!=="submitted")throw Error(res.detail||res.state);
         alert.textContent="已提交，等待引擎确认";
       }catch(err){
         alert.textContent=failure(err);
-        if(["BAD_DECISION","BAD_INPUT"].includes(err.message))fields.forEach(f=>f.disabled=false);
+        if(["BAD_DECISION","BAD_INPUT"].includes(err.message))lock(false);
       }
     };
     const bar=el("div",null,"row");
@@ -2089,6 +2129,8 @@ function decisions(items,followup,waiting){
       bar.append(b);
     }
     body.append(bar,alert);panel.append(body);
+    const pending=[...unconfirmed].find(r=>r.session===session&&r.request===q.request);
+    if(pending){lock(true);showReceipt(alert,pending);}
   }
 }
 function flash(text){

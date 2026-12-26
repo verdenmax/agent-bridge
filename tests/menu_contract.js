@@ -63,6 +63,12 @@
     decisions([question,{request:"test-two",kind:"approval",title:"Check command"}]);
     if(box.querySelector("input").value!=="A, B"||!box.textContent.includes("允许本次")||
       !box.textContent.includes("拒绝"))throw Error("parallel decisions");
+    decisions([{...question,request:"optional",questions:[{...question.questions[0],optional:true,array:true}]}]);
+    const option=box.querySelector(".choice"),answer=box.querySelector("input");
+    option.click();
+    if(answer.value!=='["A"]')throw Error("array answer");
+    option.click();
+    if(answer.value||option.getAttribute("aria-pressed")!=="false")throw Error("optional answer was not cleared");
     decisions([{request:"restricted",kind:"approval",title:"Check command",decisions:["cancel"]}]);
     if(box.querySelectorAll("button").length!==1||!box.textContent.includes("取消本轮"))
       throw Error("unavailable command decision");

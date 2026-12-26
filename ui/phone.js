@@ -74,7 +74,7 @@ const phone=(()=>{
       if(typeof result!=="string"||!result.trim())throw Error("NO_SPEECH");
       if(box.value!==ctx.draft)throw Error("输入框已改变，未覆盖原稿");
       const value=ctx.draft.slice(0,ctx.start)+result.trim()+ctx.draft.slice(ctx.end);
-      if(value.length>box.maxLength||new TextEncoder().encode(value).length>32768)throw Error("内容太长，请分段听写");
+      if(!fitsMessage(value))throw Error("内容太长，请分段听写");
       box.setRangeText(result.trim(),ctx.start,ctx.end,"end");
       resize();
     }catch(e){
