@@ -59,7 +59,7 @@ const relayUI=(()=>{
       if(info.joined){
         panel.append(el("p","已加入 · "+info.address));
         usage(panel);
-        panel.append(button("配对手机","quiet wide",()=>startPairing(true)),
+        panel.append(button("配对手机","quiet wide",()=>phoneAccess.start(true)),
           button("断开自建中继","quiet danger wide",()=>confirm("断开自建中继","这台电脑将停止使用此中继。保留手机授权和原有配对，其他成员不受影响。",async()=>{
             await rpc("relay_leave");await refreshMode();return settings;
           },settings,true)));

@@ -50,7 +50,7 @@ for (const n of document.querySelectorAll(".illustration")) n.append($("art").co
 const ios = window.webkit?.messageHandlers?.bridge;
 const mobile = Boolean(window.BridgeNative || ios);
 document.body.classList.toggle("mobile",mobile);
-let sequence = 0, target, current, snapshot, ticket, about, online=false, version=0, cycle=0;
+let sequence = 0, target, current, snapshot, about, online=false, version=0, cycle=0;
 let roster=[], lastList="", refreshing=false, pairGeneration=0, closing=null;
 const pending=new Map(), drafts=new Map(), attempts=new Map(), previews=new Map(), busy=new Set();
 const unconfirmed=new Set();
@@ -211,10 +211,7 @@ function sessionModal(title,...children){
 function dismiss(){
   drawer=null;
   pickers.close();
-  if(ticket){
-    const {token}=ticket;ticket=null;
-    rpc("pair_cancel",{token}).catch(()=>{});
-  }
+  phoneAccess.cancel();
   $("modal").close();
   if(dialogSession!==null){
     dialogSession=null;
@@ -1143,36 +1140,6 @@ $("redirect").onclick=()=>{
   }));
 };
 
-async function devices(){
-  const loading=el("p","正在读取设备…");
-  modal("已配对设备",loading);
-  parentPage(desktopSettings);
-  try{
-    const list=await rpc("devices");
-    if(!inDialog(loading))return;
-    const lines=list.map(r=>{
-      const row=el("div",null,"row");
-      const info=el("div");info.append(el("b","手机 · "+r.peer.slice(0,8)),el("p",(r.session?"#"+short(r.session):r.machine?"整台电脑":r.project||"旧版工作区")+" · "+(r.interrupt?"读写及中断":r.write?"可读写":"只读")),el("p",r.persistent?"持续授权 · 直到撤销":new Date(r.expires*1000).toLocaleString()+" 到期"));
-      const revoke=button("撤销","border danger",()=>{
-        const confirm=button("确认撤销","border danger wide",async()=>{
-          const result=await rpc("revoke",{peer:r.peer});
-          if(!inDialog(confirm))return;
-          const shown=await devices();
-          if(shown&&result?.relay_synced===false)$("dialogError").textContent="电脑已撤权，中继暂未同步。";
-        });
-        modal("撤销设备权限？",info.cloneNode(true),el("p","该手机将无法继续访问这台电脑。恢复访问需要重新配对。"),button("取消","quiet wide",devices),confirm);
-        parentPage(devices);
-      });
-      const edit=button("权限","quiet",()=>editScope(r));
-      for(const b of [edit,revoke])b.setAttribute("aria-label",b.textContent+" · 手机 "+r.peer.slice(0,8));
-      row.append(info,edit,revoke);return row;
-    });
-    loading.replaceWith(...(lines.length?lines:[el("p","暂无已授权的设备。点击右上角的「配对手机」即可开始。")]));
-    return true;
-  }catch(e){
-    if(inDialog(loading))loading.replaceWith(el("p",failure(e)),button("重试","quiet",devices));
-  }
-}
 let networkMode="";
 function layout(){
   const bar=$("splitter"),shell=$("shell");
@@ -1252,9 +1219,9 @@ async function engineSettings(){
 const resetLayout=mobile?null:layout();
 function desktopSettings(){
   const defaults=button("新任务默认设置","settingsItem",()=>taskDialog(true));defaults.id="defaults";
-  const computer=button("全局配对手机","settingsItem",()=>startPairing(true));
+  const computer=button("全局配对手机","settingsItem",()=>phoneAccess.start(true));
   computer.id="pairComputer";computer.disabled=$("pair").disabled;computer.title=$("pair").disabled?$("pair").title:"所有项目与历史，默认只读";
-  const devicesButton=button("已配对设备","settingsItem",devices);devicesButton.id="devices";
+  const devicesButton=button("已配对设备","settingsItem",phoneAccess.devices);devicesButton.id="devices";
   const refreshButton=button("刷新任务列表","settingsItem",async()=>{await Promise.all([refresh(),sidebar?.load(),loadCatalog()]);if(refreshButton.isConnected)dismiss();});refreshButton.id="refresh";
   const reset=button("恢复默认侧栏宽度","settingsItem",()=>{resetLayout();dismiss();});
   for(const [b,symbol] of [[defaults,"layers"],[computer,"scan"],[devicesButton,"devices"],[refreshButton,"refresh"],[reset,"menu"]])b.prepend(icon(symbol));
@@ -1265,124 +1232,8 @@ function desktopSettings(){
   modal("设置",defaults,...(about?.windows?[checks]:[]),computer,devicesButton,...(["off","relay"].includes(about?.network)?[]:[service]),refreshButton,...(sidebar?[reset]:[]),el("p","连接方式 · "+networkMode));
 }
 $("settings").onclick=desktopSettings;
+$("pair").onclick=()=>phoneAccess.start(false);
 if(!mobile)$("disconnect").onclick=desktopSettings;
-const pairInterrupted=e=>networkFailure(e)||e instanceof SyntaxError||e.message==="OFFLINE";
-function checkPairedDevice(peer){
-  ticket=null;
-  modal("请核对配对结果",el("p","手机 · "+peer.slice(0,8)+" 的授权可能已生效。请先在「已配对设备」核对权限，必要时撤销。"),
-    button("查看设备","primary wide",devices));
-}
-function confirmDevice(q,peer,code){
-  const write=el("input"),interrupt=el("input"),workspace=check("workspace",q.machine),files=fileGrant(workspace),decide=check("decide");decide.disabled=true;
-  write.type=interrupt.type="checkbox";interrupt.disabled=true;
-  write.id="write";interrupt.id="canInterrupt";
-  write.onchange=()=>{decide.disabled=interrupt.disabled=!write.checked;if(!write.checked)decide.checked=interrupt.checked=false;};
-  const ttl=el("select");ttl.append(new Option("15 分钟","900"),new Option("1 小时","3600",true,true),new Option("8 小时","28800"),new Option("24 小时","86400"),new Option("直到手动撤销","persistent"));
-  const warning=el("p","持续授权会在服务重启后保留，丢失手机请立即在「已配对设备」撤销。","problem");
-  warning.hidden=true;ttl.id="duration";ttl.onchange=()=>warning.hidden=ttl.value!=="persistent";
-  function item(name,field){const l=el("label",name,"row");l.append(field);return l;}
-  const workspaceOnly=!q.session;
-  const scope=el("select");scope.id="pairScope";
-  for(const path of knownProjects(catalog,q.project))scope.add(new Option("项目 · "+path,path));
-  scope.add(new Option("整台电脑 · 所有项目与历史","*"));
-  if(q.machine)scope.value="*";
-  const choose=field("授权范围",scope);choose.hidden=!workspace.checked;
-  workspace.addEventListener("change",()=>choose.hidden=!workspace.checked);
-  const form=el("fieldset",null,"dialogFields");
-  const confirm=button("确认连接","primary wide",async()=>{
-    if(ticket!==q||!inDialog(form))return;
-    if(workspaceOnly&&!workspace.checked)throw Error("BAD_GRANT");
-    const machine=workspace.checked&&scope.value==="*";
-    const project=workspace.checked&&!machine?scope.value:undefined;
-    q.confirming=form.disabled=true;
-    let grant;
-    try{
-      grant=await rpc("pair_confirm",{machine,project,token:q.token,session:q.session,peer,workspace:workspace.checked,files:files.checked,decide:decide.checked,write:write.checked,interrupt:interrupt.checked,persistent:ttl.value==="persistent",seconds:ttl.value==="persistent"?3600:Number(ttl.value)});
-    }catch(e){
-      if(ticket!==q||!inDialog(form))return;
-      if(!pairInterrupted(e)&&e.message!=="CLAIMED")throw e;
-      // Only read back this ticket. An existing grant for the same device
-      // could predate this request and is not evidence of its success.
-      const receipt=await rpc("pair_check",{token:q.token}).catch(()=>null);
-      if(ticket!==q||!inDialog(form))return;
-      if(receipt?.approved&&receipt.peer===peer)grant=receipt;
-      else if(receipt?.peer===peer&&receipt.code===code)
-        throw Error("电脑仍在等待确认，请核对数字和权限后再次确认。");
-      else if(receipt?.withdrawn)throw Error("手机已取消此次配对。");
-      else return checkPairedDevice(peer);
-    }finally{q.confirming=form.disabled=false;}
-    if(ticket!==q||!inDialog(form))return;
-    ticket=null;
-    if(grant?.relay_synced===false){modal("电脑已授权，中继待同步",el("p","若手机不能直连，请在「已配对设备」中撤销后重新扫码。"),button("查看设备","quiet wide",devices));return;}
-    modal("手机已连接",el("p",workspace.checked?(machine?"已授权整台电脑。":"已授权项目 · "+project):"此设备只能访问 "+q.label+"。你可以在「已配对设备」随时撤销。"),button("完成","primary wide",dismiss));
-  });
-  if(workspaceOnly&&!q.machine){
-    confirm.disabled=true;
-    workspace.addEventListener("change",()=>confirm.disabled=!workspace.checked);
-  }
-  form.append(el("p","核对手机上的六位数字。仅当两端一致时确认。"),
-    el("div",code,"digits"),el("p",q.label),
-    item("允许发送消息",write),item("允许停止或改方向",interrupt),...(q.machine?[]:[item(workspaceOnly?"授权项目或整台电脑（必选）":"扩大到项目或整台电脑",workspace)]),choose,item("允许浏览授权项目文件",files),item("允许审批和回答问题",decide),item("授权时长",ttl),warning,
-    el("p","默认只读。项目及整机授权包含范围内的历史与原始工具记录。允许发送后可调用电脑工具，工具可访问范围取决于引擎沙箱。"),
-    confirm);
-  q.connection=el("p");
-  q.connection.setAttribute("role","status");
-  modal("确认是你的手机",form,q.connection);
-}
-$("pair").onclick=()=>startPairing(false);
-async function startPairing(machine){
-  const session=!machine&&current&&!["offline","history"].includes(current.state)?current.session:undefined;
-  const project=current?.project||railFilter.project||catalog?.project;
-  const label=machine?"整台电脑 · 所有项目与历史":session?"当前任务 · "+taskTitle(current):"扫码后在电脑上选择授权范围";
-  const loading=el("p","正在生成一次性二维码…");
-  modal("配对手机",loading);
-  let q;
-  try{
-    q={...await rpc("pair_start",session?{session}:{workspace:true}),session,label,project,machine};
-    if(!loading.isConnected||!$("modal").open){rpc("pair_cancel",{token:q.token}).catch(()=>{});return;}
-    ticket=q;
-    const canvas=el("canvas"),n=q.size+8;
-    canvas.width=canvas.height=n*5;
-    const ctx=canvas.getContext("2d");ctx.fillStyle="#fff";ctx.fillRect(0,0,n*5,n*5);ctx.fillStyle="#151a31";
-    for(let i=0;i<q.bits.length;i++)if(q.bits[i]==="1")ctx.fillRect((i%q.size+4)*5,(Math.floor(i/q.size)+4)*5,5,5);
-    const info=el("p",null,"center");
-    const copy=button("复制配对信息","quiet wide",async()=>{await copyText(json(q.ticket),copy.parentElement);copy.textContent="已复制，请勿转发";});
-    canvas.style.width="min(100%,"+n*Math.max(3,Math.floor(334/n))+"px)";
-    modal("配对手机",el("p",label+" · "+(q.ticket.v===3?"自建中继 · P2P 优先":about.network==="auto"?"P2P 优先 · 失败时由自有服务器转发":about.network==="p2p"?"仅 P2P 直连 · 需要新版手机端":about.network==="forward"?"自有服务器转发 · 可跨网络":q.ticket.relay?"允许公共中继":"直连 · 请连接同一局域网")),
-      canvas,el("p","用手机 Agent Bridge 的「扫码配对」扫描。识别失败时可粘贴下方配对信息。","center"),info,copy);
-    const end=Date.now()+q.ttl*1000;
-    while(ticket===q){
-      if(q.confirming){await delay(800);continue;}
-      const sec=Math.ceil((end-Date.now())/1000);
-      if(sec<=0)throw Error("EXPIRED");
-      if(!q.presented)info.textContent="等待扫码 · "+sec+" 秒后过期";
-      let result;
-      try{result=await rpc("pair_check",{token:q.token});}
-      catch(e){
-        if(ticket!==q)return;
-        if(q.confirming)continue;
-        if(!pairInterrupted(e))throw e;
-        (q.connection||info).textContent="连接中断，正在重新查询配对状态…";
-        await delay(1200);
-        continue;
-      }
-      if(ticket!==q)return;
-      if(q.confirming)continue;
-      if(q.connection)q.connection.textContent="";
-      if(result.approved)return checkPairedDevice(result.peer);
-      if(result.withdrawn)throw Error("手机已取消此次配对。");
-      if(result.peer&&!q.presented){
-        q.presented=true;
-        confirmDevice(q,result.peer,result.code);
-      }
-      await delay(800);
-    }
-  }catch(e){
-    if(q?ticket!==q:!inDialog(loading))return;
-    dismiss();
-    modal("配对手机",el("p",failure(e),"problem"),button("重新生成","border wide",()=>startPairing(machine)));
-  }
-}
 // Neither a device change nor a workspace replacement may inherit the
 // previous binding's drafts, prompts or unconfirmed command identities.
 function clearWorkspaceMemory(){
@@ -1631,44 +1482,8 @@ async function readCatalog(){
   applyScope(data,true);subagents();
   return data;
 }
-function check(id, enabled=false){
-  const node=el("input");node.type="checkbox";node.id=id;node.checked=enabled;return node;
-}
 function field(label,control){
   const row=el("label",label,"row");row.append(control);return row;
-}
-function fileGrant(space,enabled=false){
-  const files=check("fileGrant",space.checked&&enabled);
-  files.disabled=!space.checked;
-  space.onchange=()=>{files.disabled=!space.checked;if(!space.checked)files.checked=false;};
-  return files;
-}
-function editScope(r){
-  const files=check("fileGrant",r.workspace&&r.files),decide=check("scopeDecide",r.decide);
-  decide.disabled=!r.write;
-  const sandbox=check("scopeSandbox",r.sandbox);
-  const save=button("保存权限","primary wide",async()=>{
-    files.disabled=decide.disabled=sandbox.disabled=true;
-    try{
-      await rpc("scope",{peer:r.peer,workspace:r.workspace,files:files.checked,decide:decide.checked,sandbox:sandbox.checked});
-      if(inDialog(decide))await devices();
-    }finally{files.disabled=false;decide.disabled=!r.write;changed();}
-  });
-  function changed(){
-    sandbox.disabled=!decide.checked;
-    if(sandbox.disabled)sandbox.checked=false;
-    save.disabled=files.checked===!!r.files&&decide.checked===!!r.decide&&sandbox.checked===!!r.sandbox;
-  }
-  files.onchange=decide.onchange=sandbox.onchange=changed;
-  changed();
-  modal("设备权限",el("p","手机 · "+r.peer.slice(0,8)),
-    el("p",r.machine?"整台电脑":r.project||(!r.workspace?"仅此任务":"旧版工作区")),...(r.workspace?[field("允许浏览项目文件",files)]:[]),
-    el("p","修改项目或任务范围需要重新配对。"),
-    field("允许审批和回答问题",decide),el("p",r.write?"仅能处理授权范围内仍在等待的请求。":"只读设备无法审批。重新配对可授予写权限。"),
-    ...(r.machine&&r.write?[field("允许切换 Codex 沙箱",sandbox),
-      el("p","包括完全访问，允许不经审批联网、读写任意文件。可能影响电脑上的后续轮次。")]:[]),
-    ...(r.workspace||r.write?[save]:[]));
-  parentPage(devices);
 }
 function efforts(select,options,model,preferred=""){
   const row=options.find(o=>o.id===model),values=row?.efforts||[];
