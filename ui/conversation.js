@@ -23,6 +23,10 @@ async function libraryRange(filter,active,depth,previous=null,rebuild=true){
 function replaceTaskRows(list,nodes){
   const focused=document.activeElement;
   const owned=list.contains(focused),more=owned&&focused.matches(".more");
+  // Removing a focused row may empty the scroll viewport during blur.
+  // Record its visual offset before replacement, never after focus is lost.
+  const pane=owned&&!more?list.closest("#sessionPane,#dialogBody,#agents"):null;
+  const top=pane?focused.getBoundingClientRect().top:0;
   const last=more?[...list.querySelectorAll("[data-session]")].at(-1)?.dataset.session:null;
   list.replaceChildren(...nodes);
   if(!owned)return;
@@ -33,7 +37,9 @@ function replaceTaskRows(list,nodes){
     next?.focus({preventScroll:true});
     next?.scrollIntoView({block:"nearest"});
   }else if(focused.dataset.session){
-    nodes.find(n=>n.dataset.session===focused.dataset.session)?.focus({preventScroll:true});
+    const next=nodes.find(n=>n.dataset.session===focused.dataset.session);
+    next?.focus({preventScroll:true});
+    if(next&&pane)pane.scrollTop+=next.getBoundingClientRect().top-top;
   }
 }
 let childPoll=0,childPage;
@@ -200,6 +206,7 @@ function taskEntry(r){
   taskActivity(b,r);
   b.title=[title,names[r.engine],connectionSource(r),r.project,clockLabel(taskTime(r),true)].filter(Boolean).join(" · ");
   b.dataset.session=r.session;
+  if(b.classList.contains("selected"))b.setAttribute("aria-current","true");
   b.onclick=()=>{if(r.state==="history")return archive(r);if($("modal").open)dismiss();select(r);};
   return b;
 }

@@ -1919,7 +1919,11 @@ function historyPanel(search,filtersState){
     return activeRows.map(historyRow).filter(r=>r.desktop_running&&matches(r));
   }
   const highlight=()=>{
-    for(const b of list.querySelectorAll(".log"))b.classList.toggle("selected",b.dataset.session===current?.session);
+    for(const b of list.querySelectorAll(".log")){
+      const selected=b.dataset.session===current?.session;
+      b.classList.toggle("selected",selected);
+      if(selected)b.setAttribute("aria-current","true");else b.removeAttribute("aria-current");
+    }
   };
   function group(r){
     if(sort.value==="project")return r.project;
