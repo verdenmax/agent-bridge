@@ -115,9 +115,9 @@ const computers=(()=>{
     else if(changed)open();
     else refreshList(origin);
   }
-  function edit(entry){
+  function edit(entry,draft=name(entry)){
     const field=el("input",null,"rename");
-    field.type="text";field.maxLength=32;field.value=name(entry);
+    field.type="text";field.maxLength=32;field.value=draft;
     field.setAttribute("aria-label","电脑名称");field.autocomplete="off";
     const save=button("保存","primary wide",async()=>{
       const value=field.value.trim();
@@ -133,9 +133,10 @@ const computers=(()=>{
     }));
     options.push(button("忘记这台电脑","quiet danger wide",()=>{
       const confirm=button("确认忘记","border danger wide",()=>forget(entry,confirm));
+      const cancel=()=>edit(entry,field.value);
       modal("忘记「"+name(entry)+"」？",el("p","只从本机移除这台电脑。若要撤销授权，请在电脑上打开「已配对设备」。"),
-        confirm,button("取消","quiet wide",()=>edit(entry)));
-      parentPage(()=>edit(entry));
+        confirm,button("取消","quiet wide",cancel));
+      parentPage(cancel);
     }));
     modal("管理电脑",el("p","电脑名称仅在本机显示"),field,save,...options);
     parentPage(manage);

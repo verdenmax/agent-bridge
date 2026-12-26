@@ -127,6 +127,9 @@ class Device:
         await page.locator(".deviceEdit").last.click()
         await page.emulate_media(color_scheme="dark")
         await page.get_by_label("电脑名称").fill("工作电脑")
+        await page.get_by_text("忘记这台电脑",exact=True).click()
+        await page.get_by_text("取消",exact=True).click()
+        await expect(page.get_by_label("电脑名称")).to_have_value("工作电脑")
         await capture(page,"phone-rename-dark")
         # Closing the editor does not cancel an OS save or let it reopen the page.
         self.save_gate=asyncio.Event()

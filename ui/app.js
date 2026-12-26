@@ -1097,6 +1097,7 @@ $("redirect").onclick=()=>{
 async function devices(){
   const loading=el("p","正在读取设备…");
   modal("已配对设备",loading);
+  parentPage(desktopSettings);
   try{
     const list=await rpc("devices");
     if(!inDialog(loading))return;
@@ -1518,18 +1519,28 @@ function editScope(r){
   const files=check("fileGrant",r.workspace&&r.files),decide=check("scopeDecide",r.decide);
   decide.disabled=!r.write;
   const sandbox=check("scopeSandbox",r.sandbox);
-  decide.onchange=()=>{sandbox.disabled=!decide.checked;if(sandbox.disabled)sandbox.checked=false;};
-  decide.onchange();
+  const save=button("保存权限","primary wide",async()=>{
+    files.disabled=decide.disabled=sandbox.disabled=true;
+    try{
+      await rpc("scope",{peer:r.peer,workspace:r.workspace,files:files.checked,decide:decide.checked,sandbox:sandbox.checked});
+      if(inDialog(decide))await devices();
+    }finally{files.disabled=false;decide.disabled=!r.write;changed();}
+  });
+  function changed(){
+    sandbox.disabled=!decide.checked;
+    if(sandbox.disabled)sandbox.checked=false;
+    save.disabled=files.checked===!!r.files&&decide.checked===!!r.decide&&sandbox.checked===!!r.sandbox;
+  }
+  files.onchange=decide.onchange=sandbox.onchange=changed;
+  changed();
   modal("设备权限",el("p","手机 · "+r.peer.slice(0,8)),
     el("p",r.machine?"整台电脑":r.project||(!r.workspace?"仅此任务":"旧版工作区")),...(r.workspace?[field("允许浏览项目文件",files)]:[]),
     el("p","修改项目或任务范围需要重新配对。"),
     field("允许审批和回答问题",decide),el("p",r.write?"仅能处理授权范围内仍在等待的请求。":"只读设备无法审批。重新配对可授予写权限。"),
     ...(r.machine&&r.write?[field("允许切换 Codex 沙箱",sandbox),
       el("p","包括完全访问，允许不经审批联网、读写任意文件。可能影响电脑上的后续轮次。")]:[]),
-    button("保存权限","primary wide",async()=>{
-      await rpc("scope",{peer:r.peer,workspace:r.workspace,files:files.checked,decide:decide.checked,sandbox:sandbox.checked});
-      if(inDialog(decide))await devices();
-    }));
+    ...(r.workspace||r.write?[save]:[]));
+  parentPage(devices);
 }
 function efforts(select,options,model,preferred=""){
   const row=options.find(o=>o.id===model),values=row?.efforts||[];
@@ -1719,7 +1730,18 @@ function needsScope(list){
     list.some(r=>r.actions.includes("stream")&&(r.actions.includes("reviewer")!==catalog.decide||
       r.actions.includes("permission")!==!!catalog.sandbox));
 }
-async function readScope(){
+// The drawer, settings and roster may ask for the same live grant together.
+// Share only the in-flight read, never a cached authorization decision.
+let scopeRequest;
+function readScope(){
+  if(scopeRequest?.client===agentClient&&scopeRequest.generation===cycle)return scopeRequest.promise;
+  const promise=queryScope().finally(()=>{
+    if(scopeRequest?.promise===promise)scopeRequest=null;
+  });
+  scopeRequest={client:agentClient,generation:cycle,promise};
+  return promise;
+}
+async function queryScope(){
   const id=cycle;
   let data;
   try{data=await rpc("catalog",{scope_only:true});}
@@ -1735,7 +1757,7 @@ async function readScope(){
 // a changed scope from a revoked device without retrying the original action.
 async function recheckGrant(){
   const id=cycle,client=agentClient;
-  try{await readScope();}
+  try{await queryScope();}
   catch(e){
     if(id===cycle&&client===agentClient)landing(e.message==="DENIED"?"当前授权已失效，请重新配对。":
       "无法确认当前权限，请稍后从已配对的电脑重新连接。");
