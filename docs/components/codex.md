@@ -8,6 +8,8 @@
 
 写前检查遇到 WebSocket 断开或无效的状态分页时返回 CODEX_PREFLIGHT_FAILED，操作尚未发出。实际用户命令发出后丢失回执仍为 unknown，禁止自动重发。见 [SEND13/codex](../../tests/clients.py)。
 
+0.177.4 结束内联审查后，thread/resume 可能仍报告 active。Bridge 仅在本进程核对过同一会话的 review/start 回执、加入前后 thread/read 均为 idle、activeFlags 明确为空、最新轮次就是该审查根轮次且已完成或中断时允许继续。检查只读最新轮次的元数据。内存最多保留 32 个会话的审查编号，下一次发言确认后移除。未找到回执或仍在等待审批时保留 BUSY。
+
 ## 轮次失败与权限回读
 
 驻留服务的 systemError 表示前一轮出错。已核实身份且版本已准入的线程可以请求新一轮，发送前再次核对当前状态和最新一轮，只允许最新轮次为 failed、completed 或 interrupted 的请求。最新轮次缺失、状态未知或仍在执行时不发新消息。active 只接受符合当前轮次的操作，notLoaded 不进入列表，未知状态保留只读。禁止由失败回执或历史记录推断主机离线。
@@ -45,6 +47,8 @@ Windows 只有在显式选择「由我审批」或「Approve for me」时调用 
 使用 [turn/interrupt](https://developers.openai.com/codex/app-server/) 时传原生 threadId 和 turnId。读历史及重新加入后都必须命中相同活动轮次。原生返回空对象仅表示受理。history 最近一轮的状态应为 interrupted。禁止用结束整个服务代替中断。真实终端用例走 Iroh，发送端断开后在原终端提交尚未发送的草稿。
 
 受管任务先比对 Bridge 的 active_turn，再由本轮 stdio 连接向原生轮次发送一次 turn/interrupt。收到对应的 turn/completed 后按原生状态记录 stop_reason，让 Codex 完成日志收尾。三秒内未能核实结果时只清理该任务的受管子进程，状态为 unknown。后续发言仍须通过原有的日志占用和写入锁检查。
+
+受管内联审查的执行轮次和结束轮次可能不同。中断使用 turn/started 给出的活动轮次，结束匹配 review/start 回执中的 turn.id，并核对 reviewThreadId。受管上下文压缩只在 item/completed 时显示完成一次。
 
 ## 最容易误改的三个位置
 

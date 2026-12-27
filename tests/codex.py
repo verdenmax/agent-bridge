@@ -50,6 +50,7 @@ class MockModel:
         self.efforts = []
         self.media = {}
         self.ask_at = set()
+        self.review_at = set()
         self.approval_once = False
         self.async_at = None
         self.fail_once = False
@@ -86,6 +87,9 @@ class MockModel:
             await asyncio.wait_for(self.release[n].wait(), 20)
 
         text = f"MOCKREPLY{n}"
+        if n in self.review_at:
+            text=json.dumps(dict(findings=[],overall_correctness="patch is correct",
+                                 overall_explanation="Review complete",overall_confidence_score=0.9))
         msg = {
             "id": f"msg_{n}", "type": "message", "role": "assistant", "status": "completed",
             "content": [{"type": "output_text", "text": text, "annotations": []}],
@@ -381,6 +385,7 @@ async def exercise(env, model, project, master, screen, tui):
         assert len(alerts["items"])==1 and "Pick a scope" not in str(alerts)
         pending=await remote("history",key)
         request=pending["pending"][0]["request"]
+        assert (await remote("send",key,"STALEINPUT","--id","during-question"))["detail"]=="BUSY"
         answered=await remote("resolve",key,request,"answer","--answer","Project","--id","shared-answer")
         assert answered["state"]=="submitted",answered
         await wait_for(lambda:b"MOCKREPLY6" in screen)
@@ -590,7 +595,65 @@ async def exercise(env, model, project, master, screen, tui):
         passed("REC01/codex")
         await permission_roundtrip(b,model,peer,remote,[key,new["session"]])
         passed("POL08/codex")
+        await managed_controls(b,model,new["session"])
+        await shared_review(b,model,key)
     passed("ENG01/codex ENG02/codex ENG03/codex CX01 CX02 MOD02 MOD03 SEND01/codex SEND02/codex")
+
+
+async def managed_controls(b,model,key):
+    # Inline review has a different completion ID from its running turn.
+    for interrupt in (True,False):
+        n=len(model.inputs)+1
+        model.review_at.add(n)
+        if interrupt:
+            model.pause(n)
+        op=("control",key,"review","--id",f"review-{n}")
+        start=await b.call(*op)
+        assert start["state"]=="submitted" and await b.call(*op)==start
+        try:
+            if interrupt:
+                await asyncio.wait_for(model.started[n].wait(),8)
+                stop=await b.call("interrupt",key,start["marker"],"--id","stop-review")
+                assert stop["state"]=="submitted",stop
+            end=await b.until(key,lambda s:not s["active_turn"])
+            assert end["stop_reason"]==("interrupted" if interrupt else "completed"),end["stop_reason"]
+            assert len(model.inputs)==n
+        finally:
+            if interrupt:
+                model.release[n].set()
+    assert (await b.call("control",key,"compact","--id","compact"))["state"]=="submitted"
+    end=await b.until(key,lambda s:not s["active_turn"])
+    assert end["stop_reason"]=="completed"
+    assert sum(e.get("text")=="已压缩上下文" for e in end["events"])==1
+
+
+async def shared_review(b,model,key):
+    # 0.177.4 can keep resume active even after the review has finished.
+    for interrupt in (False,True):
+        n=len(model.inputs)+1
+        model.review_at.add(n)
+        model.pause(n)
+        try:
+            op=("control",key,"review","--id",f"shared-review-{n}")
+            receipt=await b.call(*op)
+            assert receipt["state"]=="accepted" and await b.call(*op)==receipt
+            await asyncio.wait_for(model.started[n].wait(),8)
+            running=await b.until(key,lambda s:s["active_turn"])
+            blocked=await b.call("send",key,"STALEINPUT","--id",f"during-review-{n}")
+            assert blocked["detail"]=="BUSY" and len(model.inputs)==n
+            if interrupt:
+                stop=await b.call("interrupt",key,running["active_turn"],"--id","stop-shared-review")
+                assert stop["state"]=="accepted",stop
+                await b.until(key,lambda s:not s["active_turn"])
+        finally:
+            model.release[n].set()
+        end=await b.until(key,lambda s:not s["active_turn"])
+        assert end["last_turn"]["status"]==("interrupted" if interrupt else "completed")
+        op=("send",key,"FROMQUEUE","--id",f"after-review-{n}")
+        sent=await b.call(*op)
+        assert sent["state"]=="accepted" and await b.call(*op)==sent,sent
+        await b.until(key,lambda s:not s["active_turn"] and f"MOCKREPLY{n+1}" in str(s))
+        assert len(model.inputs)==n+1 and model.inputs[-1][-1]=="FROMQUEUE"
 
 
 async def recover_turn(b,model,key,remote):
