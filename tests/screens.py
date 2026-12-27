@@ -682,10 +682,30 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(pc.locator("#send")).to_be_enabled()
             assert not await b.call("list")
         await disconnect(False)
-        history=await pc.locator("#recent .log.selected").get_attribute("data-session")
-        await b.call("create","--resume",history,"--id","disconnect-again")
+        # The binding hides the log before create returns. Switching tasks
+        # cancels dispatch, but the original text must follow the new binding.
+        bound,release_binding=asyncio.Event(),asyncio.Event()
+        resumed_ops=[]
+        async def delay_binding(route):
+            req=route.request.post_data_json
+            if req["op"]=="send":resumed_ops.append(req["id"])
+            if req["op"]!="create":return await route.continue_()
+            reply=await route.fetch()
+            bound.set()
+            await release_binding.wait()
+            await route.fulfill(response=reply)
+        await pc.route("**/rpc",delay_binding)
+        try:
+            await pc.locator("#send").click()
+            await asyncio.wait_for(bound.wait(),10)
+            await links.filter(has_text="Start 1").click()
+        finally:
+            release_binding.set()
+        await pc.wait_for_function("()=>!busy.size")
         await pc.evaluate("refresh()")
         await disconnect(True)
+        await pc.unroute("**/rpc",delay_binding)
+        assert not resumed_ops
         # A failed startup is final for this request, with the original draft intact.
         (b.project/"startup").write_text("missing")
         events=[]

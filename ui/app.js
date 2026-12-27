@@ -1179,7 +1179,7 @@ function syncOutgoing(events){
   const text=draft.local?draft.text:draft.caption;
   showOutgoing(text,r.check?"待核对":r.accepted?"已提交，正在同步…":r.message,draft.local);
 }
-function finishOutgoing(r,queried=false){
+function finishOutgoing(r,late=false){
   const draft=r.outgoing;
   if(!draft||r.generation!==cycle)return;
   const here=attempts.get(current?.session)===r;
@@ -1187,14 +1187,14 @@ function finishOutgoing(r,queried=false){
     // A failed resume or upload never dispatched the text. A later draft wins.
     delete r.outgoing;
     // On an immediate rejection the file and options still belong to this
-    // message. After a status lookup they can belong to an entirely new one.
-    const editing=queried?editingDraft():$("text").value;
+    // message. After switching views or checking status they can belong to a new one.
+    const editing=late?editingDraft():$("text").value;
     if(here&&!editing){
       $("text").value=draft.text;resize();
-    }else if(!here&&attempts.get(draft.session)===r&&!drafts.get(draft.session))drafts.set(draft.session,draft.text);
+    }else if(!here&&attempts.get(r.session)===r&&!drafts.get(r.session))drafts.set(r.session,draft.text);
     else if(draft.text){
       // A late status result can belong to a receipt that is no longer shown.
-      const latest=attempts.get(draft.session)||r;
+      const latest=attempts.get(r.session)||r;
       latest.unsent=[...(latest.unsentViewed?[]:latest.unsent||[]),draft.text];
       latest.unsentViewed=false;
     }
@@ -1274,7 +1274,7 @@ async function submit(op){
   busy.add(session);setAttempt(session,r);
   if(op!=="interrupt"){
     const caption=files.length?"["+files.length+" 个附件] "+text:text;
-    r.outgoing={text,caption,files:files.length,local:files,session};
+    r.outgoing={text,caption,files:files.length,local:files};
     r.outgoing.before=new Set(echoKeys(snapshot.events,r.outgoing));
     drafts.delete(session);$("text").value="";$("attachments").hidden=true;
     syncOutgoing();resize();end();
@@ -1291,14 +1291,20 @@ async function submit(op){
       if(args.permission||args.reviewer)$("reviewer").value="";
       if(args.model===$("model").value){$("model").value="";efforts($("effort"),modelOptions,"");}
     }
-    finishOutgoing(r);controls();
+    finishOutgoing(r,guard!==version);controls();
   }
   let linked=null;
   if(source.state==="history"){
     r.message="正在确认原会话…";syncOutgoing();
     try{
       const row=await command("create",{resume:source.session},pending=>Object.assign(r,pending));
-      if(!row)return;
+      if(!row||r.generation!==cycle)return;
+      // The binding can replace the log in the rail before its reply arrives.
+      // Associate the draft with that binding even when dispatch was cancelled.
+      if(row.session&&row.actions){
+        r.session=row.session;
+        if(!attempts.has(r.session))attempts.set(r.session,r);
+      }
       if(guard!==version){r.message="已切换会话，消息未发送";return;}
       if(!row.session||!row.actions)throw Error(row.detail==="NO_HISTORY"?"找不到原会话，请刷新列表":row.detail||"STALE_BINDING");
       if(!row.actions.some(a=>a==="send"||a==="send_peer"))throw Error(row.readonly_reason||(row.state==="active"?"BUSY":"READ_ONLY"));
@@ -1306,7 +1312,7 @@ async function submit(op){
       if(files.length&&!row.actions.includes("upload"))throw Error("BAD_ATTACHMENT");
       if(args.model&&!row.actions.includes("send_with_model"))throw Error("BAD_MODEL");
       if((args.reviewer&&!row.actions.includes("reviewer"))||(args.permission&&!row.actions.includes("permission")))throw Error("DENIED");
-      session=args.session=r.session=row.session;linked=row;
+      session=args.session=row.session;linked=row;
       busy.add(session);setAttempt(session,r);
     }catch(e){
       if(version===guard){
