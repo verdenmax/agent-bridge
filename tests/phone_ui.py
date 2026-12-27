@@ -18,6 +18,7 @@ class Device:
         self.unsupported = set()
         self.speech_error = None
         self.fail_download = False
+        self.download_gate = None
         self.save_gate = None
         self.lost_send = None
 
@@ -63,6 +64,8 @@ class Device:
             self.steps.append((action,req["tag"]))
             if action=="downloadUpdate" and self.fail_download:
                 return {"ok":False,"error":"SIGNATURE"}
+            if action=="downloadUpdate" and self.download_gate:
+                await asyncio.wait_for(self.download_gate.wait(),10)
             value = True
         elif action in ("microphoneSettings","recognitionSettings"):
             self.steps.append(action)
@@ -150,8 +153,15 @@ class Device:
         await expect(page.locator("#dialogBody")).to_contain_text("签名")
         assert not await page.get_by_text("确认安装",exact=True).count()
         self.fail_download = False
-        await download.dblclick()
-        assert self.steps[-1][0]=="downloadUpdate"
+        self.download_gate = asyncio.Event()
+        try:
+            await download.dblclick()
+            await page.locator("#close").click()
+            await page.locator("#welcomeSettings").click()
+            await expect(page.locator("#dialogBody")).to_contain_text("正在下载并校验")
+            assert [action for action,_ in self.steps]==["checkAsset","downloadUpdate","downloadUpdate"]
+        finally:
+            self.download_gate.set()
         await page.get_by_text("确认安装",exact=True).click()
         await expect(page.locator("#dialogBody")).to_contain_text("系统安装")
         assert self.steps[-2:] == [("downloadUpdate","v0.1.0-beta.10"),("installUpdate","v0.1.0-beta.10")]

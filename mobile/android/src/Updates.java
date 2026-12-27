@@ -119,10 +119,16 @@ final class Updates {
         if(!ReleasePolicy.newer(tag,"v"+app.versionName))throw new IllegalArgumentException();
         String root=ReleasePolicy.ROOT+"/download/"+tag+"/", asset=ReleasePolicy.asset(pkg);
         if(op.equals("checkAsset")){
+            String previous=expected,installedCandidate=verified;
             checked=expected=verified=null;
             expected=ReleasePolicy.checksum(text(root+"SHA256SUMS.txt",65536),asset);
-            if(expected!=null)checked=tag;
-            return expected!=null;
+            if(expected==null)return false;
+            checked=tag;
+            if(ReleasePolicy.reusable(tag,expected,installedCandidate,previous,UpdateProvider.file(host,expected).isFile())){
+                verified=tag;
+                return "verified";
+            }
+            return true;
         }
         if(!tag.equals(checked)||expected==null)throw new IllegalArgumentException();
         File apk=UpdateProvider.file(host,expected);

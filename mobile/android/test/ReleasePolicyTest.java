@@ -23,6 +23,10 @@ public final class ReleasePolicyTest {
         check(hash.equals(ReleasePolicy.checksum(sums,prod)));
         check(ReleasePolicy.checksum(sums.replace(prod,prod+".bad"),prod)==null);
         try{ReleasePolicy.checksum(sums+sums,prod);throw new AssertionError();}catch(IllegalArgumentException good){}
+        check(ReleasePolicy.reusable(tag,hash,tag,hash,true));
+        check(!ReleasePolicy.reusable(tag,hash,null,hash,true));
+        check(!ReleasePolicy.reusable(tag,hash,tag,"changed",true));
+        check(!ReleasePolicy.reusable(tag,hash,tag,hash,false));
         String[] keys={"owner"};
         for(int i=0;i<8;i++){
             boolean ok=ReleasePolicy.matches(hash,i==1?"corrupt":hash,2,i==2?2:3,"a",i==3?"b":"a",tag,

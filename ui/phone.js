@@ -364,7 +364,10 @@ const phone=(()=>{
     if(!seen)throw Error("UPDATE_FAILED");
     return latest===installed?null:latest;
   }
+  // The OS update belongs to the application, not to a settings page or computer.
+  let updateDownload;
   async function updates(parent){
+    const pending=updateDownload;
     const info=el("p","正在读取版本…"),status=el("p","仅在你点检查时访问本项目的 GitHub Releases。");
     const actions=el("div");
     const visit=button("查看 GitHub 发布页","quiet wide",()=>native({action:"openLink",url:releases}));
@@ -392,24 +395,37 @@ const phone=(()=>{
           if(!active())return;
           if(!asset){status.textContent=tag+" 暂未提供适合此安装渠道的 APK。";return;}
           status.textContent="发现 "+tag+"，下载后将校验安装包和签名。";
-          const install=button("确认安装","primary wide",async()=>{
-            try{
-              await native({action:"installUpdate",tag});status.textContent="请在系统安装界面确认更新。";
-            }catch(e){status.textContent=failure(e);}
-          },{keepFocus:true});
-          const download=button("下载更新","primary wide",async()=>{
-            const tapped=performance.now();
-            status.textContent="正在下载并校验 "+tag+"…";
-            try{
-              await native({action:"downloadUpdate",tag});
-              if(!active())return;
-              status.textContent=tag+" 已校验。安装会退出当前应用，请先保存草稿。";
-              offer(guardRepeat(install,tapped));
-            }catch(e){status.textContent=failure(e);}
+          if(asset==="verified")return ready(tag);
+          const download=button("下载更新","primary wide",()=>{
+            updateDownload={tag,done:native({action:"downloadUpdate",tag})};
+            return follow(updateDownload);
           },{keepFocus:true});
           offer(download);
         }catch(e){status.textContent=failure(e);}
       },{keepFocus:true});
+      function ready(tag){
+        status.textContent=tag+" 已校验。安装会退出当前应用，请先保存草稿。";
+        const install=button("确认安装","primary wide",async()=>{
+          try{
+            await native({action:"installUpdate",tag});status.textContent="请在系统安装界面确认更新。";
+          }catch(e){status.textContent=failure(e);}
+        },{keepFocus:true});
+        offer(guardRepeat(install));
+      }
+      async function follow(transfer){
+        status.textContent="正在下载并校验 "+transfer.tag+"…";
+        try{
+          await transfer.done;
+          if(active())ready(transfer.tag);
+        }catch(e){
+          if(!active())return;
+          status.textContent=failure(e);
+          if(!actions.childElementCount)offer(retry);
+        }finally{
+          if(updateDownload===transfer)updateDownload=null;
+        }
+      }
+      if(pending)return follow(pending);
       actions.append(retry);retry.click();
     }catch(e){
       if(!active())return;

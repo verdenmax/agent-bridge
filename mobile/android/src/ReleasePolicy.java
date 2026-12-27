@@ -43,6 +43,11 @@ final class ReleasePolicy {
         }
         return found;
     }
+    // An APK on disk is insufficient. The same live updater must have verified
+    // this release, checksum, package, version and signing identity.
+    static boolean reusable(String tag,String checksum,String verifiedTag,String verifiedChecksum,boolean present){
+        return present&&tag.equals(verifiedTag)&&checksum.equals(verifiedChecksum);
+    }
     static boolean matches(String expected,String actual,long installed,long candidate,
                            String currentId,String nextId,String tag,String version,
                            Object[] trusted,Object[] signers){
