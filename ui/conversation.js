@@ -34,9 +34,14 @@ function replaceTaskRows(list,nodes){
   if(more){
     // Only carry keyboard focus forward if it stayed on the load button.
     const entries=nodes.filter(n=>n.dataset.session);
-    // The former last row may have disappeared or jumped to the top.
-    const boundary=entries.findLastIndex(n=>seen.has(key(n)));
-    const next=entries[boundary+1]||list.querySelector(".more")||entries.at(-1);
+    // Follow the largest surviving group, not an isolated row that may
+    // have jumped to either end when another client updated its title.
+    let run=0,longest=0,boundary=0;
+    entries.forEach((row,i)=>{
+      run=seen.has(key(row))?run+1:0;
+      if(run&&run>=longest){longest=run;boundary=i+1;}
+    });
+    const next=entries[boundary]||list.querySelector(".more")||entries.at(-1);
     next?.focus({preventScroll:true});
     next?.scrollIntoView({block:"nearest"});
   }else if(focused.dataset.session){
@@ -738,13 +743,18 @@ function extendResponse(parent,next){
   let old=parent.firstChild;
   while(old&&next.firstChild){
     const part=next.firstChild;
-    if(old.nodeType===Node.TEXT_NODE&&part.nodeType===Node.TEXT_NODE&&part.data.startsWith(old.data)){
-      if(part.length>old.length)appendText(old,part.data.slice(old.length));
+    if(old.nodeType===Node.TEXT_NODE&&part.nodeType===Node.TEXT_NODE){
+      // Closing a Markdown delimiter can shorten the plain-text prefix.
+      // Mutate only its tail so a selection in the unchanged part survives.
+      if(part.data.startsWith(old.data)){
+        if(part.length>old.length)appendText(old,part.data.slice(old.length));
+      }else if(old.data.startsWith(part.data))old.deleteData(part.length,old.length-part.length);
+      else break;
     }else if(!old.isEqualNode(part)){
       if(old.nodeType!==Node.ELEMENT_NODE||old.tagName!==part.tagName||old.className!==part.className)break;
       if(old.matches(".snippet")){
         const pre=old.lastChild,source=part.lastChild.textContent;
-        if(old.firstChild.firstChild.data!==part.firstChild.firstChild.data||!source.startsWith(pre.textContent))break;
+        if(old.firstChild.firstChild.data!==part.firstChild.firstChild.data)break;
         if(source!==pre.textContent){
           extendResponse(pre,part.lastChild);
           old.querySelector("button").textContent="复制";

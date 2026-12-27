@@ -1396,6 +1396,15 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
           grow(prefix+" = 42;\\n~~~","pre");
           if(node.querySelectorAll("tr").length!==3||node.querySelectorAll("pre").length!==1)
             throw Error("missing table row or nested code block");
+          const line=prefix+" = 42;\\n~~~\\n- Keep **bold";
+          const staged=document.createDocumentFragment();
+          renderResponse(staged,line);
+          extendResponse(node,staged);
+          const word=node.querySelector("li").firstChild,next=document.createDocumentFragment();
+          getSelection().setBaseAndExtent(word,0,word,4);
+          renderResponse(next,line+"**");
+          extendResponse(node,next);
+          if(getSelection().toString()!=="Keep"||!node.querySelector("li strong"))throw Error("closing markup");
         }""")
         await pc.locator("#modal .snippet button").click()
         await expect(pc.locator("#modal .snippet button")).to_have_text("已复制")
@@ -2262,14 +2271,15 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(links).to_contain_text("分页任务 62")
         await search.fill("分页任务")
         await expect(links).to_have_count(60)
-        # The last visible row also moves ahead of the next page.
+        # Previously visible rows move in both directions across the boundary.
         task(60,"分页任务 00a")
+        task(59,"分页任务 61a")
         task(0)
         await b.call("create","--resume","log-missing","--id","page-insert")
         await more.press("Enter")
-        expected=sorted(["分页任务 00a"]+[f"分页任务 {i:02d}" for i in range(63) if i!=60])
+        expected=sorted(["分页任务 00a","分页任务 61a"]+[f"分页任务 {i:02d}" for i in range(63) if i not in (59,60)])
         await expect(links.locator("b")).to_have_text(expected)
-        next_row=links.filter(has_text="分页任务 61")
+        next_row=links.filter(has=pc.get_by_text("分页任务 61",exact=True))
         await expect(next_row).to_be_focused()
         await expect(next_row).to_be_in_viewport()
         await pc.evaluate("sidebar.redraw();renderList()")
