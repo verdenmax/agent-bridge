@@ -914,6 +914,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         hold_approval,release_approval=asyncio.Event(),asyncio.Event()
         next_watch,resume_watch=asyncio.Event(),asyncio.Event()
         hold_catalog,hold_scope,release_catalog=asyncio.Event(),asyncio.Event(),asyncio.Event()
+        hold_recheck=asyncio.Event()
         held_upload,release_upload=asyncio.Event(),asyncio.Event()
         held_inbox,release_inbox=asyncio.Event(),asyncio.Event()
         phone_sends=[]
@@ -967,6 +968,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 if not gate.is_set():
                     gate.set()
                     await release_catalog.wait()
+                elif gate is hold_scope and not hold_recheck.is_set():
+                    # A grant edit can invalidate a read before the host's final check.
+                    hold_recheck.set()
+                    await release_catalog.wait()
+                    return {"ok":False,"error":"DENIED"}
             if action=="disconnect": pairing_steps.append(action)
             if op=="pair_claim": claims+=1
             if op=="pair_poll" and result.get("ok") and result["data"]["approved"]:
@@ -1553,6 +1559,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         try:
             await asyncio.wait_for(hold_catalog.wait(),10)
             await asyncio.wait_for(hold_scope.wait(),10)
+            old_recheck=asyncio.create_task(app.evaluate("recheckGrant()"))
+            await asyncio.wait_for(hold_recheck.wait(),10)
             await visibility(app,True)
             await change_scope(False,files=False)
             await visibility(app,False)
@@ -1560,6 +1568,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         finally:
             delay_catalog=False
             release_catalog.set()
+        # A stale failure cannot discard the newer valid connection either.
+        await old_recheck
+        await expect(app.locator("#shell")).to_be_visible()
         assert await old_catalog==[False,False]
         assert await old_scope==[False,False]
         assert await app.evaluate("[catalog.files,catalog.decide]")==[False,False]
