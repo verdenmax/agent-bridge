@@ -118,6 +118,13 @@ pub enum Managed {
     Cli(Task),
 }
 impl Managed {
+    pub fn supports_upload(&self) -> bool {
+        match self {
+            Self::Acp(m) => m.supports_upload(),
+            Self::Cli(_) => true,
+        }
+    }
+
     pub async fn info(&self) -> Info {
         match self {
             Self::Acp(m) => m.info().await,

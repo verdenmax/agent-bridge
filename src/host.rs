@@ -530,6 +530,24 @@ impl Host {
         if let Some(key) = op.target() {
             ensure!(self.in_scope(&a, key), "DENIED");
         }
+        // Check the negotiated capability before allocating a token. Subsequent
+        // chunks are bound to that session. Shared Codex has no managed handle.
+        if let Op::Upload {
+            session,
+            token: None,
+            ..
+        } = &op
+            && !session.starts_with("codex-")
+        {
+            ensure!(
+                self.managed
+                    .lock()
+                    .await
+                    .get(session)
+                    .is_some_and(Managed::supports_upload),
+                "UNSUPPORTED"
+            );
+        }
         let visible = match &op {
             Op::History { session }
             | Op::Watch { session, .. }

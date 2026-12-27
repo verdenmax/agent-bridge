@@ -16,7 +16,7 @@
 
 受管 ACP 兼容 1.5.30、1.6.2 和 1.6.3。三个引擎共用有长度上限的逐行 JSON 读取器，容许空白行、CRLF 和 UTF-8 BOM。ACP 每条上限 8 MiB，其他两个引擎为 16 MiB。初始化阶段最多等 8 秒，失败时尚未请求新建或恢复会话。发送 session/new 后断线则保留待核对回执。
 
-受管会话仅在代理声明 promptCapabilities.image 时提供[上传](files.md)。图片和文本按输入顺序发送，纯图片不追加空白文本块。[ACP 夹具](../../tests/acp_stub.py)校验传入块，REC01/antigravity 还核对恢复后再次发图的消息回显。该检查不涉及云端图像识别。
+受管会话仅在代理声明 `promptCapabilities.image` 时提供[上传](files.md)。未声明或为 false 时，首片即返回 `UNSUPPORTED`，不分配临时引用。后续分片无需逐片查询引擎，发送前再核对一次。图片和文本按输入顺序发送，纯图片不追加空白文本块。[ACP 夹具](../../tests/acp_stub.py)校验传入块，REC01/antigravity 还核对恢复后再次发图的消息回显。该检查不涉及云端图像识别。
 
 本机通过 new 创建一个 agy acp 子进程。也可显式指定已停止的原生会话 ID，请求恢复。恢复得到新运行绑定，旧授权不能自动转移。恢复后的历史初始标记 partial。当前无法直接加入用户另一个正在运行的 agy TUI。
 

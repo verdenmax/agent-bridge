@@ -242,6 +242,10 @@ pub struct Managed {
     view: Arc<Mutex<View>>,
 }
 impl Managed {
+    pub fn supports_upload(&self) -> bool {
+        self.images
+    }
+
     pub fn same_session(&self, other: &Self) -> bool {
         self.occupies(&other.native)
     }
@@ -362,7 +366,7 @@ impl Managed {
             "active"
         } else {
             ops.push("send");
-            if self.images {
+            if self.supports_upload() {
                 ops.push("upload")
             }
             if !v.models.is_empty() {
@@ -415,7 +419,10 @@ impl Managed {
                 Ok(json!({"models":v.models,"current":v.current,"scope":"session"}))
             }
             Op::Send { .. } | Op::Cancel { .. } | Op::Interrupt { .. } => {
-                ensure!(op.attachments().is_empty() || self.images, "UNSUPPORTED");
+                ensure!(
+                    op.attachments().is_empty() || self.supports_upload(),
+                    "UNSUPPORTED"
+                );
                 let (tx, rx) = oneshot::channel();
                 self.tx
                     .try_send((op.clone(), marker.into(), tx))

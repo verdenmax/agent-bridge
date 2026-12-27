@@ -40,8 +40,11 @@ for line in sys.stdin:
         caps = {"resume":{}}
         if not Path("no-fork").exists():
             caps["fork"] = {}
+        capabilities=dict(sessionCapabilities=caps)
+        if mode!="images-absent":
+            capabilities["promptCapabilities"]=dict(image=mode!="images-off")
         output(id=key,result=dict(protocolVersion=1,agentInfo=dict(name="fixture", version=version),
-                                agentCapabilities=dict(sessionCapabilities=caps,promptCapabilities=dict(image=True))))
+                                agentCapabilities=capabilities))
     elif method in ("session/new", "session/resume", "session/fork"):
         assert p["cwd"] == os.getcwd() and not p["mcpServers"]
         if mode=="lost-receipt":

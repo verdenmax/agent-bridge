@@ -130,12 +130,6 @@ impl Uploads {
         else {
             bail!("UNSUPPORTED")
         };
-        ensure!(
-            session.starts_with("codex-")
-                || session.starts_with("task-")
-                || session.starts_with("agy-"),
-            "UNSUPPORTED"
-        );
         ensure!(attachment_name(name), "BAD_ATTACHMENT");
         let chunk = STANDARD.decode(data).context("BAD_ATTACHMENT")?;
         ensure!(

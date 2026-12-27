@@ -480,6 +480,14 @@ async def main(root):
             v=await b.until(unconfirmed,lambda s:s["offline"]==(reason=="AGY_MODEL_UNCONFIRMED"))
             assert v["current_model"]==(None if v["offline"] else "a") and not v["events"]
             await b.call("close",unconfirmed)
+        for case in ("images-absent","images-off"):
+            start.write_text(case)
+            text_only=(await b.call("new"))["session"]
+            row,=await b.call("list")
+            assert "send" in row["actions"] and "upload" not in row["actions"]
+            await b.call("upload",text_only,"image.png","iVBORw0KGgo=",error="UNSUPPORTED")
+            assert not (await b.call("history",text_only))["events"]
+            await b.call("close",text_only)
         start.write_text("1.5.30")
         p=await b.call("probe")
         assert p["protocol"]==1 and p["resume"]
