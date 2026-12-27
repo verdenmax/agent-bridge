@@ -137,6 +137,19 @@
     decisions([{request:"restricted",kind:"approval",title:"Check command",decisions:["cancel"]}]);
     if(box.querySelectorAll("button").length!==1||!box.textContent.includes("取消本轮"))
       throw Error("unavailable command decision");
+    // A file approval and its tool row can arrive on different reads.
+    const change={request:"file",kind:"approval",title:"修改文件",item:"current-change"};
+    snapshot={...snapshot,events:[{kind:"tool",id:"earlier-change",name:"earlier"}]};
+    decisions([change]);
+    const approve=box.querySelector(".primary");
+    if(box.textContent.includes("earlier"))throw Error("unrelated tool in approval");
+    snapshot.events=[{kind:"tool",id:change.item,name:"fileChange",status:"running"}];
+    decisions([change]);
+    if(!box.textContent.includes("fileChange")||box.querySelector(".primary")!==approve)
+      throw Error("late approval detail");
+    snapshot.events=[];
+    decisions([change]);
+    if(box.textContent.includes("fileChange"))throw Error("stale approval detail");
     decisions([]);
     if(!box.hidden||box.children.length)throw Error("stale decision");
     decisions([],null,"approval");

@@ -604,11 +604,29 @@ function syncReply(r){
   for(const field of card.querySelectorAll("button.choice,input,.row button"))field.disabled=!editable;
   showReceipt(card.querySelector(".replyStatus"),r);
 }
+// A request may precede its tool event. Refresh only that part of the card
+// so a new snapshot never replaces the answer or the focused approval button.
+const approvalTools=new WeakMap();
+function syncApprovalTools(panel,items){
+  for(const q of items){
+    if(!q.item)continue;
+    const card=[...panel.children].find(node=>node.dataset.request===q.request);
+    if(!card)continue;
+    const tool=snapshot?.events?.find(e=>e.kind==="tool"&&e.id===q.item);
+    const prior=approvalTools.get(card),key=json(tool);
+    if(prior?.key===key)continue;
+    if(!tool){prior?.node.remove();approvalTools.delete(card);continue;}
+    const node=toolCard(tool,prior?.node.open??true);
+    if(prior)prior.node.replaceWith(node);
+    else card.querySelector("fieldset").before(node);
+    approvalTools.set(card,{key,node});
+  }
+}
 function decisions(items,followup,waiting,replies){
   const notice=!items.length&&waiting&&({question:"回答问题",approval:"审批",both:"审批和回答问题"})[waiting];
   const subscribe=notice&&has("observe");
   const panel=$("decisions"),key=json([current?.session,items.map(q=>q.request),followup?.id,notice,subscribe]);
-  if(key===decisionKey)return;
+  if(key===decisionKey)return syncApprovalTools(panel,items);
   const existing=new Map(Array.from(panel.children,node=>[node.dataset.request,node]));
   const rows=[];
   decisionKey=key;panel.hidden=!items.length&&!followup&&!notice;
@@ -634,10 +652,8 @@ function decisions(items,followup,waiting,replies){
     }else{
       if(q.reason)body.append(el("p",q.reason));
       const details=Object.fromEntries(Object.entries(q).filter(([key,val])=>
-        !["request","kind","title","reason","questions","decisions"].includes(key)&&val!=null));
+        !["request","kind","title","reason","questions","decisions","item"].includes(key)&&val!=null));
       if(Object.keys(details).length)body.append(el("pre",JSON.stringify(details,null,2)));
-      const related=q.item?snapshot?.events.find(e=>e.kind==="tool"&&e.id===q.item):null;
-      if(related)body.append(toolCard(related,true));
     }
     const alert=el("div","","problem replyStatus");
     const reply=decision=>{
@@ -662,6 +678,7 @@ function decisions(items,followup,waiting,replies){
     body.append(bar,alert);rows.push(body);
   }
   updateRows(panel,rows);
+  syncApprovalTools(panel,items);
   for(const r of unconfirmed)if(r.request)syncReply(r);
 }
 
