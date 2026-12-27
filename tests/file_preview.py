@@ -131,6 +131,7 @@ async def preview_contract(pc,app,device,capture):
           pasteMessage({currentTarget:$("text"),clipboardData,preventDefault(){}});
         }""")
         await expect(popup).to_contain_text("未添加到消息")
-        await expect(popup.locator(".previewNote")).to_contain_text("下载")
-        await expect(popup.locator(".primary")).to_be_enabled()
+        save="保存到设备" if page is app else "下载"
+        await expect(popup.locator(".previewNote")).to_contain_text(save)
+        await expect(popup.get_by_role("button",name=save,exact=True)).to_be_enabled()
         await close.click()

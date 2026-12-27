@@ -271,7 +271,7 @@ const messageFiles=(()=>{
     b.title=f.path||f.name;b.setAttribute("aria-label","预览 "+f.name);b.append(mark,label);box.append(b);
     if(!draft){
       const save=button("","fileSave",()=>open(f,true));
-      save.title="下载 "+f.name;save.setAttribute("aria-label",save.title);
+      save.title=filePreview.saveLabel()+" "+f.name;save.setAttribute("aria-label",save.title);
       save.append(icon("download"));box.append(save);
     }
     return box;
@@ -391,7 +391,7 @@ const messageFiles=(()=>{
     img.alt="图片预览";img.draggable=false;
     activeURL=URL.createObjectURL(blob.slice(0,blob.size,mime));
     img.src=activeURL;
-    img.onerror=()=>frame.replaceWith(el("p","无法显示此图片，可以下载原文件。"));
+    img.onerror=()=>frame.replaceWith(el("p","无法显示此图片，点「"+filePreview.saveLabel()+"」保留原件。"));
     let zoom=1,pinch;
     frame.tabIndex=0;frame.setAttribute("role","button");
     const updateLabel=()=>{
@@ -538,7 +538,7 @@ const messageFiles=(()=>{
         body.scrollTop=body.scrollHeight;
         return ()=>{if(live()&&result.textContent===message)result.textContent="";};
       }
-      const action=mobile?"保存到设备":"下载",label=el("span",action);
+      const action=filePreview.saveLabel(),label=el("span",action);
       const progress=text=>{if(label.textContent!==text)label.textContent=text;};
       const exportFile=async()=>{
         result.textContent="";

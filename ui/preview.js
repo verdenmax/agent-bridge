@@ -1,6 +1,7 @@
 "use strict";
 // An opened snapshot owns all UI and workers. Renderers never read paths or call the host.
 const filePreview=(()=>{
+  const saveLabel=()=>mobile?"保存到设备":"下载";
   const scripts=new Map(),retries=new Map();
   function load(name,signal){
     if(!scripts.has(name)){
@@ -198,9 +199,10 @@ const filePreview=(()=>{
     function failure(reason){
       if(!live())return;
       failed=true;dispose();copy();bar.hidden=true;bar.replaceChildren();frame.onkeydown=null;
-      note.textContent=reason?.name==="PasswordException"?"此 PDF 需要密码，请下载后打开。":
-        reason?.message==="UNAVAILABLE"?"PDF 预览资源未能加载，请重新打开文件或下载原件。":
-        "无法预览此 PDF，请下载后用系统应用打开。";
+      const issue=reason?.name==="PasswordException"?"此 PDF 需要密码。":
+        reason?.message==="UNAVAILABLE"?"PDF 预览资源加载失败，可重新打开文件再试。":
+        "无法预览此 PDF。";
+      note.textContent=issue+"点「"+saveLabel()+"」后用系统应用打开。";
       frame.removeAttribute("aria-busy");frame.replaceChildren(note);
     }
     function limit(){
@@ -419,7 +421,7 @@ const filePreview=(()=>{
           copyButton.replaceChildren(icon("copy"));
           clearError=report(!valid()||e.message==="CANCELLED"?"复制已取消。":
             e.message==="BUSY"?"请等待上一次传输完成后再复制。":
-            e.message==="IMAGE_SIZE"?"图片过大，请下载原件。":"复制失败，请检查剪贴板权限或保存原件。");
+            e.message==="IMAGE_SIZE"?"图片过大，点「"+saveLabel()+"」保留原件。":"复制失败，请检查剪贴板权限或保存原件。");
         }
       }finally{
         clearTimeout(progress);
@@ -525,10 +527,10 @@ const filePreview=(()=>{
         if(live())copy("复制图片",()=>raster(img),true);
       },{once:true});
       view.append(frame);
-    }else view.append(el("p","此文件可下载后用系统应用打开。","unavailable"));
+    }else view.append(el("p","点「"+saveLabel()+"」后用系统应用打开此文件。","unavailable"));
     return ()=>{
       controller.abort();reset();tools.replaceChildren();
     };
   }
-  return {mount};
+  return {mount,saveLabel};
 })();
