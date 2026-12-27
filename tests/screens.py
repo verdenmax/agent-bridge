@@ -90,6 +90,11 @@ async def check_live_pages(pc,append):
     assert picked and await pc.evaluate("getSelection().toString()")==picked
     await expect(pc.locator("#previous .messageMore").last).to_be_focused()
     await pc.evaluate("getSelection().removeAllRanges()")
+    # A suspended phone can miss a whole window of updates. The original
+    # reading position and the full sequence must both survive reconciliation.
+    await read_during_append([f"Burst {i}" for i in range(100)])
+    await expect(scroll.locator(".bubble")).to_have_count(320)
+    assert (await scroll.locator(".bubble").all_text_contents())[-100:]==[f"Burst {i}" for i in range(100)]
     size=pc.viewport_size
     for viewport in ({"width":510,"height":480},size):
         await pc.set_viewport_size(viewport)
@@ -98,6 +103,13 @@ async def check_live_pages(pc,append):
     for width,height in [(568,320),(1250,820)]:
         await pc.set_viewport_size({"width":width,"height":height})
         await expect(pc.locator("#messages .bubble").last).to_be_in_viewport()
+    # Reused byte positions alone cannot justify retaining an older transcript.
+    await pc.evaluate("""()=>{
+      const changed=snapshot.events.map(e=>({...e,text:"replacement"}));
+      draw({...snapshot,events:changed});
+      if($("previous").childElementCount||$("earlier").hidden)throw Error("mixed histories");
+      draw(snapshot);
+    }""")
 
 
 async def check_default_save(pc):
@@ -1869,10 +1881,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             "labels=>labels.every(n=>n.clientWidth>0&&n.scrollWidth<=n.clientWidth+1)")
         await pc.set_viewport_size(size)
         async def push_line(text):
+            lines=text if isinstance(text,list) else [text]
             with active_file.open("a") as f:
-                f.write(event("response_item",type="message",role="assistant",content=[{"text":text}]))
+                f.write("".join(event("response_item",type="message",role="assistant",content=[{"text":line}]) for line in lines))
             await pc.evaluate("refreshDesktop()")
-            await expect(pc.locator("#messages .bubble").last).to_have_text(text)
+            await expect(pc.locator("#messages .bubble").last).to_have_text(lines[-1])
         await check_live_pages(pc,push_line)
         await expect(pc.locator("#send")).to_be_disabled()
         await expect(pc.locator("#stop")).to_be_hidden()

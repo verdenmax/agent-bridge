@@ -483,8 +483,8 @@ function readingAnchor(rows){
 }
 // A live message becoming history still belongs to the same conversation.
 // Moving it between containers can clear native text selection and focus.
-function archiveRows(rows){
-  const prior=$("previous"),focused=document.activeElement;
+function archiveRows(rows,prior=$("previous")){
+  const focused=document.activeElement;
   const selection=window.getSelection();
   const {anchorNode,anchorOffset,focusNode,focusOffset}=selection||{};
   const picked=selection&&!selection.isCollapsed&&rows.some(n=>n.contains(anchorNode)||n.contains(focusNode));
@@ -495,6 +495,63 @@ function archiveRows(rows){
   if(picked&&anchorNode.isConnected&&focusNode.isConnected)
     selection.setBaseAndExtent(anchorNode,anchorOffset,focusNode,focusOffset);
 }
+function frozenRows(events,before,container,prior){
+  // Tool actions must carry the cursor for the page containing their record.
+  const rows=events.map(e=>activity(e)?{...e,pageEnd:before}:e);
+  return messageNodes(rows,{},{container,prior});
+}
+// A rewritten log can reuse offsets. Require matching identities and stable
+// text while allowing the last assistant reply and tool output to grow.
+function continuesPage(tail,at,events){
+  for(let i=at;i<tail.length;i++){
+    const old=tail[i],next=events[i-at];
+    if(old.position==null||old.position!==next?.position||old.role!==next.role||old.kind!==next.kind)return false;
+    if(activity(old)){if(old.id!==next.id)return false;continue;}
+    if(old.text!==next.text&&!(i===tail.length-1&&old.role==="assistant"&&next.text?.startsWith(old.text)))return false;
+  }
+  return true;
+}
+// A backgrounded reader may miss more than one live window. Keep the two
+// windows visibly separate until a history read proves they overlap.
+function bridgeGap(before,container){
+  const state=pages,tail=state.tail,prior=state.rows,previous=$("previous");
+  const frozen=el("div",null,"frozenPage"),more=button("正在同步中间记录…","quiet earlier",fill);
+  previous.hidden=false;
+  previous.append(frozen,more);
+  archiveRows([...container.children],frozen);
+  state.rows=null;
+  more.click();
+  async function fill(){
+    try{
+      const page=await rpc("transcript",{session:current.session,before});
+      if(pages!==state||!more.isConnected)return;
+      if(page.before===before)throw Error("BAD_CURSOR");
+      const following=nearEnd(),scroll=$("scroll"),top=more.getBoundingClientRect().top;
+      const below=top<scroll.getBoundingClientRect().top,height=scroll.scrollHeight;
+      const first=page.events[0],at=first?tail.findIndex(e=>e.position===first.position):-1;
+      if(at>=0&&continuesPage(tail,at,page.events)){
+        updateRows(frozen,[...frozenRows(tail.slice(0,at),page.before,frozen,prior),
+          ...frozenRows(page.events,before,frozen,prior)]);
+        more.remove();
+      }else if(page.before!=null&&at<0){
+        // One automatic page per gap. A large burst must not drain a phone's data plan.
+        more.after(...frozenRows(page.events,before,previous));
+        before=page.before;
+        more.textContent="加载中间的消息";
+      }else{
+        // Replacement or truncation: never splice incompatible snapshots.
+        resetPages();draw(snapshot);return;
+      }
+      if(following)end();
+      else if(below)scroll.scrollTop+=scroll.scrollHeight-height;
+      state.top=scroll.scrollTop;
+    }catch(err){
+      if(pages!==state)return;
+      if(mobile&&err.message==="DENIED")await recheckGrant();
+      more.textContent="同步中断，点击重试";
+    }
+  }
+}
 function draw(view){
   const events=view.events.filter(e=>!e.streaming||!liveAssistant);
   const bottom=nearEnd(),container=$("messages");
@@ -503,12 +560,9 @@ function draw(view){
   if(!pages.paging)pages.cursor=view.before;
   else if(pages.tail?.length&&events.length&&events[0].position!=null){
     const at=pages.tail.findIndex(e=>e.position===events[0].position);
-    if(at>0){
-      // Only tools need new closures capturing the frozen page cursor.
-      const rows=pages.tail.slice(0,at).map(e=>activity(e)?{...e,pageEnd:view.before}:e);
-      displaced=messageNodes(rows,{},{container,prior:pages.rows});
-    }
-    else if(at<0){resetPages();pages.cursor=view.before;}
+    if(at<0&&view.before!=null)bridgeGap(view.before,container);
+    else if(at<0||!continuesPage(pages.tail,at,events)){resetPages();pages.cursor=view.before;}
+    else if(at>0)displaced=frozenRows(pages.tail.slice(0,at),view.before,container,pages.rows);
   }
   pages.tail=events;
   const latest=events.findLast(e=>e.followup||e.role==="user"||e.role==="peer");

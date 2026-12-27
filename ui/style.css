@@ -415,7 +415,7 @@ body.mobile{--gutter:clamp(16px,5vw,24px);position:relative;overflow:hidden}
 .mobile #sessionMeta{font-size:11px;text-align:left;text-overflow:ellipsis}
 @media(min-width:761px){
   body:not(.mobile) article,body:not(.mobile) #footer{padding-inline:clamp(22px,3vw,60px)}
-  body:not(.mobile) :is(#messages,#previous,.agentWork div)>.activityLog{margin-left:43px}
+  body:not(.mobile) :is(#messages,#previous,.frozenPage,.agentWork div)>.activityLog{margin-left:43px}
   body:not(.mobile) .msg:not(.me) .copy{max-width:min(calc(100% - 48px),96ch)}
   body:not(.mobile) .me .copy{max-width:min(80%,82ch)}
 }
