@@ -1443,7 +1443,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         finally:
             release_list.set()
             await previous
-            await pc.unroute("**/rpc",late_list)
+            # A periodic refresh may already own the request. Wait for both aborts.
+            await pc.unroute_all(behavior="wait")
         assert await pc.evaluate("online&&!watchError")
         await expect(pc.locator("#text")).to_have_value("ask")
         await pc.locator("#send").click()
