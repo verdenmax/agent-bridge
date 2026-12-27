@@ -658,7 +658,7 @@ function showOutgoing(text,status,local=[]){
   const pane=$("outgoing");
   pane.hidden=!text&&!local.length;
   if(pane.hidden){pane.replaceChildren();delete pane.files;return;}
-  if(pane.files===local||!local.length&&pane.querySelector(".bubble")?.textContent===text){
+  if(pane.files===local||!pane.files?.length&&!local.length&&pane.querySelector(".bubble")?.textContent===text){
     pane.querySelector(".messageFooter span").textContent=status;
   }else{
     pane.files=local;

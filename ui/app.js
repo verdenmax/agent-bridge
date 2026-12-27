@@ -924,13 +924,12 @@ $("attach").onclick=()=>{
   if(projectFiles())items.push(button("浏览项目文件","border wide",()=>browse("",id)));
   sessionModal("添加到对话",...items);
 };
-async function upload(session,file,guard){
+async function upload(session,file,checkDraft){
   let token,offset=0;
   while(offset<file.size){
     const end=Math.min(offset+32768,file.size);
     const bytes=new Uint8Array(await file.slice(offset,end).arrayBuffer());
-    if(guard!==version)throw Error("已切换会话");
-    if(fromProject.has(file)&&!projectFiles())throw Error("DENIED");
+    checkDraft();
     const data=btoa(String.fromCharCode(...bytes));
     const result=await rpc("upload",{session,name:file.name,offset,data,token,finish:end===file.size});
     if(result.offset!==end||!result.token||result.finished!==(end===file.size))throw Error("附件上传未完成");
@@ -1115,16 +1114,30 @@ async function submit(op){
       if(!linked)finish();
     }
   }
-  if(files.length){
+  if(files.length||linked){
+    // Binding and uploading both yield to other clients. A removed project
+    // file or permission must not silently return after the grant is restored.
+    function checkDraft(){
+      if(version!==guard)throw Error("会话已切换");
+      if(!sessionReady())throw Error(online?"会话正在同步":"OFFLINE");
+      if(op!=="send"&&(snapshot.active_turn!==turn||!has(op)))throw Error("STALE_TURN");
+      if(op==="send"&&!linked&&!has("send_peer")&&(snapshot.active_turn||!has("send")))throw Error("BUSY");
+      if(args.model&&!has("send_with_model"))throw Error("BAD_MODEL");
+      const permission=args.permission||args.reviewer;
+      if(permission&&(!has(args.permission?"permission":"reviewer")||$("reviewer").value!==permission))
+        throw Error("审批权限已变更，请重新选择");
+      if(files.length&&!has("upload"))throw Error("BAD_ATTACHMENT");
+      if(files.some(file=>fromProject.has(file)&&(!projectFiles()||!selected.includes(file))))
+        throw Error("项目文件权限已变更，请重新添加附件");
+    }
     try{
-      args.attachments=[];
+      if(files.length)args.attachments=[];
       for(const file of files){
         r.message="正在发送附件 "+(args.attachments.length+1)+" / "+files.length;
         if(version===guard)syncOutgoing();
-        args.attachments.push(await upload(session,file,guard));
+        args.attachments.push(await upload(session,file,checkDraft));
       }
-      if(version!==guard)throw Error("会话已切换，消息未发送");
-      if(!projectFiles()&&files.some(file=>fromProject.has(file)))throw Error("DENIED");
+      checkDraft();
     }catch(e){
       r.message=failure(e)+" · 消息未发送";
       finish();return;
@@ -1509,7 +1522,7 @@ function applyScope(data,full=false,request=++scopeRead){
       clearWorkspaceMemory();
     }
     if(lostFiles){
-      for(const attempt of attempts.values()){
+      for(const attempt of new Set([...attempts.values(),...unconfirmed])){
         const draft=attempt.outgoing;
         if(draft?.local)draft.local=draft.local.filter(file=>!fromProject.has(file));
       }

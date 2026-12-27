@@ -851,6 +851,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         hold_approval,release_approval=asyncio.Event(),asyncio.Event()
         next_watch,resume_watch=asyncio.Event(),asyncio.Event()
         hold_catalog,release_catalog=asyncio.Event(),asyncio.Event()
+        held_upload,release_upload=asyncio.Event(),asyncio.Event()
+        phone_sends=[]
         delay_catalog=False
         async def native(raw):
             nonlocal claims,approved
@@ -878,6 +880,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 store.clear()
                 return {"ok":True}
             op=v.get("body",{}).get("op")
+            if op=="send":phone_sends.append(v["body"]["id"])
             if op in ("pair_claim","pair_withdraw"): pairing_steps.append(op)
             if op=="watch" and release_approval.is_set() and not next_watch.is_set():
                 next_watch.set()
@@ -886,6 +889,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 resetting.set()
                 await release_reset.wait()
             result=await asyncio.to_thread(phone.native,v)
+            if op=="upload" and v["body"]["name"]=="plan.md":
+                held_upload.set()
+                await release_upload.wait()
             if op=="watch" and result.get("ok") and (result["data"].get("snapshot") or {}).get("pending") and not hold_approval.is_set():
                 hold_approval.set()
                 await release_approval.wait()
@@ -1046,6 +1052,29 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await capture(app,"phone")
         assert await app.locator("header").evaluate("h=>h.getBoundingClientRect().top>=12")
         (b.project/"plan.md").write_text("概要\nUI preview safe <script>demo</script>")
+        # Withhold the upload receipt while the project file grant is revoked
+        # and restored. Never send a file that has left the draft.
+        before_upload=len(phone_sends)
+        await app.locator("#attach").click()
+        await app.get_by_text("浏览项目文件",exact=True).click()
+        await app.get_by_text("plan.md",exact=True).click()
+        await app.get_by_text("作为附件添加",exact=True).click()
+        await app.locator("#text").fill("草稿中的项目文件")
+        await app.locator("#send").click()
+        try:
+            await asyncio.wait_for(held_upload.wait(),8)
+            await expect(app.locator("#outgoing .fileCard")).to_have_count(1)
+            await change_scope(True,files=False)
+            await app.evaluate("queryScope()")
+            await expect(app.locator("#outgoing .fileCard,#attachments .chip")).to_have_count(0)
+            await change_scope(True)
+            await app.evaluate("queryScope()")
+        finally:
+            release_upload.set()
+        await app.wait_for_function("()=>!busy.size")
+        assert len(phone_sends)==before_upload
+        await expect(app.locator("#text")).to_have_value("草稿中的项目文件")
+        await app.locator("#text").fill("")
         # Send through the phone bridge, then reopen from the owner's independently
         # projected timeline. Preview and export are the same actions for both sources.
         buf=io.BytesIO()
