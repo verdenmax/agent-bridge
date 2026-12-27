@@ -335,10 +335,17 @@ async def exercise(env, model, project, master, screen, tui):
         assert TARGET in (await b.call("models",key))["models"]
         os.write(master,b"PCAGAIN")
         await asyncio.sleep(.4)
-        op = ("send",key,"FROMPHONE","--id","req-b","--model",TARGET)
-        rows = await asyncio.gather(b.call(*op),b.call(*op))
-        assert all(row["state"] in ("accepted","dispatching") for row in rows), rows
-        await asyncio.wait_for(model.started[3].wait(), 6)
+        op = ("send",key,"FROMPHONE","--id","req-b","--model",TARGET,"--effort","high")
+        # A separate observer cannot rely on the sender's local settings read-back.
+        async with Bridge(env,project,project.parent/"observer") as observer:
+            before=await observer.call("stream",key)
+            assert before["model"]==BASE
+            rows = await asyncio.gather(b.call(*op),b.call(*op))
+            assert all(row["state"] in ("accepted","dispatching") for row in rows), rows
+            await asyncio.wait_for(model.started[3].wait(), 6)
+            changed=await observer.call("stream",key,"--since",before["cursor"])
+            assert changed["model"]==model.models[-1]==TARGET,changed
+            assert changed["effort"]==model.efforts[-1]=="high",changed
         result = await b.call("steer",key,turn,"STALEINPUT","--id","req-c")
         assert result["detail"]=="STALE_TURN",result
         await b.call("send",key,"OTHER","--id","req-b",error="ID_CONFLICT")

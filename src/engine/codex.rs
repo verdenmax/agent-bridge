@@ -69,6 +69,9 @@ struct Client {
 }
 impl Client {
     async fn open(cfg: &Config) -> Result<Self> {
+        Self::connect(cfg, false).await
+    }
+    async fn connect(cfg: &Config, observe_settings: bool) -> Result<Self> {
         let (sock, instance) =
             platform::codex(&cfg.codex.join("app-server-control/app-server-control.sock")).await?;
         let (ws, _) = client_async("ws://localhost/", sock).await?;
@@ -79,12 +82,13 @@ impl Client {
             certified: false,
         };
 
-        let init = c
-            .call(
-                "initialize",
-                json!({"clientInfo":{"name":"agent_bridge","version":env!("CARGO_PKG_VERSION")}}),
-            )
-            .await?;
+        let mut params =
+            json!({"clientInfo":{"name":"agent_bridge","version":env!("CARGO_PKG_VERSION")}});
+        if observe_settings {
+            // Only the observer needs thread/settings/updated from other clients.
+            params["capabilities"] = json!({"experimentalApi":true});
+        }
+        let init = c.call("initialize", params).await?;
         c.certified = init["userAgent"]
             .as_str()
             .unwrap_or("")
@@ -1301,7 +1305,7 @@ impl Observers {
             }
             ensure!(all.len() < 32, "BUSY");
         }
-        let mut c = Client::open(cfg).await?;
+        let mut c = Client::connect(cfg, true).await?;
         ensure!(c.certified, "UNSUPPORTED_VERSION");
         let id = c
             .loaded()
