@@ -1655,9 +1655,9 @@ function applyScope(data,full=false,request=++scopeRead){
     clearPicker();
     if($("modal").classList.contains("taskEditor"))dismiss();
   }
-  // Losing access to project paths must not detach lazy thumbnails from
-  // an otherwise readable conversation. select() resets them on replacement.
-  if(lostFiles)messageFiles.close();
+  // Local drafts and conversation attachments have independent access.
+  // A replaced workspace still clears every preview through select().
+  if(lostFiles)messageFiles.closeProject();
   if(replaced||lostFiles||lostDecide||lostSandbox){
     dismiss();$("dialogBody").replaceChildren();
     if(replaced){
