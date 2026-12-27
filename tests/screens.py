@@ -1148,10 +1148,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await asyncio.wait_for(scanning.wait(),5)
             await app.locator("#paste").click()
             await app.locator("#modal textarea").fill(barcode.text)
-            await app.get_by_text("连接",exact=True).click()
-            await app.locator("#digits").wait_for()
         finally:
             release_scan.set()
+        await app.wait_for_function("()=>!pending.size")
+        assert not pairing_steps
+        await app.get_by_text("连接",exact=True).click()
+        await app.locator("#digits").wait_for()
         await pc.locator(".digits").wait_for()
         await app.get_by_text("取消配对",exact=True).click()
         try:

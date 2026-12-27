@@ -95,7 +95,9 @@ impl Pairing {
                     token,
                     peer,
                     relay_synced: grant["relay_synced"].as_bool(),
-                    expires: now + Duration::from_secs(30),
+                    // Cover the phone's 125 s polling window plus a delayed response.
+                    // The one-use ticket and the grant have independent deadlines.
+                    expires: now + Duration::from_secs(150),
                 },
             );
         }

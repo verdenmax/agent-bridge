@@ -1655,10 +1655,15 @@ async function connect(raw){
         if(seq===pairGeneration)enter();return;
       }
     }
-  }catch(e){if(seq===pairGeneration)await leaveForPairing(failure(e));}
+  }catch(e){
+    if(seq!==pairGeneration)return;
+    const verify=pairingRequest&&e.message==="EXPIRED"?
+      " 若已在电脑上确认，请先核对「已配对设备」，不再使用的授权可在那里撤销。":"";
+    await leaveForPairing(failure(e)+verify);
+  }
 }
 $("scan").onclick=async()=>{
-  const seq=pairGeneration;
+  const seq=++pairGeneration;
   try{
     const value=await native({action:"scan"});
     if(seq===pairGeneration)await connect(value);
@@ -1684,6 +1689,7 @@ async function withdrawPairing(){
 }
 $("paste").onclick=()=>{
   if($("scan").hidden){withdrawPairing();return;}
+  ++pairGeneration; // A late camera result cannot submit over the manual editor.
   const area=el("textarea");area.placeholder="粘贴电脑端复制的配对信息";area.setAttribute("aria-label","配对信息");area.spellcheck=false;area.autocomplete="off";
   modal("手动配对",el("p","仅使用自己电脑生成的内容，配对信息两分钟内有效。"),area,button("连接","primary wide",()=>{const text=area.value.trim();dismiss();connect(text);}));
 };
