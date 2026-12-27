@@ -72,6 +72,30 @@ def decode(q):
     return json.loads(zxingcpp.read_barcode(img.resize((500,500),Image.Resampling.NEAREST)).text)
 
 
+async def observer_pressure(phone, b, key):
+    # Hold ten unchanged cursors across a resume, independent of how many
+    # workers Python selects for user commands on the CI machine.
+    cursor = (await phone.call("alerts"))["cursor"]
+    poll = dict(action="rpc", target=phone.target, body=dict(op="alerts", since=cursor))
+    loop = asyncio.get_running_loop()
+    with ThreadPoolExecutor(max_workers=10) as readers:
+        pending = [loop.run_in_executor(readers, phone.native, poll) for _ in range(10)]
+        try:
+            await asyncio.sleep(.25)
+            sent = await phone.call("send", session=key, id="resume1", text="resume-probe")
+            assert sent["state"] == "submitted"
+            assert (await phone.call("watch", session=key))["snapshot"]
+            assert (await phone.call("alerts"))["cursor"] == cursor
+            assert not any(p.done() for p in pending)
+        finally:
+            await asyncio.to_thread(phone.native, dict(action="disconnect"))
+            replies = await asyncio.gather(*pending)
+    assert all(r.get("error") == "OFFLINE" for r in replies)
+    assert (await phone.call("status", id="resume1"))["state"] == "submitted"
+    await b.until(key, lambda s: not s["active_turn"])
+    assert Path(b.project, "calls").read_text().count("resume-probe ") == 1
+
+
 async def background_dial(phone):
     async def invoke(target, op, **fields):
         req = dict(action="rpc", target=target, body=dict(op=op, **fields))
@@ -223,6 +247,7 @@ async def protocol(b, link):
         await phone.call("history",session=key,error="DENIED")
         await b.call("grant", peer, key, "--write", "--decide")
         await background_dial(phone)
+        await observer_pressure(phone, b, key)
         await b.call("revoke", peer)
         await b.call("close",key)
         await b.call("close",other)
