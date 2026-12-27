@@ -966,7 +966,10 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 .fileMarkdown blockquote{margin:1em 0;padding:0 1em;border-left:3px solid var(--accent);color:var(--muted)}
 .fileMarkdown hr{border:0;border-top:1px solid var(--line);margin:1.4em 0}
 .fileMarkdown small{color:var(--muted)}
-.fileMarkdown :not(pre)>code{font-size:.92em;background:var(--hot);border-radius:5px;padding:2px 5px}
+.fileMarkdown :not(pre)>code{
+  font-size:.92em;background:var(--hot);border-radius:5px;padding:2px 5px;
+  white-space:break-spaces;tab-size:4
+}
 #fileBody .fileMarkdown pre{margin:.75em 0;padding:13px}
 .fileMarkdown>:first-child{margin-top:0}.fileMarkdown>:last-child{margin-bottom:0}
 .fileTable{border:1px solid var(--line);margin:0}
