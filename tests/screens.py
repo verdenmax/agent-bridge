@@ -1698,10 +1698,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         for page in (pc,app):
             assert await page.evaluate("""()=>{
               const row=messageRow({role:"assistant",cwd:"C:/WORK",text:
-                "[`main.rs`](src/main.rs:9:4) [`web.rs`](https://example.com/file) ![](img/p.png) `src/util.rs:3:1`"},
+                "[`main.rs`](src/main.rs:9:4) [`web.rs`](https://example.com/file) ![](img/p.png) `src/util.rs:3:1` `报告.markdown` `数据.tsv` `图.webp`"},
                 {engine:"codex",project:"C:/work"});
               return [...row.querySelectorAll(".fileLink,.fileOpen")].map(b=>b.title);
-            }""")==["src/main.rs · 第 9 行","img/p.png","src/util.rs · 第 3 行"]
+            }""")==["src/main.rs · 第 9 行","img/p.png","src/util.rs · 第 3 行","报告.markdown","数据.tsv","图.webp"]
         print("PASS UI26")
 
         long_name="w"*70+"  文件.md"

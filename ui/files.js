@@ -114,7 +114,7 @@ const messageFiles=(()=>{
   const standalone=String.raw`(?:${absolute}|${relative})\.[\w-]{1,12}(?:${locator.source})?`;
   const paths=new RegExp(String.raw`\b[a-z][\w+.-]*://\S+|(?:^|[\s,，。；：、(（“‘「])(${standalone})(?=$|[\s,，。；：、)）”’」]|\.(?:$|\s))`,"giu");
   const codePath=/^(?:[a-z]:)?[^\n<>:]+\.[a-z][\w-]{0,11}$/i;
-  const basename=/^[\p{L}\p{M}\p{N}\p{So}_+%.-]+\.(md|py|rs|toml|tsx?|jsx?|json|go|java|cpp|c|h|css|html|yaml|yml|sh|txt|csv|pdf|png|jpe?g)$/iu;
+  const basename=/^[\p{L}\p{M}\p{N}\p{So}_+%.-]+\.(md|mdown|markdown|mkd|py|rs|toml|tsx?|jsx?|json|go|java|cpp|c|h|css|html|yaml|yml|sh|txt|[ct]sv|pdf|png|jpe?g|gif|webp)$/iu;
   function inline(node,text,thread,cwd){
     const ref=(raw,kind="reference")=>projectRef(raw,thread,cwd,kind);
     function plain(s){
@@ -325,7 +325,7 @@ const messageFiles=(()=>{
     if(starts(255,216,255))return {mime:"image/jpeg"};
     if(starts(71,73,70,56,55,97)||starts(71,73,70,56,57,97))return {mime:"image/gif"};
     if(starts(82,73,70,70)&&String.fromCharCode(...head.slice(8))==="WEBP")return {mime:"image/webp"};
-    if(!upload&&starts(37,80,68,70,45))return {mime:"application/pdf"};
+    if(starts(37,80,68,70,45))return {mime:"application/pdf"};
     if(blob.size<=(upload?textLimit:MiB)){
       const bytes=await blob.arrayBuffer();
       try{
@@ -354,6 +354,8 @@ const messageFiles=(()=>{
   }
   async function checkUpload(file){
     const kind=await inspect(file,true);
+    // Small uncompressed PDFs can also be valid UTF-8. Never enqueue their object stream as text.
+    if(kind.mime==="application/pdf")throw Error("PDF 仅支持预览，请单独选择 PDF 文件");
     if(!imageType.test(kind.mime)&&kind.text===undefined)
       throw Error("请检查附件「"+file.name+"」。支持 PNG、JPEG、WebP、GIF 和不含 NUL 的 UTF-8 文本（最多 256 KiB）");
   }
@@ -519,9 +521,9 @@ const messageFiles=(()=>{
       body.append(view);
       disposePreview=filePreview.mount({view,blob,text,mime,name:f.name,line:f.line,live,report,
         source:()=>textPreview(text,f.line,detail),picture:()=>picture(blob,mime),
-        sendImage:image=>{
+        sendImage:(image,stillCopying=live)=>{
           if(!image.size||image.size>32*MiB)throw Error("IMAGE_SIZE");
-          return save(image,"preview.png",live,()=>{},"copyImagePart");
+          return save(image,"preview.png",()=>live()&&stillCopying(),()=>{},"copyImagePart");
         }});
       describe();
       if(path===f.name){
@@ -533,6 +535,7 @@ const messageFiles=(()=>{
         lineObserver?.disconnect();
         result.textContent=message;
         body.scrollTop=body.scrollHeight;
+        return ()=>{if(live()&&result.textContent===message)result.textContent="";};
       }
       const action=mobile?"保存到设备":"下载",label=el("span",action);
       const progress=text=>{if(label.textContent!==text)label.textContent=text;};
