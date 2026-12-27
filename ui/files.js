@@ -319,7 +319,7 @@ const messageFiles=(()=>{
     const live=()=>guard===generation&&id===version&&viewer.open;
     const status=el("p","正在读取…","fileInfo"),actions=el("div",null,"fileActions");
     status.setAttribute("role","status");
-    $("fileTitle").textContent=f.name;body.append(status);viewer.showModal();
+    $("fileTitle").textContent=f.name;body.append(status);presentDialog(viewer);
     render().catch(e=>{
       if(!live())return;
       status.textContent=e.message==="DENIED"?"无法读取文件，请检查项目范围和文件权限。":failure(e);

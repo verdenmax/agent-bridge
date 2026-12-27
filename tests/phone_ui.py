@@ -8,6 +8,7 @@ class Device:
     def __init__(self, page):
         self.page = page
         self.voice = {}
+        self.voice_failure = None
         self.steps = []
         self.exports = {}
         self.transfers = {}
@@ -72,9 +73,13 @@ class Device:
         elif action == "dictate":
             if self.speech_error and not req.get("system"):
                 return {"ok":False,"error":self.speech_error}
+            gate=self.voice_failure
             event = self.voice[req["token"]] = asyncio.Event()
             await self.page.evaluate("token=>window.voicePreview(token,'请核对')",req["token"])
             await asyncio.wait_for(event.wait(),12)
+            if gate:
+                await gate.wait()
+                return {"ok":False,"error":"SPEECH_FAILURE"}
             value = "请核对手机端。"
         elif action in ("cancelVoice","finishVoice"):
             self.voice[req["token"]].set()
@@ -391,6 +396,21 @@ class Device:
         await expect(page.locator("#hearing")).to_have_text("请核对")
         await page.locator("#cancelVoice").click()
         self.speech_error = None
+        self.voice_failure=asyncio.Event()
+        try:
+            await page.locator("#mic").click()
+            await expect(page.locator("#hearing")).to_have_text("请核对")
+            await page.locator("#switcher").click()
+            await page.locator("#dialogBody").get_by_text("新建任务",exact=True).click()
+            await page.locator("#prompt").fill("独立任务草稿")
+            assert next(reversed(self.voice.values())).is_set()
+        finally:
+            self.voice_failure.set()
+        await expect(page.locator("#dictation")).to_be_hidden()
+        await expect(page.locator("#prompt")).to_have_value("独立任务草稿")
+        await page.locator("#close").click()
+        await expect(box).to_have_value("请核对手机端。")
+        self.voice_failure=None
         await box.fill("")
 
     async def message_actions(self,capture):

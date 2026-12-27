@@ -117,7 +117,7 @@ function childView(row){
   $("agentTitle").textContent=row.title;
   dialog.style.setProperty("--reader-width",Math.max(280,$("scroll").clientWidth-32)+"px");
   scroll.replaceChildren(more,older,body);
-  dialog.showModal();
+  presentDialog(dialog);
   scroll.onscroll=()=>{
     if(reflowing(scroll,position))return;
     const up=scroll.scrollTop<position.top;

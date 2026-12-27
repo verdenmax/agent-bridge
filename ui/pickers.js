@@ -65,7 +65,7 @@ const pickers=(()=>{
     const box=panel();back=previous;
     box.setAttribute("aria-label",title);
     box.replaceChildren(...items);
-    if(!box.open)box.showModal();
+    if(!box.open)presentDialog(box);
     position();box.scrollTop=0;
     const target=box.querySelector('[aria-checked="true"]')||box.querySelector("button:enabled");
     target?.focus({preventScroll:true});

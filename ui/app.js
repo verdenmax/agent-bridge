@@ -235,6 +235,10 @@ function parentPage(action){
 }
 $("dialogBack").onclick=back;
 function back(){if(modalBack)modalBack();else dismiss();}
+function presentDialog(dialog){
+  if(mobile)phone.coverComposer();
+  dialog.showModal();
+}
 function modal(title,...children) {
   dialogSession=null;
   parentPage(null);
@@ -244,7 +248,7 @@ function modal(title,...children) {
   $("modal").scrollTop=$("dialogBody").scrollTop=0;
   $("dialogTitle").textContent=title;$("dialogError").textContent="";
   $("dialogBody").replaceChildren(...children);
-  if(!$("modal").open)$("modal").showModal();
+  if(!$("modal").open)presentDialog($("modal"));
   else $("dialogTitle").focus({preventScroll:true});
 }
 // Controls which act on the current conversation must expire with that view.
@@ -958,7 +962,7 @@ $("model").onchange=()=>{
 function resize(){
   const box=$("text");box.style.height="auto";box.style.height=Math.min(140,box.scrollHeight)+"px";controls();
 }
-$("text").oninput=()=>{recovered("action");resize();};
+$("text").oninput=()=>{recovered("action");recovered("voice");resize();};
 $("text").onkeydown=e=>{
   if(!mobile&&e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();$("send").click();}
 };

@@ -31,7 +31,16 @@ const phone=(()=>{
     ctx.finishing=true;
     native({action:"finishVoice",token:ctx.token}).catch(()=>{if(dictation===ctx)cancel();});
   }
+  // Never leave a hidden microphone recording behind another editor. Finish
+  // an active capture so recognized words can still reach the original draft.
+  function coverComposer(){
+    if(!dictation||dictation.finishing)return;
+    if(dictation.timer)finish();else cancel();
+  }
   function voiceError(code,ctx,system){
+    if(document.querySelector("dialog[open]")){
+      banner(failure(Error(code)),"voice");return;
+    }
     const items=[el("p",failure(Error(code)))];
     const valid=()=>ctx.id===version&&$("text").value===ctx.draft;
     if(window.BridgeNative&&code!=="APP_UNSUPPORTED"){
@@ -65,7 +74,7 @@ const phone=(()=>{
   }
   async function record(system=false,offline=false){
     if(dictation||!current||$("mic").disabled||$("mic").hidden)return;
-    messageActions.stop();
+    recovered("voice");messageActions.stop();
     const box=$("text");
     const ctx={token:nonce(),id:version,draft:box.value,start:box.selectionStart,end:box.selectionEnd};
     dictation=ctx;
@@ -83,6 +92,7 @@ const phone=(()=>{
       resize();
     }catch(e){
       if(dictation!==ctx)return;
+      stopUI();
       if(e.message==="OFFLINE")native({action:"cancelVoice",token:ctx.token}).catch(()=>{});
       if(e.message!=="CANCELLED")voiceError(e.message==="OFFLINE"?"SPEECH_FAILURE":e.message,ctx,system);
     }finally{
@@ -547,5 +557,5 @@ const phone=(()=>{
     options.append(panel);
     read();
   }
-  return {init,settings,controls:sync,tool,describe,syncApprovalSheet,updates,cancel,recording:()=>!!dictation,nextTag};
+  return {init,settings,controls:sync,tool,describe,syncApprovalSheet,updates,cancel,coverComposer,recording:()=>!!dictation,nextTag};
 })();
