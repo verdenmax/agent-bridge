@@ -42,6 +42,8 @@ Windows 只有在显式选择「由我审批」或「Approve for me」时调用 
 
 使用 [turn/interrupt](https://developers.openai.com/codex/app-server/) 时传原生 threadId 和 turnId。读历史及重新加入后都必须命中相同活动轮次。原生返回空对象仅表示受理。history 最近一轮的状态应为 interrupted。禁止用结束整个服务代替中断。真实终端用例走 Iroh，发送端断开后在原终端提交尚未发送的草稿。
 
+受管任务先比对 Bridge 的 active_turn，再由本轮 stdio 连接向原生轮次发送一次 turn/interrupt。收到对应的 turn/completed 后按原生状态记录 stop_reason，让 Codex 完成日志收尾。三秒内未能核实结果时只清理该任务的受管子进程，状态为 unknown。后续发言仍须通过原有的日志占用和写入锁检查。
+
 ## 最容易误改的三个位置
 
 - 不要把仅存在于 thread/list 的历史线程当成活动目标。更新来源筛选需验证 CLI 与非交互任务都按预期筛选。
