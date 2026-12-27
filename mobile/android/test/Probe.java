@@ -233,7 +233,16 @@ public final class Probe extends Instrumentation {
             result.putString("summary","PASS WebView pairing, two-way messages, revocation");
             finish(Activity.RESULT_OK,result);
         }catch(Throwable e){
-            result.putString("issue",e.toString());
+            // Expose only source locations to CI. Do not print WebView content,
+            // a pairing ticket or an exception containing a native request.
+            result.putString("issue",e.getClass().getSimpleName());
+            for(StackTraceElement frame:e.getStackTrace()){
+                if(Probe.class.getName().equals(frame.getClassName())&&frame.getLineNumber()>0&&
+                   !"until".equals(frame.getMethodName())&&!"js".equals(frame.getMethodName())){
+                    result.putInt("probeLine",frame.getLineNumber());
+                    break;
+                }
+            }
             finish(Activity.RESULT_CANCELED,result);
         }
     }

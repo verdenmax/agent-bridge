@@ -3,6 +3,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 
@@ -86,7 +87,12 @@ async def run_ui(engine, env, directory, state):
                 await adb("reverse", "--no-rebind", "tcp:43017", f"tcp:{port}")
                 try:
                     result = await adb("shell", "am", "instrument", "-w", "app.ownercheck/.Probe")
-                    assert b"PASS WebView" in result, result[:500]
+                    if b"PASS WebView" not in result:
+                        line = re.search(rb"(?m)^INSTRUMENTATION_RESULT: probeLine=(\d{1,5})\s*$", result)
+                        number = line[1].decode() if line else "unknown"
+                        location = "mobile/android/test/Probe.java" + (f",line={number}" if line else "")
+                        print(f"::error file={location}::Android {engine} WebView admission failed at Probe.java {number}")
+                        raise AssertionError("Android instrumentation did not finish")
                     await asyncio.wait_for(done, 5)
                 finally:
                     await adb("reverse", "--remove", "tcp:43017")
