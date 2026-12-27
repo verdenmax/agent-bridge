@@ -671,12 +671,25 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # Reconcile while the system file chooser still owns the next attachment.
         await pc.locator("#receipt").get_by_text("查询状态").click()
         await expect(pc.locator("#receipt")).to_contain_text("上次发送时会话正忙，消息未发送")
-        await (await choose.value).set_files({"name":"next.txt","mimeType":"text/plain","buffer":b"next"})
+        local_draft=b.project/"next.txt"
+        local_draft.write_text("next")
+        await (await choose.value).set_files(str(local_draft))
         await expect(pc.locator("#text")).to_have_value("")
         await expect(pc.locator("#attachments .chip")).to_contain_text("next.txt")
         await pc.locator("#receipt").get_by_text("查看未发送的消息").click()
         await expect(pc.locator("#modal .bubble")).to_have_text("继续原会话")
         await pc.locator("#close").click()
+        # Export the bytes just viewed, even after the original disappears.
+        await pc.get_by_label("预览 next.txt").click()
+        await expect(pc.locator("#fileBody pre")).to_have_text("next")
+        local_draft.unlink()
+        async with pc.expect_download() as ticket:
+            await pc.locator("#fileViewer .primary").click()
+        assert (await (await ticket.value).path()).read_bytes()==b"next"
+        await pc.locator("#fileClose").click()
+        await pc.get_by_label("预览 next.txt").click()
+        await expect(pc.locator("#fileBody")).to_contain_text("无法读取附件「next.txt」，请重新选择")
+        await pc.locator("#fileClose").click()
         await pc.get_by_role("button",name="移除 next.txt").press("Enter")
         await expect(pc.locator("#text")).to_be_focused()
         assert len(sent)==3 and queried[-1]==sent[2]["id"]
@@ -1344,12 +1357,22 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.get_by_text("分页",exact=True)).to_be_focused()
         await app.get_by_text("plan.md",exact=True).click()
         await app.get_by_text("作为附件添加",exact=True).click()
-        await app.evaluate("""addFiles([new File(["保留"],"本机.txt")])""")
+        local_note=b.project/"本机.txt"
+        local_note.write_text("原始内容")
+        await app.locator("#attach").click()
+        async with app.expect_file_chooser() as pick_note:
+            await app.get_by_text("添加图片或文件",exact=True).click()
+        await (await pick_note.value).set_files(str(local_note))
         await app.locator("#text").fill("草稿中的项目文件")
         await app.locator("#send").click()
         try:
             await asyncio.wait_for(held_upload.wait(),8)
             await expect(app.locator("#outgoing .fileCard")).to_have_count(2)
+            # An editor can replace a later input while an earlier file uploads.
+            local_note.write_text("本机已更新")
+            await app.locator("#outgoing").get_by_label("预览 本机.txt").click()
+            await expect(app.locator("#fileBody pre")).to_have_text("原始内容")
+            await app.locator("#fileClose").click()
             await change_scope(True,files=False)
             await app.evaluate("queryScope()")
             await expect(app.locator("#outgoing .fileCard b")).to_have_text(["本机.txt"])
@@ -1396,6 +1419,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             catch(e){return e.message.includes("255")&&selected.length===2;}
         }""")
         assert await app.locator("#attachments").evaluate("tray=>tray.scrollWidth<=tray.clientWidth")
+        await expect(app.locator("#attachments").get_by_text(f"{len(photo)} B",exact=True)).to_be_in_viewport(ratio=1)
         await capture(app,"phone-draft-files")
         await device_ui.keyboard(capture)
         await app.get_by_label("预览 笔记.txt").click()
@@ -1480,15 +1504,20 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         assert device_ui.exports["测"*83+".txt"]==bytes([2])*65537
         # A project on another OS may have a longer name than a message copy.
         # Keep its actual path and do not push an existing draft past 32 KiB.
+        size=app.viewport_size
+        await app.set_viewport_size({"width":390,"height":300})
         await app.evaluate("""()=>{
           const name="测".repeat(100)+".txt";
           $("text").value="字".repeat(10922);resize();
           messageFiles.open({name,path:name,project:current.project,local:new Blob(["note"])});
         }""")
         await expect(app.locator("#fileTitle")).to_have_text("测"*100+".txt")
+        await expect(app.locator("#fileBody .fileInfo")).to_contain_text("测"*100+".txt")
         await app.get_by_text("引用路径",exact=True).click()
         await expect(app.locator("#fileViewer .problem")).to_contain_text("32 KiB")
+        await expect(app.locator("#fileViewer .problem")).to_be_in_viewport(ratio=1)
         await app.get_by_text("作为附件添加",exact=True).click()
+        await app.set_viewport_size(size)
         await expect(app.locator("#text")).to_have_value("字"*10922)
         await app.get_by_label("移除 "+"测"*83+".txt").click()
         await app.locator("#text").fill("")
@@ -1501,9 +1530,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
           return [...node.querySelectorAll('.fileLink,.fileOpen')].map(b=>b.title).join('|');
         }""")=="src/main.rs · 第 8 行|docs/a b.md · 第 4 行|src/native.rs · 第 25 行"
         assert await pc.evaluate("""()=>{
-          const node=messageFiles.tool({name:"fileChange",cwd:"/work/src",input:JSON.stringify({changes:[
-            {path:"a%20b.rs"},{path:"a%20b.rs"},{path:"/outside.txt"}]})},{project:"/work"});
-          return node.querySelectorAll(".fileCard").length===1&&node.querySelector(".fileOpen").title==="src/a%20b.rs";
+          const thread={project:"/work"},event={name:"fileChange",cwd:"/work/src",input:JSON.stringify({changes:[
+            null,{path:"a%20b.rs"},{path:"a%20b.rs"},{path:"/outside.txt"},{path:"[已隐藏]"}]})};
+          const node=messageFiles.tool(event,thread);
+          return node.querySelectorAll(".fileCard").length===1&&node.querySelector(".fileOpen").title==="src/a%20b.rs"&&
+            !messageFiles.tool({...event,cwd:{}},thread);
         }""")
         for page in (pc,app):
             assert await page.evaluate("""()=>{
@@ -1514,8 +1545,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             }""")==["src/main.rs · 第 9 行","img/p.png","src/util.rs · 第 3 行"]
         print("PASS UI26")
 
+        long_name="w"*70+"  文件.md"
+        (b.project/long_name).touch()
         await app.locator("#attach").click()
         await app.get_by_text("浏览项目文件",exact=True).click()
+        await expect(app.get_by_text(long_name,exact=True)).to_be_visible()
+        assert await app.locator("#dialogBody .results").evaluate("d=>d.scrollWidth<=d.clientWidth+1")
         await app.get_by_text("plan.md",exact=True).click()
         await expect(app.locator(".filePreview")).to_contain_text("UI preview safe")
         assert not await app.locator(".filePreview script").count()

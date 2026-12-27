@@ -192,9 +192,18 @@ async def file_chunks(call,project):
     assert 0<start["next"]<start["size"]==len(data)
     args=("file-chunk",name,"--offset",str(start["next"]))
     await call(*args,error="FILE_CHANGED")
-    args+=("--version",start["version"])
-    end=await call(*args)
+    end=await call(*args,"--version",start["version"])
     assert not end["next"] and base64.b64decode(start["data"])+base64.b64decode(end["data"])==data
+    # An editor may atomically replace a file without changing its size or mtime.
+    replacement=project/"edited.bin"
+    replacement.write_bytes(data[::-1])
+    stamp=path.stat().st_mtime_ns
+    os.utime(replacement,ns=(stamp,stamp))
+    replacement.replace(path)
+    await call(*args,"--version",start["version"],error="FILE_CHANGED")
+    fresh=await call("file-chunk",name)
+    assert fresh["version"]!=start["version"] and fresh["next"]==start["next"]
+    assert base64.b64decode(fresh["data"])==data[::-1][:fresh["next"]]
     path.write_bytes(data+b"x")
-    await call(*args,error="FILE_CHANGED")
+    await call(*args,"--version",fresh["version"],error="FILE_CHANGED")
     path.unlink()

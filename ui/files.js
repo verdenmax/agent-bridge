@@ -5,8 +5,8 @@ const messageFiles=(()=>{
   const MiB=1024*1024, textLimit=256*1024, imageType=/^image\/(png|jpeg|webp|gif)$/;
   const size=n=>n>=MiB?(n/MiB).toFixed(1)+" MiB":n>=1024?Math.ceil(n/1024)+" KiB":n+" B";
   const type=f=>f.name.match(/\.([\da-z]{1,9})$/i)?.[1].toUpperCase()||"文件";
-  const info=f=>[type(f),Number.isInteger(f.size)?size(f.size):null,f.line?"第 "+f.line+" 行":null].filter(Boolean).join(" · ");
-  let generation=0,cacheVersion=0,activeURL,lineObserver,pendingExport,syncActions;
+  const info=f=>[type(f),Number.isInteger(f.size)?size(f.size):null,f.line?"第 "+f.line+" 行":null].filter(Boolean);
+  let generation=0,cacheVersion=0,activeURL,lineObserver,titleObserver,pendingExport,syncActions;
   const thumbs=new Map(),pendingThumbs=new Map(),firstReads=new Map();
   function cancelExport(){
     const token=pendingExport;
@@ -17,6 +17,7 @@ const messageFiles=(()=>{
     generation++;syncActions=null;
     cancelExport();
     lineObserver?.disconnect();lineObserver=null;
+    titleObserver?.disconnect();titleObserver=null;
     const dialog=$("fileViewer");
     if(dialog.open)dialog.close();
     $("fileBody").replaceChildren();
@@ -174,7 +175,7 @@ const messageFiles=(()=>{
     }
   }
   async function read(f,live,progress=()=>{}){
-    if(f.local)return f.local;
+    if(f.local)return localCopy(f.local,f.name);
     const parts=[];
     let offset=0,total,stamp;
     do{
@@ -254,7 +255,9 @@ const messageFiles=(()=>{
     const box=el("span",null,draft?"fileCard chip":"fileCard"),mark=el("span",null,"fileMark");
     mark.append(icon("document"));thumbnail(mark,f);
     const b=button("","fileOpen",()=>open(f)),label=el("span",null,"fileLabel");
-    label.append(el("b",f.name),el("small",info(f)));
+    const detail=el("small");
+    info(f).forEach((part,i,all)=>detail.append(el("span",part+(i+1<all.length?" · ":""))));
+    label.append(el("b",f.name),detail);
     b.title=f.path||f.name;b.setAttribute("aria-label","预览 "+f.name);b.append(mark,label);box.append(b);
     if(!draft){
       const save=button("","fileSave",()=>open(f,true));
@@ -273,16 +276,28 @@ const messageFiles=(()=>{
     return list.childElementCount?list:null;
   }
   function tool(e,thread){
-    const files=[...(e.attachments||[])];
     let input;
     try{input=JSON.parse(e.input);}catch{}
-    const paths=[];
-    if(e.name==="fileChange"&&Array.isArray(input?.changes))paths.push(...input.changes.map(c=>c.path));
-    if(["imageView","imageGeneration"].includes(e.name))paths.push(input?.savedPath||input?.path);
-    if(["Read","Write","Edit","MultiEdit"].includes(e.name))paths.push(input?.file_path);
-    for(const path of new Set(paths.filter(Boolean).slice(0,12)))files.push({path});
-    const cwd=e.cwd||input?.cwd;
-    return cards({attachments:files,pageEnd:e.pageEnd,cwd:typeof cwd==="string"?cwd:null},thread);
+    // A clipped input may carry separate path hints. Invalid work directories
+    // must never retarget relative paths to a same-named file at project root.
+    const files=[],paths=new Set(),cwd=e.cwd??input?.cwd;
+    const valid=s=>typeof s==="string"&&s!==""&&!/[\x00-\x1f\x7f-\x9f]/.test(s)&&!s.includes("[已隐藏]");
+    for(const part of e.attachments||[]){
+      if(part?.unavailable||part?.id||part?.local)files.push(part);
+      else paths.add(part?.path);
+    }
+    if(cwd==null||valid(cwd)){
+      if(e.name==="fileChange"&&Array.isArray(input?.changes)){
+        for(const change of input.changes.slice(0,12))paths.add(change?.path);
+      }
+      if(["imageView","imageGeneration"].includes(e.name)){
+        const saved=input?.savedPath;
+        paths.add(saved==null||saved===""?input?.path:saved);
+      }
+      if(["Read","Write","Edit","MultiEdit"].includes(e.name))paths.add(input?.file_path);
+      for(const path of paths)if(valid(path))files.push({path});
+    }
+    return cards({attachments:files,pageEnd:e.pageEnd,cwd},thread);
   }
 
   // Detect content from bytes. Never give a file URL, HTML, SVG or PDF an
@@ -304,12 +319,32 @@ const messageFiles=(()=>{
     }
     return {mime:"application/octet-stream"};
   }
+  // WebKit can reopen an on-disk File for each slice. Keep preview and
+  // export on the same bytes, and reuse project and pending-message copies.
+  const copies=new WeakSet();
+  function memoryFile(bytes,name,type){
+    const copy=new File([bytes],name,{type});
+    copies.add(copy);
+    return copy;
+  }
+  async function localCopy(file,name=file.name){
+    if(copies.has(file))return file;
+    if(file.size>8*MiB)throw Error("附件大小不能超过 8 MiB");
+    try{
+      const bytes=await file.arrayBuffer();
+      if(bytes.byteLength!==file.size)throw Error("FILE_CHANGED");
+      return memoryFile(bytes,name,file.type);
+    }catch{throw Error("无法读取附件「"+name+"」，请重新选择");}
+  }
   async function checkUpload(file){
-    let kind;
-    try{kind=await inspect(file,true);}
-    catch{throw Error("无法读取附件「"+file.name+"」，请重新选择");}
+    const kind=await inspect(file,true);
     if(!imageType.test(kind.mime)&&kind.text===undefined)
       throw Error("请检查附件「"+file.name+"」。支持 PNG、JPEG、WebP、GIF 和不含 NUL 的 UTF-8 文本（最多 256 KiB）");
+  }
+  async function prepareUpload(file){
+    const copy=await localCopy(file);
+    await checkUpload(copy);
+    return copy;
   }
   function textPreview(text,line,status){
     const pre=el("pre",null,"filePreview");
@@ -447,18 +482,32 @@ const messageFiles=(()=>{
       if(!live())return;
       const {mime,text}=await inspect(blob);
       if(!live())return;
-      status.textContent=info({...f,size:blob.size})+(f.path&&f.path!==f.name?" · "+f.path:"");
+      const title=$("fileTitle"),path=f.path||f.name,detail=info({...f,size:blob.size}).join(" · ");
+      const describe=()=>{
+        const full=path!==f.name||title.scrollWidth>title.clientWidth;
+        status.textContent=full?detail+" · "+path:detail;
+      };
+      describe();
+      if(path===f.name){
+        titleObserver=new ResizeObserver(describe);
+        titleObserver.observe(title);
+      }
       if(imageType.test(mime))body.append(picture(blob,mime));
       else if(text!==undefined)body.append(textPreview(text,f.line,status));
       else body.append(el("p","此文件可下载后用系统应用打开。","unavailable"));
       const result=el("div",null,"problem");
       result.setAttribute("role","alert");
+      function report(message){
+        lineObserver?.disconnect();
+        result.textContent=message;
+        body.scrollTop=body.scrollHeight;
+      }
       const exportFile=async()=>{
         result.textContent="";
         try{await save(blob,f.name,live);if(download&&live())close();}
         catch(e){
-          if(live()&&e.message!=="CANCELLED")result.textContent=e.message==="BUSY"?
-            "上一次保存尚未完成，请稍后重试。":failure(e);
+          if(live()&&e.message!=="CANCELLED")report(e.message==="BUSY"?
+            "上一次保存尚未完成，请稍后重试。":failure(e));
         }
       };
       const downloadButton=button(mobile?"保存到设备":"下载","primary",exportFile);
@@ -473,19 +522,19 @@ const messageFiles=(()=>{
       };
       if(f.path){
         const reference=button("引用路径","border",()=>{
-          if(!canReference()){result.textContent="当前无法引用项目文件。";return;}
+          if(!canReference())return report("当前无法引用项目文件。");
           const box=$("text"),draft=box.value+(box.value?" ":"")+"@"+f.path+" ";
-          if(!fitsMessage(draft)){result.textContent="引用后会超过 32 KiB，请先缩短草稿。";return;}
+          if(!fitsMessage(draft))return report("引用后会超过 32 KiB，请先缩短草稿。");
           box.value=draft;returnToChat();
         });
         actions.append(reference);
         let add;
         if(blob.size&&blob.size<=8*MiB&&(imageType.test(mime)||text!==undefined&&blob.size<=textLimit)){
           add=button("作为附件添加","border",()=>{
-            if(!canReference()||!has("upload")){result.textContent="当前无法添加附件。";return;}
-            const file=new File([blob],boundedName(f.name),{type:mime});
+            if(!canReference()||!has("upload"))return report("当前无法添加附件。");
+            const file=memoryFile(blob,boundedName(f.name),mime);
             fromProject.add(file);
-            try{addFiles([file]);returnToChat();}catch(e){result.textContent=failure(e);}
+            try{addFiles([file]);returnToChat();}catch(e){report(failure(e));}
           });
           actions.append(add);
         }
@@ -500,5 +549,5 @@ const messageFiles=(()=>{
       if(download)downloadButton.click();
     }
   }
-  return {card,cards,open,close,reset,inline,tool,checkUpload,sync:()=>syncActions?.()};
+  return {card,cards,open,close,reset,inline,tool,checkUpload,prepareUpload,sync:()=>syncActions?.()};
 })();

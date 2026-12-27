@@ -46,6 +46,8 @@ ABIS="arm64-v8a x86_64" bash mobile/android/build.sh
 python3 ci/check_apk.py mobile/android/out/AgentBridge.apk
 ```
 
+构建脚本先在本机 JVM [核对导出字节和缓存块数](android/test/DocumentTransferTest.java)，覆盖空文件、逐字节追加、不等长分片和 32 MiB 文件。这一步不需要模拟器。
+
 脚本在 out 生成本地测试签名和应用，默认仅构建 arm64-v8a。双架构包可用于现代 ARM64 手机和 x86_64 模拟器。同一台设备升级要保留相同签名。更换签名需要重装，先在电脑撤销旧身份。不要把测试签名用于商店发布。应用使用 Android 系统相机旧版预览 API，真机仍需验证相机方向、对焦、返回、切后台和不同键盘高度。
 
 ### Android 模拟器准入

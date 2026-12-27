@@ -94,7 +94,7 @@ for line in sys.stdin:
         if text == "wait":
             continue
         if text == "long-tools":
-            event("tool_call",toolCallId="x",title="Original",status="in_progress")
+            event("tool_call",toolCallId="x",title="Write",status="in_progress")
             event("tool_call_update",toolCallId="x",rawOutput="progress")
             event("tool_call_update",toolCallId="y",status="completed")
             for i in range(128):
@@ -147,7 +147,8 @@ for line in sys.stdin:
                    toolCall=dict(title="Late request"),options=[dict(kind="allow_once",optionId="once")]))
             continue
         if text=="long-tools":
-            event("tool_call_update",toolCallId="x",status="failed",rawOutput="stopped")
+            event("tool_call_update",toolCallId="x",status="failed",rawOutput="stopped",
+                  rawInput=dict(file_path="plan.md",content="x"*5000))
             event("tool_call",toolCallId="y",title="Reverse",status="in_progress")
         output(id=prompt,result=dict(stopReason="cancelled"))
     else:

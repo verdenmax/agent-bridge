@@ -279,9 +279,15 @@ async def workspace(b,root,session,other,peer,remote):
     # Hidden entries are cached only while unchanged. A rewrite must be reclassified.
     hidden=records/"guardian.jsonl"
     hidden.write_text(log("session_meta",id="10000000-0000-4000-8000-000000000005",cwd=str(root))+
-                      log("event_msg",type="user_message",message="index-reclassified"))
+                      log("event_msg",type="user_message",message="index-reclassified")+
+                      log("response_item",type="message",role="user",content=[
+                          {"type":"input_image","image_url":"data:image/png;base64,iVBORw0KGgo="},
+                          {"type":"input_text","text":"<environment_context>private fixture</environment_context>"}]))
     await b.call("create","--resume","log-absent","--id","invalidate-guardian")
-    assert len((await b.call("library","--query","index-reclassified"))["items"])==1
+    checked,=(await b.call("library","--query","index-reclassified"))["items"]
+    unlabelled=await b.call("transcript",checked["session"])
+    assert "private fixture" not in str(unlabelled) and "_requires_label" not in str(unlabelled)
+    assert unlabelled["events"][0]["attachments"][0]["mime"]=="image/png"
     # A large first input can put Claude's project and the title beyond 512 KiB.
     # An incomplete append is never enough to publish that project.
     wide="10000000-0000-4000-8000-000000000099"
@@ -298,6 +304,18 @@ async def workspace(b,root,session,other,peer,remote):
     assert large["project"]==str(root) and large["can_resume"]
     message,=(await b.call("transcript",large["session"]))["events"]
     assert message["text"]=="large-first-caption" and [f["size"] for f in message["attachments"]]==[180000]*3
+    # The latest 96 visible events can end before the 4 MiB window. A
+    # partial line at its left edge does not mean the log is damaged.
+    wide_row=first.read_text()
+    with first.open("a") as f:
+        for _ in range(7):
+            f.write(wide_row)
+        for i in range(97):
+            print(json.dumps(dict(type="user",sessionId=wide,message=dict(content=f"follow-{i}"))),file=f)
+    latest=await b.call("transcript",large["session"])
+    assert not latest.get("resume_error") and len(latest["events"])==96
+    older=await b.call("transcript",large["session"],"--before",str(latest["before"]))
+    assert older["events"][-1]["text"]=="follow-0" and older["events"][-2]["attachments"]
     print("PASS LIB04")
 
     # Activity in a Desktop log is observable but never a shared server binding.
@@ -414,6 +432,7 @@ async def acp_tool_pages(b):
     assert [e["position"] for e in refreshed["events"]]==[e["position"] for e in previous["events"]]
     late,reverse=refreshed["events"][1:3]
     assert late["id"]==first["id"] and late["status"]=="failed" and late["output"]=="stopped"
+    assert late["truncated"] and late["name"]=="Write" and late["attachments"]==[{"path":"plan.md"}]
     assert reverse["id"]==second["id"] and reverse["name"]=="Reverse" and reverse["status"]=="done"
     detail=await b.call("tool-detail",key,late["id"],"--before",cursor,"--raw")
     assert [e.get("status") for e in json.loads(detail["text"])]==["in_progress",None,"failed"]

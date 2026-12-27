@@ -1356,9 +1356,16 @@ async function submit(op){
       throw Error("上次发送时项目文件权限已变更");
   }
   // Check the whole batch locally before binding history or uploading a first byte.
+  const uploads=[];
   if(files.length){
     try{
-      for(const file of files){await messageFiles.checkUpload(file);checkDraft();}
+      for(const file of files){
+        const copy=await messageFiles.prepareUpload(file);
+        checkDraft();
+        if(fromProject.has(file))fromProject.add(copy);
+        uploads.push(copy);
+      }
+      r.outgoing.local=uploads;
     }catch(e){
       r.message=unsentReason(e);
       finish();return;
@@ -1395,7 +1402,7 @@ async function submit(op){
   if(files.length||linked){
     try{
       if(files.length)args.attachments=[];
-      for(const file of files){
+      for(const file of uploads){
         r.message="正在发送附件 "+(args.attachments.length+1)+" / "+files.length;
         if(version===guard)syncOutgoing();
         args.attachments.push(await upload(session,file,checkDraft));

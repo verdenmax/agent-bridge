@@ -181,7 +181,52 @@ fn tool_reverse_order_and_duplicate() {
     }
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0]["status"], "done");
-    assert_eq!(rows[1]["status"], "failed")
+    assert_eq!(rows[1]["status"], "failed");
+
+    let input = json!({"file_path":"plan.md\n","cwd":"/work\u{7f}"});
+    let shown = detail(
+        tool(&json!("file"), &json!("Edit"), "running"),
+        "input",
+        &input,
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(shown["input"].as_str().unwrap()).unwrap(),
+        json!({"file_path":"[已隐藏]","cwd":"[已隐藏]"})
+    );
+
+    let plain = json!({"path":"[1, 2]"});
+    for (name, field) in [("Other", "input"), ("imageView", "output")] {
+        let preview = detail(tool(&json!("plain"), &json!(name), "done"), field, &plain);
+        assert!(!preview[field].as_str().unwrap().contains("[已隐藏]"));
+    }
+
+    // A result can arrive before a large file change. Preserve the input
+    // paths without exposing extra data to a peer lacking file access.
+    let id = json!("change");
+    let mut rows = vec![tool(&id, &Value::Null, "done")];
+    let input = json!({"cwd":"/work/src","changes":[
+        {"path":"main.rs","diff":"界".repeat(2000)},
+        {"path":"main.rs"}, {"path":"lib.rs"}, {"path":"token=hidden.txt"}
+    ]});
+    push(
+        &mut rows,
+        detail(tool(&id, &json!("fileChange"), "running"), "input", &input),
+    );
+    let view = snapshot(rows, None, false);
+    for (details, files) in [(false, false), (true, false), (true, true)] {
+        let event = &project_view(view.clone(), details, files)["events"][0];
+        assert_eq!(event["status"], "done");
+        assert!(event.get("_tool_paths").is_none());
+        if files {
+            assert_eq!(event["cwd"], "/work/src");
+            assert_eq!(
+                event["attachments"],
+                json!([{"path":"main.rs"},{"path":"lib.rs"}])
+            );
+        } else {
+            assert!(event["cwd"].is_null() && event["attachments"].is_null());
+        }
+    }
 }
 #[test]
 fn tool_unkeyed_is_unknown() {
@@ -768,7 +813,7 @@ async fn uploads_require_same_session_peer_and_grant_and_cannot_inject_native_in
         ]}}),
         &mut rows,
     );
-    let view = project_view(snapshot(rows, None, false), false);
+    let view = project_view(snapshot(rows, None, false), false, false);
     let id = view["events"][0]["attachments"][0]["id"].as_str().unwrap();
     assert!(!view.to_string().contains("base64"));
     assert!(issued.read(&owner, "codex-s", id, 0).is_err());
