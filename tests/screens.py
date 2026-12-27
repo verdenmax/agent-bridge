@@ -1241,31 +1241,37 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         finally:
             release_watch.set()
             await pc.unroute("**/rpc",list_outage)
-        # Resume while an old list request is still in flight. A new list
-        # must recover the view before the late network failure comes back.
-        held_list,release_list=asyncio.Event(),asyncio.Event()
+        # Both the roster and the conversation must refresh on resume
+        # before either of the suspended requests finishes.
+        held_list,held_read,release_list=asyncio.Event(),asyncio.Event(),asyncio.Event()
         async def late_list(route):
-            if route.request.post_data_json["op"]=="list" and not held_list.is_set():
-                held_list.set()
+            body=route.request.post_data_json
+            gate=None
+            if body["op"]=="list":gate=held_list
+            if body["op"]=="watch" and not body.get("since"):gate=held_read
+            if gate and not gate.is_set():
+                gate.set()
                 await release_list.wait()
                 return await route.abort()
             await route.continue_()
         await pc.route("**/rpc",late_list)
+        await pc.evaluate("select(current)")
         previous=asyncio.create_task(pc.evaluate("refresh()"))
         try:
             await asyncio.wait_for(held_list.wait(),6)
+            await asyncio.wait_for(held_read.wait(),6)
             await pc.evaluate("""()=>{
                 Object.defineProperty(document,"hidden",{configurable:true,value:true});
                 document.dispatchEvent(new Event("visibilitychange"));
                 delete document.hidden;
                 document.dispatchEvent(new Event("visibilitychange"));
             }""")
-            await pc.wait_for_function("()=>online&&!refreshing",timeout=6000)
+            await pc.wait_for_function("()=>online&&!refreshing&&!!snapshot",timeout=6000)
         finally:
             release_list.set()
             await previous
             await pc.unroute("**/rpc",late_list)
-        assert await pc.evaluate("online")
+        assert await pc.evaluate("online&&!watchError")
         await expect(pc.locator("#text")).to_have_value("ask")
         await pc.locator("#send").click()
         # This real watch left the host before the decision grant changed.

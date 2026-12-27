@@ -364,14 +364,14 @@ function liveOptions(frame){
 function projectFiles(){
   return catalog?.files&&(catalog.machine||!current?.project||current.project===catalog.project);
 }
-async function stream(session,id){
+async function stream(session,active){
   let since,parts=[];
-  while(id===version){
+  while(active()){
     if(!has("stream")&&streamReady){liveOptions(null);streamReady=false;since=undefined;parts=[];renderFlow([]);}
     if(document.hidden||!has("stream")){await delay(900);continue;}
     try{
       const frame=await rpc("stream",{session,since});
-      if(id!==version)return;
+      if(!active())return;
       if(frame.parts){
         streamReady=true;
         liveOptions(frame);
@@ -380,7 +380,7 @@ async function stream(session,id){
       since=frame.cursor;
       await delay(45);
     }catch{
-      if(id!==version)return;
+      if(!active())return;
       since=undefined;parts=[];streamReady=false;
       renderFlow([]);liveOptions(null);
       await delay(1600);
@@ -730,9 +730,15 @@ function select(row,initialText=""){
     // app-server for this menu can race the first turn on a cold Windows host.
     const known=initialText&&row.engine==="codex"&&catalog?.harnesses?.codex;
     if(known)installModels(known);else models(row.session,id);
-    watch(row.session,id,initialText);
-    if(row.engine==="codex")stream(row.session,id);
+    observeSession(row,initialText);
   }
+}
+let visibilityRevision=0;
+function observeSession(row,initialText=""){
+  const id=version,revision=visibilityRevision;
+  const active=()=>id===version&&revision===visibilityRevision;
+  watch(row.session,active,initialText);
+  if(row.engine==="codex"&&!document.hidden)stream(row.session,active);
 }
 function installModels(rows){
   if(modelOptions===rows||json(modelOptions)===json(rows))return;
@@ -752,22 +758,22 @@ async function models(session,id){
     controls();
   }catch{/* The engine may not expose a catalog while busy. */}
 }
-async function watch(session,id,initialText=""){
+async function watch(session,active,initialText=""){
   let since,backoff=900,permission=decisionRevision;
   function releaseDraft(){
-    if(!firstDraft||id!==version)return;
+    if(!firstDraft||!active())return;
     if(!$("text").value)$("text").value=firstDraft;
     firstDraft="";syncOutgoing();
   }
-  while(id===version){
-    if(document.hidden){initialText="";releaseDraft();await delay(1000);continue;}
+  while(active()){
+    if(document.hidden){releaseDraft();return;}
     // Only the very first read may release the prompt confirmed in the create dialog.
     // A retry, intervening edit, or session switch leaves a draft for manual review.
     const first=initialText,client=agentClient;initialText="";
     try{
       if(permission!==decisionRevision){permission=decisionRevision;since=undefined;}
       const data=await rpc("watch",{session,since,settled:streamReady||undefined});
-      if(id!==version)return;
+      if(!active())return;
       releaseDraft();
       // Re-read the authorized snapshot even when a grant was removed and
       // restored between two watches and the pending request ID is unchanged.
@@ -785,12 +791,12 @@ async function watch(session,id,initialText=""){
         $("text").value===first&&!selected.length)submit("send");
       await delay(data.snapshot?280:100);
     }catch(e){
-      if(id!==version)return;
+      if(!active())return;
       releaseDraft();
       if(client!==agentClient){since=undefined;continue;}
       if(mobile&&e.message==="DENIED"){
         await recheckGrant();
-        if(id!==version)return;
+        if(!active())return;
         since=undefined;await refresh();await delay(backoff);continue;
       }
       // A single engine read cannot describe the connection to the whole host.
@@ -1479,10 +1485,16 @@ async function boot(){
     await openConsole();
   }
   setInterval(()=>{if(!document.hidden&&!$("shell").hidden)refresh();},3500);
+  let hidden=document.hidden;
   document.addEventListener("visibilitychange",()=>{
-    // A read started before suspension can return well after the page resumes.
-    if(document.hidden)refreshing=false;
-    else if(!$("shell").hidden)refresh();
+    if(hidden===document.hidden)return;
+    hidden=document.hidden;
+    // Reads started before suspension can return after a fresh observation.
+    // Reopen only reads. An unconfirmed first prompt stays a manual draft.
+    ++visibilityRevision;refreshing=false;observing=null;
+    if(hidden||$("shell").hidden)return;
+    refresh();
+    if(current&&current.state!=="history")observeSession(current);
   });
 }
 
@@ -2080,14 +2092,14 @@ function observeDesktop(row,page){
 async function refreshDesktop(){
   const panel=drawer?.panel||sidebar;
   if(!catalog?.workspace||(!panel&&current?.state!=="history"&&!idleTask(current)))return;
-  const generation=cycle,id=version,row=current,client=agentClient;
-  const stale=()=>id!==version||generation!==cycle||client!==agentClient;
+  const generation=cycle,id=version,row=current,client=agentClient,revision=visibilityRevision;
+  const stale=()=>id!==version||generation!==cycle||client!==agentClient||revision!==visibilityRevision;
   let page,observed;
   try{
     if(Date.now()>=nextActivity){
       nextActivity=Date.now()+16000;
       page=await rpc("library",{sort:"recent",offset:0});
-      if(generation!==cycle||client!==agentClient||!online||!page.desktop_active)return;
+      if(stale()||!online||!page.desktop_active)return;
       const tasks=trackDesktop(page);
       sidebar?.activity(page,tasks);drawer?.panel?.activity(page,tasks);
     }
@@ -2105,7 +2117,7 @@ async function refreshDesktop(){
     // transcript recheck can also have replaced the observed page meanwhile.
     if(observed&&snapshot===observed){failedWatch(err);controls();}
     if(mobile&&err.message==="DENIED")await recheckGrant();
-  }finally{if(observed&&observing===id)observing=null;}
+  }finally{if(observed&&observing===id&&revision===visibilityRevision)observing=null;}
 }
 function library(){
   const panel=historyPanel();modal("会话",panel.root);return panel.load();
