@@ -725,36 +725,47 @@ function showReceipt(out,r,onSettled){
   out.replaceChildren(r?.message||"");
   if(r?.creation&&r.failed&&!onSettled)recoverCreation(r,out);
   if(!r?.check)return;
-  const query=button("查询状态","quiet",async()=>{
-    if(r.checking)return;
-    const generation=cycle;
-    r.checking=true;
-    query.textContent="正在查询…";
-    try{
-      const result=await rpc("status",{id:r.id});
-      if(generation!==cycle)return;
-      record(r,result,true);
-      if(!r.check){
-        unconfirmed.delete(r);
-        if(r.accepted&&r.commandDraft)consumeCommandDraft(r.session,r.commandDraft);
-        if(r.control)onSettled?.(r);
-        if(r.accepted&&r.resume&&result.detail)linkResume(r,result.detail);
-        if(r.creation){
-          if(r.accepted){
-            consumeNewCommand(r.creation.origin);
-            keepFirstDraft(result.detail,r.creation.text);
-          }else if(r.failed&&!onSettled?.(r))unconfirmed.add(r);
-          updateTaskChecks();
-        }
-      }
-      if(r.outgoing)finishOutgoing(r,true);
-    }catch(e){if(generation!==cycle)return;r.message=failure(e);}
-    finally{r.checking=false;query.textContent="查询状态";}
-    if(out!==$("receipt")&&out.isConnected&&!out.classList.contains("replyStatus"))showReceipt(out,r,onSettled);
-    if(r.request)syncReply(r);
-    receipt();
-  });
+  const query=button("查询状态","quiet",follow);
   out.append(query);
+  if(r.checking)follow();
+  async function follow(){
+    const generation=cycle;
+    if(r.check&&!r.checking)r.checking=checkReceipt(r,onSettled);
+    if(r.checking){
+      query.disabled=true;query.textContent="正在查询…";
+      await r.checking;
+    }
+    if(generation!==cycle||!query.isConnected)return;
+    query.disabled=false;query.textContent="查询状态";
+    if(!r.check&&r.control)onSettled?.(r);
+    if(out!==$("receipt")&&out.isConnected&&!out.classList.contains("replyStatus"))showReceipt(out,r,onSettled);
+  }
+}
+// A receipt can be open in multiple views. Apply the result once; views
+// opened mid-query join the same read and never restore a draft twice.
+async function checkReceipt(r,onSettled){
+  const generation=cycle;
+  try{
+    const result=await rpc("status",{id:r.id});
+    if(generation!==cycle)return;
+    record(r,result,true);
+    if(!r.check){
+      unconfirmed.delete(r);
+      if(r.accepted&&r.commandDraft)consumeCommandDraft(r.session,r.commandDraft);
+      if(r.accepted&&r.resume&&result.detail)linkResume(r,result.detail);
+      if(r.creation){
+        if(r.accepted){
+          consumeNewCommand(r.creation.origin);
+          keepFirstDraft(result.detail,r.creation.text);
+        }else if(r.failed&&!onSettled?.(r))unconfirmed.add(r);
+        updateTaskChecks();
+      }
+    }
+    if(r.outgoing)finishOutgoing(r,true);
+  }catch(e){if(generation!==cycle)return;r.message=failure(e);}
+  finally{r.checking=null;}
+  if(r.request)syncReply(r);
+  receipt();
 }
 // Keep the original command ID even when there is no live session yet.
 const dispatching=new Set();

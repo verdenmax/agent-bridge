@@ -2356,13 +2356,17 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#sideProject").select_option(str(b.project))
         await search.fill("")
         created_ids,checked_ids,dispatched=[],[],[]
+        checking,release_check=asyncio.Event(),asyncio.Event()
         async def lose_create(route):
             req=route.request.post_data_json
             if req["op"]=="create":
                 reply=await (await route.fetch()).json()
                 created_ids.append((req["id"],reply["data"]["session"]))
                 return await route.abort()
-            if req["op"]=="status":checked_ids.append(req["id"])
+            if req["op"]=="status":
+                checked_ids.append(req["id"])
+                checking.set()
+                await release_check.wait()
             if req["op"]=="send":dispatched.append(req["id"])
             await route.continue_()
         await pc.route("**/rpc",lose_create)
@@ -2374,9 +2378,17 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#dialogBody")).to_contain_text("查询状态")
         await pc.locator("#close").click()
         await expect(pc.locator("#text")).to_have_value(source_command)
-        # A repeated Enter opens the original receipt, never a second create.
+        # Reopening mid-query follows the original receipt, never a second
+        # creation, query or draft recovery.
         await pc.locator("#text").press("Enter")
-        await pc.locator("#dialogBody").get_by_text("查询状态").click()
+        try:
+            await pc.locator("#dialogBody").get_by_text("查询状态").click()
+            await asyncio.wait_for(checking.wait(),6)
+            await pc.locator("#close").click()
+            await pc.locator("#taskCheck").click()
+            await expect(pc.locator("#dialogBody").get_by_text("正在查询…")).to_be_disabled()
+        finally:
+            release_check.set()
         await expect(pc.locator("#dialogBody")).to_contain_text("消息尚未发送")
         await pc.locator("#close").click()
         await expect(pc.locator("#text")).to_have_value("")
