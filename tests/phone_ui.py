@@ -114,6 +114,18 @@ class Device:
         assert deadlines==[39000,120000,39000,39000,240000]
         assert results==[True]*4+["OFFLINE"]*5+["CANCELLED"]*2
 
+        # Leaving a page during the first native write must retire its viewer.
+        self.hold_export=True
+        await self.page.evaluate("""()=>messageFiles.open({name:"pending.bin",
+          local:new Blob([new Uint8Array(32769)])},true)""")
+        await asyncio.wait_for(self.export_started.wait(),5)
+        await self.page.evaluate("()=>window.dispatchEvent(new Event('pagehide'))")
+        await asyncio.wait_for(self.export_cancelled.wait(),5)
+        await self.page.wait_for_function("!pending.size&&!$('fileViewer').open")
+        assert not self.transfers and "pending.bin" not in self.exports
+        self.export_started.clear()
+        self.export_cancelled.clear()
+
     async def updates(self,capture):
         await self.native_waits()
         page = self.page

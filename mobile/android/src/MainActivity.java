@@ -304,7 +304,9 @@ public final class MainActivity extends Activity {
     private void showRecovery(WebView lost){
         routeEpoch=null;web=null;
         picker=null;notificationRequest=0;
-        exportCall=0;clearTransfer();
+        // A document picker may still be in front of the lost renderer.
+        // Its result belongs to this activity and can finish without the page.
+        cancelSave(null);
         if(scanRequest!=0)finishScan(false,"CANCELLED");
         messages.background();speech.cancel();OfflineSpeech.background();
         ViewGroup parent=(ViewGroup)lost.getParent();
