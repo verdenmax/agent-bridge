@@ -1911,7 +1911,8 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
   const open=()=>top.isConnected&&$("modal").open;
   form.append(top,...(settings?[]:[projectSlot,prompt]),settingsSlot);
   editorModal(scope=>scope.workspace&&scope.write,settings?"默认设置":"新建任务",form);
-  if(!settings){
+  if(settings)parentPage(mobile?phone.settings:desktopSettings);
+  else{
     $("modal").classList.add("taskEditor");
     prompt.focus();
   }

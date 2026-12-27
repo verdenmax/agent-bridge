@@ -1199,6 +1199,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#fileGrant")).to_be_disabled()
         await pc.locator("#workspace").check()
         await pc.locator("#pairScope").select_option("*")
+        await expect(pc.locator(".digits + p")).to_contain_text("整台电脑")
         await pc.locator("#fileGrant").check()
         await pc.locator("#decide").check()
         await expect(pc.locator("#duration")).to_have_value("3600")

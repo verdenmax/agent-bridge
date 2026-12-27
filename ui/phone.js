@@ -464,7 +464,10 @@ const phone=(()=>{
       if(!document.hidden){
         let latest;
         try{latest=await readScope();}catch(e){if(active()&&e.message==="DENIED")return recheckGrant();}
-        if(active()&&!switching)showPath(latest);
+        if(active()&&!switching){
+          if(!data&&latest)return settings(latest);
+          showPath(latest);
+        }
       }
       if(active())scheduleRoute();
     }
@@ -506,10 +509,10 @@ const phone=(()=>{
     if(data){
       scope.textContent="授权范围 · "+(data.machine?"整台电脑":data.workspace?data.project:"仅当前任务");
 
-      if(data.workspace&&data.write)options.append(setting("新任务默认设置","layers",()=>{taskDialog(true);parentPage(settings);}));
+      if(data.workspace&&data.write)options.append(setting("新任务默认设置","layers",()=>taskDialog(true)));
     }
     showPath(data);
-    if(automatic)scheduleRoute();
+    if(automatic||!data)scheduleRoute();
     if(old.v!==2)offerRoute(data?.direct_target);
     if(window.BridgeNative&&!ios)noticeSettings(options,old,data,active);
   }

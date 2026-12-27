@@ -361,7 +361,12 @@ const phoneAccess=(()=>{
     scope.add(new Option("整台电脑 · 所有项目与历史","*"));
     if(q.machine)scope.value="*";
     const choose=field("授权范围",scope);choose.hidden=!workspace.checked;
-    workspace.addEventListener("change",()=>choose.hidden=!workspace.checked);
+    const targetLabel=el("p");
+    function showScope(){
+      choose.hidden=!workspace.checked;
+      targetLabel.textContent=workspace.checked?scope.selectedOptions[0].textContent:q.label;
+    }
+    workspace.addEventListener("change",showScope);scope.onchange=showScope;showScope();
     const form=el("fieldset",null,"dialogFields");
     const confirm=button("确认连接","primary wide",async()=>{
       if(ticket!==q||!inDialog(form))return;
@@ -395,7 +400,7 @@ const phoneAccess=(()=>{
       workspace.addEventListener("change",()=>confirm.disabled=!workspace.checked);
     }
     form.append(el("p","核对手机上的六位数字。仅当两端一致时确认。"),
-      el("div",code,"digits"),el("p",q.label),
+      el("div",code,"digits"),targetLabel,
       field("允许发送消息",write),field("允许停止或改方向",interrupt),...(q.machine?[]:[field(workspaceOnly?"授权项目或整台电脑（必选）":"扩大到项目或整台电脑",workspace)]),choose,field("允许浏览授权项目文件",files),field("允许审批和回答问题",decide),field("授权时长",ttl),warning,
       el("p","默认只读。项目及整机授权包含范围内的历史与原始工具记录。允许发送后可调用电脑工具，工具可访问范围取决于引擎沙箱。"),
       confirm);
