@@ -568,8 +568,10 @@ pub(super) fn item(rows: &mut Vec<Value>, i: &Value) {
                 push(rows, event)
             } else if let Some(s) = i["text"].as_str() {
                 let mut event = text_event("assistant", s);
-                if let Some(cwd) = i["fileEnvironment"]["cwd"].as_str() {
-                    event["cwd"] = json!(clean(cwd));
+                let cwd = &i["fileEnvironment"]["cwd"];
+                if !cwd.is_null() {
+                    // An invalid base must not silently resolve names from the project root.
+                    event["cwd"] = json!(files::literal_path(cwd).unwrap_or("[已隐藏]"));
                 }
                 push(rows, event)
             }
