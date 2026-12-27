@@ -54,7 +54,7 @@ agent-bridge --state "$MAIN_STATE" --network direct serve --ui --relay-admin-sta
 
 [账本](../../relay/src/ledger.rs) 只存邀请摘要。兑换和设备绑定在同一 SQLite 事务提交，并发只有一个赢家，同一电脑重试返回原结果。流量按成员最多预留 64 KiB，正常关闭退还未用部分。异常退出按已预留额度保守结算，每个有预留的成员每次最多多计一个块。审计记录存时间、成员标识和操作名。服务可见设备标识、连接地址、时间和长度，无法判断密文内具体业务类型。
 
-网页和本机 Agent 均走 action。relay_info 查询本机状态，relay_preview 和 relay_join 接受 code，relay_usage 查询自己的额度，relay_leave 移除本机配置。relay_manage 的 request.op 支持 overview（按 next 作为 after 翻页）、invite（label、redeem_days、days、bytes、bps、phones）、void、suspend、resume、extend、add、limits、replace、reissue、revoke。修改成员时传 id。
+网页和本机 Agent 均走 action。relay_info 查询本机状态，relay_preview 和 relay_join 接受 code，relay_usage 查询自己的额度，relay_leave 移除本机配置。relay_manage 的 request.op 支持 overview（按 next 作为 after 翻页）、invite（label、redeem_days、days、bytes、bps、phones）、void、suspend、resume、extend、add、limits、replace、reissue、revoke。修改成员时传 id。返回成员列表时仅保留翻页游标和选中标识，重新读取当前页，空页退回上一页。
 
 当 overview 返回 compare_limits=true，网页和 Agent 修改 limits 时应在 if_limits 中带上读取时的 bps 和 phones。账本在修改前同时核对两项，不匹配则返回 STALE_LIMITS，不覆盖现值。省略时仍兼容旧客户端的整体替换。连接旧中继时网页提交前重读原页，能发现已发生的变化，同时写入的保护需要升级中继。
 

@@ -70,7 +70,10 @@ const relayUI=(()=>{
     });
     page(title,back,el("p",message),guardRepeat(yes));
   }
+  // Keep only local navigation cursors. Returning always rereads the ledger.
+  let memberPages=[],selectedMember;
   async function settings(){
+    memberPages=[];selectedMember=null;
     const panel=el("div",null,"relayPanel");
     page("网络与中继",()=>$("settings").click(),panel);
     try{
@@ -105,7 +108,10 @@ const relayUI=(()=>{
       }
     }catch(e){if(active(panel))panel.textContent=failure(e);}
   }
-  async function members(after){
+  async function members(pages=memberPages){
+    if(pages!==memberPages)selectedMember=null;
+    memberPages=pages;
+    const after=pages.at(-1);
     const list=el("div",null,"relayPanel");
     page("中继管理",settings,list);
     try{
@@ -117,14 +123,17 @@ const relayUI=(()=>{
       list.replaceChildren(button("创建邀请","primary wide",()=>form()));
       const data=await manage("overview",{after});
       if(!active(list))return;
+      if(!data.members.length&&after)return members(pages.slice(0,-1));
       list.append(el("p","服务器已计入及预留 "+amount(data.held)+" / "+amount(data.max)));
       if(!data.members.length)list.append(el("p","暂无成员。邀请只允许朋友使用中继，不能访问你的电脑。"));
       for(const m of data.members){
         const b=button("","relayMember",()=>detail({...m,after,compare:data.compare_limits}));
         b.append(el("strong",m.label),summary(m));list.append(b);
+        if(m.id===selectedMember)b.focus();
       }
-      if(data.next)list.append(button("下一页","quiet wide",()=>members(data.next)));
-      if(after)list.append(button("回到首页","quiet wide",()=>members()));
+      if(after)list.append(button("上一页","quiet wide",()=>members(pages.slice(0,-1))));
+      if(data.next)list.append(button("下一页","quiet wide",()=>members([...pages,data.next])));
+      if(pages.length>1)list.append(button("回到首页","quiet wide",()=>members([])));
     }catch(e){if(active(list))list.textContent=failure(e);}
   }
   function showCode(result){
@@ -176,6 +185,7 @@ const relayUI=(()=>{
     page(m?m.label:title,m?()=>detail(m):()=>members(),box,guardRepeat(save));
   }
   function detail(m){
+    selectedMember=m.id;
     if(pendingChange)return members();
     const options=el("div",null,"relayPanel");
     const command=(op,title,description,danger=false)=>button(title,danger?"border danger wide":"quiet wide",()=>{
