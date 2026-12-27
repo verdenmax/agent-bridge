@@ -545,7 +545,7 @@ const messageFiles=(()=>{
         try{await save(blob,f.name,live,progress);if(download&&live())close();}
         catch(e){
           if(live()&&e.message!=="CANCELLED")report(e.message==="BUSY"?
-            "上一次保存尚未完成，请稍后重试。":failure(e));
+            "文件仍在传输，请稍后重试。":failure(e));
         }finally{downloadButton.removeAttribute("aria-busy");progress(action);}
       };
       const downloadButton=button("","primary",exportFile);
