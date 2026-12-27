@@ -482,10 +482,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 return await route.abort()
             if req["op"]=="status":
                 queried.append(req["id"])
-                if sent:return await route.fulfill(json={"ok":True,"data":{"state":"accepted"}})
+                if sent:
+                    result={"state":"accepted"} if req["id"]==sent[0]["id"] else {"state":"rejected","detail":"BUSY"}
+                    return await route.fulfill(json={"ok":True,"data":result})
             if req["op"]=="send":
                 sent.append(req)
-                if len(sent)==1:return await route.abort()
+                if len(sent) in (1,3):return await route.abort()
                 await route.fulfill(json={"ok":True,"data":{"state":"rejected","detail":"BUSY"}})
             else: await route.continue_()
         await pc.route("**/rpc",observe_send)
@@ -522,13 +524,31 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#dialogBody").get_by_text("查询状态").click()
         await expect(pc.locator("#dialogBody")).to_contain_text("引擎已接收")
         await pc.locator("#close").click()
-        await pc.unroute("**/rpc",observe_send)
         resumed,=await b.call("list")
         first,second=sent
         assert first["permission"]=="full_access" and first["attachments"] and queried[-1]==first["id"]
         assert not {"reviewer","permission","model","effort","attachments"}.intersection(second),sent
         assert second["session"]==resumed["session"] and second["text"]=="继续原会话"
         await expect(pc.locator("#text")).to_have_value("继续原会话")
+        # Even without text, the next attachment is a separate draft. A late
+        # rejection cannot silently combine it with a previous instruction.
+        await pc.locator("#send").click()
+        await expect(pc.locator("#receipt")).to_contain_text("查询状态")
+        await pc.locator("#attach").click()
+        async with pc.expect_file_chooser() as choose:
+            await pc.get_by_text("添加图片或文件",exact=True).click()
+        await (await choose.value).set_files({"name":"next.txt","mimeType":"text/plain","buffer":b"next"})
+        await pc.locator("#receipt").get_by_text("查询状态").click()
+        await expect(pc.locator("#receipt")).to_contain_text("当前会话正在处理")
+        await expect(pc.locator("#text")).to_have_value("")
+        await expect(pc.locator("#attachments .chip")).to_contain_text("next.txt")
+        await pc.locator("#receipt").get_by_text("查看未发送的消息").click()
+        await expect(pc.locator("#modal .bubble")).to_have_text("继续原会话")
+        await pc.locator("#close").click()
+        await pc.get_by_role("button",name="移除 next.txt").click()
+        assert len(sent)==3 and queried[-1]==sent[2]["id"]
+        await pc.unroute("**/rpc",observe_send)
+        await pc.locator("#text").fill("继续原会话")
         async def disconnect(select_binding):
             await expect(pc.locator("#roster .entry")).to_contain_text("Bridge")
             if select_binding:

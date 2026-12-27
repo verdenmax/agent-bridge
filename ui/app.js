@@ -581,7 +581,7 @@ function showReceipt(out,r,onSettled){
         }
         onSettled?.(r);
       }
-      if(r.outgoing)finishOutgoing(r);
+      if(r.outgoing)finishOutgoing(r,true);
     }catch(e){if(generation!==cycle)return;r.message=failure(e);}
     finally{r.checking=false;}
     if(out!==$("receipt")&&out.isConnected&&!out.classList.contains("replyStatus"))showReceipt(out,r,onSettled);
@@ -975,14 +975,18 @@ function syncOutgoing(events){
   if(draft.visible)return showOutgoing();
   showOutgoing(draft.text,r.check?"待核对":r.accepted?"已提交，正在同步…":r.message,draft.local);
 }
-function finishOutgoing(r){
+function finishOutgoing(r,queried=false){
   const draft=r.outgoing;
   if(!draft||r.generation!==cycle)return;
   const here=attempts.get(current?.session)===r;
   if(!draft.dispatched||!r.accepted&&!r.check){
     // A failed resume or upload never dispatched the text. A later draft wins.
     delete r.outgoing;
-    if(here&&!$("text").value){
+    // On an immediate rejection the file and options still belong to this
+    // message. After a status lookup they can belong to an entirely new one.
+    const editing=$("text").value||queried&&(firstDraft||selected.length||
+      $("model").value||$("reviewer").value||mobile&&phone.recording());
+    if(here&&!editing){
       $("text").value=draft.text;resize();
     }else if(!here&&attempts.get(draft.session)===r&&!drafts.get(draft.session))drafts.set(draft.session,draft.text);
     else if(draft.text)r.unsent=draft.text;
