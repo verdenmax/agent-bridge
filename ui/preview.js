@@ -230,13 +230,25 @@ const filePreview=(()=>{
       thread=workerFor(window.bridgePdfWorker);
       const port=thread.worker;
       port.onerror=failure;
+      // PDF.js can resolve render() even after a stream error or a failed
+      // image decode. Reject the incomplete page before it can be copied.
+      port.addEventListener("message",event=>{
+        const {stream,reason,action,data:args}=event.data;
+        if(stream&&reason)failure(reason);
+        if((action==="obj"||action==="commonobj")&&args.at(-2)==="Image"&&args.at(-1)===null)failure();
+      });
       const lib=window.pdfjsLib;
       worker=new lib.PDFWorker({port});
       const data=await blob.arrayBuffer();
       if(!live())return;
+      // WebKit can transfer a transparent bitmap for a large scan. Where
+      // worker resizing is unreliable, bound the unscaled RGBA buffer instead.
+      const offscreen=typeof OffscreenCanvas!=="undefined"&&typeof ImageDecoder!=="undefined";
+      const canvasMaxAreaInBytes=33554432;
       loading=lib.getDocument({data,worker,BinaryDataFactory:PdfAssets,useWorkerFetch:false,
-        useWasm:false,enableXfa:false,disableWorkerRendering:true,maxImageSize:24000000,
-        canvasMaxAreaInBytes:33554432,verbosity:0});
+        useWasm:false,enableXfa:false,disableWorkerRendering:true,stopAtErrors:true,
+        isOffscreenCanvasSupported:offscreen,canvasMaxAreaInBytes,
+        maxImageSize:offscreen?24000000:canvasMaxAreaInBytes/4,verbosity:0});
       doc=await loading.promise;
       if(!live())return;
       const control=(label,glyph,change)=>{
