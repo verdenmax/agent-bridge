@@ -929,10 +929,10 @@ document.onkeydown=e=>{
   else workspaceMenu(true);
 };
 // Drafts keep local File handles only while this session is selected. Upload on send.
-let selected=[], pickerVersion=0;
+let selected=[];
 const fromProject=new WeakSet();
 function resetFiles(){
-  selected=[];$("picker").value="";$("attachments").replaceChildren();$("attachments").hidden=true;
+  selected=[];clearPicker();$("attachments").replaceChildren();$("attachments").hidden=true;
 }
 function renderFiles(){
   const tray=$("attachments");tray.hidden=!selected.length;tray.replaceChildren();
@@ -958,11 +958,26 @@ function addFiles(files){
   }
   selected=next;renderFiles();
 }
-$("picker").onchange=()=>{
-  try{if(pickerVersion===version)addFiles($("picker").files);}
-  catch(e){modal("无法添加附件",el("p",failure(e)));}
-  $("picker").value="";
-};
+// A system chooser can finish after another one has opened. Never reuse
+// its input or let a late reply borrow the next binding's event listener.
+function clearPicker(picker=$("picker")){
+  if(!picker.onchange)return;
+  picker.onchange=picker.oncancel=null;
+  picker.value="";
+  picker.replaceWith(picker.cloneNode());
+}
+function chooseFiles(id){
+  clearPicker();
+  const picker=$("picker");
+  picker.oncancel=()=>clearPicker(picker);
+  picker.onchange=()=>{
+    try{if(picker.isConnected&&id===version)addFiles(picker.files);}
+    catch(e){modal("无法添加附件",el("p",failure(e)));}
+    finally{clearPicker(picker);}
+  };
+  picker.click();
+}
+window.addEventListener("pagehide",()=>clearPicker());
 // The protocol counts UTF-8 bytes. HTML maxlength silently cuts a paste in
 // UTF-16 code units, so check the complete replacement before accepting it.
 const byteEncoder=new TextEncoder();
@@ -988,7 +1003,7 @@ $("attach").onclick=()=>{
   const items=[];
   if(has("upload"))items.push(button("添加图片或文件","border wide",()=>{
     if(id!==version||!has("upload"))throw Error("STALE_BINDING");
-    dismiss();pickerVersion=version;$("picker").click();
+    dismiss();chooseFiles(id);
   }),el("p","支持常用图片和 UTF-8 文本。单个文本不超过 256 KiB，最多 4 个附件，共 8 MiB。发送后内容会交给当前模型。"));
   if(projectFiles())items.push(button("浏览项目文件","border wide",()=>browse("",id)));
   sessionModal("添加到对话",...items);
@@ -1606,7 +1621,10 @@ function applyScope(data,full=false,request=++scopeRead){
   const lostDecide=mobile&&!data.decide&&(previous?.decide||snapshot?.pending?.length);
   catalog=full||replaced?data:{...catalog,...data};
   const lostSandbox=previous?.sandbox&&!data.sandbox;
-  if(previous?.write&&!data.write&&$("modal").classList.contains("taskEditor"))dismiss();
+  if(previous?.write&&!data.write){
+    clearPicker();
+    if($("modal").classList.contains("taskEditor"))dismiss();
+  }
   if(replaced||lostFiles)messageFiles.reset();
   if(replaced||lostFiles||lostDecide||lostSandbox){
     dismiss();$("dialogBody").replaceChildren();
