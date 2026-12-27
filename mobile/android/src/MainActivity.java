@@ -15,9 +15,6 @@ import android.os.Build;
 import android.view.*;
 import android.webkit.*;
 import android.widget.*;
-import com.google.zxing.*;
-import com.google.zxing.common.HybridBinarizer;
-import com.google.zxing.qrcode.QRCodeReader;
 import org.json.JSONObject;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
@@ -535,12 +532,14 @@ public final class MainActivity extends Activity {
                     camera.setErrorCallback((error,source)->{if(source==camera)finishScan(false,"CAMERA");});
                     Camera.Parameters p=camera.getParameters();
                     p.setPreviewFormat(ImageFormat.NV21);
-                    // A VGA preview cropped to a portrait guide can leave
-                    // fewer than two pixels per module for relay tickets.
+                    // Prefer more samples for dense tickets, with one bounded
+                    // NV21 buffer. Leave the device default if none fit.
+                    int best=0;
                     for(Camera.Size size:p.getSupportedPreviewSizes()){
-                        if(size.width==1280&&size.height==720){
+                        int pixels=size.width*size.height;
+                        if(pixels<=1920*1080&&pixels>best){
                             p.setPreviewSize(size.width,size.height);
-                            break;
+                            best=pixels;
                         }
                     }
                     if(p.getSupportedFocusModes().contains(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE))
@@ -570,25 +569,22 @@ public final class MainActivity extends Activity {
         if(Build.VERSION.SDK_INT>=30&&window.getInsetsController()!=null)window.getInsetsController().show(WindowInsets.Type.statusBars());
     }
     private void frame(Camera c,ScanPanel panel,Camera.Size size){
-        if(c!=camera)return;
-        try{
-            c.setOneShotPreviewCallback((bytes,source)->{
-                if(source!=camera)return;
-                int side=panel.side;
-                if(bytes==null){finishScan(false,"CAMERA");return;}
-                media.execute(()->{
-                    try{
-                        LuminanceSource y=new PlanarYUVLuminanceSource(bytes,size.width,size.height,
-                            (size.width-side)/2,(size.height-side)/2,side,side,false);
-                        String text=new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(y))).getText();
-                        runOnUiThread(()->{
-                            if(source==camera&&side==panel.side)finishScan(true,text);
-                            else frame(source,panel,size);
-                        });
-                    }catch(Exception e){runOnUiThread(()->frame(source,panel,size));}
+        // A single buffer keeps slow decoders from queueing stale frames.
+        c.setPreviewCallbackWithBuffer((bytes,source)->{
+            if(source!=camera)return;
+            if(bytes==null){finishScan(false,"CAMERA");return;}
+            int side=panel.side;
+            media.execute(()->{
+                String text=QrFrame.read(bytes,size.width,size.height,side);
+                runOnUiThread(()->{
+                    if(source!=camera)return;
+                    if(text!=null&&side==panel.side){finishScan(true,text);return;}
+                    try{source.addCallbackBuffer(bytes);}
+                    catch(RuntimeException e){finishScan(false,"CAMERA");}
                 });
             });
-        }catch(RuntimeException e){finishScan(false,"CAMERA");}
+        });
+        c.addCallbackBuffer(new byte[size.width*size.height*ImageFormat.getBitsPerPixel(ImageFormat.NV21)/8]);
     }
     @Override public void onBackPressed(){
         if(web==null){super.onBackPressed();return;}

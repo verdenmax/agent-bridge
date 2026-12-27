@@ -11,7 +11,8 @@ import android.widget.*;
 /** Camera preview and controls live inside the window's safe area. */
 final class ScanPanel extends FrameLayout {
     final TextureView preview;
-    private final TextView hint;
+    private final TextView title,hint;
+    private final Button paste;
     private final Guide guide;
     private final float density;
 
@@ -23,7 +24,7 @@ final class ScanPanel extends FrameLayout {
         addView(preview);
         guide=new Guide(context);
         addView(guide);
-        TextView title=label("扫码配对",18);
+        title=label("扫码配对",18);
         title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
         if(android.os.Build.VERSION.SDK_INT>=28)title.setAccessibilityHeading(true);
         addView(title,position(-2,48,Gravity.CENTER_HORIZONTAL|Gravity.TOP,8));
@@ -35,7 +36,7 @@ final class ScanPanel extends FrameLayout {
         addView(cancel,left);
         hint=label("将电脑上的配对二维码放入框内",15);
         addView(hint,position(-1,44,Gravity.CENTER_HORIZONTAL|Gravity.TOP,0));
-        Button paste=action("粘贴配对信息",0xfff6f6f6,0xff191919,manual);
+        paste=action("粘贴配对信息",0xfff6f6f6,0xff191919,manual);
         paste.setPadding(dp(26),0,dp(26),0);
         addView(paste,position(-2,52,Gravity.CENTER_HORIZONTAL|Gravity.BOTTOM,20));
     }
@@ -64,14 +65,30 @@ final class ScanPanel extends FrameLayout {
         button.setOnClickListener(listener);
         return button;
     }
-    @Override protected void onSizeChanged(int w,int h,int oldW,int oldH){
-        super.onSizeChanged(w,h,oldW,oldH);
+    @Override protected void onLayout(boolean changed,int left,int top,int right,int bottom){
+        super.onLayout(changed,left,top,right,bottom);
+        int w=getWidth(),h=getHeight();
         boolean compact=h<dp(452);
-        int size=Math.max(0,Math.min(Math.min(Math.round(w*.76f),dp(354)),h-dp(compact?154:264)));
+        int size=Math.min(Math.round(w*.76f),h-dp(compact?154:264));
+        // On a short landscape display the side gutters give the camera
+        // more usable pixels than a stacked title, square and action.
+        int gutter=Math.max(title.getMeasuredWidth(),paste.getMeasuredWidth())+dp(22);
+        int wideSize=Math.min(h-dp(36),w-2*gutter);
+        if(compact&&wideSize>size&&h>=dp(176)){
+            size=wideSize;
+            int center=(w-Math.min(dp(354),size))/4;
+            centerAt(title,center,h/2);
+            centerAt(paste,w-center,h/2);
+        }
+        size=Math.max(0,Math.min(size,dp(354)));
         guide.box.set((w-size)/2f,(h-size)/2f,(w+size)/2f,(h+size)/2f);
         guide.invalidate();
-        hint.setVisibility(compact?GONE:VISIBLE);
+        hint.setVisibility(compact?INVISIBLE:VISIBLE);
         hint.setTranslationY(guide.box.bottom+dp(10));
+    }
+    private static void centerAt(View v,int x,int y){
+        int w=v.getMeasuredWidth(),h=v.getMeasuredHeight();
+        v.layout(x-w/2,y-h/2,x-w/2+w,y-h/2+h);
     }
 
     // TextureView stretches the camera buffer by default. Use the same
