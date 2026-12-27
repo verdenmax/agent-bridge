@@ -553,7 +553,7 @@ function controls(){
   $("hint").textContent=running?"执行中":has("send_peer")?(active?"发送将排队":"协作消息"):(active&&has("steer")?"追加指令":"");
   showSettings();syncPickers(ready,lock);
   if(mobile)phone.controls(ready,active,lock,sendable||waiting||draftOnly);
-  receipt();
+  messageFiles.sync();receipt();
 }
 let receiptKey;
 function receipt(){

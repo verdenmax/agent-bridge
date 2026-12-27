@@ -1250,6 +1250,20 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator("#fileViewer")).to_be_hidden()
         assert not device_ui.transfers
         assert device_ui.exports["测"*83+".txt"]==bytes([2])*65537
+        # A project on another OS may have a longer name than a message copy.
+        # Keep its actual path and do not push an existing draft past 32 KiB.
+        await app.evaluate("""()=>{
+          const name="测".repeat(100)+".txt";
+          $("text").value="字".repeat(10922);resize();
+          messageFiles.open({name,path:name,project:current.project,local:new Blob(["note"])});
+        }""")
+        await expect(app.locator("#fileTitle")).to_have_text("测"*100+".txt")
+        await app.get_by_text("引用路径",exact=True).click()
+        await expect(app.locator("#fileViewer .problem")).to_contain_text("32 KiB")
+        await app.get_by_text("作为附件添加",exact=True).click()
+        await expect(app.locator("#text")).to_have_value("字"*10922)
+        await app.get_by_label("移除 "+"测"*83+".txt").click()
+        await app.locator("#text").fill("")
         await app.emulate_media(color_scheme="light")
         # Windows and POSIX paths, encoded spaces, boundary checks and inert external URLs.
         assert await pc.evaluate(r"""()=>{
@@ -1277,6 +1291,15 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.get_by_text("plan.md",exact=True).click()
         await expect(app.locator(".filePreview")).to_contain_text("UI preview safe")
         assert not await app.locator(".filePreview script").count()
+        # A read-only interval leaves only the permitted download.
+        assert await app.evaluate("""()=>{
+          const saved=catalog;
+          try{
+            applyScope({...saved,write:false});
+            const buttons=$("fileBody").querySelectorAll(".fileActions button:not([hidden])");
+            return buttons.length===1&&buttons[0].textContent==="保存到设备";
+          }finally{applyScope(saved,true);}
+        }""")
         await app.get_by_text("引用路径",exact=True).click()
         await expect(app.locator("#text")).to_have_value("@plan.md ")
         await app.locator("#text").fill("")
