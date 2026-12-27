@@ -50,6 +50,13 @@ final class ConsoleTests: XCTestCase {
         XCTAssertNotNil(pending.append(part("new",1)))
         XCTAssertEqual(pending.bytes,Data("AA".utf8))
         var last=part("new",2)
+        last["name"]="其他.txt"
+        XCTAssertNil(pending.append(last))
+        XCTAssertTrue(pending.bytes.isEmpty)
+        XCTAssertNotNil(pending.append(part("dup",0)))
+        XCTAssertNil(pending.append(part("dup",0)))
+        XCTAssertTrue(pending.bytes.isEmpty)
+        last=part("long",0)
         last["name"]=String(repeating:"字",count:86)
         XCTAssertNil(pending.append(last))
         XCTAssertTrue(pending.bytes.isEmpty)
