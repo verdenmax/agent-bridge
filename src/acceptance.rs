@@ -183,6 +183,23 @@ fn tool_reverse_order_and_duplicate() {
     assert_eq!(rows[0]["status"], "done");
     assert_eq!(rows[1]["status"], "failed");
 
+    let input = json!({"file_path":"plan.md\n","cwd":"/work\u{7f}"});
+    let shown = detail(
+        tool(&json!("file"), &json!("Edit"), "running"),
+        "input",
+        &input,
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(shown["input"].as_str().unwrap()).unwrap(),
+        json!({"file_path":"[已隐藏]","cwd":"[已隐藏]"})
+    );
+
+    let plain = json!({"path":"[1, 2]"});
+    for (name, field) in [("Other", "input"), ("imageView", "output")] {
+        let preview = detail(tool(&json!("plain"), &json!(name), "done"), field, &plain);
+        assert!(!preview[field].as_str().unwrap().contains("[已隐藏]"));
+    }
+
     // A result can arrive before a large file change. Preserve the input
     // paths without exposing extra data to a peer lacking file access.
     let id = json!("change");
