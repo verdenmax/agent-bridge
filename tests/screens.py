@@ -14,6 +14,15 @@ import zxingcpp
 from clients import Phone, main
 from phone_ui import Device, agent_contract
 
+
+async def visibility(page,hidden):
+    await page.evaluate("""hidden=>{
+        if(hidden)Object.defineProperty(document,"hidden",{configurable:true,value:true});
+        else delete document.hidden;
+        document.dispatchEvent(new Event("visibilitychange"));
+    }""",hidden)
+
+
 async def check_surface(page, selector, *, dark=False):
     # Check what the user sees, including native dialog defaults and top-layer menus.
     node=page.locator(selector)
@@ -1244,12 +1253,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         try:
             await asyncio.wait_for(held_list.wait(),6)
             await asyncio.wait_for(held_read.wait(),6)
-            await pc.evaluate("""()=>{
-                Object.defineProperty(document,"hidden",{configurable:true,value:true});
-                document.dispatchEvent(new Event("visibilitychange"));
-                delete document.hidden;
-                document.dispatchEvent(new Event("visibilitychange"));
-            }""")
+            await visibility(pc,True)
+            await visibility(pc,False)
             await pc.wait_for_function("()=>online&&!refreshing&&!!snapshot",timeout=6000)
         finally:
             release_list.set()
@@ -1579,13 +1584,24 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await b.call("create","--resume","log-missing","--id","index-idle")
         origin,=(await b.call("library","--query","分析输入记录"))["items"]
         idle=await b.call("create","--resume",origin["session"],"--id","idle-copy")
+        await pc.evaluate("refresh()")
+        await pc.locator(f'#roster [data-session="{idle["session"]}"]').click()
+        await pc.locator("#text").fill("等本轮结束后再发")
+        await expect(pc.locator("#send")).to_be_enabled()
+        await visibility(pc,True)
+        await pc.evaluate("nextActivity=Date.now()+16000")
         with active_file.open("a") as f:
             for no in range(216):
                 f.write(event("response_item",type="message",role="assistant",content=[{"text":f"History line {no}"}]))
             f.write(event("turn_context",model="gpt-5.5",effort="high"))
             f.write(event("event_msg",type="task_started",turn_id="native"))
         await b.call("create","--resume","log-missing","--id","index-start")
-        await pc.evaluate("refresh()")
+        # A short absence must not leave the idle binding writable for the
+        # remainder of the desktop activity polling period.
+        await visibility(pc,False)
+        await expect(pc.locator("#hint")).to_have_text("执行中",timeout=6000)
+        await expect(pc.locator("#send")).to_be_disabled()
+        await expect(pc.locator("#text")).to_have_value("等本轮结束后再发")
         await pc.locator("#sideOrder").select_option("recent")
         await expect(pc.locator("#recent .log")).to_have_count(19)
         pane=pc.locator("#sessionPane")

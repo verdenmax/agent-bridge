@@ -1505,6 +1505,8 @@ async function boot(){
     // Reopen only reads. An unconfirmed first prompt stays a manual draft.
     ++visibilityRevision;refreshing=false;observing=null;
     if(hidden||$("shell").hidden)return;
+    // Another app may have started or ended a turn even during a short absence.
+    nextActivity=0;
     refresh();
     if(current&&current.state!=="history")observeSession(current);
   });
