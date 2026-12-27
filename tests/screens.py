@@ -80,7 +80,16 @@ async def check_live_pages(pc,append):
     await expect(earlier).to_be_hidden()
     assert await scroll.locator(".bubble").all_text_contents()==[history_line(i) for i in range(219)]
 
+    await pc.evaluate("""()=>{
+      const row=document.querySelector("#messages .msg"),bubble=row.querySelector(".bubble");
+      row.querySelector(".messageMore").focus({preventScroll:true});
+      getSelection().selectAllChildren(bubble);
+    }""")
+    picked=await pc.evaluate("getSelection().toString()")
     await read_during_append("Desktop live update")
+    assert picked and await pc.evaluate("getSelection().toString()")==picked
+    await expect(pc.locator("#previous .messageMore").last).to_be_focused()
+    await pc.evaluate("getSelection().removeAllRanges()")
     size=pc.viewport_size
     for viewport in ({"width":510,"height":480},size):
         await pc.set_viewport_size(viewport)

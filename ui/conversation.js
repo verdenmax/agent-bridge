@@ -481,6 +481,20 @@ function readingAnchor(rows){
       return ()=>{viewport.scrollTop+=node.getBoundingClientRect().top-rect.top;};
   }
 }
+// A live message becoming history still belongs to the same conversation.
+// Moving it between containers can clear native text selection and focus.
+function archiveRows(rows){
+  const prior=$("previous"),focused=document.activeElement;
+  const selection=window.getSelection();
+  const {anchorNode,anchorOffset,focusNode,focusOffset}=selection||{};
+  const picked=selection&&!selection.isCollapsed&&rows.some(n=>n.contains(anchorNode)||n.contains(focusNode));
+  const refocus=rows.some(n=>n.contains(focused));
+  prior.hidden=false;
+  prior.append(...rows);
+  if(refocus&&focused!==document.activeElement)focused.focus({preventScroll:true});
+  if(picked&&anchorNode.isConnected&&focusNode.isConnected)
+    selection.setBaseAndExtent(anchorNode,anchorOffset,focusNode,focusOffset);
+}
 function draw(view){
   const events=view.events.filter(e=>!e.streaming||!liveAssistant);
   const bottom=nearEnd(),container=$("messages");
@@ -489,7 +503,11 @@ function draw(view){
   if(!pages.paging)pages.cursor=view.before;
   else if(pages.tail?.length&&events.length&&events[0].position!=null){
     const at=pages.tail.findIndex(e=>e.position===events[0].position);
-    if(at>0)displaced=messageNodes(pages.tail.slice(0,at).map(e=>({...e,pageEnd:view.before})),{},{container});
+    if(at>0){
+      // Only tools need new closures capturing the frozen page cursor.
+      const rows=pages.tail.slice(0,at).map(e=>activity(e)?{...e,pageEnd:view.before}:e);
+      displaced=messageNodes(rows,{},{container,prior:pages.rows});
+    }
     else if(at<0){resetPages();pages.cursor=view.before;}
   }
   pages.tail=events;
@@ -506,10 +524,7 @@ function draw(view){
   }else if(!events.length&&!snapshot?.active_turn&&view.before==null&&!pages.paging)out.push(el("p",current.state==="history"?"没有可显示的消息":"想让 "+names[current.engine]+" 做什么？","center welcomePrompt"));
   const restore=bottom?null:readingAnchor(out);
   pageControl();
-  if(displaced){
-    $("previous").hidden=false;
-    $("previous").append(...displaced);
-  }
+  if(displaced)archiveRows(displaced);
   updateRows(container,out);
   reconcileFlow(events);
   syncOutgoing(events);header();decisions(view.pending||[],prompt,view.waiting_on,replies);
@@ -517,14 +532,14 @@ function draw(view){
   else{restore?.();$("latest").hidden=false;}
   pages.top=$("scroll").scrollTop;
 }
-function messageNodes(events,view,{thread=current,container=document.createDocumentFragment(),liveWindow=false,replies}={}){
+function messageNodes(events,view,{thread=current,container=document.createDocumentFragment(),liveWindow=false,prior=liveWindow?pages.rows:null,replies}={}){
   const out=[];
   // Scope reuse to one page and one binding. Use position when available.
   // Interactive question cards have their own request-based lifecycle.
-  const prior=liveWindow?pages.rows:null,rows=new Map();
-  const scope=liveWindow?json([thread.session,thread.engine]):null;
+  const rows=new Map();
+  const scope=liveWindow||prior?json([thread.session,thread.engine]):null;
   function row(event,index,content,build){
-    if(!liveWindow)return build();
+    if(!scope)return build();
     const key=json([scope,event.position??index,content]);
     const node=prior?.get(key)||build();
     prior?.delete(key);
