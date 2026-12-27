@@ -1298,9 +1298,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
           return [...node.querySelectorAll('.fileLink,.fileOpen')].map(b=>b.title).join('|');
         }""")=="src/main.rs · 第 8 行|docs/a b.md · 第 4 行|src/native.rs · 第 25 行"
         assert await pc.evaluate("""()=>{
-          const node=messageFiles.tool({name:"fileChange",cwd:"/work/src",input:JSON.stringify({changes:[
-            {path:"a%20b.rs"},{path:"a%20b.rs"},{path:"/outside.txt"}]})},{project:"/work"});
-          return node.querySelectorAll(".fileCard").length===1&&node.querySelector(".fileOpen").title==="src/a%20b.rs";
+          const thread={project:"/work"},event={name:"fileChange",cwd:"/work/src",input:JSON.stringify({changes:[
+            null,{path:"a%20b.rs"},{path:"a%20b.rs"},{path:"/outside.txt"},{path:"[已隐藏]"}]})};
+          const node=messageFiles.tool(event,thread);
+          return node.querySelectorAll(".fileCard").length===1&&node.querySelector(".fileOpen").title==="src/a%20b.rs"&&
+            !messageFiles.tool({...event,cwd:{}},thread);
         }""")
         for page in (pc,app):
             assert await page.evaluate("""()=>{

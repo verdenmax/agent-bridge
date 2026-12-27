@@ -276,16 +276,28 @@ const messageFiles=(()=>{
     return list.childElementCount?list:null;
   }
   function tool(e,thread){
-    const files=[...(e.attachments||[])];
     let input;
     try{input=JSON.parse(e.input);}catch{}
-    const paths=[];
-    if(e.name==="fileChange"&&Array.isArray(input?.changes))paths.push(...input.changes.map(c=>c.path));
-    if(["imageView","imageGeneration"].includes(e.name))paths.push(input?.savedPath||input?.path);
-    if(["Read","Write","Edit","MultiEdit"].includes(e.name))paths.push(input?.file_path);
-    for(const path of new Set(paths.filter(Boolean).slice(0,12)))files.push({path});
-    const cwd=e.cwd||input?.cwd;
-    return cards({attachments:files,pageEnd:e.pageEnd,cwd:typeof cwd==="string"?cwd:null},thread);
+    // A clipped input may carry separate path hints. Invalid work directories
+    // must never retarget relative paths to a same-named file at project root.
+    const files=[],paths=new Set(),cwd=e.cwd??input?.cwd;
+    const valid=s=>typeof s==="string"&&s!==""&&!/[\x00-\x1f\x7f-\x9f]/.test(s)&&!s.includes("[已隐藏]");
+    for(const part of e.attachments||[]){
+      if(part?.unavailable||part?.id||part?.local)files.push(part);
+      else paths.add(part?.path);
+    }
+    if(cwd==null||valid(cwd)){
+      if(e.name==="fileChange"&&Array.isArray(input?.changes)){
+        for(const change of input.changes.slice(0,12))paths.add(change?.path);
+      }
+      if(["imageView","imageGeneration"].includes(e.name)){
+        const saved=input?.savedPath;
+        paths.add(saved==null||saved===""?input?.path:saved);
+      }
+      if(["Read","Write","Edit","MultiEdit"].includes(e.name))paths.add(input?.file_path);
+      for(const path of paths)if(valid(path))files.push({path});
+    }
+    return cards({attachments:files,pageEnd:e.pageEnd,cwd},thread);
   }
 
   // Detect content from bytes. Never give a file URL, HTML, SVG or PDF an
