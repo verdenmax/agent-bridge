@@ -609,14 +609,16 @@ let decisionKey="";
 const deferredQuestions=new Set();
 // A blocking question belongs to its live request. A non-blocking question
 // only prepares a normal message. Never manufacture a decision from chat text.
-function questionFields(body,questions){
+function questionFields(body,questions,changed){
   const answers=[];
   for(const item of questions){
-    const input=el("input");
-    input.placeholder=item.optional?"可选":"输入回答";
-    if(item.array&&item.options?.length){
+    const array=item.array&&item.options?.length;
+    const input=el(array?"input":"textarea");
+    if(array){
       input.type="hidden";
       if(!item.optional)input.value="[]";
+    }else{
+      input.rows=1;input.placeholder=item.optional?"可选":"输入回答";
     }
     input.setAttribute("aria-label",item.question);
     body.append(el("p",item.question));
@@ -630,13 +632,13 @@ function questionFields(body,questions){
         if(!item.multiSelect)picked.clear();
         if(clear)picked.delete(value);else picked.add(value);
         input.value=item.array&&(!item.optional||picked.size)?json([...picked]):[...picked].join(", ");
-        sync();
+        sync();changed();
       });
       choice.dataset.value=value;choices.push(choice);
       choice.title=opt.description||"";body.append(choice);
       if(opt.description)body.append(el("small",opt.description));
     }
-    sync();input.oninput=()=>{picked.clear();sync();};
+    sync();input.oninput=()=>{picked.clear();sync();changed();};
     answers.push(input);body.append(input);
   }
   return answers;
@@ -645,8 +647,11 @@ function followupCard(q,thread){
   const body=el("section",null,"decision replyCard");
   body.dataset.request=json([thread.session,q.id]);
   body.append(el("b","回复提问"));
-  const answers=questionFields(body,q.questions);
-  const status=el("small","选择或输入后填入草稿，确认发送才会回复。");
+  const hint="选择或输入后填入草稿，确认发送才会回复。";
+  const status=el("small",hint);
+  status.setAttribute("role","status");
+  const answers=questionFields(body,q.questions,()=>{status.textContent=hint;});
+  let last;
   const bar=el("div",null,"row");
   const defer=()=>{
     deferredQuestions.add(body.dataset.request);
@@ -660,9 +665,12 @@ function followupCard(q,thread){
     if(box.disabled){status.textContent="当前无法发送，请先检查会话状态和写入权限。";return;}
     const chunks=answers.flatMap((input,i)=>input.value.trim()?["「"+q.questions[i].question+"」"+input.value.trim()]:[]);
     if(!chunks.length){status.textContent="请先选择或输入回答。";return;}
-    const draft=[box.value,...chunks].filter(Boolean).join("\n");
+    const answer=chunks.join("\n");
+    const draft=answer===last&&box.value.includes(answer)?box.value:
+      [box.value,answer].filter(Boolean).join("\n");
     if(!fitsMessage(draft)){status.textContent="草稿过长，请先精简。";return;}
-    box.value=draft;
+    box.value=draft;last=answer;
+    status.textContent="已填入草稿，确认发送才会回复。";
     if(body.parentElement===$("decisions"))defer();
     resize();box.focus();
   }));
@@ -676,7 +684,7 @@ function syncReply(r){
   const card=[...$("decisions").children].find(node=>node.dataset.request===r.request);
   if(!card)return;
   const editable=["BAD_DECISION","BAD_INPUT"].includes(r.rejection);
-  for(const field of card.querySelectorAll("button.choice,input,.row button"))field.disabled=!editable;
+  for(const field of card.querySelectorAll("button.choice,input,textarea,.row button"))field.disabled=!editable;
   showReceipt(card.querySelector(".replyStatus"),r);
 }
 // A request may precede its tool event. Refresh only that part of the card
@@ -727,7 +735,11 @@ function decisions(items,followup,waiting,replies){
     body.dataset.request=q.request;
     body.append(el("b",q.title));
     const question=q.kind==="question";
-    const answers=question?questionFields(body,q.questions):[];
+    const alert=el("div","","problem replyStatus");
+    const tooLong="每项回答最多 4 KiB，请精简后再提交。";
+    const answers=question?questionFields(body,q.questions,()=>{
+      if(alert.textContent===tooLong&&answers.every(a=>fitsBytes(a.value,4096)))alert.textContent="";
+    }):[];
     if(question){
       if(q.reason)body.prepend(el("p",q.reason));
     }else{
@@ -736,12 +748,11 @@ function decisions(items,followup,waiting,replies){
         !["request","kind","title","reason","questions","decisions","item"].includes(key)&&val!=null));
       if(Object.keys(details).length)body.append(el("pre",JSON.stringify(details,null,2)));
     }
-    const alert=el("div","","problem replyStatus");
     const reply=decision=>{
       if(!body.isConnected)return;
       const values=decision==="answer"?answers.map(a=>a.value):[];
       if(values.some(value=>!fitsBytes(value,4096))){
-        alert.textContent="每项回答最多 4 KiB，请精简后再提交。";return;
+        alert.textContent=tooLong;return;
       }
       return resolveDecision(session,q,decision,values);
     };

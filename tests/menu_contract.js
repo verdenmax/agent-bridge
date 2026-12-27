@@ -109,9 +109,9 @@
     const box=$("decisions"),choices=box.querySelectorAll(".choice");
     choices[0].click();choices[1].click();
     decisions([question,{request:"test-two",kind:"approval",title:"Check command"}]);
-    if(box.querySelector("input").value!=="A, B"||!box.textContent.includes("允许本次")||
+    if(box.querySelector("textarea").value!=="A, B"||!box.textContent.includes("允许本次")||
       !box.textContent.includes("拒绝"))throw Error("parallel decisions");
-    const typing=box.querySelector("input");
+    const typing=box.querySelector("textarea");
     typing.focus();typing.setSelectionRange(1,1);
     const sendReply=box.querySelector(".primary"),lastError=watchError;
     try{
@@ -126,6 +126,10 @@
     }finally{online=true;watchError=lastError;controls();}
     decisions([question]);
     if(document.activeElement!==typing||typing.selectionStart!==1)throw Error("reply interrupted by another decision");
+    typing.value="文".repeat(1400);sendReply.click();
+    if(!box.textContent.includes("4 KiB"))throw Error("oversized answer");
+    typing.value="one\ntwo";typing.dispatchEvent(new Event("input"));
+    if(box.textContent.includes("4 KiB")||typing.value!=="one\ntwo")throw Error("answer correction");
     decisions([{...question,request:"array",questions:[{...question.questions[0],array:true}]}]);
     if(box.querySelector("input").value!=="[]")throw Error("initial array value");
     decisions([{...question,request:"optional",questions:[{...question.questions[0],optional:true,array:true}]}]);

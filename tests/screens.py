@@ -149,16 +149,21 @@ async def check_composer(page):
         const choose=box.querySelectorAll(".choice")[1];
         if(!choose?.getBoundingClientRect().width||$("messages").textContent.includes("Choose"))
           throw Error("invisible or duplicated choice");
-        $("text").value="original";choose.click();
+        $("text").value="original";box.querySelector(".primary").click();
+        choose.click();
+        if(box.textContent.includes("请先选择"))throw Error("stale answer warning");
         draw({...snapshot,pending:[{kind:"approval",request:"check-1",title:"Read file"}]});
-        if($("messages").querySelector(".replyCard input")?.value!=="Second")throw Error("answer lost during approval");
+        if($("messages").querySelector(".replyCard textarea")?.value!=="Second")throw Error("answer lost during approval");
         draw({...snapshot,events:[event,{kind:"text",role:"assistant",text:"more"}]});
-        if(box.querySelector("input").value!=="Second")throw Error("lost draft");
+        if(box.querySelector("textarea").value!=="Second")throw Error("lost draft");
         box.querySelector(".primary").click();
         if(!box.hidden||!$("text").value.startsWith("original")||!$("text").value.endsWith("Second"))
           throw Error("wrong reply channel");
+        const draft=$("text").value;
+        $("messages").querySelector(".replyCard .primary").click();
+        if($("text").value!==draft)throw Error("duplicated answer");
         current.state="history";snapshot.active_turn=null;draw(snapshot);
-        if($("messages").querySelector(".replyCard input")?.value!=="Second")throw Error("lost deferred reply");
+        if($("messages").querySelector(".replyCard textarea")?.value!=="Second")throw Error("lost deferred reply");
         if($("messages").querySelectorAll(".replyCard .choice").length!==3||!box.hidden)throw Error("history choices");
         draw({events:[{kind:"text",role:"assistant",text:"Choose - First - Second"}]});
         if($("messages").querySelector(".replyCard")||!box.hidden)throw Error("forged controls");

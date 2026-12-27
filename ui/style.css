@@ -66,7 +66,7 @@ body:not(.mobile) #modal.taskEditor{width:min(680px,94vw);padding:26px 30px 28px
 summary{cursor:pointer;color:var(--accent);overflow-wrap:anywhere}
 .taskOptions select{max-width:65%;background:white;border:1px solid var(--line)}
 .filters{display:grid;gap:9px;margin-bottom:10px}
-.filters>*,.decision input,.rename{width:100%;border:1px solid var(--line);background:#fff;border-radius:10px;padding:10px;min-width:0;outline-color:var(--accent);margin:5px 0}
+.filters>*,.decision textarea,.rename{width:100%;border:1px solid var(--line);background:#fff;border-radius:10px;padding:10px;min-width:0;outline-color:var(--accent);margin:5px 0}
 #modal:has(.results),#modal:has(.source){width:min(690px,94vw)}
 .results{overflow:auto;max-height:51vh}
 .results .log,.entry.log{width:100%;max-width:100%;white-space:normal;justify-content:flex-start;flex:none;text-align:left}
@@ -263,7 +263,7 @@ body.mobile{--gutter:clamp(16px,5vw,24px);position:relative;overflow:hidden}
   .mobile #composer:focus-within{box-shadow:0 0 0 2px var(--line)}
   .mobile .status{background:#1f4137;color:#7becbf}
   .mobile .problem:not(:empty),.mobile .danger,.mobile #draftError,.mobile .activity.failed,.mobile .activity.denied{color:#ffaca4}
-  .mobile :is(.border,.decision input,.decision pre,.taskOptions select,dialog input,dialog select,dialog textarea,#banner,.choice,.bubble code){color:var(--ink);background:#242424;border-color:var(--line)}
+  .mobile :is(.border,.decision textarea,.decision pre,.taskOptions select,dialog input,dialog select,dialog textarea,#banner,.choice,.bubble code){color:var(--ink);background:#242424;border-color:var(--line)}
   .mobile :is(.quiet, .heading b, .welcomePrompt,.queryLink,.pickRow,.entry, #welcomeTitle, .brand, #dialogTitle){color:var(--ink)}
   .mobile :is(.primary,#send,#stop){color:#151515;background:#f5f5f5}
   .mobile .status.busy,.mobile .status.off{background:#353535;color:#eee}
@@ -719,9 +719,9 @@ body:not(.mobile) #modal.quotaPage::backdrop{background:transparent;backdrop-fil
 .decision .choice[aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--accent);color:var(--accent)}
 .decision .row{flex-wrap:wrap;justify-content:flex-end;gap:8px}
 .decision fieldset{border:0;min-width:0;margin:0;padding:0}
-.decision input{margin:6px 0;min-width:0}
+.decision textarea{display:block;margin:6px 0;min-width:0;min-height:44px;max-height:18dvh;resize:vertical;field-sizing:content;line-height:1.45}
 .decision p{white-space:pre-wrap;margin:8px 0}
-.decision pre,.decision input{color:var(--ink);background:var(--bg)}
+.decision pre,.decision textarea{color:var(--ink);background:var(--bg)}
 
 /* One-message context actions. Preserve normal scrolling and selection in
    the editor. Use the same palette as the other menus in both themes. */
