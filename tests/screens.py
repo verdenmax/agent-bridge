@@ -1543,6 +1543,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         with active_file.open("a") as f:
             for no in range(216):
                 f.write(event("response_item",type="message",role="assistant",content=[{"text":f"History line {no}"}]))
+            f.write(event("turn_context",model="gpt-5.5",effort="high"))
             f.write(event("event_msg",type="task_started",turn_id="native"))
         await b.call("create","--resume","log-missing","--id","index-start")
         await pc.evaluate("refresh()")
@@ -1570,6 +1571,15 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#text")).to_be_focused()
         await expect(pc.locator("#send")).to_be_visible()
         await expect(pc.locator("#send")).to_be_disabled()
+        # A running history must leave the model and effort readable even
+        # with the status, attachment and permission controls all visible.
+        size=pc.viewport_size
+        await pc.set_viewport_size({"width":320,"height":653})
+        await expect(pc.locator("#modelPicker span")).to_have_text("GPT-5.5")
+        await expect(pc.locator("#modelPicker small")).to_have_text("High")
+        assert await pc.locator("#modelPicker :is(span,small)").evaluate_all(
+            "labels=>labels.every(n=>n.clientWidth>0&&n.scrollWidth<=n.clientWidth+1)")
+        await pc.set_viewport_size(size)
         async def push_line(text):
             with active_file.open("a") as f:
                 f.write(event("response_item",type="message",role="assistant",content=[{"text":text}]))

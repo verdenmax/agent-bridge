@@ -462,8 +462,9 @@ body.mobile{--gutter:clamp(16px,5vw,24px);position:relative;overflow:hidden}
 .mobile #modelPicker{border-inline-width:2px;border-radius:24px}
 .mobile #composer.listening #stop{border-radius:24px}
 @container(max-width:414px){
-  .mobile #hint.executionHint{position:absolute;bottom:100%;right:6px}
-  .mobile #composer:has(#hint.executionHint) #text{padding-right:60px}
+  .toolbar{position:relative}
+  #hint.executionHint{position:absolute;bottom:100%;right:6px}
+  #composer:has(#hint.executionHint) #text{padding-right:60px}
 }
 .mobile :is(.activity,.agentRow,.taskPicker,.chip button,.messageEditActions button,.earlier,.pickRow),
 .mobile :is(#choicePanel,.historyFilters) :is(button,select),
@@ -475,12 +476,13 @@ body.mobile{--gutter:clamp(16px,5vw,24px);position:relative;overflow:hidden}
 .mobile #choicePanel #effortRange{inset:-9px 0;height:48px}
 .mobile .writerActions button,.mobile .readStop{min-height:48px}
 @container(max-width:315px){
-  .mobile #modelPicker:has(small:not(:empty)){
+  #composer #modelPicker{padding-inline:4px;font-size:13px}
+  #composer #modelPicker:has(small:not(:empty)){
     flex-direction:column;gap:0;padding:2px 4px;line-height:1.25;
     border-block-width:3px;border-radius:18px
   }
-  .mobile #modelPicker :is(span,small){max-width:100%}
-  .mobile #modelPicker small{font-size:11px}
+  #modelPicker :is(span,small){max-width:100%}
+  #modelPicker small{font-size:11px}
 }
 .mobile #composer:not(.listening) .composerActions:has(#mic:not([hidden])):has(#send:not([hidden])) :is(#stop,#redirect){
   position:absolute;bottom:100%;right:0
