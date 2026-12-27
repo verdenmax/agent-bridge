@@ -892,7 +892,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         resetting,release_reset=asyncio.Event(),asyncio.Event()
         hold_approval,release_approval=asyncio.Event(),asyncio.Event()
         next_watch,resume_watch=asyncio.Event(),asyncio.Event()
-        hold_catalog,release_catalog=asyncio.Event(),asyncio.Event()
+        hold_catalog,hold_scope,release_catalog=asyncio.Event(),asyncio.Event(),asyncio.Event()
         held_upload,release_upload=asyncio.Event(),asyncio.Event()
         held_inbox,release_inbox=asyncio.Event(),asyncio.Event()
         phone_sends=[]
@@ -941,9 +941,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             if op=="watch" and result.get("ok") and (result["data"].get("snapshot") or {}).get("pending") and not hold_approval.is_set():
                 hold_approval.set()
                 await release_approval.wait()
-            if op=="catalog" and delay_catalog and not v["body"].get("scope_only"):
-                hold_catalog.set()
-                await release_catalog.wait()
+            if op=="catalog" and delay_catalog:
+                gate=hold_scope if v["body"].get("scope_only") else hold_catalog
+                if not gate.is_set():
+                    gate.set()
+                    await release_catalog.wait()
             if action=="disconnect": pairing_steps.append(action)
             if op=="pair_claim": claims+=1
             if op=="pair_poll" and result.get("ok") and result["data"]["approved"]:
@@ -1461,17 +1463,24 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.get_by_text("浏览项目文件",exact=True).click()
         await app.get_by_text("plan.md",exact=True).click()
         await expect(app.locator(".filePreview")).to_be_visible()
-        # A delayed full model catalog cannot reinstate revoked grants.
+        # Resuming must not wait on a pre-suspension grant read. Neither it
+        # nor the full catalog may later reinstate revoked grants.
+        await app.wait_for_function("()=>!refreshing&&!scopeRequest&&!catalogRequest")
         delay_catalog=True
         old_catalog=asyncio.create_task(app.evaluate("loadCatalog().then(d=>[d.files,d.decide])"))
+        old_scope=asyncio.create_task(app.evaluate("readScope().then(d=>[d.files,d.decide])"))
         try:
             await asyncio.wait_for(hold_catalog.wait(),10)
+            await asyncio.wait_for(hold_scope.wait(),10)
+            await visibility(app,True)
             await change_scope(False,files=False)
-            await app.evaluate("queryScope()")
+            await visibility(app,False)
+            await app.wait_for_function("()=>catalog.files===false&&catalog.decide===false",timeout=7000)
         finally:
             delay_catalog=False
             release_catalog.set()
         assert await old_catalog==[False,False]
+        assert await old_scope==[False,False]
         assert await app.evaluate("[catalog.files,catalog.decide]")==[False,False]
         await expect(app.locator("#modal")).not_to_be_visible()
         await expect(app.locator(".filePreview")).to_have_count(0)

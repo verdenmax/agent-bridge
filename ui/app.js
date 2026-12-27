@@ -1516,7 +1516,7 @@ async function boot(){
     hidden=document.hidden;
     // Reads started before suspension can return after a fresh observation.
     // Reopen only reads. An unconfirmed first prompt stays a manual draft.
-    ++visibilityRevision;refreshing=false;observing=null;
+    ++visibilityRevision;refreshing=false;observing=null;scopeRequest=null;
     if(hidden||$("shell").hidden)return;
     // Another app may have started or ended a turn even during a short absence.
     nextActivity=0;
