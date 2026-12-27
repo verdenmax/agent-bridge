@@ -444,12 +444,13 @@ const phone=(()=>{
   }
   let routeWrite;
   async function settings(grant){
+    let routeError;
     if(routeWrite){
-      const wait=el("p","正在保存连接策略…");
+      const original=target,wait=el("p","正在保存连接策略…");
       modal("设置",wait);parentPage(workspaceMenu);
-      await routeWrite.catch(()=>{});
-      if(inDialog(wait))return settings();
-      return;
+      try{await routeWrite;}catch(e){if(target===original)routeError=failure(e);}
+      if(!inDialog(wait))return;
+      grant=null;
     }
     // Forgetting a computer is local, even when the network is unavailable.
     const old=target,id=cycle,scope=el("p","正在读取权限…"),options=el("div");
@@ -473,6 +474,7 @@ const phone=(()=>{
     modal("设置",computers.shortcut(),details,routeChoice,options,setting("检查更新","refresh",()=>updates(settings)));
     parentPage(workspaceMenu);
     $("modal").classList.add("settingsPage");
+    if(routeError)$("dialogError").textContent=routeError;
     // Refresh the displayed route from the actual shared stream, even if settings stay open.
     let switching=false,routeTimer;
     async function inspectRoute(){
@@ -512,7 +514,8 @@ const phone=(()=>{
             }
           }finally{
             switching=false;
-            if(active()&&automatic)scheduleRoute();
+            // A slow probe may have consumed the offline recovery timer.
+            if(active()&&(automatic||!data))scheduleRoute();
           }
         }),el("p",automatic?"仅直连模式在打洞失败时将无法连接。":"直连不可用时经自有服务器转发，直连恢复后自动切回。验证成功才保存。"));
       }
