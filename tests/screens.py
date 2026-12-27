@@ -1461,7 +1461,14 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#close").click()
         await capture(pc,"desktop")
         await capture(app,"phone")
-        assert await app.locator("header").evaluate("h=>h.getBoundingClientRect().top>=12")
+        # System bars are already outside the WebView. Keep the first tap
+        # target reachable and leave no empty status row below the composer.
+        await expect(app.locator("#receipt")).to_be_empty()
+        assert await app.evaluate("""()=>{
+            const rect=id=>document.getElementById(id).getBoundingClientRect();
+            const menu=rect("switcher"),gap=innerHeight-rect("composer").bottom;
+            return menu.top>=0&&menu.top<=8&&menu.height>=48&&gap>=4&&gap<=12;
+        }""")
         (b.project/"plan.md").write_text("概要\nUI preview safe <script>demo</script>")
         # Withhold the upload receipt while the project file grant is revoked
         # and restored. Never send a file that has left the draft.

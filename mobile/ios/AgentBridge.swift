@@ -204,7 +204,14 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
         web.navigationDelegate = self
         web.scrollView.contentInsetAdjustmentBehavior = .never
         // Keep the document and every dialog inside the system safe area.
-        view.backgroundColor = .systemBackground
+        // Extend the page canvas behind both system bars, never its controls.
+        let canvas=UIColor { traits in
+            traits.userInterfaceStyle == .dark ? UIColor(white:16.0/255,alpha:1) : .white
+        }
+        view.backgroundColor = canvas
+        web.isOpaque = false
+        web.backgroundColor = canvas
+        web.scrollView.backgroundColor = canvas
         web.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(web)
         let safe = view.safeAreaLayoutGuide

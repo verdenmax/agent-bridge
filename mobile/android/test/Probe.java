@@ -38,6 +38,25 @@ public final class Probe extends Instrumentation {
         if(answer==null)throw new AssertionError("host ended");
         return answer;
     }
+    private void checkSystemBars(Activity app)throws Exception{
+        if(Build.VERSION.SDK_INT<30)return;
+        String canvas=js("getComputedStyle(document.getElementById('welcome')).backgroundColor");
+        runOnMainSync(()->{
+            View root=app.findViewById(android.R.id.content);
+            View window=app.getWindow().getDecorView();
+            WindowInsets insets=web.getRootWindowInsets();
+            android.graphics.Insets safe=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
+            int[] position=new int[2];
+            web.getLocationInWindow(position);
+            if(!insets.isVisible(WindowInsets.Type.statusBars())||
+               position[1]!=safe.top||window.getHeight()-position[1]-web.getHeight()!=safe.bottom)
+                throw new AssertionError("system bars overlap or duplicate spacing");
+            int color=((android.graphics.drawable.ColorDrawable)root.getBackground()).getColor();
+            String rgb="rgb("+android.graphics.Color.red(color)+", "+android.graphics.Color.green(color)+", "+android.graphics.Color.blue(color)+")";
+            if(!JSONObject.quote(rgb).equals(canvas)||app.getWindow().isNavigationBarContrastEnforced())
+                throw new AssertionError("system bar background differs from page");
+        });
+    }
     // Deterministic on headless AVDs with hardware keyboards. Exercise real
     // WindowInsets dispatch and WebView measurement without installing an IME.
     private void keyboard(Activity app)throws Exception{
@@ -169,14 +188,7 @@ public final class Probe extends Instrumentation {
             Activity app=startActivitySync(i);
             runOnMainSync(()->web=(WebView)((ViewGroup)app.findViewById(android.R.id.content)).getChildAt(0));
             until("window.BridgeNative && window.bridgeResult && !document.getElementById('welcome').hidden",180);
-            if(Build.VERSION.SDK_INT>=30)runOnMainSync(()->{
-                WindowInsets insets=web.getRootWindowInsets();
-                int[] position=new int[2];
-                web.getLocationInWindow(position);
-                if(!insets.isVisible(WindowInsets.Type.statusBars())||
-                   position[1]<insets.getInsets(WindowInsets.Type.statusBars()).top)
-                    throw new AssertionError("status bar overlap");
-            });
+            checkSystemBars(app);
             // The test APK only drives the embedded UI. Production Iroh carries the conversation.
             js("native({action:'appInfo'}).then(info=>window.checkedVersion=info.version)");
             until("window.checkedVersion?.startsWith('v')",15);

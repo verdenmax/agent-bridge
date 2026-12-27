@@ -152,7 +152,15 @@ final class ConsoleTests: XCTestCase {
         guard loaded else { return XCTFail("Bundled UI did not start") }
         view.layoutIfNeeded()
         XCTAssertGreaterThan(web.bounds.height, 0)
-        XCTAssertGreaterThanOrEqual(web.frame.minY, view.safeAreaInsets.top - 1)
+        let safe=view.safeAreaLayoutGuide.layoutFrame
+        XCTAssertEqual(web.frame.minY,safe.minY,accuracy:1)
+        XCTAssertEqual(web.frame.maxY,safe.maxY,accuracy:1)
+        let background=try XCTUnwrap(view.backgroundColor).resolvedColor(with:view.traitCollection)
+        var white:CGFloat=0
+        XCTAssertTrue(background.getWhite(&white,alpha:nil))
+        let shade=Int((white*255).rounded())
+        let pageColor=try await web.evaluateJavaScript("getComputedStyle(document.getElementById('welcome')).backgroundColor")
+        XCTAssertEqual(pageColor as? String,"rgb(\(shade), \(shade), \(shade))")
         let file = try XCTUnwrap(Bundle(for: ConsoleTests.self).url(forResource: "menu_contract", withExtension: "js"))
         let script = try String(contentsOf: file, encoding: .utf8)
         let menu = try await web.evaluateJavaScript(script)

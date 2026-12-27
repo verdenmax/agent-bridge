@@ -258,11 +258,51 @@ public final class MainActivity extends Activity {
         Files.write(tmp.toPath(), data);
         Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
     }
+    // The window paints through the bars. Only its contents move inside
+    // the safe rectangle. Keep a single inset owner, including on rotation.
+    private static void systemBars(Window window,View root,int canvas){
+        boolean light=canvas==Color.WHITE;
+        boolean edge=Build.VERSION.SDK_INT>=30;
+        window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(canvas));
+        root.setBackgroundColor(canvas);
+        if(Build.VERSION.SDK_INT<35){
+            int bar=edge?Color.TRANSPARENT:canvas;
+            window.setStatusBarColor(bar);
+            window.setNavigationBarColor(bar);
+            if(Build.VERSION.SDK_INT>=28)window.setNavigationBarDividerColor(Color.TRANSPARENT);
+        }
+        if(!edge){
+            window.getDecorView().setSystemUiVisibility(light?
+                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR:0);
+            return;
+        }
+        window.setDecorFitsSystemWindows(false);
+        // No scrolling content under the three-button bar needs a contrast scrim.
+        window.setNavigationBarContrastEnforced(false);
+        if(Build.VERSION.SDK_INT<35)window.setStatusBarContrastEnforced(false);
+        WindowInsetsController bars=window.getInsetsController();
+        if(bars!=null){
+            int icons=WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|
+                WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            bars.setSystemBarsAppearance(light?icons:0,icons);
+            bars.show(WindowInsets.Type.statusBars());
+        }
+        // Resize the measured WebView. Pass zeroed insets on both keyboard
+        // show and hide so it never subtracts an already handled inset.
+        int handled=WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime();
+        root.setOnApplyWindowInsetsListener((v,insets)->{
+            android.graphics.Insets i=insets.getInsets(handled);
+            v.setPadding(i.left,i.top,i.right,i.bottom);
+            return new WindowInsets.Builder(insets).setInsets(handled,android.graphics.Insets.NONE).build();
+        });
+    }
     @Override public void onCreate(Bundle state) {
         boolean night=(getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
             == android.content.res.Configuration.UI_MODE_NIGHT_YES;
         if(night)setTheme(android.R.style.Theme_Material_NoActionBar);
         super.onCreate(state);
+        int canvas=night?0xff101010:Color.WHITE;
+        systemBars(getWindow(),findViewById(android.R.id.content),canvas);
         restored=state!=null;
         init(getApplicationContext());
         File identity=new File(getNoBackupFilesDir(),"device.key");
@@ -281,24 +321,8 @@ public final class MainActivity extends Activity {
             setContentView(fatal);
             return;
         }
-        Window window=getWindow();
-        window.setStatusBarColor(night?Color.BLACK:Color.WHITE);
-        window.setNavigationBarColor(night?Color.BLACK:Color.WHITE);
-        window.getDecorView().setSystemUiVisibility(night?0:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         web=new WebView(this);
-        if(Build.VERSION.SDK_INT>=30){
-            window.setDecorFitsSystemWindows(false);
-            if(window.getInsetsController()!=null)window.getInsetsController().show(WindowInsets.Type.statusBars());
-            // Resize the measured WebView, including versions that ignore IME
-            // padding. Pass zeroed insets down on both keyboard show and hide.
-            View root=findViewById(android.R.id.content);
-            int handled=WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime();
-            root.setOnApplyWindowInsetsListener((v,insets)->{
-                android.graphics.Insets i=insets.getInsets(handled);
-                v.setPadding(i.left,i.top,i.right,i.bottom);
-                return new WindowInsets.Builder(insets).setInsets(handled,android.graphics.Insets.NONE).build();
-            });
-        }
+        web.setBackgroundColor(canvas);
         web.getSettings().setAllowFileAccess(false);
         web.getSettings().setAllowContentAccess(false);
         web.getSettings().setJavaScriptEnabled(true);
@@ -510,8 +534,7 @@ public final class MainActivity extends Activity {
         Dialog owner=new Dialog(this,android.R.style.Theme_Material_NoActionBar);
         scanner=owner;
         FrameLayout safe=new FrameLayout(this);
-        safe.setBackgroundColor(Color.BLACK);
-        safe.setFitsSystemWindows(true);
+        systemBars(owner.getWindow(),safe,Color.BLACK);
         ScanPanel panel=new ScanPanel(owner.getContext(),
             v->{if(scanner==owner)finishScan(false,"CANCELLED");},
             v->{if(scanner==owner)finishScan(true,new JSONObject(java.util.Collections.singletonMap("manual",true)));});
@@ -566,7 +589,6 @@ public final class MainActivity extends Activity {
         owner.setContentView(safe);owner.show();
         Window window=owner.getWindow();
         window.setLayout(WindowManager.LayoutParams.MATCH_PARENT,WindowManager.LayoutParams.MATCH_PARENT);
-        if(Build.VERSION.SDK_INT>=30&&window.getInsetsController()!=null)window.getInsetsController().show(WindowInsets.Type.statusBars());
     }
     private void frame(Camera c,ScanPanel panel,Camera.Size size){
         // A single buffer keeps slow decoders from queueing stale frames.

@@ -182,6 +182,9 @@ const phone=(()=>{
     text.addEventListener("focus",()=>requestAnimationFrame(fit));
   }
   function init(){
+    // Receipts grow upwards. Keep the toolbar under the user's thumb and
+    // put retry actions before the draft in the accessibility order too.
+    $("composer").before($("receipt"));
     followViewport();followDraft();
     Object.assign(errors,{APP_UNSUPPORTED:"当前手机应用不支持此操作，请先更新应用。",NO_HANDLER:"没有可用的系统应用处理此操作。",NO_SPEECH:"没有听清，请再试一次。",SPEECH_PERMISSION:"请在系统设置中允许麦克风和语音识别。",SPEECH_UNAVAILABLE:"当前设备未提供可用的系统语音识别服务。",SPEECH_FAILURE:"语音服务暂不可用，请检查网络和系统语言设置。",UPDATE_FAILED:"暂时无法连接 GitHub，请稍后重试。",BAD_UPDATE:"安装包校验失败，已停止安装。",SIGNATURE:"签名或应用标识与当前版本不同，无法覆盖安装。",INSTALL_PERMISSION:"请允许本应用安装更新，返回后再次点击安装。"});
     if(window.BridgeNative)Object.assign(errors,{
