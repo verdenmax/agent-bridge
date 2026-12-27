@@ -32,6 +32,7 @@ const messageFiles=(()=>{
   }
   const locator=/(?:#L|:)([1-9]\d{0,7})(?:(?:C|:)\d+)?(?:-L?\d+(?:[C:]\d+)?)?/i;
   const lineSuffix=new RegExp(locator.source+"$","i");
+  const validHint=s=>typeof s==="string"&&s!==""&&!/[\x00-\x1f\x7f-\x9f]/.test(s)&&!s.includes("[已隐藏]");
   function projectRef(raw,thread,cwd,kind="path"){
     const root=thread?.project;
     if(!raw||!root||typeof raw!=="string")return;
@@ -58,6 +59,7 @@ const messageFiles=(()=>{
       if(!inside(path))return;
       path=path.slice(base.length+1);
     }else{
+      if(cwd!=null&&!validHint(cwd))return;
       const dir=cwd?normalize(cwd):base;
       if(!inside(dir))return;
       path=(fold(dir)===fold(base)?"":dir.slice(base.length+1)+"/")+path.replace(/^(\.\/)+/,"");
@@ -269,9 +271,16 @@ const messageFiles=(()=>{
   function cards(e,thread){
     const list=el("div",null,"fileCards");
     for(const part of e.attachments||[]){
-      const f=part.unavailable?null:part.path?projectRef(part.path,thread,e.cwd):{...part,session:thread?.session,before:e.pageEnd};
+      // Older hosts can send an empty image path next to a usable attachment.
+      const path=typeof part?.path==="string"?part.path:"";
+      let f;
+      if(!part?.unavailable){
+        if(path)f=projectRef(path,thread,e.cwd);
+        else if((part?.local||part?.id)&&typeof part.name==="string"&&part.name)
+          f={...part,session:thread?.session,before:e.pageEnd};
+      }
       if(f)list.append(card(f));
-      else list.append(el("small",part.path||"附件不可用"));
+      else list.append(el("small",path||"附件不可用"));
     }
     return list.childElementCount?list:null;
   }
@@ -281,12 +290,11 @@ const messageFiles=(()=>{
     // A clipped input may carry separate path hints. Invalid work directories
     // must never retarget relative paths to a same-named file at project root.
     const files=[],paths=new Set(),cwd=e.cwd??input?.cwd;
-    const valid=s=>typeof s==="string"&&s!==""&&!/[\x00-\x1f\x7f-\x9f]/.test(s)&&!s.includes("[已隐藏]");
     for(const part of e.attachments||[]){
       if(part?.unavailable||part?.id||part?.local)files.push(part);
       else paths.add(part?.path);
     }
-    if(cwd==null||valid(cwd)){
+    if(cwd==null||validHint(cwd)){
       if(e.name==="fileChange"&&Array.isArray(input?.changes)){
         for(const change of input.changes.slice(0,12))paths.add(change?.path);
       }
@@ -295,7 +303,7 @@ const messageFiles=(()=>{
         paths.add(saved==null||saved===""?input?.path:saved);
       }
       if(["Read","Write","Edit","MultiEdit"].includes(e.name))paths.add(input?.file_path);
-      for(const path of paths)if(valid(path))files.push({path});
+      for(const path of paths)if(validHint(path))files.push({path});
     }
     return cards({attachments:files,pageEnd:e.pageEnd,cwd},thread);
   }
