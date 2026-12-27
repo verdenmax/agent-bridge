@@ -46,6 +46,7 @@ gate = asyncio.Event()
 redirect_mode = "--redirect" in sys.argv
 previous_closed = asyncio.Event()
 fail_turn = asyncio.Event()
+ask_next = asyncio.Event()
 
 
 def say(*a):
@@ -103,7 +104,8 @@ async def message(req):
             "cache_read_input_tokens": 0,
         },
     }
-    if ordinary and len(requests)==7 and marks==["SECONDFIRST"]:
+    if ordinary and ask_next.is_set():
+        ask_next.clear()
         data["content"]=[{"type":"tool_use","id":"toolu_ask","name":"AskUserQuestion",
             "input":{"questions":[{"question":"Pick a scope","header":"Scope","multiSelect":False,
                       "options":[{"label":"Project","description":"Only here."},{"label":"Other","description":"Other."}]}]}}]
@@ -347,6 +349,7 @@ async def exercise(tui):
     async with Bridge({**env,"PATH":str(cc.parent)+":"+env["PATH"]},wd,run/"managed") as b:
         created=await b.call("create","--id","make","--harness","claude","--model","sonnet","--effort","medium")
         key=created["session"]
+        ask_next.set()
         assert (await b.call("send",key,"SECONDFIRST","--id","new"))["state"]=="submitted"
         snap=await b.until(key,lambda s:s.get("pending") or not s["active_turn"])
         assert snap.get("pending"),snap
@@ -419,8 +422,44 @@ async def exercise(tui):
         assert row["state"]=="idle" and "send" in row["actions"]
         await b.call("send",session,"SECONDNEW","--id","next-turn")
         await b.until(session,lambda s:not s["active_turn"] and s["stop_reason"]=="completed")
+        await interrupt_managed(b)
         print("PASS REC01/claude")
     print("PASS ENG01/claude ENG02/claude ENG03/claude CC01 CC02 MOD05 SEND01/claude SEND02/claude")
+
+
+async def interrupt_managed(b):
+    # Killing the first process before it flushes its session breaks --resume.
+    key=(await b.call("create","--id","stop-task","--harness","claude"))["session"]
+    expected=[]
+    for text in ("FORKPAUSE","SECONDFIRST"):
+        if text=="FORKPAUSE":
+            gate.clear()
+        else:
+            ask_next.set()
+        try:
+            sent=await b.call("send",key,text,"--id","before-"+text)
+            assert sent["state"]=="submitted"
+            expected.append(text)
+            assert await until(lambda:requests[-1]==expected)
+            if text=="SECONDFIRST":
+                pending=await b.until(key,lambda s:s.get("pending"))
+                request=pending["pending"][0]["request"]
+            op=("interrupt",key,sent["marker"],"--id","stop-"+text)
+            stopped=await b.call(*op)
+            assert stopped["state"]=="submitted" and await b.call(*op)==stopped
+            view=await b.until(key,lambda s:not s["active_turn"])
+            assert view["stop_reason"]=="interrupted" and not view.get("pending")
+        finally:
+            gate.set()
+            ask_next.clear()
+        if text=="SECONDFIRST":
+            late=await b.call("resolve",key,request,"answer","--answer","Project","--id","late-stop")
+            assert late["detail"]=="STALE_REQUEST"
+        n=len(requests)
+        await b.call("send",key,"PCEND","--id","after-"+text)
+        result=await b.until(key,lambda s:not s["active_turn"])
+        expected.append("PCEND")
+        assert result["stop_reason"]=="completed" and len(requests)==n+1 and requests[-1]==expected
 
 
 async def main(experiment=exercise, handler=message):

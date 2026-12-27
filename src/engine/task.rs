@@ -714,19 +714,17 @@ impl Task {
                         tokio::pin!(run);
                         tokio::select! {
                             result=&mut run=>result,
-                            Ok(())=cancel=>if task.engine=="codex" {
-                                // Let the owner of stdio finish the current frame and
-                                // interrupt the actual turn so Codex can close its log.
+                            Ok(())=cancel=>{
+                                // Let the owner of stdio finish the frame and ask
+                                // the engine to interrupt and flush its session.
                                 interrupt.notify_one();
                                 timeout(Duration::from_secs(3),run).await.unwrap_or(Ok("unknown"))
-                            } else {
-                                Ok("interrupted")
                             },
                         }
                     };
                     let (outcome, problem) = match result {
                         Ok("unknown") => {
-                            ("unknown", Some("未收到 Codex 的中断结果，请先核对原会话。"))
+                            ("unknown", Some("未收到引擎的中断结果，请先核对原会话。"))
                         }
                         Ok(status) => (status, None),
                         Err(e) => (
@@ -761,8 +759,7 @@ impl Task {
                     decisions.clear(None).await;
                     drop(replies);
                     drop(input);
-                    if (outcome == "interrupted" && task.engine != "codex")
-                        || outcome == "unknown"
+                    if outcome == "unknown"
                         || timeout(Duration::from_secs(2), child.wait()).await.is_err()
                     {
                         let _ = child.kill().await;
@@ -839,18 +836,27 @@ impl Task {
         let mut seq = 3;
         let mut submitted = std::collections::HashMap::new();
         let mut stopping = false;
+        let mut claude_stop = None;
+        let mut claude_ack = false;
         let mut claude_mode = None;
         let mut claude_reply = None;
         loop {
             let v = tokio::select! {
-                // A stop may arrive before the turn/start response. Notify
-                // retains it until the exact native turn is known.
-                _=interrupt.notified(), if !native_turn.is_empty() => {
+                // Codex needs its exact turn ID. Claude's private child
+                // handles just this turn, even if init has not arrived yet.
+                _=interrupt.notified(), if !cx || !native_turn.is_empty() => {
                     stopping = true;
                     requests.clear(None).await;
-                    seq += 1;
-                    put(w,json!({"id":seq,"method":"turn/interrupt",
-                        "params":{"threadId":thread,"turnId":native_turn}})).await?;
+                    if cx {
+                        seq += 1;
+                        put(w,json!({"id":seq,"method":"turn/interrupt",
+                            "params":{"threadId":thread,"turnId":native_turn}})).await?;
+                    } else {
+                        let id = Uuid::new_v4().to_string();
+                        put(w,json!({"type":"control_request","request_id":id,
+                            "request":{"subtype":"interrupt"}})).await?;
+                        claude_stop = Some(id);
+                    }
                     continue
                 }
                 Some(intent)=incoming.recv()=>{
@@ -860,18 +866,30 @@ impl Task {
                     submitted.insert(seq,intent);
                     continue
                 }
-                Some(reply)=replies.recv()=>{put(w,reply.body).await?;let _=reply.ack.send(());continue}
-                frame=read_frame(r,&mut buf,16 << 20)=>frame?
+                Some(reply)=replies.recv(), if !stopping=>{put(w,reply.body).await?;let _=reply.ack.send(());continue}
+                frame=read_frame(r,&mut buf,16 << 20)=>match frame {
+                    Ok(frame)=>frame,
+                    Err(_) if stopping=>return Ok("unknown"),
+                    Err(e)=>return Err(e),
+                }
             };
             if !cx {
                 match v["type"].as_str() {
+                    Some("control_response") if stopping => {
+                        let response = &v["response"];
+                        if response["request_id"].as_str() == claude_stop.as_deref() {
+                            claude_ack = response["subtype"] == "success";
+                        }
+                    }
                     Some("control_request") => {
-                        if !requests.offer(&v).await {
-                            self.state
-                                .lock()
-                                .await
-                                .events
-                                .append(super::decision::unavailable());
+                        if stopping || !requests.offer(&v).await {
+                            if !stopping {
+                                self.state
+                                    .lock()
+                                    .await
+                                    .events
+                                    .append(super::decision::unavailable());
+                            }
                             put(w,json!({"type":"control_response","response":{"subtype":"error","request_id":v["request_id"],"error":"Unsupported request"}})).await?
                         }
                     }
@@ -894,6 +912,20 @@ impl Task {
                         }
                         if v["type"] == "result" {
                             s.usage = v["usage"].clone();
+                            // A successful interrupt ACK can race a normal
+                            // completion. Require Claude's terminal result too.
+                            if stopping {
+                                if v["session_id"].as_str().is_none_or(str::is_empty) {
+                                    return Ok("unknown");
+                                }
+                                match (v["subtype"].as_str(), v["is_error"].as_bool()) {
+                                    (Some("error_during_execution"), Some(true)) if claude_ack => {
+                                        return Ok("interrupted");
+                                    }
+                                    (Some("success"), Some(false)) | (_, Some(true)) => (),
+                                    _ => return Ok("unknown"),
+                                }
+                            }
                             ensure!(v["is_error"] != true, "NATIVE_REJECTED");
                             s.settings = settings.clone();
                             // The native turn is final even if the optional log
