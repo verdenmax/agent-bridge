@@ -146,7 +146,8 @@
     decisions([question]);
     if(document.activeElement!==typing||typing.selectionStart!==1)throw Error("reply interrupted by another decision");
     typing.value="文".repeat(1400);sendReply.click();
-    if(!box.textContent.includes("4 KiB"))throw Error("oversized answer");
+    if(!box.textContent.includes("4 KiB")||!typing.hasAttribute("aria-invalid")||
+       document.activeElement!==typing)throw Error("oversized answer");
     typing.value="one\ntwo";typing.dispatchEvent(new Event("input"));
     if(box.textContent.includes("4 KiB")||typing.value!=="one\ntwo")throw Error("answer correction");
     decisions([{...question,request:"array",questions:[{...question.questions[0],array:true}]}]);

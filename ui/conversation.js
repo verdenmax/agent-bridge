@@ -804,9 +804,11 @@ let decisionKey="";
 const deferredQuestions=new Set();
 // A blocking question belongs to its live request. A non-blocking question
 // only prepares a normal message. Never manufacture a decision from chat text.
-function questionFields(body,questions,changed){
+function questionFields(parent,questions,changed){
   const answers=[];
   for(const item of questions){
+    const body=el("div",null,"answerField");
+    parent.append(body);
     const array=item.array&&item.options?.length;
     const input=el(array?"input":"textarea");
     if(array){
@@ -827,13 +829,13 @@ function questionFields(body,questions,changed){
         if(!item.multiSelect)picked.clear();
         if(clear)picked.delete(value);else picked.add(value);
         input.value=item.array&&(!item.optional||picked.size)?json([...picked]):[...picked].join(", ");
-        sync();changed();
+        sync();changed(input);
       });
       choice.dataset.value=value;choices.push(choice);
       choice.title=opt.description||"";body.append(choice);
       if(opt.description)body.append(el("small",opt.description));
     }
-    sync();input.oninput=()=>{picked.clear();sync();changed();};
+    sync();input.oninput=()=>{picked.clear();sync();changed(input);};
     answers.push(input);body.append(input);
   }
   return answers;
@@ -939,14 +941,26 @@ function decisions(items,followup,waiting,replies){
     body.append(el("b",q.title));
     const question=q.kind==="question";
     const alert=el("div","","problem replyStatus");
-    const tooLong="每项回答最多 4 KiB，请精简后再提交。";
+    function checkAnswer(input,index){
+      const field=input.parentElement,prior=field.querySelector(".answerError");
+      const invalid=!fitsBytes(input.value,4096);
+      if(invalid&&!prior){
+        const warning=el("div","第 "+(index+1)+" 项回答超过 4 KiB，请精简后再提交。","problem answerError");
+        warning.setAttribute("role","alert");
+        field.append(warning);
+        input.setAttribute("aria-invalid","true");
+      }else if(!invalid&&prior){
+        prior.remove();input.removeAttribute("aria-invalid");
+      }
+      return invalid;
+    }
     let submittedTap,correctedTap;
-    const answers=question?questionFields(body,q.questions,()=>{
+    const answers=question?questionFields(body,q.questions,input=>{
       if(body.hasAttribute("data-correctable")){
         body.removeAttribute("data-correctable");
         correctedTap=submittedTap;alert.textContent="";
       }
-      if(alert.textContent===tooLong&&answers.every(a=>fitsBytes(a.value,4096)))alert.textContent="";
+      if(input.hasAttribute("aria-invalid"))checkAnswer(input,answers.indexOf(input));
     }):[];
     if(question){
       if(q.reason)body.prepend(el("p",q.reason));
@@ -959,8 +973,15 @@ function decisions(items,followup,waiting,replies){
     const reply=(decision,event)=>{
       if(!body.isConnected)return;
       const values=decision==="answer"?answers.map(a=>a.value):[];
-      if(values.some(value=>!fitsBytes(value,4096))){
-        alert.textContent=tooLong;return;
+      if(decision==="answer"){
+        const [invalid]=answers.filter(checkAnswer);
+        if(invalid){
+          // Array answers use a hidden input. Bring the choices into view
+          // without transferring focus to an invisible field.
+          if(invalid.type!=="hidden")invalid.focus({preventScroll:true});
+          invalid.parentElement.querySelector(".answerError").scrollIntoView({block:"center"});
+          return;
+        }
       }
       if(event.detail)lastDecisionTap={x:event.clientX,y:event.clientY,time:event.timeStamp};
       submittedTap=decision==="answer"&&event.detail?lastDecisionTap:null;
