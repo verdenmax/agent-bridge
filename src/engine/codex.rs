@@ -652,6 +652,7 @@ fn waiting_on(t: &Value) -> Option<&'static str> {
 #[derive(Default)]
 struct Recent {
     rows: Vec<Value>,
+    media_bytes: usize,
     seek: Option<u64>,
     more: bool,
     last: Option<Value>,
@@ -674,6 +675,34 @@ impl Recent {
         start: &Value,
         end: &Value,
     ) {
+        let bytes = match i["type"].as_str() {
+            Some("userMessage") => i["content"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(files::media_len)
+                .sum(),
+            Some("imageGeneration") => i["result"].as_str().map_or(0, str::len),
+            _ => 0,
+        };
+        if bytes > 0 {
+            // Both media item types emit a single row. Seeking and probing
+            // for a next page must not evict the images in the current one.
+            if let Some(seek) = self.seek {
+                if seek == position(turn, &key, 0) {
+                    self.seek = None;
+                }
+                return;
+            }
+            // Always accept the first row, even if its encoded form is larger.
+            if !self.rows.is_empty()
+                && (self.rows.len() == 128 || self.media_bytes + bytes > files::CACHE_BYTES)
+            {
+                self.more = true;
+                return;
+            }
+            self.media_bytes += bytes;
+        }
         let mut batch = Vec::new();
         item(&mut batch, i);
         for (part, mut event) in batch.into_iter().enumerate().rev() {

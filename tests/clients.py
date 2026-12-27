@@ -1,5 +1,6 @@
 """Local console, QR pixels, real Iroh and the mobile Rust ABI. No logged-in apps."""
 import asyncio
+import base64
 import ctypes
 import json
 import os
@@ -603,6 +604,21 @@ async def codex_receipts(b, _link):
         assert len(retries) == 1 and len(writes) == sent_before_move
         assert [int(e["text"]) for e in older["events"]+recent["events"]] == list(range(151))
         assert not older.get("before")
+        # The item proving that a next page exists must not evict the newest
+        # attachment from a full page of 128 messages with eight images each.
+        def image(n,j):
+            return base64.b64encode(b"\x89PNG\r\n\x1a\n"+bytes([n,j])).decode()
+        stop, previous = "never", entries
+        entries = [dict(turnId="old",item=dict(type="userMessage",id=str(n),content=[
+            dict(type="image",url="data:image/png;base64,"+image(n,j)) for j in range(8)
+        ])) for n in reversed(range(129))]
+        dense = await b.call("history",key)
+        assert len(dense["events"]) == 128 and dense["before"]
+        newest = dense["events"][-1]["attachments"][0]
+        assert (await b.call("attachment",key,newest["id"]))["data"] == image(128,0)
+        rest = await b.call("transcript",key,"--before",str(dense["before"]))
+        assert len(rest["events"]) == 1 and not rest.get("before")
+        entries = previous
         # A failed page may only fall back to the validated, project-scoped log.
         stop="bad-page"
         logs=b.project/".codex"/"sessions"
