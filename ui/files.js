@@ -415,12 +415,17 @@ const messageFiles=(()=>{
       else body.append(el("p","此文件可下载后用系统应用打开。","unavailable"));
       const result=el("div",null,"problem");
       result.setAttribute("role","alert");
+      function report(message){
+        lineObserver?.disconnect();
+        result.textContent=message;
+        body.scrollTop=body.scrollHeight;
+      }
       const exportFile=async()=>{
         result.textContent="";
         try{await save(blob,f.name,live);if(download&&live())close();}
         catch(e){
-          if(live()&&e.message!=="CANCELLED")result.textContent=e.message==="BUSY"?
-            "上一次保存尚未完成，请稍后重试。":failure(e);
+          if(live()&&e.message!=="CANCELLED")report(e.message==="BUSY"?
+            "上一次保存尚未完成，请稍后重试。":failure(e));
         }
       };
       const downloadButton=button(mobile?"保存到设备":"下载","primary",exportFile);
@@ -435,19 +440,19 @@ const messageFiles=(()=>{
       };
       if(f.path){
         const reference=button("引用路径","border",()=>{
-          if(!canReference()){result.textContent="当前无法引用项目文件。";return;}
+          if(!canReference())return report("当前无法引用项目文件。");
           const box=$("text"),draft=box.value+(box.value?" ":"")+"@"+f.path+" ";
-          if(!fitsMessage(draft)){result.textContent="引用后会超过 32 KiB，请先缩短草稿。";return;}
+          if(!fitsMessage(draft))return report("引用后会超过 32 KiB，请先缩短草稿。");
           box.value=draft;returnToChat();
         });
         actions.append(reference);
         let add;
         if(blob.size&&blob.size<=8*MiB&&(imageType.test(mime)||text!==undefined&&blob.size<=textLimit)){
           add=button("作为附件添加","border",()=>{
-            if(!canReference()||!has("upload")){result.textContent="当前无法添加附件。";return;}
+            if(!canReference()||!has("upload"))return report("当前无法添加附件。");
             const file=new File([blob],boundedName(f.name),{type:mime});
             fromProject.add(file);
-            try{addFiles([file]);returnToChat();}catch(e){result.textContent=failure(e);}
+            try{addFiles([file]);returnToChat();}catch(e){report(failure(e));}
           });
           actions.append(add);
         }

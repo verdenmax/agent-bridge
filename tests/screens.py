@@ -1261,15 +1261,19 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         assert device_ui.exports["测"*83+".txt"]==bytes([2])*65537
         # A project on another OS may have a longer name than a message copy.
         # Keep its actual path and do not push an existing draft past 32 KiB.
+        size=app.viewport_size
+        await app.set_viewport_size({"width":390,"height":300})
         await app.evaluate("""()=>{
           const name="测".repeat(100)+".txt";
           $("text").value="字".repeat(10922);resize();
-          messageFiles.open({name,path:name,project:current.project,local:new Blob(["note"])});
+          messageFiles.open({name,path:"资料/".repeat(40)+name,project:current.project,local:new Blob(["note"])});
         }""")
         await expect(app.locator("#fileTitle")).to_have_text("测"*100+".txt")
         await app.get_by_text("引用路径",exact=True).click()
         await expect(app.locator("#fileViewer .problem")).to_contain_text("32 KiB")
+        await expect(app.locator("#fileViewer .problem")).to_be_in_viewport(ratio=1)
         await app.get_by_text("作为附件添加",exact=True).click()
+        await app.set_viewport_size(size)
         await expect(app.locator("#text")).to_have_value("字"*10922)
         await app.get_by_label("移除 "+"测"*83+".txt").click()
         await app.locator("#text").fill("")
