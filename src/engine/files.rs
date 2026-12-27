@@ -577,10 +577,14 @@ fn signature(ids: &[String], text: &str) -> String {
 
 // A final text block that begins with "附件 " can instead be the caption.
 // The matching key tells us how many blocks were actually uploaded.
-pub type MediaKeys = Vec<(usize, String)>;
+pub struct MediaKey {
+    pub count: usize,
+    pub signature: String,
+    pub legacy: bool,
+}
 pub type MediaMatch = Option<(usize, Vec<String>)>;
 
-pub fn message_keys(event: &Value) -> Option<MediaKeys> {
+pub fn message_keys(event: &Value) -> Option<Vec<MediaKey>> {
     if event["role"] != "user" {
         return None;
     }
@@ -588,20 +592,30 @@ pub fn message_keys(event: &Value) -> Option<MediaKeys> {
     let text = event["text"].as_str()?;
     let caption = event["_ambiguous"] == true;
     let mut keys = vec![];
-    let mut add = |ids: Vec<String>| {
-        let n = ids.len();
-        keys.push((n, signature(&ids, if caption { "" } else { text })));
-        if caption && n > 1 {
-            keys.push((n - 1, signature(&ids[..n - 1], text)));
+    let mut add = |ids: Vec<String>, legacy| {
+        let key = |count, text: &str| MediaKey {
+            count,
+            signature: signature(&ids[..count], text),
+            legacy,
+        };
+        keys.push(key(ids.len(), if caption { "" } else { text }));
+        if caption && ids.len() > 1 {
+            keys.push(key(ids.len() - 1, text));
         }
     };
-    add(files.iter().map(label_id).collect::<Option<Vec<_>>>()?);
+    add(
+        files.iter().map(label_id).collect::<Option<Vec<_>>>()?,
+        false,
+    );
     // Pre-upgrade records used only byte digests, even for text attachments.
     if files.iter().any(|f| f["mime"] == "text/plain") {
-        add(files
-            .iter()
-            .map(|f| f["id"].as_str().unwrap().to_owned())
-            .collect());
+        add(
+            files
+                .iter()
+                .map(|f| f["id"].as_str().unwrap().to_owned())
+                .collect(),
+            true,
+        );
     }
     Some(keys)
 }

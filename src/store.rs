@@ -185,20 +185,26 @@ impl Store {
     pub async fn media_names(
         &self,
         scopes: Vec<String>,
-        keys: Vec<crate::engine::files::MediaKeys>,
+        keys: Vec<Vec<crate::engine::files::MediaKey>>,
     ) -> Result<Vec<crate::engine::files::MediaMatch>> {
         self.db(move |db| {
             let mut q =
                 db.prepare("SELECT names FROM media_names WHERE scope=? AND signature=?")?;
             keys.into_iter()
                 .map(|candidates| {
-                    for (count, key) in candidates {
+                    for key in candidates {
                         for scope in &scopes {
                             if let Some(names) = q
-                                .query_row(params![scope, key], |r| r.get::<_, String>(0))
+                                .query_row(params![scope, key.signature], |r| r.get::<_, String>(0))
                                 .optional()?
                             {
-                                return Ok(Some((count, serde_json::from_str(&names)?)));
+                                let names: Vec<String> = serde_json::from_str(&names)?;
+                                // An old collision proves only the presence of equal bytes.
+                                // It cannot identify a text filename in a typed message.
+                                if key.legacy && names.is_empty() {
+                                    return Ok(None);
+                                }
+                                return Ok(Some((key.count, names)));
                             }
                         }
                     }

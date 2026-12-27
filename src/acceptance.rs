@@ -742,6 +742,44 @@ async fn uploads_require_same_session_peer_and_grant_and_cannot_inject_native_in
     );
     data["parts"] = json!([{"type":"localImage","path":"untrusted"}]);
     assert!(decode(data).is_err());
+
+    // The old index used only bytes and caption. A unique label is usable,
+    // but a collision in an upgraded database must leave ordinary prose alone.
+    use crate::engine::files::{Labels, label_message, message_keys};
+    let store = db();
+    let mut events = vec![];
+    crate::engine::codex::record(
+        &json!({"type":"response_item","payload":{"type":"message","role":"user","content":[
+            {"type":"input_text","text":"附件 input.txt\nabc"}
+        ]}}),
+        &mut events,
+    );
+    let signature = digest(serde_json::to_vec(&(vec![digest("abc")], "")).unwrap());
+    for (name, attached) in [("input.txt", true), ("other.txt", false)] {
+        let scopes = vec!["codex-s".to_string()];
+        let labels = Labels {
+            signature: signature.clone(),
+            names: vec![name.into()],
+        };
+        store.remember_names(scopes.clone(), labels).await.unwrap();
+        let mut event = events[0].clone();
+        let keys = message_keys(&event).unwrap();
+        let names = store
+            .media_names(scopes, vec![keys])
+            .await
+            .unwrap()
+            .remove(0);
+        label_message(&mut event, names);
+        assert_eq!(event["attachments"].is_array(), attached);
+        assert_eq!(
+            event["text"],
+            if attached {
+                ""
+            } else {
+                "附件 input.txt\nabc"
+            }
+        );
+    }
 }
 
 #[tokio::test]
