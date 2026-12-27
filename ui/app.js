@@ -847,7 +847,7 @@ function failedWatch(err){
   watchError=failure(err);
   banner(watchError+"，正在重新读取会话…","watch");
 }
-function select(row,initialText=""){
+function select(row,initialText="",createdAtRevision){
   noticeSession=null;
   messageActions.stop();
   pickers.close();clearChildren();
@@ -885,7 +885,9 @@ function select(row,initialText=""){
     // app-server for this menu can race the first turn on a cold Windows host.
     const known=initialText&&row.engine==="codex"&&catalog?.harnesses?.codex;
     if(known)installModels(known);else models(row.session,id);
-    observeSession(row,initialText);
+    // A background/foreground round trip invalidates the initial send even
+    // when the create acknowledgement arrives after the page is visible again.
+    observeSession(row,createdAtRevision===observationRevision?initialText:"");
   }
 }
 let observationRevision=0;
@@ -2097,6 +2099,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       validation=validate(text,path);
       if(validation)throw Error(validation);
       // Keep the source draft until creation is confirmed, even if the form closes.
+      const revision=observationRevision;
       const attempt={id:nonce(),op:"create",creation:{text,project:path,origin,spec}};
       if(recovery)releaseCreation(recovery);
       unconfirmed.add(attempt);
@@ -2133,7 +2136,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
         keepFirstDraft(row.session,text);
         await refresh();return;
       }
-      dismiss();select(row,text);
+      dismiss();select(row,text,revision);
       await refresh();
     }
     const go=button(pending.textContent,"primary wide",async()=>{
@@ -2442,7 +2445,7 @@ async function branchChat(){
       });
     if(!child||id!==version)return;
     if(!child.session||!child.actions)throw Error(child.detail||"STALE_BINDING");
-    // select(row, prompt) would auto-send. Carry only an editable local draft.
+    // A fork carries only an editable local draft.
     const files=selected.slice();
     drafts.set(child.session,$("text").value);
     select(child);

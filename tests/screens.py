@@ -2357,10 +2357,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await search.fill("")
         created_ids,checked_ids,dispatched=[],[],[]
         checking,release_check=asyncio.Event(),asyncio.Event()
+        created,resume_create=asyncio.Event(),asyncio.Event()
         async def lose_create(route):
             req=route.request.post_data_json
             if req["op"]=="create":
-                reply=await (await route.fetch()).json()
+                response=await route.fetch()
+                if resume_after_switch:
+                    created.set()
+                    await resume_create.wait()
+                    return await route.fulfill(response=response)
+                reply=await response.json()
                 created_ids.append((req["id"],reply["data"]["session"]))
                 return await route.abort()
             if req["op"]=="status":
@@ -2369,6 +2375,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 await release_check.wait()
             if req["op"]=="send":dispatched.append(req["id"])
             await route.continue_()
+        resume_after_switch=False
         await pc.route("**/rpc",lose_create)
         source_command="/new 仅保留为新任务草稿"
         await pc.locator("#text").fill(source_command)
@@ -2422,6 +2429,23 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#messages")).to_contain_text("used b")
         await pc.locator("#receipt").get_by_text("查看未发送的首条消息").click()
         await expect(pc.locator("#dialogBody")).to_contain_text("单独保留的首条消息")
+        assert len(dispatched)==1
+        # Returning to the foreground before the receipt is just as much
+        # an interruption as leaving during the initial watch.
+        await pc.locator("#close").click()
+        resume_after_switch=True
+        await pc.locator("#new").click()
+        await pc.locator("#prompt").fill("切回前台保留首稿")
+        try:
+            await pc.locator("#startTask").click()
+            await asyncio.wait_for(created.wait(),6)
+            await visibility(pc,True)
+            await visibility(pc,False)
+        finally:
+            resume_create.set()
+        await expect(pc.locator("#modal")).to_be_hidden()
+        await expect(pc.locator("#text")).to_have_value("切回前台保留首稿")
+        await expect(pc.locator("#send")).to_be_enabled()
         assert len(dispatched)==1
         await pc.unroute("**/rpc",lose_create)
         assert not errors, errors
