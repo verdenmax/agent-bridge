@@ -5,8 +5,8 @@ const messageFiles=(()=>{
   const MiB=1024*1024, textLimit=256*1024, imageType=/^image\/(png|jpeg|webp|gif)$/;
   const size=n=>n>=MiB?(n/MiB).toFixed(1)+" MiB":n>=1024?Math.ceil(n/1024)+" KiB":n+" B";
   const type=f=>f.name.match(/\.([\da-z]{1,9})$/i)?.[1].toUpperCase()||"文件";
-  const info=f=>[type(f),Number.isInteger(f.size)?size(f.size):null,f.line?"第 "+f.line+" 行":null].filter(Boolean).join(" · ");
-  let generation=0,cacheVersion=0,activeURL,lineObserver,pendingExport,syncActions;
+  const info=f=>[type(f),Number.isInteger(f.size)?size(f.size):null,f.line?"第 "+f.line+" 行":null].filter(Boolean);
+  let generation=0,cacheVersion=0,activeURL,lineObserver,titleObserver,pendingExport,syncActions;
   const thumbs=new Map(),pendingThumbs=new Map(),firstReads=new Map();
   function cancelExport(){
     const token=pendingExport;
@@ -17,6 +17,7 @@ const messageFiles=(()=>{
     generation++;syncActions=null;
     cancelExport();
     lineObserver?.disconnect();lineObserver=null;
+    titleObserver?.disconnect();titleObserver=null;
     const dialog=$("fileViewer");
     if(dialog.open)dialog.close();
     $("fileBody").replaceChildren();
@@ -254,7 +255,9 @@ const messageFiles=(()=>{
     const box=el("span",null,draft?"fileCard chip":"fileCard"),mark=el("span",null,"fileMark");
     mark.append(icon("document"));thumbnail(mark,f);
     const b=button("","fileOpen",()=>open(f)),label=el("span",null,"fileLabel");
-    label.append(el("b",f.name),el("small",info(f)));
+    const detail=el("small");
+    info(f).forEach((part,i,all)=>detail.append(el("span",part+(i+1<all.length?" · ":""))));
+    label.append(el("b",f.name),detail);
     b.title=f.path||f.name;b.setAttribute("aria-label","预览 "+f.name);b.append(mark,label);box.append(b);
     if(!draft){
       const save=button("","fileSave",()=>open(f,true));
@@ -415,7 +418,16 @@ const messageFiles=(()=>{
       if(!live())return;
       const {mime,text}=await inspect(blob);
       if(!live())return;
-      status.textContent=info({...f,size:blob.size})+(f.path&&f.path!==f.name?" · "+f.path:"");
+      const title=$("fileTitle"),path=f.path||f.name,detail=info({...f,size:blob.size}).join(" · ");
+      const describe=()=>{
+        const full=path!==f.name||title.scrollWidth>title.clientWidth;
+        status.textContent=full?detail+" · "+path:detail;
+      };
+      describe();
+      if(path===f.name){
+        titleObserver=new ResizeObserver(describe);
+        titleObserver.observe(title);
+      }
       if(imageType.test(mime))body.append(picture(blob,mime));
       else if(text!==undefined)body.append(textPreview(text,f.line));
       else body.append(el("p","此文件可下载后用系统应用打开。","unavailable"));
