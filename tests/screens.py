@@ -1011,6 +1011,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             !$("messages").querySelector(".steps");
         }""")
         await pc.evaluate("""()=>{
+          document.activeElement.blur(); // No active reader. The group should now fold.
           demoView.events.at(-1).status="done";
           // The stream is already rendering a reply. Its next patch beats
           // the matching tool in the synthetic watch, independent of the host.

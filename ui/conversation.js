@@ -513,19 +513,28 @@ function readingAnchor(rows){
       return ()=>{viewport.scrollTop+=node.getBoundingClientRect().top-rect.top;};
   }
 }
-// A live message becoming history still belongs to the same conversation.
-// Moving it between containers can clear native text selection and focus.
-function archiveRows(rows,prior=$("previous")){
-  const focused=document.activeElement;
-  const selection=window.getSelection();
+// Reparenting during folding or pagination can clear focus and native selection.
+// Restore only nodes that actually survived in this transcript.
+function readingInteraction(container){
+  const focused=document.activeElement,selection=window.getSelection();
   const {anchorNode,anchorOffset,focusNode,focusOffset}=selection||{};
-  const picked=selection&&!selection.isCollapsed&&rows.some(n=>n.contains(anchorNode)||n.contains(focusNode));
-  const refocus=rows.some(n=>n.contains(focused));
-  prior.hidden=false;
-  prior.append(...rows);
-  if(refocus&&focused!==document.activeElement)focused.focus({preventScroll:true});
-  if(picked&&anchorNode.isConnected&&focusNode.isConnected)
-    selection.setBaseAndExtent(anchorNode,anchorOffset,focusNode,focusOffset);
+  const picked=selection&&!selection.isCollapsed&&(container.contains(anchorNode)||container.contains(focusNode));
+  const refocus=container.contains(focused);
+  if(!picked&&!refocus)return;
+  function reveal(node){
+    const group=node.parentElement?.closest(".activityLog")?.closest(".steps");
+    if(group)group.open=true;
+  }
+  return ()=>{
+    if(refocus&&focused.isConnected&&focused!==document.activeElement){
+      reveal(focused);focused.focus({preventScroll:true});
+    }
+    if(picked&&anchorNode.isConnected&&focusNode.isConnected&&
+      (anchorNode!==selection.anchorNode||focusNode!==selection.focusNode)){
+      reveal(anchorNode);reveal(focusNode);
+      selection.setBaseAndExtent(anchorNode,anchorOffset,focusNode,focusOffset);
+    }
+  };
 }
 function frozenRows(events,before,container,prior){
   // Tool actions must carry the cursor for the page containing their record.
@@ -550,7 +559,7 @@ function bridgeGap(before,container){
   const frozen=el("div",null,"frozenPage"),more=button("正在同步中间记录…","quiet earlier",fill,{keepFocus:true});
   previous.hidden=false;
   previous.append(frozen,more);
-  archiveRows([...container.children],frozen);
+  frozen.append(...container.children);
   state.rows=null;
   more.click();
   async function fill(){
@@ -587,7 +596,7 @@ function bridgeGap(before,container){
 }
 function draw(view){
   const events=view.events.filter(e=>!e.streaming||!liveAssistant);
-  const bottom=nearEnd(),container=$("messages");
+  const bottom=nearEnd(),container=$("messages"),restoreInteraction=readingInteraction(container);
   let displaced;
   // Retain the rows displaced from the current window when a new turn arrives.
   if(!pages.paging)pages.cursor=view.before;
@@ -611,8 +620,9 @@ function draw(view){
   }else if(!events.length&&!snapshot?.active_turn&&view.before==null&&!pages.paging)out.push(el("p",current.state==="history"?"没有可显示的消息":"想让 "+names[current.engine]+" 做什么？","center welcomePrompt"));
   const restore=bottom?null:readingAnchor(out);
   pageControl();
-  if(displaced)archiveRows(displaced);
+  if(displaced){$("previous").hidden=false;$("previous").append(...displaced);}
   updateRows(container,out);
+  restoreInteraction?.();
   reconcileFlow(events);
   if(mobile)phone.syncToolSheet(events,current);
   syncOutgoing(events);header();decisions(view.pending||[],prompt,view.waiting_on,replies);
@@ -658,8 +668,12 @@ function messageNodes(events,view,{thread=current,container=document.createDocum
       const active=view.active_turn?(!turn||turn===view.active_turn):
         liveWindow&&(view.desktop_running||thread.desktop_running||desktopBusy(thread));
       const live=tail&&active&&(thread!==current||!liveAssistant);
-      out.push(row(e,i-group.length+1,["activity",e.turn,e.id],previous=>
-        toolGroup(group,expanded,live,thread,settled,previous)));
+      const start=i-group.length+1;
+      // A page boundary can split a group. Reuse its calls by their own
+      // positions, independently of which step is first in the new group.
+      const step=(event,offset,content,build)=>row(event,start+offset,content,old=>old||build());
+      out.push(row(e,start,["activity",e.turn,e.id],previous=>
+        toolGroup(group,expanded,live,thread,settled,previous,step)));
       continue;
     }
     if(["system","summary","plan"].includes(e.role)){
@@ -908,28 +922,23 @@ function activity(e){
   return e?.kind==="tool"||e?.role==="system"&&e.text==="已压缩上下文";
 }
 // Keep original records on the host. Expanded cards request pages lazily.
-function toolGroup(group,expanded,live,thread,settled,previous){
+function toolGroup(group,expanded,live,thread,settled,previous,step=(_e,_i,_key,build)=>build()){
   const folded=previous?.classList.contains("steps")?previous:null;
   const stack=folded?.lastElementChild||previous||el("div",null,"activityLog"),tools=[],rows=[];
-  // Keep the actual nodes of earlier calls while the tail receives output.
-  function step(key,build){
-    const old=stack.children[rows.length],node=old?.stepKey===key?old:build();
-    node.stepKey=key;rows.push(node);
-  }
   for(let i=0;i<group.length;i++){
     const e=group[i];
     if(e.role!=="system"){
       tools.push(e);
-      step(json(e),()=>toolCard(e,expanded.has(e.id),thread));
+      rows.push(step(e,i,e,()=>toolCard(e,expanded.has(e.id),thread)));
     }else{
       const start=i;
       while(group[i+1]?.role==="system")i++;
       const text=e.text+(i>start?" × "+(i-start+1):"");
-      step(text,()=>{
+      rows.push(step(e,start,text,()=>{
         const line=el("div",null,"compaction");
         line.append(icon("compact"),el("span",text));
         return line;
-      });
+      }));
     }
   }
   if(rows.length!==stack.childElementCount||rows.some((n,i)=>stack.children[i]!==n))updateRows(stack,rows);
