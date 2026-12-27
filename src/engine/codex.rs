@@ -84,6 +84,7 @@ struct Client {
     seq: u64,
     instance: String,
     certified: bool,
+    legacy_review: bool,
 }
 impl Client {
     async fn open(cfg: &Config) -> Result<Self> {
@@ -98,6 +99,7 @@ impl Client {
             seq: 0,
             instance,
             certified: false,
+            legacy_review: false,
         };
 
         let mut params =
@@ -107,16 +109,14 @@ impl Client {
             params["capabilities"] = json!({"experimentalApi":true});
         }
         let init = c.call("initialize", params).await?;
-        c.certified = init["userAgent"]
+        let version = init["userAgent"]
             .as_str()
             .unwrap_or("")
             .split_whitespace()
-            .any(|p| {
-                matches!(
-                    p.rsplit_once('/'),
-                    Some((_, "0.177.4" | "0.179.0" | "0.180.0"))
-                )
-            });
+            .filter_map(|p| p.rsplit_once('/').map(|(_, v)| v))
+            .find(|v| matches!(*v, "0.177.4" | "0.179.0" | "0.180.0"));
+        c.certified = version.is_some();
+        c.legacy_review = version == Some("0.177.4");
         c.ws.send(Message::text(r#"{"method":"initialized"}"#))
             .await?;
         Ok(c)
@@ -205,7 +205,39 @@ impl Client {
             .cloned()
             .unwrap_or(Value::Null))
     }
-    async fn check_ready(&mut self, id: &str, thread: &Value) -> Result<()> {
+    async fn check_ready(
+        &mut self,
+        cfg: &Config,
+        original: &Value,
+        thread: &Value,
+        observers: &Observers,
+        session: &str,
+    ) -> Result<()> {
+        let id = original["id"].as_str().context("STALE_BINDING")?;
+        // 0.177.4 can keep resume active after inline review. Require our own
+        // review receipt, the exact final root turn and two idle reads.
+        if self.legacy_review
+            && original["status"] == json!({"type":"idle"})
+            && thread["status"] == json!({"type":"active","activeFlags":[]})
+        {
+            let root = observers
+                .reviews
+                .lock()
+                .await
+                .iter()
+                .find(|(key, _)| key == session)
+                .map(|(_, turn)| turn.clone())
+                .context("BUSY")?;
+            let last = self.latest_turn(id).await?;
+            ensure!(
+                last["id"] == root
+                    && last["rootTurnId"] == root
+                    && matches!(last["status"].as_str(), Some("completed" | "interrupted"))
+                    && self.metadata(cfg, id).await?["thread"]["status"] == original["status"],
+                "BUSY"
+            );
+            return Ok(());
+        }
         ensure!(ready(thread), "BUSY");
         if thread["status"]["type"] == "systemError" {
             // A stale failure must not mask a new turn. Do not guess if the
@@ -930,6 +962,7 @@ pub async fn run(
             json!({"models":options.iter().map(|m| &m["id"]).collect::<Vec<_>>(),"options":options,"scope":"this_and_following"}),
         );
     }
+    let session = op.target().context("STALE_BINDING")?;
     if let Op::Control {
         command, argument, ..
     } = op
@@ -937,9 +970,15 @@ pub async fn run(
         let (method, params) = control(&id, command, argument)?;
         let joined = c.join_loaded(cfg, &id).await?;
         if command != "rename" || joined["status"]["type"] != "active" {
-            c.check_ready(&id, &joined).await?;
+            c.check_ready(cfg, t, &joined, observers, session).await?;
         }
-        c.call(method, params).await?;
+        let result = c.call(method, params).await?;
+        if c.legacy_review && command == "review" {
+            ensure!(result["reviewThreadId"] == id, "UNKNOWN_RESULT");
+            observers
+                .set_review(session, Some(turn_id(&result, None)?))
+                .await;
+        }
         return Ok(json!({"state":"accepted","detail":command}));
     }
     if let Op::Interrupt { turn, .. } = op {
@@ -990,11 +1029,14 @@ pub async fn run(
         c.check_turn(&id, turn).await?;
         Some(turn.as_str())
     } else {
-        c.check_ready(&id, &joined).await?;
+        c.check_ready(cfg, t, &joined, observers, session).await?;
         None
     };
     let r = c.call(method, p).await?;
     let turn = turn_id(&r, expected)?;
+    if c.legacy_review && expected.is_none() {
+        observers.set_review(session, None).await;
+    }
     if op.reviewer().is_some() || matches!(op, Op::Send { model: Some(_), .. }) {
         // A successful write cannot be reported as failed if the optional read-back fails.
         let confirmed = tokio::time::timeout(Duration::from_millis(900), c.join_loaded(cfg, &id))
@@ -1002,12 +1044,7 @@ pub async fn run(
             .ok()
             .and_then(Result::ok)
             .unwrap_or(Value::Null);
-        if let Some(sub) = observers
-            .subscriptions
-            .lock()
-            .await
-            .get(op.target().unwrap())
-        {
+        if let Some(sub) = observers.subscriptions.lock().await.get(session) {
             sub.feed.settings(&confirmed);
         }
     }
@@ -1253,8 +1290,19 @@ struct Subscription {
 pub struct Observers {
     subscriptions: Mutex<std::collections::HashMap<String, Subscription>>,
     pages: Mutex<std::collections::VecDeque<PageHint>>,
+    reviews: Mutex<std::collections::VecDeque<(String, String)>>,
 }
 impl Observers {
+    async fn set_review(&self, session: &str, turn: Option<&str>) {
+        let mut reviews = self.reviews.lock().await;
+        reviews.retain(|(key, _)| key != session);
+        if let Some(turn) = turn {
+            reviews.push_back((session.to_owned(), turn.to_owned()));
+            if reviews.len() > 32 {
+                reviews.pop_front();
+            }
+        }
+    }
     // A missing row may just be a failed probe. Only a positive observation
     // of a replacement binding invalidates the old feed and its decision owner.
     pub async fn reconcile(&self, live: &[Info]) {

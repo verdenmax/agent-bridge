@@ -8,6 +8,8 @@
 
 写前检查遇到 WebSocket 断开或无效的状态分页时返回 CODEX_PREFLIGHT_FAILED，操作尚未发出。实际用户命令发出后丢失回执仍为 unknown，禁止自动重发。见 [SEND13/codex](../../tests/clients.py)。
 
+0.177.4 结束内联审查后，thread/resume 可能仍报告 active。Bridge 仅在本进程核对过同一会话的 review/start 回执、加入前后 thread/read 均为 idle、activeFlags 明确为空、最新轮次就是该审查根轮次且已完成或中断时允许继续。检查只读最新轮次的元数据。内存最多保留 32 个会话的审查编号，下一次发言确认后移除。未找到回执或仍在等待审批时保留 BUSY。
+
 ## 轮次失败与权限回读
 
 驻留服务的 systemError 表示前一轮出错。已核实身份且版本已准入的线程可以请求新一轮，发送前再次核对当前状态和最新一轮，只允许最新轮次为 failed、completed 或 interrupted 的请求。最新轮次缺失、状态未知或仍在执行时不发新消息。active 只接受符合当前轮次的操作，notLoaded 不进入列表，未知状态保留只读。禁止由失败回执或历史记录推断主机离线。

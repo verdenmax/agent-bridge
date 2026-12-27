@@ -390,6 +390,7 @@ async def codex_receipts(b, _link):
     entries = [dict(turnId="old",startedAtMs=1720000000000,
                     item=dict(type="agentMessage",id=str(n),text=str(n))) for n in reversed(range(151))]
     writes, full, retries, actions = [], [], [], []
+    version, resumed = "0.180.0", None
 
     async def serve(request):
         ws = web.WebSocketResponse()
@@ -400,19 +401,21 @@ async def codex_receipts(b, _link):
             if method == "initialized":
                 continue
             if method == "initialize":
-                result = {"userAgent":"codex/0.180.0"}
+                result = {"userAgent":"codex/"+version}
             elif method == "thread/loaded/list":
                 result = {"data":[thread["id"]]}
             elif method in ("thread/read","thread/resume"):
                 if method == "thread/resume" and stop == "before":
                     break
-                result = {"thread":thread}
+                result = {"thread":dict(thread,status=resumed) if method=="thread/resume" and resumed else thread}
                 if params.get("includeTurns") or method == "thread/resume" and not params.get("excludeTurns"):
                     full.append(method)
                     result = {"thread":dict(thread,turns=[{"text":"x"*(16<<20)}])}
             elif method == "thread/turns/list":
                 assert params["itemsView"] == "notLoaded" and params["limit"] == 1
-                result = {"data":[dict(id="old",status=latest)]}
+                result = {"data":[dict(id="old",rootTurnId="old",status=latest)]}
+            elif method == "review/start":
+                result = {"reviewThreadId":thread["id"],"turn":{"id":"old"}}
             elif method == "thread/items/list":
                 assert params["sortDirection"] == "desc" and 0 < params["limit"] <= 64
                 if stop == "large-page" and params["limit"] > 16:
@@ -478,7 +481,21 @@ async def codex_receipts(b, _link):
         result=await b.call("interrupt",row["session"],"old","--id","interrupt")
         assert result["state"]=="accepted" and result["detail"]=="old"
         assert actions==["turn/steer","turn/steer","turn/interrupt"]
-        latest="completed"
+        # The stale resume exception is specific to a confirmed 0.177.4 review.
+        version, latest = "0.177.4", "completed"
+        thread["status"]={"type":"idle"}
+        busy={"type":"active","activeFlags":[]}
+        resumed=busy
+        assert (await b.call("send",row["session"],"unsent","--id","untracked"))["detail"]=="BUSY"
+        resumed=None
+        assert (await b.call("control",row["session"],"review","--id","review"))["state"]=="accepted"
+        for version,latest,flags in [("0.177.4","inProgress",[]),("0.177.4","completed",["waitingOnApproval"]),
+                                    ("0.180.0","completed",[])]:
+            resumed=dict(busy,activeFlags=flags)
+            args=("send",row["session"],"unsent","--id",version+latest)
+            assert (await b.call(*args))["detail"]=="BUSY"
+        assert not full and len(writes)==sent_before_move
+        resumed=None
         print("PASS SEND13/codex")
         key = row["session"]
         thread["status"]={"type":"active","activeFlags":["waitingOnUserInput","waitingOnApproval"]}
