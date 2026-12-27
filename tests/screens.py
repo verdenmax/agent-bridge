@@ -261,11 +261,15 @@ async def check_composer(page):
       const typing=sample();
       // The other client finished a managed turn. Its transcript can update
       // before the list, while the local user is typing the next message.
-      current={...current,actions:["history","models","interrupt"]};
+      current={...current,actions:["history","models"]};
+      reconcileReviewer(current);
+      if($("reviewer").value!=="auto_review")throw Error("stopping a peer turn discarded our next policy");
       $("text").focus();
       snapshot.active_turn=null;controls();
       if(document.activeElement!==$("text")||$("text").disabled||!$("send").disabled)
         throw Error("lost editing focus or enabled sending before the list caught up");
+      reconcileReviewer({...current,state:"idle",actions:["history","send"]});
+      if($("reviewer").value)throw Error("an unavailable reviewer remained selected");
       pending.remove();
       if(prior)attempts.set(current.session,prior);else attempts.delete(current.session);
       [current,snapshot,liveSettings,$("text").value,$("model").value,$("reviewer").value]=original;

@@ -967,6 +967,15 @@ async function watch(session,active,initialText=""){
     }
   }
 }
+function reconcileReviewer(row){
+  const menu=$("reviewer");
+  if(!menu.value||row.actions.includes(menu.dataset.intent||"reviewer"))return;
+  // While a turn is stopping Codex can temporarily offer only history
+  // and models. This list says nothing about the next turn's grants.
+  const paused=row.state==="active"||row.readonly_reason==="WRITER_BUSY";
+  if(paused&&!row.actions.some(a=>["stream","reviewer","send"].includes(a)))return;
+  menu.value="";
+}
 async function refresh(){
   if(document.hidden||refreshing?.client===agentClient||(mobile&&!target))return;
   const today=refreshCalendar();
@@ -1017,7 +1026,7 @@ async function refresh(){
     if(!next && (current||list.length)) select(current?null:list[0]);
     else if(next){
       const load=!has("models")&&next.actions.includes("models");
-      if(!next.actions.includes($("reviewer").dataset.intent||"reviewer"))$("reviewer").value="";
+      reconcileReviewer(next);
       if(!next.title&&current.title)next.title=current.title;
       current=next;header();if(load)models(current.session,version);
     }else if(!list.length&&$("empty").hidden)select(null);
@@ -1929,7 +1938,7 @@ function applyScope(data,full=false,request=++scopeRead){
       }
       selected=selected.filter(file=>!fromProject.has(file));renderFiles();syncOutgoing();
     }
-    if(lostSandbox)$("reviewer").value="";
+    if(lostWrite||lostSandbox)$("reviewer").value="";
     if(lostDecide){
       $("reviewer").value="";decisions([]);
       if(snapshot)delete snapshot.pending;
@@ -2169,7 +2178,9 @@ function needsScope(list){
   // A failed initial catalog must not permanently hide workspace actions.
   // Recheck grants without re-enumerating engines on every list refresh.
   if(!catalog)return catalogRequest?.generation!==cycle;
+  const menu=$("reviewer");
   return !list.length||current?.state==="history"||snapshot?.pending?.length||
+    menu.value&&list.some(r=>r.session===current?.session&&!r.actions.includes(menu.dataset.intent||"reviewer"))||
     catalog.decide===false&&list.some(r=>r.pending_count)||
     catalog.write===false&&list.some(r=>r.actions.some(a=>!readAction(a)))||
     !!list[0].workspace!==catalog.workspace||!!list[0].files!==!!catalog.files||
