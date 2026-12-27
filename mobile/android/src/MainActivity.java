@@ -343,20 +343,32 @@ public final class MainActivity extends Activity {
                     try {
                         switch(action){
                             case "load":
-                                result(id,true,host.isFile()?new JSONObject(new String(Files.readAllBytes(host.toPath()),StandardCharsets.UTF_8)):JSONObject.NULL);
+                                result(id,true,Files.notExists(host.toPath())?JSONObject.NULL:
+                                    new JSONObject(new String(Files.readAllBytes(host.toPath()),StandardCharsets.UTF_8)));
                                 break;
                             case "save":
-                                JSONObject dest=req.getJSONObject("target");
-                                if(req.optBoolean("routeOnly")){
+                                JSONObject dest;
+                                String peer;
+                                try{
+                                    dest=req.getJSONObject("target");
+                                    peer=activeHost(dest).getJSONObject("to").getString("id");
+                                }catch(org.json.JSONException invalid){result(id,false,"BAD_TICKET");break;}
+                                boolean routeOnly=req.optBoolean("routeOnly");
+                                if(routeOnly){
+                                    if(Files.notExists(host.toPath())){result(id,false,"STALE_BINDING");break;}
                                     JSONObject old=new JSONObject(new String(Files.readAllBytes(host.toPath()),StandardCharsets.UTF_8));
-                                    if(!activeHost(old).getJSONObject("to").getString("id").equals(activeHost(dest).getJSONObject("to").getString("id"))){
+                                    if(!activeHost(old).getJSONObject("to").getString("id").equals(peer)){
                                         result(id,false,"STALE_BINDING");break;
                                     }
-                                }else stopService(new Intent(MainActivity.this,ApprovalService.class));
-                                activeHost(dest).getJSONObject("to").getString("id");
+                                }
+                                // Keep the current host and its alerts together on a failed write.
                                 save(host,dest.toString().getBytes(StandardCharsets.UTF_8));
+                                if(!routeOnly)stopService(new Intent(MainActivity.this,ApprovalService.class));
                                 result(id,true,true);break;
-                            case "forget":stopService(new Intent(MainActivity.this,ApprovalService.class));Files.deleteIfExists(host.toPath());result(id,true,true);break;
+                            case "forget":
+                                Files.deleteIfExists(host.toPath());
+                                stopService(new Intent(MainActivity.this,ApprovalService.class));
+                                result(id,true,true);break;
                             default:
                                 // The JS caller waits 39s and Rust allows 35s per call.
                                 if("rpc".equals(action)&&(epoch!=routeEpoch||android.os.SystemClock.elapsedRealtime()-queued>=4000)){
@@ -365,7 +377,10 @@ public final class MainActivity extends Activity {
                                 byte[] data=transport(key,raw.getBytes(StandardCharsets.UTF_8));
                                 respond(id,new JSONObject(new String(data,StandardCharsets.UTF_8)));
                         }
-                    } catch(Exception e){result(id,false,"OFFLINE");}
+                    } catch(Exception e){
+                        boolean storage="load".equals(action)||"save".equals(action)||"forget".equals(action);
+                        result(id,false,storage?"DEVICE_STORAGE":"OFFLINE");
+                    }
                 });
             }catch(org.json.JSONException|java.util.concurrent.RejectedExecutionException ignored){}
         }

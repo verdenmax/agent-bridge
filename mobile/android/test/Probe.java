@@ -184,6 +184,10 @@ public final class Probe extends Instrumentation {
                 js("document.getElementById('close').click()");
                 until("!document.querySelector('dialog[open]')",5);
                 until("(native({action:'notifications'}).then(v=>window.listening=v),window.listening)",20);
+                // A rejected replacement must not stop the current subscription.
+                // Receiving the real approval below verifies that it still works.
+                js("native({action:'save',target:{}}).catch(e=>window.rejectedSave=e.message)");
+                until("window.rejectedSave==='BAD_TICKET'",10);
                 until("!document.getElementById('policy').disabled && !document.getElementById('policy').hidden",15);
                 js("document.getElementById('policy').click();Array.from(document.querySelectorAll('#choicePanel button')).find(b=>b.innerText==='接收审批与提问').click();document.querySelector('dialog button.primary').click()");
                 until("document.getElementById('live').textContent.includes('已订阅')",20);
