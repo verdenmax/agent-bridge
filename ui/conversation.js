@@ -275,20 +275,16 @@ function header(){
 }
 
 // A deliberately small block renderer. Tool and model content never become HTML.
-function inline(node,text){
-  for(const part of messageFiles.inlineParts(text)){
-    if(part.length>1&&part.startsWith("`")&&part.endsWith("`"))node.append(el("code",part.slice(1,-1)));
-    else if(part.length>3&&part.startsWith("**")&&part.endsWith("**"))node.append(el("strong",part.slice(2,-2)));
-    else node.append(part);
-  }
-}
-function renderResponse(node,text){
+function renderResponse(node,text,thread,cwd){
+  const inline=(element,value)=>messageFiles.inline(element,value,thread,cwd);
   const lines=text.split("\n"),cells=line=>line.trim().replace(/^\||\|$/g,"").split("|").map(s=>s.trim());
   for(let i=0;i<lines.length;i++){
     const line=lines[i],heading=line.match(/^(#{1,5})\s+(.+)/);
-    if(line.startsWith("```")){
-      const language=line.slice(3).trim(),code=[];
-      while(++i<lines.length&&!lines[i].startsWith("```"))code.push(lines[i]);
+    const fence=line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+    if(fence){
+      const language=fence[2].trim(),code=[];
+      const end=new RegExp("^ {0,3}"+fence[1][0]+"{"+fence[1].length+",}[ \\t]*$");
+      while(++i<lines.length&&!end.test(lines[i]))code.push(lines[i]);
       const block=el("div",null,"snippet"),bar=el("div",language||"代码");
       const source=code.join("\n");
       const copy=button("复制","quiet",async()=>{
@@ -515,8 +511,7 @@ function messageRow(e,thread,status,replies){
   if(agent&&e.followup&&thread===current&&catalog?.write!==false){
     bubble.append(replies?.get(json([thread.session,e.followup.id]))||followupCard(e.followup,thread));
   }else if(agent){
-    renderResponse(bubble,e.text||"");
-    messageFiles.links(bubble,thread,e.cwd);
+    renderResponse(bubble,e.text||"",thread,e.cwd);
   }else bubble.textContent=e.text||"";
   if(e.truncated)bubble.append(el("small"," … 已截断"));
   row.setAttribute("aria-label",label);
