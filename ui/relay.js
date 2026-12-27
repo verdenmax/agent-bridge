@@ -22,6 +22,11 @@ const relayUI=(()=>{
   }
   const active=node=>node.isConnected&&$("modal").open;
   let pendingChange;
+  function limitsChanged(){
+    page("成员限制已变化",()=>members(),
+      el("p","其他窗口已调整限制，或成员已不在原列表。此次未保存，请核对后再修改。"),
+      button("查看最新成员","primary wide",()=>members()));
+  }
   async function change(op,data,source){
     if(pendingChange)throw Error("请先等待上一次操作完成");
     try{
@@ -30,6 +35,7 @@ const relayUI=(()=>{
       if(!active(source))return;
       return result.code?()=>showCode(result):()=>members();
     }catch(e){
+      if(e.message==="STALE_LIMITS"){if(active(source))limitsChanged();return;}
       if(!networkFailure(e)&&!(e instanceof SyntaxError)&&!["RELAY_OFFLINE","OFFLINE"].includes(e.message))throw e;
       if(active(source))page("请核对操作结果",()=>members(),
         el("p","未收到中继的确认。请先核对成员的额度、期限或邀请状态，避免重复操作。"),
@@ -114,7 +120,7 @@ const relayUI=(()=>{
       list.append(el("p","服务器已计入及预留 "+amount(data.held)+" / "+amount(data.max)));
       if(!data.members.length)list.append(el("p","暂无成员。邀请只允许朋友使用中继，不能访问你的电脑。"));
       for(const m of data.members){
-        const b=button("","relayMember",()=>detail(m));
+        const b=button("","relayMember",()=>detail({...m,after,compare:data.compare_limits}));
         b.append(el("strong",m.label),summary(m));list.append(b);
       }
       if(data.next)list.append(button("下一页","quiet wide",()=>members(data.next)));
@@ -152,6 +158,17 @@ const relayUI=(()=>{
         if(!f.reportValidity())return;
         if(key==="label"&&!f.value.trim()){f.focus();throw Error("请填写邀请备注");}
         data[key]=key==="label"?f.value.trim():Math.round(Number(f.value)*(key==="bytes"?GiB:key==="bps"?1e6:1));
+      }
+      if(op==="limits"){
+        if(m.compare)data.if_limits={bps:m.bps,phones:m.phones};
+        else{
+          // Older relays cannot make the comparison atomic. At least reject
+          // changes already visible on the original page before issuing a write.
+          const page=await manage("overview",{after:m.after});
+          if(!active(box))return;
+          const latest=page.members.find(row=>row.id===m.id);
+          if(latest?.bps!==m.bps||latest.phones!==m.phones)return limitsChanged();
+        }
       }
       const done=await change(op,data,box);
       if(active(box))return done?.();

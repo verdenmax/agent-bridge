@@ -256,6 +256,15 @@ async def test(root):
         await action(owner, "relay_join", code=profile, error="DENIED")
         assert not (root/"main"/"relay-owner.json").exists()
         assert {m["id"] for m in (await manage("overview"))["members"]} == {one["id"], two["id"]}
+        # Two windows opened the same limits. A phone-count edit cannot
+        # silently restore the older bandwidth setting.
+        assert (await manage("overview"))["compare_limits"]
+        original=dict(bps=5000000,phones=2)
+        await manage("limits",id=one["id"],bps=1500000,phones=2,if_limits=original)
+        await action(owner,"relay_manage",request=dict(op="limits",id=one["id"],bps=5000000,
+                     phones=3,if_limits=original),error="STALE_LIMITS")
+        updated=next(m for m in (await manage("overview"))["members"] if m["id"]==one["id"])
+        assert (updated["bps"],updated["phones"])==(1500000,2)
         await manage("revoke", id=one["id"])
         await action(a, "relay_usage", error="DENIED")
         assert await existing.call("list") == []

@@ -196,7 +196,9 @@ impl Ledger {
                 .filter(|m| !m.revoked && m.id.as_str() > after);
             let members: Vec<_> = all.by_ref().take(64).map(|m| m.view(t, true)).collect();
             let next = all.next().and_then(|_| members.last()?.get("id"));
-            return Ok(json!({"max":self.max,"held":self.held,"members":members,"next":next}));
+            return Ok(
+                json!({"max":self.max,"held":self.held,"members":members,"next":next,"compare_limits":true}),
+            );
         }
         if op == "invite" {
             ensure!(admin, "DENIED");
@@ -329,6 +331,14 @@ impl Ledger {
                 ensure!(m.cap <= 100000 * GIB, "BAD_FIELD");
             }
             "limits" => {
+                // Compare the two editable fields in the same ledger operation.
+                // Usage, renewal or a new device need not invalidate this form.
+                if let Some(expected) = v.get("if_limits") {
+                    ensure!(
+                        expected == &json!({"bps":m.rate,"phones":m.limit}),
+                        "STALE_LIMITS"
+                    );
+                }
                 m.rate = number(&v, "bps", 10_000_000_000)?;
                 m.limit = number(&v, "phones", 16)? as usize;
                 ensure!(m.limit >= m.phones.len(), "DEVICE_LIMIT");
