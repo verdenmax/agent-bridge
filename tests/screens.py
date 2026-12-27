@@ -1245,6 +1245,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(page.locator("#messages .me .fileCard img")).to_have_count(1)
             await expect(page.locator("#messages")).not_to_contain_text("only-in-preview")
             await expect(page.locator("#outgoing")).not_to_be_visible()
+            if page is app:
+                await expect(app.locator("#latest")).to_be_hidden()
+                await expect(app.locator("#messages .me .fileCard").first).to_be_in_viewport(ratio=1)
             await capture(page,name+"-attachments")
             await file_links.click()
             await expect(file_links).to_be_enabled()
