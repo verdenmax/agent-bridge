@@ -4,9 +4,11 @@ import AVFoundation
 
 /// The preview and this guide share a coordinate system inside the safe area.
 final class ScanGuide: UIView {
+    var reservedEdge: CGFloat = 0 {
+        didSet { if reservedEdge != oldValue { setNeedsDisplay() } }
+    }
     var box: CGRect {
-        let space: CGFloat = bounds.height < 452 ? 154 : 264
-        let size = max(0, min(bounds.width * 0.76, 354, bounds.height - space))
+        let size = max(0, min(bounds.width * 0.76, 354, bounds.height - 2 * reservedEdge))
         return CGRect(x: bounds.midX - size/2, y: bounds.midY - size/2, width: size, height: size)
     }
 
@@ -62,14 +64,15 @@ final class Scanner: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
         titleLabel.text = "扫码配对"
         titleLabel.font = .preferredFont(forTextStyle:.headline)
         titleLabel.accessibilityTraits.insert(.header)
+        titleLabel.adjustsFontSizeToFitWidth = true
+        titleLabel.minimumScaleFactor = 0.75
+        hint.numberOfLines = 0
         hint.text = "将电脑上的配对二维码放入框内"
         hint.font = .preferredFont(forTextStyle:.subheadline)
         for label in [titleLabel,hint] {
             label.textColor = .white
             label.textAlignment = .center
             label.adjustsFontForContentSizeCategory = true
-            label.adjustsFontSizeToFitWidth = true
-            label.minimumScaleFactor = 0.65
             view.addSubview(label)
         }
         cancel.setImage(UIImage(systemName:"xmark"),for:.normal)
@@ -81,10 +84,10 @@ final class Scanner: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
         view.addSubview(cancel)
         manual.setTitle("粘贴配对信息",for:.normal)
         manual.titleLabel?.font = .preferredFont(forTextStyle:.headline)
+        manual.titleLabel?.adjustsFontForContentSizeCategory = true
         manual.titleLabel?.adjustsFontSizeToFitWidth = true
         manual.setTitleColor(.black,for:.normal)
         manual.backgroundColor = .white
-        manual.layer.cornerRadius = 26
         manual.addTarget(self,action:#selector(pasteInstead),for:.touchUpInside)
         view.addSubview(manual)
         NotificationCenter.default.addObserver(self,selector:#selector(stop),
@@ -117,17 +120,29 @@ final class Scanner: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
     private func layoutScanner() {
         let area = view.safeAreaLayoutGuide.layoutFrame
         guide.frame = area
+        let compact = area.height < 452
+        let bottom: CGFloat = compact ? 8 : 20
+        cancel.frame = CGRect(x:area.minX+12,y:area.minY+8,width:48,height:48)
+        let titleHeight = max(48,ceil(titleLabel.font.lineHeight))
+        titleLabel.frame = CGRect(x:area.minX+64,y:area.minY+8,width:max(0,area.width-128),height:titleHeight)
+        let width = max(0,min(max(200,manual.intrinsicContentSize.width+44),area.width-24))
+        let height = max(52,ceil(manual.titleLabel?.font.lineHeight ?? 0) + (compact ? 4 : 10))
+        manual.frame = CGRect(x:area.midX-width/2,y:area.maxY-bottom-height,width:width,height:height)
+        manual.layer.cornerRadius = height/2
+
+        // Measure Dynamic Type before committing the shared drawing and detection region.
+        let hintWidth = max(0,area.width-32)
+        let lines = ceil(hint.sizeThatFits(CGSize(width:hintWidth,height:.greatestFiniteMagnitude)).height)
+        let edge = max(titleHeight+8,height+bottom)+6
+        let withHint = max(edge,height+bottom+lines+18)
+        hint.isHidden = compact || area.height-2*withHint < 160
+        guide.reservedEdge = hint.isHidden ? edge : withHint
         let box = guide.box
+        hint.frame = CGRect(x:area.minX+16,y:area.minY+box.maxY+10,width:hintWidth,height:lines)
         if let layer = preview {
             layer.frame = area
             output.rectOfInterest = layer.metadataOutputRectConverted(fromLayerRect:box)
         }
-        cancel.frame = CGRect(x:area.minX+12,y:area.minY+8,width:48,height:48)
-        titleLabel.frame = CGRect(x:area.minX+64,y:area.minY+8,width:max(0,area.width-128),height:48)
-        hint.isHidden = area.height < 452
-        hint.frame = CGRect(x:area.minX+8,y:area.minY+box.maxY+10,width:max(0,area.width-16),height:44)
-        let width = max(0,min(200,area.width-24))
-        manual.frame = CGRect(x:area.midX-width/2,y:area.maxY-72,width:width,height:52)
     }
     @objc private func pasteInstead(){done(["ok":true,"data":["manual":true]])}
     @objc private func stop(){done(["ok":false,"error":"CANCELLED"])}
