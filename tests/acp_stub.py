@@ -87,8 +87,10 @@ for line in sys.stdin:
                    toolCall=dict(title="Read project",rawInput={"path":"README.md"}),
                    options=[dict(kind="allow_always",optionId="never"),dict(kind="allow_once",optionId="once")]))
             continue
-        if text == "permission":
-            output(id=901,method="session/request_permission",params=dict(sessionId=sid,options=[]))
+        if text in ("permission","ambiguous-permission"):
+            options=[] if text=="permission" else [
+                dict(kind="allow_always",optionId="same"),dict(kind="allow_once",optionId="same")]
+            output(id=901,method="session/request_permission",params=dict(sessionId=sid,options=options))
             continue
         output(method="session/update",params=dict(sessionId="foreign",update=dict(
             sessionUpdate="agent_message_chunk",content=dict(text="FOREIGN"))))

@@ -156,11 +156,17 @@ fn prompt(v: &Value) -> Option<Value> {
     } else {
         match v["method"].as_str()? {
             "session/request_permission" => {
-                if !p["options"]
-                    .as_array()?
-                    .iter()
-                    .any(|x| x["kind"] == "allow_once" && x["optionId"].is_string())
-                {
+                // The reply contains just the ID. A collision with allow_always
+                // would make a one-time grant ambiguous, even for a denial.
+                let options = p["options"].as_array()?;
+                let mut ids = std::collections::HashSet::new();
+                for option in options {
+                    let id = option["optionId"].as_str()?;
+                    if id.trim().is_empty() || !ids.insert(id) {
+                        return None;
+                    }
+                }
+                if !options.iter().any(|x| x["kind"] == "allow_once") {
                     return None;
                 }
                 json!({"title":p["toolCall"]["title"],"arguments":p["toolCall"]["rawInput"]})
