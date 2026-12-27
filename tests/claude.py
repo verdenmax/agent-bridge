@@ -37,6 +37,7 @@ markers = re.compile(
 )
 requests = []
 models = []
+efforts = []
 tool_result = []
 tool_log = root / "calls.txt"
 tool_mode = "--tool" in sys.argv
@@ -68,6 +69,7 @@ async def message(req):
         if len(requests)==8 and marks[-1]=="SECONDNEW": assert "FILE_SENTINEL" in text
         requests.append(marks)
         models.append(obj['model'])
+        efforts.append((obj.get("output_config") or {}).get("effort"))
 
         reply = "MODELREPLY" + str(len(requests))
         if marks[-1]=="FORKPAUSE":
@@ -348,6 +350,7 @@ async def exercise(tui):
         assert (await b.call("send",key,"SECONDFIRST","--id","new"))["state"]=="submitted"
         snap=await b.until(key,lambda s:s.get("pending") or not s["active_turn"])
         assert snap.get("pending"),snap
+        assert snap["engine_settings"]["permission_mode"]=="default",snap["engine_settings"]
         q=snap["pending"][0]
         assert q["kind"]=="question"
         active = next(r for r in await b.call("list") if r["session"] == key)
@@ -373,8 +376,9 @@ async def exercise(tui):
         ref=next(r["thread_ref"] for r in rows if r["session"]==key)
         prior=next(l for l in logs if l["thread_ref"]==ref)
         displayed=(await b.call("transcript",prior["session"]))["engine_settings"]
-        assert displayed["model"]==models[-1] and displayed["effort"]=="medium",displayed
+        assert displayed["model"]==models[-1] and displayed["effort"]==efforts[-1]=="medium",displayed
         assert displayed["permission_mode"]=="default" and displayed["reviewer"] is None
+        assert view["engine_settings"]==displayed,view["engine_settings"]
         await b.call("close",key)
         resumed=await b.call("create","--resume",prior["session"],"--id","resume")
         assert resumed["thread_ref"]==ref and len(requests)==9

@@ -879,6 +879,28 @@ fn read_page(e: &Entry, before: Option<u64>, entries: &Entries) -> Result<Value>
     page["session"] = json!(e.key);
     Ok(page)
 }
+fn claude_entry(path: PathBuf, sid: &str) -> Result<Entry> {
+    let meta = path_stamp(&path)?;
+    let entry = indexed(path, "claude", &meta)?.context("NO_HISTORY")?;
+    ensure!(entry.native == sid, "STALE_BINDING");
+    Ok(entry)
+}
+pub(super) fn claude_tail(path: PathBuf, sid: &str, project: &Path) -> Result<Vec<u8>> {
+    let entry = claude_entry(path, sid)?;
+    ensure!(Path::new(&entry.project) == project, "STALE_BINDING");
+    let (mut file, len) = history_files(&entry, &Entries::new())?
+        .pop()
+        .context("NO_HISTORY")?;
+    let start = len.saturating_sub(512 * 1024 + 1);
+    file.seek(SeekFrom::Start(start))?;
+    let mut input = BufReader::new(file.take(len - start));
+    if start > 0 {
+        input.skip_until(b'\n')?;
+    }
+    let mut tail = Vec::new();
+    input.read_to_end(&mut tail)?;
+    Ok(tail)
+}
 // A live Claude registration proves the process directory. The transcript
 // selected by UUID must independently be in scope for this caller.
 pub(super) fn claude_page(
@@ -887,9 +909,7 @@ pub(super) fn claude_page(
     project: Option<&Path>,
     before: Option<u64>,
 ) -> Result<Value> {
-    let meta = path_stamp(&path)?;
-    let entry = indexed(path, "claude", &meta)?.context("NO_HISTORY")?;
-    ensure!(entry.native == sid, "STALE_BINDING");
+    let entry = claude_entry(path, sid)?;
     let recorded = Path::new(&entry.project);
     if !recorded.is_absolute() && before.is_none() {
         // A new /bg log may contain only mode records. Trust the verified

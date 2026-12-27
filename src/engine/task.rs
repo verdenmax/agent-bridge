@@ -694,7 +694,7 @@ impl Task {
                         tokio::pin!(run);
                         tokio::select! {
                             result=&mut run=>result,
-                            _=cancel=>if task.engine=="codex" {
+                            Ok(())=cancel=>if task.engine=="codex" {
                                 // Let the owner of stdio finish the current frame and
                                 // interrupt the actual turn so Codex can close its log.
                                 interrupt.notify_one();
@@ -818,6 +818,8 @@ impl Task {
         let mut seq = 3;
         let mut submitted = std::collections::HashMap::new();
         let mut stopping = false;
+        let mut claude_mode = None;
+        let mut claude_reply = None;
         loop {
             let v = tokio::select! {
                 // A stop may arrive before the turn/start response. Notify
@@ -873,12 +875,38 @@ impl Task {
                             s.usage = v["usage"].clone();
                             ensure!(v["is_error"] != true, "NATIVE_REJECTED");
                             s.settings = settings.clone();
+                            // The native turn is final even if the optional log
+                            // lookup is still running. Refuse late interactions.
+                            s.stop = None;
+                            replies.close();
+                            drop(s);
+                            if let Some((sid, reply, model)) = claude_reply
+                                && let Some(effort) =
+                                    claude::reply_effort(&self.cfg, sid, reply, model).await
+                            {
+                                self.state.lock().await.observed["effort"] = json!(effort);
+                            }
                             return Ok("completed");
                         }
 
+                        if v["type"] == "system" && v["subtype"] == "init" {
+                            claude_mode = setting(&v["permissionMode"]);
+                            s.observed = json!(EngineSettings {
+                                model: setting(&v["model"]),
+                                permission_mode: claude_mode.clone(),
+                                ..Default::default()
+                            });
+                        }
                         let mut observed = EngineSettings::default();
                         claude::settings(&v, &mut observed);
-                        if observed.model.is_some() {
+                        if let Some(model) = &observed.model {
+                            observed.permission_mode = claude_mode.clone();
+                            claude_reply = s
+                                .native
+                                .clone()
+                                .zip(setting(&v["uuid"]))
+                                .filter(|_| observed.effort.is_none())
+                                .map(|(sid, reply)| (sid, reply, model.clone()));
                             s.observed = json!(observed);
                             s.settings = settings.clone();
                         }
