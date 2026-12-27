@@ -1250,6 +1250,10 @@ function clearWorkspaceMemory(){
   attempts.clear();unconfirmed.clear();desktopEnds.clear();desktopRefs.clear();
 }
 let pairingRequest;
+function pairingControls(disconnecting){
+  $("welcomeTitle").textContent=disconnecting?"正在断开旧连接…":"连接你的电脑";
+  $("scan").disabled=$("paste").disabled=$("savedDevices").disabled=disconnecting;
+}
 function landing(error=""){
   pairingRequest=null;
   if(mobile)phone.cancel();
@@ -1265,10 +1269,21 @@ function landing(error=""){
   streamReady=false;resetFiles();renderFlow([]);clearWorkspaceMemory();
   firstDraft="";showOutgoing();$("text").value="";$("messages").replaceChildren();$("roster").replaceChildren();
   $("shell").hidden=true;$("welcome").hidden=false;$("digits").hidden=true;
-  $("welcomeTitle").textContent="连接你的电脑";
+  pairingControls(false);
   $("welcomeText").textContent="在电脑上点击「配对手机」，扫描二维码。没有在线任务也能配对。";
-  $("savedDevices").hidden=!computers.hasEntries();$("paste").disabled=false;
+  $("savedDevices").hidden=!computers.hasEntries();
   $("scan").hidden=false;$("paste").textContent="粘贴配对信息";$("welcomeError").textContent=error;
+}
+// An abandoned target can still own queued native dials. Wait for their reset
+// before opening another route, without changing the saved host or its alerts.
+async function leaveForPairing(error){
+  const connected=!!target;
+  landing(error);
+  if(!connected)return;
+  const seq=pairGeneration;
+  pairingControls(true);
+  await native({action:"disconnect"}).catch(()=>{});
+  if(seq===pairGeneration)pairingControls(false);
 }
 let noticeSession;
 window.bridgeNotice=async()=>{
@@ -1328,15 +1343,18 @@ async function connect(raw){
         if(seq===pairGeneration)enter();return;
       }
     }
-  }catch(e){if(seq===pairGeneration)landing(failure(e));}
+  }catch(e){if(seq===pairGeneration)await leaveForPairing(failure(e));}
 }
 $("scan").onclick=async()=>{
-  try{await connect(await native({action:"scan"}));}
-  catch(e){$("welcomeError").textContent=failure(e);}
+  const seq=pairGeneration;
+  try{
+    const value=await native({action:"scan"});
+    if(seq===pairGeneration)await connect(value);
+  }catch(e){if(seq===pairGeneration)$("welcomeError").textContent=failure(e);}
 };
 async function withdrawPairing(){
   const request=pairingRequest,seq=++pairGeneration;
-  if(!request){landing();return;}
+  if(!request)return leaveForPairing();
   $("paste").disabled=true;$("digits").hidden=true;
   $("welcomeTitle").textContent="正在取消配对…";
   $("welcomeText").textContent="请勿在电脑上确认。";
@@ -1347,9 +1365,10 @@ async function withdrawPairing(){
   try{result=await rpc("pair_withdraw",{token:request.token});}
   catch(e){if(e.message==="CLAIMED")result={confirming:true};}
   if(seq!==pairGeneration)return;
-  if(result?.withdrawn)landing();
-  else if(result?.approved||result?.confirming)landing("电脑已开始确认，请在电脑的「已配对设备」中检查并撤销。");
-  else landing("未收到电脑的取消确认。请关闭电脑配对窗口并检查「已配对设备」。");
+  if(result?.withdrawn)return leaveForPairing();
+  return leaveForPairing(result?.approved||result?.confirming?
+    "电脑已开始确认，请在电脑的「已配对设备」中检查并撤销。":
+    "未收到电脑的取消确认。请关闭电脑配对窗口并检查「已配对设备」。");
 }
 $("paste").onclick=()=>{
   if($("scan").hidden){withdrawPairing();return;}
@@ -1707,7 +1726,7 @@ async function recheckGrant(){
   const id=cycle,client=agentClient;
   try{await queryScope();}
   catch(e){
-    if(id===cycle&&client===agentClient)landing(e.message==="DENIED"?"当前授权已失效，请重新配对。":
+    if(id===cycle&&client===agentClient)await leaveForPairing(e.message==="DENIED"?"当前授权已失效，请重新配对。":
       "无法确认当前权限，请稍后从已配对的电脑重新连接。");
   }
 }

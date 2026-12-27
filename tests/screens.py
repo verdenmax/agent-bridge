@@ -827,6 +827,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         assert barcode
         device_ui = Device(app)
         claims=approved=0
+        pairing_steps=[]
+        scanning,release_scan=asyncio.Event(),asyncio.Event()
+        resetting,release_reset=asyncio.Event(),asyncio.Event()
         async def native(raw):
             nonlocal claims,approved
             v = json.loads(raw)
@@ -838,7 +841,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             if action == "notifications":
                 if "enabled" in v: store["enabled"]=v["enabled"]
                 return {"ok":True,"data":store.get("enabled",False)}
-            if action == "scan": return {"ok":True,"data":barcode.text}
+            if action == "scan":
+                ticket=barcode.text
+                if not scanning.is_set():
+                    scanning.set()
+                    await release_scan.wait()
+                return {"ok":True,"data":ticket}
             if action == "load": return {"ok":True,"data":store.get("target")}
             if action == "save":
                 if not v.get("routeOnly"): store["enabled"]=False
@@ -847,8 +855,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             if action == "forget":
                 store.clear()
                 return {"ok":True}
-            result=await asyncio.to_thread(phone.native,v)
             op=v.get("body",{}).get("op")
+            if op in ("pair_claim","pair_withdraw"): pairing_steps.append(op)
+            if action=="disconnect" and not resetting.is_set():
+                resetting.set()
+                await release_reset.wait()
+            result=await asyncio.to_thread(phone.native,v)
+            if action=="disconnect": pairing_steps.append(action)
             if op=="pair_claim": claims+=1
             if op=="pair_poll" and result.get("ok") and result["data"]["approved"]:
                 approved+=1
@@ -865,9 +878,25 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await capture(app,"phone-scan")
         await agent_contract(app)
         await device_ui.updates(capture)
+        # The first scan finishes after the user starts a manual pairing.
+        # Never open a second claim or withdraw the wrong ticket.
         await app.locator("#scan").click()
+        try:
+            await asyncio.wait_for(scanning.wait(),5)
+            await app.locator("#paste").click()
+            await app.locator("#modal textarea").fill(barcode.text)
+            await app.get_by_text("连接",exact=True).click()
+            await app.locator("#digits").wait_for()
+        finally:
+            release_scan.set()
         await pc.locator(".digits").wait_for()
         await app.get_by_text("取消配对",exact=True).click()
+        try:
+            await asyncio.wait_for(resetting.wait(),5)
+            await expect(app.locator("#scan")).to_be_disabled()
+            await expect(app.locator("#paste")).to_be_disabled()
+        finally:
+            release_reset.set()
         await expect(app.locator("#scan")).to_be_visible()
         await expect(pc.locator("#dialogBody")).to_contain_text("手机已取消")
         await expect(pc.locator(".digits")).to_have_count(0)
@@ -929,6 +958,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await other.close()
 
         await main(second_host)
+        assert pairing_steps[:6]==["pair_claim","pair_withdraw","disconnect","pair_claim","disconnect","pair_claim"],pairing_steps
         await device_ui.offline_switch(store)
         await app.get_by_text("used a",exact=True).wait_for()
         device,=await pc.evaluate("rpc('devices')")
