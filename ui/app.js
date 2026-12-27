@@ -107,6 +107,7 @@ Object.assign(errors,{
 });
 const nonce=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join("");
 Object.assign(errors,{FILE_CHANGED:"文件已更新，请重新打开",FILE_TOO_LARGE:"文件超过 32 MiB，请在电脑查看",
+  DEVICE_STORAGE:"无法读写手机上的电脑列表，请检查应用存储和可用空间。",
   FILE_EXPIRED:"附件缓存已过期，请重新打开会话",SAVE_FAILED:"未能保存文件，请检查设备空间和保存位置"});
 const networkFailure=e=>/^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.)$/i.test(e.message);
 const failure = e => errors[e.message] || (networkFailure(e)?"连接中断，请检查网络":e.message) || "操作失败";
