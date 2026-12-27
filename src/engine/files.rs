@@ -77,6 +77,27 @@ impl Uploads {
     pub async fn close(&self, session: &str) {
         self.0.lock().await.retain(|_, u| u.session != session);
     }
+    pub async fn reclaim_retired(&self, store: &crate::store::Store) -> bool {
+        let revisions: std::collections::HashSet<_> = self
+            .0
+            .lock()
+            .await
+            .values()
+            .filter(|u| !u.revision.is_empty())
+            .map(|u| u.revision.clone())
+            .collect();
+        if !revisions.is_empty()
+            && let Ok(retired) = store.retired_grants(revisions).await
+            && !retired.is_empty()
+        {
+            self.0
+                .lock()
+                .await
+                .retain(|_, u| !retired.contains(&u.revision));
+            return true;
+        }
+        false
+    }
 
     pub async fn append(&self, a: &Access, op: &Op) -> Result<Value> {
         let Op::Upload {

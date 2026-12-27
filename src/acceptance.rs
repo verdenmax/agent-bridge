@@ -657,11 +657,19 @@ async fn stream_sends_only_new_bytes_and_recovers_without_the_old_cursor() {
 async fn upload_capacity_protects_pending_attachments() {
     let files = crate::engine::files::Uploads::default();
     let owner = Access::local();
+    let root = tempdir().unwrap();
+    let store = Store::open(&root.path().join("bridge.db")).unwrap();
+    store
+        .grant("phone".into(), "task-a".into(), true, false, 300)
+        .await
+        .unwrap();
+    let phone = store.access("phone").await.unwrap();
     let part = decode(json!({"op":"upload","name":"note.txt","session":"task-a",
         "data":"YQ==","finish":true}))
     .unwrap();
     let mut tokens = Vec::new();
-    for _ in 0..128 {
+    files.append(&phone, &part).await.unwrap();
+    for _ in 1..128 {
         let token = files.append(&owner, &part).await.unwrap();
         tokens.push(token["token"].as_str().unwrap().to_string());
     }
@@ -669,6 +677,10 @@ async fn upload_capacity_protects_pending_attachments() {
         files.append(&owner, &part).await.unwrap_err().to_string(),
         "UPLOAD_FULL"
     );
+    assert!(!files.reclaim_retired(&store).await);
+    store.revoke("phone".into()).await.unwrap();
+    assert!(files.reclaim_retired(&store).await);
+    files.append(&owner, &part).await.unwrap();
     // The untouched first token must outlive the second, already used, token.
     files.submitted(&tokens[1..2]).await;
     files.append(&owner, &part).await.unwrap();

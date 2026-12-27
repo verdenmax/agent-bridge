@@ -526,6 +526,7 @@ impl Host {
         op.validate()?;
         let a = self.db.access(peer).await?;
         ensure!(a.permits(&op), "DENIED");
+        let grant_changed = matches!(&op, Op::Scope { .. } | Op::Grant { .. } | Op::Revoke { .. });
         if let Some(key) = op.target() {
             ensure!(self.in_scope(&a, key), "DENIED");
         }
@@ -616,7 +617,17 @@ impl Host {
                 };
                 task.feed()?.poll(since.as_deref(), a.workspace).await
             }
-            Op::Upload { .. } => self.uploads.append(&a, &op).await?,
+            Op::Upload { .. } => match self.uploads.append(&a, &op).await {
+                // An expired grant may still have a partial transfer. A full
+                // pool rejected this chunk before appending any of its bytes.
+                Err(e)
+                    if e.to_string() == "UPLOAD_FULL"
+                        && self.uploads.reclaim_retired(&self.db).await =>
+                {
+                    self.uploads.append(&a, &op).await?
+                }
+                result => result?,
+            },
             Op::Files { project, .. }
             | Op::ReadFile { project, .. }
             | Op::FileChunk { project, .. } => {
@@ -882,6 +893,9 @@ impl Host {
             | Op::Redirect { .. } => self.submit(a.clone(), op).await?,
             _ => bail!("UNSUPPORTED"),
         };
+        if grant_changed {
+            self.uploads.reclaim_retired(&self.db).await;
+        }
         if let Some(session) = visible {
             let page = if v["snapshot"].is_object() {
                 &mut v["snapshot"]

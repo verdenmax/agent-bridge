@@ -6,6 +6,7 @@ use anyhow::{Result, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 use std::{
+    collections::HashSet,
     path::Path,
     sync::{Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
@@ -432,6 +433,18 @@ impl Store {
     pub async fn check(&self, a: &Access) -> Result<()> {
         ensure!(self.access(&a.peer).await?.revision == a.revision, "DENIED");
         Ok(())
+    }
+    // Return inactive grants from the caller's snapshot, so cleanup cannot
+    // affect a new grant issued while this query was queued.
+    pub async fn retired_grants(&self, mut revisions: HashSet<String>) -> Result<HashSet<String>> {
+        self.db(move |db| {
+            let mut q = db.prepare("SELECT rev FROM grants WHERE until_ts>?")?;
+            for rev in q.query_map([now()], |r| r.get::<_, String>(0))? {
+                revisions.remove(&rev?);
+            }
+            Ok(revisions)
+        })
+        .await
     }
     /// Atomic durable compare-and-insert. A crash after this commit never triggers replay.
     pub async fn begin(&self, a: &Access, op: &Op) -> Result<Option<String>> {
