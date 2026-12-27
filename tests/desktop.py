@@ -2,6 +2,7 @@
 from bridge import Bridge, fixture_path
 from pathlib import Path
 import asyncio
+import base64
 from moved import moved_claude
 import json
 import os
@@ -306,16 +307,24 @@ async def workspace(b,root,session,other,peer,remote):
     assert message["text"]=="large-first-caption" and [f["size"] for f in message["attachments"]]==[180000]*3
     # The latest 96 visible events can end before the 4 MiB window. A
     # partial line at its left edge does not mean the log is damaged.
+    # Two pages of distinct native images exceed the shared blob cache.
+    def sample(i,j):
+        return base64.b64encode(b"\x89PNG\r\n\x1a\n"+bytes([i,j])).decode()
     wide_row=first.read_text()
     with first.open("a") as f:
         for _ in range(7):
             f.write(wide_row)
-        for i in range(97):
-            print(json.dumps(dict(type="user",sessionId=wide,message=dict(content=f"follow-{i}"))),file=f)
+        for i in range(193):
+            parts=[dict(type="image",source=dict(type="base64",media_type="image/png",data=sample(i,j))) for j in range(6)]
+            parts.append(dict(type="text",text=f"follow-{i}"))
+            print(json.dumps(dict(type="user",sessionId=wide,message=dict(content=parts))),file=f)
     latest=await b.call("transcript",large["session"])
     assert not latest.get("resume_error") and len(latest["events"])==96
     older=await b.call("transcript",large["session"],"--before",str(latest["before"]))
-    assert older["events"][-1]["text"]=="follow-0" and older["events"][-2]["attachments"]
+    image=older["events"][-2]["attachments"][0]
+    assert (await b.call("attachment",large["session"],image["id"]))["data"]==sample(95,0)
+    oldest=await b.call("transcript",large["session"],"--before",str(older["before"]))
+    assert oldest["events"][-1]["text"]=="follow-0" and oldest["events"][-2]["attachments"]
     print("PASS LIB04")
 
     # Activity in a Desktop log is observable but never a shared server binding.
