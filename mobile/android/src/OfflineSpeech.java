@@ -58,11 +58,19 @@ final class OfflineSpeech {
     static void background(){recognition.execute(OfflineSpeech::release);}
 
     // Only the pinned asset in the signed APK is used. Publish after full extraction.
-    private static String prepare(Context context)throws IOException{
+    private static long prepare(Context context)throws IOException{
         File home=context.getNoBackupFilesDir();
         File ready=new File(home,MODEL);
-        if(ready.isDirectory())return ready.getAbsolutePath();
         File temp=new File(home,MODEL+".part");
+        if(ready.isDirectory()){
+            if(new File(ready,"am/final.mdl").length()>0){
+                long cached=loadModel(ready.getAbsolutePath());
+                if(cached!=0)return cached;
+            }
+            // A damaged cache must not make every later recording fail. Reuse
+            // its space and republish only after restoring the signed asset.
+            if(!ready.renameTo(temp))throw new IOException();
+        }
         try(ZipInputStream zip=new ZipInputStream(context.getAssets().open("mandarin.zip"))){
             ZipEntry e;
             while((e=zip.getNextEntry())!=null){
@@ -76,7 +84,7 @@ final class OfflineSpeech {
             }
         }
         if(!new File(temp,"am/final.mdl").isFile()||!temp.renameTo(ready))throw new IOException();
-        return ready.getAbsolutePath();
+        return loadModel(ready.getAbsolutePath());
     }
 
     private void record(Context app,Listener listener){
@@ -123,7 +131,7 @@ final class OfflineSpeech {
         try{
             if(model==0){
                 System.loadLibrary("bridge_dictation");
-                model=loadModel(prepare(app));
+                model=prepare(app);
             }
             if(cancelled)return;
             decoder=open(model);
