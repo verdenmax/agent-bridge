@@ -112,6 +112,9 @@ struct DocumentTransfer {
     mutating func cancel(_ request:[String:Any]) {
         if let key=request["token"] as? String,key==token {self=DocumentTransfer()}
     }
+    mutating func background() {
+        if clipboard {self=DocumentTransfer()}
+    }
     mutating func append(_ request:[String:Any]) -> (name:String, finish:Bool)? {
         let copy=request["action"] as? String == "copyImagePart"
         guard let key=request["token"] as? String,!key.isEmpty,
@@ -164,6 +167,11 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
 
     private func savePart(_ id:Int, _ request:[String:Any]) {
         guard exportCall==nil else {deliver(id,["ok":false,"error":"BUSY"]);return}
+        if request["action"] as? String == "copyImagePart",
+           UIApplication.shared.applicationState != .active || (transfer.bytes.isEmpty && (request["offset"] as? Int ?? 0)>0) {
+            transfer.cancel(request)
+            deliver(id,["ok":false,"error":"CANCELLED"]);return
+        }
         guard let part=transfer.append(request) else {deliver(id,["ok":false,"error":"SAVE_FAILED"]);return}
         guard part.finish else {deliver(id,["ok":true,"data":true]);return}
         guard presentedViewController==nil,viewIfLoaded?.window != nil else {
@@ -173,8 +181,7 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
         if transfer.clipboard {
             let bytes=transfer.bytes
             transfer=DocumentTransfer()
-            guard UIApplication.shared.applicationState == .active,
-                  bytes.starts(with:[137,80,78,71,13,10,26,10]), UIImage(data:bytes) != nil else {
+            guard bytes.starts(with:[137,80,78,71,13,10,26,10]), UIImage(data:bytes) != nil else {
                 deliver(id,["ok":false,"error":"COPY_FAILED"]);return
             }
             UIPasteboard.general.setData(bytes,forPasteboardType:"public.png")
@@ -208,7 +215,7 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
     override var prefersStatusBarHidden: Bool { false }
     override func viewDidLoad() {
         super.viewDidLoad()
-        NotificationCenter.default.addObserver(self, selector:#selector(cancelDictation), name:UIApplication.didEnterBackgroundNotification, object:nil)
+        NotificationCenter.default.addObserver(self, selector:#selector(background), name:UIApplication.didEnterBackgroundNotification, object:nil)
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.userContentController.add(self, name:"bridge")
@@ -245,7 +252,7 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
         pendingRPCs.cancel()
         transfer=DocumentTransfer()
         webView.configuration.userContentController.removeScriptMessageHandler(forName:"bridge")
-        cancelDictation()
+        background()
         if presentedViewController is Scanner {dismiss(animated:false)}
         webView.removeFromSuperview()
         // Replacing the root also isolates callbacks from the old request sequence.
@@ -273,7 +280,10 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
         ])
     }
     @objc private func reopen() {view.window?.rootViewController = Console()}
-    @objc private func cancelDictation() { speech.cancel();messages.background() }
+    @objc private func background() {
+        transfer.background()
+        speech.cancel();messages.background()
+    }
     private func deliver(_ id:Int, _ result:[String:Any]) {
         guard !pageLost else {return}
         web.callAsyncJavaScript("window.bridgeResult(id, result)", arguments:["id":id,"result":result],

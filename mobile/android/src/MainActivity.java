@@ -118,8 +118,8 @@ public final class MainActivity extends Activity {
             try{file=MessageProvider.clipboardImage(getApplicationContext(),image);}
             catch(IOException|RuntimeException|OutOfMemoryError e){
                 withPage(()->{
-                    if(transfer==image)transfer=null;
-                    result(id,false,"COPY_FAILED");
+                    if(transfer!=image){result(id,false,"CANCELLED");return;}
+                    transfer=null;result(id,false,"COPY_FAILED");
                 });return;
             }
             runOnUiThread(()->{
@@ -143,6 +143,9 @@ public final class MainActivity extends Activity {
             String name=req.getString("name");
             boolean clipboard="copyImagePart".equals(req.getString("action"));
             int offset=req.getInt("offset");
+            if(clipboard&&(!hasWindowFocus()||(offset>0&&transfer==null))){
+                cancelSave(token);result(id,false,"CANCELLED");return;
+            }
             if(token.isEmpty()||name.isEmpty()||name.equals(".")||name.equals("..")||
                     name.contains("/")||name.contains("\\")||name.indexOf(0)>=0||
                     name.getBytes(StandardCharsets.UTF_8).length>255)throw new IOException();
@@ -651,7 +654,12 @@ public final class MainActivity extends Activity {
         });
     }
     @Override protected void onPause(){if(scanner!=null)finishScan(false,"CANCELLED");super.onPause();}
-    @Override protected void onStop(){messages.background();speech.cancel();OfflineSpeech.background();super.onStop();}
+    @Override protected void onStop(){
+        // A delayed copy must not overwrite another app's clipboard on return.
+        // The document picker can put this activity in the background during a save.
+        if(transfer!=null&&transfer.clipboard)transfer=null;
+        messages.background();speech.cancel();OfflineSpeech.background();super.onStop();
+    }
     @Override protected void onDestroy(){
         speech.cancel();
         releaseCamera();
