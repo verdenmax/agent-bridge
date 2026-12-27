@@ -92,6 +92,7 @@ public final class MainActivity extends Activity {
     }
     private int notificationRequest;
     private String notificationPeer;
+    private Object notificationEpoch;
     private String notice,noticePeer;
     private boolean restored;
     private void notice(Intent intent){
@@ -153,24 +154,32 @@ public final class MainActivity extends Activity {
     private void notifications(int id,JSONObject req){
         if(!req.has("enabled")){result(id,true,ApprovalService.running);return;}
         if(!req.optBoolean("enabled")){
+            // Keep the Android permission slot reserved until its callback, but
+            // never start a service after a newer stop or a device change.
+            notificationEpoch=null;
             stopService(new Intent(this,ApprovalService.class));result(id,true,false);return;
         }
-        notificationPeer=req.optString("peer");
+        if(notificationRequest!=0){result(id,false,"BUSY");return;}
+        String peer=req.optString("peer");
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){
-            if(notificationRequest!=0){result(id,false,"BUSY");return;}
-            notificationRequest=id;
-            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},8);return;
+            notificationRequest=id;notificationPeer=peer;notificationEpoch=routeEpoch;
+            try{requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},8);}
+            catch(RuntimeException e){
+                notificationRequest=0;notificationPeer=null;notificationEpoch=null;
+                result(id,false,"NOTIFICATIONS");
+            }
+            return;
         }
-        enableAlerts(id);
+        enableAlerts(id,peer);
     }
-    private void enableAlerts(int id){
+    private void enableAlerts(int id,String peer){
         try{
             android.app.NotificationManager manager=getSystemService(android.app.NotificationManager.class);
             android.app.NotificationChannel alerts=manager.getNotificationChannel("decisions");
             if(!manager.areNotificationsEnabled()||(alerts!=null&&alerts.getImportance()==android.app.NotificationManager.IMPORTANCE_NONE))
                 throw new IllegalStateException();
             if(!host.isFile()||isFinishing()||isDestroyed())throw new IllegalStateException();
-            startForegroundService(new Intent(this,ApprovalService.class).putExtra("peer",notificationPeer));
+            startForegroundService(new Intent(this,ApprovalService.class).putExtra("peer",peer));
             result(id,true,true);
         }catch(RuntimeException e){result(id,false,"NOTIFICATIONS");}
     }
@@ -400,7 +409,10 @@ public final class MainActivity extends Activity {
         }
         if(code==8&&notificationRequest!=0){
             int id=notificationRequest;notificationRequest=0;
-            if(grants.length==1&&grants[0]==PackageManager.PERMISSION_GRANTED)enableAlerts(id);
+            String peer=notificationPeer;notificationPeer=null;
+            Object epoch=notificationEpoch;notificationEpoch=null;
+            if(epoch==null||epoch!=routeEpoch)result(id,false,"STALE_BINDING");
+            else if(grants.length==1&&grants[0]==PackageManager.PERMISSION_GRANTED)enableAlerts(id,peer);
             else result(id,false,"NOTIFICATIONS");
             return;
         }
