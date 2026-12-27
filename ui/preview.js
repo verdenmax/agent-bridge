@@ -43,18 +43,18 @@ const filePreview=(()=>{
     // Build an allowlisted tree, including literal HTML. Do not follow remote images
     // or turn relative addresses inside a document into project file requests.
     let remaining=16000;
-    function render(parent,list,depth=0){
+    function render(parent,list,depth=0,loose=false){
       if(depth>40)throw Error("DEPTH");
       for(const item of list){
         if(--remaining<0)throw Error("COMPLEX");
         const nest=(tag,tokens=item.tokens)=>{
           const node=el(tag);
           parent.append(node);
-          render(node,tokens||[],depth+1);
+          render(node,tokens||[],depth+1,tag==="li"&&item.loose);
           return node;
         };
         switch(item.type){
-          case "space":break;
+          case "space":case "def":break;
           case "paragraph":nest("p");break;
           case "blockquote":case "em":case "strong":case "del":case "br":case "hr":
             nest(item.type);break;
@@ -71,7 +71,10 @@ const filePreview=(()=>{
           }
           case "list_item":{
             const li=nest("li");
-            if(item.task)li.prepend(item.checked?"☑ ":"☐ ");
+            if(item.task){
+              const start=li.firstChild?.tagName==="P"?li.firstChild:li;
+              start.prepend(item.checked?"☑ ":"☐ ");
+            }
             break;
           }
           case "table":{
@@ -81,6 +84,7 @@ const filePreview=(()=>{
               for(const cell of row){
                 if(--remaining<0)throw Error("COMPLEX");
                 const td=el(i?"td":"th");
+                if(cell.align)td.style.textAlign=cell.align;
                 render(td,cell.tokens,depth+1);tr.append(td);
               }
             }
@@ -93,14 +97,29 @@ const filePreview=(()=>{
             break;
           }
           case "text":
-            if(item.tokens)render(parent,item.tokens,depth+1);
-            else parent.append(item.text);
+            if(!item.tokens)parent.append(item.text);
+            else if(loose)nest("p");
+            else render(parent,item.tokens,depth+1);
             break;
           default:parent.append(item.text??item.raw??"");
         }
       }
     }
     render(root,tokens);
+    // Let keyboard users reach nested scrollers without tabbing through every short example.
+    const blocks=root.querySelectorAll("pre,.markdownTable");
+    if(blocks.length){
+      const observer=new ResizeObserver(entries=>{
+        for(const {target} of entries)
+          target.tabIndex=target.scrollWidth>target.clientWidth||target.scrollHeight>target.clientHeight?0:-1;
+      });
+      for(const block of blocks){
+        block.setAttribute("role","group");
+        block.setAttribute("aria-label",block.tagName==="PRE"?"代码块":"表格");
+        observer.observe(block);
+      }
+      signal.addEventListener("abort",()=>observer.disconnect(),{once:true});
+    }
     return root;
   }
 
