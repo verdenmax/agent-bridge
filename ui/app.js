@@ -1597,6 +1597,15 @@ let noticeSession,noticeIntent;
 function cancelNotice(){
   noticeIntent=null;noticeSession=null;
 }
+// The OS can deliver the target late, or the refreshed list can be slow.
+// A newer interaction in the current task wins during either wait.
+if(mobile){
+  for(const event of ["pointerdown","input","click"]){
+    $("shell").addEventListener(event,e=>{
+      if(noticeIntent&&e.target.closest("#composer,.decision"))cancelNotice();
+    },true);
+  }
+}
 window.bridgeNotice=async()=>{
   if(!window.BridgeNative||!target)return;
   const intent=noticeIntent={};

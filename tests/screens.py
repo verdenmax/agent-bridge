@@ -1678,21 +1678,29 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             release_inbox.set()
             await earlier
         assert await app.evaluate('window.noticeCard===$("decisions").querySelector(".primary")')
-        # A delayed notification list must not close an editor opened after the tap.
-        held_inbox.clear()
-        release_inbox.clear()
-        delay_inbox=True
-        try:
-            store["inbox"]=key
-            await app.evaluate("window.bridgeNotice()")
-            await asyncio.wait_for(held_inbox.wait(),6)
-            await app.locator("#switcher").click()
-            await app.locator("#dialogBody").get_by_text("新建任务",exact=True).click()
-            await app.locator("#prompt").fill("查看待办前的草稿")
-        finally:
-            delay_inbox=False
-            release_inbox.set()
-        await app.wait_for_function("()=>!refreshing&&!noticeSession",timeout=6000)
+        # Newer input and navigation both win over a delayed notification.
+        for open_editor in (False,True):
+            held_inbox.clear()
+            release_inbox.clear()
+            delay_inbox=True
+            try:
+                store["inbox"]=key
+                await app.evaluate("window.bridgeNotice()")
+                await asyncio.wait_for(held_inbox.wait(),6)
+                if open_editor:
+                    await app.locator("#switcher").click()
+                    await app.locator("#dialogBody").get_by_text("新建任务",exact=True).click()
+                    await app.locator("#prompt").fill("查看待办前的草稿")
+                else:
+                    await app.locator("#text").fill("继续写当前回答")
+                assert await app.evaluate("!noticeSession")
+            finally:
+                delay_inbox=False
+                release_inbox.set()
+            await app.wait_for_function("()=>!refreshing",timeout=6000)
+            if not open_editor:
+                await expect(app.locator("#text")).to_have_value("继续写当前回答")
+                await app.locator("#text").fill("")
         await expect(app.locator("#prompt")).to_be_visible()
         await expect(app.locator("#prompt")).to_have_value("查看待办前的草稿")
         await app.locator("#close").click()
