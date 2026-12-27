@@ -540,12 +540,24 @@ async def codex_receipts(b, _link):
         entries.insert(0,dict(turnId="prior",item=dict(item,status="completed")))
         entries.insert(0,dict(turnId="old",item=item))
         params=dict(threadId=thread["id"],turnId="old",itemId=item["id"])
+        patch="item/fileChange/outputDelta"
+        await observer.send_json(dict(method=patch,params=dict(params,delta="first")))
+        await observer.send_json(dict(method="item/agentMessage/delta",params=dict(params,itemId="answer",delta="text")))
         await observer.send_json(dict(id=73,method="item/fileChange/requestApproval",params=params))
         approval=await b.until(key,lambda h:h.get("pending"))
         previous,current=approval["events"][-2:]
         assert previous["id"]!=current["id"]==approval["pending"][0]["item"]
+        stream=await b.call("stream",key)
+        assert [(p["role"],p["id"]) for p in stream["parts"]]==[("patch",current["id"]),("assistant","answer")]
+        await observer.send_json(dict(method=patch,params=dict(params,delta="next")))
         await observer.send_json(dict(method="serverRequest/resolved",params=dict(threadId=thread["id"],requestId=73)))
         await b.until(key,lambda h:not h.get("pending"))
+        streamed=await b.call("stream",key,"--since",stream["cursor"])
+        delta=streamed["parts"][0]
+        assert delta["id"]==current["id"] and delta["append"] and delta["text"]=="next"
+        await observer.send_json(dict(method="item/completed",params=dict(params,item=dict(item,status="completed"))))
+        finished=await b.call("stream",key,"--since",streamed["cursor"])
+        assert [p["id"] for p in finished["parts"]]==["answer"]
         other=b.project/"moved"
         other.mkdir()
         thread.update(cwd=str(other),name="Current title")

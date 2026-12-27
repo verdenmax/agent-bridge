@@ -1039,7 +1039,11 @@ impl Task {
                     continue;
                 }
             }
-            self.live.ingest(v["method"].as_str().unwrap_or(""), p);
+            self.live.ingest_for_turn(
+                v["method"].as_str().unwrap_or(""),
+                p,
+                requests.managed_turn.as_deref(),
+            );
             match v["method"].as_str() {
                 Some("turn/started") if matches!(op, Op::Control { .. }) => {
                     native_turn = p["turn"]["id"].as_str().context("STALE_TURN")?.into();
