@@ -54,6 +54,8 @@ Windows 只有在显式选择「由我审批」或「Approve for me」时调用 
 
 ## 已有会话的可选操作
 
+受管任务显式选定推理强度后，启动或恢复线程时通过 config.model_reasoning_effort 指定该值，发起轮次时同样传入 effort。标准 stdio 连接可能不发送 thread/settings/updated，界面使用原生打开线程的回读值。未选择时不覆盖 CLI 配置。测试同时核对运行中的快照、实时输出和回环模型实际收到的强度。
+
 已认证版本通过 model/list 返回模型与各自的 supportedReasoningEfforts。空闲时可用 thread/name/set、thread/compact/start 和 review/start。review 限当前未提交变更和 inline 返回。观察已有 CLI 权限与问题时显式订阅，共用实时输出连接，直至授权变化、手动停止或原生断线，见[用户决策](tasks.md)。该订阅可能在有效期内让线程保持驻留，退出前可手动结束。普通历史查询不创建订阅。新建受管任务使用独立 stdio 连接，禁止将其当作已有共享 CLI 的写入替代。
 
 ### 桌面窗口和共享终端
