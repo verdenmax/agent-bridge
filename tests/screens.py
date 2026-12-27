@@ -153,6 +153,19 @@ async def check_composer(page):
       snapshot={...snapshot,active_turn:null};
       $("text").value="";
       const idle=sample();
+      // Changes to the visible engine setting invalidate only its own menu.
+      const seen=liveSettings;
+      $("modelPicker").click();
+      liveOptions({reviewer:"auto_review"});
+      if(!$("choicePanel").open)throw Error("approval update closed the model picker");
+      liveOptions({effort:"low"});
+      if($("choicePanel").open)throw Error("outdated effort picker");
+      $("policy").click();
+      liveOptions({model:"changed-by-another-device"});
+      if(!$("choicePanel").open)throw Error("model update closed the approval picker");
+      liveOptions({reviewer:"user"});
+      if($("choicePanel").open)throw Error("outdated approval picker");
+      liveSettings=seen;
       // A different device starts a turn before we send our overrides.
       $("model").add(pending);$("model").value=pending.value;$("reviewer").value="auto_review";
       snapshot.active_turn="append";

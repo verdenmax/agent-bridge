@@ -388,13 +388,19 @@ async function stream(session,active){
   }
 }
 $("modelPicker").onclick=()=>{
-  const id=version,rows=modelOptions;
-  pickers.models($("modelPicker"),rows,$("model"),$("effort"),sessionSettings(),controls,
-    ()=>version===id&&rows===modelOptions&&has("send_with_model")&&!$("modelPicker").hidden&&!$("modelPicker").disabled);
+  const id=version,rows=modelOptions,seen=sessionSettings();
+  pickers.models($("modelPicker"),rows,$("model"),$("effort"),seen,controls,()=>{
+    // A different client can change the default without changing the catalog.
+    const latest=sessionSettings();
+    return version===id&&rows===modelOptions&&has("send_with_model")&&!$("modelPicker").hidden&&
+      !$("modelPicker").disabled&&seen.model===latest.model&&seen.effort===latest.effort;
+  });
 };
 $("policy").onclick=()=>{
   const id=version,mode=$("reviewer");
-  const state=()=>({edit:!mode.hidden&&!mode.disabled,presets:!!has("permission"),subscribe:has("observe")?"observe":has("detach")?"detach":null,receiving:has("receiving")});
+  const state=()=>({edit:!mode.hidden&&!mode.disabled,presets:!!has("permission"),
+    subscribe:has("observe")?"observe":has("detach")?"detach":null,receiving:has("receiving"),
+    reviewer:mode.dataset.active,detail:mode.options[0].text,pending:mode.value});
   const captured=state();
   pickers.permissions($("policy"),mode,captured,confirmReviewer,commandMenu,controls,
     ()=>version===id&&json(state())===json(captured));
