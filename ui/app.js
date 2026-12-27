@@ -214,6 +214,11 @@ function button(label,cls,fn,{keepFocus=false,anchor}={}){
       else if(message&&!dialog){
         if(source.isConnected)banner(failure(e));
       }else if($("modal").open)$("dialogError").textContent=failure(e);else banner(failure(e));
+    }finally{
+      // Showing the error footer can shrink the scrollable body. Leave a
+      // focused retry reachable without taking focus back from another control.
+      if(keepFocus&&dialog===$("modal")&&document.activeElement===b&&$("dialogError").textContent)
+        b.scrollIntoView({block:"nearest"});
     }
   };
   return b;
@@ -227,7 +232,7 @@ function copyCodeButton(label,style,value,done="已复制"){
     if(!inDialog(copy))return;
     if($("dialogError").textContent===error)$("dialogError").textContent="";
     copy.textContent=done;
-  });
+  },{keepFocus:true});
   return copy;
 }
 // A confirmation can appear underneath the finger that opened it in split view.

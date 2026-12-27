@@ -508,7 +508,15 @@ class Device:
             await trigger.click()
             await choose("分享")
             await expect(page.locator(".sharePreview")).to_have_text(text)
-            await page.locator(".shareChoices").get_by_text(label).click()
+            action=page.locator(".shareChoices").get_by_text(label)
+            if kind=="text":
+                self.unsupported.add("shareMessage")
+                await action.press("Enter")
+                await expect(page.locator("#dialogError")).not_to_be_empty()
+                await expect(action).to_be_focused()
+                self.unsupported.remove("shareMessage")
+                await page.keyboard.press("Enter")
+            else:await action.click()
             await expect(page.locator("#modal")).to_be_hidden()
             assert self.steps[-1]==dict(action="shareMessage",format=kind,text=text)
         # A long Unicode reply can still leave the phone as a single PDF,

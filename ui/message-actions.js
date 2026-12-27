@@ -54,7 +54,7 @@ const messageActions=(()=>{
       const value=field.value.slice(field.selectionStart,field.selectionEnd)||field.value;
       await copyText(value,bar);
       if(inDialog(field)){dismiss();flash("已复制");}
-    });
+    },{keepFocus:true});
     const sync=()=>{
       copy.textContent=field.selectionStart!==field.selectionEnd?"复制所选":"复制全文";
       copy.disabled=all.disabled=!field.value;reset.disabled=field.value===original;
@@ -126,8 +126,8 @@ const messageActions=(()=>{
     formats.push(["pdf",mobile?"分享 PDF":"打印或另存为 PDF"]);
     for(const [format,label] of formats){
       const action=button(label,"border wide",async()=>{
-        if(!inDialog(choices)||choices.inert)return;
-        choices.inert=true;$("dialogError").textContent="";
+        if(!inDialog(choices)||choices.hasAttribute("aria-disabled"))return;
+        choices.setAttribute("aria-disabled","true");$("dialogError").textContent="";
         try{
           if(mobile)await checked({action:"shareMessage",format,text});
           else if(format==="text"){
@@ -137,8 +137,8 @@ const messageActions=(()=>{
           else printMessage(text);
           if(inDialog(choices))dismiss();
         }catch(err){if(err.name!=="AbortError"&&err.message!=="CANCELLED")throw err;}
-        finally{choices.inert=false;}
-      });
+        finally{choices.removeAttribute("aria-disabled");}
+      },{keepFocus:true});
       choices.append(action);
     }
     sessionModal("分享这条消息",intro,preview,choices);
