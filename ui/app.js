@@ -2302,11 +2302,10 @@ function historyPanel(search,filtersState){
       const active=()=>seq===generation&&(compact?root.isConnected:inDialog(root));
       const page=await libraryRange(filter,active,depth,offset?{items:rows,next:offset,total}:null);
       if(!page||!active())return;
-      if(!offset||page.total!==total){
-        projects=page.projects;
-        const selected=page.items.find(row=>row.session===current?.session);
-        if(selected)recovered("pin:"+selected.pinned);
-      }
+      // Rebuilding an overlapping page can change projects without changing total.
+      projects=page.projects;
+      const selected=page.items.find(row=>row.session===current?.session);
+      if(selected)recovered("pin:"+selected.pinned);
       rows=page.items;next=page.next;total=page.total;
       if(filtersState&&(!mobile||!filter.query&&!filter.project&&filter.sort==="recent"))filtersState.depth=rows.length;
       activeRows=trackDesktop(page,read,!!filter.query||!!filter.project)??activeRows;

@@ -27,13 +27,16 @@ function replaceTaskRows(list,nodes){
   // Record its visual offset before replacement, never after focus is lost.
   const pane=owned&&!more?list.closest("#sessionPane,#dialogBody,#agents"):null;
   const top=pane?focused.getBoundingClientRect().top:0;
-  const last=more?[...list.querySelectorAll("[data-session]")].at(-1)?.dataset.session:null;
+  const key=n=>n.dataset.thread||n.dataset.session;
+  const seen=more?new Set([...list.querySelectorAll("[data-session]")].map(key)):null;
   list.replaceChildren(...nodes);
   if(!owned)return;
   if(more){
     // Only carry keyboard focus forward if it stayed on the load button.
     const entries=nodes.filter(n=>n.dataset.session);
-    const next=entries[entries.findIndex(n=>n.dataset.session===last)+1]||list.querySelector(".more");
+    // The former last row may have disappeared or jumped to the top.
+    const boundary=entries.findLastIndex(n=>seen.has(key(n)));
+    const next=entries[boundary+1]||list.querySelector(".more")||entries.at(-1);
     next?.focus({preventScroll:true});
     next?.scrollIntoView({block:"nearest"});
   }else if(focused.dataset.session){

@@ -2224,10 +2224,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             assert len(branches)==1 and "branch draft" not in str(await b.call("history",branches[0]["session"]))
         # Searching invalidates the old cursor. Inserting a task between pages
         # must not duplicate the boundary or omit the new task.
-        def task(i):
+        def task(i, title=None):
             (folder/f"page-{i}.jsonl").write_text(
                 event("session_meta",id=f"20000000-0000-4000-8000-{i:012d}",cwd=str(b.project))+
-                event("event_msg",type="user_message",message=f"分页任务 {i:02d}"))
+                event("event_msg",type="user_message",message=title or f"分页任务 {i:02d}"))
         for i in range(1,63):task(i)
         await b.call("create","--resume","log-missing","--id","page-first")
         await pc.locator("#sideOrder").select_option("title")
@@ -2240,10 +2240,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(links).to_contain_text("分页任务 62")
         await search.fill("分页任务")
         await expect(links).to_have_count(60)
+        # The last visible row also moves ahead of the next page.
+        task(60,"分页任务 00a")
         task(0)
         await b.call("create","--resume","log-missing","--id","page-insert")
         await more.press("Enter")
-        await expect(links.locator("b")).to_have_text([f"分页任务 {i:02d}" for i in range(63)])
+        expected=sorted(["分页任务 00a"]+[f"分页任务 {i:02d}" for i in range(63) if i!=60])
+        await expect(links.locator("b")).to_have_text(expected)
         next_row=links.filter(has_text="分页任务 61")
         await expect(next_row).to_be_focused()
         await expect(next_row).to_be_in_viewport()
