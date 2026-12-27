@@ -226,7 +226,7 @@ $("fileClose").onclick=messageFiles.close;
 $("fileViewer").oncancel=e=>{e.preventDefault();messageFiles.close();};
 window.bridgeBack=()=>{
   if($("fileViewer").open){messageFiles.close();return true;}
-  if($("choicePanel").open){pickers.close();return true;}
+  if($("choicePanel").open){pickers.cancel();return true;}
   if($("modal").open){back();return true;}
   if($("agentDialog").open){closeChild();return true;}
   return false;

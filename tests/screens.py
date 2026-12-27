@@ -1341,6 +1341,28 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         assert await app.locator("#choicePanel .choiceRow").first.evaluate("n=>getComputedStyle(n).color===getComputedStyle(document.body).color")
         await capture(app,"phone-light-list")
         await app.emulate_media(color_scheme="dark")
+        # A keyboard can pan the viewport again without changing its height.
+        assert await app.evaluate("""async()=>{
+            const view=visualViewport,box=$("choicePanel");
+            const frame=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+            try{
+                Object.defineProperty(view,"height",{configurable:true,value:260});
+                view.dispatchEvent(new Event("resize"));
+                await frame();
+                Object.defineProperty(view,"offsetTop",{configurable:true,value:365});
+                view.dispatchEvent(new Event("scroll"));
+                await frame();
+                const r=box.getBoundingClientRect();
+                return box.open&&r.top>=view.offsetTop&&r.bottom<=view.offsetTop+view.height;
+            }finally{
+                delete view.height;delete view.offsetTop;
+                view.dispatchEvent(new Event("resize"));
+                await frame();
+            }
+        }""")
+        assert await app.evaluate("window.bridgeBack()")
+        await expect(app.locator("#effortRange")).to_be_visible()
+        await app.locator(".pickerModel").click()
         await app.keyboard.press("Escape")
         await app.locator("#effortRange").press("End")
         await expect(app.locator("#model")).to_have_value("gpt-5.5")
