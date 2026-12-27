@@ -189,8 +189,12 @@ async def check_composer(page):
         const draft=$("text").value;
         $("messages").querySelector(".replyCard .primary").click();
         if($("text").value!==draft)throw Error("duplicated answer");
+        const code="    return answer\\n",field=$("messages").querySelector(".replyCard textarea");
+        field.value=code;field.dispatchEvent(new Event("input"));
+        $("messages").querySelector(".replyCard .primary").click();
+        if(!$("text").value.endsWith(code))throw Error("modified reply whitespace");
         current.state="history";snapshot.active_turn=null;draw(snapshot);
-        if($("messages").querySelector(".replyCard textarea")?.value!=="Second")throw Error("lost deferred reply");
+        if($("messages").querySelector(".replyCard textarea")?.value!==code)throw Error("lost deferred reply");
         if($("messages").querySelectorAll(".replyCard .choice").length!==3||!box.hidden)throw Error("history choices");
         draw({events:[{kind:"text",role:"assistant",text:"Choose - First - Second"}]});
         if($("messages").querySelector(".replyCard")||!box.hidden)throw Error("forged controls");

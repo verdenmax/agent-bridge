@@ -837,7 +837,7 @@ function followupCard(q,thread){
     if(!body.isConnected||thread.session!==current?.session)return;
     const box=$("text");
     if(box.disabled){status.textContent="当前无法发送，请先检查会话状态和写入权限。";return;}
-    const chunks=answers.flatMap((input,i)=>input.value.trim()?["「"+q.questions[i].question+"」"+input.value.trim()]:[]);
+    const chunks=answers.flatMap(({value},i)=>value.trim()?["「"+q.questions[i].question+"」"+value]:[]);
     if(!chunks.length){status.textContent="请先选择或输入回答。";return;}
     const answer=chunks.join("\n");
     const draft=answer===last&&box.value.includes(answer)?box.value:
