@@ -279,9 +279,15 @@ async def workspace(b,root,session,other,peer,remote):
     # Hidden entries are cached only while unchanged. A rewrite must be reclassified.
     hidden=records/"guardian.jsonl"
     hidden.write_text(log("session_meta",id="10000000-0000-4000-8000-000000000005",cwd=str(root))+
-                      log("event_msg",type="user_message",message="index-reclassified"))
+                      log("event_msg",type="user_message",message="index-reclassified")+
+                      log("response_item",type="message",role="user",content=[
+                          {"type":"input_image","image_url":"data:image/png;base64,iVBORw0KGgo="},
+                          {"type":"input_text","text":"<environment_context>private fixture</environment_context>"}]))
     await b.call("create","--resume","log-absent","--id","invalidate-guardian")
-    assert len((await b.call("library","--query","index-reclassified"))["items"])==1
+    checked,=(await b.call("library","--query","index-reclassified"))["items"]
+    unlabelled=await b.call("transcript",checked["session"])
+    assert "private fixture" not in str(unlabelled) and "_requires_label" not in str(unlabelled)
+    assert unlabelled["events"][0]["attachments"][0]["mime"]=="image/png"
     # A large first input can put Claude's project and the title beyond 512 KiB.
     # An incomplete append is never enough to publish that project.
     wide="10000000-0000-4000-8000-000000000099"

@@ -570,6 +570,10 @@ pub(super) fn photo(encoded: &str) -> Option<Value> {
         return None;
     }
     let bytes = STANDARD.decode(encoded).ok()?;
+    // Adjacent lengths can occupy the same padded base64 block.
+    if bytes.len() > MAX {
+        return None;
+    }
     let mime = image(&bytes)?;
     let ext = mime.strip_prefix("image/")?;
     Some(intern(&format!("图片.{ext}"), mime, Arc::new(bytes)))
@@ -623,11 +627,17 @@ fn label_id(file: &Value) -> Option<String> {
         Some(id.to_owned())
     }
 }
+fn codex_context(s: &str) -> bool {
+    s.starts_with("<environment_context>") || s.starts_with("# AGENTS.md instructions")
+}
+
 // A single-session view exposes only the first 4096 characters. Match a
 // longer caption on its full normalized text without expanding that view.
+// A context-like caption must always use the full-text key, even when short.
 fn full_caption(event: &Value) -> Option<String> {
     event["_text"]
         .as_str()
+        .or_else(|| event["text"].as_str().filter(|s| codex_context(s)))
         .filter(|s| s.len() <= 32 * 1024 && !s.trim().is_empty())
         .map(digest)
 }
@@ -667,7 +677,10 @@ pub fn message_keys(event: &mut Value) -> Option<MediaQuery> {
     let full = event["_caption_hash"].as_str();
     // Managed sends already carry the exact labels; do not replace them
     // with a guess based on a clipped caption.
-    if !caption && full.is_none() && (event["truncated"] == true || text.chars().count() > 4096) {
+    if !caption
+        && full.is_none()
+        && (event["truncated"] == true || text.chars().count() > 4096 || codex_context(text))
+    {
         return None;
     }
     let mut keys = vec![];
@@ -695,7 +708,9 @@ pub fn message_keys(event: &mut Value) -> Option<MediaQuery> {
         false,
     );
     // Pre-upgrade records used byte digests and the clipped caption.
-    if full.is_some() || files.iter().any(|f| f["mime"] == "text/plain") {
+    if event["_requires_label"] != true
+        && (full.is_some() || files.iter().any(|f| f["mime"] == "text/plain"))
+    {
         add(
             files
                 .iter()
@@ -711,6 +726,7 @@ pub fn label_message(event: &mut Value, matched: MediaMatch) {
     let fields = event.as_object_mut().unwrap();
     fields.remove("_caption_hash");
     let ambiguous = fields.remove("_ambiguous").is_some();
+    let requires_label = fields.remove("_requires_label").is_some();
     let files = event["attachments"].as_array_mut().unwrap();
     // A legacy byte-only hit must not rename a different, explicitly named text block.
     let (count, names) = matched
@@ -724,7 +740,10 @@ pub fn label_message(event: &mut Value, matched: MediaMatch) {
     for (file, name) in files.iter_mut().zip(names) {
         file["name"] = json!(name);
     }
-    if ambiguous {
+    if requires_label && count != files.len() {
+        event["text"] = json!("");
+        event["truncated"] = json!(false);
+    } else if ambiguous {
         if count == files.len() {
             event["text"] = json!("");
             event["truncated"] = json!(false);
@@ -751,6 +770,7 @@ pub(super) fn user_message(blocks: &[Value]) -> Value {
     let mut text = Vec::new();
     let mut attachments = Vec::new();
     let mut caption = None;
+    let mut requires_label = false;
     for (index, b) in blocks.iter().enumerate() {
         match b["type"].as_str() {
             Some("image" | "input_image" | "localImage") => {
@@ -772,11 +792,21 @@ pub(super) fn user_message(blocks: &[Value]) -> Value {
             }
             _ => {
                 if let Some(s) = b["text"].as_str() {
-                    if b["type"] == "input_text"
-                        && (s.starts_with("<environment_context>")
-                            || s.starts_with("# AGENTS.md instructions"))
-                    {
-                        continue;
+                    if b["type"] == "input_text" && codex_context(s) {
+                        // Codex may add its own context. A literal user caption
+                        // has exactly the shape emitted by Op::input and needs
+                        // a complete upload match before it can be shown.
+                        if !(1..=4).contains(&index)
+                            || index + 1 != blocks.len()
+                            || attachments.len() != index
+                            || !attachments.iter().all(|f| f["id"].is_string())
+                            || s.len() > 32 * 1024
+                            || s.chars()
+                                .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+                        {
+                            continue;
+                        }
+                        requires_label = true;
                     }
                     if attachments.len() < 4
                         && let Some((name, body)) =
@@ -805,6 +835,9 @@ pub(super) fn user_message(blocks: &[Value]) -> Value {
     }
     let mut event = text_event("user", &text.join("\n"));
     if !attachments.is_empty() {
+        if requires_label {
+            event["_requires_label"] = json!(true);
+        }
         // Preserve a possible caption unless the upload ledger confirms it.
         if let Some(s) = caption {
             event = text_event("user", s);
