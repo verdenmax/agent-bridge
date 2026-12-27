@@ -108,25 +108,29 @@ const filePreview=(()=>{
   // keep the complete source available even when a table is too large or malformed.
   function tableView(text,delimiter){
     const wrap=el("div",null,"fileTable markdownTable filePreview"),table=el("table");
-    let row,field="",quoted=false,cells=0;
+    let row,field="",quoted=false,closed=false,cells=0;
     for(let i=0;i<=text.length;i++){
       const c=text[i];
       if(quoted){
         if(c===undefined)throw Error("QUOTE");
         if(c==='"'){
           if(text[i+1]==='"'){field+=c;i++;}
-          else quoted=false;
+          else{quoted=false;closed=true;}
         }else field+=c;
-      }else if(!field&&c==='"')quoted=true;
-      else if(c===delimiter||c==="\n"||c==="\r"||c===undefined){
-        if(c===undefined&&!row&&!field)break;
+      }else if(c===delimiter||c==="\n"||c==="\r"||c===undefined){
+        if(c===undefined&&!row&&!field&&!closed)break;
         if(++cells>12000)throw Error("COMPLEX");
         row??=table.insertRow();
-        row.append(el(row.rowIndex?"td":"th",field));
-        field="";
+        // rowIndex walks earlier rows. We only need to recognize the header.
+        const header=!row.previousSibling;
+        if(header&&/[\r\n]/.test(field))wrap.classList.add("multilineHeader");
+        row.append(el(header?"th":"td",field));
+        field="";closed=false;
         if(c!==delimiter)row=null;
         if(c==="\r"&&text[i+1]==="\n")i++;
-      }else field+=c;
+      }else if(closed)throw Error("QUOTE");
+      else if(!field&&c==='"')quoted=true;
+      else field+=c;
     }
     wrap.append(table);return wrap;
   }

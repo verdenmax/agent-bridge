@@ -58,9 +58,9 @@ async def preview_contract(pc,app,device,capture):
         await copy("复制原文")
         assert await copied()==md
         await close.click()
-        csv='标题,内容\n"含,逗号","双""引号"\n记录,"第一行\n第二行"'
+        csv='标题,内容\n"含,逗号","双""引号"\n记录,"第一行\n第二行"\n""'
         await show("数据.csv",csv.encode())
-        await expect(popup.locator("td")).to_have_text(["含,逗号",'双"引号',"记录","第一行\n第二行"])
+        await expect(popup.locator("td")).to_have_text(["含,逗号",'双"引号',"记录","第一行\n第二行",""])
         await copy("复制原文")
         assert await copied()==csv
         await close.click()
