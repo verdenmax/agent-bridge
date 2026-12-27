@@ -538,10 +538,14 @@ function receipt(){
     !(a.request&&snapshot?.pending?.some(q=>q.request===a.request))):[];
   // A watch tick must not replace a focused button, even mid-click.
   const shown=r?.outgoing&&!r.check?null:r;
-  const key=json([version,shown?.id,shown?.message,shown?.failed,shown?.check,!!shown?.unsent,!!r?.firstUnsent,prior.map(a=>a.id)]);
+  const key=json([version,r?.id,shown?.message,shown?.failed,shown?.check,r?.unsent?.length,!!r?.firstUnsent,prior.map(a=>a.id)]);
   if(receiptKey===key)return;
   receiptKey=key;
   showReceipt(out,shown);
+  if(r?.unsent)out.append(button("查看未发送的消息","quiet",()=>{
+    r.unsentViewed=true;
+    sessionModal("未发送的消息",...r.unsent.map(text=>messageRow({role:"user",text},null)));
+  }));
   if(r?.firstUnsent)out.append(button("查看未发送的首条消息","quiet",()=>{
     r.firstViewed=true;
     sessionModal("未发送的首条消息",messageRow({role:"user",text:r.firstUnsent},null));
@@ -561,9 +565,9 @@ function editingDraft(){
   return firstDraft||$("text").value||selected.length||$("model").value||$("reviewer").value||mobile&&phone.recording();
 }
 function setAttempt(session,r){
-  // A later action owns its own receipt. Keep any unread creation prompt
-  // available in this conversation without adding it to that action's payload.
+  // Keep unread text available without adding it to the next action's payload.
   const prior=attempts.get(session);
+  if(prior?.unsent&&!prior.unsentViewed)r.unsent=prior.unsent;
   if(prior?.firstUnsent&&!prior.firstViewed)r.firstUnsent=prior.firstUnsent;
   attempts.set(session,r);
 }
@@ -595,9 +599,6 @@ $("taskCheck").onclick=()=>{
 function showReceipt(out,r,onSettled){
   out.classList.toggle("receiptIssue",!!r?.message&&(r.failed||r.check));
   out.replaceChildren(r?.message||"");
-  if(r?.unsent)out.append(button("查看未发送的消息","quiet",()=>{
-    modal("未发送的消息",messageRow({role:"user",text:r.unsent},null));
-  }));
   if(r?.check)out.append(button("查询状态","quiet",async()=>{
     if(r.checking)return;
     const generation=cycle;
@@ -1046,7 +1047,12 @@ function finishOutgoing(r,queried=false){
     if(here&&!editing){
       $("text").value=draft.text;resize();
     }else if(!here&&attempts.get(draft.session)===r&&!drafts.get(draft.session))drafts.set(draft.session,draft.text);
-    else if(draft.text)r.unsent=draft.text;
+    else if(draft.text){
+      // A late status result can belong to a receipt that is no longer shown.
+      const latest=attempts.get(draft.session)||r;
+      latest.unsent=[...(latest.unsentViewed?[]:latest.unsent||[]),draft.text];
+      latest.unsentViewed=false;
+    }
   }else if(r.accepted&&draft.visible)delete r.outgoing;
   if(here){
     if(selected.length)$("attachments").hidden=false;

@@ -806,9 +806,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await recover.focus()
         await pc.evaluate("controls()")
         await expect(recover).to_be_focused()
+        # Sending the new draft before opening the earlier rejection must
+        # not discard the text the user still needs to recover.
+        await pc.locator("#send").click()
+        await expect(pc.locator("#text")).to_have_value(draft)
         await recover.click()
         await expect(pc.locator("#modal .bubble")).to_have_text(prompt)
         await pc.locator("#close").click()
+        await pc.locator("#send").click()
+        await expect(pc.locator("#text")).to_have_value(draft)
+        await expect(recover).to_have_count(0)
         await pc.unroute("**/rpc",reject)
         await pc.locator("#text").fill("")
         key=(await b.call("list"))[0]["session"]
