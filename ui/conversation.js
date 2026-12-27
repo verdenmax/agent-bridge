@@ -752,7 +752,7 @@ function extendResponse(parent,next){
     old=old.nextSibling;part.remove();
   }
   while(old){const dropped=old;old=old.nextSibling;dropped.remove();}
-  parent.append(next);
+  while(next.firstChild)parent.append(next.firstChild);
 }
 function messageRow(e,thread,status,replies){
   const agent=e.role==="assistant",row=el("section",null,agent?"msg":"msg me");

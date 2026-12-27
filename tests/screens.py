@@ -1353,6 +1353,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
           const prefix=table+"B | 2\\n"+code;
           grow(prefix,"td");
           grow(prefix+" = 42;\\n~~~","pre");
+          if(node.querySelectorAll("tr").length!==3||node.querySelectorAll("pre").length!==1)
+            throw Error("missing table row or nested code block");
         }""")
         await pc.locator("#modal .snippet button").click()
         await expect(pc.locator("#modal .snippet button")).to_have_text("已复制")
