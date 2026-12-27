@@ -1145,12 +1145,22 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.get_by_text("浏览项目文件",exact=True).click()
         await app.get_by_text("plan.md",exact=True).click()
         await app.get_by_text("作为附件添加",exact=True).click()
-        await app.evaluate("""addFiles([new File(["保留"],"本机.txt")])""")
+        local_note=b.project/"本机.txt"
+        local_note.write_text("原始内容")
+        await app.locator("#attach").click()
+        async with app.expect_file_chooser() as pick_note:
+            await app.get_by_text("添加图片或文件",exact=True).click()
+        await (await pick_note.value).set_files(str(local_note))
         await app.locator("#text").fill("草稿中的项目文件")
         await app.locator("#send").click()
         try:
             await asyncio.wait_for(held_upload.wait(),8)
             await expect(app.locator("#outgoing .fileCard")).to_have_count(2)
+            # An editor can replace a later input while an earlier file uploads.
+            local_note.write_text("本机已更新")
+            await app.locator("#outgoing").get_by_label("预览 本机.txt").click()
+            await expect(app.locator("#fileBody pre")).to_have_text("原始内容")
+            await app.locator("#fileClose").click()
             await change_scope(True,files=False)
             await app.evaluate("queryScope()")
             await expect(app.locator("#outgoing .fileCard b")).to_have_text(["本机.txt"])

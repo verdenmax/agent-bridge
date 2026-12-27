@@ -304,12 +304,18 @@ const messageFiles=(()=>{
     }
     return {mime:"application/octet-stream"};
   }
-  async function checkUpload(file){
-    let kind;
-    try{kind=await inspect(file,true);}
-    catch{throw Error("无法读取附件「"+file.name+"」，请重新选择");}
+  // WebKit can reopen an on-disk File for each slice. Inspect, preview and
+  // upload the same snapshot even if an editor replaces the original.
+  async function prepareUpload(file){
+    let copy,kind;
+    try{
+      copy=new File([await file.arrayBuffer()],file.name,{type:file.type});
+      if(copy.size!==file.size)throw Error("FILE_CHANGED");
+      kind=await inspect(copy,true);
+    }catch{throw Error("无法读取附件「"+file.name+"」，请重新选择");}
     if(!imageType.test(kind.mime)&&kind.text===undefined)
       throw Error("请检查附件「"+file.name+"」。支持 PNG、JPEG、WebP、GIF 和不含 NUL 的 UTF-8 文本（最多 256 KiB）");
+    return copy;
   }
   function textPreview(text,line){
     const pre=el("pre",null,"filePreview");
@@ -467,5 +473,5 @@ const messageFiles=(()=>{
       if(download)downloadButton.click();
     }
   }
-  return {card,cards,open,close,reset,inline,tool,checkUpload,sync:()=>syncActions?.()};
+  return {card,cards,open,close,reset,inline,tool,prepareUpload,sync:()=>syncActions?.()};
 })();
