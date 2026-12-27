@@ -6,7 +6,7 @@ const messageFiles=(()=>{
   const size=n=>n>=MiB?(n/MiB).toFixed(1)+" MiB":n>=1024?Math.ceil(n/1024)+" KiB":n+" B";
   const type=f=>f.name.match(/\.([\da-z]{1,9})$/i)?.[1].toUpperCase()||"文件";
   const info=f=>[type(f),Number.isInteger(f.size)?size(f.size):null,f.line?"第 "+f.line+" 行":null].filter(Boolean);
-  let generation=0,cacheVersion=0,activeURL,lineObserver,titleObserver,pendingExport,syncActions;
+  let generation=0,cacheVersion=0,activeURL,lineObserver,titleObserver,pendingExport,syncActions,projectPreview=false;
   const thumbs=new Map(),pendingThumbs=new Map(),firstReads=new Map();
   function cancelExport(){
     const token=pendingExport;
@@ -14,7 +14,7 @@ const messageFiles=(()=>{
     if(token)native({action:"cancelSave",token}).catch(()=>{});
   }
   function close(){
-    generation++;syncActions=null;
+    generation++;syncActions=null;projectPreview=false;
     cancelExport();
     lineObserver?.disconnect();lineObserver=null;
     titleObserver?.disconnect();titleObserver=null;
@@ -29,6 +29,9 @@ const messageFiles=(()=>{
     close();
     cacheVersion++;thumbs.clear();pendingThumbs.clear();firstReads.clear();queued.clear();
     visible?.disconnect();
+  }
+  function closeProject(){
+    if(projectPreview)close();
   }
   const locator=/(?:#L|:)([1-9]\d{0,7})(?:(?:C|:)\d+)?(?:-L?\d+(?:[C:]\d+)?)?/i;
   const lineSuffix=new RegExp(locator.source+"$","i");
@@ -431,6 +434,7 @@ const messageFiles=(()=>{
   // trigger that the browser restores focus to when the user presses Esc.
   function open(f,download=false){
     close();
+    projectPreview=!!f.path||fromProject.has(f.local);
     const guard=generation,id=version,viewer=$("fileViewer"),body=$("fileBody");
     const live=()=>guard===generation&&id===version&&viewer.open;
     const status=el("p","正在读取…","fileInfo"),actions=el("div",null,"fileActions");
@@ -515,5 +519,5 @@ const messageFiles=(()=>{
       if(download)downloadButton.click();
     }
   }
-  return {card,cards,open,close,reset,inline,tool,prepareUpload,sync:()=>syncActions?.()};
+  return {card,cards,open,close,closeProject,reset,inline,tool,prepareUpload,sync:()=>syncActions?.()};
 })();
