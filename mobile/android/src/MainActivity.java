@@ -186,15 +186,26 @@ public final class MainActivity extends Activity {
 
 
     // Background decisions must use the active host, never the startup preference.
+    private static String hostId(JSONObject data,String key)throws org.json.JSONException{
+        // JSONObject.getString would silently accept numeric or null IDs.
+        Object id=data.get(key);
+        if(!(id instanceof String)||((String)id).isEmpty())throw new org.json.JSONException("Invalid host");
+        return (String)id;
+    }
     static JSONObject activeHost(JSONObject data)throws org.json.JSONException{
-        if(!data.has("entries"))return data;
-        String active=data.getString("active");
+        if(!data.has("entries")){
+            hostId(data.getJSONObject("to"),"id");
+            return data;
+        }
+        String active=hostId(data,"active");
         org.json.JSONArray entries=data.getJSONArray("entries");
+        JSONObject selected=null;
         for(int i=0;i<entries.length();i++){
             JSONObject item=entries.getJSONObject(i).getJSONObject("target");
-            if(active.equals(item.getJSONObject("to").getString("id")))return item;
+            if(active.equals(hostId(item.getJSONObject("to"),"id"))&&selected==null)selected=item;
         }
-        throw new org.json.JSONException("No active host");
+        if(selected==null)throw new org.json.JSONException("No active host");
+        return selected;
     }
     private static void save(File file, byte[] data) throws IOException {
         File tmp = new File(file.getParentFile(), file.getName()+".tmp");
@@ -352,8 +363,10 @@ public final class MainActivity extends Activity {
                     try {
                         switch(action){
                             case "load":
-                                result(id,true,Files.notExists(host.toPath())?JSONObject.NULL:
-                                    new JSONObject(new String(Files.readAllBytes(host.toPath()),StandardCharsets.UTF_8)));
+                                if(Files.notExists(host.toPath())){result(id,true,JSONObject.NULL);break;}
+                                JSONObject book=new JSONObject(new String(Files.readAllBytes(host.toPath()),StandardCharsets.UTF_8));
+                                activeHost(book);
+                                result(id,true,book);
                                 break;
                             case "save":
                                 JSONObject dest;

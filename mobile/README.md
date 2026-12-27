@@ -60,7 +60,7 @@ ANDROID_SERIAL=emulator-5584 LAB_AVD=BridgeCI bash ci/android_ui.sh
 
 ## iPhone
 
-iOS 16 起，原生相机通过 AVFoundation 解码。设备密钥由 Keychain 保存，限本机解锁时使用。目标地址保存在 UserDefaults。原生桥仅处理本地页面主框架的消息。
+iOS 16 起，原生相机通过 AVFoundation 解码。设备密钥由 Keychain 保存，限本机解锁时使用。目标地址保存在 UserDefaults。两端均校验电脑标识，路由更新不得切换电脑。读取损坏的目录时会提示本机存储错误。原生桥仅处理本地页面主框架的消息。
 
 在 macOS 上安装 Xcode 与 XcodeGen，从仓库根目录执行以下命令。
 

@@ -4,6 +4,37 @@ import XCTest
 @testable import AgentBridge
 
 final class ConsoleTests: XCTestCase {
+    func testComputerBook() throws {
+        let suite="app.agentbridge.tests."+UUID().uuidString
+        let store=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer {store.removePersistentDomain(forName:suite)}
+        func save(_ target:Any, routeOnly:Bool=false) -> [String:Any] {
+            ComputerBook.perform("save",["target":target,"routeOnly":routeOnly],store:store)
+        }
+        func load() -> [String:Any] {ComputerBook.perform("load",[:],store:store)}
+        let first=["to":["id":"one"]],second=["to":["id":"two"]]
+        let entries=[["target":first],["target":second]]
+        var book:[String:Any]=["entries":entries,"active":"one","preferred":"two"]
+        XCTAssertTrue(load()["data"] is NSNull)
+        XCTAssertEqual(save(first)["ok"] as? Bool,true)
+        XCTAssertEqual(save(book,routeOnly:true)["ok"] as? Bool,true)
+        let stored=try XCTUnwrap(store.data(forKey:"target"))
+        let invalidTargets:[Any]=[["to":["id":42]],["to":["id":""]],["to":"missing"]]
+        for invalid in invalidTargets {
+            XCTAssertEqual(save(invalid)["error"] as? String,"BAD_TICKET")
+        }
+        book["active"]="two"
+        XCTAssertEqual(save(book,routeOnly:true)["error"] as? String,"STALE_BINDING")
+        XCTAssertEqual(store.data(forKey:"target"),stored)
+        XCTAssertEqual(save(book)["ok"] as? Bool,true)
+        let current=try XCTUnwrap(load()["data"] as? [String:Any])
+        XCTAssertEqual(current["active"] as? String,"two")
+        store.set(Data("{".utf8),forKey:"target")
+        XCTAssertEqual(load()["error"] as? String,"DEVICE_STORAGE")
+        XCTAssertEqual(ComputerBook.perform("forget",[:],store:store)["ok"] as? Bool,true)
+        XCTAssertTrue(load()["data"] is NSNull)
+        XCTAssertEqual(save(first,routeOnly:true)["error"] as? String,"STALE_BINDING")
+    }
     func testSingleMessageExport() throws {
         let image=try MessageActions.image("一条消息")
         XCTAssertEqual(image.size.width,1080)

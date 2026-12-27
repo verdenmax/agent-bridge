@@ -58,13 +58,57 @@ private enum Device {
     }
 }
 
+// Legacy single-computer targets and current directories share the same
+// active peer check. Route edits must never switch the selected computer.
+enum ComputerBook {
+    private static func peer(_ target:[String:Any]) -> String? {
+        guard let to=target["to"] as? [String:Any],let id=to["id"] as? String,!id.isEmpty else {return nil}
+        return id
+    }
+    private static func active(_ book:[String:Any]) -> String? {
+        if book["entries"] == nil {return peer(book)}
+        guard let id=book["active"] as? String, let entries=book["entries"] as? [[String:Any]] else {return nil}
+        var selected:String?
+        for entry in entries {
+            guard let target=entry["target"] as? [String:Any], let key=peer(target) else {return nil}
+            if id==key {selected=key}
+        }
+        return selected
+    }
+    static func perform(_ action:String, _ request:[String:Any], store:UserDefaults) -> [String:Any] {
+        let routeOnly=request["routeOnly"] as? Bool == true
+        var previous:String?
+        if action=="load" || (action=="save" && routeOnly) {
+            if let object=store.object(forKey:"target") {
+                guard let saved=object as? Data,
+                      let book=try? JSONSerialization.jsonObject(with:saved) as? [String:Any],
+                      let id=active(book) else {return ["ok":false,"error":"DEVICE_STORAGE"]}
+                if action=="load" {return ["ok":true,"data":book]}
+                previous=id
+            } else if action=="load" {return ["ok":true,"data":NSNull()]}
+        }
+        switch action {
+        case "save":
+            guard let target=request["target"] as? [String:Any], let id=active(target),
+                  let saved=try? JSONSerialization.data(withJSONObject:target)
+            else {return ["ok":false,"error":"BAD_TICKET"]}
+            if routeOnly && previous != id {return ["ok":false,"error":"STALE_BINDING"]}
+            store.set(saved,forKey:"target")
+        case "forget":
+            store.removeObject(forKey:"target")
+        default:
+            return ["ok":false,"error":"UNSUPPORTED"]
+        }
+        return ["ok":true,"data":true]
+    }
+}
+
 final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHandler, UIDocumentPickerDelegate {
     private var web: WKWebView!
     private var pageLost = false
     private let speech = Dictation()
     private let messages = MessageActions()
     private let page = Bundle.main.url(forResource:"index", withExtension:"html", subdirectory:"ui")!
-    private let store = UserDefaults.standard
     private var exportBytes=Data()
     private var exportToken:String?
     private var exportCall:Int?
@@ -249,21 +293,8 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
             UIApplication.shared.open(url,options:[:]) { [weak self] ok in
                 self?.deliver(id,["ok":ok,"error":"NO_HANDLER"])
             }
-        case "load":
-            var data: Any = NSNull()
-            if let saved = store.data(forKey:"target"), let obj = try? JSONSerialization.jsonObject(with:saved) {
-                data = obj
-            }
-            deliver(id,["ok":true,"data":data])
-        case "save":
-            guard let target = request["target"] as? [String:Any],
-                  let saved = try? JSONSerialization.data(withJSONObject:target)
-            else { deliver(id,["ok":false,"error":"BAD_TICKET"]);return }
-            store.set(saved,forKey:"target")
-            deliver(id,["ok":true])
-        case "forget":
-            store.removeObject(forKey:"target")
-            deliver(id,["ok":true])
+        case "load", "save", "forget":
+            deliver(id,ComputerBook.perform(action,request,store:.standard))
         case "scan":
             AVCaptureDevice.requestAccess(for:.video) { [weak self] allowed in
                 DispatchQueue.main.async {
