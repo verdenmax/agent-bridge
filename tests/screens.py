@@ -154,6 +154,19 @@ async def check_composer(page):
       snapshot={...snapshot,active_turn:null};
       $("text").value="";
       const idle=sample();
+      // Changes to the visible engine setting invalidate only its own menu.
+      const seen=liveSettings;
+      $("modelPicker").click();
+      liveOptions({reviewer:"auto_review"});
+      if(!$("choicePanel").open)throw Error("approval update closed the model picker");
+      liveOptions({effort:"low"});
+      if($("choicePanel").open)throw Error("outdated effort picker");
+      $("policy").click();
+      liveOptions({model:"changed-by-another-device"});
+      if(!$("choicePanel").open)throw Error("model update closed the approval picker");
+      liveOptions({reviewer:"user"});
+      if($("choicePanel").open)throw Error("outdated approval picker");
+      liveSettings=seen;
       // A different device starts a turn before we send our overrides.
       $("model").add(pending);$("model").value=pending.value;$("reviewer").value="auto_review";
       snapshot.active_turn="append";
@@ -861,8 +874,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         next_watch,resume_watch=asyncio.Event(),asyncio.Event()
         hold_catalog,release_catalog=asyncio.Event(),asyncio.Event()
         held_upload,release_upload=asyncio.Event(),asyncio.Event()
+        held_inbox,release_inbox=asyncio.Event(),asyncio.Event()
         phone_sends=[]
-        delay_catalog=False
+        delay_catalog=delay_inbox=False
         async def native(raw):
             nonlocal claims,approved
             v = json.loads(raw)
@@ -870,7 +884,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             local = await device_ui.local(v)
             if local is not None: return local
             if action == "noticeTarget":
-                return {"ok":True,"data":store.get("notice") if v.get("peek") else None}
+                return {"ok":True,"data":store.get("notice") if v.get("peek") else store.pop("inbox",None)}
             if action == "notifications":
                 if "enabled" in v: store["enabled"]=v["enabled"]
                 return {"ok":True,"data":store.get("enabled",False)}
@@ -898,6 +912,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 resetting.set()
                 await release_reset.wait()
             result=await asyncio.to_thread(phone.native,v)
+            if op=="list" and delay_inbox and not held_inbox.is_set():
+                held_inbox.set()
+                await release_inbox.wait()
             if op=="upload" and v["body"]["name"]=="plan.md":
                 held_upload.set()
                 await release_upload.wait()
@@ -1290,6 +1307,22 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         finally:
             resume_watch.set()
         await app.get_by_text("Read project",exact=True).wait_for()
+        # A notification requires a fresh list, even on the selected task.
+        # Keep its pending form in place when an earlier list finishes late.
+        await app.wait_for_function("()=>!refreshing")
+        await app.evaluate('window.noticeCard=$("decisions").querySelector(".primary")')
+        delay_inbox=True
+        earlier=asyncio.create_task(app.evaluate("refresh()"))
+        try:
+            await asyncio.wait_for(held_inbox.wait(),6)
+            store["inbox"]=key
+            await app.evaluate("window.bridgeNotice()")
+            await app.wait_for_function("()=>!refreshing&&!noticeSession",timeout=6000)
+        finally:
+            delay_inbox=False
+            release_inbox.set()
+            await earlier
+        assert await app.evaluate('window.noticeCard===$("decisions").querySelector(".primary")')
         await capture(app,"decision")
         await pc.set_viewport_size({"width":667,"height":375})
         await expect(pc.locator("#decisions")).to_be_visible()

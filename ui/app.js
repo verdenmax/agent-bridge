@@ -388,13 +388,19 @@ async function stream(session,active){
   }
 }
 $("modelPicker").onclick=()=>{
-  const id=version,rows=modelOptions;
-  pickers.models($("modelPicker"),rows,$("model"),$("effort"),sessionSettings(),controls,
-    ()=>version===id&&rows===modelOptions&&has("send_with_model")&&!$("modelPicker").hidden&&!$("modelPicker").disabled);
+  const id=version,rows=modelOptions,seen=sessionSettings();
+  pickers.models($("modelPicker"),rows,$("model"),$("effort"),seen,controls,()=>{
+    // A different client can change the default without changing the catalog.
+    const latest=sessionSettings();
+    return version===id&&rows===modelOptions&&has("send_with_model")&&!$("modelPicker").hidden&&
+      !$("modelPicker").disabled&&seen.model===latest.model&&seen.effort===latest.effort;
+  });
 };
 $("policy").onclick=()=>{
   const id=version,mode=$("reviewer");
-  const state=()=>({edit:!mode.hidden&&!mode.disabled,presets:!!has("permission"),subscribe:has("observe")?"observe":has("detach")?"detach":null,receiving:has("receiving")});
+  const state=()=>({edit:!mode.hidden&&!mode.disabled,presets:!!has("permission"),
+    subscribe:has("observe")?"observe":has("detach")?"detach":null,receiving:has("receiving"),
+    reviewer:mode.dataset.active,detail:mode.options[0].text,pending:mode.value});
   const captured=state();
   pickers.permissions($("policy"),mode,captured,confirmReviewer,commandMenu,controls,
     ()=>version===id&&json(state())===json(captured));
@@ -696,6 +702,7 @@ function failedWatch(err){
   banner(watchError+"，正在重新读取会话…","watch");
 }
 function select(row,initialText=""){
+  noticeSession=null;
   messageActions.stop();
   pickers.close();clearChildren();
   if(dialogSession===version)dismiss();
@@ -822,16 +829,20 @@ async function refresh(){
     }
     if(mobile&&catalog?.decide===false)for(const row of list)delete row.pending_count;
     online=true;recovered("list");roster=list;subagents();
-    if(noticeSession){
-      const row=list.find(r=>r.session===noticeSession&&r.pending_count);
-      noticeSession=null;
-      if(row){if($("modal").open)dismiss();select(row);return;}
-    }
     const next=list.find(r=>r.session===current?.session);
     if(next?.can_pin)recovered("pin:"+next.pinned);
     const waiting=list.reduce((n,row)=>n+(row.pending_count||0),0);
     $("switcher").classList.toggle("waiting",!!waiting);
     document.title=(waiting?"("+waiting+") ":"")+"Agent Bridge";
+    if(noticeSession){
+      const row=list.find(r=>r.session===noticeSession&&r.pending_count);
+      noticeSession=null;
+      if(row){
+        if($("modal").open)dismiss();
+        // Reopening the current task would discard in-progress answers.
+        if(row.session!==current?.session){select(row);return;}
+      }
+    }
     const key=new Date().toDateString()+json(list);
     if(lastList!==key){
       lastList=key;
@@ -1355,8 +1366,13 @@ let noticeSession;
 window.bridgeNotice=async()=>{
   if(!window.BridgeNative||!target)return;
   try{
-    const id=cycle,session=await native({action:"noticeTarget",peer:target.to.id});
-    if(id===cycle&&session){noticeSession=session;refresh();}
+    // The first list may select its default task while the inbox is opening.
+    // Any later choice takes precedence over that pending notice.
+    const id=cycle,latestChoice=version+(!current&&!online?1:0);
+    const session=await native({action:"noticeTarget",peer:target.to.id});
+    if(id!==cycle||!session||version>latestChoice)return;
+    // Only a list requested after the tap can confirm this task is pending.
+    noticeSession=session;refreshing=false;refresh();
   }catch{/* Older shells do not have a notice inbox. */}
 };
 function enter(){
