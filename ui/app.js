@@ -296,10 +296,15 @@ function mountSidebar(){
   $("recent").replaceChildren(...(sidebar?[sidebar.root]:[]));
   $("roster").replaceChildren();
   if(sidebar){
-    const panel=sidebar,top=railFilter.top;
+    const panel=sidebar,top=railFilter.top,reveal=railFilter.reveal;
+    delete railFilter.reveal;
     renderList();
     panel.load().then(()=>{
-      if(top&&sidebar===panel&&!$("sessionPane").scrollTop)$("sessionPane").scrollTop=top;
+      const pane=$("sessionPane");
+      if(sidebar!==panel||pane.scrollTop)return;
+      const chosen=reveal&&reveal===current?.session&&pane.querySelector(".entry.selected");
+      if(chosen)chosen.scrollIntoView({block:"nearest"});
+      else if(top)pane.scrollTop=top;
     });
   }
 }
@@ -2309,6 +2314,7 @@ async function openTask(row){
   // Only identical bindings are a no-op. A log and its original CLI can
   // share a thread key while supporting different actions.
   if(next.session===current?.session&&!snapshot?.readFailed)return;
+  if(!mobile&&compactWindow.matches)railFilter.reveal=next.session;
   if(next.state!=="history")return select(next);
   select({...row,actions:["transcript"]});
   const generation=++reading,id=version;

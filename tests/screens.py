@@ -74,8 +74,10 @@ async def check_live_pages(pc,append):
     await expect(earlier).to_contain_text("重试")
     await pc.unroute("**/rpc",drop_page)
     await append("History line 218")
-    await earlier.click()
+    await earlier.focus()
+    await earlier.press("Enter")
     await pc.wait_for_function("()=>document.getElementById('scroll').scrollTop>1000")
+    await expect(pc.locator("#previous :focus")).to_be_in_viewport()
     await scroll.evaluate("s=>s.scrollTop=0")
     await expect(earlier).to_be_hidden()
     assert await scroll.locator(".bubble").all_text_contents()==[history_line(i) for i in range(219)]

@@ -109,7 +109,7 @@ function closeChild(){
 }
 function childView(row){
   const dialog=$("agentDialog"),scroll=$("agentMessages"),id=version;
-  const body=el("div"),older=el("div"),more=button("加载中…","quiet earlier",load);
+  const body=el("div"),older=el("div"),more=button("加载中…","quiet earlier",load,{keepFocus:true});
   const active=()=>id===version&&dialog.open&&body.isConnected;
   let cursor,loading=false,failed=false;
   const position=childReading={top:0,following:true};
@@ -126,7 +126,7 @@ function childView(row){
   };
   async function load(){
     if(loading||!active())return;
-    loading=true;more.disabled=true;failed=false;
+    loading=true;more.setAttribute("aria-disabled","true");failed=false;
     try{
       const page=await rpc("transcript",{session:row.session,before:cursor});
       if(!active())return;
@@ -137,15 +137,17 @@ function childView(row){
       if(first)body.replaceChildren(...rows);
       else older.prepend(...rows);
       cursor=page.before;
+      const keyboard=more.matches(":focus-visible");
       more.hidden=cursor==null;more.textContent="加载更早的消息";
       if(first&&!rows.length&&more.hidden)body.append(el("p","暂未收到子任务输出","center"));
       scroll.scrollTop=first?scroll.scrollHeight:y+scroll.scrollHeight-height;
+      if(keyboard)focusRecord(rows.at(-1));
       rememberReading(scroll,position,first||atTail(scroll));
     }catch(e){
       if(!active())return;
       if(e.message==="DENIED"){closeChild();if(mobile)await recheckGrant();return;}
       failed=true;more.textContent=failure(e)+" · 重试";
-    }finally{loading=false;more.disabled=false;}
+    }finally{loading=false;more.removeAttribute("aria-disabled");}
   }
   load();
 }
@@ -423,8 +425,16 @@ function resetPages(){
 function pageControl(){
   const b=$("earlier");
   b.hidden=pages.cursor==null;
-  b.disabled=!!pages.busy;
+  b.setAttribute("aria-disabled",String(!!pages.busy));
   b.textContent=pages.failed?"加载失败，点击重试":pages.busy?"正在加载…":"加载更早的消息";
+}
+// Prepending a page moves the loading button off screen. Carry keyboard
+// focus to the adjacent record, without moving a pointer reader's viewport.
+function focusRecord(row){
+  if(!row)return;
+  const next=row.querySelector("summary,button:not(:disabled),a[href]")||row;
+  if(next===row)next.tabIndex=-1;
+  next.focus({preventScroll:true});next.scrollIntoView({block:"nearest"});
 }
 function prependRows(rows){
   if(!rows.length)return;
@@ -443,10 +453,12 @@ async function loadEarlier(){
     if(page.before===before)throw Error("BAD_CURSOR");
     const scroll=$("scroll"), height=scroll.scrollHeight,top=scroll.scrollTop;
     const events=page.events.map(e=>({...e,pageEnd:before}));
-    prependRows(messageNodes(events,{}));
+    const rows=messageNodes(events,{}),keyboard=$("earlier").matches(":focus-visible");
+    prependRows(rows);
     state.cursor=page.before;
     pageControl();
     scroll.scrollTop=top+scroll.scrollHeight-height;
+    if(keyboard)focusRecord(rows.at(-1));
     state.top=scroll.scrollTop;
   }catch(err){
     if(pages!==state)return;
@@ -515,7 +527,7 @@ function continuesPage(tail,at,events){
 // windows visibly separate until a history read proves they overlap.
 function bridgeGap(before,container){
   const state=pages,tail=state.tail,prior=state.rows,previous=$("previous");
-  const frozen=el("div",null,"frozenPage"),more=button("正在同步中间记录…","quiet earlier",fill);
+  const frozen=el("div",null,"frozenPage"),more=button("正在同步中间记录…","quiet earlier",fill,{keepFocus:true});
   previous.hidden=false;
   previous.append(frozen,more);
   archiveRows([...container.children],frozen);
@@ -532,6 +544,7 @@ function bridgeGap(before,container){
       if(at>=0&&continuesPage(tail,at,page.events)){
         updateRows(frozen,[...frozenRows(tail.slice(0,at),page.before,frozen,prior),
           ...frozenRows(page.events,before,frozen,prior)]);
+        if(more.matches(":focus-visible"))focusRecord(frozen.children[tail.length]||frozen.lastElementChild);
         more.remove();
       }else if(page.before!=null&&at<0){
         // One automatic page per gap. A large burst must not drain a phone's data plan.
@@ -894,15 +907,15 @@ function toolCard(event,open,thread=current){
   }else if(!event.input&&!event.output&&!event.meta)box.append(el("small","当前授权或引擎未提供详情。"));
   return box;
 }
-async function toolRecord(session,before,call,raw){
+function toolRecord(session,before,call,raw){
   const content=el("pre","", "source"),actions=el("div",null,"recordActions");
   const binding=version;
   const active=()=>binding===version&&current&&inDialog(content);
   let offset=0,revision;
-  const more=button("加载更多","border",load);
+  const more=button("加载更多","border",load,{keepFocus:true});
   async function load(){
     if(!active())return;
-    more.disabled=true;more.textContent="正在读取…";$("dialogError").textContent="";
+    more.textContent="正在读取…";$("dialogError").textContent="";
     try{
       const page=await rpc("tool_detail",{session,before,call,offset,raw});
       if(!active())return;
@@ -912,13 +925,18 @@ async function toolRecord(session,before,call,raw){
       }
       if(!offset)content.replaceChildren();
       revision=page.revision;offset=page.next;content.append(page.text);
+      const keyboard=more.matches(":focus-visible");
       more.hidden=offset==null;more.textContent="加载更多";toggle.hidden=false;
+      if(keyboard){
+        if(more.hidden)toggle.focus({preventScroll:true});
+        (more.hidden?toggle:more).scrollIntoView({block:"nearest"});
+      }
     }catch(e){
       if(!active())return;
       if(mobile&&e.message==="DENIED"){dismiss();return recheckGrant();}
       $("dialogError").textContent=failure(e);
       more.textContent="重试";
-    }finally{more.disabled=false;}
+    }
   }
   const toggle=button(raw?"返回脱敏视图":"查看原始数据","quiet",()=>{
     if(raw)return toolRecord(session,before,call,false);
@@ -926,5 +944,5 @@ async function toolRecord(session,before,call,raw){
   });
   toggle.hidden=!raw;actions.append(more,toggle);
   sessionModal(raw?"原始工具记录":"工具记录",el("p",raw?"当前页的原始记录，可能包含敏感内容":"已遮挡部分敏感字段。命令输出仍可能包含隐私。"),content,actions);
-  await load();
+  more.click();
 }
