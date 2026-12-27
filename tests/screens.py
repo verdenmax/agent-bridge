@@ -1148,6 +1148,18 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator("#fileViewer .primary")).to_be_enabled()
         assert device_ui.exports["图.png"]==photo
         await app.locator("#fileClose").click()
+        # Close during native transfer, then export the same name again.
+        device_ui.hold_export=True
+        export="""byte=>messageFiles.open({name:'测'.repeat(100)+'.txt',
+            local:new Blob([new Uint8Array(65537).fill(byte)])},true)"""
+        await app.evaluate(export,1)
+        await asyncio.wait_for(device_ui.export_started.wait(),5)
+        await app.locator("#fileClose").click()
+        await app.evaluate(export,2)
+        await asyncio.wait_for(device_ui.export_cancelled.wait(),5)
+        await expect(app.locator("#fileViewer")).to_be_hidden()
+        assert not device_ui.transfers
+        assert device_ui.exports["测"*83+".txt"]==bytes([2])*65537
         await app.emulate_media(color_scheme="light")
         # Windows and POSIX paths, encoded spaces, boundary checks and inert external URLs.
         assert await pc.evaluate(r"""()=>{

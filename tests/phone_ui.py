@@ -10,6 +10,10 @@ class Device:
         self.voice = {}
         self.steps = []
         self.exports = {}
+        self.transfers = {}
+        self.export_started = asyncio.Event()
+        self.export_cancelled = asyncio.Event()
+        self.hold_export = False
         self.unsupported = set()
         self.speech_error = None
         self.fail_download = False
@@ -31,9 +35,20 @@ class Device:
             await self.save_gate.wait()
         if action == "savePart":
             import base64
-            data=self.exports.setdefault(req["name"],bytearray())
+            token=req["token"]
+            data=self.transfers.setdefault(token,bytearray())
             assert req["offset"]==len(data)
             data.extend(base64.b64decode(req["data"],validate=True))
+            if req["finish"]:
+                self.exports[req["name"]]=self.transfers.pop(token)
+            elif self.hold_export:
+                self.hold_export=False
+                self.export_started.set()
+                await asyncio.wait_for(self.export_cancelled.wait(),10)
+            value=True
+        elif action == "cancelSave":
+            self.transfers.pop(req["token"])
+            self.export_cancelled.set()
             value=True
         elif action == "appInfo":
             value = {"name":"Agent Bridge Preview","version":"v0.1.0-beta.2"}

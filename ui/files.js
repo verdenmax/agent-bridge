@@ -6,10 +6,16 @@ const messageFiles=(()=>{
   const size=n=>n>=MiB?(n/MiB).toFixed(1)+" MiB":n>=1024?Math.ceil(n/1024)+" KiB":n+" B";
   const type=f=>f.name.match(/\.([\da-z]{1,9})$/i)?.[1].toUpperCase()||"文件";
   const info=f=>[type(f),Number.isInteger(f.size)?size(f.size):null,f.line?"第 "+f.line+" 行":null].filter(Boolean).join(" · ");
-  let generation=0,cacheVersion=0,activeURL,lineObserver;
+  let generation=0,cacheVersion=0,activeURL,lineObserver,pendingExport;
   const thumbs=new Map(), pendingThumbs=new Map();
+  function cancelExport(){
+    const token=pendingExport;
+    pendingExport=null;
+    if(token)native({action:"cancelSave",token}).catch(()=>{});
+  }
   function close(){
     generation++;
+    cancelExport();
     lineObserver?.disconnect();lineObserver=null;
     const dialog=$("fileViewer");
     if(dialog.open)dialog.close();
@@ -267,9 +273,23 @@ const messageFiles=(()=>{
     img.onclick=()=>scale(zoom>1?1:2);
     frame.append(img);return frame;
   }
-  async function save(blob,name,live){
+  function downloadName(name){
     name=name.replace(/[\/\\:\x00-\x1f\u202a-\u202e\u2066-\u2069]/g,"_");
-    if(!name||/^\.+$/.test(name))name="附件";
+    if(!name||/^\.+$/.test(name))return "附件";
+    // A filename component is limited by bytes on both native save paths.
+    const utf8=new TextEncoder();
+    if(utf8.encode(name).length<=255)return name;
+    const ext=name.match(/\.[a-z0-9]{1,16}$/i)?.[0]||"";
+    let base="",left=255-ext.length;
+    for(const ch of name){
+      left-=utf8.encode(ch).length;
+      if(left<0)break;
+      base+=ch;
+    }
+    return base+ext;
+  }
+  async function save(blob,name,live){
+    name=downloadName(name);
     if(!mobile){
       const a=el("a"),url=URL.createObjectURL(blob.slice(0,blob.size,"application/octet-stream"));
       a.href=url;a.download=name;document.body.append(a);a.click();a.remove();
@@ -277,13 +297,19 @@ const messageFiles=(()=>{
     }
     const token=nonce();
     let offset=0;
-    do{
-      const end=Math.min(offset+32768,blob.size);
-      const bytes=new Uint8Array(await blob.slice(offset,end).arrayBuffer());
-      if(!live())throw Error("CANCELLED");
-      await native({action:"savePart",token,name,offset,data:btoa(String.fromCharCode(...bytes)),finish:end===blob.size});
-      offset=end;
-    }while(offset<blob.size);
+    try{
+      do{
+        const end=Math.min(offset+32768,blob.size),finish=end===blob.size;
+        const bytes=new Uint8Array(await blob.slice(offset,end).arrayBuffer());
+        if(!live())throw Error("CANCELLED");
+        // The final part hands ownership to the OS document picker.
+        pendingExport=finish?null:token;
+        await native({action:"savePart",token,name,offset,data:btoa(String.fromCharCode(...bytes)),finish});
+        offset=end;
+      }while(offset<blob.size);
+    }finally{
+      if(pendingExport===token)cancelExport();
+    }
   }
   // Opening the modal is synchronous. Its read must never disable the
   // trigger that the browser restores focus to when the user presses Esc.
