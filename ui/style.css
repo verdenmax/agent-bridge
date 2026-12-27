@@ -110,11 +110,10 @@ summary{cursor:pointer;color:var(--accent);overflow-wrap:anywhere}
 .choice{white-space:normal;text-align:left;justify-content:flex-start;background:#fff;width:100%}
 .choice:hover{border-color:var(--accent)}
 body.mobile{--gutter:clamp(16px,5vw,24px);position:relative;overflow:hidden}
-.mobile #shell,.mobile #welcome{padding-top:calc(env(safe-area-inset-top,0px) + 14px)}
+.mobile #shell{padding-top:calc(env(safe-area-inset-top,0px) + 14px)}
 .mobile #switcher{display:flex}
 .mobile #create{display:flex}
 .mobile #empty :is(#create,#showSessions){min-height:48px}
-.mobile #digits{color:var(--ink)}
 .mobile #footer{padding-bottom:calc(env(safe-area-inset-bottom,0px) + 4px)}
 .mobile dialog{max-height:calc(90dvh - env(safe-area-inset-top,0px) - 12px)}
 @media(max-width:760px){
@@ -235,7 +234,52 @@ body.mobile{--gutter:clamp(16px,5vw,24px);position:relative;overflow:hidden}
 #voiceTime{font:500 14px system-ui;font-variant-numeric:tabular-nums;letter-spacing:.2px}
 #dictation button{border-radius:50%;width:48px;height:48px;padding:10px}
 #dictation #cancelVoice{background:var(--chip);color:var(--ink)}
-.mobile #welcomeSettings{margin:0 auto;color:var(--muted)}
+.pairBar{display:flex;align-items:center;justify-content:space-between}
+.pairArt{display:none}
+.mobile #welcome{
+  --pair-accent:#574be5;--pair-panel:#fff;--pair-wash:#eeedff;
+  background:var(--pair-panel);padding:calc(env(safe-area-inset-top,0px) + 10px) clamp(20px,6vw,34px) calc(env(safe-area-inset-bottom,0px) + 8px)
+}
+.mobile .pairBar .brand{font-size:18px;padding:10px 0;letter-spacing:-.45px}
+.mobile .pairBar .brand svg{width:30px;height:30px}
+.mobile #welcomeSettings{height:48px;border-radius:50%;color:var(--muted);margin-right:-10px}
+.mobile #welcomeSettings svg{width:17px;height:17px}
+.mobile #welcomeSettings{width:auto;gap:5px;font-size:13px;padding:8px 10px}
+.mobile #welcome:has(#scan[hidden]) #welcomeSettings{visibility:hidden}
+.mobile #welcome .illustration{display:none}
+.mobile #welcome .intro{width:100%;max-width:352px;flex:none;padding-block:18px}
+.mobile .pairArt{display:block;width:min(76%,33dvh);margin:0 0 clamp(16px,4dvh,36px)}
+.mobile .intro h1{font-size:clamp(24px,7.4vw,30px);font-weight:650;letter-spacing:-.6px;line-height:1.3;text-wrap:balance}
+.mobile .intro p{font-size:15px;line-height:1.6;max-width:100%;text-wrap:balance;margin-bottom:0}
+.mobile #scan,.mobile #paste{min-height:54px;gap:10px;border-radius:30px;font-size:16px;letter-spacing:.1px;box-shadow:none}
+.mobile #scan{margin-top:clamp(22px,5dvh,40px)}
+.mobile #paste{margin-top:12px;width:100%;background:var(--chip);color:var(--ink)}
+.mobile #paste:active{background:var(--chip-hover)}
+.mobile #welcome :is(#scan,#paste) svg{width:21px;height:21px}
+.mobile #scan[hidden]+#paste{margin-top:26px;max-width:230px}
+.mobile #scan[hidden]+#paste svg{display:none}
+.mobile #welcomeError:not(:empty){margin-top:18px;line-height:1.6;text-wrap:balance}
+.mobile #digits{
+  display:block;margin:26px auto 0;padding:14px 18px 14px 24px;letter-spacing:6px;
+  font:600 clamp(28px,8vw,38px)/1.3 ui-monospace,monospace;color:var(--ink);background:var(--pair-wash);border-radius:18px
+}
+.mobile #welcome footer{padding:12px 0 max(10px,2dvh);font-size:13px;flex:none}
+.mobile #welcome footer svg{width:16px;height:16px}
+@media(prefers-color-scheme:dark){
+  .mobile #welcome{--pair-panel:#101010;--pair-wash:#27243d;--pair-accent:#b4abff}
+}
+@media(max-height:675px){
+  .mobile #welcome .intro{padding-block:10px}
+  .mobile .pairArt{width:min(54%,25dvh);margin-bottom:14px}
+  .mobile #welcome:has(#scan[hidden]) .pairArt{display:none}
+}
+@media(max-height:520px){
+  .mobile .pairArt,.mobile #welcome footer{display:none}
+  .mobile #scan{margin-top:16px}
+  .mobile #welcome #paste,.mobile #welcome #scan{min-height:48px;margin-top:9px;padding:9px}
+  .mobile #welcome .intro{max-width:440px}
+  .mobile #digits{margin-top:12px;padding-block:8px}
+}
 .mobile .pickRow{width:100%;text-align:left;justify-content:space-between;padding:14px 2px;white-space:normal}
 .pickRow b,.pickRow small{display:block}.pickRow small{font-size:13px;color:var(--muted);margin-top:3px}
 .mobile .activityLog{padding:0 0 12px}
@@ -586,7 +630,6 @@ body.mobile{--gutter:clamp(16px,5vw,24px);position:relative;overflow:hidden}
 .mobile #modal :is(input.rename,#projectPath,textarea){font-size:16px}
 .mobile #modal .rename{min-height:50px;padding:12px;background:var(--bg);border-color:var(--line)}
 .mobile #choicePanel .choiceRow:disabled{opacity:.76}
-.mobile :is(#paste,#welcomeSettings){min-height:48px}
 .mobile #modal .row select,.mobile #modal .taskPicker{min-height:48px}
 .mobile :is(.primary,.border){box-shadow:none}
 .mobile .border{border-color:var(--line)}

@@ -20,6 +20,10 @@
 
 左上角打开任务抽屉。只有中间列表滚动，底部设置独立于网络和项目授权。在同一授权范围内收紧单项权限时，抽屉与设置保留，并按最新授权更新操作。更换工作区时关闭旧页面。搜索与项目筛选共用同一份条件，作用于连接中、执行中和历史任务。设备设置、设备列表、编辑和忘记确认共用上一级返回动作，关闭按钮退出弹层。保存电脑名称后，已打开的设置或抽屉同步更新名称，保留当前页面和滚动位置。Android 容器在系统栏、刘海和输入法之外测量 WebView，iOS 用安全区约束，网页只补偿可视区域继续缩小的部分。扫码界面单独处理系统栏。
 
+手机相机只在使用扫码时打开。[Android 取景器](../../mobile/android/src/ScanPanel.java) 和 [iOS 取景器](../../mobile/ios/Scanner.swift) 在系统安全区居中等比裁切预览，短屏优先保留取景框、退出和手动配对。Android 按预览比例将方框换算为 NV21 解码区域，iOS 使用预览层转换识别区域并检查码的中心。两端只在本机解码，不上传图像。布局参考 [Android 相机预览](https://developer.android.com/media/camera/camera2/camera-preview)、[系统栏与边衬区](https://developer.android.com/develop/ui/views/layout/edge-to-edge) 和 [Apple 相机预览层](https://developer.apple.com/documentation/avfoundation/avcapturevideopreviewlayer)。
+
+扫描结果仍是字符串，选「粘贴配对信息」时原生端关闭相机并返回 `{manual:true}`，只打开空白编辑框，等用户粘贴并确认。取消不报错。迟到的扫码结果不能覆盖手动输入。
+
 [设备管理](../../ui/devices.js) 分两端。电脑的 phoneAccess 管理临时配对票据、授权范围、设备列表与撤销，设置、右上角和中继页共用入口。关闭配对窗口会取消未完成的申请。票据不进入手机通讯录。
 
 手机的 computers 由原生存储持有。entries 保存各自的无口令连接目标和可选本地名称，以目标公钥去重。active 是当前电脑，preferred 是普通冷启动目标。旧版单目标按一台电脑读取，下次保存一并迁移。添加必须完成电脑确认，路由调整只能更新同一目标。变化先写入存储再启用。删除最后一台才清空目录，设备本地身份不变。

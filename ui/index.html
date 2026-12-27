@@ -38,14 +38,34 @@
 <path d="M37 84h12m-6-6v12m212 21h12m-6-6v12" stroke="#857ce6" stroke-width="2.5" stroke-linecap="round"/><circle cx="256" cy="63" r="4" fill="#38b49b"/>
 </svg></template>
 <section id="welcome" hidden>
- <div class="brand"></div>
+ <div class="pairBar"><div class="brand"></div>
+  <button class="quiet" id="welcomeSettings" aria-label="检查应用更新" title="检查应用更新" data-icon="refresh" hidden>检查更新</button>
+ </div>
  <div class="intro"><div class="illustration"></div>
- <h1 id="welcomeTitle">连接你的电脑</h1><p id="welcomeText">在电脑上点击「配对手机」，扫描二维码。没有在线任务也能配对。</p>
+ <svg class="pairArt" viewBox="0 0 260 180" fill="none" aria-hidden="true">
+  <path fill="var(--pair-wash)" d="M23 92C25 56 65 31 123 23c56-8 95 7 111 46 15 37-8 71-58 82-65 13-157-3-153-59Z"/>
+  <g stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
+   <rect x="44" y="46" width="150" height="92" rx="10" fill="var(--pair-panel)"/>
+   <path d="M32 130h174c-1 8-6 12-14 12H46c-8 0-13-4-14-12Z" fill="var(--pair-panel)"/>
+   <path d="M108 130h22" stroke="var(--pair-accent)"/>
+   <g stroke="var(--pair-accent)" stroke-width="4">
+    <path d="M98 67h15v15H98zM125 67h15v15h-15zM98 94h15v15H98zM125 94v5h7v10m8-15v6m-16 9h.1m16 0h.1"/>
+   </g>
+   <g transform="rotate(9 191 110)">
+    <rect x="164" y="66" width="54" height="90" rx="11" fill="var(--pair-panel)"/>
+    <path d="M187 74h8m-10 74h12" stroke-width="3"/>
+    <g stroke="var(--pair-accent)" stroke-width="3">
+     <path d="M176 104v-6a3 3 0 0 1 3-3h6m12 0h6a3 3 0 0 1 3 3v6m0 12v6a3 3 0 0 1-3 3h-6m-12 0h-6a3 3 0 0 1-3-3v-6m1-6h28"/>
+    </g>
+   </g>
+   <path d="M21 58h12m-6-6v12m179-33h16m-8-8v16" stroke="var(--pair-accent)" stroke-width="3"/>
+  </g>
+ </svg>
+ <h1 id="welcomeTitle">连接你的电脑</h1><p id="welcomeText">在电脑上点「配对手机」，再扫描二维码</p>
  <div id="digits" role="status" aria-atomic="true" hidden></div><button id="scan" class="primary wide" data-icon="scan">扫码配对</button>
- <button id="paste" class="quiet">粘贴配对信息</button>
+ <button id="paste" class="quiet" data-icon="paste"><span>粘贴配对信息</span></button>
  <div id="welcomeError" class="problem" role="alert"></div></div>
  <button class="quiet" id="savedDevices" data-icon="devices" hidden>已配对的电脑</button>
- <button class="quiet" id="welcomeSettings" hidden>检查应用更新</button>
  <footer><i data-icon="lock"></i>仅连接你信任的电脑</footer>
 </section>
 <div id="shell" hidden>

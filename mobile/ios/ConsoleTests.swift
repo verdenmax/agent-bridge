@@ -101,6 +101,28 @@ final class ConsoleTests: XCTestCase {
         XCTAssertThrowsError(try MessageActions.image(String(repeating:text,count:4)))
     }
     @MainActor
+    func testPairingGuideDoesNotCoverActions() throws {
+        // Laying out the controller does not start capture or request permission.
+        let scanner=Scanner()
+        let view=try XCTUnwrap(scanner.view)
+        let guide=try XCTUnwrap(view.subviews.compactMap { $0 as? ScanGuide }.first)
+        let controls=view.subviews.compactMap { $0 as? UIButton }
+        XCTAssertEqual(controls.count,2)
+        for size in [CGSize(width:320,height:568), CGSize(width:393,height:852), CGSize(width:568,height:290)] {
+            view.frame=CGRect(origin:.zero,size:size)
+            view.setNeedsLayout()
+            view.layoutIfNeeded()
+            let box=guide.convert(guide.box,to:view)
+            XCTAssertGreaterThan(box.width,120)
+            XCTAssertEqual(box.width,box.height)
+            for button in controls {
+                XCTAssertTrue(view.bounds.contains(button.frame))
+                XCTAssertGreaterThanOrEqual(button.frame.height,44)
+                XCTAssertFalse(button.frame.intersects(box))
+            }
+        }
+    }
+    @MainActor
     func testPageLossOffersManualRecovery() throws {
         let owner=Console()
         let web=try XCTUnwrap(owner.view.subviews.compactMap { $0 as? WKWebView }.first)

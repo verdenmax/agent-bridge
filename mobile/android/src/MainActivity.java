@@ -498,7 +498,7 @@ public final class MainActivity extends Activity {
             c.release();
         }
     }
-    private void finishScan(boolean ok,String value){
+    private void finishScan(boolean ok,Object value){
         int id=scanRequest;scanRequest=0;
         releaseCamera();
         Dialog current=scanner;scanner=null;
@@ -512,19 +512,21 @@ public final class MainActivity extends Activity {
     private void showScanner(){
         Dialog owner=new Dialog(this,android.R.style.Theme_Material_NoActionBar);
         scanner=owner;
-        LinearLayout frame=new LinearLayout(this);
-        frame.setGravity(Gravity.CENTER);
-        frame.setOrientation(LinearLayout.VERTICAL);
-        TextView hint=new TextView(owner.getContext());
-        hint.setText("将电脑上的配对二维码对准画面");hint.setTextSize(17);hint.setPadding(0,30,0,48);
-        frame.addView(hint);
-        TextureView texture=new TextureView(this);
-        frame.setFitsSystemWindows(true);
-        frame.addView(texture,new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,0,1));
-        Button close=new Button(owner.getContext());close.setText("取消扫码");
-        close.setOnClickListener(v->{if(scanner==owner)finishScan(false,"CANCELLED");});
-        frame.addView(close);
-        texture.setSurfaceTextureListener(new TextureView.SurfaceTextureListener(){
+        FrameLayout safe=new FrameLayout(this);
+        safe.setBackgroundColor(Color.BLACK);
+        safe.setFitsSystemWindows(true);
+        ScanPanel panel=new ScanPanel(owner.getContext(),
+            v->{if(scanner==owner)finishScan(false,"CANCELLED");},
+            v->{if(scanner==owner)finishScan(true,new JSONObject(java.util.Collections.singletonMap("manual",true)));});
+        safe.addView(panel);
+        panel.preview.setSurfaceTextureListener(new TextureView.SurfaceTextureListener(){
+            private final Camera.CameraInfo info=new Camera.CameraInfo();
+            private void position(int w,int h){
+                int degrees=(info.orientation+360-getWindowManager().getDefaultDisplay().getRotation()*90)%360;
+                camera.setDisplayOrientation(degrees);
+                Camera.Size size=camera.getParameters().getPreviewSize();
+                panel.transform(w,h,size.width,size.height,degrees);
+            }
             // A dismissed dialog's callbacks may arrive after the next scan starts.
             @Override public void onSurfaceTextureAvailable(SurfaceTexture surface,int w,int h){
                 if(scanner!=owner)return;
@@ -533,43 +535,57 @@ public final class MainActivity extends Activity {
                     camera.setErrorCallback((error,source)->{if(source==camera)finishScan(false,"CAMERA");});
                     Camera.Parameters p=camera.getParameters();
                     p.setPreviewFormat(ImageFormat.NV21);
+                    // A VGA preview cropped to a portrait guide can leave
+                    // fewer than two pixels per module for relay tickets.
+                    for(Camera.Size size:p.getSupportedPreviewSizes()){
+                        if(size.width==1280&&size.height==720){
+                            p.setPreviewSize(size.width,size.height);
+                            break;
+                        }
+                    }
                     if(p.getSupportedFocusModes().contains(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE))
                         p.setFocusMode(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE);
                     camera.setParameters(p);
-                    Camera.CameraInfo info=new Camera.CameraInfo();
                     for(int i=0;i<Camera.getNumberOfCameras();i++){
                         Camera.getCameraInfo(i,info);
                         if(info.facing==Camera.CameraInfo.CAMERA_FACING_BACK)break;
                     }
-                    camera.setDisplayOrientation((info.orientation+360-getWindowManager().getDefaultDisplay().getRotation()*90)%360);
+                    position(w,h);
                     camera.setPreviewTexture(surface);
                     camera.startPreview();
-                    frame(camera);
+                    frame(camera,panel,camera.getParameters().getPreviewSize());
                 }catch(Exception e){finishScan(false,"CAMERA");}
             }
             @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture s){if(scanner==owner)releaseCamera();return true;}
-            @Override public void onSurfaceTextureSizeChanged(SurfaceTexture s,int w,int h){}
+            @Override public void onSurfaceTextureSizeChanged(SurfaceTexture s,int w,int h){
+                if(scanner!=owner||camera==null)return;
+                try{position(w,h);}catch(RuntimeException e){finishScan(false,"CAMERA");}
+            }
             @Override public void onSurfaceTextureUpdated(SurfaceTexture s){}
         });
         owner.setOnCancelListener(d->{if(scanner==owner)finishScan(false,"CANCELLED");});
-        owner.setContentView(frame);owner.show();
+        owner.setContentView(safe);owner.show();
         Window window=owner.getWindow();
         window.setLayout(WindowManager.LayoutParams.MATCH_PARENT,WindowManager.LayoutParams.MATCH_PARENT);
         if(Build.VERSION.SDK_INT>=30&&window.getInsetsController()!=null)window.getInsetsController().show(WindowInsets.Type.statusBars());
     }
-    private void frame(Camera c){
+    private void frame(Camera c,ScanPanel panel,Camera.Size size){
         if(c!=camera)return;
         try{
-            Camera.Size size=c.getParameters().getPreviewSize();
             c.setOneShotPreviewCallback((bytes,source)->{
                 if(source!=camera)return;
+                int side=panel.side;
                 if(bytes==null){finishScan(false,"CAMERA");return;}
                 media.execute(()->{
                     try{
-                        LuminanceSource y=new PlanarYUVLuminanceSource(bytes,size.width,size.height,0,0,size.width,size.height,false);
+                        LuminanceSource y=new PlanarYUVLuminanceSource(bytes,size.width,size.height,
+                            (size.width-side)/2,(size.height-side)/2,side,side,false);
                         String text=new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(y))).getText();
-                        runOnUiThread(()->{if(source==camera)finishScan(true,text);});
-                    }catch(Exception e){runOnUiThread(()->frame(source));}
+                        runOnUiThread(()->{
+                            if(source==camera&&side==panel.side)finishScan(true,text);
+                            else frame(source,panel,size);
+                        });
+                    }catch(Exception e){runOnUiThread(()->frame(source,panel,size));}
                 });
             });
         }catch(RuntimeException e){finishScan(false,"CAMERA");}

@@ -11,6 +11,7 @@ targets:
         - AgentBridgeTests
     sources:
       - path: AgentBridge.swift
+      - path: Scanner.swift
       - path: Dictation.swift
       - path: MessageActions.swift
       - path: version.txt
