@@ -304,6 +304,7 @@ async fn call(key: SecretKey, raw: &[u8]) -> Result<Value> {
             Some(
                 "pair_claim"
                     | "pair_poll"
+                    | "pair_withdraw"
                     | "list"
                     | "catalog"
                     | "quota"

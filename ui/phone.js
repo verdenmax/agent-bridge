@@ -3,12 +3,14 @@
 const phone=(()=>{
   let dictation=null;
   function sync(ready,active,lock,sendable){
-    $("mic").hidden=!sendable||(!$("stop").hidden&&!$("send").hidden)||!$("redirect").hidden;
+    $("mic").hidden=!sendable;
     $("mic").disabled=!ready||lock;
     $("send").disabled||=!!dictation;
+    $("redirect").disabled||=!!dictation;
     if(dictation&&(!sendable||!ready))cancel();
   }
   function stopUI(){
+    stopMeter();
     dictation=null;
     $("composer").classList.remove("listening");$("dictation").hidden=true;
     $("hearing").textContent="";
@@ -23,6 +25,7 @@ const phone=(()=>{
   }
   function finish(){
     if(!dictation)return;
+    stopMeter();
     $("finishVoice").disabled=true;$("voiceState").textContent="正在转写…";
     const ctx=dictation;
     ctx.finishing=true;
@@ -31,7 +34,7 @@ const phone=(()=>{
   function voiceError(code,ctx,system){
     const items=[el("p",failure(Error(code)))];
     const valid=()=>ctx.id===version&&$("text").value===ctx.draft;
-    if(window.BridgeNative){
+    if(window.BridgeNative&&code!=="APP_UNSUPPORTED"){
       const permission=code==="SPEECH_PERMISSION";
       if(!permission&&code!=="SPEECH_MODEL"&&code!=="SPEECH_AUDIO"){
         items.push(button("用内置中文离线识别重试","border wide",()=>{
@@ -62,6 +65,7 @@ const phone=(()=>{
   }
   async function record(system=false,offline=false){
     if(dictation||!current||$("mic").disabled||$("mic").hidden)return;
+    messageActions.stop();
     const box=$("text");
     const ctx={token:nonce(),id:version,draft:box.value,start:box.selectionStart,end:box.selectionEnd};
     dictation=ctx;
@@ -74,7 +78,7 @@ const phone=(()=>{
       if(typeof result!=="string"||!result.trim())throw Error("NO_SPEECH");
       if(box.value!==ctx.draft)throw Error("输入框已改变，未覆盖原稿");
       const value=ctx.draft.slice(0,ctx.start)+result.trim()+ctx.draft.slice(ctx.end);
-      if(value.length>box.maxLength||new TextEncoder().encode(value).length>32768)throw Error("内容太长，请分段听写");
+      if(!fitsMessage(value))throw Error("内容太长，请分段听写");
       box.setRangeText(result.trim(),ctx.start,ctx.end,"end");
       resize();
     }catch(e){
@@ -85,11 +89,38 @@ const phone=(()=>{
       if(dictation===ctx)stopUI();
     }
   }
+  // Start the clock on native capture readiness, not on the tap. Levels are
+  // normalized locally. No PCM or model result goes through the transport.
+  function stopMeter(){
+    clearInterval(dictation?.timer);
+    $("voiceMeter").hidden=true;$("voiceState").hidden=false;
+    $("wave").replaceChildren();
+  }
   function preview(token,partial){
-    if(!dictation||token!==dictation.token||dictation.finishing)return;
-    $("voiceState").textContent="正在听…";
-    $("finishVoice").disabled=false;
-    $("hearing").textContent=partial||"说完后点 ✓，转写结果可以编辑";
+    const ctx=dictation;
+    if(!ctx||token!==ctx.token||ctx.finishing)return;
+    if(!ctx.timer){
+      const start=performance.now();
+      const tick=()=>{
+        const s=Math.floor((performance.now()-start)/1000);
+        $("voiceTime").textContent=String(Math.floor(s/60)).padStart(2,"0")+":"+String(s%60).padStart(2,"0");
+      };
+      tick();ctx.timer=setInterval(tick,1000);
+      $("voiceState").hidden=true;$("voiceMeter").hidden=false;
+      $("finishVoice").disabled=false;
+      $("wave").replaceChildren(...Array.from({length:48},()=>el("i")));
+    }
+    const hearing=$("hearing");
+    if(hearing.textContent!==partial){
+      hearing.textContent=partial;
+      hearing.scrollTop=hearing.scrollHeight;
+    }
+  }
+  function volume(token,level){
+    if(!dictation?.timer||token!==dictation.token||dictation.finishing||!Number.isFinite(level))return;
+    const wave=$("wave"),bar=wave.firstElementChild;
+    bar.style.height=3+Math.round(25*Math.min(1,Math.max(0,level)))+"px";
+    wave.append(bar);
   }
   // WKWebView and some Android WebViews only resize the visual viewport.
   // Use its visible rectangle once. Never subtract an already applied IME inset.
@@ -116,9 +147,27 @@ const phone=(()=>{
     window.addEventListener("resize",schedule);
     update();
   }
+  // Growing attachments and decision panels can shrink the footer even
+  // without a viewport event. When dictating, the transcript can grow and
+  // the textarea loses focus. Keep recording and task controls together.
+  function followDraft(){
+    const footer=$("footer"),text=$("text"),bar=footer.querySelector(".toolbar");
+    function fit(){
+      if((!dictation&&document.activeElement!==text)||footer.scrollHeight<=footer.clientHeight)return;
+      const box=footer.getBoundingClientRect();
+      const entry=(dictation?$("cancelVoice"):text).getBoundingClientRect();
+      const top=entry.top-box.top;
+      const bottom=Math.max(entry.bottom,bar.getBoundingClientRect().bottom)-box.bottom;
+      if(top<0)footer.scrollTop+=Math.floor(top);
+      else if(bottom>0)footer.scrollTop+=Math.min(Math.floor(top),Math.ceil(bottom)+3);
+    }
+    const observer=new ResizeObserver(fit);
+    observer.observe(footer);observer.observe($("composer"));observer.observe($("dictation"));
+    text.addEventListener("focus",()=>requestAnimationFrame(fit));
+  }
   function init(){
-    followViewport();
-    Object.assign(errors,{NO_HANDLER:"没有可用的系统应用处理此操作。",NO_SPEECH:"没有听清，请再试一次。",SPEECH_PERMISSION:"请在系统设置中允许麦克风和语音识别。",SPEECH_UNAVAILABLE:"当前设备未提供可用的系统语音识别服务。",SPEECH_FAILURE:"语音服务暂不可用，请检查网络和系统语言设置。",UPDATE_FAILED:"暂时无法连接 GitHub，请稍后重试。",BAD_UPDATE:"安装包校验失败，已停止安装。",SIGNATURE:"签名或应用标识与当前版本不同，无法覆盖安装。",INSTALL_PERMISSION:"请允许本应用安装更新，返回后再次点击安装。"});
+    followViewport();followDraft();
+    Object.assign(errors,{APP_UNSUPPORTED:"当前手机应用不支持此操作，请先更新应用。",NO_HANDLER:"没有可用的系统应用处理此操作。",NO_SPEECH:"没有听清，请再试一次。",SPEECH_PERMISSION:"请在系统设置中允许麦克风和语音识别。",SPEECH_UNAVAILABLE:"当前设备未提供可用的系统语音识别服务。",SPEECH_FAILURE:"语音服务暂不可用，请检查网络和系统语言设置。",UPDATE_FAILED:"暂时无法连接 GitHub，请稍后重试。",BAD_UPDATE:"安装包校验失败，已停止安装。",SIGNATURE:"签名或应用标识与当前版本不同，无法覆盖安装。",INSTALL_PERMISSION:"请允许本应用安装更新，返回后再次点击安装。"});
     if(window.BridgeNative)Object.assign(errors,{
       SPEECH_PERMISSION:"应用没有麦克风权限。请在应用权限中将麦克风设为「仅在使用时允许」，返回后再点麦克风。",
       SPEECH_SERVICE_PERMISSION:"应用已有麦克风权限，但系统语音服务拒绝了请求。请检查默认语音服务及其麦克风权限。",
@@ -130,11 +179,12 @@ const phone=(()=>{
       SPEECH_UNAVAILABLE:"系统语音识别服务不可用，可使用内置中文离线识别。",
       NO_SPEECH:"没有听清。请检查系统麦克风总开关后再试。"
     });
-    $("disconnect").onclick=settings;
+    $("disconnect").onclick=()=>settings();
     $("mic").onclick=()=>record();
     $("finishVoice").onclick=finish;$("cancelVoice").onclick=cancel;
-    $("welcomeSettings").hidden=false;$("welcomeSettings").onclick=updates;
+    $("welcomeSettings").hidden=false;$("welcomeSettings").onclick=()=>updates();
     window.voicePreview=preview;
+    window.voiceLevel=volume;
     document.addEventListener("visibilitychange",()=>{if(document.hidden)cancel();});
     window.addEventListener("pagehide",cancel);
     bindSheet($("modal"),dismiss);
@@ -266,15 +316,22 @@ const phone=(()=>{
     if(!seen)throw Error("UPDATE_FAILED");
     return latest===installed?null:latest;
   }
-  async function updates(){
+  async function updates(parent){
     const info=el("p","正在读取版本…"),status=el("p","仅在你点检查时访问本项目的 GitHub Releases。");
     const actions=el("div");
     const visit=button("查看 GitHub 发布页","quiet wide",()=>native({action:"openLink",url:releases}));
-    modal("应用更新",info,status,actions,visit);
+    status.setAttribute("role","status");status.tabIndex=-1;
+    function offer(next){
+      const focused=actions.contains(document.activeElement);
+      actions.replaceChildren(next);
+      if(focused)status.focus({preventScroll:true});
+    }
+    modal("应用更新",info,status,actions,visit);parentPage(parent);
     const active=()=>actions.isConnected&&$("modal").open;
     try{
       const app=await native({action:"appInfo"});
       if(!active())return;
+      if(!app?.version||!app.name)throw Error("BAD_FRAME");
       info.textContent=app.name+" · "+app.version;
       const retry=button("检查更新","primary wide",async()=>{
         status.textContent="正在检查 GitHub…";
@@ -291,27 +348,43 @@ const phone=(()=>{
             try{
               await native({action:"installUpdate",tag});status.textContent="请在系统安装界面确认更新。";
             }catch(e){status.textContent=failure(e);}
-          });
+          },{keepFocus:true});
           const download=button("下载更新","primary wide",async()=>{
+            const tapped=performance.now();
             status.textContent="正在下载并校验 "+tag+"…";
             try{
               await native({action:"downloadUpdate",tag});
               if(!active())return;
               status.textContent=tag+" 已校验。安装会退出当前应用，请先保存草稿。";
-              actions.replaceChildren(install);
+              // A second tap on the download button must never launch the installer.
+              const remaining=500-(performance.now()-tapped);
+              if(remaining>0){
+                install.disabled=true;
+                setTimeout(()=>{install.disabled=false;},remaining);
+              }
+              offer(install);
             }catch(e){status.textContent=failure(e);}
-          });
-          actions.replaceChildren(download);
+          },{keepFocus:true});
+          offer(download);
         }catch(e){status.textContent=failure(e);}
-      });
+      },{keepFocus:true});
       actions.append(retry);retry.click();
-    }catch(e){status.textContent=failure(e);}
+    }catch(e){
+      if(!active())return;
+      info.remove();
+      if(e.message==="APP_UNSUPPORTED"){
+        status.textContent="当前手机应用不支持检查更新，请查看 GitHub 发布页。";
+        return;
+      }
+      status.textContent="暂时无法读取本机版本。";
+      offer(button("重试读取版本","primary wide",()=>updates(parent)));
+    }
   }
   function setting(text,symbol,action){
     const b=button(text,"settingsItem",action);
     b.prepend(icon(symbol));return b;
   }
-  async function settings(){
+  async function settings(grant){
     // Forgetting a computer is local, even when the network is unavailable.
     const old=target,id=cycle,scope=el("p","正在读取权限…"),options=el("div");
     const active=()=>id===cycle&&target===old&&options.isConnected&&$("modal").open;
@@ -331,9 +404,7 @@ const phone=(()=>{
     details.append(scope,el("p","连接策略 · "+policy),route,probe);
     if(old.v===3)relayUI.usage(details);
     const routeChoice=el("div");
-    modal("设置",computers.shortcut(),details,routeChoice,options,setting("检查更新","refresh",()=>{
-      updates();parentPage(settings);
-    }));
+    modal("设置",computers.shortcut(),details,routeChoice,options,setting("检查更新","refresh",()=>updates(settings)));
     parentPage(workspaceMenu);
     $("modal").classList.add("settingsPage");
     // Refresh the displayed route from the actual shared stream, even if settings stay open.
@@ -375,7 +446,7 @@ const phone=(()=>{
     }
     if(old.v===2)offerRoute(old);
     let data;
-    try{data=await (!catalog&&catalogRequest?.generation===cycle?catalogRequest.promise:readScope());}
+    try{data=grant||await (!catalog&&catalogRequest?.generation===cycle?catalogRequest.promise:readScope());}
     catch(e){if(active())scope.textContent=failure(e);}
     if(!active())return;
     if(data){
@@ -386,18 +457,38 @@ const phone=(()=>{
     showPath(data);
     if(automatic)scheduleRoute();
     if(old.v!==2)offerRoute(data?.direct_target);
-    if(window.BridgeNative){
-      try{
-        const enabled=await native({action:"notifications"});
-        if(!active())return;
-        if(enabled||data?.write&&data.decide)options.append(setting(enabled?"停止后台提醒":"开启后台审批提醒","bell",async()=>{
-          if(!enabled)await rpc("alerts");
-          if(!active())return;
-          await native({action:"notifications",enabled:!enabled,peer:old.to.id});
-          if(active())dismiss();
-        }),el("p","仅提醒当前电脑，切换后需重新开启。已有 Codex 终端还需开启「接收审批与提问」。"));
-      }catch{/* A previous app version can still disconnect. */}
+    if(window.BridgeNative&&!ios)noticeSettings(options,old,data,active);
+  }
+  function noticeSettings(options,old,data,active){
+    const state=el("p","正在检查后台提醒…"),panel=el("div");
+    const help=el("p","已有 Codex 终端还需开启「接收审批与提问」。");
+    let enabled;
+    async function change(){
+      const read=enabled===undefined;
+      if(!read&&!enabled)await rpc("alerts");
+      if(!active())return;
+      const request=read?{}:{enabled:!enabled,peer:old.to.id};
+      const value=await native({action:"notifications",...request});
+      if(!active())return;
+      if(typeof value!=="boolean")throw Error("暂时无法读取后台提醒状态。");
+      enabled=value;
+      if(!enabled&&!(data?.write&&data.decide)){panel.remove();return;}
+      toggle.hidden=help.hidden=false;
+      toggle.replaceChildren(icon("bell"),enabled?"停止后台提醒":"开启后台审批提醒");
+      state.textContent=enabled?"已开启，仅提醒当前电脑。切换电脑后需重新开启。":"后台审批提醒已关闭。";
+      $("dialogError").textContent="";
     }
+    const toggle=button("重试读取后台提醒","settingsItem",change,{keepFocus:true});
+    toggle.prepend(icon("bell"));
+    toggle.hidden=help.hidden=true;
+    state.setAttribute("role","status");
+    panel.append(toggle,state,help);
+    options.append(panel);
+    change().catch(e=>{
+      if(!active())return;
+      toggle.hidden=e.message==="APP_UNSUPPORTED";
+      state.textContent=toggle.hidden?"当前手机应用不支持后台提醒，请先更新应用。":"暂时无法读取后台提醒状态。";
+    });
   }
   return {init,settings,controls:sync,tool,describe,updates,cancel,recording:()=>!!dictation,nextTag};
 })();

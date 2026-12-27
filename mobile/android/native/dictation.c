@@ -1,5 +1,4 @@
-// Thin wrapper around the Vosk C API. One decoder belongs to one recording thread.
-// The engine retains a reference to the model for the lifetime of the recognizer.
+// OfflineSpeech serializes these calls. Reuse immutable model weights only.
 #include <jni.h>
 #include <stdint.h>
 
@@ -17,16 +16,22 @@ extern void vosk_set_log_level(int);
 
 #define JNI(name) JNIEXPORT JNICALL Java_app_agentbridge_OfflineSpeech_##name
 
-jlong JNI(open)(JNIEnv *env, jclass cls, jstring directory) {
+jlong JNI(loadModel)(JNIEnv *env, jclass cls, jstring directory) {
     const char *path = (*env)->GetStringUTFChars(env, directory, NULL);
     if (!path) return 0;
     vosk_set_log_level(-1);
     VoskModel *model = vosk_model_new(path);
     (*env)->ReleaseStringUTFChars(env, directory, path);
-    if (!model) return 0;
-    VoskRecognizer *decoder = vosk_recognizer_new(model, 16000);
-    vosk_model_free(model);
-    return (jlong)(intptr_t)decoder;
+    return (jlong)(intptr_t)model;
+}
+
+void JNI(freeModel)(JNIEnv *env, jclass cls, jlong handle) {
+    if (handle) vosk_model_free((VoskModel *)(intptr_t)handle);
+}
+
+jlong JNI(open)(JNIEnv *env, jclass cls, jlong handle) {
+    VoskModel *model = (VoskModel *)(intptr_t)handle;
+    return model ? (jlong)(intptr_t)vosk_recognizer_new(model, 16000) : 0;
 }
 
 jstring JNI(decode)(JNIEnv *env, jclass cls, jlong handle, jshortArray pcm, jint count) {

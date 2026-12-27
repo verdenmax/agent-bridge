@@ -187,6 +187,9 @@ pub enum Op {
     /// Explicitly enable or disable workspace access for a paired device.
     Scope {
         peer: String,
+        /// Require the grant revision shown in this owner device snapshot.
+        #[arg(long)]
+        if_revision: Option<String>,
         /// Allow Codex permission presets on a trusted whole-machine grant.
         #[serde(default)]
         #[arg(long)]
@@ -537,7 +540,8 @@ impl Op {
                     .as_ref()
                     .is_none_or(|s| s.starts_with("ref-") && identifier(s))
                     && project.as_ref().is_none_or(|s| s.len() <= 4096)
-                    && query.as_ref().is_none_or(|s| s.len() <= 256),
+                    // Match the browser's maxlength, including non-ASCII titles.
+                    && query.as_ref().is_none_or(|s| s.encode_utf16().count() <= 256),
                 "BAD_INPUT"
             );
         }

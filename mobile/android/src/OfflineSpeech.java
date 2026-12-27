@@ -8,35 +8,54 @@ import android.os.Handler;
 import android.os.Looper;
 import java.io.File;
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.file.Files;
+import java.util.Arrays;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import org.json.JSONObject;
 
-/** A single background worker owns capture and the local Mandarin decoder. No audio files. */
+/** Audio capture never waits for model extraction, initialization or decoding. */
 final class OfflineSpeech {
-    private static final ExecutorService worker=Executors.newSingleThreadExecutor();
-    private static final int RATE=16000;
+    private static final ExecutorService capture=Executors.newSingleThreadExecutor();
+    private static final ScheduledExecutorService recognition=Executors.newSingleThreadScheduledExecutor();
+    private static final int RATE=16000, FRAME=RATE*80/1000, LIMIT=RATE*75;
+    private static final short[] END=new short[0];
+    // One bounded FIFO per recording, including room for the end marker.
+    private final ArrayBlockingQueue<short[]> frames=new ArrayBlockingQueue<>((LIMIT+FRAME-1)/FRAME+1);
     private static final String MODEL="vosk-model-small-cn-0.22";
-    private static native long open(String directory);
+    private static native long loadModel(String directory);
+    private static native void freeModel(long model);
+    private static native long open(long model);
     private static native String decode(long decoder,short[] pcm,int count);
     private static native void close(long decoder);
     private final Handler main=new Handler(Looper.getMainLooper());
     private volatile boolean stopped,cancelled;
     interface Listener {
         void preview(String text);
+        void level(int percent);
         void complete(boolean ok,String value);
     }
 
     void start(Context context,Listener listener){
         Context app=context.getApplicationContext();
-        worker.execute(()->record(app,listener));
+        capture.execute(()->record(app,listener));
     }
     void finish(){stopped=true;}
-    void cancel(){cancelled=true;stopped=true;}
+    void cancel(){cancelled=true;stopped=true;frames.clear();frames.offer(END);}
+
+    // Access only on the recognition executor. No decoder or audio crosses sessions.
+    private static long model;
+    private static ScheduledFuture<?> expiry;
+    private static void release(){
+        if(model!=0){freeModel(model);model=0;}
+    }
+    static void background(){recognition.execute(OfflineSpeech::release);}
 
     // Only the pinned asset in the signed APK is used. Publish after full extraction.
     private static String prepare(Context context)throws IOException{
@@ -62,48 +81,79 @@ final class OfflineSpeech {
 
     private void record(Context app,Listener listener){
         AudioRecord mic=null;
-        long decoder=0;
-        String error="SPEECH_MODEL";
-        StringBuilder words=new StringBuilder();
         try{
-            if(cancelled)return;
-            System.loadLibrary("bridge_dictation");
-            decoder=open(prepare(app));
-            if(decoder==0)throw new IOException();
-            if(cancelled)return;
-            error="SPEECH_AUDIO";
+            if(stopped)return;
             int format=AudioFormat.ENCODING_PCM_16BIT,channel=AudioFormat.CHANNEL_IN_MONO;
             int min=AudioRecord.getMinBufferSize(RATE,channel,format);
             if(min<=0)throw new IOException();
             mic=new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,RATE,channel,format,Math.max(min,32000));
+            if(stopped)return;
             mic.startRecording();
             if(mic.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IOException();
             main.post(()->{if(!cancelled)listener.preview("");});
-            short[] frame=new short[3200];
-            for(int samples=0;!stopped&&samples<RATE*75;){
-                int n=mic.read(frame,0,frame.length);
+            recognition.execute(()->recognize(app,listener));
+            for(int samples=0;!stopped&&samples<LIMIT;){
+                short[] frame=new short[Math.min(FRAME,LIMIT-samples)];
+                int n=mic.read(frame,0,frame.length,AudioRecord.READ_BLOCKING);
+                if(cancelled)break;
                 if(n<=0)throw new IOException();
+                if(n!=frame.length)frame=Arrays.copyOf(frame,n);
+                // Reserve the final queue slot for END even on short device reads.
+                if(frames.remainingCapacity()<=1||!frames.offer(frame))throw new IOException();
                 samples+=n;
-                String result=decode(decoder,frame,n);
+                int peak=0;
+                for(short sample:frame)peak=Math.max(peak,Math.abs((int)sample));
+                int level=(int)Math.min(100,Math.sqrt(peak/12000.0)*100);
+                main.post(()->{if(!cancelled)listener.level(level);});
+            }
+            mic.stop();
+        }catch(RuntimeException|IOException e){
+            String reason=e instanceof SecurityException?"SPEECH_PERMISSION":"SPEECH_AUDIO";
+            main.post(()->{if(!cancelled)listener.complete(false,reason);});
+        }finally{
+            frames.offer(END);
+            if(mic!=null)mic.release();
+        }
+    }
+
+    private void recognize(Context app,Listener listener){
+        if(cancelled)return;
+        if(expiry!=null)expiry.cancel(false);
+        long decoder=0;
+        try{
+            if(model==0){
+                System.loadLibrary("bridge_dictation");
+                model=loadModel(prepare(app));
+            }
+            if(cancelled)return;
+            decoder=open(model);
+            if(decoder==0)throw new IOException();
+            StringBuilder words=new StringBuilder();
+            String previous="";
+            while(!cancelled){
+                short[] frame=frames.take();
+                if(frame==END)break;
+                String result=decode(decoder,frame,frame.length);
                 if(result==null)throw new IOException();
                 JSONObject item=new JSONObject(result);
                 if(item.has("text"))words.append(item.optString("text").replace(" ",""));
                 String preview=words.toString()+item.optString("partial").replace(" ","");
-                main.post(()->{if(!cancelled)listener.preview(preview);});
+                if(!preview.equals(previous)){
+                    main.post(()->{if(!cancelled)listener.preview(preview);});
+                    previous=preview;
+                }
             }
-            mic.stop();
             if(cancelled)return;
-            error="SPEECH_MODEL";
             String tail=decode(decoder,null,0);
             if(tail==null)throw new IOException();
             String text=words.append(new JSONObject(tail).optString("text").replace(" ","")).toString().trim();
             main.post(()->{if(!cancelled)listener.complete(!text.isEmpty(),text.isEmpty()?"NO_SPEECH":text);});
         }catch(Exception|LinkageError e){
-            String reason=e instanceof SecurityException?"SPEECH_PERMISSION":error;
-            main.post(()->{if(!cancelled)listener.complete(false,reason);});
+            stopped=true;
+            main.post(()->{if(!cancelled)listener.complete(false,"SPEECH_MODEL");});
         }finally{
-            if(mic!=null)mic.release();
             if(decoder!=0)close(decoder);
+            expiry=recognition.schedule(OfflineSpeech::release,2,TimeUnit.MINUTES);
         }
     }
 }

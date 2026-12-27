@@ -32,10 +32,10 @@ Windows 允许新建任务的完整 catalog 增加 installations，复用 engine
 | `pin` | session、pinned 布尔值 | 工作区写权限，设定或取消当前电脑的会话置顶。CLI 传 --pinned true 或 false，不会执行引擎命令。|
 | `configure` | harness，可选 model、effort | 需工作区写权限，保存当前授权范围的默认选项 |
 | `create` | id，project、harness、model、effort、fork 可选，或仅 id 和 resume | 需工作区写权限。fork 创建同项目分支，resume 接入或恢复原会话 |
-| `library` | project、query、sort、offset、parent 可选 | 需工作区，按目录筛选，全量排序后每页 60 条。sort 支持 recent、oldest、title、project |
+| `library` | project、query、sort、offset、parent 可选 | 需工作区，按目录筛选，全量排序后每页 60 条。sort 支持 recent、oldest、title、project。query 按浏览器上限接受 256 个 UTF-16 码元，可匹配标题、项目、引擎名称和可见会话 ID |
 | `transcript` | session，before 可选 | 单会话可读该运行绑定的历史页。读取 log 需工作区授权。before 取上次返回值 |
 | `tool-detail` | session、call，offset、before、raw 可选 | 需工作区。JSON op 为 tool_detail。分块读取使用同一页的 before，客户端核对各块返回的 revision 一致 |
-| `scope` | peer、workspace，可选 decide、files、sandbox | 本机替换已配对设备的附加权限。JSON 必须传 workspace，附加开关省略时关闭。已按项目或整机授权的设备不能用此操作切换范围 |
+| `scope` | peer、workspace，可选 decide、files、sandbox、if_revision | 本机替换已配对设备的附加权限。JSON 必须传 workspace，附加开关省略时关闭。已按项目或整机授权的设备不能用此操作切换范围 |
 | `control` | session、command、id，可选 argument | 已驻留或已启动的受管 Codex 的 compact、rename、review 需工作区写入。普通对话运行中可按 actions 改名，压缩与内联审查要求空闲。observe 与 detach 需决策权限 |
 | `resolve` | session、request、decision、id，重复 --answer | 需写和 decide。approve、deny、answer，原始请求明确提供时可选 cancel。JSON answers 是按问题顺序排列的字符串数组 |
 | `identity` | 无 | 输出本地 Iroh 公钥，未创建则生成 |
@@ -91,7 +91,13 @@ transcript 最新窗口及受管任务 history 的 engine_settings 可包含 mod
 
 ## 配对与界面
 
-启用 --ui 时本机输出带私有片段的控制台 URL。HTTP POST /rpc 的 Host、Origin 和 X-Bridge 必须匹配当前服务实例。专用请求为 about、devices、pair_start、pair_check、pair_confirm、pair_cancel。pair_start 必须二选一，传运行中的 session 或仅传 workspace=true。后者在 pair_confirm 时还须再次明确 workspace=true 且不传 session。about.network 可取 off、direct、relay、forward、p2p、auto。forward 沿用 v1 票据，连接地址只含外部 UDP 入口和主机公钥。p2p 和 auto 使用下文的 v2 票据。普通操作仅开放明确的白名单。手机只经 Iroh 接入，增加两个只接受 op 和 token 的握手请求 pair_claim 和 pair_poll。详见[客户端](components/clients.md)。
+启用 --ui 时本机输出带私有片段的控制台 URL。HTTP POST /rpc 的 Host、Origin 和 X-Bridge 必须匹配当前服务实例。专用请求为 about、devices、pair_start、pair_check、pair_confirm、pair_cancel。pair_start 必须二选一，传运行中的 session 或仅传 workspace=true。后者在 pair_confirm 时还须再次明确 workspace=true 且不传 session。about.network 可取 off、direct、relay、forward、p2p、auto。forward 沿用 v1 票据，连接地址只含外部 UDP 入口和主机公钥。p2p 和 auto 使用下文的 v2 票据。普通操作仅开放明确的白名单。手机只经 Iroh 接入，支持只接受 op 和 token 的握手请求 pair_claim、pair_poll、pair_withdraw。pair_poll 只报告本次申请是否已获确认，每次读写仍检查实时授权。新二维码不覆盖其他公钥尚在有效期内的确认回执，保留上限见[客户端](components/clients.md)。
+
+本机 `devices` 的每个条目包含 `revision`。基于列表编辑时，`scope` 应传入原值作为 `if_revision`，CLI 对应 `--if-revision`。授权已变化、过期或撤销时返回 STALE_GRANT，需重新读取并确认。省略版本仍允许机主显式整体替换。
+
+本机 `pair_check` 只读查询原票据。无人申请时返回空对象，等待确认时返回 peer 与 code，已确认且回执仍有效时返回 peer、approved=true 和可选的 relay_synced。回执只证明本次确认成功，设备可能已经更改授权。查询不重复执行授权或中继操作。撤销清除该公钥的回执。
+
+只有原申请公钥可用 `pair_withdraw` 取消待确认的配对。取消先于确认时，返回 `withdrawn=true`，控制台 `pair_check` 也得到此标记并关闭票据，旧确认无效。确认已开始则返回 CLAIMED，已有同一设备的成功回执则返回 `approved=true`。两者均不改变授权。
 
 watch 校验 since 为 64 位十六进制串。运行实例对完整授权视图计算摘要，包括模型、工具和停止原因，轮询预算约三秒。log 使用 transcript.observation 比较文件状态。下次请求传返回的 cursor，别传嵌套 snapshot.revision。断线重新获取，无持久化事件回放。受管 ACP 另提供 current_model。
 

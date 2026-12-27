@@ -12,6 +12,7 @@
 <script src="quota.js" defer></script>
 <script src="relay.js" defer></script>
 <script src="phone.js" defer></script>
+<script src="message-actions.js" defer></script>
 <script src="files.js" defer></script>
 <script src="conversation.js" defer></script>
 <script src="app.js" defer></script>
@@ -40,7 +41,7 @@
  <div class="brand"></div>
  <div class="intro"><div class="illustration"></div>
  <h1 id="welcomeTitle">连接你的电脑</h1><p id="welcomeText">在电脑上点击「配对手机」，扫描二维码。没有在线任务也能配对。</p>
- <div id="digits" hidden></div><button id="scan" class="primary wide" data-icon="scan">扫码配对</button>
+ <div id="digits" role="status" aria-atomic="true" hidden></div><button id="scan" class="primary wide" data-icon="scan">扫码配对</button>
  <button id="paste" class="quiet">粘贴配对信息</button>
  <div id="welcomeError" class="problem" role="alert"></div></div>
  <button class="quiet" id="savedDevices" data-icon="devices" hidden>已配对的电脑</button>
@@ -62,22 +63,25 @@
   <header>
    <button id="switcher" class="quiet" title="任务菜单" aria-label="任务菜单" aria-haspopup="dialog" data-icon="menu"></button>
    <div class="heading" id="heading">
-    <button id="commands" aria-haspopup="dialog" aria-label="会话操作" hidden><b id="sessionTitle"></b><i data-icon="chevron"></i></button>
+    <button id="commands" aria-haspopup="dialog" aria-label="会话操作" aria-labelledby="sessionTitle commands" aria-describedby="sessionMeta" hidden>
+     <span><b id="sessionTitle"></b><i data-icon="chevron"></i></span>
+     <small id="sessionMeta"></small>
+    </button>
     <span id="homeTitle">全部任务</span>
-    <small id="sessionMeta"></small>
    </div>
    <span id="live" class="status">同步中</span>
    <button class="border" id="pair" data-icon="scan" disabled>配对手机</button>
   </header>
   <div id="banner" role="alert" hidden></div>
+  <button id="taskCheck" class="quiet" hidden>核对新任务</button>
   <div id="empty" hidden><div class="illustration"></div><h2 id="emptyTitle">等待会话接入</h2><p id="emptyBody">从左侧选择任务，或新建一个任务。</p>
    <button id="create" class="primary" data-icon="plus">新建任务</button>
    <button id="showSessions" class="quiet" data-icon="menu" hidden>查看会话</button></div>
   <div id="scroll" hidden><button class="quiet earlier" id="earlier" hidden>加载更早的消息</button><article id="previous" hidden></article><article id="messages" role="log" aria-live="polite"></article><article id="outgoing" role="status" hidden></article><article id="flow" hidden></article></div>
+  <div class="latestAnchor"><button id="latest" class="border" aria-label="回到最新" data-icon="down" hidden>回到最新</button></div>
   <details id="agents" hidden><summary></summary><div></div></details>
   <div id="decisions" hidden></div>
   <div id="footer" hidden>
-   <button id="latest" class="border" data-icon="down" hidden>回到最新</button>
    <section id="writerNotice" aria-label="对话被占用" hidden>
     <i data-icon="lock"></i>
     <div role="status"><b id="writerTitle"></b><p id="writerMessage"></p></div>
@@ -94,10 +98,12 @@
      <select id="reviewer" aria-label="审批方式" hidden><option value="">审批方式未确认</option><option value="user">由我审批</option><option value="auto_review">Approve for me</option><option value="full_access">完全访问</option></select>
 
     </div>
-    <textarea id="text" aria-describedby="draftError" placeholder="发送消息…" aria-label="消息" rows="2" maxlength="32000"></textarea>
+    <textarea id="text" aria-describedby="draftError" placeholder="发送消息…" aria-label="消息" rows="2"></textarea>
     <div id="dictation" hidden>
+     <div id="hearing" aria-live="polite"></div>
      <button class="quiet" id="cancelVoice" data-icon="x" aria-label="取消语音输入"></button>
-     <div><b id="voiceState"></b><span id="hearing" aria-live="polite"></span></div>
+     <span id="voiceState" role="status"></span>
+     <div id="voiceMeter" hidden><div id="wave" aria-hidden="true"></div><time id="voiceTime" aria-label="录音时长"></time></div>
      <button id="finishVoice" class="primary" data-icon="check" aria-label="完成语音输入"></button>
     </div>
     <div class="toolbar">
@@ -128,7 +134,7 @@
  <div class="dialogTop"><h2 id="agentTitle"></h2><button class="quiet" id="agentClose" data-icon="x" aria-label="关闭子 Agent"></button></div>
  <article id="agentMessages" class="agentWork"></article>
 </dialog>
-<dialog id="modal" aria-labelledby="dialogTitle"><div class="dialogTop"><button class="quiet" id="dialogBack" aria-label="返回上一级" data-icon="back" hidden></button><h2 id="dialogTitle"></h2><button class="quiet" id="close" data-icon="x" aria-label="关闭"></button></div><div id="dialogBody"></div><div class="problem" id="dialogError" role="alert"></div>
+<dialog id="modal" aria-labelledby="dialogTitle"><div class="dialogTop"><button class="quiet" id="dialogBack" aria-label="返回上一级" data-icon="back" hidden></button><h2 id="dialogTitle" tabindex="-1"></h2><button class="quiet" id="close" data-icon="x" aria-label="关闭"></button></div><div id="dialogBody"></div><div class="problem" id="dialogError" role="alert"></div>
  <div class="railFooter"><button id="disconnect" class="quiet" aria-label="设置" data-icon="settings" hidden>设置</button>
   <button class="quotaRing" aria-label="查看账户额度" aria-haspopup="dialog"></button></div>
 </dialog>

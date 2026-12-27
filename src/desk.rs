@@ -21,46 +21,116 @@ use tokio::{
 };
 use uuid::Uuid;
 
+#[derive(PartialEq)]
+enum TicketPhase {
+    Open,
+    Confirming,
+    Withdrawn,
+}
 struct Ticket {
     entry: Option<String>,
     token: String,
     expires: Instant,
     session: Option<String>,
-    consumed: bool,
-    approved: bool,
+    phase: TicketPhase,
     claim: Option<(String, String)>,
 }
+// A new QR supersedes only an unconfirmed ticket. A phone may still be
+// polling a completed grant. These receipts never authorize any operation.
+struct PairReceipt {
+    token: String,
+    peer: String,
+    relay_synced: Option<bool>,
+    expires: Instant,
+}
+#[derive(Default)]
+struct PairState {
+    pending: Option<Ticket>,
+    receipts: Vec<PairReceipt>,
+}
+impl PairState {
+    fn receipt(&mut self, token: &Value) -> Option<&PairReceipt> {
+        let now = Instant::now();
+        self.receipts.retain(|r| r.expires > now);
+        self.receipts.iter().find(|r| *token == r.token)
+    }
+}
 #[derive(Default, Clone)]
-pub struct Pairing(Arc<Mutex<Option<Ticket>>>);
+pub struct Pairing(Arc<Mutex<PairState>>);
 impl Pairing {
     async fn issue(&self, session: Option<String>, entry: Option<String>) -> String {
         let token = Uuid::new_v4().simple().to_string();
-        *self.0.lock().await = Some(Ticket {
+        self.0.lock().await.pending = Some(Ticket {
             entry,
             token: token.clone(),
             expires: Instant::now() + Duration::from_secs(120),
             session,
-            consumed: false,
-            approved: false,
+            phase: TicketPhase::Open,
             claim: None,
         });
         token
     }
+    async fn entry(&self) -> Option<String> {
+        self.0.lock().await.pending.as_ref()?.entry.clone()
+    }
+    async fn finish(&self, token: &Value, grant: Option<&Value>) {
+        let mut state = self.0.lock().await;
+        if state.pending.as_ref().is_none_or(|t| *token != t.token) {
+            return;
+        }
+        if let Some(Ticket {
+            token,
+            claim: Some((peer, _)),
+            ..
+        }) = state.pending.take()
+            && let Some(grant) = grant
+        {
+            let now = Instant::now();
+            state.receipts.retain(|r| r.expires > now && r.peer != peer);
+            const MAX_RECEIPTS: usize = 32;
+            state.receipts.truncate(MAX_RECEIPTS - 1);
+            state.receipts.insert(
+                0,
+                PairReceipt {
+                    token,
+                    peer,
+                    relay_synced: grant["relay_synced"].as_bool(),
+                    expires: now + Duration::from_secs(30),
+                },
+            );
+        }
+    }
     pub async fn claim(&self, peer: &str, v: &Value) -> Result<Value> {
         ensure!(
             v.as_object().is_some_and(|o| o.len() == 2)
-                && matches!(v["op"].as_str(), Some("pair_claim" | "pair_poll")),
+                && matches!(
+                    v["op"].as_str(),
+                    Some("pair_claim" | "pair_poll" | "pair_withdraw")
+                ),
             "BAD_FIELD"
         );
         let mut lock = self.0.lock().await;
-        let t = lock.as_mut().context("EXPIRED")?;
+        if let Some(receipt) = lock.receipt(&v["token"]) {
+            ensure!(v["op"] != "pair_claim", "CLAIMED");
+            ensure!(receipt.peer == peer, "DENIED");
+            return Ok(json!({"approved":true}));
+        }
+        let t = lock.pending.as_mut().context("EXPIRED")?;
         ensure!(
             t.expires > Instant::now() && v["token"] == t.token,
             "EXPIRED"
         );
-        if v["op"] == "pair_poll" {
+        if v["op"] != "pair_claim" {
             ensure!(t.claim.as_ref().is_some_and(|(p, _)| p == peer), "DENIED");
-            return Ok(json!({"approved":t.approved}));
+            if v["op"] == "pair_withdraw" {
+                // The first transition under this lock wins. A phone can
+                // withdraw its own request, never undo a committed grant.
+                ensure!(t.phase != TicketPhase::Confirming, "CLAIMED");
+                t.phase = TicketPhase::Withdrawn;
+                return Ok(json!({"withdrawn":true}));
+            }
+            ensure!(t.phase != TicketPhase::Withdrawn, "EXPIRED");
+            return Ok(json!({"approved":false}));
         }
         ensure!(t.claim.is_none(), "CLAIMED");
         let code = format!("{:06}", Uuid::new_v4().as_u128() % 1_000_000);
@@ -69,22 +139,34 @@ impl Pairing {
     }
     async fn owner(&self, v: &Value) -> Result<Value> {
         let mut lock = self.0.lock().await;
-        let t = lock.as_mut().context("EXPIRED")?;
-        ensure!(!t.consumed, "CLAIMED");
+        if let Some(receipt) = lock.receipt(&v["token"]) {
+            ensure!(v["op"] == "pair_check", "CLAIMED");
+            let mut result = json!({"peer":receipt.peer,"approved":true});
+            if let Some(synced) = receipt.relay_synced {
+                result["relay_synced"] = json!(synced);
+            }
+            return Ok(result);
+        }
+        let t = lock.pending.as_mut().context("EXPIRED")?;
+        ensure!(t.phase != TicketPhase::Confirming, "CLAIMED");
         ensure!(
             t.expires > Instant::now() && v["token"] == t.token,
             "EXPIRED"
         );
         match v["op"].as_str() {
+            Some("pair_check") if t.phase == TicketPhase::Withdrawn => {
+                Ok(json!({"withdrawn":true}))
+            }
             Some("pair_check") => Ok(match &t.claim {
                 Some((peer, code)) => json!({"peer":peer,"code":code}),
                 None => json!({}),
             }),
             Some("pair_cancel") => {
-                lock.take();
+                lock.pending.take();
                 Ok(json!({}))
             }
             Some("pair_confirm") => {
+                ensure!(t.phase != TicketPhase::Withdrawn, "EXPIRED");
                 let (peer, _) = t.claim.as_ref().context("NOT_CLAIMED")?;
                 // No ambient workspace grants. The owner must opt in at both stages.
                 ensure!(
@@ -97,7 +179,7 @@ impl Pairing {
                 let target = json!({"op":"grant","peer":peer,"session": if explicit {None} else {t.session.as_ref()},
                     "project": v["project"],"machine":v.get("machine").cloned().unwrap_or(json!(false)),
                     "persistent":v.get("persistent").cloned().unwrap_or(json!(false)), "files":v.get("files").cloned().unwrap_or(json!(false)),"workspace":v.get("workspace").cloned().unwrap_or(json!(false)), "decide":v.get("decide").cloned().unwrap_or(json!(false)), "write":v["write"],"interrupt":v["interrupt"],"seconds":v["seconds"]});
-                t.consumed = true;
+                t.phase = TicketPhase::Confirming;
                 Ok(target)
             }
             _ => bail!("UNSUPPORTED"),
@@ -124,7 +206,7 @@ fn manifest() -> Value {
     let mut actions = json!({
         "actions":"","about":"","devices":"","pair_start":"session | workspace=true","pair_check":"token","pair_cancel":"token",
         "pair_confirm":"token peer write interrupt seconds [session workspace project machine decide files persistent]",
-        "scope":"peer workspace [decide files sandbox]","revoke":"peer","list":"","catalog":"[scope_only]","quota":"harness","pin":"session pinned",
+        "scope":"peer workspace [decide files sandbox if_revision]","revoke":"peer","list":"","catalog":"[scope_only]","quota":"harness","pin":"session pinned",
         "configure":"harness [model effort]","create":"id [project harness model effort fork] | id resume",
         "new":"[resume]","close":"session","cancel":"session","library":"[project query sort offset parent]","transcript":"session [before]",
         "tool_detail":"session call [offset before raw]","watch":"session [since settled]","history":"session",
@@ -198,6 +280,7 @@ impl Actions {
             v["op"].as_str(),
             Some(
                 "pair_start"
+                    | "pair_check"
                     | "pair_cancel"
                     | "pair_confirm"
                     | "relay_join"
@@ -220,6 +303,12 @@ impl Actions {
             }
             Some("revoke") => {
                 let mut result = self.host.handle(LOCAL, decode(v.clone())?).await?;
+                self.pairing
+                    .0
+                    .lock()
+                    .await
+                    .receipts
+                    .retain(|r| v["peer"] != r.peer);
                 if let Some(service) = &self.service
                     && service.joined().await
                 {
@@ -306,13 +395,7 @@ impl Actions {
             }
             Some("pair_check") => return self.pairing.owner(&v).await,
             Some("pair_cancel") => {
-                let entry = self
-                    .pairing
-                    .0
-                    .lock()
-                    .await
-                    .as_ref()
-                    .and_then(|p| p.entry.clone());
+                let entry = self.pairing.entry().await;
                 let result = self.pairing.owner(&v).await?;
                 if let (Some(s), Some(token)) = (&self.service, entry) {
                     let _ = s.control(json!({"op":"cancel","token":token})).await;
@@ -321,14 +404,11 @@ impl Actions {
             }
             Some("pair_confirm") => {
                 let op = self.pairing.owner(&v).await?;
-                let mut result = self.host.handle(LOCAL, decode(op)?).await;
-                let entry = self
-                    .pairing
-                    .0
-                    .lock()
-                    .await
-                    .as_ref()
-                    .and_then(|p| p.entry.clone());
+                let mut result = match decode(op) {
+                    Ok(op) => self.host.handle(LOCAL, op).await,
+                    Err(error) => Err(error),
+                };
+                let entry = self.pairing.entry().await;
                 if let (Some(s), Some(token), Ok(grant)) = (&self.service, entry, &mut result) {
                     let until = grant["expires"].as_u64().unwrap_or(i64::MAX as u64);
                     grant["relay_synced"] = json!(
@@ -339,17 +419,7 @@ impl Actions {
                         .is_ok()
                     );
                 }
-                let mut lock = self.pairing.0.lock().await;
-                if let Some(t) = lock.as_mut()
-                    && v["token"] == t.token
-                {
-                    if result.is_ok() {
-                        t.approved = true;
-                        t.expires = Instant::now() + Duration::from_secs(30);
-                    } else {
-                        lock.take();
-                    }
-                }
+                self.pairing.finish(&v["token"], result.as_ref().ok()).await;
                 return result;
             }
             Some(op) if manifest().get(op).is_some() => v,
@@ -386,6 +456,10 @@ impl Console {
             (&Method::GET, "/conversation.js") => (
                 "text/javascript; charset=utf-8",
                 Bytes::from_static(include_bytes!("../ui/conversation.js")),
+            ),
+            (&Method::GET, "/message-actions.js") => (
+                "text/javascript; charset=utf-8",
+                Bytes::from_static(include_bytes!("../ui/message-actions.js")),
             ),
             (&Method::GET, "/pickers.js") => (
                 "text/javascript",
@@ -428,10 +502,15 @@ impl Console {
                     .map_err(|_| anyhow::anyhow!("BAD_FRAME"))?
                     .to_bytes();
                 let v: Value = serde_json::from_slice(&raw)?;
-                (
-                    "application/json",
-                    Bytes::from(reply(self.actions.call(v).await, true)?),
-                )
+                // Once the owner confirms, finish the one-use grant and its
+                // receipt even if the browser loses this HTTP connection.
+                let result = if v["op"] == "pair_confirm" {
+                    let actions = self.actions.clone();
+                    tokio::spawn(async move { actions.call(v).await }).await?
+                } else {
+                    self.actions.call(v).await
+                };
+                ("application/json", Bytes::from(reply(result, true)?))
             }
             _ => bail!("DENIED"),
         };
