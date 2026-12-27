@@ -58,6 +58,12 @@ for line in sys.stdin:
                                 availableModels=[dict(modelId=m) for m in ("a","b")])))
     elif method == "session/set_model":
         if mode=="lost-model": sys.exit(1)
+        if mode=="invalid-model-reply":
+            output(id=key,result=False)
+            continue
+        if mode=="refused-model":
+            output(id=key,error=dict(code=-32602,message="Model not available"))
+            continue
         assert p["sessionId"] == sid
         model=p["modelId"]
         output(id=key,result={})

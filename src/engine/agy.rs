@@ -93,7 +93,8 @@ impl Pipe {
                 ensure!(v["id"] == id, "BAD_ACP");
             }
             if v["id"] == id {
-                if v.get("error").is_some() {
+                if !v["error"].is_null() {
+                    ensure!(v["error"].is_object() && v["result"].is_null(), "BAD_ACP");
                     let e = v["error"]["message"]
                         .as_str()
                         .unwrap_or_default()
@@ -107,7 +108,13 @@ impl Pipe {
                     }
                     bail!("NATIVE_REJECTED")
                 }
-                return v.get("result").cloned().context("BAD_ACP");
+                let result = v.get("result").context("BAD_ACP")?;
+                // Accept an empty acknowledgement, never a flag or diagnostic
+                // in place of the ACP response to a model change.
+                if method == "session/set_model" {
+                    ensure!(result.is_object() || result.is_null(), "BAD_ACP");
+                }
+                return Ok(result.clone());
             }
         }
     }
@@ -423,6 +430,7 @@ async fn drive(
                                 }
                                 _ => {
                                     // The model may have changed, but session/prompt was never written.
+                                    view.lock().await.current=None;
                                     let _=reply.send(Err(anyhow::anyhow!("AGY_MODEL_UNCONFIRMED")));
                                     return Ok(())
                                 }
