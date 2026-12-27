@@ -175,7 +175,7 @@ const messageFiles=(()=>{
     }
   }
   async function read(f,live,progress=()=>{}){
-    if(f.local)return f.local;
+    if(f.local)return localCopy(f.local,f.name);
     const parts=[];
     let offset=0,total,stamp;
     do{
@@ -319,15 +319,25 @@ const messageFiles=(()=>{
     }
     return {mime:"application/octet-stream"};
   }
-  // WebKit can reopen an on-disk File for each slice. Inspect, preview and
-  // upload the same snapshot even if an editor replaces the original.
-  async function prepareUpload(file){
-    let copy,kind;
+  // WebKit can reopen an on-disk File for each slice. Keep preview and
+  // export on the same bytes, and reuse project and pending-message copies.
+  const copies=new WeakSet();
+  function memoryFile(bytes,name,type){
+    const copy=new File([bytes],name,{type});
+    copies.add(copy);
+    return copy;
+  }
+  async function localCopy(file,name=file.name){
+    if(copies.has(file))return file;
+    if(file.size>8*MiB)throw Error("附件大小不能超过 8 MiB");
     try{
-      copy=new File([await file.arrayBuffer()],file.name,{type:file.type});
-      if(copy.size!==file.size)throw Error("FILE_CHANGED");
-      kind=await inspect(copy,true);
-    }catch{throw Error("无法读取附件「"+file.name+"」，请重新选择");}
+      const bytes=await file.arrayBuffer();
+      if(bytes.byteLength!==file.size)throw Error("FILE_CHANGED");
+      return memoryFile(bytes,name,file.type);
+    }catch{throw Error("无法读取附件「"+name+"」，请重新选择");}
+  }
+  async function prepareUpload(file){
+    const copy=await localCopy(file),kind=await inspect(copy,true);
     if(!imageType.test(kind.mime)&&kind.text===undefined)
       throw Error("请检查附件「"+file.name+"」。支持 PNG、JPEG、WebP、GIF 和不含 NUL 的 UTF-8 文本（最多 256 KiB）");
     return copy;
@@ -480,7 +490,7 @@ const messageFiles=(()=>{
         if(blob.size&&blob.size<=8*MiB&&(imageType.test(mime)||text!==undefined&&blob.size<=textLimit)){
           add=button("作为附件添加","border",()=>{
             if(!canReference()||!has("upload"))return report("当前无法添加附件。");
-            const file=new File([blob],boundedName(f.name),{type:mime});
+            const file=memoryFile(blob,boundedName(f.name),mime);
             fromProject.add(file);
             try{addFiles([file]);returnToChat();}catch(e){report(failure(e));}
           });
