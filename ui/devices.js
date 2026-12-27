@@ -11,28 +11,55 @@ const computers=(()=>{
   function route({v,relay,to,rendezvous,fallback,service}){
     return {v,relay,to:{id:to.id,addrs:to.addrs},...(v===2?{rendezvous,fallback}:v===3?{service}:{})};
   }
+  function checkSwitch(){
+    if(busy.size||dispatching.size)throw Error("正在提交操作，收到回执后再切换电脑。");
+  }
   async function persist(entries,active,preferred,{paired=false}={}){
     const changed=active!==book.active,keepAlerts=!changed&&!paired;
-    if(saving||(!keepAlerts&&busy.size))throw Error("BUSY");
+    if(saving)throw Error("BUSY");
+    if(!keepAlerts)checkSwitch();
+    // The OS save is asynchronous. Closing its dialog must not re-enable
+    // dispatch against the outgoing computer while the route is changing.
+    const switching=changed&&!paired&&!!book.active;
+    if(switching)$("shell").inert=true;
     saving=true;
     try{
       const next={entries,active,preferred};
       if(entries.length)await native({action:"save",target:next,routeOnly:keepAlerts});
       else await native({action:"forget"});
-      if(changed&&!paired&&book.active){
+      if(switching){
+        leave();
         // Stop presenting the old host before cancelling its pending dials and watches.
         landing();$("welcome").hidden=true;
         await native({action:"disconnect"}).catch(()=>{});
       }
       book=next;
       $("savedDevices").hidden=!entries.length;
-    }finally{saving=false;}
+    }finally{
+      if(switching)$("shell").inert=false;
+      saving=false;
+    }
   }
   function leave(){
     if(target&&target.to.id===book.active&&!$("shell").hidden){
-      if(current)drafts.set(current.session,$("text").value);
-      scratch.set(book.active,{drafts:new Map(drafts),attempts:new Map(attempts)});
+      const text=new Map(drafts);
+      if(current)text.set(current.session,firstDraft||$("text").value);
+      scratch.set(book.active,{drafts:text,attempts:new Map(attempts),pending:[...unconfirmed]});
     }
+  }
+  function restore(previous){
+    for(const [k,v] of previous.drafts)drafts.set(k,v);
+    // Preserve aliases between the latest send and the receipt list, but never
+    // reconnect a callback from a former binding to the current one.
+    const copies=new Map();
+    function copy(r){
+      if(!copies.has(r))copies.set(r,{...r,generation:cycle,checking:false,
+        outgoing:r.outgoing&&{...r.outgoing}});
+      return copies.get(r);
+    }
+    for(const [k,v] of previous.attempts)attempts.set(k,copy(v));
+    for(const r of previous.pending)if(r.check)unconfirmed.add(copy(r));
+    updateTaskChecks();
   }
   function open(){
     landing();
@@ -42,8 +69,7 @@ const computers=(()=>{
     bindDevice({...entry.target});
     const previous=scratch.get(book.active);
     if(previous){
-      for(const [k,v] of previous.drafts)drafts.set(k,v);
-      for(const [k,v] of previous.attempts)attempts.set(k,v);
+      restore(previous);
       scratch.delete(book.active);
     }
     enter();
@@ -58,7 +84,11 @@ const computers=(()=>{
     $("savedDevices").hidden=false;
     // An alert opens only its own active host, never a matching session on a different PC.
     if(book.active!==book.preferred){
-      const notified=window.BridgeNative&&await native({action:"noticeTarget",peek:true,active:book.active});
+      let notified;
+      if(window.BridgeNative){
+        try{notified=await native({action:"noticeTarget",peek:true,active:book.active});}
+        catch(e){if(e.message!=="APP_UNSUPPORTED")throw e;}
+      }
       if(notified!==book.active)await persist(book.entries,book.preferred,book.preferred);
     }
     open();
@@ -78,15 +108,15 @@ const computers=(()=>{
     if(saving)throw Error("BUSY");
     const id=idOf(entry);
     if(id===target?.to.id&&!$("shell").hidden){dismiss();return;}
-    const previous=book.active;
-    if(id!==previous){
-      leave();
-      await persist(book.entries,id,book.preferred);
-    }
+    if(id!==book.active)await persist(book.entries,id,book.preferred);
     open();
   }
-  async function forget(entry){
-    const id=idOf(entry),entries=book.entries.filter(e=>e!==entry);
+  // A native save may finish after the user has opened an unrelated dialog.
+  function refreshList(origin){
+    if(inDialog(origin)||$("modal").open&&$("dialogBody").querySelector(".deviceList"))manage();
+  }
+  async function forget(entry,origin){
+    const id=idOf(entry),entries=book.entries.filter(e=>idOf(e)!==id);
     const remaining=entries.length?idOf(entries[0]):undefined;
     const active=id!==book.active?book.active:id===book.preferred?remaining:book.preferred;
     const preferred=id===book.preferred?active:book.preferred;
@@ -95,28 +125,39 @@ const computers=(()=>{
     scratch.delete(id);
     if(!entries.length)landing();
     else if(changed)open();
-    else manage();
+    else refreshList(origin);
   }
-  function edit(entry){
+  function edit(entry,draft=name(entry)){
     const field=el("input",null,"rename");
-    field.type="text";field.maxLength=32;field.value=name(entry);
+    field.type="text";field.maxLength=32;field.value=draft;
     field.setAttribute("aria-label","电脑名称");field.autocomplete="off";
-    const save=button("保存","primary wide",async()=>{
+    const id=idOf(entry);
+    async function apply(preferred){
       const value=field.value.trim();
       if(!value)throw Error("请填写电脑名称");
-      const entries=book.entries.map(e=>e===entry?{...e,name:value}:e);
-      await persist(entries,book.active,book.preferred);
-      manage();
-    });
+      const entries=value===name(entry)?book.entries:book.entries.map(e=>idOf(e)===id?{...e,name:value}:e);
+      field.readOnly=true;
+      try{await persist(entries,book.active,preferred);}
+      finally{field.readOnly=false;}
+      refreshList(field);
+    }
+    const save=button("保存","primary wide",()=>apply(book.preferred));
+    const prefer=button("设为默认电脑","border wide",()=>apply(id));
+    function sync(){
+      const value=field.value.trim(),changed=value!==name(entry);
+      save.disabled=!value||!changed;
+      prefer.disabled=!value;
+      prefer.textContent=changed?"保存并设为默认电脑":"设为默认电脑";
+    }
+    field.oninput=sync;sync();
     field.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing)save.click();};
-    const options=[];
-    if(idOf(entry)!==book.preferred)options.push(button("设为默认电脑","border wide",async()=>{
-      await persist(book.entries,book.active,idOf(entry));manage();
-    }));
+    const options=id===book.preferred?[]:[prefer];
     options.push(button("忘记这台电脑","quiet danger wide",()=>{
+      const confirm=button("确认忘记","border danger wide",()=>forget(entry,confirm));
+      const cancel=()=>edit(entry,field.value);
       modal("忘记「"+name(entry)+"」？",el("p","只从本机移除这台电脑。若要撤销授权，请在电脑上打开「已配对设备」。"),
-        button("确认忘记","border danger wide",()=>forget(entry)),button("取消","quiet wide",()=>edit(entry)));
-      parentPage(()=>edit(entry));
+        confirm,button("取消","quiet wide",cancel));
+      parentPage(cancel);
     }));
     modal("管理电脑",el("p","电脑名称仅在本机显示"),field,save,...options);
     parentPage(manage);
@@ -136,7 +177,8 @@ const computers=(()=>{
       row.append(action,more);list.append(row);
     }
     const add=button("添加电脑","quiet addComputer",()=>{
-      if(busy.size||saving)throw Error("BUSY");
+      if(saving)throw Error("BUSY");
+      checkSwitch();
       leave();landing();
     });
     add.prepend(icon("plus"));
@@ -150,4 +192,218 @@ const computers=(()=>{
     return action;
   }
   return {boot,remember,updateRoute,title,shortcut,hasEntries:()=>!!book.entries.length};
+})();
+
+// Owner only. The one-time ticket belongs to the current pairing dialog.
+// Keep it separate from the phone's persistent computer list above.
+const phoneAccess=(()=>{
+  let ticket;
+  function cancel(){
+    if(!ticket)return;
+    const {token}=ticket;ticket=null;
+    rpc("pair_cancel",{token}).catch(()=>{});
+  }
+  function check(id, enabled=false){
+    const node=el("input");node.type="checkbox";node.id=id;node.checked=enabled;return node;
+  }
+  function fileGrant(space,enabled=false){
+    const files=check("fileGrant",space.checked&&enabled);
+    files.disabled=!space.checked;
+    space.onchange=()=>{files.disabled=!space.checked;if(!space.checked)files.checked=false;};
+    return files;
+  }
+  // Leaving a confirmation does not cancel a write. Any reopened device list
+  // must wait for that write before it can offer another permission edit.
+  let changing;
+  async function change(op,params,source){
+    if(changing)return;
+    const label=op==="revoke"?"正在撤销权限…":"正在保存权限…";
+    source.textContent=label;
+    const done=rpc(op,params).then(
+      result=>result?.relay_synced===false?"电脑已撤权，中继暂未同步。":"",
+      e=>pairInterrupted(e)?"未收到操作结果，请核对设备当前权限。":failure(e));
+    changing={label,done};
+    const note=await done;
+    changing=null;
+    if(inDialog(source))await devices(note);
+  }
+  function editScope(r){
+    const files=check("fileGrant",r.workspace&&r.files),decide=check("scopeDecide",r.decide);
+    decide.disabled=!r.write;
+    const sandbox=check("scopeSandbox",r.sandbox);
+    const save=button("保存权限","primary wide",async()=>{
+      if(!r.revision)throw Error("STALE_GRANT");
+      files.disabled=decide.disabled=sandbox.disabled=true;
+      await change("scope",{peer:r.peer,if_revision:r.revision,workspace:r.workspace,
+        files:files.checked,decide:decide.checked,sandbox:sandbox.checked},save);
+    });
+    function changed(){
+      sandbox.disabled=!decide.checked;
+      if(sandbox.disabled)sandbox.checked=false;
+      save.disabled=files.checked===!!r.files&&decide.checked===!!r.decide&&sandbox.checked===!!r.sandbox;
+    }
+    files.onchange=decide.onchange=sandbox.onchange=changed;
+    changed();
+    modal("设备权限",el("p","手机 · "+r.peer.slice(0,8)),
+      el("p",r.machine?"整台电脑":r.project||(!r.workspace?"仅此任务":"旧版工作区")),...(r.workspace?[field("允许浏览项目文件",files)]:[]),
+      el("p","修改项目或任务范围需要重新配对。"),
+      field("允许审批和回答问题",decide),el("p",r.write?"仅能处理授权范围内仍在等待的请求。":"只读设备无法审批。重新配对可授予写权限。"),
+      ...(r.machine&&r.write?[field("允许切换 Codex 沙箱",sandbox),
+        el("p","包括完全访问，允许不经审批联网、读写任意文件。可能影响电脑上的后续轮次。")]:[]),
+      ...(r.workspace||r.write?[save]:[]));
+    parentPage(devices);
+  }
+  async function devices(note=""){
+    const pending=changing;
+    const loading=el("p",pending?.label||"正在读取设备…");
+    loading.setAttribute("role","status");
+    modal("已配对设备",loading);
+    parentPage(desktopSettings);
+    try{
+      if(pending){
+        note=await pending.done;
+        if(!inDialog(loading))return;
+        loading.textContent="正在读取设备…";
+      }
+      $("dialogError").textContent=note;
+      const list=await rpc("devices");
+      if(!inDialog(loading))return;
+      const lines=list.map(r=>{
+        const row=el("div",null,"row");
+        const info=el("div");info.append(el("b","手机 · "+r.peer.slice(0,8)),el("p",(r.session?"#"+short(r.session):r.machine?"整台电脑":r.project||"旧版工作区")+" · "+(r.interrupt?"读写及中断":r.write?"可读写":"只读")),el("p",r.persistent?"持续授权 · 直到撤销":new Date(r.expires*1000).toLocaleString()+" 到期"));
+        const revoke=button("撤销","border danger",()=>{
+          const cancel=button("取消","quiet wide",devices);
+          const confirm=button("确认撤销","border danger wide",async()=>{
+            cancel.disabled=true;
+            await change("revoke",{peer:r.peer},confirm);
+          });
+          modal("撤销设备权限？",info.cloneNode(true),el("p","该手机将无法继续访问这台电脑。恢复访问需要重新配对。"),cancel,confirm);
+          parentPage(devices);
+        });
+        const edit=button("权限","quiet",()=>editScope(r));
+        for(const b of [edit,revoke])b.setAttribute("aria-label",b.textContent+" · 手机 "+r.peer.slice(0,8));
+        row.append(info,edit,revoke);return row;
+      });
+      loading.replaceWith(...(lines.length?lines:[el("p","暂无已授权的设备。点击右上角的「配对手机」即可开始。")]));
+      return true;
+    }catch(e){
+      if(inDialog(loading))loading.replaceWith(el("p",failure(e)),button("重试","quiet",devices));
+    }
+  }
+  const pairInterrupted=e=>networkFailure(e)||e instanceof SyntaxError||e.message==="OFFLINE";
+  function checkPairedDevice(peer){
+    ticket=null;
+    modal("请核对配对结果",el("p","手机 · "+peer.slice(0,8)+" 的授权可能已生效。请先在「已配对设备」核对权限，必要时撤销。"),
+      button("查看设备","primary wide",devices));
+  }
+  function confirmDevice(q,peer,code){
+    const workspace=check("workspace",q.machine),files=fileGrant(workspace);
+    const write=check("write"),interrupt=check("canInterrupt"),decide=check("decide");
+    decide.disabled=interrupt.disabled=true;
+    write.onchange=()=>{decide.disabled=interrupt.disabled=!write.checked;if(!write.checked)decide.checked=interrupt.checked=false;};
+    const ttl=el("select");ttl.append(new Option("15 分钟","900"),new Option("1 小时","3600",true,true),new Option("8 小时","28800"),new Option("24 小时","86400"),new Option("直到手动撤销","persistent"));
+    const warning=el("p","持续授权会在服务重启后保留，丢失手机请立即在「已配对设备」撤销。","problem");
+    warning.hidden=true;ttl.id="duration";ttl.onchange=()=>warning.hidden=ttl.value!=="persistent";
+    const workspaceOnly=!q.session;
+    const scope=el("select");scope.id="pairScope";
+    for(const path of knownProjects(catalog,q.project))scope.add(new Option("项目 · "+path,path));
+    scope.add(new Option("整台电脑 · 所有项目与历史","*"));
+    if(q.machine)scope.value="*";
+    const choose=field("授权范围",scope);choose.hidden=!workspace.checked;
+    workspace.addEventListener("change",()=>choose.hidden=!workspace.checked);
+    const form=el("fieldset",null,"dialogFields");
+    const confirm=button("确认连接","primary wide",async()=>{
+      if(ticket!==q||!inDialog(form))return;
+      if(workspaceOnly&&!workspace.checked)throw Error("BAD_GRANT");
+      const machine=workspace.checked&&scope.value==="*";
+      const project=workspace.checked&&!machine?scope.value:undefined;
+      q.confirming=form.disabled=true;
+      let grant;
+      try{
+        grant=await rpc("pair_confirm",{machine,project,token:q.token,session:q.session,peer,workspace:workspace.checked,files:files.checked,decide:decide.checked,write:write.checked,interrupt:interrupt.checked,persistent:ttl.value==="persistent",seconds:ttl.value==="persistent"?3600:Number(ttl.value)});
+      }catch(e){
+        if(ticket!==q||!inDialog(form))return;
+        if(!pairInterrupted(e)&&e.message!=="CLAIMED")throw e;
+        // Only read back this ticket. An existing grant for the same device
+        // could predate this request and is not evidence of its success.
+        const receipt=await rpc("pair_check",{token:q.token}).catch(()=>null);
+        if(ticket!==q||!inDialog(form))return;
+        if(receipt?.approved&&receipt.peer===peer)grant=receipt;
+        else if(receipt?.peer===peer&&receipt.code===code)
+          throw Error("电脑仍在等待确认，请核对数字和权限后再次确认。");
+        else if(receipt?.withdrawn)throw Error("手机已取消此次配对。");
+        else return checkPairedDevice(peer);
+      }finally{q.confirming=form.disabled=false;}
+      if(ticket!==q||!inDialog(form))return;
+      ticket=null;
+      if(grant?.relay_synced===false){modal("电脑已授权，中继待同步",el("p","若手机不能直连，请在「已配对设备」中撤销后重新扫码。"),button("查看设备","quiet wide",devices));return;}
+      modal("手机已连接",el("p",workspace.checked?(machine?"已授权整台电脑。":"已授权项目 · "+project):"此设备只能访问 "+q.label+"。你可以在「已配对设备」随时撤销。"),button("完成","primary wide",dismiss));
+    });
+    if(workspaceOnly&&!q.machine){
+      confirm.disabled=true;
+      workspace.addEventListener("change",()=>confirm.disabled=!workspace.checked);
+    }
+    form.append(el("p","核对手机上的六位数字。仅当两端一致时确认。"),
+      el("div",code,"digits"),el("p",q.label),
+      field("允许发送消息",write),field("允许停止或改方向",interrupt),...(q.machine?[]:[field(workspaceOnly?"授权项目或整台电脑（必选）":"扩大到项目或整台电脑",workspace)]),choose,field("允许浏览授权项目文件",files),field("允许审批和回答问题",decide),field("授权时长",ttl),warning,
+      el("p","默认只读。项目及整机授权包含范围内的历史与原始工具记录。允许发送后可调用电脑工具，工具可访问范围取决于引擎沙箱。"),
+      confirm);
+    q.connection=el("p");
+    q.connection.setAttribute("role","status");
+    modal("确认是你的手机",form,q.connection);
+  }
+  async function start(machine){
+    const session=!machine&&current&&!["offline","history"].includes(current.state)?current.session:undefined;
+    const project=current?.project||railFilter.project||catalog?.project;
+    const label=machine?"整台电脑 · 所有项目与历史":session?"当前任务 · "+taskTitle(current):"扫码后在电脑上选择授权范围";
+    const loading=el("p","正在生成一次性二维码…");
+    modal("配对手机",loading);
+    let q;
+    try{
+      q={...await rpc("pair_start",session?{session}:{workspace:true}),session,label,project,machine};
+      if(!loading.isConnected||!$("modal").open){rpc("pair_cancel",{token:q.token}).catch(()=>{});return;}
+      ticket=q;
+      const canvas=el("canvas"),n=q.size+8;
+      canvas.width=canvas.height=n*5;
+      const ctx=canvas.getContext("2d");ctx.fillStyle="#fff";ctx.fillRect(0,0,n*5,n*5);ctx.fillStyle="#151a31";
+      for(let i=0;i<q.bits.length;i++)if(q.bits[i]==="1")ctx.fillRect((i%q.size+4)*5,(Math.floor(i/q.size)+4)*5,5,5);
+      const info=el("p",null,"center");
+      const copy=button("复制配对信息","quiet wide",async()=>{await copyText(json(q.ticket),copy.parentElement);copy.textContent="已复制，请勿转发";});
+      canvas.style.width="min(100%,"+n*Math.max(3,Math.floor(334/n))+"px)";
+      modal("配对手机",el("p",label+" · "+(q.ticket.v===3?"自建中继 · P2P 优先":about.network==="auto"?"P2P 优先 · 失败时由自有服务器转发":about.network==="p2p"?"仅 P2P 直连 · 需要新版手机端":about.network==="forward"?"自有服务器转发 · 可跨网络":q.ticket.relay?"允许公共中继":"直连 · 请连接同一局域网")),
+        canvas,el("p","用手机 Agent Bridge 的「扫码配对」扫描。识别失败时可粘贴下方配对信息。","center"),info,copy);
+      const end=Date.now()+q.ttl*1000;
+      while(ticket===q){
+        if(q.confirming){await delay(800);continue;}
+        const sec=Math.ceil((end-Date.now())/1000);
+        if(sec<=0)throw Error("EXPIRED");
+        if(!q.presented)info.textContent="等待扫码 · "+sec+" 秒后过期";
+        let result;
+        try{result=await rpc("pair_check",{token:q.token});}
+        catch(e){
+          if(ticket!==q)return;
+          if(q.confirming)continue;
+          if(!pairInterrupted(e))throw e;
+          (q.connection||info).textContent="连接中断，正在重新查询配对状态…";
+          await delay(1200);
+          continue;
+        }
+        if(ticket!==q)return;
+        if(q.confirming)continue;
+        if(q.connection)q.connection.textContent="";
+        if(result.approved)return checkPairedDevice(result.peer);
+        if(result.withdrawn)throw Error("手机已取消此次配对。");
+        if(result.peer&&!q.presented){
+          q.presented=true;
+          confirmDevice(q,result.peer,result.code);
+        }
+        await delay(800);
+      }
+    }catch(e){
+      if(q?ticket!==q:!inDialog(loading))return;
+      dismiss();
+      modal("配对手机",el("p",failure(e),"problem"),button("重新生成","border wide",()=>start(machine)));
+    }
+  }
+  return {start,devices,cancel};
 })();

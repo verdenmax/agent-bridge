@@ -1,13 +1,13 @@
 "use strict";
 // Guide: docs/components/clients.md. A picker changes local intent only. No engine calls here.
 const pickers=(()=>{
-  let anchor,valid,back;
+  let anchor,valid,back,point;
   const panel=()=>document.getElementById("choicePanel");
   const strength=v=>({minimal:"Minimal",low:"Low",medium:"Medium",high:"High",xhigh:"Extra High",max:"Max",none:"Off"})[v]||v;
   function close(){
     if(!anchor)return;
     anchor.setAttribute("aria-expanded","false");
-    anchor=valid=back=null;
+    anchor=valid=back=point=null;
     panel().close();panel().replaceChildren();
   }
   function check(){
@@ -16,14 +16,14 @@ const pickers=(()=>{
   }
   function position(){
     if(!check())return;
-    const box=panel(),r=anchor.getBoundingClientRect();
+    const box=panel(),r=point||anchor.getBoundingClientRect();
     const edge=mobile?parseFloat(getComputedStyle($("footer")).paddingLeft)||16:12;
     const top=window.visualViewport?.offsetTop||0;
     const bottom=top+(window.visualViewport?.height||innerHeight);
     const up=r.top-top>Math.min(260,bottom-r.bottom)||r.top-top>bottom-r.bottom;
     const available=up?r.top-top:bottom-r.bottom;
     box.style.maxHeight=Math.max(105,Math.min(420,available-22))+"px";
-    const left=["commands","policy"].includes(anchor.id)?r.left:r.right-box.offsetWidth;
+    const left=point?r.left-box.offsetWidth/2:["commands","policy"].includes(anchor.id)?r.left:r.right-box.offsetWidth;
     box.style.left=Math.max(edge,Math.min(innerWidth-edge-box.offsetWidth,left))+"px";
     box.style.top=Math.max(top+edge,Math.min(bottom-edge-box.offsetHeight,up?r.top-box.offsetHeight-8:r.bottom+8))+"px";
   }
@@ -195,8 +195,9 @@ const pickers=(()=>{
     items.push(el("p",mode.options[0].text));
     draw("审批方式",items);
   }
-  function actions(trigger,groups,allowed,title="会话操作",previous=null){
+  function actions(trigger,groups,allowed,title="会话操作",previous=null,at=null){
     begin(trigger,allowed);
+    point=at;
     const items=[];
     for(const group of groups.filter(group=>group.length)){
       if(items.length)items.push(el("hr"));

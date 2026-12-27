@@ -89,6 +89,8 @@ impl Member {
             "count":self.phones.values().filter(|e|**e>t).count(),"phones":self.limit,"used":self.used(),"bytes":self.cap,"bps":self.rate});
         if admin {
             v["label"] = json!(self.label);
+            // An expired replacement still has a membership deadline, but no host.
+            v["unclaimed"] = json!(self.host.is_none());
         }
         v
     }

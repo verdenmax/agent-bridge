@@ -4,6 +4,9 @@ import android.content.*;
 import android.os.*;
 import android.view.*;
 import android.webkit.WebView;
+import android.net.Uri;
+import android.graphics.BitmapFactory;
+import android.graphics.pdf.PdfRenderer;
 import java.util.concurrent.*;
 import java.net.*;
 import java.io.*;
@@ -52,18 +55,60 @@ public final class Probe extends Instrumentation {
     }
     // A loopback socket that never answers keeps one strict dial and its
     // followers busy. More calls than workers also exercise the Java queue.
-    private void queuedReads()throws Exception{
+    private void queuedCalls()throws Exception{
         try(DatagramSocket sink=new DatagramSocket(0,InetAddress.getByName("127.0.0.1"))){
             sink.setSoTimeout(12000);
             js("native({action:'identity'}).then(id=>{"+
                 "const target={v:2,relay:false,to:{id,addrs:[]},rendezvous:'127.0.0.1:"+sink.getLocalPort()+"'};"+
-                "Promise.all(Array.from({length:11},()=>native({action:'rpc',target,body:{op:'list'}})"+
+                "Promise.all(Array.from({length:11},(_,i)=>native({action:'rpc',target,body:"+
+                "i===10?{op:'send',id:'never',session:'test',text:'discard'}:{op:'list'}})"+
                 ".then(()=>false,e=>e.message==='OFFLINE'))).then(flags=>window.queueCancelled=flags.every(Boolean));});");
             sink.receive(new DatagramPacket(new byte[64],64));
             js("native({action:'notifications'}).then(()=>native({action:'disconnect'}))"+
                 ".then(()=>window.queueDisconnected=true);");
             until("window.queueCancelled&&window.queueDisconnected",12);
         }
+    }
+    // Observe the OS boundary, never launch a recipient from an admission test.
+    private void checkShares()throws Exception{
+        ArrayBlockingQueue<Intent> captured=new ArrayBlockingQueue<>(1);
+        ActivityMonitor monitor=new ActivityMonitor(){
+            @Override public ActivityResult onStartActivity(Intent intent){
+                if(!Intent.ACTION_CHOOSER.equals(intent.getAction()))return null;
+                captured.offer(intent);
+                return new ActivityResult(Activity.RESULT_CANCELED,null);
+            }
+        };
+        addMonitor(monitor);
+        try{
+            for(String format:new String[]{"text","image","pdf"}){
+                js("native({action:'shareMessage',format:'"+format+"',text:'一条消息'+('"+format+"'==='pdf'?'\\nline'.repeat(100):'')})");
+                Intent chooser=captured.poll(30,TimeUnit.SECONDS);
+                if(chooser==null)throw new AssertionError("missing chooser "+format);
+                Intent send=chooser.getParcelableExtra(Intent.EXTRA_INTENT);
+                if(send==null||!Intent.ACTION_SEND.equals(send.getAction()))throw new AssertionError("share intent");
+                if(format.equals("text")){
+                    if(!"一条消息".equals(send.getStringExtra(Intent.EXTRA_TEXT)))throw new AssertionError("shared text");
+                    continue;
+                }
+                Uri uri=send.getParcelableExtra(Intent.EXTRA_STREAM);
+                if(uri==null||!"app.agentbridge.messages".equals(uri.getAuthority())||
+                   (send.getFlags()&(Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                     !=Intent.FLAG_GRANT_READ_URI_PERMISSION)throw new AssertionError("attachment grant");
+                ContentResolver resolver=getTargetContext().getContentResolver();
+                try(ParcelFileDescriptor file=resolver.openFileDescriptor(uri,"r")){
+                    if(format.equals("pdf")){
+                        PdfRenderer pdf=new PdfRenderer(file);
+                        try{if(pdf.getPageCount()<2)throw new AssertionError("single-page PDF");}
+                        finally{pdf.close();}
+                    }else{
+                        BitmapFactory.Options meta=new BitmapFactory.Options();
+                        meta.inJustDecodeBounds=true;BitmapFactory.decodeFileDescriptor(file.getFileDescriptor(),null,meta);
+                        if(meta.outWidth!=1080||meta.outHeight<=96)throw new AssertionError("image export");
+                    }
+                }
+            }
+        }finally{removeMonitor(monitor);}
     }
     @Override public void onStart(){
         Bundle result=new Bundle();
@@ -95,15 +140,25 @@ public final class Probe extends Instrumentation {
             String engine=request("engine",read);
             boolean cx=engine.equals("codex");
             if(cx){
-                queuedReads();
+                queuedCalls();
+                checkShares();
                 // Empty emulator, no speech service required. Use the real microphone lifecycle,
                 // decoder and JNI. Never infer transcription accuracy from a silent emulator.
-                js("window.prevVoice=window.voicePreview;window.voicePreview=()=>{window.micReady=true};"+
+                js("window.prevVoice=window.voicePreview;window.prevLevel=window.voiceLevel;"+
+                    "window.voicePreview=()=>{window.micReady=true};"+
+                    "window.voiceLevel=(t,v)=>{if(t===testToken&&v>=0&&v<=1)window.frameReady=true};"+
                     "window.testToken='b'.repeat(32);native({action:'dictate',token:testToken,offline:true})"+
                     ".then(()=>window.voiceDone='unexpected').catch(e=>window.voiceDone=e.message)");
                 until("window.micReady||window.voiceDone",35);
-                until("window.micReady",2);
-                js("native({action:'cancelVoice',token:testToken});window.voicePreview=window.prevVoice");
+                until("window.micReady&&window.frameReady",5);
+                // Finish while the model may still be starting. Capture readiness
+                // alone no longer proves that the JNI decoder loaded successfully.
+                js("native({action:'finishVoice',token:testToken})");
+                until("window.voiceDone==='NO_SPEECH'",35);
+                js("window.voiceDone=null;window.frameReady=false;window.testToken='c'.repeat(32);"+
+                    "native({action:'dictate',token:testToken,offline:true}).catch(e=>window.voiceDone=e.message)");
+                until("window.frameReady",8);
+                js("native({action:'cancelVoice',token:testToken});window.voicePreview=window.prevVoice;window.voiceLevel=window.prevLevel");
                 until("window.voiceDone==='CANCELLED'",5);
             }
             String marker=cx?"FROMPHONE":"MOBILEONE";

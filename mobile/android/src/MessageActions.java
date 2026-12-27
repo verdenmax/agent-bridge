@@ -1,0 +1,117 @@
+//! Guide: docs/components/clients.md
+package app.agentbridge;
+
+import android.content.*;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
+import java.io.IOException;
+import java.util.Locale;
+import java.util.concurrent.Executor;
+import org.json.JSONObject;
+
+/** Only message text crosses the local bridge. Never accept an intent, path or destination. */
+final class MessageActions {
+    private final MainActivity owner;
+    private final Executor worker;
+    private final Handler main=new Handler(Looper.getMainLooper());
+    private TextToSpeech reader;
+    private String speaking;
+    private int sharing;
+    MessageActions(MainActivity owner,Executor worker){this.owner=owner;this.worker=worker;}
+
+    void perform(int id,JSONObject args){
+        String op=args.optString("action"),token=args.optString("token");
+        if(op.equals("stopReading")){
+            if(token.equals(speaking))stop();
+            owner.result(id,true,true);return;
+        }
+        String text=args.optString("text");
+        if(text.isEmpty()){owner.result(id,false,"BAD_INPUT");return;}
+        if(op.equals("shareMessage")){
+            String format=args.optString("format");
+            if(!format.equals("text")&&!format.equals("image")&&!format.equals("pdf")){
+                owner.result(id,false,"BAD_INPUT");return;
+            }
+            if(sharing!=0){owner.result(id,false,"BUSY");return;}
+            sharing=id;
+            worker.execute(()->share(id,format,text));
+        }else if(token.matches("[a-f0-9]{32}")){
+            stop();speaking=token;
+            try{
+                reader=new TextToSpeech(owner.getApplicationContext(),status->main.post(()->{
+                    if(!token.equals(speaking))return;
+                    try{
+                        if(status!=TextToSpeech.SUCCESS)throw new IllegalStateException();
+                        read(token,text);
+                    }catch(RuntimeException e){ended(token,true);}
+                }));
+                owner.result(id,true,true);
+            }catch(RuntimeException e){stop();owner.result(id,false,"NO_READER");}
+        }else owner.result(id,false,"BAD_INPUT");
+    }
+    private void share(int id,String format,String text){
+        final Intent intent=new Intent(Intent.ACTION_SEND);
+        try{
+            if(format.equals("text"))intent.setType("text/plain").putExtra(Intent.EXTRA_TEXT,text);
+            else{
+                boolean pdf=format.equals("pdf");
+                Uri uri=MessageProvider.export(owner.getApplicationContext(),text,pdf);
+                intent.setType(pdf?"application/pdf":"image/png").putExtra(Intent.EXTRA_STREAM,uri);
+                intent.setClipData(ClipData.newRawUri("Message",uri));
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            }
+        }catch(IllegalArgumentException e){
+            String error="IMAGE_TOO_LONG".equals(e.getMessage())?"IMAGE_TOO_LONG":"DOCUMENT_TOO_LONG";
+            main.post(()->finishShare(id,null,error));return;
+        }catch(IOException|RuntimeException|OutOfMemoryError e){
+            main.post(()->finishShare(id,null,"SHARE_FAILED"));return;
+        }
+        main.post(()->finishShare(id,intent,null));
+    }
+    private void finishShare(int id,Intent intent,String error){
+        if(sharing!=id)return;
+        sharing=0;
+        if(error!=null){owner.result(id,false,error);return;}
+        try{
+            owner.startActivity(Intent.createChooser(intent,null));
+            owner.result(id,true,true);
+        }catch(RuntimeException e){owner.result(id,false,"SHARE_FAILED");}
+    }
+    private void read(String token,String text){
+        Locale locale=text.codePoints().anyMatch(c->Character.UnicodeScript.of(c)==Character.UnicodeScript.HAN)
+            ?Locale.SIMPLIFIED_CHINESE:Locale.getDefault();
+        if(reader.setLanguage(locale)<0)throw new IllegalStateException();
+        reader.setOnUtteranceProgressListener(new UtteranceProgressListener(){
+            @Override public void onStart(String id){}
+            @Override public void onDone(String id){if(token.equals(id))main.post(()->ended(token,false));}
+            @Override public void onError(String id){main.post(()->ended(token,true));}
+        });
+        int limit=TextToSpeech.getMaxSpeechInputLength()-1;
+        for(int from=0;from<text.length();){
+            int end=Math.min(text.length(),from+limit);
+            if(end<text.length()&&Character.isHighSurrogate(text.charAt(end-1)))end--;
+            String id=end==text.length()?token:token+"-"+end;
+            if(reader.speak(text.substring(from,end),TextToSpeech.QUEUE_ADD,null,id)!=TextToSpeech.SUCCESS)
+                throw new IllegalStateException();
+            from=end;
+        }
+    }
+    private void ended(String token,boolean failed){
+        if(!token.equals(speaking))return;
+        stop();owner.readEnded(token,failed);
+    }
+    private void stop(){
+        speaking=null;
+        if(reader!=null){
+            try{reader.stop();reader.shutdown();}catch(RuntimeException ignored){}
+            reader=null;
+        }
+    }
+    void background(){
+        stop();
+        if(sharing!=0){owner.result(sharing,false,"CANCELLED");sharing=0;}
+    }
+}

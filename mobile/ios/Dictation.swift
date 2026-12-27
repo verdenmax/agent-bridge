@@ -1,4 +1,5 @@
 import AVFoundation
+import Accelerate
 import Speech
 
 final class Dictation {
@@ -14,7 +15,7 @@ final class Dictation {
     private var activated=false
     private var finishing=false
 
-    func start(_ id:String, preview:@escaping(String)->Void, reply:@escaping Reply) {
+    func start(_ id:String, preview:@escaping(String)->Void, level:@escaping(Float)->Void, reply:@escaping Reply) {
         guard token == nil else {reply(["ok":false,"error":"BUSY"]);return}
         token=id
         self.reply=reply
@@ -26,13 +27,13 @@ final class Dictation {
                 AVAudioSession.sharedInstance().requestRecordPermission { [weak owner] granted in
                     DispatchQueue.main.async {
                         guard let owner=owner, owner.token == id else {return}
-                        if granted {owner.listen(id,preview:preview)} else {owner.fail("SPEECH_PERMISSION")}
+                        if granted {owner.listen(id,preview:preview,level:level)} else {owner.fail("SPEECH_PERMISSION")}
                     }
                 }
             }
         }
     }
-    private func listen(_ id:String,preview:@escaping(String)->Void) {
+    private func listen(_ id:String,preview:@escaping(String)->Void,level:@escaping(Float)->Void) {
         guard let speech=SFSpeechRecognizer(locale:Locale.current), speech.isAvailable else {
             fail("SPEECH_UNAVAILABLE");return
         }
@@ -48,7 +49,20 @@ final class Dictation {
             request=buffer
             let input=engine.inputNode, format=engine.inputNode.outputFormat(forBus:0)
             guard format.sampleRate>0 && format.channelCount>0 else {fail("SPEECH_UNAVAILABLE");return}
-            input.installTap(onBus:0,bufferSize:1024,format:format){ part,_ in buffer.append(part) }
+            var lastMeter:AVAudioFramePosition = -1
+            input.installTap(onBus:0,bufferSize:1024,format:format){ [weak self] part,when in
+                buffer.append(part)
+                guard let channel=part.floatChannelData?[0],part.frameLength>0,
+                      lastMeter<0 || when.sampleTime-lastMeter>=AVAudioFramePosition(format.sampleRate*0.08) else {return}
+                lastMeter=when.sampleTime
+                var peak:Float=0
+                vDSP_maxmgv(channel,vDSP_Stride(part.stride),&peak,vDSP_Length(part.frameLength))
+                let value=min(1,sqrt(peak*3))
+                DispatchQueue.main.async {
+                    guard let owner=self,owner.token==id,!owner.finishing else {return}
+                    level(value)
+                }
+            }
             tapped=true
             engine.prepare()
             try engine.start()

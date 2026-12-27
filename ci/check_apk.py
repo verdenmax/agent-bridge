@@ -11,12 +11,13 @@ if not __debug__:
     raise SystemExit("Assertions must be enabled")
 with ZipFile(sys.argv[1]) as apk:
     assert apk.testzip() is None
-    for name in ("app.js", "agent.js", "conversation.js", "pickers.js", "phone.js", "devices.js", "quota.js", "relay.js", "index.html", "style.css"):
+    for name in ("app.js", "agent.js", "files.js", "conversation.js", "message-actions.js", "pickers.js", "phone.js", "devices.js", "quota.js", "relay.js", "index.html", "style.css"):
         assert apk.read("assets/"+name) == (ROOT/"ui"/name).read_bytes()
     import hashlib
     assert hashlib.sha256(apk.read("assets/mandarin.zip")).hexdigest()=="3af8b0e7e0f835ae9d414ce5df580237a3cfb08d586c9fbbb0f7ff29ad5b14ba"
     assert apk.read("assets/VOSK-LICENSE.txt")
     dex=apk.read("classes.dex")
+    assert b"app/agentbridge/MessageActions" in dex and b"app/agentbridge/MessageProvider" in dex
     assert b"ReleasePolicyTest" not in dex
     manifest=ElementTree.parse(ROOT/"mobile/android/AndroidManifest.xml").getroot()
     version=manifest.attrib["{http://schemas.android.com/apk/res/android}versionName"]
@@ -37,7 +38,7 @@ with ZipFile(sys.argv[1]) as apk:
                 path.write_bytes(apk.read(f"lib/{abi}/lib{lib}.so"))
                 assert arch in subprocess.check_output(["readelf","-h",path],text=True)
             voice=subprocess.check_output(["nm","-D","--defined-only",path],text=True)
-            for name in ("open","decode","close"):
+            for name in ("loadModel","freeModel","open","decode","close"):
                 assert "Java_app_agentbridge_OfflineSpeech_"+name in voice
             for method in ("init","transport"):
                 assert "Java_app_agentbridge_MainActivity_"+method in symbols

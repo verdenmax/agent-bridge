@@ -264,6 +264,7 @@ impl Store {
         decide: bool,
         files: bool,
         sandbox: bool,
+        if_revision: Option<String>,
     ) -> Result<Value> {
         ensure!(!sandbox || workspace && decide, "BAD_GRANT");
         ensure!(!files || workspace, "BAD_GRANT");
@@ -273,14 +274,19 @@ impl Store {
             String::new()
         };
         self.db(move |db| {
-            ensure!(
-                db.execute(
+            // Compare and rotate in the same statement, including across owner windows.
+            let changed = db.execute(
                     "UPDATE grants SET workspace=CASE WHEN scope_root='' THEN ? ELSE workspace END,decide=?,can_files=?,can_sandbox=?,rev=? WHERE peer=? AND until_ts>? AND (writable=1 OR ?=0) AND (?=0 OR scope_root='*')
-                    AND (session<>'' OR (workspace=? AND workspace<>'') OR (scope_root<>'' AND ?=1))",
-                    params![scope,decide,files,sandbox, Uuid::new_v4().to_string(), peer, now(),decide,sandbox,scope,workspace]
-                )? == 1,
-                "DENIED"
-            );
+                    AND (session<>'' OR (workspace=? AND workspace<>'') OR (scope_root<>'' AND ?=1)) AND (? IS NULL OR rev=?)",
+                    params![scope,decide,files,sandbox,Uuid::new_v4().to_string(),peer,now(),decide,sandbox,scope,workspace,if_revision,if_revision]
+            )?;
+            if changed == 0 && let Some(expected) = if_revision {
+                let current: bool = db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM grants WHERE peer=? AND rev=? AND until_ts>?)",
+                    params![peer,expected,now()],|r|r.get(0))?;
+                ensure!(current, "STALE_GRANT");
+            }
+            ensure!(changed == 1, "DENIED");
             Ok(json!({"workspace":workspace,"decide":decide,"files":files,"sandbox":sandbox}))
         })
         .await
@@ -360,11 +366,11 @@ impl Store {
     pub async fn devices(&self) -> Result<Value> {
         let project = self.1.clone();
         self.db(move |db| {
-            let mut q = db.prepare("SELECT peer,NULLIF(session,''),writable,can_interrupt,until_ts,workspace,decide,can_files,scope_root,can_sandbox FROM grants WHERE until_ts>? AND (session<>'' OR workspace=? OR scope_root<>'') ORDER BY until_ts DESC")?;
+            let mut q = db.prepare("SELECT peer,NULLIF(session,''),writable,can_interrupt,until_ts,workspace,decide,can_files,scope_root,can_sandbox,rev FROM grants WHERE until_ts>? AND (session<>'' OR workspace=? OR scope_root<>'') ORDER BY until_ts DESC")?;
             let rows = q.query_map(params![now(),project], |r| { let root=r.get::<_,String>(8)?;let expiry=r.get::<_,i64>(4)?; Ok(json!({
                 "peer": r.get::<_,String>(0)?, "session": r.get::<_,Option<String>>(1)?,
                 "write": r.get::<_,bool>(2)?, "interrupt": r.get::<_,bool>(3)?,
-                "expires": (expiry!=UNTIL_REVOKED).then_some(expiry), "persistent":expiry==UNTIL_REVOKED, "machine":root=="*", "project":Path::new(&root).is_absolute().then_some(&root),"workspace": !root.is_empty()||r.get::<_,String>(5)?==project, "decide":r.get::<_,bool>(6)?, "files":r.get::<_,bool>(7)?, "sandbox":r.get::<_,bool>(9)?
+                "expires": (expiry!=UNTIL_REVOKED).then_some(expiry), "persistent":expiry==UNTIL_REVOKED, "machine":root=="*", "project":Path::new(&root).is_absolute().then_some(&root),"workspace": !root.is_empty()||r.get::<_,String>(5)?==project, "decide":r.get::<_,bool>(6)?, "files":r.get::<_,bool>(7)?, "sandbox":r.get::<_,bool>(9)?, "revision":r.get::<_,String>(10)?
             }))})?.collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(Value::Array(rows))
         }).await

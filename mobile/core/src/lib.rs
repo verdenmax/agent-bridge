@@ -310,6 +310,7 @@ async fn rpc(key: SecretKey, req: &Value) -> Result<Value> {
             Some(
                 "pair_claim"
                     | "pair_poll"
+                    | "pair_withdraw"
                     | "list"
                     | "catalog"
                     | "quota"

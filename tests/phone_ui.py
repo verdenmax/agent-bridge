@@ -1,5 +1,6 @@
 """OS boundary fixtures only. Existing Host + native transport stay live in screens.py."""
 import asyncio
+import re
 from playwright.async_api import expect
 
 
@@ -9,11 +10,25 @@ class Device:
         self.voice = {}
         self.steps = []
         self.exports = {}
+        self.unsupported = set()
         self.speech_error = None
         self.fail_download = False
+        self.save_gate = None
+        self.lost_send = None
 
     async def local(self, req):
         action = req["action"]
+        if action in self.unsupported:return {"ok":False,"error":"UNSUPPORTED"}
+        body=req.get("body",{})
+        if body.get("op")=="send" and self.lost_send=="armed":
+            self.lost_send=body["id"]
+            return {"ok":False,"error":"OFFLINE"}
+        if body.get("op")=="status" and self.lost_send:
+            assert body["id"]==self.lost_send
+            self.lost_send=None
+            return {"ok":True,"data":{"state":"rejected","detail":"BUSY"}}
+        if action=="save" and self.save_gate:
+            await self.save_gate.wait()
         if action == "savePart":
             import base64
             data=self.exports.setdefault(req["name"],bytearray())
@@ -36,6 +51,9 @@ class Device:
         elif action in ("microphoneSettings","recognitionSettings"):
             self.steps.append(action)
             value = True
+        elif action in ("readMessage","stopReading","shareMessage"):
+            self.steps.append({k:v for k,v in req.items() if k!="id"})
+            value = True
         elif action == "dictate":
             if self.speech_error and not req.get("system"):
                 return {"ok":False,"error":self.speech_error}
@@ -55,6 +73,12 @@ class Device:
 
     async def updates(self,capture):
         page = self.page
+        self.unsupported.add("appInfo")
+        await page.locator("#welcomeSettings").click()
+        await expect(page.locator("#dialogBody")).to_contain_text("手机应用不支持")
+        await expect(page.locator("#dialogBody")).not_to_contain_text("正在读取")
+        await page.locator("#close").click()
+        self.unsupported.clear()
         await page.locator("#welcomeSettings").click()
         download = page.get_by_text("下载更新",exact=True)
         await download.wait_for()
@@ -65,7 +89,8 @@ class Device:
         await expect(page.locator("#dialogBody")).to_contain_text("签名")
         assert not await page.get_by_text("确认安装",exact=True).count()
         self.fail_download = False
-        await download.click()
+        await download.dblclick()
+        assert self.steps[-1][0]=="downloadUpdate"
         await page.get_by_text("确认安装",exact=True).click()
         await expect(page.locator("#dialogBody")).to_contain_text("系统安装")
         assert self.steps[-2:] == [("downloadUpdate","v0.1.0-beta.10"),("installUpdate","v0.1.0-beta.10")]
@@ -89,6 +114,10 @@ class Device:
     async def computers(self, other, invitation, store, capture):
         page=self.page
         first=store["target"]["to"]["id"]
+        self.lost_send="armed"
+        await page.locator("#text").fill("第一台的待核对消息")
+        await page.locator("#send").click()
+        await expect(page.locator("#receipt")).to_contain_text("查询状态")
         await page.locator("#text").fill("留在第一台的草稿")
         await page.evaluate("window.prior=agentClient.session(current.session)")
         await page.locator("#switcher").click()
@@ -112,18 +141,49 @@ class Device:
         assert len(store["target"]["entries"])==2 and "token" not in str(store["target"])
         await expect(page.locator("#text")).to_have_value("")
         await expect(page.locator("#messages")).to_be_empty()
+        await expect(page.locator("#receipt")).to_be_empty()
+        await expect(page.locator("#outgoing")).to_be_hidden()
         await self.device_menu()
         await page.locator(".deviceEdit").last.click()
         await page.emulate_media(color_scheme="dark")
         await page.get_by_label("电脑名称").fill("工作电脑")
+        await page.get_by_text("忘记这台电脑",exact=True).click()
+        await page.get_by_text("取消",exact=True).click()
+        await expect(page.get_by_label("电脑名称")).to_have_value("工作电脑")
         await capture(page,"phone-rename-dark")
-        await page.get_by_text("保存",exact=True).click()
+        # Closing the editor does not cancel an OS save or let it reopen the page.
+        self.save_gate=asyncio.Event()
+        try:
+            await page.get_by_text("保存",exact=True).click()
+            await page.locator("#close").click()
+            await page.locator("#switcher").click()
+        finally:
+            self.save_gate.set()
+        await page.wait_for_function("()=>computers.title()==='工作电脑'")
+        await expect(page.locator("#modal.navDrawer")).to_be_visible()
+        await page.locator("#disconnect").click()
+        await page.locator(".computers").click()
+        await expect(page.locator(".deviceRow").last).to_contain_text("工作电脑")
         await page.locator(".deviceEdit").last.click()
-        await page.get_by_text("设为默认电脑",exact=True).click()
+        await expect(page.get_by_text("保存",exact=True)).to_be_disabled()
+        await page.get_by_label("电脑名称").fill("工作电脑二")
+        await page.get_by_text("保存并设为默认电脑",exact=True).click()
+        await expect(page.locator(".deviceRow").last).to_contain_text("工作电脑二")
         await expect(page.locator(".deviceRow").last).to_contain_text("默认电脑")
         await capture(page,"phone-computers")
-        await page.locator(".deviceSelect").first.click()
+        self.save_gate=asyncio.Event()
+        try:
+            await page.locator(".deviceSelect").first.click()
+            await page.locator("#close").click()
+            await expect(page.locator("#shell")).to_have_js_property("inert",True)
+        finally:
+            self.save_gate.set()
+        await expect(page.locator("#shell")).to_have_js_property("inert",False)
         await page.emulate_media(color_scheme="light")
+        await expect(page.locator("#text")).to_have_value("留在第一台的草稿")
+        await page.locator("#receipt").get_by_text("查询状态").click()
+        await expect(page.locator("#outgoing")).to_be_hidden()
+        await expect(page.locator("#receipt")).to_contain_text("查看未发送的消息")
         await expect(page.locator("#text")).to_have_value("留在第一台的草稿")
         assert await page.evaluate("""async()=>{
             try{await prior.call("history")}catch(e){return e.message==="STALE_BINDING"}
@@ -135,9 +195,12 @@ class Device:
         await page.reload()
         await page.get_by_text("used a",exact=True).wait_for()
         del store["notice"]
+        # Pre-inbox shells should still open the preferred device.
+        self.unsupported.add("noticeTarget")
         await page.reload()
         await page.locator("#switcher").wait_for()
         assert store["target"]["active"]==second
+        self.unsupported.clear()
 
     async def offline_switch(self, store):
         page=self.page
@@ -152,24 +215,31 @@ class Device:
     async def keyboard(self,capture):
         page=self.page
         box=page.locator("#text")
-        await box.fill("键盘打开时的草稿")
-        # Some WebViews resize the visible rectangle but keep the layout viewport.
-        await page.evaluate("""()=>{
-          Object.defineProperty(visualViewport,"height",{configurable:true,value:360});
-          visualViewport.dispatchEvent(new Event("resize"));
-        }""")
-        await page.wait_for_function("""()=>{
-          const field=document.querySelector("#text"), send=document.querySelector("#send");
-          return field===document.activeElement&&field.getBoundingClientRect().top>=0&&
-            send.getBoundingClientRect().bottom<=360&&!send.disabled;
-        }""")
-        await capture(page,"phone-keyboard")
-        await page.evaluate("""()=>{
-          delete visualViewport.height;
-          visualViewport.dispatchEvent(new Event("resize"));
-        }""")
-        await page.wait_for_function("()=>document.querySelector('#footer').getBoundingClientRect().bottom>=innerHeight-2")
-        await expect(box).to_have_value("键盘打开时的草稿")
+        # Some WebViews resize only the visible rectangle. Exercises the
+        # same composer with a taller draft and a panned visual viewport.
+        for lines,height,offset in [(1,360,0),(6,268,20)]:
+            draft="\n".join(["键盘打开时的草稿"]*lines)
+            await box.fill(draft)
+            await page.evaluate("""([height,offset])=>{
+              Object.defineProperty(visualViewport,"height",{configurable:true,value:height});
+              Object.defineProperty(visualViewport,"offsetTop",{configurable:true,value:offset});
+              visualViewport.dispatchEvent(new Event("resize"));
+            }""",[height,offset])
+            await page.wait_for_function("""()=>{
+              const field=document.querySelector("#text"),send=document.querySelector("#send");
+              const r=send.getBoundingClientRect(),v=visualViewport;
+              return field===document.activeElement&&field.getBoundingClientRect().top>=v.offsetTop&&
+                r.bottom<=v.height+v.offsetTop&&!send.disabled&&
+                send.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+            }""")
+            if lines==1:await capture(page,"phone-keyboard")
+            await page.evaluate("""()=>{
+              delete visualViewport.height;
+              delete visualViewport.offsetTop;
+              visualViewport.dispatchEvent(new Event("resize"));
+            }""")
+            await page.wait_for_function("()=>document.querySelector('#footer').getBoundingClientRect().bottom>=innerHeight-2")
+            await expect(box).to_have_value(draft)
         await box.fill("")
 
     async def speech(self,capture):
@@ -178,10 +248,42 @@ class Device:
         await box.fill("草稿")
         await page.locator("#mic").click()
         await expect(page.locator("#hearing")).to_have_text("请核对")
+        await expect(page.locator("#voiceTime")).to_have_text(re.compile(r"^\d{2}:\d{2}$"))
+        await page.evaluate("""token=>{
+          for(let i=0;i<48;i++)voiceLevel(token,(i%8)*(i%5)/28);
+        }""",next(iter(self.voice)))
         await expect(page.locator("#send")).to_be_disabled()
         await capture(page,"phone-voice")
         await page.locator("#cancelVoice").click()
         await expect(box).to_have_value("草稿")
+        await expect(page.locator("#voiceMeter")).to_be_hidden()
+        # While the engine works, dictation remains independent of both
+        # interrupt and steer. Finishing it is still just a draft edit.
+        await page.evaluate("""()=>{
+          window.testTurn=[current,snapshot];
+          current={...current,managed:true,state:"active",actions:["history","steer","interrupt"]};
+          snapshot={...snapshot,active_turn:"test-turn"};controls();
+        }""")
+        await expect(page.locator("#stop")).to_be_in_viewport(ratio=1)
+        await expect(page.locator("#send")).to_be_enabled()
+        # The actions can change while typing. Each must remain independently tappable.
+        assert await page.locator(".composerActions button:visible").evaluate_all("""buttons=>{
+            const boxes=buttons.map(b=>b.getBoundingClientRect());
+            return boxes.length===3 && boxes.every((r,i)=>r.width>=48 && r.height>=48 &&
+              buttons[i].contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)) &&
+              boxes.every((o,j)=>i===j || r.right<=o.left || o.right<=r.left || r.bottom<=o.top || o.bottom<=r.top));
+        }""")
+        await page.locator("#mic").click()
+        await expect(page.locator("#hearing")).to_have_text("请核对")
+        viewport=page.viewport_size
+        await page.set_viewport_size({"width":568,"height":260})
+        await page.evaluate("token=>voicePreview(token,'测试很长的转写。'.repeat(20))",next(reversed(self.voice)))
+        for control in ("#stop","#finishVoice","#cancelVoice"):
+            await expect(page.locator(control)).to_be_in_viewport(ratio=1)
+        await page.set_viewport_size(viewport)
+        await page.evaluate("()=>{[current,snapshot]=testTurn;delete window.testTurn;controls()}")
+        await page.locator("#finishVoice").click()
+        await expect(box).to_have_value("草稿请核对手机端。")
         await box.evaluate("el=>el.select()")
         await page.locator("#mic").click()
         await page.locator("#finishVoice").click()
@@ -204,6 +306,67 @@ class Device:
         await page.locator("#cancelVoice").click()
         self.speech_error = None
         await box.fill("")
+
+    async def message_actions(self,capture):
+        page=self.page
+        text="请继续检查手机端。"
+        row=page.locator("#messages .msg").filter(has_text=text).first
+        trigger=row.locator(".messageMore")
+        panel=page.locator("#choicePanel")
+        await page.locator("#text").fill("另一条草稿")
+        await row.locator(".bubble").dispatch_event("pointerdown",dict(pointerType="touch",isPrimary=True,pointerId=1,clientX=180,clientY=300))
+        await expect(panel.locator(".actionRow")).to_have_text(["复制","选择文本","朗读","分享"])
+        await capture(page,"message-actions")
+        async def choose(label):
+            await panel.get_by_text(label,exact=True).click()
+        await choose("选择文本")
+        field=page.locator(".messageEdit")
+        await expect(field).to_have_value(text)
+        viewport=page.viewport_size
+        await page.set_viewport_size({"width":568,"height":230})
+        await field.fill("只编辑这份副本"*24)
+        await field.evaluate("e=>e.setSelectionRange(1,3)")
+        copy=page.get_by_text("复制所选",exact=True)
+        await expect(copy).to_be_in_viewport(ratio=1)
+        await copy.click()
+        await page.set_viewport_size(viewport)
+        assert await page.evaluate("navigator.clipboard.readText()")=="编辑"
+        await trigger.click()
+        await choose("选择文本")
+        await expect(field).to_have_value(text)
+        await capture(page,"message-selection")
+        await page.locator("#close").click()
+        await trigger.click()
+        await choose("朗读")
+        request=self.steps[-1]
+        assert request==dict(action="readMessage",token=request["token"],text=text)
+        await page.locator(".readStop").click()
+        assert self.steps[-1]==dict(action="stopReading",token=request["token"])
+        for label,kind in [("文本","text"),("图片","image"),("PDF","pdf")]:
+            await trigger.click()
+            await choose("分享")
+            await expect(page.locator(".sharePreview")).to_have_text(text)
+            await page.locator(".shareChoices").get_by_text(label).click()
+            await expect(page.locator("#modal")).to_be_hidden()
+            assert self.steps[-1]==dict(action="shareMessage",format=kind,text=text)
+        # A long Unicode reply can still leave the phone as a single PDF,
+        # without placing the reply or adjacent messages in an intent extra.
+        long_text="单条消息"*9000
+        await page.evaluate("""text=>{
+          const host=document.createElement("div");host.id="longReply";
+          const body=document.createElement("div"),bar=document.createElement("div");
+          host.append(body,bar);document.body.prepend(host);
+          messageActions.bind(body,bar,text,false);
+          bar.querySelector(".messageMore").click();
+        }""",long_text)
+        await choose("分享")
+        await expect(page.locator(".shareChoices button")).to_have_text(["分享 PDF"])
+        await page.get_by_text("分享 PDF",exact=True).click()
+        await expect(page.locator("#modal")).to_be_hidden()
+        assert self.steps[-1]==dict(action="shareMessage",format="pdf",text=long_text)
+        await page.locator("#longReply").evaluate("node=>node.remove()")
+        await expect(page.locator("#text")).to_have_value("另一条草稿")
+        await page.locator("#text").fill("")
 
     async def tools(self,capture):
         page = self.page
@@ -231,6 +394,13 @@ class Device:
         await page.get_by_label("复制输出",exact=True).click()
         await expect(page.get_by_label("复制输出",exact=True)).to_be_enabled()
         assert await page.evaluate("navigator.clipboard.readText()")=="# Guide\nPlease review the changes.\n<img src=x>"
+        # A real long output must scroll without taking the drag handle and
+        # the only visible close action with it. Check before Playwright clicks.
+        await page.locator(".callBox .part pre").last.evaluate("el=>el.textContent+='\\nline'.repeat(120)")
+        title=await page.locator("#dialogTitle").bounding_box()
+        await page.locator(".callMeta").scroll_into_view_if_needed()
+        await expect(page.locator("#modal #close")).to_be_in_viewport(ratio=1)
+        assert (await page.locator("#dialogTitle").bounding_box())["y"]==title["y"]
         await page.locator("#close").click()
         await buttons.nth(1).click()
         await expect(page.locator("#dialogTitle")).to_have_text("网页搜索")

@@ -1,0 +1,115 @@
+//! Guide: docs/components/clients.md
+package app.agentbridge;
+
+import android.content.ContentProvider;
+import android.content.ContentValues;
+import android.content.Context;
+import android.database.Cursor;
+import android.database.MatrixCursor;
+import android.graphics.*;
+import android.graphics.pdf.PdfDocument;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.ParcelFileDescriptor;
+import android.provider.OpenableColumns;
+import android.text.StaticLayout;
+import android.text.TextPaint;
+import java.io.*;
+import java.util.UUID;
+
+/** Only short-lived, read-only exports. No caller-supplied file paths or names. */
+public final class MessageProvider extends ContentProvider {
+    private static final long LIFETIME=60*60*1000L;
+    private static File folder(Context c){return new File(c.getCacheDir(),"shared-messages");}
+    private static Uri uri(Context c,String name){
+        return new Uri.Builder().scheme("content").authority(c.getPackageName()+".messages").appendPath(name).build();
+    }
+    private static boolean expired(File file){return System.currentTimeMillis()-file.lastModified()>=LIFETIME;}
+    private static void clean(Context context){
+        File[] files=folder(context).listFiles();
+        if(files!=null)for(File f:files)if(expired(f))f.delete();
+    }
+    static Uri export(Context context,String text,boolean pdf)throws IOException{
+        File dir=folder(context);
+        if(!dir.isDirectory()&&!dir.mkdir())throw new IOException();
+        clean(context);
+        File file=new File(dir,UUID.randomUUID()+(pdf?".pdf":".png"));
+        try(OutputStream out=new BufferedOutputStream(new FileOutputStream(file))){
+            if(pdf)drawPdf(out,text);else drawImage(out,text);
+        }catch(IOException|RuntimeException|OutOfMemoryError e){
+            file.delete();throw e;
+        }
+        new Handler(Looper.getMainLooper()).postDelayed(file::delete,LIFETIME);
+        return uri(context,file.getName());
+    }
+    private static StaticLayout layout(String text,int width,int size){
+        TextPaint pen=new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        pen.setColor(0xff202124);pen.setTextSize(size);
+        return StaticLayout.Builder.obtain(text,0,text.length(),pen,width)
+            .setLineSpacing(0,1.25f).setIncludePad(true).build();
+    }
+    private static void drawImage(OutputStream out,String text)throws IOException{
+        StaticLayout body=layout(text,984,30);
+        if(body.getHeight()>7800)throw new IllegalArgumentException("IMAGE_TOO_LONG");
+        Bitmap image=Bitmap.createBitmap(1080,body.getHeight()+96,Bitmap.Config.ARGB_8888);
+        try{
+            Canvas canvas=new Canvas(image);
+            canvas.drawColor(Color.WHITE);canvas.translate(48,48);body.draw(canvas);
+            if(!image.compress(Bitmap.CompressFormat.PNG,100,out))throw new IOException();
+        }finally{image.recycle();}
+    }
+    private static void drawPdf(OutputStream out,String text)throws IOException{
+        StaticLayout body=layout(text,523,14);
+        PdfDocument doc=new PdfDocument();
+        try{
+            int number=0,line=0;
+            while(line<body.getLineCount()){
+                if(number>=250)throw new IllegalArgumentException("DOCUMENT_TOO_LONG");
+                int top=body.getLineTop(line),next=line+1;
+                while(next<body.getLineCount()&&body.getLineBottom(next)-top<=770)next++;
+                PdfDocument.Page page=doc.startPage(new PdfDocument.PageInfo.Builder(595,842,++number).create());
+                try{
+                    Canvas canvas=page.getCanvas();
+                    canvas.translate(36,36-top);
+                    canvas.clipRect(0,top,523,body.getLineBottom(next-1));
+                    body.draw(canvas);
+                }finally{doc.finishPage(page);}
+                line=next;
+            }
+            doc.writeTo(out);
+        }finally{doc.close();}
+    }
+
+    @Override public boolean onCreate(){return true;}
+    private File resolve(Uri u){
+        String name=u.getLastPathSegment();
+        if(name==null||!name.matches("[0-9a-f-]{36}\\.(png|pdf)")||!uri(getContext(),name).equals(u))
+            throw new SecurityException();
+        File file=new File(folder(getContext()),name);
+        if(!file.isFile()||expired(file))throw new SecurityException();
+        return file;
+    }
+    @Override public String getType(Uri u){
+        return resolve(u).getName().endsWith(".pdf")?"application/pdf":"image/png";
+    }
+    @Override public ParcelFileDescriptor openFile(Uri u,String mode)throws FileNotFoundException{
+        if(!"r".equals(mode))throw new FileNotFoundException();
+        return ParcelFileDescriptor.open(resolve(u),ParcelFileDescriptor.MODE_READ_ONLY);
+    }
+    @Override public Cursor query(Uri u,String[] projection,String selection,String[] args,String order){
+        File file=resolve(u);
+        String[] names=projection!=null?projection:new String[]{OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE};
+        MatrixCursor result=new MatrixCursor(names);
+        MatrixCursor.RowBuilder row=result.newRow();
+        for(String column:names){
+            if(OpenableColumns.DISPLAY_NAME.equals(column))row.add(file.getName().endsWith(".pdf")?"Message.pdf":"Message.png");
+            else if(OpenableColumns.SIZE.equals(column))row.add(file.length());
+            else row.add(null);
+        }
+        return result;
+    }
+    @Override public Uri insert(Uri u,ContentValues v){throw new UnsupportedOperationException();}
+    @Override public int update(Uri u,ContentValues v,String s,String[] a){throw new UnsupportedOperationException();}
+    @Override public int delete(Uri u,String s,String[] a){throw new UnsupportedOperationException();}
+}

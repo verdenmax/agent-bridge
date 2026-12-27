@@ -26,6 +26,164 @@ async def check_surface(page, selector, *, dark=False):
     }""",dark), (selector,dark)
 
 
+async def check_live_pages(pc,append):
+    """Keep reading in place both before and after crossing a page boundary."""
+    reading=pc.get_by_text("History line 165",exact=True)
+    async def read_during_append(text):
+        await reading.evaluate("line=>line.scrollIntoView({block:'center'})")
+        y=(await reading.bounding_box())["y"]
+        await append(text)
+        assert abs((await reading.bounding_box())["y"]-y)<2
+
+    scroll,earlier=pc.locator("#scroll"),pc.locator("#earlier")
+    await expect(pc.locator("#previous .msg")).to_have_count(0)
+    await read_during_append("History line 216")
+
+    # The live window advances both during the failed request and before retry.
+    requested,release=asyncio.Event(),asyncio.Event()
+    async def drop_page(route):
+        body=route.request.post_data_json
+        if body["op"]=="transcript" and body.get("before") is not None and not requested.is_set():
+            requested.set()
+            await release.wait()
+            return await route.abort()
+        await route.continue_()
+    await pc.route("**/rpc",drop_page)
+    try:
+        await scroll.evaluate("s=>s.scrollTop=40")
+        await asyncio.wait_for(requested.wait(),5)
+        await append("History line 217")
+    finally:
+        release.set()
+    await expect(earlier).to_contain_text("重试")
+    await pc.unroute("**/rpc",drop_page)
+    await append("History line 218")
+    await earlier.click()
+    await pc.wait_for_function("()=>document.getElementById('scroll').scrollTop>1000")
+    await scroll.evaluate("s=>s.scrollTop=0")
+    await expect(earlier).to_be_hidden()
+    assert await scroll.locator(".bubble").all_text_contents()==[f"History line {i}" for i in range(219)]
+
+    await read_during_append("Desktop live update")
+    await pc.locator("#latest").click()
+    for width,height in [(568,320),(1250,820)]:
+        await pc.set_viewport_size({"width":width,"height":height})
+        await expect(pc.locator("#messages .bubble").last).to_be_in_viewport()
+
+
+async def check_default_save(pc):
+    # The host commits, the owner closes the editor, then delivery fails.
+    saved,release=asyncio.Event(),asyncio.Event()
+    async def lose_ack(route):
+        if route.request.post_data_json["op"]!="configure":return await route.continue_()
+        response=await route.fetch()
+        assert (await response.json())["ok"]
+        saved.set()
+        await release.wait()
+        await route.abort()
+    await pc.route("**/rpc",lose_ack)
+    try:
+        await pc.locator("#settings").click()
+        await pc.locator("#defaults").click()
+        await pc.locator("#harness").select_option("claude")
+        await pc.locator("#startTask").click()
+        await asyncio.wait_for(saved.wait(),5)
+        await pc.locator("#close").click()
+        await pc.locator("#new").click()
+        await pc.locator("#prompt").fill("保留草稿")
+        await expect(pc.locator("#startTask")).to_have_count(0)
+    finally:
+        release.set()
+    await expect(pc.locator("#harness")).to_have_value("claude")
+    await expect(pc.locator("#prompt")).to_have_value("保留草稿")
+    await pc.unroute("**/rpc",lose_ack)
+    await pc.locator("#close").click()
+    await pc.locator("#settings").click()
+    await pc.locator("#defaults").click()
+    await pc.locator("#harness").select_option("codex")
+    await pc.locator("#startTask").click()
+    await expect(pc.locator("#modal")).to_be_hidden()
+
+
+async def check_composer(page):
+    """Run the shared menu, question cards and composer in both browser contexts."""
+    assert await page.evaluate(Path(__file__).with_name("menu_contract.js").read_text(encoding="utf-8"))
+    await page.evaluate("""()=>{
+      const saved=[current,snapshot,$("text").value,catalog];
+      try{
+        current={...current,session:"card",engine:"codex",state:"active",actions:["steer","interrupt"]};
+        catalog={...catalog,write:true};
+        const event={kind:"text",role:"assistant",text:"Choose",followup:{id:"test-live",questions:[
+          {question:"Choose",options:[{label:"First"},{label:"Second"},{label:"Third"}]}]}};
+        snapshot={events:[event],active_turn:"turn"};draw(snapshot);controls();
+        const box=$("decisions");
+        const choose=box.querySelectorAll(".choice")[1];
+        if(!choose?.getBoundingClientRect().width||$("messages").textContent.includes("Choose"))
+          throw Error("invisible or duplicated choice");
+        $("text").value="original";choose.click();
+        draw({...snapshot,pending:[{kind:"approval",request:"check-1",title:"Read file"}]});
+        if($("messages").querySelector(".replyCard input")?.value!=="Second")throw Error("answer lost during approval");
+        draw({...snapshot,events:[event,{kind:"text",role:"assistant",text:"more"}]});
+        if(box.querySelector("input").value!=="Second")throw Error("lost draft");
+        box.querySelector(".primary").click();
+        if(!box.hidden||!$("text").value.startsWith("original")||!$("text").value.endsWith("Second"))
+          throw Error("wrong reply channel");
+        current.state="history";snapshot.active_turn=null;draw(snapshot);
+        if($("messages").querySelector(".replyCard input")?.value!=="Second")throw Error("lost deferred reply");
+        if($("messages").querySelectorAll(".replyCard .choice").length!==3||!box.hidden)throw Error("history choices");
+        draw({events:[{kind:"text",role:"assistant",text:"Choose - First - Second"}]});
+        if($("messages").querySelector(".replyCard")||!box.hidden)throw Error("forged controls");
+      }finally{
+        [current,snapshot,$("text").value,catalog]=saved;
+        deferredQuestions.clear();resetPages();draw(snapshot);resize();
+      }
+    }""")
+    # Exercise the same capability transition as an externally steered Codex turn.
+    positions=await page.evaluate("""()=>{
+      const original=[current,snapshot,liveSettings,$("text").value,$("model").value,$("reviewer").value];
+      const pending=new Option("Next","next-model");
+      const prior=attempts.get(current.session);
+      const sample=()=>{
+        controls();
+        const b=$("modelPicker"),r=b.getBoundingClientRect();
+        return [r.x,r.y,r.width,b.textContent,b.hidden,$("policy").title,$("stop").hidden,$("send").hidden];
+      };
+      current={...current,state:"idle",actions:["history","send","reviewer","upload","send_with_model"]};
+      liveSettings={model:"gpt-5.5",effort:"high",reviewer:"user",approval_policy:"never"};
+      snapshot={...snapshot,active_turn:null};
+      $("text").value="";
+      const idle=sample();
+      // A different device starts a turn before we send our overrides.
+      $("model").add(pending);$("model").value=pending.value;$("reviewer").value="auto_review";
+      snapshot.active_turn="append";
+      current={...current,managed:true,state:"active",can_fork:false,
+        actions:["history","models","steer","interrupt","reviewer","upload","rename","fork"]};
+      const busy=sample();
+      commandMenu("rename");
+      const title=$("dialogBody").querySelector(".rename");
+      title.value="题".repeat(167);title.dispatchEvent(new Event("input"));
+      if(title.maxLength===500||!$("dialogError").textContent.includes("500 字节"))throw Error("name truncated");
+      title.value="题".repeat(166)+"AB";title.dispatchEvent(new Event("input"));
+      if($("dialogError").textContent)throw Error("valid name rejected");
+      dismiss();
+      // A local command during an active turn must not steer or upload.
+      $("text").value="/status";resize();$("send").click();
+      if(!$("modal").open||$("dialogTitle").textContent!=="会话详情"||$("text").value)throw Error("local command escaped");
+      dismiss();
+      $("text").value="继续";
+      attempts.set(current.session,{message:"正在提交…"});
+      liveOptions({parts:[]});
+      const typing=sample();
+      pending.remove();
+      if(prior)attempts.set(current.session,prior);else attempts.delete(current.session);
+      [current,snapshot,liveSettings,$("text").value,$("model").value,$("reviewer").value]=original;
+      controls();return [idle,busy,typing];
+    }""")
+    idle,busy,typing=positions
+    assert idle[:6]==busy[:6]==typing[:6] and not idle[4] and idle[2]>0,positions
+    assert busy[6:]==[False,True] and typing[6:]==[False,False],positions
+
+
 async def screens(b, link):
     errors = []
     phone = Phone()
@@ -72,6 +230,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
 """)
         usage.chmod(0o700)
         parent="00000000-0000-4000-8000-000000000000"
+        (b.project/"worker.md").write_text("source line")
         (folder/"worker.jsonl").write_text("\n".join(map(json.dumps,[
             {"type":"session_meta","payload":{"id":"00000000-0000-4000-8000-000000000002","cwd":str(b.project),"thread_source":"subagent","agent_path":"/root/test_runner","parent_thread_id":parent,"forked_from_id":parent}},
             {"type":"session_meta","payload":{"id":parent,"cwd":str(b.project)}},
@@ -79,11 +238,17 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             {"type":"response_item","payload":{"type":"function_call_output","call_id":"one","output":"child first"}},
             {"type":"response_item","payload":{"type":"function_call","call_id":"two","name":"read","arguments":"second"}},
             {"type":"response_item","payload":{"type":"function_call_output","call_id":"two","output":"child second"}},
-            {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"text":"Verified by worker"}]}}
+            {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"text":"Verified by worker [结果](worker.md#L1)"}]}}
         ]))+"\n")
         # Desktop stays light even if the OS requests dark surfaces.
         await pc.emulate_media(color_scheme="dark")
+        # Pasting the complete link in the same tab is a fragment change.
+        await pc.goto(link.split("#")[0])
+        await expect(pc.locator("#welcomeText")).to_contain_text("重新打开")
+        await expect(pc.locator("#shell")).to_be_hidden()
         await pc.goto(link)
+        await expect(pc.locator("#pair")).to_be_enabled()
+        assert await pc.evaluate("!location.hash")
         await pc.evaluate("""() => {
             const root=document.createElement('div');
             renderResponse(root, '## Check\\n- **Done**\\n|A|B|\\n|---|---|\\n|one|two|\\n<img src=x>');
@@ -93,69 +258,6 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # No live terminal, no implicit grant, no create on preview or typing.
         links=pc.locator("#recent .log")
         await expect(links).to_have_count(2)
-        await expect(pc.locator("#pair")).to_be_enabled()
-        async def check_composer(page):
-            assert await page.evaluate(Path(__file__).with_name("menu_contract.js").read_text(encoding="utf-8"))
-            await page.evaluate("""()=>{
-              const saved=[current,snapshot,$("text").value,catalog];
-              try{
-                current={...current,session:"card",engine:"codex",state:"active",actions:["steer","interrupt"]};
-                catalog={...catalog,write:true};
-                const event={kind:"text",role:"assistant",text:"Choose",followup:{id:"test-live",questions:[
-                  {question:"Choose",options:[{label:"First"},{label:"Second"},{label:"Third"}]}]}};
-                snapshot={events:[event],active_turn:"turn"};draw(snapshot);controls();
-                const box=$("decisions");
-                const choose=box.querySelectorAll(".choice")[1];
-                if(!choose?.getBoundingClientRect().width||$("messages").textContent.includes("Choose"))
-                  throw Error("invisible or duplicated choice");
-                $("text").value="original";choose.click();
-                draw({...snapshot,events:[event,{kind:"text",role:"assistant",text:"more"}]});
-                if(box.querySelector("input").value!=="Second")throw Error("lost draft");
-                box.querySelector(".primary").click();
-                if(!box.hidden||!$("text").value.startsWith("original")||!$("text").value.endsWith("Second"))
-                  throw Error("wrong reply channel");
-                current.state="history";snapshot.active_turn=null;draw(snapshot);
-                if($("messages").querySelectorAll(".replyCard .choice").length!==3||!box.hidden)throw Error("history choices");
-                draw({events:[{kind:"text",role:"assistant",text:"Choose - First - Second"}]});
-                if($("messages").querySelector(".replyCard")||!box.hidden)throw Error("forged controls");
-              }finally{
-                [current,snapshot,$("text").value,catalog]=saved;
-                deferredQuestions.clear();resetPages();draw(snapshot);resize();
-              }
-            }""")
-            # Exercise the same capability transition as an externally steered Codex turn.
-            positions=await page.evaluate("""()=>{
-              const original=[current,snapshot,liveSettings,$("text").value,$("model").value,$("reviewer").value];
-              const pending=new Option("Next","next-model");
-              const prior=attempts.get(current.session);
-              const sample=()=>{
-                controls();
-                const b=$("modelPicker"),r=b.getBoundingClientRect();
-                return [r.x,r.y,r.width,b.textContent,b.hidden,$("policy").title,$("stop").hidden,$("send").hidden];
-              };
-              current={...current,state:"idle",actions:["history","send","reviewer","upload","send_with_model"]};
-              liveSettings={model:"gpt-5.5",effort:"high",reviewer:"user",approval_policy:"never"};
-              snapshot={...snapshot,active_turn:null};
-              $("text").value="";
-              const idle=sample();
-              // A different device starts a turn before we send our overrides.
-              $("model").add(pending);$("model").value=pending.value;$("reviewer").value="auto_review";
-              snapshot.active_turn="append";
-              current={...current,managed:true,state:"active",can_fork:false,
-                actions:["history","models","steer","interrupt","reviewer","upload","rename","fork"]};
-              const busy=sample();
-              $("text").value="继续";
-              attempts.set(current.session,{message:"正在提交…"});
-              liveOptions({parts:[]});
-              const typing=sample();
-              pending.remove();
-              if(prior)attempts.set(current.session,prior);else attempts.delete(current.session);
-              [current,snapshot,liveSettings,$("text").value,$("model").value,$("reviewer").value]=original;
-              controls();return [idle,busy,typing];
-            }""")
-            idle,busy,typing=positions
-            assert idle[:6]==busy[:6]==typing[:6] and not idle[4] and idle[2]>0,positions
-            assert busy[6:]==[False,True] and typing[6:]==[False,False],positions
         await capture(pc,"empty-session")
         bar=pc.locator("#splitter")
         x=int(await bar.get_attribute("aria-valuenow"))
@@ -176,8 +278,31 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(confirm).to_be_disabled()
         await pc.locator("#workspace").check()
         await pc.locator("#pairScope").select_option("*")
-        await confirm.click()
-        await pc.get_by_text("完成",exact=True).click()
+        # Closing a pending confirmation and starting a second pairing must
+        # isolate the tickets, even when the first grant already succeeded.
+        granted,release=asyncio.Event(),asyncio.Event()
+        async def late_confirmation(route):
+            if route.request.post_data_json["op"]!="pair_confirm":return await route.continue_()
+            reply=await route.fetch()
+            granted.set()
+            await release.wait()
+            await route.fulfill(response=reply)
+        await pc.route("**/rpc",late_confirmation)
+        try:
+            async with pc.expect_response(lambda r:r.request.method=="POST" and r.request.post_data_json["op"]=="pair_confirm") as response:
+                await confirm.click()
+                await asyncio.wait_for(granted.wait(),5)
+                await expect(pc.locator("#workspace")).to_be_disabled()
+                await pc.locator("#close").click()
+                await pc.locator("#pair").click()
+                await expect(pc.locator("canvas")).to_be_visible()
+                release.set()
+            assert (await (await response.value).json())["ok"]
+            await expect(pc.locator("canvas")).to_be_visible()
+        finally:
+            release.set()
+            await pc.unroute("**/rpc",late_confirmation)
+        await pc.locator("#close").click()
         assert (await phone.call("pair_poll",token=token))["approved"]
         readonly = (await phone.call("library"))["items"]
         assert len(readonly)==2 and not any(row["can_fork"] for row in readonly)
@@ -185,12 +310,45 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await phone.call("create",id="deny",error="DENIED")
         await pc.locator("#settings").click()
         await pc.locator("#devices").click()
+        await pc.get_by_text("权限",exact=True).click()
+        await expect(pc.locator("#scopeDecide")).to_be_disabled()
+        save_scope=pc.get_by_text("保存权限",exact=True)
+        await expect(save_scope).to_be_disabled()
+        await pc.locator("#fileGrant").check()
+        await expect(save_scope).to_be_enabled()
+        await pc.locator("#fileGrant").uncheck()
+        await expect(save_scope).to_be_disabled()
+        # Another owner window replaced the grant while this editor was open.
+        await pc.evaluate("""async()=>{
+          const [r]=await rpc("devices");
+          await rpc("scope",{peer:r.peer,workspace:r.workspace,if_revision:r.revision});
+        }""")
+        await pc.locator("#fileGrant").check()
+        await save_scope.click()
+        await expect(pc.locator("#dialogError")).to_contain_text("设备权限已更改")
+        await pc.get_by_text("权限",exact=True).click()
+        await expect(pc.locator("#fileGrant")).not_to_be_checked()
+        await pc.locator("#dialogBack").click()
+        await expect(pc.locator("#dialogTitle")).to_have_text("已配对设备")
         await pc.get_by_text("撤销",exact=True).click()
+        await pc.get_by_text("取消",exact=True).click()
+        await pc.get_by_text("撤销",exact=True).click()
+        await pc.get_by_text("确认撤销",exact=True).click()
         await expect(pc.locator("#dialogBody")).to_contain_text("暂无已授权")
         await pc.locator("#close").click()
         await pc.locator("#sideOrder").select_option("title")
         await expect(links.first).to_contain_text("Start 0")
+        # First-page failures should offer the same recovery as a later page.
+        interrupted={"transcript","tool_detail","file_chunk"}
+        async def lose_first_read(route):
+            op=route.request.post_data_json["op"]
+            if op in interrupted:
+                interrupted.remove(op)
+                return await route.abort()
+            await route.continue_()
+        await pc.route("**/rpc",lose_first_read)
         await links.first.click()
+        await pc.locator("#messages").get_by_role("button",name=re.compile("重试")).click()
         await expect(pc.locator("#text")).to_be_enabled()
         await pc.locator("#text").fill("继续原会话")
         assert not await b.call("list")
@@ -230,15 +388,29 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await reader.locator(".steps>summary").click()
         await reader.locator(".record>summary").first.click()
         await reader.get_by_text("查看工具记录",exact=True).first.click()
+        await pc.locator("#modal").get_by_role("button",name="重试").click()
         await expect(pc.locator("#modal .source")).to_contain_text("child-only")
+        await expect(pc.locator("#dialogError")).to_be_empty()
         await pc.keyboard.press("Escape")
         await expect(reader).to_be_visible()
         await capture(pc,"child-agent")
+        await reader.locator(".fileLink").click()
+        await pc.locator("#fileViewer").get_by_role("button",name="重试").click()
+        await pc.unroute("**/rpc",lose_first_read)
+        await pc.locator("#fileViewer").get_by_text("引用路径",exact=True).click()
+        await expect(reader).to_be_hidden()
+        await expect(pc.locator("#text")).to_have_value("继续原会话 @worker.md ")
+        await pc.locator("#text").fill("继续原会话")
+        await pc.get_by_text("test_runner",exact=True).click()
         await pc.locator("#agentClose").click()
         await expect(reader).to_be_hidden()
         await pc.get_by_text("test_runner",exact=True).click()
+        await pc.set_viewport_size({"width":960,"height":540})
         await pc.keyboard.press("Escape")
         await expect(reader).to_be_hidden()
+        await expect(pc.locator("#agents .agentRow")).to_be_focused()
+        await expect(pc.locator("#agents .agentRow")).to_be_in_viewport(ratio=1)
+        await pc.set_viewport_size({"width":1250,"height":820})
         await expect(pc.locator("#text")).to_have_value("继续原会话")
         await pc.locator("#commands").click()
         await expect(pc.locator("#choicePanel")).to_contain_text("新建分支")
@@ -255,6 +427,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(links).to_have_count(2)
         await check_composer(pc)
         await capture(pc,"history-draft")
+        # A compact transition must leave real hit targets, not just visible styles.
+        for width,height in [(900,341),(900,240),(1250,820)]:
+            await pc.set_viewport_size({"width":width,"height":height})
+            await expect(pc.locator("aside")).to_be_visible(visible=height>340)
+            for selector in ("#attach","#policy","#modelPicker","#send"):
+                await expect(pc.locator(selector)).to_be_in_viewport(ratio=1)
+        await expect(pc.locator("#text")).to_have_value("继续原会话")
         lockfile=b.project/".codex"/"thread-writer-locks"/(parent+".lock")
         lockfile.parent.mkdir(exist_ok=True)
         async def occupied(page,label):
@@ -301,9 +480,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 await resume.wait()
                 await route.fetch()
                 return await route.abort()
-            if req["op"]=="status": queried.append(req["id"])
+            if req["op"]=="status":
+                queried.append(req["id"])
+                if sent:return await route.fulfill(json={"ok":True,"data":{"state":"accepted"}})
             if req["op"]=="send":
                 sent.append(req)
+                if len(sent)==1:return await route.abort()
                 await route.fulfill(json={"ok":True,"data":{"state":"rejected","detail":"BUSY"}})
             else: await route.continue_()
         await pc.route("**/rpc",observe_send)
@@ -319,12 +501,33 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#text")).to_have_value("继续原会话")
         await expect(pc.locator("#receipt")).to_contain_text("消息尚未发送")
         assert queried==bind and not sent
+        # Lose the send response too. An unrelated draft must start clean
+        # even before the user reconciles the earlier operation.
+        await pc.locator("#policy").click()
+        await pc.locator("#choicePanel .fullAccess").click()
+        await pc.get_by_text("下一轮使用",exact=True).click()
+        await pc.locator("#attach").click()
+        async with pc.expect_file_chooser() as choose:
+            await pc.get_by_text("添加图片或文件",exact=True).click()
+        await (await choose.value).set_files({"name":"one.txt","mimeType":"text/plain","buffer":b"once"})
+        await expect(pc.locator("#attachments .chip")).to_have_count(1)
+        await pc.locator("#text").fill("只用一次")
+        await pc.locator("#send").click()
+        await expect(pc.locator("#receipt")).to_contain_text("查询状态")
+        await expect(pc.locator("#attachments .chip")).to_have_count(0)
+        await pc.locator("#text").fill("继续原会话")
         await pc.locator("#send").click()
         await expect(pc.locator("#receipt")).to_contain_text("当前会话正在处理")
+        await pc.locator("#receipt").get_by_text("查询状态").click()
+        await pc.locator("#dialogBody").get_by_text("查询状态").click()
+        await expect(pc.locator("#dialogBody")).to_contain_text("引擎已接收")
+        await pc.locator("#close").click()
         await pc.unroute("**/rpc",observe_send)
         resumed,=await b.call("list")
-        assert not {"reviewer","model","effort"}.intersection(sent[0]),sent
-        assert len(sent)==1 and sent[0]["session"]==resumed["session"] and sent[0]["text"]=="继续原会话"
+        first,second=sent
+        assert first["permission"]=="full_access" and first["attachments"] and queried[-1]==first["id"]
+        assert not {"reviewer","permission","model","effort","attachments"}.intersection(second),sent
+        assert second["session"]==resumed["session"] and second["text"]=="继续原会话"
         await expect(pc.locator("#text")).to_have_value("继续原会话")
         async def disconnect(select_binding):
             await expect(pc.locator("#roster .entry")).to_contain_text("Bridge")
@@ -381,6 +584,17 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # Same catalog contract as a Windows machine. Missing tools should never
         # discard the prompt or prevent selecting another installed harness.
         await pc.evaluate("""()=>{
+          catalog.defaults={harness:"codex",model:"retired",effort:"high"};
+          catalogAt=performance.now();
+        }""")
+        await pc.locator("#new").click()
+        await expect(pc.locator("#dialogBody")).to_contain_text("retired")
+        await expect(pc.locator("#startTask")).to_be_disabled()
+        await pc.get_by_role("button",name="使用引擎默认值",exact=True).click()
+        await expect(pc.locator("#startTask")).to_be_enabled()
+        await pc.locator("#close").click()
+        await pc.evaluate("""()=>{
+          catalog.defaults={harness:"codex"};
           about.windows=true;
           catalog.installations={
             codex:{status:"incomplete",selected:null,sources:["desktop"]},
@@ -430,6 +644,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#close").click()
         await pc.unroute("**/rpc",engine_check)
         await pc.evaluate("delete about.windows; delete catalog.installations")
+        await check_default_save(pc)
         # A slow first discovery must not block editing. Reopening a warm form
         # must not rediscover the engines or lose defaults.
         requests=[]
@@ -492,6 +707,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         try:
             await pc.locator("#startTask").click()
             await expect(pc.locator("#modal .me .bubble")).to_have_text(prompt)
+            await expect(pc.locator("#harness")).to_be_disabled()
+            await expect(pc.locator("#taskProject")).to_be_disabled()
             created.set()
             await expect(pc.locator("#modal")).not_to_be_visible(timeout=12000)
             await expect(pc.locator("#outgoing .bubble")).to_have_text(prompt)
@@ -525,7 +742,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             release.set()
         await expect(pc.locator("#outgoing")).to_be_hidden()
         await expect(pc.locator("#text")).to_have_value(draft)
-        await pc.locator("#receipt").get_by_text("查看未发送的消息").click()
+        recover = pc.locator("#receipt").get_by_text("查看未发送的消息")
+        await recover.focus()
+        await pc.evaluate("controls()")
+        await expect(recover).to_be_focused()
+        await recover.click()
         await expect(pc.locator("#modal .bubble")).to_have_text(prompt)
         await pc.locator("#close").click()
         await pc.unroute("**/rpc",reject)
@@ -553,6 +774,14 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#messages .steps>summary").click()
         await pc.evaluate("""()=>{liveAssistant=false;draw({...demoView,active_turn:null,events:demoView.events.concat({role:"assistant",text:"已检查工作目录。"})})}""")
         await expect(pc.locator("#messages .steps[open] .record")).to_have_count(8)
+        # Appending a message must not disrupt copying text from an earlier reply.
+        assert await pc.evaluate("""()=>{
+          const selection=getSelection(),node=document.querySelector("#messages .bubble");
+          selection.selectAllChildren(node);
+          draw({...demoView,active_turn:null,events:demoView.events.concat(
+            {role:"assistant",text:"已检查工作目录。"},{role:"assistant",text:"继续检查。"})});
+          return selection.toString()==="已检查工作目录。" && node.isConnected;
+        }""")
         await expect(pc.locator("#messages .steps .compaction")).to_be_visible()
         await expect(pc.locator("#messages .note[open]")).to_have_count(0)
         await capture(pc,"tools-expanded")
@@ -577,7 +806,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         barcode=zxingcpp.read_barcode(Image.open(io.BytesIO(qr)))
         assert barcode
         device_ui = Device(app)
+        claims=approved=0
         async def native(raw):
+            nonlocal claims,approved
             v = json.loads(raw)
             action=v["action"]
             local = await device_ui.local(v)
@@ -596,7 +827,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             if action == "forget":
                 store.clear()
                 return {"ok":True}
-            return await asyncio.to_thread(phone.native,v)
+            result=await asyncio.to_thread(phone.native,v)
+            op=v.get("body",{}).get("op")
+            if op=="pair_claim": claims+=1
+            if op=="pair_poll" and result.get("ok") and result["data"]["approved"]:
+                approved+=1
+                if approved==1: return {"ok":False,"error":"OFFLINE"}
+            return result
 
         await app.expose_function("osTransport",native)
         await app.add_init_script("""window.BridgeNative={post:async(raw)=>{
@@ -610,6 +847,15 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await device_ui.updates(capture)
         await app.locator("#scan").click()
         await pc.locator(".digits").wait_for()
+        await app.get_by_text("取消配对",exact=True).click()
+        await expect(app.locator("#scan")).to_be_visible()
+        await expect(pc.locator("#dialogBody")).to_contain_text("手机已取消")
+        await expect(pc.locator(".digits")).to_have_count(0)
+        assert "target" not in store
+        await pc.get_by_text("重新生成",exact=True).click()
+        barcode=zxingcpp.read_barcode(Image.open(io.BytesIO(await pc.locator("canvas").screenshot())))
+        await app.locator("#scan").click()
+        await pc.locator(".digits").wait_for()
         await expect(app.locator("#digits")).to_have_text(await pc.locator(".digits").inner_text())
         await capture(pc,"desktop-confirm")
         await pc.locator("#write").check()
@@ -621,9 +867,30 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#decide").check()
         await expect(pc.locator("#duration")).to_have_value("3600")
         await pc.locator("#duration").select_option("persistent")
+        # Interrupt a read before the click and lose the committed grant's
+        # response after it. Neither situation should require another scan.
+        interrupted_check=asyncio.Event()
+        confirms=[]
+        async def pair_loss(route):
+            op=route.request.post_data_json["op"]
+            if op=="pair_check" and not interrupted_check.is_set():
+                interrupted_check.set()
+                return await route.abort()
+            if op=="pair_confirm":
+                response=await route.fetch()
+                confirms.append((await response.json())["ok"])
+                return await route.abort()
+            await route.continue_()
+        await pc.route("**/rpc",pair_loss)
+        await asyncio.wait_for(interrupted_check.wait(),6)
+        await expect(pc.locator("#dialogBody")).to_contain_text("重新查询")
+        await expect(pc.locator("#duration")).to_have_value("persistent")
         await pc.get_by_text("确认连接", exact=True).click()
         await pc.get_by_text("完成",exact=True).click()
+        await pc.unroute("**/rpc",pair_loss)
+        assert confirms==[True]
         await app.get_by_text("used a",exact=True).wait_for()
+        assert (claims,approved)==(2,2)
         assert '"token"' not in json.dumps(store["target"])
         # Reopen an older single-route installation before adding a second real host.
         store["target"]=store["target"]["entries"][0]["target"]
@@ -651,9 +918,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.get_by_text("开启后台审批提醒",exact=True).wait_for()
         await expect(app.get_by_text("切换为仅 P2P 直连",exact=True)).to_have_count(0)
         await app.get_by_text("开启后台审批提醒",exact=True).click()
-        await expect(app.locator("#modal")).not_to_be_visible()
+        await expect(app.get_by_text("停止后台提醒",exact=True)).to_be_visible()
         assert store.get("enabled")
-        await device_ui.keyboard(capture)
+        await app.locator("#close").click()
         await device_ui.speech(capture)
         await app.locator("#modelPicker").click()
         assert not await app.locator("#effortRange").count()
@@ -664,10 +931,34 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.get_by_text("used b",exact=True).wait_for()
         await pc.context.grant_permissions(["clipboard-write","clipboard-read"])
         await pc.bring_to_front()
+        # UTF-8 byte limit applies to the whole paste, including the selection.
+        text=pc.locator("#text")
+        await text.fill("原稿")
+        await pc.evaluate("navigator.clipboard.writeText('中'.repeat(11000))")
+        await text.press("Control+v")
+        await expect(pc.locator("#banner")).to_contain_text("32 KiB")
+        await expect(text).to_have_value("原稿")
+        await text.select_text()
+        await pc.evaluate("navigator.clipboard.writeText('x'.repeat(32765)+'尾')")
+        await text.press("Control+v")
+        await pc.wait_for_function("()=>document.getElementById('text').value.endsWith('尾')")
+        await text.fill("")
         for selector in (".msg.me",".msg:not(.me)"):
             row=pc.locator("#messages "+selector).last
             await row.locator(".copyAnswer").click()
             assert await pc.evaluate("navigator.clipboard.readText()")==await row.locator(".bubble").inner_text()
+        # Browsers without the async Clipboard API still support a user-initiated copy.
+        await pc.evaluate("""()=>{
+          Object.defineProperty(navigator,"clipboard",{value:null,configurable:true});
+          const node=document.createElement('div');
+          renderResponse(node,"```js\\nlet answer = 42;\\n```");
+          sessionModal("代码",node);
+        }""")
+        await pc.locator("#modal .snippet button").click()
+        await expect(pc.locator("#modal .snippet button")).to_have_text("已复制")
+        await pc.evaluate("delete navigator.clipboard")
+        assert await pc.evaluate("navigator.clipboard.readText()")=="let answer = 42;"
+        await pc.locator("#close").click()
         await capture(pc,"desktop")
         await capture(app,"phone")
         assert await app.locator("header").evaluate("h=>h.getBoundingClientRect().top>=12")
@@ -686,6 +977,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator("#attachments .chip")).to_have_count(2)
         assert await app.locator("#attachments").evaluate("tray=>tray.scrollWidth<=tray.clientWidth")
         await capture(app,"phone-draft-files")
+        await device_ui.keyboard(capture)
         await app.get_by_label("预览 笔记.txt").click()
         await expect(app.locator("#fileBody pre")).to_have_text("only-in-preview")
         await app.evaluate("""()=>{
@@ -698,20 +990,31 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#text").fill("预览附件")
         await app.locator("#send").click()
         for page,name in [(app,"phone"),(pc,"desktop")]:
-            links=page.locator("#messages .fileLink")
-            await expect(links).to_have_count(1)
+            file_links=page.locator("#messages .fileLink")
+            await expect(file_links).to_have_count(1)
             await expect(page.locator("#messages .me .fileCard")).to_have_count(2)
             await expect(page.locator("#messages .me .fileCard img")).to_have_count(1)
             await expect(page.locator("#messages")).not_to_contain_text("only-in-preview")
             await expect(page.locator("#outgoing")).not_to_be_visible()
             await capture(page,name+"-attachments")
-            await links.click()
+            await file_links.click()
+            await expect(file_links).to_be_enabled()
             await expect(page.locator("#fileViewer mark")).to_have_text("UI preview safe <script>demo</script>")
+            await page.keyboard.press("/")
+            await expect(page.locator("#modal")).to_be_hidden()
             await capture(page,name+"-file")
             await page.locator("#fileClose").click()
             await page.get_by_label("预览 test.png").click()
             await expect(page.locator(".fileCanvas img")).to_be_visible()
             await page.keyboard.press("Escape")
+        # Sharing a message must never include its uploaded files or the
+        # contents of the local preview. Reuse the existing OS boundary.
+        attached=app.locator("#messages .me").filter(has_text="预览附件").last
+        await attached.locator(".messageMore").click()
+        await app.locator("#choicePanel").get_by_text("分享",exact=True).click()
+        await app.get_by_text("分享文本",exact=True).click()
+        await expect(app.locator("#modal")).to_be_hidden()
+        assert device_ui.steps[-1]==dict(action="shareMessage",format="text",text="预览附件")
         async with pc.expect_download() as ticket:
             await pc.get_by_label("下载 笔记.txt").click()
         downloaded=await ticket.value
@@ -748,7 +1051,17 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.get_by_text("引用路径",exact=True).click()
         await expect(app.locator("#text")).to_have_value("@plan.md ")
         await app.locator("#text").fill("")
+        # The same project can be reopened under a different binding.
+        await app.locator("#attach").click()
+        await app.get_by_text("浏览项目文件",exact=True).click()
+        await app.get_by_text("plan.md",exact=True).click()
+        await expect(app.locator(".filePreview")).to_be_visible()
+        await app.evaluate("select(current)")
+        await expect(app.locator(".filePreview")).to_have_count(0)
+        await expect(app.locator("#modal")).to_be_hidden()
+        await expect(app.locator("#text")).to_be_enabled()
         await device_ui.tools(capture)
+        await device_ui.message_actions(capture)
         await app.locator("#messages .activity").first.click()
         await capture(app,"tool")
         await app.get_by_text("查看工具记录",exact=True).first.click()
@@ -759,17 +1072,33 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#send").click()
         await app.get_by_text("Read project",exact=True).wait_for()
         await capture(app,"decision")
+        await pc.set_viewport_size({"width":667,"height":375})
+        await expect(pc.locator("#decisions")).to_be_visible()
+        for selector in ("#scroll","#decisions","#text","#stop"):
+            await expect(pc.locator(selector)).to_be_in_viewport(ratio=1)
+        await pc.set_viewport_size({"width":1250,"height":820})
         # A lost desktop approval cannot be retried as a fresh command. The
         # still-pending request is answered once over the real phone transport.
         decisions=[]
+        resolving,release_reply=asyncio.Event(),asyncio.Event()
         async def offline_approval(route):
             req=route.request.post_data_json
             if req["op"] in ("resolve","status"): decisions.append((req["op"],req["id"]))
-            if req["op"]=="resolve": return await route.abort()
+            if req["op"]=="resolve":
+                resolving.set()
+                await release_reply.wait()
+                return await route.abort()
             await route.continue_()
         await pc.route("**/rpc",offline_approval)
         allow=pc.get_by_text("允许本次",exact=True)
         await allow.click()
+        await asyncio.wait_for(resolving.wait(),5)
+        try:
+            # Reopen the same task before the first request returns.
+            await pc.evaluate("select(current)")
+            await expect(allow).to_be_disabled()
+        finally:
+            release_reply.set()
         await pc.locator("#decisions").get_by_text("查询状态").click()
         await expect(pc.locator("#decisions")).to_contain_text("未查到该命令")
         await expect(allow).to_be_disabled()
@@ -777,6 +1106,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.unroute("**/rpc",offline_approval)
         await app.get_by_text("允许本次",exact=True).click()
         await pc.get_by_text("allowed once",exact=True).wait_for()
+        await expect(pc.locator("#decisions")).to_be_hidden()
+        await expect(pc.locator("#receipt")).to_contain_text("查询状态")
         await app.locator("#switcher").click()
         await app.locator("#dialogBody").get_by_text("新建任务",exact=True).click()
         await app.locator(".taskOptions summary").click()
@@ -968,6 +1299,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#settings").click()
         await pc.locator("#devices").click()
         await pc.get_by_text("撤销",exact=True).click()
+        await pc.get_by_text("确认撤销",exact=True).click()
         await app.locator("#scan").wait_for()
         assert not await app.locator("#messages").inner_text()
         await expect(app.locator("#dictation")).to_be_hidden()
@@ -1027,21 +1359,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#text")).to_be_focused()
         await expect(pc.locator("#send")).to_be_visible()
         await expect(pc.locator("#send")).to_be_disabled()
-        older=pc.locator("#previous .msg")
-        await expect(older).to_have_count(0)
-        await expect(pc.locator("#earlier")).to_be_attached()
-        await pc.locator("#scroll").evaluate("s=>s.scrollTop=40")
-        await expect(older).to_have_count(96)
-        assert await pc.locator("#scroll").evaluate("s=>s.scrollTop>1000")
-        await pc.locator("#scroll").evaluate("s=>s.scrollTop=0")
-        await expect(pc.locator("#earlier")).to_be_hidden()
-        await expect(pc.locator("#scroll .msg[aria-label='Codex']")).to_have_count(216)
-        assert await pc.locator("#scroll .bubble").all_text_contents()==[f"History line {i}" for i in range(216)]
-        await pc.locator("#latest").click()
-        with active_file.open("a") as f:
-            f.write(event("response_item",type="message",role="assistant",content=[{"text":"Desktop live update"}]))
-        await pc.evaluate("async()=>{await refreshDesktop()}")
-        await expect(pc.locator("#messages")).to_contain_text("Desktop live update")
+        async def push_line(text):
+            with active_file.open("a") as f:
+                f.write(event("response_item",type="message",role="assistant",content=[{"text":text}]))
+            await pc.evaluate("refreshDesktop()")
+            await expect(pc.locator("#messages .bubble").last).to_have_text(text)
+        await check_live_pages(pc,push_line)
         await expect(pc.locator("#send")).to_be_disabled()
         await expect(pc.locator("#stop")).to_be_hidden()
         await pane.evaluate("p=>p.scrollTop=0")
@@ -1087,6 +1410,107 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(pc.locator("#writerNotice")).to_be_hidden()
             branches=[r for r in await b.call("list") if r.get("title","").startswith("分支")]
             assert len(branches)==1 and "branch draft" not in str(await b.call("history",branches[0]["session"]))
+        # Searching invalidates the old cursor. Inserting a task between pages
+        # must not duplicate the boundary or omit the new task.
+        def task(i):
+            (folder/f"page-{i}.jsonl").write_text(
+                event("session_meta",id=f"20000000-0000-4000-8000-{i:012d}",cwd=str(b.project))+
+                event("event_msg",type="user_message",message=f"分页任务 {i:02d}"))
+        for i in range(1,63):task(i)
+        await b.call("create","--resume","log-missing","--id","page-first")
+        await pc.locator("#sideOrder").select_option("title")
+        search,more=pc.locator("#filter"),pc.locator("#recent .more")
+        await search.fill("分页任务")
+        await expect(links).to_have_count(60)
+        await search.fill("分页任务 62")
+        await expect(more).to_be_hidden()
+        await expect(links).to_have_count(1)
+        await expect(links).to_contain_text("分页任务 62")
+        await search.fill("分页任务")
+        await expect(links).to_have_count(60)
+        task(0)
+        await b.call("create","--resume","log-missing","--id","page-insert")
+        await more.press("Enter")
+        await expect(links.locator("b")).to_have_text([f"分页任务 {i:02d}" for i in range(63)])
+        next_row=links.filter(has_text="分页任务 61")
+        await expect(next_row).to_be_focused()
+        await expect(next_row).to_be_in_viewport()
+        await pc.evaluate("sidebar.redraw();renderList()")
+        await expect(next_row).to_be_focused()
+        await expect(next_row).to_be_in_viewport()
+        await links.last.click()
+        await expect(pc.locator("#sessionTitle")).to_have_text("分页任务 62")
+        # The write reaches the host. Only the acknowledgement is lost.
+        async def lose_pin(route):
+            if route.request.post_data_json["op"]!="pin":return await route.continue_()
+            await route.fetch()
+            await route.abort("connectionreset")
+        await pc.route("**/rpc",lose_pin)
+        await pc.locator("#commands").click()
+        await pc.keyboard.press("p")
+        await expect(pc.locator("#banner")).to_contain_text("核对")
+        await pc.unroute("**/rpc",lose_pin)
+        await pc.locator("#settings").click()
+        await pc.locator("#refresh").click()
+        await expect(pc.locator("#roster .pinMark")).to_have_count(1)
+        await expect(pc.locator("#banner")).to_be_hidden()
+        for label in ("取消置顶","置顶","取消置顶"):
+            await pc.locator("#commands").click()
+            await pc.locator("#choicePanel").get_by_text(label,exact=True).click()
+            await expect(pc.locator(".toast").last).to_contain_text(label)
+        await expect(links.last).to_have_class(re.compile("selected"))
+        await expect(links).to_have_count(63)
+        # Narrow and short windows share one drawer with accessible actions.
+        for width,height in [(900,240),(720,390)]:
+            await pc.set_viewport_size({"width":width,"height":height})
+            await expect(pc.locator("aside")).to_be_hidden()
+            if not await pc.locator("#modal").is_visible():
+                await pc.locator("#switcher").click()
+            await expect(pc.get_by_role("searchbox")).to_have_value("分页任务")
+            await expect(pc.locator("#historyOrder")).to_have_value("title")
+            await expect(pc.locator("#dialogBody .entry.selected")).to_be_in_viewport(ratio=1)
+            await expect(pc.get_by_role("searchbox")).to_be_in_viewport(ratio=1)
+            await expect(pc.locator("#modal").get_by_role("button",name="新建任务")).to_be_in_viewport(ratio=1)
+            await pc.keyboard.press("/")
+            await expect(pc.get_by_role("searchbox")).to_be_focused()
+            await pc.locator("#close").focus()
+            await expect(pc.locator("#modal #disconnect")).to_be_in_viewport(ratio=1)
+            await expect(pc.locator("#modal .quotaRing")).to_be_in_viewport(ratio=1)
+        await pc.locator("#projectFilter").select_option("/example/second")
+        await pc.locator("#dialogBody").get_by_text("新建任务",exact=True).click()
+        await expect(pc.locator("#taskProject")).to_have_value("/example/second")
+        await pc.locator("#close").click()
+        await pc.set_viewport_size({"width":1250,"height":820})
+        await expect(pc.locator("#sideProject")).to_have_value("/example/second")
+        # An uncertain create outlives the editor. Status identifies the new
+        # binding, but only the user may dispatch the first message.
+        await pc.locator("#sideProject").select_option(str(b.project))
+        await search.fill("")
+        created_ids,checked_ids,dispatched=[],[],[]
+        async def lose_create(route):
+            req=route.request.post_data_json
+            if req["op"]=="create":
+                reply=await (await route.fetch()).json()
+                created_ids.append((req["id"],reply["data"]["session"]))
+                return await route.abort()
+            if req["op"]=="status":checked_ids.append(req["id"])
+            if req["op"]=="send":dispatched.append(req["id"])
+            await route.continue_()
+        await pc.route("**/rpc",lose_create)
+        await pc.locator("#new").click()
+        await pc.locator("#prompt").fill("仅保留为新任务草稿")
+        await pc.locator("#startTask").click()
+        await expect(pc.locator("#dialogBody")).to_contain_text("查询状态")
+        await pc.locator("#close").click()
+        await pc.locator("#taskCheck").click()
+        await pc.locator("#dialogBody").get_by_text("查询状态").click()
+        await expect(pc.locator("#dialogBody")).to_contain_text("消息尚未发送")
+        await pc.locator("#close").click()
+        (identifier,session),=created_ids
+        await pc.locator(f'#roster [data-session="{session}"]').click()
+        await expect(pc.locator("#text")).to_have_value("仅保留为新任务草稿")
+        assert checked_ids==[identifier] and not dispatched
+        await pc.unroute("**/rpc",lose_create)
         assert not errors, errors
         print("PASS UI02 UI03 UI04 UI05 UI06 UI07 UI08 UI09 UI10 UI11 UI12 UI13 UI14 UI15 UI16 UI17 UI18 UI19 UI20 UI21 UI22 UI23 UI24 UI25")
         await browser.close()

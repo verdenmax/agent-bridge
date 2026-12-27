@@ -1,8 +1,30 @@
 import UIKit
 import WebKit
 import XCTest
+@testable import AgentBridge
 
 final class ConsoleTests: XCTestCase {
+    func testSingleMessageExport() throws {
+        let image=try MessageActions.image("一条消息")
+        XCTAssertEqual(image.size.width,1080)
+        let text=String(repeating:"一行内容\n",count:100)
+        let url=try MessageActions.pdf(text)
+        defer {try? FileManager.default.removeItem(at:url)}
+        let doc=try XCTUnwrap(CGPDFDocument(url as CFURL))
+        XCTAssertGreaterThan(doc.numberOfPages,1)
+        XCTAssertThrowsError(try MessageActions.image(String(repeating:text,count:4)))
+    }
+    @MainActor
+    func testPageLossOffersManualRecovery() throws {
+        let owner=Console()
+        let web=try XCTUnwrap(owner.view.subviews.compactMap { $0 as? WKWebView }.first)
+        owner.webViewWebContentProcessDidTerminate(web)
+        XCTAssertNil(web.superview)
+        let panel=try XCTUnwrap(owner.view.subviews.compactMap { $0 as? UIStackView }.first)
+        let retry=try XCTUnwrap(panel.arrangedSubviews.compactMap { $0 as? UIButton }.first)
+        XCTAssertEqual(retry.currentTitle,"重新打开")
+        XCTAssertTrue(retry.isEnabled)
+    }
     @MainActor
     func testSessionMenuAndNativeBridge() async throws {
         let window = try XCTUnwrap(UIApplication.shared.windows.first(where: { $0.isKeyWindow }))
