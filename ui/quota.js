@@ -24,6 +24,7 @@ const quota=(()=>{
     return next.promise;
   }
   function paint(data){
+    if(data?.status!=="ok")data=null;
     const limited=data?.windows?.filter(w=>Number.isFinite(w.remaining)).sort((a,b)=>a.remaining-b.remaining)[0];
     const value=limited?.remaining;
     const text=limited?limited.label+"剩余 "+percent(value):data?.unlimited?"不限量":

@@ -249,6 +249,13 @@ fn codex_view(data: &Value, now: i64) -> Value {
 
 fn claude_view(v: &Value, now: i64) -> Value {
     let mut r = Report::default();
+    let subscription = plan(&v["subscription_type"]);
+    // The SDK can retain utilization from a plan that is no longer available.
+    if v["rate_limits_available"] == false {
+        let mut view = r.view(subscription);
+        view["status"] = json!("no_plan");
+        return view;
+    }
     for (key, label) in [
         ("five_hour", "5 小时限额"),
         ("seven_day", "每周限额"),
@@ -269,11 +276,7 @@ fn claude_view(v: &Value, now: i64) -> Value {
             now,
         );
     }
-    let mut view = r.view(plan(&v["subscription_type"]));
-    if v["rate_limits_available"] == false {
-        view["status"] = json!("no_plan")
-    }
-    view
+    r.view(subscription)
 }
 
 fn agy_view(v: &Value, now: i64) -> Value {
@@ -308,4 +311,14 @@ fn agy_view(v: &Value, now: i64) -> Value {
         }
     }
     r.view(plan(&data["plan"]))
+}
+
+#[test]
+fn unavailable_plan_has_no_remaining_quota() {
+    let mut usage = json!({"rate_limits":{"five_hour":{"utilization":13}}});
+    assert_eq!(claude_view(&usage, 0)["windows"][0]["remaining"], 87.0);
+    usage["rate_limits_available"] = json!(false);
+    let view = claude_view(&usage, 0);
+    assert_eq!(view["status"], "no_plan");
+    assert_eq!(view["windows"], json!([]));
 }
