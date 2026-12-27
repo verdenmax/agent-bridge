@@ -341,10 +341,19 @@ function mountSidebar(){
     });
   }
 }
+function focusFilter(field,range){
+  field.focus({preventScroll:true});
+  if(range)field.setSelectionRange(...range);
+}
 compactWindow.addEventListener("change",()=>{
   if(mobile||$("shell").hidden)return;
+  const field=drawer?.panel?.search||sidebar?.search;
+  const range=field&&field===document.activeElement?[field.selectionStart,field.selectionEnd,field.selectionDirection]:null;
   if($("modal").classList.contains("navDrawer"))dismiss();
   mountSidebar();controls();
+  if(!range)return;
+  if(sidebar)focusFilter(sidebar.search,range);
+  else workspaceMenu(true,range);
 });
 function nearEnd(){
   const s=$("scroll");
@@ -2186,7 +2195,7 @@ async function recheckGrant(){
       "无法确认当前权限，请稍后从已配对的电脑重新连接。");
   }
 }
-async function workspaceMenu(focusSearch=false){
+async function workspaceMenu(focusSearch=false,range=null){
   const top=el("p","正在读取工作区…");
   modal(mobile?computers.title(true):"会话与历史",top);
   $("modal").classList.add("navDrawer");quota.sync();
@@ -2209,13 +2218,13 @@ async function workspaceMenu(focusSearch=false){
     panel.root.prepend(tools,top,count,list);
     if(projectFiles()&&!current)top.after(button("浏览项目文件","border wide",()=>browse()));
     body.replaceChildren(panel.root);
-    if(focusSearch)panel.search.focus();
+    if(focusSearch)focusFilter(panel.search,range);
     await panel.load();
     if(drawer?.panel===panel&&!focusSearch&&!body.scrollTop&&!body.contains(document.activeElement)){
       body.querySelector(".entry.selected")?.scrollIntoView({block:"nearest"});
     }
   }catch(err){
-    if(inDialog(top))top.replaceWith(el("p",failure(err)),button("重试","quiet",()=>workspaceMenu(focusSearch)));
+    if(inDialog(top))top.replaceWith(el("p",failure(err)),button("重试","quiet",()=>workspaceMenu(focusSearch,range)));
   }
 }
 // One account index for the desktop rail and the phone drawer. Server sorts before pagination.
@@ -2345,6 +2354,10 @@ function historyPanel(search,filtersState){
     else load(0,0);
   }
   q.oninput=()=>reset(true);
+  q.onkeydown=e=>{
+    if(e.key!=="Escape"||e.isComposing||!q.value)return;
+    e.preventDefault();q.value="";reset(false);
+  };
   sort.onchange=project.onchange=()=>reset(false);
   function activity(page,tasks){
     const latest=new Set(page.desktop_active);

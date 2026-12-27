@@ -2336,6 +2336,15 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await pc.locator("#close").focus()
             await expect(pc.locator("#modal #disconnect")).to_be_in_viewport(ratio=1)
             await expect(pc.locator("#modal .quotaRing")).to_be_in_viewport(ratio=1)
+        # Only a focused search should follow the user into the other layout.
+        query=pc.get_by_role("searchbox")
+        await query.focus()
+        await query.evaluate("input=>input.setSelectionRange(2,4,'backward')")
+        for width in (1250,700):
+            await pc.set_viewport_size({"width":width,"height":730})
+            await expect(pc.locator("aside")).to_be_visible(visible=width>760)
+            await expect(query).to_be_focused()
+            assert await query.evaluate("input=>[input.selectionStart,input.selectionEnd]")==[2,4]
         await pc.locator("#projectFilter").select_option(other_project)
         await pc.locator("#dialogBody").get_by_text("新建任务",exact=True).click()
         await expect(pc.locator("#taskProject")).to_have_value(other_project)
