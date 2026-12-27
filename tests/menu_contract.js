@@ -153,6 +153,11 @@
       decisions([change]);
       if(!$("modal").open||!$("dialogBody").textContent.includes("updated-file"))
         throw Error("stale approval sheet");
+    }else{
+      box.querySelector("summary").focus();
+      snapshot.events=[{...snapshot.events[0],input:"updated-file"}];
+      decisions([change]);
+      if(document.activeElement!==box.querySelector("summary"))throw Error("approval tool focus");
     }
     snapshot.events=[];
     decisions([change]);

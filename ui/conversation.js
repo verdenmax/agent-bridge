@@ -452,6 +452,7 @@ function draw(view){
     $("previous").append(...displaced);
   }
   updateRows(container,out);
+  reconcileFlow(events);
   syncOutgoing(events);header();decisions(view.pending||[],prompt,view.waiting_on,replies);
   if(bottom)end();
   else{restore?.();$("latest").hidden=false;}
@@ -618,9 +619,11 @@ function syncApprovalTools(panel,items){
     if(!tool){prior?.node.remove();approvalTools.delete(card);continue;}
     const node=toolCard(tool,prior?.node.open??true);
     if(prior){
-      const focused=document.activeElement===prior.node;
+      const focus=document.activeElement;
       prior.node.replaceWith(node);
-      if(focused)node.focus({preventScroll:true});
+      if(focus===prior.node)node.focus({preventScroll:true});
+      else if(focus?.parentElement===prior.node&&focus.tagName==="SUMMARY")
+        node.querySelector("summary")?.focus({preventScroll:true});
     }else card.querySelector("fieldset").before(node);
     approvalTools.set(card,{key,node,event:tool});
   }

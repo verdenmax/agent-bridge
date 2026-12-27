@@ -851,13 +851,25 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#messages .compaction")).to_have_text("已压缩上下文 × 2")
         await pc.locator("#messages .note>summary").click()
         await capture(pc,"tools-running")
-        await pc.evaluate("""()=>{demoView.events.at(-1).status="done";liveAssistant=true;draw(demoView)}""")
+        await pc.evaluate("""()=>{
+          demoView.events.at(-1).status="done";
+          // The stream is already rendering a reply. Its next patch beats
+          // the matching tool in the synthetic watch, independent of the host.
+          liveAssistant=true;
+          renderFlow([{id:"cmd7",role:"patch",text:"patch-before-watch"},
+                      {id:"cmd6",role:"command",text:"command-before-watch"},
+                      {id:"new",role:"command",text:"another-command"},
+                      {id:"reply",role:"assistant",text:"reply-in-progress"}]);
+        }""")
+        await expect(pc.locator("#flow .delta")).to_have_count(4)
+        await pc.evaluate("draw(demoView)")
+        await expect(pc.locator("#flow pre")).to_have_text(["another-command","reply-in-progress"])
         await expect(pc.locator("#messages .note")).to_have_count(1)
         await expect(pc.locator("#messages .note[open]")).to_have_count(0)
         await expect(pc.locator("#messages .steps:not([open])")).to_have_count(1)
         await expect(pc.locator("#messages .steps>summary")).to_contain_text("运行了 8 条命令")
         await expect(pc.locator("#messages .steps .failed").first).to_contain_text("1 步未成功")
-        await pc.evaluate("""()=>{liveAssistant=false;draw(demoView)}""")
+        await pc.evaluate("""()=>{liveAssistant=false;renderFlow([]);draw(demoView)}""")
         await expect(pc.locator("#messages .steps:not([open])")).to_have_count(1)
         await capture(pc,"tools-folded")
         await pc.locator("#messages .steps>summary").click()
