@@ -282,6 +282,22 @@ async def workspace(b,root,session,other,peer,remote):
                       log("event_msg",type="user_message",message="index-reclassified"))
     await b.call("create","--resume","log-absent","--id","invalidate-guardian")
     assert len((await b.call("library","--query","index-reclassified"))["items"])==1
+    # A large first input can put Claude's project and the title beyond 512 KiB.
+    # An incomplete append is never enough to publish that project.
+    wide="10000000-0000-4000-8000-000000000099"
+    blocks=[dict(type="text",text=f"附件 {i}.txt\n"+"a"*180000) for i in range(3)]
+    blocks.append(dict(type="text",text="large-first-caption"))
+    first=cfg/(wide+".jsonl")
+    first.write_text(json.dumps(dict(type="user",sessionId=wide,message=dict(content=blocks),cwd=str(root))))
+    await b.call("create","--resume","log-absent","--id","refresh-incomplete")
+    assert not (await b.call("library","--query","large-first-caption"))["items"]
+    with first.open("a") as f:
+        f.write("\n")
+    await b.call("create","--resume","log-absent","--id","refresh-complete")
+    large,=(await b.call("library","--query","large-first-caption"))["items"]
+    assert large["project"]==str(root) and large["can_resume"]
+    message,=(await b.call("transcript",large["session"]))["events"]
+    assert message["text"]=="large-first-caption" and [f["size"] for f in message["attachments"]]==[180000]*3
     print("PASS LIB04")
 
     # Activity in a Desktop log is observable but never a shared server binding.

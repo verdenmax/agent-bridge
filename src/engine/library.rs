@@ -12,6 +12,7 @@ use std::{
 };
 use tokio::sync::Mutex;
 const BLOCK: u64 = 4 * 1024 * 1024;
+const RECORD_LIMIT: u64 = 3 * BLOCK;
 #[derive(Clone)]
 struct Entry {
     key: String,
@@ -171,9 +172,11 @@ fn indexed(
     let mut file = checked(&path)?;
     let actual = file_stamp(&file)?;
     ensure!(actual.dev == m.dev && actual.ino == m.ino, "STALE_BINDING");
-    // Most files yield their identity in the first few lines. The cap protects
-    // against giant records, it is not a request to read 512 KiB per file.
-    let mut input = BufReader::with_capacity(32 * 1024, file.by_ref().take(512 * 1024));
+    // Start records only in the first 512 KiB. A first user message can be
+    // much larger, with Claude's only project evidence or a trailing caption
+    // after embedded images. Finish that one record within the replay limit.
+    let mut input = BufReader::with_capacity(32 * 1024, file.by_ref());
+    let mut scanned = 0;
     let mut line = Vec::new();
     let mut project = None;
     let mut title = None;
@@ -186,11 +189,18 @@ fn indexed(
     let mut inherited = None;
     let mut base = None;
     let mut agent_name = None;
-    loop {
+    while scanned < 512 * 1024 {
         line.clear();
-        if input.read_until(b'\n', &mut line)? == 0 {
+        let read = input
+            .by_ref()
+            .take(RECORD_LIMIT)
+            .read_until(b'\n', &mut line)?;
+        if read == 0
+            || (!line.ends_with(b"\n") && (engine == "claude" || read as u64 == RECORD_LIMIT))
+        {
             break;
         }
+        scanned += read;
         let Ok(v) = serde_json::from_slice::<Value>(&line) else {
             continue;
         };
@@ -1082,12 +1092,12 @@ fn read_window(
         }
         ensure!(data.len() as u64 == end - start, "STALE_BINDING");
         if start == floor
-            || end - start >= 3 * BLOCK
+            || end - start >= RECORD_LIMIT
             || data.strip_suffix(b"\n").unwrap_or(&data).contains(&b'\n')
         {
             break;
         }
-        start = end.saturating_sub(3 * BLOCK).max(floor);
+        start = end.saturating_sub(RECORD_LIMIT).max(floor);
     }
     let mut cursor = end;
     let mut blocks = vec![];

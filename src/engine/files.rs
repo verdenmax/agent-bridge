@@ -435,15 +435,17 @@ pub(super) fn title_preview(text: &str) -> &str {
     }
 }
 pub(super) fn title(content: &Value) -> Option<String> {
+    // Even an oversized first record needs only a short sidebar preview.
+    let preview = |s: &str| s.trim_start().chars().take(4096).collect::<String>();
     if let Some(s) = content.as_str() {
-        return Some(title_preview(s).to_owned());
+        return Some(preview(title_preview(s)));
     }
     let mut fallback = None;
     for block in content.as_array()? {
         if let Some(s) = block["text"].as_str().filter(|s| !s.trim().is_empty()) {
             let label = title_preview(s);
             if label == s {
-                return Some(s.to_string());
+                return Some(preview(s));
             }
             fallback = Some(label);
         } else if matches!(
@@ -453,7 +455,7 @@ pub(super) fn title(content: &Value) -> Option<String> {
             fallback.get_or_insert("图片附件");
         }
     }
-    fallback.map(str::to_owned)
+    fallback.map(preview)
 }
 #[derive(Clone)]
 pub struct Labels {
