@@ -340,6 +340,9 @@ class Device:
         # While the engine works, dictation remains independent of both
         # interrupt and steer. Finishing it is still just a draft edit.
         await page.evaluate("""()=>{
+          // The live fixture is idle. Retire its pending reads while presenting
+          // the independent steering controls, then resume normal observation.
+          ++visibilityRevision;refreshing={client:agentClient};
           window.testTurn=[current,snapshot];
           current={...current,managed:true,state:"active",actions:["history","steer","interrupt"]};
           snapshot={...snapshot,active_turn:"test-turn"};controls();
@@ -361,7 +364,10 @@ class Device:
         for control in ("#stop","#finishVoice","#cancelVoice"):
             await expect(page.locator(control)).to_be_in_viewport(ratio=1)
         await page.set_viewport_size(viewport)
-        await page.evaluate("()=>{[current,snapshot]=testTurn;delete window.testTurn;controls()}")
+        await page.evaluate("""()=>{
+          [current,snapshot]=testTurn;delete window.testTurn;
+          refreshing=false;controls();observeSession(current);
+        }""")
         await page.locator("#finishVoice").click()
         await expect(box).to_have_value("草稿请核对手机端。")
         await box.evaluate("el=>el.select()")
