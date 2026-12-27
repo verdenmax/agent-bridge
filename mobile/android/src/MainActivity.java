@@ -68,7 +68,7 @@ public final class MainActivity extends Activity {
     private static final int PART=32768;
     // Keep full decoded chunks, packing short writes into the same blocks.
     // Growing a single buffer would briefly need 16 + 32 MiB for one file.
-    private static final class DocumentTransfer {
+    static final class DocumentTransfer {
         final String token,name;
         final List<byte[]> blocks=new ArrayList<>();
         int size;
