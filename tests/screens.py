@@ -836,9 +836,17 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#prompt")).to_have_value("保留草稿")
         await pc.unroute("**/rpc",refreshed)
         await pc.locator("#close").click()
+        scan_ready,release_scan=asyncio.Event(),asyncio.Event()
         async def engine_check(route):
             op=route.request.post_data_json["op"]
+            if op=="about":
+                response=await route.fetch()
+                body=await response.json()
+                body["data"]["windows"]=True
+                return await route.fulfill(response=response,json=body)
             if op=="engine_check":
+                scan_ready.set()
+                await release_scan.wait()
                 data={"codex":dict(status="found",selected="npm",sources=["npm","desktop"],
                                    path="C:/Users/Example/npm/node_modules/@openai/codex/bin/codex.exe")}
             elif op=="check_wsl":
@@ -849,10 +857,17 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.route("**/rpc",engine_check)
         await pc.locator("#settings").click()
         await pc.locator("#engineCheck").click()
+        try:
+            await asyncio.wait_for(scan_ready.wait(),6)
+            await expect(pc.get_by_role("button",name="重新检测")).to_be_disabled()
+        finally:
+            release_scan.set()
         await expect(pc.locator(".detectedEngine")).to_contain_text("npm")
         await pc.get_by_text("检查 WSL",exact=True).click()
         await expect(pc.locator("#dialogBody")).to_contain_text("Ubuntu · Codex")
         await capture(pc,"windows-engines")
+        await pc.keyboard.press("Escape")
+        await expect(pc.locator("#engineCheck")).to_be_visible()
         await pc.locator("#close").click()
         await pc.unroute("**/rpc",engine_check)
         await pc.evaluate("delete about.windows; delete catalog.installations")

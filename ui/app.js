@@ -1505,14 +1505,13 @@ function installationText(name,info){
   return "未找到 "+cli+"。请安装 Windows 版 "+names[name]+" CLI。若装在 WSL 中，请在对应发行版内启动 Bridge。";
 }
 // Only the owner can see executable paths or explicitly start a WSL check.
-async function engineSettings(){
+function engineSettings(){
   const list=el("div"),wsl=el("div");
   const active=()=>$("modal").open&&list.isConnected;
   async function inspect(){
     const result=await rpc("engine_check");
-    if(catalog)catalog={...catalog,harnesses:null};
     if(!active())return;
-    $("dialogError").textContent="";
+    if(catalog)catalog={...catalog,harnesses:null};
     list.replaceChildren();
     for(const [name,info] of Object.entries(result)){
       const item=el("section",null,"detectedEngine"),title=el("b",names[name]);
@@ -1529,7 +1528,6 @@ async function engineSettings(){
     try{
       const report=await rpc("check_wsl");
       if(!active())return;
-      $("dialogError").textContent="";
       wsl.replaceChildren();
       for(const row of report.items){
         const engines=row.harnesses;
@@ -1540,10 +1538,15 @@ async function engineSettings(){
       if(report.items.some(r=>r.harnesses?.length))wsl.append(el("p","请在对应发行版内启动 Bridge，使用 Linux 项目路径。"));
     }catch(e){wsl.textContent=failure(e);}
   });
-  list.textContent="正在检查 Windows 安装…";wsl.setAttribute("role","status");
-  modal("引擎检测",list,button("重新检测","border wide",inspect),
+  list.setAttribute("aria-live","polite");wsl.setAttribute("role","status");
+  const retry=button("重新检测","border wide",async()=>{
+    list.textContent="正在检查 Windows 安装…";
+    try{await inspect();}catch(e){if(active())list.textContent=failure(e);}
+  });
+  modal("引擎检测",list,retry,
     el("p","WSL 与 Windows 分开运行。检查可能启动已停止的发行版。","wslNotice"),scan,wsl);
-  try{await inspect();}catch(e){if(active())list.textContent=failure(e);}
+  parentPage(desktopSettings);
+  retry.click();
 }
 const resetLayout=mobile?null:layout();
 function desktopSettings(){
