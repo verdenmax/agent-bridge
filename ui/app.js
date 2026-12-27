@@ -907,6 +907,10 @@ function addFiles(files){
   if(!has("upload")||busy.has(current.session))throw Error("BUSY");
   if(next.length>4||next.some(f=>!f.size)||next.reduce((s,f)=>s+f.size,0)>8*1024*1024)
     throw Error("最多 4 个非空附件，合计不超过 8 MiB");
+  for(const {name} of next){
+    if(!name.trim()||/[\/\\\x00-\x1f\x7f-\x9f]/.test(name))throw Error("附件名称无效，请先重命名");
+    if(!fitsBytes(name,255))throw Error("附件名称过长，请缩短至 255 个 UTF-8 字节以内");
+  }
   selected=next;renderFiles();
 }
 $("picker").onchange=()=>{

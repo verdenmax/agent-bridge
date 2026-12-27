@@ -481,6 +481,7 @@ async def exercise(env, model, project, master, screen, tui):
         assert model.inputs[-1][0]=="PCFIRST" and model.inputs[-1][-1]=="FROMPHONE"
         assert "MOCKREPLY16" not in str(await b.call("history",key))
         passed("TASK01/codex TASK03/codex")
+        note_name="文"*83+"ab.txt"  # 255 UTF-8 bytes, including the extension.
         for session,n,call,reviewer in [(key,17,remote,"auto_review"),(task,18,b.call,"user")]:
             image="iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKklEQVR4nGPgMnKjKWIYtWDUglELRi0YtWDUglELRi0YtWDUglELhooFAFTQCB+hW5EAAAAAAElFTkSuQmCC"
             first=await call("upload",session,"sample.png",image[:40])
@@ -489,7 +490,8 @@ async def exercise(env, model, project, master, screen, tui):
             await call(*rest,error="BAD_ATTACHMENT")
             photo=await call(*rest,"--offset","30")
             await call(*rest,"--offset","30",error="BAD_ATTACHMENT")
-            note=await call("upload",session,"note.txt","RklMRV9TRU5USU5FTA==","--finish")
+            await call("upload",session,"x"+note_name,"YQ==","--finish",error="BAD_ATTACHMENT")
+            note=await call("upload",session,note_name,"RklMRV9TRU5USU5FTA==","--finish")
             send=("send",session,"FROMPHONE","--id",f"stream-{n}","--reviewer" if n==17 else "--permission",reviewer,
                   "--attachment",photo["token"],"--attachment",note["token"])
             start=await call(*send)
@@ -511,7 +513,7 @@ async def exercise(env, model, project, master, screen, tui):
             await b.until(session,lambda s:not s["active_turn"] and "MOCKREPLY"+str(n) in str(s))
             view=await call("history",session)
             event=next(e for e in reversed(view["events"]) if e.get("attachments"))
-            assert event["text"]=="FROMPHONE" and [f["name"] for f in event["attachments"]]==["sample.png","note.txt"],event
+            assert event["text"]=="FROMPHONE" and [f["name"] for f in event["attachments"]]==["sample.png",note_name],event
             assert image not in str(view) and "FILE_SENTINEL" not in str(view)
             for f,expected in zip(event["attachments"],[image,"RklMRV9TRU5USU5FTA=="]):
                 part=await call("attachment",session,f["id"])
@@ -531,7 +533,7 @@ async def exercise(env, model, project, master, screen, tui):
         assert "PCFIRST" in inherited and "MOCKREPLY16" in inherited and "MOCKREPLY17" not in inherited
         transcript=await b.call("transcript",original["session"])
         restored=next(e for e in reversed(transcript["events"]) if e.get("attachments"))
-        assert [f["name"] for f in restored["attachments"]]==["sample.png","note.txt"],restored
+        assert [f["name"] for f in restored["attachments"]]==["sample.png",note_name],restored
         assert (await b.call("attachment",original["session"],restored["attachments"][0]["id"]))["data"]==image
         displayed=transcript["engine_settings"]
         assert displayed["model"]==actual["model"]==TARGET,displayed

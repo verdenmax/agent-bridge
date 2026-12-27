@@ -12,6 +12,14 @@ use uuid::Uuid;
 
 const MAX: usize = 8 * 1024 * 1024;
 const PREVIEW: usize = 1024 * 1024;
+fn attachment_name(name: &str) -> bool {
+    !name.trim().is_empty()
+        && name.len() <= 255
+        && !name
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '/' | '\\'))
+}
+
 fn image(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some("image/png")
@@ -71,14 +79,7 @@ impl Uploads {
                 || session.starts_with("agy-"),
             "UNSUPPORTED"
         );
-        ensure!(
-            !name.trim().is_empty()
-                && name.len() <= 240
-                && !name
-                    .chars()
-                    .any(|c| c.is_control() || matches!(c, '/' | '\\')),
-            "BAD_ATTACHMENT"
-        );
+        ensure!(attachment_name(name), "BAD_ATTACHMENT");
         let chunk = STANDARD.decode(data).context("BAD_ATTACHMENT")?;
         ensure!(
             !chunk.is_empty() && chunk.len() <= 36 * 1024,
@@ -522,10 +523,7 @@ pub(super) fn user_message(blocks: &[Value]) -> Value {
                     if attachments.len() < 4
                         && let Some((name, body)) =
                             s.strip_prefix("附件 ").and_then(|s| s.split_once('\n'))
-                        && !name.trim().is_empty()
-                        && name.len() <= 240
-                        && !name.contains(['/', '\\'])
-                        && !name.chars().any(char::is_control)
+                        && attachment_name(name)
                         && !body.is_empty()
                         && body.len() <= 256 * 1024
                     {

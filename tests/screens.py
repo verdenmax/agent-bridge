@@ -1096,6 +1096,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await (await choice.value).set_files([{"name":"图.png","mimeType":"image/png","buffer":photo},
                                                {"name":"笔记.txt","mimeType":"text/plain","buffer":b"only-in-preview"}])
         await expect(app.locator("#attachments .chip")).to_have_count(2)
+        # A rejected pick must leave the existing upload queue intact.
+        assert await app.evaluate("""()=>{
+            try{addFiles([new File(['x'],'文'.repeat(84)+'.txt')]);}
+            catch(e){return e.message.includes("255")&&selected.length===2;}
+        }""")
         assert await app.locator("#attachments").evaluate("tray=>tray.scrollWidth<=tray.clientWidth")
         await capture(app,"phone-draft-files")
         await device_ui.keyboard(capture)
