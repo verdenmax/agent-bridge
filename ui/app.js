@@ -1004,7 +1004,8 @@ function syncOutgoing(events){
     if(r.accepted)delete r.outgoing;
   }
   if(draft.visible)return showOutgoing();
-  showOutgoing(draft.text,r.check?"待核对":r.accepted?"已提交，正在同步…":r.message,draft.local);
+  const text=draft.local?draft.text:draft.caption;
+  showOutgoing(text,r.check?"待核对":r.accepted?"已提交，正在同步…":r.message,draft.local);
 }
 function finishOutgoing(r,queried=false){
   const draft=r.outgoing;
