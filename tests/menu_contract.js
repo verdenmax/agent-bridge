@@ -28,6 +28,21 @@
         throw Error(engine + "/" + state + " menu: " + labels.join(", "));
       }
       pickers.close();
+      if (actions.includes("review")) {
+        const pending = {session:current.session, control:"review", check:true, message:"未收到回执"};
+        unconfirmed.add(pending);
+        try {
+          commandMenu("review");
+          if (!$("dialogBody").textContent.includes("查询状态") || !$("dialogBody").textContent.includes("仍要再次执行"))
+            throw Error("repeat review without receipt");
+          dismiss();
+          commandMenu("compact");
+          if ($("dialogBody").textContent.includes("查询状态"))throw Error("unrelated control blocked");
+        } finally {
+          dismiss();
+          unconfirmed.delete(pending);
+        }
+      }
     }
     trigger.click();
     [...panel.querySelectorAll(".actionRow")].find(b=>b.textContent.includes("复制")).click();

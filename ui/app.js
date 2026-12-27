@@ -747,7 +747,8 @@ function showReceipt(out,r,onSettled){
 const dispatching=new Set();
 async function command(op,args,uncertain,id=nonce()){
   const r={id,op};
-  dispatching.add(r.id);
+  if(op==="control")Object.assign(r,{session:args.session,control:args.command});
+  dispatching.add(r);
   try{
     const result=await rpc(op,{...args,id:r.id});
     if(!["dispatching","unknown"].includes(result.state))return result;
@@ -755,7 +756,7 @@ async function command(op,args,uncertain,id=nonce()){
   }catch(e){
     if(errors[e.message]&&!["OFFLINE","DIRECT_FAILED","FRAME_TOO_LARGE"].includes(e.message))throw e;
     r.message=checkReason(e);r.check=true;
-  }finally{dispatching.delete(r.id);}
+  }finally{dispatching.delete(r);}
   uncertain(r);
   return null;
 }
@@ -2626,10 +2627,14 @@ function commandMenu(chosen,arg="",draft=""){
     rename:["重命名会话","输入新的会话名称。"]};
   if(has(chosen)&&Object.prototype.hasOwnProperty.call(commands,chosen)){
     const [name,hint]=commands[chosen], input=el("input");
+    const same=r=>r.control===chosen&&(r.session===session||r.thread===threadKey(row));
+    if([...dispatching].some(same))return flash(name+"正在提交，请等待结果。");
+    const prior=["review","compact"].includes(chosen)&&[...unconfirmed].find(r=>r.check&&same(r));
     input.value=arg||$("sessionTitle").textContent;input.className="rename";
     input.setAttribute("aria-label","会话名称");
-    const confirm=button("确认","primary wide",async()=>{
+    const confirm=button(prior?"仍要再次执行":"确认",prior?"border danger wide":"primary wide",async()=>{
       if(current?.session!==session)throw Error("STALE_BINDING");
+      if(prior?.checking)throw Error("正在核对上次操作，请稍候。");
       if(!sessionReady())throw Error(online?"会话正在同步，请稍后再试。":"OFFLINE");
       if(!has(chosen))throw Error(snapshot?.active_turn||["active","busy"].includes(current.state)?
         "当前任务正在执行，请等本轮结束后再试。":"当前会话的可用操作已变化，请重新打开会话菜单。");
@@ -2653,7 +2658,13 @@ function commandMenu(chosen,arg="",draft=""){
       dismiss();
       await refresh();
     });
-    sessionModal(name,el("p",hint),...(chosen==="rename"?[input,confirm]:[guardRepeat(confirm)]));
+    const body=[el("p",hint)];
+    if(prior){
+      const report=el("div");
+      body.push(el("p","上次操作可能已执行。请先查询状态，避免重复执行。","problem"),report);
+      showReceipt(report,prior);
+    }
+    sessionModal(name,...body,...(chosen==="rename"?[input,confirm]:[guardRepeat(confirm)]));
     if(chosen==="rename"){
       input.oninput=()=>{$("dialogError").textContent=titleError(input.value.trim());};
       input.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing)confirm.click();};
