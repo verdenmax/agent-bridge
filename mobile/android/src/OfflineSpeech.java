@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -46,8 +47,27 @@ final class OfflineSpeech {
         Context app=context.getApplicationContext();
         capture.execute(()->record(app,listener));
     }
-    void finish(){stopped=true;}
-    void cancel(){cancelled=true;stopped=true;frames.clear();frames.offer(END);}
+    // A blocked read cannot observe stopped until the recorder is stopped
+    // from another thread. Release remains on the capture thread.
+    private volatile AudioRecord input;
+    private final Runnable unblock=()->{
+        if(input!=null)CompletableFuture.runAsync(this::stopRecording);
+    };
+    private synchronized void stopRecording(){
+        if(input==null)return;
+        try{input.stop();}catch(RuntimeException ignored){}
+        input=null;
+    }
+    void finish(){
+        stopped=true;
+        // Let a normal read finish its last frame before interrupting it.
+        main.postDelayed(unblock,3*FRAME*1000/RATE);
+    }
+    void cancel(){
+        cancelled=true;stopped=true;
+        main.removeCallbacks(unblock);unblock.run();
+        frames.clear();frames.offer(END);
+    }
 
     // Access only on the recognition executor. No decoder or audio crosses sessions.
     private static long model;
@@ -98,12 +118,13 @@ final class OfflineSpeech {
             if(stopped)return;
             mic.startRecording();
             if(mic.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IOException();
+            input=mic;
             main.post(()->{if(!cancelled)listener.preview("");});
             recognition.execute(()->recognize(app,listener));
             for(int samples=0;!stopped&&samples<LIMIT;){
                 short[] frame=new short[Math.min(FRAME,LIMIT-samples)];
                 int n=mic.read(frame,0,frame.length,AudioRecord.READ_BLOCKING);
-                if(cancelled)break;
+                if(cancelled||(stopped&&n<=0))break;
                 if(n<=0)throw new IOException();
                 if(n!=frame.length)frame=Arrays.copyOf(frame,n);
                 // Reserve the final queue slot for END even on short device reads.
@@ -114,11 +135,11 @@ final class OfflineSpeech {
                 int level=(int)Math.min(100,Math.sqrt(peak/12000.0)*100);
                 main.post(()->{if(!cancelled)listener.level(level);});
             }
-            mic.stop();
         }catch(RuntimeException|IOException e){
             String reason=e instanceof SecurityException?"SPEECH_PERMISSION":"SPEECH_AUDIO";
             main.post(()->{if(!cancelled)listener.complete(false,reason);});
         }finally{
+            stopRecording();
             frames.offer(END);
             if(mic!=null)mic.release();
         }

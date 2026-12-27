@@ -538,10 +538,14 @@ function receipt(){
     !(a.request&&snapshot?.pending?.some(q=>q.request===a.request))):[];
   // A watch tick must not replace a focused button, even mid-click.
   const shown=r?.outgoing&&!r.check?null:r;
-  const key=json([version,shown?.id,shown?.message,shown?.failed,shown?.check,!!shown?.unsent,!!r?.firstUnsent,prior.map(a=>a.id)]);
+  const key=json([version,r?.id,shown?.message,shown?.failed,shown?.check,r?.unsent?.length,!!r?.firstUnsent,prior.map(a=>a.id)]);
   if(receiptKey===key)return;
   receiptKey=key;
   showReceipt(out,shown);
+  if(r?.unsent)out.append(button("查看未发送的消息","quiet",()=>{
+    r.unsentViewed=true;
+    sessionModal("未发送的消息",...r.unsent.map(text=>messageRow({role:"user",text},null)));
+  }));
   if(r?.firstUnsent)out.append(button("查看未发送的首条消息","quiet",()=>{
     r.firstViewed=true;
     sessionModal("未发送的首条消息",messageRow({role:"user",text:r.firstUnsent},null));
@@ -561,9 +565,9 @@ function editingDraft(){
   return firstDraft||$("text").value||selected.length||$("model").value||$("reviewer").value||mobile&&phone.recording();
 }
 function setAttempt(session,r){
-  // A later action owns its own receipt. Keep any unread creation prompt
-  // available in this conversation without adding it to that action's payload.
+  // Keep unread text available without adding it to the next action's payload.
   const prior=attempts.get(session);
+  if(prior?.unsent&&!prior.unsentViewed)r.unsent=prior.unsent;
   if(prior?.firstUnsent&&!prior.firstViewed)r.firstUnsent=prior.firstUnsent;
   attempts.set(session,r);
 }
@@ -595,9 +599,6 @@ $("taskCheck").onclick=()=>{
 function showReceipt(out,r,onSettled){
   out.classList.toggle("receiptIssue",!!r?.message&&(r.failed||r.check));
   out.replaceChildren(r?.message||"");
-  if(r?.unsent)out.append(button("查看未发送的消息","quiet",()=>{
-    modal("未发送的消息",messageRow({role:"user",text:r.unsent},null));
-  }));
   if(r?.check)out.append(button("查询状态","quiet",async()=>{
     if(r.checking)return;
     const generation=cycle;
@@ -1050,7 +1051,12 @@ function finishOutgoing(r,queried=false){
     if(here&&!editing){
       $("text").value=draft.text;resize();
     }else if(!here&&attempts.get(draft.session)===r&&!drafts.get(draft.session))drafts.set(draft.session,draft.text);
-    else if(draft.text)r.unsent=draft.text;
+    else if(draft.text){
+      // A late status result can belong to a receipt that is no longer shown.
+      const latest=attempts.get(draft.session)||r;
+      latest.unsent=[...(latest.unsentViewed?[]:latest.unsent||[]),draft.text];
+      latest.unsentViewed=false;
+    }
   }else if(r.accepted&&draft.visible)delete r.outgoing;
   if(here){
     if(selected.length)$("attachments").hidden=false;
@@ -1509,6 +1515,8 @@ async function boot(){
     // Reopen only reads. An unconfirmed first prompt stays a manual draft.
     ++visibilityRevision;refreshing=false;observing=null;
     if(hidden||$("shell").hidden)return;
+    // Another app may have started or ended a turn even during a short absence.
+    nextActivity=0;
     refresh();
     if(current&&current.state!=="history")observeSession(current);
   });
@@ -1962,12 +1970,12 @@ function historyPanel(search,filtersState){
   async function load(offset=0,depth=offset?0:rows.length||filtersState?.depth||0){
     if(!root.isConnected)return;
     clearTimeout(timer);
-    const generation=++seq;
+    const generation=++seq,read=++activityRead;
     const filter={project:project.value,query:q.value.trim(),sort:sort.value};
     loading=true;loadError="";
     if(!rows.length)drawRows();
     try{
-      const active=()=>seq===generation&&root.isConnected;
+      const active=()=>seq===generation&&(compact?root.isConnected:inDialog(root));
       const page=await libraryRange(filter,active,depth,offset?{items:rows,next:offset,total}:null);
       if(!page||!active())return;
       if(!offset||page.total!==total){
@@ -1977,7 +1985,7 @@ function historyPanel(search,filtersState){
       }
       rows=page.items;next=page.next;total=page.total;
       if(filtersState&&(!mobile||!filter.query&&!filter.project&&filter.sort==="recent"))filtersState.depth=rows.length;
-      activeRows=trackDesktop(page,!!filter.query||!!filter.project);
+      activeRows=trackDesktop(page,read,!!filter.query||!!filter.project)??activeRows;
     }catch(err){
       if(seq!==generation||!root.isConnected)return;
       if(!rows.length)count.textContent="";
@@ -1996,7 +2004,7 @@ function historyPanel(search,filtersState){
   }
   q.oninput=()=>reset(true);
   sort.onchange=project.onchange=()=>reset(false);
-  function activity(page,tasks=trackDesktop(page)){
+  function activity(page,tasks){
     const latest=new Set(page.desktop_active);
     let redraw=!!activeRows.length;
     activeRows=tasks;
@@ -2012,7 +2020,7 @@ function historyPanel(search,filtersState){
 }
 // Observe a selected Desktop log without attaching to its engine. A metadata
 // cursor avoids downloading the visible window until the source changes.
-let nextActivity=0,observing;
+let nextActivity=0,observing,activityRead=0,appliedActivity=0;
 // The account index may lag a completed watch by one cache interval. Use the
 // newer observation for both the promoted row and its ordinary history entry.
 let rechecked=null,checkingWriter=null,branching=null;
@@ -2082,7 +2090,14 @@ async function branchChat(){
 $("forkWriter").onclick=branchChat;
 const desktopEnds=new Map(),desktopRefs=new Set();
 const desktopBusy=row=>(row?.state==="history"||idleTask(row))&&desktopRefs.has(row.thread_ref);
-function trackDesktop(page,filtered=false){
+function trackDesktop(page,read,filtered=false){
+  // A delayed history page still supplies the requested rows, but a newer
+  // activity check may already have changed which threads are writable.
+  if(read<appliedActivity){
+    for(const row of page.items)row.desktop_running=desktopRefs.has(row.thread_ref);
+    return;
+  }
+  appliedActivity=read;
   const tasks=page.desktop_tasks||page.items.filter(r=>r.desktop_running);
   // A filtered view cannot clear activity outside the search results.
   if(!filtered)desktopRefs.clear();
@@ -2114,10 +2129,11 @@ async function refreshDesktop(){
   try{
     if(Date.now()>=nextActivity){
       nextActivity=Date.now()+16000;
+      const read=++activityRead;
       page=await rpc("library",{sort:"recent",offset:0});
       if(stale()||!online||!page.desktop_active)return;
-      const tasks=trackDesktop(page);
-      sidebar?.activity(page,tasks);drawer?.panel?.activity(page,tasks);
+      const tasks=trackDesktop(page,read);
+      if(tasks){sidebar?.activity(page,tasks);drawer?.panel?.activity(page,tasks);}
     }
     if(id!==version||row?.state!=="history"||!snapshot||snapshot.readFailed||observing===id||
       !(row.engine==="codex"||snapshot.desktop_running||page?.desktop_active?.includes(row.session)))return;

@@ -15,6 +15,15 @@ import zxingcpp
 from clients import Phone, main
 from phone_ui import Device, agent_contract
 
+
+async def visibility(page,hidden):
+    await page.evaluate("""hidden=>{
+        if(hidden)Object.defineProperty(document,"hidden",{configurable:true,value:true});
+        else delete document.hidden;
+        document.dispatchEvent(new Event("visibilitychange"));
+    }""",hidden)
+
+
 async def check_surface(page, selector, *, dark=False):
     # Check what the user sees, including native dialog defaults and top-layer menus.
     node=page.locator(selector)
@@ -806,9 +815,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await recover.focus()
         await pc.evaluate("controls()")
         await expect(recover).to_be_focused()
+        # Sending the new draft before opening the earlier rejection must
+        # not discard the text the user still needs to recover.
+        await pc.locator("#send").click()
+        await expect(pc.locator("#text")).to_have_value(draft)
         await recover.click()
         await expect(pc.locator("#modal .bubble")).to_have_text(prompt)
         await pc.locator("#close").click()
+        await pc.locator("#send").click()
+        await expect(pc.locator("#text")).to_have_value(draft)
+        await expect(recover).to_have_count(0)
         await pc.unroute("**/rpc",reject)
         await pc.locator("#text").fill("")
         key=(await b.call("list"))[0]["session"]
@@ -1277,12 +1293,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         try:
             await asyncio.wait_for(held_list.wait(),6)
             await asyncio.wait_for(held_read.wait(),6)
-            await pc.evaluate("""()=>{
-                Object.defineProperty(document,"hidden",{configurable:true,value:true});
-                document.dispatchEvent(new Event("visibilitychange"));
-                delete document.hidden;
-                document.dispatchEvent(new Event("visibilitychange"));
-            }""")
+            await visibility(pc,True)
+            await visibility(pc,False)
             await pc.wait_for_function("()=>online&&!refreshing&&!!snapshot",timeout=6000)
         finally:
             release_list.set()
@@ -1612,13 +1624,42 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await b.call("create","--resume","log-missing","--id","index-idle")
         origin,=(await b.call("library","--query","分析输入记录"))["items"]
         idle=await b.call("create","--resume",origin["session"],"--id","idle-copy")
-        with active_file.open("a") as f:
-            for no in range(216):
-                f.write(event("response_item",type="message",role="assistant",content=[{"text":f"History line {no}"}]))
-            f.write(event("turn_context",model="gpt-5.5",effort="high"))
-            f.write(event("event_msg",type="task_started",turn_id="native"))
-        await b.call("create","--resume","log-missing","--id","index-start")
         await pc.evaluate("refresh()")
+        await pc.locator(f'#roster [data-session="{idle["session"]}"]').click()
+        await pc.locator("#text").fill("等本轮结束后再发")
+        await expect(pc.locator("#send")).to_be_enabled()
+        # A delayed sidebar page can finish after the next activity check.
+        old_page,release_page=asyncio.Event(),asyncio.Event()
+        async def late_page(route):
+            if route.request.post_data_json["op"]!="library" or old_page.is_set():
+                return await route.continue_()
+            response=await route.fetch()
+            old_page.set()
+            await release_page.wait()
+            await route.fulfill(response=response)
+        await pc.evaluate("nextActivity=Date.now()+16000")
+        await pc.route("**/rpc",late_page)
+        earlier=asyncio.create_task(pc.evaluate("sidebar.load()"))
+        try:
+            await asyncio.wait_for(old_page.wait(),6)
+            await visibility(pc,True)
+            with active_file.open("a") as f:
+                for no in range(216):
+                    f.write(event("response_item",type="message",role="assistant",content=[{"text":f"History line {no}"}]))
+                f.write(event("turn_context",model="gpt-5.5",effort="high"))
+                f.write(event("event_msg",type="task_started",turn_id="native"))
+            await b.call("create","--resume","log-missing","--id","index-start")
+            # A short absence must not leave the idle binding writable for the
+            # remainder of the desktop activity polling period.
+            await visibility(pc,False)
+            await expect(pc.locator("#hint")).to_have_text("执行中",timeout=6000)
+        finally:
+            release_page.set()
+            await earlier
+            await pc.unroute("**/rpc",late_page)
+        await expect(pc.locator("#hint")).to_have_text("执行中")
+        await expect(pc.locator("#send")).to_be_disabled()
+        await expect(pc.locator("#text")).to_have_value("等本轮结束后再发")
         await pc.locator("#sideOrder").select_option("recent")
         await expect(pc.locator("#recent .log")).to_have_count(19)
         pane=pc.locator("#sessionPane")
