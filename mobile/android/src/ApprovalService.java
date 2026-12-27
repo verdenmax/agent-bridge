@@ -75,7 +75,11 @@ public final class ApprovalService extends Service {
                     if(!peer.equals(target.getJSONObject("to").getString("id")))break;
                     JSONObject body=new JSONObject().put("op","alerts").put("since",since);
                     JSONObject req=new JSONObject().put("action","rpc").put("target",target).put("body",body);
-                    byte[] raw=MainActivity.transport(key,req.toString().getBytes(StandardCharsets.UTF_8));
+                    byte[] frame=req.toString().getBytes(StandardCharsets.UTF_8);
+                    // Stop can race reading the saved host or serializing the request.
+                    // Don't start a new dial for the retired host after a switch.
+                    if(closed)return;
+                    byte[] raw=MainActivity.transport(key,frame);
                     if(closed)return;
                     JSONObject reply=new JSONObject(new String(raw,StandardCharsets.UTF_8));
                     if(!reply.getBoolean("ok")){
