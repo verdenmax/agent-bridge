@@ -532,10 +532,13 @@ function receipt(){
     !(a.request&&snapshot?.pending?.some(q=>q.request===a.request))):[];
   // A watch tick must not replace a focused button, even mid-click.
   const shown=r?.outgoing&&!r.check?null:r;
-  const key=json([version,shown?.id,shown?.message,shown?.failed,shown?.check,!!shown?.unsent,prior.map(a=>a.id)]);
+  const key=json([version,shown?.id,shown?.message,shown?.failed,shown?.check,!!shown?.unsent,!!r?.firstUnsent,prior.map(a=>a.id)]);
   if(receiptKey===key)return;
   receiptKey=key;
   showReceipt(out,shown);
+  if(r?.firstUnsent)out.append(button("查看未发送的首条消息","quiet",()=>{
+    sessionModal("未发送的首条消息",messageRow({role:"user",text:r.firstUnsent},null));
+  }));
   if(!prior.length)return;
   out.append(button("此前 "+prior.length+" 项待核对 · 查询状态","quiet",()=>{
     sessionModal("待核对的操作",...prior.map(a=>{
@@ -547,12 +550,20 @@ function receipt(){
     }));
   }));
 }
-// A create response can be lost before a session ID is available. Its
-// draft stays local until a receipt identifies the actual binding.
+function editingDraft(){
+  return firstDraft||$("text").value||selected.length||$("model").value||$("reviewer").value||mobile&&phone.recording();
+}
+// A task can appear in the roster before the editor gets its creation receipt.
+// Keep the original prompt apart from any draft or send started in the meantime.
 function keepFirstDraft(session,text){
-  if(!session||!text||drafts.get(session))return;
-  if(current?.session!==session)drafts.set(session,text);
-  else if(!firstDraft&&!$("text").value&&!selected.length){$("text").value=text;resize();}
+  if(!session||!text)return;
+  const here=current?.session===session;
+  if(attempts.has(session)||(here?editingDraft():drafts.get(session))){
+    const r=attempts.get(session)||{};
+    r.firstUnsent=text;attempts.set(session,r);
+    if(here)receipt();
+  }else if(here){$("text").value=text;resize();}
+  else drafts.set(session,text);
 }
 function updateTaskChecks(){
   $("taskCheck").hidden=![...unconfirmed].some(r=>r.creation);
@@ -1004,8 +1015,7 @@ function finishOutgoing(r,queried=false){
     delete r.outgoing;
     // On an immediate rejection the file and options still belong to this
     // message. After a status lookup they can belong to an entirely new one.
-    const editing=$("text").value||queried&&(firstDraft||selected.length||
-      $("model").value||$("reviewer").value||mobile&&phone.recording());
+    const editing=queried?editingDraft():$("text").value;
     if(here&&!editing){
       $("text").value=draft.text;resize();
     }else if(!here&&attempts.get(draft.session)===r&&!drafts.get(draft.session))drafts.set(draft.session,draft.text);

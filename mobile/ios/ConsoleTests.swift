@@ -35,6 +35,29 @@ final class ConsoleTests: XCTestCase {
         XCTAssertTrue(load()["data"] is NSNull)
         XCTAssertEqual(save(first,routeOnly:true)["error"] as? String,"STALE_BINDING")
     }
+    func testPartialExportCancellation() {
+        func part(_ token:String, _ offset:Int) -> [String:Any] {
+            ["token":token,"offset":offset,"data":"QQ==","finish":false,"name":"附件.txt"]
+        }
+        var pending=DocumentTransfer()
+        XCTAssertNotNil(pending.append(part("old",0)))
+        pending.cancel(["token":"old"])
+        XCTAssertTrue(pending.bytes.isEmpty)
+        XCTAssertNil(pending.append(part("old",1)))
+        XCTAssertNotNil(pending.append(part("new",0)))
+        pending.cancel(["token":"old"])
+        XCTAssertNil(pending.append(part("old",1)))
+        XCTAssertNotNil(pending.append(part("new",1)))
+        XCTAssertEqual(pending.bytes,Data("AA".utf8))
+        var last=part("new",2)
+        last["name"]=String(repeating:"字",count:86)
+        XCTAssertNil(pending.append(last))
+        XCTAssertTrue(pending.bytes.isEmpty)
+        last=part("retry",0)
+        last["finish"]=true
+        XCTAssertEqual(pending.append(last)?.finish,true)
+        XCTAssertEqual(pending.bytes,Data("A".utf8))
+    }
     func testSingleMessageExport() throws {
         let image=try MessageActions.image("一条消息")
         XCTAssertEqual(image.size.width,1080)

@@ -71,6 +71,18 @@ public final class Probe extends Instrumentation {
             until("window.queueCancelled&&window.queueDisconnected",12);
         }
     }
+    // Only unfinished chunks. Never open the system document provider here.
+    private void checkPartialExports()throws Exception{
+        js("(async()=>{"+
+            "const part=(token,offset)=>native({action:'savePart',token,offset,name:'附件.txt',data:'QQ==',finish:false});"+
+            "const cancel=token=>native({action:'cancelSave',token});"+
+            "const rejected=()=>part('old',1).then(()=>false,e=>e.message==='SAVE_FAILED');"+
+            "await part('old',0);await cancel('old');if(!await rejected())return false;"+
+            "await part('new',0);await cancel('old');if(!await rejected())return false;"+
+            "await part('new',1);await cancel('new');return true;"+
+            "})().then(ok=>window.checkedPartialExports=ok);");
+        until("window.checkedPartialExports",12);
+    }
     // Observe the OS boundary, never launch a recipient from an admission test.
     private void checkShares()throws Exception{
         ArrayBlockingQueue<Intent> captured=new ArrayBlockingQueue<>(1);
@@ -143,6 +155,7 @@ public final class Probe extends Instrumentation {
             String engine=request("engine",read);
             boolean cx=engine.equals("codex");
             if(cx){
+                checkPartialExports();
                 checkShares();
                 // Empty emulator, no speech service required. Use the real microphone lifecycle,
                 // decoder and JNI. Never infer transcription accuracy from a silent emulator.

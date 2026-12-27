@@ -346,6 +346,27 @@ async def acp_branch(b, root, session):
     print("PASS FORK01/antigravity")
 
 
+async def acp_tool_pages(b):
+    key=(await b.call("new"))["session"]
+    await b.call("send",key,"long-tools","--id","long-tools")
+    hot=await b.until(key,lambda h:h["events"][-1].get("text")=="ready to stop")
+    cursor=str(hot["before"])
+    previous=await b.call("transcript",key,"--before",cursor)
+    first,second=previous["events"][1:3]
+    assert first["status"]=="running" and first["output"]=="progress"
+    await b.call("cancel",key)
+    stopped=await b.until(key,lambda h:h["stop_reason"]=="cancelled")
+    assert stopped["before"]==hot["before"] and stopped["events"]==hot["events"]
+    refreshed=await b.call("transcript",key,"--before",cursor)
+    assert [e["position"] for e in refreshed["events"]]==[e["position"] for e in previous["events"]]
+    late,reverse=refreshed["events"][1:3]
+    assert late["id"]==first["id"] and late["status"]=="failed" and late["output"]=="stopped"
+    assert reverse["id"]==second["id"] and reverse["name"]=="Reverse" and reverse["status"]=="done"
+    detail=await b.call("tool-detail",key,late["id"],"--before",cursor,"--raw")
+    assert [e.get("status") for e in json.loads(detail["text"])]==["in_progress",None,"failed"]
+    await b.call("close",key)
+
+
 async def main(root):
     env={"HOME":str(root),"PATH":os.environ["PATH"],"TMPDIR":str(root),
          "XDG_CONFIG_HOME":str(root/".config"),"XDG_DATA_HOME":str(root/".local"),
@@ -440,6 +461,7 @@ async def main(root):
         v=await b.until(session,lambda s:"both sent" in str(s))
         assert not v.get("pending"),v["pending"]
         await b.until(session,lambda s:not s["active_turn"] and s["events"][-1].get("text")=="both sent approval denied")
+        await acp_tool_pages(b)
         print("PASS AG02 AG03 AG04 AG05 AG06 SEND11 SEND12 TOOL01/antigravity")
         addr=await b.call("address")
         phone=root/"peer"

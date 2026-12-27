@@ -210,6 +210,26 @@ struct State {
     usage: Value,
     streaming: String,
 }
+impl State {
+    fn record(&mut self, mut event: Value) {
+        if event["kind"] == "tool"
+            && let Some(id) = event["id"].as_str()
+        {
+            // Each turn launches a new process, which may restart its call numbering.
+            let scoped = self
+                .active
+                .as_ref()
+                .filter(|_| !id.is_empty())
+                .map(|turn| binding("tool", turn, id));
+            event["id"] = json!(scoped);
+        }
+        self.events.append(if event["timestamp"].is_null() {
+            received(event)
+        } else {
+            event
+        });
+    }
+}
 impl Task {
     pub fn feed(&self) -> Result<live::Feed> {
         ensure!(self.engine == "codex", "UNSUPPORTED");
@@ -913,11 +933,7 @@ impl Task {
                         let mut batch = Vec::new();
                         claude::record(&v, &mut batch);
                         for e in batch {
-                            s.events.append(if e["timestamp"].is_null() {
-                                received(e)
-                            } else {
-                                e
-                            });
+                            s.record(e);
                         }
                     }
                 }
@@ -1012,7 +1028,7 @@ impl Task {
                     let mut batch = Vec::new();
                     codex::item(&mut batch, item);
                     for event in batch {
-                        s.events.append(received(event));
+                        s.record(event);
                     }
                 }
                 Some("turn/completed") => {

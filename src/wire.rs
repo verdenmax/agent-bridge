@@ -927,6 +927,31 @@ pub fn tool_page(view: &Value, call: &str, offset: usize, raw: bool) -> Result<V
         json!({"text":&text[offset..end],"next":(end<text.len()).then_some(end),"revision":digest(&text)}),
     )
 }
+/// The caller has matched a tool ID. Output-only updates carry no new status.
+pub fn merge_tool(old: &mut Value, event: &Value) {
+    if let Some(extra) = event["_native"].as_array() {
+        if !old["_native"].is_array() {
+            old["_native"] = json!([])
+        }
+        old["_native"]
+            .as_array_mut()
+            .unwrap()
+            .extend(extra.iter().cloned());
+    }
+    for key in ["input", "output", "meta", "truncated", "attachments"] {
+        if !event[key].is_null() {
+            old[key] = event[key].clone();
+        }
+    }
+    if old["name"].is_null() {
+        old["name"] = event["name"].clone();
+    }
+    if matches!(old["status"].as_str(), Some("running" | "unknown")) && event["status"] != "unknown"
+    {
+        old["status"] = event["status"].clone();
+    }
+}
+
 /// Results can arrive before their tool starts. Never join by text or tool name.
 pub fn push(rows: &mut Vec<Value>, event: Value) {
     if event["kind"] == "tool"
@@ -936,26 +961,7 @@ pub fn push(rows: &mut Vec<Value>, event: Value) {
             .rev()
             .find(|e| e["kind"] == "tool" && e["id"] == event["id"])
     {
-        if let Some(extra) = event["_native"].as_array() {
-            if !old["_native"].is_array() {
-                old["_native"] = json!([])
-            }
-            old["_native"]
-                .as_array_mut()
-                .unwrap()
-                .extend(extra.iter().cloned());
-        }
-        for key in ["input", "output", "meta", "truncated", "attachments"] {
-            if !event[key].is_null() {
-                old[key] = event[key].clone();
-            }
-        }
-        if old["name"].is_null() {
-            old["name"] = event["name"].clone();
-        }
-        if matches!(old["status"].as_str(), Some("running" | "unknown")) {
-            old["status"] = event["status"].clone();
-        }
+        merge_tool(old, &event);
         return;
     }
     rows.push(event);

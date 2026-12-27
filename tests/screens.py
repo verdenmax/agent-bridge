@@ -1690,6 +1690,29 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator(f'#roster [data-session="{session}"]').click()
         await expect(pc.locator("#text")).to_have_value("仅保留为新任务草稿")
         assert checked_ids==[identifier] and not dispatched
+        # The new task may already be visible while create is unresolved.
+        # A model-only draft must stay separate from the recovered message.
+        await pc.locator("#new").click()
+        await pc.locator("#prompt").fill("单独保留的首条消息")
+        await pc.locator(".taskOptions summary").click()
+        await pc.locator("#harness").select_option("antigravity")
+        await pc.locator("#startTask").click()
+        await expect(pc.locator("#dialogBody")).to_contain_text("查询状态")
+        await pc.locator("#close").click()
+        other_id,other_session=created_ids[-1]
+        await pc.evaluate("refresh()")
+        await pc.locator(f'#roster [data-session="{other_session}"]').click()
+        await pc.locator("#modelPicker").click()
+        await pc.locator('[data-model="b"]').click()
+        await pc.locator("#taskCheck").click()
+        await pc.locator("#dialogBody").get_by_text("查询状态").click()
+        await expect(pc.locator("#dialogBody")).to_contain_text("消息尚未发送")
+        await pc.locator("#close").click()
+        await expect(pc.locator("#text")).to_have_value("")
+        await expect(pc.locator("#model")).to_have_value("b")
+        await pc.locator("#receipt").get_by_text("查看未发送的首条消息").click()
+        await expect(pc.locator("#dialogBody")).to_contain_text("单独保留的首条消息")
+        assert checked_ids==[identifier,other_id] and not dispatched
         await pc.unroute("**/rpc",lose_create)
         assert not errors, errors
         print("PASS UI02 UI03 UI04 UI05 UI06 UI07 UI08 UI09 UI10 UI11 UI12 UI13 UI14 UI15 UI16 UI17 UI18 UI19 UI20 UI21 UI22 UI23 UI24 UI25")

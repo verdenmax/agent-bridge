@@ -88,6 +88,14 @@ for line in sys.stdin:
             continue
         if text == "wait":
             continue
+        if text == "long-tools":
+            event("tool_call",toolCallId="x",title="Original",status="in_progress")
+            event("tool_call_update",toolCallId="x",rawOutput="progress")
+            event("tool_call_update",toolCallId="y",status="completed")
+            for i in range(128):
+                event("tool_call",toolCallId=str(i),title="Other",status="completed")
+            event("agent_message_chunk",content=dict(type="text",text="ready to stop"))
+            continue
         if text == "many-chunks":
             for part in ["界"*4095+"\r\r", "🌱\n", *["计\t数\r"]*1024, "终"*4097]:
                 event("agent_message_chunk",content=dict(type="text",text=part))
@@ -122,6 +130,9 @@ for line in sys.stdin:
         event("agent_message_chunk",content=dict(type="text",text="approval denied"))
         output(id=prompt,result=dict(stopReason="end_turn"))
     elif method=="session/cancel":
+        if text=="long-tools":
+            event("tool_call_update",toolCallId="x",status="failed",rawOutput="stopped")
+            event("tool_call",toolCallId="y",title="Reverse",status="in_progress")
         output(id=prompt,result=dict(stopReason="cancelled"))
     else:
         raise ValueError(method)
