@@ -1156,14 +1156,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.get_by_text("分页",exact=True)).to_be_focused()
         await app.get_by_text("plan.md",exact=True).click()
         await app.get_by_text("作为附件添加",exact=True).click()
+        await app.evaluate("""addFiles([new File(["保留"],"本机.txt")])""")
         await app.locator("#text").fill("草稿中的项目文件")
         await app.locator("#send").click()
         try:
             await asyncio.wait_for(held_upload.wait(),8)
-            await expect(app.locator("#outgoing .fileCard")).to_have_count(1)
+            await expect(app.locator("#outgoing .fileCard")).to_have_count(2)
             await change_scope(True,files=False)
             await app.evaluate("queryScope()")
-            await expect(app.locator("#outgoing .fileCard,#attachments .chip")).to_have_count(0)
+            await expect(app.locator("#outgoing .fileCard b")).to_have_text(["本机.txt"])
+            await expect(app.locator("#attachments")).to_be_hidden()
             await change_scope(True)
             await app.evaluate("queryScope()")
         finally:
@@ -1171,6 +1173,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.wait_for_function("()=>!busy.size")
         assert len(phone_sends)==before_upload
         await expect(app.locator("#text")).to_have_value("草稿中的项目文件")
+        await expect(app.locator("#attachments .chip b")).to_have_text(["本机.txt"])
+        await app.get_by_label("移除 本机.txt").click()
         await app.locator("#text").fill("")
         # Send through the phone bridge, then reopen from the owner's independently
         # projected timeline. Preview and export are the same actions for both sources.

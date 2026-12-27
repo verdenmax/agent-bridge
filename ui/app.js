@@ -56,7 +56,7 @@ const pending=new Map(), drafts=new Map(), attempts=new Map(), previews=new Map(
 const unconfirmed=new Set();
 const names = {claude:"Claude Code",codex:"Codex",antigravity:"Antigravity"};
 const errors={BAD_INVITE:"邀请无效、已兑换或已过期",DEVICE_LIMIT:"中继设备名额已满，请先在电脑上移除旧手机",ALREADY_JOINED:"此设备已加入其他成员，请先解除原绑定",RELAY_OFFLINE:"中继未响应或身份校验失败，请检查邀请来源和网络",RELAY_UNAVAILABLE:"中继暂不可用，请检查是否已暂停、过期或额度不足。",REQUIRES_DIRECT:"请在直连模式下配置自建中继",DIRECT_FAILED:"未能建立 P2P 直连，未转发消息。请尝试同一 Wi-Fi 或更换网络。",DENIED:"没有权限，或电脑已撤销授权",OFFLINE:"暂时连不上电脑",STALE_BINDING:"原会话已结束，请重新选择",EXPIRED:"二维码已失效，请在电脑上重新生成",CLAIMED:"二维码已被使用，请重新生成",BAD_TICKET:"无法识别配对信息",MISMATCH:"设备或会话不匹配",BAD_FRAME:"内容过长或格式无效",BAD_INPUT:"请检查消息长度与内容",BUSY:"当前会话正在处理请求",STALE_TURN:"这一轮已结束，请检查最新状态",NOT_FOUND:"未查到该命令，请先核对原终端",READ_ONLY:"当前仅允许查看",NETWORK_DISABLED:"请用 --network direct 或 relay 启动服务",AUTH_REQUIRED:"请先在电脑上登录 Antigravity",NO_HISTORY:"正在等待第一条消息",CAMERA:"无法访问相机，请检查权限",CANCELLED:"已取消",PEER_REFUSED:"Claude Code 拒绝接收协作消息"};
-Object.assign(errors,{NOTIFICATIONS:"请在 Android 系统设置中允许 Agent Bridge 发送通知",BAD_ATTACHMENT:"请使用 PNG、JPEG、WebP、GIF 或 UTF-8 文本，并检查附件大小",STALE_REQUEST:"此请求已处理或已失效",BAD_DECISION:"请检查每个问题的答案",BAD_MODEL:"该引擎当前没有这个模型，请重新选择",BAD_EFFORT:"该模型不支持此推理强度",HARNESS_UNAVAILABLE:"电脑未找到可启动的 CLI。请检查安装位置，安装后重新打开 Bridge。",
+Object.assign(errors,{NOTIFICATIONS:"请在 Android 系统设置中允许 Agent Bridge 发送通知",STALE_REQUEST:"此请求已处理或已失效",BAD_DECISION:"请检查每个问题的答案",BAD_MODEL:"该引擎当前没有这个模型，请重新选择",BAD_EFFORT:"该模型不支持此推理强度",HARNESS_UNAVAILABLE:"电脑未找到可启动的 CLI。请检查安装位置，安装后重新打开 Bridge。",
   HARNESS_DENIED:"系统拒绝启动引擎，请检查程序权限和系统安全策略。",
   HARNESS_START_FAILED:"无法启动引擎，请检查可执行文件、系统架构和运行环境。",
   HARNESS_BAD_PATH:"配置的 CLI 路径无效，请在电脑上检查程序位置。",
@@ -108,12 +108,16 @@ Object.assign(errors,{
 const nonce=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join("");
 Object.assign(errors,{FILE_CHANGED:"文件已更新，请重新打开",FILE_TOO_LARGE:"文件超过 32 MiB，请在电脑查看",
   UPLOAD_FULL:"电脑上的临时附件空间已满，请稍后重试",
+  BAD_ATTACHMENT:"上次发送的附件可能已失效，请核对原附件后重试",
+  BAD_FIELD:"请求参数不兼容，请核对手机和电脑上的版本",
+  FRAME_TOO_LARGE:"响应过大，文件可分片读取",
   DEVICE_STORAGE:"无法读写手机上的电脑列表，请检查应用存储和可用空间。",
   FILE_EXPIRED:"附件缓存已过期，当前无法读取",SAVE_FAILED:"未能保存文件，请检查设备空间和保存位置"});
 const networkFailure=e=>/^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.)$/i.test(e.message);
 const failure = e => errors[e.message] || (networkFailure(e)?"连接中断，请检查网络":e.message) || "操作失败";
 // A failed send remains readable after another client has finished its turn.
 const busySend="上次发送时会话正忙，消息未发送";
+const checkReason=e=>e.message==="FRAME_TOO_LARGE"?"响应过大，请先核对操作状态":failure(e)+" · 请先核对";
 const unsentReason=e=>e.message==="BUSY"?busySend:failure(e)+" · 消息未发送";
 const inDialog=node=>node.isConnected&&$("modal").open;
 const delay = ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -661,8 +665,8 @@ async function command(op,args,uncertain){
     if(!["dispatching","unknown"].includes(result.state))return result;
     record(r,result);
   }catch(e){
-    if(errors[e.message]&&!["OFFLINE","DIRECT_FAILED"].includes(e.message))throw e;
-    r.message=failure(e)+" · 请先核对";r.check=true;
+    if(errors[e.message]&&!["OFFLINE","DIRECT_FAILED","FRAME_TOO_LARGE"].includes(e.message))throw e;
+    r.message=checkReason(e);r.check=true;
   }finally{dispatching.delete(r.id);}
   uncertain(r);
   return null;
@@ -936,7 +940,9 @@ function resetFiles(){
   selected=[];clearPicker();$("attachments").replaceChildren();$("attachments").hidden=true;
 }
 function renderFiles(){
-  const tray=$("attachments");tray.hidden=!selected.length;tray.replaceChildren();
+  const tray=$("attachments"),session=current?.session;
+  tray.hidden=!selected.length||busy.has(session)&&!!attempts.get(session)?.outgoing;
+  tray.replaceChildren();
   $("attach").dataset.count=selected.length;
   for(const file of selected){
     const chip=messageFiles.card({local:file,name:file.name,size:file.size,mime:file.type},true);
@@ -1204,7 +1210,7 @@ async function submit(op){
     const permission=args.permission||args.reviewer;
     if(permission&&(!has(args.permission?"permission":"reviewer")||$("reviewer").value!==permission))
       throw Error("上次发送时审批选项已变更");
-    if(files.length&&!has("upload"))throw Error("BAD_ATTACHMENT");
+    if(files.length&&!has("upload"))throw Error("上次发送时无法上传附件");
     if(files.some(file=>fromProject.has(file)&&(!projectFiles()||!selected.includes(file))))
       throw Error("上次发送时项目文件权限已变更");
   }
@@ -1226,7 +1232,7 @@ async function submit(op){
       if(!row.session||!row.actions)throw Error(row.detail==="NO_HISTORY"?"找不到原会话，请刷新列表":row.detail||"STALE_BINDING");
       if(!row.actions.some(a=>a==="send"||a==="send_peer"))throw Error(row.readonly_reason||(row.state==="active"?"BUSY":"READ_ONLY"));
       if(busy.has(row.session))throw Error("BUSY");
-      if(files.length&&!row.actions.includes("upload"))throw Error("BAD_ATTACHMENT");
+      if(files.length&&!row.actions.includes("upload"))throw Error("原会话当前不支持上传附件");
       if(args.model&&!row.actions.includes("send_with_model"))throw Error("BAD_MODEL");
       if((args.reviewer&&!row.actions.includes("reviewer"))||(args.permission&&!row.actions.includes("permission")))throw Error("DENIED");
       session=args.session=r.session=row.session;linked=row;
@@ -1277,9 +1283,9 @@ async function submit(op){
       sidebar?.load();
     }
   }catch(e){
-    if(["DENIED","BAD_INPUT","BAD_ATTACHMENT","ID_CONFLICT","READ_ONLY","BUSY"].includes(e.message)){
+    if(["DENIED","BAD_INPUT","BAD_FIELD","BAD_ATTACHMENT","ID_CONFLICT","READ_ONLY","BUSY"].includes(e.message)){
       r.message=r.outgoing&&e.message==="BUSY"?busySend:failure(e);r.failed=true;
-    }else{r.message=failure(e)+" · 请先核对";r.check=true;}
+    }else{r.message=checkReason(e);r.check=true;}
   }finally{finish();if(r.generation===cycle)refresh();}
 }
 $("send").onclick=()=>submit(snapshot?.active_turn&&has("steer")?"steer":"send");
@@ -2308,7 +2314,7 @@ async function setPin(row,pinned){
     }
   }catch(e){
     if(generation!==cycle||current?.session!==session)return;
-    if(!networkFailure(e)&&!["OFFLINE","DIRECT_FAILED"].includes(e.message))throw e;
+    if(!networkFailure(e)&&!["OFFLINE","DIRECT_FAILED","FRAME_TOO_LARGE"].includes(e.message))throw e;
     banner(failure(e)+"，请重新打开或刷新任务列表核对。","pin:"+pinned);
   }finally{pinning.delete(session);}
 }
