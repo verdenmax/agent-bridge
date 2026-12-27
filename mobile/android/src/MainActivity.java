@@ -92,6 +92,7 @@ public final class MainActivity extends Activity {
     }
     private int notificationRequest;
     private String notificationPeer;
+    private Object notificationEpoch;
     private String notice,noticePeer;
     private boolean restored;
     private void notice(Intent intent){
@@ -153,39 +154,58 @@ public final class MainActivity extends Activity {
     private void notifications(int id,JSONObject req){
         if(!req.has("enabled")){result(id,true,ApprovalService.running);return;}
         if(!req.optBoolean("enabled")){
+            // Keep the Android permission slot reserved until its callback, but
+            // never start a service after a newer stop or a device change.
+            notificationEpoch=null;
             stopService(new Intent(this,ApprovalService.class));result(id,true,false);return;
         }
-        notificationPeer=req.optString("peer");
+        if(notificationRequest!=0){result(id,false,"BUSY");return;}
+        String peer=req.optString("peer");
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){
-            if(notificationRequest!=0){result(id,false,"BUSY");return;}
-            notificationRequest=id;
-            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},8);return;
+            notificationRequest=id;notificationPeer=peer;notificationEpoch=routeEpoch;
+            try{requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},8);}
+            catch(RuntimeException e){
+                notificationRequest=0;notificationPeer=null;notificationEpoch=null;
+                result(id,false,"NOTIFICATIONS");
+            }
+            return;
         }
-        enableAlerts(id);
+        enableAlerts(id,peer);
     }
-    private void enableAlerts(int id){
+    private void enableAlerts(int id,String peer){
         try{
             android.app.NotificationManager manager=getSystemService(android.app.NotificationManager.class);
             android.app.NotificationChannel alerts=manager.getNotificationChannel("decisions");
             if(!manager.areNotificationsEnabled()||(alerts!=null&&alerts.getImportance()==android.app.NotificationManager.IMPORTANCE_NONE))
                 throw new IllegalStateException();
             if(!host.isFile()||isFinishing()||isDestroyed())throw new IllegalStateException();
-            startForegroundService(new Intent(this,ApprovalService.class).putExtra("peer",notificationPeer));
+            startForegroundService(new Intent(this,ApprovalService.class).putExtra("peer",peer));
             result(id,true,true);
         }catch(RuntimeException e){result(id,false,"NOTIFICATIONS");}
     }
 
 
     // Background decisions must use the active host, never the startup preference.
+    private static String hostId(JSONObject data,String key)throws org.json.JSONException{
+        // JSONObject.getString would silently accept numeric or null IDs.
+        Object id=data.get(key);
+        if(!(id instanceof String)||((String)id).isEmpty())throw new org.json.JSONException("Invalid host");
+        return (String)id;
+    }
     static JSONObject activeHost(JSONObject data)throws org.json.JSONException{
-        if(!data.has("entries"))return data;
-        String active=data.getString("active");
+        if(!data.has("entries")){
+            hostId(data.getJSONObject("to"),"id");
+            return data;
+        }
+        String active=hostId(data,"active");
         org.json.JSONArray entries=data.getJSONArray("entries");
+        JSONObject selected=null;
         for(int i=0;i<entries.length();i++){
             JSONObject item=entries.getJSONObject(i).getJSONObject("target");
-            if(active.equals(item.getJSONObject("to").getString("id")))return item;
+            if(active.equals(hostId(item.getJSONObject("to"),"id"))&&selected==null)selected=item;
         }
-        throw new org.json.JSONException("No active host");
+        if(selected==null)throw new org.json.JSONException("No active host");
+        return selected;
     }
     private static void save(File file, byte[] data) throws IOException {
         File tmp = new File(file.getParentFile(), file.getName()+".tmp");
@@ -343,8 +363,10 @@ public final class MainActivity extends Activity {
                     try {
                         switch(action){
                             case "load":
-                                result(id,true,Files.notExists(host.toPath())?JSONObject.NULL:
-                                    new JSONObject(new String(Files.readAllBytes(host.toPath()),StandardCharsets.UTF_8)));
+                                if(Files.notExists(host.toPath())){result(id,true,JSONObject.NULL);break;}
+                                JSONObject book=new JSONObject(new String(Files.readAllBytes(host.toPath()),StandardCharsets.UTF_8));
+                                activeHost(book);
+                                result(id,true,book);
                                 break;
                             case "save":
                                 JSONObject dest;
@@ -388,9 +410,10 @@ public final class MainActivity extends Activity {
     private void scan(int id){
         if(scanRequest!=0){result(id,false,"CAMERA");return;}
         scanRequest=id;
-        if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED)
-            requestPermissions(new String[]{Manifest.permission.CAMERA},7);
-        else openScanner();
+        if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){
+            try{requestPermissions(new String[]{Manifest.permission.CAMERA},7);}
+            catch(RuntimeException e){finishScan(false,"CAMERA");}
+        }else openScanner();
     }
     @Override public void onRequestPermissionsResult(int code,String[] p,int[] grants){
         super.onRequestPermissionsResult(code,p,grants);
@@ -400,7 +423,10 @@ public final class MainActivity extends Activity {
         }
         if(code==8&&notificationRequest!=0){
             int id=notificationRequest;notificationRequest=0;
-            if(grants.length==1&&grants[0]==PackageManager.PERMISSION_GRANTED)enableAlerts(id);
+            String peer=notificationPeer;notificationPeer=null;
+            Object epoch=notificationEpoch;notificationEpoch=null;
+            if(epoch==null||epoch!=routeEpoch)result(id,false,"STALE_BINDING");
+            else if(grants.length==1&&grants[0]==PackageManager.PERMISSION_GRANTED)enableAlerts(id,peer);
             else result(id,false,"NOTIFICATIONS");
             return;
         }
@@ -418,27 +444,36 @@ public final class MainActivity extends Activity {
     private void finishScan(boolean ok,String value){
         int id=scanRequest;scanRequest=0;
         releaseCamera();
-        if(scanner!=null){scanner.dismiss();scanner=null;}
+        Dialog current=scanner;scanner=null;
+        if(current!=null)current.dismiss();
         if(id!=0)result(id,ok,value);
     }
     private void openScanner(){
-        scanner=new Dialog(this,android.R.style.Theme_Material_NoActionBar);
+        try{showScanner();}
+        catch(RuntimeException e){finishScan(false,"CAMERA");}
+    }
+    private void showScanner(){
+        Dialog owner=new Dialog(this,android.R.style.Theme_Material_NoActionBar);
+        scanner=owner;
         LinearLayout frame=new LinearLayout(this);
         frame.setGravity(Gravity.CENTER);
         frame.setOrientation(LinearLayout.VERTICAL);
-        TextView hint=new TextView(scanner.getContext());
+        TextView hint=new TextView(owner.getContext());
         hint.setText("将电脑上的配对二维码对准画面");hint.setTextSize(17);hint.setPadding(0,30,0,48);
         frame.addView(hint);
         TextureView texture=new TextureView(this);
         frame.setFitsSystemWindows(true);
         frame.addView(texture,new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,0,1));
-        Button close=new Button(scanner.getContext());close.setText("取消扫码");
-        close.setOnClickListener(v->finishScan(false,"CANCELLED"));
+        Button close=new Button(owner.getContext());close.setText("取消扫码");
+        close.setOnClickListener(v->{if(scanner==owner)finishScan(false,"CANCELLED");});
         frame.addView(close);
         texture.setSurfaceTextureListener(new TextureView.SurfaceTextureListener(){
+            // A dismissed dialog's callbacks may arrive after the next scan starts.
             @Override public void onSurfaceTextureAvailable(SurfaceTexture surface,int w,int h){
+                if(scanner!=owner)return;
                 try{
                     camera=Camera.open();
+                    camera.setErrorCallback((error,source)->{if(source==camera)finishScan(false,"CAMERA");});
                     Camera.Parameters p=camera.getParameters();
                     p.setPreviewFormat(ImageFormat.NV21);
                     if(p.getSupportedFocusModes().contains(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE))
@@ -455,22 +490,23 @@ public final class MainActivity extends Activity {
                     frame(camera);
                 }catch(Exception e){finishScan(false,"CAMERA");}
             }
-            @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture s){releaseCamera();return true;}
+            @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture s){if(scanner==owner)releaseCamera();return true;}
             @Override public void onSurfaceTextureSizeChanged(SurfaceTexture s,int w,int h){}
             @Override public void onSurfaceTextureUpdated(SurfaceTexture s){}
         });
-        scanner.setOnCancelListener(d->finishScan(false,"CANCELLED"));
-        scanner.setContentView(frame);scanner.show();
-        Window window=scanner.getWindow();
+        owner.setOnCancelListener(d->{if(scanner==owner)finishScan(false,"CANCELLED");});
+        owner.setContentView(frame);owner.show();
+        Window window=owner.getWindow();
         window.setLayout(WindowManager.LayoutParams.MATCH_PARENT,WindowManager.LayoutParams.MATCH_PARENT);
-        if(Build.VERSION.SDK_INT>=30)window.getInsetsController().show(WindowInsets.Type.statusBars());
+        if(Build.VERSION.SDK_INT>=30&&window.getInsetsController()!=null)window.getInsetsController().show(WindowInsets.Type.statusBars());
     }
     private void frame(Camera c){
         if(c!=camera)return;
         try{
+            Camera.Size size=c.getParameters().getPreviewSize();
             c.setOneShotPreviewCallback((bytes,source)->{
-                if(source!=camera||bytes==null)return;
-                Camera.Size size=source.getParameters().getPreviewSize();
+                if(source!=camera)return;
+                if(bytes==null){finishScan(false,"CAMERA");return;}
                 media.execute(()->{
                     try{
                         LuminanceSource y=new PlanarYUVLuminanceSource(bytes,size.width,size.height,0,0,size.width,size.height,false);

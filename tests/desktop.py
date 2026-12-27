@@ -436,6 +436,10 @@ async def main(root):
         assert (await b.call("send",session,"ambiguous-permission","--id","ambiguous-permission"))["state"]=="submitted"
         v=await b.until(session,lambda s:s.get("pending") or not s["active_turn"])
         assert not v.get("pending") and sum(e.get("text")=="approval denied" for e in v["events"])==2,v
+        await b.call("send",session,"changed-request","--id","changed-request")
+        v=await b.until(session,lambda s:"both sent" in str(s))
+        assert not v.get("pending"),v["pending"]
+        await b.until(session,lambda s:not s["active_turn"] and s["events"][-1].get("text")=="both sent approval denied")
         print("PASS AG02 AG03 AG04 AG05 AG06 SEND11 SEND12 TOOL01/antigravity")
         addr=await b.call("address")
         phone=root/"peer"

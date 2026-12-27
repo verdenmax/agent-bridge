@@ -492,7 +492,7 @@ function controls(){
   // Never briefly disable a focused draft while reconciling a read-only turn.
   $("text").disabled=!ready||(history||issue?!!blockedIssue||lock:!sendable&&!draftOnly);
   if(history||issue){
-    status(!online?"离线":!snapshot?"检查中":"",issue?"off":"");
+    status(!online?"离线":watchError?"同步中":!snapshot?"检查中":"",!ready||issue?"off":"");
     $("text").placeholder=!snapshot?"正在检查原会话…":blockedIssue?"":lock?"正在连接原会话…":"继续对话…";
     const message=blockedIssue||attempts.get(current.session)?.problem;
     $("draftError").hidden=!snapshot||!message;$("draftError").textContent=message||"";
@@ -672,6 +672,10 @@ function record(r,res,queried=false){
   if(r.op==="create"&&res.state==="accepted")r.message="任务已连接，消息尚未发送。请在任务列表核对。";
 }
 let firstDraft="",watchError="";
+function failedWatch(err){
+  watchError=failure(err);
+  banner(watchError+"，正在重新读取会话…","watch");
+}
 function select(row,initialText=""){
   messageActions.stop();
   pickers.close();clearChildren();
@@ -773,7 +777,7 @@ async function watch(session,id,initialText=""){
       // A single engine read cannot describe the connection to the whole host.
       since=undefined;
       if(e.message==="NO_HISTORY"){watchError="";snapshot={events:[]};draw(snapshot);recovered("watch");}
-      else{watchError=failure(e);banner(watchError+"，正在重新读取会话…","watch");}
+      else failedWatch(e);
       controls();
       await delay(backoff);backoff=Math.min(8000,backoff*2);
     }
@@ -920,13 +924,12 @@ $("attach").onclick=()=>{
   if(projectFiles())items.push(button("浏览项目文件","border wide",()=>browse("",id)));
   sessionModal("添加到对话",...items);
 };
-async function upload(session,file,guard){
+async function upload(session,file,checkDraft){
   let token,offset=0;
   while(offset<file.size){
     const end=Math.min(offset+32768,file.size);
     const bytes=new Uint8Array(await file.slice(offset,end).arrayBuffer());
-    if(guard!==version)throw Error("已切换会话");
-    if(fromProject.has(file)&&!projectFiles())throw Error("DENIED");
+    checkDraft();
     const data=btoa(String.fromCharCode(...bytes));
     const result=await rpc("upload",{session,name:file.name,offset,data,token,finish:end===file.size});
     if(result.offset!==end||!result.token||result.finished!==(end===file.size))throw Error("附件上传未完成");
@@ -1111,16 +1114,30 @@ async function submit(op){
       if(!linked)finish();
     }
   }
-  if(files.length){
+  if(files.length||linked){
+    // Binding and uploading both yield to other clients. A removed project
+    // file or permission must not silently return after the grant is restored.
+    function checkDraft(){
+      if(version!==guard)throw Error("会话已切换");
+      if(!sessionReady())throw Error(online?"会话正在同步":"OFFLINE");
+      if(op!=="send"&&(snapshot.active_turn!==turn||!has(op)))throw Error("STALE_TURN");
+      if(op==="send"&&!linked&&!has("send_peer")&&(snapshot.active_turn||!has("send")))throw Error("BUSY");
+      if(args.model&&!has("send_with_model"))throw Error("BAD_MODEL");
+      const permission=args.permission||args.reviewer;
+      if(permission&&(!has(args.permission?"permission":"reviewer")||$("reviewer").value!==permission))
+        throw Error("审批权限已变更，请重新选择");
+      if(files.length&&!has("upload"))throw Error("BAD_ATTACHMENT");
+      if(files.some(file=>fromProject.has(file)&&(!projectFiles()||!selected.includes(file))))
+        throw Error("项目文件权限已变更，请重新添加附件");
+    }
     try{
-      args.attachments=[];
+      if(files.length)args.attachments=[];
       for(const file of files){
         r.message="正在发送附件 "+(args.attachments.length+1)+" / "+files.length;
         if(version===guard)syncOutgoing();
-        args.attachments.push(await upload(session,file,guard));
+        args.attachments.push(await upload(session,file,checkDraft));
       }
-      if(version!==guard)throw Error("会话已切换，消息未发送");
-      if(!projectFiles()&&files.some(file=>fromProject.has(file)))throw Error("DENIED");
+      checkDraft();
     }catch(e){
       r.message=failure(e)+" · 消息未发送";
       finish();return;
@@ -1505,7 +1522,7 @@ function applyScope(data,full=false,request=++scopeRead){
       clearWorkspaceMemory();
     }
     if(lostFiles){
-      for(const attempt of attempts.values()){
+      for(const attempt of new Set([...attempts.values(),...unconfirmed])){
         const draft=attempt.outgoing;
         if(draft?.local)draft.local=draft.local.filter(file=>!fromProject.has(file));
       }
@@ -1972,7 +1989,7 @@ $("retryWriter").onclick=async()=>{
     const page=row.state==="history"?await rpc("transcript",{session:row.session}):null;
     if(id!==version)return;
     roster=list;online=true;rechecked=id;
-    if(page){snapshot=page;observeDesktop(row,page);historyOptions(row,page);draw(page);}
+    if(page){watchError="";snapshot=page;observeDesktop(row,page);historyOptions(row,page);draw(page);}
     else{
       const latest=list.find(r=>r.session===row.session);
       if(!latest){select(null);return;}
@@ -2035,27 +2052,32 @@ function observeDesktop(row,page){
 async function refreshDesktop(){
   const panel=drawer?.panel||sidebar;
   if(!catalog?.workspace||(!panel&&current?.state!=="history"&&!idleTask(current)))return;
-  const generation=cycle,id=version,row=current;
-  let page,ownsObservation=false;
+  const generation=cycle,id=version,row=current,client=agentClient;
+  const stale=()=>id!==version||generation!==cycle||client!==agentClient;
+  let page,observed;
   try{
     if(Date.now()>=nextActivity){
       nextActivity=Date.now()+16000;
       page=await rpc("library",{sort:"recent",offset:0});
-      if(generation!==cycle||!online||!page.desktop_active)return;
+      if(generation!==cycle||client!==agentClient||!online||!page.desktop_active)return;
       const tasks=trackDesktop(page);
       sidebar?.activity(page,tasks);drawer?.panel?.activity(page,tasks);
     }
     if(id!==version||row?.state!=="history"||!snapshot||snapshot.readFailed||observing===id||
       !(row.engine==="codex"||snapshot.desktop_running||page?.desktop_active?.includes(row.session)))return;
-    observing=id;ownsObservation=true;
-    const change=await rpc("watch",{session:row.session,since:snapshot.observation});
-    if(id!==version||generation!==cycle||!change.snapshot)return;
-    snapshot=change.snapshot;
+    observing=id;observed=snapshot;
+    const change=await rpc("watch",{session:row.session,since:watchError?undefined:observed.observation});
+    if(stale()||snapshot!==observed||!change.snapshot)return;
+    watchError="";recovered("watch");snapshot=change.snapshot;
     observeDesktop(row,snapshot);
     historyOptions(row,snapshot);draw(snapshot);controls();
   }catch(err){
-    if(id===version&&generation===cycle&&mobile&&err.message==="DENIED")await recheckGrant();
-  }finally{if(ownsObservation&&observing===id)observing=null;}
+    if(stale())return;
+    // A failed index refresh is unrelated to the selected log. A manual
+    // transcript recheck can also have replaced the observed page meanwhile.
+    if(observed&&snapshot===observed){failedWatch(err);controls();}
+    if(mobile&&err.message==="DENIED")await recheckGrant();
+  }finally{if(observed&&observing===id)observing=null;}
 }
 function library(){
   const panel=historyPanel();modal("会话",panel.root);return panel.load();
