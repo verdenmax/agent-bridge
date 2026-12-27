@@ -493,8 +493,12 @@ class Device:
         # Completing naturally while the menu is open keeps the same message
         # and presents a working replay action in place of Stop.
         await trigger.click()
-        await expect(panel.get_by_text("停止朗读",exact=True)).to_be_visible()
+        await panel.get_by_role("button",name="停止朗读",exact=True).focus()
+        await page.keyboard.down("Space")
         await page.evaluate("token=>messageReadEnded(token)",request["token"])
+        await page.keyboard.up("Space")
+        await expect(panel.get_by_role("button",name="朗读",exact=True)).to_be_focused()
+        assert self.steps[-1]==request
         await choose("朗读")
         replay=self.steps[-1]
         assert replay["text"]==text and replay["token"]!=request["token"]

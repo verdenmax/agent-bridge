@@ -205,25 +205,30 @@ const pickers=(()=>{
     begin(trigger,allowed);
     point=at;
     const items=[],dynamic=[];
+    function action([symbol,label,run,key]){
+      const node=button("","actionRow",async()=>{
+        if(!node.isConnected||!check())return;
+        close();await run();
+      },{anchor:trigger});
+      node.append(icon(symbol),el("span",label));
+      if(key==="›")node.append(icon("chevron"));
+      else if(key){node.dataset.key=key;node.append(el("kbd",key));}
+      if(symbol==="stop")node.classList.add("danger");
+      return node;
+    }
     for(const group of groups.filter(group=>group.length)){
       if(items.length)items.push(el("hr"));
       for(const entry of group){
-        let run;
-        const node=button("","actionRow",async()=>{
-          if(!check())return;
-          close();await run();
-        },{anchor:trigger});
-        function render(){
-          const [symbol,label,action,key]=typeof entry==="function"?entry():entry;
-          run=action;
-          node.replaceChildren(icon(symbol),el("span",label));
-          delete node.dataset.key;
-          if(key==="›")node.append(icon("chevron"));
-          else if(key){node.dataset.key=key;node.append(el("kbd",key));}
-          node.classList.toggle("danger",symbol==="stop");
-        }
-        render();items.push(node);
-        if(typeof entry==="function")dynamic.push(render);
+        if(typeof entry!=="function"){items.push(action(entry));continue;}
+        const index=items.push(action(entry()))-1;
+        dynamic.push(()=>{
+          // Key/pointer release still belongs to the old action. Never
+          // retarget a pressed Stop button to the new Play command.
+          const old=items[index],focused=document.activeElement===old;
+          const next=items[index]=action(entry());
+          old.replaceWith(next);
+          if(focused)next.focus({preventScroll:true});
+        });
       }
     }
     draw(title,items,previous);
