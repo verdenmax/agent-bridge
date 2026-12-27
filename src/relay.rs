@@ -14,6 +14,7 @@ use std::{
 use tokio::{sync::Mutex, task::AbortHandle};
 
 struct Joined {
+    revision: String,
     profile: Profile,
     ep: Endpoint,
     listener: AbortHandle,
@@ -102,6 +103,7 @@ impl Relay {
         ))
         .abort_handle();
         Ok(Joined {
+            revision: uuid::Uuid::new_v4().to_string(),
             profile,
             ep,
             listener,
@@ -116,6 +118,8 @@ impl Relay {
                 let member = self.member.lock().await;
                 Ok(
                     json!({"owner":self.admin.lock().await.is_some(),"joined":member.is_some(),
+                    "separate_admin":self.admin_key.is_some(),
+                    "revision":member.as_ref().map(|m|&m.revision),
                     "address":member.as_ref().map(|m|m.profile.addr)}),
                 )
             }
@@ -153,6 +157,13 @@ impl Relay {
             }
             Some("relay_leave") => {
                 let mut slot = self.member.lock().await;
+                // A reconnect to the same endpoint is also a new decision.
+                if let Some(expected) = v.get("if_revision") {
+                    ensure!(
+                        slot.as_ref().is_some_and(|m| expected == &m.revision),
+                        "STALE_RELAY"
+                    );
+                }
                 ensure!(slot.is_some(), "DENIED");
                 std::fs::remove_file(self.dir.join(MEMBER))?;
                 if let Some(old) = slot.take() {

@@ -85,9 +85,16 @@ const relayUI=(()=>{
         usage(panel);
         panel.append(button("配对手机","quiet wide",()=>phoneAccess.start(true)),
           button("断开自建中继","quiet danger wide",()=>confirm("断开自建中继","这台电脑将停止使用此中继。保留手机授权和原有配对，其他成员不受影响。",async()=>{
-            await rpc("relay_leave");await refreshMode();return settings;
+            try{await rpc("relay_leave",{if_revision:info.revision});}
+            catch(e){
+              if(e.message!=="STALE_RELAY")throw e;
+              await refreshMode();
+              return ()=>page("中继连接已变化",settings,el("p","其他窗口已变更连接。此次未断开，请先核对当前中继。"),
+                button("查看当前连接","primary wide",settings));
+            }
+            await refreshMode();return settings;
           },settings,true)));
-      }else if(!info.owner){
+      }else if(!info.owner||info.separate_admin){
         const code=el("textarea");
         code.placeholder="粘贴邀请码";code.setAttribute("aria-label","邀请码");code.rows=3;code.autocomplete="off";code.spellcheck=false;
         panel.append(el("p","仅使用可信来源提供的邀请码。手机仍需单独扫码并由你确认权限。"),code,

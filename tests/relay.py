@@ -239,6 +239,12 @@ async def test(root):
             preview = await action(host, "relay_preview", code=offer["code"])
             assert preview["state"] == "pending"
             assert (await action(host, "relay_join", code=offer["code"]))["id"] == offer["id"]
+        # Two windows can observe the same address across a disconnect/rejoin.
+        previous = (await action(a, "relay_info"))["revision"]
+        await action(a, "relay_leave", if_revision=previous)
+        await action(a, "relay_join", code=one["code"])
+        await action(a, "relay_leave", if_revision=previous, error="STALE_RELAY")
+        assert (await action(a, "relay_info"))["joined"]
         await action(b, "relay_join", code=one["code"], error="BAD_INVITE")
         await action(a, "relay_manage", request=dict(op="overview"), error="DENIED")
         assert await existing.call("list") == []
@@ -251,6 +257,7 @@ async def test(root):
         await consoles.aclose()
         owner = await desktop("main", admin="owner")
         assert await owner.call("identity") == device_id
+        assert (await action(owner, "relay_info"))["separate_admin"]
         assert await personal.call("list") == []
         await personal.call("relay_manage", request={"op": "overview"}, error="DENIED")
         await action(owner, "relay_join", code=profile, error="DENIED")
