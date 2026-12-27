@@ -491,8 +491,9 @@ function controls(){
   $("attach").hidden=(!has("upload")&&!projectFiles())||!!blockedIssue;
   $("attach").disabled=lock||!ready;
   const sendable=!waiting&&(history?!issue:has("send_peer")||(active?has("steer"):has("send")));
-  // Keep the next draft editable while the engine cannot accept an in-turn message.
-  const draftOnly=active&&!sendable&&catalog?.write&&(current.managed||canBranch(current));
+  // Completion can reach the transcript before the list restores send.
+  // Keep typing uninterrupted while either source still reports a turn.
+  const draftOnly=(active||executing(current))&&!sendable&&catalog?.write&&(current.managed||canBranch(current));
   const blocked=errors[current.readonly_reason]||(active||executing(current)?"当前轮次正在运行":"此会话为只读");
   status(!ready?(online?"同步中":"离线"):active?"处理中":"",!ready?"off":active?"busy":"");
   // Never briefly disable a focused draft while reconciling a read-only turn.

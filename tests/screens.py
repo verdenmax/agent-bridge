@@ -196,6 +196,13 @@ async def check_composer(page):
       attempts.set(current.session,{message:"正在提交…"});
       liveOptions({parts:[]});
       const typing=sample();
+      // The other client finished a managed turn. Its transcript can update
+      // before the list, while the local user is typing the next message.
+      current={...current,actions:["history","models","interrupt"]};
+      $("text").focus();
+      snapshot.active_turn=null;controls();
+      if(document.activeElement!==$("text")||$("text").disabled||!$("send").disabled)
+        throw Error("lost editing focus or enabled sending before the list caught up");
       pending.remove();
       if(prior)attempts.set(current.session,prior);else attempts.delete(current.session);
       [current,snapshot,liveSettings,$("text").value,$("model").value,$("reviewer").value]=original;
