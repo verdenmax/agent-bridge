@@ -1015,15 +1015,17 @@ function renderFiles(){
   $("attach").dataset.count=selected.length;
   for(const file of selected){
     const chip=messageFiles.card({local:file,name:file.name,size:file.size,mime:file.type},true);
-    const remove=button("","quiet",()=>{
+    const remove=el("button",null,"quiet");
+    remove.onclick=event=>{
       if(busy.has(current.session))return;
-      const index=selected.indexOf(file),keyboard=remove.matches(":focus-visible");
+      const index=selected.indexOf(file);
       selected=selected.filter(f=>f!==file);renderFiles();
-      if(keyboard){
+      // Keyboard and accessibility activations have no pointer click count.
+      if(!event.detail){
         const neighbor=tray.children[index]||tray.lastElementChild;
         (neighbor?.querySelector(".fileOpen")||$("text")).focus();
       }
-    });
+    };
     remove.setAttribute("aria-label","移除 "+file.name);remove.append(icon("x"));
     chip.append(remove);tray.append(chip);
   }
