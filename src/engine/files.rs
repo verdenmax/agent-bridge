@@ -329,6 +329,8 @@ fn project_chunk(mut file: std::fs::File, offset: usize, version: Option<&str>) 
     Ok(chunk(&bytes, offset, size, &key))
 }
 
+pub(super) const CACHE_BYTES: usize = 64 * 1024 * 1024;
+
 #[derive(Default)]
 struct Blobs {
     bytes: usize,
@@ -345,7 +347,7 @@ fn intern(name: &str, mime: &str, bytes: Arc<Vec<u8>>) -> Value {
     } else {
         pool.bytes += bytes.len();
         pool.entries.push_back((id, bytes));
-        while pool.bytes > 64 * 1024 * 1024 || pool.entries.len() > 1024 {
+        while pool.bytes > CACHE_BYTES || pool.entries.len() > 1024 {
             pool.bytes -= pool.entries.pop_front().unwrap().1.len();
         }
     }
@@ -621,6 +623,31 @@ pub(super) fn literal_path(value: &Value) -> Option<&str> {
     })
 }
 
+fn image_data(b: &Value) -> Option<&str> {
+    b["url"]
+        .as_str()
+        .or(b["image_url"].as_str())
+        .or(b["source"]["data"].as_str())
+}
+
+fn text_file(s: &str) -> Option<(&str, &str)> {
+    let (name, body) = s.strip_prefix("附件 ")?.split_once('\n')?;
+    (attachment_name(name) && !body.is_empty() && body.len() <= 256 * 1024).then_some((name, body))
+}
+
+// Encoded images and text bodies give an upper bound without decoding
+// the next item merely to find out whether it fits.
+pub(super) fn media_len(block: &Value) -> usize {
+    match block["type"].as_str() {
+        Some("image" | "input_image" | "localImage") => image_data(block),
+        _ => block["text"]
+            .as_str()
+            .and_then(text_file)
+            .map(|(_, body)| body),
+    }
+    .map_or(0, str::len)
+}
+
 pub(super) fn user_message(blocks: &[Value]) -> Value {
     let mut text = Vec::new();
     let mut attachments = Vec::new();
@@ -629,15 +656,11 @@ pub(super) fn user_message(blocks: &[Value]) -> Value {
     for (index, b) in blocks.iter().enumerate() {
         match b["type"].as_str() {
             Some("image" | "input_image" | "localImage") => {
-                let data = b["url"]
-                    .as_str()
-                    .or(b["image_url"].as_str())
-                    .or(b["source"]["data"].as_str());
                 if attachments.len() >= 8 {
                     text.push("[图片附件]");
                     continue;
                 }
-                if let Some(file) = data.and_then(photo) {
+                if let Some(file) = image_data(b).and_then(photo) {
                     attachments.push(file);
                 } else if let Some(path) = literal_path(&b["path"]) {
                     attachments.push(json!({"path":path}));
@@ -666,11 +689,7 @@ pub(super) fn user_message(blocks: &[Value]) -> Value {
                         requires_label = true;
                     }
                     if attachments.len() < 4
-                        && let Some((name, body)) =
-                            s.strip_prefix("附件 ").and_then(|s| s.split_once('\n'))
-                        && attachment_name(name)
-                        && !body.is_empty()
-                        && body.len() <= 256 * 1024
+                        && let Some((name, body)) = text_file(s)
                     {
                         if index + 1 == blocks.len()
                             && text.is_empty()
