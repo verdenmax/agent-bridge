@@ -176,10 +176,10 @@ impl TurnAction {
     fn apply(self, response: &Value, turn: &str, state: &mut State) -> Result<()> {
         match self {
             Self::Steer { event, .. } => {
-                ensure!(
-                    response["error"].is_null() && response["result"]["turnId"] == turn,
-                    "STALE_TURN"
-                );
+                if !response["error"].is_null() {
+                    bail!(codex::turn_refusal(&response["error"]));
+                }
+                codex::turn_id(&response["result"], Some(turn))?;
                 state.events.append(received(event));
             }
             Self::Rename(name) => {
@@ -961,10 +961,7 @@ impl Task {
                         return Ok("completed");
                     }
                     if matches!(op, Op::Send { .. }) {
-                        native_turn = v["result"]["turn"]["id"]
-                            .as_str()
-                            .context("STALE_TURN")?
-                            .into();
+                        native_turn = codex::turn_id(&v["result"], None)?.into();
                         let mut s = self.state.lock().await;
                         s.settings = settings.clone();
                         if s.stop.is_some() {

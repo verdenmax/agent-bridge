@@ -128,9 +128,30 @@ struct DocumentTransfer {
     }
 }
 
+// Disconnect cancels work already in Rust. Retire this queue first so that
+// a delayed worker cannot start a new dial for the previous page or computer.
+final class PendingRPCs {
+    private let lock=NSLock()
+    private var active=true
+
+    func cancel() {
+        lock.lock()
+        active=false
+        lock.unlock()
+    }
+    func perform(before deadline:DispatchTime, _ send:()->[String:Any]) -> [String:Any] {
+        lock.lock()
+        let current=active
+        lock.unlock()
+        guard current, DispatchTime.now()<deadline else {return ["ok":false,"error":"OFFLINE"]}
+        return send()
+    }
+}
+
 final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHandler, UIDocumentPickerDelegate {
     private var web: WKWebView!
     private var pageLost = false
+    private var pendingRPCs=PendingRPCs()
     private let speech = Dictation()
     private let messages = MessageActions()
     private let page = Bundle.main.url(forResource:"index", withExtension:"html", subdirectory:"ui")!
@@ -201,6 +222,7 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard webView === web, !pageLost else {return}
         pageLost = true
+        pendingRPCs.cancel()
         transfer=DocumentTransfer()
         webView.configuration.userContentController.removeScriptMessageHandler(forName:"bridge")
         cancelDictation()
@@ -330,8 +352,17 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
                 }
             }
         default:
-            DispatchQueue.global(qos:.userInitiated).async {
-                let result = Device.rpc(text)
+            if action=="disconnect" {
+                pendingRPCs.cancel()
+                pendingRPCs=PendingRPCs()
+            }
+            // The page waits 39 seconds and Rust allows 35 seconds per call.
+            let pending=pendingRPCs,deadline=DispatchTime.now()+4
+            DispatchQueue.global(qos:.userInitiated).async { [weak self] in
+                let result:[String:Any]
+                if action=="rpc" {
+                    result=pending.perform(before:deadline) {Device.rpc(text)}
+                } else {result=Device.rpc(text)}
                 DispatchQueue.main.async { [weak self] in self?.deliver(id,result) }
             }
         }

@@ -61,6 +61,24 @@ pub(super) fn refusal(error: &Value) -> &'static str {
     }
 }
 
+pub(super) fn turn_refusal(error: &Value) -> &'static str {
+    if error["code"] == -32600 {
+        "STALE_TURN"
+    } else {
+        refusal(error)
+    }
+}
+
+// A successful RPC is evidence of delivery only for the requested turn.
+pub(super) fn turn_id<'a>(result: &'a Value, expected: Option<&str>) -> Result<&'a str> {
+    let id = match expected {
+        Some(expected) => result["turnId"].as_str().filter(|id| *id == expected),
+        None => result["turn"]["id"].as_str(),
+    };
+    id.filter(|id| !id.trim().is_empty())
+        .context("UNKNOWN_RESULT")
+}
+
 struct Client {
     ws: WebSocketStream<platform::Control>,
     seq: u64,
@@ -114,8 +132,8 @@ impl Client {
                 continue;
             }
             if let Some(e) = v.get("error") {
-                if matches!(method, "turn/steer" | "turn/interrupt") && e["code"] == -32600 {
-                    return Err(anyhow::anyhow!("STALE_TURN"));
+                if matches!(method, "turn/steer" | "turn/interrupt") {
+                    bail!(turn_refusal(e))
                 }
                 bail!(refusal(e))
             }
@@ -968,16 +986,15 @@ pub async fn run(
         _ => bail!("UNSUPPORTED"),
     };
     let joined = c.join_loaded(cfg, &id).await?;
-    match op {
-        Op::Steer { turn, .. } => c.check_turn(&id, turn).await?,
-        _ => c.check_ready(&id, &joined).await?,
-    }
+    let expected = if let Op::Steer { turn, .. } = op {
+        c.check_turn(&id, turn).await?;
+        Some(turn.as_str())
+    } else {
+        c.check_ready(&id, &joined).await?;
+        None
+    };
     let r = c.call(method, p).await?;
-    let turn = r
-        .get("turnId")
-        .unwrap_or(&r["turn"]["id"])
-        .as_str()
-        .context("UNKNOWN_RESULT")?;
+    let turn = turn_id(&r, expected)?;
     if op.reviewer().is_some() || matches!(op, Op::Send { model: Some(_), .. }) {
         // A successful write cannot be reported as failed if the optional read-back fails.
         let confirmed = tokio::time::timeout(Duration::from_millis(900), c.join_loaded(cfg, &id))

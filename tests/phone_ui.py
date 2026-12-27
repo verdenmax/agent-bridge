@@ -129,10 +129,21 @@ class Device:
     async def computers(self, other, invitation, store, capture):
         page=self.page
         first=store["target"]["to"]["id"]
+        # Neither kind of local file handle belongs in a saved receipt.
+        await page.locator("#attach").click()
+        await page.get_by_text("浏览项目文件",exact=True).click()
+        await page.get_by_text("worker.md",exact=True).click()
+        await page.get_by_text("作为附件添加",exact=True).click()
+        await page.locator("#attach").click()
+        async with page.expect_file_chooser() as chooser:
+            await page.get_by_text("添加图片或文件",exact=True).click()
+        await (await chooser.value).set_files({"name":"local.txt","mimeType":"text/plain","buffer":b"local"})
+        await expect(page.locator("#attachments .chip")).to_have_count(2)
         self.lost_send="armed"
         await page.locator("#text").fill("第一台的待核对消息")
         await page.locator("#send").click()
         await expect(page.locator("#receipt")).to_contain_text("查询状态")
+        await expect(page.locator("#outgoing .fileCard")).to_have_count(2)
         await page.locator("#text").fill("留在第一台的草稿")
         await page.evaluate("window.prior=agentClient.session(current.session)")
         await page.locator("#switcher").click()
@@ -196,6 +207,9 @@ class Device:
         await expect(page.locator("#shell")).to_have_js_property("inert",False)
         await page.emulate_media(color_scheme="light")
         await expect(page.locator("#text")).to_have_value("留在第一台的草稿")
+        await expect(page.locator("#outgoing .fileCard,#attachments .chip")).to_have_count(0)
+        await expect(page.locator("#outgoing .bubble")).to_contain_text("[2 个附件] 第一台的待核对消息")
+        assert not await page.evaluate("[...unconfirmed].some(r=>r.outgoing?.local?.length)")
         await page.locator("#receipt").get_by_text("查询状态").click()
         await expect(page.locator("#outgoing")).to_be_hidden()
         await expect(page.locator("#receipt")).to_contain_text("查看未发送的消息")

@@ -1236,7 +1236,32 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         finally:
             release_watch.set()
             await pc.unroute("**/rpc",list_outage)
-        await pc.evaluate("refresh()")
+        # Resume while an old list request is still in flight. A new list
+        # must recover the view before the late network failure comes back.
+        held_list,release_list=asyncio.Event(),asyncio.Event()
+        async def late_list(route):
+            if route.request.post_data_json["op"]=="list" and not held_list.is_set():
+                held_list.set()
+                await release_list.wait()
+                return await route.abort()
+            await route.continue_()
+        await pc.route("**/rpc",late_list)
+        previous=asyncio.create_task(pc.evaluate("refresh()"))
+        try:
+            await asyncio.wait_for(held_list.wait(),6)
+            await pc.evaluate("""()=>{
+                Object.defineProperty(document,"hidden",{configurable:true,value:true});
+                document.dispatchEvent(new Event("visibilitychange"));
+                delete document.hidden;
+                document.dispatchEvent(new Event("visibilitychange"));
+            }""")
+            await pc.wait_for_function("()=>online&&!refreshing",timeout=6000)
+        finally:
+            release_list.set()
+            await previous
+            await pc.unroute("**/rpc",late_list)
+        assert await pc.evaluate("online")
+        await expect(pc.locator("#text")).to_have_value("ask")
         await pc.locator("#send").click()
         # This real watch left the host before the decision grant changed.
         # Let it reach the WebView after the newer scope response.
@@ -1722,9 +1747,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#close").click()
         await expect(pc.locator("#text")).to_have_value("")
         await expect(pc.locator("#model")).to_have_value("b")
+        assert checked_ids==[identifier,other_id] and not dispatched
+        await pc.locator("#text").fill("另发的一条消息")
+        await pc.locator("#send").click()
+        await expect(pc.locator("#messages")).to_contain_text("used b")
         await pc.locator("#receipt").get_by_text("查看未发送的首条消息").click()
         await expect(pc.locator("#dialogBody")).to_contain_text("单独保留的首条消息")
-        assert checked_ids==[identifier,other_id] and not dispatched
+        assert len(dispatched)==1
         await pc.unroute("**/rpc",lose_create)
         assert not errors, errors
         print("PASS UI02 UI03 UI04 UI05 UI06 UI07 UI08 UI09 UI10 UI11 UI12 UI13 UI14 UI15 UI16 UI17 UI18 UI19 UI20 UI21 UI22 UI23 UI24 UI25")

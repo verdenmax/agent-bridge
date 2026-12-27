@@ -423,7 +423,7 @@ async def codex_receipts(b, _link):
                   historyMode="paginated",preview="long",status={"type":"idle"})
     entries = [dict(turnId="old",startedAtMs=1720000000000,
                     item=dict(type="agentMessage",id=str(n),text=str(n))) for n in reversed(range(151))]
-    writes, full, retries = [], [], []
+    writes, full, retries, actions = [], [], [], []
 
     async def serve(request):
         ws = web.WebSocketResponse()
@@ -463,7 +463,15 @@ async def codex_receipts(b, _link):
                 writes.append(params["clientUserMessageId"])
                 if stop == "after":
                     break
-                result = {"turn":{"id":"new-turn"}}
+                result = {"turn":{"id":"" if stop=="empty-turn" else "new-turn"}}
+            elif method == "turn/steer":
+                assert params["expectedTurnId"]=="old"
+                actions.append(method)
+                result = {} if stop=="missing-turn" else {"turnId":"sibling"}
+            elif method == "turn/interrupt":
+                assert params["turnId"]=="old"
+                actions.append(method)
+                result = {}
             else:
                 raise AssertionError(method)
             try:
@@ -485,12 +493,26 @@ async def codex_receipts(b, _link):
         row, = await b.call("list")
         latest="completed"
         for stop, state, detail, count in [("never","accepted","new-turn",1),
-                ("before","rejected","CODEX_PREFLIGHT_FAILED",1),("after","unknown","DISCONNECTED",2)]:
+                ("before","rejected","CODEX_PREFLIGHT_FAILED",1),("after","unknown","DISCONNECTED",2),
+                ("empty-turn","unknown","UNKNOWN_RESULT",3)]:
             args = ("send",row["session"],"sample","--id","long-"+stop)
             receipt = await b.call(*args)
             assert not full, full
             assert (receipt["state"],receipt["detail"]) == (state,detail), receipt
             assert await b.call(*args) == receipt and len(writes) == count
+        sent_before_move = len(writes)
+        latest="inProgress"
+        thread["status"]={"type":"active","activeFlags":[]}
+        for stop in ("missing-turn","wrong-turn"):
+            args=("steer",row["session"],"old","sample","--id",stop)
+            receipt=await b.call(*args)
+            assert (receipt["state"],receipt["detail"])==("unknown","UNKNOWN_RESULT"),receipt
+            assert await b.call("status",stop)==receipt==await b.call(*args)
+        # An empty object is a valid interrupt acknowledgement.
+        result=await b.call("interrupt",row["session"],"old","--id","interrupt")
+        assert result["state"]=="accepted" and result["detail"]=="old"
+        assert actions==["turn/steer","turn/steer","turn/interrupt"]
+        latest="completed"
         print("PASS SEND13/codex")
         key = row["session"]
         thread["status"]={"type":"active","activeFlags":["waitingOnUserInput","waitingOnApproval"]}
@@ -504,7 +526,7 @@ async def codex_receipts(b, _link):
         # Only an older batch overflows. Retry a smaller read on the same cursor.
         stop="large-page"
         older = await b.call("transcript",key,"--before",str(recent["before"]))
-        assert len(retries) == 1 and len(writes) == 2
+        assert len(retries) == 1 and len(writes) == sent_before_move
         assert [int(e["text"]) for e in older["events"]+recent["events"]] == list(range(151))
         assert not older.get("before")
         # A failed page may only fall back to the validated, project-scoped log.
@@ -555,9 +577,9 @@ async def codex_receipts(b, _link):
         assert not (await b.call("library"))["items"][0]["pinned"]
         link=await phone.call("create",resume=old["session"],id="moved")
         assert link["session"]==live["session"] and link["project"]==str(other),link
-        assert "send" in link["actions"] and len(writes)==2
+        assert "send" in link["actions"] and len(writes)==sent_before_move
         sent=await phone.call("send",session=link["session"],text="from phone",id="moved-send")
-        assert sent["state"]=="accepted" and len(writes)==3
+        assert sent["state"]=="accepted" and len(writes)==sent_before_move+1
         assert len(await b.call("list"))==1
         stop="bad-page"
         fallback=await phone.call("history",session=live["session"])
@@ -568,12 +590,12 @@ async def codex_receipts(b, _link):
         thread["status"]={"type":"systemError"}
         for latest in ("inProgress","futureTurn"):
             blocked=await phone.call("send",session=live["session"],text="unsent",id="conflict-"+latest)
-            assert blocked["state"]=="rejected" and len(writes)==3,blocked
+            assert blocked["state"]=="rejected" and len(writes)==sent_before_move+1,blocked
         thread["status"]={"type":"futureState"}
         unknown,=await phone.call("list")
         assert "send" not in unknown["actions"] and unknown["state"]!="offline"
         assert (await phone.call("send",session=live["session"],text="unsent",id="unknown"))["state"]=="rejected"
-        assert len(writes)==3
+        assert len(writes)==sent_before_move+1
         print("PASS RES03/codex")
     finally:
         await server.cleanup()

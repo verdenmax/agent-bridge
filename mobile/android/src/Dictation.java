@@ -53,7 +53,11 @@ final class Dictation {
             }
             active=new Session(id,token,system,onDevice);
             try{
-                boolean available=!local&&(onDevice||SpeechRecognizer.isRecognitionAvailable(owner));
+                boolean available=onDevice;
+                if(!local&&!available){
+                    try{available=SpeechRecognizer.isRecognitionAvailable(owner);}
+                    catch(RuntimeException unavailable){if(system)throw unavailable;}
+                }
                 if(local||(!system&&!available)){
                     active.offline=new OfflineSpeech();
                 }else if(!available){active.done(false,"SPEECH_UNAVAILABLE");return;}

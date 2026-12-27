@@ -44,6 +44,11 @@ const computers=(()=>{
     if(target&&target.to.id===book.active&&!$("shell").hidden){
       const text=new Map(drafts);
       if(current)text.set(current.session,firstDraft||$("text").value);
+      // Keep the receipt ID and caption. Release device files and project
+      // data cached under the previous grant.
+      for(const r of new Set([...attempts.values(),...unconfirmed])){
+        if(r.outgoing)delete r.outgoing.local;
+      }
       scratch.set(book.active,{drafts:text,attempts:new Map(attempts),pending:[...unconfirmed]});
     }
   }
