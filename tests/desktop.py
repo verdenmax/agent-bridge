@@ -275,6 +275,8 @@ async def workspace(b,root,session,other,peer,remote):
     assert row["desktop_running"] and row["state"]=="history" and row["actions"]==["transcript"]
     view=await b.call("transcript",row["session"])
     assert view["desktop_running"]
+    older=("transcript",row["session"],"--before",str(view["before"]))
+    assert (await b.call(*older))["desktop_running"]
     observed=await b.call("watch",row["session"],"--since",view["observation"])
     assert observed=={"cursor":view["observation"]}
     with desktop.open("a") as file:
@@ -283,6 +285,9 @@ async def workspace(b,root,session,other,peer,remote):
     assert change["snapshot"]["events"][-1]["text"]=="Desktop update"
     assert change["cursor"]!=observed["cursor"]
     assert (await b.call("create","--resume",row["session"],"--id","busy-desktop"))["detail"]=="BUSY"
+    with desktop.open("a") as out:
+        out.write(log("event_msg",type="task_complete",turn_id="first"))
+    assert not (await b.call(*older))["desktop_running"]
     for terminal in ("task_complete","turn_aborted"):
         desktop.write_text(data+started+log("event_msg",type=terminal,turn_id="first"))
         assert not (await activity())["desktop_running"]

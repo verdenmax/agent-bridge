@@ -26,8 +26,7 @@ struct Entry {
     engine: &'static str,
     title: String,
     stamp: u64,
-    dev: u64,
-    ino: u64,
+    version: Stamp,
 }
 // A Desktop transcript is an observation, never an app-server binding or a turn handle.
 fn recent(stamp: u64) -> bool {
@@ -159,7 +158,12 @@ fn discover(dir: &Path, level: u8, paths: &mut Vec<PathBuf>) {
         }
     }
 }
-fn indexed(path: PathBuf, engine: &'static str, m: &Stamp) -> Result<Option<Entry>> {
+fn indexed(
+    path: PathBuf,
+    engine: &'static str,
+    m: &Stamp,
+    previous: Option<&Entry>,
+) -> Result<Option<Entry>> {
     let stamp = m
         .modified
         .duration_since(std::time::UNIX_EPOCH)?
@@ -305,7 +309,10 @@ fn indexed(path: PathBuf, engine: &'static str, m: &Stamp) -> Result<Option<Entr
             && !subagent
             && active_root.is_some_and(|dir| dir.ends_with("sessions"))
             && recent(stamp)
-            && desktop_started(file, m.len, fork_time)?,
+            && match previous {
+                Some(old) if old.version == *m && actual == *m => old.desktop_started,
+                _ => desktop_started(file, m.len, fork_time)?,
+            },
         key,
         native,
         project,
@@ -333,8 +340,7 @@ fn indexed(path: PathBuf, engine: &'static str, m: &Stamp) -> Result<Option<Entr
             clean(&title).chars().take(100).collect()
         },
         stamp,
-        dev: m.dev,
-        ino: m.ino,
+        version: *m,
     }))
 }
 pub struct Conversation {
@@ -365,7 +371,7 @@ impl Origin {
         let entries = self.library.entries(&self.config, false).await?;
         tokio::task::spawn_blocking(move || {
             let page = read_page(&entry, Some(before), &entries)?;
-            verify_identity(&entry)?;
+            verify_page(&entry, Some(before))?;
             Ok(page)
         })
         .await?
@@ -398,7 +404,7 @@ impl Index {
         let entry = if old.stamps.get(&path) == Some(&stamp) {
             old.entries.get(&path).cloned()
         } else {
-            indexed(path.clone(), engine, &stamp)?
+            indexed(path.clone(), engine, &stamp, None)?
         };
         self.stamps.insert(path.clone(), stamp);
         if let Some(e) = entry {
@@ -572,7 +578,7 @@ impl Library {
                 .filter_map(|entry| {
                     let mut f = checked(&entry.path).ok()?;
                     let meta = file_stamp(&f).ok()?;
-                    if meta.dev != entry.dev || meta.ino != entry.ino {
+                    if meta.dev != entry.version.dev || meta.ino != entry.version.ino {
                         return None;
                     }
                     f.seek(SeekFrom::Start(meta.len.saturating_sub(512 * 1024)))
@@ -742,7 +748,7 @@ impl Library {
                 tokio::task::spawn_blocking(move || {
                     let stamp = file_stamp(&checked(&entry.path).context("UNAVAILABLE")?)?;
                     ensure!(
-                        stamp.dev == entry.dev && stamp.ino == entry.ino,
+                        stamp.dev == entry.version.dev && stamp.ino == entry.version.ino,
                         "STALE_BINDING"
                     );
                     let updated = stamp
@@ -773,7 +779,7 @@ impl Library {
                     }
                     // Authorize the live source before returning any bytes. A cached key
                     // cannot authorize a replacement even if it reused the same inode.
-                    let fresh = verify_identity(&entry)?;
+                    let fresh = verify_page(&entry, before)?;
                     page["_media_scope"] = json!(fresh.pin_key());
                     page["desktop_running"] = json!(fresh.desktop_running());
                     if entry.engine == "codex" {
@@ -807,10 +813,16 @@ fn check_source(entry: &Entry, entries: &Entries) -> Result<()> {
     verify_project(entry)
 }
 fn verify_identity(entry: &Entry) -> Result<Entry> {
+    verify_page(entry, None)
+}
+fn verify_page(entry: &Entry, before: Option<u64>) -> Result<Entry> {
+    // Always reread identity and project. Only older pages may reuse the
+    // lifecycle scan, and only when both file stamps still match the index.
     let fresh = indexed(
         entry.path.clone(),
         entry.engine,
         &path_stamp(&entry.path).context("CORRUPT_HISTORY")?,
+        before.map(|_| entry),
     )
     .and_then(|e| e.context("INTERNAL_THREAD"))
     .map_err(|_| anyhow::anyhow!("CORRUPT_HISTORY"))?;
@@ -846,7 +858,10 @@ fn history_files(e: &Entry, entries: &Entries) -> Result<Vec<(File, u64)>> {
         );
         let mut f = checked(&row.path)?;
         let meta = file_stamp(&f)?;
-        ensure!(meta.dev == row.dev && meta.ino == row.ino, "STALE_BINDING");
+        ensure!(
+            meta.dev == row.version.dev && meta.ino == row.version.ino,
+            "STALE_BINDING"
+        );
         let end = boundary.unwrap_or(meta.len);
         if boundary.is_some() {
             ensure!(end > 0 && end <= meta.len, "CORRUPT_HISTORY");
@@ -881,7 +896,7 @@ fn read_page(e: &Entry, before: Option<u64>, entries: &Entries) -> Result<Value>
 }
 fn claude_entry(path: PathBuf, sid: &str) -> Result<Entry> {
     let meta = path_stamp(&path)?;
-    let entry = indexed(path, "claude", &meta)?.context("NO_HISTORY")?;
+    let entry = indexed(path, "claude", &meta, None)?.context("NO_HISTORY")?;
     ensure!(entry.native == sid, "STALE_BINDING");
     Ok(entry)
 }
