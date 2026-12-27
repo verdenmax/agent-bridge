@@ -425,11 +425,12 @@ const filePreview=(()=>{
       copyButton.setAttribute("aria-label",label||"复制");
     }
     copy();tools.append(copyButton);
-    // Keep a paragraph near the top when rotation rewraps a long document.
+    // A shorter viewport can also shrink every code block without rewrapping text.
     function followParagraph(reader){
-      let width,anchor;
+      let width,height,anchor;
+      const resized=()=>reader.clientWidth!==width||reader.clientHeight!==height;
       function remember(){
-        if(reader.clientWidth!==width)return;
+        if(resized())return;
         anchor=null;
         if(reader.scrollTop<=0)return;
         if(reader.scrollHeight-reader.clientHeight-reader.scrollTop<=1){anchor={end:true};return;}
@@ -445,14 +446,14 @@ const filePreview=(()=>{
       }
       const observer=new ResizeObserver(()=>{
         if(!reader.clientWidth)return;
-        if(anchor&&reader.clientWidth!==width){
+        if(anchor&&resized()){
           if(anchor.end)reader.scrollTop=reader.scrollHeight;
           else{
             const rect=anchor.row.getBoundingClientRect();
             reader.scrollTop+=rect.top+rect.height*anchor.ratio-reader.getBoundingClientRect().top-anchor.y;
           }
         }
-        width=reader.clientWidth;
+        width=reader.clientWidth;height=reader.clientHeight;
         remember();
       });
       reader.addEventListener("scroll",remember,{passive:true,signal});
