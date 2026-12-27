@@ -255,7 +255,7 @@ function taskEntry(r){
   b.title=[title,names[r.engine],connectionSource(r),r.project,clockLabel(taskTime(r),true)].filter(Boolean).join(" · ");
   b.dataset.session=r.session;b.dataset.thread=threadKey(r);
   if(b.classList.contains("selected"))b.setAttribute("aria-current","true");
-  b.onclick=()=>{if(r.state==="history")return archive(r);if($("modal").open)dismiss();select(r);};
+  b.onclick=()=>openTask(r);
   return b;
 }
 // Group running tasks in one place. Observed rows never enter the control roster.
@@ -469,7 +469,7 @@ function draw(view){
   const out=messageNodes(events,{...view,prompt},{container,replies,liveWindow:true});
   if(view.readFailed){
     const row=current;
-    out.push(button("读取会话失败，点击重试","border earlier",()=>archive(row)));
+    out.push(button("读取会话失败，点击重试","border earlier",()=>openTask(row)));
   }else if(!events.length&&!snapshot?.active_turn&&view.before==null&&!pages.paging)out.push(el("p",current.state==="history"?"没有可显示的消息":"想让 "+names[current.engine]+" 做什么？","center welcomePrompt"));
   const restore=bottom?null:readingAnchor(out);
   pageControl();

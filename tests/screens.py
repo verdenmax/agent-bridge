@@ -1249,6 +1249,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await (await choice.value).set_files([{"name":"图.png","mimeType":"image/png","buffer":photo},
                                                {"name":"笔记.txt","mimeType":"text/plain","buffer":b"only-in-preview"}])
         await expect(app.locator("#attachments .chip")).to_have_count(2)
+        # Choosing the highlighted task again only closes the drawer.
+        await app.locator("#switcher").click()
+        await app.locator('#modal .entry[aria-current="true"]').click()
+        await expect(app.locator("#modal")).to_be_hidden()
+        await expect(app.locator("#attachments .chip")).to_have_count(2)
         # The old receipt must not tell the user to replace the new local files.
         await expect(app.locator("#receipt")).to_contain_text(re.compile("上次发送.*项目文件权限.*消息未发送"))
         # A rejected pick must leave the existing upload queue intact.

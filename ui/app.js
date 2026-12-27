@@ -2041,7 +2041,7 @@ function historyPanel(search,filtersState){
       if(label&&label!==previous)nodes.push(el("div",label,"period"));
       previous=label;
       if(r===binding){nodes.push(taskEntry(r));continue;}
-      const open=button("","entry log",()=>archive(r)),body=el("div");
+      const open=button("","entry log",()=>openTask(r)),body=el("div");
       open.dataset.session=r.session;open.dataset.thread=key;open.title=r.title+" · "+r.project;
       const folder=folderName(r.project);
       body.append(el("b",r.title),el("small",[folder,clockLabel(r.updated)].filter(Boolean).join(" · ")));
@@ -2264,11 +2264,14 @@ function resumeIssue(row,page,ignoreActivity=false){
   return "";
 }
 let reading=0;
-async function archive(row){
-
+async function openTask(row){
   if($("modal").open)dismiss();
-  const live=connected(row);
-  if(terminal(live))return select(live);
+  const live=row.state==="history"?connected(row):row;
+  const next=terminal(live)?live:row;
+  // Only identical bindings are a no-op. A log and its original CLI can
+  // share a thread key while supporting different actions.
+  if(next.session===current?.session&&!snapshot?.readFailed)return;
+  if(next.state!=="history")return select(next);
   select({...row,actions:["transcript"]});
   const generation=++reading,id=version;
   let page;
@@ -2356,7 +2359,7 @@ function confirmDisconnect(row,valid){
       if(source===session){
         if(history&&threadKey(history)===threadKey(row)){
           drafts.set(history.session,$("text").value);
-          await archive(history);
+          await openTask(history);
         }else select(null);
       }
       sidebar?.redraw();
