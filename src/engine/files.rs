@@ -457,11 +457,16 @@ fn project_chunk(mut file: std::fs::File, offset: usize, version: Option<&str>) 
 }
 
 pub(super) const CACHE_BYTES: usize = 64 * 1024 * 1024;
+const CACHE_ITEMS: usize = 1024;
+// One open preview alongside the four thumbnail workers. Holds never grant access.
+const ACTIVE_READS: usize = 5;
+const READ_IDLE: std::time::Duration = std::time::Duration::from_secs(30);
 
 #[derive(Default)]
 struct Blobs {
     bytes: usize,
     entries: VecDeque<(String, Arc<Vec<u8>>)>,
+    transfers: VecDeque<((String, String), Instant)>,
 }
 impl Blobs {
     fn get(&mut self, id: &str) -> Option<Arc<Vec<u8>>> {
@@ -471,14 +476,39 @@ impl Blobs {
         self.entries.push_back(hit);
         Some(data)
     }
+    fn read(&mut self, key: (String, String), offset: usize) -> Result<Arc<Vec<u8>>> {
+        let bytes = self.get(&key.1).context("FILE_EXPIRED")?;
+        ensure!(offset < bytes.len(), "BAD_CURSOR");
+        self.transfers.retain(|(k, _)| k != &key);
+        if offset + CHUNK < bytes.len() {
+            self.transfers.push_back((key, Instant::now()));
+            if self.transfers.len() > ACTIVE_READS {
+                self.transfers.pop_front();
+            }
+        }
+        self.trim(Instant::now());
+        Ok(bytes)
+    }
     fn insert(&mut self, id: String, bytes: Arc<Vec<u8>>) {
         if self.get(&id).is_some() {
             return;
         }
         self.bytes += bytes.len();
         self.entries.push_back((id, bytes));
-        while self.bytes > CACHE_BYTES || self.entries.len() > 1024 {
-            self.bytes -= self.entries.pop_front().unwrap().1.len();
+        self.trim(Instant::now());
+    }
+    fn trim(&mut self, now: Instant) {
+        // Polling a dense transcript can touch a full page between two chunks.
+        // Leave room for the page's metadata, but charge all bytes to the same cap.
+        self.transfers
+            .retain(|(_, at)| now.duration_since(*at) < READ_IDLE);
+        while self.bytes > CACHE_BYTES || self.entries.len() > CACHE_ITEMS + self.transfers.len() {
+            let i = self
+                .entries
+                .iter()
+                .position(|(id, _)| !self.transfers.iter().any(|((_, held), _)| held == id))
+                .unwrap_or(0);
+            self.bytes -= self.entries.remove(i).unwrap().1.len();
         }
     }
 }
@@ -494,6 +524,42 @@ fn active_download_survives_cache_pressure() {
     assert!(Arc::ptr_eq(&first, &pool.get("0").unwrap()));
     assert!(pool.get("1").is_none());
     assert_eq!(pool.bytes, 1024);
+}
+
+#[test]
+fn polling_full_pages_cannot_interrupt_a_partial_read() {
+    let mut pool = Blobs::default();
+    let key = |peer: &str| (peer.to_owned(), "older".to_owned());
+    let data = Arc::new(vec![5; CHUNK + 1]);
+    pool.insert("older".into(), data.clone());
+    pool.read(key("phone"), 0).unwrap();
+    pool.read(key("web"), 0).unwrap();
+    pool.read(key("web"), CHUNK).unwrap();
+    let fill = |pool: &mut Blobs, page| {
+        for i in 0..CACHE_ITEMS {
+            pool.insert(format!("{page}-{i}"), Arc::new(vec![1]));
+        }
+    };
+    fill(&mut pool, 1);
+    assert!(pool.get("1-0").is_some());
+    assert!(Arc::ptr_eq(&data, &pool.read(key("phone"), CHUNK).unwrap()));
+    fill(&mut pool, 2);
+    assert!(pool.get("older").is_none());
+    pool.insert("older".into(), data);
+    pool.read(key("phone"), 0).unwrap();
+    pool.trim(Instant::now() + READ_IDLE);
+    fill(&mut pool, 3);
+    assert!(pool.get("older").is_none());
+
+    // A stalled transfer can neither grow the cache nor reserve a slot forever.
+    let block = Arc::new(vec![0; MAX]);
+    for i in 0..=CACHE_BYTES / MAX {
+        pool.insert(i.to_string(), block.clone());
+        pool.read(("phone".into(), i.to_string()), 0).unwrap();
+    }
+    assert_eq!(pool.transfers.len(), ACTIVE_READS);
+    assert_eq!(pool.bytes, CACHE_BYTES);
+    assert!(pool.get("0").is_none());
 }
 
 static CONTENT: LazyLock<Lock<Blobs>> = LazyLock::new(Default::default);
@@ -542,11 +608,10 @@ impl Issued {
         {
             let mut issued = self.0.lock().unwrap();
             let i = issued.iter().rposition(|k| k == &key).context("DENIED")?;
-            issued.remove(i);
-            issued.push_back(key);
+            let hit = issued.remove(i).unwrap();
+            issued.push_back(hit);
         }
-        let bytes = CONTENT.lock().unwrap().get(id).context("FILE_EXPIRED")?;
-        ensure!(offset < bytes.len(), "BAD_CURSOR");
+        let bytes = CONTENT.lock().unwrap().read(key, offset)?;
         Ok(chunk(
             &bytes[offset..bytes.len().min(offset + CHUNK)],
             offset,
