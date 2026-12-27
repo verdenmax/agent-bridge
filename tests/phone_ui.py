@@ -440,6 +440,13 @@ class Device:
         await expect(page.locator("#hearing")).to_have_text("请核对")
         await page.locator("#cancelVoice").click()
         self.speech_error = None
+        self.unsupported.add("finishVoice")
+        await page.locator("#mic").click()
+        await page.locator("#finishVoice").click()
+        await expect(page.locator("#dialogBody")).to_contain_text("请先更新应用")
+        await expect(box).to_have_value("请核对手机端。")
+        await page.locator("#close").click()
+        self.unsupported.remove("finishVoice")
         self.voice_failure=asyncio.Event()
         try:
             await page.locator("#mic").click()

@@ -29,7 +29,11 @@ const phone=(()=>{
     $("finishVoice").disabled=true;$("voiceState").textContent="正在转写…";
     const ctx=dictation;
     ctx.finishing=true;
-    native({action:"finishVoice",token:ctx.token}).catch(()=>{if(dictation===ctx)cancel();});
+    native({action:"finishVoice",token:ctx.token}).catch(error=>{
+      if(dictation!==ctx)return;
+      cancel();
+      voiceError(error.message,ctx);
+    });
   }
   // Never leave a hidden microphone recording behind another editor. Finish
   // an active capture so recognized words can still reach the original draft.
@@ -37,7 +41,9 @@ const phone=(()=>{
     if(!dictation||dictation.finishing)return;
     if(dictation.timer)finish();else cancel();
   }
-  function voiceError(code,ctx,system){
+  function voiceError(code,ctx){
+    if(code==="CANCELLED")return;
+    if(code==="OFFLINE")code="SPEECH_FAILURE";
     if(document.querySelector("dialog[open]")){
       banner(failure(Error(code)),"voice");return;
     }
@@ -57,7 +63,7 @@ const phone=(()=>{
           await native({action:permission?"microphoneSettings":"recognitionSettings"});
         }));
       }
-      if(!system&&["SPEECH_SERVICE_PERMISSION","SPEECH_FAILURE","SPEECH_LANGUAGE","SPEECH_NETWORK"].includes(code)){
+      if(!ctx.system&&["SPEECH_SERVICE_PERMISSION","SPEECH_FAILURE","SPEECH_LANGUAGE","SPEECH_NETWORK"].includes(code)){
         items.push(el("p","也可以重新说一次，使用系统默认服务。该服务可能联网处理语音。"),
           button("使用系统识别重试","border wide",()=>{
             dismiss();
@@ -76,7 +82,7 @@ const phone=(()=>{
     if(dictation||!current||$("mic").disabled||$("mic").hidden)return;
     recovered("voice");messageActions.stop();
     const box=$("text");
-    const ctx={token:nonce(),id:version,draft:box.value,start:box.selectionStart,end:box.selectionEnd};
+    const ctx={token:nonce(),system,id:version,draft:box.value,start:box.selectionStart,end:box.selectionEnd};
     dictation=ctx;
     $("composer").classList.add("listening");$("dictation").hidden=false;
     $("voiceState").textContent="正在启动麦克风…";$("finishVoice").disabled=true;
@@ -94,7 +100,7 @@ const phone=(()=>{
       if(dictation!==ctx)return;
       stopUI();
       if(e.message==="OFFLINE")native({action:"cancelVoice",token:ctx.token}).catch(()=>{});
-      if(e.message!=="CANCELLED")voiceError(e.message==="OFFLINE"?"SPEECH_FAILURE":e.message,ctx,system);
+      voiceError(e.message,ctx);
     }finally{
       if(dictation===ctx)stopUI();
     }
