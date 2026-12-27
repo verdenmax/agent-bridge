@@ -2395,7 +2395,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         for label in ("取消置顶","置顶","取消置顶"):
             await pc.locator("#commands").click()
             await pc.locator("#choicePanel").get_by_text(label,exact=True).click()
-            await expect(pc.locator(".toast").last).to_contain_text(label)
+            # The preceding “已取消置顶” also contains “置顶” while a new pin is pending.
+            await expect(pc.locator(".toast").last).to_have_text("已"+label)
         await expect(links.last).to_have_class(re.compile("selected"))
         await expect(links).to_have_count(63)
         # Narrow and short windows share one drawer with accessible actions.
