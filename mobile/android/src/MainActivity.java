@@ -357,7 +357,12 @@ public final class MainActivity extends Activity {
                         result(id,true,same&&notice!=null?notice:JSONObject.NULL);notice=noticePeer=null;
                     });return;
                     case "scan":withPage(()->scan(id));return;
-                    case "disconnect":routeEpoch=new Object();pool=localState;break;
+                    case "disconnect":
+                        routeEpoch=new Object();
+                        // Retire the old host's pending share before acknowledging
+                        // the switch. A chooser already presented belongs to the OS.
+                        withPage(messages::background);
+                        pool=localState;break;
                     case "identity":case "load":case "save":case "forget":pool=localState;break;
                     case "appInfo":case "releases":case "checkAsset":case "downloadUpdate":
                     case "installUpdate":case "openLink":updates.handle(id,req);return;

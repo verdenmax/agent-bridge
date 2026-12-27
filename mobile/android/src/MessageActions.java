@@ -107,7 +107,8 @@ final class MessageActions {
     private void stop(){
         speaking=null;
         if(reader!=null){
-            try{reader.stop();reader.shutdown();}catch(RuntimeException ignored){}
+            try{reader.stop();}catch(RuntimeException ignored){}
+            try{reader.shutdown();}catch(RuntimeException ignored){}
             reader=null;
         }
     }

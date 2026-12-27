@@ -355,6 +355,8 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
             if action=="disconnect" {
                 pendingRPCs.cancel()
                 pendingRPCs=PendingRPCs()
+                // A late renderer must not present the old computer's share.
+                messages.background()
             }
             // The page waits 39 seconds and Rust allows 35 seconds per call.
             let pending=pendingRPCs,deadline=DispatchTime.now()+4
