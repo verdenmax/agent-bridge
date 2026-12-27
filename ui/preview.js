@@ -185,10 +185,11 @@ const filePreview=(()=>{
     frame.tabIndex=0;frame.setAttribute("role","region");frame.setAttribute("aria-label","PDF 页面");
     note.setAttribute("role","status");
     view.append(bar,frame);frame.append(note);
-    let doc,thread,worker,loading,rendering,page,index=1,zoom=1,timeout,failed=false;
+    let doc,thread,worker,loading,rendering,page,resize,index=1,zoom=1,timeout,failed=false;
     const live=()=>!signal.aborted&&!failed;
     function dispose(){
       signal.removeEventListener("abort",dispose);
+      resize?.disconnect();frame.onscroll=frame.onkeydown=null;
       clearTimeout(timeout);
       rendering?.cancel();
       const stop=()=>{worker?.destroy();thread?.stop();worker=thread=null;};
@@ -198,7 +199,7 @@ const filePreview=(()=>{
     }
     function failure(reason){
       if(!live())return;
-      failed=true;dispose();copy();bar.hidden=true;bar.replaceChildren();frame.onkeydown=null;
+      failed=true;dispose();copy();bar.hidden=true;bar.replaceChildren();
       const issue=reason?.name==="PasswordException"?"此 PDF 需要密码。":
         reason?.message==="UNAVAILABLE"?"PDF 预览资源加载失败，可重新打开文件再试。":
         "无法预览此 PDF。";
@@ -303,7 +304,29 @@ const filePreview=(()=>{
           e.preventDefault();prev.click();
         }
       };
-      let text;
+      let text,anchor;
+      function position(pin){
+        function fraction(offset,size,total){
+          if(pin&&offset<=0)return 0;
+          if(pin&&offset+size>=total-1)return 1;
+          return (offset+size/2)/total;
+        }
+        const {clientWidth:w,clientHeight:h}=frame;
+        return {w,h,x:fraction(frame.scrollLeft,w,frame.scrollWidth),y:fraction(frame.scrollTop,h,frame.scrollHeight)};
+      }
+      function place({x=0,y=0}={}){
+        frame.scrollLeft=Math.round(x*frame.scrollWidth-frame.clientWidth/2);
+        frame.scrollTop=Math.round(y*frame.scrollHeight-frame.clientHeight/2);
+        anchor=position(true);
+      }
+      // Rotation may clamp scroll offsets before ResizeObserver runs. Keep
+      // the old reading position until the new viewport has settled.
+      const resized=()=>anchor.w!==frame.clientWidth||anchor.h!==frame.clientHeight;
+      frame.onscroll=()=>{if(anchor&&!resized())anchor=position(true);};
+      resize=new ResizeObserver(()=>{
+        if(anchor&&resized()&&frame.clientWidth&&frame.clientHeight)place(anchor);
+      });
+      resize.observe(frame);
       async function draw(){
         if(!live())return;
         limit();copy();
@@ -341,12 +364,10 @@ const filePreview=(()=>{
             if(text)canvas.setAttribute("aria-description",text);
           }
           clearTimeout(timeout);
-          const x=(frame.scrollLeft+frame.clientWidth/2)/frame.scrollWidth;
-          const y=(frame.scrollTop+frame.clientHeight/2)/frame.scrollHeight;
+          const center=same?position(false):undefined;
           canvas.style.width=zoom*100+"%";
           if(canvas.parentNode!==frame)frame.replaceChildren(canvas);
-          frame.scrollLeft=same?x*frame.scrollWidth-frame.clientWidth/2:0;
-          frame.scrollTop=same?y*frame.scrollHeight-frame.clientHeight/2:0;
+          place(center);
           frame.removeAttribute("aria-busy");
           if(text)copy("复制本页文字",()=>text);
           else copy("复制本页图片",()=>png(canvas),true);
