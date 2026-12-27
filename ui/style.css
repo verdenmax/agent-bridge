@@ -935,6 +935,7 @@ body:not(.mobile) #modal:has(.messageEdit,.sharePreview){width:min(620px,96vw)}
   #fileViewer .fileActions button{padding-inline:clamp(4px,15vw - 43px,12px)}
 }
 @media(max-width:310px){
+  .mobile #fileViewer{padding-inline:10px}
   #fileViewer .fileActions .primary svg{display:none}
 }
 
@@ -988,6 +989,7 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 .pdfJump button{padding:0 12px}
 .pdfCount,.pdfJump button,.pdfJump input{height:40px}
 .mobile :is(.pdfCount,.pdfJump button,.pdfJump input){height:48px}
+.mobile :is(.pdfCount,.pdfJump button){min-width:48px}
 .pdfPage{background:var(--hot);border:1px solid var(--stroke);position:relative;flex:1 1 auto;min-height:0}
 .pdfPage[aria-busy] canvas{opacity:.45}
 .pdfPage canvas{display:block;background:white;height:auto;margin:0;image-rendering:auto}
@@ -1007,9 +1009,14 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
   .pdfBar{gap:1px}.pdfBar i{margin:0 5px}
   .pdfBar .quiet{width:36px}
 }
-@media(max-width:340px){
+@media(max-width:359px){
   .pdfBar i{display:none}
   .pdfCount{font-size:12px;padding:0 2px;word-spacing:-.15em}
   .pdfJump{gap:4px}
   .pdfJump button{padding-inline:9px}
+}
+@media(max-width:320px){
+  .mobile .pdfBar{gap:0}
+  .mobile .pdfBar>span{font-size:12px}
+  .mobile .pdfCount{max-width:48px;white-space:normal;line-height:1.25}
 }
