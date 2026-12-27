@@ -593,7 +593,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#attach").click()
         async with pc.expect_file_chooser() as choose:
             await pc.get_by_text("添加图片或文件",exact=True).click()
-        await (await choose.value).set_files({"name":"next.txt","mimeType":"text/plain","buffer":b"next"})
+        local_draft=b.project/"next.txt"
+        local_draft.write_text("next")
+        await (await choose.value).set_files(str(local_draft))
         await pc.locator("#receipt").get_by_text("查询状态").click()
         await expect(pc.locator("#receipt")).to_contain_text("上次发送时会话正忙，消息未发送")
         await expect(pc.locator("#text")).to_have_value("")
@@ -601,6 +603,17 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#receipt").get_by_text("查看未发送的消息").click()
         await expect(pc.locator("#modal .bubble")).to_have_text("继续原会话")
         await pc.locator("#close").click()
+        # Export the bytes just viewed, even after the original disappears.
+        await pc.get_by_label("预览 next.txt").click()
+        await expect(pc.locator("#fileBody pre")).to_have_text("next")
+        local_draft.unlink()
+        async with pc.expect_download() as ticket:
+            await pc.locator("#fileViewer .primary").click()
+        assert (await (await ticket.value).path()).read_bytes()==b"next"
+        await pc.locator("#fileClose").click()
+        await pc.get_by_label("预览 next.txt").click()
+        await expect(pc.locator("#fileBody")).to_contain_text("无法读取附件「next.txt」，请重新选择")
+        await pc.locator("#fileClose").click()
         await pc.get_by_role("button",name="移除 next.txt").click()
         assert len(sent)==3 and queried[-1]==sent[2]["id"]
         await pc.unroute("**/rpc",observe_send)
