@@ -21,9 +21,11 @@ out="$(mktemp -d "$dir/out/test.XXXXXXXX")"
   mkdir classes dex assets
   cp "$dir/../../tests/menu_contract.js" assets/
   "$tools/aapt2" link -A assets -I "$platform" --manifest "$dir/test/AndroidManifest.xml" -o base.apk
-  javac --release 8 -encoding UTF-8 -cp "$platform" -d classes "$dir/test/Probe.java"
+  # Link against ScanPanel, but use the installed app's class at runtime.
+  javac --release 8 -encoding UTF-8 -cp "$platform" -d api "$dir/src/ScanPanel.java"
+  javac --release 8 -encoding UTF-8 -cp "$platform:api" -d classes "$dir/test/Probe.java" "$dir/test/ScanPanelProbe.java"
   jar cf test.jar -C classes .
-  "$tools/d8" --min-api 26 --lib "$platform" --output dex test.jar
+  "$tools/d8" --min-api 26 --lib "$platform" --classpath api --output dex test.jar
   zip -q -j base.apk dex/classes.dex
   "$tools/zipalign" -f 4 base.apk aligned.apk
   "$tools/apksigner" sign --ks "${BRIDGE_DEBUG_KEY:-$dir/out/debug.keystore}" --ks-pass pass:android --out test.apk aligned.apk

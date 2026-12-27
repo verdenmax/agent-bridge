@@ -4,6 +4,15 @@ import re
 from playwright.async_api import expect
 
 
+async def touch_targets(page,selector):
+    """Check actual hit boxes, independently of the size of their glyphs."""
+    sizes=await page.locator(selector).evaluate_all("""nodes=>nodes.map(n=>{
+        const r=n.getBoundingClientRect();
+        return [n.ariaLabel||n.textContent.slice(0,16),r.width,r.height];
+    })""")
+    assert sizes and all(w>=48 and h>=48 for _,w,h in sizes),sizes
+
+
 class Device:
     def __init__(self, page):
         self.page = page
@@ -342,6 +351,33 @@ class Device:
         assert len(store["target"]["entries"])==1
         assert store["target"]["active"]==store["target"]["preferred"]
 
+    async def check_sheet(self,selector):
+        # WKWebView may still be panned while a keyboard is dismissing.
+        assert await self.page.locator(selector).evaluate("""async sheet=>{
+            const view=visualViewport;
+            const settle=async()=>{
+                view.dispatchEvent(new Event("resize"));
+                await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+            };
+            try{
+                Object.defineProperty(view,"height",{configurable:true,value:292});
+                Object.defineProperty(view,"offsetTop",{configurable:true,value:40});
+                await settle();
+                const r=sheet.getBoundingClientRect();
+                const bar=sheet.querySelector(".dialogTop");
+                const handle=bar.getBoundingClientRect().top+parseFloat(getComputedStyle(bar,"::before").top);
+                const buttons=sheet.querySelectorAll(".dialogTop button:not([hidden]),.fileActions button:not([hidden])");
+                return r.top>=view.offsetTop&&r.bottom<=view.height+view.offsetTop&&handle>r.top&&
+                    buttons.length>0&&Array.from(buttons).every(button=>{
+                        const b=button.getBoundingClientRect();
+                        return b.bottom<=r.bottom&&button.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2));
+                    });
+            }finally{
+                delete view.height;delete view.offsetTop;
+                await settle();
+            }
+        }"""),selector
+
     async def keyboard(self,capture):
         page=self.page
         box=page.locator("#text")
@@ -564,6 +600,8 @@ class Device:
         await expect(page.locator(".callBox .part").first).to_contain_text("head -55 docs/guide.md")
         assert not await page.locator(".callBox img").count()
         await capture(page,"phone-command")
+        await self.check_sheet("#modal")
+        await touch_targets(page,".callMeta summary, .callBox button")
         await page.context.grant_permissions(["clipboard-read","clipboard-write"])
         await page.bring_to_front()
         await page.get_by_label("复制命令",exact=True).click()

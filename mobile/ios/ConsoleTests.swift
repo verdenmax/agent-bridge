@@ -115,7 +115,8 @@ final class ConsoleTests: XCTestCase {
         let guide=try XCTUnwrap(view.subviews.compactMap { $0 as? ScanGuide }.first)
         let controls=view.subviews.compactMap { $0 as? UIButton }
         XCTAssertEqual(controls.count,2)
-        for size in [CGSize(width:320,height:568), CGSize(width:393,height:852), CGSize(width:568,height:290)] {
+        let labels=view.subviews.compactMap { $0 as? UILabel }
+        func checkLayout(_ size: CGSize) {
             view.frame=CGRect(origin:.zero,size:size)
             view.setNeedsLayout()
             view.layoutIfNeeded()
@@ -123,12 +124,32 @@ final class ConsoleTests: XCTestCase {
             XCTAssertGreaterThan(box.width,120)
             // Conversion to the parent view can round the two edges independently.
             XCTAssertEqual(box.width,box.height,accuracy:0.001)
+            for label in labels where !label.isHidden {
+                XCTAssertTrue(view.bounds.contains(label.frame))
+                XCTAssertFalse(label.frame.intersects(box))
+                XCTAssertFalse(controls.contains { $0.frame.intersects(label.frame) })
+                if label.numberOfLines == 0 {
+                    let fit=label.sizeThatFits(CGSize(width:label.bounds.width,height:.greatestFiniteMagnitude))
+                    XCTAssertLessThanOrEqual(fit.height,label.bounds.height)
+                }
+            }
             for button in controls {
                 XCTAssertTrue(view.bounds.contains(button.frame))
                 XCTAssertGreaterThanOrEqual(button.frame.height,44)
                 XCTAssertFalse(button.frame.intersects(box))
             }
         }
+        let sizes=[CGSize(width:320,height:568),CGSize(width:393,height:852),CGSize(width:568,height:290)]
+        sizes.forEach(checkLayout)
+        let large=UITraitCollection(preferredContentSizeCategory:.accessibilityExtraExtraExtraLarge)
+        for label in labels {
+            let style:UIFont.TextStyle = label.numberOfLines == 0 ? .subheadline : .headline
+            label.font = .preferredFont(forTextStyle:style,compatibleWith:large)
+        }
+        for button in controls where button.currentTitle != nil {
+            button.titleLabel?.font = .preferredFont(forTextStyle:.headline,compatibleWith:large)
+        }
+        sizes.forEach(checkLayout)
     }
     @MainActor
     func testPageLossOffersManualRecovery() throws {

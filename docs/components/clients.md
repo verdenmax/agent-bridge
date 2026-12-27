@@ -25,9 +25,11 @@
 背景铺到屏幕边缘，操作区留在安全区内。普通页面浅色用白色，深色用 `#101010`。修改 `ui/style.css` 的 `--canvas` 时同时核对 Android 的窗口、内容容器和 WebView 以及 iOS 的控制器底色。原生相机单独用黑底和浅色图标。
 
 - Android 11 起系统栏透明，容器按系统栏、刘海与输入法各边的最大值测量 WebView。导航键下方有固定底色，关闭系统附加的对比度遮罩，系统图标明暗随背景切换。已处理的边距以零传给 WebView，避免重复留白。更早版本用同色系统栏与系统窗口避让。参见 [Android 系统栏指南](https://developer.android.com/design/ui/mobile/guides/foundations/system-bars) 和 [WebView 边距处理](https://chromium.googlesource.com/chromium/src/+/main/android_webview/docs/insets.md)。
-- iOS 用安全区约束 WKWebView。两端网页只补偿键盘导致可视区域继续缩小的部分。常规高度下聊天顶栏从安全区顶部开始，高 56 个 CSS 像素，48 像素的触控区上下各留 4。输入框和底部安全区之间通常留 8。空回执不占高度，提示与待核对操作在输入框上方展开，避免提交时移动操作按钮。短屏保留触控区，收紧外围间距。数值是本应用的布局选择，参考 [Telegram 顶栏](https://github.com/DrKLO/Telegram/blob/master/TMessagesProj/src/main/java/org/telegram/ui/ActionBar/ActionBar.java#L1974-L1983) 和 [Jetchat 输入区](https://github.com/android/compose-samples/blob/main/Jetchat/app/src/main/java/com/example/compose/jetchat/conversation/UserInput.kt#L244-L253)。
+- iOS 用安全区约束 WKWebView。两端网页只补偿键盘导致可视区域继续缩小的部分。常规高度下聊天顶栏从安全区顶部开始，高 56 个 CSS 像素，48 像素的触控区上下各留 4。输入框和底部安全区之间通常留 8。空回执不占高度，提示与待核对操作在输入框上方展开，避免提交时移动操作按钮。短屏保留触控区，收紧外围间距。其他应用占用对话时，短屏把重试和分支放到说明右侧，长说明可以单独滚动，输入区仍留在下方。数值是本应用的布局选择，参考 [Telegram 顶栏](https://github.com/DrKLO/Telegram/blob/master/TMessagesProj/src/main/java/org/telegram/ui/ActionBar/ActionBar.java#L1974-L1983) 和 [Jetchat 输入区](https://github.com/android/compose-samples/blob/main/Jetchat/app/src/main/java/com/example/compose/jetchat/conversation/UserInput.kt#L244-L253)。
 
-手机相机只在使用扫码时打开。[Android 取景器](../../mobile/android/src/ScanPanel.java) 和 [iOS 取景器](../../mobile/ios/Scanner.swift) 在系统安全区居中等比裁切预览，短屏优先保留取景框、退出和手动配对。Android 横屏在两侧能容纳标题和按钮时将它们移到框外两侧。Android 优先选择不超过 1080p 像素数的最大预览，按预览比例将方框换算为 [NV21 解码区域](../../mobile/android/src/QrFrame.java)。[单帧缓冲](https://developer.android.com/reference/android/hardware/Camera#addCallbackBuffer(byte[]))在解码结束后归还，慢帧不排队。iOS 使用预览层转换识别区域并检查码的中心。两端只在本机解码，不上传图像。布局参考 [Android 相机预览](https://developer.android.com/media/camera/camera2/camera-preview)、[系统栏与边衬区](https://developer.android.com/develop/ui/views/layout/edge-to-edge) 和 [Apple 相机预览层](https://developer.apple.com/documentation/avfoundation/avcapturevideopreviewlayer)。
+底部面板、文件预览和子 Agent 阅读器共用可视区域的高度和偏移。原生已经避让系统栏，页面不再额外加安全区。新增面板时沿用这一规则，用 `--sheet-limit` 限制最大展开高度，标题和关闭键留在滚动内容之外。文件预览的最小高度也跟随可见高度缩短，给底部操作留空间。模型等浮动菜单还需根据 `visualViewport` 横向位置与宽度重新定位，避免放大后菜单落到屏幕外。
+
+手机相机只在使用扫码时打开。[Android 取景器](../../mobile/android/src/ScanPanel.java) 和 [iOS 取景器](../../mobile/ios/Scanner.swift) 在系统安全区居中等比裁切预览，先按系统字号测量标题、可换行提示和粘贴按钮，再从上下两侧为控件保留空间。容不下提示时隐藏辅助说明，短屏优先保留取景框、退出和手动配对。调整字号后，绘制与识别仍使用同一个居中方框。参见 [Android 非线性文字缩放](https://developer.android.com/about/versions/14/features) 和 [Apple 大字号评估](https://developer.apple.com/help/app-store-connect/manage-app-accessibility/larger-text-evaluation-criteria/)。Android 横屏在两侧能容纳标题和按钮时将它们移到框外两侧。Android 优先选择不超过 1080p 像素数的最大预览，按预览比例将方框换算为 [NV21 解码区域](../../mobile/android/src/QrFrame.java)。[单帧缓冲](https://developer.android.com/reference/android/hardware/Camera#addCallbackBuffer(byte[]))在解码结束后归还，慢帧不排队。iOS 使用预览层转换识别区域并检查码的中心。两端只在本机解码，不上传图像。布局参考 [Android 相机预览](https://developer.android.com/media/camera/camera2/camera-preview)、[系统栏与边衬区](https://developer.android.com/develop/ui/views/layout/edge-to-edge) 和 [Apple 相机预览层](https://developer.apple.com/documentation/avfoundation/avcapturevideopreviewlayer)。
 
 扫描结果仍是字符串，选「粘贴配对信息」时原生端关闭相机并返回 `{manual:true}`，只打开空白编辑框，等用户粘贴并确认。取消不报错。打开手动输入、已配对电脑或应用更新后，迟到的扫码结果不能覆盖新页面或发起配对。
 
@@ -173,7 +175,7 @@ if (row) {
 
 | 组件 | 核对要点 | 参考 |
 | --- | --- | --- |
-| 按钮、标题、工具栏 | 合并标题与路径的点击区域。手机高频操作预留 48 CSS 像素触区，图标可以更小。窄屏允许模型和强度分行 | [Android 无障碍](https://developer.android.com/guide/topics/ui/accessibility/apps)、[Apple 按钮](https://developer.apple.com/design/human-interface-guidelines/buttons) |
+| 按钮、标题、工具栏 | 合并标题与路径的点击区域。手机独立操作预留 48 CSS 像素触区，图标可以更小。复制、审批、折叠按钮优先复用行内留白。[句内链接](https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html)保留正文行距。窄屏允许模型和强度分行 | [Android 无障碍](https://developer.android.com/guide/topics/ui/accessibility/apps)、[Apple 按钮](https://developer.apple.com/design/human-interface-guidelines/buttons) |
 | 侧栏、搜索、任务列表 | 按键可用，轮询不丢焦点，下一页从旧末行继续，当前行不被遮挡 | [Android 导航抽屉](https://developer.android.com/develop/ui/compose/components/drawer)、[焦点可见性](https://www.w3.org/WAI/WCAG22/Understanding/focus-not-obscured-minimum.html) |
 | 菜单、开关、滑块、折叠组 | 手势有按钮替代，状态能读出，滑块提供档位文字和方向键操作 | [Apple 上下文菜单](https://developer.apple.com/design/human-interface-guidelines/context-menus)、[WAI 控件模式](https://www.w3.org/WAI/ARIA/apg/patterns/) |
 | 弹窗、底部面板、警告 | 内容可滚动，关闭入口可见，返回逐层退出。高代价操作先明确目标和取消路径 | [Apple 面板](https://developer.apple.com/design/human-interface-guidelines/sheets)、[对话框焦点](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/) |
@@ -193,7 +195,7 @@ Android 中文环境或缺少系统识别服务时，使用[内置离线识别](
 
 同一轮连续工具在执行时逐项展示，外部任务也使用已确认的执行状态。开始输出正文或结束时收成一组。追加进度和拆分页时按单条记录复用未变工具和提示卡。归组后若焦点或选中文字仍在其中，保持该组可见。手机已打开的运行详情只跟随同一会话、轮次、位置与调用标识的更新。上下文压缩放在组内原位置，连续压缩标次数，不计入命令数。失败数在收起时仍可见。正文、明确的轮次边界及其他系统提示隔开工具组。刷新同一阅读区时按事件位置保留系统提示、计划、摘要的展开或收起选择。审批与提问始终独立。
 
-网页对话框和手机底部弹窗只滚动内容区，操作错误显示在可见的底部。标题、拖动手柄和关闭按钮保持在顶部，长工具输出、子任务工具详情和原始记录均可直接关闭。下滑手柄关闭，滚动正文不触发关闭。
+网页对话框和手机底部弹窗只滚动内容区，操作错误显示在可见的底部。标题、拖动手柄和关闭按钮保持在顶部，长工具输出、子任务工具详情和原始记录均可直接关闭。常规缩放下可下滑手柄关闭，滚动正文不触发关闭。Android 按 [WebSettings 的缩放建议](https://developer.android.com/reference/android/webkit/WebSettings#setBuiltInZoomControls(boolean)) 开启双指缩放并隐藏旧式悬浮按钮。放大后平移优先，抽屉和面板不再将平移识别为关闭手势，仍可点关闭。
 
 单步直接查看，避免重复展开。命令和结果分区复制，搜索链接仅在用户点按时交给系统浏览器。详情只渲染已脱敏文本，原记录继续经 tool_detail 核权。结束录音失败时取消当前录音，保留原稿并显示原因。已切换录音或会话的迟到错误不打断新操作。听写仅在机主点按后启动，局部结果和实际音量显示在录音栏，最终文字插入录音前的选区。任务运行中保留听写入口。停止任务、取消录音和完成听写是独立操作，任务自行结束不应中断录音。录音 token 与页面版本同时匹配才能写入草稿。切会话、撤权、后台或取消均停止听写，禁止自动发送。
 

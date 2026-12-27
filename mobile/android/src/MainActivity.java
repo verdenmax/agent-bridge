@@ -360,6 +360,9 @@ public final class MainActivity extends Activity {
         web.getSettings().setAllowContentAccess(false);
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setCacheMode(WebSettings.LOAD_NO_CACHE);
+        // Allow pinch magnification without legacy buttons covering the composer.
+        web.getSettings().setBuiltInZoomControls(true);
+        web.getSettings().setDisplayZoomControls(false);
         web.setWebViewClient(new WebViewClient(){
             @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){
                 if(v==web)showRecovery(v);

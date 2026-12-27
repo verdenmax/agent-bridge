@@ -251,6 +251,8 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
         // Replacing the root also isolates callbacks from the old request sequence.
         let retry = UIButton(type:.system)
         retry.setTitle("重新打开",for:.normal)
+        retry.titleLabel?.font = .preferredFont(forTextStyle:.headline)
+        retry.titleLabel?.adjustsFontForContentSizeCategory=true
         retry.addTarget(self,action:#selector(reopen),for:.touchUpInside)
         let message = UITextView()
         message.isEditable=false

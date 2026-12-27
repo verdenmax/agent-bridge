@@ -13,7 +13,7 @@ from PIL import Image
 from playwright.async_api import async_playwright, expect
 import zxingcpp
 from clients import Phone, main
-from phone_ui import Device, agent_contract
+from phone_ui import Device, agent_contract, touch_targets
 from file_preview import preview_contract
 
 
@@ -605,6 +605,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 await expect(page.locator("#text")).to_be_enabled()
                 await expect(page.locator("#writerMessage")).to_contain_text("未检测到执行")
                 await capture(page,label+"-occupied")
+                if label=="phone":
+                    original=page.viewport_size
+                    await page.set_viewport_size({"width":568,"height":274})
+                    for action in ("#retryWriter","#forkWriter","#text","#send"):
+                        await expect(page.locator(action)).to_be_in_viewport(ratio=1)
+                    await page.set_viewport_size(original)
                 await page.locator("#retryWriter").click()
                 await expect(page.locator("#writerMessage")).to_contain_text("仍被占用")
                 await expect(page.locator("#send")).to_be_disabled()
@@ -1557,11 +1563,20 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await device_ui.keyboard(capture)
         await app.get_by_label("预览 笔记.txt").click()
         await expect(app.locator("#fileBody pre")).to_have_text("only-in-preview")
+        await device_ui.check_sheet("#fileViewer")
         await app.evaluate("""()=>{
             const bar=document.querySelector('#fileViewer .dialogTop');
             function finger(y){return new Touch({identifier:0,target:bar,clientX:130,clientY:y});}
-            bar.dispatchEvent(new TouchEvent('touchstart',{bubbles:true,touches:[finger(400)]}));
-            bar.dispatchEvent(new TouchEvent('touchend',{bubbles:true,changedTouches:[finger(505)]}));
+            function drag(){
+                bar.dispatchEvent(new TouchEvent('touchstart',{bubbles:true,touches:[finger(400)]}));
+                bar.dispatchEvent(new TouchEvent('touchend',{bubbles:true,changedTouches:[finger(505)]}));
+            }
+            Object.defineProperty(visualViewport,"scale",{configurable:true,value:2});
+            try{
+                drag();
+                if(!$("fileViewer").open)throw Error("zoom pan closed the sheet");
+            }finally{delete visualViewport.scale}
+            drag();
         }""")
         await expect(app.locator("#fileViewer")).not_to_be_visible()
         await app.locator("#text").fill("预览附件")
@@ -1845,6 +1860,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator("#prompt")).to_have_value("查看待办前的草稿")
         await app.locator("#close").click()
         await capture(app,"decision")
+        await touch_targets(app,"#decisions button:visible")
         await pc.set_viewport_size({"width":667,"height":375})
         await expect(pc.locator("#decisions")).to_be_visible()
         for selector in ("#scroll","#decisions","#text","#stop"):
@@ -1965,8 +1981,15 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 view.dispatchEvent(new Event("scroll"));
                 await frame();
                 const r=box.getBoundingClientRect();
-                return box.open&&r.top>=view.offsetTop&&r.bottom<=view.offsetTop+view.height;
+                if(!box.open||r.top<view.offsetTop||r.bottom>view.offsetTop+view.height)return false;
+                Object.defineProperty(view,"width",{configurable:true,value:240});
+                Object.defineProperty(view,"offsetLeft",{configurable:true,value:80});
+                view.dispatchEvent(new Event("resize"));
+                await frame();
+                const zoom=box.getBoundingClientRect();
+                return zoom.left>=view.offsetLeft&&zoom.right<=view.offsetLeft+view.width;
             }finally{
+                delete view.width;delete view.offsetLeft;
                 delete view.height;delete view.offsetTop;
                 view.dispatchEvent(new Event("resize"));
                 await frame();
@@ -2017,6 +2040,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.get_by_text("test_runner",exact=True).click()
         reader=app.locator("#agentDialog")
         await expect(reader.locator(".fileCard img")).to_have_count(len(photos))
+        await device_ui.check_sheet("#agentDialog")
         await change_scope(True,files=False)
         await app.evaluate("queryScope()")
         delay_image=True
@@ -2137,6 +2161,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator("#prompt")).to_be_visible()
         assert await app.locator("#prompt").evaluate("e=>e.clientHeight>=140&&e.closest('dialog').scrollWidth<=innerWidth")
         await capture(app,"phone-task-editor")
+        await touch_targets(app,".taskOptions summary")
         await app.locator("#startTask").click()
         await expect(app.locator("#modal")).not_to_be_visible(timeout=12000)
         await app.locator("#policy").click()

@@ -21,15 +21,17 @@ const pickers=(()=>{
     if(!check())return;
     const box=panel(),r=point||anchor.getBoundingClientRect();
     const edge=mobile?parseFloat(getComputedStyle($("footer")).paddingLeft)||16:12;
-    const top=window.visualViewport?.offsetTop||0;
-    const bottom=top+(window.visualViewport?.height||innerHeight);
+    const view=window.visualViewport,top=view?.offsetTop||0,x=view?.offsetLeft||0;
+    const bottom=top+(view?.height||innerHeight),width=view?.width||innerWidth;
+    // When zoomed, the visible area can also be narrower and panned sideways.
+    box.style.setProperty("--menu-width",width+"px");
     const up=r.top-top>Math.min(260,bottom-r.bottom)||r.top-top>bottom-r.bottom;
     const available=up?r.top-top:bottom-r.bottom;
     // A panned keyboard can leave the original anchor outside the viewport.
     const limit=Math.max(0,bottom-top-2*edge);
     box.style.maxHeight=Math.min(limit,Math.max(105,Math.min(420,available-22)))+"px";
     const left=point?r.left-box.offsetWidth/2:["commands","policy"].includes(anchor.id)?r.left:r.right-box.offsetWidth;
-    box.style.left=Math.max(edge,Math.min(innerWidth-edge-box.offsetWidth,left))+"px";
+    box.style.left=Math.max(x+edge,Math.min(x+width-edge-box.offsetWidth,left))+"px";
     box.style.top=Math.max(top+edge,Math.min(bottom-edge-box.offsetHeight,up?r.top-box.offsetHeight-8:r.bottom+8))+"px";
   }
   function init(){

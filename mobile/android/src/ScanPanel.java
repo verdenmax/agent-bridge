@@ -27,23 +27,33 @@ final class ScanPanel extends FrameLayout {
         title=label("扫码配对",18);
         title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
         if(android.os.Build.VERSION.SDK_INT>=28)title.setAccessibilityHeading(true);
-        addView(title,position(-2,48,Gravity.CENTER_HORIZONTAL|Gravity.TOP,8));
+        title.setMinHeight(dp(48));
+        LayoutParams heading=position(-2,-2,Gravity.CENTER_HORIZONTAL|Gravity.TOP,8);
+        heading.leftMargin=heading.rightMargin=dp(64);
+        addView(title,heading);
         Button cancel=action("×",0x55000000,Color.WHITE,close);
-        cancel.setTextSize(30);
+        // This is an icon, with a separate TalkBack label.
+        cancel.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP,30);
         cancel.setContentDescription("取消扫码");
         LayoutParams left=position(48,48,Gravity.START|Gravity.TOP,8);
         left.setMarginStart(dp(12));
         addView(cancel,left);
         hint=label("将电脑上的配对二维码放入框内",15);
-        addView(hint,position(-1,44,Gravity.CENTER_HORIZONTAL|Gravity.TOP,0));
+        hint.setPadding(dp(16),0,dp(16),0);
+        addView(hint,position(-1,-2,Gravity.CENTER_HORIZONTAL|Gravity.TOP,0));
         paste=action("粘贴配对信息",0xfff6f6f6,0xff191919,manual);
-        paste.setPadding(dp(26),0,dp(26),0);
-        addView(paste,position(-2,52,Gravity.CENTER_HORIZONTAL|Gravity.BOTTOM,20));
+        paste.setMinHeight(dp(52));
+        paste.setSingleLine(false);
+        paste.setEllipsize(null);
+        paste.setPadding(dp(22),dp(6),dp(22),dp(6));
+        LayoutParams action=position(-2,-2,Gravity.CENTER_HORIZONTAL|Gravity.BOTTOM,20);
+        action.leftMargin=action.rightMargin=dp(12);
+        addView(paste,action);
     }
 
     private int dp(float n){return Math.round(n*density);}
     private LayoutParams position(int w,int h,int gravity,int margin){
-        LayoutParams p=new LayoutParams(w<0?w:dp(w),dp(h),gravity);
+        LayoutParams p=new LayoutParams(w<0?w:dp(w),h<0?h:dp(h),gravity);
         if((gravity&Gravity.VERTICAL_GRAVITY_MASK)==Gravity.TOP)p.topMargin=dp(margin);
         else p.bottomMargin=dp(margin);
         return p;
@@ -68,13 +78,17 @@ final class ScanPanel extends FrameLayout {
     @Override protected void onLayout(boolean changed,int left,int top,int right,int bottom){
         super.onLayout(changed,left,top,right,bottom);
         int w=getWidth(),h=getHeight();
-        boolean compact=h<dp(452);
-        int size=Math.min(Math.round(w*.76f),h-dp(compact?154:264));
+        // Keep the decode square centred. Reserve space from the measured
+        // lines, including Android's nonlinear font scaling, on both sides.
+        int edge=Math.max(title.getBottom()+dp(8),h-paste.getTop()+dp(6));
+        int withHint=Math.max(edge,h-paste.getTop()+hint.getMeasuredHeight()+dp(18));
+        boolean compact=h<dp(452)||h-2*withHint<dp(160);
+        int size=Math.min(Math.round(w*.76f),h-2*(compact?edge:withHint));
         // On a short landscape display the side gutters give the camera
         // more usable pixels than a stacked title, square and action.
         int gutter=Math.max(title.getMeasuredWidth(),paste.getMeasuredWidth())+dp(22);
         int wideSize=Math.min(h-dp(36),w-2*gutter);
-        if(compact&&wideSize>size&&h>=dp(176)){
+        if(compact&&wideSize>size&&h>=dp(128)+title.getMeasuredHeight()){
             size=wideSize;
             int center=(w-Math.min(dp(354),size))/4;
             centerAt(title,center,h/2);
@@ -84,7 +98,8 @@ final class ScanPanel extends FrameLayout {
         guide.box.set((w-size)/2f,(h-size)/2f,(w+size)/2f,(h+size)/2f);
         guide.invalidate();
         hint.setVisibility(compact?INVISIBLE:VISIBLE);
-        hint.setTranslationY(guide.box.bottom+dp(10));
+        hint.offsetTopAndBottom(Math.round(guide.box.bottom)+dp(10)-hint.getTop());
+        updateCrop();
     }
     private static void centerAt(View v,int x,int y){
         int w=v.getMeasuredWidth(),h=v.getMeasuredHeight();
@@ -94,14 +109,18 @@ final class ScanPanel extends FrameLayout {
     // TextureView stretches the camera buffer by default. Use the same
     // centered scale for display and for the square decoded from NV21.
     int side;
+    private float scale;
+    private void updateCrop(){
+        if(scale>0)side=Math.round(guide.box.width()/scale);
+    }
     void transform(int w,int h,int bufferW,int bufferH,int rotation){
         boolean swap=rotation%180!=0;
         int width=swap?bufferH:bufferW,height=swap?bufferW:bufferH;
-        float scale=Math.max((float)w/width,(float)h/height);
+        scale=Math.max((float)w/width,(float)h/height);
         Matrix m=new Matrix();
         m.setScale(width*scale/w,height*scale/h,w*.5f,h*.5f);
         preview.setTransform(m);
-        side=Math.round(guide.box.width()/scale);
+        updateCrop();
     }
 
     private final class Guide extends View {
