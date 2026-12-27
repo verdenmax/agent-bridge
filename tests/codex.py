@@ -50,6 +50,7 @@ class MockModel:
         self.efforts = []
         self.media = {}
         self.ask_at = set()
+        self.review_at = set()
         self.approval_once = False
         self.async_at = None
         self.fail_once = False
@@ -86,6 +87,9 @@ class MockModel:
             await asyncio.wait_for(self.release[n].wait(), 20)
 
         text = f"MOCKREPLY{n}"
+        if n in self.review_at:
+            text=json.dumps(dict(findings=[],overall_correctness="patch is correct",
+                                 overall_explanation="Review complete",overall_confidence_score=0.9))
         msg = {
             "id": f"msg_{n}", "type": "message", "role": "assistant", "status": "completed",
             "content": [{"type": "output_text", "text": text, "annotations": []}],
@@ -588,7 +592,35 @@ async def exercise(env, model, project, master, screen, tui):
         passed("REC01/codex")
         await permission_roundtrip(b,model,peer,remote,[key,new["session"]])
         passed("POL08/codex")
+        await managed_controls(b,model,new["session"])
     passed("ENG01/codex ENG02/codex ENG03/codex CX01 CX02 MOD02 MOD03 SEND01/codex SEND02/codex")
+
+
+async def managed_controls(b,model,key):
+    # Inline review has a different completion ID from its running turn.
+    for interrupt in (True,False):
+        n=len(model.inputs)+1
+        model.review_at.add(n)
+        if interrupt:
+            model.pause(n)
+        op=("control",key,"review","--id",f"review-{n}")
+        start=await b.call(*op)
+        assert start["state"]=="submitted" and await b.call(*op)==start
+        try:
+            if interrupt:
+                await asyncio.wait_for(model.started[n].wait(),8)
+                stop=await b.call("interrupt",key,start["marker"],"--id","stop-review")
+                assert stop["state"]=="submitted",stop
+            end=await b.until(key,lambda s:not s["active_turn"])
+            assert end["stop_reason"]==("interrupted" if interrupt else "completed"),end["stop_reason"]
+            assert len(model.inputs)==n
+        finally:
+            if interrupt:
+                model.release[n].set()
+    assert (await b.call("control",key,"compact","--id","compact"))["state"]=="submitted"
+    end=await b.until(key,lambda s:not s["active_turn"])
+    assert end["stop_reason"]=="completed"
+    assert sum(e.get("text")=="已压缩上下文" for e in end["events"])==1
 
 
 async def recover_turn(b,model,key,remote):

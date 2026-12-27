@@ -835,6 +835,7 @@ impl Task {
         let mut buf = Vec::new();
         let (commands, mut incoming) = mpsc::channel::<TurnRequest>(4);
         let mut native_turn = String::new();
+        let mut review_turn = None;
         let mut seq = 3;
         let mut submitted = std::collections::HashMap::new();
         let mut stopping = false;
@@ -955,10 +956,17 @@ impl Task {
                     if let Op::Control {
                         command, argument, ..
                     } = op
-                        && command == "rename"
                     {
-                        self.state.lock().await.name = argument.clone();
-                        return Ok("completed");
+                        if command == "rename" {
+                            self.state.lock().await.name = argument.clone();
+                            return Ok("completed");
+                        }
+                        if command == "review" {
+                            // Review completes on its root turn, while interrupt
+                            // targets the working turn from turn/started.
+                            ensure!(v["result"]["reviewThreadId"] == thread, "STALE_BINDING");
+                            review_turn = Some(codex::turn_id(&v["result"], None)?.to_owned());
+                        }
                     }
                     if matches!(op, Op::Send { .. }) {
                         native_turn = codex::turn_id(&v["result"], None)?.into();
@@ -989,11 +997,11 @@ impl Task {
             if thread.is_empty() || p["threadId"] != thread {
                 continue;
             }
-            if v["method"] == "turn/completed"
-                && !native_turn.is_empty()
-                && p["turn"]["id"] != native_turn
-            {
-                continue;
+            if v["method"] == "turn/completed" {
+                let expected = review_turn.as_deref().unwrap_or(&native_turn);
+                if !expected.is_empty() && p["turn"]["id"] != expected {
+                    continue;
+                }
             }
             self.live.ingest(v["method"].as_str().unwrap_or(""), p);
             match v["method"].as_str() {
@@ -1013,7 +1021,11 @@ impl Task {
                 Some("item/started" | "item/completed") => {
                     let item = &p["item"];
                     if item["type"] == "userMessage"
-                        || (item["type"] == "agentMessage" && v["method"] == "item/started")
+                        || (v["method"] == "item/started"
+                            && matches!(
+                                item["type"].as_str(),
+                                Some("agentMessage" | "contextCompaction")
+                            ))
                     {
                         continue;
                     }
