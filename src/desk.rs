@@ -223,7 +223,7 @@ fn manifest() -> Value {
         actions["engine_check"] = json!("");
         actions["check_wsl"] = json!("");
     }
-    let relay = json!({"relay_info":"","relay_preview":"code","relay_join":"code","relay_leave":"[if_revision]","relay_usage":"","relay_manage":"request"});
+    let relay = json!({"relay_info":"","relay_preview":"code [if_admin_revision]","relay_join":"code [if_admin_revision]","relay_leave":"[if_revision]","relay_usage":"","relay_manage":"request [if_admin_revision]"});
     actions
         .as_object_mut()
         .unwrap()

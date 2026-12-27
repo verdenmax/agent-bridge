@@ -238,7 +238,11 @@ async def test(root):
         stack.push_async_callback(stop_child, server)
         ready = await asyncio.wait_for(server.stderr.readline(), 10)
         assert b"ready" in ready, ready
-        await action(owner, "relay_join", code=profile)
+        initial = (await action(owner, "relay_info"))["admin_revision"]
+        joined = await action(owner, "relay_join", code=profile, if_admin_revision=initial)
+        assert joined["admin_revision"] != initial
+        await action(owner, "relay_join", code=profile, if_admin_revision=initial, error="STALE_ADMIN")
+        await action(owner, "relay_manage", request=dict(op="overview"), if_admin_revision=initial, error="STALE_ADMIN")
         await action(a, "relay_join", code=profile, error="DENIED")
         async def manage(op, **fields):
             return await action(owner, "relay_manage", request=dict(op=op, **fields))

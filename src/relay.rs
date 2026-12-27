@@ -24,11 +24,28 @@ impl Drop for Joined {
         self.listener.abort();
     }
 }
+// Management forms belong to the exact local configuration they opened
+// against, including a previously empty slot. Never expose profile material.
+struct Admin {
+    profile: Option<Profile>,
+    revision: String,
+}
+impl Admin {
+    fn check(&self, request: &Value) -> Result<()> {
+        ensure!(
+            request
+                .get("if_admin_revision")
+                .is_none_or(|revision| revision == &self.revision),
+            "STALE_ADMIN"
+        );
+        Ok(())
+    }
+}
 pub struct Relay {
     dir: PathBuf,
     key: SecretKey,
     member: Mutex<Option<Joined>>,
-    admin: Mutex<Option<Profile>>,
+    admin: Mutex<Admin>,
     // Only relay_manage may use this key, and only with its pinned profile.
     admin_key: Option<SecretKey>,
     host: Arc<Host>,
@@ -71,7 +88,10 @@ impl Relay {
             dir: dir.to_owned(),
             key: ep.secret_key().clone(),
             member: Mutex::new(None),
-            admin: Mutex::new(admin),
+            admin: Mutex::new(Admin {
+                profile: admin,
+                revision: uuid::Uuid::new_v4().to_string(),
+            }),
             admin_key,
             host,
             pairing,
@@ -116,8 +136,10 @@ impl Relay {
         match v["op"].as_str() {
             Some("relay_info") => {
                 let member = self.member.lock().await;
+                let admin = self.admin.lock().await;
                 Ok(
-                    json!({"owner":self.admin.lock().await.is_some(),"joined":member.is_some(),
+                    json!({"owner":admin.profile.is_some(),"admin_revision":admin.revision,
+                    "joined":member.is_some(),
                     "separate_admin":self.admin_key.is_some(),
                     "revision":member.as_ref().map(|m|&m.revision),
                     "address":member.as_ref().map(|m|m.profile.addr)}),
@@ -129,12 +151,16 @@ impl Relay {
                 if token == "admin" {
                     ensure!(self.admin_key.is_none(), "DENIED");
                     profile.request(&self.key, json!({"op":"overview"})).await?;
-                    if !preview {
-                        let mut admin = self.admin.lock().await;
+                    let mut admin = self.admin.lock().await;
+                    admin.check(v)?;
+                    if !preview && admin.profile.as_ref() != Some(&profile) {
                         self.save(ADMIN, &profile)?;
-                        *admin = Some(profile.clone());
+                        admin.profile = Some(profile.clone());
+                        admin.revision = uuid::Uuid::new_v4().to_string();
                     }
-                    return Ok(json!({"owner":true,"address":profile.addr}));
+                    return Ok(
+                        json!({"owner":true,"address":profile.addr,"admin_revision":admin.revision}),
+                    );
                 }
                 let mut member = self.member.lock().await;
                 ensure!(
@@ -172,7 +198,11 @@ impl Relay {
                 Ok(json!(true))
             }
             Some("relay_manage") => {
-                let profile = self.admin.lock().await.clone().context("DENIED")?;
+                let profile = {
+                    let admin = self.admin.lock().await;
+                    admin.check(v)?;
+                    admin.profile.clone().context("DENIED")?
+                };
                 let cmd = &v["request"];
                 ensure!(
                     matches!(

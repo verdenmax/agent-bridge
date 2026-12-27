@@ -12,8 +12,9 @@ const relayUI=(()=>{
   const date=t=>new Date(t*1000).toLocaleString();
   const amount=n=>n===0?"0":n<1024**2?Math.ceil(n/1024)+" KiB":n<GiB?(n/1024**2).toFixed(1)+" MiB":+(n/GiB).toFixed(2)+" GiB";
   const plan=m=>amount(m.bytes)+" · "+m.bps/1e6+" Mbit/s · 最多 "+m.phones+" 台手机";
+  let adminRevision;
   async function manage(op,data={}){
-    try{return await rpc("relay_manage",{request:{op,...data}});}
+    try{return await rpc("relay_manage",{if_admin_revision:adminRevision,request:{op,...data}});}
     catch(e){
       if(e.message==="BAD_FIELD")throw Error("请核对输入值和成员当前的限制");
       if(e.message==="DEVICE_LIMIT")throw Error("手机上限不能低于已绑定的手机数量");
@@ -79,6 +80,7 @@ const relayUI=(()=>{
     try{
       const info=await rpc("relay_info");
       if(!active(panel))return;
+      adminRevision=info.admin_revision;
       if(info.owner)panel.append(button("中继管理","primary wide",()=>members()));
       if(info.joined){
         panel.append(el("p","已加入 · "+info.address));
@@ -103,13 +105,16 @@ const relayUI=(()=>{
             if(!value){code.focus();throw Error("请先粘贴邀请码");}
             const current=()=>active(panel)&&code.value.trim()===value;
             let m;
-            try{m=await rpc("relay_preview",{code:value});}
+            try{m=await rpc("relay_preview",{code:value,if_admin_revision:info.admin_revision});}
             catch(e){if(current())throw e;return;}
             if(!current())return;
             const message="服务地址 "+m.address+"。"+(m.owner?"将以管理员身份管理此服务。":
               plan(m)+"。"+deadlines(m)+"。");
             confirm(m.owner?"启用中继管理":"加入中继",message,async()=>{
-              await rpc("relay_join",{code:value});await refreshMode();return m.owner?()=>members():settings;
+              const joined=await rpc("relay_join",{code:value,if_admin_revision:info.admin_revision});
+              await refreshMode();
+              if(joined.owner)return ()=>{adminRevision=joined.admin_revision;return members();};
+              return settings;
             },settings);
           }));
       }
