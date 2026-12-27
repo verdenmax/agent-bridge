@@ -1121,6 +1121,14 @@ async function addLocalFiles(files){
     if($("modal").open||$("fileViewer").open)banner(reason);
     else sessionModal("无法添加附件",el("p",reason));
   }
+  // The picker and paste expose the same File objects. A local PDF must
+  // never join the upload queue, including while other files are being checked.
+  const pdf=batch.find(f=>/\.pdf$/i.test(f.name)||f.type==="application/pdf");
+  if(pdf){
+    if(batch.length>1)return report(Error("PDF 仅支持预览，请单独选择。此次未添加任何附件。"));
+    messageFiles.open({name:pdf.name,local:pdf,size:pdf.size,previewOnly:true});
+    return;
+  }
   // Consecutive pastes share the same four-file budget and retain their order.
   try{checkedSelection([...queue.flat(),...batch]);}catch(e){report(e);return;}
   if(queue.push(batch)>1)return;
@@ -1147,13 +1155,7 @@ function chooseFiles(id){
   const picker=$("picker");
   picker.oncancel=()=>clearPicker(picker);
   picker.onchange=()=>{
-    if(picker.isConnected&&id===version){
-      const [file]=picker.files;
-      // PDFs can be viewed locally. No implicit upload, resume or change to the draft.
-      if(picker.files.length===1&&/\.pdf$/i.test(file.name))
-        messageFiles.open({name:file.name,local:file,size:file.size,previewOnly:true});
-      else addLocalFiles(picker.files);
-    }
+    if(picker.isConnected&&id===version)addLocalFiles(picker.files);
     clearPicker(picker);
   };
   picker.click();
@@ -1185,7 +1187,7 @@ function attachmentOptions(canUpload){
   if(canUpload)items.push(button("添加图片或文件","border wide",()=>{
     if(id!==version||!has("upload"))throw Error("STALE_BINDING");
     dismiss();chooseFiles(id);
-  }),el("p","支持常用图片和 UTF-8 文本。单个文本不超过 256 KiB，最多 4 个附件，共 8 MiB。发送后内容会交给当前模型。"));
+  }),el("p","支持常用图片和 UTF-8 文本。单个文本不超过 256 KiB，最多 4 个附件，共 8 MiB。发送后内容会交给当前模型。单选 PDF 可在本机预览，不会添加到消息。"));
   if(projectFiles())items.push(button("浏览项目文件","border wide",()=>browse({},id)));
   if(canUpload)composerModal("添加到对话",...items);
   else sessionModal("查看文件",...items);

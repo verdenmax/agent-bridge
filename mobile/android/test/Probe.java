@@ -102,8 +102,10 @@ public final class Probe extends Instrumentation {
             "await part('new',0);await cancel('old');if(!await rejected('old',1))return false;"+
             "await part('new',1);if(!await rejected('new',2,'其他.txt'))return false;"+
             "await part('dup',0);if(!await rejected('dup',0))return false;"+
-            "await native({action:'copyImagePart',token:'clip',offset:0,name:'附件.txt',data:'QQ==',finish:false});"+
-            "if(!await rejected('clip',1))return false;"+
+            "const clip=(token,offset)=>native({action:'copyImagePart',token,offset,name:'附件.txt',data:'QQ==',finish:false});"+
+            "await clip('clip',0);if(!await rejected('clip',1))return false;"+
+            "await clip('old-image',0);await cancel('old-image');"+
+            "if(!await clip('old-image',1).then(()=>false,e=>e.message==='CANCELLED'))return false;"+
             "await part('switch',0);await native({action:'disconnect'});return rejected('switch',1);"+
             "})().then(ok=>window.checkedPartialExports=ok);");
         until("window.checkedPartialExports",12);

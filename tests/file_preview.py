@@ -51,6 +51,7 @@ async def preview_contract(pc,app,device,capture):
         await expect(popup.locator("article td")).to_have_text(["26","通过"])
         assert await popup.locator("article script, article img, article a, article iframe").count()==0
         await capture(page,kind+"-markdown")
+        if page is app:await device.check_sheet("#fileViewer")
         await copy("复制正文")
         text=await copied()
         assert "工作计划" in text and "**检查**" not in text
@@ -83,6 +84,7 @@ async def preview_contract(pc,app,device,capture):
         canvas=popup.locator(".pdfPage canvas")
         await expect(canvas).to_have_attribute("aria-label","PDF 第 1 页")
         await capture(page,kind+"-pdf")
+        if page is app:await device.check_sheet("#fileViewer")
         await copy("复制本页文字")
         assert "Document 26" in await copied()
         await popup.get_by_role("button",name="放大",exact=True).click()
@@ -101,7 +103,13 @@ async def preview_contract(pc,app,device,capture):
             await expect(app.locator("#text")).to_have_value("草稿")
             await expect(app.locator("#attachments .chip")).to_have_count(0)
             await app.locator("#text").fill("")
-        await show("损坏.pdf",b"%PDF-1.7\ninvalid")
+        # A pasted PDF can have no extension and still look like valid UTF-8.
+        await page.evaluate(r"""()=>{
+          const clipboardData=new DataTransfer();
+          clipboardData.items.add(new File(["%PDF-1.7\ninvalid"],"损坏",{type:"application/pdf"}));
+          pasteMessage({currentTarget:$("text"),clipboardData,preventDefault(){}});
+        }""")
+        await expect(popup).to_contain_text("未添加到消息")
         await expect(popup.locator(".previewNote")).to_contain_text("下载")
         await expect(popup.locator(".primary")).to_be_enabled()
         await close.click()

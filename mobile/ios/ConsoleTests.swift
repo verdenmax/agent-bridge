@@ -56,6 +56,13 @@ final class ConsoleTests: XCTestCase {
         XCTAssertTrue(clip.clipboard)
         XCTAssertNil(clip.append(part("image",1)))
         XCTAssertTrue(clip.bytes.isEmpty)
+        XCTAssertNotNil(clip.append(copy))
+        clip.background()
+        copy["offset"]=1
+        XCTAssertNil(clip.append(copy))
+        XCTAssertTrue(clip.bytes.isEmpty)
+        pending.background()
+        XCTAssertEqual(pending.bytes,Data("AA".utf8))
         var last=part("new",2)
         last["name"]="其他.txt"
         XCTAssertNil(pending.append(last))

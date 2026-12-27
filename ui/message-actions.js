@@ -34,12 +34,14 @@ const messageActions=(()=>{
       clearHold();
       if(event.pointerType==="mouse"||!event.isPrimary||interactive(event))return;
       const at=point(event);
-      hold={id:event.pointerId,at,timer:setTimeout(()=>menu(at),480)};
+      hold={id:event.pointerId,type:event.pointerType,at,timer:setTimeout(()=>menu(at),480)};
     };
+    // A WebView can emit a compatibility mouse move during a touch hold.
+    const ownsHold=event=>hold&&event.pointerId===hold.id&&event.pointerType===hold.type;
     bubble.onpointermove=event=>{
-      if(hold?.id===event.pointerId&&Math.hypot(event.clientX-hold.at.left,event.clientY-hold.at.top)>10)clearHold();
+      if(ownsHold(event)&&Math.hypot(event.clientX-hold.at.left,event.clientY-hold.at.top)>10)clearHold();
     };
-    bubble.onpointerup=bubble.onpointercancel=bubble.onpointerleave=clearHold;
+    bubble.onpointerup=bubble.onpointercancel=bubble.onpointerleave=event=>{if(ownsHold(event))clearHold();};
   }
   // Keep edits local to this one invocation. The clipboard shortcut also
   // works without having to open the system selection toolbar.

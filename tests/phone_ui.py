@@ -508,7 +508,10 @@ class Device:
         trigger=row.locator(".messageMore")
         panel=page.locator("#choicePanel")
         await page.locator("#text").fill("另一条草稿")
-        await row.locator(".bubble").dispatch_event("pointerdown",dict(pointerType="touch",isPrimary=True,pointerId=1,clientX=180,clientY=300))
+        bubble=row.locator(".bubble")
+        await bubble.dispatch_event("pointerdown",dict(pointerType="touch",isPrimary=True,pointerId=1,clientX=180,clientY=300))
+        # A compatibility mouse event may reuse the touch ID in a WebView.
+        await bubble.dispatch_event("pointermove",dict(pointerType="mouse",isPrimary=True,pointerId=1,clientX=10,clientY=50))
         await expect(panel.locator(".actionRow")).to_have_text(["复制","选择文本","朗读","分享"])
         await capture(page,"message-actions")
         async def choose(label):
