@@ -176,7 +176,7 @@ Android 中文环境或缺少系统识别服务时，使用[内置离线识别](
 
 - 选择文本打开一个可编辑的临时副本。键盘弹出后先收缩副本并在内部滚动，保留关闭与复制操作。复制时选区优先，无选区则复制副本全文。还原或重新打开从本条原文开始。编辑与消息历史、发送草稿无关。长按正文只处理消息文字。附件、预览和工具记录由文件或工具入口处理，均不跟随正文分享。
 - 朗读只保留一个设备端令牌。iOS [让系统单独管理朗读音频](https://developer.apple.com/documentation/avfaudio/avspeechsynthesizer/usesapplicationaudiosession)，避免复用听写专用的录音配置。开始听写、切换会话、进入后台或手动停止使旧令牌失效。系统语音服务和语音包依设备而定。
-- [Android](../../mobile/android/src/MessageActions.java) 使用系统 Sharesheet，[iOS](../../mobile/ios/MessageActions.swift) 使用活动视图。单条可见原文是唯一分享内容。由用户选择应用和接收人。图片超过高度限制时提示改用按行分页的 PDF，不截去末尾。超出常规分享大小的单条长回复只提供 PDF。仅本地 PDF 导出允许接收最多 640 KiB 的正文及少量封装，原生外壳总上限为 642 KiB，普通动作和网络 RPC 不扩容。超过 250 页明确失败。Android 的[只读提供程序](../../mobile/android/src/MessageProvider.java)只授予临时导出件读取权，独立于应用更新。网页可调用系统文本分享，不可用时复制文本。另可保存图片或打印单条消息为 PDF。
+- [Android](../../mobile/android/src/MessageActions.java) 使用系统 Sharesheet，[iOS](../../mobile/ios/MessageActions.swift) 使用活动视图。单条可见原文是唯一分享内容。由用户选择应用和接收人。图片超过高度限制时提示改用按行分页的 PDF，不截去末尾。超出常规分享大小的单条长回复只提供 PDF。仅本地 PDF 导出允许接收最多 640 KiB 的正文及少量封装，原生外壳总上限为 642 KiB，普通动作和网络 RPC 不扩容。超过 250 页明确失败。Android 的[只读提供程序](../../mobile/android/src/MessageProvider.java)只授予临时导出件读取权，独立于应用更新。分享前切换设备、退出或无法打开系统面板时，删除尚未交接的临时文件。已交给系统的文件保留原有读取期限。网页可调用系统文本分享，不可用时复制文本。另可保存图片或打印单条消息为 PDF。
 
 ## 模型、推理强度与审批
 

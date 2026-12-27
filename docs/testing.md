@@ -141,6 +141,7 @@ DEC03 与 DEC04 使用独立设备密钥连接已有 Codex。测试原终端先�
 | Linux 桌面、macOS 终端、原生 Windows 安装包 | [共享轮次测试](../tests/codex.py) 在真实 Codex 与回环模型上运行。三者均检查运行中改名、远程分支、重复命令、父子并行和拒绝会中断任务的命令。Windows 使用受管任务，Linux 与 macOS 还验证共享 CLI。 |
 | Linux 两种架构与 macOS 包 | [桌面进程测试](../tests/desktop.py) 验证 ACP 受管分支成功、拒绝和设备范围。Linux 与 macOS 另跑真实 Claude Code。 |
 | 桌面浏览器、Android WebView、iOS WKWebView | [同一组菜单用例](../tests/menu_contract.js) 对照三个引擎的运行态、空闲态、无分支能力和只读授权，逐项核对按钮。由浏览器、Android 仪器测试和 iOS 宿主测试分别载入，正式包不携带测试脚本。 |
+| Android 构建 | [JVM 导出测试](../mobile/android/test/DocumentTransferTest.java) 调用实际写入逻辑，对照空文件、单字节和不等长分片以及 32 MiB 文件的字节与块数。[包检查](../ci/check_apk.py) 确认测试类未打包。 |
 | Android 模拟器 | 保留真实配对、原终端发言、撤权和系统内边距验证。 |
 | iOS 模拟器 | [宿主测试](../mobile/ios/ConsoleTests.swift) 运行打包的页面与原生消息桥，检查安全区、版本回读和 Rust 设备身份稳定性。独立用例核对电脑目录、排队请求失效与分片导出取消。设备配对、相机、通知和公网仍需实测。 |
 
