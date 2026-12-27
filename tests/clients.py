@@ -1,5 +1,6 @@
 """Local console, QR pixels, real Iroh and the mobile Rust ABI. No logged-in apps."""
 import asyncio
+import base64
 import ctypes
 import json
 import os
@@ -560,6 +561,22 @@ async def codex_receipts(b, _link):
             assert not full, full
             assert (receipt["state"],receipt["detail"]) == (state,detail), receipt
             assert await b.call(*args) == receipt and len(writes) == count
+        # The native echo may already be visible when the receipt confirms a
+        # text-only upload. The watch cursor must reflect the resulting card.
+        stop, previous = "never", entries
+        body = "note"*1200
+        note = await b.call("upload",row["session"],"note.txt",base64.b64encode(body.encode()).decode(),"--finish")
+        entries = [dict(turnId="old",item=dict(type="userMessage",id="0",
+                   content=[dict(type="text",text="附件 note.txt\n"+body)]))]
+        early = await b.call("watch",row["session"])
+        assert body in early["snapshot"]["events"][0]["text"]
+        receipt = await b.call("send",row["session"],"","--id","late-label","--attachment",note["token"])
+        assert receipt["state"]=="accepted"
+        changed = await b.call("watch",row["session"],"--since",early["cursor"])
+        assert changed["snapshot"]["revision"] != early["snapshot"]["revision"]
+        event, = changed["snapshot"]["events"]
+        assert not event["text"] and event["attachments"][0]["name"]=="note.txt"
+        entries = previous
         sent_before_move = len(writes)
         latest="inProgress"
         thread["status"]={"type":"active","activeFlags":[]}
@@ -603,6 +620,28 @@ async def codex_receipts(b, _link):
         assert len(retries) == 1 and len(writes) == sent_before_move
         assert [int(e["text"]) for e in older["events"]+recent["events"]] == list(range(151))
         assert not older.get("before")
+        # The item proving that a next page exists must not evict the newest
+        # attachment from a full page of 128 messages with eight images each.
+        def image(n,j):
+            return base64.b64encode(b"\x89PNG\r\n\x1a\n"+bytes([n,j])).decode()
+        stop, previous = "never", entries
+        entries = [dict(turnId="old",item=dict(type="userMessage",id=str(n),content=[
+            dict(type="image",url="data:image/png;base64,"+image(n,j)) for j in range(8)
+        ])) for n in reversed(range(129))]
+        dense = await b.call("history",key)
+        assert len(dense["events"]) == 128 and dense["before"]
+        newest = dense["events"][-1]["attachments"][0]
+        assert (await b.call("attachment",key,newest["id"]))["data"] == image(128,0)
+        rest = await b.call("transcript",key,"--before",str(dense["before"]))
+        assert len(rest["events"]) == 1 and not rest.get("before")
+        # Revisiting the same native page can recover an evicted attachment.
+        old_file = rest["events"][0]["attachments"][0]
+        await b.call("history",key)
+        await b.call("attachment",key,old_file["id"],error="FILE_EXPIRED")
+        restored = await b.call("transcript",key,"--before",str(dense["before"]))
+        assert restored["events"][0]["attachments"][0] == old_file
+        assert (await b.call("attachment",key,old_file["id"]))["data"] == image(0,0)
+        entries = previous
         # A failed page may only fall back to the validated, project-scoped log.
         stop="bad-page"
         logs=b.project/".codex"/"sessions"

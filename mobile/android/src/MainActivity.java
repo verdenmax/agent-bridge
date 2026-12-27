@@ -175,7 +175,8 @@ public final class MainActivity extends Activity {
             transfer=null;
             final android.net.Uri uri=data==null?null:data.getData();
             if(result!=RESULT_OK||uri==null||!"content".equals(uri.getScheme())){
-                exportCall=0;result(call,false,"CANCELLED");return;
+                // A confirmed save without a writable destination must surface a failure.
+                exportCall=0;result(call,false,result==RESULT_OK?"SAVE_FAILED":"CANCELLED");return;
             }
             media.execute(()->{
                 try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){

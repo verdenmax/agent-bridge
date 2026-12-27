@@ -317,7 +317,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         photos=[]
         for color in range(6):
             data=io.BytesIO()
-            Image.new("RGB",(2,2),(color*40,110,180)).save(data,"PNG")
+            # The first photo spans two attachment reads.
+            side=260 if color==0 else 2
+            Image.new("RGB",(side,side),(color*40,110,180)).save(data,"PNG",compress_level=0)
             photos.append({"type":"input_image","image_url":"data:image/png;base64,"+base64.b64encode(data.getvalue()).decode()})
         (folder/"worker.jsonl").write_text("\n".join(map(json.dumps,[
             {"type":"session_meta","payload":{"id":"00000000-0000-4000-8000-000000000002","cwd":str(b.project),"thread_source":"subagent","agent_path":"/root/test_runner","parent_thread_id":parent,"forked_from_id":parent}},
@@ -1105,9 +1107,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         hold_catalog,hold_scope,release_catalog=asyncio.Event(),asyncio.Event(),asyncio.Event()
         hold_recheck=asyncio.Event()
         held_upload,release_upload=asyncio.Event(),asyncio.Event()
+        held_image,release_image=asyncio.Event(),asyncio.Event()
         held_inbox,release_inbox=asyncio.Event(),asyncio.Event()
         phone_sends,phone_uploads=[],[]
-        delay_catalog=delay_inbox=False
+        delay_catalog=delay_inbox=delay_image=False
         async def native(raw):
             nonlocal claims,approved
             v = json.loads(raw)
@@ -1155,6 +1158,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             if op=="upload" and v["body"]["name"]=="plan.md":
                 held_upload.set()
                 await release_upload.wait()
+            if op=="attachment" and delay_image and result.get("ok") and result["data"].get("next"):
+                held_image.set()
+                await release_image.wait()
             if op=="watch" and result.get("ok") and (result["data"].get("snapshot") or {}).get("pending") and not hold_approval.is_set():
                 hold_approval.set()
                 await release_approval.wait()
@@ -1378,9 +1384,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             local_note.write_text("本机已更新")
             await app.locator("#outgoing").get_by_label("预览 本机.txt").click()
             await expect(app.locator("#fileBody pre")).to_have_text("原始内容")
-            await app.locator("#fileClose").click()
             await change_scope(True,files=False)
             await app.evaluate("queryScope()")
+            await expect(app.locator("#fileBody pre")).to_have_text("原始内容")
+            await app.locator("#fileClose").click()
             await expect(app.locator("#outgoing .fileCard b")).to_have_text(["本机.txt"])
             await expect(app.locator("#attachments")).to_be_hidden()
             await change_scope(True)
@@ -1455,6 +1462,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(page.locator("#messages .me .fileCard img")).to_have_count(1)
             await expect(page.locator("#messages")).not_to_contain_text("only-in-preview")
             await expect(page.locator("#outgoing")).not_to_be_visible()
+            if page is app:
+                await expect(app.locator("#latest")).to_be_hidden()
+                await expect(app.locator("#messages .me .fileCard").first).to_be_in_viewport(ratio=1)
             await capture(page,name+"-attachments")
             await file_links.click()
             await expect(file_links).to_be_enabled()
@@ -1502,6 +1512,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             local:new Blob([new Uint8Array(65537).fill(byte)])},true)"""
         await app.evaluate(export,1)
         await asyncio.wait_for(device_ui.export_started.wait(),5)
+        saving=app.locator("#fileViewer").get_by_role("button",name="保存到设备")
+        await expect(saving).to_have_text(re.compile("准备 .*%"))
+        await expect(saving).to_have_attribute("aria-busy","true")
         await app.locator("#fileClose").click()
         await app.evaluate(export,2)
         await asyncio.wait_for(device_ui.export_cancelled.wait(),5)
@@ -1539,7 +1552,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
           const thread={project:"/work"},event={name:"fileChange",cwd:"/work/src",input:JSON.stringify({changes:[
             null,{path:"a%20b.rs"},{path:"a%20b.rs"},{path:"/outside.txt"},{path:"[已隐藏]"}]})};
           const node=messageFiles.tool(event,thread);
-          return node.querySelectorAll(".fileCard").length===1&&node.querySelector(".fileOpen").title==="src/a%20b.rs"&&
+          const parts=messageFiles.cards({attachments:[{path:""},{path:"图.png"}]},thread);
+          return parts.querySelector(".fileOpen").title==="图.png"&&parts.firstChild.textContent==="附件不可用"&&
+            node.querySelectorAll(".fileCard").length===1&&node.querySelector(".fileOpen").title==="src/a%20b.rs"&&
             !messageFiles.tool({...event,cwd:{}},thread);
         }""")
         for page in (pc,app):
@@ -1642,7 +1657,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         finally:
             release_list.set()
             await previous
-            await pc.unroute("**/rpc",late_list)
+            # A periodic refresh may already own the request. Wait for both aborts.
+            await pc.unroute_all(behavior="wait")
         assert await pc.evaluate("online&&!watchError")
         await expect(pc.locator("#text")).to_have_value("ask")
         await pc.locator("#send").click()
@@ -1833,6 +1849,15 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.keyboard.press("Escape")
         await expect(app.locator("#reviewer")).to_have_value("")
         await capture(app,"phone-history")
+        # A project grant also applies while the current archive is read-only.
+        assert await app.evaluate("""()=>{
+          const saved=catalog;
+          try{
+            applyScope({...saved,write:false});
+            return current.state==="history"&&!has("upload")&&$("text").disabled&&
+              !$("attach").hidden&&!$("attach").disabled&&$("attach").title==="浏览项目文件";
+          }finally{applyScope(saved,true);}
+        }""")
         await occupied(app,"phone")
         await app.locator("#commands").click()
         await app.locator("#choicePanel").get_by_text("置顶",exact=True).click()
@@ -1861,12 +1886,18 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(reader.locator(".fileCard img")).to_have_count(len(photos))
         await change_scope(True,files=False)
         await app.evaluate("queryScope()")
+        delay_image=True
         await reader.locator(".fileOpen").first.click()
+        try:
+            await asyncio.wait_for(held_image.wait(),8)
+            # A second grant revision between chunks must not strand the preview.
+            await change_scope(True)
+            await app.evaluate("queryScope()")
+        finally:
+            release_image.set()
         await expect(app.locator("#fileViewer .fileCanvas img")).to_be_visible()
         await app.locator("#fileClose").click()
         await app.locator("#agentClose").click()
-        await change_scope(True)
-        await app.evaluate("queryScope()")
         # The history view has no live capabilities of its own. Reconcile
         # independent file and approval revocation while the preview is open.
         await app.locator("#attach").click()

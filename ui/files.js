@@ -6,15 +6,15 @@ const messageFiles=(()=>{
   const size=n=>n>=MiB?(n/MiB).toFixed(1)+" MiB":n>=1024?Math.ceil(n/1024)+" KiB":n+" B";
   const type=f=>f.name.match(/\.([\da-z]{1,9})$/i)?.[1].toUpperCase()||"文件";
   const info=f=>[type(f),Number.isInteger(f.size)?size(f.size):null,f.line?"第 "+f.line+" 行":null].filter(Boolean);
-  let generation=0,cacheVersion=0,activeURL,lineObserver,titleObserver,pendingExport,syncActions;
-  const thumbs=new Map(),pendingThumbs=new Map(),firstReads=new Map();
+  let generation=0,cacheVersion=0,activeURL,lineObserver,titleObserver,pendingExport,syncActions,projectPreview=false;
+  const thumbs=new Map(),pendingThumbs=new Map(),readsByPage=new Map();
   function cancelExport(){
     const token=pendingExport;
     pendingExport=null;
     if(token)native({action:"cancelSave",token}).catch(()=>{});
   }
   function close(){
-    generation++;syncActions=null;
+    generation++;syncActions=null;projectPreview=false;
     cancelExport();
     lineObserver?.disconnect();lineObserver=null;
     titleObserver?.disconnect();titleObserver=null;
@@ -27,11 +27,15 @@ const messageFiles=(()=>{
   }
   function reset(){
     close();
-    cacheVersion++;thumbs.clear();pendingThumbs.clear();firstReads.clear();queued.clear();
+    cacheVersion++;thumbs.clear();pendingThumbs.clear();readsByPage.clear();queued.clear();
     visible?.disconnect();
+  }
+  function closeProject(){
+    if(projectPreview)close();
   }
   const locator=/(?:#L|:)([1-9]\d{0,7})(?:(?:C|:)\d+)?(?:-L?\d+(?:[C:]\d+)?)?/i;
   const lineSuffix=new RegExp(locator.source+"$","i");
+  const validHint=s=>typeof s==="string"&&s!==""&&!/[\x00-\x1f\x7f-\x9f]/.test(s)&&!s.includes("[已隐藏]");
   function projectRef(raw,thread,cwd,kind="path"){
     const root=thread?.project;
     if(!raw||!root||typeof raw!=="string")return;
@@ -58,6 +62,7 @@ const messageFiles=(()=>{
       if(!inside(path))return;
       path=path.slice(base.length+1);
     }else{
+      if(cwd!=null&&!validHint(cwd))return;
       const dir=cwd?normalize(cwd):base;
       if(!inside(dir))return;
       path=(fold(dir)===fold(base)?"":dir.slice(base.length+1)+"/")+path.replace(/^(\.\/)+/,"");
@@ -154,35 +159,39 @@ const messageFiles=(()=>{
   }
 
   // A grant revision invalidates issued IDs even when the conversation remains
-  // readable. Recheck only the original page, once for overlapping first reads.
-  async function attachment(f,offset,live){
+  // readable. Share the page check across concurrent reads. Allow one check
+  // to open the file and at most one more if a revision interrupts a transfer.
+  async function attachment(f,offset,live,recovery){
     const {session,id,before}=f;
     const get=()=>rpc("attachment",{session,id,offset});
-    if(offset)return get();
+    if(offset&&recovery.resumed)return get();
     const key=json([session,before]);
-    const batch=firstReads.get(key)||{count:0};
-    firstReads.set(key,batch);batch.count++;
+    const batch=readsByPage.get(key)||{count:0};
+    readsByPage.set(key,batch);batch.count++;
     try{return await get();}
     catch(e){
-      const archived=e.message==="FILE_EXPIRED"&&session?.startsWith("log-");
-      if(!live()||!session||!id||e.message!=="DENIED"&&!archived)throw e;
+      // Archives and attached terminals can reconstruct bytes from native history.
+      // A managed in-memory timeline alone has only the expired reference.
+      const recoverable=e.message==="FILE_EXPIRED"&&/^(log|codex|claude)-/.test(session);
+      if(!live()||!session||!id||e.message!=="DENIED"&&!recoverable)throw e;
+      if(offset)recovery.resumed=true;
       const page=await (batch.page??=rpc("transcript",{session,before}));
       if(!live())throw Error("CANCELLED");
       if(!page.events.some(e=>e.attachments?.some(p=>p.id===id&&p.size===f.size)))throw Error("FILE_EXPIRED");
       return get();
     }finally{
-      if(!--batch.count&&firstReads.get(key)===batch)firstReads.delete(key);
+      if(!--batch.count&&readsByPage.get(key)===batch)readsByPage.delete(key);
     }
   }
   async function read(f,live,progress=()=>{}){
     if(f.local)return localCopy(f.local,f.name);
-    const parts=[];
+    const parts=[],recovery={};
     let offset=0,total,stamp;
     do{
       if(!live())throw Error("CANCELLED");
       if(f.path&&(!catalog?.files||!catalog.machine&&catalog.project!==f.project))throw Error("DENIED");
       const p=f.path?await rpc("file_chunk",{project:f.project,path:f.path,offset,version:stamp}):
-        await attachment(f,offset,live);
+        await attachment(f,offset,live,recovery);
       if(!live())throw Error("CANCELLED");
       const bytes=Uint8Array.from(atob(p.data),c=>c.charCodeAt(0));
       stamp??=p.version;total??=p.size;
@@ -269,9 +278,16 @@ const messageFiles=(()=>{
   function cards(e,thread){
     const list=el("div",null,"fileCards");
     for(const part of e.attachments||[]){
-      const f=part.unavailable?null:part.path?projectRef(part.path,thread,e.cwd):{...part,session:thread?.session,before:e.pageEnd};
+      // Older hosts can send an empty image path next to a usable attachment.
+      const path=typeof part?.path==="string"?part.path:"";
+      let f;
+      if(!part?.unavailable){
+        if(path)f=projectRef(path,thread,e.cwd);
+        else if((part?.local||part?.id)&&typeof part.name==="string"&&part.name)
+          f={...part,session:thread?.session,before:e.pageEnd};
+      }
       if(f)list.append(card(f));
-      else list.append(el("small",part.path||"附件不可用"));
+      else list.append(el("small",path||"附件不可用"));
     }
     return list.childElementCount?list:null;
   }
@@ -281,12 +297,11 @@ const messageFiles=(()=>{
     // A clipped input may carry separate path hints. Invalid work directories
     // must never retarget relative paths to a same-named file at project root.
     const files=[],paths=new Set(),cwd=e.cwd??input?.cwd;
-    const valid=s=>typeof s==="string"&&s!==""&&!/[\x00-\x1f\x7f-\x9f]/.test(s)&&!s.includes("[已隐藏]");
     for(const part of e.attachments||[]){
       if(part?.unavailable||part?.id||part?.local)files.push(part);
       else paths.add(part?.path);
     }
-    if(cwd==null||valid(cwd)){
+    if(cwd==null||validHint(cwd)){
       if(e.name==="fileChange"&&Array.isArray(input?.changes)){
         for(const change of input.changes.slice(0,12))paths.add(change?.path);
       }
@@ -295,7 +310,7 @@ const messageFiles=(()=>{
         paths.add(saved==null||saved===""?input?.path:saved);
       }
       if(["Read","Write","Edit","MultiEdit"].includes(e.name))paths.add(input?.file_path);
-      for(const path of paths)if(valid(path))files.push({path});
+      for(const path of paths)if(validHint(path))files.push({path});
     }
     return cards({attachments:files,pageEnd:e.pageEnd,cwd},thread);
   }
@@ -438,7 +453,7 @@ const messageFiles=(()=>{
     }
     return base+ext;
   }
-  async function save(blob,name,live){
+  async function save(blob,name,live,progress){
     name=downloadName(name);
     if(!mobile){
       const a=el("a"),url=URL.createObjectURL(blob.slice(0,blob.size,"application/octet-stream"));
@@ -446,18 +461,25 @@ const messageFiles=(()=>{
       setTimeout(()=>URL.revokeObjectURL(url),30000);return;
     }
     const token=nonce();
-    let offset=0;
+    let offset=0,finish=false;
+    // Keep quick transfers quiet and avoid redrawing on every 32 KiB part.
+    const timer=setInterval(()=>{
+      if(!live())return clearInterval(timer);
+      progress(finish?"等待系统":"准备 "+Math.floor(offset*100/(blob.size||1))+"%");
+    },400);
     try{
       do{
-        const end=Math.min(offset+32768,blob.size),finish=end===blob.size;
+        const end=Math.min(offset+32768,blob.size);
         const bytes=new Uint8Array(await blob.slice(offset,end).arrayBuffer());
         if(!live())throw Error("CANCELLED");
         // The final part hands ownership to the OS document picker.
+        finish=end===blob.size;
         pendingExport=finish?null:token;
         await native({action:"savePart",token,name,offset,data:btoa(String.fromCharCode(...bytes)),finish});
         offset=end;
       }while(offset<blob.size);
     }finally{
+      clearInterval(timer);
       if(pendingExport===token)cancelExport();
     }
   }
@@ -465,6 +487,7 @@ const messageFiles=(()=>{
   // trigger that the browser restores focus to when the user presses Esc.
   function open(f,download=false){
     close();
+    projectPreview=!!f.path||fromProject.has(f.local);
     const guard=generation,id=version,viewer=$("fileViewer"),body=$("fileBody");
     const live=()=>guard===generation&&id===version&&viewer.open;
     const status=el("p","正在读取…","fileInfo"),actions=el("div",null,"fileActions");
@@ -502,16 +525,20 @@ const messageFiles=(()=>{
         result.textContent=message;
         body.scrollTop=body.scrollHeight;
       }
+      const action=mobile?"保存到设备":"下载",label=el("span",action);
+      const progress=text=>{if(label.textContent!==text)label.textContent=text;};
       const exportFile=async()=>{
         result.textContent="";
-        try{await save(blob,f.name,live);if(download&&live())close();}
+        downloadButton.setAttribute("aria-busy","true");
+        try{await save(blob,f.name,live,progress);if(download&&live())close();}
         catch(e){
           if(live()&&e.message!=="CANCELLED")report(e.message==="BUSY"?
             "上一次保存尚未完成，请稍后重试。":failure(e));
-        }
+        }finally{downloadButton.removeAttribute("aria-busy");progress(action);}
       };
-      const downloadButton=button(mobile?"保存到设备":"下载","primary",exportFile);
-      downloadButton.prepend(icon("download"));
+      const downloadButton=button("","primary",exportFile);
+      downloadButton.setAttribute("aria-label",action);
+      downloadButton.append(icon("download"),label);
       const canReference=()=>live()&&f.path&&f.project===current?.project&&projectFiles()&&
         !$("text").disabled&&!(mobile&&phone.recording());
       const returnToChat=()=>{
@@ -549,5 +576,5 @@ const messageFiles=(()=>{
       if(download)downloadButton.click();
     }
   }
-  return {card,cards,open,close,reset,inline,tool,checkUpload,prepareUpload,sync:()=>syncActions?.()};
+  return {card,cards,open,close,closeProject,reset,inline,tool,checkUpload,prepareUpload,sync:()=>syncActions?.()};
 })();

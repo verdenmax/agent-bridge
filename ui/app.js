@@ -112,7 +112,7 @@ Object.assign(errors,{FILE_CHANGED:"文件已更新，请重新打开",FILE_TOO_
   BAD_FIELD:"请求参数不兼容，请核对手机和电脑上的版本",
   FRAME_TOO_LARGE:"响应过大，文件可分片读取",
   DEVICE_STORAGE:"无法读写手机上的电脑列表，请检查应用存储和可用空间。",
-  FILE_EXPIRED:"附件缓存已过期，当前无法读取",SAVE_FAILED:"未能保存文件，请检查设备空间和保存位置"});
+  FILE_EXPIRED:"附件缓存已过期，当前无法读取",SAVE_FAILED:"未能保存文件，请稍后重试。若仍失败，请检查设备空间和保存位置。"});
 const networkFailure=e=>/^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.)$/i.test(e.message);
 const failure = e => errors[e.message] || (networkFailure(e)?"连接中断，请检查网络":e.message) || "操作失败";
 // A failed send remains readable after another client has finished its turn.
@@ -140,10 +140,11 @@ function native(req){
     // capture still has its own limits, and the PC checks ticket expiry.
     const interactive=req.action==="scan"||req.action==="dictate"||
       req.action==="savePart"&&req.finish===true||req.action==="notifications"&&req.enabled===true;
+    const error=req.action==="savePart"?"SAVE_FAILED":"OFFLINE";
     const cancel=()=>window.bridgeResult(id,{ok:false,error:"CANCELLED"});
     let timer;
     if(interactive)window.addEventListener("pagehide",cancel,{once:true});
-    else timer=setTimeout(()=>window.bridgeResult(id,{ok:false,error:"OFFLINE"}),
+    else timer=setTimeout(()=>window.bridgeResult(id,{ok:false,error}),
       req.action==="downloadUpdate"?240000:req.action==="savePart"?120000:39000);
     pending.set(id,result=>{
       if(interactive)window.removeEventListener("pagehide",cancel);else clearTimeout(timer);
@@ -157,7 +158,7 @@ function native(req){
     try{
       if(ios)ios.postMessage(message);
       else window.BridgeNative.post(message);
-    }catch{window.bridgeResult(id,{ok:false,error:"OFFLINE"});}
+    }catch{window.bridgeResult(id,{ok:false,error});}
   });
 }
 window.bridgeResult=(id,result)=>{pending.get(id)?.(result);pending.delete(id);};
@@ -578,8 +579,13 @@ function controls(){
   }else if(!writerBusy(current,snapshot))rechecked=null;
   $("reviewer").hidden=!has("reviewer")||active;
   $("reviewer").disabled=!ready||lock||!!blockedIssue;
-  $("attach").hidden=(!has("upload")&&!projectFiles())||!!blockedIssue;
-  $("attach").disabled=lock||!!fileCheck||!ready;
+  // A read-only archive can still belong to an authorized project.
+  const attach=$("attach"),canBrowse=projectFiles(),canUpload=has("upload")&&!blockedIssue;
+  attach.hidden=!canUpload&&!canBrowse;
+  attach.disabled=lock||!!fileCheck||!ready;
+  attach.onclick=()=>attachmentOptions(canUpload);
+  attach.title=canUpload?(canBrowse?"添加附件或浏览项目":"添加附件"):"浏览项目文件";
+  attach.setAttribute("aria-label",attach.title);
   const sendable=!waiting&&(history?!issue:has("send_peer")||(active?has("steer"):has("send")));
   // Completion can reach the transcript before the list restores send.
   // Keep typing uninterrupted while either source still reports a turn.
@@ -1123,16 +1129,17 @@ function pasteMessage(e){
   if(box===$("text"))banner(pasteWarning);else $("dialogError").textContent=pasteWarning;
 }
 $("text").onpaste=pasteMessage;
-$("attach").onclick=()=>{
+function attachmentOptions(canUpload){
   const id=version;
   const items=[];
-  if(has("upload"))items.push(button("添加图片或文件","border wide",()=>{
+  if(canUpload)items.push(button("添加图片或文件","border wide",()=>{
     if(id!==version||!has("upload"))throw Error("STALE_BINDING");
     dismiss();chooseFiles(id);
   }),el("p","支持常用图片和 UTF-8 文本。单个文本不超过 256 KiB，最多 4 个附件，共 8 MiB。发送后内容会交给当前模型。"));
   if(projectFiles())items.push(button("浏览项目文件","border wide",()=>browse({},id)));
-  composerModal("添加到对话",...items);
-};
+  if(canUpload)composerModal("添加到对话",...items);
+  else sessionModal("查看文件",...items);
+}
 async function upload(session,file,checkDraft){
   let token,offset=0;
   while(offset<file.size){
@@ -1863,7 +1870,7 @@ function applyScope(data,full=false,request=++scopeRead){
   if(lostWrite){fileCheck=null;clearPicker();}
   // Losing access to project paths must not detach lazy thumbnails from
   // an otherwise readable conversation. select() resets them on replacement.
-  if(lostFiles)messageFiles.close();
+  if(lostFiles)messageFiles.closeProject();
   if(replaced||lostWrite||lostFiles||lostDecide||lostSandbox){
     if(replaced||!editorAllowed?.(data)){
       dismiss();$("dialogBody").replaceChildren();

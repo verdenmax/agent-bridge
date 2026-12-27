@@ -784,12 +784,16 @@ impl Library {
                     {
                         return Ok(json!({"cursor":cursor}));
                     }
-                    let mut page = read_page(&entry, before, &data)?;
+                    // Read current settings first. Decoding the latest images
+                    // after an older page can evict the very files it advertises.
+                    let mut page = read_page(&entry, None, &data)?;
                     if before.is_some() {
-                        // Browsing an older page must not substitute its settings for the latest turn.
-                        let mut latest = read_page(&entry, None, &data)?;
-                        page["engine_settings"] = latest["engine_settings"].take();
-                        page["resume_error"] = latest["resume_error"].take();
+                        let settings = page["engine_settings"].take();
+                        let resume_error = page["resume_error"].take();
+                        drop(page);
+                        page = read_page(&entry, before, &data)?;
+                        page["engine_settings"] = settings;
+                        page["resume_error"] = resume_error;
                     }
                     // Authorize the live source before returning any bytes. A cached key
                     // cannot authorize a replacement even if it reused the same inode.
