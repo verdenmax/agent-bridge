@@ -227,6 +227,9 @@ function guardRepeat(node,tapped=performance.now()){
   }
   return node;
 }
+function confirmation(...args){
+  return guardRepeat(button(...args));
+}
 function banner(message,source="action"){
   const node=$("banner");
   node.dataset.source=source;node.textContent=message;node.hidden=!message;
@@ -512,7 +515,7 @@ function confirmReviewer(choice,presets){
     el("p",full?"Codex 将可直接联网、读取和修改电脑上的任意文件，不再请求批准。":choice==="user"?"由你决定需要审批的请求。"+(has("observe")?"要在此处回答，请开启「接收审批与提问」。":""):"由 Codex 审查工具请求，仍可能需要人工决定。"),
     ...(!full?[el("p",presets?"按需请求审批。Windows 沙箱未配置或需要更新时，仅允许只读访问，否则请求工作区写入。":"仅切换审批人，保留现有沙箱和审批策略。")]:[]),
     el("p","随下一条新消息请求切换，也可能影响电脑上这个会话的后续轮次。"),
-    button("下一轮使用","primary wide",()=>{
+    confirmation("下一轮使用","primary wide",()=>{
       const menu=$("reviewer");
       if(id!==version||menu.disabled||menu.hidden||!has("reviewer")||presets!==!!has("permission"))throw Error("STALE_BINDING");
       menu.dataset.intent=presets?"permission":"reviewer";menu.value=choice;controls();dismiss();
@@ -687,7 +690,7 @@ function recoverCreation(r,out){
   out.append(button("重新编辑","quiet",()=>taskDialog(false,text,origin,r)),
     button("丢弃草稿","quiet danger",()=>{
       modal("丢弃这份新任务草稿？",el("p",text),button("取消","quiet",taskChecks),
-        guardRepeat(button("确认丢弃","border danger",()=>{releaseCreation(r);taskChecks();})));
+        confirmation("确认丢弃","border danger",()=>{releaseCreation(r);taskChecks();}));
     }));
 }
 function showReceipt(out,r,onSettled){
@@ -1434,7 +1437,7 @@ $("stop").onclick=()=>submit("interrupt");
 $("redirect").onclick=()=>{
   if(localCommand($("text").value))return;
   const turn=snapshot.active_turn,session=current.session;
-  composerModal("打断并改方向",el("p","当前回复会被打断，并按输入框里的新指令继续。这会发起新的模型请求。"),button("提交新指令","primary wide",()=>{
+  composerModal("打断并改方向",el("p","当前回复会被打断，并按输入框里的新指令继续。这会发起新的模型请求。"),confirmation("提交新指令","primary wide",()=>{
     if(!sessionReady())throw Error(online?"会话正在同步，请稍后再试。":"OFFLINE");
     if(snapshot.active_turn!==turn||current.session!==session||!has("redirect"))throw Error("STALE_TURN");
     dismiss();submit("redirect");
@@ -2526,7 +2529,7 @@ function confirmDisconnect(row,valid){
     "仅移除 Bridge 的续聊入口。已有历史会保留，原终端不受影响。";
   const extra=row.pinned?"这条会话已置顶，断开后仍会置顶。":"";
   const warning=selected.length||$("text").value.trim()?"请先保存未发送的草稿和附件。":"";
-  modal("断开 Bridge 连接",el("p",note+extra+warning),button("确认断开","border wide",async()=>{
+  modal("断开 Bridge 连接",el("p",note+extra+warning),confirmation("确认断开","border wide",async()=>{
     if(!valid()||disconnectTarget(current)?.session!==session)throw Error("STALE_BINDING");
     if(closing)throw Error("BUSY");
     const source=current.session;
@@ -2600,7 +2603,7 @@ function commandMenu(chosen,arg="",draft=""){
       dismiss();
       await refresh();
     });
-    sessionModal(name,el("p",hint),...(chosen==="rename"?[input]:[]),confirm);
+    sessionModal(name,el("p",hint),...(chosen==="rename"?[input,confirm]:[guardRepeat(confirm)]));
     if(chosen==="rename"){
       input.oninput=()=>{$("dialogError").textContent=titleError(input.value.trim());};
       input.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing)confirm.click();};

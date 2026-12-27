@@ -828,12 +828,13 @@ function decisions(items,followup,waiting,replies){
         !["request","kind","title","reason","questions","decisions","item"].includes(key)&&val!=null));
       if(Object.keys(details).length)body.append(el("pre",JSON.stringify(details,null,2)));
     }
-    const reply=decision=>{
+    const reply=(decision,event)=>{
       if(!body.isConnected)return;
       const values=decision==="answer"?answers.map(a=>a.value):[];
       if(values.some(value=>!fitsBytes(value,4096))){
         alert.textContent=tooLong;return;
       }
+      if(event.detail)lastDecisionTap={x:event.clientX,y:event.clientY,time:event.timeStamp};
       return resolveDecision(session,q,decision,values);
     };
     const bar=el("fieldset",null,"row");
@@ -852,10 +853,9 @@ function decisions(items,followup,waiting,replies){
         if(e.detail){
           const ignore=repeated||repeatDecision(e);
           repeated=false;
-          lastDecisionTap={x:e.clientX,y:e.clientY,time:e.timeStamp};
           if(ignore)return;
         }
-        return reply(action);
+        return reply(action,e);
       };
       bar.append(b);
     }
