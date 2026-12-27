@@ -456,10 +456,13 @@ fn project_chunk(mut file: std::fs::File, offset: usize, version: Option<&str>) 
     Ok(chunk(&bytes, offset, size, &key))
 }
 
-pub(super) const CACHE_BYTES: usize = 64 * 1024 * 1024;
+const CACHE_BYTES: usize = 64 * 1024 * 1024;
 const CACHE_ITEMS: usize = 1024;
 // One open preview alongside the four thumbnail workers. Holds never grant access.
 const ACTIVE_READS: usize = 5;
+// A stable page boundary leaves space even when all transfers are at the
+// per-file limit. Starting a download must not resize an existing page.
+pub(super) const PAGE_MEDIA_BYTES: usize = CACHE_BYTES - ACTIVE_READS * MAX;
 const READ_IDLE: std::time::Duration = std::time::Duration::from_secs(30);
 
 #[derive(Default)]
@@ -559,6 +562,13 @@ fn polling_full_pages_cannot_interrupt_a_partial_read() {
     }
     assert_eq!(pool.transfers.len(), ACTIVE_READS);
     assert_eq!(pool.bytes, CACHE_BYTES);
+    let ordinary = pool
+        .entries
+        .iter()
+        .filter(|(id, _)| !pool.transfers.iter().any(|((_, held), _)| held == id))
+        .map(|(_, bytes)| bytes.len())
+        .sum::<usize>();
+    assert_eq!(ordinary, PAGE_MEDIA_BYTES);
     assert!(pool.get("0").is_none());
 }
 

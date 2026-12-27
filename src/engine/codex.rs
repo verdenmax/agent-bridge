@@ -696,7 +696,7 @@ impl Recent {
             }
             // Always accept the first row, even if its encoded form is larger.
             if !self.rows.is_empty()
-                && (self.rows.len() == 128 || self.media_bytes + bytes > files::CACHE_BYTES)
+                && (self.rows.len() == 128 || self.media_bytes + bytes > files::PAGE_MEDIA_BYTES)
             {
                 self.more = true;
                 return;
