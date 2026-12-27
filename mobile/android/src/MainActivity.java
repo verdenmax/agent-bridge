@@ -410,9 +410,10 @@ public final class MainActivity extends Activity {
     private void scan(int id){
         if(scanRequest!=0){result(id,false,"CAMERA");return;}
         scanRequest=id;
-        if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED)
-            requestPermissions(new String[]{Manifest.permission.CAMERA},7);
-        else openScanner();
+        if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){
+            try{requestPermissions(new String[]{Manifest.permission.CAMERA},7);}
+            catch(RuntimeException e){finishScan(false,"CAMERA");}
+        }else openScanner();
     }
     @Override public void onRequestPermissionsResult(int code,String[] p,int[] grants){
         super.onRequestPermissionsResult(code,p,grants);
@@ -443,27 +444,36 @@ public final class MainActivity extends Activity {
     private void finishScan(boolean ok,String value){
         int id=scanRequest;scanRequest=0;
         releaseCamera();
-        if(scanner!=null){scanner.dismiss();scanner=null;}
+        Dialog current=scanner;scanner=null;
+        if(current!=null)current.dismiss();
         if(id!=0)result(id,ok,value);
     }
     private void openScanner(){
-        scanner=new Dialog(this,android.R.style.Theme_Material_NoActionBar);
+        try{showScanner();}
+        catch(RuntimeException e){finishScan(false,"CAMERA");}
+    }
+    private void showScanner(){
+        Dialog owner=new Dialog(this,android.R.style.Theme_Material_NoActionBar);
+        scanner=owner;
         LinearLayout frame=new LinearLayout(this);
         frame.setGravity(Gravity.CENTER);
         frame.setOrientation(LinearLayout.VERTICAL);
-        TextView hint=new TextView(scanner.getContext());
+        TextView hint=new TextView(owner.getContext());
         hint.setText("将电脑上的配对二维码对准画面");hint.setTextSize(17);hint.setPadding(0,30,0,48);
         frame.addView(hint);
         TextureView texture=new TextureView(this);
         frame.setFitsSystemWindows(true);
         frame.addView(texture,new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,0,1));
-        Button close=new Button(scanner.getContext());close.setText("取消扫码");
-        close.setOnClickListener(v->finishScan(false,"CANCELLED"));
+        Button close=new Button(owner.getContext());close.setText("取消扫码");
+        close.setOnClickListener(v->{if(scanner==owner)finishScan(false,"CANCELLED");});
         frame.addView(close);
         texture.setSurfaceTextureListener(new TextureView.SurfaceTextureListener(){
+            // A dismissed dialog's callbacks may arrive after the next scan starts.
             @Override public void onSurfaceTextureAvailable(SurfaceTexture surface,int w,int h){
+                if(scanner!=owner)return;
                 try{
                     camera=Camera.open();
+                    camera.setErrorCallback((error,source)->{if(source==camera)finishScan(false,"CAMERA");});
                     Camera.Parameters p=camera.getParameters();
                     p.setPreviewFormat(ImageFormat.NV21);
                     if(p.getSupportedFocusModes().contains(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE))
@@ -480,22 +490,23 @@ public final class MainActivity extends Activity {
                     frame(camera);
                 }catch(Exception e){finishScan(false,"CAMERA");}
             }
-            @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture s){releaseCamera();return true;}
+            @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture s){if(scanner==owner)releaseCamera();return true;}
             @Override public void onSurfaceTextureSizeChanged(SurfaceTexture s,int w,int h){}
             @Override public void onSurfaceTextureUpdated(SurfaceTexture s){}
         });
-        scanner.setOnCancelListener(d->finishScan(false,"CANCELLED"));
-        scanner.setContentView(frame);scanner.show();
-        Window window=scanner.getWindow();
+        owner.setOnCancelListener(d->{if(scanner==owner)finishScan(false,"CANCELLED");});
+        owner.setContentView(frame);owner.show();
+        Window window=owner.getWindow();
         window.setLayout(WindowManager.LayoutParams.MATCH_PARENT,WindowManager.LayoutParams.MATCH_PARENT);
-        if(Build.VERSION.SDK_INT>=30)window.getInsetsController().show(WindowInsets.Type.statusBars());
+        if(Build.VERSION.SDK_INT>=30&&window.getInsetsController()!=null)window.getInsetsController().show(WindowInsets.Type.statusBars());
     }
     private void frame(Camera c){
         if(c!=camera)return;
         try{
+            Camera.Size size=c.getParameters().getPreviewSize();
             c.setOneShotPreviewCallback((bytes,source)->{
-                if(source!=camera||bytes==null)return;
-                Camera.Size size=source.getParameters().getPreviewSize();
+                if(source!=camera)return;
+                if(bytes==null){finishScan(false,"CAMERA");return;}
                 media.execute(()->{
                     try{
                         LuminanceSource y=new PlanarYUVLuminanceSource(bytes,size.width,size.height,0,0,size.width,size.height,false);
