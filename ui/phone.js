@@ -246,14 +246,15 @@ const phone=(()=>{
     });
     copy.setAttribute("aria-label","复制"+label);copy.append(icon("copy"));row.append(copy);return row;
   }
+  const approvalSheets=new WeakMap();
   function tool(e,session=current.session,thread=current){
-    const view=describe(e),row=button("","activity",()=>details(e,view,session,thread));
+    const view=describe(e),row=button("","activity",()=>details(e,view,session,thread,row.closest("#decisions .decision")));
     row.append(icon(view.icon),el("span",view.label));
     row.classList.add(e.status||"unknown");
     row.title=view.label;
     return row;
   }
-  function details(e,view,session,thread){
+  function details(e,view,session,thread,approval){
     const parts=[],box=el("div",null,"callBox");
     const files=messageFiles.tool(e,thread);
     if(files)parts.push(files);
@@ -284,7 +285,20 @@ const phone=(()=>{
       const before=e.pageEnd;
       parts.push(button("查看工具记录","border wide",()=>toolRecord(session,before,e.id,false)));
     }else if(!box.childElementCount)parts.push(el("p","没有可查看的详情。请检查电脑端工作区权限。"));
-    modal(view.title,...parts);$("modal").classList.add("toolSheet");
+    sessionModal(view.title,...parts);$("modal").classList.add("toolSheet");
+    if(approval)approvalSheets.set(parts[0],{approval,event:e});
+  }
+  function syncApprovalSheet(cards){
+    if(!$("modal").open)return;
+    const sheet=approvalSheets.get($("dialogBody").firstElementChild);
+    if(!sheet)return;
+    const event=sheet.approval.isConnected&&cards.get(sheet.approval)?.event;
+    if(!event){dismiss();return;}
+    if(event!==sheet.event){
+      const top=$("dialogBody").scrollTop;
+      details(event,describe(event),current.session,current,sheet.approval);
+      $("dialogBody").scrollTop=top;
+    }
   }
 
   // GitHub's "latest" endpoint excludes prereleases. Read only validated tags, never feed HTML.
@@ -490,5 +504,5 @@ const phone=(()=>{
       state.textContent=toggle.hidden?"当前手机应用不支持后台提醒，请先更新应用。":"暂时无法读取后台提醒状态。";
     });
   }
-  return {init,settings,controls:sync,tool,describe,updates,cancel,recording:()=>!!dictation,nextTag};
+  return {init,settings,controls:sync,tool,describe,syncApprovalSheet,updates,cancel,recording:()=>!!dictation,nextTag};
 })();

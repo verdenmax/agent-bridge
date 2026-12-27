@@ -147,9 +147,16 @@
     decisions([change]);
     if(!box.textContent.includes("fileChange")||box.querySelector(".primary")!==approve)
       throw Error("late approval detail");
+    if(mobile){
+      box.querySelector(".activity").click();
+      snapshot.events=[{...snapshot.events[0],input:"updated-file"}];
+      decisions([change]);
+      if(!$("modal").open||!$("dialogBody").textContent.includes("updated-file"))
+        throw Error("stale approval sheet");
+    }
     snapshot.events=[];
     decisions([change]);
-    if(box.textContent.includes("fileChange"))throw Error("stale approval detail");
+    if(box.textContent.includes("fileChange")||mobile&&$("modal").open)throw Error("stale approval detail");
     decisions([]);
     if(!box.hidden||box.children.length)throw Error("stale decision");
     decisions([],null,"approval");

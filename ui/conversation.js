@@ -617,10 +617,14 @@ function syncApprovalTools(panel,items){
     if(prior?.key===key)continue;
     if(!tool){prior?.node.remove();approvalTools.delete(card);continue;}
     const node=toolCard(tool,prior?.node.open??true);
-    if(prior)prior.node.replaceWith(node);
-    else card.querySelector("fieldset").before(node);
-    approvalTools.set(card,{key,node});
+    if(prior){
+      const focused=document.activeElement===prior.node;
+      prior.node.replaceWith(node);
+      if(focused)node.focus({preventScroll:true});
+    }else card.querySelector("fieldset").before(node);
+    approvalTools.set(card,{key,node,event:tool});
   }
+  if(mobile)phone.syncApprovalSheet(approvalTools);
 }
 function decisions(items,followup,waiting,replies){
   const notice=!items.length&&waiting&&({question:"回答问题",approval:"审批",both:"审批和回答问题"})[waiting];
