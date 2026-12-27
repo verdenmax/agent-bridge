@@ -107,23 +107,25 @@ enum ComputerBook {
 struct DocumentTransfer {
     private var token:String?
     private var filename=""
+    private(set) var clipboard=false
     private(set) var bytes=Data()
     mutating func cancel(_ request:[String:Any]) {
         if let key=request["token"] as? String,key==token {self=DocumentTransfer()}
     }
     mutating func append(_ request:[String:Any]) -> (name:String, finish:Bool)? {
+        let copy=request["action"] as? String == "copyImagePart"
         guard let key=request["token"] as? String,!key.isEmpty,
               let offset=request["offset"] as? Int,
               let name=request["name"] as? String, !name.isEmpty, name != ".", name != "..",
               name.utf8.count<=255, !name.contains("/"), !name.contains("\\"), !name.contains("\0"),
               let encoded=request["data"] as? String, let data=Data(base64Encoded:encoded), data.count<=32768,
               let finish=request["finish"] as? Bool,
-              offset==0 ? key != token : key==token && filename.utf8.elementsEqual(name.utf8) && offset==bytes.count,
+              offset==0 ? key != token : key==token && clipboard==copy && filename.utf8.elementsEqual(name.utf8) && offset==bytes.count,
               offset<=32*1024*1024-data.count else {
             cancel(request)
             return nil
         }
-        if offset==0 {bytes=Data();token=key;filename=name}
+        if offset==0 {bytes=Data();token=key;filename=name;clipboard=copy}
         bytes.append(data)
         return (name,finish)
     }
@@ -167,6 +169,16 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
         guard presentedViewController==nil,viewIfLoaded?.window != nil else {
             transfer.cancel(request)
             deliver(id,["ok":false,"error":"BUSY"]);return
+        }
+        if transfer.clipboard {
+            let bytes=transfer.bytes
+            transfer=DocumentTransfer()
+            guard UIApplication.shared.applicationState == .active,
+                  bytes.starts(with:[137,80,78,71,13,10,26,10]), UIImage(data:bytes) != nil else {
+                deliver(id,["ok":false,"error":"COPY_FAILED"]);return
+            }
+            UIPasteboard.general.setData(bytes,forPasteboardType:"public.png")
+            deliver(id,["ok":true,"data":true]);return
         }
         let dir=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
         exportFolder=dir
@@ -291,7 +303,7 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
                 deliver(id,["ok":false,"error":"BAD_INPUT"]);return
             }
             messages.share(body,format:format,on:self){ [weak self] result in self?.deliver(id,result) }
-        case "savePart":savePart(id,request)
+        case "savePart", "copyImagePart":savePart(id,request)
         case "cancelSave":
             if exportCall==nil {transfer.cancel(request)}
             deliver(id,["ok":true,"data":true])

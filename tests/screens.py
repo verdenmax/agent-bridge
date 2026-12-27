@@ -14,6 +14,7 @@ from playwright.async_api import async_playwright, expect
 import zxingcpp
 from clients import Phone, main
 from phone_ui import Device, agent_contract
+from file_preview import preview_contract
 
 
 async def visibility(page,hidden):
@@ -1709,6 +1710,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.get_by_text("引用路径",exact=True).click()
         await expect(app.locator("#text")).to_have_value("@plan.md ")
         await app.locator("#text").fill("")
+        await preview_contract(pc,app,device_ui,capture)
         # The same project can be reopened under a different binding.
         await app.locator("#attach").click()
         await app.get_by_text("浏览项目文件",exact=True).click()

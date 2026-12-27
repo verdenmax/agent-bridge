@@ -879,3 +879,43 @@ body:not(.mobile) #modal:has(.messageEdit,.sharePreview){width:min(620px,96vw)}
 .mobile .fileActions button{flex:1 0 auto;padding:10px 12px;min-height:48px}
 .mobile .fileActions .primary span{width:5em;text-align:center}
 .mobile #fileClose{width:48px;height:48px}
+
+/* File preview tools stay in the dialog header so the bottom actions don't reflow. */
+#previewTools{display:flex;align-items:center;flex:none;gap:3px}
+#previewTools:empty{display:none}
+#previewTools .quiet{min-width:40px;height:42px;color:var(--ink)}
+#previewTools .previewToggle{font-size:13px;background:var(--hot);border-radius:18px;padding:0 12px;height:34px}
+.mobile #previewTools button:not(.previewToggle){width:44px;height:48px}
+.documentView{display:contents}
+.fileMarkdown,.fileTable,.pdfPage{border-radius:12px;overflow:auto;overscroll-behavior:contain;min-height:min(150px,26dvh);max-height:62dvh}
+.fileMarkdown,.fileTable{width:100%}
+.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);font-size:15px;line-height:1.75;white-space:normal;overflow-wrap:anywhere}
+.fileMarkdown :is(h1,h2,h3,h4,h5,h6){line-height:1.4;margin:1.15em 0 .55em;font-weight:650}
+.fileMarkdown h1{font-size:1.55em}.fileMarkdown h2{font-size:1.3em}.fileMarkdown h3{font-size:1.14em}
+.fileMarkdown p,.fileMarkdown :is(ol,ul){margin:.65em 0}
+.fileMarkdown :is(ul,ol){padding-inline-start:1.6em}
+.fileMarkdown blockquote{margin:1em 0;padding:0 1em;border-left:3px solid var(--accent);color:var(--muted)}
+.fileMarkdown hr{border:0;border-top:1px solid var(--line);margin:1.4em 0}
+.fileMarkdown small{color:var(--muted)}
+.fileMarkdown :not(pre)>code{font-size:.92em;background:var(--hot);border-radius:5px;padding:2px 5px}
+#fileBody .fileMarkdown pre{min-height:0;margin:.75em 0;padding:13px}
+.fileMarkdown>:first-child{margin-top:0}.fileMarkdown>:last-child{margin-bottom:0}
+.fileTable{border:1px solid var(--line);margin:0}
+.fileTable table,.fileMarkdown table{width:100%;line-height:1.5}
+.fileTable th,.fileTable td{white-space:pre;vertical-align:top}
+.fileTable th{position:sticky;top:0}
+.pdfView{display:flex;flex-direction:column;min-height:min(210px,36dvh);gap:8px;flex:1}
+.pdfBar{display:flex;gap:4px;align-items:center;justify-content:center;font-size:13px;font-variant-numeric:tabular-nums;flex:none}
+.pdfBar i{width:1px;height:20px;background:var(--stroke);margin:0 10px}
+.pdfBar .quiet{width:40px;height:40px;color:var(--ink);font:22px/1 system-ui}
+.pdfBar .quiet:disabled{opacity:.35}
+.pdfBar span{white-space:nowrap;text-align:center}
+.pdfPage{background:var(--hot);border:1px solid var(--stroke);position:relative;flex:1 1 auto}
+.pdfPage[aria-busy] canvas{opacity:.45}
+.pdfPage canvas{display:block;background:white;height:auto}
+.previewNote{padding:38px 12px;text-align:center;color:var(--muted)}
+@media(max-width:400px){
+  #fileViewer .dialogTop{gap:4px}
+  .pdfBar{gap:1px}.pdfBar i{margin:0 5px}
+  .pdfBar .quiet{width:36px}
+}

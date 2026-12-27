@@ -1,0 +1,102 @@
+"""UI26: the same snapshot and toolbar on desktop and the paired WebView."""
+import base64
+from playwright.async_api import expect
+
+
+async def preview_contract(pc,app,device,capture):
+    # Print a real PDF locally. The second page deliberately has no text layer.
+    printer=await pc.context.browser.new_page()
+    try:
+        await printer.set_content('<style>@page{size:340px 420px}section{break-before:page;'
+                                  'background:#19785f;width:160px;height:120px}</style>'
+                                  '<h1>Document 26</h1><section></section>')
+        pdf=await printer.pdf(prefer_css_page_size=True,print_background=True)
+    finally:
+        await printer.close()
+    for page,kind in [(pc,"desktop"),(app,"phone")]:
+        await page.bring_to_front()
+        popup=page.locator("#fileViewer")
+        close=page.locator("#fileClose")
+        async def show(name,data):
+            await page.evaluate("""([name,data])=>{
+              const local=new File([Uint8Array.from(atob(data),c=>c.charCodeAt(0))],name);
+              messageFiles.open({name,local});
+            }""",[name,base64.b64encode(data).decode()])
+        async def copy(label):
+            target=popup.get_by_role("button",name=label,exact=True)
+            await target.click()
+            await expect(popup.locator(".toast").last).to_have_text("已复制")
+            await expect(target).to_be_enabled()
+        async def copied():
+            return await page.evaluate("navigator.clipboard.readText()")
+        async def image(label):
+            device.clip_image=None
+            await copy(label)
+            if page is app:
+                assert device.clip_image and device.clip_image.startswith(b"\x89PNG\r\n\x1a\n")
+            else:
+                assert await page.evaluate("""async()=>{
+                  const [item]=await navigator.clipboard.read();
+                  return item.types.includes("image/png")&&(await item.getType("image/png")).size>0;
+                }""")
+        await page.context.grant_permissions(["clipboard-write","clipboard-read"])
+        await show("demo.py","print('原样复制')".encode())
+        await copy("复制全文")
+        assert await copied()=="print('原样复制')"
+        await close.click()
+        md="# 工作计划\n\n**检查**\n\n|编号|状态|\n|---|---|\n|26|通过|\n\n<script>window.unsafe=true</script>\n\n![图](https://example.invalid/test.jpg)"
+        await show("计划.md",md.encode())
+        await expect(popup.locator("article h1")).to_have_text("工作计划")
+        await expect(popup.locator("article strong")).to_have_text("检查")
+        await expect(popup.locator("article td")).to_have_text(["26","通过"])
+        assert await popup.locator("article script, article img, article a, article iframe").count()==0
+        await capture(page,kind+"-markdown")
+        await copy("复制正文")
+        text=await copied()
+        assert "工作计划" in text and "**检查**" not in text
+        await popup.get_by_text("源码",exact=True).click()
+        await copy("复制原文")
+        assert await copied()==md
+        await close.click()
+        csv='标题,内容\n"含,逗号","双""引号"\n记录,"第一行\n第二行"'
+        await show("数据.csv",csv.encode())
+        await expect(popup.locator("td")).to_have_text(["含,逗号",'双"引号',"记录","第一行\n第二行"])
+        await copy("复制原文")
+        assert await copied()==csv
+        await close.click()
+        await page.evaluate("""()=>{
+          const c=document.createElement('canvas');c.width=640;c.height=320;
+          c.getContext('2d').fillRect(0,0,300,210);
+          c.toBlob(local=>messageFiles.open({name:'例子.jpg',local}),'image/jpeg');
+        }""")
+        await image("复制图片")
+        await close.click()
+        if page is app:
+            # The system picker may return a PDF. Do not add it to an existing draft.
+            await app.locator("#text").fill("草稿")
+            await app.locator("#attach").click()
+            async with app.expect_file_chooser() as choice:
+                await app.get_by_text("添加图片或文件",exact=True).click()
+            await (await choice.value).set_files(dict(name="测试.pdf",mimeType="application/pdf",buffer=pdf))
+            await expect(popup).to_contain_text("未添加到消息")
+        else:await show("测试.pdf",pdf)
+        canvas=popup.locator(".pdfPage canvas")
+        await expect(canvas).to_have_attribute("aria-label","PDF 第 1 页")
+        await capture(page,kind+"-pdf")
+        await copy("复制本页文字")
+        assert "Document 26" in await copied()
+        await popup.get_by_role("button",name="放大",exact=True).click()
+        await expect(canvas).to_have_css("display","block")
+        await expect(popup.locator(".pdfBar")).to_contain_text("150%")
+        await popup.get_by_role("button",name="下一页",exact=True).click()
+        await expect(canvas).to_have_attribute("aria-label","PDF 第 2 页")
+        await image("复制本页图片")
+        await close.click()
+        if page is app:
+            await expect(app.locator("#text")).to_have_value("草稿")
+            await expect(app.locator("#attachments .chip")).to_have_count(0)
+            await app.locator("#text").fill("")
+        await show("损坏.pdf",b"%PDF-1.7\ninvalid")
+        await expect(popup.locator(".previewNote")).to_contain_text("下载")
+        await expect(popup.locator(".primary")).to_be_enabled()
+        await close.click()

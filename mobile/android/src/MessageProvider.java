@@ -30,12 +30,27 @@ public final class MessageProvider extends ContentProvider {
         File[] files=folder(context).listFiles();
         if(files!=null)for(File f:files)if(expired(f))f.delete();
     }
-    static File render(Context context,String text,boolean pdf)throws IOException{
+    private static File newFile(Context context,boolean pdf)throws IOException{
         File dir=folder(context);
         // A replacement can create the cache while a cancelled render winds down.
         if(!dir.mkdir()&&!dir.isDirectory())throw new IOException();
         clean(context);
-        File file=new File(dir,UUID.randomUUID()+(pdf?".pdf":".png"));
+        return new File(dir,UUID.randomUUID()+(pdf?".pdf":".png"));
+    }
+    static File clipboardImage(Context context,MainActivity.DocumentTransfer image)throws IOException{
+        File file=newFile(context,false);
+        try{
+            try(OutputStream out=new BufferedOutputStream(new FileOutputStream(file))){image.writeTo(out);}
+            BitmapFactory.Options options=new BitmapFactory.Options();
+            options.inJustDecodeBounds=true;
+            BitmapFactory.decodeFile(file.getAbsolutePath(),options);
+            if(!"image/png".equals(options.outMimeType)||options.outWidth<1||options.outHeight<1||
+                    (long)options.outWidth*options.outHeight>16777216)throw new IOException();
+            return file;
+        }catch(IOException|RuntimeException|OutOfMemoryError e){file.delete();throw e;}
+    }
+    static File render(Context context,String text,boolean pdf)throws IOException{
+        File file=newFile(context,pdf);
         try(OutputStream out=new BufferedOutputStream(new FileOutputStream(file))){
             if(pdf)drawPdf(out,text);else drawImage(out,text);
         }catch(IOException|RuntimeException|OutOfMemoryError e){

@@ -6,7 +6,7 @@ const messageFiles=(()=>{
   const size=n=>n>=MiB?(n/MiB).toFixed(1)+" MiB":n>=1024?Math.ceil(n/1024)+" KiB":n+" B";
   const type=f=>f.name.match(/\.([\da-z]{1,9})$/i)?.[1].toUpperCase()||"文件";
   const info=f=>[type(f),Number.isInteger(f.size)?size(f.size):null,f.line?"第 "+f.line+" 行":null].filter(Boolean);
-  let generation=0,cacheVersion=0,activeURL,lineObserver,titleObserver,pendingExport,syncActions,projectPreview=false;
+  let generation=0,cacheVersion=0,activeURL,lineObserver,titleObserver,pendingExport,syncActions,disposePreview,projectPreview=false;
   const thumbs=new Map(),pendingThumbs=new Map(),readsByPage=new Map();
   function cancelExport(){
     const token=pendingExport;
@@ -16,6 +16,7 @@ const messageFiles=(()=>{
   function close(){
     generation++;syncActions=null;projectPreview=false;
     cancelExport();
+    disposePreview?.();disposePreview=null;
     lineObserver?.disconnect();lineObserver=null;
     titleObserver?.disconnect();titleObserver=null;
     const dialog=$("fileViewer");
@@ -184,7 +185,7 @@ const messageFiles=(()=>{
     }
   }
   async function read(f,live,progress=()=>{}){
-    if(f.local)return localCopy(f.local,f.name);
+    if(f.local)return localCopy(f.local,f.name,32*MiB);
     const parts=[],recovery={};
     let offset=0,total,stamp;
     do{
@@ -342,9 +343,9 @@ const messageFiles=(()=>{
     copies.add(copy);
     return copy;
   }
-  async function localCopy(file,name=file.name){
+  async function localCopy(file,name=file.name,max=8*MiB){
     if(copies.has(file))return file;
-    if(file.size>8*MiB)throw Error("附件大小不能超过 8 MiB");
+    if(file.size>max)throw Error("文件大小不能超过 "+max/MiB+" MiB");
     try{
       const bytes=await file.arrayBuffer();
       if(bytes.byteLength!==file.size)throw Error("FILE_CHANGED");
@@ -453,14 +454,16 @@ const messageFiles=(()=>{
     }
     return base+ext;
   }
-  async function save(blob,name,live,progress){
+  async function save(blob,name,live,progress,action="savePart"){
     name=downloadName(name);
     if(!mobile){
       const a=el("a"),url=URL.createObjectURL(blob.slice(0,blob.size,"application/octet-stream"));
       a.href=url;a.download=name;document.body.append(a);a.click();a.remove();
       setTimeout(()=>URL.revokeObjectURL(url),30000);return;
     }
+    if(pendingExport)throw Error("BUSY");
     const token=nonce();
+    pendingExport=token;
     let offset=0,finish=false;
     // Keep quick transfers quiet and avoid redrawing on every 32 KiB part.
     const timer=setInterval(()=>{
@@ -474,10 +477,11 @@ const messageFiles=(()=>{
         if(!live())throw Error("CANCELLED");
         // The final part hands ownership to the OS document picker.
         finish=end===blob.size;
-        pendingExport=finish?null:token;
-        await native({action:"savePart",token,name,offset,data:btoa(String.fromCharCode(...bytes)),finish});
+        if(finish&&action==="savePart")pendingExport=null;
+        await native({action,token,name,offset,data:btoa(String.fromCharCode(...bytes)),finish});
         offset=end;
       }while(offset<blob.size);
+      if(pendingExport===token)pendingExport=null;
     }finally{
       clearInterval(timer);
       if(pendingExport===token)cancelExport();
@@ -506,19 +510,24 @@ const messageFiles=(()=>{
       const {mime,text}=await inspect(blob);
       if(!live())return;
       const title=$("fileTitle"),path=f.path||f.name,detail=info({...f,size:blob.size});
+      if(f.previewOnly)detail.push("仅在本机预览，未添加到消息");
       const describe=()=>{
         const full=path!==f.name||title.scrollWidth>title.clientWidth;
         status.textContent=(full?[...detail,path]:detail).join(" · ");
       };
-      if(imageType.test(mime))body.append(picture(blob,mime));
-      else if(text!==undefined)body.append(textPreview(text,f.line,detail));
-      else body.append(el("p","此文件可下载后用系统应用打开。","unavailable"));
+      const view=el("div",null,"documentView"),result=el("div",null,"problem");
+      body.append(view);
+      disposePreview=filePreview.mount({view,blob,text,mime,name:f.name,line:f.line,live,report,
+        source:()=>textPreview(text,f.line,detail),picture:()=>picture(blob,mime),
+        sendImage:image=>{
+          if(!image.size||image.size>32*MiB)throw Error("IMAGE_SIZE");
+          return save(image,"preview.png",live,()=>{},"copyImagePart");
+        }});
       describe();
       if(path===f.name){
         titleObserver=new ResizeObserver(describe);
         titleObserver.observe(title);
       }
-      const result=el("div",null,"problem");
       result.setAttribute("role","alert");
       function report(message){
         lineObserver?.disconnect();

@@ -35,14 +35,15 @@ class Device:
             return {"ok":True,"data":{"state":"rejected","detail":"BUSY"}}
         if action=="save" and self.save_gate:
             await self.save_gate.wait()
-        if action == "savePart":
+        if action in ("savePart","copyImagePart"):
             import base64
             token=req["token"]
             data=self.transfers.setdefault(token,bytearray())
             assert req["offset"]==len(data)
             data.extend(base64.b64decode(req["data"],validate=True))
             if req["finish"]:
-                self.exports[req["name"]]=self.transfers.pop(token)
+                if action=="copyImagePart":self.clip_image=self.transfers.pop(token)
+                else:self.exports[req["name"]]=self.transfers.pop(token)
             elif self.hold_export:
                 self.hold_export=False
                 self.export_started.set()

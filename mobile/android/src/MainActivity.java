@@ -3,6 +3,8 @@ package app.agentbridge;
 import android.Manifest;
 import android.app.Activity;
 import android.app.Dialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -67,9 +69,13 @@ public final class MainActivity extends Activity {
     // Growing a single buffer would briefly need 16 + 32 MiB for one file.
     static final class DocumentTransfer {
         final String token,name;
+        final boolean clipboard;
         final List<byte[]> blocks=new ArrayList<>();
         int size;
-        DocumentTransfer(String token,String name){this.token=token;this.name=name;}
+        DocumentTransfer(String token,String name){this(token,name,false);}
+        DocumentTransfer(String token,String name,boolean clipboard){
+            this.token=token;this.name=name;this.clipboard=clipboard;
+        }
         void append(byte[] bytes){
             for(int i=0;i<bytes.length;){
                 int used=size%PART,n=Math.min(PART-used,bytes.length-i);
@@ -105,11 +111,37 @@ public final class MainActivity extends Activity {
             result(call,saved,saved?Boolean.TRUE:"SAVE_FAILED");
         });
     }
+    private void copyImage(int id,DocumentTransfer image){
+        // The clipboard carries a short-lived read-only URI, never a bitmap over Binder.
+        media.execute(()->{
+            File file;
+            try{file=MessageProvider.clipboardImage(getApplicationContext(),image);}
+            catch(IOException|RuntimeException|OutOfMemoryError e){
+                withPage(()->{
+                    if(transfer==image)transfer=null;
+                    result(id,false,"COPY_FAILED");
+                });return;
+            }
+            runOnUiThread(()->{
+                if(transfer!=image||web==null||isFinishing()){
+                    file.delete();result(id,false,"CANCELLED");return;
+                }
+                transfer=null;
+                try{
+                    if(!hasWindowFocus())throw new IllegalStateException();
+                    ClipData clip=ClipData.newUri(getContentResolver(),"图片",MessageProvider.publish(this,file));
+                    getSystemService(ClipboardManager.class).setPrimaryClip(clip);
+                    result(id,true,true);
+                }catch(RuntimeException e){file.delete();result(id,false,"COPY_FAILED");}
+            });
+        });
+    }
     private void savePart(int id,JSONObject req){
         if(exportCall!=0){result(id,false,"BUSY");return;}
         String token=req.optString("token");
         try{
             String name=req.getString("name");
+            boolean clipboard="copyImagePart".equals(req.getString("action"));
             int offset=req.getInt("offset");
             if(token.isEmpty()||name.isEmpty()||name.equals(".")||name.equals("..")||
                     name.contains("/")||name.contains("\\")||name.indexOf(0)>=0||
@@ -119,12 +151,13 @@ public final class MainActivity extends Activity {
             if(bytes.length>PART)throw new IOException();
             if(offset==0){
                 if(transfer!=null&&token.equals(transfer.token))throw new IOException();
-                transfer=new DocumentTransfer(token,name);
+                transfer=new DocumentTransfer(token,name,clipboard);
             }
-            if(transfer==null||!token.equals(transfer.token)||!name.equals(transfer.name)||
+            if(transfer==null||transfer.clipboard!=clipboard||!token.equals(transfer.token)||!name.equals(transfer.name)||
                     offset!=transfer.size||offset+bytes.length>32*1024*1024)throw new IOException();
             transfer.append(bytes);
             if(!finish){result(id,true,true);return;}
+            if(clipboard){copyImage(id,transfer);return;}
             exportCall=id;
             Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                     .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,name);
@@ -336,7 +369,7 @@ public final class MainActivity extends Activity {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
                 String url=r.getUrl().toString();
                 String file=url.startsWith(ORIGIN)?url.substring(ORIGIN.length()):"";
-                String mime=file.equals("index.html")?"text/html":file.equals("style.css")?"text/css":(file.equals("app.js")||file.equals("phone.js")||file.equals("devices.js")||file.equals("quota.js")||file.equals("relay.js")||file.equals("files.js")||file.equals("agent.js")||file.equals("conversation.js")||file.equals("message-actions.js")||file.equals("pickers.js"))?"text/javascript":null;
+                String mime=file.equals("index.html")?"text/html":file.equals("style.css")?"text/css":(file.equals("app.js")||file.equals("phone.js")||file.equals("devices.js")||file.equals("quota.js")||file.equals("relay.js")||file.equals("files.js")||file.equals("preview.js")||file.equals("pdf-reader.js")||file.equals("pdf-fonts.js")||file.equals("markdown-parser.js")||file.equals("agent.js")||file.equals("conversation.js")||file.equals("message-actions.js")||file.equals("pickers.js"))?"text/javascript":null;
                 if (mime!=null && r.getMethod().equals("GET")) {
                     try { return new WebResourceResponse(mime,"UTF-8",getAssets().open(file)); }
                     catch(IOException ignored){}
@@ -409,7 +442,7 @@ public final class MainActivity extends Activity {
                 ExecutorService pool=io;
                 // Keep local actions responsive even when all network workers are busy.
                 switch(action){
-                    case "savePart":withPage(()->savePart(id,req));return;
+                    case "copyImagePart":case "savePart":withPage(()->savePart(id,req));return;
                     case "cancelSave":withPage(()->{cancelSave(req.optString("token"));result(id,true,true);});return;
                     case "notifications":withPage(()->notifications(id,req));return;
                     case "noticeTarget":withPage(()->{

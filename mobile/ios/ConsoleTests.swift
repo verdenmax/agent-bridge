@@ -49,6 +49,13 @@ final class ConsoleTests: XCTestCase {
         XCTAssertNil(pending.append(part("old",1)))
         XCTAssertNotNil(pending.append(part("new",1)))
         XCTAssertEqual(pending.bytes,Data("AA".utf8))
+        var copy=part("image",0)
+        copy["action"]="copyImagePart"
+        var clip=DocumentTransfer()
+        XCTAssertNotNil(clip.append(copy))
+        XCTAssertTrue(clip.clipboard)
+        XCTAssertNil(clip.append(part("image",1)))
+        XCTAssertTrue(clip.bytes.isEmpty)
         var last=part("new",2)
         last["name"]="其他.txt"
         XCTAssertNil(pending.append(last))

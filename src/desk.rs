@@ -451,6 +451,22 @@ impl Console {
                 "text/javascript; charset=utf-8",
                 Bytes::from_static(include_bytes!("../ui/agent.js")),
             ),
+            (&Method::GET, "/preview.js") => (
+                "text/javascript; charset=utf-8",
+                Bytes::from_static(include_bytes!("../ui/preview.js")),
+            ),
+            (&Method::GET, "/pdf-reader.js") => (
+                "text/javascript; charset=utf-8",
+                Bytes::from_static(include_bytes!("../ui/pdf-reader.js")),
+            ),
+            (&Method::GET, "/pdf-fonts.js") => (
+                "text/javascript; charset=utf-8",
+                Bytes::from_static(include_bytes!("../ui/pdf-fonts.js")),
+            ),
+            (&Method::GET, "/markdown-parser.js") => (
+                "text/javascript; charset=utf-8",
+                Bytes::from_static(include_bytes!("../ui/markdown-parser.js")),
+            ),
             (&Method::GET, "/files.js") => (
                 "text/javascript; charset=utf-8",
                 Bytes::from_static(include_bytes!("../ui/files.js")),
@@ -520,7 +536,7 @@ impl Console {
             .header("cache-control","no-store")
             .header("referrer-policy","no-referrer")
             .header("x-content-type-options","nosniff")
-            .header("content-security-policy","default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data: blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+            .header("content-security-policy","default-src 'none'; script-src 'self'; worker-src blob:; font-src 'self' blob: data:; style-src 'self'; connect-src 'self'; img-src 'self' data: blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
             .body(Full::new(data))?)
     }
 }

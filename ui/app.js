@@ -141,7 +141,7 @@ function native(req){
     // capture still has its own limits, and the PC checks ticket expiry.
     const interactive=req.action==="scan"||req.action==="dictate"||
       req.action==="savePart"&&req.finish===true||req.action==="notifications"&&req.enabled===true;
-    const error=req.action==="savePart"?"SAVE_FAILED":"OFFLINE";
+    const error=req.action==="savePart"?"SAVE_FAILED":req.action==="copyImagePart"?"COPY_FAILED":"OFFLINE";
     const cancel=()=>window.bridgeResult(id,{ok:false,error:"CANCELLED"});
     let timer;
     if(interactive)window.addEventListener("pagehide",cancel,{once:true});
@@ -1147,7 +1147,13 @@ function chooseFiles(id){
   const picker=$("picker");
   picker.oncancel=()=>clearPicker(picker);
   picker.onchange=()=>{
-    if(picker.isConnected&&id===version)addLocalFiles(picker.files);
+    if(picker.isConnected&&id===version){
+      const [file]=picker.files;
+      // PDFs can be viewed locally. No implicit upload, resume or change to the draft.
+      if(picker.files.length===1&&/\.pdf$/i.test(file.name))
+        messageFiles.open({name:file.name,local:file,size:file.size,previewOnly:true});
+      else addLocalFiles(picker.files);
+    }
     clearPicker(picker);
   };
   picker.click();
