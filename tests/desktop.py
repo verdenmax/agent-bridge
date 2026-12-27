@@ -446,6 +446,12 @@ async def main(root):
         await b.call("grant",peer,session)
         rows=await remote("list")
         assert len(rows)==1 and rows[0]["session"]==session and "send" not in rows[0]["actions"]
+        await b.call("send",session,"many-chunks","--id","many-chunks")
+        full=(await b.until(session,lambda s:not s["active_turn"]))["events"][-1]
+        preview=(await remote("history",session))["events"][-1]
+        assert full["text"]=="界"*4095+"🌱\n"+"计\t数"*1024+"终"*4097 and not full["truncated"]
+        assert preview["text"]==full["text"][:4096] and preview["truncated"] and "_text" not in preview
+        assert preview["timestamp"]==full["timestamp"]
         await remote("history",other,error="DENIED")
         await remote("shutdown",error="DENIED")
         await remote("send",session,"no","--id","5",error="DENIED")
