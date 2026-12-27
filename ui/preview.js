@@ -227,10 +227,42 @@ const filePreview=(()=>{
       };
       const prev=control("上一页","‹",()=>index--),next=control("下一页","›",()=>index++);
       const minus=control("缩小","−",()=>zoom-=.5),plus=control("放大","+",()=>zoom+=.5);
-      const controls=[prev,next,minus,plus];
-      const count=el("span"),ratio=el("span");
+      const count=button("","pdfCount",editPage),ratio=el("span");
+      const controls=[prev,next,minus,plus,count];
+      const toolbar=[prev,count,next,el("i"),minus,ratio,plus];
       count.setAttribute("aria-live","polite");
-      bar.append(prev,count,next,el("i"),minus,ratio,plus);
+      if(doc.numPages>1)count.title="跳转页码";
+      bar.append(...toolbar);
+      function editPage(){
+        const editor=el("div",null,"pdfJump"),field=el("input");
+        field.inputMode="numeric";field.enterKeyHint="go";field.autocomplete="off";
+        field.setAttribute("aria-label","页码");field.value=index;
+        const target=()=>{
+          const value=field.value.normalize("NFKC").trim(),n=Number(value);
+          return /^\d+$/.test(value)&&n>=1&&n<=doc.numPages?n:0;
+        };
+        // Losing the software keyboard or tapping outside does not submit a page.
+        function finish(number){
+          if(!number||!live()||!editor.isConnected)return;
+          bar.replaceChildren(...toolbar);
+          count.focus({preventScroll:true});
+          if(number!==index){index=number;draw();}
+        }
+        const go=button("跳转","primary",()=>finish(target()));
+        const cancel=button("取消","",()=>finish(index));
+        field.oninput=()=>{
+          go.disabled=!target();
+          field.setAttribute("aria-invalid",go.disabled);
+        };
+        editor.onkeydown=e=>{
+          if(e.isComposing)return;
+          if(e.key==="Escape"){e.preventDefault();cancel.click();}
+          else if(e.key==="Enter"&&e.target===field){e.preventDefault();go.click();}
+        };
+        editor.append(field,el("span","/ "+doc.numPages),go,cancel);
+        bar.replaceChildren(editor);
+        field.focus({preventScroll:true});field.select();
+      }
       frame.onkeydown=e=>{
         if(e.altKey||e.metaKey||e.ctrlKey||e.shiftKey||e.isComposing)return;
         if(e.key==="PageDown"&&frame.scrollTop+frame.clientHeight>=frame.scrollHeight-1){
@@ -246,6 +278,7 @@ const filePreview=(()=>{
         // Keep keyboard focus on the active control while the worker paints.
         for(const b of controls)b.setAttribute("aria-disabled","true");
         count.textContent=index+" / "+doc.numPages;
+        count.setAttribute("aria-label",doc.numPages>1?"跳转页码，当前第 "+index+" 页，共 "+doc.numPages+" 页":"共 1 页");
         ratio.textContent=Math.round(zoom*100)+"%";
         frame.setAttribute("aria-busy","true");
         try{
@@ -285,7 +318,7 @@ const filePreview=(()=>{
           frame.removeAttribute("aria-busy");
           if(text)copy("复制本页文字",()=>text);
           else copy("复制本页图片",()=>png(canvas),true);
-          const disabled=[index<=1,index>=doc.numPages,zoom<=1,zoom>=3];
+          const disabled=[index<=1,index>=doc.numPages,zoom<=1,zoom>=3,doc.numPages<=1];
           for(const [i,b] of controls.entries()){
             if(disabled[i]&&document.activeElement===b)frame.focus({preventScroll:true});
             b.disabled=disabled[i];b.removeAttribute("aria-disabled");
