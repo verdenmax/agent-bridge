@@ -53,8 +53,12 @@ async def run_ui(engine, env, directory, state):
                 try:
                     await step("start")
                     await step("engine", engine)
+                    # The probe may still be loading the speech model or checking
+                    # shares. Start the real ticket lifetime only when it is ready.
+                    await step("ticket")
                     q = await owner("pair_start", session=session)
-                    await step("ticket", json.dumps(q["ticket"], separators=(",", ":")))
+                    writer.write((json.dumps(q["ticket"], separators=(",", ":")) + "\n").encode())
+                    await writer.drain()
                     code, = await step("code")
                     claim = await owner("pair_check", token=q["token"])
                     assert claim["code"] == code
