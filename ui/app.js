@@ -1669,8 +1669,19 @@ async function connect(raw){
     $("paste").textContent="取消配对";
     const claim=rpc("pair_claim",{token,...(v===3?{entry:data.entry}:{})});
     pairingRequest={token,claim};
-    const {code}=await claim;
+    let reply;
+    try{reply=await claim;}
+    catch(e){
+      if(seq!==pairGeneration)return;
+      // Only a lost response is ambiguous. A rejected claim must not touch
+      // another pending request, even if both clients saw the same QR.
+      if(networkFailure(e)||["OFFLINE","RELAY_OFFLINE","DIRECT_FAILED"].includes(e.message))
+        return withdrawPairing(true);
+      throw e;
+    }
     if(seq!==pairGeneration)return;
+    const code=reply?.code;
+    if(typeof code!=="string"||!/^\d{6}$/.test(code))return withdrawPairing(true);
     $("welcomeTitle").textContent="在电脑上确认";
     $("welcomeText").textContent="请核对两边的数字，并在电脑上选择权限。";
     $("digits").textContent=code;$("digits").hidden=false;
@@ -1716,11 +1727,11 @@ $("scan").onclick=async()=>{
     if(seq===pairGeneration)await connect(value);
   }catch(e){if(seq===pairGeneration)$("welcomeError").textContent=failure(e);}
 };
-async function withdrawPairing(){
+async function withdrawPairing(missingCode=false){
   const request=pairingRequest,seq=++pairGeneration;
   if(!request)return leaveForPairing();
   $("paste").disabled=true;$("digits").hidden=true;
-  $("welcomeTitle").textContent="正在取消配对…";
+  $("welcomeTitle").textContent=missingCode?"未收到核对码，正在取消配对…":"正在取消配对…";
   $("welcomeText").textContent="请勿在电脑上确认。";
   // A lost claim response doesn't mean the host never saw the request.
   await request.claim.catch(()=>{});
@@ -1729,7 +1740,7 @@ async function withdrawPairing(){
   try{result=await rpc("pair_withdraw",{token:request.token});}
   catch(e){if(e.message==="CLAIMED")result={confirming:true};}
   if(seq!==pairGeneration)return;
-  if(result?.withdrawn)return leaveForPairing();
+  if(result?.withdrawn)return leaveForPairing(missingCode?"未收到核对码，电脑已取消本次配对。请重新生成二维码。":"");
   return leaveForPairing(result?.approved||result?.confirming?
     "电脑已开始确认，请在电脑的「已配对设备」中检查并撤销。":
     "未收到电脑的取消确认。请关闭电脑配对窗口并检查「已配对设备」。");

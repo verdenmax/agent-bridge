@@ -1216,7 +1216,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                     await release_catalog.wait()
                     return {"ok":False,"error":"DENIED"}
             if action=="disconnect": pairing_steps.append(action)
-            if op=="pair_claim": claims+=1
+            if op=="pair_claim":
+                claims+=1
+                if claims==2:
+                    assert result["ok"]
+                    return {"ok":False,"error":"OFFLINE"}
             if op=="pair_poll" and result.get("ok") and result["data"]["approved"]:
                 approved+=1
                 if approved==1: return {"ok":False,"error":"OFFLINE"}
@@ -1257,6 +1261,14 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#dialogBody")).to_contain_text("手机已取消")
         await expect(pc.locator(".digits")).to_have_count(0)
         assert "target" not in store
+        # The host accepted the next claim but its code never arrived.
+        # Cancel that ticket and never install a target or retry the claim.
+        await pc.get_by_text("重新生成",exact=True).click()
+        barcode=zxingcpp.read_barcode(Image.open(io.BytesIO(await pc.locator("canvas").screenshot())))
+        await app.locator("#scan").click()
+        await expect(app.locator("#welcomeError")).to_contain_text("电脑已取消本次配对")
+        await expect(pc.locator("#dialogBody")).to_contain_text("手机已取消")
+        assert "target" not in store
         await pc.get_by_text("重新生成",exact=True).click()
         barcode=zxingcpp.read_barcode(Image.open(io.BytesIO(await pc.locator("canvas").screenshot())))
         await app.locator("#scan").click()
@@ -1296,7 +1308,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.unroute("**/rpc",pair_loss)
         assert confirms==[True]
         await app.get_by_text("used a",exact=True).wait_for()
-        assert (claims,approved)==(2,2)
+        assert (claims,approved)==(3,2)
         assert '"token"' not in json.dumps(store["target"])
         # Reopen an older single-route installation before adding a second real host.
         store["target"]=store["target"]["entries"][0]["target"]
@@ -1315,7 +1327,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await other.close()
 
         await main(second_host)
-        assert pairing_steps[:6]==["pair_claim","pair_withdraw","disconnect","pair_claim","disconnect","pair_claim"],pairing_steps
+        cancelled=["pair_claim","pair_withdraw","disconnect"]
+        assert pairing_steps[:9]==cancelled*2+["pair_claim","disconnect","pair_claim"],pairing_steps
         await device_ui.offline_switch(store)
         await app.get_by_text("used a",exact=True).wait_for()
         device,=await pc.evaluate("rpc('devices')")
