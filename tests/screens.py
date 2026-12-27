@@ -1314,7 +1314,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
           const thread={project:"/work"},event={name:"fileChange",cwd:"/work/src",input:JSON.stringify({changes:[
             null,{path:"a%20b.rs"},{path:"a%20b.rs"},{path:"/outside.txt"},{path:"[已隐藏]"}]})};
           const node=messageFiles.tool(event,thread);
-          return node.querySelectorAll(".fileCard").length===1&&node.querySelector(".fileOpen").title==="src/a%20b.rs"&&
+          const parts=messageFiles.cards({attachments:[{path:""},{path:"图.png"}]},thread);
+          return parts.querySelector(".fileOpen").title==="图.png"&&parts.firstChild.textContent==="附件不可用"&&
+            node.querySelectorAll(".fileCard").length===1&&node.querySelector(".fileOpen").title==="src/a%20b.rs"&&
             !messageFiles.tool({...event,cwd:{}},thread);
         }""")
         for page in (pc,app):
