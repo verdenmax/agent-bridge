@@ -170,8 +170,10 @@ const messageFiles=(()=>{
     readsByPage.set(key,batch);batch.count++;
     try{return await get();}
     catch(e){
-      const archived=e.message==="FILE_EXPIRED"&&session?.startsWith("log-");
-      if(!live()||!session||!id||e.message!=="DENIED"&&!archived)throw e;
+      // Archives and attached terminals can reconstruct bytes from native history.
+      // A managed in-memory timeline alone has only the expired reference.
+      const recoverable=e.message==="FILE_EXPIRED"&&/^(log|codex|claude)-/.test(session);
+      if(!live()||!session||!id||e.message!=="DENIED"&&!recoverable)throw e;
       if(offset)recovery.resumed=true;
       const page=await (batch.page??=rpc("transcript",{session,before}));
       if(!live())throw Error("CANCELLED");

@@ -618,6 +618,13 @@ async def codex_receipts(b, _link):
         assert (await b.call("attachment",key,newest["id"]))["data"] == image(128,0)
         rest = await b.call("transcript",key,"--before",str(dense["before"]))
         assert len(rest["events"]) == 1 and not rest.get("before")
+        # Revisiting the same native page can recover an evicted attachment.
+        old_file = rest["events"][0]["attachments"][0]
+        await b.call("history",key)
+        await b.call("attachment",key,old_file["id"],error="FILE_EXPIRED")
+        restored = await b.call("transcript",key,"--before",str(dense["before"]))
+        assert restored["events"][0]["attachments"][0] == old_file
+        assert (await b.call("attachment",key,old_file["id"]))["data"] == image(0,0)
         entries = previous
         # A failed page may only fall back to the validated, project-scoped log.
         stop="bad-page"
