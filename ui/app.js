@@ -218,8 +218,9 @@ function button(label,cls,fn,{keepFocus=false,anchor}={}){
   return b;
 }
 // A confirmation can appear underneath the finger that opened it in split view.
+const repeatWindow=500;
 function guardRepeat(node,tapped=performance.now()){
-  const remaining=500-(performance.now()-tapped);
+  const remaining=repeatWindow-(performance.now()-tapped);
   if(remaining>0){
     node.disabled=true;
     setTimeout(()=>{node.disabled=false;},remaining);

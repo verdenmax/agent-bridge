@@ -168,6 +168,19 @@ async def check_composer(page):
         if(box.textContent.includes("请先选择"))throw Error("stale answer warning");
         draw({...snapshot,pending:[{kind:"approval",request:"check-1",title:"Read file"}]});
         if($("messages").querySelector(".replyCard textarea")?.value!=="Second")throw Error("answer lost during approval");
+        // An adjacent decision can move into the first one's coordinates.
+        const original=resolveDecision,acted=[];
+        try{
+          resolveDecision=(_,q)=>acted.push(q.request);
+          const tap=()=>box.querySelector(".decision:not(.replyCard) .primary").dispatchEvent(
+            new MouseEvent("click",{detail:1,clientX:80,clientY:140}));
+          tap();
+          draw({...snapshot,pending:[{kind:"approval",request:"check-2",title:"Write file"}]});
+          tap();
+          if(acted.join()!=="check-1")throw Error("repeat activated a second approval");
+          box.querySelector(".decision:not(.replyCard) .primary").click();
+          if(acted.join()!=="check-1,check-2")throw Error("explicit activation blocked");
+        }finally{resolveDecision=original;}
         draw({...snapshot,events:[event,{kind:"text",role:"assistant",text:"more"}]});
         if(box.querySelector("textarea").value!=="Second")throw Error("lost draft");
         box.querySelector(".primary").click();

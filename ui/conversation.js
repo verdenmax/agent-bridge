@@ -784,6 +784,13 @@ function syncApprovalTools(panel,items){
   }
   if(mobile)phone.syncApprovalSheet(approvalTools);
 }
+// Resolving a card can move a different decision under the same finger.
+// Keep only the last pointer position, never the request or its contents.
+let lastDecisionTap;
+function repeatDecision({clientX:x,clientY:y,timeStamp:time}){
+  const prior=lastDecisionTap;
+  return prior&&time-prior.time<repeatWindow&&Math.hypot(x-prior.x,y-prior.y)<24;
+}
 function decisions(items,followup,waiting,replies){
   const notice=!items.length&&waiting&&({question:"回答问题",approval:"审批",both:"审批和回答问题"})[waiting];
   const subscribe=notice&&has("observe");
@@ -837,7 +844,19 @@ function decisions(items,followup,waiting,replies){
     for(const action of ["cancel","deny","answer","approve"]){
       if(!available.includes(action))continue;
       const b=el("button",labels[action],action==="answer"||action==="approve"?"primary":"border danger");
-      b.onclick=()=>reply(action);
+      let repeated;
+      b.onpointerdown=e=>{repeated=repeatDecision(e);};
+      b.onpointercancel=()=>{repeated=false;};
+      b.onclick=e=>{
+        // Count a long press from contact, even if released after the guard.
+        if(e.detail){
+          const ignore=repeated||repeatDecision(e);
+          repeated=false;
+          lastDecisionTap={x:e.clientX,y:e.clientY,time:e.timeStamp};
+          if(ignore)return;
+        }
+        return reply(action);
+      };
       bar.append(b);
     }
     body.append(bar,alert);rows.push(body);
