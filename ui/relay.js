@@ -49,11 +49,15 @@ const relayUI=(()=>{
         button("查看最新成员","primary wide",()=>members()));
     }finally{pendingChange=null;}
   }
+  // A public membership reference works across pages, devices and code changes.
+  const reference=m=>m.id?" · #"+m.id.slice(0,8):"";
   function summary(m){
     const node=el("div",null,"relaySummary");
     const meter=el("progress");
     meter.max=m.bytes;meter.value=m.used;meter.setAttribute("aria-label","已用转发流量");
-    node.append(el("b",status[m.state]),el("p",deadlines(m)),
+    const state=el("div");
+    state.append(el("b",status[m.state]),el("small",reference(m)));
+    node.append(state,el("p",deadlines(m)),
       meter,el("p","已用 "+amount(m.used)+" / "+amount(m.bytes)+" · "+m.count+" / "+m.phones+" 台手机"));
     if(m.used>=m.bytes*.8)node.append(el("p",m.used>=m.bytes?"转发已暂停，可用的直连仍可继续。":"已使用至少 80% 的转发额度。","problem"));
     return node;
@@ -158,7 +162,7 @@ const relayUI=(()=>{
     const code=el("textarea");
     code.value=result.code;code.rows=3;code.readOnly=true;code.setAttribute("aria-label","邀请码");
     const copy=copyCodeButton("复制邀请码","primary wide",result.code);
-    page("邀请已创建",()=>members(),el("p","邀请码仅显示一次。请私下发送给朋友，在对方电脑的「网络与中继」中兑换。"),code,copy);
+    page("邀请已创建",()=>members(),el("p","成员"+reference(result)+"。邀请码仅显示一次，请私下发送给朋友，在对方电脑的「网络与中继」中兑换。"),code,copy);
   }
   function form(m,op="invite"){
     const box=el("div",null,"relayPanel"),inputs={};
@@ -198,6 +202,7 @@ const relayUI=(()=>{
       const done=await change(op,data,box);
       if(active(box))return done?.();
     });
+    if(m)box.prepend(el("p",title+reference(m)));
     page(m?m.label:title,m?()=>detail(m):()=>members(),box,guardRepeat(save));
   }
   function memberTarget(m){
@@ -208,7 +213,7 @@ const relayUI=(()=>{
     if(pendingChange)return members();
     const options=el("div",null,"relayPanel");
     const command=(op,title,description,danger=false)=>button(title,danger?"border danger wide":"quiet wide",()=>{
-      confirm(title,m.label+" · "+description,yes=>change(op,memberTarget(m),yes),()=>detail(m),danger);
+      confirm(title,m.label+reference(m)+" · "+description,yes=>change(op,memberTarget(m),yes),()=>detail(m),danger);
     });
     if(unclaimed(m)){
       if(m.can_reissue)options.append(command("reissue",m.until?"重新生成换机码":"重新生成邀请码",

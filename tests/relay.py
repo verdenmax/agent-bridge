@@ -1,5 +1,6 @@
 """Two isolated installations, real pinned WebSockets, Iroh and the native phone ABI."""
 import asyncio
+import re
 import json
 import io
 import shutil
@@ -92,7 +93,10 @@ async def screens(admin, guest):
         # Leave the owner's confirmation open while the guest redeems.
         await pc.locator("#dialogBack").click()
         member = pc.locator(".relayMember").filter(has_text="Example")
+        reference = (await member.locator("small").inner_text()).strip()
+        assert re.fullmatch(r"· #[0-9a-f]{8}",reference)
         await member.click()
+        await expect(pc.locator(".relaySummary")).to_contain_text(reference)
         reissue = pc.get_by_role("button", name="重新生成邀请码")
         # Two taps at the same spot in split view cannot confirm the new dialog.
         assert await reissue.evaluate("""b=>{
@@ -203,6 +207,7 @@ async def screens(admin, guest):
         await pc.locator("#dialogBack").click()
         await pc.get_by_text("Example", exact=True).click()
         await pc.get_by_text("撤销成员", exact=True).click()
+        await expect(pc.locator("#dialogBody")).to_contain_text(reference)
         await pc.get_by_role("button",name="撤销成员").click()
         await expect(pc.get_by_text("创建邀请",exact=True)).to_be_visible()
         await expect(pc.get_by_text("Example",exact=True)).to_have_count(0)
