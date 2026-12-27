@@ -762,7 +762,7 @@ function select(row,initialText=""){
   syncOutgoing();
   $("footer").hidden=$("scroll").hidden=!row;
   $("empty").hidden=!!row;
-  banner("");header();renderList();controls();subagents();quota.sync();
+  banner("");header();renderList();resize();subagents();quota.sync();
   if(row&&row.state!=="history"){
     // The new-task form just read the available models. Starting a second
     // app-server for this menu can race the first turn on a cold Windows host.
@@ -801,7 +801,7 @@ async function watch(session,active,initialText=""){
   function releaseDraft(){
     if(!firstDraft||!active())return;
     if(!$("text").value)$("text").value=firstDraft;
-    firstDraft="";syncOutgoing();
+    firstDraft="";syncOutgoing();resize();
   }
   while(active()){
     if(document.hidden){releaseDraft();return;}
@@ -972,6 +972,7 @@ $("picker").onchange=()=>{
 const byteEncoder=new TextEncoder();
 const fitsBytes=(text,limit)=>text.length<=limit&&byteEncoder.encode(text).length<=limit;
 const fitsMessage=text=>fitsBytes(text,32768);
+const pasteWarning="粘贴后会超过 32 KiB，原内容已保留。请分段粘贴。";
 function pasteMessage(e){
   const box=e.currentTarget,data=e.clipboardData;
   if(!data)return;
@@ -983,8 +984,7 @@ function pasteMessage(e){
   const paste=data.getData("text/plain").replace(/\r\n?/g,"\n");
   if(fitsMessage(box.value.slice(0,box.selectionStart)+paste+box.value.slice(box.selectionEnd)))return;
   e.preventDefault();
-  const warning="粘贴后会超过 32 KiB，原内容已保留。请分段粘贴。";
-  if(box===$("text"))banner(warning);else $("dialogError").textContent=warning;
+  if(box===$("text"))banner(pasteWarning);else $("dialogError").textContent=pasteWarning;
 }
 $("text").onpaste=pasteMessage;
 $("attach").onclick=()=>{
@@ -1098,6 +1098,11 @@ function consumeNewCommand(origin){
   if(origin)consumeCommandDraft(origin.session,origin.draft);
 }
 // Local commands never enter a turn, including steering and redirection.
+function taskText(raw){
+  // Remove only the command and one separator. Leading spaces can be code.
+  const text=raw.replace(/^\s*\/new(?:\s|$)/i,"");
+  return text.trim()?text:"";
+}
 function localCommand(text){
   const match=text.trim().match(/^\/([a-z][a-z0-9_-]*)(?:\s+([\s\S]*))?$/i);
   if(!match)return false;
@@ -1108,6 +1113,7 @@ function localCommand(text){
     banner("这条命令不接受参数，请单独使用 /"+name+"。");
   }else if(name==="new"&&catalog?.workspace&&catalog.write){
     const session=current.session;
+    arg=taskText(text);
     const prior=arg&&[...unconfirmed].find(({creation})=>
       creation?.origin?.session===session&&creation.origin.draft===text);
     if(prior?.check)$("taskCheck").click();
@@ -1690,6 +1696,7 @@ async function taskDialog(settings=false,initialText="",origin=null){
   const form=el("fieldset",null,"dialogFields");
   prompt.value=initialText;
   prompt.placeholder="想让它完成什么？也可以稍后输入";prompt.id="prompt";prompt.onpaste=pasteMessage;
+  prompt.oninput=()=>{if($("dialogError").textContent===pasteWarning)$("dialogError").textContent="";};
   prompt.setAttribute("aria-label","任务内容");
   const pending=el("button",settings?"保存默认设置":"创建任务","primary wide");
   pending.disabled=true;settingsSlot.append(pending);
@@ -1786,8 +1793,8 @@ async function taskDialog(settings=false,initialText="",origin=null){
         if(generation===cycle&&open())dismiss();
         return;
       }
-      const text=prompt.value.trim().replace(/^\/new(?:\s+|$)/,"");
-      if(/^\/[a-z][a-z0-9_-]*(?:\s|$)/i.test(text))throw Error("请在会话中使用命令。也可以清空内容，先创建空任务。");
+      const text=taskText(prompt.value);
+      if(/^\s*\/[a-z][a-z0-9_-]*(?:\s|$)/i.test(text))throw Error("请在会话中使用命令。也可以清空内容，先创建空任务。");
       if(!fitsMessage(text))throw Error("任务内容超过 32 KiB，请分段发送。");
       if(!project.value())throw Error("请选择项目目录");
       // Keep the source draft until creation is confirmed, even if the form closes.

@@ -763,17 +763,19 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#harness").select_option("antigravity")
         assert not await pc.locator("#taskModel").input_value()
         assert not await pc.locator("#taskEffort").input_value()
-        prompt="请检查本次变更，确认测试结果。"
+        prompt="    if ready:\n        check()\n    else:\n        wait()\n"
         draft="留给下一轮的草稿"
         await pc.locator("#prompt").fill(prompt)
         # Let watch arrive before any competing history read. Once editable,
         # the composer belongs to the next draft, never to the create action.
         edited,created,ack=asyncio.Event(),asyncio.Event(),asyncio.Event()
+        sent=[]
         async def delay_history(route):
             op=route.request.post_data_json["op"]
             if op=="create": await created.wait()
             if op=="history": await edited.wait()
             if op=="send":
+                sent.append(route.request.post_data_json["text"])
                 await edited.wait()
                 result=await route.fetch()
                 await ack.wait()
@@ -796,6 +798,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(pc.locator("#outgoing")).to_be_hidden()
         finally:
             created.set();edited.set();ack.set()
+        assert sent==[prompt]
         await pc.get_by_text("used a",exact=True).wait_for()
         await pc.unroute("**/rpc",delay_history)
         await expect(pc.locator("#messages .me .bubble")).to_have_text([prompt])
