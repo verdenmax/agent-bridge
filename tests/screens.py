@@ -1565,6 +1565,19 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await capture(app,"approval-options")
         await app.keyboard.press("Escape")
         await app.emulate_media(color_scheme="light")
+        # The child transcript remains readable after losing project file access.
+        await app.locator("#agents summary").click()
+        await app.get_by_text("test_runner",exact=True).click()
+        reader=app.locator("#agentDialog")
+        await expect(reader.locator(".fileCard img")).to_have_count(len(photos))
+        await change_scope(True,files=False)
+        await app.evaluate("queryScope()")
+        await reader.locator(".fileOpen").first.click()
+        await expect(app.locator("#fileViewer .fileCanvas img")).to_be_visible()
+        await app.locator("#fileClose").click()
+        await app.locator("#agentClose").click()
+        await change_scope(True)
+        await app.evaluate("queryScope()")
         # The history view has no live capabilities of its own. Reconcile
         # independent file and approval revocation while the preview is open.
         await app.locator("#attach").click()
