@@ -2,7 +2,7 @@
 // One renderer and reader for drafts, immutable message parts and mutable host files.
 // A path in assistant output is a hint, never a permission or a URL to navigate to.
 const messageFiles=(()=>{
-  const MiB=1024*1024, imageType=/^image\/(png|jpeg|webp|gif)$/;
+  const MiB=1024*1024, textLimit=256*1024, imageType=/^image\/(png|jpeg|webp|gif)$/;
   const size=n=>n>=MiB?(n/MiB).toFixed(1)+" MiB":n>=1024?Math.ceil(n/1024)+" KiB":n+" B";
   const type=f=>f.name.match(/\.([\da-z]{1,9})$/i)?.[1].toUpperCase()||"文件";
   const info=f=>[type(f),Number.isInteger(f.size)?size(f.size):null,f.line?"第 "+f.line+" 行":null].filter(Boolean).join(" · ");
@@ -266,21 +266,29 @@ const messageFiles=(()=>{
 
   // Detect content from bytes. Never give a file URL, HTML, SVG or PDF an
   // executable context inside the privileged console or its WebView.
-  async function inspect(blob){
+  async function inspect(blob,upload=false){
     const head=Array.from(new Uint8Array(await blob.slice(0,12).arrayBuffer()));
     const starts=(...sig)=>sig.every((b,i)=>head[i]===b);
     if(starts(137,80,78,71,13,10,26,10))return {mime:"image/png"};
     if(starts(255,216,255))return {mime:"image/jpeg"};
     if(starts(71,73,70,56,55,97)||starts(71,73,70,56,57,97))return {mime:"image/gif"};
     if(starts(82,73,70,70)&&String.fromCharCode(...head.slice(8))==="WEBP")return {mime:"image/webp"};
-    if(starts(37,80,68,70,45))return {mime:"application/pdf"};
-    if(blob.size<=MiB){
+    if(!upload&&starts(37,80,68,70,45))return {mime:"application/pdf"};
+    if(blob.size<=(upload?textLimit:MiB)){
+      const bytes=await blob.arrayBuffer();
       try{
-        const text=new TextDecoder("utf-8",{fatal:true}).decode(await blob.arrayBuffer());
+        const text=new TextDecoder("utf-8",{fatal:true}).decode(bytes);
         if(!text.includes("\0"))return {mime:"text/plain",text};
       }catch{}
     }
     return {mime:"application/octet-stream"};
+  }
+  async function checkUpload(file){
+    let kind;
+    try{kind=await inspect(file,true);}
+    catch{throw Error("无法读取附件「"+file.name+"」，请重新选择");}
+    if(!imageType.test(kind.mime)&&kind.text===undefined)
+      throw Error("请检查附件「"+file.name+"」。支持 PNG、JPEG、WebP、GIF 和不含 NUL 的 UTF-8 文本（最多 256 KiB）");
   }
   function textPreview(text,line){
     const pre=el("pre",null,"filePreview");
@@ -412,7 +420,7 @@ const messageFiles=(()=>{
         });
         actions.append(reference);
         let add;
-        if(blob.size&&blob.size<=8*MiB&&(imageType.test(mime)||text!==undefined&&blob.size<=262144)){
+        if(blob.size&&blob.size<=8*MiB&&(imageType.test(mime)||text!==undefined&&blob.size<=textLimit)){
           add=button("作为附件添加","border",()=>{
             if(!canReference()||!has("upload")){result.textContent="当前无法添加附件。";return;}
             const file=new File([blob],boundedName(f.name),{type:mime});
@@ -432,5 +440,5 @@ const messageFiles=(()=>{
       if(download)downloadButton.click();
     }
   }
-  return {card,cards,open,close,reset,inline,tool,sync:()=>syncActions?.()};
+  return {card,cards,open,close,reset,inline,tool,checkUpload,sync:()=>syncActions?.()};
 })();

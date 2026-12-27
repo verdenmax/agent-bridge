@@ -917,7 +917,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         hold_recheck=asyncio.Event()
         held_upload,release_upload=asyncio.Event(),asyncio.Event()
         held_inbox,release_inbox=asyncio.Event(),asyncio.Event()
-        phone_sends=[]
+        phone_sends,phone_uploads=[],[]
         delay_catalog=delay_inbox=False
         async def native(raw):
             nonlocal claims,approved
@@ -946,6 +946,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 return {"ok":True}
             op=v.get("body",{}).get("op")
             if op=="send":phone_sends.append(v["body"]["id"])
+            if op=="upload":phone_uploads.append(v["body"]["name"])
             if op in ("pair_claim","pair_withdraw"): pairing_steps.append(op)
             if op=="watch" and release_approval.is_set() and not next_watch.is_set():
                 next_watch.set()
@@ -1192,6 +1193,15 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         }""")
         await expect(app.locator("#fileViewer")).not_to_be_visible()
         await app.locator("#text").fill("预览附件")
+        # The last invalid file must block even the first valid upload.
+        uploads=len(phone_uploads)
+        await app.evaluate("""addFiles([new File([new Uint8Array([65,0,66])],"错误.txt",{type:"image/png"})])""")
+        await app.locator("#send").click()
+        await expect(app.locator("#receipt")).to_contain_text("错误.txt")
+        await expect(app.locator("#text")).to_have_value("预览附件")
+        assert len(phone_uploads)==uploads and len(phone_sends)==before_upload
+        await app.get_by_label("移除 错误.txt").click()
+        await expect(app.locator("#attachments .chip")).to_have_count(2)
         await app.locator("#send").click()
         for page,name in [(app,"phone"),(pc,"desktop")]:
             file_links=page.locator("#messages .fileLink")
