@@ -108,6 +108,7 @@ function closeChild(){
   delete dialog.dataset.session;
 }
 function childView(row){
+  messageActions.stop();
   const dialog=$("agentDialog"),scroll=$("agentMessages"),id=version;
   const body=el("div"),older=el("div"),more=button("加载中…","quiet earlier",load,{keepFocus:true});
   const active=()=>id===version&&dialog.open&&body.isConnected;

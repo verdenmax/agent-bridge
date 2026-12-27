@@ -487,8 +487,16 @@ class Device:
         await choose("朗读")
         request=self.steps[-1]
         assert request==dict(action="readMessage",token=request["token"],text=text)
+        # Completing naturally while the menu is open keeps the same message
+        # and presents a working replay action in place of Stop.
+        await trigger.click()
+        await expect(panel.get_by_text("停止朗读",exact=True)).to_be_visible()
+        await page.evaluate("token=>messageReadEnded(token)",request["token"])
+        await choose("朗读")
+        replay=self.steps[-1]
+        assert replay["text"]==text and replay["token"]!=request["token"]
         await page.locator(".readStop").click()
-        assert self.steps[-1]==dict(action="stopReading",token=request["token"])
+        assert self.steps[-1]==dict(action="stopReading",token=replay["token"])
         for label,kind in [("文本","text"),("图片","image"),("PDF","pdf")]:
             await trigger.click()
             await choose("分享")

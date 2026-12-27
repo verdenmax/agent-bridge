@@ -2536,10 +2536,10 @@ function historyOptions(row,page){
     installModels(opts);
   }
 }
-function flash(text){
+function flash(text,host=$("modal").open?$("modal"):$("agentDialog").open?$("agentDialog"):document.body){
   const tip=el("div",text,"toast");tip.setAttribute("role","status");
-  const host=$("modal").open?$("modal"):$("agentDialog").open?$("agentDialog"):document.body;
   host.append(tip);setTimeout(()=>tip.remove(),1400);
+  return tip;
 }
 const pinning=new Set();
 async function setPin(row,pinned){

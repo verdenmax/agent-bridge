@@ -3,7 +3,7 @@
 // Device-only affordances. Capture the selected message value, never serialize
 // the row, a transcript, a thread ID or HTML from a conversation.
 const messageActions=(()=>{
-  let reading,hold;
+  let reading,hold,readError;
   const live=button=>button.isConnected&&(!button.closest("dialog")||button.closest("dialog").open);
   function clearHold(){clearTimeout(hold?.timer);hold=null;}
   function bind(bubble,footer,readText,truncated){
@@ -14,13 +14,14 @@ const messageActions=(()=>{
       clearHold();
       if(!live(more))return;
       // Keep this menu and its editor/share preview on one explicit snapshot.
-      const text=readText(),playing=reading?.source===more;
-      pickers.actions(more,[[
+      const text=readText();
+      const refresh=pickers.actions(more,[[
         ["copy",truncated?"复制可见部分":"复制",async()=>{await copyText(text,footer);if(live(more)&&!$("modal").open)flash("已复制");}],
         ["select","选择文本",()=>edit(text)],
-        [playing?"stop":"speaker",playing?"停止朗读":"朗读",()=>playing?stop():speak(more,text)],
+        ()=>reading?.source===more?["stop","停止朗读",stop]:["speaker","朗读",()=>speak(more,text)],
         ["share","分享",()=>share(text,truncated),"›"]
       ]],()=>live(more),"消息操作",null,at);
+      if(reading?.source===more)reading.refresh=refresh;
     }
     const interactive=event=>event.target.closest("button,a,summary,input,textarea,select");
     const point=event=>({left:event.clientX,top:event.clientY,bottom:event.clientY});
@@ -67,11 +68,16 @@ const messageActions=(()=>{
 
   function ended(token,code){
     if(reading?.token!==token)return;
-    reading.control.remove();reading=null;
-    if(code)flash("朗读失败，请检查系统语音引擎和语言包。");
+    const {source,control,refresh}=reading;
+    control.remove();reading=null;
+    refresh?.();
+    if(code&&live(source)){
+      readError=flash("朗读失败，请检查系统语音引擎和语言包。",source.closest("dialog")||document.body);
+    }
   }
   function stop(){
     clearHold();
+    readError?.remove();readError=null;
     if(!reading)return;
     const {token}=reading;
     ended(token);

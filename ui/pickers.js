@@ -204,22 +204,35 @@ const pickers=(()=>{
   function actions(trigger,groups,allowed,title="会话操作",previous=null,at=null){
     begin(trigger,allowed);
     point=at;
-    const items=[];
+    const items=[],dynamic=[];
     for(const group of groups.filter(group=>group.length)){
       if(items.length)items.push(el("hr"));
-      for(const [symbol,label,run,key] of group){
+      for(const entry of group){
+        let run;
         const node=button("","actionRow",async()=>{
           if(!check())return;
           close();await run();
         },{anchor:trigger});
-        node.append(icon(symbol),el("span",label));
-        if(key==="›")node.append(icon("chevron"));
-        else if(key){node.dataset.key=key;node.append(el("kbd",key));}
-        if(symbol==="stop")node.classList.add("danger");
-        items.push(node);
+        function render(){
+          const [symbol,label,action,key]=typeof entry==="function"?entry():entry;
+          run=action;
+          node.replaceChildren(icon(symbol),el("span",label));
+          delete node.dataset.key;
+          if(key==="›")node.append(icon("chevron"));
+          else if(key){node.dataset.key=key;node.append(el("kbd",key));}
+          node.classList.toggle("danger",symbol==="stop");
+        }
+        render();items.push(node);
+        if(typeof entry==="function")dynamic.push(render);
       }
     }
     draw(title,items,previous);
+    // Preserve focus and the original text snapshot when a live action ends.
+    return ()=>{
+      if(anchor!==trigger||!items[0]?.isConnected)return;
+      for(const render of dynamic)render();
+      position();
+    };
   }
   return {init,close,cancel,check,models,permissions,label,strength,actions,displayName};
 })();
