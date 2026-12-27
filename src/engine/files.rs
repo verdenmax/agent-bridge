@@ -209,7 +209,8 @@ impl Uploads {
 fn allowed(name: &str) -> bool {
     let lower = name.to_lowercase();
     !name.is_empty()
-        && name.len() <= 255
+        // A valid name on NTFS or APFS can exceed 255 UTF-8 bytes.
+        && name.encode_utf16().count() <= 255
         && !name.starts_with('.')
         && !name
             .chars()
@@ -232,10 +233,78 @@ fn allowed(name: &str) -> bool {
         .iter()
         .any(|suffix| lower.ends_with(suffix))
 }
+// Both platforms order directories before files. Reopen and recheck on every
+// request. The cursor is a sort key, never a path or an open directory handle.
+const PAGE: usize = 500;
+#[derive(Default)]
+pub struct Listing {
+    prefix: usize,
+    after: Option<(bool, String)>,
+    rows: std::collections::BTreeSet<(bool, String)>,
+}
+impl Listing {
+    fn new(folder: &str, after: Option<&str>) -> Result<Self> {
+        let after = if let Some(cursor) = after {
+            let (kind, name) = cursor.split_once(':').context("BAD_CURSOR")?;
+            ensure!(matches!(kind, "d" | "f") && allowed(name), "BAD_CURSOR");
+            Some((kind == "f", name.to_owned()))
+        } else {
+            None
+        };
+        Ok(Self {
+            prefix: folder.len() + usize::from(!folder.is_empty()),
+            after,
+            ..Default::default()
+        })
+    }
+    pub fn consider(&mut self, file: bool, name: &str, readable: impl FnOnce() -> bool) {
+        if self.prefix + name.len() > 2048 || !allowed(name) {
+            return;
+        }
+        let key = (file, name);
+        if self
+            .after
+            .as_ref()
+            .is_some_and(|(f, n)| key <= (*f, n.as_str()))
+            || self.rows.len() > PAGE
+                && self
+                    .rows
+                    .last()
+                    .is_some_and(|(f, n)| key >= (*f, n.as_str()))
+            || !readable()
+        {
+            return;
+        }
+        self.rows.insert((file, name.to_owned()));
+        if self.rows.len() > PAGE + 1 {
+            self.rows.pop_last();
+        }
+    }
+    fn finish(mut self) -> Value {
+        let more = self.rows.len() > PAGE;
+        let next = if more {
+            self.rows.pop_last();
+            self.rows
+                .last()
+                .map(|(file, name)| format!("{}:{name}", if *file { "f" } else { "d" }))
+        } else {
+            None
+        };
+        let items: Vec<_> = self
+            .rows
+            .into_iter()
+            .map(|(file, name)| json!({"name":name,"directory":!file}))
+            .collect();
+        json!({"items":items,"partial":more,"next":next})
+    }
+}
+
 pub fn browse(root: &Path, op: &Op) -> Result<Value> {
-    let (path, is_file) = match op {
-        Op::Files { folder, .. } => (folder.as_deref().unwrap_or(""), false),
-        Op::ReadFile { path, .. } | Op::FileChunk { path, .. } => (path.as_str(), true),
+    let (path, is_file, after) = match op {
+        Op::Files { folder, after, .. } => {
+            (folder.as_deref().unwrap_or(""), false, after.as_deref())
+        }
+        Op::ReadFile { path, .. } | Op::FileChunk { path, .. } => (path.as_str(), true, None),
         _ => bail!("UNSUPPORTED"),
     };
     ensure!(
@@ -245,11 +314,11 @@ pub fn browse(root: &Path, op: &Op) -> Result<Value> {
     if !path.is_empty() {
         ensure!(path.split('/').all(allowed), "DENIED");
     }
+    let mut listing = Listing::new(path, after)?;
     #[cfg(unix)]
-    let (mut rows, file) = unix_browse(root, path, is_file)?;
+    let file = unix_browse(root, path, is_file, &mut listing)?;
     #[cfg(windows)]
-    let (mut rows, file) =
-        crate::platform::browse(root, path, is_file, allowed).context("DENIED")?;
+    let file = crate::platform::browse(root, path, is_file, &mut listing).context("DENIED")?;
     if let Some(f) = file {
         if let Op::FileChunk {
             offset, version, ..
@@ -263,19 +332,17 @@ pub fn browse(root: &Path, op: &Op) -> Result<Value> {
         ensure!(data.len() <= PREVIEW, "DENIED");
         return content(&data);
     }
-    rows.sort();
-    let more = rows.len() > 500;
-    let items: Vec<_> = rows
-        .into_iter()
-        .take(500)
-        .map(|(file, name)| json!({"name":name,"directory":!file}))
-        .collect();
-    Ok(json!({"items":items,"partial":more}))
+    Ok(listing.finish())
 }
 
-pub type Listing = (Vec<(bool, String)>, Option<std::fs::File>);
 #[cfg(unix)]
-fn unix_browse(root: &Path, path: &str, is_file: bool) -> Result<Listing> {
+fn unix_browse(
+    root: &Path,
+    path: &str,
+    is_file: bool,
+    listing: &mut Listing,
+) -> Result<Option<std::fs::File>> {
+    use rustix::fs::{AtFlags, statat};
     use std::{fs::File, os::unix::fs::MetadataExt};
     let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
     let mut fd = open(root, flags | OFlags::DIRECTORY, Mode::empty()).context("DENIED")?;
@@ -300,28 +367,31 @@ fn unix_browse(root: &Path, path: &str, is_file: bool) -> Result<Listing> {
         let f = File::from(fd);
         let m = f.metadata()?;
         ensure!(m.is_file() && m.uid() == uid()? && m.nlink() == 1, "DENIED");
-        return Ok((vec![], Some(f)));
+        return Ok(Some(f));
     }
-    let mut rows = vec![];
-    for item in Dir::read_from(fd)? {
+    let owner = uid()?;
+    for item in Dir::read_from(&fd)? {
         let item = item?;
         let Ok(name) = item.file_name().to_str() else {
             continue;
         };
-        if !allowed(name)
-            || !matches!(
-                item.file_type(),
-                FileType::Directory | FileType::RegularFile
-            )
-        {
-            continue;
-        }
-        rows.push((item.file_type() != FileType::Directory, name.to_string()));
-        if rows.len() > 500 {
-            break;
+        let stat = || statat(&fd, item.file_name(), AtFlags::SYMLINK_NOFOLLOW);
+        let kind = match item.file_type() {
+            FileType::Unknown => match stat() {
+                Ok(s) => FileType::from_raw_mode(s.st_mode),
+                Err(_) => continue,
+            },
+            kind => kind,
+        };
+        match kind {
+            FileType::Directory => listing.consider(false, name, || true),
+            FileType::RegularFile => listing.consider(true, name, || {
+                stat().is_ok_and(|m| m.st_uid == owner && m.st_nlink == 1)
+            }),
+            _ => {}
         }
     }
-    Ok((rows, None))
+    Ok(None)
 }
 
 // Bytes never enter the timeline, watch cursor or replay ledger. Parsers intern

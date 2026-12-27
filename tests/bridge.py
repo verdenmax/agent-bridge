@@ -163,6 +163,27 @@ class Bridge:
 async def file_chunks(call,project):
     """The CLI, owner API and phone must agree on byte offsets and immutable versions."""
     import base64
+    import tempfile
+    with tempfile.TemporaryDirectory(dir=project,prefix="目录 ") as tmp:
+        folder=Path(tmp)
+        (folder/"子目录").mkdir()
+        names=[f"{n:03}.md" for n in range(501)]
+        if os.name=="nt":
+            names.append("文"*90+".md")
+        for entry in reversed(names):
+            (folder/entry).write_text(entry,encoding="utf-8")
+        os.link(folder/"001.md",folder/"alias.md")
+        args=("files","--folder",folder.name)
+        page=await call(*args)
+        assert page["partial"] and len(page["items"])==500
+        # Removing an earlier file cannot cause a later one to be skipped.
+        (folder/"000.md").unlink()
+        end=await call(*args,"--after",page["next"])
+        assert not end["partial"] and not end["next"]
+        assert [x["name"] for x in page["items"]+end["items"]]==["子目录"]+[n for n in names if n!="001.md"]
+        last=end["items"][-1]["name"]
+        assert (await call("read-file",folder.name+"/"+last))["text"]==last
+        await call(*args,"--after","not-a-cursor",error="BAD_CURSOR")
     name="分块 测试.bin"
     path=project/name
     data=bytes(range(256))*1000

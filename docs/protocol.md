@@ -48,7 +48,7 @@ Windows 允许新建任务的完整 catalog 增加 installations，复用 engine
 | `alerts` | 可选 --since | 写与审批权限，按授权汇总待处理项，仅返回会话、请求和类型，最长等待 12 秒 |
 | `stream` | session，可选 --since | 已授权写入的 Codex 会话，返回临时增量视图和引擎报告的审批方式。命令和补丁输出另需工作区权限 |
 | `upload` | session、name、data，可选 token、offset、finish | 写权限。按偏移追加 Base64 块，完成后取得[临时附件引用](components/files.md)。已发送的引用在空间紧张时会被回收，上传空间不足返回 UPLOAD_FULL |
-| `files` | 可选 project、folder | 机主或另授 files 的工作区设备。当前项目的目录列表 |
+| `files` | 可选 project、folder、after | 机主或另授 files 的工作区设备。每页至多 500 项。next 非空时，保持项目与目录不变，原样传给 after 继续。旧版客户端仍可使用 partial |
 | `attachment` | session、id，可选 offset | 在同一授权下先读消息，使用 attachments 中的内容 ID 读取分块。授权设备和会话不匹配会拒绝 |
 | `file-chunk` | path，可选 project、offset、version | 同 files，JSON 名 file_chunk，续读必须带首块 version。两个接口均返回 offset、size、version、Base64 data 和 next，结束时 next 为 null |
 | `read-file` | path，可选 project | 同 files，JSON 名 read_file，返回受限的文本或图片预览 |

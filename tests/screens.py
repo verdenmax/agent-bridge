@@ -1134,8 +1134,19 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # Withhold the upload receipt while the project file grant is revoked
         # and restored. Never send a file that has left the draft.
         before_upload=len(phone_sends)
+        pages=b.project/"分页"
+        pages.mkdir()
+        for i in range(501):
+            (pages/f"文件 {i:03}.md").touch()
         await app.locator("#attach").click()
         await app.get_by_text("浏览项目文件",exact=True).click()
+        await app.get_by_text("分页",exact=True).click()
+        await app.get_by_text("下一页",exact=True).click()
+        await expect(app.locator("#modal .results .entry")).to_have_text(["文件 500.md"])
+        await app.get_by_text("上一页",exact=True).click()
+        await expect(app.locator("#modal .results .entry")).to_have_count(500)
+        await app.locator("#dialogBack").click()
+        await expect(app.get_by_text("分页",exact=True)).to_be_focused()
         await app.get_by_text("plan.md",exact=True).click()
         await app.get_by_text("作为附件添加",exact=True).click()
         await app.locator("#text").fill("草稿中的项目文件")

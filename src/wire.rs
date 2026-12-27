@@ -48,6 +48,10 @@ pub enum Op {
         project: Option<String>,
         #[arg(long)]
         folder: Option<String>,
+        /// Resume after the last entry of a previous directory page.
+        #[arg(long)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        after: Option<String>,
     },
     /// Read a bounded text or image preview from the active project.
     ReadFile {
