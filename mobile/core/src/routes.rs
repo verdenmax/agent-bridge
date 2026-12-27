@@ -13,9 +13,9 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    sync::{Mutex, watch},
+    sync::{Mutex, Semaphore, watch},
     task::JoinSet,
-    time::{sleep, timeout},
+    time::{Instant, sleep, timeout, timeout_at},
 };
 
 // A switch must interrupt the old host's outstanding reads, even when several
@@ -40,8 +40,21 @@ struct Link {
     _endpoint: Endpoint,
     path: Path,
     probe: std::sync::Mutex<Option<&'static str>>,
+    polls: Semaphore,
 }
 impl Link {
+    fn new(endpoint: Endpoint, conn: Connection, path: Path) -> Self {
+        Self {
+            conn,
+            _endpoint: endpoint,
+            path,
+            probe: Default::default(),
+            // The host accepts ten concurrent streams per connection. Leave
+            // room for fresh snapshots and commands after a foreground resume.
+            polls: Semaphore::new(5),
+        }
+    }
+
     async fn exchange(&self, bytes: &[u8]) -> Result<Value> {
         let (mut send, mut recv) = self.conn.open_bi().await?;
         send.write_all(bytes).await?;
@@ -79,12 +92,7 @@ struct Pair {
 impl Pair {
     async fn direct(&self) -> Result<Link> {
         let (ep, conn) = direct(self.key.clone(), self.addr.clone(), self.server).await?;
-        Ok(Link {
-            conn,
-            _endpoint: ep,
-            path: Path::Direct,
-            probe: Default::default(),
-        })
+        Ok(Link::new(ep, conn, Path::Direct))
     }
 
     async fn forwarded(&self) -> Result<Link> {
@@ -96,12 +104,7 @@ impl Pair {
             .await?;
         let target = EndpointAddr::new(self.addr.id).with_ip_addr(self.server.into());
         let conn = timeout(Duration::from_secs(8), ep.connect(target, ALPN)).await??;
-        Ok(Link {
-            conn,
-            _endpoint: ep,
-            path: Path::Forward,
-            probe: Default::default(),
-        })
+        Ok(Link::new(ep, conn, Path::Forward))
     }
 
     async fn automatic(&self) -> Result<Link> {
@@ -256,6 +259,11 @@ pub(super) async fn request(
         || (body["op"] == "catalog" && body["scope_only"] == true);
     let mut retry = None;
     let alerts = body["op"] == "alerts";
+    // Allow one full twelve-second alerts poll ahead of us, but don't open
+    // another stream just as queued calls hit the 35-second RPC deadline.
+    let poll_deadline = (body["since"].is_string()
+        && matches!(body["op"].as_str(), Some("watch" | "stream" | "alerts")))
+    .then(|| Instant::now() + Duration::from_secs(15));
     let mut yielded = false;
     loop {
         let mut foreground = FOREGROUND.subscribe();
@@ -309,36 +317,33 @@ pub(super) async fn request(
                             let conn =
                                 timeout(Duration::from_secs(12), ep.connect(addr.clone(), ALPN))
                                     .await??;
-                            Link {
-                                conn,
-                                _endpoint: ep,
-                                path: Path::Direct,
-                                probe: Default::default(),
-                            }
+                            Link::new(ep, conn, Path::Direct)
                         }
                         None => {
                             let ep = endpoint(key.clone(), target["relay"] == true).await?;
                             let conn =
                                 timeout(Duration::from_secs(12), ep.connect(addr.clone(), ALPN))
                                     .await??;
-                            Link {
-                                conn,
-                                _endpoint: ep,
-                                path: Path::Legacy,
-                                probe: Default::default(),
-                            }
+                            Link::new(ep, conn, Path::Legacy)
                         }
                     };
                     Arc::new(link)
                 }
             };
-            let response = if quick && auto {
-                timeout(Duration::from_secs(6), link.exchange(bytes))
-                    .await
-                    .context("OFFLINE")
-                    .and_then(|r| r)
-            } else {
-                link.exchange(bytes).await
+            let response = {
+                let _permit = if let Some(deadline) = poll_deadline {
+                    Some(timeout_at(deadline, link.polls.acquire()).await??)
+                } else {
+                    None
+                };
+                if quick && auto {
+                    timeout(Duration::from_secs(6), link.exchange(bytes))
+                        .await
+                        .context("OFFLINE")
+                        .and_then(|r| r)
+                } else {
+                    link.exchange(bytes).await
+                }
             };
             Ok::<_, anyhow::Error>((link, response))
         };
