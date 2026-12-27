@@ -8,9 +8,12 @@ async def preview_contract(pc,app,device,capture):
     # Print a real PDF locally. The second page deliberately has no text layer.
     printer=await pc.context.browser.new_page()
     try:
-        await printer.set_content('<style>@page{size:340px 420px}section{break-before:page;'
-                                  'background:#19785f;width:160px;height:120px}</style>'
-                                  '<h1>Document 26</h1><section></section>')
+        await printer.set_content('<style>@page{size:340px 420px}section{break-before:page}</style>'
+                                  '<h1>Document 26</h1><section><canvas width="160" height="120"></canvas></section>')
+        await printer.evaluate("""()=>{
+          const ctx=document.querySelector('canvas').getContext('2d');
+          ctx.fillStyle='#19785f';ctx.fillRect(0,0,160,120);
+        }""")
         pdf=await printer.pdf(prefer_css_page_size=True,print_background=True)
     finally:
         await printer.close()
@@ -93,6 +96,11 @@ async def preview_contract(pc,app,device,capture):
         await expect(popup.locator(".pdfBar")).to_contain_text("150%")
         await popup.get_by_role("button",name="下一页",exact=True).click()
         await expect(canvas).to_have_attribute("aria-label","PDF 第 2 页")
+        # An image-only page can finish rendering with a blank canvas if a decoder failed.
+        assert await canvas.evaluate("""c=>{
+          const [r,g,b]=c.getContext("2d").getImageData(c.width*.2,c.height*.15,1,1).data;
+          return g>r+50 && b>r+30;
+        }""")
         await image("复制本页图片")
         if page is app:
             device.export_started.clear()
