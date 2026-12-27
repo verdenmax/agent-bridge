@@ -1026,6 +1026,7 @@ impl Host {
             let cfg = self.config_for(session);
             self.managed.lock().await.remove(session);
             self.routes.write().unwrap().remove(session);
+            self.uploads.close(session).await;
             drop(m);
             let mut result = json!({"closed": true});
             // A missing or ambiguous log must not turn a successful close into a retry.
@@ -1094,6 +1095,7 @@ impl Host {
                     let (prepared, labels) = self.uploads.prepare(a, op).await?;
                     let result = self.dispatch(a, &prepared, &marker).await?;
                     if matches!(result["state"].as_str(), Some("accepted" | "submitted")) {
+                        self.uploads.submitted(op.attachments()).await;
                         let scopes = self.media_scopes(op.target().unwrap()).await;
                         // A label cache failure must never turn a native acknowledgement into a retry.
                         let _ = self.db.remember_names(scopes, labels).await;

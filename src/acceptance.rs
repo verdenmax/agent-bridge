@@ -654,6 +654,36 @@ async fn stream_sends_only_new_bytes_and_recovers_without_the_old_cursor() {
 }
 
 #[tokio::test]
+async fn upload_capacity_protects_pending_attachments() {
+    let files = crate::engine::files::Uploads::default();
+    let owner = Access::local();
+    let part = decode(json!({"op":"upload","name":"note.txt","session":"task-a",
+        "data":"YQ==","finish":true}))
+    .unwrap();
+    let mut tokens = Vec::new();
+    for _ in 0..128 {
+        let token = files.append(&owner, &part).await.unwrap();
+        tokens.push(token["token"].as_str().unwrap().to_string());
+    }
+    assert_eq!(
+        files.append(&owner, &part).await.unwrap_err().to_string(),
+        "UPLOAD_FULL"
+    );
+    // The untouched first token must outlive the second, already used, token.
+    files.submitted(&tokens[1..2]).await;
+    files.append(&owner, &part).await.unwrap();
+    let send = |i: usize| {
+        decode(json!({"op":"send","session":"task-a","id":"m",
+        "text":"","attachments":[tokens[i]]}))
+        .unwrap()
+    };
+    files.prepare(&owner, &send(0)).await.unwrap();
+    assert!(files.prepare(&owner, &send(1)).await.is_err());
+    files.close("task-a").await;
+    assert!(files.prepare(&owner, &send(0)).await.is_err());
+}
+
+#[tokio::test]
 async fn uploads_require_same_session_peer_and_grant_and_cannot_inject_native_input() {
     let files = crate::engine::files::Uploads::default();
     let owner = Access::local();

@@ -12,6 +12,8 @@ use uuid::Uuid;
 
 const MAX: usize = 8 * 1024 * 1024;
 const PREVIEW: usize = 1024 * 1024;
+const UPLOAD_COUNT: usize = 128;
+const UPLOAD_BYTES: usize = 48 * 1024 * 1024;
 fn attachment_name(name: &str) -> bool {
     !name.trim().is_empty()
         && name.len() <= 255
@@ -48,6 +50,7 @@ struct Upload {
     name: String,
     data: Arc<Vec<u8>>,
     finished: bool,
+    submitted: bool,
     updated: Instant,
 }
 impl Upload {
@@ -61,6 +64,20 @@ impl Upload {
 #[derive(Default)]
 pub struct Uploads(Mutex<HashMap<String, Upload>>);
 impl Uploads {
+    // Prefer unused tokens over tokens already acknowledged by an engine.
+    // Their command receipts and the immutable message cache are independent.
+    pub async fn submitted(&self, tokens: &[String]) {
+        let mut entries = self.0.lock().await;
+        for token in tokens {
+            if let Some(u) = entries.get_mut(token) {
+                u.submitted = true;
+            }
+        }
+    }
+    pub async fn close(&self, session: &str) {
+        self.0.lock().await.retain(|_, u| u.session != session);
+    }
+
     pub async fn append(&self, a: &Access, op: &Op) -> Result<Value> {
         let Op::Upload {
             session,
@@ -87,14 +104,32 @@ impl Uploads {
         );
         let mut entries = self.0.lock().await;
         entries.retain(|_, u| u.updated.elapsed().as_secs() < 900);
-        ensure!(
-            entries.values().map(|u| u.data.len()).sum::<usize>() + chunk.len() <= 48 * 1024 * 1024,
-            "BUSY"
-        );
+        if let Some(id) = token {
+            let u = entries.get(id).context("BAD_ATTACHMENT")?;
+            ensure!(
+                u.permits(a, session)
+                    && !u.finished
+                    && u.name == *name
+                    && u.data.len() == *offset
+                    && u.data.len() + chunk.len() <= MAX,
+                "BAD_ATTACHMENT"
+            );
+        } else {
+            ensure!(*offset == 0, "BAD_ATTACHMENT");
+        }
+        let mut bytes = entries.values().map(|u| u.data.len()).sum::<usize>() + chunk.len();
+        while bytes > UPLOAD_BYTES || (token.is_none() && entries.len() >= UPLOAD_COUNT) {
+            let oldest = entries
+                .iter()
+                .filter(|(_, u)| u.submitted)
+                .min_by_key(|(_, u)| u.updated)
+                .map(|(id, _)| id.clone())
+                .context("UPLOAD_FULL")?;
+            bytes -= entries.remove(&oldest).unwrap().data.len();
+        }
         let id = if let Some(id) = token {
             id.clone()
         } else {
-            ensure!(*offset == 0 && entries.len() < 128, "BAD_ATTACHMENT");
             let id = Uuid::new_v4().to_string();
             entries.insert(
                 id.clone(),
@@ -105,20 +140,13 @@ impl Uploads {
                     name: name.clone(),
                     data: Arc::default(),
                     finished: false,
+                    submitted: false,
                     updated: Instant::now(),
                 },
             );
             id
         };
         let u = entries.get_mut(&id).context("BAD_ATTACHMENT")?;
-        ensure!(
-            u.permits(a, session)
-                && !u.finished
-                && u.name == *name
-                && u.data.len() == *offset
-                && u.data.len() + chunk.len() <= MAX,
-            "BAD_ATTACHMENT"
-        );
         Arc::make_mut(&mut u.data).extend_from_slice(&chunk);
         u.updated = Instant::now();
         if *finish {
