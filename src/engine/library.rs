@@ -937,6 +937,62 @@ pub(super) fn claude_page(
     );
     read_page(&entry, before, &Entries::new())
 }
+// Claude can reuse a tool_use ID. Its persisted result identifies the
+// assistant message that issued it, even when another call intervened.
+#[derive(Default)]
+struct ClaudeCalls {
+    results: HashSet<String>,
+    unlinked: HashMap<String, Option<String>>,
+}
+impl ClaudeCalls {
+    fn read(&mut self, v: &Value, offset: u64, rows: &mut Vec<Value>) {
+        claude::record(v, rows);
+        // Walk backwards, pairing unlinked results at most once and
+        // never across a new user or peer prompt.
+        if rows
+            .iter()
+            .any(|r| matches!(r["role"].as_str(), Some("user" | "peer")))
+        {
+            self.results.clear();
+            self.unlinked.clear();
+        }
+        let start = v["type"] == "assistant";
+        let source = if start {
+            &v["uuid"]
+        } else {
+            &v["sourceToolAssistantUUID"]
+        };
+        for row in rows.iter_mut().filter(|r| r["kind"] == "tool") {
+            let Some(id) = row["id"].as_str().filter(|s| !s.is_empty()) else {
+                row["id"] = Value::Null;
+                continue;
+            };
+            let mut scoped = match source.as_str().filter(|s| uuid::Uuid::parse_str(s).is_ok()) {
+                Some(uuid) => binding("tool", uuid, id),
+                None => binding("tool", &offset.to_string(), id),
+            };
+            if start {
+                if !self.results.contains(&scoped)
+                    && let Some(Some(result)) = self.unlinked.remove(id)
+                {
+                    scoped = result;
+                }
+                self.results.remove(&scoped);
+            } else {
+                if source.is_null() {
+                    // Two possible results with no source are ambiguous.
+                    self.unlinked
+                        .entry(id.to_owned())
+                        .and_modify(|link| *link = None)
+                        .or_insert_with(|| Some(scoped.clone()));
+                }
+                self.results.insert(scoped.clone());
+            }
+            row["id"] = json!(scoped);
+        }
+    }
+}
+
 fn read_window(
     mut files: Vec<(File, u64)>,
     engine: &str,
@@ -991,6 +1047,8 @@ fn read_window(
     let mut blocks = vec![];
     let mut count = 0;
     let mut calls = BTreeSet::new();
+    let mut claude_calls = ClaudeCalls::default();
+    let mut tool_edge = None;
     let mut skipped = false;
     let mut malformed = false;
     let mut settings = EngineSettings::default();
@@ -1038,7 +1096,7 @@ fn read_window(
             }
             if engine == "claude" {
                 if v["sessionId"] == native {
-                    claude::record(&v, &mut rows)
+                    claude_calls.read(&v, next, &mut rows)
                 }
             } else {
                 codex::record(&v, &mut rows)
@@ -1072,9 +1130,23 @@ fn read_window(
         }
         count += added;
         if !rows.is_empty() {
+            if claude_calls.results.is_empty() {
+                tool_edge = None;
+            } else {
+                tool_edge.get_or_insert((cursor, blocks.len()));
+            }
             blocks.push(rows);
         }
         cursor = next;
+    }
+    // Keep parallel results with their calls on the older page. Always
+    // make progress if the tool group itself exceeds a whole window.
+    if cursor > floor
+        && let Some((edge, kept)) = tool_edge
+        && kept > 0
+    {
+        blocks.truncate(kept);
+        cursor = edge;
     }
     if cursor <= floor {
         cursor = 0;
