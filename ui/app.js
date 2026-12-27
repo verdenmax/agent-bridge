@@ -111,6 +111,9 @@ Object.assign(errors,{FILE_CHANGED:"文件已更新，请重新打开",FILE_TOO_
   FILE_EXPIRED:"附件缓存已过期，请重新打开会话",SAVE_FAILED:"未能保存文件，请检查设备空间和保存位置"});
 const networkFailure=e=>/^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.)$/i.test(e.message);
 const failure = e => errors[e.message] || (networkFailure(e)?"连接中断，请检查网络":e.message) || "操作失败";
+// A failed send remains readable after another client has finished its turn.
+const busySend="上次发送时会话正忙，消息未发送";
+const unsentReason=e=>e.message==="BUSY"?busySend:failure(e)+" · 消息未发送";
 const inDialog=node=>node.isConnected&&$("modal").open;
 const delay = ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const short = s=>s.slice(s.indexOf("-")+1,s.indexOf("-")+9);
@@ -692,6 +695,7 @@ function record(r,res,queried=false){
     setTimeout(()=>{if(!r.check){r.message="";if(attempts.get(current?.session)===r)receipt();}},3200);
   }
   r.message=({accepted:"引擎已接收",submitted:"已提交，等待引擎更新",recorded:"已写入历史",dispatching:"正在派发",rejected:errors[res.detail]||"引擎拒绝了操作"})[res.state]||"请核对原终端";
+  if(r.failed&&r.outgoing&&r.rejection==="BUSY")r.message=busySend;
   if(res.state==="unknown"){
     const why=Object.hasOwn(uncertainReason,res.detail)?uncertainReason[res.detail]:uncertainReason.VERIFY_STATUS;
     r.message=(queried?"尚无新回执。":"")+why+"。操作可能已执行，请先核对，避免重复提交。";
@@ -1152,7 +1156,7 @@ async function submit(op){
     }catch(e){
       if(version===guard){
         if(e.message==="WRITER_BUSY"){markOccupied(r);return;}
-        r.problem=failure(e)+" · 未发送，草稿已保留";r.message="";
+        r.problem=unsentReason(e)+"，草稿已保留";r.message="";
         $("draftError").textContent=r.problem;$("draftError").hidden=false;
       }
       return;
@@ -1185,7 +1189,7 @@ async function submit(op){
       }
       checkDraft();
     }catch(e){
-      r.message=failure(e)+" · 消息未发送";
+      r.message=unsentReason(e);
       finish();return;
     }
   }
@@ -1211,7 +1215,7 @@ async function submit(op){
     }
   }catch(e){
     if(["DENIED","BAD_INPUT","BAD_ATTACHMENT","ID_CONFLICT","READ_ONLY","BUSY"].includes(e.message)){
-      r.message=failure(e);r.failed=true;
+      r.message=r.outgoing&&e.message==="BUSY"?busySend:failure(e);r.failed=true;
     }else{r.message=failure(e)+" · 请先核对";r.check=true;}
   }finally{finish();if(r.generation===cycle)refresh();}
 }
