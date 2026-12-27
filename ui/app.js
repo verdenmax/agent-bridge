@@ -111,7 +111,7 @@ Object.assign(errors,{FILE_CHANGED:"文件已更新，请重新打开",FILE_TOO_
   BAD_FIELD:"请求参数不兼容，请核对手机和电脑上的版本",
   FRAME_TOO_LARGE:"响应过大，文件可分片读取",
   DEVICE_STORAGE:"无法读写手机上的电脑列表，请检查应用存储和可用空间。",
-  FILE_EXPIRED:"附件缓存已过期，当前无法读取",SAVE_FAILED:"未能保存文件，请检查设备空间和保存位置"});
+  FILE_EXPIRED:"附件缓存已过期，当前无法读取",SAVE_FAILED:"未能保存文件，请稍后重试。若仍失败，请检查设备空间和保存位置。"});
 const networkFailure=e=>/^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.)$/i.test(e.message);
 const failure = e => errors[e.message] || (networkFailure(e)?"连接中断，请检查网络":e.message) || "操作失败";
 // A failed send remains readable after another client has finished its turn.
@@ -139,10 +139,11 @@ function native(req){
     // capture still has its own limits, and the PC checks ticket expiry.
     const interactive=req.action==="scan"||req.action==="dictate"||
       req.action==="savePart"&&req.finish===true||req.action==="notifications"&&req.enabled===true;
+    const error=req.action==="savePart"?"SAVE_FAILED":"OFFLINE";
     const cancel=()=>window.bridgeResult(id,{ok:false,error:"CANCELLED"});
     let timer;
     if(interactive)window.addEventListener("pagehide",cancel,{once:true});
-    else timer=setTimeout(()=>window.bridgeResult(id,{ok:false,error:"OFFLINE"}),
+    else timer=setTimeout(()=>window.bridgeResult(id,{ok:false,error}),
       req.action==="downloadUpdate"?240000:req.action==="savePart"?120000:39000);
     pending.set(id,result=>{
       if(interactive)window.removeEventListener("pagehide",cancel);else clearTimeout(timer);
@@ -156,7 +157,7 @@ function native(req){
     try{
       if(ios)ios.postMessage(message);
       else window.BridgeNative.post(message);
-    }catch{window.bridgeResult(id,{ok:false,error:"OFFLINE"});}
+    }catch{window.bridgeResult(id,{ok:false,error});}
   });
 }
 window.bridgeResult=(id,result)=>{pending.get(id)?.(result);pending.delete(id);};
