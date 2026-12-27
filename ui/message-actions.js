@@ -6,14 +6,15 @@ const messageActions=(()=>{
   let reading,hold;
   const live=button=>button.isConnected&&(!button.closest("dialog")||button.closest("dialog").open);
   function clearHold(){clearTimeout(hold?.timer);hold=null;}
-  function bind(bubble,footer,text,truncated){
+  function bind(bubble,footer,readText,truncated){
     const more=button("","quiet messageMore",()=>menu());
     more.title="消息操作";more.setAttribute("aria-label",more.title);
     more.setAttribute("aria-haspopup","dialog");more.append(icon("more"));footer.append(more);
     function menu(at){
       clearHold();
       if(!live(more))return;
-      const playing=reading?.source===more;
+      // Keep this menu and its editor/share preview on one explicit snapshot.
+      const text=readText(),playing=reading?.source===more;
       pickers.actions(more,[[
         ["copy",truncated?"复制可见部分":"复制",async()=>{await copyText(text,footer);if(live(more)&&!$("modal").open)flash("已复制");}],
         ["select","选择文本",()=>edit(text)],

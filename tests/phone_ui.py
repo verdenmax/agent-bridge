@@ -493,7 +493,7 @@ class Device:
           const host=document.createElement("div");host.id="longReply";
           const body=document.createElement("div"),bar=document.createElement("div");
           host.append(body,bar);document.body.prepend(host);
-          messageActions.bind(body,bar,text,false);
+          messageActions.bind(body,bar,()=>text,false);
           bar.querySelector(".messageMore").click();
         }""",long_text)
         await choose("分享")

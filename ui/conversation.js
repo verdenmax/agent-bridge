@@ -687,10 +687,38 @@ function messageNodes(events,view,{thread=current,container=document.createDocum
       }));
       continue;
     }
-    out.push(row(e,i,e.followup?[e,catalog?.write!==false]:e,previous=>previous||messageRow(e,thread,null,replies)));
+    if(e.role==="assistant"&&e.text&&!e.followup&&!e.truncated){
+      const {text,...shape}=e;
+      out.push(row(e,i,shape,previous=>assistantRow(previous,shape,text,thread)));
+    }else out.push(row(e,i,e.followup?[e,catalog?.write!==false]:e,previous=>previous||messageRow(e,thread,null,replies)));
   }
   if(liveWindow)pages.rows=rows;
   return out;
+}
+// Only extend an unchanged message identity and text prefix. Reparse Markdown
+// so a partial table, link or fence can change shape when the next chunk lands.
+function assistantRow(previous,shape,text,thread){
+  const message=previous?.message;
+  if(!message||!text.startsWith(message.text)){
+    const copy={...shape,text},row=messageRow(copy,thread);
+    row.message=copy;
+    return row;
+  }
+  if(text===message.text)return previous;
+  const bubble=previous.querySelector(".bubble"),next=document.createDocumentFragment();
+  renderResponse(next,text,thread,shape.cwd);
+  let old=bubble.firstChild;
+  while(old&&next.firstChild){
+    const part=next.firstChild;
+    if(old.nodeType===Node.TEXT_NODE&&part.nodeType===Node.TEXT_NODE&&part.data.startsWith(old.data)){
+      if(part.length>old.length)old.appendData(part.data.slice(old.length));
+    }else if(!old.isEqualNode(part))break;
+    old=old.nextSibling;part.remove();
+  }
+  while(old){const dropped=old;old=old.nextSibling;dropped.remove();}
+  bubble.append(next);
+  message.text=text;
+  return previous;
 }
 function messageRow(e,thread,status,replies){
   const agent=e.role==="assistant",row=el("section",null,agent?"msg":"msg me");
@@ -707,7 +735,7 @@ function messageRow(e,thread,status,replies){
   row.setAttribute("aria-label",label);
   if(e.role==="peer")wrap.append(el("div",label,"who"));
   const footer=messageFooter(e,agent);
-  if(thread&&e.text&&!e.followup)messageActions.bind(bubble,footer,e.text,e.truncated);
+  if(thread&&e.text&&!e.followup)messageActions.bind(bubble,footer,()=>e.text,e.truncated);
   if(status)footer.prepend(el("span",status));
   const files=messageFiles.cards(e,thread);
   if(files)wrap.append(files);

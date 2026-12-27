@@ -1063,8 +1063,14 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
           if(stamp.textContent===today)return false;
           draw({...demoView,active_turn:null,events:demoView.events.concat(
             checkedLine,{role:"assistant",text:"继续检查。"})});
-          refreshCalendar();delete window.checkedLine;
-          return selection.toString()==="已检查工作目录。" && node.isConnected;
+          refreshCalendar();
+          if(selection.toString()!=="已检查工作目录。"||!node.isConnected)return false;
+          const more=node.parentElement.querySelector(".messageMore");
+          selection.setBaseAndExtent(node.firstChild,0,node.firstChild,3);
+          draw({...demoView,active_turn:null,events:demoView.events.concat(
+            {...checkedLine,text:checkedLine.text+"继续检查。"})});
+          delete window.checkedLine;
+          return more.isConnected&&selection.toString()==="已检查"&&node.textContent.endsWith("继续检查。");
         }""")
         await expect(pc.locator("#messages .steps .compaction")).to_be_visible()
         await expect(pc.locator("#messages .note[open]")).to_have_count(0)
