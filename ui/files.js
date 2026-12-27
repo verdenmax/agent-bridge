@@ -6,7 +6,7 @@ const messageFiles=(()=>{
   const size=n=>n>=MiB?(n/MiB).toFixed(1)+" MiB":n>=1024?Math.ceil(n/1024)+" KiB":n+" B";
   const type=f=>f.name.match(/\.([\da-z]{1,9})$/i)?.[1].toUpperCase()||"文件";
   const info=f=>[type(f),Number.isInteger(f.size)?size(f.size):null,f.line?"第 "+f.line+" 行":null].filter(Boolean).join(" · ");
-  let generation=0,cacheVersion=0,activeURL,lineObserver,pendingExport;
+  let generation=0,cacheVersion=0,activeURL,lineObserver,pendingExport,syncActions;
   const thumbs=new Map(), pendingThumbs=new Map();
   function cancelExport(){
     const token=pendingExport;
@@ -14,7 +14,7 @@ const messageFiles=(()=>{
     if(token)native({action:"cancelSave",token}).catch(()=>{});
   }
   function close(){
-    generation++;
+    generation++;syncActions=null;
     cancelExport();
     lineObserver?.disconnect();lineObserver=null;
     const dialog=$("fileViewer");
@@ -321,7 +321,10 @@ const messageFiles=(()=>{
   function downloadName(name){
     name=name.replace(/[\/\\:\x00-\x1f\u202a-\u202e\u2066-\u2069]/g,"_");
     if(!name||/^\.+$/.test(name))return "附件";
-    // A filename component is limited by bytes on both native save paths.
+    return boundedName(name);
+  }
+  // A project filename can fit on its host but exceed the limit for a copy.
+  function boundedName(name){
     const utf8=new TextEncoder();
     if(utf8.encode(name).length<=255)return name;
     const ext=name.match(/\.[a-z0-9]{1,16}$/i)?.[0]||"";
@@ -385,34 +388,49 @@ const messageFiles=(()=>{
       const exportFile=async()=>{
         result.textContent="";
         try{await save(blob,f.name,live);if(download&&live())close();}
-        catch(e){if(live()&&e.message!=="CANCELLED")result.textContent=failure(e);}
+        catch(e){
+          if(live()&&e.message!=="CANCELLED")result.textContent=e.message==="BUSY"?
+            "上一次保存尚未完成，请稍后重试。":failure(e);
+        }
       };
       const downloadButton=button(mobile?"保存到设备":"下载","primary",exportFile);
       downloadButton.prepend(icon("download"));
-      const canReference=()=>live()&&f.path&&f.project===current?.project&&projectFiles()&&!$("text").disabled;
+      const canReference=()=>live()&&f.path&&f.project===current?.project&&projectFiles()&&
+        !$("text").disabled&&!(mobile&&phone.recording());
       const returnToChat=()=>{
         close();
         if($("modal").open)dismiss();
         if($("agentDialog").open)closeChild();
         resize();$("text").focus();
       };
-      if(canReference()){
-        actions.append(button("引用路径","border",()=>{
+      if(f.path){
+        const reference=button("引用路径","border",()=>{
           if(!canReference()){result.textContent="当前无法引用项目文件。";return;}
-          $("text").value+=($("text").value?" ":"")+"@"+f.path+" ";returnToChat();
-        }));
-        if(has("upload")&&blob.size&&blob.size<=8*MiB&&(imageType.test(mime)||text!==undefined&&blob.size<=262144)){
-          actions.append(button("作为附件添加","border",()=>{
+          const box=$("text"),draft=box.value+(box.value?" ":"")+"@"+f.path+" ";
+          if(!fitsMessage(draft)){result.textContent="引用后会超过 32 KiB，请先缩短草稿。";return;}
+          box.value=draft;returnToChat();
+        });
+        actions.append(reference);
+        let add;
+        if(blob.size&&blob.size<=8*MiB&&(imageType.test(mime)||text!==undefined&&blob.size<=262144)){
+          add=button("作为附件添加","border",()=>{
             if(!canReference()||!has("upload")){result.textContent="当前无法添加附件。";return;}
-            const file=new File([blob],f.name,{type:mime});
+            const file=new File([blob],boundedName(f.name),{type:mime});
             fromProject.add(file);
             try{addFiles([file]);returnToChat();}catch(e){result.textContent=failure(e);}
-          }));
+          });
+          actions.append(add);
         }
+        // Keep permitted reads open when write access changes independently.
+        syncActions=()=>{
+          reference.hidden=!canReference();
+          if(add)add.hidden=reference.hidden||!has("upload")||busy.has(current.session);
+        };
+        syncActions();
       }
       actions.append(downloadButton);body.append(actions,result);
       if(download)downloadButton.click();
     }
   }
-  return {card,cards,open,close,reset,inline,tool};
+  return {card,cards,open,close,reset,inline,tool,sync:()=>syncActions?.()};
 })();
