@@ -269,7 +269,7 @@ const phone=(()=>{
     });
     copy.setAttribute("aria-label","复制"+label);copy.append(icon("copy"));row.append(copy);return row;
   }
-  const approvalSheets=new WeakMap();
+  const sheets=new WeakMap();
   function tool(e,session=current.session,thread=current){
     const view=describe(e),row=button("","activity",()=>details(e,view,session,thread,row.closest("#decisions .decision")));
     row.append(icon(view.icon),el("span",view.label));
@@ -309,19 +309,30 @@ const phone=(()=>{
       parts.push(button("查看工具记录","border wide",()=>toolRecord(session,before,e.id,false)));
     }else if(!box.childElementCount)parts.push(el("p","没有可查看的详情。请检查电脑端工作区权限。"));
     sessionModal(view.title,...parts);$("modal").classList.add("toolSheet");
-    if(approval)approvalSheets.set(parts[0],{approval,event:e});
+    if(approval||e.status==="running"&&e.id&&e.pageEnd==null)
+      sheets.set(parts[0],{approval,event:e,session});
+  }
+  function activeSheet(){
+    if($("modal").open)return sheets.get($("dialogBody").firstElementChild);
+  }
+  function updateSheet(event,approval){
+    const top=$("dialogBody").scrollTop;
+    details(event,describe(event),current.session,current,approval);
+    $("dialogBody").scrollTop=top;
+  }
+  function syncToolSheet(events,thread){
+    const sheet=activeSheet();
+    if(!sheet||sheet.approval||sheet.session!==thread.session)return;
+    const old=sheet.event;
+    const next=events.find(e=>e.kind==="tool"&&e.id===old.id&&e.turn===old.turn&&e.position===old.position);
+    if(next&&json(next)!==json(old))updateSheet(next);
   }
   function syncApprovalSheet(cards){
-    if(!$("modal").open)return;
-    const sheet=approvalSheets.get($("dialogBody").firstElementChild);
-    if(!sheet)return;
+    const sheet=activeSheet();
+    if(!sheet?.approval)return;
     const event=sheet.approval.isConnected&&cards.get(sheet.approval)?.event;
     if(!event){dismiss();return;}
-    if(event!==sheet.event){
-      const top=$("dialogBody").scrollTop;
-      details(event,describe(event),current.session,current,sheet.approval);
-      $("dialogBody").scrollTop=top;
-    }
+    if(event!==sheet.event)updateSheet(event,sheet.approval);
   }
 
   // GitHub's "latest" endpoint excludes prereleases. Read only validated tags, never feed HTML.
@@ -561,5 +572,5 @@ const phone=(()=>{
     options.append(panel);
     read();
   }
-  return {init,settings,controls:sync,tool,describe,syncApprovalSheet,updates,cancel,coverComposer,recording:()=>!!dictation,nextTag};
+  return {init,settings,controls:sync,tool,describe,syncApprovalSheet,syncToolSheet,updates,cancel,coverComposer,recording:()=>!!dictation,nextTag};
 })();

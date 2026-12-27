@@ -986,6 +986,15 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#messages .compaction")).to_have_text("已压缩上下文 × 2")
         await pc.locator("#messages .note>summary").click()
         await capture(pc,"tools-running")
+        # The external log can advance without an app-server turn handle.
+        assert await pc.evaluate("""()=>{
+          const first=$("messages").querySelector(".record"),note=$("messages").querySelector(".note");
+          first.open=true;first.querySelector("summary").focus();
+          demoView.events.at(-1).output="more tool output";
+          draw({...demoView,active_turn:null,desktop_running:true});
+          return note.isConnected&&first.contains(document.activeElement)&&first.open&&
+            !$("messages").querySelector(".steps");
+        }""")
         await pc.evaluate("""()=>{
           demoView.events.at(-1).status="done";
           // The stream is already rendering a reply. Its next patch beats

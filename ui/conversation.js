@@ -590,6 +590,7 @@ function draw(view){
   if(displaced)archiveRows(displaced);
   updateRows(container,out);
   reconcileFlow(events);
+  if(mobile)phone.syncToolSheet(events,current);
   syncOutgoing(events);header();decisions(view.pending||[],prompt,view.waiting_on,replies);
   if(bottom)end();
   else{restore?.();$("latest").hidden=false;}
@@ -601,10 +602,10 @@ function messageNodes(events,view,{thread=current,container=document.createDocum
   // Interactive question cards have their own request-based lifecycle.
   const rows=new Map();
   const scope=liveWindow||prior?json([thread.session,thread.engine]):null;
-  function row(event,index,content,build){
-    if(!scope)return build();
+  function row(event,index,content,render){
+    if(!scope)return render();
     const key=json([scope,event.position??index,content]);
-    const node=prior?.get(key)||build();
+    const node=render(prior?.get(key));
     prior?.delete(key);
     rows.set(key,node);
     return node;
@@ -629,16 +630,26 @@ function messageNodes(events,view,{thread=current,container=document.createDocum
         group.push(events[++i]);
       }
       const tail=i===events.length-1;
-      const live=tail&&!!view.active_turn&&(thread!==current||!liveAssistant)&&(!turn||turn===view.active_turn);
-      out.push(row(e,i-group.length+1,[live,group],()=>toolGroup(group,expanded,live,thread,settled)));continue;
+      // External logs can report progress without an app-server turn handle.
+      const active=view.active_turn?(!turn||turn===view.active_turn):
+        liveWindow&&(view.desktop_running||thread.desktop_running||desktopBusy(thread));
+      const live=tail&&active&&(thread!==current||!liveAssistant);
+      out.push(row(e,i-group.length+1,["activity",e.turn,e.id],previous=>
+        toolGroup(group,expanded,live,thread,settled,previous)));
+      continue;
     }
     if(["system","summary","plan"].includes(e.role)){
-      const note=el("details",null,"note");
-      note.dataset.key=json([e.role,e.turn,e.position??e.id??[e.timestamp,i]]);
-      note.open=notes.get(note.dataset.key)??(e.role!=="summary");
-      note.append(el("summary",({system:"系统提示",summary:"思考摘要",plan:"执行计划"})[e.role]),el("pre",e.text));out.push(note);continue;
+      out.push(row(e,i,e,previous=>{
+        if(previous)return previous;
+        const note=el("details",null,"note");
+        note.dataset.key=json([e.role,e.turn,e.position??e.id??[e.timestamp,i]]);
+        note.open=notes.get(note.dataset.key)??(e.role!=="summary");
+        note.append(el("summary",({system:"系统提示",summary:"思考摘要",plan:"执行计划"})[e.role]),el("pre",e.text));
+        return note;
+      }));
+      continue;
     }
-    out.push(row(e,i,e.followup?[e,catalog?.write!==false]:e,()=>messageRow(e,thread,null,replies)));
+    out.push(row(e,i,e.followup?[e,catalog?.write!==false]:e,previous=>previous||messageRow(e,thread,null,replies)));
   }
   if(liveWindow)pages.rows=rows;
   return out;
@@ -854,32 +865,48 @@ function activity(e){
   return e?.kind==="tool"||e?.role==="system"&&e.text==="已压缩上下文";
 }
 // Keep original records on the host. Expanded cards request pages lazily.
-function toolGroup(group,expanded,live,thread,settled){
-  const stack=el("div",null,"activityLog"),tools=[];
+function toolGroup(group,expanded,live,thread,settled,previous){
+  const folded=previous?.classList.contains("steps")?previous:null;
+  const stack=folded?.lastElementChild||previous||el("div",null,"activityLog"),tools=[],rows=[];
+  // Keep the actual nodes of earlier calls while the tail receives output.
+  function step(key,build){
+    const old=stack.children[rows.length],node=old?.stepKey===key?old:build();
+    node.stepKey=key;rows.push(node);
+  }
   for(let i=0;i<group.length;i++){
     const e=group[i];
     if(e.role!=="system"){
-      tools.push(e);stack.append(toolCard(e,expanded.has(e.id),thread));
+      tools.push(e);
+      step(json(e),()=>toolCard(e,expanded.has(e.id),thread));
     }else{
       const start=i;
       while(group[i+1]?.role==="system")i++;
-      const line=el("div",null,"compaction");
-      line.append(icon("compact"),el("span",e.text+(i>start?" × "+(i-start+1):"")));
-      stack.append(line);
+      const text=e.text+(i>start?" × "+(i-start+1):"");
+      step(text,()=>{
+        const line=el("div",null,"compaction");
+        line.append(icon("compact"),el("span",text));
+        return line;
+      });
     }
   }
+  if(rows.length!==stack.childElementCount||rows.some((n,i)=>stack.children[i]!==n))updateRows(stack,rows);
+  else if(folded)return folded;
   if(!tools.length||group.length===1)return stack;
   const key="steps-"+(tools[0].id||tools[0].position||"");
   // The transient stream can clear before the final snapshot. Keep the user's choice.
   if(live&&!settled?.has(key))return stack;
-  const list=el("details",null,"steps"),title=el("summary");
-  list.dataset.id=key;list.open=expanded.has(key);
+  const list=folded||el("details",null,"steps"),title=folded?.firstElementChild||el("summary");
+  list.dataset.id=key;
+  if(!folded){list.open=expanded.has(key);list.append(title,stack);}
   const failed=tools.filter(e=>["failed","denied"].includes(e.status)).length;
   const view=phone.describe(tools[0]);
   const description=tools.every(e=>phone.describe(e).command!==undefined)?"运行了 "+tools.length+" 条命令":"使用了 "+tools.length+" 个工具步骤";
-  title.append(icon(view.icon),el("span",description));
-  if(failed)title.append(el("small",failed+" 步未成功","failed"));
-  list.append(title,stack);
+  const label=json([view.icon,description,failed]);
+  if(title.stepKey!==label){
+    title.stepKey=label;
+    title.replaceChildren(icon(view.icon),el("span",description));
+    if(failed)title.append(el("small",failed+" 步未成功","failed"));
+  }
   return list;
 }
 function toolCard(event,open,thread=current){
