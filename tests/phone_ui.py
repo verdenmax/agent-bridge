@@ -254,8 +254,15 @@ class Device:
         assert store["target"]["active"]==first and store["target"]["preferred"]==second
         # Notification relaunch targets its own active device. An ordinary launch follows the preference.
         store["notice"]=first
+        self.unsupported.add("load")
         await page.reload()
+        await page.get_by_role("button",name="重试读取电脑列表").wait_for()
+        await expect(page.locator("#scan")).to_be_disabled()
+        await expect(page.locator("#paste")).to_be_disabled()
+        self.unsupported.clear()
+        await page.get_by_role("button",name="重试读取电脑列表").click()
         await page.get_by_text("used a",exact=True).wait_for()
+        assert len(store["target"]["entries"])==2 and store["target"]["preferred"]==second
         del store["notice"]
         # Pre-inbox shells should still open the preferred device.
         self.unsupported.add("noticeTarget")

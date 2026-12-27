@@ -2,7 +2,8 @@
 "use strict";
 // The address book belongs to this installation. Only one route enters a transport request.
 const computers=(()=>{
-  let book={entries:[]},saving;
+  // Until storage returns successfully an unknown book must never become an empty one.
+  let book,saving;
   const scratch=new Map();
   const idOf=entry=>entry.target.to.id;
   const find=id=>book.entries.find(e=>idOf(e)===id);
@@ -15,6 +16,7 @@ const computers=(()=>{
     if(busy.size||dispatching.size)throw Error("正在提交操作，收到回执后再切换电脑。");
   }
   async function persist(entries,active,preferred,{paired=false}={}){
+    if(!book)throw Error("DEVICE_STORAGE");
     if(saving)throw Error("BUSY");
     if(entries.length&&![active,preferred].every(id=>entries.some(e=>idOf(e)===id)))throw Error("STALE_BINDING");
     saving=writeBook({entries,active,preferred},paired);
@@ -92,11 +94,11 @@ const computers=(()=>{
   async function boot(){
     $("savedDevices").onclick=manage;
     const raw=await native({action:"load"});
-    if(!raw)return;
-    if(raw.to?.id)book={entries:[{target:route(raw)}],active:raw.to.id,preferred:raw.to.id};
-    else book=raw;
-    if(!Array.isArray(book.entries)||!book.entries.length||
-      !book.entries.every(e=>typeof e?.target?.to?.id==="string"&&e.target.to.id))throw Error("BAD_TICKET");
+    if(raw==null){book={entries:[]};return;}
+    const next=raw.to?.id?{entries:[{target:route(raw)}],active:raw.to.id,preferred:raw.to.id}:raw;
+    if(!Array.isArray(next.entries)||!next.entries.length||
+      !next.entries.every(e=>typeof e?.target?.to?.id==="string"&&e.target.to.id))throw Error("DEVICE_STORAGE");
+    book=next;
     $("savedDevices").hidden=false;
     if(!find(book.preferred)){
       // The saved connections still belong to the user. Do not infer a new
@@ -117,6 +119,7 @@ const computers=(()=>{
     open();
   }
   async function remember(destination){
+    if(!book)throw Error("DEVICE_STORAGE");
     const id=destination.to.id,original=find(id),entry={...original,target:route(destination)};
     const entries=original?book.entries.map(e=>e===original?entry:e):[...book.entries,entry];
     await persist(entries,id,book.preferred||id,{paired:true});
@@ -228,7 +231,7 @@ const computers=(()=>{
     action.append(icon("devices"),label,icon("chevron"));
     return action;
   }
-  return {boot,remember,updateRoute,title,shortcut,hasEntries:()=>!!book.entries.length};
+  return {boot,remember,updateRoute,title,shortcut,loaded:()=>!!book,hasEntries:()=>!!book?.entries.length};
 })();
 
 // Owner only. The one-time ticket belongs to the current pairing dialog.

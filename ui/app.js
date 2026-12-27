@@ -1506,7 +1506,11 @@ async function connect(raw){
       wait=900;$("welcomeText").textContent=help;
       if(result.approved){
         $("paste").disabled=true;
-        await computers.remember(target);
+        try{await computers.remember(target);}
+        catch(e){
+          if(seq===pairGeneration)await leaveForPairing(failure(e)+" 电脑已授权，手机未能确认保存。若不再连接，请在电脑的「已配对设备」中撤销授权。");
+          return;
+        }
         if(seq===pairGeneration)enter();return;
       }
     }
@@ -1575,12 +1579,22 @@ async function openConsole(retryKey){
   try{sessionStorage.setItem("auth",key);}catch{}
   enter();
 }
+async function openComputers(){
+  landing();$("welcome").hidden=true;
+  try{await computers.boot();}
+  catch(e){
+    $("welcomeError").textContent=failure(e);
+    if(!computers.loaded()){
+      $("scan").disabled=$("paste").disabled=true;
+      $("welcomeText").textContent="为保留已有配对，请先重新读取电脑列表。";
+      $("welcomeError").append(button("重试读取电脑列表","border wide",openComputers));
+    }
+  }
+  if($("shell").hidden)$("welcome").hidden=false;
+}
 async function boot(){
   if(mobile){
-    landing();$("welcome").hidden=true;
-    try{await computers.boot();}
-    catch(e){$("welcomeError").textContent=failure(e);}
-    if($("shell").hidden)$("welcome").hidden=false;
+    await openComputers();
   }else{
     window.addEventListener("hashchange",()=>openConsole());
     await openConsole();
