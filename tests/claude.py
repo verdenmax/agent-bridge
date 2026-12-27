@@ -429,7 +429,8 @@ async def exercise(tui):
 
 async def interrupt_managed(b):
     # Killing the first process before it flushes its session breaks --resume.
-    key=(await b.call("create","--id","stop-task","--harness","claude"))["session"]
+    key=(await b.call("create","--id","stop-task","--harness","claude",
+                      "--model","sonnet","--effort","medium"))["session"]
     expected=[]
     for text in ("FORKPAUSE","SECONDFIRST"):
         if text=="FORKPAUSE":
@@ -453,6 +454,7 @@ async def interrupt_managed(b):
             gate.set()
             ask_next.clear()
         if text=="SECONDFIRST":
+            assert view["engine_settings"]["effort"]==efforts[-1]=="medium",view["engine_settings"]
             late=await b.call("resolve",key,request,"answer","--answer","Project","--id","late-stop")
             assert late["detail"]=="STALE_REQUEST"
         n=len(requests)
