@@ -24,6 +24,9 @@ static RESET: LazyLock<watch::Sender<()>> = LazyLock::new(|| watch::channel(()).
 static SHARED: Mutex<Option<Shared>> = Mutex::const_new(None);
 // Serialize only cold dials. A probe never takes the dial lock.
 static DIAL: Mutex<u64> = Mutex::const_new(0);
+// Only an unshared alerts read may give up the cold-dial lock. Register the
+// foreground waiter first so a same-host retry queues behind it.
+static FOREGROUND: LazyLock<watch::Sender<()>> = LazyLock::new(|| watch::channel(()).0);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Path {
@@ -252,8 +255,20 @@ pub(super) async fn request(
         || body["op"] == "watch"
         || (body["op"] == "catalog" && body["scope_only"] == true);
     let mut retry = None;
+    let alerts = body["op"] == "alerts";
+    let mut yielded = false;
     loop {
-        let lock = DIAL.lock().await;
+        let mut foreground = FOREGROUND.subscribe();
+        let waiting = DIAL.lock();
+        tokio::pin!(waiting);
+        let lock = tokio::select! {
+            biased;
+            lock = &mut waiting => lock,
+            _ = tokio::task::yield_now(), if !alerts => {
+                FOREGROUND.send_replace(());
+                waiting.await
+            }
+        };
         let generation = *lock;
         let mut guard = Some(lock);
         let warm = SHARED
@@ -265,59 +280,77 @@ pub(super) async fn request(
             })
             .map(|s| s.link.clone());
         let reused = warm.is_some();
-        let link = match warm {
-            Some(link) => {
-                guard.take();
-                link
-            }
-            None => {
-                // An old read may outlive a disconnect or a change of target.
-                // It must never reinstall the previous route.
-                if let Some((previous, _)) = retry {
-                    ensure!(previous == generation, "OFFLINE");
+        // A yielded poll may only join the exact link established by the
+        // waiting caller. Never let it redial or replace a different route.
+        ensure!(!yielded || reused, "OFFLINE");
+        let exchange = async {
+            let link = match warm {
+                Some(link) => {
+                    guard.take();
+                    link
                 }
-                let link = match &pair {
-                    Some(pair) if matches!(retry, Some((_, Path::Direct))) => {
-                        pair.forwarded().await?
+                None => {
+                    // An old read may outlive a disconnect or a change of target.
+                    // It must never reinstall the previous route.
+                    if let Some((previous, _)) = retry {
+                        ensure!(previous == generation, "OFFLINE");
                     }
-                    Some(pair) if auto => pair.automatic().await?,
-                    Some(pair) => pair.direct().await.context("DIRECT_FAILED")?,
-                    None if target["v"] == 3 => {
-                        let relay: bridge_relay_client::Profile =
-                            serde_json::from_value(target["service"].clone())
-                                .context("BAD_TICKET")?;
-                        let ep = relay.endpoint(key.clone(), vec![]).await?;
-                        let conn = timeout(Duration::from_secs(12), ep.connect(addr.clone(), ALPN))
-                            .await??;
-                        Link {
-                            conn,
-                            _endpoint: ep,
-                            path: Path::Direct,
-                            probe: Default::default(),
+                    let link = match &pair {
+                        Some(pair) if matches!(retry, Some((_, Path::Direct))) => {
+                            pair.forwarded().await?
                         }
-                    }
-                    None => {
-                        let ep = endpoint(key.clone(), target["relay"] == true).await?;
-                        let conn = timeout(Duration::from_secs(12), ep.connect(addr.clone(), ALPN))
-                            .await??;
-                        Link {
-                            conn,
-                            _endpoint: ep,
-                            path: Path::Legacy,
-                            probe: Default::default(),
+                        Some(pair) if auto => pair.automatic().await?,
+                        Some(pair) => pair.direct().await.context("DIRECT_FAILED")?,
+                        None if target["v"] == 3 => {
+                            let relay: bridge_relay_client::Profile =
+                                serde_json::from_value(target["service"].clone())
+                                    .context("BAD_TICKET")?;
+                            let ep = relay.endpoint(key.clone(), vec![]).await?;
+                            let conn =
+                                timeout(Duration::from_secs(12), ep.connect(addr.clone(), ALPN))
+                                    .await??;
+                            Link {
+                                conn,
+                                _endpoint: ep,
+                                path: Path::Direct,
+                                probe: Default::default(),
+                            }
                         }
-                    }
-                };
-                Arc::new(link)
-            }
+                        None => {
+                            let ep = endpoint(key.clone(), target["relay"] == true).await?;
+                            let conn =
+                                timeout(Duration::from_secs(12), ep.connect(addr.clone(), ALPN))
+                                    .await??;
+                            Link {
+                                conn,
+                                _endpoint: ep,
+                                path: Path::Legacy,
+                                probe: Default::default(),
+                            }
+                        }
+                    };
+                    Arc::new(link)
+                }
+            };
+            let response = if quick && auto {
+                timeout(Duration::from_secs(6), link.exchange(bytes))
+                    .await
+                    .context("OFFLINE")
+                    .and_then(|r| r)
+            } else {
+                link.exchange(bytes).await
+            };
+            Ok::<_, anyhow::Error>((link, response))
         };
-        let response = if quick && auto {
-            timeout(Duration::from_secs(6), link.exchange(bytes))
-                .await
-                .context("OFFLINE")
-                .and_then(|r| r)
-        } else {
-            link.exchange(bytes).await
+        // Do not let a stale PC's dial or the first twelve-second approval
+        // poll hold up pairing, foreground refreshes or a user command.
+        let (link, response) = tokio::select! {
+            biased;
+            _ = foreground.changed(), if alerts && !reused => {
+                yielded = true;
+                continue;
+            }
+            result = exchange => result?,
         };
         let mut result = match response {
             Ok(result) => result,

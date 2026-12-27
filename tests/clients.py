@@ -3,6 +3,7 @@ import asyncio
 import ctypes
 import json
 import os
+import socket
 import tempfile
 import runpy
 from pathlib import Path
@@ -51,6 +52,35 @@ def decode(q):
         if b == "1":
             img.putpixel((4+i%n, 4+i//n), 0)
     return json.loads(zxingcpp.read_barcode(img.resize((500,500),Image.Resampling.NEAREST)).text)
+
+
+async def background_dial(phone):
+    async def invoke(target, op, **fields):
+        req = dict(action="rpc", target=target, body=dict(op=op, **fields))
+        return await asyncio.to_thread(phone.native, req)
+
+    cursor = (await phone.call("alerts"))["cursor"]
+    await asyncio.to_thread(phone.native, dict(action="disconnect"))
+    poll = asyncio.create_task(invoke(phone.target, "alerts", since=cursor))
+    await asyncio.sleep(.2)
+    assert (await invoke(phone.target, "list"))["ok"] and not poll.done()
+    # The same host may resume waiting on the foreground link.
+    assert (await poll)["data"]["cursor"] == cursor
+    assert (await invoke(phone.target, "list"))["reused"]
+
+    # A stalled poll for another PC must not serialize foreground actions,
+    # nor may it dial again and take the active route back.
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sink:
+        sink.bind(("127.0.0.1", 0))
+        sink.settimeout(10)
+        previous = dict(v=2, relay=False, to=dict(id=Phone().native(dict(action="identity"))["data"], addrs=[]),
+                        rendezvous="127.0.0.1:" + str(sink.getsockname()[1]))
+        old = asyncio.create_task(invoke(previous, "alerts"))
+        probe, _ = await asyncio.to_thread(sink.recvfrom, 64)
+        assert probe.startswith(b"ABQ2")
+        assert (await invoke(phone.target, "list"))["reused"]
+        assert (await old)["error"] == "OFFLINE"
+        assert (await invoke(phone.target, "list"))["reused"]
 
 
 async def protocol(b, link):
@@ -146,6 +176,7 @@ async def protocol(b, link):
         await local("pair_confirm", error="CLAIMED", **args)
         assert (await phone.call("pair_poll", token=token))["approved"]
         assert (await local("devices"))[0]["session"] == key
+        await phone.call("alerts", error="DENIED")
         row, = await phone.call("list")
         assert row["session"] == key and "send" in row["actions"]
         assert row["managed"] and "close" not in row["actions"]
@@ -171,6 +202,9 @@ async def protocol(b, link):
         await wait
         assert not await local("devices")
         await phone.call("history",session=key,error="DENIED")
+        await b.call("grant", peer, key, "--write", "--decide")
+        await background_dial(phone)
+        await b.call("revoke", peer)
         await b.call("close",key)
         await b.call("close",other)
         print("PASS UI01 PAIR05 PAIR06 PAIR07 LIVE01 LIVE02 NET03")
