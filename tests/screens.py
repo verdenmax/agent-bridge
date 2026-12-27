@@ -440,9 +440,31 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#text")).to_have_value("继续原会话 @worker.md ")
         await pc.locator("#text").fill("继续原会话")
         await pc.get_by_text("test_runner",exact=True).click()
+        # A menu item is detached before copying. Its failure belongs to the
+        # originating child, even when another reader has since opened.
+        await pc.evaluate("""()=>{
+          Object.defineProperty(navigator,"clipboard",{value:null,configurable:true});
+          document.execCommand=()=>false;
+        }""")
+        await reader.locator(".messageMore").first.click()
+        await pc.locator("#choicePanel").get_by_text("复制",exact=True).click()
+        await expect(reader.locator("#agentError")).to_contain_text("剪贴板")
+        await expect(pc.locator("#banner")).to_be_empty()
+        await pc.evaluate("""()=>{
+          Object.defineProperty(navigator,"clipboard",{configurable:true,value:{
+            writeText:()=>new Promise((ok,no)=>window.rejectCopy=no)
+          }});
+        }""")
+        await reader.locator(".copyAnswer").first.click()
         await pc.locator("#agentClose").click()
         await expect(reader).to_be_hidden()
         await pc.get_by_text("test_runner",exact=True).click()
+        await pc.evaluate("""()=>{
+          delete navigator.clipboard;delete document.execCommand;
+          window.rejectCopy();delete window.rejectCopy;
+        }""")
+        await expect(reader.locator("#agentError")).to_be_empty()
+        await expect(pc.locator("#banner")).to_be_empty()
         await pc.set_viewport_size({"width":960,"height":540})
         await pc.keyboard.press("Escape")
         await expect(reader).to_be_hidden()

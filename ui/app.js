@@ -181,19 +181,25 @@ async function rpc(op,{session,...args}={}){
 function badge(engine){
   const n=el("i",null,"badge "+engine);n.append(icon(engine));return n;
 }
-function button(label,cls,fn,{keepFocus=false}={}){
+function button(label,cls,fn,{keepFocus=false,anchor}={}){
   const b=el("button",label,cls);
   b.onclick=async()=>{
     if(b.getAttribute("aria-disabled")==="true")return;
-    const owner=cycle,dialog=b.closest("#modal");
+    // A menu item disappears at activation. Route its result to the originating view.
+    const owner=cycle,source=anchor||b,dialog=source.closest("#modal,#agentDialog");
+    const child=dialog===$("agentDialog"),message=source.closest(".messageFooter,.snippet");
+    if(child)$("agentError").textContent="";
     try{
       const result=fn();
       if(!result?.then)return;
       if(keepFocus)b.setAttribute("aria-disabled","true");else b.disabled=true;
       try{await result;}finally{if(keepFocus)b.removeAttribute("aria-disabled");else b.disabled=false;}
     }catch(e){
-      if(owner!==cycle||dialog&&!inDialog(b)||e.message==="STALE_BINDING"&&!b.isConnected)return;
-      if($("modal").open)$("dialogError").textContent=failure(e);else banner(failure(e));
+      if(owner!==cycle||dialog&&(!source.isConnected||!dialog.open)||e.message==="STALE_BINDING"&&!source.isConnected)return;
+      if(child)$("agentError").textContent=failure(e);
+      else if(message&&!dialog){
+        if(source.isConnected)banner(failure(e));
+      }else if($("modal").open)$("dialogError").textContent=failure(e);else banner(failure(e));
     }
   };
   return b;

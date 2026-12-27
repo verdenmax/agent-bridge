@@ -211,7 +211,7 @@ const pickers=(()=>{
         const node=button("","actionRow",async()=>{
           if(!check())return;
           close();await run();
-        });
+        },{anchor:trigger});
         node.append(icon(symbol),el("span",label));
         if(key==="›")node.append(icon("chevron"));
         else if(key){node.dataset.key=key;node.append(el("kbd",key));}

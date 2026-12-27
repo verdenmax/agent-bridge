@@ -15,7 +15,7 @@ const messageActions=(()=>{
       if(!live(more))return;
       const playing=reading?.source===more;
       pickers.actions(more,[[
-        ["copy",truncated?"复制可见部分":"复制",async()=>{await copyText(text,footer);flash("已复制");}],
+        ["copy",truncated?"复制可见部分":"复制",async()=>{await copyText(text,footer);if(live(more)&&!$("modal").open)flash("已复制");}],
         ["select","选择文本",()=>edit(text)],
         [playing?"stop":"speaker",playing?"停止朗读":"朗读",()=>playing?stop():speak(more,text)],
         ["share","分享",()=>share(text,truncated),"›"]
@@ -50,7 +50,7 @@ const messageActions=(()=>{
     const all=button("全选","quiet",()=>{field.focus();field.select();sync();});
     const copy=button("","primary",async()=>{
       const value=field.value.slice(field.selectionStart,field.selectionEnd)||field.value;
-      await copyText(value,$("dialogBody"));
+      await copyText(value,bar);
       if(inDialog(field)){dismiss();flash("已复制");}
     });
     const sync=()=>{
@@ -125,7 +125,7 @@ const messageActions=(()=>{
           if(mobile)await checked({action:"shareMessage",format,text});
           else if(format==="text"){
             if(navigator.share)await navigator.share({text});
-            else{await copyText(text,choices);flash("已复制");}
+            else{await copyText(text,choices);if(inDialog(choices))flash("已复制");}
           }else if(format==="image")await saveImage(text,choices);
           else printMessage(text);
           if(inDialog(choices))dismiss();

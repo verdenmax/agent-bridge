@@ -95,6 +95,7 @@ function closeChild(){
   messageActions.stop();
   const dialog=$("agentDialog");
   dialog.close();
+  $("agentError").textContent="";
   $("agentMessages").onscroll=null;
   $("agentMessages").replaceChildren();
   // The list may have been refreshed or resized while the child was open.
