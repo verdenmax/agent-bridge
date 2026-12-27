@@ -410,7 +410,9 @@ const filePreview=(()=>{
           if(!navigator.clipboard?.write||!window.ClipboardItem)throw Error("COPY_FAILED");
           const data=image();
           data.catch(()=>{}); // A denied write may never consume the conversion promise.
-          await navigator.clipboard.write([new ClipboardItem({"image/png":data})]);
+          // WebKit can turn the conversion error into a generic permission failure.
+          const write=navigator.clipboard.write([new ClipboardItem({"image/png":data})]);
+          await Promise.all([data,write]);
         }
         if(!valid())throw Error("CANCELLED");
         copyButton.replaceChildren(icon("check"));
