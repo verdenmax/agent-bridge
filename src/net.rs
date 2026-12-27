@@ -155,8 +155,7 @@ pub async fn listen(endpoint: Endpoint, host: Arc<Host>, pairing: Pairing, route
                             Some("pair_claim" | "pair_poll" | "pair_withdraw")
                         ) {
                             pairing.claim(&peer, &value).await
-                        } else {
-                            let op = decode(value)?;
+                        } else if let Ok(op) = decode(value) {
                             let catalog = matches!(op, Op::Catalog { .. });
                             let mut result = host.handle(&peer, op).await;
                             if catalog && let Ok(view) = &mut result {
@@ -171,6 +170,9 @@ pub async fn listen(endpoint: Endpoint, host: Arc<Host>, pairing: Pairing, route
                                 }
                             }
                             result
+                        } else {
+                            // A complete request with incompatible fields is not a broken link.
+                            Err(anyhow::anyhow!("BAD_FIELD"))
                         };
                         send.write_all(&reply(result, false)?).await?;
                         send.finish()?;
