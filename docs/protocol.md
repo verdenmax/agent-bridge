@@ -75,7 +75,7 @@ Windows 允许新建任务的完整 catalog 增加 installations，复用 engine
 
 ## 置顶
 
-当 `list` 或 `library` 的行声明 `can_pin` 时，调用 `{"op":"pin","session":"log-…","pinned":true}`。取消时显式设为 false。操作返回最终 `pinned` 值。会话引用由主机解析，不能提交路径或把 thread_ref 当作授权目标。读写均限定在可见范围内。置顶修改主机偏好，不调用模型。
+当 `list` 或 `library` 的行声明 `can_pin` 时，调用 `{"op":"pin","session":"log-…","pinned":true}`。取消时显式设为 false。操作返回最终 `pinned` 值。会话引用由主机解析，不能提交路径或把 thread_ref 当作授权目标。整机视图在工作目录改变后仍按同一线程置顶，单项目视图仅能读写本项目标记。置顶修改主机偏好，不调用模型。
 
 ## 按需接续
 

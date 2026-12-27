@@ -54,8 +54,8 @@ impl Entry {
         })
     }
 
-    fn pin_key(&self) -> String {
-        pin_key(&self.project, &binding("ref", self.engine, &self.native))
+    fn pin(&self) -> PinIdentity {
+        PinIdentity::new(&self.project, &binding("ref", self.engine, &self.native))
     }
     fn desktop_running(&self) -> bool {
         self.desktop_started && recent(self.stamp)
@@ -464,7 +464,7 @@ impl Library {
         if matches.next().is_some() {
             return None;
         }
-        Some(entry.describe(cfg, true, true, pins.contains(&entry.pin_key())))
+        Some(entry.describe(cfg, true, true, entry.pin().matches(pins)))
     }
     /// Re-read the indexed metadata before creating a writable binding. Never accept a client path.
     pub async fn conversation(&self, cfg: &Config, key: &str, owner: bool) -> Result<Conversation> {
@@ -602,7 +602,12 @@ impl Library {
         })
         .await?)
     }
-    pub async fn pin_identity(&self, cfg: &Config, key: &str, machine: bool) -> Result<String> {
+    pub async fn pin_identity(
+        &self,
+        cfg: &Config,
+        key: &str,
+        machine: bool,
+    ) -> Result<PinIdentity> {
         let entries = self.entries(cfg, false).await?;
         let row = entries
             .values()
@@ -613,7 +618,7 @@ impl Library {
         tokio::task::spawn_blocking(move || {
             let fresh = verify_identity(&row)?;
             ensure!(!fresh.subagent, "READ_ONLY");
-            Ok(fresh.pin_key())
+            Ok(fresh.pin())
         })
         .await?
     }
@@ -693,9 +698,8 @@ impl Library {
                         .then_with(|| b.stamp.cmp(&a.stamp))
                         .then_with(|| a.key.cmp(&b.key))
                 });
-                let pinned = |e: &Entry| {
-                    !pins.identities.is_empty() && pins.identities.contains(&e.pin_key())
-                };
+                let pinned =
+                    |e: &Entry| !pins.identities.is_empty() && e.pin().matches(&pins.identities);
                 // Stable partition across the whole result, before pagination.
                 if !pins.identities.is_empty() {
                     selected.sort_by_cached_key(|e| !pinned(e));
@@ -774,7 +778,7 @@ impl Library {
                     // Authorize the live source before returning any bytes. A cached key
                     // cannot authorize a replacement even if it reused the same inode.
                     let fresh = verify_identity(&entry)?;
-                    page["_media_scope"] = json!(fresh.pin_key());
+                    page["_media_scope"] = json!(fresh.pin().scoped);
                     page["desktop_running"] = json!(fresh.desktop_running());
                     if entry.engine == "codex" {
                         page["writer_busy"] = json!(writer_busy);

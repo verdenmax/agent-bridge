@@ -374,9 +374,17 @@ async fn interrupt_migration_and_revocation() {
     let path = dir.path().join("old.db");
     rusqlite::Connection::open(&path).unwrap().execute_batch(
         "CREATE TABLE grants(peer TEXT PRIMARY KEY, session TEXT, writable INTEGER, until_ts INTEGER, rev TEXT);
-        INSERT INTO grants VALUES('p','s',1,9999999999,'old');"
+        INSERT INTO grants VALUES('p','s',1,9999999999,'old');
+        CREATE TABLE pins(identity TEXT PRIMARY KEY);
+        INSERT INTO pins VALUES('legacy-project-key');"
     ).unwrap();
     let db = Store::open(&path).unwrap();
+    assert!(
+        db.pins(&Access::local())
+            .await
+            .unwrap()
+            .contains("legacy-project-key")
+    );
     let op = Op::Interrupt {
         session: "s".into(),
         turn: "turn-1".into(),

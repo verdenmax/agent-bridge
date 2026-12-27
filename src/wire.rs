@@ -593,6 +593,23 @@ pub(crate) fn identifier(s: &str) -> bool {
 pub fn digest(data: impl AsRef<[u8]>) -> String {
     format!("{:x}", Sha256::digest(data.as_ref()))
 }
+// Project identity remains authoritative for scoped grants and media metadata.
+// Whole-machine readers can additionally match the engine's directory-independent reference.
+pub struct PinIdentity {
+    pub scoped: String,
+    pub reference: String,
+}
+impl PinIdentity {
+    pub fn new(project: &str, reference: &str) -> Self {
+        Self {
+            scoped: pin_key(project, reference),
+            reference: reference.into(),
+        }
+    }
+    pub fn matches(&self, keys: &std::collections::HashSet<String>) -> bool {
+        keys.contains(&self.scoped) || keys.contains(&self.reference)
+    }
+}
 pub fn pin_key(project: &str, reference: &str) -> String {
     binding("pin", project, reference)
 }

@@ -156,9 +156,13 @@ impl Store {
                 )?;
             }
         }
-        db.execute_batch("CREATE TABLE IF NOT EXISTS pins(identity TEXT PRIMARY KEY);
+        db.execute_batch("CREATE TABLE IF NOT EXISTS pins(identity TEXT PRIMARY KEY, thread_ref TEXT);
             CREATE TABLE IF NOT EXISTS media_names(scope TEXT,signature TEXT,names TEXT NOT NULL,PRIMARY KEY(scope,signature));
             CREATE TABLE IF NOT EXISTS preferences(project TEXT PRIMARY KEY, settings TEXT NOT NULL);")?;
+        // Existing project-only pins remain readable without guessing their threads.
+        if !db.column_exists(None, "pins", "thread_ref")? {
+            db.execute("ALTER TABLE pins ADD COLUMN thread_ref TEXT", [])?;
+        }
         Ok(Self(Arc::new(Mutex::new(db)), "test".into()))
     }
     // Native inputs have bytes but lose filenames. Names are presentation metadata,
@@ -212,24 +216,35 @@ impl Store {
         }
         Ok(())
     }
-    pub async fn pins(&self) -> Result<std::collections::HashSet<String>> {
-        self.db(|db| {
-            let mut query = db.prepare("SELECT identity FROM pins")?;
+    pub async fn pins(&self, a: &Access) -> Result<std::collections::HashSet<String>> {
+        let machine = a.machine();
+        self.db(move |db| {
+            let mut query = db.prepare(
+                "SELECT identity FROM pins
+                UNION ALL SELECT thread_ref FROM pins WHERE ? AND thread_ref IS NOT NULL",
+            )?;
             Ok(query
-                .query_map([], |r| r.get(0))?
+                .query_map([machine], |r| r.get(0))?
                 .collect::<rusqlite::Result<_>>()?)
         })
         .await
     }
-    pub async fn pin(&self, a: &Access, key: String, pinned: bool) -> Result<Value> {
+    pub async fn pin(&self, a: &Access, key: PinIdentity, pinned: bool) -> Result<Value> {
         let a = a.clone();
         self.db(move |db| {
             let tx = db.transaction()?;
             Self::check_workspace_write(&tx, &a)?;
             if pinned {
-                tx.execute("INSERT OR IGNORE INTO pins(identity) VALUES(?)", [key])?;
+                tx.execute(
+                    "INSERT INTO pins(identity,thread_ref) VALUES(?,?)
+                     ON CONFLICT(identity) DO UPDATE SET thread_ref=excluded.thread_ref",
+                    params![key.scoped, key.reference],
+                )?;
             } else {
-                tx.execute("DELETE FROM pins WHERE identity=?", [key])?;
+                tx.execute(
+                    "DELETE FROM pins WHERE identity=? OR (? AND thread_ref=?)",
+                    params![key.scoped, a.machine(), key.reference],
+                )?;
             }
             tx.commit()?;
             Ok(json!({"pinned":pinned}))

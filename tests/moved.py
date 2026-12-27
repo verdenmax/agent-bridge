@@ -32,10 +32,12 @@ async def moved_claude(env, root):
             return await b.call(*args,state=phone,to=address,**kwargs)
         prior, = await b.call("list")
         log, = (await b.call("library"))["items"]
+        await b.call("pin",prior["session"],"--pinned","true")
         await b.call("grant",peer,prior["session"],"--write")
         register(new)
         current, = await b.call("list")
         assert current["thread_ref"] == prior["thread_ref"] == log["thread_ref"]
+        assert current["pinned"] and (await b.call("library"))["items"][0]["pinned"]
         assert current["session"] != prior["session"] and Path(current["project"]) == new
         assert not await remote("list")
         await b.call("history",prior["session"],error="STALE_BINDING")
@@ -44,9 +46,14 @@ async def moved_claude(env, root):
         denied = await remote("create","--resume",log["session"],"--id","denied")
         assert denied["detail"] == "DENIED",denied
         await b.call("grant",peer,"--project",str(new),"--write")
-        assert len(await remote("list")) == 1 and not (await remote("library"))["items"]
+        scoped, = await remote("list")
+        assert not scoped["pinned"] and not (await remote("library"))["items"]
+        await remote("pin",current["session"],"--pinned","false")
+        assert (await b.call("list"))[0]["pinned"]
         await remote("history",current["session"],error="STALE_BINDING")
         await b.call("grant",peer,"--machine","--write")
+        await remote("pin",current["session"],"--pinned","false")
+        assert not (await b.call("library"))["items"][0]["pinned"]
         attached = await remote("create","--resume",log["session"],"--id","join")
         assert attached["session"] == current["session"] and "send_peer" not in attached["actions"]
         assert "original prompt" in str(await remote("history",attached["session"]))

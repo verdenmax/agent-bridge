@@ -548,7 +548,7 @@ impl Host {
                         .find(|r| r.session == *session)
                         .context("STALE_BINDING")?;
                     let project = self.config_for(session).project;
-                    pin_key(
+                    PinIdentity::new(
                         project.to_str().context("PROJECT_UNAVAILABLE")?,
                         row.thread_ref.as_deref().context("NO_HISTORY")?,
                     )
@@ -557,7 +557,7 @@ impl Host {
             }
             Op::List => {
                 let pins = if a.workspace {
-                    self.db.pins().await?
+                    self.db.pins(&a).await?
                 } else {
                     Default::default()
                 };
@@ -567,7 +567,7 @@ impl Host {
                     if let (Some(project), Some(reference)) =
                         (row["project"].as_str(), row["thread_ref"].as_str())
                     {
-                        let pinned = pins.contains(&pin_key(project, reference));
+                        let pinned = PinIdentity::new(project, reference).matches(&pins);
                         row["pinned"] = json!(pinned);
                     }
                     if a.decide {
@@ -698,7 +698,7 @@ impl Host {
                         a.project(),
                         a.machine(),
                         Pins {
-                            identities: self.db.pins().await?,
+                            identities: self.db.pins(&a).await?,
                             writable: a.write,
                         },
                     )
@@ -1037,7 +1037,7 @@ impl Host {
                         &self.cfg,
                         &cfg.project,
                         &reference,
-                        &self.db.pins().await.unwrap_or_default(),
+                        &self.db.pins(a).await.unwrap_or_default(),
                     )
                     .await
             {

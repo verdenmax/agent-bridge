@@ -491,12 +491,14 @@ async def codex_receipts(b, _link):
         # The same loaded thread changes cwd without changing its log or server.
         stop="never"
         old,=(await b.call("library"))["items"]
+        await b.call("pin",old["session"],"--pinned","true")
         assert (await b.call("control",key,"observe","--id","before-move"))["state"]=="accepted"
         other=b.project/"moved"
         other.mkdir()
         thread.update(cwd=str(other),name="Current title")
         live,=await b.call("list")
         assert old["thread_ref"]==live["thread_ref"]==row["thread_ref"]
+        assert live["pinned"]
         assert live["project"]==str(other) and live["session"]!=key
         assert (await b.call("send",key,"stale","--id","old-route"))["detail"]=="STALE_BINDING"
         assert (await b.call("control",key,"observe","--id","old-feed"))["detail"]=="STALE_BINDING"
@@ -514,6 +516,9 @@ async def codex_receipts(b, _link):
         assert not (await phone.call("library"))["items"]
         await phone.call("transcript",session=old["session"],error="DENIED")
         await b.call("grant",peer,"--machine","--write")
+        assert (await phone.call("list"))[0]["pinned"]
+        await phone.call("pin",session=live["session"],pinned=False)
+        assert not (await b.call("library"))["items"][0]["pinned"]
         link=await phone.call("create",resume=old["session"],id="moved")
         assert link["session"]==live["session"] and link["project"]==str(other),link
         assert "send" in link["actions"] and len(writes)==2
