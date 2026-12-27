@@ -164,14 +164,14 @@ impl Uploads {
                 }
                 let mime = image(&data).unwrap_or("text/plain");
                 let file = intern(&name, mime, data);
-                ids.push(file["id"].as_str().unwrap().to_string());
+                ids.push(label_id(&file).unwrap());
                 parts.push(PreparedPart {
                     input: Arc::new(part),
                     file,
                 });
             }
             let text = prepared.message().unwrap().1;
-            let signature = signature(ids, text);
+            let signature = signature(&ids, text);
             Ok((prepared, Labels { signature, names }))
         })
         .await?
@@ -455,35 +455,95 @@ pub(super) fn title(content: &Value) -> Option<String> {
     }
     fallback.map(str::to_owned)
 }
+#[derive(Clone)]
 pub struct Labels {
     pub signature: String,
     pub names: Vec<String>,
 }
-fn signature(ids: Vec<String>, text: &str) -> String {
+// Text blocks retain their original filenames. Include that evidence when
+// indexing labels so equal bytes under two different names cannot collide.
+// Image blocks have no filename. Ambiguous images must keep a generic label.
+fn label_id(file: &Value) -> Option<String> {
+    let id = file["id"].as_str()?;
+    if file["mime"] == "text/plain" {
+        Some(format!("{id}/{}", file["name"].as_str()?))
+    } else {
+        Some(id.to_owned())
+    }
+}
+fn signature(ids: &[String], text: &str) -> String {
+    // Op::input omits a whitespace-only caption.
+    let text = if text.trim().is_empty() { "" } else { text };
     digest(serde_json::to_vec(&(ids, clean(text))).unwrap())
 }
-pub fn message_key(event: &Value) -> Option<String> {
+
+// A final text block that begins with "附件 " can instead be the caption.
+// The matching key tells us how many blocks were actually uploaded.
+pub type MediaKeys = Vec<(usize, String)>;
+pub type MediaMatch = Option<(usize, Vec<String>)>;
+
+pub fn message_keys(event: &Value) -> Option<MediaKeys> {
     if event["role"] != "user" {
         return None;
     }
-    let ids = event["attachments"]
-        .as_array()?
-        .iter()
-        .map(|f| f["id"].as_str().map(str::to_owned))
-        .collect::<Option<Vec<_>>>()?;
-    Some(signature(
-        ids,
-        if event["_ambiguous"] == true {
-            ""
+    let files = event["attachments"].as_array()?;
+    let text = event["text"].as_str()?;
+    let caption = event["_ambiguous"] == true;
+    let mut keys = vec![];
+    let mut add = |ids: Vec<String>| {
+        let n = ids.len();
+        keys.push((n, signature(&ids, if caption { "" } else { text })));
+        if caption && n > 1 {
+            keys.push((n - 1, signature(&ids[..n - 1], text)));
+        }
+    };
+    add(files.iter().map(label_id).collect::<Option<Vec<_>>>()?);
+    // Pre-upgrade records used only byte digests, even for text attachments.
+    if files.iter().any(|f| f["mime"] == "text/plain") {
+        add(files
+            .iter()
+            .map(|f| f["id"].as_str().unwrap().to_owned())
+            .collect());
+    }
+    Some(keys)
+}
+
+pub fn label_message(event: &mut Value, matched: MediaMatch) {
+    let ambiguous = event
+        .as_object_mut()
+        .unwrap()
+        .remove("_ambiguous")
+        .is_some();
+    let files = event["attachments"].as_array_mut().unwrap();
+    // A legacy byte-only hit must not rename a different, explicitly named text block.
+    let (count, names) = matched
+        .filter(|(_, names)| {
+            files
+                .iter()
+                .zip(names)
+                .all(|(file, name)| file["mime"] != "text/plain" || file["name"] == *name)
+        })
+        .unwrap_or_default();
+    for (file, name) in files.iter_mut().zip(names) {
+        file["name"] = json!(name);
+    }
+    if ambiguous {
+        if count == files.len() {
+            event["text"] = json!("");
+            event["truncated"] = json!(false);
         } else {
-            event["text"].as_str()?
-        },
-    ))
+            files.pop();
+            if files.is_empty() {
+                event.as_object_mut().unwrap().remove("attachments");
+            }
+        }
+    }
 }
 // This path runs under the session writer lock. No image decoding, hashing
 // or copying of payloads here, and no guessing where user prose starts.
 pub(super) fn outgoing(op: &Op) -> Value {
-    let mut e = text_event("user", op.message().map_or("", |m| m.1));
+    let text = op.message().map_or("", |m| m.1);
+    let mut e = text_event("user", if text.trim().is_empty() { "" } else { text });
     if !op.parts().is_empty() {
         e["attachments"] = Value::Array(op.parts().iter().map(|p| p.file.clone()).collect());
     }
@@ -493,7 +553,8 @@ pub(super) fn outgoing(op: &Op) -> Value {
 pub(super) fn user_message(blocks: &[Value]) -> Value {
     let mut text = Vec::new();
     let mut attachments = Vec::new();
-    for b in blocks {
+    let mut caption = None;
+    for (index, b) in blocks.iter().enumerate() {
         match b["type"].as_str() {
             Some("image" | "input_image" | "localImage") => {
                 let data = b["url"]
@@ -527,6 +588,12 @@ pub(super) fn user_message(blocks: &[Value]) -> Value {
                         && !body.is_empty()
                         && body.len() <= 256 * 1024
                     {
+                        if index + 1 == blocks.len()
+                            && text.is_empty()
+                            && attachments.iter().all(|file| file["id"].is_string())
+                        {
+                            caption = Some(s);
+                        }
                         attachments.push(intern(
                             name,
                             "text/plain",
@@ -541,10 +608,9 @@ pub(super) fn user_message(blocks: &[Value]) -> Value {
     }
     let mut event = text_event("user", &text.join("\n"));
     if !attachments.is_empty() {
-        // A single ordinary typed message can look exactly like the legacy
-        // attachment prefix. Preserve its text unless the upload ledger agrees.
-        if blocks.len() == 1 && attachments[0]["mime"] == "text/plain" {
-            event = text_event("user", blocks[0]["text"].as_str().unwrap_or_default());
+        // Preserve a possible caption unless the upload ledger confirms it.
+        if let Some(s) = caption {
+            event = text_event("user", s);
             event["_ambiguous"] = json!(true);
         }
         event["attachments"] = json!(attachments);

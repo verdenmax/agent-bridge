@@ -144,6 +144,7 @@ pub struct Task {
     live: live::Feed,
     decisions: Decisions,
     state: Arc<Mutex<State>>,
+    thread_ready: Arc<Notify>,
     // A resumed file is part of the binding for every launch, including controls.
     origin: Option<Arc<library::Origin>>,
     fork: Option<Arc<library::Origin>>,
@@ -254,6 +255,7 @@ impl Task {
             decisions,
             origin: None,
             fork: fork.map(Arc::new),
+            thread_ready: Arc::default(),
             state: Arc::new(Mutex::new(State {
                 settings,
                 turn_commands: None,
@@ -291,6 +293,20 @@ impl Task {
         task.origin = Some(Arc::new(prior.origin));
         Ok(task)
     }
+    // Claude publishes its UUID asynchronously, after accepting the first
+    // input. Do not guess an identity or delay acknowledgement of the turn.
+    pub async fn first_thread_ref(&self) -> Option<String> {
+        let ready = self.thread_ready.notified();
+        let pending = {
+            let s = self.state.lock().await;
+            s.active.is_some() && s.native.is_none()
+        };
+        if pending {
+            ready.await;
+        }
+        self.info().await.thread_ref
+    }
+
     async fn info(&self) -> Info {
         let s = self.state.lock().await;
         let (state, mut actions) = if s.active.is_some() {
@@ -768,6 +784,7 @@ impl Task {
                     let mut s = task.state.lock().await;
                     s.turn_commands = None;
                     s.active = None;
+                    task.thread_ready.notify_waiters();
                     s.stop = None;
                     s.stopped = Some(outcome.into());
                     if !s.streaming.is_empty() {
@@ -909,7 +926,10 @@ impl Task {
                                 s.native.as_deref().is_none_or(|prev| prev == id),
                                 "STALE_BINDING"
                             );
-                            s.native = Some(id.to_owned());
+                            if s.native.is_none() {
+                                s.native = Some(id.to_owned());
+                                self.thread_ready.notify_waiters();
+                            }
                         }
                         if v["type"] == "result" {
                             s.usage = v["usage"].clone();

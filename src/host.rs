@@ -453,12 +453,42 @@ impl Host {
         }
         scopes
     }
+    async fn remember_media(&self, session: &str, labels: files::Labels) {
+        let scopes = self.media_scopes(session).await;
+        if scopes.len() == 1
+            && let Some(Managed::Cli(task)) = self.managed.lock().await.get(session).cloned()
+        {
+            // The first managed Claude turn may not have its native UUID yet.
+            // Keep the live scope now and add the archive scope once verified.
+            let db = self.db.clone();
+            let labels = labels.clone();
+            let cfg = self.config_for(session);
+            tokio::spawn(async move {
+                if let Some(project) = cfg.project.to_str()
+                    && let Some(reference) = task.first_thread_ref().await
+                {
+                    let _ = db
+                        .remember_names(vec![pin_key(project, &reference)], labels)
+                        .await;
+                }
+            });
+        }
+        // A label cache failure must never turn a native acknowledgement into a retry.
+        let _ = self.db.remember_names(scopes, labels).await;
+    }
+
     async fn label_media(&self, session: &str, page: &mut Value) -> Result<()> {
         let identity = page.as_object_mut().and_then(|v| v.remove("_media_scope"));
         let Some(events) = page.get_mut("events").and_then(Value::as_array_mut) else {
             return Ok(());
         };
-        let keys: Vec<_> = events.iter().filter_map(files::message_key).collect();
+        let (messages, keys): (Vec<_>, Vec<_>) = events
+            .iter_mut()
+            .filter_map(|event| {
+                let keys = files::message_keys(event)?;
+                Some((event, keys))
+            })
+            .unzip();
         if keys.is_empty() {
             return Ok(());
         }
@@ -468,32 +498,8 @@ impl Host {
             self.media_scopes(session).await
         };
         let labels = self.db.media_names(scopes, keys).await?;
-        for (event, names) in events
-            .iter_mut()
-            .filter(|e| files::message_key(e).is_some())
-            .zip(labels)
-        {
-            if event
-                .as_object_mut()
-                .unwrap()
-                .remove("_ambiguous")
-                .is_some()
-            {
-                if names.is_empty() {
-                    event.as_object_mut().unwrap().remove("attachments");
-                    continue;
-                }
-                event["text"] = json!("");
-                event["truncated"] = json!(false);
-            }
-            for (file, name) in event["attachments"]
-                .as_array_mut()
-                .unwrap()
-                .iter_mut()
-                .zip(names)
-            {
-                file["name"] = json!(name);
-            }
+        for (event, names) in messages.into_iter().zip(labels) {
+            files::label_message(event, names);
         }
         Ok(())
     }
@@ -1094,9 +1100,7 @@ impl Host {
                     let (prepared, labels) = self.uploads.prepare(a, op).await?;
                     let result = self.dispatch(a, &prepared, &marker).await?;
                     if matches!(result["state"].as_str(), Some("accepted" | "submitted")) {
-                        let scopes = self.media_scopes(op.target().unwrap()).await;
-                        // A label cache failure must never turn a native acknowledgement into a retry.
-                        let _ = self.db.remember_names(scopes, labels).await;
+                        self.remember_media(op.target().unwrap(), labels).await;
                     }
                     return Ok(result);
                 }
