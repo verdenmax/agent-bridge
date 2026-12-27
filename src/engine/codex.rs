@@ -689,6 +689,11 @@ impl Recent {
             event["position"] = json!(pos);
             if let Some(id) = turn.as_str() {
                 event["turn"] = json!(clean(id));
+                if event["kind"] == "tool"
+                    && let Some(raw) = event["id"].as_str().filter(|s| !s.is_empty())
+                {
+                    event["id"] = json!(binding("tool", id, raw));
+                }
             }
             let time = if event["role"] == "assistant" && end.is_number() {
                 end

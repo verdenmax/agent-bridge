@@ -469,8 +469,10 @@ async def codex_receipts(b, _link):
                     item=dict(type="agentMessage",id=str(n),text=str(n))) for n in reversed(range(151))]
     writes, full, retries, actions = [], [], [], []
     version, resumed = "0.180.0", None
+    observer = None
 
     async def serve(request):
+        nonlocal observer
         ws = web.WebSocketResponse()
         await ws.prepare(request)
         async for message in ws:
@@ -485,6 +487,8 @@ async def codex_receipts(b, _link):
             elif method in ("thread/read","thread/resume"):
                 if method == "thread/resume" and stop == "before":
                     break
+                if method == "thread/resume":
+                    observer = ws
                 result = {"thread":dict(thread,status=resumed) if method=="thread/resume" and resumed else thread}
                 if params.get("includeTurns") or method == "thread/resume" and not params.get("excludeTurns"):
                     full.append(method)
@@ -610,6 +614,17 @@ async def codex_receipts(b, _link):
         old,=(await b.call("library"))["items"]
         await b.call("pin",old["session"],"--pinned","true")
         assert (await b.call("control",key,"observe","--id","before-move"))["state"]=="accepted"
+        # The pending file approval must reference the exact visible tool row.
+        item=dict(type="fileChange",id="152",status="inProgress",changes=[])
+        entries.insert(0,dict(turnId="prior",item=dict(item,status="completed")))
+        entries.insert(0,dict(turnId="old",item=item))
+        params=dict(threadId=thread["id"],turnId="old",itemId=item["id"])
+        await observer.send_json(dict(id=73,method="item/fileChange/requestApproval",params=params))
+        approval=await b.until(key,lambda h:h.get("pending"))
+        previous,current=approval["events"][-2:]
+        assert previous["id"]!=current["id"]==approval["pending"][0]["item"]
+        await observer.send_json(dict(method="serverRequest/resolved",params=dict(threadId=thread["id"],requestId=73)))
+        await b.until(key,lambda h:not h.get("pending"))
         other=b.project/"moved"
         other.mkdir()
         thread.update(cwd=str(other),name="Current title")

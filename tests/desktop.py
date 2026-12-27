@@ -121,7 +121,8 @@ async def workspace(b,root,session,other,peer,remote):
     await b.call("grant",peer,"--project",str(elsewhere),"--write")
     await remote("transcript",local["session"],error="DENIED")
     await remote("watch",local["session"],error="DENIED")
-    await remote("tool-detail",local["session"],"z","--raw",error="DENIED")
+    owner_tool=(await b.call("transcript",local["session"]))["events"][0]["id"]
+    await remote("tool-detail",local["session"],owner_tool,"--raw",error="DENIED")
     assert "Foreign" in str(await remote("transcript",foreign["session"]))
     assert (await remote("create","--id","there","--resume",foreign["session"]))["session"]==outside["session"]
     await b.call("grant",peer,session,"--write","--workspace")
@@ -129,19 +130,38 @@ async def workspace(b,root,session,other,peer,remote):
     key=local["session"]
     view=await remote("transcript",key)
     assert "PRIVATE" not in str(view) and "_native" not in str(view) and view["events"][0]["truncated"]
+    tool_id=view["events"][0]["id"]
+    assert tool_id==owner_tool
     full=""
     while True:
-        page=await remote("tool-detail",key,"z","--raw","--offset",str(len(full.encode())))
+        page=await remote("tool-detail",key,tool_id,"--raw","--offset",str(len(full.encode())))
         full+=page["text"]
         if page["next"] is None: break
         assert page["next"]==len(full.encode())
-    assert "PRIVATE" in full and json.loads(full)[1]["output"]==output
-    assert "PRIVATE" not in (await remote("tool-detail",key,"z"))["text"]
+    frames=json.loads(full)
+    assert [frame["call_id"] for frame in frames]==["z","z"]
+    assert "PRIVATE" in full and frames[1]["output"]==output
+    assert "PRIVATE" not in (await remote("tool-detail",key,tool_id))["text"]
     # Place the tool result on the 96th row. Its call must stay with it across the page edge.
     tail=log("response_item",type="message",role="user",content=[{"text":"tail"}])
     path.write_text(data+tail*95)
-    raw=(await remote("tool-detail",key,"z","--raw"))["text"]
+    raw=(await remote("tool-detail",key,tool_id,"--raw"))["text"]
     assert '"arguments"' in raw and '"output"' in raw
+    # Parallel calls can return out of order and reuse a previous turn's ID.
+    again=log("response_item",type="function_call",call_id="z",name="read",arguments='{"path":"other"}')
+    path.write_text(data+tail+again)
+    waiting=(await remote("transcript",key))["events"][-1]
+    assert waiting["status"]=="running"
+    with path.open("a") as f:
+        f.write(log("response_item",type="custom_tool_call",call_id="y",name="list",input="here"))
+        f.write(log("response_item",type="custom_tool_call_output",call_id="y",output="found"))
+        f.write(log("response_item",type="function_call_output",call_id="z",output={"is_error":True}))
+    calls=[e for e in (await remote("transcript",key))["events"] if e["kind"]=="tool"]
+    assert [e["status"] for e in calls]==["done","failed","done"]
+    assert len({e["id"] for e in calls})==3 and calls[0]["id"]==tool_id
+    assert calls[1]["id"]==waiting["id"]
+    first,last=json.loads((await remote("tool-detail",key,waiting["id"],"--raw"))["text"])
+    assert first["call_id"]==last["call_id"]=="z" and "other" in first["arguments"] and last["output"]["is_error"]
     # Rewriting an existing inode must not redirect an issued log key to a different project.
     path.write_text(data.replace(str(root),str(elsewhere)))
     await remote("transcript",key,error="STALE_BINDING")

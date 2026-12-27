@@ -689,7 +689,8 @@ impl Task {
                     s.native = Some(id);
                 }
                 let (stop, cancel) = oneshot::channel();
-                let (decisions, mut replies) = self.decisions.channel(&self.key);
+                let (mut decisions, mut replies) = self.decisions.channel(&self.key);
+                decisions.managed_turn = Some(marker.into());
                 s.streaming.clear();
                 s.active = Some(marker.into());
                 s.stop = Some(stop);
