@@ -229,7 +229,7 @@ function banner(message,source="action"){
 function recovered(source){
   if($("banner").dataset.source===source)banner("");
 }
-let modalBack,editorAllowed,dialogSession=null;
+let modalBack,editorAllowed,draftDialog=false,dialogSession=null;
 function parentPage(action){
   modalBack=action;
   $("dialogBack").hidden=!action;
@@ -246,7 +246,7 @@ function editorModal(allowed,...args){
   editorAllowed=allowed;
 }
 function modal(title,...children) {
-  editorAllowed=null;
+  editorAllowed=null;draftDialog=false;
   dialogSession=null;
   parentPage(null);
   drawer=null;
@@ -262,8 +262,11 @@ function modal(title,...children) {
 function sessionModal(title,...children){
   modal(title,...children);dialogSession=version;
 }
+function composerModal(...args){
+  sessionModal(...args);draftDialog=true;
+}
 function dismiss(){
-  editorAllowed=null;
+  editorAllowed=null;draftDialog=false;
   drawer=null;
   pickers.close();
   phoneAccess.cancel();
@@ -499,7 +502,7 @@ function syncPickers(ready,lock){
 function confirmReviewer(choice,presets){
   const id=version,full=choice==="full_access";
   if(full&&!presets)return;
-  sessionModal(full?"完全访问":choice==="user"?"由我审批":"Approve for me",
+  composerModal(full?"完全访问":choice==="user"?"由我审批":"Approve for me",
     el("p",full?"Codex 将可直接联网、读取和修改电脑上的任意文件，不再请求批准。":choice==="user"?"由你决定需要审批的请求。"+(has("observe")?"要在此处回答，请开启「接收审批与提问」。":""):"由 Codex 审查工具请求，仍可能需要人工决定。"),
     ...(!full?[el("p",presets?"按需请求审批。Windows 沙箱未配置或需要更新时，仅允许只读访问，否则请求工作区写入。":"仅切换审批人，保留现有沙箱和审批策略。")]:[]),
     el("p","随下一条新消息请求切换，也可能影响电脑上这个会话的后续轮次。"),
@@ -631,7 +634,7 @@ function receipt(){
 function editingDraft(){
   // A picker can already belong to the next message before it returns a value.
   return firstDraft||$("text").value||selected.length||$("model").value||$("reviewer").value||
-    fileCheck||$("picker").onchange||$("fileViewer").open||$("choicePanel").open||dialogSession===version||
+    fileCheck||$("picker").onchange||$("fileViewer").open||$("choicePanel").open||draftDialog&&$("modal").open||
     mobile&&phone.recording();
 }
 function setAttempt(session,r){
@@ -696,6 +699,7 @@ function showReceipt(out,r,onSettled){
       if(!r.check){
         unconfirmed.delete(r);
         if(r.accepted&&r.commandDraft)consumeCommandDraft(r.session,r.commandDraft);
+        if(r.accepted&&r.resume&&result.detail)linkResume(r,result.detail);
         if(r.creation){
           if(r.accepted){
             consumeNewCommand(r.creation.origin);
@@ -808,7 +812,9 @@ function select(row,initialText=""){
   if(current){
     const draft=firstDraft||$("text").value;
     drafts.set(current.session,draft);
-    if(row&&row.session!==current.session&&threadKey(row)===threadKey(current)&&draft&&!drafts.get(row.session)){
+    const linked=current.state==="history"&&attempts.get(current.session);
+    if(linked?.session&&linked.session!==current.session)moveHistoryDraft(current.session,linked);
+    else if(row&&row.session!==current.session&&threadKey(row)===threadKey(current)&&draft&&!drafts.get(row.session)){
       drafts.set(row.session,draft);
     }
   }
@@ -1097,7 +1103,7 @@ $("attach").onclick=()=>{
     dismiss();chooseFiles(id);
   }),el("p","支持常用图片和 UTF-8 文本。单个文本不超过 256 KiB，最多 4 个附件，共 8 MiB。发送后内容会交给当前模型。"));
   if(projectFiles())items.push(button("浏览项目文件","border wide",()=>browse({},id)));
-  sessionModal("添加到对话",...items);
+  composerModal("添加到对话",...items);
 };
 async function upload(session,file,checkDraft){
   let token,offset=0;
@@ -1117,7 +1123,7 @@ async function browse(page={},id=version){
   // Keep positions, not cached directory entries. Going back must recheck the grant.
   const {folder="",after,parent,previous}=page;
   const root=el("div",null,"results");
-  sessionModal("项目文件",el("p",folder||"当前项目"),root);
+  composerModal("项目文件",el("p",folder||"当前项目"),root);
   const project=current?.project||catalog?.project;
   const valid=node=>id===version&&node.isConnected&&$("modal").open&&projectFiles()&&project===(current?.project||catalog?.project);
   if(parent)parentPage(()=>browse(parent,id));
@@ -1179,6 +1185,28 @@ function syncOutgoing(events){
   const text=draft.local?draft.text:draft.caption;
   showOutgoing(text,r.check?"待核对":r.accepted?"已提交，正在同步…":r.message,draft.local);
 }
+function keepUnsent(r,text){
+  if(!text)return;
+  r.unsent=[...(r.unsentViewed?[]:r.unsent||[]),text];
+  r.unsentViewed=false;
+}
+// A resume receipt identifies the exact binding. It never authorizes a resend.
+function linkResume(r,session){
+  const source=r.session;
+  r.session=session;
+  if(!attempts.has(session))attempts.set(session,r);
+  if(current?.session!==source&&attempts.get(source)===r)moveHistoryDraft(source,r);
+}
+function moveHistoryDraft(source,r){
+  const text=drafts.get(source);
+  if(!text||source===r.session)return;
+  drafts.delete(source);
+  const here=current?.session===r.session,latest=attempts.get(r.session)||r;
+  if(text===(here?$("text").value:drafts.get(r.session)))return;
+  if(latest!==r||(here?editingDraft():drafts.get(r.session)))keepUnsent(latest,text);
+  else if(here){$("text").value=text;resize();controls();}
+  else drafts.set(r.session,text);
+}
 function finishOutgoing(r,late=false){
   const draft=r.outgoing;
   if(!draft||r.generation!==cycle)return;
@@ -1194,9 +1222,7 @@ function finishOutgoing(r,late=false){
     }else if(!here&&attempts.get(r.session)===r&&!drafts.get(r.session))drafts.set(r.session,draft.text);
     else if(draft.text){
       // A late status result can belong to a receipt that is no longer shown.
-      const latest=attempts.get(r.session)||r;
-      latest.unsent=[...(latest.unsentViewed?[]:latest.unsent||[]),draft.text];
-      latest.unsentViewed=false;
+      keepUnsent(attempts.get(r.session)||r,draft.text);
     }
   }else if(r.accepted&&draft.visible)delete r.outgoing;
   if(here){
@@ -1297,14 +1323,11 @@ async function submit(op){
   if(source.state==="history"){
     r.message="正在确认原会话…";syncOutgoing();
     try{
-      const row=await command("create",{resume:source.session},pending=>Object.assign(r,pending));
+      const row=await command("create",{resume:source.session},pending=>Object.assign(r,pending,{resume:true}));
       if(!row||r.generation!==cycle)return;
       // The binding can replace the log in the rail before its reply arrives.
       // Associate the draft with that binding even when dispatch was cancelled.
-      if(row.session&&row.actions){
-        r.session=row.session;
-        if(!attempts.has(r.session))attempts.set(r.session,r);
-      }
+      if(row.session&&row.actions)linkResume(r,row.session);
       if(guard!==version){r.message="已切换会话，消息未发送";return;}
       if(!row.session||!row.actions)throw Error(row.detail==="NO_HISTORY"?"找不到原会话，请刷新列表":row.detail||"STALE_BINDING");
       if(!row.actions.some(a=>a==="send"||a==="send_peer"))throw Error(row.readonly_reason||(row.state==="active"?"BUSY":"READ_ONLY"));
@@ -1385,7 +1408,7 @@ $("stop").onclick=()=>submit("interrupt");
 $("redirect").onclick=()=>{
   if(localCommand($("text").value))return;
   const turn=snapshot.active_turn,session=current.session;
-  sessionModal("打断并改方向",el("p","当前回复会被打断，并按输入框里的新指令继续。这会发起新的模型请求。"),button("提交新指令","primary wide",()=>{
+  composerModal("打断并改方向",el("p","当前回复会被打断，并按输入框里的新指令继续。这会发起新的模型请求。"),button("提交新指令","primary wide",()=>{
     if(!sessionReady())throw Error(online?"会话正在同步，请稍后再试。":"OFFLINE");
     if(snapshot.active_turn!==turn||current.session!==session||!has("redirect"))throw Error("STALE_TURN");
     dismiss();submit("redirect");

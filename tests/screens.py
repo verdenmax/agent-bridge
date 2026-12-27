@@ -671,6 +671,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(pc.locator("#roster .entry")).to_contain_text("Bridge")
             if select_binding:
                 await pc.locator("#roster .entry").click()
+                await pc.locator("#receipt").get_by_text("查询状态").click()
+                await pc.locator("#dialogBody").get_by_text("查询状态").click()
+                await expect(pc.locator("#dialogBody")).to_contain_text("消息尚未发送")
+                await pc.locator("#close").click()
                 await expect(pc.locator("#text")).to_have_value("继续原会话")
             await pc.locator("#commands").click()
             await pc.locator("#choicePanel").get_by_text("断开 Bridge 连接",exact=True).click()
@@ -683,17 +687,17 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             assert not await b.call("list")
         await disconnect(False)
         # The binding hides the log before create returns. Switching tasks
-        # cancels dispatch, but the original text must follow the new binding.
+        # cancels dispatch. Checking a lost receipt must recover the text there.
         bound,release_binding=asyncio.Event(),asyncio.Event()
         resumed_ops=[]
         async def delay_binding(route):
             req=route.request.post_data_json
             if req["op"]=="send":resumed_ops.append(req["id"])
             if req["op"]!="create":return await route.continue_()
-            reply=await route.fetch()
+            await route.fetch()
             bound.set()
             await release_binding.wait()
-            await route.fulfill(response=reply)
+            await route.abort()
         await pc.route("**/rpc",delay_binding)
         try:
             await pc.locator("#send").click()
