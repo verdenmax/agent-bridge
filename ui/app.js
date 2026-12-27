@@ -580,7 +580,7 @@ function controls(){
   }else{
     $("text").placeholder=!ready?"等待连接…":draftOnly?"写下草稿，本轮结束后可发送…":!sendable?blocked:active&&has("steer")?"追加到当前轮次…":has("send_peer")?"发送协作消息…":"发送消息…";
   }
-  if(ready&&!active&&sendable&&snapshot.last_turn?.status==="failed"){
+  if(ready&&!active&&sendable&&(snapshot.last_turn?.status==="failed"||snapshot.stop_reason==="error")){
     $("draftError").textContent="上一轮未完成，可以继续发送。";
     $("draftError").hidden=false;
   }

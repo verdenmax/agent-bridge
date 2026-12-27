@@ -220,7 +220,9 @@ const phone=(()=>{
     });
     let start;
     dialog.addEventListener("touchstart",e=>{
-      start=e.touches.length===1&&(dialog.classList.contains("navDrawer")||e.target.closest(".dialogTop"))?e.touches[0]:null;
+      const handle=dialog.classList.contains("navDrawer")?
+        !e.target.closest("input,textarea,select,[contenteditable]"):e.target.closest(".dialogTop");
+      start=e.touches.length===1&&handle?e.touches[0]:null;
     },{passive:true});
     dialog.addEventListener("touchcancel",()=>{start=null;});
     dialog.addEventListener("touchend",e=>{

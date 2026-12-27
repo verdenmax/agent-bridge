@@ -1877,9 +1877,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#stop").click()
         await expect(running).to_have_count(0)
         await b.until(key,lambda s:s["stop_reason"]=="cancelled")
+        await b.call("send",key,"failed-turn","--id","failed-turn")
+        await expect(app.locator("#draftError")).to_contain_text("上一轮未完成")
+        await expect(app.locator("#draftError")).to_be_visible()
         await b.call("send",key,"<img src=x onerror=alert(1)>","--id","html")
         await app.get_by_text("<img src=x onerror=alert(1)>", exact=True).wait_for()
         assert not await app.locator("#messages img").count()
+        await expect(app.locator("#draftError")).to_be_hidden()
         await fork_from_menu(app)
         await app.evaluate("""() => {
             const events=[{kind:"tool",name:"read",id:"1",status:"done",input:"file"},
