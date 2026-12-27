@@ -71,7 +71,7 @@ body:not(.mobile) #modal.taskEditor{width:min(680px,94vw);padding:26px 30px 28px
   #dialogBody>canvas{grid-column:1;grid-row:1/span 4;margin:0 auto;align-self:start;position:sticky;top:0}
   #dialogBody:has(>canvas) .wide{margin-top:4px}
 }
-@media(max-height:600px) and (max-width:490px) and (min-height:340px){
+@media(max-height:600px) and (max-width:490px){
   #modal #dialogBody:has(>canvas){display:flex;flex-direction:column;gap:6px}
   #dialogBody>canvas{order:-1;position:static;flex:none;max-width:calc(90dvh - 72px)}
 }
