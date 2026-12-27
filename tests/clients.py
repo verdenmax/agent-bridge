@@ -189,6 +189,15 @@ async def protocol(b, link):
         assert row["workspace"] and row["session"]==temp and "send" not in row["actions"]
         await phone.call("pin",session=temp,pinned=True,error="DENIED")
         await phone.call("send",session=temp,text="NO",id="blocked",error="DENIED")
+        # Both application errors must leave the phone able to read chunks.
+        await b.call("scope",peer,"--workspace","--files")
+        await phone.call("files",after=3,error="BAD_FIELD")
+        path = "records.txt"
+        (b.project/path).write_bytes(b"\x1e" * (1 << 20))
+        for call in (local, phone.call):
+            await call("read_file",path=path,error="FRAME_TOO_LARGE")
+            page = await call("file_chunk",path=path)
+            assert page["offset"] == 0 and page["next"] == 192 * 1024
         await local("revoke",peer=check["peer"])
         await local("pair_check",token=token,error="EXPIRED")
         await phone.call("pair_poll",token=token,error="EXPIRED")

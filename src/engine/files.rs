@@ -49,11 +49,30 @@ struct Upload {
     session: String,
     name: String,
     data: Arc<Vec<u8>>,
+    valid_utf8: usize,
     finished: bool,
     submitted: bool,
     updated: Instant,
 }
 impl Upload {
+    fn valid_content(&mut self, finish: bool) -> bool {
+        // Wait for the longest supported signature (RIFF + length + WEBP).
+        if (!finish && self.data.len() < 12) || image(&self.data).is_some() {
+            return true;
+        }
+        let tail = &self.data[self.valid_utf8..];
+        if self.data.len() > 256 * 1024 || tail.contains(&0) {
+            return false;
+        }
+        // A chunk may end in the middle of a code point. Recheck only that suffix.
+        match std::str::from_utf8(tail) {
+            Ok(_) => self.valid_utf8 = self.data.len(),
+            Err(e) if !finish && e.error_len().is_none() => self.valid_utf8 += e.valid_up_to(),
+            Err(_) => return false,
+        }
+        true
+    }
+
     fn permits(&self, a: &Access, session: &str) -> bool {
         self.owner == a.peer
             && self.revision == a.revision
@@ -160,6 +179,7 @@ impl Uploads {
                     session: session.clone(),
                     name: name.clone(),
                     data: Arc::default(),
+                    valid_utf8: 0,
                     finished: false,
                     submitted: false,
                     updated: Instant::now(),
@@ -170,17 +190,11 @@ impl Uploads {
         let u = entries.get_mut(&id).context("BAD_ATTACHMENT")?;
         Arc::make_mut(&mut u.data).extend_from_slice(&chunk);
         u.updated = Instant::now();
-        if *finish {
-            if image(&u.data).is_none()
-                && (u.data.len() > 256 * 1024
-                    || u.data.contains(&0)
-                    || std::str::from_utf8(&u.data).is_err())
-            {
-                entries.remove(&id);
-                bail!("BAD_ATTACHMENT");
-            }
-            u.finished = true;
+        if !u.valid_content(*finish) {
+            entries.remove(&id);
+            bail!("BAD_ATTACHMENT");
         }
+        u.finished = *finish;
         Ok(json!({"token":id,"offset":u.data.len(),"finished":finish}))
     }
     pub async fn prepare(&self, a: &Access, op: &Op) -> Result<(Op, Labels)> {
@@ -453,21 +467,44 @@ struct Blobs {
     bytes: usize,
     entries: VecDeque<(String, Arc<Vec<u8>>)>,
 }
+impl Blobs {
+    fn get(&mut self, id: &str) -> Option<Arc<Vec<u8>>> {
+        let i = self.entries.iter().rposition(|(key, _)| key == id)?;
+        let hit = self.entries.remove(i)?;
+        let data = hit.1.clone();
+        self.entries.push_back(hit);
+        Some(data)
+    }
+    fn insert(&mut self, id: String, bytes: Arc<Vec<u8>>) {
+        if self.get(&id).is_some() {
+            return;
+        }
+        self.bytes += bytes.len();
+        self.entries.push_back((id, bytes));
+        while self.bytes > 64 * 1024 * 1024 || self.entries.len() > 1024 {
+            self.bytes -= self.entries.pop_front().unwrap().1.len();
+        }
+    }
+}
+
+#[test]
+fn active_download_survives_cache_pressure() {
+    let mut pool = Blobs::default();
+    for i in 0..1024 {
+        pool.insert(i.to_string(), Arc::new(vec![1]));
+    }
+    let first = pool.get("0").unwrap();
+    pool.insert("new".into(), Arc::new(vec![2]));
+    assert!(Arc::ptr_eq(&first, &pool.get("0").unwrap()));
+    assert!(pool.get("1").is_none());
+    assert_eq!(pool.bytes, 1024);
+}
+
 static CONTENT: LazyLock<Lock<Blobs>> = LazyLock::new(Default::default);
 fn intern(name: &str, mime: &str, bytes: Arc<Vec<u8>>) -> Value {
     let id = digest(bytes.as_slice());
     let meta = json!({"id":id,"name":name,"mime":mime,"size":bytes.len()});
-    let mut pool = CONTENT.lock().unwrap();
-    if let Some(i) = pool.entries.iter().position(|(k, _)| *k == id) {
-        let hit = pool.entries.remove(i).unwrap();
-        pool.entries.push_back(hit);
-    } else {
-        pool.bytes += bytes.len();
-        pool.entries.push_back((id, bytes));
-        while pool.bytes > 64 * 1024 * 1024 || pool.entries.len() > 1024 {
-            pool.bytes -= pool.entries.pop_front().unwrap().1.len();
-        }
-    }
+    CONTENT.lock().unwrap().insert(id, bytes);
     meta
 }
 
@@ -505,21 +542,14 @@ impl Issued {
         }
     }
     pub fn read(&self, a: &Access, session: &str, id: &str, offset: usize) -> Result<Value> {
-        ensure!(
-            self.0
-                .lock()
-                .unwrap()
-                .contains(&(Self::scope(a, session), id.to_owned())),
-            "DENIED"
-        );
-        let bytes = CONTENT
-            .lock()
-            .unwrap()
-            .entries
-            .iter()
-            .find(|(key, _)| key == id)
-            .map(|(_, data)| data.clone())
-            .context("FILE_EXPIRED")?;
+        let key = (Self::scope(a, session), id.to_owned());
+        {
+            let mut issued = self.0.lock().unwrap();
+            let i = issued.iter().rposition(|k| k == &key).context("DENIED")?;
+            issued.remove(i);
+            issued.push_back(key);
+        }
+        let bytes = CONTENT.lock().unwrap().get(id).context("FILE_EXPIRED")?;
         ensure!(offset < bytes.len(), "BAD_CURSOR");
         Ok(chunk(
             &bytes[offset..bytes.len().min(offset + CHUNK)],
@@ -617,9 +647,17 @@ pub struct MediaKey {
     pub signature: String,
     pub legacy: bool,
 }
+pub struct MediaQuery {
+    pub source: Option<String>,
+    pub keys: Vec<MediaKey>,
+}
 pub type MediaMatch = Option<(usize, Vec<String>)>;
 
-pub fn message_keys(event: &Value) -> Option<Vec<MediaKey>> {
+pub fn message_keys(event: &mut Value) -> Option<MediaQuery> {
+    let source = match event.as_object_mut()?.remove("_media_scope") {
+        Some(Value::String(scope)) => Some(scope),
+        _ => None,
+    };
     if event["role"] != "user" {
         return None;
     }
@@ -666,7 +704,7 @@ pub fn message_keys(event: &Value) -> Option<Vec<MediaKey>> {
             true,
         );
     }
-    Some(keys)
+    Some(MediaQuery { source, keys })
 }
 
 pub fn label_message(event: &mut Value, matched: MediaMatch) {

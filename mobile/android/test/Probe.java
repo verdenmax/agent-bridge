@@ -8,6 +8,7 @@ import android.net.Uri;
 import android.graphics.BitmapFactory;
 import android.graphics.pdf.PdfRenderer;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.net.*;
 import java.io.*;
 import org.json.JSONObject;
@@ -88,19 +89,23 @@ public final class Probe extends Instrumentation {
     // Observe the OS boundary, never launch a recipient from an admission test.
     private void checkChoosers()throws Exception{
         ArrayBlockingQueue<Intent> captured=new ArrayBlockingQueue<>(1);
+        AtomicBoolean unavailable=new AtomicBoolean();
         ActivityMonitor monitor=new ActivityMonitor(){
             @Override public ActivityResult onStartActivity(Intent intent){
                 if(!Intent.ACTION_CHOOSER.equals(intent.getAction())&&
                    !Intent.ACTION_CREATE_DOCUMENT.equals(intent.getAction()))return null;
                 captured.offer(intent);
+                if(unavailable.get())throw new ActivityNotFoundException();
                 return new ActivityResult(Activity.RESULT_CANCELED,null);
             }
         };
         addMonitor(monitor);
         try{
-            // A cancelled system picker releases the transfer, even for the same name.
+            // Cancel a multi-part document, then try an empty one with the same name.
             for(int n=1;n<=2;n++){
-                js("native({action:'savePart',token:'save"+n+"',offset:0,name:'附件.txt',data:'QQ==',finish:true})"+
+                js("(async()=>{const save={action:'savePart',token:'save"+n+"',name:'附件.txt'},multi="+(n==1)+";"+
+                   "if(multi)await native({...save,offset:0,data:btoa('A'.repeat(32768)),finish:false});"+
+                   "return native({...save,offset:multi?32768:0,data:multi?'Qg==':'',finish:true})})()"+
                    ".catch(e=>{if(e.message==='CANCELLED')window.cancelledSave="+n+"})");
                 Intent save=captured.poll(12,TimeUnit.SECONDS);
                 if(save==null||!Intent.ACTION_CREATE_DOCUMENT.equals(save.getAction())||
@@ -136,6 +141,17 @@ public final class Probe extends Instrumentation {
                     }
                 }
             }
+            unavailable.set(true);
+            js("native({action:'shareMessage',format:'image',text:'未打开分享面板'})"+
+               ".catch(e=>window.shareFailure=e.message)");
+            until("window.shareFailure==='SHARE_FAILED'",30);
+            Intent chooser=captured.poll();
+            if(chooser==null)throw new AssertionError("missing failed chooser");
+            Intent send=chooser.getParcelableExtra(Intent.EXTRA_INTENT);
+            Uri uri=send.getParcelableExtra(Intent.EXTRA_STREAM);
+            try(ParcelFileDescriptor file=getTargetContext().getContentResolver().openFileDescriptor(uri,"r")){
+                throw new AssertionError("abandoned image still readable");
+            }catch(FileNotFoundException|SecurityException expected){}
         }finally{removeMonitor(monitor);}
     }
     @Override public void onStart(){

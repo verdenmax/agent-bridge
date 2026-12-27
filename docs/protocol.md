@@ -18,6 +18,10 @@ Windows 允许新建任务的完整 catalog 增加 installations，复用 engine
 
 成功处理返回 `{"ok":true,"data":...}`。请求错误返回 `{"ok":false,"error":"DENIED"}`。原生拒绝也可能返回 ok=true 且数据含 state=rejected。客户端必须检查两层。CLI 因请求拒绝或明确的原生拒绝以 2 退出，连接错误通常为 1。传输中断不能推断原生未执行。
 
+手机发送的 JSON 请求如果与主机支持的操作或字段不符，返回 `BAD_FIELD`。可选字段不用时应省略。例如列目录时首屏不传 `after`，有下一页才填入返回的 `next` 字符串。
+
+响应编码后超过 4 MiB，各入口返回 `FRAME_TOO_LARGE`。读取文件时改用 `file_chunk`。如果是写操作，先核对原命令 ID 的结果，不自动重发。
+
 ## 命令清单
 
 第一列对应 CLI 命令。serve、identity、agy-active、agy-join 和 claude-join 在客户端本地执行。actions 和 action 经本机控制台处理。其他命令的 JSON op 把命令名中的连字符换成下划线。可选字段可省略。服务拒绝不认识的操作与字段。

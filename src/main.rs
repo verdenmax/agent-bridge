@@ -114,7 +114,10 @@ fn reply(v: Result<Value>, local: bool) -> Result<Vec<u8>> {
         }
     })?;
     data.push(b'\n');
-    ensure!(data.len() <= MAX_REPLY, "FRAME_TOO_LARGE");
+    if data.len() > MAX_REPLY {
+        // Closing the stream here would tell callers to retry a healthy connection.
+        return Ok(b"{\"ok\":false,\"error\":\"FRAME_TOO_LARGE\"}\n".to_vec());
+    }
     Ok(data)
 }
 async fn local(path: &Path, op: Value) -> Result<Value> {

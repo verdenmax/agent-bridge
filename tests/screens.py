@@ -1059,9 +1059,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         hold_approval,release_approval=asyncio.Event(),asyncio.Event()
         next_watch,resume_watch=asyncio.Event(),asyncio.Event()
         hold_catalog,hold_scope,release_catalog=asyncio.Event(),asyncio.Event(),asyncio.Event()
+        hold_recheck=asyncio.Event()
         held_upload,release_upload=asyncio.Event(),asyncio.Event()
         held_inbox,release_inbox=asyncio.Event(),asyncio.Event()
-        phone_sends=[]
+        phone_sends,phone_uploads=[],[]
         delay_catalog=delay_inbox=False
         async def native(raw):
             nonlocal claims,approved
@@ -1095,6 +1096,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 return {"ok":True}
             op=v.get("body",{}).get("op")
             if op=="send":phone_sends.append(v["body"]["id"])
+            if op=="upload":phone_uploads.append(v["body"]["name"])
             if op in ("pair_claim","pair_withdraw"): pairing_steps.append(op)
             if op=="watch" and release_approval.is_set() and not next_watch.is_set():
                 next_watch.set()
@@ -1117,6 +1119,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 if not gate.is_set():
                     gate.set()
                     await release_catalog.wait()
+                elif gate is hold_scope and not hold_recheck.is_set():
+                    # A grant edit can invalidate a read before the host's final check.
+                    hold_recheck.set()
+                    await release_catalog.wait()
+                    return {"ok":False,"error":"DENIED"}
             if action=="disconnect": pairing_steps.append(action)
             if op=="pair_claim": claims+=1
             if op=="pair_poll" and result.get("ok") and result["data"]["approved"]:
@@ -1309,14 +1316,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.get_by_text("分页",exact=True)).to_be_focused()
         await app.get_by_text("plan.md",exact=True).click()
         await app.get_by_text("作为附件添加",exact=True).click()
+        await app.evaluate("""addFiles([new File(["保留"],"本机.txt")])""")
         await app.locator("#text").fill("草稿中的项目文件")
         await app.locator("#send").click()
         try:
             await asyncio.wait_for(held_upload.wait(),8)
-            await expect(app.locator("#outgoing .fileCard")).to_have_count(1)
+            await expect(app.locator("#outgoing .fileCard")).to_have_count(2)
             await change_scope(True,files=False)
             await app.evaluate("queryScope()")
-            await expect(app.locator("#outgoing .fileCard,#attachments .chip")).to_have_count(0)
+            await expect(app.locator("#outgoing .fileCard b")).to_have_text(["本机.txt"])
+            await expect(app.locator("#attachments")).to_be_hidden()
             await change_scope(True)
             await app.evaluate("queryScope()")
         finally:
@@ -1324,6 +1333,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.wait_for_function("()=>!busy.size")
         assert len(phone_sends)==before_upload
         await expect(app.locator("#text")).to_have_value("草稿中的项目文件")
+        await expect(app.locator("#attachments .chip b")).to_have_text(["本机.txt"])
+        await app.get_by_label("移除 本机.txt").click()
         await app.locator("#text").fill("")
         # Send through the phone bridge, then reopen from the owner's independently
         # projected timeline. Preview and export are the same actions for both sources.
@@ -1369,6 +1380,15 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         }""")
         await expect(app.locator("#fileViewer")).not_to_be_visible()
         await app.locator("#text").fill("预览附件")
+        # The last invalid file must block even the first valid upload.
+        uploads=len(phone_uploads)
+        await app.evaluate("""addFiles([new File([new Uint8Array([65,0,66])],"错误.txt",{type:"image/png"})])""")
+        await app.locator("#send").click()
+        await expect(app.locator("#receipt")).to_contain_text("错误.txt")
+        await expect(app.locator("#text")).to_have_value("预览附件")
+        assert len(phone_uploads)==uploads and len(phone_sends)==before_upload
+        await app.get_by_label("移除 错误.txt").click()
+        await expect(app.locator("#attachments .chip")).to_have_count(2)
         await app.locator("#send").click()
         for page,name in [(app,"phone"),(pc,"desktop")]:
             file_links=page.locator("#messages .fileLink")
@@ -1739,6 +1759,19 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await capture(app,"approval-options")
         await app.keyboard.press("Escape")
         await app.emulate_media(color_scheme="light")
+        # The child transcript remains readable after losing project file access.
+        await app.locator("#agents summary").click()
+        await app.get_by_text("test_runner",exact=True).click()
+        reader=app.locator("#agentDialog")
+        await expect(reader.locator(".fileCard img")).to_have_count(len(photos))
+        await change_scope(True,files=False)
+        await app.evaluate("queryScope()")
+        await reader.locator(".fileOpen").first.click()
+        await expect(app.locator("#fileViewer .fileCanvas img")).to_be_visible()
+        await app.locator("#fileClose").click()
+        await app.locator("#agentClose").click()
+        await change_scope(True)
+        await app.evaluate("queryScope()")
         # The history view has no live capabilities of its own. Reconcile
         # independent file and approval revocation while the preview is open.
         await app.locator("#attach").click()
@@ -1754,6 +1787,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         try:
             await asyncio.wait_for(hold_catalog.wait(),10)
             await asyncio.wait_for(hold_scope.wait(),10)
+            old_recheck=asyncio.create_task(app.evaluate("recheckGrant()"))
+            await asyncio.wait_for(hold_recheck.wait(),10)
             await visibility(app,True)
             await change_scope(False,files=False)
             await visibility(app,False)
@@ -1761,6 +1796,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         finally:
             delay_catalog=False
             release_catalog.set()
+        # A stale failure cannot discard the newer valid connection either.
+        await old_recheck
+        await expect(app.locator("#shell")).to_be_visible()
         assert await old_catalog==[False,False]
         assert await old_scope==[False,False]
         assert await app.evaluate("[catalog.files,catalog.decide]")==[False,False]
