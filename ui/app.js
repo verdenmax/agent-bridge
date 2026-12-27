@@ -803,9 +803,10 @@ async function watch(session,id,initialText=""){
   }
 }
 async function refresh(){
-  if(refreshing===agentClient || (mobile&&!target))return;
-  const c=cycle,id=version,client=agentClient;refreshing=client;
-  const stale=()=>c!==cycle||id!==version||client!==agentClient;
+  if(document.hidden||refreshing?.client===agentClient||(mobile&&!target))return;
+  const c=cycle,id=version,client=agentClient,request={client};
+  refreshing=request;
+  const stale=()=>c!==cycle||id!==version||client!==agentClient||refreshing!==request;
   try{
     const list=await rpc("list");
     if(stale())return;
@@ -856,7 +857,7 @@ async function refresh(){
     if(mobile&&e.message==="DENIED"){await recheckGrant();return;}
     online=false;lastList="";renderList();sidebar?.redraw();drawer?.panel?.redraw();
     controls();banner(failure(e)+"，正在重试…","list");
-  }finally{if(c===cycle&&refreshing===client)refreshing=false;}
+  }finally{if(refreshing===request)refreshing=false;}
 }
 
 $("new").onclick=$("create").onclick=()=>taskDialog();
@@ -1474,7 +1475,11 @@ async function boot(){
     await openConsole();
   }
   setInterval(()=>{if(!document.hidden&&!$("shell").hidden)refresh();},3500);
-  document.addEventListener("visibilitychange",()=>{if(!document.hidden&&!$("shell").hidden)refresh();});
+  document.addEventListener("visibilitychange",()=>{
+    // A read started before suspension can return well after the page resumes.
+    if(document.hidden)refreshing=false;
+    else if(!$("shell").hidden)refresh();
+  });
 }
 
 // Workspace actions are discovered on the host. Never infer grants from a saved device.

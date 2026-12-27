@@ -1208,7 +1208,32 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         finally:
             release_watch.set()
             await pc.unroute("**/rpc",list_outage)
-        await pc.evaluate("refresh()")
+        # Resume while an old list request is still in flight. A new list
+        # must recover the view before the late network failure comes back.
+        held_list,release_list=asyncio.Event(),asyncio.Event()
+        async def late_list(route):
+            if route.request.post_data_json["op"]=="list" and not held_list.is_set():
+                held_list.set()
+                await release_list.wait()
+                return await route.abort()
+            await route.continue_()
+        await pc.route("**/rpc",late_list)
+        previous=asyncio.create_task(pc.evaluate("refresh()"))
+        try:
+            await asyncio.wait_for(held_list.wait(),6)
+            await pc.evaluate("""()=>{
+                Object.defineProperty(document,"hidden",{configurable:true,value:true});
+                document.dispatchEvent(new Event("visibilitychange"));
+                delete document.hidden;
+                document.dispatchEvent(new Event("visibilitychange"));
+            }""")
+            await pc.wait_for_function("()=>online&&!refreshing",timeout=6000)
+        finally:
+            release_list.set()
+            await previous
+            await pc.unroute("**/rpc",late_list)
+        assert await pc.evaluate("online")
+        await expect(pc.locator("#text")).to_have_value("ask")
         await pc.locator("#send").click()
         # This real watch left the host before the decision grant changed.
         # Let it reach the WebView after the newer scope response.
