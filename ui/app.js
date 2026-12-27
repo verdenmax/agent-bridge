@@ -229,7 +229,7 @@ function banner(message,source="action"){
 function recovered(source){
   if($("banner").dataset.source===source)banner("");
 }
-let modalBack,dialogSession=null;
+let modalBack,editorAllowed,dialogSession=null;
 function parentPage(action){
   modalBack=action;
   $("dialogBack").hidden=!action;
@@ -240,7 +240,13 @@ function presentDialog(dialog){
   if(mobile)phone.coverComposer();
   dialog.showModal();
 }
+// Only editors with an explicit, still valid scope survive a narrower grant.
+function editorModal(allowed,...args){
+  modal(...args);
+  editorAllowed=allowed;
+}
 function modal(title,...children) {
+  editorAllowed=null;
   dialogSession=null;
   parentPage(null);
   drawer=null;
@@ -257,6 +263,7 @@ function sessionModal(title,...children){
   modal(title,...children);dialogSession=version;
 }
 function dismiss(){
+  editorAllowed=null;
   drawer=null;
   pickers.close();
   phoneAccess.cancel();
@@ -1721,13 +1728,13 @@ function applyScope(data,full=false,request=++scopeRead){
   const lostDecide=mobile&&!data.decide&&(previous?.decide||snapshot?.pending?.length);
   catalog=full||replaced?data:{...catalog,...data};
   const lostSandbox=previous?.sandbox&&!data.sandbox;
-  if(previous?.write&&!data.write){
-    clearPicker();
-    if($("modal").classList.contains("taskEditor"))dismiss();
-  }
+  const lostWrite=previous?.write&&!data.write;
+  if(lostWrite)clearPicker();
   if(replaced||lostFiles)messageFiles.reset();
-  if(replaced||lostFiles||lostDecide||lostSandbox){
-    dismiss();$("dialogBody").replaceChildren();
+  if(replaced||lostWrite||lostFiles||lostDecide||lostSandbox){
+    if(replaced||!editorAllowed?.(data)){
+      dismiss();$("dialogBody").replaceChildren();
+    }
     if(replaced){
       ++cycle;busy.clear();quota.reset();refreshing=false;roster=[];lastList="";select(null);
       clearWorkspaceMemory();
@@ -1801,7 +1808,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
   pending.disabled=true;settingsSlot.append(pending);
   const open=()=>top.isConnected&&$("modal").open;
   form.append(top,...(settings?[]:[projectSlot,prompt]),settingsSlot);
-  modal(settings?"默认设置":"新建任务",form);
+  editorModal(scope=>scope.workspace&&scope.write,settings?"默认设置":"新建任务",form);
   if(!settings){
     $("modal").classList.add("taskEditor");
     prompt.focus();

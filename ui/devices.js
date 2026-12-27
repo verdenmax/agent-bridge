@@ -192,12 +192,12 @@ const computers=(()=>{
         back.disabled=true;
         try{await forget(entry,confirm);}finally{back.disabled=false;}
       });
-      modal("忘记「"+label(entry)+"」？",el("p","只从本机移除这台电脑。若要撤销授权，请在电脑上打开「已配对设备」。"),
+      editorModal(()=>true,"忘记「"+label(entry)+"」？",el("p","只从本机移除这台电脑。若要撤销授权，请在电脑上打开「已配对设备」。"),
         guardRepeat(confirm),back);
       parentPage(cancel);
     }));
     const detail=label(entry);
-    modal("管理电脑",el("p",detail===name(entry)?"电脑名称仅在本机显示":detail),field,save,...options);
+    editorModal(()=>true,"管理电脑",el("p",detail===name(entry)?"电脑名称仅在本机显示":detail),field,save,...options);
     parentPage(manage);
   }
   async function manage(){
