@@ -30,9 +30,10 @@ public final class MessageProvider extends ContentProvider {
         File[] files=folder(context).listFiles();
         if(files!=null)for(File f:files)if(expired(f))f.delete();
     }
-    static Uri export(Context context,String text,boolean pdf)throws IOException{
+    static File render(Context context,String text,boolean pdf)throws IOException{
         File dir=folder(context);
-        if(!dir.isDirectory()&&!dir.mkdir())throw new IOException();
+        // A replacement can create the cache while a cancelled render winds down.
+        if(!dir.mkdir()&&!dir.isDirectory())throw new IOException();
         clean(context);
         File file=new File(dir,UUID.randomUUID()+(pdf?".pdf":".png"));
         try(OutputStream out=new BufferedOutputStream(new FileOutputStream(file))){
@@ -40,6 +41,9 @@ public final class MessageProvider extends ContentProvider {
         }catch(IOException|RuntimeException|OutOfMemoryError e){
             file.delete();throw e;
         }
+        return file;
+    }
+    static Uri publish(Context context,File file){
         new Handler(Looper.getMainLooper()).postDelayed(file::delete,LIFETIME);
         return uri(context,file.getName());
     }
