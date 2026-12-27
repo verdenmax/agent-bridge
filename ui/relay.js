@@ -85,8 +85,11 @@ const relayUI=(()=>{
           button("查看邀请","primary wide",async()=>{
             const value=code.value.trim();
             if(!value){code.focus();throw Error("请先粘贴邀请码");}
-            const m=await rpc("relay_preview",{code:value});
-            if(!active(panel))return;
+            const current=()=>active(panel)&&code.value.trim()===value;
+            let m;
+            try{m=await rpc("relay_preview",{code:value});}
+            catch(e){if(current())throw e;return;}
+            if(!current())return;
             const message="服务地址 "+m.address+"。"+(m.owner?"将以管理员身份管理此服务。":
               plan(m)+"。"+deadlines(m)+"。");
             confirm(m.owner?"启用中继管理":"加入中继",message,async()=>{
