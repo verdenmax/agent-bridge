@@ -210,6 +210,10 @@ class Device:
         self.save_gate=asyncio.Event()
         try:
             await page.get_by_text("保存",exact=True).click()
+            await page.locator("#dialogBack").click()
+            # A second editor must not load the address book before the save commits.
+            await expect(page.locator("#dialogTitle")).to_have_text("我的电脑")
+            await expect(page.locator(".deviceEdit")).to_have_count(0)
             await page.locator("#close").click()
             await page.locator("#switcher").click()
         finally:

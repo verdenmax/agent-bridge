@@ -2,7 +2,7 @@
 "use strict";
 // The address book belongs to this installation. Only one route enters a transport request.
 const computers=(()=>{
-  let book={entries:[]},saving=false;
+  let book={entries:[]},saving;
   const scratch=new Map();
   const idOf=entry=>entry.target.to.id;
   const find=id=>book.entries.find(e=>idOf(e)===id);
@@ -15,17 +15,20 @@ const computers=(()=>{
     if(busy.size||dispatching.size)throw Error("正在提交操作，收到回执后再切换电脑。");
   }
   async function persist(entries,active,preferred,{paired=false}={}){
-    const changed=active!==book.active,keepAlerts=!changed&&!paired;
     if(saving)throw Error("BUSY");
+    if(entries.length&&![active,preferred].every(id=>entries.some(e=>idOf(e)===id)))throw Error("STALE_BINDING");
+    saving=writeBook({entries,active,preferred},paired);
+    try{await saving;}finally{saving=null;}
+  }
+  async function writeBook(next,paired){
+    const changed=next.active!==book.active,keepAlerts=!changed&&!paired;
     if(!keepAlerts)checkSwitch();
     // The OS save is asynchronous. Closing its dialog must not re-enable
     // dispatch against the outgoing computer while the route is changing.
     const switching=changed&&!paired&&!!book.active;
     if(switching)$("shell").inert=true;
-    saving=true;
     try{
-      const next={entries,active,preferred};
-      if(entries.length)await native({action:"save",target:next,routeOnly:keepAlerts});
+      if(next.entries.length)await native({action:"save",target:next,routeOnly:keepAlerts});
       else await native({action:"forget"});
       if(switching){
         leave();
@@ -34,10 +37,9 @@ const computers=(()=>{
         await native({action:"disconnect"}).catch(()=>{});
       }
       book=next;
-      $("savedDevices").hidden=!entries.length;
+      $("savedDevices").hidden=!next.entries.length;
     }finally{
       if(switching)$("shell").inert=false;
-      saving=false;
     }
   }
   function leave(){
@@ -124,10 +126,6 @@ const computers=(()=>{
     if(id!==book.active||!book.preferred)await persist(book.entries,id,book.preferred||id);
     open();
   }
-  // A native save may finish after the user has opened an unrelated dialog.
-  function refreshList(origin){
-    if(inDialog(origin)||$("modal").open&&$("dialogBody").querySelector(".deviceList"))manage();
-  }
   async function forget(entry,origin){
     const id=idOf(entry),entries=book.entries.filter(e=>idOf(e)!==id);
     const remaining=entries.length?idOf(entries[0]):undefined;
@@ -138,9 +136,10 @@ const computers=(()=>{
     scratch.delete(id);
     if(!entries.length)landing();
     else if(changed)open();
-    else refreshList(origin);
+    else if(inDialog(origin))manage();
   }
   function edit(entry,draft=name(entry)){
+    if(saving||!find(idOf(entry)))return manage();
     const field=el("input",null,"rename");
     field.type="text";field.maxLength=32;field.value=draft;
     field.setAttribute("aria-label","电脑名称");field.autocomplete="off";
@@ -152,7 +151,7 @@ const computers=(()=>{
       field.readOnly=true;
       try{await persist(entries,book.active,preferred);}
       finally{field.readOnly=false;}
-      refreshList(field);
+      if(inDialog(field))manage();
     }
     const save=button("保存","primary wide",()=>apply(book.preferred));
     const prefer=button("设为默认电脑","border wide",()=>apply(id));
@@ -166,16 +165,32 @@ const computers=(()=>{
     field.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing)save.click();};
     const options=id===book.preferred?[]:[prefer];
     options.push(button("忘记这台电脑","quiet danger wide",()=>{
-      const confirm=button("确认忘记","border danger wide",()=>forget(entry,confirm));
+      if(saving)return manage();
       const cancel=()=>edit(entry,field.value);
+      const back=button("取消","quiet wide",cancel);
+      const confirm=button("确认忘记","border danger wide",async()=>{
+        back.disabled=true;
+        try{await forget(entry,confirm);}finally{back.disabled=false;}
+      });
       modal("忘记「"+name(entry)+"」？",el("p","只从本机移除这台电脑。若要撤销授权，请在电脑上打开「已配对设备」。"),
-        confirm,button("取消","quiet wide",cancel));
+        confirm,back);
       parentPage(cancel);
     }));
     modal("管理电脑",el("p","电脑名称仅在本机显示"),field,save,...options);
     parentPage(manage);
   }
-  function manage(){
+  async function manage(){
+    // Returning from a native save must not expose editors for the old book.
+    if(saving){
+      const waiting=el("p","正在保存电脑列表…");
+      waiting.setAttribute("role","status");
+      modal("我的电脑",waiting);
+      if(!$("shell").hidden)parentPage(phone.settings);
+      const error=await saving.then(()=>"",failure);
+      if(!inDialog(waiting))return;
+      manage();$("dialogError").textContent=error;
+      return;
+    }
     const list=el("div",null,"deviceList"),chooseDefault=!book.preferred;
     for(const entry of book.entries){
       const id=idOf(entry),here=!$("shell").hidden&&id===book.active;
