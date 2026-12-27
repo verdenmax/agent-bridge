@@ -120,10 +120,22 @@ const has=action=>current?.actions.includes(action)&&
 const json = value=>JSON.stringify(value);
 function native(req){
   return new Promise((resolve,reject)=>{
+    // Vary the starting offset on reload and leave low native IDs unused.
+    // This is a local reply number, independent of command and pairing IDs.
+    if(!sequence)sequence=0x10000+Math.floor(Math.random()*0x40000000);
     const id=++sequence;
-    const timer=setTimeout(()=>{pending.delete(id);reject(Error("OFFLINE"));},req.action==="downloadUpdate"?240000:["scan","dictate","savePart"].includes(req.action)?120000:39000);
+    const message=json({id,...req});
+    // Permissions and system pickers wait for the user's decision. Native
+    // capture still has its own limits, and the PC checks ticket expiry.
+    const interactive=req.action==="scan"||req.action==="dictate"||
+      req.action==="savePart"&&req.finish===true||req.action==="notifications"&&req.enabled===true;
+    const cancel=()=>window.bridgeResult(id,{ok:false,error:"CANCELLED"});
+    let timer;
+    if(interactive)window.addEventListener("pagehide",cancel,{once:true});
+    else timer=setTimeout(()=>window.bridgeResult(id,{ok:false,error:"OFFLINE"}),
+      req.action==="downloadUpdate"?240000:req.action==="savePart"?120000:39000);
     pending.set(id,result=>{
-      clearTimeout(timer);
+      if(interactive)window.removeEventListener("pagehide",cancel);else clearTimeout(timer);
       if(result.ok){resolve(result.data);return;}
       // Only an RPC comes from a harness. Earlier shells sometimes forwarded
       // unknown notification methods to the transport as an invalid frame.
@@ -131,9 +143,10 @@ function native(req){
         result.error==="BAD_FRAME"&&["noticeTarget","notifications"].includes(req.action));
       reject(Error(absent?"APP_UNSUPPORTED":result.error));
     });
-    const message=json({id,...req});
-    if(ios) ios.postMessage(message);
-    else window.BridgeNative.post(message);
+    try{
+      if(ios)ios.postMessage(message);
+      else window.BridgeNative.post(message);
+    }catch{window.bridgeResult(id,{ok:false,error:"OFFLINE"});}
   });
 }
 window.bridgeResult=(id,result)=>{pending.get(id)?.(result);pending.delete(id);};

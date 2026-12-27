@@ -71,7 +71,36 @@ class Device:
             return None
         return {"ok":True,"data":value}
 
+    async def native_waits(self):
+        # Trigger the timers created in this turn, then return the delayed
+        # native results. Keep the browser clock and actual transport intact.
+        deadlines,results=await self.page.evaluate("""async()=>{
+          const post=BridgeNative.post,clock=window.setTimeout,calls=[],timers=[];
+          const send=req=>native(req).catch(e=>e.message);
+          let waits;
+          try{
+            BridgeNative.post=raw=>calls.push(JSON.parse(raw).id);
+            window.setTimeout=(run,ms)=>-timers.push({run,ms});
+            waits=[send({action:"scan"}),send({action:"dictate"}),send({action:"savePart",finish:true}),
+              send({action:"notifications",enabled:true}),send({action:"rpc"}),send({action:"savePart",finish:false}),
+              send({action:"notifications"}),send({action:"notifications",enabled:false}),send({action:"downloadUpdate"})];
+            for(const {run} of timers)run();
+            for(const id of calls)bridgeResult(id,{ok:true,data:true});
+            waits.push(send({action:"scan"}));
+            window.dispatchEvent(new Event("pagehide"));
+            const retired=calls.at(-1);
+            waits.push(send({action:"scan"}));
+            bridgeResult(retired,{ok:true,data:true});
+            bridgeResult(calls.at(-1),{ok:false,error:"CANCELLED"});
+          }finally{window.setTimeout=clock;BridgeNative.post=post;}
+          if(!calls.every(id=>Number.isInteger(id)&&id>0xffff&&id<=0x7fffffff))throw Error("native ID");
+          return [timers.map(t=>t.ms),await Promise.all(waits)];
+        }""")
+        assert deadlines==[39000,120000,39000,39000,240000]
+        assert results==[True]*4+["OFFLINE"]*5+["CANCELLED"]*2
+
     async def updates(self,capture):
+        await self.native_waits()
         page = self.page
         self.unsupported.add("appInfo")
         await page.locator("#welcomeSettings").click()
