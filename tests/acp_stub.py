@@ -101,7 +101,7 @@ for line in sys.stdin:
         output(method="session/update",params=dict(sessionId="foreign",update=dict(
             sessionUpdate="agent_message_chunk",content=dict(text="FOREIGN"))))
         event("tool_call",toolCallId="x",kind="read",rawInput={"secret":"PRIVATE"},status="in_progress")
-        event("tool_call_update",toolCallId="x",status="completed")
+        event("tool_call_update",toolCallId="x",status="failed" if text=="recover" else "completed")
         for part in ("used ", model):
             event("agent_message_chunk",content=dict(type="text",text=part))
         output(id=key,result=dict(stopReason="end_turn"))

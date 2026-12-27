@@ -186,11 +186,13 @@ impl View {
                     _ => "unknown",
                 };
                 let name = v.get("title").unwrap_or(&v["kind"]);
-                let e = detail(
-                    tool(&v["toolCallId"], name, status),
-                    "input",
-                    &v["rawInput"],
-                );
+                // A peer can reuse its native call IDs on the next prompt.
+                // Keep the original ID in the raw record, scoped to this turn in the UI.
+                let id = v["toolCallId"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .map(|id| binding("tool", self.active.as_deref().unwrap_or_default(), id));
+                let e = detail(tool(&json!(id), name, status), "input", &v["rawInput"]);
                 let out = v.get("rawOutput").unwrap_or(&v["content"]);
                 self.events.append(native(detail(e, "output", out), v))
             }

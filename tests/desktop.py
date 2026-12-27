@@ -410,7 +410,15 @@ async def main(root):
         row=next(r for r in await b.call("list") if r["session"]==other)
         assert row["state"]=="idle" and "send" in row["actions"]
         await b.call("send",other,"recover","--id","next-turn")
-        await b.until(other,lambda s:s["stop_reason"]=="end_turn")
+        recovered=await b.until(other,lambda s:s["stop_reason"]=="end_turn")
+        # The ACP peer restarts its call numbering each turn.
+        calls=[e for e in recovered["events"] if e["kind"]=="tool"]
+        assert [e["status"] for e in calls]==["done","failed"],calls
+        assert calls[0]["id"]!=calls[1]["id"]
+        for call,status in zip(calls,("completed","failed")):
+            detail=await b.call("tool-detail",other,call["id"],"--raw")
+            first,last=json.loads(detail["text"])
+            assert first["toolCallId"]==last["toolCallId"]=="x" and last["status"]==status
         print("PASS REC01/antigravity")
         turn = (await b.call("history",session))["active_turn"]
         assert turn
