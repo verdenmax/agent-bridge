@@ -170,11 +170,16 @@ public final class Probe extends Instrumentation {
                 // alone no longer proves that the JNI decoder loaded successfully.
                 js("native({action:'finishVoice',token:testToken})");
                 until("window.voiceDone==='NO_SPEECH'",35);
-                js("window.voiceDone=null;window.frameReady=false;window.testToken='c'.repeat(32);"+
-                    "native({action:'dictate',token:testToken,offline:true}).catch(e=>window.voiceDone=e.message)");
-                until("window.frameReady",8);
-                js("native({action:'cancelVoice',token:testToken});window.voicePreview=window.prevVoice;window.voiceLevel=window.prevLevel");
-                until("window.voiceDone==='CANCELLED'",5);
+                // The next recording must be able to acquire the microphone
+                // immediately after cancellation, without an old meter frame.
+                for(String token:new String[]{"c","d"}){
+                    js("window.voiceDone=null;window.frameReady=false;window.testToken='"+token+"'.repeat(32);"+
+                        "native({action:'dictate',token:testToken,offline:true}).catch(e=>window.voiceDone=e.message)");
+                    until("window.frameReady",8);
+                    js("native({action:'cancelVoice',token:testToken})");
+                    until("window.voiceDone==='CANCELLED'",5);
+                }
+                js("window.voicePreview=window.prevVoice;window.voiceLevel=window.prevLevel");
             }
             String marker=cx?"FROMPHONE":"MOBILEONE";
             String reply=cx?"MOCKREPLY3":"MODELREPLY2";
