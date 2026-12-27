@@ -6,7 +6,7 @@ const messageFiles=(()=>{
   const size=n=>n>=MiB?(n/MiB).toFixed(1)+" MiB":n>=1024?Math.ceil(n/1024)+" KiB":n+" B";
   const type=f=>f.name.match(/\.([\da-z]{1,9})$/i)?.[1].toUpperCase()||"文件";
   const info=f=>[type(f),Number.isInteger(f.size)?size(f.size):null,f.line?"第 "+f.line+" 行":null].filter(Boolean).join(" · ");
-  let generation=0,cacheVersion=0,activeURL,lineObserver,pendingExport;
+  let generation=0,cacheVersion=0,activeURL,lineObserver,pendingExport,syncActions;
   const thumbs=new Map(), pendingThumbs=new Map();
   function cancelExport(){
     const token=pendingExport;
@@ -14,7 +14,7 @@ const messageFiles=(()=>{
     if(token)native({action:"cancelSave",token}).catch(()=>{});
   }
   function close(){
-    generation++;
+    generation++;syncActions=null;
     cancelExport();
     lineObserver?.disconnect();lineObserver=null;
     const dialog=$("fileViewer");
@@ -29,9 +29,11 @@ const messageFiles=(()=>{
     cacheVersion++;thumbs.clear();pendingThumbs.clear();queued.clear();
     visible?.disconnect();
   }
+  const locator=/(?:#L|:)([1-9]\d{0,7})(?:(?:C|:)\d+)?(?:-L?\d+(?:[C:]\d+)?)?/i;
+  const lineSuffix=new RegExp(locator.source+"$","i");
   function projectRef(raw,thread,cwd,kind="path"){
     const root=thread?.project;
-    if(!raw||!root||typeof raw!=="string"||raw.length>2048)return;
+    if(!raw||!root||typeof raw!=="string")return;
     const windows=/^[A-Za-z]:[\\/]/.test(root.replace(/^\\\\\?\\/,""));
     const normalize=s=>s.replace(/^\\\\\?\\/,"").replaceAll("\\","/").replace(/\/+$/,"");
     const base=normalize(root);
@@ -40,14 +42,16 @@ const messageFiles=(()=>{
     let path=kind==="path"?raw:raw.trim();
     const uri=kind!=="path"&&/^file:\/\/\//i.test(path);
     if(uri)path=path.slice(windows?8:7);
-    const suffix=kind!=="path"&&path.match(/(?:#L|:)([1-9]\d{0,7})(?:(?:C|:)\d+)?(?:-L?\d+(?:C\d+)?)?$/i);
+    const suffix=kind!=="path"&&path.match(lineSuffix);
     if(suffix)path=path.slice(0,-suffix[0].length);
     // Decode link destinations only. A native filename like "a%20b" is literal.
     if(kind==="link"||uri){
+      if(windows)path=path.replace(/^\\\\\?\\/,"");
       if(/[?#]/.test(path))return;
       try{path=decodeURIComponent(path);}catch{return;}
     }
     path=normalize(path);
+    if(windows&&kind==="link"&&/^\/[a-z]:\//i.test(path))path=path.slice(1);
     if(!path||path.startsWith("//")||uri&&windows&&!/^[a-z]:\//i.test(path))return;
     if(/^(\/|[a-z]:\/)/i.test(path)){
       if(!inside(path))return;
@@ -57,54 +61,95 @@ const messageFiles=(()=>{
       if(!inside(dir))return;
       path=(fold(dir)===fold(base)?"":dir.slice(base.length+1)+"/")+path.replace(/^(\.\/)+/,"");
     }
+    // The wire limit is on the decoded, project-relative UTF-8 path.
+    if(!fitsBytes(path,2048))return;
     const parts=path.split("/");
     if(parts.some(p=>!p||p.startsWith(".")||/[:\x00-\x1f]/.test(p)))return;
     return {project:root,path,name:parts.at(-1),line:suffix?Number(suffix[1]):null};
   }
 
-  // Preserve the destination even when a Markdown label contains inline code.
-  const markdown=/(!?)\[([^\]\n]{0,256})\]\((<[^>\n]{1,2048}>|(?:[^()\n]|\([^()\n]*\)){1,2048})\)/;
-  const token=new RegExp(markdown.source+"|"+/`[^`\n]+`|\*\*[^*\n]+\*\*/.source,"g");
-  function* inlineParts(text){
-    let pos=0;
-    for(const match of text.matchAll(token)){
-      if(pos<match.index)yield text.slice(pos,match.index);
-      yield match[0];
-      pos=match.index+match[0].length;
+  // Parse the whole destination before formatting the label. In particular
+  // an external link must not turn inline code in its label into a local path.
+  const title=/[ \t]+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\([^()]*\))/;
+  const titleEnd=new RegExp(title.source+"$");
+  const drive=/^[a-z]:\\/i;
+  function closing(text,start){
+    const open=text[start],label=open==="[",close=label?"]":")";
+    // Quoted titles, code spans and <destinations> can themselves contain
+    // unpaired brackets. Windows drive paths use backslashes as separators.
+    const literal=label?/`[^`\n]*`/y:new RegExp("<[^>\\n]*>|"+title.source,"y");
+    const windows=!label&&drive.test(text.slice(start+1,start+4));
+    let depth=1;
+    for(let i=start+1;i<text.length&&(!label||i-start<=2049);i++){
+      literal.lastIndex=i;
+      if(literal.test(text)){i=literal.lastIndex-1;continue;}
+      if(text[i]==="\\"&&!windows){i++;continue;}
+      if(text[i]===open)depth++;
+      if(text[i]===close&&--depth===0)return i;
     }
-    if(pos<text.length)yield text.slice(pos);
+    return -1;
   }
-  const standalone=/(?:^|[\s，。；：])((?:[a-zA-Z]:[\\/]|\/|(?:\.|[\w-]+)[\\/])[\w\u3400-\u9fff./\\-]{1,512}\.[\w-]{1,12}(?:#L\d+(?:-L?\d+)?|:\d+(?::\d+)?)?)(?=$|[\s,，。；：)]|\.$)/;
-  const paths=new RegExp(markdown.source+"|"+standalone.source,"g");
-  const codePath=/^((?:[a-z]:)?[^\n<>:]{1,2048}\.[a-z][\w-]{0,11}(?:#L\d+(?:-L?\d+)?|:\d+(?::\d+)?)?)$/ig;
-  // Recognize Markdown links and standalone file paths with a directory component.
-  // Never rewrite fenced examples, remote links, URL fragments or ordinary prose.
-  function links(node,thread,cwd){
-    const walker=document.createTreeWalker(node,NodeFilter.SHOW_TEXT),nodes=[];
-    while(walker.nextNode())nodes.push(walker.currentNode);
-    for(const text of nodes){
-      if(text.parentElement.closest("pre,.snippet,button"))continue;
-      const code=text.parentElement.tagName==="CODE";
-      const rule=code?codePath:paths;
-      const source=text.data,fragment=document.createDocumentFragment();
+  function destination(raw){
+    const target=raw.trim().replace(titleEnd,"");
+    const path=target.startsWith("<")&&target.endsWith(">")?target.slice(1,-1):target;
+    return drive.test(path)?path:path.replace(/\\([()])/g,"$1");
+  }
+  function link(f,label){
+    const b=button(label||f.name,"fileLink",()=>open(f));
+    b.title=f.path+(f.line?" · 第 "+f.line+" 行":"");b.prepend(icon("document"));
+    return b;
+  }
+  // A spaced absolute path must stay together so its tail cannot become
+  // an unrelated relative path. Stop at the first complete filename.
+  const word=String.raw`\p{L}\p{M}\p{N}\p{So}_+%`;
+  const absolute=String.raw`(?:[a-z]:[\\/]|/)[${word}./\\ -]+?`;
+  const relative=String.raw`(?:\.|[${word}-]+)[\\/][${word}./\\-]+`;
+  const standalone=String.raw`(?:${absolute}|${relative})\.[\w-]{1,12}(?:${locator.source})?`;
+  const paths=new RegExp(String.raw`\b[a-z][\w+.-]*://\S+|(?:^|[\s,，。；：、(（“‘「])(${standalone})(?=$|[\s,，。；：、)）”’」]|\.(?:$|\s))`,"giu");
+  const codePath=/^(?:[a-z]:)?[^\n<>:]+\.[a-z][\w-]{0,11}$/i;
+  const basename=/^[\p{L}\p{M}\p{N}\p{So}_+%.-]+\.(md|py|rs|toml|tsx?|jsx?|json|go|java|cpp|c|h|css|html|yaml|yml|sh|txt|csv|pdf|png|jpe?g)$/iu;
+  function inline(node,text,thread,cwd){
+    const ref=(raw,kind="reference")=>projectRef(raw,thread,cwd,kind);
+    function plain(s){
       let pos=0;
-      for(const match of source.matchAll(rule)){
-        const raw=code?match[1]:match[4]||match[3].replace(/^<|>$/g,"");
-        const f=projectRef(raw,thread,cwd,code||match[4]?"reference":"link");
+      for(const match of s.matchAll(paths)){
+        if(!match[1])continue; // Do not reinterpret part of a URL.
+        const raw=match[1],f=ref(raw);
         if(!f)continue;
-        if(code&&!/[\\/]/.test(raw)&&!/^[-\w.]+\.(md|py|rs|toml|tsx?|jsx?|json|go|java|cpp|c|h|css|html|yaml|yml|sh|txt|csv|pdf|png|jpe?g)$/i.test(f.name))continue;
-        fragment.append(source.slice(pos,match.index+(match[4]?match[0].length-match[4].length:0)));
-        if(!code&&match[1])fragment.append(card(f));
-        else{
-          const label=code||match[4]?raw:match[2].replace(/^(`|\*\*)(.+)\1$/,"$2")||f.name;
-          const b=button(label,"fileLink",()=>open(f));
-          b.title=f.path+(f.line?" · 第 "+f.line+" 行":"");b.prepend(icon("document"));
-          fragment.append(b);
-        }
+        node.append(s.slice(pos,match.index+match[0].length-raw.length),link(f,raw));
         pos=match.index+match[0].length;
       }
-      if(pos){fragment.append(source.slice(pos));text.replaceWith(fragment);}
+      if(pos<s.length)node.append(s.slice(pos));
     }
+    const parts=/!?\[|`[^`\n]+`|\*\*[^*\n]+\*\*/g;
+    let pos=0,match;
+    while((match=parts.exec(text))){
+      const [token]=match;
+      if(token.endsWith("[")){
+        const end=closing(text,parts.lastIndex-1);
+        if(end<0||text[end+1]!=="(")continue;
+        const through=closing(text,end+1);
+        plain(text.slice(pos,match.index));
+        if(through<0){node.append(text.slice(match.index));return;}
+        const f=ref(destination(text.slice(end+2,through)),"link");
+        const label=text.slice(parts.lastIndex,end).replace(/^(`|\*\*)(.+)\1$/,"$2");
+        node.append(!f?text.slice(match.index,through+1):token==="!["?card(f):link(f,label));
+        parts.lastIndex=through+1;
+      }else{
+        plain(text.slice(pos,match.index));
+        if(token.startsWith("`")){
+          const code=el("code"),raw=token.slice(1,-1);
+          const f=codePath.test(raw.replace(lineSuffix,""))&&ref(raw);
+          code.append(f&&(/[\\/]/.test(raw)||basename.test(f.name))?link(f,raw):raw);
+          node.append(code);
+        }else{
+          const strong=el("strong");
+          inline(strong,token.slice(2,-2),thread,cwd);node.append(strong);
+        }
+      }
+      pos=parts.lastIndex;
+    }
+    plain(text.slice(pos));
   }
 
   async function read(f,live,progress=()=>{}){
@@ -276,7 +321,10 @@ const messageFiles=(()=>{
   function downloadName(name){
     name=name.replace(/[\/\\:\x00-\x1f\u202a-\u202e\u2066-\u2069]/g,"_");
     if(!name||/^\.+$/.test(name))return "附件";
-    // A filename component is limited by bytes on both native save paths.
+    return boundedName(name);
+  }
+  // A project filename can fit on its host but exceed the limit for a copy.
+  function boundedName(name){
     const utf8=new TextEncoder();
     if(utf8.encode(name).length<=255)return name;
     const ext=name.match(/\.[a-z0-9]{1,16}$/i)?.[0]||"";
@@ -340,34 +388,49 @@ const messageFiles=(()=>{
       const exportFile=async()=>{
         result.textContent="";
         try{await save(blob,f.name,live);if(download&&live())close();}
-        catch(e){if(live()&&e.message!=="CANCELLED")result.textContent=failure(e);}
+        catch(e){
+          if(live()&&e.message!=="CANCELLED")result.textContent=e.message==="BUSY"?
+            "上一次保存尚未完成，请稍后重试。":failure(e);
+        }
       };
       const downloadButton=button(mobile?"保存到设备":"下载","primary",exportFile);
       downloadButton.prepend(icon("download"));
-      const canReference=()=>live()&&f.path&&f.project===current?.project&&projectFiles()&&!$("text").disabled;
+      const canReference=()=>live()&&f.path&&f.project===current?.project&&projectFiles()&&
+        !$("text").disabled&&!(mobile&&phone.recording());
       const returnToChat=()=>{
         close();
         if($("modal").open)dismiss();
         if($("agentDialog").open)closeChild();
         resize();$("text").focus();
       };
-      if(canReference()){
-        actions.append(button("引用路径","border",()=>{
+      if(f.path){
+        const reference=button("引用路径","border",()=>{
           if(!canReference()){result.textContent="当前无法引用项目文件。";return;}
-          $("text").value+=($("text").value?" ":"")+"@"+f.path+" ";returnToChat();
-        }));
-        if(has("upload")&&blob.size&&blob.size<=8*MiB&&(imageType.test(mime)||text!==undefined&&blob.size<=262144)){
-          actions.append(button("作为附件添加","border",()=>{
+          const box=$("text"),draft=box.value+(box.value?" ":"")+"@"+f.path+" ";
+          if(!fitsMessage(draft)){result.textContent="引用后会超过 32 KiB，请先缩短草稿。";return;}
+          box.value=draft;returnToChat();
+        });
+        actions.append(reference);
+        let add;
+        if(blob.size&&blob.size<=8*MiB&&(imageType.test(mime)||text!==undefined&&blob.size<=262144)){
+          add=button("作为附件添加","border",()=>{
             if(!canReference()||!has("upload")){result.textContent="当前无法添加附件。";return;}
-            const file=new File([blob],f.name,{type:mime});
+            const file=new File([blob],boundedName(f.name),{type:mime});
             fromProject.add(file);
             try{addFiles([file]);returnToChat();}catch(e){result.textContent=failure(e);}
-          }));
+          });
+          actions.append(add);
         }
+        // Keep permitted reads open when write access changes independently.
+        syncActions=()=>{
+          reference.hidden=!canReference();
+          if(add)add.hidden=reference.hidden||!has("upload")||busy.has(current.session);
+        };
+        syncActions();
       }
       actions.append(downloadButton);body.append(actions,result);
       if(download)downloadButton.click();
     }
   }
-  return {card,cards,open,close,reset,inlineParts,links,tool};
+  return {card,cards,open,close,reset,inline,tool,sync:()=>syncActions?.()};
 })();

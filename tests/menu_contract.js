@@ -95,10 +95,14 @@
     }
     // The packaged file renderer must resolve only within the selected project.
     const thread={engine:"codex",session:"file-test",project:"C:/work"};
-    const reply=messageRow({role:"assistant",text:"[source](C:/work/main.rs#L8) [outside](../a.md)"},thread);
+    const reply=messageRow({role:"assistant",text:
+      '[`label.rs` [1]](<C:/work/main.rs#L8> "line") [outside](../a.md) '+
+      '[`source.rs` [2]](https://example.test/source.rs) https://example.test/(src/a.rs)\n  ~~~\nsrc/example.rs\n  ~~~\n'+
+      '见：资料/说明.md:7:2，`笔记.md`'},thread);
     const upload=messageRow({role:"user",text:"",attachments:[
         {id:"test",name:"note.txt",size:11,mime:"text/plain"}]},thread);
-    if(reply.querySelectorAll(".fileLink").length!==1||!reply.querySelector(".fileLink").title.includes("main.rs")||
+    const targets=[...reply.querySelectorAll(".fileLink")].map(b=>b.title);
+    if(targets.join("|")!=="main.rs · 第 8 行|资料/说明.md · 第 7 行|笔记.md"||
        !upload.querySelector(".fileCard .fileSave")||upload.querySelector(".bubble")){
       throw Error("message files");
     }

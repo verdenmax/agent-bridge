@@ -205,7 +205,9 @@ const phone=(()=>{
     window.addEventListener("blur",()=>{blurred=!document.hidden;});
     window.addEventListener("focus",()=>{if(blurred&&!document.hidden)resumeSettings();});
     document.addEventListener("visibilitychange",()=>{if(document.hidden)cancel();else resumeSettings();});
-    window.addEventListener("pagehide",cancel);
+    // A hidden page can still be waiting for the system picker. Only
+    // leaving the page retires a viewer and its unfinished native transfer.
+    window.addEventListener("pagehide",()=>{cancel();messageFiles.close();});
     bindSheet($("modal"),dismiss);
     bindSheet($("fileViewer"),messageFiles.close);
     bindSheet($("agentDialog"),closeChild);

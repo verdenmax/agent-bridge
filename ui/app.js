@@ -107,6 +107,7 @@ Object.assign(errors,{
 });
 const nonce=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join("");
 Object.assign(errors,{FILE_CHANGED:"文件已更新，请重新打开",FILE_TOO_LARGE:"文件超过 32 MiB，请在电脑查看",
+  UPLOAD_FULL:"电脑上的临时附件空间已满，请稍后重试",
   DEVICE_STORAGE:"无法读写手机上的电脑列表，请检查应用存储和可用空间。",
   FILE_EXPIRED:"附件缓存已过期，请重新打开会话",SAVE_FAILED:"未能保存文件，请检查设备空间和保存位置"});
 const networkFailure=e=>/^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.)$/i.test(e.message);
@@ -585,7 +586,7 @@ function controls(){
   $("hint").textContent=running?"执行中":has("send_peer")?(active?"发送将排队":"协作消息"):(active&&has("steer")?"追加指令":"");
   showSettings();syncPickers(ready,lock);
   if(mobile)phone.controls(ready,active,lock,sendable||waiting||draftOnly);
-  receipt();
+  messageFiles.sync();receipt();
 }
 let receiptKey;
 function receipt(){
@@ -981,10 +982,10 @@ document.onkeydown=e=>{
   else workspaceMenu(true);
 };
 // Drafts keep local File handles only while this session is selected. Upload on send.
-let selected=[], pickerVersion=0;
+let selected=[];
 const fromProject=new WeakSet();
 function resetFiles(){
-  selected=[];$("picker").value="";$("attachments").replaceChildren();$("attachments").hidden=true;
+  selected=[];clearPicker();$("attachments").replaceChildren();$("attachments").hidden=true;
 }
 function renderFiles(){
   const tray=$("attachments");tray.hidden=!selected.length;tray.replaceChildren();
@@ -1010,11 +1011,26 @@ function addFiles(files){
   }
   selected=next;renderFiles();
 }
-$("picker").onchange=()=>{
-  try{if(pickerVersion===version)addFiles($("picker").files);}
-  catch(e){modal("无法添加附件",el("p",failure(e)));}
-  $("picker").value="";
-};
+// A system chooser can finish after another one has opened. Never reuse
+// its input or let a late reply borrow the next binding's event listener.
+function clearPicker(picker=$("picker")){
+  if(!picker.onchange)return;
+  picker.onchange=picker.oncancel=null;
+  picker.value="";
+  picker.replaceWith(picker.cloneNode());
+}
+function chooseFiles(id){
+  clearPicker();
+  const picker=$("picker");
+  picker.oncancel=()=>clearPicker(picker);
+  picker.onchange=()=>{
+    try{if(picker.isConnected&&id===version)addFiles(picker.files);}
+    catch(e){modal("无法添加附件",el("p",failure(e)));}
+    finally{clearPicker(picker);}
+  };
+  picker.click();
+}
+window.addEventListener("pagehide",()=>clearPicker());
 // The protocol counts UTF-8 bytes. HTML maxlength silently cuts a paste in
 // UTF-16 code units, so check the complete replacement before accepting it.
 const byteEncoder=new TextEncoder();
@@ -1040,9 +1056,9 @@ $("attach").onclick=()=>{
   const items=[];
   if(has("upload"))items.push(button("添加图片或文件","border wide",()=>{
     if(id!==version||!has("upload"))throw Error("STALE_BINDING");
-    dismiss();pickerVersion=version;$("picker").click();
+    dismiss();chooseFiles(id);
   }),el("p","支持常用图片和 UTF-8 文本。单个文本不超过 256 KiB，最多 4 个附件，共 8 MiB。发送后内容会交给当前模型。"));
-  if(projectFiles())items.push(button("浏览项目文件","border wide",()=>browse("",id)));
+  if(projectFiles())items.push(button("浏览项目文件","border wide",()=>browse({},id)));
   sessionModal("添加到对话",...items);
 };
 async function upload(session,file,checkDraft){
@@ -1058,22 +1074,24 @@ async function upload(session,file,checkDraft){
   }
   return token;
 }
-async function browse(folder="",id=version){
+async function browse(page={},id=version){
   if(id!==version||!projectFiles())throw Error("STALE_BINDING");
+  // Keep positions, not cached directory entries. Going back must recheck the grant.
+  const {folder="",after,parent,previous}=page;
   const root=el("div",null,"results");
   sessionModal("项目文件",el("p",folder||"当前项目"),root);
   const project=current?.project||catalog?.project;
   const valid=node=>id===version&&node.isConnected&&$("modal").open&&projectFiles()&&project===(current?.project||catalog?.project);
-  if(folder)parentPage(()=>browse(folder.split("/").slice(0,-1).join("/"),id));
+  if(parent)parentPage(()=>browse(parent,id));
   else if(!current)parentPage(workspaceMenu);
   else parentPage(()=>$("attach").click());
   const status=el("p","正在读取目录…");status.setAttribute("role","status");root.append(status);
   let result;
-  try{result=await rpc("files",{folder,project});}
+  try{result=await rpc("files",{folder,project,after});}
   catch(e){
     if(!valid(root))return;
     status.textContent=failure(e);
-    if(e.message!=="DENIED")root.append(button("重试","border wide",()=>browse(folder,id)));
+    if(e.message!=="DENIED")root.append(button("重试","border wide",()=>browse(page,id)));
     return;
   }
   if(!valid(root))return;
@@ -1082,13 +1100,19 @@ async function browse(folder="",id=version){
     const path=(folder?folder+"/":"")+entry.name;
     const open=button(entry.name,"entry log",()=>{
       if(!valid(root))return;
-      if(entry.directory)return browse(path,id);
+      if(entry.directory)return browse({folder:path,parent:{...page,focus:entry.name}},id);
       messageFiles.open({path,project,name:entry.name});
     });
     if(entry.directory)open.prepend(icon("folder"));root.append(open);
+    if(entry.name===page.focus)open.focus();
   }
-  if(!result.items.length)root.append(el("p","此目录中没有可预览的文件。"));
-  if(result.partial)root.append(el("p","仅列出前 500 项。"));
+  if(!result.items.length)root.append(el("p",previous?"本页已没有可显示的文件。":"此目录中没有可预览的文件。"));
+  if(previous||result.next){
+    const nav=el("div",null,"row");
+    if(previous)nav.append(button("上一页","border",()=>browse(previous,id)));
+    if(result.next)nav.append(button("下一页","border",()=>browse({folder,parent,previous:page,after:result.next},id)));
+    root.after(nav);
+  }else if(result.partial)root.append(el("p","仅列出前 500 项。"));
 }
 
 // Match only a new user/peer event. Existing identical turns, tool output and
@@ -1697,7 +1721,10 @@ function applyScope(data,full=false,request=++scopeRead){
   const lostDecide=mobile&&!data.decide&&(previous?.decide||snapshot?.pending?.length);
   catalog=full||replaced?data:{...catalog,...data};
   const lostSandbox=previous?.sandbox&&!data.sandbox;
-  if(previous?.write&&!data.write&&$("modal").classList.contains("taskEditor"))dismiss();
+  if(previous?.write&&!data.write){
+    clearPicker();
+    if($("modal").classList.contains("taskEditor"))dismiss();
+  }
   if(replaced||lostFiles)messageFiles.reset();
   if(replaced||lostFiles||lostDecide||lostSandbox){
     dismiss();$("dialogBody").replaceChildren();

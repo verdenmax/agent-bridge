@@ -212,7 +212,7 @@ fn manifest() -> Value {
         "tool_detail":"session call [offset before raw]","watch":"session [since settled]","history":"session",
         "models":"session","status":"id","send":"id session text [model effort reviewer permission attachments]","steer":"id session turn text [attachments]",
         "interrupt":"id session turn","redirect":"id session turn text",
-        "upload":"session name data [offset token finish]","files":"[project folder]","read_file":"path [project]",
+        "upload":"session name data [offset token finish]","files":"[project folder after]","read_file":"path [project]",
         "file_chunk":"path [project offset version]","attachment":"session id [offset]",
         "alerts":"[since]","stream":"session [since]","control":"id session command [argument]","resolve":"id session request decision [answers]"
     });

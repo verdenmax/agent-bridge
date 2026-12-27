@@ -12,6 +12,8 @@ use uuid::Uuid;
 
 const MAX: usize = 8 * 1024 * 1024;
 const PREVIEW: usize = 1024 * 1024;
+const UPLOAD_COUNT: usize = 128;
+const UPLOAD_BYTES: usize = 48 * 1024 * 1024;
 fn attachment_name(name: &str) -> bool {
     !name.trim().is_empty()
         && name.len() <= 255
@@ -48,6 +50,7 @@ struct Upload {
     name: String,
     data: Arc<Vec<u8>>,
     finished: bool,
+    submitted: bool,
     updated: Instant,
 }
 impl Upload {
@@ -61,6 +64,41 @@ impl Upload {
 #[derive(Default)]
 pub struct Uploads(Mutex<HashMap<String, Upload>>);
 impl Uploads {
+    // Prefer unused tokens over tokens already acknowledged by an engine.
+    // Their command receipts and the immutable message cache are independent.
+    pub async fn submitted(&self, tokens: &[String]) {
+        let mut entries = self.0.lock().await;
+        for token in tokens {
+            if let Some(u) = entries.get_mut(token) {
+                u.submitted = true;
+            }
+        }
+    }
+    pub async fn close(&self, session: &str) {
+        self.0.lock().await.retain(|_, u| u.session != session);
+    }
+    pub async fn reclaim_retired(&self, store: &crate::store::Store) -> bool {
+        let revisions: std::collections::HashSet<_> = self
+            .0
+            .lock()
+            .await
+            .values()
+            .filter(|u| !u.revision.is_empty())
+            .map(|u| u.revision.clone())
+            .collect();
+        if !revisions.is_empty()
+            && let Ok(retired) = store.retired_grants(revisions).await
+            && !retired.is_empty()
+        {
+            self.0
+                .lock()
+                .await
+                .retain(|_, u| !retired.contains(&u.revision));
+            return true;
+        }
+        false
+    }
+
     pub async fn append(&self, a: &Access, op: &Op) -> Result<Value> {
         let Op::Upload {
             session,
@@ -87,14 +125,32 @@ impl Uploads {
         );
         let mut entries = self.0.lock().await;
         entries.retain(|_, u| u.updated.elapsed().as_secs() < 900);
-        ensure!(
-            entries.values().map(|u| u.data.len()).sum::<usize>() + chunk.len() <= 48 * 1024 * 1024,
-            "BUSY"
-        );
+        if let Some(id) = token {
+            let u = entries.get(id).context("BAD_ATTACHMENT")?;
+            ensure!(
+                u.permits(a, session)
+                    && !u.finished
+                    && u.name == *name
+                    && u.data.len() == *offset
+                    && u.data.len() + chunk.len() <= MAX,
+                "BAD_ATTACHMENT"
+            );
+        } else {
+            ensure!(*offset == 0, "BAD_ATTACHMENT");
+        }
+        let mut bytes = entries.values().map(|u| u.data.len()).sum::<usize>() + chunk.len();
+        while bytes > UPLOAD_BYTES || (token.is_none() && entries.len() >= UPLOAD_COUNT) {
+            let oldest = entries
+                .iter()
+                .filter(|(_, u)| u.submitted)
+                .min_by_key(|(_, u)| u.updated)
+                .map(|(id, _)| id.clone())
+                .context("UPLOAD_FULL")?;
+            bytes -= entries.remove(&oldest).unwrap().data.len();
+        }
         let id = if let Some(id) = token {
             id.clone()
         } else {
-            ensure!(*offset == 0 && entries.len() < 128, "BAD_ATTACHMENT");
             let id = Uuid::new_v4().to_string();
             entries.insert(
                 id.clone(),
@@ -105,20 +161,13 @@ impl Uploads {
                     name: name.clone(),
                     data: Arc::default(),
                     finished: false,
+                    submitted: false,
                     updated: Instant::now(),
                 },
             );
             id
         };
         let u = entries.get_mut(&id).context("BAD_ATTACHMENT")?;
-        ensure!(
-            u.permits(a, session)
-                && !u.finished
-                && u.name == *name
-                && u.data.len() == *offset
-                && u.data.len() + chunk.len() <= MAX,
-            "BAD_ATTACHMENT"
-        );
         Arc::make_mut(&mut u.data).extend_from_slice(&chunk);
         u.updated = Instant::now();
         if *finish {
@@ -164,14 +213,15 @@ impl Uploads {
                 }
                 let mime = image(&data).unwrap_or("text/plain");
                 let file = intern(&name, mime, data);
-                ids.push(file["id"].as_str().unwrap().to_string());
+                ids.push(label_id(&file).unwrap());
                 parts.push(PreparedPart {
                     input: Arc::new(part),
                     file,
                 });
             }
             let text = prepared.message().unwrap().1;
-            let signature = signature(ids, text);
+            let full = full_caption(&text_event("user", text));
+            let signature = signature(&ids, text, full.as_deref());
             Ok((prepared, Labels { signature, names }))
         })
         .await?
@@ -181,7 +231,8 @@ impl Uploads {
 fn allowed(name: &str) -> bool {
     let lower = name.to_lowercase();
     !name.is_empty()
-        && name.len() <= 255
+        // A valid name on NTFS or APFS can exceed 255 UTF-8 bytes.
+        && name.encode_utf16().count() <= 255
         && !name.starts_with('.')
         && !name
             .chars()
@@ -204,10 +255,78 @@ fn allowed(name: &str) -> bool {
         .iter()
         .any(|suffix| lower.ends_with(suffix))
 }
+// Both platforms order directories before files. Reopen and recheck on every
+// request. The cursor is a sort key, never a path or an open directory handle.
+const PAGE: usize = 500;
+#[derive(Default)]
+pub struct Listing {
+    prefix: usize,
+    after: Option<(bool, String)>,
+    rows: std::collections::BTreeSet<(bool, String)>,
+}
+impl Listing {
+    fn new(folder: &str, after: Option<&str>) -> Result<Self> {
+        let after = if let Some(cursor) = after {
+            let (kind, name) = cursor.split_once(':').context("BAD_CURSOR")?;
+            ensure!(matches!(kind, "d" | "f") && allowed(name), "BAD_CURSOR");
+            Some((kind == "f", name.to_owned()))
+        } else {
+            None
+        };
+        Ok(Self {
+            prefix: folder.len() + usize::from(!folder.is_empty()),
+            after,
+            ..Default::default()
+        })
+    }
+    pub fn consider(&mut self, file: bool, name: &str, readable: impl FnOnce() -> bool) {
+        if self.prefix + name.len() > 2048 || !allowed(name) {
+            return;
+        }
+        let key = (file, name);
+        if self
+            .after
+            .as_ref()
+            .is_some_and(|(f, n)| key <= (*f, n.as_str()))
+            || self.rows.len() > PAGE
+                && self
+                    .rows
+                    .last()
+                    .is_some_and(|(f, n)| key >= (*f, n.as_str()))
+            || !readable()
+        {
+            return;
+        }
+        self.rows.insert((file, name.to_owned()));
+        if self.rows.len() > PAGE + 1 {
+            self.rows.pop_last();
+        }
+    }
+    fn finish(mut self) -> Value {
+        let more = self.rows.len() > PAGE;
+        let next = if more {
+            self.rows.pop_last();
+            self.rows
+                .last()
+                .map(|(file, name)| format!("{}:{name}", if *file { "f" } else { "d" }))
+        } else {
+            None
+        };
+        let items: Vec<_> = self
+            .rows
+            .into_iter()
+            .map(|(file, name)| json!({"name":name,"directory":!file}))
+            .collect();
+        json!({"items":items,"partial":more,"next":next})
+    }
+}
+
 pub fn browse(root: &Path, op: &Op) -> Result<Value> {
-    let (path, is_file) = match op {
-        Op::Files { folder, .. } => (folder.as_deref().unwrap_or(""), false),
-        Op::ReadFile { path, .. } | Op::FileChunk { path, .. } => (path.as_str(), true),
+    let (path, is_file, after) = match op {
+        Op::Files { folder, after, .. } => {
+            (folder.as_deref().unwrap_or(""), false, after.as_deref())
+        }
+        Op::ReadFile { path, .. } | Op::FileChunk { path, .. } => (path.as_str(), true, None),
         _ => bail!("UNSUPPORTED"),
     };
     ensure!(
@@ -217,11 +336,11 @@ pub fn browse(root: &Path, op: &Op) -> Result<Value> {
     if !path.is_empty() {
         ensure!(path.split('/').all(allowed), "DENIED");
     }
+    let mut listing = Listing::new(path, after)?;
     #[cfg(unix)]
-    let (mut rows, file) = unix_browse(root, path, is_file)?;
+    let file = unix_browse(root, path, is_file, &mut listing)?;
     #[cfg(windows)]
-    let (mut rows, file) =
-        crate::platform::browse(root, path, is_file, allowed).context("DENIED")?;
+    let file = crate::platform::browse(root, path, is_file, &mut listing).context("DENIED")?;
     if let Some(f) = file {
         if let Op::FileChunk {
             offset, version, ..
@@ -235,19 +354,17 @@ pub fn browse(root: &Path, op: &Op) -> Result<Value> {
         ensure!(data.len() <= PREVIEW, "DENIED");
         return content(&data);
     }
-    rows.sort();
-    let more = rows.len() > 500;
-    let items: Vec<_> = rows
-        .into_iter()
-        .take(500)
-        .map(|(file, name)| json!({"name":name,"directory":!file}))
-        .collect();
-    Ok(json!({"items":items,"partial":more}))
+    Ok(listing.finish())
 }
 
-pub type Listing = (Vec<(bool, String)>, Option<std::fs::File>);
 #[cfg(unix)]
-fn unix_browse(root: &Path, path: &str, is_file: bool) -> Result<Listing> {
+fn unix_browse(
+    root: &Path,
+    path: &str,
+    is_file: bool,
+    listing: &mut Listing,
+) -> Result<Option<std::fs::File>> {
+    use rustix::fs::{AtFlags, statat};
     use std::{fs::File, os::unix::fs::MetadataExt};
     let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
     let mut fd = open(root, flags | OFlags::DIRECTORY, Mode::empty()).context("DENIED")?;
@@ -272,28 +389,31 @@ fn unix_browse(root: &Path, path: &str, is_file: bool) -> Result<Listing> {
         let f = File::from(fd);
         let m = f.metadata()?;
         ensure!(m.is_file() && m.uid() == uid()? && m.nlink() == 1, "DENIED");
-        return Ok((vec![], Some(f)));
+        return Ok(Some(f));
     }
-    let mut rows = vec![];
-    for item in Dir::read_from(fd)? {
+    let owner = uid()?;
+    for item in Dir::read_from(&fd)? {
         let item = item?;
         let Ok(name) = item.file_name().to_str() else {
             continue;
         };
-        if !allowed(name)
-            || !matches!(
-                item.file_type(),
-                FileType::Directory | FileType::RegularFile
-            )
-        {
-            continue;
-        }
-        rows.push((item.file_type() != FileType::Directory, name.to_string()));
-        if rows.len() > 500 {
-            break;
+        let stat = || statat(&fd, item.file_name(), AtFlags::SYMLINK_NOFOLLOW);
+        let kind = match item.file_type() {
+            FileType::Unknown => match stat() {
+                Ok(s) => FileType::from_raw_mode(s.st_mode),
+                Err(_) => continue,
+            },
+            kind => kind,
+        };
+        match kind {
+            FileType::Directory => listing.consider(false, name, || true),
+            FileType::RegularFile => listing.consider(true, name, || {
+                stat().is_ok_and(|m| m.st_uid == owner && m.st_nlink == 1)
+            }),
+            _ => {}
         }
     }
-    Ok((rows, None))
+    Ok(None)
 }
 
 // Bytes never enter the timeline, watch cursor or replay ledger. Parsers intern
@@ -435,15 +555,17 @@ pub(super) fn title_preview(text: &str) -> &str {
     }
 }
 pub(super) fn title(content: &Value) -> Option<String> {
+    // Even an oversized first record needs only a short sidebar preview.
+    let preview = |s: &str| s.trim_start().chars().take(4096).collect::<String>();
     if let Some(s) = content.as_str() {
-        return Some(title_preview(s).to_owned());
+        return Some(preview(title_preview(s)));
     }
     let mut fallback = None;
     for block in content.as_array()? {
         if let Some(s) = block["text"].as_str().filter(|s| !s.trim().is_empty()) {
             let label = title_preview(s);
             if label == s {
-                return Some(s.to_string());
+                return Some(preview(s));
             }
             fallback = Some(label);
         } else if matches!(
@@ -453,37 +575,134 @@ pub(super) fn title(content: &Value) -> Option<String> {
             fallback.get_or_insert("图片附件");
         }
     }
-    fallback.map(str::to_owned)
+    fallback.map(preview)
 }
+#[derive(Clone)]
 pub struct Labels {
     pub signature: String,
     pub names: Vec<String>,
 }
-fn signature(ids: Vec<String>, text: &str) -> String {
+// Text blocks retain their original filenames. Include that evidence when
+// indexing labels so equal bytes under two different names cannot collide.
+// Image blocks have no filename. Ambiguous images must keep a generic label.
+fn label_id(file: &Value) -> Option<String> {
+    let id = file["id"].as_str()?;
+    if file["mime"] == "text/plain" {
+        Some(format!("{id}/{}", file["name"].as_str()?))
+    } else {
+        Some(id.to_owned())
+    }
+}
+// A single-session view exposes only the first 4096 characters. Match a
+// longer caption on its full normalized text without expanding that view.
+fn full_caption(event: &Value) -> Option<String> {
+    event["_text"]
+        .as_str()
+        .filter(|s| s.len() <= 32 * 1024 && !s.trim().is_empty())
+        .map(digest)
+}
+fn signature(ids: &[String], text: &str, full: Option<&str>) -> String {
+    if let Some(hash) = full {
+        return digest(serde_json::to_vec(&(ids, "full", hash)).unwrap());
+    }
+    // Op::input omits a whitespace-only caption.
+    let text = if text.trim().is_empty() { "" } else { text };
     digest(serde_json::to_vec(&(ids, clean(text))).unwrap())
 }
-pub fn message_key(event: &Value) -> Option<String> {
+
+// A final text block that begins with "附件 " can instead be the caption.
+// The matching key tells us how many blocks were actually uploaded.
+pub struct MediaKey {
+    pub count: usize,
+    pub signature: String,
+    pub legacy: bool,
+}
+pub type MediaMatch = Option<(usize, Vec<String>)>;
+
+pub fn message_keys(event: &Value) -> Option<Vec<MediaKey>> {
     if event["role"] != "user" {
         return None;
     }
-    let ids = event["attachments"]
-        .as_array()?
-        .iter()
-        .map(|f| f["id"].as_str().map(str::to_owned))
-        .collect::<Option<Vec<_>>>()?;
-    Some(signature(
-        ids,
-        if event["_ambiguous"] == true {
-            ""
+    let files = event["attachments"].as_array()?;
+    let text = event["text"].as_str()?;
+    let caption = event["_ambiguous"] == true;
+    let full = event["_caption_hash"].as_str();
+    // Managed sends already carry the exact labels; do not replace them
+    // with a guess based on a clipped caption.
+    if !caption && full.is_none() && (event["truncated"] == true || text.chars().count() > 4096) {
+        return None;
+    }
+    let mut keys = vec![];
+    let mut add = |ids: Vec<String>, legacy| {
+        let key = |count, text: &str| MediaKey {
+            count,
+            signature: signature(
+                &ids[..count],
+                text,
+                if legacy || text.is_empty() {
+                    None
+                } else {
+                    full
+                },
+            ),
+            legacy,
+        };
+        keys.push(key(ids.len(), if caption { "" } else { text }));
+        if caption && ids.len() > 1 {
+            keys.push(key(ids.len() - 1, text));
+        }
+    };
+    add(
+        files.iter().map(label_id).collect::<Option<Vec<_>>>()?,
+        false,
+    );
+    // Pre-upgrade records used byte digests and the clipped caption.
+    if full.is_some() || files.iter().any(|f| f["mime"] == "text/plain") {
+        add(
+            files
+                .iter()
+                .map(|f| f["id"].as_str().unwrap().to_owned())
+                .collect(),
+            true,
+        );
+    }
+    Some(keys)
+}
+
+pub fn label_message(event: &mut Value, matched: MediaMatch) {
+    let fields = event.as_object_mut().unwrap();
+    fields.remove("_caption_hash");
+    let ambiguous = fields.remove("_ambiguous").is_some();
+    let files = event["attachments"].as_array_mut().unwrap();
+    // A legacy byte-only hit must not rename a different, explicitly named text block.
+    let (count, names) = matched
+        .filter(|(_, names)| {
+            files
+                .iter()
+                .zip(names)
+                .all(|(file, name)| file["mime"] != "text/plain" || file["name"] == *name)
+        })
+        .unwrap_or_default();
+    for (file, name) in files.iter_mut().zip(names) {
+        file["name"] = json!(name);
+    }
+    if ambiguous {
+        if count == files.len() {
+            event["text"] = json!("");
+            event["truncated"] = json!(false);
         } else {
-            event["text"].as_str()?
-        },
-    ))
+            files.pop();
+            if files.is_empty() {
+                event.as_object_mut().unwrap().remove("attachments");
+            }
+        }
+    }
 }
 // This path runs under the session writer lock. No image decoding, hashing
 // or copying of payloads here, and no guessing where user prose starts.
 pub(super) fn outgoing(op: &Op) -> Value {
-    let mut e = text_event("user", op.message().map_or("", |m| m.1));
+    let text = op.message().map_or("", |m| m.1);
+    let mut e = text_event("user", if text.trim().is_empty() { "" } else { text });
     if !op.parts().is_empty() {
         e["attachments"] = Value::Array(op.parts().iter().map(|p| p.file.clone()).collect());
     }
@@ -493,7 +712,8 @@ pub(super) fn outgoing(op: &Op) -> Value {
 pub(super) fn user_message(blocks: &[Value]) -> Value {
     let mut text = Vec::new();
     let mut attachments = Vec::new();
-    for b in blocks {
+    let mut caption = None;
+    for (index, b) in blocks.iter().enumerate() {
         match b["type"].as_str() {
             Some("image" | "input_image" | "localImage") => {
                 let data = b["url"]
@@ -527,6 +747,12 @@ pub(super) fn user_message(blocks: &[Value]) -> Value {
                         && !body.is_empty()
                         && body.len() <= 256 * 1024
                     {
+                        if index + 1 == blocks.len()
+                            && text.is_empty()
+                            && attachments.iter().all(|file| file["id"].is_string())
+                        {
+                            caption = Some(s);
+                        }
                         attachments.push(intern(
                             name,
                             "text/plain",
@@ -541,11 +767,15 @@ pub(super) fn user_message(blocks: &[Value]) -> Value {
     }
     let mut event = text_event("user", &text.join("\n"));
     if !attachments.is_empty() {
-        // A single ordinary typed message can look exactly like the legacy
-        // attachment prefix. Preserve its text unless the upload ledger agrees.
-        if blocks.len() == 1 && attachments[0]["mime"] == "text/plain" {
-            event = text_event("user", blocks[0]["text"].as_str().unwrap_or_default());
+        // Preserve a possible caption unless the upload ledger confirms it.
+        if let Some(s) = caption {
+            event = text_event("user", s);
             event["_ambiguous"] = json!(true);
+        }
+        if attachments.iter().all(|f| f["id"].is_string())
+            && let Some(hash) = full_caption(&event)
+        {
+            event["_caption_hash"] = json!(hash);
         }
         event["attachments"] = json!(attachments);
     }

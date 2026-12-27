@@ -2,6 +2,10 @@
 
 [系统](../architecture.md) · [源文件](../../src/engine/codex.rs) · [模型与工具](../flows/model-tool.md) · [真实终端测试](../../tests/codex.py)
 
+## 消息附件
+
+共享和受管会话按顺序提交[附件](files.md)与正文。纯附件省略正文块。FILE02/codex 在三个服务版本上核对真实回环请求、共享历史和归档，覆盖同内容不同名的文本附件，以及以「附件」开头的图片说明。
+
 ## 控制与历史分页
 
 共享终端的命令和订阅只读取 thread/read 的元数据，thread/resume 指定 excludeTurns。发送和控制查看驻留状态，追加和中断再用 thread/turns/list 读取最新一轮的 ID 与状态，limit 为 1，itemsView 为 notLoaded。会话总长度不应影响这些操作。按需加载的完整条目只用于渲染和翻页。

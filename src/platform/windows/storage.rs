@@ -198,8 +198,8 @@ pub fn browse(
     root: &Path,
     relative: &str,
     file: bool,
-    allowed: fn(&str) -> bool,
-) -> Result<crate::engine::files::Listing> {
+    listing: &mut crate::engine::files::Listing,
+) -> Result<Option<File>> {
     let mut path = root.to_owned();
     let mut ancestors = vec![directory(&path, true)?];
     ensure!(canonical_project(root)? == root, "DENIED");
@@ -226,28 +226,29 @@ pub fn browse(
                         && Path::new(native_path(&String::from_utf16(&buf[..len])?)) == path,
                     "DENIED"
                 );
-                return Ok((vec![], Some(f)));
+                return Ok(Some(f));
             }
             ancestors.push(directory(&path, true)?);
             ensure!(canonical_project(&path)? == path, "DENIED");
         }
     }
-    let mut rows = vec![];
     for item in fs::read_dir(&path)? {
         let item = item?;
         let Ok(name) = item.file_name().into_string() else {
             continue;
         };
-        if !allowed(&name) || !component(&name) {
+        if !component(&name) {
             continue;
         }
-        let m = item.metadata()?;
+        let Ok(m) = item.metadata() else { continue };
         if m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0 && (m.is_file() || m.is_dir()) {
-            rows.push((m.is_file(), name));
-            if rows.len() > 500 {
-                break;
-            }
+            listing.consider(m.is_file(), &name, || {
+                m.is_dir()
+                    || checked(&item.path())
+                        .and_then(|handle| info(&handle))
+                        .is_ok_and(|v| v.nNumberOfLinks == 1)
+            });
         }
     }
-    Ok((rows, None))
+    Ok(None)
 }

@@ -539,7 +539,7 @@ async def exercise(env, model, project, master, screen, tui):
         actual=await remote("stream",key)
         print("routing on rejoin",actual.get("reviewer"),flush=True)
         assert actual["reviewer"] in {"auto_review","guardian_subagent"}
-        passed("LIVE04/codex DEC05/codex FILE02/codex")
+        passed("LIVE04/codex DEC05/codex")
         # Parent continued after the branch. A cold history read must respect the fork boundary.
         await b.call("close",clone)
         logs=await b.call("library","--project",str(project))
@@ -607,7 +607,34 @@ async def exercise(env, model, project, master, screen, tui):
         passed("POL08/codex")
         await managed_controls(b,model,new["session"])
         await shared_review(b,model,key)
+        await attachment_labels(b,model,key,original["session"],image,peer,remote)
+        passed("FILE02/codex")
     passed("ENG01/codex ENG02/codex ENG03/codex CX01 CX02 MOD02 MOD03 SEND01/codex SEND02/codex")
+
+
+async def attachment_labels(b,model,key,archive,image,peer,remote):
+    # The same bytes can have different text filenames. A caption can also
+    # look like the legacy attachment header, even beside a genuine image.
+    caption = "附件 例子.txt\n这是正文"
+    long = "a"*4096
+    cases = [("one.txt","YWJj",""),("two.txt","YWJj","  "),("三个.png",image,caption),
+             ("four.png",image,long+"4"),("five.png",image,long+"5")]
+    for name, data, text in cases:
+        file = await b.call("upload",key,name,data,"--finish")
+        n = len(model.inputs)+1
+        sent = await b.call("send",key,text,"--id",f"file-{n}","--attachment",file["token"])
+        assert sent["state"]=="accepted"
+        current = await b.until(key,lambda s:not s["active_turn"] and f"MOCKREPLY{n}" in str(s))
+    await b.call("grant",peer,key)
+    limited = await remote("history",key)
+    for page in [current,await b.call("transcript",archive),limited]:
+        users = [e for e in page["events"] if e.get("role")=="user"][-len(cases):]
+        assert len(users)==len(cases)
+        for e,(name,_,text) in zip(users,cases):
+            assert [f["name"] for f in e.get("attachments",[])]==[name]
+            assert e["text"]==(text[:4096] if page is limited else text).strip()
+            assert "_caption_hash" not in e
+        assert users[0]["attachments"][0]["id"] == users[1]["attachments"][0]["id"]
 
 
 async def managed_controls(b,model,key):

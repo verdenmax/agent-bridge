@@ -6,6 +6,7 @@ use anyhow::{Result, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 use std::{
+    collections::HashSet,
     path::Path,
     sync::{Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
@@ -185,22 +186,30 @@ impl Store {
     pub async fn media_names(
         &self,
         scopes: Vec<String>,
-        keys: Vec<String>,
-    ) -> Result<Vec<Vec<String>>> {
+        keys: Vec<Vec<crate::engine::files::MediaKey>>,
+    ) -> Result<Vec<crate::engine::files::MediaMatch>> {
         self.db(move |db| {
             let mut q =
                 db.prepare("SELECT names FROM media_names WHERE scope=? AND signature=?")?;
             keys.into_iter()
-                .map(|key| {
-                    for scope in &scopes {
-                        if let Some(names) = q
-                            .query_row(params![scope, key], |r| r.get::<_, String>(0))
-                            .optional()?
-                        {
-                            return Ok(serde_json::from_str(&names)?);
+                .map(|candidates| {
+                    for key in candidates {
+                        for scope in &scopes {
+                            if let Some(names) = q
+                                .query_row(params![scope, key.signature], |r| r.get::<_, String>(0))
+                                .optional()?
+                            {
+                                let names: Vec<String> = serde_json::from_str(&names)?;
+                                // An old collision proves only the presence of equal bytes.
+                                // It cannot identify a text filename in a typed message.
+                                if key.legacy && names.is_empty() {
+                                    return Ok(None);
+                                }
+                                return Ok(Some((key.count, names)));
+                            }
                         }
                     }
-                    Ok(vec![])
+                    Ok(None)
                 })
                 .collect()
         })
@@ -424,6 +433,18 @@ impl Store {
     pub async fn check(&self, a: &Access) -> Result<()> {
         ensure!(self.access(&a.peer).await?.revision == a.revision, "DENIED");
         Ok(())
+    }
+    // Return inactive grants from the caller's snapshot, so cleanup cannot
+    // affect a new grant issued while this query was queued.
+    pub async fn retired_grants(&self, mut revisions: HashSet<String>) -> Result<HashSet<String>> {
+        self.db(move |db| {
+            let mut q = db.prepare("SELECT rev FROM grants WHERE until_ts>?")?;
+            for rev in q.query_map([now()], |r| r.get::<_, String>(0))? {
+                revisions.remove(&rev?);
+            }
+            Ok(revisions)
+        })
+        .await
     }
     /// Atomic durable compare-and-insert. A crash after this commit never triggers replay.
     pub async fn begin(&self, a: &Access, op: &Op) -> Result<Option<String>> {

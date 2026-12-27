@@ -70,6 +70,11 @@ for line in sys.stdin:
     elif method == "session/prompt":
         assert p["sessionId"] == sid
         prompt = key
+        if p["prompt"][-1]["type"]=="image":
+            assert p["prompt"]==[{"type":"image","mimeType":"image/png","data":"iVBORw0KGgo="}]
+            event("agent_message_chunk",content=dict(type="text",text="image received"))
+            output(id=key,result=dict(stopReason="end_turn"))
+            continue
         text=p["prompt"][-1]["text"]
         if len(p["prompt"])>1:
             if text=="check":
