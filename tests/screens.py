@@ -1206,6 +1206,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             catch(e){return e.message.includes("255")&&selected.length===2;}
         }""")
         assert await app.locator("#attachments").evaluate("tray=>tray.scrollWidth<=tray.clientWidth")
+        await expect(app.locator("#attachments").get_by_text(f"{len(photo)} B",exact=True)).to_be_in_viewport(ratio=1)
         await capture(app,"phone-draft-files")
         await device_ui.keyboard(capture)
         await app.get_by_label("预览 笔记.txt").click()
@@ -1287,9 +1288,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.evaluate("""()=>{
           const name="测".repeat(100)+".txt";
           $("text").value="字".repeat(10922);resize();
-          messageFiles.open({name,path:"资料/".repeat(40)+name,project:current.project,local:new Blob(["note"])});
+          messageFiles.open({name,path:name,project:current.project,local:new Blob(["note"])});
         }""")
         await expect(app.locator("#fileTitle")).to_have_text("测"*100+".txt")
+        await expect(app.locator("#fileBody .fileInfo")).to_contain_text("测"*100+".txt")
         await app.get_by_text("引用路径",exact=True).click()
         await expect(app.locator("#fileViewer .problem")).to_contain_text("32 KiB")
         await expect(app.locator("#fileViewer .problem")).to_be_in_viewport(ratio=1)
