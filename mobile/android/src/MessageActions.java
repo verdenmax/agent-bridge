@@ -7,6 +7,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
+import java.io.File;
 import java.io.IOException;
 import java.util.Locale;
 import java.util.concurrent.Executor;
@@ -19,7 +20,7 @@ final class MessageActions {
     private final Handler main=new Handler(Looper.getMainLooper());
     private TextToSpeech reader;
     private String speaking;
-    private int sharing;
+    private volatile int sharing;
     MessageActions(MainActivity owner,Executor worker){this.owner=owner;this.worker=worker;}
 
     void perform(int id,JSONObject args){
@@ -53,32 +54,43 @@ final class MessageActions {
         }else owner.result(id,false,"BAD_INPUT");
     }
     private void share(int id,String format,String text){
-        final Intent intent=new Intent(Intent.ACTION_SEND);
+        if(sharing!=id)return;
+        boolean pdf=format.equals("pdf");
+        final File file;
         try{
-            if(format.equals("text"))intent.setType("text/plain").putExtra(Intent.EXTRA_TEXT,text);
+            file=format.equals("text")?null:MessageProvider.render(owner.getApplicationContext(),text,pdf);
+        }catch(IllegalArgumentException e){
+            failedShare(id,"IMAGE_TOO_LONG".equals(e.getMessage())?"IMAGE_TOO_LONG":"DOCUMENT_TOO_LONG");return;
+        }catch(IOException|RuntimeException|OutOfMemoryError e){
+            failedShare(id,"SHARE_FAILED");return;
+        }
+        main.post(()->{
+            // Only a file actually handed to the system needs to stay readable.
+            boolean handed=finishShare(id,file,text,pdf);
+            if(!handed&&file!=null)file.delete();
+        });
+    }
+    private void failedShare(int id,String error){
+        main.post(()->{
+            if(sharing==id){sharing=0;owner.result(id,false,error);}
+        });
+    }
+    private boolean finishShare(int id,File file,String text,boolean pdf){
+        if(sharing!=id)return false;
+        sharing=0;
+        try{
+            Intent intent=new Intent(Intent.ACTION_SEND);
+            if(file==null)intent.setType("text/plain").putExtra(Intent.EXTRA_TEXT,text);
             else{
-                boolean pdf=format.equals("pdf");
-                Uri uri=MessageProvider.export(owner.getApplicationContext(),text,pdf);
+                Uri uri=MessageProvider.publish(owner.getApplicationContext(),file);
                 intent.setType(pdf?"application/pdf":"image/png").putExtra(Intent.EXTRA_STREAM,uri);
                 intent.setClipData(ClipData.newRawUri("Message",uri));
                 intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             }
-        }catch(IllegalArgumentException e){
-            String error="IMAGE_TOO_LONG".equals(e.getMessage())?"IMAGE_TOO_LONG":"DOCUMENT_TOO_LONG";
-            main.post(()->finishShare(id,null,error));return;
-        }catch(IOException|RuntimeException|OutOfMemoryError e){
-            main.post(()->finishShare(id,null,"SHARE_FAILED"));return;
-        }
-        main.post(()->finishShare(id,intent,null));
-    }
-    private void finishShare(int id,Intent intent,String error){
-        if(sharing!=id)return;
-        sharing=0;
-        if(error!=null){owner.result(id,false,error);return;}
-        try{
             owner.startActivity(Intent.createChooser(intent,null));
-            owner.result(id,true,true);
-        }catch(RuntimeException e){owner.result(id,false,"SHARE_FAILED");}
+        }catch(RuntimeException|OutOfMemoryError e){owner.result(id,false,"SHARE_FAILED");return false;}
+        owner.result(id,true,true);
+        return true;
     }
     private void read(String token,String text){
         Locale locale=text.codePoints().anyMatch(c->Character.UnicodeScript.of(c)==Character.UnicodeScript.HAN)
