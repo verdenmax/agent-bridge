@@ -432,6 +432,7 @@ async def acp_tool_pages(b):
     assert [e["position"] for e in refreshed["events"]]==[e["position"] for e in previous["events"]]
     late,reverse=refreshed["events"][1:3]
     assert late["id"]==first["id"] and late["status"]=="failed" and late["output"]=="stopped"
+    assert late["truncated"] and late["name"]=="Write" and late["attachments"]==[{"path":"plan.md"}]
     assert reverse["id"]==second["id"] and reverse["name"]=="Reverse" and reverse["status"]=="done"
     detail=await b.call("tool-detail",key,late["id"],"--before",cursor,"--raw")
     assert [e.get("status") for e in json.loads(detail["text"])]==["in_progress",None,"failed"]

@@ -201,13 +201,23 @@ impl View {
                     Some("pending" | "in_progress") => "running",
                     _ => "unknown",
                 };
-                let name = v.get("title").unwrap_or(&v["kind"]);
                 // A peer can reuse its native call IDs on the next prompt.
                 // Keep the original ID in the raw record, scoped to this turn in the UI.
                 let id = v["toolCallId"]
                     .as_str()
                     .filter(|s| !s.is_empty())
                     .map(|id| binding("tool", self.active.as_deref().unwrap_or_default(), id));
+                // A later rawInput can omit the original title, including
+                // after its matching call moved into the scrollback.
+                let previous = if kind == "tool_call_update"
+                    && self.active.is_some()
+                    && !v["rawInput"].is_null()
+                {
+                    id.as_deref().and_then(|id| self.events.tool_name(id))
+                } else {
+                    None
+                };
+                let name = v.get("title").or(previous).unwrap_or(&v["kind"]);
                 let e = detail(tool(&json!(id), name, status), "input", &v["rawInput"]);
                 let out = v.get("rawOutput").unwrap_or(&v["content"]);
                 self.events.append(native(detail(e, "output", out), v))

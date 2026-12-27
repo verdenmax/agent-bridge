@@ -822,6 +822,54 @@ fn scrub(v: &Value, depth: u8) -> Value {
         _ => v.clone(),
     }
 }
+// Keep the same known paths that a complete input preview would expose.
+// A partially hidden path cannot be used as a different file or directory.
+fn clipped_tool_paths(name: &Value, input: &Value, safe: &Value) -> Option<Value> {
+    fn path<'a>(raw: &'a Value, safe: &Value) -> Option<&'a str> {
+        raw.as_str().filter(|s| {
+            !s.is_empty()
+                && s.len() <= 4096
+                && s.encode_utf16().count() <= 2048
+                && !s.chars().any(char::is_control)
+                && !s.contains("[已隐藏]")
+                && raw == safe
+        })
+    }
+    let cwd = if input["cwd"].is_null() {
+        None
+    } else {
+        Some(path(&input["cwd"], &safe["cwd"])?)
+    };
+    let mut budget = 4096 - cwd.map_or(0, str::len);
+    let mut paths = vec![];
+    let mut add = |raw: &Value, safe: &Value| {
+        if let Some(s) = path(raw, safe)
+            && s.len() <= budget
+            && !paths.iter().any(|v: &Value| v["path"] == s)
+        {
+            budget -= s.len();
+            paths.push(json!({"path":s}));
+        }
+    };
+    match name.as_str()? {
+        "fileChange" => {
+            for (i, change) in input["changes"].as_array()?.iter().take(12).enumerate() {
+                add(&change["path"], &safe["changes"][i]["path"]);
+            }
+        }
+        "imageView" | "imageGeneration" => {
+            let key = if input["savedPath"].is_null() || input["savedPath"] == "" {
+                "path"
+            } else {
+                "savedPath"
+            };
+            add(&input[key], &safe[key]);
+        }
+        "Read" | "Write" | "Edit" | "MultiEdit" => add(&input["file_path"], &safe["file_path"]),
+        _ => return None,
+    }
+    (!paths.is_empty()).then(|| json!({"cwd":cwd,"attachments":paths}))
+}
 pub fn detail(mut event: Value, key: &str, v: &Value) -> Value {
     if v.is_null() || v == "" || v.as_object().is_some_and(|m| m.is_empty()) {
         return event;
@@ -838,6 +886,11 @@ pub fn detail(mut event: Value, key: &str, v: &Value) -> Value {
         .filter(|ch| !ch.is_control() || matches!(ch, '\n' | '\t'))
     {
         if value.len() + ch.len_utf8() > 4500 {
+            if key == "input"
+                && let Some(paths) = clipped_tool_paths(&event["name"], v, &safe)
+            {
+                event["_tool_paths"] = paths;
+            }
             event["truncated"] = json!(true);
             break;
         }
@@ -846,7 +899,7 @@ pub fn detail(mut event: Value, key: &str, v: &Value) -> Value {
     event[key] = json!(value);
     event
 }
-pub fn project_view(mut view: Value, details: bool) -> Value {
+pub fn project_view(mut view: Value, details: bool, files: bool) -> Value {
     if let Some(events) = view["events"].as_array_mut() {
         // Expand recent text while preserving room for outstanding decisions and transport metadata.
         let mut extra = 640 * 1024;
@@ -879,6 +932,20 @@ pub fn project_view(mut view: Value, details: bool) -> Value {
                         "record".into(),
                         json!(digest(serde_json::to_vec(&raw).unwrap())),
                     );
+                }
+                if let Some(mut hints) = obj.remove("_tool_paths")
+                    && details
+                    && files
+                {
+                    if hints["cwd"].is_string() {
+                        obj.insert("cwd".into(), hints["cwd"].take());
+                    }
+                    if let Some(existing) = obj.get_mut("attachments").and_then(Value::as_array_mut)
+                    {
+                        existing.append(hints["attachments"].as_array_mut().unwrap());
+                    } else {
+                        obj.insert("attachments".into(), hints["attachments"].take());
+                    }
                 }
                 if !details {
                     obj.retain(|k, _| {
@@ -937,6 +1004,15 @@ pub fn merge_tool(old: &mut Value, event: &Value) {
             .as_array_mut()
             .unwrap()
             .extend(extra.iter().cloned());
+    }
+    if !event["input"].is_null() {
+        if !event["_tool_paths"].is_null()
+            && (old["name"].is_null() || old["name"] == event["name"])
+        {
+            old["_tool_paths"] = event["_tool_paths"].clone();
+        } else {
+            old.as_object_mut().unwrap().remove("_tool_paths");
+        }
     }
     for key in ["input", "output", "meta", "truncated", "attachments"] {
         if !event[key].is_null() {
