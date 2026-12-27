@@ -806,4 +806,5 @@ body:not(.mobile) #modal:has(.messageEdit,.sharePreview){width:min(620px,96vw)}
 .fileActions button{min-height:42px;font-size:14px;padding:10px 15px}
 .mobile #fileViewer{width:100%;padding:10px var(--gutter) calc(16px + env(safe-area-inset-bottom,0px));max-height:calc(95dvh - env(safe-area-inset-top,0px))}
 .mobile .fileActions button{flex:1 0 auto;padding:10px 12px;min-height:48px}
+.mobile .fileActions .primary span{width:5em;text-align:center}
 .mobile #fileClose{width:48px;height:48px}

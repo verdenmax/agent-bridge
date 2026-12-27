@@ -411,7 +411,7 @@ const messageFiles=(()=>{
     }
     return base+ext;
   }
-  async function save(blob,name,live){
+  async function save(blob,name,live,progress){
     name=downloadName(name);
     if(!mobile){
       const a=el("a"),url=URL.createObjectURL(blob.slice(0,blob.size,"application/octet-stream"));
@@ -419,18 +419,25 @@ const messageFiles=(()=>{
       setTimeout(()=>URL.revokeObjectURL(url),30000);return;
     }
     const token=nonce();
-    let offset=0;
+    let offset=0,finish=false;
+    // Keep quick transfers quiet and avoid redrawing on every 32 KiB part.
+    const timer=setInterval(()=>{
+      if(!live())return clearInterval(timer);
+      progress(finish?"等待系统":"准备 "+Math.floor(offset*100/(blob.size||1))+"%");
+    },400);
     try{
       do{
-        const end=Math.min(offset+32768,blob.size),finish=end===blob.size;
+        const end=Math.min(offset+32768,blob.size);
         const bytes=new Uint8Array(await blob.slice(offset,end).arrayBuffer());
         if(!live())throw Error("CANCELLED");
         // The final part hands ownership to the OS document picker.
+        finish=end===blob.size;
         pendingExport=finish?null:token;
         await native({action:"savePart",token,name,offset,data:btoa(String.fromCharCode(...bytes)),finish});
         offset=end;
       }while(offset<blob.size);
     }finally{
+      clearInterval(timer);
       if(pendingExport===token)cancelExport();
     }
   }
@@ -476,16 +483,20 @@ const messageFiles=(()=>{
         result.textContent=message;
         body.scrollTop=body.scrollHeight;
       }
+      const action=mobile?"保存到设备":"下载",label=el("span",action);
+      const progress=text=>{if(label.textContent!==text)label.textContent=text;};
       const exportFile=async()=>{
         result.textContent="";
-        try{await save(blob,f.name,live);if(download&&live())close();}
+        downloadButton.setAttribute("aria-busy","true");
+        try{await save(blob,f.name,live,progress);if(download&&live())close();}
         catch(e){
           if(live()&&e.message!=="CANCELLED")report(e.message==="BUSY"?
             "上一次保存尚未完成，请稍后重试。":failure(e));
-        }
+        }finally{downloadButton.removeAttribute("aria-busy");progress(action);}
       };
-      const downloadButton=button(mobile?"保存到设备":"下载","primary",exportFile);
-      downloadButton.prepend(icon("download"));
+      const downloadButton=button("","primary",exportFile);
+      downloadButton.setAttribute("aria-label",action);
+      downloadButton.append(icon("download"),label);
       const canReference=()=>live()&&f.path&&f.project===current?.project&&projectFiles()&&
         !$("text").disabled&&!(mobile&&phone.recording());
       const returnToChat=()=>{
