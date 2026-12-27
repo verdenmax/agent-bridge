@@ -241,6 +241,7 @@ function parentPage(action){
 $("dialogBack").onclick=back;
 function back(){if(modalBack)modalBack();else dismiss();}
 function presentDialog(dialog){
+  cancelNotice();
   if(mobile)phone.coverComposer();
   dialog.showModal();
 }
@@ -260,7 +261,7 @@ function modal(title,...children) {
   $("dialogTitle").textContent=title;$("dialogError").textContent="";
   $("dialogBody").replaceChildren(...children);
   if(!$("modal").open)presentDialog($("modal"));
-  else $("dialogTitle").focus({preventScroll:true});
+  else{cancelNotice();$("dialogTitle").focus({preventScroll:true});}
 }
 // Controls which act on the current conversation must expire with that view.
 function sessionModal(title,...children){
@@ -1579,15 +1580,21 @@ async function leaveForPairing(error){
   await native({action:"disconnect"}).catch(()=>{});
   if(seq===pairGeneration)pairingControls(false);
 }
-let noticeSession;
+let noticeSession,noticeIntent;
+function cancelNotice(){
+  noticeIntent=null;noticeSession=null;
+}
 window.bridgeNotice=async()=>{
   if(!window.BridgeNative||!target)return;
+  const intent=noticeIntent={};
+  noticeSession=null;
   try{
     // The first list may select its default task while the inbox is opening.
     // Any later choice takes precedence over that pending notice.
     const id=cycle,latestChoice=version+(!current&&!online?1:0);
     const session=await native({action:"noticeTarget",peer:target.to.id});
-    if(id!==cycle||!session||version>latestChoice)return;
+    if(id!==cycle||intent!==noticeIntent||!session||version>latestChoice)return;
+    if(editorAllowed&&$("modal").open)return;
     // Only a list requested after the tap can confirm this task is pending.
     noticeSession=session;refreshing=false;refresh();
   }catch{/* Older shells do not have a notice inbox. */}
