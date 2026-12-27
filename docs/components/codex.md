@@ -34,6 +34,8 @@ Windows 只有在显式选择「由我审批」或「Approve for me」时调用 
 | 加入 | run | 写前再次查驻留，thread/resume 后复核原线程 ID、目录与活动轮次。上游状态仍可能在检查后改变 |
 | 派发 | Client::call | 空闲用 turn/start，忙时用带 expectedTurnId 的 turn/steer。回执中的轮次证明受理，执行结果另查 |
 
+共享终端的 turn/start 需返回非空 turn.id。共享和受管任务的 turn/steer 需返回与指定原生轮次相同的 turnId。写出后缺失或不匹配时，将命令记为 unknown，保留原 ID 查询，不追加已送达的本地回显。原生明确拒绝时按错误处理。turn/interrupt 成功可以返回空对象。
+
 ## 独立升级的后台服务
 
 终端和共享服务可以独立升级。能力判断依据共享服务初始化返回的版本。实测组合为 CLI 0.177.4 加 App Server 0.177.4、0.179.0 或 0.180.0。其他服务版本只提供历史。排查时使用 `codex app-server daemon version` 对比 cliVersion 和 appServerVersion。保持用户原服务运行，在临时 HOME 中验证新组合。
