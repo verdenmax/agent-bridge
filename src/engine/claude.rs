@@ -372,13 +372,7 @@ pub(super) fn settings(v: &Value, out: &mut EngineSettings) {
         out.permission_mode = Some(mode);
     }
 }
-fn read_history(
-    dir: &Path,
-    project: Option<&Path>,
-    sid: &str,
-    busy: Option<String>,
-    before: Option<u64>,
-) -> Result<Value> {
+fn history_path(dir: &Path, sid: &str) -> Result<PathBuf> {
     ensure!(!dir.is_symlink(), "UNSAFE_DIR");
     let mut found = None;
     for entry in fs::read_dir(dir)?.flatten() {
@@ -392,7 +386,49 @@ fn read_history(
         ensure!(found.is_none(), "AMBIGUOUS");
         found = Some(path);
     }
-    let mut page = library::claude_page(found.context("NO_HISTORY")?, sid, project, before)?;
+    found.context("NO_HISTORY")
+}
+// The stream omits perTurnEffort. Never borrow it from a previous reply,
+// even if that reply used the same model and native session.
+pub(super) async fn reply_effort(
+    cfg: &Config,
+    sid: String,
+    reply: String,
+    model: String,
+) -> Option<String> {
+    let dir = cfg.claude.join("projects");
+    let project = cfg.project.clone();
+    let read = tokio::task::spawn_blocking(move || {
+        let path = history_path(&dir, &sid).ok()?;
+        let tail = library::claude_tail(path, &sid, &project).ok()?;
+        for line in tail.split_inclusive(|c| *c == b'\n').rev() {
+            if line.ends_with(b"\n")
+                && let Ok(v) = serde_json::from_slice::<Value>(line)
+                && v["sessionId"] == sid
+                && v["uuid"] == reply
+                && v["message"]["model"] == model
+                && same_dir(&v["cwd"], &project)
+            {
+                let mut found = EngineSettings::default();
+                settings(&v, &mut found);
+                return found.effort;
+            }
+        }
+        None
+    });
+    tokio::time::timeout(std::time::Duration::from_millis(300), read)
+        .await
+        .ok()?
+        .ok()?
+}
+fn read_history(
+    dir: &Path,
+    project: Option<&Path>,
+    sid: &str,
+    busy: Option<String>,
+    before: Option<u64>,
+) -> Result<Value> {
+    let mut page = library::claude_page(history_path(dir, sid)?, sid, project, before)?;
     let mut out = snapshot(
         serde_json::from_value(page["events"].take())?,
         busy,

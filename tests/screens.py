@@ -1150,6 +1150,34 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         assert "PRIVATE" not in await app.locator(".source").inner_text()
         await app.locator("#close").click()
         await pc.locator("#text").fill("ask")
+        # An earlier watch finishing after list failed must preserve both
+        # the draft and the offline lock until list itself recovers.
+        held_watch,release_watch=asyncio.Event(),asyncio.Event()
+        async def list_outage(route):
+            op=route.request.post_data_json["op"]
+            if op=="list":return await route.abort()
+            if op=="watch" and not held_watch.is_set():
+                response=await route.fetch()
+                held_watch.set()
+                await release_watch.wait()
+                return await route.fulfill(response=response)
+            await route.continue_()
+        await pc.route("**/rpc",list_outage)
+        try:
+            await pc.evaluate("select(current)")
+            await asyncio.wait_for(held_watch.wait(),8)
+            await pc.wait_for_function("()=>!refreshing")
+            await pc.evaluate("refresh()")
+            await expect(pc.locator("#live")).to_have_text("离线")
+            release_watch.set()
+            await pc.wait_for_function("()=>!!snapshot")
+            assert not await pc.evaluate("online")
+            await expect(pc.locator("#send")).to_be_disabled()
+            await expect(pc.locator("#text")).to_have_value("ask")
+        finally:
+            release_watch.set()
+            await pc.unroute("**/rpc",list_outage)
+        await pc.evaluate("refresh()")
         await pc.locator("#send").click()
         # This real watch left the host before the decision grant changed.
         # Let it reach the WebView after the newer scope response.

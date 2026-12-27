@@ -107,6 +107,7 @@ Object.assign(errors,{
 });
 const nonce=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join("");
 Object.assign(errors,{FILE_CHANGED:"文件已更新，请重新打开",FILE_TOO_LARGE:"文件超过 32 MiB，请在电脑查看",
+  DEVICE_STORAGE:"无法读写手机上的电脑列表，请检查应用存储和可用空间。",
   FILE_EXPIRED:"附件缓存已过期，请重新打开会话",SAVE_FAILED:"未能保存文件，请检查设备空间和保存位置"});
 const networkFailure=e=>/^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.)$/i.test(e.message);
 const failure = e => errors[e.message] || (networkFailure(e)?"连接中断，请检查网络":e.message) || "操作失败";
@@ -436,6 +437,9 @@ function confirmReviewer(choice,presets){
       menu.dataset.intent=presets?"permission":"reviewer";menu.value=choice;controls();dismiss();
     }));
 }
+function sessionReady(){
+  return !!(current&&online&&!watchError&&snapshot&&current.state!=="offline");
+}
 function controls(){
 
   const history=current?.state==="history";
@@ -460,7 +464,10 @@ function controls(){
   const waiting=occupied||!!snapshot&&!!issue&&(history?!resumeIssue(current,snapshot,true):desktopBusy(current));
   const blockedIssue=waiting?"":issue;
   $("composer").classList.toggle("blocked",!!blockedIssue&&!!snapshot);
-  const ready=online&&!watchError&&!!snapshot&&current.state!=="offline";
+  const ready=sessionReady();
+  // A connection lock is independent of each request's submission lock.
+  for(const group of $("decisions").querySelectorAll("fieldset,.terminalWait button"))
+    group.toggleAttribute("disabled",!ready);
   const lock=busy.has(current.session);
   $("writerNotice").hidden=!occupied;
   if(occupied){
@@ -505,7 +512,7 @@ function controls(){
   $("send").title=action;$("send").setAttribute("aria-label",action);
   $("stop").hidden=!canStop;$("stop").disabled=lock||!ready;
 
-  if(snapshot?.pending?.length)status("待处理","busy");
+  if(ready&&snapshot.pending?.length)status("待处理","busy");
   else if(ready&&(has("detach")||has("receiving")))status(active?"处理中 · 已订阅":"已订阅","busy");
   const running=waiting&&!occupied;
   $("hint").classList.toggle("executionHint",running);
@@ -610,7 +617,7 @@ async function command(op,args,uncertain){
 // The view collects answers. Only the controller can issue the single
 // decision for a live request and keep its receipt across view changes.
 async function resolveDecision(session,{request,kind},decision,answers){
-  if(mobile&&catalog?.decide===false)return;
+  if(!sessionReady()||mobile&&catalog?.decide===false)return;
   if(current?.session!==session||[...unconfirmed].some(r=>r.session===session&&r.request===request))return;
   const generation=cycle;
   const r={session,request,label:kind==="question"?"回答问题":"审批操作",message:"正在提交…"};
@@ -749,7 +756,8 @@ async function watch(session,id,initialText=""){
         draw(snapshot);
         if(changed)refresh();
       }
-      watchError="";online=true;backoff=900;recovered("watch");controls();
+      // A delayed watch cannot clear a list outage or enable writes offline.
+      watchError="";backoff=900;recovered("watch");controls();
       if(first&&!document.hidden&&data.snapshot&&!snapshot.active_turn&&has("send")&&!$("send").disabled&&
         $("text").value===first&&!selected.length)submit("send");
       await delay(data.snapshot?280:100);
@@ -1030,7 +1038,7 @@ function localCommand(text){
   return true;
 }
 async function submit(op){
-  if(!current||busy.has(current.session)||desktopBusy(current)||writerBusy(current,snapshot)||!online||!snapshot)return;
+  if(!sessionReady()||busy.has(current.session)||desktopBusy(current)||writerBusy(current,snapshot))return;
   if(mobile&&phone.recording()&&op!=="interrupt")return;
   const source=current;
   let session=source.session;
@@ -1150,7 +1158,9 @@ $("redirect").onclick=()=>{
   if(localCommand($("text").value))return;
   const turn=snapshot.active_turn,session=current.session;
   sessionModal("打断并改方向",el("p","当前回复会被打断，并按输入框里的新指令继续。这会发起新的模型请求。"),button("提交新指令","primary wide",()=>{
-    dismiss();if(snapshot?.active_turn===turn&&current?.session===session)submit("redirect");else banner(errors.STALE_TURN);
+    if(!sessionReady())throw Error(online?"会话正在同步，请稍后再试。":"OFFLINE");
+    if(snapshot.active_turn!==turn||current.session!==session||!has("redirect"))throw Error("STALE_TURN");
+    dismiss();submit("redirect");
   }));
 };
 
@@ -1974,7 +1984,7 @@ $("retryWriter").onclick=async()=>{
 };
 async function branchChat(){
   const row=current,id=version,generation=cycle;
-  if(!row||!online||!canBranch(row)||busy.has(row.session)||attempts.get(row.session)?.check)return;
+  if(!sessionReady()||!canBranch(row)||busy.has(row.session)||attempts.get(row.session)?.check)return;
   const session=row.session;
   busy.add(session);branching=id;controls();
   try{
@@ -2184,7 +2194,7 @@ function titleError(value){
   return "";
 }
 function commandMenu(chosen,arg="",draft=""){
-  const row=current, session=row.session;
+  const row=current, session=row.session,ready=sessionReady();
   const commands={observe:["接收审批与提问","在这里回答已有 Codex 终端转来的审批与提问。电脑仍可回答，不会自动批准。停止接收、终端断开或授权失效后结束。"],
     detach:["停止接收审批","断开此终端的审批订阅，保留原会话。"],
     compact:["压缩上下文","让 Codex 压缩当前对话上下文。"],
@@ -2196,6 +2206,7 @@ function commandMenu(chosen,arg="",draft=""){
     input.setAttribute("aria-label","会话名称");
     const confirm=button("确认","primary wide",async()=>{
       if(current?.session!==session)throw Error("STALE_BINDING");
+      if(!sessionReady())throw Error(online?"会话正在同步，请稍后再试。":"OFFLINE");
       if(!has(chosen))throw Error(snapshot?.active_turn||["active","busy"].includes(current.state)?
         "当前任务正在执行，请等本轮结束后再试。":"当前会话的可用操作已变化，请重新打开会话菜单。");
       const argument=chosen==="rename"?input.value.trim():undefined;
@@ -2237,27 +2248,28 @@ function commandMenu(chosen,arg="",draft=""){
     const back=()=>commandMenu();
     const first=[];
     const pinned=!!row.pinned;
-    if(row.can_pin&&catalog?.workspace&&catalog.write&&!pinning.has(session)){
+    if(online&&row.can_pin&&catalog?.workspace&&catalog.write&&!pinning.has(session)){
       first.push(["pin",pinned?"取消置顶":"置顶",()=>setPin(row,!pinned),mobile?null:"P"]);
     }
-    if(has("rename"))first.push(["rename","重命名",()=>commandMenu("rename"),"R"]);
+    if(ready&&has("rename"))first.push(["rename","重命名",()=>commandMenu("rename"),"R"]);
     first.push(["copy","复制",()=>pickers.actions(anchor,[copies],valid,"复制",back),"›"]);
     first.push(["info","会话详情",()=>commandMenu("status"),"I"]);
     const actions=[];
-    if(canBranch(row))actions.push(["fork","新建分支",branchChat]);
+    if(ready&&canBranch(row))actions.push(["fork","新建分支",branchChat]);
     for(const [key,symbol] of [["compact","compact"],["review","search"]]){
-      if(has(key))actions.push([symbol,commands[key][0],()=>commandMenu(key)]);
+      if(ready&&has(key))actions.push([symbol,commands[key][0],()=>commandMenu(key)]);
     }
     const close=[];
     const handle=disconnectTarget(row);
     if(handle)close.push(["unlink","断开 Bridge 连接",()=>confirmDisconnect(handle,valid)]);
-    const caps=json(row.actions);
-    pickers.actions(anchor,[first,actions,close],()=>valid()&&json(current.actions)===caps&&pinned===!!current.pinned);
+    const caps=json(row.actions),wasOnline=online;
+    pickers.actions(anchor,[first,actions,close],()=>valid()&&wasOnline===online&&ready===sessionReady()&&
+      json(current.actions)===caps&&pinned===!!current.pinned);
     return;
   }
   const when=clockLabel(taskTime(row),true);
   const info=[row.project,when?"更新于 "+when:"",...status].filter(Boolean);
-  const available=["status",...Object.keys(commands).filter(has)];
+  const available=["status",...(ready?Object.keys(commands).filter(has):[])];
   if(catalog?.workspace){if(catalog.write)available.push("new");available.push("history");}
   if(!$("modelPicker").hidden&&!$("modelPicker").disabled)available.push("model");
   sessionModal("会话详情",el("p",info.join(" · ")),...(snapshot?.usage?[el("details",null,"usage")]:[]),

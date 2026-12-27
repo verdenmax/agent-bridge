@@ -164,6 +164,18 @@ impl View {
                         && role == "assistant"
                         && last["role"] == role
                     {
+                        // Once clean text exceeds the preview, its prefix is fixed.
+                        // A chunk with many control characters can still leave room.
+                        let shown = last["text"].as_str().map_or(0, str::len);
+                        if let Some(Value::String(full)) = last.get_mut("_text")
+                            && full.len() > shown
+                        {
+                            full.extend(
+                                t.chars()
+                                    .filter(|c| !c.is_control() || matches!(c, '\n' | '\t')),
+                            );
+                            return;
+                        }
                         let old = last
                             .get("_text")
                             .unwrap_or(&last["text"])

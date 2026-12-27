@@ -88,6 +88,11 @@ for line in sys.stdin:
             continue
         if text == "wait":
             continue
+        if text == "many-chunks":
+            for part in ["界"*4095+"\r\r", "🌱\n", *["计\t数\r"]*1024, "终"*4097]:
+                event("agent_message_chunk",content=dict(type="text",text=part))
+            output(id=prompt,result=dict(stopReason="end_turn"))
+            continue
         if text == "ask":
             output(id=902,method="session/request_permission",params=dict(sessionId=sid,
                    toolCall=dict(title="Read project",rawInput={"path":"README.md"}),

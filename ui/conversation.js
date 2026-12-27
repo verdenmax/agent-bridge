@@ -636,7 +636,8 @@ function decisions(items,followup,waiting,replies){
       }
       return resolveDecision(session,q,decision,values);
     };
-    const bar=el("div",null,"row");
+    const bar=el("fieldset",null,"row");
+    bar.setAttribute("aria-label",q.title);
     // The whole request stays locked through acknowledgement, including the clicked button.
     const labels={cancel:"取消本轮",deny:question?"跳过":"拒绝",answer:"提交回答",approve:"允许本次"};
     const available=q.decisions||(question?["deny","answer"]:["deny","approve"]);
