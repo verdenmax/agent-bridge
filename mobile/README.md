@@ -56,7 +56,7 @@ python3 ci/check_apk.py mobile/android/out/AgentBridge.apk
 ANDROID_SERIAL=emulator-5584 LAB_AVD=BridgeCI bash ci/android_ui.sh
 ```
 
-[终端测试](../tests/android_ui.py) 在临时目录启动真实 CLI 与模拟模型。先写电脑草稿，再启动主机、填写临时票据、核对六位码和回复。撤权后应用应清空视图，关闭服务后原 CLI 应能提交草稿。Codex 还验证手机选模型会影响电脑下一轮。ADB 只传递测试指令、票据和断言。应用通过真实 WebView、JNI 和 Iroh 访问票据里的原始地址。相机与跨网中继需要另外验证。
+[终端测试](../tests/android_ui.py) 在临时目录启动真实 CLI 与模拟模型。先写电脑草稿，再启动主机、填写临时票据、核对六位码和回复。撤权后应用应清空视图，关闭服务后原 CLI 应能提交草稿。Codex 还验证手机选模型会影响电脑下一轮。测试驱动还使用不应答的回环 UDP 入口占满网络线程，验证本地通知查询不被阻塞、断开时排队请求不会重新拨号。ADB 只传递测试指令、票据和断言。应用通过真实 WebView、JNI 和 Iroh 访问票据里的原始地址。相机与跨网中继需要另外验证。
 
 ## iPhone
 

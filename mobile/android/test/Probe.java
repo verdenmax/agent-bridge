@@ -50,6 +50,21 @@ public final class Probe extends Instrumentation {
         runOnMainSync(()->root.dispatchApplyWindowInsets(root.getRootWindowInsets()));
         until("Math.abs(innerHeight-"+height+")<=1",12);
     }
+    // A loopback socket that never answers keeps one strict dial and its
+    // followers busy. More calls than workers also exercise the Java queue.
+    private void queuedReads()throws Exception{
+        try(DatagramSocket sink=new DatagramSocket(0,InetAddress.getByName("127.0.0.1"))){
+            sink.setSoTimeout(12000);
+            js("native({action:'identity'}).then(id=>{"+
+                "const target={v:2,relay:false,to:{id,addrs:[]},rendezvous:'127.0.0.1:"+sink.getLocalPort()+"'};"+
+                "Promise.all(Array.from({length:11},()=>native({action:'rpc',target,body:{op:'list'}})"+
+                ".then(()=>false,e=>e.message==='OFFLINE'))).then(flags=>window.queueCancelled=flags.every(Boolean));});");
+            sink.receive(new DatagramPacket(new byte[64],64));
+            js("native({action:'notifications'}).then(()=>native({action:'disconnect'}))"+
+                ".then(()=>window.queueDisconnected=true);");
+            until("window.queueCancelled&&window.queueDisconnected",12);
+        }
+    }
     @Override public void onStart(){
         Bundle result=new Bundle();
         try(Socket channel=new Socket("127.0.0.1",43017)){
@@ -80,6 +95,7 @@ public final class Probe extends Instrumentation {
             String engine=request("engine",read);
             boolean cx=engine.equals("codex");
             if(cx){
+                queuedReads();
                 // Empty emulator, no speech service required. Use the real microphone lifecycle,
                 // decoder and JNI. Never infer transcription accuracy from a silent emulator.
                 js("window.prevVoice=window.voicePreview;window.voicePreview=()=>{window.micReady=true};"+
