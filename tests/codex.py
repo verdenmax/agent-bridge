@@ -47,6 +47,7 @@ class MockModel:
     def __init__(self):
         self.inputs = []
         self.models = []
+        self.efforts = []
         self.media = {}
         self.ask_at = set()
         self.approval_once = False
@@ -72,6 +73,7 @@ class MockModel:
             self.fail_once = False
             return web.json_response({"error":{"message":"isolated failure","type":"invalid_request_error"}},status=400)
         self.models.append(data.get("model"))
+        self.efforts.append((data.get("reasoning") or {}).get("effort"))
         self.inputs.append(MARKERS.findall(json.dumps(data.get("input"))))
         n = len(self.inputs)
         if n in self.chunks:
@@ -387,6 +389,8 @@ async def exercise(env, model, project, master, screen, tui):
         assert start["state"]=="submitted",(start,await b.call("models",task))
         snap=await b.until(task,lambda v:v.get("pending") or not v["active_turn"])
         assert snap.get("pending"),snap
+        assert snap["engine_settings"]["effort"]==model.efforts[-1]=="medium"
+        assert (await b.call("stream",task))["effort"]=="medium"
         assert "close" not in next(r for r in await b.call("list") if r["session"]==task)["actions"]
         await b.call("close",task,error="BUSY")
         q=snap["pending"][0]
@@ -395,7 +399,8 @@ async def exercise(env, model, project, master, screen, tui):
         await b.until(task,lambda v:not v["active_turn"] and "MOCKREPLY8" in str(v))
         assert model.answered
         await b.call("send",task,"PCAGAIN","--id","follow")
-        await b.until(task,lambda v:not v["active_turn"] and "MOCKREPLY9" in str(v))
+        follow=await b.until(task,lambda v:not v["active_turn"] and "MOCKREPLY9" in str(v))
+        assert follow["engine_settings"]["effort"]==model.efforts[-1]=="medium"
         assert model.inputs[-1]==["FROMPHONE","PCAGAIN"],model.inputs
         assert tui.returncode is None
         assert (await remote("control",key,"observe","--id","observe-again"))["state"]=="accepted"

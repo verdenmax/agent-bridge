@@ -456,6 +456,12 @@ impl Task {
         if settings["model"] != "" {
             p["model"] = settings["model"].clone()
         }
+        // The stdio server can omit thread/settings/updated after turn/start.
+        // Ask for the selected effort at open too, so its native read-back
+        // describes this task instead of the CLI's unrelated default.
+        if let Some(effort) = settings["effort"].as_str().filter(|v| !v.is_empty()) {
+            p["config"] = json!({"model_reasoning_effort":effort});
+        }
         let method = if let Some(id) = native {
             p["threadId"] = json!(id);
             p["excludeTurns"] = json!(true);

@@ -88,6 +88,7 @@ final class MessageActions {
             @Override public void onStart(String id){}
             @Override public void onDone(String id){if(token.equals(id))main.post(()->ended(token,false));}
             @Override public void onError(String id){main.post(()->ended(token,true));}
+            @Override public void onStop(String id,boolean interrupted){main.post(()->ended(token,false));}
         });
         int limit=TextToSpeech.getMaxSpeechInputLength()-1;
         for(int from=0;from<text.length();){

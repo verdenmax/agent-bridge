@@ -836,6 +836,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         assert barcode
         device_ui = Device(app)
         claims=approved=0
+        pairing_steps=[]
+        scanning,release_scan=asyncio.Event(),asyncio.Event()
+        resetting,release_reset=asyncio.Event(),asyncio.Event()
+        hold_approval,release_approval=asyncio.Event(),asyncio.Event()
+        next_watch,resume_watch=asyncio.Event(),asyncio.Event()
+        hold_catalog,release_catalog=asyncio.Event(),asyncio.Event()
+        delay_catalog=False
         async def native(raw):
             nonlocal claims,approved
             v = json.loads(raw)
@@ -847,7 +854,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             if action == "notifications":
                 if "enabled" in v: store["enabled"]=v["enabled"]
                 return {"ok":True,"data":store.get("enabled",False)}
-            if action == "scan": return {"ok":True,"data":barcode.text}
+            if action == "scan":
+                ticket=barcode.text
+                if not scanning.is_set():
+                    scanning.set()
+                    await release_scan.wait()
+                return {"ok":True,"data":ticket}
             if action == "load": return {"ok":True,"data":store.get("target")}
             if action == "save":
                 if not v.get("routeOnly"): store["enabled"]=False
@@ -856,8 +868,22 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             if action == "forget":
                 store.clear()
                 return {"ok":True}
-            result=await asyncio.to_thread(phone.native,v)
             op=v.get("body",{}).get("op")
+            if op in ("pair_claim","pair_withdraw"): pairing_steps.append(op)
+            if op=="watch" and release_approval.is_set() and not next_watch.is_set():
+                next_watch.set()
+                await resume_watch.wait()
+            if action=="disconnect" and not resetting.is_set():
+                resetting.set()
+                await release_reset.wait()
+            result=await asyncio.to_thread(phone.native,v)
+            if op=="watch" and result.get("ok") and (result["data"].get("snapshot") or {}).get("pending") and not hold_approval.is_set():
+                hold_approval.set()
+                await release_approval.wait()
+            if op=="catalog" and delay_catalog and not v["body"].get("scope_only"):
+                hold_catalog.set()
+                await release_catalog.wait()
+            if action=="disconnect": pairing_steps.append(action)
             if op=="pair_claim": claims+=1
             if op=="pair_poll" and result.get("ok") and result["data"]["approved"]:
                 approved+=1
@@ -874,9 +900,25 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await capture(app,"phone-scan")
         await agent_contract(app)
         await device_ui.updates(capture)
+        # The first scan finishes after the user starts a manual pairing.
+        # Never open a second claim or withdraw the wrong ticket.
         await app.locator("#scan").click()
+        try:
+            await asyncio.wait_for(scanning.wait(),5)
+            await app.locator("#paste").click()
+            await app.locator("#modal textarea").fill(barcode.text)
+            await app.get_by_text("连接",exact=True).click()
+            await app.locator("#digits").wait_for()
+        finally:
+            release_scan.set()
         await pc.locator(".digits").wait_for()
         await app.get_by_text("取消配对",exact=True).click()
+        try:
+            await asyncio.wait_for(resetting.wait(),5)
+            await expect(app.locator("#scan")).to_be_disabled()
+            await expect(app.locator("#paste")).to_be_disabled()
+        finally:
+            release_reset.set()
         await expect(app.locator("#scan")).to_be_visible()
         await expect(pc.locator("#dialogBody")).to_contain_text("手机已取消")
         await expect(pc.locator(".digits")).to_have_count(0)
@@ -938,9 +980,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await other.close()
 
         await main(second_host)
+        assert pairing_steps[:6]==["pair_claim","pair_withdraw","disconnect","pair_claim","disconnect","pair_claim"],pairing_steps
         await device_ui.offline_switch(store)
         await app.get_by_text("used a",exact=True).wait_for()
         device,=await pc.evaluate("rpc('devices')")
+        async def change_scope(enabled,files=True):
+            await pc.evaluate("grant=>rpc('scope',grant)",dict(peer=device["peer"],workspace=True,files=files,decide=enabled))
         assert device["persistent"] and device["expires"] is None
         await app.locator("#switcher").click()
         await app.locator("#disconnect").click()
@@ -1106,6 +1151,21 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#close").click()
         await pc.locator("#text").fill("ask")
         await pc.locator("#send").click()
+        # This real watch left the host before the decision grant changed.
+        # Let it reach the WebView after the newer scope response.
+        try:
+            await asyncio.wait_for(hold_approval.wait(),10)
+            await change_scope(False)
+            await app.evaluate("queryScope()")
+        finally:
+            release_approval.set()
+        try:
+            await asyncio.wait_for(next_watch.wait(),10)
+            assert not await app.locator("#decisions .primary").count()
+            await change_scope(True)
+            await app.evaluate("queryScope()")
+        finally:
+            resume_watch.set()
         await app.get_by_text("Read project",exact=True).wait_for()
         await capture(app,"decision")
         await pc.set_viewport_size({"width":667,"height":375})
@@ -1231,9 +1291,18 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.get_by_text("浏览项目文件",exact=True).click()
         await app.get_by_text("plan.md",exact=True).click()
         await expect(app.locator(".filePreview")).to_be_visible()
-        async def change_scope(enabled):
-            await pc.evaluate("grant=>rpc('scope',grant)",dict(peer=device["peer"],workspace=True,files=enabled,decide=enabled))
-        await change_scope(False)
+        # A delayed full model catalog cannot reinstate revoked grants.
+        delay_catalog=True
+        old_catalog=asyncio.create_task(app.evaluate("loadCatalog().then(d=>[d.files,d.decide])"))
+        try:
+            await asyncio.wait_for(hold_catalog.wait(),10)
+            await change_scope(False,files=False)
+            await app.evaluate("queryScope()")
+        finally:
+            delay_catalog=False
+            release_catalog.set()
+        assert await old_catalog==[False,False]
+        assert await app.evaluate("[catalog.files,catalog.decide]")==[False,False]
         await expect(app.locator("#modal")).not_to_be_visible()
         await expect(app.locator(".filePreview")).to_have_count(0)
         await app.locator("#policy").click()

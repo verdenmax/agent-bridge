@@ -113,8 +113,10 @@ const failure = e => errors[e.message] || (networkFailure(e)?"连接中断，请
 const inDialog=node=>node.isConnected&&$("modal").open;
 const delay = ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const short = s=>s.slice(s.indexOf("-")+1,s.indexOf("-")+9);
+const readAction=action=>["history","transcript","models"].includes(action);
 const has=action=>current?.actions.includes(action)&&
   (!desktopBusy(current)||["history","transcript","models","stream","upload","send_with_model","reviewer","permission"].includes(action))&&
+  !(mobile&&catalog?.write===false&&!readAction(action))&&
   !(mobile&&action==="permission"&&!catalog?.sandbox)&&
   !(mobile&&catalog?.decide===false&&["reviewer","permission","observe","detach","receiving"].includes(action));
 const json = value=>JSON.stringify(value);
@@ -608,6 +610,7 @@ async function command(op,args,uncertain){
 // The view collects answers. Only the controller can issue the single
 // decision for a live request and keep its receipt across view changes.
 async function resolveDecision(session,{request,kind},decision,answers){
+  if(mobile&&catalog?.decide===false)return;
   if(current?.session!==session||[...unconfirmed].some(r=>r.session===session&&r.request===request))return;
   const generation=cycle;
   const r={session,request,label:kind==="question"?"回答问题":"审批操作",message:"正在提交…"};
@@ -720,7 +723,7 @@ async function models(session,id){
   }catch{/* The engine may not expose a catalog while busy. */}
 }
 async function watch(session,id,initialText=""){
-  let since,backoff=900;
+  let since,backoff=900,permission=decisionRevision;
   function releaseDraft(){
     if(!firstDraft||id!==version)return;
     if(!$("text").value)$("text").value=firstDraft;
@@ -732,12 +735,17 @@ async function watch(session,id,initialText=""){
     // A retry, intervening edit, or session switch leaves a draft for manual review.
     const first=initialText,client=agentClient;initialText="";
     try{
+      if(permission!==decisionRevision){permission=decisionRevision;since=undefined;}
       const data=await rpc("watch",{session,since,settled:streamReady||undefined});
       if(id!==version)return;
       releaseDraft();
+      // Re-read the authorized snapshot even when a grant was removed and
+      // restored between two watches and the pending request ID is unchanged.
+      if(permission!==decisionRevision)continue;
       if(data.snapshot){
         const changed=!!snapshot?.active_turn!==!!data.snapshot.active_turn;
         snapshot=data.snapshot;since=data.cursor;
+        if(mobile&&catalog?.decide===false)delete snapshot.pending;
         draw(snapshot);
         if(changed)refresh();
       }
@@ -774,6 +782,7 @@ async function refresh(){
       await readScope();
       if(stale())return;
     }
+    if(mobile&&catalog?.decide===false)for(const row of list)delete row.pending_count;
     online=true;recovered("list");roster=list;subagents();
     if(noticeSession){
       const row=list.find(r=>r.session===noticeSession&&r.pending_count);
@@ -1250,6 +1259,10 @@ function clearWorkspaceMemory(){
   attempts.clear();unconfirmed.clear();desktopEnds.clear();desktopRefs.clear();
 }
 let pairingRequest;
+function pairingControls(disconnecting){
+  $("welcomeTitle").textContent=disconnecting?"正在断开旧连接…":"连接你的电脑";
+  $("scan").disabled=$("paste").disabled=$("savedDevices").disabled=disconnecting;
+}
 function landing(error=""){
   pairingRequest=null;
   if(mobile)phone.cancel();
@@ -1265,10 +1278,21 @@ function landing(error=""){
   streamReady=false;resetFiles();renderFlow([]);clearWorkspaceMemory();
   firstDraft="";showOutgoing();$("text").value="";$("messages").replaceChildren();$("roster").replaceChildren();
   $("shell").hidden=true;$("welcome").hidden=false;$("digits").hidden=true;
-  $("welcomeTitle").textContent="连接你的电脑";
+  pairingControls(false);
   $("welcomeText").textContent="在电脑上点击「配对手机」，扫描二维码。没有在线任务也能配对。";
-  $("savedDevices").hidden=!computers.hasEntries();$("paste").disabled=false;
+  $("savedDevices").hidden=!computers.hasEntries();
   $("scan").hidden=false;$("paste").textContent="粘贴配对信息";$("welcomeError").textContent=error;
+}
+// An abandoned target can still own queued native dials. Wait for their reset
+// before opening another route, without changing the saved host or its alerts.
+async function leaveForPairing(error){
+  const connected=!!target;
+  landing(error);
+  if(!connected)return;
+  const seq=pairGeneration;
+  pairingControls(true);
+  await native({action:"disconnect"}).catch(()=>{});
+  if(seq===pairGeneration)pairingControls(false);
 }
 let noticeSession;
 window.bridgeNotice=async()=>{
@@ -1328,15 +1352,18 @@ async function connect(raw){
         if(seq===pairGeneration)enter();return;
       }
     }
-  }catch(e){if(seq===pairGeneration)landing(failure(e));}
+  }catch(e){if(seq===pairGeneration)await leaveForPairing(failure(e));}
 }
 $("scan").onclick=async()=>{
-  try{await connect(await native({action:"scan"}));}
-  catch(e){$("welcomeError").textContent=failure(e);}
+  const seq=pairGeneration;
+  try{
+    const value=await native({action:"scan"});
+    if(seq===pairGeneration)await connect(value);
+  }catch(e){if(seq===pairGeneration)$("welcomeError").textContent=failure(e);}
 };
 async function withdrawPairing(){
   const request=pairingRequest,seq=++pairGeneration;
-  if(!request){landing();return;}
+  if(!request)return leaveForPairing();
   $("paste").disabled=true;$("digits").hidden=true;
   $("welcomeTitle").textContent="正在取消配对…";
   $("welcomeText").textContent="请勿在电脑上确认。";
@@ -1347,9 +1374,10 @@ async function withdrawPairing(){
   try{result=await rpc("pair_withdraw",{token:request.token});}
   catch(e){if(e.message==="CLAIMED")result={confirming:true};}
   if(seq!==pairGeneration)return;
-  if(result?.withdrawn)landing();
-  else if(result?.approved||result?.confirming)landing("电脑已开始确认，请在电脑的「已配对设备」中检查并撤销。");
-  else landing("未收到电脑的取消确认。请关闭电脑配对窗口并检查「已配对设备」。");
+  if(result?.withdrawn)return leaveForPairing();
+  return leaveForPairing(result?.approved||result?.confirming?
+    "电脑已开始确认，请在电脑的「已配对设备」中检查并撤销。":
+    "未收到电脑的取消确认。请关闭电脑配对窗口并检查「已配对设备」。");
 }
 $("paste").onclick=()=>{
   if($("scan").hidden){withdrawPairing();return;}
@@ -1405,6 +1433,7 @@ async function boot(){
 
 // Workspace actions are discovered on the host. Never infer grants from a saved device.
 let catalogRequest,catalogAt=0,defaultsRevision=0,defaultsWrite;
+let scopeRead=0,appliedScope=0,decisionRevision=0;
 async function saveDefaults(spec){
   if(defaultsWrite?.generation===cycle)throw Error("BUSY");
   const generation=cycle,promise=rpc("configure",spec);
@@ -1441,11 +1470,20 @@ function loadCatalog(){
   catalogRequest={generation,promise,revision:defaultsRevision};
   return promise;
 }
-function applyScope(data,full=false){
+function grantKey(data){
+  return json([!!data.workspace,!!data.machine,data.project,!!data.write,!!data.decide,!!data.files,!!data.sandbox]);
+}
+function applyScope(data,full=false,request=++scopeRead){
   const previous=mobile&&catalog;
+  // A slow engine catalog can race the lightweight grant check in either
+  // direction. Keep its models only if the newer read permits the same scope.
+  if(previous&&request<appliedScope&&(!full||grantKey(previous)!==grantKey(data)))return previous;
+  appliedScope=Math.max(appliedScope,request);
+  if(previous&&!!previous.decide!==!!data.decide)++decisionRevision;
   const replaced=previous&&(previous.workspace!==data.workspace||!!previous.machine!==!!data.machine||
     (data.workspace&&previous.project!==data.project));
-  const lostFiles=previous?.files&&!data.files,lostDecide=previous?.decide&&!data.decide;
+  const lostFiles=previous?.files&&!data.files;
+  const lostDecide=mobile&&!data.decide&&(previous?.decide||snapshot?.pending?.length);
   catalog=full||replaced?data:{...catalog,...data};
   const lostSandbox=previous?.sandbox&&!data.sandbox;
   if(previous?.write&&!data.write&&$("modal").classList.contains("taskEditor"))dismiss();
@@ -1475,17 +1513,19 @@ function applyScope(data,full=false){
   quota.sync();
   if(current?.state==="history"&&snapshot)historyOptions(current,snapshot);
   controls();
+  return data;
 }
 async function readCatalog(){
-  const id=cycle, revision=defaultsRevision, data=await rpc("catalog");
+  const id=cycle, revision=defaultsRevision, request=++scopeRead, data=await rpc("catalog");
   if(id!==cycle)throw Error("DENIED");
   if(revision!==defaultsRevision&&data.workspace){
     if(!catalog?.defaults)return loadCatalog();
     data.defaults=catalog.defaults;
   }
-  catalogAt=performance.now();
-  applyScope(data,true);subagents();
-  return data;
+  const latest=applyScope(data,true,request);
+  if(latest===data){catalogAt=performance.now();subagents();}
+  else if(latest.workspace&&latest.write&&!latest.harnesses)throw Error("STALE_GRANT");
+  return latest;
 }
 function field(label,control){
   const row=el("label",label,"row");row.append(control);return row;
@@ -1674,6 +1714,8 @@ function needsScope(list){
   // Recheck grants without re-enumerating engines on every list refresh.
   if(!catalog)return catalogRequest?.generation!==cycle;
   return !list.length||current?.state==="history"||snapshot?.pending?.length||
+    catalog.decide===false&&list.some(r=>r.pending_count)||
+    catalog.write===false&&list.some(r=>r.actions.some(a=>!readAction(a)))||
     !!list[0].workspace!==catalog.workspace||!!list[0].files!==!!catalog.files||
     list.some(r=>r.actions.includes("stream")&&(r.actions.includes("reviewer")!==catalog.decide||
       r.actions.includes("permission")!==!!catalog.sandbox));
@@ -1690,7 +1732,7 @@ function readScope(){
   return promise;
 }
 async function queryScope(){
-  const id=cycle;
+  const id=cycle,request=++scopeRead;
   let data;
   try{data=await rpc("catalog",{scope_only:true});}
   catch(e){
@@ -1698,8 +1740,7 @@ async function queryScope(){
     return loadCatalog();
   }
   if(id!==cycle)throw Error("DENIED");
-  applyScope(data);
-  return data;
+  return applyScope(data,false,request);
 }
 // Updating a grant invalidates in-flight reads. A fresh request distinguishes
 // a changed scope from a revoked device without retrying the original action.
@@ -1707,7 +1748,7 @@ async function recheckGrant(){
   const id=cycle,client=agentClient;
   try{await queryScope();}
   catch(e){
-    if(id===cycle&&client===agentClient)landing(e.message==="DENIED"?"当前授权已失效，请重新配对。":
+    if(id===cycle&&client===agentClient)await leaveForPairing(e.message==="DENIED"?"当前授权已失效，请重新配对。":
       "无法确认当前权限，请稍后从已配对的电脑重新连接。");
   }
 }

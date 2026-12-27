@@ -35,12 +35,15 @@ public final class MainActivity extends Activity {
     private static final String ORIGIN="https://bridge.invalid/";
     private final ExecutorService localState=Executors.newSingleThreadExecutor();
     private final ExecutorService io=Executors.newFixedThreadPool(5);
+    // Local QR decoding, sharing and document writes must not wait behind
+    // long polls or a PC that has gone offline.
+    private final ExecutorService media=Executors.newFixedThreadPool(2);
     // Rust cancels calls already in transport. Also invalidate calls still waiting
     // for an Android worker so they cannot start a fresh dial after disconnect.
     private volatile Object routeEpoch=new Object();
     private WebView web;
     private final Updates updates=new Updates(this);
-    private final MessageActions messages=new MessageActions(this,io);
+    private final MessageActions messages=new MessageActions(this,media);
     void readEnded(String token,boolean failed){
         if(web!=null)web.evaluateJavascript("window.messageReadEnded("+JSONObject.quote(token)+","+failed+")",null);
     }
@@ -125,7 +128,7 @@ public final class MainActivity extends Activity {
             if(result!=RESULT_OK||uri==null||!"content".equals(uri.getScheme())){
                 result(call,false,"CANCELLED");return;
             }
-            io.execute(()->{
+            media.execute(()->{
                 try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
                     bytes.writeTo(out);
                 }catch(Exception e){result(call,false,"SAVE_FAILED");return;}
@@ -453,7 +456,7 @@ public final class MainActivity extends Activity {
             c.setOneShotPreviewCallback((bytes,source)->{
                 if(source!=camera||bytes==null)return;
                 Camera.Size size=source.getParameters().getPreviewSize();
-                io.execute(()->{
+                media.execute(()->{
                     try{
                         LuminanceSource y=new PlanarYUVLuminanceSource(bytes,size.width,size.height,0,0,size.width,size.height,false);
                         String text=new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(y))).getText();
@@ -475,7 +478,7 @@ public final class MainActivity extends Activity {
         speech.cancel();
         releaseCamera();
         if(picker!=null){picker.onReceiveValue(null);picker=null;}
-        routeEpoch=null;updates.close();io.shutdown();localState.shutdown();
+        routeEpoch=null;updates.close();io.shutdown();media.shutdown();localState.shutdown();
         if(web!=null){web.removeJavascriptInterface("BridgeNative");web.destroy();web=null;}
         super.onDestroy();
     }

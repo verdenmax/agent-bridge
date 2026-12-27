@@ -64,7 +64,9 @@ public final class Probe extends Instrumentation {
                 "i===10?{op:'send',id:'never',session:'test',text:'discard'}:{op:'list'}})"+
                 ".then(()=>false,e=>e.message==='OFFLINE'))).then(flags=>window.queueCancelled=flags.every(Boolean));});");
             sink.receive(new DatagramPacket(new byte[64],64));
-            js("native({action:'notifications'}).then(()=>native({action:'disconnect'}))"+
+            js("native({action:'notifications'})"+
+                ".then(()=>native({action:'shareMessage',format:'text',text:'一条消息'}))"+
+                ".then(()=>native({action:'disconnect'}))"+
                 ".then(()=>window.queueDisconnected=true);");
             until("window.queueCancelled&&window.queueDisconnected",12);
         }
@@ -82,7 +84,8 @@ public final class Probe extends Instrumentation {
         addMonitor(monitor);
         try{
             for(String format:new String[]{"text","image","pdf"}){
-                js("native({action:'shareMessage',format:'"+format+"',text:'一条消息'+('"+format+"'==='pdf'?'\\nline'.repeat(100):'')})");
+                if(format.equals("text"))queuedCalls();
+                else js("native({action:'shareMessage',format:'"+format+"',text:'一条消息'+('"+format+"'==='pdf'?'\\nline'.repeat(100):'')})");
                 Intent chooser=captured.poll(30,TimeUnit.SECONDS);
                 if(chooser==null)throw new AssertionError("missing chooser "+format);
                 Intent send=chooser.getParcelableExtra(Intent.EXTRA_INTENT);
@@ -140,7 +143,6 @@ public final class Probe extends Instrumentation {
             String engine=request("engine",read);
             boolean cx=engine.equals("codex");
             if(cx){
-                queuedCalls();
                 checkShares();
                 // Empty emulator, no speech service required. Use the real microphone lifecycle,
                 // decoder and JNI. Never infer transcription accuracy from a silent emulator.

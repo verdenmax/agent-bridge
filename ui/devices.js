@@ -179,7 +179,7 @@ const computers=(()=>{
     const add=button("添加电脑","quiet addComputer",()=>{
       if(saving)throw Error("BUSY");
       checkSwitch();
-      leave();landing();
+      leave();return leaveForPairing();
     });
     add.prepend(icon("plus"));
     modal("我的电脑",list,add,el("p","启动时自动连接默认电脑。点右侧菜单可更改默认电脑或名称。"));
