@@ -758,6 +758,22 @@ async fn uploads_require_same_session_peer_and_grant_and_cannot_inject_native_in
     data["parts"] = json!([{"type":"localImage","path":"untrusted"}]);
     assert!(decode(data).is_err());
 
+    let mut local = vec![];
+    crate::engine::codex::record(
+        &json!({"type":"response_item","payload":{"type":"message","role":"user","content":[
+            {"type":"localImage","path":""},
+            {"type":"localImage","path":"image.png\u{7f}"},
+            {"type":"localImage","path":"image.png"}
+        ]}}),
+        &mut local,
+    );
+    assert_eq!(
+        local[0]["attachments"],
+        json!([
+            {"unavailable":true}, {"unavailable":true}, {"path":"image.png"}
+        ])
+    );
+
     // The old index used only bytes and caption. A unique label is usable,
     // but a collision in an upgraded database must leave ordinary prose alone.
     use crate::engine::files::{Labels, label_message, message_keys};

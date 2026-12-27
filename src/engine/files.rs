@@ -609,6 +609,18 @@ pub(super) fn outgoing(op: &Op) -> Value {
     e
 }
 
+// Unlike a text preview, a file reference must never point at a shorter
+// name after filtering a control character or truncating a long string.
+pub(super) fn literal_path(value: &Value) -> Option<&str> {
+    value.as_str().filter(|s| {
+        !s.is_empty()
+            && !s
+                .chars()
+                .enumerate()
+                .any(|(i, c)| i >= 4096 || c.is_control())
+    })
+}
+
 pub(super) fn user_message(blocks: &[Value]) -> Value {
     let mut text = Vec::new();
     let mut attachments = Vec::new();
@@ -627,8 +639,10 @@ pub(super) fn user_message(blocks: &[Value]) -> Value {
                 }
                 if let Some(file) = data.and_then(photo) {
                     attachments.push(file);
-                } else if let Some(path) = b["path"].as_str() {
-                    attachments.push(json!({"path":clean(path)}));
+                } else if let Some(path) = literal_path(&b["path"]) {
+                    attachments.push(json!({"path":path}));
+                } else if b["type"] == "localImage" || b.get("path").is_some() {
+                    attachments.push(json!({"unavailable":true}));
                 } else {
                     text.push("[图片附件]");
                 }
