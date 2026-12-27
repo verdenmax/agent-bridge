@@ -325,8 +325,9 @@ const phoneAccess=(()=>{
         const revoke=button("撤销","border danger",()=>{
           const cancel=button("取消","quiet wide",devices);
           const confirm=button("确认撤销","border danger wide",async()=>{
+            if(!r.revision)throw Error("STALE_GRANT");
             cancel.disabled=true;
-            await change("revoke",{peer:r.peer},confirm);
+            await change("revoke",{peer:r.peer,if_revision:r.revision},confirm);
           });
           modal("撤销设备权限？",info.cloneNode(true),el("p","该手机将无法继续访问这台电脑。恢复访问需要重新配对。"),cancel,guardRepeat(confirm));
           parentPage(devices);

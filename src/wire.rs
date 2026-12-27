@@ -331,6 +331,9 @@ pub enum Op {
     },
     Revoke {
         peer: String,
+        /// Revoke only the grant shown in the original device list.
+        #[arg(long)]
+        if_revision: Option<String>,
     },
     /// Same-UID control plane, never accepted on the network.
     Shutdown,

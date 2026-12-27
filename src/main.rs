@@ -227,7 +227,7 @@ async fn serve(
                         shutdown = true;
                         Ok(json!({"stopping":true}))
                     }
-                    Op::Revoke { peer } => actions.call(json!({"op":"revoke","peer":peer})).await,
+                    op @ Op::Revoke { .. } => actions.call(serde_json::to_value(op)?).await,
                     Op::Address => Ok(json!(ep.context("NETWORK_DISABLED")?.addr())),
                     op => host.handle(LOCAL, op).await,
                 }

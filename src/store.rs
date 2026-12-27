@@ -403,9 +403,14 @@ impl Store {
             Ok(Value::Array(rows))
         }).await
     }
-    pub async fn revoke(&self, peer: String) -> Result<Value> {
+    pub async fn revoke(&self, peer: String, if_revision: Option<String>) -> Result<Value> {
         self.db(move |db| {
-            Ok(json!({"revoked":db.execute("DELETE FROM grants WHERE peer=?",[peer])?}))
+            let revoked = db.execute(
+                "DELETE FROM grants WHERE peer=? AND (? IS NULL OR (rev=? AND until_ts>?))",
+                params![peer, if_revision, if_revision, now()],
+            )?;
+            ensure!(if_revision.is_none() || revoked == 1, "STALE_GRANT");
+            Ok(json!({"revoked":revoked}))
         })
         .await
     }

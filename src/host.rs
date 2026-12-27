@@ -838,12 +838,13 @@ impl Host {
                     )
                     .await?
             }
-            Op::Revoke { peer } => {
+            Op::Revoke { peer, if_revision } => {
                 self.db
                     .revoke(
                         peer.parse::<iroh::EndpointId>()
                             .context("BAD_PEER")?
                             .to_string(),
+                        if_revision.clone(),
                     )
                     .await?
             }

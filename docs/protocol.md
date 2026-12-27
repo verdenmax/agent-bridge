@@ -68,7 +68,7 @@ Windows 允许新建任务的完整 catalog 增加 installations，复用 engine
 | `close` | session | 仅本机断开 Bridge 管理的空闲或失联绑定，成功返回 closed 为 true。唯一匹配到历史时附带 history 行。拒绝关闭原终端或活动任务 |
 | `address` | 无 | 本机输出 Iroh 地址对象。可用 CLI 全局 --qr 渲染 |
 | `grant` | peer，session、--project 或 --machine 三选一，可选 write、interrupt、seconds、decide、files、persistent | 仅本机。兼容旧 --workspace，禁止把已有设备自动升级为整机 |
-| `revoke` | peer | 本机使指定设备当前授权失效 |
+| `revoke` | peer，可选 if_revision | 本机撤销指定设备的授权，可指定确认时看到的授权版本 |
 | `shutdown` | 无 | 仅本机关闭服务，原终端保留，受管子进程随服务退出 |
 
 ## 连接归属与断开
@@ -97,7 +97,7 @@ transcript 最新窗口及受管任务 history 的 engine_settings 可包含 mod
 
 启用 --ui 时本机输出带私有片段的控制台 URL。HTTP POST /rpc 的 Host、Origin 和 X-Bridge 必须匹配当前服务实例。专用请求为 about、devices、pair_start、pair_check、pair_confirm、pair_cancel。pair_start 必须二选一，传运行中的 session 或仅传 workspace=true。后者在 pair_confirm 时还须再次明确 workspace=true 且不传 session。about.network 可取 off、direct、relay、forward、p2p、auto。forward 沿用 v1 票据，连接地址只含外部 UDP 入口和主机公钥。p2p 和 auto 使用下文的 v2 票据。普通操作仅开放明确的白名单。手机只经 Iroh 接入，支持只接受 op 和 token 的握手请求 pair_claim、pair_poll、pair_withdraw。pair_poll 只报告本次申请是否已获确认，每次读写仍检查实时授权。新二维码不覆盖其他公钥尚在有效期内的确认回执，保留上限见[客户端](components/clients.md)。
 
-本机 `devices` 的每个条目包含 `revision`。基于列表编辑时，`scope` 应传入原值作为 `if_revision`，CLI 对应 `--if-revision`。授权已变化、过期或撤销时返回 STALE_GRANT，需重新读取并确认。省略版本仍允许机主显式整体替换。
+本机 `devices` 的每个条目包含 `revision`。基于列表修改或撤销时，`scope` 和 `revoke` 应传入原值作为 `if_revision`，CLI 对应 `--if-revision`。授权已变化、过期或撤销时返回 STALE_GRANT，需重新读取并确认。省略版本仍允许机主显式整体替换或按设备公钥直接撤销当前授权。
 
 本机 `pair_check` 只读查询原票据。无人申请时返回空对象，等待确认时返回 peer 与 code，已确认且回执仍有效时返回 peer、approved=true 和可选的 relay_synced。回执只证明本次确认成功，设备可能已经更改授权。查询不重复执行授权或中继操作。撤销清除该公钥的回执。
 

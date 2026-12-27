@@ -343,7 +343,7 @@ async fn policy_revocation_at_commit() {
         .await
         .unwrap();
     let a = db.access("p").await.unwrap();
-    db.revoke("p".into()).await.unwrap();
+    db.revoke("p".into(), None).await.unwrap();
     assert!(db.access("p").await.is_err());
     db.grant("p".into(), "s".into(), true, false, 60)
         .await
@@ -379,7 +379,10 @@ async fn policy_read_only_never_writes_or_administers() {
         Op::Cancel {
             session: "s".into(),
         },
-        Op::Revoke { peer: "p".into() },
+        Op::Revoke {
+            peer: "p".into(),
+            if_revision: None,
+        },
         send("s", "1", "x"),
         Op::History {
             session: "other".into(),
@@ -770,7 +773,7 @@ async fn upload_capacity_protects_pending_attachments() {
         "UPLOAD_FULL"
     );
     assert!(!files.reclaim_retired(&store).await);
-    store.revoke("phone".into()).await.unwrap();
+    store.revoke("phone".into(), None).await.unwrap();
     assert!(files.reclaim_retired(&store).await);
     files.append(&owner, &part).await.unwrap();
     // The untouched first token must outlive the second, already used, token.
@@ -1018,7 +1021,7 @@ async fn persistent_device_requires_explicit_opt_in_and_can_be_revoked() {
     assert!(!store.access("whole").await.unwrap().files);
     assert!(store.check(&allowed).await.is_err());
     assert!(!store.access("whole").await.unwrap().permits(&preset));
-    store.revoke("p".into()).await.unwrap();
+    store.revoke("p".into(), None).await.unwrap();
     assert!(store.check(&a).await.is_err());
 }
 
@@ -1063,7 +1066,7 @@ async fn workspace_pairing_has_no_implicit_session_or_cross_project_fallback() {
             .is_err()
     );
     assert_eq!(other.devices().await.unwrap(), json!([]));
-    db.revoke("p".into()).await.unwrap();
+    db.revoke("p".into(), None).await.unwrap();
     assert!(db.check(&a).await.is_err());
 }
 
