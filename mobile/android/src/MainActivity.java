@@ -66,13 +66,20 @@ public final class MainActivity extends Activity {
     private ByteArrayOutputStream exportBytes;
     private String exportToken;
     private int exportCall;
+    private void cancelSave(String token){
+        // Entering the system picker hands control to the user. A late close
+        // from the viewer may only discard its own unfinished transfer.
+        if(exportCall==0&&token.equals(exportToken)){exportBytes=null;exportToken=null;}
+    }
     private void savePart(int id,JSONObject req){
         if(exportCall!=0){result(id,false,"BUSY");return;}
+        String token=req.optString("token");
         try{
-            String token=req.getString("token"),name=req.getString("name");
+            String name=req.getString("name");
             int offset=req.getInt("offset");
             if(token.isEmpty()||name.isEmpty()||name.equals(".")||name.equals("..")||
-                    name.contains("/")||name.contains("\\")||name.length()>255)throw new IOException();
+                    name.contains("/")||name.contains("\\")||name.indexOf(0)>=0||
+                    name.getBytes(StandardCharsets.UTF_8).length>255)throw new IOException();
             byte[] bytes=android.util.Base64.decode(req.getString("data"),android.util.Base64.NO_WRAP);
             if(offset==0){
                 exportToken=token;
@@ -87,7 +94,7 @@ public final class MainActivity extends Activity {
                     .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,name);
             startActivityForResult(intent,EXPORT);
         }catch(Exception e){
-            exportBytes=null;exportToken=null;exportCall=0;result(id,false,"SAVE_FAILED");
+            exportCall=0;cancelSave(token);result(id,false,"SAVE_FAILED");
         }
     }
     private int notificationRequest;
@@ -338,6 +345,7 @@ public final class MainActivity extends Activity {
                 // Keep local actions responsive even when all network workers are busy.
                 switch(action){
                     case "savePart":withPage(()->savePart(id,req));return;
+                    case "cancelSave":withPage(()->{cancelSave(req.optString("token"));result(id,true,true);});return;
                     case "notifications":withPage(()->notifications(id,req));return;
                     case "noticeTarget":withPage(()->{
                         if(req.optBoolean("peek")){

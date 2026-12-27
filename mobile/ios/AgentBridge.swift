@@ -103,40 +103,57 @@ enum ComputerBook {
     }
 }
 
+// A close or late chunk from one viewer cannot discard another transfer.
+struct DocumentTransfer {
+    private var token:String?
+    private(set) var bytes=Data()
+    mutating func cancel(_ request:[String:Any]) {
+        if let key=request["token"] as? String,key==token {self=DocumentTransfer()}
+    }
+    mutating func append(_ request:[String:Any]) -> (name:String, finish:Bool)? {
+        guard let key=request["token"] as? String,!key.isEmpty,
+              let offset=request["offset"] as? Int,
+              let name=request["name"] as? String, !name.isEmpty, name != ".", name != "..",
+              name.utf8.count<=255, !name.contains("/"), !name.contains("\\"), !name.contains("\0"),
+              let encoded=request["data"] as? String, let data=Data(base64Encoded:encoded), data.count<=32768,
+              let finish=request["finish"] as? Bool,
+              offset==0 || (key==token && offset==bytes.count),
+              offset<=32*1024*1024-data.count else {
+            cancel(request)
+            return nil
+        }
+        if offset==0 {bytes=Data();token=key}
+        bytes.append(data)
+        return (name,finish)
+    }
+}
+
 final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHandler, UIDocumentPickerDelegate {
     private var web: WKWebView!
     private var pageLost = false
     private let speech = Dictation()
     private let messages = MessageActions()
     private let page = Bundle.main.url(forResource:"index", withExtension:"html", subdirectory:"ui")!
-    private var exportBytes=Data()
-    private var exportToken:String?
+    private var transfer=DocumentTransfer()
     private var exportCall:Int?
     private var exportFolder:URL?
 
     private func savePart(_ id:Int, _ request:[String:Any]) {
         guard exportCall==nil else {deliver(id,["ok":false,"error":"BUSY"]);return}
-        guard let token=request["token"] as? String, !token.isEmpty,
-              let offset=request["offset"] as? Int,
-              let name=request["name"] as? String, !name.isEmpty, name != ".", name != "..",
-              name.utf8.count<=255, !name.contains("/"), !name.contains("\\"), !name.contains("\0"),
-              let encoded=request["data"] as? String, let data=Data(base64Encoded:encoded), data.count<=32768,
-              let finish=request["finish"] as? Bool,
-              offset==0 || (token==exportToken && offset==exportBytes.count),
-              offset<=32*1024*1024-data.count else {
-            deliver(id,["ok":false,"error":"SAVE_FAILED"]);return
+        guard let part=transfer.append(request) else {deliver(id,["ok":false,"error":"SAVE_FAILED"]);return}
+        guard part.finish else {deliver(id,["ok":true,"data":true]);return}
+        guard presentedViewController==nil,viewIfLoaded?.window != nil else {
+            transfer.cancel(request)
+            deliver(id,["ok":false,"error":"BUSY"]);return
         }
-        if offset==0 {exportBytes=Data();exportToken=token}
-        exportBytes.append(data)
-        guard finish else {deliver(id,["ok":true,"data":true]);return}
         let dir=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
         exportFolder=dir
         exportCall=id
         do {
             try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:false)
-            let url=dir.appendingPathComponent(name,isDirectory:false)
-            try exportBytes.write(to:url,options:.completeFileProtection)
-            exportBytes=Data()
+            let url=dir.appendingPathComponent(part.name,isDirectory:false)
+            try transfer.bytes.write(to:url,options:.completeFileProtection)
+            transfer=DocumentTransfer()
             let picker=UIDocumentPickerViewController(forExporting:[url],asCopy:true)
             picker.delegate=self
             present(picker,animated:true)
@@ -145,7 +162,7 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
     private func finishSave(_ error:String?=nil) {
         guard let id=exportCall else {return}
         if let dir=exportFolder {try? FileManager.default.removeItem(at:dir)}
-        exportCall=nil;exportFolder=nil;exportBytes=Data();exportToken=nil
+        exportCall=nil;exportFolder=nil;transfer=DocumentTransfer()
         if let error=error {deliver(id,["ok":false,"error":error])}
         else {deliver(id,["ok":true,"data":true])}
     }
@@ -184,6 +201,7 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard webView === web, !pageLost else {return}
         pageLost = true
+        transfer=DocumentTransfer()
         webView.configuration.userContentController.removeScriptMessageHandler(forName:"bridge")
         cancelDictation()
         if presentedViewController is Scanner {dismiss(animated:false)}
@@ -244,6 +262,9 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
             }
             messages.share(body,format:format,on:self){ [weak self] result in self?.deliver(id,result) }
         case "savePart":savePart(id,request)
+        case "cancelSave":
+            if exportCall==nil {transfer.cancel(request)}
+            deliver(id,["ok":true,"data":true])
         case "dictate", "finishVoice", "cancelVoice":
             guard let token=request["token"] as? String, token.count == 32 else {
                 deliver(id,["ok":false,"error":"BAD_INPUT"]);return
