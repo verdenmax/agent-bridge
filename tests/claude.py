@@ -422,7 +422,8 @@ async def exercise(tui):
         assert row["state"]=="idle" and "send" in row["actions"]
         await b.call("send",session,"SECONDNEW","--id","next-turn")
         await b.until(session,lambda s:not s["active_turn"] and s["stop_reason"]=="completed")
-        await interrupt_managed(b)
+        stopped=await interrupt_managed(b)
+        await archived_tools(b,stopped)
         print("PASS REC01/claude")
     print("PASS ENG01/claude ENG02/claude ENG03/claude CC01 CC02 MOD05 SEND01/claude SEND02/claude")
 
@@ -462,6 +463,27 @@ async def interrupt_managed(b):
         result=await b.until(key,lambda s:not s["active_turn"])
         expected.append("PCEND")
         assert result["stop_reason"]=="completed" and len(requests)==n+1 and requests[-1]==expected
+    return key
+
+
+async def archived_tools(b,key):
+    # This question deliberately reuses the interrupted call's native ID.
+    ask_next.set()
+    await b.call("send",key,"MOBILEONE","--id","again")
+    request=(await b.until(key,lambda s:s.get("pending")))["pending"][0]["request"]
+    await b.call("resolve",key,request,"answer","--answer","Project","--id","again-answer")
+    live=await b.until(key,lambda s:not s["active_turn"])
+    saved=(await b.call("close",key))["history"]["session"]
+    def tools(view):
+        calls=[e for e in view["events"] if e["kind"]=="tool"]
+        assert [e["status"] for e in calls]==["failed","done"] and calls[0]["id"]!=calls[1]["id"]
+        return calls
+    tools(live)
+    for call in tools(await b.call("transcript",saved)):
+        detail=await b.call("tool-detail",saved,call["id"],"--raw")
+        start,end=json.loads(detail["text"])
+        assert start["id"]==end["tool_use_id"]=="toolu_ask"
+        assert bool(end.get("is_error"))==(call["status"]=="failed")
 
 
 async def main(experiment=exercise, handler=message):

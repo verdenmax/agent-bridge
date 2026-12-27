@@ -197,6 +197,13 @@ async def check_composer(page):
       attempts.set(current.session,{message:"正在提交…"});
       liveOptions({parts:[]});
       const typing=sample();
+      // The other client finished a managed turn. Its transcript can update
+      // before the list, while the local user is typing the next message.
+      current={...current,actions:["history","models","interrupt"]};
+      $("text").focus();
+      snapshot.active_turn=null;controls();
+      if(document.activeElement!==$("text")||$("text").disabled||!$("send").disabled)
+        throw Error("lost editing focus or enabled sending before the list caught up");
       pending.remove();
       if(prior)attempts.set(current.session,prior);else attempts.delete(current.session);
       [current,snapshot,liveSettings,$("text").value,$("model").value,$("reviewer").value]=original;
@@ -568,7 +575,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#attachments .chip")).to_have_count(0)
         await pc.locator("#text").fill("继续原会话")
         await pc.locator("#send").click()
-        await expect(pc.locator("#receipt")).to_contain_text("当前会话正在处理")
+        await expect(pc.locator("#receipt")).to_contain_text("上次发送时会话正忙，消息未发送")
         await pc.locator("#receipt").get_by_text("查询状态").click()
         await pc.locator("#dialogBody").get_by_text("查询状态").click()
         await expect(pc.locator("#dialogBody")).to_contain_text("引擎已接收")
@@ -588,7 +595,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await pc.get_by_text("添加图片或文件",exact=True).click()
         await (await choose.value).set_files({"name":"next.txt","mimeType":"text/plain","buffer":b"next"})
         await pc.locator("#receipt").get_by_text("查询状态").click()
-        await expect(pc.locator("#receipt")).to_contain_text("当前会话正在处理")
+        await expect(pc.locator("#receipt")).to_contain_text("上次发送时会话正忙，消息未发送")
         await expect(pc.locator("#text")).to_have_value("")
         await expect(pc.locator("#attachments .chip")).to_contain_text("next.txt")
         await pc.locator("#receipt").get_by_text("查看未发送的消息").click()
@@ -894,7 +901,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         resetting,release_reset=asyncio.Event(),asyncio.Event()
         hold_approval,release_approval=asyncio.Event(),asyncio.Event()
         next_watch,resume_watch=asyncio.Event(),asyncio.Event()
-        hold_catalog,release_catalog=asyncio.Event(),asyncio.Event()
+        hold_catalog,hold_scope,release_catalog=asyncio.Event(),asyncio.Event(),asyncio.Event()
         held_upload,release_upload=asyncio.Event(),asyncio.Event()
         held_inbox,release_inbox=asyncio.Event(),asyncio.Event()
         phone_sends=[]
@@ -943,9 +950,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             if op=="watch" and result.get("ok") and (result["data"].get("snapshot") or {}).get("pending") and not hold_approval.is_set():
                 hold_approval.set()
                 await release_approval.wait()
-            if op=="catalog" and delay_catalog and not v["body"].get("scope_only"):
-                hold_catalog.set()
-                await release_catalog.wait()
+            if op=="catalog" and delay_catalog:
+                gate=hold_scope if v["body"].get("scope_only") else hold_catalog
+                if not gate.is_set():
+                    gate.set()
+                    await release_catalog.wait()
             if action=="disconnect": pairing_steps.append(action)
             if op=="pair_claim": claims+=1
             if op=="pair_poll" and result.get("ok") and result["data"]["approved"]:
@@ -1487,17 +1496,24 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.get_by_text("浏览项目文件",exact=True).click()
         await app.get_by_text("plan.md",exact=True).click()
         await expect(app.locator(".filePreview")).to_be_visible()
-        # A delayed full model catalog cannot reinstate revoked grants.
+        # Resuming must not wait on a pre-suspension grant read. Neither it
+        # nor the full catalog may later reinstate revoked grants.
+        await app.wait_for_function("()=>!refreshing&&!scopeRequest&&!catalogRequest")
         delay_catalog=True
         old_catalog=asyncio.create_task(app.evaluate("loadCatalog().then(d=>[d.files,d.decide])"))
+        old_scope=asyncio.create_task(app.evaluate("readScope().then(d=>[d.files,d.decide])"))
         try:
             await asyncio.wait_for(hold_catalog.wait(),10)
+            await asyncio.wait_for(hold_scope.wait(),10)
+            await visibility(app,True)
             await change_scope(False,files=False)
-            await app.evaluate("queryScope()")
+            await visibility(app,False)
+            await app.wait_for_function("()=>catalog.files===false&&catalog.decide===false",timeout=7000)
         finally:
             delay_catalog=False
             release_catalog.set()
         assert await old_catalog==[False,False]
+        assert await old_scope==[False,False]
         assert await app.evaluate("[catalog.files,catalog.decide]")==[False,False]
         await expect(app.locator("#modal")).not_to_be_visible()
         await expect(app.locator(".filePreview")).to_have_count(0)

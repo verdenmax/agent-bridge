@@ -111,6 +111,9 @@ Object.assign(errors,{FILE_CHANGED:"文件已更新，请重新打开",FILE_TOO_
   FILE_EXPIRED:"附件缓存已过期，请重新打开会话",SAVE_FAILED:"未能保存文件，请检查设备空间和保存位置"});
 const networkFailure=e=>/^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.)$/i.test(e.message);
 const failure = e => errors[e.message] || (networkFailure(e)?"连接中断，请检查网络":e.message) || "操作失败";
+// A failed send remains readable after another client has finished its turn.
+const busySend="上次发送时会话正忙，消息未发送";
+const unsentReason=e=>e.message==="BUSY"?busySend:failure(e)+" · 消息未发送";
 const inDialog=node=>node.isConnected&&$("modal").open;
 const delay = ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const short = s=>s.slice(s.indexOf("-")+1,s.indexOf("-")+9);
@@ -123,10 +126,22 @@ const has=action=>current?.actions.includes(action)&&
 const json = value=>JSON.stringify(value);
 function native(req){
   return new Promise((resolve,reject)=>{
+    // Vary the starting offset on reload and leave low native IDs unused.
+    // This is a local reply number, independent of command and pairing IDs.
+    if(!sequence)sequence=0x10000+Math.floor(Math.random()*0x40000000);
     const id=++sequence;
-    const timer=setTimeout(()=>{pending.delete(id);reject(Error("OFFLINE"));},req.action==="downloadUpdate"?240000:["scan","dictate","savePart"].includes(req.action)?120000:39000);
+    const message=json({id,...req});
+    // Permissions and system pickers wait for the user's decision. Native
+    // capture still has its own limits, and the PC checks ticket expiry.
+    const interactive=req.action==="scan"||req.action==="dictate"||
+      req.action==="savePart"&&req.finish===true||req.action==="notifications"&&req.enabled===true;
+    const cancel=()=>window.bridgeResult(id,{ok:false,error:"CANCELLED"});
+    let timer;
+    if(interactive)window.addEventListener("pagehide",cancel,{once:true});
+    else timer=setTimeout(()=>window.bridgeResult(id,{ok:false,error:"OFFLINE"}),
+      req.action==="downloadUpdate"?240000:req.action==="savePart"?120000:39000);
     pending.set(id,result=>{
-      clearTimeout(timer);
+      if(interactive)window.removeEventListener("pagehide",cancel);else clearTimeout(timer);
       if(result.ok){resolve(result.data);return;}
       // Only an RPC comes from a harness. Earlier shells sometimes forwarded
       // unknown notification methods to the transport as an invalid frame.
@@ -134,9 +149,10 @@ function native(req){
         result.error==="BAD_FRAME"&&["noticeTarget","notifications"].includes(req.action));
       reject(Error(absent?"APP_UNSUPPORTED":result.error));
     });
-    const message=json({id,...req});
-    if(ios) ios.postMessage(message);
-    else window.BridgeNative.post(message);
+    try{
+      if(ios)ios.postMessage(message);
+      else window.BridgeNative.post(message);
+    }catch{window.bridgeResult(id,{ok:false,error:"OFFLINE"});}
   });
 }
 window.bridgeResult=(id,result)=>{pending.get(id)?.(result);pending.delete(id);};
@@ -491,8 +507,9 @@ function controls(){
   $("attach").hidden=(!has("upload")&&!projectFiles())||!!blockedIssue;
   $("attach").disabled=lock||!ready;
   const sendable=!waiting&&(history?!issue:has("send_peer")||(active?has("steer"):has("send")));
-  // Keep the next draft editable while the engine cannot accept an in-turn message.
-  const draftOnly=active&&!sendable&&catalog?.write&&(current.managed||canBranch(current));
+  // Completion can reach the transcript before the list restores send.
+  // Keep typing uninterrupted while either source still reports a turn.
+  const draftOnly=(active||executing(current))&&!sendable&&catalog?.write&&(current.managed||canBranch(current));
   const blocked=errors[current.readonly_reason]||(active||executing(current)?"当前轮次正在运行":"此会话为只读");
   status(!ready?(online?"同步中":"离线"):active?"处理中":"",!ready?"off":active?"busy":"");
   // Never briefly disable a focused draft while reconciling a read-only turn.
@@ -691,6 +708,7 @@ function record(r,res,queried=false){
     setTimeout(()=>{if(!r.check){r.message="";if(attempts.get(current?.session)===r)receipt();}},3200);
   }
   r.message=({accepted:"引擎已接收",submitted:"已提交，等待引擎更新",recorded:"已写入历史",dispatching:"正在派发",rejected:errors[res.detail]||"引擎拒绝了操作"})[res.state]||"请核对原终端";
+  if(r.failed&&r.outgoing&&r.rejection==="BUSY")r.message=busySend;
   if(res.state==="unknown"){
     const why=Object.hasOwn(uncertainReason,res.detail)?uncertainReason[res.detail]:uncertainReason.VERIFY_STATUS;
     r.message=(queried?"尚无新回执。":"")+why+"。操作可能已执行，请先核对，避免重复提交。";
@@ -1155,7 +1173,7 @@ async function submit(op){
     }catch(e){
       if(version===guard){
         if(e.message==="WRITER_BUSY"){markOccupied(r);return;}
-        r.problem=failure(e)+" · 未发送，草稿已保留";r.message="";
+        r.problem=unsentReason(e)+"，草稿已保留";r.message="";
         $("draftError").textContent=r.problem;$("draftError").hidden=false;
       }
       return;
@@ -1188,7 +1206,7 @@ async function submit(op){
       }
       checkDraft();
     }catch(e){
-      r.message=failure(e)+" · 消息未发送";
+      r.message=unsentReason(e);
       finish();return;
     }
   }
@@ -1214,7 +1232,7 @@ async function submit(op){
     }
   }catch(e){
     if(["DENIED","BAD_INPUT","BAD_ATTACHMENT","ID_CONFLICT","READ_ONLY","BUSY"].includes(e.message)){
-      r.message=failure(e);r.failed=true;
+      r.message=r.outgoing&&e.message==="BUSY"?busySend:failure(e);r.failed=true;
     }else{r.message=failure(e)+" · 请先核对";r.check=true;}
   }finally{finish();if(r.generation===cycle)refresh();}
 }
@@ -1515,7 +1533,7 @@ async function boot(){
     hidden=document.hidden;
     // Reads started before suspension can return after a fresh observation.
     // Reopen only reads. An unconfirmed first prompt stays a manual draft.
-    ++visibilityRevision;refreshing=false;observing=null;
+    ++visibilityRevision;refreshing=false;observing=null;scopeRequest=null;
     if(hidden||$("shell").hidden)return;
     // Another app may have started or ended a turn even during a short absence.
     nextActivity=0;
