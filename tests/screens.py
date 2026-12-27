@@ -1339,8 +1339,20 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.evaluate("""()=>{
           Object.defineProperty(navigator,"clipboard",{value:null,configurable:true});
           const node=document.createElement('div');
-          renderResponse(node,"```js\\nlet answer = 42;\\n```");
+          const table="键 | 值\\n-- | --\\nA | 1\\n",code="~~~js\\nlet answer";
+          renderResponse(node,table);
           sessionModal("代码",node);
+          function grow(text,selector){
+            const selected=node.querySelector(selector),selection=getSelection();
+            selection.selectAllChildren(selected);
+            const value=selection.toString(),next=document.createDocumentFragment();
+            renderResponse(next,text);
+            extendResponse(node,next);
+            if(!value||!selected.isConnected||selection.toString()!==value)throw Error("lost "+selector);
+          }
+          const prefix=table+"B | 2\\n"+code;
+          grow(prefix,"td");
+          grow(prefix+" = 42;\\n~~~","pre");
         }""")
         await pc.locator("#modal .snippet button").click()
         await expect(pc.locator("#modal .snippet button")).to_have_text("已复制")

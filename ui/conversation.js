@@ -343,12 +343,14 @@ function renderResponse(node,text,thread,cwd){
       const end=new RegExp("^ {0,3}"+fence[1][0]+"{"+fence[1].length+",}[ \\t]*$");
       while(++i<lines.length&&!end.test(lines[i]))code.push(lines[i]);
       const block=el("div",null,"snippet"),bar=el("div",language||"代码");
-      const source=code.join("\n");
+      const pre=el("pre",code.join("\n"));
       const copy=button("复制","quiet",async()=>{
-        await copyText(source,bar);copy.textContent="已复制";
+        const source=pre.textContent;
+        await copyText(source,bar);
+        if(pre.textContent===source)copy.textContent="已复制";
       });
       bar.append(copy);
-      block.append(bar,el("pre",source));node.append(block);continue;
+      block.append(bar,pre);node.append(block);continue;
     }
     if(line.includes("|")&&lines[i+1]?.includes("|")&&cells(lines[i+1]).every(s=>/^:?-{2,}:?$/.test(s))){
       const wrap=el("div",null,"markdownTable"),table=el("table");
@@ -707,18 +709,50 @@ function assistantRow(previous,shape,text,thread){
   if(text===message.text)return previous;
   const bubble=previous.querySelector(".bubble"),next=document.createDocumentFragment();
   renderResponse(next,text,thread,shape.cwd);
-  let old=bubble.firstChild;
+  extendResponse(bubble,next);
+  message.text=text;
+  return previous;
+}
+function appendText(old,suffix){
+  const parent=old.parentNode;
+  // A whole-block selection can end at the element boundary just
+  // after this text. Anchor it before appending any new characters.
+  const sel=getSelection();
+  if(sel&&!sel.isCollapsed){
+    const edge=(node,i)=>node===parent&&parent.childNodes[i-1]===old;
+    if(edge(sel.focusNode,sel.focusOffset)){
+      sel.setBaseAndExtent(sel.anchorNode,sel.anchorOffset,old,old.length);
+    }else if(edge(sel.anchorNode,sel.anchorOffset)){
+      sel.setBaseAndExtent(old,old.length,sel.focusNode,sel.focusOffset);
+    }
+  }
+  old.appendData(suffix);
+}
+// Reuse only structural Markdown containers. Links and file actions can
+// change destinations as syntax completes, so replace those as a unit.
+function extendResponse(parent,next){
+  let old=parent.firstChild;
   while(old&&next.firstChild){
     const part=next.firstChild;
     if(old.nodeType===Node.TEXT_NODE&&part.nodeType===Node.TEXT_NODE&&part.data.startsWith(old.data)){
-      if(part.length>old.length)old.appendData(part.data.slice(old.length));
-    }else if(!old.isEqualNode(part))break;
+      if(part.length>old.length)appendText(old,part.data.slice(old.length));
+    }else if(!old.isEqualNode(part)){
+      if(old.nodeType!==Node.ELEMENT_NODE||old.tagName!==part.tagName||old.className!==part.className)break;
+      if(old.matches(".snippet")){
+        const pre=old.lastChild,source=part.lastChild.textContent;
+        if(old.firstChild.firstChild.data!==part.firstChild.firstChild.data||!source.startsWith(pre.textContent))break;
+        if(source!==pre.textContent){
+          extendResponse(pre,part.lastChild);
+          old.querySelector("button").textContent="复制";
+        }
+      }else if(old.matches(".markdownTable,table,tr,th,td,ul,li,h3,h4,blockquote")){
+        extendResponse(old,part);
+      }else break;
+    }
     old=old.nextSibling;part.remove();
   }
   while(old){const dropped=old;old=old.nextSibling;dropped.remove();}
-  bubble.append(next);
-  message.text=text;
-  return previous;
+  parent.append(next);
 }
 function messageRow(e,thread,status,replies){
   const agent=e.role==="assistant",row=el("section",null,agent?"msg":"msg me");
