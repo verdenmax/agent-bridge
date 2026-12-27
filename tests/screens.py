@@ -286,7 +286,8 @@ async def screens(b, link):
         pc, app = await view(1250,820), await view(390,844)
         folder=b.project/".codex"/"sessions"/"2026"/"01"/"01"
         folder.mkdir(parents=True)
-        for index,cwd in enumerate([str(b.project),"/example/second"]):
+        other_project="/example/second/"+b.project.name
+        for index,cwd in enumerate([str(b.project),other_project]):
             (folder/f"rollout-{index}.jsonl").write_text("\n".join(map(json.dumps,[
                 {"type":"session_meta","payload":{"cwd":cwd,"id":f"00000000-0000-4000-8000-00000000000{index}"}},
                 {"type":"turn_context","payload":{"model":"obsolete","effort":"low","approvals_reviewer":"user"}},
@@ -346,6 +347,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # No live terminal, no implicit grant, no create on preview or typing.
         links=pc.locator("#recent .log")
         await expect(links).to_have_count(2)
+        await expect(links.filter(has_text="Start 1").locator("small")).to_contain_text("second/"+b.project.name)
         await capture(pc,"empty-session")
         bar=pc.locator("#splitter")
         x=int(await bar.get_attribute("aria-valuenow"))
@@ -1853,7 +1855,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.keyboard.press("Escape")
         await change_scope(True)
         await app.locator("#switcher").click()
-        await app.locator("#projectFilter").select_option("/example/second")
+        await app.locator("#projectFilter").select_option(other_project)
         await expect(app.locator(".results .log")).to_have_count(1)
         await expect(app.locator(".liveTasks .entry")).to_have_count(0)
         await app.locator(".results .log").click()
@@ -2169,12 +2171,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await pc.locator("#close").focus()
             await expect(pc.locator("#modal #disconnect")).to_be_in_viewport(ratio=1)
             await expect(pc.locator("#modal .quotaRing")).to_be_in_viewport(ratio=1)
-        await pc.locator("#projectFilter").select_option("/example/second")
+        await pc.locator("#projectFilter").select_option(other_project)
         await pc.locator("#dialogBody").get_by_text("新建任务",exact=True).click()
-        await expect(pc.locator("#taskProject")).to_have_value("/example/second")
+        await expect(pc.locator("#taskProject")).to_have_value(other_project)
         await pc.locator("#close").click()
         await pc.set_viewport_size({"width":1250,"height":820})
-        await expect(pc.locator("#sideProject")).to_have_value("/example/second")
+        await expect(pc.locator("#sideProject")).to_have_value(other_project)
         # An uncertain create outlives the editor. Status identifies the new
         # binding, but only the user may dispatch the first message.
         await pc.locator("#sideProject").select_option(str(b.project))

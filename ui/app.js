@@ -2172,7 +2172,8 @@ function historyPanel(search,filtersState){
   }
   filters.append(project,sort);root.append(caption,filters,list);
   let seq=0,timer,rows=[],next=null,activeRows=[],total,loading=false,loadError="";
-  let projects=[],projectList="";
+  let projects=[],projectList="",labels=new Map();
+  const folder=path=>labels.get(path)||folderName(path);
   const atTop=()=>compact||drawer?.panel?.root===root;
   function matches(row){
     const term=q.value.trim().toLowerCase();
@@ -2205,7 +2206,7 @@ function historyPanel(search,filtersState){
     const nodes=[],live=bindings(roster);
     const paths=[...new Set([...projects,...roster.map(r=>r.project).filter(Boolean),...(project.value?[project.value]:[])])].sort();
     if(projectList!==json(paths)){
-      projectList=json(paths);
+      projectList=json(paths);labels=projectLabels(paths);
       const value=project.value;
       project.replaceChildren(new Option("所有项目",""),...paths.map(path=>new Option(path,path)));
       project.value=paths.includes(value)?value:"";
@@ -2225,11 +2226,10 @@ function historyPanel(search,filtersState){
       const label=group(r);
       if(label&&label!==previous)nodes.push(el("div",label,"period"));
       previous=label;
-      if(r===binding){nodes.push(taskEntry(r));continue;}
+      if(r===binding){nodes.push(taskEntry(r,folder(r.project)));continue;}
       const open=button("","entry log",()=>openTask(r)),body=el("div");
       open.dataset.session=r.session;open.dataset.thread=key;open.title=r.title+" · "+r.project;
-      const folder=folderName(r.project);
-      body.append(el("b",r.title),el("small",[folder,clockLabel(r.updated)].filter(Boolean).join(" · ")));
+      body.append(el("b",r.title),el("small",[folder(r.project),clockLabel(r.updated)].filter(Boolean).join(" · ")));
       open.append(badge(r.engine),body);
       taskActivity(open,binding||r);
       nodes.push(open);
@@ -2292,7 +2292,7 @@ function historyPanel(search,filtersState){
     }
     if(redraw||activeRows.length){drawRows();renderList();}
   }
-  return {root,search:q,load,highlight,redraw:drawRows,activity,observed,matches,pins,project:()=>project.value};
+  return {root,search:q,load,highlight,redraw:drawRows,activity,observed,matches,pins,folder,project:()=>project.value};
 }
 // Observe a selected Desktop log without attaching to its engine. A metadata
 // cursor avoids downloading the visible window until the source changes.

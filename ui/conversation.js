@@ -167,6 +167,30 @@ function taskActivity(button,r){
   button.append(ring);
 }
 const folderName=path=>path?.split(/[\\/]/).filter(Boolean).pop()||path;
+// Expand duplicate directory names only as far as needed. Count reversed
+// path components once per project list, independently of task count.
+function projectLabels(paths){
+  const tree=new Map(),labels=new Map();
+  for(const path of paths){
+    let branch=tree;
+    const suffix=[];
+    for(const name of path.split(/[\\/]/).filter(Boolean).reverse()){
+      if(!branch.has(name))branch.set(name,{count:0,children:new Map()});
+      const node=branch.get(name);
+      node.count++;suffix.push([name,node]);branch=node.children;
+    }
+    labels.set(path,suffix);
+  }
+  for(const [path,suffix] of labels){
+    const parts=[];
+    for(const [name,node] of suffix){
+      parts.push(name);
+      if(node.count===1)break;
+    }
+    labels.set(path,parts.reverse().join(path.includes("\\")?"\\":"/")||path);
+  }
+  return labels;
+}
 const namesByThread=new Map();
 function taskTitle(r){
   return r.title||namesByThread.get(threadKey(r))?.title||previews.get(r.session)||"新任务 · "+short(r.session);
@@ -248,9 +272,9 @@ function connectionSource(r){
   if(r.managed===false)return r.engine==="codex"?"共享 CLI":"原终端";
   return "";
 }
-function taskEntry(r){
+function taskEntry(r,project=folderName(r.project)){
   const b=el("button",null,"entry"+(current&&threadKey(r)===threadKey(current)?" selected":""));
-  const d=el("div"),title=taskTitle(r),desc=[r.readonly_reason==="WRITER_BUSY"?"其他应用占用":r.desktop_running?"运行中 · 仅查看":r.state==="offline"?"离线":r.pending_count?"待处理":r.state!=="history"&&!actionable(r)?"仅查看":"",connectionSource(r),folderName(r.project)||names[r.engine],clockLabel(taskTime(r))].filter(Boolean);
+  const d=el("div"),title=taskTitle(r),desc=[r.readonly_reason==="WRITER_BUSY"?"其他应用占用":r.desktop_running?"运行中 · 仅查看":r.state==="offline"?"离线":r.pending_count?"待处理":r.state!=="history"&&!actionable(r)?"仅查看":"",connectionSource(r),project||names[r.engine],clockLabel(taskTime(r))].filter(Boolean);
   d.append(el("b",title),el("small",desc.join(" · ")));
   b.append(badge(r.engine),d);
   if(r.pinned){
@@ -289,13 +313,13 @@ function renderList(){
   if(drawer){
     const rows=topTasks(drawer.panel);
     drawer.count.textContent=liveLabel(rows);
-    replaceTaskRows(drawer.list,rows.map(taskEntry));
+    replaceTaskRows(drawer.list,rows.map(r=>taskEntry(r,drawer.panel?.folder(r.project))));
   }
   if(!sidebar)return;
   sidebar.highlight();
   const rows=topTasks(sidebar);
   $("count").textContent=liveLabel(rows);$("count").hidden=!$("count").textContent;
-  replaceTaskRows($("roster"),rows.map(taskEntry));
+  replaceTaskRows($("roster"),rows.map(r=>taskEntry(r,sidebar.folder(r.project))));
 }
 function header(){
   $("commands").hidden=!current;$("homeTitle").hidden=!!current;
