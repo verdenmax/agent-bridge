@@ -314,7 +314,7 @@ $("modal").oncancel=e=>{e.preventDefault();back();};
 function status(label,cls=""){
   $("live").hidden=!label;$("live").textContent=label;$("live").className="status "+cls;
 }
-let sidebar,drawer;
+let sidebar,drawer,openingSearch;
 // Desktop keeps filters across layouts. Phone remembers only the unfiltered
 // page depth until the computer or workspace changes.
 const railFilter={query:"",project:"",sort:"recent"};
@@ -348,7 +348,9 @@ function focusFilter(field,range){
 compactWindow.addEventListener("change",()=>{
   if(mobile||$("shell").hidden)return;
   const field=drawer?.panel?.search||sidebar?.search;
-  const range=field&&field===document.activeElement?[field.selectionStart,field.selectionEnd,field.selectionDirection]:null;
+  // A fast resize back to the rail can preempt the drawer's scope read.
+  const range=field&&field===document.activeElement?[field.selectionStart,field.selectionEnd,field.selectionDirection]:
+    openingSearch&&inDialog(openingSearch.top)?openingSearch.range:null;
   if($("modal").classList.contains("navDrawer"))dismiss();
   mountSidebar();controls();
   if(!range)return;
@@ -2213,12 +2215,13 @@ async function workspaceMenu(focusSearch=false,range=null){
   const top=el("p","正在读取工作区…");
   modal(mobile?computers.title(true):"会话与历史",top);
   $("modal").classList.add("navDrawer");quota.sync();
+  openingSearch=range?{top,range}:null;
   try{
     const data=await readScope();
     if(!top.isConnected||!$("modal").open)return;
     const body=$("dialogBody");
     const count=el("p"),list=el("div",null,"liveTasks"),panel=data.workspace?historyPanel(null,railFilter):null;
-    drawer={count,list,panel};
+    openingSearch=null;drawer={count,list,panel};
     renderList();
     if(!panel){
       top.textContent="仅限已配对的任务。需要更多项目时请在电脑端重新配对。";

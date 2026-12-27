@@ -206,17 +206,22 @@ function taskTitle(r){
 }
 function taskTime(r){return r.updated||namesByThread.get(threadKey(r))?.updated;}
 // Creating a locale formatter per message dominates long history redraws.
-const clockTime=new Intl.DateTimeFormat("zh-CN",{hour:"2-digit",minute:"2-digit",hour12:false});
-const clockDay=new Intl.DateTimeFormat("zh-CN",{month:"numeric",day:"numeric"});
-const clockDate=new Intl.DateTimeFormat("zh-CN",{month:"numeric",day:"numeric",year:"numeric"});
+function localClocks(){
+  return {
+    time:new Intl.DateTimeFormat("zh-CN",{hour:"2-digit",minute:"2-digit",hour12:false}),
+    day:new Intl.DateTimeFormat("zh-CN",{month:"numeric",day:"numeric"}),
+    date:new Intl.DateTimeFormat("zh-CN",{month:"numeric",day:"numeric",year:"numeric"})
+  };
+}
+let clocks=localClocks();
 function clockInstant(value){
   return new Date(typeof value==="number"&&value<1e11?value*1000:value);
 }
 function clockLabel(value,exact=false,now=new Date()){
   const date=value instanceof Date?value:clockInstant(value);
   if(!value||!Number.isFinite(date.valueOf()))return "";
-  const day=date.toDateString()===now.toDateString()?"":(date.getFullYear()===now.getFullYear()?clockDay:clockDate).format(date);
-  return [day,(!day||exact)?clockTime.format(date):""].filter(Boolean).join(" ");
+  const day=date.toDateString()===now.toDateString()?"":(date.getFullYear()===now.getFullYear()?clocks.day:clocks.date).format(date);
+  return [day,(!day||exact)?clocks.time.format(date):""].filter(Boolean).join(" ");
 }
 function exactTime(value){
   const date=clockInstant(value),stamp=el("time");
@@ -228,18 +233,21 @@ function exactTime(value){
 }
 // Paged history is deliberately outside the live row cache. Relabel clocks
 // where they are, keeping selections and open tool groups in every window.
-let displayedDay=new Date().toDateString();
+let displayedZone=clocks.time.resolvedOptions().timeZone,displayedDay=new Date().toDateString();
 function refreshCalendar(now=new Date()){
-  const today=now.toDateString();
-  if(today!==displayedDay){
-    displayedDay=today;
+  // Equal UTC offsets today need not match for older messages (DST).
+  // Sample the system zone once per list refresh, never per message.
+  const zone=Intl.DateTimeFormat().resolvedOptions().timeZone,today=now.toDateString();
+  if(today!==displayedDay||zone!==displayedZone){
+    if(zone!==displayedZone)clocks=localClocks();
+    displayedZone=zone;displayedDay=today;
     for(const stamp of document.querySelectorAll("time[datetime]")){
       const next=clockLabel(stamp.dateTime,true,now);
       if(stamp.textContent!==next)stamp.textContent=next;
     }
     header();
   }
-  return today;
+  return today+"|"+zone;
 }
 // Render one row per native thread. Never use the display title as an identity,
 // and never use this display key as a dispatch target.
