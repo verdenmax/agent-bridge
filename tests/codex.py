@@ -640,6 +640,7 @@ async def managed_controls(b,model,key):
 async def shared_review(b,model,key):
     # 0.177.4 can keep resume active even after the review has finished.
     for interrupt in (False,True):
+        previous=(await b.call("history",key))["last_turn"]["id"]
         n=len(model.inputs)+1
         model.review_at.add(n)
         model.pause(n)
@@ -654,11 +655,18 @@ async def shared_review(b,model,key):
             if interrupt:
                 stop=await b.call("interrupt",key,running["active_turn"],"--id","stop-shared-review")
                 assert stop["state"]=="accepted",stop
-                await b.until(key,lambda s:not s["active_turn"])
+            else:
+                model.release[n].set()
+            # An idle review worker can precede the final root turn. A stop
+            # must finish without letting the model complete normally.
+            expected="interrupted" if interrupt else "completed"
+            def finished(s):
+                last=s.get("last_turn") or {}
+                return (not s["active_turn"] and last.get("status")==expected
+                        and last.get("id") not in (None,previous,running["active_turn"]))
+            await b.until(key,finished)
         finally:
             model.release[n].set()
-        end=await b.until(key,lambda s:not s["active_turn"])
-        assert end["last_turn"]["status"]==("interrupted" if interrupt else "completed")
         op=("send",key,"FROMQUEUE","--id",f"after-review-{n}")
         sent=await b.call(*op)
         assert sent["state"]=="accepted" and await b.call(*op)==sent,sent
