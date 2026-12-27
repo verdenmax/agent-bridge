@@ -1284,6 +1284,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             local:new Blob([new Uint8Array(65537).fill(byte)])},true)"""
         await app.evaluate(export,1)
         await asyncio.wait_for(device_ui.export_started.wait(),5)
+        saving=app.locator("#fileViewer").get_by_role("button",name="保存到设备")
+        await expect(saving).to_have_text(re.compile("准备 .*%"))
+        await expect(saving).to_have_attribute("aria-busy","true")
         await app.locator("#fileClose").click()
         await app.evaluate(export,2)
         await asyncio.wait_for(device_ui.export_cancelled.wait(),5)
