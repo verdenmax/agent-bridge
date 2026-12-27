@@ -74,27 +74,40 @@ public final class Probe extends Instrumentation {
     // Only unfinished chunks. Never open the system document provider here.
     private void checkPartialExports()throws Exception{
         js("(async()=>{"+
-            "const part=(token,offset)=>native({action:'savePart',token,offset,name:'附件.txt',data:'QQ==',finish:false});"+
+            "const part=(token,offset,name='附件.txt')=>native({action:'savePart',token,offset,name,data:'QQ==',finish:false});"+
             "const cancel=token=>native({action:'cancelSave',token});"+
-            "const rejected=()=>part('old',1).then(()=>false,e=>e.message==='SAVE_FAILED');"+
-            "await part('old',0);await cancel('old');if(!await rejected())return false;"+
-            "await part('new',0);await cancel('old');if(!await rejected())return false;"+
-            "await part('new',1);await cancel('new');return true;"+
+            "const rejected=(...args)=>part(...args).then(()=>false,e=>e.message==='SAVE_FAILED');"+
+            "await part('old',0);await cancel('old');if(!await rejected('old',1))return false;"+
+            "await part('new',0);await cancel('old');if(!await rejected('old',1))return false;"+
+            "await part('new',1);if(!await rejected('new',2,'其他.txt'))return false;"+
+            "await part('dup',0);if(!await rejected('dup',0))return false;"+
+            "await part('switch',0);await native({action:'disconnect'});return rejected('switch',1);"+
             "})().then(ok=>window.checkedPartialExports=ok);");
         until("window.checkedPartialExports",12);
     }
     // Observe the OS boundary, never launch a recipient from an admission test.
-    private void checkShares()throws Exception{
+    private void checkChoosers()throws Exception{
         ArrayBlockingQueue<Intent> captured=new ArrayBlockingQueue<>(1);
         ActivityMonitor monitor=new ActivityMonitor(){
             @Override public ActivityResult onStartActivity(Intent intent){
-                if(!Intent.ACTION_CHOOSER.equals(intent.getAction()))return null;
+                if(!Intent.ACTION_CHOOSER.equals(intent.getAction())&&
+                   !Intent.ACTION_CREATE_DOCUMENT.equals(intent.getAction()))return null;
                 captured.offer(intent);
                 return new ActivityResult(Activity.RESULT_CANCELED,null);
             }
         };
         addMonitor(monitor);
         try{
+            // A cancelled system picker releases the transfer, even for the same name.
+            for(int n=1;n<=2;n++){
+                js("native({action:'savePart',token:'save"+n+"',offset:0,name:'附件.txt',data:'QQ==',finish:true})"+
+                   ".catch(e=>{if(e.message==='CANCELLED')window.cancelledSave="+n+"})");
+                Intent save=captured.poll(12,TimeUnit.SECONDS);
+                if(save==null||!Intent.ACTION_CREATE_DOCUMENT.equals(save.getAction())||
+                   !save.hasCategory(Intent.CATEGORY_OPENABLE)||!"附件.txt".equals(save.getStringExtra(Intent.EXTRA_TITLE)))
+                    throw new AssertionError("save picker");
+                until("window.cancelledSave==="+n,12);
+            }
             for(String format:new String[]{"text","image","pdf"}){
                 if(format.equals("text"))queuedCalls();
                 else js("native({action:'shareMessage',format:'"+format+"',text:'一条消息'+('"+format+"'==='pdf'?'\\nline'.repeat(100):'')})");
@@ -156,7 +169,7 @@ public final class Probe extends Instrumentation {
             boolean cx=engine.equals("codex");
             if(cx){
                 checkPartialExports();
-                checkShares();
+                checkChoosers();
                 // Empty emulator, no speech service required. Use the real microphone lifecycle,
                 // decoder and JNI. Never infer transcription accuracy from a silent emulator.
                 js("window.prevVoice=window.voicePreview;window.prevLevel=window.voiceLevel;"+

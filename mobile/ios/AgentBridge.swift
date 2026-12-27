@@ -106,6 +106,7 @@ enum ComputerBook {
 // A close or late chunk from one viewer cannot discard another transfer.
 struct DocumentTransfer {
     private var token:String?
+    private var filename=""
     private(set) var bytes=Data()
     mutating func cancel(_ request:[String:Any]) {
         if let key=request["token"] as? String,key==token {self=DocumentTransfer()}
@@ -117,12 +118,12 @@ struct DocumentTransfer {
               name.utf8.count<=255, !name.contains("/"), !name.contains("\\"), !name.contains("\0"),
               let encoded=request["data"] as? String, let data=Data(base64Encoded:encoded), data.count<=32768,
               let finish=request["finish"] as? Bool,
-              offset==0 || (key==token && offset==bytes.count),
+              offset==0 ? key != token : key==token && filename.utf8.elementsEqual(name.utf8) && offset==bytes.count,
               offset<=32*1024*1024-data.count else {
             cancel(request)
             return nil
         }
-        if offset==0 {bytes=Data();token=key}
+        if offset==0 {bytes=Data();token=key;filename=name}
         bytes.append(data)
         return (name,finish)
     }
@@ -355,7 +356,8 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
             if action=="disconnect" {
                 pendingRPCs.cancel()
                 pendingRPCs=PendingRPCs()
-                // A late renderer must not present the old computer's share.
+                // A completed export already belongs to its system picker.
+                transfer=DocumentTransfer()
                 messages.background()
             }
             // The page waits 39 seconds and Rust allows 35 seconds per call.

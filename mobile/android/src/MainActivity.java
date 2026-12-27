@@ -64,12 +64,22 @@ public final class MainActivity extends Activity {
     // Only the system picker supplies a destination. No broad storage permission.
     private static final int EXPORT=10;
     private ByteArrayOutputStream exportBytes;
-    private String exportToken;
+    private String exportToken,exportName;
     private int exportCall;
+    private void clearTransfer(){
+        exportBytes=null;exportToken=exportName=null;
+    }
     private void cancelSave(String token){
         // Entering the system picker hands control to the user. A late close
         // from the viewer may only discard its own unfinished transfer.
-        if(exportCall==0&&token.equals(exportToken)){exportBytes=null;exportToken=null;}
+        if(exportCall==0&&(token==null||token.equals(exportToken)))clearTransfer();
+    }
+    private void finishExport(int call,boolean saved){
+        withPage(()->{
+            if(exportCall!=call)return;
+            exportCall=0;
+            result(call,saved,saved?Boolean.TRUE:"SAVE_FAILED");
+        });
     }
     private void savePart(int id,JSONObject req){
         if(exportCall!=0){result(id,false,"BUSY");return;}
@@ -82,10 +92,11 @@ public final class MainActivity extends Activity {
                     name.getBytes(StandardCharsets.UTF_8).length>255)throw new IOException();
             byte[] bytes=android.util.Base64.decode(req.getString("data"),android.util.Base64.NO_WRAP);
             if(offset==0){
-                exportToken=token;
+                if(token.equals(exportToken))throw new IOException();
+                exportToken=token;exportName=name;
                 exportBytes=new ByteArrayOutputStream();
             }
-            if(!token.equals(exportToken)||exportBytes==null||offset!=exportBytes.size()||
+            if(!token.equals(exportToken)||!name.equals(exportName)||exportBytes==null||offset!=exportBytes.size()||
                     bytes.length>32768||offset+bytes.length>32*1024*1024)throw new IOException();
             exportBytes.write(bytes);
             if(!req.getBoolean("finish")){result(id,true,true);return;}
@@ -130,17 +141,19 @@ public final class MainActivity extends Activity {
         if(code==EXPORT){
             final int call=exportCall;
             final ByteArrayOutputStream bytes=exportBytes;
-            exportCall=0;exportBytes=null;exportToken=null;
             if(call==0||bytes==null)return;
+            // Keep the save busy until the provider has closed the output.
+            // A reopened viewer must not race a second write to the same URI.
+            clearTransfer();
             final android.net.Uri uri=data==null?null:data.getData();
             if(result!=RESULT_OK||uri==null||!"content".equals(uri.getScheme())){
-                result(call,false,"CANCELLED");return;
+                exportCall=0;result(call,false,"CANCELLED");return;
             }
             media.execute(()->{
                 try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
                     bytes.writeTo(out);
-                }catch(Exception e){result(call,false,"SAVE_FAILED");return;}
-                result(call,true,true);
+                }catch(Exception e){finishExport(call,false);return;}
+                finishExport(call,true);
             });
             return;
         }
@@ -291,7 +304,7 @@ public final class MainActivity extends Activity {
     private void showRecovery(WebView lost){
         routeEpoch=null;web=null;
         picker=null;notificationRequest=0;
-        exportCall=0;exportBytes=null;exportToken=null;
+        exportCall=0;clearTransfer();
         if(scanRequest!=0)finishScan(false,"CANCELLED");
         messages.background();speech.cancel();OfflineSpeech.background();
         ViewGroup parent=(ViewGroup)lost.getParent();
@@ -359,9 +372,9 @@ public final class MainActivity extends Activity {
                     case "scan":withPage(()->scan(id));return;
                     case "disconnect":
                         routeEpoch=new Object();
-                        // Retire the old host's pending share before acknowledging
+                        // Retire unfinished exports and shares before acknowledging
                         // the switch. A chooser already presented belongs to the OS.
-                        withPage(messages::background);
+                        withPage(()->{cancelSave(null);messages.background();});
                         pool=localState;break;
                     case "identity":case "load":case "save":case "forget":pool=localState;break;
                     case "appInfo":case "releases":case "checkAsset":case "downloadUpdate":
