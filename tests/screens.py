@@ -1694,9 +1694,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#close").click()
         await expect(pc.locator("#text")).to_have_value("")
         await expect(pc.locator("#model")).to_have_value("b")
+        assert checked_ids==[identifier,other_id] and not dispatched
+        await pc.locator("#text").fill("另发的一条消息")
+        await pc.locator("#send").click()
+        await expect(pc.locator("#messages")).to_contain_text("used b")
         await pc.locator("#receipt").get_by_text("查看未发送的首条消息").click()
         await expect(pc.locator("#dialogBody")).to_contain_text("单独保留的首条消息")
-        assert checked_ids==[identifier,other_id] and not dispatched
+        assert len(dispatched)==1
         await pc.unroute("**/rpc",lose_create)
         assert not errors, errors
         print("PASS UI02 UI03 UI04 UI05 UI06 UI07 UI08 UI09 UI10 UI11 UI12 UI13 UI14 UI15 UI16 UI17 UI18 UI19 UI20 UI21 UI22 UI23 UI24 UI25")

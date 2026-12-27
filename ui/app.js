@@ -537,6 +537,7 @@ function receipt(){
   receiptKey=key;
   showReceipt(out,shown);
   if(r?.firstUnsent)out.append(button("查看未发送的首条消息","quiet",()=>{
+    r.firstViewed=true;
     sessionModal("未发送的首条消息",messageRow({role:"user",text:r.firstUnsent},null));
   }));
   if(!prior.length)return;
@@ -552,6 +553,13 @@ function receipt(){
 }
 function editingDraft(){
   return firstDraft||$("text").value||selected.length||$("model").value||$("reviewer").value||mobile&&phone.recording();
+}
+function setAttempt(session,r){
+  // A later action owns its own receipt. Keep any unread creation prompt
+  // available in this conversation without adding it to that action's payload.
+  const prior=attempts.get(session);
+  if(prior?.firstUnsent&&!prior.firstViewed)r.firstUnsent=prior.firstUnsent;
+  attempts.set(session,r);
 }
 // A task can appear in the roster before the editor gets its creation receipt.
 // Keep the original prompt apart from any draft or send started in the meantime.
@@ -1077,7 +1085,7 @@ async function submit(op){
     args[key]=$("reviewer").value;
   }
   if(args.model&&$("effort").value)args.effort=$("effort").value;
-  busy.add(session);attempts.set(session,r);
+  busy.add(session);setAttempt(session,r);
   if(op!=="interrupt"){
     const caption=files.length?"["+files.length+" 个附件] "+text:text;
     r.outgoing={text,caption,files:files.length,local:files,session};
@@ -1113,7 +1121,7 @@ async function submit(op){
       if(args.model&&!row.actions.includes("send_with_model"))throw Error("BAD_MODEL");
       if((args.reviewer&&!row.actions.includes("reviewer"))||(args.permission&&!row.actions.includes("permission")))throw Error("DENIED");
       session=args.session=r.session=row.session;linked=row;
-      busy.add(session);attempts.set(session,r);
+      busy.add(session);setAttempt(session,r);
     }catch(e){
       if(version===guard){
         if(e.message==="WRITER_BUSY"){markOccupied(r);return;}
@@ -2019,7 +2027,7 @@ async function branchChat(){
     const child=await command("create",{fork:session,harness:row.engine,project:row.project,model:"",effort:""},
       r=>{
         if(generation!==cycle)return;
-        attempts.set(session,r);rememberAction(row,"新建分支",r);
+        setAttempt(session,r);rememberAction(row,"新建分支",r);
       });
     if(!child||id!==version)return;
     if(!child.session||!child.actions)throw Error(child.detail||"STALE_BINDING");
