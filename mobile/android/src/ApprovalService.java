@@ -84,20 +84,26 @@ public final class ApprovalService extends Service {
                     }
                     JSONObject data=reply.getJSONObject("data");
                     String cursor=data.getString("cursor");
-                    if(!online)manager.notify(STATUS,status("正在接收审批与提问"));
-                    failures=0;online=true;
-                    if(!cursor.equals(since)){
-                        JSONArray items=data.getJSONArray("items");
-                        if(items.length()==0)manager.cancel(PENDING);
-                        else manager.notify(PENDING,base(DECISIONS).setContentTitle("有待处理的审批或提问")
-                            .setContentText("打开应用核对并回复").setAutoCancel(true)
-                            .setContentIntent(open(items.getJSONObject(0).getString("session"))).build());
+                    // Teardown can run while a reply is being parsed. Serialize
+                    // publication (including PendingIntent updates) with removal.
+                    synchronized(this){
+                        if(closed)return;
+                        if(!online)manager.notify(STATUS,status("正在接收审批与提问"));
+                        if(!cursor.equals(since)){
+                            JSONArray items=data.getJSONArray("items");
+                            if(items.length()==0)manager.cancel(PENDING);
+                            else manager.notify(PENDING,base(DECISIONS).setContentTitle("有待处理的审批或提问")
+                                .setContentText("打开应用核对并回复").setAutoCancel(true)
+                                .setContentIntent(open(items.getJSONObject(0).getString("session"))).build());
+                        }
                     }
-                    since=cursor;
+                    failures=0;online=true;since=cursor;
                 }catch(Exception offline){
-                    if(closed||++failures>=12)break;
-                    manager.cancel(PENDING);
-                    if(online||failures==1)manager.notify(STATUS,status("正在重新连接电脑…"));
+                    synchronized(this){
+                        if(closed||++failures>=12)break;
+                        manager.cancel(PENDING);
+                        if(online||failures==1)manager.notify(STATUS,status("正在重新连接电脑…"));
+                    }
                     online=false;since=null;
                     Thread.sleep(Math.min(30000,1000L<<Math.min(failures,5)));
                 }
@@ -105,7 +111,7 @@ public final class ApprovalService extends Service {
         }catch(Exception ignored){/* Stopping or no longer paired. */}
         finally{if(!closed)stopSelf();}
     }
-    @Override public void onDestroy(){
+    @Override public synchronized void onDestroy(){
         closed=true;running=false;
         worker.shutdownNow();
         manager.cancel(PENDING);
