@@ -114,7 +114,8 @@ final class ConsoleTests: XCTestCase {
             view.layoutIfNeeded()
             let box=guide.convert(guide.box,to:view)
             XCTAssertGreaterThan(box.width,120)
-            XCTAssertEqual(box.width,box.height)
+            // Conversion to the parent view can round the two edges independently.
+            XCTAssertEqual(box.width,box.height,accuracy:0.001)
             for button in controls {
                 XCTAssertTrue(view.bounds.contains(button.frame))
                 XCTAssertGreaterThanOrEqual(button.frame.height,44)
