@@ -304,6 +304,18 @@ async def workspace(b,root,session,other,peer,remote):
     assert large["project"]==str(root) and large["can_resume"]
     message,=(await b.call("transcript",large["session"]))["events"]
     assert message["text"]=="large-first-caption" and [f["size"] for f in message["attachments"]]==[180000]*3
+    # The latest 96 visible events can end before the 4 MiB window. A
+    # partial line at its left edge does not mean the log is damaged.
+    wide_row=first.read_text()
+    with first.open("a") as f:
+        for _ in range(7):
+            f.write(wide_row)
+        for i in range(97):
+            print(json.dumps(dict(type="user",sessionId=wide,message=dict(content=f"follow-{i}"))),file=f)
+    latest=await b.call("transcript",large["session"])
+    assert not latest.get("resume_error") and len(latest["events"])==96
+    older=await b.call("transcript",large["session"],"--before",str(latest["before"]))
+    assert older["events"][-1]["text"]=="follow-0" and older["events"][-2]["attachments"]
     print("PASS LIB04")
 
     # Activity in a Desktop log is observable but never a shared server binding.
