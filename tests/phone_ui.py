@@ -248,7 +248,7 @@ class Device:
             await page.locator("#switcher").click()
         finally:
             self.save_gate.set()
-        await page.wait_for_function("()=>computers.title()==='工作电脑'")
+        await expect(page.locator("#dialogTitle")).to_have_text("工作电脑")
         await expect(page.locator("#modal.navDrawer")).to_be_visible()
         await page.locator("#disconnect").click()
         await page.locator(".computers").click()

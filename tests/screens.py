@@ -1004,8 +1004,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#text")).to_have_value(command)
         await pc.locator("#text").press("Enter")
         await pc.locator("#taskProject").select_option("")
+        size=pc.viewport_size
+        await pc.set_viewport_size({"width":790,"height":340})
         await pc.locator("#startTask").click()
         await expect(pc.locator("#dialogError")).to_have_text("请选择项目目录")
+        for control in ("#close","#dialogError"):
+            await expect(pc.locator(control)).to_be_in_viewport(ratio=1)
+        await pc.set_viewport_size(size)
         # A trailing space can distinguish two real project directories.
         path=str(b.project/"no-such-project ")
         await pc.locator("#projectPath").fill(path)

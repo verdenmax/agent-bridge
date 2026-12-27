@@ -50,6 +50,13 @@ const computers=(()=>{
       }
       book=next;
       $("savedDevices").hidden=!next.entries.length;
+      // The editor can close and another view can open during the native
+      // write. Update only its label, preserving navigation and scroll.
+      if(keepAlerts&&book.active&&$("modal").open){
+        if($("modal").classList.contains("navDrawer"))$("dialogTitle").textContent=title(true);
+        const caption=$("dialogBody").querySelector(".computers small");
+        if(caption)caption.textContent=title();
+      }
     }finally{
       if(switching)$("shell").inert=false;
     }
