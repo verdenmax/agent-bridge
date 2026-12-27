@@ -1358,7 +1358,6 @@ $("redirect").onclick=()=>{
   }));
 };
 
-let networkMode="";
 function layout(){
   const bar=$("splitter"),shell=$("shell");
   const max=()=>Math.min(680,innerWidth-455),min=220;
@@ -1447,7 +1446,10 @@ function desktopSettings(){
   service.prepend(icon("globe"));
   const checks=button("引擎检测","settingsItem",engineSettings);
   checks.prepend(icon("code"));checks.id="engineCheck";
-  modal("设置",defaults,...(about?.windows?[checks]:[]),computer,devicesButton,...(["off","relay"].includes(about?.network)?[]:[service]),refreshButton,...(sidebar?[reset]:[]),el("p","连接方式 · "+networkMode));
+  const mode=el("p","连接方式 · 正在读取…");
+  modal("设置",defaults,...(about?.windows?[checks]:[]),computer,devicesButton,...(["off","relay"].includes(about?.network)?[]:[service]),refreshButton,...(sidebar?[reset]:[]),mode);
+  // A different console can join or leave a relay while this tab stays open.
+  refreshMode(mode).catch(()=>{mode.textContent="连接方式 · 暂时无法读取";});
 }
 $("settings").onclick=desktopSettings;
 $("pair").onclick=()=>phoneAccess.start(false);
@@ -1597,11 +1599,11 @@ $("paste").onclick=()=>{
   const area=el("textarea");area.placeholder="粘贴电脑端复制的配对信息";area.setAttribute("aria-label","配对信息");area.spellcheck=false;area.autocomplete="off";
   modal("手动配对",el("p","仅使用自己电脑生成的内容，配对信息两分钟内有效。"),area,button("连接","primary wide",()=>{const text=area.value.trim();dismiss();connect(text);}));
 };
-async function refreshMode(){
+async function refreshMode(mode){
   const key=auth,info=await rpc("about");
-  if(auth!==key)return;
+  if(auth!==key||mode&&!mode.isConnected)return;
   about=info;
-  networkMode=({member:"自建中继 · P2P 优先",auto:"P2P 优先 · 自动转发及恢复",p2p:"P2P 直连 · 公网仅协助建连",direct:"局域网直连",forward:"自有服务器转发",relay:"跨网模式 · 允许中继",off:"仅本机"})[about.network];
+  if(mode)mode.textContent="连接方式 · "+({member:"自建中继 · P2P 优先",auto:"P2P 优先 · 自动转发及恢复",p2p:"P2P 直连 · 公网仅协助建连",direct:"局域网直连",forward:"自有服务器转发",relay:"跨网模式 · 允许中继",off:"仅本机"})[about.network];
 }
 // Pasting the full link into a tab already at "/" only changes the hash.
 // Consume it before any asynchronous work. Never replace an open console.
