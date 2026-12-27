@@ -585,18 +585,15 @@ pub fn label_message(event: &mut Value, matched: MediaMatch) {
     for (file, name) in files.iter_mut().zip(names) {
         file["name"] = json!(name);
     }
-    if requires_label && count != files.len() {
+    if (requires_label && count != files.len()) || (ambiguous && count == files.len()) {
+        // A later projection may expand text beyond the preview.
+        event.as_object_mut().unwrap().remove("_text");
         event["text"] = json!("");
         event["truncated"] = json!(false);
     } else if ambiguous {
-        if count == files.len() {
-            event["text"] = json!("");
-            event["truncated"] = json!(false);
-        } else {
-            files.pop();
-            if files.is_empty() {
-                event.as_object_mut().unwrap().remove("attachments");
-            }
+        files.pop();
+        if files.is_empty() {
+            event.as_object_mut().unwrap().remove("attachments");
         }
     }
 }

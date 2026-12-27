@@ -477,31 +477,32 @@ impl Host {
         let _ = self.db.remember_names(scopes, labels).await;
     }
 
-    async fn label_media(&self, session: &str, page: &mut Value) -> Result<()> {
+    // A native echo may precede the receipt that confirms its filenames.
+    // Label the page before computing its visible revision and watch cursor.
+    async fn project_messages(&self, a: &Access, session: &str, mut page: Value) -> Result<Value> {
         let identity = page.as_object_mut().and_then(|v| v.remove("_media_scope"));
-        let Some(events) = page.get_mut("events").and_then(Value::as_array_mut) else {
-            return Ok(());
-        };
-        let (messages, keys): (Vec<_>, Vec<_>) = events
-            .iter_mut()
+        let (messages, keys): (Vec<_>, Vec<_>) = page
+            .get_mut("events")
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
             .filter_map(|event| {
                 let keys = files::message_keys(event)?;
                 Some((event, keys))
             })
             .unzip();
-        if keys.is_empty() {
-            return Ok(());
+        if !keys.is_empty() {
+            let scopes = if let Some(Value::String(s)) = identity {
+                vec![s]
+            } else {
+                self.media_scopes(session).await
+            };
+            let labels = self.db.media_names(scopes, keys).await?;
+            for (event, names) in messages.into_iter().zip(labels) {
+                files::label_message(event, names);
+            }
         }
-        let scopes = if let Some(Value::String(s)) = identity {
-            vec![s]
-        } else {
-            self.media_scopes(session).await
-        };
-        let labels = self.db.media_names(scopes, keys).await?;
-        for (event, names) in messages.into_iter().zip(labels) {
-            files::label_message(event, names);
-        }
-        Ok(())
+        Ok(project_view(page, a.workspace, a.files))
     }
     async fn view(&self, a: &Access, session: &str, settled: bool) -> Result<Value> {
         let mut source = self
@@ -516,7 +517,7 @@ impl Host {
         if settled && let Some(rows) = source["events"].as_array_mut() {
             rows.retain(|e| e["streaming"] != true);
         }
-        let mut view = project_view(source, a.workspace, a.files);
+        let mut view = self.project_messages(a, session, source).await?;
         if a.decide {
             view["pending"] = json!(self.decisions.list(session).await);
         }
@@ -535,7 +536,7 @@ impl Host {
             | Op::Transcript { session, .. } => Some(session.clone()),
             _ => None,
         };
-        let mut v = match &op {
+        let v = match &op {
             Op::Attachment {
                 session,
                 id,
@@ -693,9 +694,6 @@ impl Host {
                 };
                 tool_page(&view, call, offset.unwrap_or(0), *raw)?
             }
-            Op::Transcript { session, .. } if !session.starts_with("log-") => {
-                project_view(self.dispatch(&a, &op, "").await?, a.workspace, a.files)
-            }
             Op::Library { .. } => project_view(
                 self.library
                     .run(
@@ -712,19 +710,22 @@ impl Host {
                 a.workspace,
                 a.files,
             ),
-            Op::Transcript { .. } => project_view(
-                self.library
-                    .run(
-                        &self.base_config(&a),
-                        &op,
-                        a.project(),
-                        a.machine(),
-                        Pins::default(),
-                    )
-                    .await?,
-                a.workspace,
-                a.files,
-            ),
+            Op::Transcript { session, .. } => {
+                let source = if session.starts_with("log-") {
+                    self.library
+                        .run(
+                            &self.base_config(&a),
+                            &op,
+                            a.project(),
+                            a.machine(),
+                            Pins::default(),
+                        )
+                        .await?
+                } else {
+                    self.dispatch(&a, &op, "").await?
+                };
+                self.project_messages(&a, session, source).await?
+            }
             Op::Create { .. } => {
                 let result = self.submit(a.clone(), op).await?;
                 if result["state"] == "accepted" {
@@ -826,7 +827,7 @@ impl Host {
                     )
                     .await?;
                 if result["events"].is_array() {
-                    let view = project_view(result, a.workspace, a.files);
+                    let view = self.project_messages(&a, session, result).await?;
                     json!({"cursor":view["observation"],"snapshot":view})
                 } else {
                     result
@@ -886,11 +887,10 @@ impl Host {
         };
         if let Some(session) = visible {
             let page = if v["snapshot"].is_object() {
-                &mut v["snapshot"]
+                &v["snapshot"]
             } else {
-                &mut v
+                &v
             };
-            self.label_media(&session, page).await?;
             self.issued.show(&a, &session, page);
         }
         self.db.check(&a).await?;

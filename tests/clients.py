@@ -552,6 +552,22 @@ async def codex_receipts(b, _link):
             assert not full, full
             assert (receipt["state"],receipt["detail"]) == (state,detail), receipt
             assert await b.call(*args) == receipt and len(writes) == count
+        # The native echo may already be visible when the receipt confirms a
+        # text-only upload. The watch cursor must reflect the resulting card.
+        stop, previous = "never", entries
+        body = "note"*1200
+        note = await b.call("upload",row["session"],"note.txt",base64.b64encode(body.encode()).decode(),"--finish")
+        entries = [dict(turnId="old",item=dict(type="userMessage",id="0",
+                   content=[dict(type="text",text="附件 note.txt\n"+body)]))]
+        early = await b.call("watch",row["session"])
+        assert body in early["snapshot"]["events"][0]["text"]
+        receipt = await b.call("send",row["session"],"","--id","late-label","--attachment",note["token"])
+        assert receipt["state"]=="accepted"
+        changed = await b.call("watch",row["session"],"--since",early["cursor"])
+        assert changed["snapshot"]["revision"] != early["snapshot"]["revision"]
+        event, = changed["snapshot"]["events"]
+        assert not event["text"] and event["attachments"][0]["name"]=="note.txt"
+        entries = previous
         sent_before_move = len(writes)
         latest="inProgress"
         thread["status"]={"type":"active","activeFlags":[]}
