@@ -1113,6 +1113,9 @@ fn read_window(
         }
         start = end.saturating_sub(RECORD_LIMIT).max(floor);
     }
+    // After the visible page fills, metadata lookup can still reach the
+    // left edge of the byte window. Only the pagination cursor freezes.
+    let mut scan = end;
     let mut cursor = end;
     let mut blocks = vec![];
     let mut count = 0;
@@ -1125,7 +1128,8 @@ fn read_window(
     let mut context_seen = false;
     let mut page_full = false;
     for line in data.split_inclusive(|c| *c == b'\n').rev() {
-        let next = cursor - line.len() as u64;
+        let next = scan - line.len() as u64;
+        scan = next;
         if next == start && start > floor {
             // A single oversized line can cross the entire window. It is not proof of damage.
             if cursor == end {
