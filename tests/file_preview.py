@@ -1,4 +1,5 @@
 """UI26: the same snapshot and toolbar on desktop and the paired WebView."""
+import asyncio
 import base64
 from playwright.async_api import expect
 
@@ -93,11 +94,23 @@ async def preview_contract(pc,app,device,capture):
         await popup.get_by_role("button",name="下一页",exact=True).click()
         await expect(canvas).to_have_attribute("aria-label","PDF 第 2 页")
         await image("复制本页图片")
+        if page is app:
+            device.export_started.clear()
+            device.export_cancelled.clear()
+            device.clip_image=None
+            device.hold_export=True
+            await popup.get_by_role("button",name="复制本页图片").click()
+            await asyncio.wait_for(device.export_started.wait(),5)
         await popup.get_by_role("button",name="跳转页码").click()
         await popup.get_by_role("textbox",name="页码").fill("1")
         await popup.get_by_role("button",name="跳转",exact=True).click()
         await expect(canvas).to_have_attribute("aria-label","PDF 第 1 页")
         await expect(popup.locator(".pdfBar")).to_contain_text("150%")
+        if page is app:
+            await asyncio.wait_for(device.export_cancelled.wait(),5)
+            assert not device.transfers and device.clip_image is None
+            await copy("复制本页文字")
+            assert "Document 26" in await copied()
         await close.click()
         if page is app:
             await expect(app.locator("#text")).to_have_value("草稿")

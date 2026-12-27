@@ -50,13 +50,17 @@ class Device:
             data=self.transfers.setdefault(token,bytearray())
             assert req["offset"]==len(data)
             data.extend(base64.b64decode(req["data"],validate=True))
-            if req["finish"]:
-                if action=="copyImagePart":self.clip_image=self.transfers.pop(token)
-                else:self.exports[req["name"]]=self.transfers.pop(token)
-            elif self.hold_export:
+            # Saving hands the final part to the picker. A clipboard transfer
+            # can still be cancelled while the OS decodes the complete image.
+            copying=action=="copyImagePart"
+            if self.hold_export and (not copying or req["finish"]):
                 self.hold_export=False
                 self.export_started.set()
                 await asyncio.wait_for(self.export_cancelled.wait(),10)
+                return {"ok":False,"error":"CANCELLED"}
+            if req["finish"]:
+                if copying:self.clip_image=self.transfers.pop(token)
+                else:self.exports[req["name"]]=self.transfers.pop(token)
             value=True
         elif action == "cancelSave":
             self.transfers.pop(req["token"])

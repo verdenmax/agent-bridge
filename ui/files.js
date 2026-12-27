@@ -456,7 +456,7 @@ const messageFiles=(()=>{
     }
     return base+ext;
   }
-  async function save(blob,name,live,progress,action="savePart"){
+  async function save(blob,name,live,progress,action="savePart",signal){
     name=downloadName(name);
     if(!mobile){
       const a=el("a"),url=URL.createObjectURL(blob.slice(0,blob.size,"application/octet-stream"));
@@ -477,10 +477,11 @@ const messageFiles=(()=>{
         const end=Math.min(offset+32768,blob.size);
         const bytes=new Uint8Array(await blob.slice(offset,end).arrayBuffer());
         if(!live())throw Error("CANCELLED");
-        // The final part hands ownership to the OS document picker.
+        // The final save belongs to the OS picker. A copy still belongs to the
+        // visible page until native decoding finishes, even after its last part.
         finish=end===blob.size;
         if(finish&&action==="savePart")pendingExport=null;
-        await native({action,token,name,offset,data:btoa(String.fromCharCode(...bytes)),finish});
+        await native({action,token,name,offset,data:btoa(String.fromCharCode(...bytes)),finish},signal);
         offset=end;
       }while(offset<blob.size);
       if(pendingExport===token)pendingExport=null;
@@ -521,9 +522,9 @@ const messageFiles=(()=>{
       body.append(view);
       disposePreview=filePreview.mount({view,blob,text,mime,name:f.name,line:f.line,live,report,
         source:()=>textPreview(text,f.line,detail),picture:()=>picture(blob,mime),
-        sendImage:(image,stillCopying=live)=>{
+        sendImage:(image,signal)=>{
           if(!image.size||image.size>32*MiB)throw Error("IMAGE_SIZE");
-          return save(image,"preview.png",()=>live()&&stillCopying(),()=>{},"copyImagePart");
+          return save(image,"preview.png",live,()=>{},"copyImagePart",signal);
         }});
       describe();
       if(path===f.name){

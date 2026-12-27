@@ -130,8 +130,9 @@ const has=action=>current?.actions.includes(action)&&
   !(mobile&&action==="permission"&&!catalog?.sandbox)&&
   !(mobile&&catalog?.decide===false&&["reviewer","permission","observe","detach","receiving"].includes(action));
 const json = value=>JSON.stringify(value);
-function native(req){
+function native(req,signal){
   return new Promise((resolve,reject)=>{
+    if(signal?.aborted)return reject(Error("CANCELLED"));
     // Vary the starting offset on reload and leave low native IDs unused.
     // This is a local reply number, independent of command and pairing IDs.
     if(!sequence)sequence=0x10000+Math.floor(Math.random()*0x40000000);
@@ -143,11 +144,15 @@ function native(req){
       req.action==="savePart"&&req.finish===true||req.action==="notifications"&&req.enabled===true;
     const error=req.action==="savePart"?"SAVE_FAILED":req.action==="copyImagePart"?"COPY_FAILED":"OFFLINE";
     const cancel=()=>window.bridgeResult(id,{ok:false,error:"CANCELLED"});
+    // Stop waiting for this reply only. The caller owns cancellation of any
+    // unfinished native operation and knows its independent transfer token.
+    signal?.addEventListener("abort",cancel,{once:true});
     let timer;
     if(interactive)window.addEventListener("pagehide",cancel,{once:true});
     else timer=setTimeout(()=>window.bridgeResult(id,{ok:false,error}),
       req.action==="downloadUpdate"?240000:req.action==="savePart"?120000:39000);
     pending.set(id,result=>{
+      signal?.removeEventListener("abort",cancel);
       if(interactive)window.removeEventListener("pagehide",cancel);else clearTimeout(timer);
       if(result.ok){resolve(result.data);return;}
       // Only an RPC comes from a harness. Earlier shells sometimes forwarded
