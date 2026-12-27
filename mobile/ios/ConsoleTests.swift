@@ -103,7 +103,7 @@ final class ConsoleTests: XCTestCase {
     @MainActor
     func testPairingGuideDoesNotCoverActions() throws {
         // Laying out the controller does not start capture or request permission.
-        let scanner=Scanner()
+        let scanner=AgentBridge.Scanner()
         let view=try XCTUnwrap(scanner.view)
         let guide=try XCTUnwrap(view.subviews.compactMap { $0 as? ScanGuide }.first)
         let controls=view.subviews.compactMap { $0 as? UIButton }

@@ -241,7 +241,11 @@ public final class Probe extends Instrumentation {
                 js("native({action:'save',target:{to:{id:42}}}).catch(e=>window.rejectedSave=e.message)");
                 until("window.rejectedSave==='BAD_TICKET'",10);
                 until("!document.getElementById('policy').disabled && !document.getElementById('policy').hidden",15);
-                js("document.getElementById('policy').click();Array.from(document.querySelectorAll('#choicePanel button')).find(b=>b.innerText==='接收审批与提问').click();document.querySelector('dialog button.primary').click()");
+                js("document.getElementById('policy').click();Array.from(document.querySelectorAll('#choicePanel button')).find(b=>b.innerText==='接收审批与提问').click()");
+                // Confirmations ignore the opening tap. Wait for the same enabled
+                // action a user can press, without depending on the guard duration.
+                until("document.querySelector('#modal[open] #dialogBody button.primary:enabled')",10);
+                js("document.querySelector('#modal[open] #dialogBody button.primary:enabled').click()");
                 until("document.getElementById('live').textContent.includes('已订阅')",20);
                 until("!document.getElementById('modelPicker').hidden && !document.getElementById('modelPicker').disabled",15);
                 js("document.getElementById('modelPicker').click();document.querySelector('.pickerModel')?.click();Array.from(document.querySelectorAll('[data-model]')).find(b=>b.dataset.model==='gpt-5.5').click();document.getElementById('choicePanel').close()");
