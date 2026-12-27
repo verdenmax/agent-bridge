@@ -995,7 +995,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             if action == "noticeTarget":
                 return {"ok":True,"data":store.get("notice") if v.get("peek") else store.pop("inbox",None)}
             if action == "notifications":
-                if "enabled" in v: store["enabled"]=v["enabled"]
+                if "enabled" in v:
+                    if gate:=store.get("notice_gate"):
+                        started,release=gate
+                        started.set()
+                        await release.wait()
+                    store["enabled"]=v["enabled"]
                 return {"ok":True,"data":store.get("enabled",False)}
             if action == "scan":
                 ticket=barcode.text
@@ -1143,7 +1148,17 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#disconnect").click()
         await app.get_by_text("开启后台审批提醒",exact=True).wait_for()
         await expect(app.get_by_text("切换为仅 P2P 直连",exact=True)).to_have_count(0)
-        await app.get_by_text("开启后台审批提醒",exact=True).click()
+        started,release_notice=store["notice_gate"]=asyncio.Event(),asyncio.Event()
+        try:
+            await app.get_by_text("开启后台审批提醒",exact=True).click()
+            await asyncio.wait_for(started.wait(),5)
+            await app.locator("#close").click()
+            await app.locator("#switcher").click()
+            await app.locator("#disconnect").click()
+            await expect(app.locator(".noticeSettings")).to_be_visible()
+        finally:
+            del store["notice_gate"]
+            release_notice.set()
         await expect(app.get_by_text("停止后台提醒",exact=True)).to_be_visible()
         assert store.get("enabled")
         # Android also lets the user stop alerts from the ongoing notification.

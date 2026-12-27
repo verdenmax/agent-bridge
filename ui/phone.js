@@ -476,6 +476,7 @@ const phone=(()=>{
     if(old.v!==2)offerRoute(data?.direct_target);
     if(window.BridgeNative&&!ios)noticeSettings(options,old,data,active);
   }
+  let noticeWrite;
   function noticeSettings(options,old,data,active){
     const state=el("p","正在检查后台提醒…"),panel=el("div");
     const help=el("p","已有 Codex 终端还需开启「接收审批与提问」。");
@@ -495,6 +496,10 @@ const phone=(()=>{
       const id=++revision;
       toggle.disabled=true;
       try{
+        // Reopening settings can overlap an Android permission result. Wait only
+        // for this connection, then ask the OS for its current service state.
+        if(noticeWrite?.target===old)await noticeWrite.promise.catch(()=>{});
+        if(!active()||id!==revision)return;
         const value=await native({action:"notifications"});
         if(active()&&id===revision)show(value);
       }catch(e){
@@ -512,8 +517,12 @@ const phone=(()=>{
       try{
         if(!enabled)await rpc("alerts");
         if(!active())return;
-        const value=await native({action:"notifications",enabled:!enabled,peer:old.to.id});
-        if(active()){show(value);$("dialogError").textContent="";}
+        const promise=native({action:"notifications",enabled:!enabled,peer:old.to.id});
+        noticeWrite={target:old,promise};
+        try{
+          const value=await promise;
+          if(active()){show(value);$("dialogError").textContent="";}
+        }finally{if(noticeWrite?.promise===promise)noticeWrite=null;}
       }finally{changing=false;}
     }
     const toggle=button("重试读取后台提醒","settingsItem",change,{keepFocus:true});
