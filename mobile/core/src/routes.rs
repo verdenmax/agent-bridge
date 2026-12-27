@@ -196,23 +196,18 @@ async fn evict(link: &Arc<Link>) {
     }
 }
 
-pub(super) async fn request(
-    key: SecretKey,
-    target: &Value,
-    addr: EndpointAddr,
-    server: Option<SocketAddrV4>,
-    body: &Value,
-    bytes: &[u8],
+pub(super) async fn until_disconnect(
+    request: impl Future<Output = Result<Value>>,
 ) -> Result<Value> {
     let mut reset = RESET.subscribe();
     tokio::select! {
         biased;
         _ = reset.changed() => anyhow::bail!("OFFLINE"),
-        result = dispatch(key, target, addr, server, body, bytes) => result,
+        result = request => result,
     }
 }
 
-async fn dispatch(
+pub(super) async fn request(
     key: SecretKey,
     target: &Value,
     addr: EndpointAddr,
