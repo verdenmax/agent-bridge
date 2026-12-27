@@ -56,7 +56,7 @@ agent-bridge --state "$MAIN_STATE" --network direct serve --ui --relay-admin-sta
 
 网页和本机 Agent 均走 action。relay_info 查询本机状态，relay_preview 和 relay_join 接受 code，relay_usage 查询自己的额度，断开前网页用 relay_info 的 revision 调用 relay_leave(if_revision)，成员锁内比较才移除本机配置。断开再接入同一地址也会更换标识，STALE_RELAY 要求重新核对，旧客户端省略该字段仍按当前连接处理。separate_admin 表示管理身份独立，断开成员连接后仍可在同一页面重新加入。
 
-网页在 relay_info 取得 admin_revision（包括尚未导入时），预览、导入和 relay_manage 均携带 if_admin_revision。比较和更新管理配置、选定请求目标分别在同一把锁内完成，网络请求只使用已核对的配置副本。管理服务变更后旧表单返回 STALE_ADMIN，本机 Agent 也应按此流程核对。relay_manage 的 request.op 支持 overview（按 next 作为 after 翻页）、invite（label、redeem_days、days、bytes、bps、phones）、void、suspend、resume、extend、add、limits、replace、reissue、revoke。修改成员时传 id。返回成员列表时仅保留翻页游标和选中标识，重新读取当前页，空页退回上一页。
+网页在 relay_info 取得 admin_revision（包括尚未导入时），预览、导入和 relay_manage 均携带 if_admin_revision。比较和更新管理配置、选定请求目标分别在同一把锁内完成，网络请求只使用已核对的配置副本。管理服务变更后旧表单返回 STALE_ADMIN，本机 Agent 也应按此流程核对。relay_manage 的 request.op 支持 overview（按 next 作为 after 翻页）、invite（label、redeem_days、days、bytes、bps、phones）、void、suspend、resume、extend、add、limits、replace、reissue、revoke。修改成员时传 id 和管理列表的 binding_revision（请求字段 if_binding_revision）。每次重新发码或换机都会更新此版本，旧窗口不能再用上次的确认断开新电脑。STALE_MEMBER 要求重读列表。旧中继没有该字段，需升级中继和控制台才有此保护。返回成员列表时仅保留翻页游标和选中标识，重新读取当前页，空页退回上一页。
 
 当 overview 返回 compare_limits=true，网页和 Agent 修改 limits 时应在 if_limits 中带上读取时的 bps 和 phones。账本在修改前同时核对两项，不匹配则返回 STALE_LIMITS，不覆盖现值。省略时仍兼容旧客户端的整体替换。连接旧中继时网页提交前重读原页，能发现已发生的变化，同时写入的保护需要升级中继。
 

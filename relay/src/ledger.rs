@@ -38,6 +38,8 @@ pub struct Member {
     id: String,
     label: String,
     digest: String,
+    #[serde(default)]
+    binding_revision: u64,
     redeem_by: u64,
     duration: u64,
     pub host: Option<Id>,
@@ -89,6 +91,7 @@ impl Member {
             "count":self.phones.values().filter(|e|**e>t).count(),"phones":self.limit,"used":self.used(),"bytes":self.cap,"bps":self.rate});
         if admin {
             v["label"] = json!(self.label);
+            v["binding_revision"] = json!(self.binding_revision);
             // An expired replacement still has a membership deadline, but no host.
             v["unclaimed"] = json!(self.host.is_none());
             if self.state(t) == "pending" {
@@ -208,6 +211,7 @@ impl Ledger {
                 id: Uuid::new_v4().simple().to_string(),
                 label: text(&v, "label")?.to_owned(),
                 digest: hash(&token),
+                binding_revision: 0,
                 redeem_by: t + number(&v, "redeem_days", 365)? * 86400,
                 duration: number(&v, "days", 3650)? * 86400,
                 host: None,
@@ -306,6 +310,12 @@ impl Ledger {
             return Ok(m.view(t, false));
         }
         ensure!(management || m.host == Some(key), "DENIED");
+        if management && let Some(expected) = v.get("if_binding_revision") {
+            ensure!(
+                expected.as_u64() == Some(m.binding_revision),
+                "STALE_MEMBER"
+            );
+        }
         m.phones.retain(|_, end| *end > t);
         match op {
             "void" => {
@@ -356,6 +366,9 @@ impl Ledger {
                     ensure!(m.state(t) == "pending", "BAD_INVITE");
                 }
                 let token = nonce();
+                // Only issuing another code changes the binding generation.
+                // A concurrent redemption still follows the CLAIMED path.
+                m.binding_revision += 1;
                 m.digest = hash(&token);
                 let result = json!({"id":m.id,"token":token});
                 self.save(m, op, t)?;

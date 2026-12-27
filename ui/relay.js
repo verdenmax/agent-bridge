@@ -37,6 +37,12 @@ const relayUI=(()=>{
       return result.code?()=>showCode(result):()=>members();
     }catch(e){
       if(e.message==="STALE_LIMITS"){if(active(source))limitsChanged();return;}
+      if(e.message==="STALE_MEMBER"){
+        if(active(source))page("成员绑定已变化",()=>members(),
+          el("p","其他窗口已更新邀请码或更换电脑。此次未操作，请先核对最新成员。"),
+          button("查看最新成员","primary wide",()=>members()));
+        return;
+      }
       if(!networkFailure(e)&&!(e instanceof SyntaxError)&&!["RELAY_OFFLINE","OFFLINE"].includes(e.message))throw e;
       if(active(source))page("请核对操作结果",()=>members(),
         el("p","未收到中继的确认。请先核对成员的额度、期限或邀请状态，避免重复操作。"),
@@ -172,7 +178,7 @@ const relayUI=(()=>{
     if(!m||op==="limits"){input("bps","双向限速（Mbit/s）",m?m.bps/1e6:5,10000,.1);input("phones","手机上限",m?.phones||3,16);}
     const title=({invite:"创建邀请码",add:"增加流量",extend:"续期",limits:"调整限制"})[op];
     const save=button(title,"primary wide",async()=>{
-      const data=m?{id:m.id}:{};
+      const data=m?memberTarget(m):{};
       for(const [key,f] of Object.entries(inputs)){
         if(!f.reportValidity())return;
         if(key==="label"&&!f.value.trim()){f.focus();throw Error("请填写邀请备注");}
@@ -194,12 +200,15 @@ const relayUI=(()=>{
     });
     page(m?m.label:title,m?()=>detail(m):()=>members(),box,guardRepeat(save));
   }
+  function memberTarget(m){
+    return {id:m.id,if_binding_revision:m.binding_revision};
+  }
   function detail(m){
     selectedMember=m.id;
     if(pendingChange)return members();
     const options=el("div",null,"relayPanel");
     const command=(op,title,description,danger=false)=>button(title,danger?"border danger wide":"quiet wide",()=>{
-      confirm(title,m.label+" · "+description,yes=>change(op,{id:m.id},yes),()=>detail(m),danger);
+      confirm(title,m.label+" · "+description,yes=>change(op,memberTarget(m),yes),()=>detail(m),danger);
     });
     if(unclaimed(m)){
       if(m.can_reissue)options.append(command("reissue",m.until?"重新生成换机码":"重新生成邀请码",

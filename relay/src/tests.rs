@@ -51,9 +51,10 @@ fn deadlines_revocation_and_replacement_preserve_the_original_grant() {
     assert!(db.members[&mid].route(id(3), id(2), t + 86399));
     assert!(!db.members[&mid].route(id(2), id(3), t + 86400));
     db.charge(&mid, id(3), 400, t).unwrap();
-    let replaced = db
-        .control(id(1), json!({"op":"replace","id":mid}), t + 5)
-        .unwrap();
+    let before = db.control(id(1), json!({"op":"overview"}), t).unwrap();
+    let revision = &before["members"][0]["binding_revision"];
+    let replace = json!({"op":"replace","id":mid,"if_binding_revision":revision});
+    let replaced = db.control(id(1), replace.clone(), t + 5).unwrap();
     assert!(db.owner_of(id(3), t + 5).is_none());
     let overview = json!({"op":"overview"});
     let stale = db.control(id(1), overview.clone(), t + 86400).unwrap();
@@ -72,6 +73,12 @@ fn deadlines_revocation_and_replacement_preserve_the_original_grant() {
     assert_eq!(m["used"], 400);
     assert_eq!(m["until"], t + 86400);
     assert!(m.get("unclaimed").is_none());
+    assert!(m.get("binding_revision").is_none());
+    // A second confirmation for the previous computer cannot unbind the new one.
+    assert_eq!(
+        db.control(id(1), replace, t + 6).unwrap_err().to_string(),
+        "STALE_MEMBER"
+    );
     let current = db.control(id(1), overview, t + 6).unwrap();
     assert_eq!(current["members"][0]["unclaimed"], false);
     let first = db.control(id(4), json!({"op":"ticket"}), t + 6).unwrap();
