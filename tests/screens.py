@@ -1299,8 +1299,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             }""")==["src/main.rs · 第 9 行","img/p.png","src/util.rs · 第 3 行"]
         print("PASS UI26")
 
+        long_name="w"*70+"  文件.md"
+        (b.project/long_name).touch()
         await app.locator("#attach").click()
         await app.get_by_text("浏览项目文件",exact=True).click()
+        await expect(app.get_by_text(long_name,exact=True)).to_be_visible()
+        assert await app.locator("#dialogBody .results").evaluate("d=>d.scrollWidth<=d.clientWidth+1")
         await app.get_by_text("plan.md",exact=True).click()
         await expect(app.locator(".filePreview")).to_contain_text("UI preview safe")
         assert not await app.locator(".filePreview script").count()
