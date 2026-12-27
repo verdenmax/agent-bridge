@@ -96,6 +96,7 @@ function closeChild(){
   const dialog=$("agentDialog");
   dialog.close();
   $("agentError").textContent="";
+  childReading=null;
   $("agentMessages").onscroll=null;
   $("agentMessages").replaceChildren();
   // The list may have been refreshed or resized while the child was open.
@@ -110,15 +111,18 @@ function childView(row){
   const dialog=$("agentDialog"),scroll=$("agentMessages"),id=version;
   const body=el("div"),older=el("div"),more=button("加载中…","quiet earlier",load);
   const active=()=>id===version&&dialog.open&&body.isConnected;
-  let cursor,loading=false,top=0,failed=false;
+  let cursor,loading=false,failed=false;
+  const position=childReading={top:0,following:true};
   dialog.dataset.session=row.session;
   $("agentTitle").textContent=row.title;
   dialog.style.setProperty("--reader-width",Math.max(280,$("scroll").clientWidth-32)+"px");
   scroll.replaceChildren(more,older,body);
   dialog.showModal();
   scroll.onscroll=()=>{
-    const up=scroll.scrollTop<top;top=scroll.scrollTop;
-    if(up&&top<90&&cursor!=null&&!failed)load();
+    if(reflowing(scroll,position))return;
+    const up=scroll.scrollTop<position.top;
+    rememberReading(scroll,position,atTail(scroll));
+    if(up&&position.top<90&&cursor!=null&&!failed)load();
   };
   async function load(){
     if(loading||!active())return;
@@ -136,7 +140,7 @@ function childView(row){
       more.hidden=cursor==null;more.textContent="加载更早的消息";
       if(first&&!rows.length&&more.hidden)body.append(el("p","暂未收到子任务输出","center"));
       scroll.scrollTop=first?scroll.scrollHeight:y+scroll.scrollHeight-height;
-      top=scroll.scrollTop;
+      rememberReading(scroll,position,first||atTail(scroll));
     }catch(e){
       if(!active())return;
       if(e.message==="DENIED"){closeChild();if(mobile)await recheckGrant();return;}
@@ -381,7 +385,36 @@ function messageFooter(e,agent){
   return bar;
 }
 // Each earlier page owns its tool cursor. Live redraws must not replace those DOM nodes.
-let pages={top:0};
+let pages={top:0},childReading=null;
+const atTail=view=>view.scrollHeight-view.scrollTop-view.clientHeight<85;
+const reflowing=(view,state)=>view.clientWidth!==state.width||view.clientHeight!==state.height;
+// A rotation or splitter drag rewraps text. Anchor the middle of the reader
+// to a paragraph or row. Hit testing avoids scanning all loaded pages on scroll.
+function rememberReading(view,state,following){
+  const {clientWidth:width,clientHeight:height,scrollTop:top}=view;
+  Object.assign(state,{width,height,top,following});
+  if(following){state.anchor=null;return;}
+  const bounds=view.getBoundingClientRect(),y=bounds.top+height/2;
+  const x=bounds.left+width/2;
+  for(const dy of [0,-24,24]){
+    const row=document.elementFromPoint(x,y+dy)?.closest("li,tr,.bubble p,.snippet,.msg,.note,.record,.activityLog");
+    if(!row||!view.contains(row))continue;
+    const rect=row.getBoundingClientRect();
+    if(!rect.height)continue;
+    state.anchor={row,offset:(y-rect.top)/rect.height};
+    return;
+  }
+}
+function reflowReader(view,state){
+  if(!state||!view.clientWidth)return;
+  const anchor=state.anchor;
+  if(state.following!==false)view.scrollTop=view.scrollHeight;
+  else if(state.width!==view.clientWidth&&anchor&&view.contains(anchor.row)){
+    const rect=anchor.row.getBoundingClientRect();
+    view.scrollTop+=rect.top+rect.height*anchor.offset-view.getBoundingClientRect().top-view.clientHeight/2;
+  }
+  rememberReading(view,state,state.following!==false||atTail(view));
+}
 function resetPages(){
   pages={top:0};
   $("previous").replaceChildren();

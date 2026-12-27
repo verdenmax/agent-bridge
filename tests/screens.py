@@ -36,6 +36,12 @@ async def check_surface(page, selector, *, dark=False):
     }""",dark), (selector,dark)
 
 
+def history_line(index):
+    # Some rows must rewrap when the reader narrows.
+    suffix=" 重新排版后仍能找到上一段文字。" * 8 if index<160 and index%4==1 else ""
+    return f"History line {index}"+suffix
+
+
 async def check_live_pages(pc,append):
     """Keep reading in place both before and after crossing a page boundary."""
     reading=pc.get_by_text("History line 165",exact=True)
@@ -72,9 +78,13 @@ async def check_live_pages(pc,append):
     await pc.wait_for_function("()=>document.getElementById('scroll').scrollTop>1000")
     await scroll.evaluate("s=>s.scrollTop=0")
     await expect(earlier).to_be_hidden()
-    assert await scroll.locator(".bubble").all_text_contents()==[f"History line {i}" for i in range(219)]
+    assert await scroll.locator(".bubble").all_text_contents()==[history_line(i) for i in range(219)]
 
     await read_during_append("Desktop live update")
+    size=pc.viewport_size
+    for viewport in ({"width":510,"height":480},size):
+        await pc.set_viewport_size(viewport)
+        await expect(reading).to_be_in_viewport()
     await pc.locator("#latest").click()
     for width,height in [(568,320),(1250,820)]:
         await pc.set_viewport_size({"width":width,"height":height})
@@ -1782,7 +1792,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await visibility(pc,True)
             with active_file.open("a") as f:
                 for no in range(216):
-                    f.write(event("response_item",type="message",role="assistant",content=[{"text":f"History line {no}"}]))
+                    f.write(event("response_item",type="message",role="assistant",content=[{"text":history_line(no)}]))
                 f.write(event("turn_context",model="gpt-5.5",effort="high"))
                 f.write(event("event_msg",type="task_started",turn_id="native"))
             await b.call("create","--resume","log-missing","--id","index-start")

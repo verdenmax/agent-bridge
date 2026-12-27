@@ -300,13 +300,12 @@ function nearEnd(){
   const s=$("scroll");
   // A scroll event for the old layout may arrive before ResizeObserver.
   // Keep the previous follow intent until the new viewport is measured.
-  return ($("latest").hidden&&(s.clientWidth!==pages.width||s.clientHeight!==pages.height))||
-    s.scrollHeight-s.scrollTop-s.clientHeight<85;
+  return reflowing(s,pages)?$("latest").hidden:atTail(s);
 }
 function end(){
   const s=$("scroll");
   s.scrollTop=s.scrollHeight;
-  pages.width=s.clientWidth;pages.height=s.clientHeight;pages.top=s.scrollTop;
+  rememberReading(s,pages,true);
   $("latest").hidden=true;
 }
 $("latest").onclick=end;
@@ -314,15 +313,17 @@ $("latest").onclick=end;
 // When the user is reading earlier messages, never pull them back down.
 new ResizeObserver(()=>{
   if(!current||$("scroll").hidden)return;
-  if($("latest").hidden)end();
-  else $("latest").hidden=nearEnd();
+  reflowReader($("scroll"),pages);
+  $("latest").hidden=pages.following;
 }).observe($("scroll"));
+new ResizeObserver(()=>reflowReader($("agentMessages"),childReading)).observe($("agentMessages"));
 $("scroll").onscroll=()=>{
-  const top=$("scroll").scrollTop;
-  $("latest").hidden=nearEnd();
-  const up=top<pages.top;
-  pages.top=top;
-  if(up&&top<240&&!pages.failed)loadEarlier();
+  const view=$("scroll");
+  if(reflowing(view,pages))return;
+  const up=view.scrollTop<pages.top;
+  rememberReading(view,pages,atTail(view));
+  $("latest").hidden=pages.following;
+  if(up&&pages.top<240&&!pages.failed)loadEarlier();
 };
 $("earlier").onclick=()=>loadEarlier();
 let liveAssistant=false,streamReady=false;
