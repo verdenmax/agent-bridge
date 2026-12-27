@@ -101,9 +101,11 @@ public final class Probe extends Instrumentation {
         };
         addMonitor(monitor);
         try{
-            // A cancelled system picker releases the transfer, even for the same name.
+            // Cancel a multi-part document, then try an empty one with the same name.
             for(int n=1;n<=2;n++){
-                js("native({action:'savePart',token:'save"+n+"',offset:0,name:'附件.txt',data:'QQ==',finish:true})"+
+                js("(async()=>{const save={action:'savePart',token:'save"+n+"',name:'附件.txt'},multi="+(n==1)+";"+
+                   "if(multi)await native({...save,offset:0,data:btoa('A'.repeat(32768)),finish:false});"+
+                   "return native({...save,offset:multi?32768:0,data:multi?'Qg==':'',finish:true})})()"+
                    ".catch(e=>{if(e.message==='CANCELLED')window.cancelledSave="+n+"})");
                 Intent save=captured.poll(12,TimeUnit.SECONDS);
                 if(save==null||!Intent.ACTION_CREATE_DOCUMENT.equals(save.getAction())||
