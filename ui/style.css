@@ -799,6 +799,8 @@ body:not(.mobile) #modal:has(.messageEdit,.sharePreview){width:min(620px,96vw)}
 #fileBody .problem:empty{display:none}
 #fileBody pre{margin:0;max-height:62dvh;min-height:min(130px,25dvh);tab-size:4;line-height:1.65;font-size:13px;white-space:pre;overflow:auto;color:var(--ink);background:var(--bg);border-radius:12px}
 #fileBody mark{color:inherit;background:color-mix(in srgb,var(--accent) 20%,transparent)}
+#fileBody mark:empty{display:inline-block;width:.65em;height:1.15em;vertical-align:text-bottom}
+#fileBody pre:empty::before{content:"空文件";color:var(--muted)}
 .fileCanvas{width:100%;height:min(58dvh,640px);min-height:130px;overflow:auto;background:var(--bg);border-radius:13px;overscroll-behavior:contain}
 .fileCanvas img.filePreview{width:100%;height:100%;max-height:none;max-width:none;object-fit:contain;cursor:zoom-in}
 .fileActions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;flex:none}

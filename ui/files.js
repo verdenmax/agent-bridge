@@ -288,12 +288,13 @@ const messageFiles=(()=>{
     if(imageType.test(mime)||text!==undefined)return;
     throw Error(file.name+(file.size>textLimit?" 不是支持的图片，文本附件不能超过 256 KiB":" 仅支持 PNG、JPEG、GIF、WebP 图片或 UTF-8 文本"));
   }
-  function textPreview(text,line){
+  function textPreview(text,line,status){
     const pre=el("pre",null,"filePreview");
-    const lines=line?text.split("\n"):[];
+    const lines=line&&text?text.split("\n"):[];
     if(line&&line<=lines.length){
-      const focus=el("mark",lines[line-1]||" ");
-      pre.append(line>1?lines.slice(0,line-1).join("\n")+"\n":"",focus,"\n"+lines.slice(line).join("\n"));
+      const focus=el("mark",lines[line-1]);
+      pre.append(line>1?lines.slice(0,line-1).join("\n")+"\n":"",focus,
+        line<lines.length?"\n"+lines.slice(line).join("\n"):"");
       // Keep the requested line in view on rotation, until the reader takes over.
       const center=()=>{if(focus.isConnected)focus.scrollIntoView({block:"center",inline:"nearest"});};
       if(window.ResizeObserver){
@@ -302,7 +303,11 @@ const messageFiles=(()=>{
         for(const event of ["wheel","pointerdown","keydown"])
           pre.addEventListener(event,()=>observer.disconnect(),{once:true,passive:true});
       }else requestAnimationFrame(center);
-    }else pre.textContent=text||"空文件";
+    }else{
+      if(line)status.textContent+=" · 无法定位，当前文件只有 "+(text?lines.length:0)+" 行";
+      if(text)pre.textContent=text;
+      else pre.setAttribute("aria-label","空文件");
+    }
     return pre;
   }
   function picture(blob,mime){
@@ -310,18 +315,51 @@ const messageFiles=(()=>{
     img.alt="图片预览";img.draggable=false;
     activeURL=URL.createObjectURL(blob.slice(0,blob.size,mime));
     img.src=activeURL;
-    img.onerror=()=>frame.replaceChildren(el("p","无法显示此图片，可以下载原文件。"));
-    let zoom=1,initial=1;
-    const scale=z=>{
+    img.onerror=()=>frame.replaceWith(el("p","无法显示此图片，可以下载原文件。"));
+    let zoom=1,pinch;
+    frame.tabIndex=0;frame.setAttribute("role","button");
+    const updateLabel=()=>{
+      frame.setAttribute("aria-label",zoom>1?"还原图片":"放大图片");
+      img.style.cursor=zoom>1?"zoom-out":"zoom-in";
+    };
+    function anchor(x,y){
+      return {x:(frame.scrollLeft+x)/img.clientWidth,y:(frame.scrollTop+y)/img.clientHeight};
+    }
+    // Preserve the point under the fingers, including after panning an enlarged image.
+    function scale(z,x,y,origin=x==null?{x:.5,y:.5}:anchor(x,y)){
       zoom=Math.max(1,Math.min(5,z));
       img.style.width=zoom*100+"%";img.style.height=zoom*100+"%";
-    };
-    const distance=e=>Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);
-    frame.addEventListener("touchstart",e=>{if(e.touches.length===2)initial=distance(e)/zoom;},{passive:true});
+      // Non-overlay scrollbars can change both dimensions during this resize.
+      frame.scrollLeft=origin.x*img.clientWidth-(x??frame.clientWidth/2);
+      frame.scrollTop=origin.y*img.clientHeight-(y??frame.clientHeight/2);
+      updateLabel();
+    }
+    function gesture([a,b]){
+      const rect=frame.getBoundingClientRect();
+      return {x:(a.clientX+b.clientX)/2-rect.left,y:(a.clientY+b.clientY)/2-rect.top,
+        distance:Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY)};
+    }
+    frame.addEventListener("touchstart",e=>{
+      if(e.touches.length!==2){pinch=null;return;}
+      const {x,y,distance}=gesture(e.touches);
+      pinch=distance?{start:distance/zoom,origin:anchor(x,y)}:null;
+    },{passive:true});
     frame.addEventListener("touchmove",e=>{
-      if(e.touches.length===2&&initial>0){e.preventDefault();scale(distance(e)/initial);}
+      if(e.touches.length!==2||!pinch)return;
+      e.preventDefault();
+      const {x,y,distance}=gesture(e.touches);
+      scale(distance/pinch.start,x,y,pinch.origin);
     },{passive:false});
-    img.onclick=()=>scale(zoom>1?1:2);
+    frame.onclick=e=>{
+      const rect=frame.getBoundingClientRect();
+      if(e.detail)scale(zoom>1?1:2,e.clientX-rect.left,e.clientY-rect.top);
+      else scale(zoom>1?1:2);
+    };
+    frame.onkeydown=e=>{
+      if(e.key!=="Enter"&&e.key!==" ")return;
+      e.preventDefault();if(!e.repeat)frame.click();
+    };
+    updateLabel();
     frame.append(img);return frame;
   }
   function downloadName(name){
@@ -387,7 +425,7 @@ const messageFiles=(()=>{
       if(!live())return;
       status.textContent=info({...f,size:blob.size})+(f.path&&f.path!==f.name?" · "+f.path:"");
       if(imageType.test(mime))body.append(picture(blob,mime));
-      else if(text!==undefined)body.append(textPreview(text,f.line));
+      else if(text!==undefined)body.append(textPreview(text,f.line,status));
       else body.append(el("p","此文件可下载后用系统应用打开。","unavailable"));
       const result=el("div",null,"problem");
       result.setAttribute("role","alert");

@@ -1039,22 +1039,25 @@ function addFiles(files){
 // Copy the transient FileList synchronously. Validate bytes locally before any
 // upload, and recheck the current queue after the user may have removed a file.
 async function addLocalFiles(files){
-  const batch=Array.from(files);
-  if(!batch.length||fileCheck)return;
-  fileCheck=batch;
-  try{
-    checkedSelection(batch);
-    controls();
-    await Promise.all(batch.map(messageFiles.checkAttachment));
-    if(fileCheck===batch)addFiles(batch);
-  }catch(e){
-    if(fileCheck!==batch)return;
+  const batch=Array.from(files),queue=fileCheck||[];
+  if(!batch.length)return;
+  function report(e){
     const reason=e instanceof DOMException?"无法读取文件，请重新选择":failure(e);
     if($("modal").open||$("fileViewer").open)banner(reason);
     else sessionModal("无法添加附件",el("p",reason));
-  }finally{
-    if(fileCheck===batch){fileCheck=null;controls();}
   }
+  // Consecutive pastes share the same four-file budget and retain their order.
+  try{checkedSelection([...queue.flat(),...batch]);}catch(e){report(e);return;}
+  if(queue.push(batch)>1)return;
+  fileCheck=queue;controls();
+  while(queue.length&&fileCheck===queue){
+    try{
+      await Promise.all(queue[0].map(messageFiles.checkAttachment));
+      if(fileCheck===queue)addFiles(queue[0]);
+    }catch(e){if(fileCheck===queue)report(e);}
+    queue.shift();
+  }
+  if(fileCheck===queue){fileCheck=null;controls();}
 }
 // A system chooser can finish after another one has opened. Never reuse
 // its input or let a late reply borrow the next binding's event listener.

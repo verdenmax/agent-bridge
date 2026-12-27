@@ -1381,12 +1381,20 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await file_links.click()
             await expect(file_links).to_be_enabled()
             await expect(page.locator("#fileViewer mark")).to_have_text("UI preview safe <script>demo</script>")
+            assert await page.locator("#fileBody pre").text_content()==(b.project/"plan.md").read_text()
             await page.keyboard.press("/")
             await expect(page.locator("#modal")).to_be_hidden()
             await capture(page,name+"-file")
             await page.locator("#fileClose").click()
             await page.get_by_label("预览 test.png").click()
             await expect(page.locator(".fileCanvas img")).to_be_visible()
+            await page.get_by_role("button",name="放大图片").press("Enter")
+            frame=page.locator(".fileCanvas")
+            geometry=await frame.evaluate("""e=>[e.clientWidth,e.scrollLeft,e.scrollWidth,
+                e.clientHeight,e.scrollTop,e.scrollHeight]""")
+            w,x,sw,h,y,sh=geometry
+            assert sw>w and abs(2*x+w-sw)<3 and abs(2*y+h-sh)<3,(name,geometry)
+            await page.get_by_role("button",name="还原图片").press("Space")
             await page.keyboard.press("Escape")
         assert len(phone_sends)==before_upload+1
         await expect(app.locator("#receipt")).not_to_contain_text("项目文件权限")
