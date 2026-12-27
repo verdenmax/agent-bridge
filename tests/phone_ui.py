@@ -363,10 +363,14 @@ class Device:
                 Object.defineProperty(view,"offsetTop",{configurable:true,value:40});
                 await settle();
                 const r=sheet.getBoundingClientRect();
-                const close=sheet.querySelector(".dialogTop button:not([hidden])");
-                const b=close.getBoundingClientRect();
-                return r.top>=view.offsetTop&&r.bottom<=view.height+view.offsetTop&&
-                    close.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2));
+                const bar=sheet.querySelector(".dialogTop");
+                const handle=bar.getBoundingClientRect().top+parseFloat(getComputedStyle(bar,"::before").top);
+                const buttons=sheet.querySelectorAll(".dialogTop button:not([hidden]),.fileActions button:not([hidden])");
+                return r.top>=view.offsetTop&&r.bottom<=view.height+view.offsetTop&&handle>r.top&&
+                    buttons.length>0&&Array.from(buttons).every(button=>{
+                        const b=button.getBoundingClientRect();
+                        return b.bottom<=r.bottom&&button.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2));
+                    });
             }finally{
                 delete view.height;delete view.offsetTop;
                 await settle();

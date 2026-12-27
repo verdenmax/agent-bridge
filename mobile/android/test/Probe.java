@@ -190,7 +190,11 @@ public final class Probe extends Instrumentation {
             runOnMainSync(()->web=(WebView)((ViewGroup)app.findViewById(android.R.id.content)).getChildAt(0));
             until("window.BridgeNative && window.bridgeResult && !document.getElementById('welcome').hidden",180);
             checkSystemBars(app);
-            runOnMainSync(()->ScanPanelProbe.check(app));
+            runOnMainSync(()->{
+                if(!web.getSettings().getBuiltInZoomControls()||web.getSettings().getDisplayZoomControls())
+                    throw new AssertionError("pinch zoom without overlay buttons");
+                ScanPanelProbe.check(app);
+            });
             // The test APK only drives the embedded UI. Production Iroh carries the conversation.
             js("native({action:'appInfo'}).then(info=>window.checkedVersion=info.version)");
             until("window.checkedVersion?.startsWith('v')",15);

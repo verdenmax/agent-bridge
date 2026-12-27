@@ -604,6 +604,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 await expect(page.locator("#text")).to_be_enabled()
                 await expect(page.locator("#writerMessage")).to_contain_text("未检测到执行")
                 await capture(page,label+"-occupied")
+                if label=="phone":
+                    original=page.viewport_size
+                    await page.set_viewport_size({"width":568,"height":274})
+                    for action in ("#retryWriter","#forkWriter","#text","#send"):
+                        await expect(page.locator(action)).to_be_in_viewport(ratio=1)
+                    await page.set_viewport_size(original)
                 await page.locator("#retryWriter").click()
                 await expect(page.locator("#writerMessage")).to_contain_text("仍被占用")
                 await expect(page.locator("#send")).to_be_disabled()
@@ -1560,8 +1566,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.evaluate("""()=>{
             const bar=document.querySelector('#fileViewer .dialogTop');
             function finger(y){return new Touch({identifier:0,target:bar,clientX:130,clientY:y});}
-            bar.dispatchEvent(new TouchEvent('touchstart',{bubbles:true,touches:[finger(400)]}));
-            bar.dispatchEvent(new TouchEvent('touchend',{bubbles:true,changedTouches:[finger(505)]}));
+            function drag(){
+                bar.dispatchEvent(new TouchEvent('touchstart',{bubbles:true,touches:[finger(400)]}));
+                bar.dispatchEvent(new TouchEvent('touchend',{bubbles:true,changedTouches:[finger(505)]}));
+            }
+            Object.defineProperty(visualViewport,"scale",{configurable:true,value:2});
+            try{
+                drag();
+                if(!$("fileViewer").open)throw Error("zoom pan closed the sheet");
+            }finally{delete visualViewport.scale}
+            drag();
         }""")
         await expect(app.locator("#fileViewer")).not_to_be_visible()
         await app.locator("#text").fill("预览附件")

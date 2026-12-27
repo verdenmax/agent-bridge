@@ -301,7 +301,7 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
 .mobile .activity.running{color:var(--ink)}
 .mobile .steps .activity{padding-left:12px}
 .mobile dialog::backdrop{backdrop-filter:none}
-.mobile dialog .dialogTop{padding-top:9px;touch-action:pan-x;position:relative}
+.mobile dialog .dialogTop{padding-top:9px;touch-action:pan-x pinch-zoom;position:relative}
 .mobile .dialogTop:before{content:"";display:block;position:absolute;left:50%;top:-10px;transform:translateX(-50%);width:34px;height:4px;border-radius:4px;background:#bcbcbc}
 .mobile #modal.toolSheet{--sheet-limit:83dvh;max-width:100%;width:100%;border:none;background:var(--surface)}
 .mobile #modal.toolSheet .dialogTop{margin-bottom:0}
@@ -511,6 +511,7 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
 #agentMessages .bubble p{font-size:inherit;color:inherit;line-height:inherit}
 .mobile #agentDialog[open]{width:100%;--sheet-limit:88dvh}
 .mobile #agentDialog .dialogTop{padding-top:16px}
+.mobile #agentDialog .dialogTop:before{top:8px}
 #hint.executionHint{display:block;min-width:0;flex:0 0 auto;color:var(--muted);font-size:12px;white-space:nowrap}
 #hint.executionHint:before{content:"";display:inline-block;width:6px;height:6px;margin-right:5px;vertical-align:2px;background:currentColor;border-radius:50%}
 @container(min-width:696px){#hint.executionHint:after{content:" · 本轮结束后可发送"}}
@@ -532,7 +533,7 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
 .mobile .toolbar :is(#attach,#policy,#mic,#send,#stop,#redirect){
   flex-basis:48px;width:48px;padding:7px;border-radius:50%
 }
-.mobile #modelPicker{border-inline-width:2px;border-radius:24px;height:auto;min-height:48px;line-height:1.3}
+.mobile .toolbar #modelPicker{border-inline-width:2px;border-radius:24px;height:auto;min-height:48px;line-height:1.3}
 .mobile #composer.listening #stop{border-radius:24px}
 @container(max-width:414px){
   .toolbar{position:relative}
@@ -597,7 +598,7 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
   animation:drawer-in 230ms cubic-bezier(.2,0,0,1)
 }
 @keyframes drawer-in{from{transform:translateX(-100%)}to{transform:translateX(0)}}
-#modal.navDrawer .dialogTop{flex:none;margin:0;padding:6px 8px 6px calc(var(--gutter) + 10px);touch-action:pan-y}
+#modal.navDrawer .dialogTop{flex:none;margin:0;padding:6px 8px 6px calc(var(--gutter) + 10px);touch-action:pan-y pinch-zoom}
 #modal.navDrawer .dialogTop:before{display:none}
 #dialogTitle{flex:1;min-width:0;overflow-wrap:anywhere}
 .mobile #dialogTitle{font-size:19px;font-weight:550}
@@ -772,6 +773,26 @@ body:not(.mobile) #modal.quotaPage::backdrop{background:transparent;backdrop-fil
   .writerActions button{min-height:44px}
 }
 
+/* A lock can coexist with a draft and subagents. Give up explanatory
+   space first, keeping both decisions and the draft reachable. */
+.mobile #footer:has(#writerNotice:not([hidden])){display:flex;flex-direction:column}
+.mobile #footer>:is(#composer,#receipt){flex:none}
+.mobile #writerNotice [role=status]{min-width:0;overflow:auto}
+@container (max-width:550px){
+  .mobile #writerNotice{min-height:122px;grid-template-rows:minmax(0,auto) auto}
+  .mobile #writerNotice [role=status]{align-self:stretch}
+}
+@container phoneScreen (max-height:500px){
+  .mobile #writerNotice{
+    display:flex;align-items:center;gap:8px;min-height:50px;padding:0 10px;
+    margin-bottom:4px;line-height:1.28;border-radius:14px
+  }
+  .mobile #writerNotice i{display:none}
+  .mobile #writerNotice [role=status]{max-height:48px;align-self:center}
+  .mobile .writerActions{flex:none;gap:0;border:0;padding:0}
+  .mobile .writerActions button{padding-inline:6px;min-width:48px}
+}
+
 .entry .pinMark{color:var(--secondary);margin-left:auto}
 .pinMark svg{width:16px;height:16px}
 .pinMark+.taskSpinner{margin-left:0}
@@ -832,6 +853,7 @@ body:not(.mobile) #modal:has(.messageEdit,.sharePreview){width:min(620px,96vw)}
    labelled one-line editor before falling back to a scrollable sheet. */
 .mobile #modal:has(.messageEdit){padding-block:12px 8px}
 .mobile #modal:has(.messageEdit) .dialogTop{margin-bottom:4px}
+.mobile #modal:has(.messageEdit) .dialogTop:before{top:-4px}
 .mobile #modal #dialogBody:has(.messageEdit){display:flex;flex-direction:column;gap:6px}
 .mobile #modal textarea.messageEdit{
   resize:none;margin:0;flex:1 1 auto;
@@ -893,7 +915,9 @@ body:not(.mobile) #modal:has(.messageEdit,.sharePreview){width:min(620px,96vw)}
 .fileCanvas img.filePreview{width:100%;height:100%;max-height:none;max-width:none;object-fit:contain;cursor:zoom-in}
 .fileActions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;flex:none}
 .fileActions button{min-height:42px;font-size:14px;padding:10px 15px}
-.mobile #fileViewer{width:100%;padding:10px var(--gutter) 16px;--sheet-limit:95dvh}
+.mobile #fileViewer{width:100%;padding:18px var(--gutter) 16px;--sheet-limit:95dvh}
+.mobile #fileBody :is(pre,.fileCanvas){min-height:clamp(56px,var(--visible-height,100dvh) * .25,130px)}
+.mobile #fileBody>button{min-height:48px}
 .mobile .fileActions button{flex:1 0 auto;padding:10px 12px;min-height:48px}
 .mobile .fileActions .primary span{width:5em;text-align:center}
 .mobile #fileClose{width:48px;height:48px}
