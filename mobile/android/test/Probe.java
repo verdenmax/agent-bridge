@@ -218,7 +218,15 @@ public final class Probe extends Instrumentation {
             Thread.sleep(2800);
             request("sent",read);
             until("!document.getElementById('welcome').hidden && document.getElementById('welcomeError').textContent.includes('授权') && !document.getElementById('messages').innerText",40);
-            if(cx)until("(native({action:'notifications'}).then(v=>window.listening=v),!window.listening)",35);
+            if(cx){
+                until("(native({action:'notifications'}).then(v=>window.listening=v),!window.listening)",35);
+                NotificationManager manager=app.getSystemService(NotificationManager.class);
+                long end=System.currentTimeMillis()+10000;
+                while(manager.getActiveNotifications().length!=0){
+                    if(System.currentTimeMillis()>=end)throw new AssertionError("Stale notification after revocation");
+                    Thread.sleep(500);
+                }
+            }
             note.println("revoked");
             result.putString("summary","PASS WebView pairing, two-way messages, revocation");
             finish(Activity.RESULT_OK,result);

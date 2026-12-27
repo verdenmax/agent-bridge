@@ -219,7 +219,39 @@ async def interrupt_original(env, model, project, master, screen, tui):
     await wait_for(lambda: b"MOCKREPLY2" in screen)
     assert len(model.inputs)==2 and model.inputs[-1][-1:]==["PCAGAIN"], model.inputs
     assert tui.returncode is None
+    await interrupt_managed(env,model,project,tui)
     passed("INT01/codex INT02/codex INT03/codex")
+
+
+async def interrupt_managed(env,model,project,tui):
+    # Stopping a managed turn must also let the engine finalize its log.
+    # Otherwise the next explicit message sees a stale desktop-running hint.
+    async with Bridge(env, project, project.parent / "state", ("--network","direct")) as b:
+        addr = await b.call("address")
+        phone = project.parent / "phone"
+        peer = await b.call("identity",state=phone)
+        async def remote(*args):
+            return await b.call(*args,state=phone,to=addr)
+        task = (await b.call("create","--harness","codex","--id","stop-task"))["session"]
+        await b.call("grant",peer,task,"--write","--interrupt")
+        model.pause(3)
+        assert (await remote("send",task,"FROMPHONE","--id","before-stop"))["state"]=="submitted"
+        await asyncio.wait_for(model.started[3].wait(),10)
+        turn = (await remote("history",task))["active_turn"]
+        assert turn
+        op = ("interrupt",task,turn,"--id","stop-managed")
+        result = await remote(*op)
+        assert result["state"]=="submitted" and result["detail"]==turn
+        snap = await b.until(task,lambda s:not s["active_turn"])
+        assert snap["stop_reason"]=="interrupted" and not snap.get("pending"),snap
+        model.release[3].set()
+        assert await remote(*op)==result
+        assert (await remote("interrupt",task,turn,"--id","stale-managed"))["detail"]=="STALE_TURN"
+        sent = await remote("send",task,"FROMQUEUE","--id","after-stop")
+        assert sent["state"]=="submitted",sent
+        await b.until(task,lambda s:not s["active_turn"] and "MOCKREPLY4" in str(s))
+        assert len(model.inputs)==4 and model.inputs[-1]==["FROMPHONE","FROMQUEUE"]
+        assert tui.returncode is None
 
 
 async def branch_while_active(b, model, session, remote):

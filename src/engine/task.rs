@@ -5,7 +5,7 @@ use std::{process::Stdio, sync::Arc};
 use tokio::{
     io::{AsyncWriteExt, BufReader},
     process::Command,
-    sync::{Mutex, oneshot},
+    sync::{Mutex, Notify, oneshot},
     time::{Duration, Instant, timeout, timeout_at},
 };
 use uuid::Uuid;
@@ -274,7 +274,11 @@ impl Task {
     async fn info(&self) -> Info {
         let s = self.state.lock().await;
         let (state, mut actions) = if s.active.is_some() {
-            ("active", vec!["history", "models", "interrupt"])
+            let mut actions = vec!["history", "models"];
+            if s.stop.is_some() {
+                actions.push("interrupt");
+            }
+            ("active", actions)
         } else if s.stopped.is_some() && s.native.is_none() {
             ("offline", vec!["history"])
         } else {
@@ -574,6 +578,7 @@ impl Task {
             Op::Steer { .. } => bail!("STALE_TURN"),
             Op::Interrupt { turn, .. } => {
                 ensure!(s.active.as_ref() == Some(turn), "STALE_TURN");
+                s.turn_commands = None;
                 s.stop
                     .take()
                     .context("STALE_TURN")?
@@ -657,7 +662,7 @@ impl Task {
                 if let Some(id) = opened {
                     s.native = Some(id);
                 }
-                let (stop, mut cancel) = oneshot::channel();
+                let (stop, cancel) = oneshot::channel();
                 let (decisions, mut replies) = self.decisions.channel(&self.key);
                 s.streaming.clear();
                 s.active = Some(marker.into());
@@ -670,35 +675,68 @@ impl Task {
                 let task = self.clone();
                 let op = op.clone();
                 tokio::spawn(async move {
-                    let run = task.drive(
-                        &mut input,
-                        &mut output,
-                        &op,
-                        &options,
-                        &decisions,
-                        &mut replies,
-                    );
-                    let (outcome, problem) = tokio::select! {
-                        _=&mut cancel=>("interrupted",None),
-                        result=run=>match result{
-                            Ok(())=>("completed",None),
-                            Err(e)=>("failed",Some(match e.to_string().as_str(){
-                                "WRITER_BUSY"=>"Codex App 或其他客户端正在占用此对话。请在原客户端关闭对话后重试，或新建分支。",
-                                "NATIVE_REJECTED"=>"引擎未能完成这一轮，请在原客户端查看错误详情。",
-                                "ENGINE_EOF"|"ENGINE_TRUNCATED"=>"引擎在完成前断开了输出，请先核对原会话。",
-                                "ENGINE_OVERSIZE"=>"引擎单条响应超过 16 MiB，请在原会话查看结果。",
-                                "ENGINE_INVALID_JSON"=>"引擎返回的数据不是有效的 JSON，请先核对原会话。",
-                                "CODEX_AUTH_REQUIRED"=>"Codex 登录已失效或没有登录，请在电脑重新登录。",
-                                "CODEX_MODEL_UNAVAILABLE"=>"Codex 无法使用所选模型，请检查模型和账号权限。",
-                                _=>"与引擎的通信中断，请先核对原会话，再决定是否重试。"
-                            }))
+                    let result = {
+                        let interrupt = Notify::new();
+                        let run = task.drive(
+                            &mut input,
+                            &mut output,
+                            &op,
+                            &options,
+                            (&decisions, &mut replies),
+                            &interrupt,
+                        );
+                        tokio::pin!(run);
+                        tokio::select! {
+                            result=&mut run=>result,
+                            _=cancel=>if task.engine=="codex" {
+                                // Let the owner of stdio finish the current frame and
+                                // interrupt the actual turn so Codex can close its log.
+                                interrupt.notify_one();
+                                timeout(Duration::from_secs(3),run).await.unwrap_or(Ok("unknown"))
+                            } else {
+                                Ok("interrupted")
+                            },
                         }
+                    };
+                    let (outcome, problem) = match result {
+                        Ok("unknown") => {
+                            ("unknown", Some("未收到 Codex 的中断结果，请先核对原会话。"))
+                        }
+                        Ok(status) => (status, None),
+                        Err(e) => (
+                            "failed",
+                            Some(match e.to_string().as_str() {
+                                "WRITER_BUSY" => {
+                                    "Codex App 或其他客户端正在占用此对话。请在原客户端关闭对话后重试，或新建分支。"
+                                }
+                                "NATIVE_REJECTED" => {
+                                    "引擎未能完成这一轮，请在原客户端查看错误详情。"
+                                }
+                                "ENGINE_EOF" | "ENGINE_TRUNCATED" => {
+                                    "引擎在完成前断开了输出，请先核对原会话。"
+                                }
+                                "ENGINE_OVERSIZE" => {
+                                    "引擎单条响应超过 16 MiB，请在原会话查看结果。"
+                                }
+                                "ENGINE_INVALID_JSON" => {
+                                    "引擎返回的数据不是有效的 JSON，请先核对原会话。"
+                                }
+                                "CODEX_AUTH_REQUIRED" => {
+                                    "Codex 登录已失效或没有登录，请在电脑重新登录。"
+                                }
+                                "CODEX_MODEL_UNAVAILABLE" => {
+                                    "Codex 无法使用所选模型，请检查模型和账号权限。"
+                                }
+                                _ => "与引擎的通信中断，请先核对原会话，再决定是否重试。",
+                            }),
+                        ),
                     };
                     task.live.ingest("turn/completed", &Value::Null);
                     decisions.clear(None).await;
                     drop(replies);
                     drop(input);
-                    if outcome == "interrupted"
+                    if (outcome == "interrupted" && task.engine != "codex")
+                        || outcome == "unknown"
                         || timeout(Duration::from_secs(2), child.wait()).await.is_err()
                     {
                         let _ = child.kill().await;
@@ -727,9 +765,9 @@ impl Task {
         r: &mut BufReader<ChildStdout>,
         op: &Op,
         options: &TurnOptions,
-        requests: &Channel,
-        replies: &mut mpsc::Receiver<Reply>,
-    ) -> Result<()> {
+        (requests, replies): (&Channel, &mut mpsc::Receiver<Reply>),
+        interrupt: &Notify,
+    ) -> Result<&'static str> {
         let settings = &options.settings;
         let text = op.message().map(|(_, text)| text).unwrap_or("");
         let cx = self.engine == "codex";
@@ -773,8 +811,19 @@ impl Task {
         let mut native_turn = String::new();
         let mut seq = 3;
         let mut submitted = std::collections::HashMap::new();
+        let mut stopping = false;
         loop {
             let v = tokio::select! {
+                // A stop may arrive before the turn/start response. Notify
+                // retains it until the exact native turn is known.
+                _=interrupt.notified(), if !native_turn.is_empty() => {
+                    stopping = true;
+                    requests.clear(None).await;
+                    seq += 1;
+                    put(w,json!({"id":seq,"method":"turn/interrupt",
+                        "params":{"threadId":thread,"turnId":native_turn}})).await?;
+                    continue
+                }
                 Some(intent)=incoming.recv()=>{
                     if intent.ack.is_closed(){continue}
                     seq+=1;
@@ -818,7 +867,7 @@ impl Task {
                             s.usage = v["usage"].clone();
                             ensure!(v["is_error"] != true, "NATIVE_REJECTED");
                             s.settings = settings.clone();
-                            return Ok(());
+                            return Ok("completed");
                         }
 
                         let mut observed = EngineSettings::default();
@@ -859,7 +908,7 @@ impl Task {
                         && command == "rename"
                     {
                         self.state.lock().await.name = argument.clone();
-                        return Ok(());
+                        return Ok("completed");
                     }
                     if matches!(op, Op::Send { .. }) {
                         native_turn = v["result"]["turn"]["id"]
@@ -868,7 +917,9 @@ impl Task {
                             .into();
                         let mut s = self.state.lock().await;
                         s.settings = settings.clone();
-                        s.turn_commands = Some(commands.clone());
+                        if s.stop.is_some() {
+                            s.turn_commands = Some(commands.clone());
+                        }
                     }
                 }
                 continue;
@@ -876,8 +927,8 @@ impl Task {
             let p = &v["params"];
             if v["id"].is_number() || v["id"].is_string() {
                 let bound = super::decision::same_thread(&v, &thread);
-                if !bound || !requests.offer(&v).await {
-                    if bound {
+                if !bound || stopping || !requests.offer(&v).await {
+                    if bound && !stopping {
                         self.state
                             .lock()
                             .await
@@ -891,8 +942,17 @@ impl Task {
             if thread.is_empty() || p["threadId"] != thread {
                 continue;
             }
+            if v["method"] == "turn/completed"
+                && !native_turn.is_empty()
+                && p["turn"]["id"] != native_turn
+            {
+                continue;
+            }
             self.live.ingest(v["method"].as_str().unwrap_or(""), p);
             match v["method"].as_str() {
+                Some("turn/started") if matches!(op, Op::Control { .. }) => {
+                    native_turn = p["turn"]["id"].as_str().context("STALE_TURN")?.into();
+                }
                 Some("serverRequest/resolved") => requests.clear(Some(&p["requestId"])).await,
                 Some("thread/tokenUsage/updated") => {
                     self.state.lock().await.usage = p["tokenUsage"].clone()
@@ -922,8 +982,11 @@ impl Task {
                     }
                 }
                 Some("turn/completed") => {
+                    if p["turn"]["status"] == "interrupted" {
+                        return Ok("interrupted");
+                    }
                     ensure!(p["turn"]["status"] == "completed", "NATIVE_REJECTED");
-                    return Ok(());
+                    return Ok("completed");
                 }
                 _ => {}
             }
