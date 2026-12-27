@@ -9,15 +9,16 @@ const computers=(()=>{
   const find=id=>book.entries.find(e=>idOf(e)===id);
   const name=entry=>entry?.name||"电脑 · "+idOf(entry).slice(0,6);
   // A short public ID disambiguates identical labels without changing a nickname.
-  function label(entry){
+  function label(entry,compact=false){
     const title=name(entry),id=idOf(entry);
     const others=book.entries.filter(e=>idOf(e)!==id&&name(e)===title);
     if(!others.length)return title;
     let length=6;
     while(length<id.length&&others.some(e=>idOf(e).startsWith(id.slice(0,length))))length++;
-    return title+" · "+id.slice(0,length);
+    const code=id.slice(0,length);
+    return compact?code+" · "+title:title+" · "+code;
   }
-  const title=()=>label(find(book.active));
+  const title=(compact=false)=>label(find(book.active),compact);
   function route({v,relay,to,rendezvous,fallback,service}){
     return {v,relay,to:{id:to.id,addrs:to.addrs},...(v===2?{rendezvous,fallback}:v===3?{service}:{})};
   }

@@ -324,6 +324,9 @@ class Device:
         await page.locator(".deviceSelect").last.click()
         await page.locator("#switcher").wait_for()
         assert store["target"]["active"]==store["target"]["preferred"]==second
+        await page.locator("#switcher").click()
+        await expect(page.locator("#dialogTitle")).to_have_text(re.compile("^"+re.escape(second[:6])+".*工作电脑"))
+        await page.locator("#close").click()
 
     async def offline_switch(self, store):
         page=self.page

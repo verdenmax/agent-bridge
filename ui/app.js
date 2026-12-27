@@ -2169,7 +2169,7 @@ async function recheckGrant(){
 }
 async function workspaceMenu(focusSearch=false){
   const top=el("p","正在读取工作区…");
-  modal(mobile?computers.title():"会话与历史",top);
+  modal(mobile?computers.title(true):"会话与历史",top);
   $("modal").classList.add("navDrawer");quota.sync();
   try{
     const data=await readScope();
