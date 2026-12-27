@@ -647,9 +647,17 @@ pub struct MediaKey {
     pub signature: String,
     pub legacy: bool,
 }
+pub struct MediaQuery {
+    pub source: Option<String>,
+    pub keys: Vec<MediaKey>,
+}
 pub type MediaMatch = Option<(usize, Vec<String>)>;
 
-pub fn message_keys(event: &Value) -> Option<Vec<MediaKey>> {
+pub fn message_keys(event: &mut Value) -> Option<MediaQuery> {
+    let source = match event.as_object_mut()?.remove("_media_scope") {
+        Some(Value::String(scope)) => Some(scope),
+        _ => None,
+    };
     if event["role"] != "user" {
         return None;
     }
@@ -696,7 +704,7 @@ pub fn message_keys(event: &Value) -> Option<Vec<MediaKey>> {
             true,
         );
     }
-    Some(keys)
+    Some(MediaQuery { source, keys })
 }
 
 pub fn label_message(event: &mut Value, matched: MediaMatch) {

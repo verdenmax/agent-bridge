@@ -580,8 +580,11 @@ async def exercise(env, model, project, master, screen, tui):
             assert (await b.call("send",resumed,"UNSENT","--id","held-send"))["detail"]=="WRITER_BUSY"
             branch=await b.call("create","--harness","codex","--fork",resumed,"--id","held-fork")
             assert branch["thread_ref"]!=ref and len(model.inputs)==18
-            view=str(await b.call("history",branch["session"]))
-            assert "MOCKREPLY18" in view and "UNSENT" not in view
+            forked=await b.call("history",branch["session"])
+            assert "MOCKREPLY18" in str(forked) and "UNSENT" not in str(forked)
+            inherited=next(e for e in forked["events"] if e.get("attachments"))
+            assert [f["name"] for f in inherited["attachments"]]==["sample.png",note_name]
+            assert "_media_scope" not in str(forked)
             assert (await b.call("transcript",prior["session"]))["writer_busy"]
         assert not (await b.call("transcript",prior["session"]))["writer_busy"]
         assert (await b.call("send",resumed,"FROMPHONE","--id","resume-msg"))["state"]=="submitted"

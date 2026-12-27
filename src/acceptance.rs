@@ -822,7 +822,7 @@ async fn uploads_require_same_session_peer_and_grant_and_cannot_inject_native_in
         };
         store.remember_names(scopes.clone(), labels).await.unwrap();
         let mut event = events[0].clone();
-        let keys = message_keys(&event).unwrap();
+        let keys = message_keys(&mut event).unwrap();
         let names = store
             .media_names(scopes, vec![keys])
             .await
