@@ -93,6 +93,15 @@ async def screens(admin, guest):
         await pc.locator("#dialogBack").click()
         member = pc.locator(".relayMember").filter(has_text="Example")
         await member.click()
+        reissue = pc.get_by_role("button", name="重新生成邀请码")
+        await reissue.click()
+        await reissue.click()
+        fresh = await pc.get_by_label("邀请码", exact=True).input_value()
+        if fresh == code:
+            raise AssertionError("Expected a new invitation")
+        code = fresh
+        await pc.locator("#dialogBack").click()
+        await member.click()
         void = pc.get_by_role("button", name="作废邀请")
         await void.click()
         other, url = await page(guest)
@@ -106,6 +115,20 @@ async def screens(admin, guest):
         await expect(member).to_contain_text("有效")
         await member.click()
         await expect(pc.locator("#dialogBody")).to_contain_text("已达到单个成员的流量上限")
+        async def lose_extension(route):
+            if route.request.post_data_json.get("request", {}).get("op") != "extend":
+                return await route.continue_()
+            assert (await (await route.fetch()).json())["ok"]
+            await route.abort()
+        await pc.route("**/rpc", lose_extension)
+        extend = pc.get_by_role("button", name="续期")
+        await extend.click()
+        await extend.click()
+        await expect(pc.locator("#dialogTitle")).to_have_text("请核对操作结果")
+        await expect(extend).to_have_count(0)
+        await pc.unroute("**/rpc", lose_extension)
+        await pc.get_by_role("button", name="查看最新成员").click()
+        await member.click()
         await other.locator("#dialogBody").get_by_text("配对手机", exact=True).click()
         qr = await other.locator("canvas").screenshot()
         barcode = zxingcpp.read_barcode(Image.open(io.BytesIO(qr)))

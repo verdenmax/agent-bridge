@@ -91,6 +91,9 @@ impl Member {
             v["label"] = json!(self.label);
             // An expired replacement still has a membership deadline, but no host.
             v["unclaimed"] = json!(self.host.is_none());
+            if self.state(t) == "pending" {
+                v["can_reissue"] = json!(true);
+            }
         }
         v
     }
@@ -279,7 +282,15 @@ impl Ledger {
         }
         let management = matches!(
             op,
-            "suspend" | "resume" | "revoke" | "extend" | "add" | "replace" | "void" | "limits"
+            "suspend"
+                | "resume"
+                | "revoke"
+                | "extend"
+                | "add"
+                | "replace"
+                | "reissue"
+                | "void"
+                | "limits"
         );
         let id = if management {
             ensure!(admin, "DENIED");
@@ -322,14 +333,20 @@ impl Ledger {
                 m.limit = number(&v, "phones", 16)? as usize;
                 ensure!(m.limit >= m.phones.len(), "DEVICE_LIMIT");
             }
-            "replace" => {
-                ensure!(m.host.is_some() && m.state(t) == "active", "DENIED");
+            "replace" | "reissue" => {
+                if op == "replace" {
+                    ensure!(m.host.is_some() && m.state(t) == "active", "DENIED");
+                    m.host = None;
+                    m.phones.clear();
+                    m.ticket = None;
+                    m.redeem_by = (t + 7 * 86400).min(m.until);
+                } else {
+                    // A stale reissue must never disconnect a host that just redeemed.
+                    ensure!(m.host.is_none(), "CLAIMED");
+                    ensure!(m.state(t) == "pending", "BAD_INVITE");
+                }
                 let token = nonce();
-                m.host = None;
-                m.phones.clear();
-                m.ticket = None;
                 m.digest = hash(&token);
-                m.redeem_by = (t + 7 * 86400).min(m.until);
                 let result = json!({"id":m.id,"token":token});
                 self.save(m, op, t)?;
                 return Ok(result);

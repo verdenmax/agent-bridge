@@ -8,7 +8,7 @@
 
 朋友在自己电脑上点「配对手机」。手机和电脑核对六位数字，仍由朋友决定项目范围、权限与时长。手机设置显示实际路径和额度。管理员只能管理中继资格，拿不到朋友的配对票据、会话、审批或文件。邀请码含公开地址和信任根，按秘密对待。只接收可信渠道的邀请。未兑换可作废，已兑换可暂停或撤销。换机先停用原路线，生成只保留剩余额度和期限的新邀请。更换手机前在电脑的「已配对设备」撤销旧授权。
 
-兑换截止时间限制邀请码，使用期限限制成员资格。换机时两者同时生效，使用期限和剩余额度沿用原成员。管理端 overview 用 unclaimed 区分未兑换的换机码和已绑定的电脑，即使两者都已到期。其他端不返回此字段。旧版中继可用 pending 和首次兑换前为空的使用期限识别普通邀请。若另一台电脑抢先兑换，刷新成员信息后再由管理员决定是否撤销，不把作废邀请升级成撤销成员。
+兑换截止时间限制邀请码，使用期限限制成员资格。换机时两者同时生效，使用期限和剩余额度沿用原成员。管理端 overview 用 unclaimed 区分未兑换的换机码和已绑定的电脑，即使两者都已到期。管理员遗失未兑换的有效邀请码或换机码时，支持补发的中继在管理视图返回 can_reissue。确认补发后旧码立即作废，预算、用量和两个截止时间保持不变。已兑换、作废或过期的邀请不能补发。管理操作未收到回执时先查看最新成员，避免重复加量或续期。其他端不返回管理字段。旧版中继可用 pending 和首次兑换前为空的使用期限识别普通邀请。若另一台电脑抢先兑换，刷新成员信息后再由管理员决定是否撤销，不把作废邀请升级成撤销成员。
 
 ## 部署与恢复
 
@@ -54,6 +54,6 @@ agent-bridge --state "$MAIN_STATE" --network direct serve --ui --relay-admin-sta
 
 [账本](../../relay/src/ledger.rs) 只存邀请摘要。兑换和设备绑定在同一 SQLite 事务提交，并发只有一个赢家，同一电脑重试返回原结果。流量按成员最多预留 64 KiB，正常关闭退还未用部分。异常退出按已预留额度保守结算，每个有预留的成员每次最多多计一个块。审计记录存时间、成员标识和操作名。服务可见设备标识、连接地址、时间和长度，无法判断密文内具体业务类型。
 
-网页和本机 Agent 均走 action。relay_info 查询本机状态，relay_preview 和 relay_join 接受 code，relay_usage 查询自己的额度，relay_leave 移除本机配置。relay_manage 的 request.op 支持 overview（按 next 作为 after 翻页）、invite（label、redeem_days、days、bytes、bps、phones）、void、suspend、resume、extend、add、limits、replace、revoke。修改成员时传 id。含邀请码的输入只从私有标准输入提交，避免终端历史记录。手机仅能查询所属成员用量。
+网页和本机 Agent 均走 action。relay_info 查询本机状态，relay_preview 和 relay_join 接受 code，relay_usage 查询自己的额度，relay_leave 移除本机配置。relay_manage 的 request.op 支持 overview（按 next 作为 after 翻页）、invite（label、redeem_days、days、bytes、bps、phones）、void、suspend、resume、extend、add、limits、replace、reissue、revoke。修改成员时传 id。含邀请码的输入只从私有标准输入提交，避免终端历史记录。手机仅能查询所属成员用量。
 
 本机先构建桌面、mobile/core 和 relay，再执行 cargo test --manifest-path relay/Cargo.toml --locked 与 python3 tests/relay.py。[策略测试](../../relay/src/tests.rs) 覆盖并发、时限、跨组、队列撤销和重启记账。[集成测试](../../tests/relay.py) 复用真实手机 ABI 与二维码解码，验证旧入口共存、跨组撤销、界面和不保存临时票据。合并管理入口时还会关闭旧管理台，用主服务原配对访问，并验证成员保留、管理写入和手机拒绝管理。回环和服务器探测不能代替手机流量下的端到端实测。

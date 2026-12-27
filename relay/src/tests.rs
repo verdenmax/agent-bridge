@@ -59,13 +59,16 @@ fn deadlines_revocation_and_replacement_preserve_the_original_grant() {
     let stale = db.control(id(1), overview.clone(), t + 86400).unwrap();
     assert_eq!(stale["members"][0]["state"], "expired");
     assert_eq!(stale["members"][0]["unclaimed"], true);
+    let reissue = json!({"op":"reissue","id":mid});
+    assert!(db.control(id(1), reissue.clone(), t + 86400).is_err());
+    assert!(db.control(id(2), reissue.clone(), t + 6).is_err());
+    let fresh = db.control(id(1), reissue.clone(), t + 6).unwrap();
+    let old = json!({"op":"redeem","token":replaced["token"]});
+    assert!(db.control(id(4), old, t + 6).is_err());
     let m = db
-        .control(
-            id(4),
-            json!({"op":"redeem","token":replaced["token"]}),
-            t + 6,
-        )
+        .control(id(4), json!({"op":"redeem","token":fresh["token"]}), t + 6)
         .unwrap();
+    assert!(db.control(id(1), reissue, t + 6).is_err());
     assert_eq!(m["used"], 400);
     assert_eq!(m["until"], t + 86400);
     assert!(m.get("unclaimed").is_none());

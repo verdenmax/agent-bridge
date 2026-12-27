@@ -174,6 +174,7 @@ impl Relay {
                                 | "extend"
                                 | "add"
                                 | "replace"
+                                | "reissue"
                                 | "revoke"
                                 | "void"
                                 | "limits"

@@ -21,6 +21,21 @@ const relayUI=(()=>{
     }
   }
   const active=node=>node.isConnected&&$("modal").open;
+  let pendingChange;
+  async function change(op,data,source){
+    if(pendingChange)throw Error("请先等待上一次操作完成");
+    try{
+      pendingChange=manage(op,data);
+      const result=await pendingChange;
+      if(!active(source))return;
+      return result.code?()=>showCode(result):()=>members();
+    }catch(e){
+      if(!networkFailure(e)&&!(e instanceof SyntaxError)&&!["RELAY_OFFLINE","OFFLINE"].includes(e.message))throw e;
+      if(active(source))page("请核对操作结果",()=>members(),
+        el("p","未收到中继的确认。请先核对成员的额度、期限或邀请状态，避免重复操作。"),
+        button("查看最新成员","primary wide",()=>members()));
+    }finally{pendingChange=null;}
+  }
   function summary(m){
     const node=el("div",null,"relaySummary");
     const meter=el("progress");
@@ -39,11 +54,11 @@ const relayUI=(()=>{
   function confirm(title,message,run,back,danger=false){
     const yes=button(title,danger?"border danger wide":"primary wide",async()=>{
       try{
-        const result=await run();
+        const result=await run(yes);
         if(active(yes))await result?.();
       }catch(e){
         if(e.message!=="CLAIMED")throw e;
-        if(active(yes))page("邀请已兑换",()=>members(),el("p","对方已加入中继，不能再作废此邀请。"),
+        if(active(yes))page("邀请已兑换",()=>members(),el("p","对方已加入中继，原邀请已失效。"),
           button("查看最新成员","primary wide",()=>members()));
       }
     });
@@ -83,8 +98,14 @@ const relayUI=(()=>{
   }
   async function members(after){
     const list=el("div",null,"relayPanel");
-    page("中继管理",settings,button("创建邀请","primary wide",()=>form()),list);
+    page("中继管理",settings,list);
     try{
+      if(pendingChange){
+        list.textContent="正在等待上一次操作完成…";
+        await pendingChange.catch(()=>{});
+        if(!active(list))return;
+      }
+      list.replaceChildren(button("创建邀请","primary wide",()=>form()));
       const data=await manage("overview",{after});
       if(!active(list))return;
       list.append(el("p","服务器已计入及预留 "+amount(data.held)+" / "+amount(data.max)));
@@ -129,21 +150,21 @@ const relayUI=(()=>{
         if(key==="label"&&!f.value.trim()){f.focus();throw Error("请填写邀请备注");}
         data[key]=key==="label"?f.value.trim():Math.round(Number(f.value)*(key==="bytes"?GiB:key==="bps"?1e6:1));
       }
-      const result=await manage(op,data);
-      if(active(box))return m?members():showCode(result);
+      const done=await change(op,data,box);
+      if(active(box))return done?.();
     });
     page(m?m.label:title,m?()=>detail(m):()=>members(),box,save);
   }
   function detail(m){
     const options=el("div",null,"relayPanel");
     const command=(op,title,description,danger=false)=>button(title,danger?"border danger wide":"quiet wide",()=>{
-      confirm(title,m.label+" · "+description,async()=>{
-        const result=await manage(op,{id:m.id});
-        return op==="replace"?()=>showCode(result):()=>members();
-      },()=>detail(m),danger);
+      confirm(title,m.label+" · "+description,yes=>change(op,{id:m.id},yes),()=>detail(m),danger);
     });
-    if(unclaimed(m))options.append(command("void","作废邀请","该邀请码将无法兑换。",true));
-    else{
+    if(unclaimed(m)){
+      if(m.can_reissue)options.append(command("reissue",m.until?"重新生成换机码":"重新生成邀请码",
+        "旧码将立即失效。保留原有额度、使用期限和兑换截止时间。"));
+      options.append(command("void","作废邀请","该邀请码将无法兑换。",true));
+    }else{
       if(remaining(m)>0)options.append(button("增加流量","quiet wide",()=>form(m,"add")));
       else options.append(el("p","已达到单个成员的流量上限。"));
       options.append(button("续期","quiet wide",()=>form(m,"extend")),
