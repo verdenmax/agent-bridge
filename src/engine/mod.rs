@@ -185,6 +185,16 @@ impl Timeline {
             }
         }
     }
+    fn tool_name(&self, id: &str) -> Option<&Value> {
+        let &position = self.tools.get(id)?;
+        let row = if position >= self.first {
+            self.tail.get((position - self.first) as usize)?
+        } else {
+            let start = self.first - self.older.len() as u64;
+            &self.older.get((position - start) as usize)?.0
+        };
+        row.get("name").filter(|s| s.is_string())
+    }
     pub(crate) fn append(&mut self, event: Value) {
         let n = self.tail.len();
         if event["kind"] == "tool"

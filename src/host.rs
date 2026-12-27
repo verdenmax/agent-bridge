@@ -516,7 +516,7 @@ impl Host {
         if settled && let Some(rows) = source["events"].as_array_mut() {
             rows.retain(|e| e["streaming"] != true);
         }
-        let mut view = project_view(source, a.workspace);
+        let mut view = project_view(source, a.workspace, a.files);
         if a.decide {
             view["pending"] = json!(self.decisions.list(session).await);
         }
@@ -705,7 +705,7 @@ impl Host {
                 tool_page(&view, call, offset.unwrap_or(0), *raw)?
             }
             Op::Transcript { session, .. } if !session.starts_with("log-") => {
-                project_view(self.dispatch(&a, &op, "").await?, a.workspace)
+                project_view(self.dispatch(&a, &op, "").await?, a.workspace, a.files)
             }
             Op::Library { .. } => project_view(
                 self.library
@@ -721,6 +721,7 @@ impl Host {
                     )
                     .await?,
                 a.workspace,
+                a.files,
             ),
             Op::Transcript { .. } => project_view(
                 self.library
@@ -733,6 +734,7 @@ impl Host {
                     )
                     .await?,
                 a.workspace,
+                a.files,
             ),
             Op::Create { .. } => {
                 let result = self.submit(a.clone(), op).await?;
@@ -835,7 +837,7 @@ impl Host {
                     )
                     .await?;
                 if result["events"].is_array() {
-                    let view = project_view(result, a.workspace);
+                    let view = project_view(result, a.workspace, a.files);
                     json!({"cursor":view["observation"],"snapshot":view})
                 } else {
                     result
