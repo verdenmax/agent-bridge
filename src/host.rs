@@ -619,7 +619,13 @@ impl Host {
             }
             Op::Quota { harness } => self.quotas.read(&self.cfg, &self.library, harness).await?,
             Op::Catalog { scope_only: true } => {
-                json!({"workspace":a.workspace,"machine":a.machine(),"write":a.write,"decide":a.decide,"sandbox":a.sandbox,"files":a.files,"project":a.workspace.then(||self.base_config(&a).project)})
+                let mut scope = json!({"workspace":a.workspace,"machine":a.machine(),"write":a.write,"decide":a.decide,"sandbox":a.sandbox,"files":a.files,"project":a.workspace.then(||self.base_config(&a).project)});
+                // Editors can refresh shared defaults without scanning the project
+                // library or starting an engine to discover its model catalog.
+                if a.workspace && a.write {
+                    scope["defaults"] = self.db.preferences(&a, None).await?;
+                }
+                scope
             }
             Op::Catalog { scope_only: false } => self.catalog(&a).await?,
             Op::Configure { .. } => {

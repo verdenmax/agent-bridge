@@ -1623,10 +1623,15 @@ async function saveDefaults(spec){
 }
 // A form owns a snapshot. Only refresh future forms in the background,
 // never replace this draft or a user-selected project while they type.
-function taskCatalog(){
+async function taskCatalog(){
   if(!catalog?.workspace||!catalog.write||!catalog.harnesses||!catalog.defaults)return loadCatalog();
+  // The other client can change defaults while this one is idle. Reuse
+  // discovery, but take the defaults from a fresh, lightweight scope read.
+  const generation=cycle;
+  await readScope();
+  if(generation!==cycle||!catalog?.workspace||!catalog.write)throw Error("DENIED");
+  if(!catalog.harnesses||!catalog.defaults)return loadCatalog();
   if(performance.now()-catalogAt>=30000){
-    const generation=cycle;
     loadCatalog().catch(err=>{if(mobile&&generation===cycle&&err.message==="DENIED")recheckGrant();});
   }
   return catalog;
@@ -1647,7 +1652,10 @@ function applyScope(data,full=false,request=++scopeRead){
   const previous=mobile&&catalog;
   // A slow engine catalog can race the lightweight grant check in either
   // direction. Keep its models only if the newer read permits the same scope.
-  if(previous&&request<appliedScope&&(!full||grantKey(previous)!==grantKey(data)))return previous;
+  if(catalog&&request<appliedScope){
+    if(!full||grantKey(catalog)!==grantKey(data))return catalog;
+    if(catalog.defaults)data.defaults=catalog.defaults;
+  }
   appliedScope=Math.max(appliedScope,request);
   if(previous&&!!previous.decide!==!!data.decide)++decisionRevision;
   const replaced=previous&&(previous.workspace!==data.workspace||!!previous.machine!==!!data.machine||
@@ -1915,7 +1923,7 @@ function readScope(){
   return promise;
 }
 async function queryScope(){
-  const id=cycle,request=++scopeRead;
+  const id=cycle,request=++scopeRead,revision=defaultsRevision;
   let data;
   try{data=await rpc("catalog",{scope_only:true});}
   catch(e){
@@ -1923,6 +1931,7 @@ async function queryScope(){
     return loadCatalog();
   }
   if(id!==cycle)throw Error("DENIED");
+  if(revision!==defaultsRevision)delete data.defaults;
   return applyScope(data,false,request);
 }
 // Updating a grant invalidates in-flight reads. A fresh request distinguishes

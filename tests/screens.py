@@ -705,12 +705,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#roster .entry")).to_have_count(0)
         # Same catalog contract as a Windows machine. Missing tools should never
         # discard the prompt or prevent selecting another installed harness.
-        await pc.evaluate("""()=>{
-          catalog.defaults={harness:"codex",model:"retired",effort:"high"};
-          catalogAt=performance.now();
-        }""")
+        async def retired(route):
+            if not route.request.post_data_json.get("scope_only"):
+                return await route.continue_()
+            payload=await (await route.fetch()).json()
+            payload["data"]["defaults"]=dict(harness="codex",model="retired",effort="high")
+            await route.fulfill(json=payload)
+        await pc.route("**/rpc",retired)
         await pc.locator("#new").click()
         await expect(pc.locator("#dialogBody")).to_contain_text("retired")
+        await pc.unroute("**/rpc",retired)
         await expect(pc.locator("#startTask")).to_be_disabled()
         await pc.get_by_role("button",name="使用引擎默认值",exact=True).click()
         await expect(pc.locator("#startTask")).to_be_enabled()
@@ -772,7 +776,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         requests=[]
         release=asyncio.Event()
         async def slow_catalog(route):
-            if route.request.post_data_json["op"]=="catalog":
+            body=route.request.post_data_json
+            if body["op"]=="catalog" and not body.get("scope_only"):
                 requests.append(True)
                 await release.wait()
             await route.continue_()
@@ -787,6 +792,14 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#harness")).to_have_value("codex")
         await expect(pc.locator("#prompt")).to_have_value("先写任务")
         await expect(pc.locator("#prompt")).to_be_focused()
+        await pc.locator("#close").click()
+        # Emulate a second client changing defaults without invalidating this
+        # client's model cache. An open form stays local to its user.
+        await pc.evaluate("rpc('configure',{harness:'claude'})")
+        await pc.locator("#new").click()
+        await expect(pc.locator("#harness")).to_have_value("claude")
+        await pc.evaluate("rpc('configure',{harness:'codex'})")
+        await expect(pc.locator("#harness")).to_have_value("claude")
         await pc.locator("#close").click()
         await pc.locator("#new").click()
         await expect(pc.locator("#harness")).to_have_value("codex")
