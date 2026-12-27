@@ -1078,6 +1078,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.get_by_text("开启后台审批提醒",exact=True).click()
         await expect(app.get_by_text("停止后台提醒",exact=True)).to_be_visible()
         assert store.get("enabled")
+        # Android also lets the user stop alerts from the ongoing notification.
+        for background in (True,False):
+            if background:await visibility(app,True)
+            else:await app.evaluate("window.dispatchEvent(new Event('blur'))")
+            store["enabled"]=False
+            if background:await visibility(app,False)
+            else:await app.evaluate("window.dispatchEvent(new Event('focus'))")
+            await app.get_by_text("开启后台审批提醒",exact=True).click()
+            await expect(app.get_by_text("停止后台提醒",exact=True)).to_be_visible()
+            assert store.get("enabled")
         await app.locator("#close").click()
         await device_ui.speech(capture)
         await app.locator("#modelPicker").click()
@@ -1156,6 +1166,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await (await choice.value).set_files([{"name":"图.png","mimeType":"image/png","buffer":photo},
                                                {"name":"笔记.txt","mimeType":"text/plain","buffer":b"only-in-preview"}])
         await expect(app.locator("#attachments .chip")).to_have_count(2)
+        # The old receipt must not tell the user to replace the new local files.
+        await expect(app.locator("#receipt")).to_contain_text(re.compile("上次发送.*项目文件权限.*消息未发送"))
         # A rejected pick must leave the existing upload queue intact.
         assert await app.evaluate("""()=>{
             try{addFiles([new File(['x'],'文'.repeat(84)+'.txt')]);}
@@ -1193,6 +1205,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await page.get_by_label("预览 test.png").click()
             await expect(page.locator(".fileCanvas img")).to_be_visible()
             await page.keyboard.press("Escape")
+        assert len(phone_sends)==before_upload+1
+        await expect(app.locator("#receipt")).not_to_contain_text("项目文件权限")
         # Sharing a message must never include its uploaded files or the
         # contents of the local preview. Reuse the existing OS boundary.
         attached=app.locator("#messages .me").filter(has_text="预览附件").last

@@ -1201,10 +1201,10 @@ async function submit(op){
       if(args.model&&!has("send_with_model"))throw Error("BAD_MODEL");
       const permission=args.permission||args.reviewer;
       if(permission&&(!has(args.permission?"permission":"reviewer")||$("reviewer").value!==permission))
-        throw Error("审批权限已变更，请重新选择");
+        throw Error("上次发送时审批选项已变更");
       if(files.length&&!has("upload"))throw Error("BAD_ATTACHMENT");
       if(files.some(file=>fromProject.has(file)&&(!projectFiles()||!selected.includes(file))))
-        throw Error("项目文件权限已变更，请重新添加附件");
+        throw Error("上次发送时项目文件权限已变更");
     }
     try{
       if(files.length)args.attachments=[];

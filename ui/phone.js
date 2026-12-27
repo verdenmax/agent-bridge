@@ -185,7 +185,16 @@ const phone=(()=>{
     $("welcomeSettings").hidden=false;$("welcomeSettings").onclick=()=>updates();
     window.voicePreview=preview;
     window.voiceLevel=volume;
-    document.addEventListener("visibilitychange",()=>{if(document.hidden)cancel();});
+    // Pulling down the Android notification shade can take window focus
+    // without hiding the page. A full background cycle already refreshes it.
+    let blurred=false;
+    function resumeSettings(){
+      blurred=false;
+      $("modal").querySelector(".noticeSettings")?.dispatchEvent(new Event("resume"));
+    }
+    window.addEventListener("blur",()=>{blurred=!document.hidden;});
+    window.addEventListener("focus",()=>{if(blurred&&!document.hidden)resumeSettings();});
+    document.addEventListener("visibilitychange",()=>{if(document.hidden)cancel();else resumeSettings();});
     window.addEventListener("pagehide",cancel);
     bindSheet($("modal"),dismiss);
     bindSheet($("fileViewer"),messageFiles.close);
@@ -476,33 +485,52 @@ const phone=(()=>{
   function noticeSettings(options,old,data,active){
     const state=el("p","正在检查后台提醒…"),panel=el("div");
     const help=el("p","已有 Codex 终端还需开启「接收审批与提问」。");
-    let enabled;
-    async function change(){
-      const read=enabled===undefined;
-      if(!read&&!enabled)await rpc("alerts");
-      if(!active())return;
-      const request=read?{}:{enabled:!enabled,peer:old.to.id};
-      const value=await native({action:"notifications",...request});
-      if(!active())return;
+    let enabled,revision=0,changing=false;
+    function show(value){
       if(typeof value!=="boolean")throw Error("暂时无法读取后台提醒状态。");
       enabled=value;
       if(!enabled&&!(data?.write&&data.decide)){panel.remove();return;}
       toggle.hidden=help.hidden=false;
       toggle.replaceChildren(icon("bell"),enabled?"停止后台提醒":"开启后台审批提醒");
       state.textContent=enabled?"已开启，仅提醒当前电脑。切换电脑后需重新开启。":"后台审批提醒已关闭。";
-      $("dialogError").textContent="";
+    }
+    // The persistent notification can stop alerts outside this page. Only
+    // refresh the mounted panel, never race the system permission prompt.
+    async function read(){
+      if(!active()||changing)return;
+      const id=++revision;
+      toggle.disabled=true;
+      try{
+        const value=await native({action:"notifications"});
+        if(active()&&id===revision)show(value);
+      }catch(e){
+        if(!active()||id!==revision)return;
+        enabled=undefined;
+        toggle.hidden=e.message==="APP_UNSUPPORTED";
+        toggle.replaceChildren(icon("bell"),"重试读取后台提醒");
+        help.hidden=true;
+        state.textContent=toggle.hidden?"当前手机应用不支持后台提醒，请先更新应用。":"暂时无法读取后台提醒状态。";
+      }finally{if(id===revision)toggle.disabled=false;}
+    }
+    async function change(){
+      if(enabled===undefined)return read();
+      changing=true;
+      try{
+        if(!enabled)await rpc("alerts");
+        if(!active())return;
+        const value=await native({action:"notifications",enabled:!enabled,peer:old.to.id});
+        if(active()){show(value);$("dialogError").textContent="";}
+      }finally{changing=false;}
     }
     const toggle=button("重试读取后台提醒","settingsItem",change,{keepFocus:true});
     toggle.prepend(icon("bell"));
     toggle.hidden=help.hidden=true;
     state.setAttribute("role","status");
+    panel.className="noticeSettings";
+    panel.addEventListener("resume",read);
     panel.append(toggle,state,help);
     options.append(panel);
-    change().catch(e=>{
-      if(!active())return;
-      toggle.hidden=e.message==="APP_UNSUPPORTED";
-      state.textContent=toggle.hidden?"当前手机应用不支持后台提醒，请先更新应用。":"暂时无法读取后台提醒状态。";
-    });
+    read();
   }
   return {init,settings,controls:sync,tool,describe,syncApprovalSheet,updates,cancel,recording:()=>!!dictation,nextTag};
 })();
