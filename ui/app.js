@@ -555,7 +555,7 @@ function controls(){
   $("reviewer").hidden=!has("reviewer")||active;
   $("reviewer").disabled=!ready||lock||!!blockedIssue;
   $("attach").hidden=(!has("upload")&&!projectFiles())||!!blockedIssue;
-  $("attach").disabled=lock||!ready;
+  $("attach").disabled=lock||!!fileCheck||!ready;
   const sendable=!waiting&&(history?!issue:has("send_peer")||(active?has("steer"):has("send")));
   // Completion can reach the transcript before the list restores send.
   // Keep typing uninterrupted while either source still reports a turn.
@@ -576,7 +576,7 @@ function controls(){
     $("draftError").textContent="上一轮未完成，可以继续发送。";
     $("draftError").hidden=false;
   }
-  $("send").disabled=!ready||lock||!sendable||(!selected.length&&!$("text").value.trim());
+  $("send").disabled=!ready||lock||!!fileCheck||!sendable||(!selected.length&&!$("text").value.trim());
   $("redirect").hidden=!(active&&has("redirect"));$("redirect").disabled=$("send").disabled;
   const canStop=active&&has("interrupt");
   const hasInput=!!($("text").value.trim()||selected.length);
@@ -631,7 +631,7 @@ function receipt(){
 function editingDraft(){
   // A picker can already belong to the next message before it returns a value.
   return firstDraft||$("text").value||selected.length||$("model").value||$("reviewer").value||
-    $("picker").onchange||$("fileViewer").open||$("choicePanel").open||dialogSession===version||
+    fileCheck||$("picker").onchange||$("fileViewer").open||$("choicePanel").open||dialogSession===version||
     mobile&&phone.recording();
 }
 function setAttempt(session,r){
@@ -992,10 +992,10 @@ document.onkeydown=e=>{
   else workspaceMenu(true);
 };
 // Drafts keep local File handles only while this session is selected. Upload on send.
-let selected=[];
+let selected=[],fileCheck;
 const fromProject=new WeakSet();
 function resetFiles(){
-  selected=[];clearPicker();$("attachments").replaceChildren();$("attachments").hidden=true;
+  selected=[];fileCheck=null;clearPicker();$("attachments").replaceChildren();$("attachments").hidden=true;
 }
 function renderFiles(){
   const tray=$("attachments");tray.hidden=!selected.length;tray.replaceChildren();
@@ -1003,14 +1003,20 @@ function renderFiles(){
   for(const file of selected){
     const chip=messageFiles.card({local:file,name:file.name,size:file.size,mime:file.type},true);
     const remove=button("","quiet",()=>{
-      if(!busy.has(current.session)){selected=selected.filter(f=>f!==file);renderFiles();}
+      if(busy.has(current.session))return;
+      const index=selected.indexOf(file),keyboard=remove.matches(":focus-visible");
+      selected=selected.filter(f=>f!==file);renderFiles();
+      if(keyboard){
+        const neighbor=tray.children[index]||tray.lastElementChild;
+        (neighbor?.querySelector(".fileOpen")||$("text")).focus();
+      }
     });
     remove.setAttribute("aria-label","移除 "+file.name);remove.append(icon("x"));
     chip.append(remove);tray.append(chip);
   }
   controls();
 }
-function addFiles(files){
+function checkedSelection(files){
   const next=[...selected,...files];
   if(!has("upload")||busy.has(current.session))throw Error("BUSY");
   if(next.length>4||next.some(f=>!f.size)||next.reduce((s,f)=>s+f.size,0)>8*1024*1024)
@@ -1019,7 +1025,30 @@ function addFiles(files){
     if(!name.trim()||/[\/\\\x00-\x1f\x7f-\x9f]/.test(name))throw Error("附件名称无效，请先重命名");
     if(!fitsBytes(name,255))throw Error("附件名称过长，请缩短至 255 个 UTF-8 字节以内");
   }
-  selected=next;renderFiles();
+  return next;
+}
+function addFiles(files){
+  selected=checkedSelection(files);renderFiles();
+}
+// Copy the transient FileList synchronously. Validate bytes locally before any
+// upload, and recheck the current queue after the user may have removed a file.
+async function addLocalFiles(files){
+  const batch=Array.from(files);
+  if(!batch.length||fileCheck)return;
+  fileCheck=batch;
+  try{
+    checkedSelection(batch);
+    controls();
+    await Promise.all(batch.map(messageFiles.checkAttachment));
+    if(fileCheck===batch)addFiles(batch);
+  }catch(e){
+    if(fileCheck!==batch)return;
+    const reason=e instanceof DOMException?"无法读取文件，请重新选择":failure(e);
+    if($("modal").open||$("fileViewer").open)banner(reason);
+    else sessionModal("无法添加附件",el("p",reason));
+  }finally{
+    if(fileCheck===batch){fileCheck=null;controls();}
+  }
 }
 // A system chooser can finish after another one has opened. Never reuse
 // its input or let a late reply borrow the next binding's event listener.
@@ -1034,9 +1063,8 @@ function chooseFiles(id){
   const picker=$("picker");
   picker.oncancel=()=>clearPicker(picker);
   picker.onchange=()=>{
-    try{if(picker.isConnected&&id===version)addFiles(picker.files);}
-    catch(e){modal("无法添加附件",el("p",failure(e)));}
-    finally{clearPicker(picker);}
+    if(picker.isConnected&&id===version)addLocalFiles(picker.files);
+    clearPicker(picker);
   };
   picker.click();
 }
@@ -1052,7 +1080,7 @@ function pasteMessage(e){
   if(!data)return;
   if(box===$("text")&&data.files.length&&has("upload")){
     e.preventDefault();
-    try{addFiles(data.files);}catch(err){modal("无法添加附件",el("p",failure(err)));}
+    addLocalFiles(data.files);
     return;
   }
   const paste=data.getData("text/plain").replace(/\r\n?/g,"\n");
@@ -1219,7 +1247,7 @@ function localCommand(text){
 }
 async function submit(op){
   if(!sessionReady()||busy.has(current.session)||desktopBusy(current)||writerBusy(current,snapshot))return;
-  if(mobile&&phone.recording()&&op!=="interrupt")return;
+  if(op!=="interrupt"&&(fileCheck||mobile&&phone.recording()))return;
   const source=current;
   let session=source.session;
   const turn=snapshot.active_turn;
@@ -1734,7 +1762,7 @@ function applyScope(data,full=false,request=++scopeRead){
   catalog=full||replaced?data:{...catalog,...data};
   const lostSandbox=previous?.sandbox&&!data.sandbox;
   const lostWrite=previous?.write&&!data.write;
-  if(lostWrite)clearPicker();
+  if(lostWrite){fileCheck=null;clearPicker();}
   if(replaced||lostFiles)messageFiles.reset();
   if(replaced||lostWrite||lostFiles||lostDecide||lostSandbox){
     if(replaced||!editorAllowed?.(data)){

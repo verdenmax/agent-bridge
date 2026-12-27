@@ -662,7 +662,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#receipt").get_by_text("查看未发送的消息").click()
         await expect(pc.locator("#modal .bubble")).to_have_text("继续原会话")
         await pc.locator("#close").click()
-        await pc.get_by_role("button",name="移除 next.txt").click()
+        await pc.get_by_role("button",name="移除 next.txt").press("Enter")
+        await expect(pc.locator("#text")).to_be_focused()
         assert len(sent)==3 and queried[-1]==sent[2]["id"]
         await pc.unroute("**/rpc",observe_send)
         await pc.locator("#text").fill("继续原会话")
@@ -1320,6 +1321,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # The old receipt must not tell the user to replace the new local files.
         await expect(app.locator("#receipt")).to_contain_text(re.compile("上次发送.*项目文件权限.*消息未发送"))
         # A rejected pick must leave the existing upload queue intact.
+        await app.locator("#attach").click()
+        async with app.expect_file_chooser() as choice:
+            await app.get_by_text("添加图片或文件",exact=True).click()
+        await (await choice.value).set_files({"name":"fake.png","mimeType":"image/png","buffer":b"x"*(256*1024+1)})
+        await expect(app.locator("#dialogBody")).to_contain_text("256 KiB")
+        await app.locator("#close").click()
+        await expect(app.locator("#attachments .chip")).to_have_count(2)
         assert await app.evaluate("""()=>{
             try{addFiles([new File(['x'],'文'.repeat(84)+'.txt')]);}
             catch(e){return e.message.includes("255")&&selected.length===2;}
