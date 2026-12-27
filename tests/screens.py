@@ -1585,6 +1585,15 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.keyboard.press("Escape")
         await expect(app.locator("#reviewer")).to_have_value("")
         await capture(app,"phone-history")
+        # A project grant also applies while the current archive is read-only.
+        assert await app.evaluate("""()=>{
+          const saved=catalog;
+          try{
+            applyScope({...saved,write:false});
+            return current.state==="history"&&!has("upload")&&$("text").disabled&&
+              !$("attach").hidden&&!$("attach").disabled&&$("attach").title==="浏览项目文件";
+          }finally{applyScope(saved,true);}
+        }""")
         await occupied(app,"phone")
         await app.locator("#commands").click()
         await app.locator("#choicePanel").get_by_text("置顶",exact=True).click()

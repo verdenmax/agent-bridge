@@ -518,8 +518,12 @@ function controls(){
   }else if(!writerBusy(current,snapshot))rechecked=null;
   $("reviewer").hidden=!has("reviewer")||active;
   $("reviewer").disabled=!ready||lock||!!blockedIssue;
-  $("attach").hidden=(!has("upload")&&!projectFiles())||!!blockedIssue;
-  $("attach").disabled=lock||!ready;
+  // A read-only archive can still belong to an authorized project.
+  const attach=$("attach"),canBrowse=projectFiles(),canUpload=has("upload")&&!blockedIssue;
+  attach.hidden=!canUpload&&!canBrowse;
+  attach.disabled=lock||!ready;
+  attach.title=canUpload?(canBrowse?"添加附件或浏览项目":"添加附件"):"浏览项目文件";
+  attach.setAttribute("aria-label",attach.title);
   const sendable=!waiting&&(history?!issue:has("send_peer")||(active?has("steer"):has("send")));
   // Completion can reach the transcript before the list restores send.
   // Keep typing uninterrupted while either source still reports a turn.
@@ -1013,7 +1017,7 @@ $("attach").onclick=()=>{
     dismiss();chooseFiles(id);
   }),el("p","支持常用图片和 UTF-8 文本。单个文本不超过 256 KiB，最多 4 个附件，共 8 MiB。发送后内容会交给当前模型。"));
   if(projectFiles())items.push(button("浏览项目文件","border wide",()=>browse({},id)));
-  sessionModal("添加到对话",...items);
+  sessionModal(has("upload")?"添加到对话":"查看文件",...items);
 };
 async function upload(session,file,checkDraft){
   let token,offset=0;
