@@ -654,6 +654,53 @@ async fn stream_sends_only_new_bytes_and_recovers_without_the_old_cursor() {
 }
 
 #[tokio::test]
+async fn upload_validation_survives_chunk_boundaries() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let files = crate::engine::files::Uploads::default();
+    let owner = Access::local();
+    let chunk = |prev: &Value, bytes: &[u8], finish| Op::Upload {
+        session: "task-a".into(),
+        name: "sample".into(),
+        data: STANDARD.encode(bytes),
+        token: prev["token"].as_str().map(String::from),
+        offset: prev["offset"].as_u64().unwrap_or_default() as usize,
+        finish,
+    };
+    for (start, end) in [
+        (&b"RIFF\0\0\0\0W"[..], &b"EBP"[..]),
+        (&b"abcdefghijkl\xf0\x9f"[..], &b"\x92\xa1"[..]),
+    ] {
+        let first = files
+            .append(&owner, &chunk(&Value::Null, start, false))
+            .await
+            .unwrap();
+        files
+            .append(&owner, &chunk(&first, end, true))
+            .await
+            .unwrap();
+    }
+    let mut prev = Value::Null;
+    for _ in 0..8 {
+        prev = files
+            .append(&owner, &chunk(&prev, &[b'x'; 32 * 1024], false))
+            .await
+            .unwrap();
+    }
+    // Invalid data is terminal even before finish.
+    for bad in [
+        chunk(&prev, b"y", false),
+        chunk(&Value::Null, b"abcdefghijkl\0", false),
+        chunk(&Value::Null, b"abcdefghijkl\xff", false),
+        chunk(&Value::Null, b"\xc3", true),
+    ] {
+        assert_eq!(
+            files.append(&owner, &bad).await.unwrap_err().to_string(),
+            "BAD_ATTACHMENT"
+        );
+    }
+}
+
+#[tokio::test]
 async fn upload_capacity_protects_pending_attachments() {
     let files = crate::engine::files::Uploads::default();
     let owner = Access::local();

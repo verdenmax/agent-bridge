@@ -49,11 +49,30 @@ struct Upload {
     session: String,
     name: String,
     data: Arc<Vec<u8>>,
+    valid_utf8: usize,
     finished: bool,
     submitted: bool,
     updated: Instant,
 }
 impl Upload {
+    fn valid_content(&mut self, finish: bool) -> bool {
+        // Wait for the longest supported signature (RIFF + length + WEBP).
+        if (!finish && self.data.len() < 12) || image(&self.data).is_some() {
+            return true;
+        }
+        let tail = &self.data[self.valid_utf8..];
+        if self.data.len() > 256 * 1024 || tail.contains(&0) {
+            return false;
+        }
+        // A chunk may end in the middle of a code point. Recheck only that suffix.
+        match std::str::from_utf8(tail) {
+            Ok(_) => self.valid_utf8 = self.data.len(),
+            Err(e) if !finish && e.error_len().is_none() => self.valid_utf8 += e.valid_up_to(),
+            Err(_) => return false,
+        }
+        true
+    }
+
     fn permits(&self, a: &Access, session: &str) -> bool {
         self.owner == a.peer
             && self.revision == a.revision
@@ -160,6 +179,7 @@ impl Uploads {
                     session: session.clone(),
                     name: name.clone(),
                     data: Arc::default(),
+                    valid_utf8: 0,
                     finished: false,
                     submitted: false,
                     updated: Instant::now(),
@@ -170,17 +190,11 @@ impl Uploads {
         let u = entries.get_mut(&id).context("BAD_ATTACHMENT")?;
         Arc::make_mut(&mut u.data).extend_from_slice(&chunk);
         u.updated = Instant::now();
-        if *finish {
-            if image(&u.data).is_none()
-                && (u.data.len() > 256 * 1024
-                    || u.data.contains(&0)
-                    || std::str::from_utf8(&u.data).is_err())
-            {
-                entries.remove(&id);
-                bail!("BAD_ATTACHMENT");
-            }
-            u.finished = true;
+        if !u.valid_content(*finish) {
+            entries.remove(&id);
+            bail!("BAD_ATTACHMENT");
         }
+        u.finished = *finish;
         Ok(json!({"token":id,"offset":u.data.len(),"finished":finish}))
     }
     pub async fn prepare(&self, a: &Access, op: &Op) -> Result<(Op, Labels)> {
