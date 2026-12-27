@@ -166,30 +166,59 @@ const MEMORY_BASE: u64 = 1 << 52;
 pub(crate) struct Timeline {
     tail: Vec<Value>,
     older: std::collections::VecDeque<(Value, usize)>,
+    // Only live, turn-scoped tools have an index. Imported history is immutable.
+    tools: std::collections::HashMap<String, u64>,
     bytes: usize,
     first: u64,
     origin: Option<(library::Origin, u64)>,
 }
 impl Timeline {
+    fn trim(&mut self) {
+        while self.bytes > 4 * 1024 * 1024 || self.older.len() > 1024 {
+            let position = self.first - self.older.len() as u64;
+            let (row, size) = self.older.pop_front().unwrap();
+            self.bytes -= size;
+            if let Some(id) = row["id"].as_str()
+                && self.tools.get(id) == Some(&position)
+            {
+                self.tools.remove(id);
+            }
+        }
+    }
     pub(crate) fn append(&mut self, event: Value) {
         let n = self.tail.len();
-        let merged = event["kind"] == "tool"
-            && event["id"].is_string()
-            && self
-                .tail
-                .iter()
-                .any(|row| row["kind"] == "tool" && row["id"] == event["id"]);
-        if !merged && n == 128 {
+        if event["kind"] == "tool"
+            && let Some(id) = event["id"].as_str()
+        {
+            if let Some(&position) = self.tools.get(id) {
+                if position >= self.first {
+                    merge_tool(&mut self.tail[(position - self.first) as usize], &event);
+                    return;
+                }
+                let start = self.first - self.older.len() as u64;
+                let (row, size) = &mut self.older[(position - start) as usize];
+                merge_tool(row, &event);
+                self.bytes -= *size;
+                *size = serde_json::to_vec(row).unwrap().len();
+                self.bytes += *size;
+                self.trim();
+                if self.tools.contains_key(id) {
+                    return;
+                }
+                // The updated row itself exceeded the scrollback budget.
+                // Keep the new observation even though its start was evicted.
+            }
+            self.tools.insert(id.to_owned(), self.first + n as u64);
+        }
+        if n == 128 {
             let evicted = self.tail.remove(0);
             let size = serde_json::to_vec(&evicted).unwrap().len();
             self.older.push_back((evicted, size));
             self.bytes += size;
             self.first += 1;
-            while self.bytes > 4 * 1024 * 1024 || self.older.len() > 1024 {
-                self.bytes -= self.older.pop_front().unwrap().1;
-            }
+            self.trim();
         }
-        push(&mut self.tail, event);
+        self.tail.push(event);
     }
     pub(crate) fn view(
         &self,
