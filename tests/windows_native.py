@@ -85,7 +85,7 @@ trust_level = "trusted"
                                                    stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
         _,err=await asyncio.wait_for(other.communicate(),10)
         assert other.returncode and b"another bridge" in err,err
-        first=await b.call("identity")
+        host_identity=await b.call("identity")
         log,=(await b.call("library"))["items"]
         assert log["title"]=="桌面记录" and Path(log["project"])==project
         assert "桌面记录" in str(await b.call("transcript",log["session"]))
@@ -131,11 +131,11 @@ trust_level = "trusted"
         assert (await b.call("list",**remote))[0]["session"]==session
         await b.call("library",error="DENIED",**remote)
         note=await b.call("upload",session,"输入.txt","RklMRV9TRU5USU5FTA==","--finish",**remote)
-        first=("send",session,"PCFIRST","--id","first","--attachment",note["token"])
-        outcome=await b.call(*first,**remote)
+        first_send=("send",session,"PCFIRST","--id","first","--attachment",note["token"])
+        outcome=await b.call(*first_send,**remote)
         assert outcome["state"] in {"accepted","submitted"},outcome
         assert outcome==await b.call("status","first",**remote)
-        assert outcome==await b.call(*first,**remote)
+        assert outcome==await b.call(*first_send,**remote)
         await b.until(session,lambda v:"MOCKREPLY1" in str(v) and not v["active_turn"])
         assert model.inputs==[["PCFIRST"]]
         view=await b.call("history",session,**remote)
@@ -162,7 +162,7 @@ trust_level = "trusted"
     async with Bridge(env,project,state,("--network","direct")) as b:
         native=await inspect(b)
         assert native["selected"]=="native" and "npm" in native["sources"],native
-        assert await b.call("identity")==first
+        assert await b.call("identity")==host_identity
         assert (await b.call("library"))["items"][0]["pinned"]
         reopened=await b.call("create","--resume",saved["session"],"--id","resume")
         assert reopened["thread_ref"]==saved["thread_ref"] and len(model.inputs)==1
