@@ -1601,6 +1601,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator(f'#roster [data-session="{idle["session"]}"]').click()
         await pc.locator("#text").fill("等本轮结束后再发")
         await expect(pc.locator("#send")).to_be_enabled()
+        await pc.locator(f'#roster [data-session="{idle["session"]}"]').focus()
         # A delayed sidebar page can finish after the next activity check.
         old_page,release_page=asyncio.Event(),asyncio.Event()
         async def late_page(route):
@@ -1633,6 +1634,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#hint")).to_have_text("执行中")
         await expect(pc.locator("#send")).to_be_disabled()
         await expect(pc.locator("#text")).to_have_value("等本轮结束后再发")
+        await expect(pc.locator(f'#roster [data-session="{origin["session"]}"]')).to_be_focused()
         await pc.locator("#sideOrder").select_option("recent")
         await expect(pc.locator("#recent .log")).to_have_count(19)
         pane=pc.locator("#sessionPane")

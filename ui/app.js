@@ -1951,7 +1951,7 @@ function historyPanel(search,filtersState){
       previous=label;
       if(r===binding){nodes.push(taskEntry(r));continue;}
       const open=button("","entry log",()=>archive(r)),body=el("div");
-      open.dataset.session=r.session;open.title=r.title+" · "+r.project;
+      open.dataset.session=r.session;open.dataset.thread=key;open.title=r.title+" · "+r.project;
       const folder=folderName(r.project);
       body.append(el("b",r.title),el("small",[folder,clockLabel(r.updated)].filter(Boolean).join(" · ")));
       open.append(badge(r.engine),body);
