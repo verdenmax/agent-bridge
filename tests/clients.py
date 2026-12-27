@@ -6,6 +6,8 @@ import os
 import socket
 import tempfile
 import runpy
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import aiohttp
@@ -42,6 +44,22 @@ class Phone:
         else:
             assert r["ok"], (op, r)
             return r["data"]
+
+
+def claim_on_mobile_stack(phone, token):
+    # Desktop worker stacks can hide native crashes on a phone. Exercise both
+    # the local action and the first network request on one limited stack.
+    previous=threading.stack_size(512 * 1024)
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            identity=pool.submit(phone.native,dict(action="identity")).result()
+            assert identity["ok"] and identity["data"]
+            claim=pool.submit(phone.native,dict(action="rpc",target=phone.target,
+                              body=dict(op="pair_claim",token=token))).result()
+            assert claim["ok"]
+            return identity["data"],claim["data"]
+    finally:
+        threading.stack_size(previous)
 
 
 def decode(q):
@@ -110,8 +128,9 @@ async def protocol(b, link):
         q=await local("pair_start",workspace=True)
         phone.target=decode(q)
         token=phone.target.pop("token")
-        claim=await phone.call("pair_claim",token=token)
+        peer,claim=claim_on_mobile_stack(phone,token)
         check=await local("pair_check",token=token)
+        assert peer==check["peer"]
         assert check["code"]==claim["code"]
         grant=dict(token=token,peer=check["peer"],write=False,interrupt=False,seconds=60)
         await local("pair_confirm",**grant,workspace=True,session="other",error="MISMATCH")

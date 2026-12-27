@@ -281,7 +281,7 @@ async fn call(key: SecretKey, raw: &[u8]) -> Result<Value> {
     ensure!(req["action"] == "rpc", "BAD_FRAME");
     // Include v3 admission and usage requests in the same cancellation scope
     // as the host dial. A late relay reply must not start a new host request.
-    routes::until_disconnect(rpc(key, &req)).await
+    routes::dispatch(key, req).await
 }
 
 async fn rpc(key: SecretKey, req: &Value) -> Result<Value> {

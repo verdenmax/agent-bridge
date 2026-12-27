@@ -148,6 +148,8 @@ if (row) {
 
 [手机视图](../../ui/phone.js) 读取共用 controls 状态。模型和推理强度按引擎目录联动，提交复用同一份表单。审批偏好先确认，再随下一条新消息提交。订阅现有终端的审批请求是独立开关。Approve for me 仍受沙箱与原引擎限制。手机不自行批准。
 
+手机原生入口只解析请求并分发。网络请求在现有 Rust 运行时上执行，避免直连与回退的异步状态占用原生调用线程的栈。分发前订阅断开信号，超时后取消对应任务，不把未完成的写操作留在后台。PAIR05 用同一条 512 KiB 的测试线程首次读取设备身份并发起真实配对。
+
 [Android WebView](https://developer.android.com/develop/ui/views/layout/webapps/handle-termination) 或 [iOS WebKit](https://developer.apple.com/documentation/webkit/wknavigationdelegate/webviewwebcontentprocessdidterminate(_:)) 报告页面进程终止时，外壳停止本页采集、朗读和回调，给出原生重开入口。用户确认后重建页面及请求所有者，保留已保存的设备，不回放写入。页面内未保存的草稿可能丢失。模拟器检查时，在隔离应用终止渲染进程，核对提示、手动重开和不重复发送。
 
 手机对话区以可见容器为准分配消息列表、输入框与动作栏的高度。键盘弹起后先收紧多行草稿和空回执占位，保留发送及语音入口。附件和审批卡片同时出现时，输入框聚焦后仅调整页脚内部的可见区域，手动滚动时不抢回位置。听写开始后以录音和停止任务控件为可见范围，长转写在预览内滚动。Android 11 及以上由原生内容容器应用系统栏、刘海和软键盘的合并边距，传给 WebView 的相应边距归零，旧系统保留 adjustResize。若系统只收缩可视区域，手机页面跟随 visualViewport 的实际高度和偏移。键盘关闭后恢复，避免扣两次高度。轮询时不能临时禁用仍可编辑的草稿，以免丢失输入焦点。参见 [Android WebView 窗口边距](https://developer.android.com/develop/ui/views/layout/webapps/understand-window-insets)。

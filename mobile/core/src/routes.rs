@@ -199,15 +199,20 @@ async fn evict(link: &Arc<Link>) {
     }
 }
 
-pub(super) async fn until_disconnect(
-    request: impl Future<Output = Result<Value>>,
-) -> Result<Value> {
+pub(super) async fn dispatch(key: SecretKey, request: Value) -> Result<Value> {
+    // Native callers can have a 512 KiB stack. Poll the network future on a
+    // Rust worker instead. Subscribe before scheduling, and abort the task
+    // on timeout rather than leaving a detached write behind.
     let mut reset = RESET.subscribe();
-    tokio::select! {
-        biased;
-        _ = reset.changed() => anyhow::bail!("OFFLINE"),
-        result = request => result,
-    }
+    let mut work = JoinSet::new();
+    work.spawn(async move {
+        tokio::select! {
+            biased;
+            _ = reset.changed() => anyhow::bail!("OFFLINE"),
+            result = Box::pin(super::rpc(key, &request)) => result,
+        }
+    });
+    work.join_next().await.context("OFFLINE")??
 }
 
 pub(super) async fn request(
