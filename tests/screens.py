@@ -973,9 +973,17 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#text")).to_have_value(command)
         await pc.locator("#text").press("Enter")
         await pc.locator("#taskProject").select_option("")
+        await pc.locator("#startTask").click()
+        await expect(pc.locator("#dialogError")).to_have_text("请选择项目目录")
         # A trailing space can distinguish two real project directories.
         path=str(b.project/"no-such-project ")
         await pc.locator("#projectPath").fill(path)
+        await expect(pc.locator("#dialogError")).to_be_empty()
+        await pc.locator("#prompt").fill("/review")
+        await pc.locator("#startTask").click()
+        await expect(pc.locator("#dialogError")).to_contain_text("会话中使用命令")
+        await pc.locator("#prompt").fill("写给新任务的内容")
+        await expect(pc.locator("#dialogError")).to_be_empty()
         await pc.locator("#startTask").click()
         await expect(pc.locator("#dialogError")).not_to_be_empty()
         # A rejection after closing must recover the *edited* prompt and its

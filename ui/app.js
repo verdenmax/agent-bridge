@@ -2033,6 +2033,20 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     h.onchange=()=>setModels();m.onchange=()=>{efforts(e,options[h.value],m.value);chosen();};e.onchange=chosen;
     section.append(title,field("引擎",h),field("模型与强度",trigger),m,e);trigger.parentElement.hidden=m.disabled;
     const report=el("div",null,"problem");
+    // Revalidate only feedback that originated in this form. Edits must
+    // not clear errors returned by the host or an interrupted request.
+    let validation="";
+    function validate(text,path){
+      if(/^\s*\/[a-z][a-z0-9_-]*(?:\s|$)/i.test(text))return "请在会话中使用命令。也可以清空内容，先创建空任务。";
+      if(!fitsMessage(text))return "任务内容超过 32 KiB，请分段发送。";
+      return path.trim()?"":"请选择项目目录";
+    }
+    form.oninput=()=>{
+      if(validation&&$("dialogError").textContent===validation){
+        validation=validate(taskText(prompt.value),project.value());
+        $("dialogError").textContent=validation;
+      }
+    };
     async function commit(){
       const generation=cycle,spec={harness:h.value,model:m.value,effort:e.value};
       if(settings){
@@ -2040,11 +2054,9 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
         if(generation===cycle&&open())dismiss();
         return;
       }
-      const text=taskText(prompt.value);
-      if(/^\s*\/[a-z][a-z0-9_-]*(?:\s|$)/i.test(text))throw Error("请在会话中使用命令。也可以清空内容，先创建空任务。");
-      if(!fitsMessage(text))throw Error("任务内容超过 32 KiB，请分段发送。");
-      const path=project.value();
-      if(!path.trim())throw Error("请选择项目目录");
+      const text=taskText(prompt.value),path=project.value();
+      validation=validate(text,path);
+      if(validation)throw Error(validation);
       // Keep the source draft until creation is confirmed, even if the form closes.
       const attempt={id:nonce(),op:"create",creation:{text,project:path,origin,spec}};
       if(recovery)releaseCreation(recovery);
