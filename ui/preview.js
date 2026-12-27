@@ -392,6 +392,40 @@ const filePreview=(()=>{
       copyButton.setAttribute("aria-label",label||"复制");
     }
     copy();tools.append(copyButton);
+    // Keep a paragraph near the top when rotation rewraps a long document.
+    function followParagraph(reader){
+      let width,anchor;
+      function remember(){
+        if(reader.clientWidth!==width)return;
+        anchor=null;
+        if(reader.scrollTop<=0)return;
+        if(reader.scrollHeight-reader.clientHeight-reader.scrollTop<=1){anchor={end:true};return;}
+        const box=reader.getBoundingClientRect(),x=box.left+box.width/2;
+        // Try the adjoining lines if the first point falls in a block margin.
+        for(const y of [36,12,60]){
+          const row=document.elementFromPoint(x,box.top+y)?.closest("p,h1,h2,h3,h4,h5,h6,pre,li,tr,blockquote");
+          if(!row||!reader.contains(row))continue;
+          const rect=row.getBoundingClientRect();
+          if(!rect.height)continue;
+          anchor={row,y,ratio:(box.top+y-rect.top)/rect.height};return;
+        }
+      }
+      const observer=new ResizeObserver(()=>{
+        if(!reader.clientWidth)return;
+        if(anchor&&reader.clientWidth!==width){
+          if(anchor.end)reader.scrollTop=reader.scrollHeight;
+          else{
+            const rect=anchor.row.getBoundingClientRect();
+            reader.scrollTop+=rect.top+rect.height*anchor.ratio-reader.getBoundingClientRect().top-anchor.y;
+          }
+        }
+        width=reader.clientWidth;
+        remember();
+      });
+      reader.addEventListener("scroll",remember,{passive:true,signal});
+      observer.observe(reader);
+      signal.addEventListener("abort",()=>observer.disconnect(),{once:true});
+    }
     if(mime==="application/pdf"){
       view.classList.add("pdfView");
       pdf(view,blob,signal,copy);
@@ -413,6 +447,7 @@ const filePreview=(()=>{
             try{
               formatted=md?await markdown(text,signal):tableView(text,/\.tsv$/i.test(name)?"\t":",");
               if(!live())return;
+              if(md)followParagraph(formatted);
               formatted.tabIndex=0;
               if(sheet)formatted.setAttribute("role","region");
               formatted.setAttribute("aria-label",sheet?"表格预览":"Markdown 预览");
