@@ -180,6 +180,7 @@ const filePreview=(()=>{
   async function pdf(view,blob,signal,copy){
     const frame=el("div",null,"pdfPage"),bar=el("div",null,"pdfBar");
     const note=el("div","正在打开 PDF…","previewNote");
+    frame.tabIndex=0;frame.setAttribute("role","region");frame.setAttribute("aria-label","PDF 页面");
     note.setAttribute("role","status");
     view.append(bar,frame);frame.append(note);
     let doc,thread,worker,loading,rendering,page,index=1,zoom=1,timeout,failed=false;
@@ -197,7 +198,7 @@ const filePreview=(()=>{
       failed=true;dispose();copy();bar.hidden=true;
       note.textContent=reason?.name==="PasswordException"?"此 PDF 需要密码，请下载后打开。":
         "无法预览此 PDF，请下载后用系统应用打开。";
-      frame.replaceChildren(note);
+      frame.removeAttribute("aria-busy");frame.replaceChildren(note);
     }
     function limit(){
       clearTimeout(timeout);
@@ -226,18 +227,63 @@ const filePreview=(()=>{
       };
       const prev=control("上一页","‹",()=>index--),next=control("下一页","›",()=>index++);
       const minus=control("缩小","−",()=>zoom-=.5),plus=control("放大","+",()=>zoom+=.5);
-      const count=el("span"),ratio=el("span");
+      const count=button("","pdfCount",editPage),ratio=el("span");
+      const controls=[prev,next,minus,plus,count];
+      const toolbar=[prev,count,next,el("i"),minus,ratio,plus];
       count.setAttribute("aria-live","polite");
-      bar.append(prev,count,next,el("i"),minus,ratio,plus);
+      if(doc.numPages>1)count.title="跳转页码";
+      bar.append(...toolbar);
+      function editPage(){
+        const editor=el("div",null,"pdfJump"),field=el("input");
+        field.inputMode="numeric";field.enterKeyHint="go";field.autocomplete="off";
+        field.setAttribute("aria-label","页码");field.value=index;
+        const target=()=>{
+          const value=field.value.normalize("NFKC").trim(),n=Number(value);
+          return /^\d+$/.test(value)&&n>=1&&n<=doc.numPages?n:0;
+        };
+        // Losing the software keyboard or tapping outside does not submit a page.
+        function finish(number){
+          if(!number||!live()||!editor.isConnected)return;
+          bar.replaceChildren(...toolbar);
+          count.focus({preventScroll:true});
+          if(number!==index){index=number;draw();}
+        }
+        const go=button("跳转","primary",()=>finish(target()));
+        const cancel=button("取消","",()=>finish(index));
+        field.oninput=()=>{
+          go.disabled=!target();
+          field.setAttribute("aria-invalid",go.disabled);
+        };
+        editor.onkeydown=e=>{
+          if(e.isComposing)return;
+          if(e.key==="Escape"){e.preventDefault();cancel.click();}
+          else if(e.key==="Enter"&&e.target===field){e.preventDefault();go.click();}
+        };
+        editor.append(field,el("span","/ "+doc.numPages),go,cancel);
+        bar.replaceChildren(editor);
+        field.focus({preventScroll:true});field.select();
+      }
+      frame.onkeydown=e=>{
+        if(e.altKey||e.metaKey||e.ctrlKey||e.shiftKey||e.isComposing)return;
+        if(e.key==="PageDown"&&frame.scrollTop+frame.clientHeight>=frame.scrollHeight-1){
+          e.preventDefault();next.click();
+        }else if(e.key==="PageUp"&&frame.scrollTop<=1){
+          e.preventDefault();prev.click();
+        }
+      };
+      let text;
       async function draw(){
         if(!live())return;
         limit();copy();
-        for(const b of [prev,next,minus,plus])b.disabled=true;
+        // Keep keyboard focus on the active control while the worker paints.
+        for(const b of controls)b.setAttribute("aria-disabled","true");
         count.textContent=index+" / "+doc.numPages;
+        count.setAttribute("aria-label",doc.numPages>1?"跳转页码，当前第 "+index+" 页，共 "+doc.numPages+" 页":"共 1 页");
         ratio.textContent=Math.round(zoom*100)+"%";
         frame.setAttribute("aria-busy","true");
         try{
-          if(page?.pageNumber!==index){
+          const same=page?.pageNumber===index;
+          if(!same){
             page?.cleanup();
             page=await doc.getPage(index);
           }
@@ -246,23 +292,37 @@ const filePreview=(()=>{
           const width=Math.max(240,frame.clientWidth)*zoom;
           const scale=Math.min(width*Math.min(3,Math.max(2,devicePixelRatio))/base.width,
             Math.sqrt(6000000/(base.width*base.height)),8192/Math.max(base.width,base.height));
-          const viewport=page.getViewport({scale});
           if(!(scale>0)||!Number.isFinite(scale))throw Error("BOX");
-          const canvas=el("canvas");
-          canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);
+          // Fit the whole page inside the integer pixel budget. At the limit,
+          // another zoom changes only the display size of the same bitmap.
+          const w=Math.max(1,Math.floor(base.width*scale)),h=Math.max(1,Math.floor(base.height*scale));
+          let canvas=same&&frame.querySelector("canvas");
+          if(!canvas||canvas.width!==w||canvas.height!==h){
+            const viewport=page.getViewport({scale:Math.min(w/base.width,h/base.height)});
+            canvas=el("canvas");canvas.width=w;canvas.height=h;
+            canvas.setAttribute("aria-label","PDF 第 "+index+" 页");
+            rendering=page.render({canvas,viewport,annotationMode:lib.AnnotationMode.DISABLE});
+            const [content]=await Promise.all([same?null:page.getTextContent().catch(()=>null),rendering.promise]);
+            if(!live())return;
+            rendering=null;
+            if(!same)text=content?.items.map(t=>(t.str||"")+(t.hasEOL?"\n":"")).join("").trim();
+            if(text)canvas.setAttribute("aria-description",text);
+          }
+          clearTimeout(timeout);
+          const x=(frame.scrollLeft+frame.clientWidth/2)/frame.scrollWidth;
+          const y=(frame.scrollTop+frame.clientHeight/2)/frame.scrollHeight;
           canvas.style.width=zoom*100+"%";
-          canvas.setAttribute("aria-label","PDF 第 "+index+" 页");
-          rendering=page.render({canvas,viewport,annotationMode:lib.AnnotationMode.DISABLE});
-          const [content]=await Promise.all([page.getTextContent().catch(()=>null),rendering.promise]);
-          if(!live())return;
-          rendering=null;clearTimeout(timeout);
-          const text=content?.items.map(t=>(t.str||"")+(t.hasEOL?"\n":"")).join("").trim();
-          frame.replaceChildren(canvas);frame.scrollTop=frame.scrollLeft=0;
+          if(canvas.parentNode!==frame)frame.replaceChildren(canvas);
+          frame.scrollLeft=same?x*frame.scrollWidth-frame.clientWidth/2:0;
+          frame.scrollTop=same?y*frame.scrollHeight-frame.clientHeight/2:0;
           frame.removeAttribute("aria-busy");
           if(text)copy("复制本页文字",()=>text);
           else copy("复制本页图片",()=>png(canvas),true);
-          prev.disabled=index<=1;next.disabled=index>=doc.numPages;
-          minus.disabled=zoom<=1;plus.disabled=zoom>=3;
+          const disabled=[index<=1,index>=doc.numPages,zoom<=1,zoom>=3,doc.numPages<=1];
+          for(const [i,b] of controls.entries()){
+            if(disabled[i]&&document.activeElement===b)frame.focus({preventScroll:true});
+            b.disabled=disabled[i];b.removeAttribute("aria-disabled");
+          }
         }catch(e){failure(e);}
       }
       await draw();

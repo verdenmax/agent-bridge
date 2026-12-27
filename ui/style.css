@@ -979,6 +979,15 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 .mobile .pdfBar .quiet{width:48px;height:48px}
 .pdfBar .quiet:disabled{opacity:.35}
 .pdfBar span{white-space:nowrap;text-align:center}
+.pdfBar :focus-visible,.pdfPage:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.pdfCount{font-size:inherit;padding:0 5px;min-width:44px;flex:none;background:var(--hot)}
+.pdfCount:disabled{background:none;opacity:1}
+.pdfJump{display:flex;align-items:center;gap:8px;min-width:0}
+.pdfJump input{width:6ch;min-width:0;flex:auto;text-align:center;font-size:16px;background:var(--bg);border:1px solid var(--stroke);border-radius:8px}
+.pdfJump input[aria-invalid=true]{border-color:#b0444a}
+.pdfJump button{padding:0 12px}
+.pdfCount,.pdfJump button,.pdfJump input{height:40px}
+.mobile :is(.pdfCount,.pdfJump button,.pdfJump input){height:48px}
 .pdfPage{background:var(--hot);border:1px solid var(--stroke);position:relative;flex:1 1 auto;min-height:0}
 .pdfPage[aria-busy] canvas{opacity:.45}
 .pdfPage canvas{display:block;background:white;height:auto;margin:0;image-rendering:auto}
@@ -998,4 +1007,9 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
   .pdfBar{gap:1px}.pdfBar i{margin:0 5px}
   .pdfBar .quiet{width:36px}
 }
-@media(max-width:320px){.pdfBar i{display:none}}
+@media(max-width:340px){
+  .pdfBar i{display:none}
+  .pdfCount{font-size:12px;padding:0 2px;word-spacing:-.15em}
+  .pdfJump{gap:4px}
+  .pdfJump button{padding-inline:9px}
+}

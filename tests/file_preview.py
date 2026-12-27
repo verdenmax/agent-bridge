@@ -93,6 +93,11 @@ async def preview_contract(pc,app,device,capture):
         await popup.get_by_role("button",name="下一页",exact=True).click()
         await expect(canvas).to_have_attribute("aria-label","PDF 第 2 页")
         await image("复制本页图片")
+        await popup.get_by_role("button",name="跳转页码").click()
+        await popup.get_by_role("textbox",name="页码").fill("1")
+        await popup.get_by_role("button",name="跳转",exact=True).click()
+        await expect(canvas).to_have_attribute("aria-label","PDF 第 1 页")
+        await expect(popup.locator(".pdfBar")).to_contain_text("150%")
         await close.click()
         if page is app:
             await expect(app.locator("#text")).to_have_value("草稿")
