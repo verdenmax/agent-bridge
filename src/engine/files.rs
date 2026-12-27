@@ -171,7 +171,8 @@ impl Uploads {
                 });
             }
             let text = prepared.message().unwrap().1;
-            let signature = signature(&ids, text);
+            let full = full_caption(&text_event("user", text));
+            let signature = signature(&ids, text, full.as_deref());
             Ok((prepared, Labels { signature, names }))
         })
         .await?
@@ -473,7 +474,18 @@ fn label_id(file: &Value) -> Option<String> {
         Some(id.to_owned())
     }
 }
-fn signature(ids: &[String], text: &str) -> String {
+// A single-session view exposes only the first 4096 characters. Match a
+// longer caption on its full normalized text without expanding that view.
+fn full_caption(event: &Value) -> Option<String> {
+    event["_text"]
+        .as_str()
+        .filter(|s| s.len() <= 32 * 1024 && !s.trim().is_empty())
+        .map(digest)
+}
+fn signature(ids: &[String], text: &str, full: Option<&str>) -> String {
+    if let Some(hash) = full {
+        return digest(serde_json::to_vec(&(ids, "full", hash)).unwrap());
+    }
     // Op::input omits a whitespace-only caption.
     let text = if text.trim().is_empty() { "" } else { text };
     digest(serde_json::to_vec(&(ids, clean(text))).unwrap())
@@ -495,11 +507,25 @@ pub fn message_keys(event: &Value) -> Option<Vec<MediaKey>> {
     let files = event["attachments"].as_array()?;
     let text = event["text"].as_str()?;
     let caption = event["_ambiguous"] == true;
+    let full = event["_caption_hash"].as_str();
+    // Managed sends already carry the exact labels; do not replace them
+    // with a guess based on a clipped caption.
+    if !caption && full.is_none() && (event["truncated"] == true || text.chars().count() > 4096) {
+        return None;
+    }
     let mut keys = vec![];
     let mut add = |ids: Vec<String>, legacy| {
         let key = |count, text: &str| MediaKey {
             count,
-            signature: signature(&ids[..count], text),
+            signature: signature(
+                &ids[..count],
+                text,
+                if legacy || text.is_empty() {
+                    None
+                } else {
+                    full
+                },
+            ),
             legacy,
         };
         keys.push(key(ids.len(), if caption { "" } else { text }));
@@ -511,8 +537,8 @@ pub fn message_keys(event: &Value) -> Option<Vec<MediaKey>> {
         files.iter().map(label_id).collect::<Option<Vec<_>>>()?,
         false,
     );
-    // Pre-upgrade records used only byte digests, even for text attachments.
-    if files.iter().any(|f| f["mime"] == "text/plain") {
+    // Pre-upgrade records used byte digests and the clipped caption.
+    if full.is_some() || files.iter().any(|f| f["mime"] == "text/plain") {
         add(
             files
                 .iter()
@@ -525,11 +551,9 @@ pub fn message_keys(event: &Value) -> Option<Vec<MediaKey>> {
 }
 
 pub fn label_message(event: &mut Value, matched: MediaMatch) {
-    let ambiguous = event
-        .as_object_mut()
-        .unwrap()
-        .remove("_ambiguous")
-        .is_some();
+    let fields = event.as_object_mut().unwrap();
+    fields.remove("_caption_hash");
+    let ambiguous = fields.remove("_ambiguous").is_some();
     let files = event["attachments"].as_array_mut().unwrap();
     // A legacy byte-only hit must not rename a different, explicitly named text block.
     let (count, names) = matched
@@ -628,6 +652,11 @@ pub(super) fn user_message(blocks: &[Value]) -> Value {
         if let Some(s) = caption {
             event = text_event("user", s);
             event["_ambiguous"] = json!(true);
+        }
+        if attachments.iter().all(|f| f["id"].is_string())
+            && let Some(hash) = full_caption(&event)
+        {
+            event["_caption_hash"] = json!(hash);
         }
         event["attachments"] = json!(attachments);
     }
