@@ -1880,8 +1880,8 @@ function readScope(){
   scopeRequest={client:agentClient,generation:cycle,promise};
   return promise;
 }
-async function queryScope(){
-  const id=cycle,request=++scopeRead;
+async function queryScope(request=++scopeRead){
+  const id=cycle;
   let data;
   try{data=await rpc("catalog",{scope_only:true});}
   catch(e){
@@ -1894,9 +1894,11 @@ async function queryScope(){
 // Updating a grant invalidates in-flight reads. A fresh request distinguishes
 // a changed scope from a revoked device without retrying the original action.
 async function recheckGrant(){
-  const id=cycle,client=agentClient;
-  try{await queryScope();}
+  const id=cycle,client=agentClient,request=++scopeRead;
+  try{await queryScope(request);}
   catch(e){
+    // Only a newer successful read can supersede this failed recheck.
+    if(request<appliedScope)return;
     if(id===cycle&&client===agentClient)await leaveForPairing(e.message==="DENIED"?"当前授权已失效，请重新配对。":
       "无法确认当前权限，请稍后从已配对的电脑重新连接。");
   }
