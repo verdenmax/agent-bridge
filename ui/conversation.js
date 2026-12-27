@@ -861,6 +861,7 @@ function syncReply(r){
   const card=[...$("decisions").children].find(node=>node.dataset.request===r.request);
   if(!card)return;
   const editable=["BAD_DECISION","BAD_INPUT"].includes(r.rejection);
+  card.toggleAttribute("data-correctable",editable);
   for(const field of card.querySelectorAll("button.choice,input,textarea,.row button"))field.disabled=!editable;
   showReceipt(card.querySelector(".replyStatus"),r);
 }
@@ -921,7 +922,12 @@ function decisions(items,followup,waiting,replies){
     const question=q.kind==="question";
     const alert=el("div","","problem replyStatus");
     const tooLong="每项回答最多 4 KiB，请精简后再提交。";
+    let submittedTap,correctedTap;
     const answers=question?questionFields(body,q.questions,()=>{
+      if(body.hasAttribute("data-correctable")){
+        body.removeAttribute("data-correctable");
+        correctedTap=submittedTap;alert.textContent="";
+      }
       if(alert.textContent===tooLong&&answers.every(a=>fitsBytes(a.value,4096)))alert.textContent="";
     }):[];
     if(question){
@@ -939,6 +945,7 @@ function decisions(items,followup,waiting,replies){
         alert.textContent=tooLong;return;
       }
       if(event.detail)lastDecisionTap={x:event.clientX,y:event.clientY,time:event.timeStamp};
+      submittedTap=decision==="answer"&&event.detail?lastDecisionTap:null;
       return resolveDecision(session,q,decision,values);
     };
     const bar=el("fieldset",null,"row");
@@ -949,13 +956,16 @@ function decisions(items,followup,waiting,replies){
     for(const action of ["cancel","deny","answer","approve"]){
       if(!available.includes(action))continue;
       const b=el("button",labels[action],action==="answer"||action==="approve"?"primary":"border danger");
+      // An edited, explicitly rejected answer may retry immediately. The
+      // exception belongs only to this card and this submission, never Skip.
+      const repeatedTap=e=>repeatDecision(e)&&!(action==="answer"&&correctedTap===lastDecisionTap);
       let repeated;
-      b.onpointerdown=e=>{repeated=repeatDecision(e);};
+      b.onpointerdown=e=>{repeated=repeatedTap(e);};
       b.onpointercancel=()=>{repeated=false;};
       b.onclick=e=>{
         // Count a long press from contact, even if released after the guard.
         if(e.detail){
-          const ignore=repeated||repeatDecision(e);
+          const ignore=repeated||repeatedTap(e);
           repeated=false;
           if(ignore)return;
         }

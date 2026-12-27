@@ -172,14 +172,21 @@ async def check_composer(page):
         const original=resolveDecision,acted=[];
         try{
           resolveDecision=(_,q)=>acted.push(q.request);
-          const tap=()=>box.querySelector(".decision:not(.replyCard) .primary").dispatchEvent(
-            new MouseEvent("click",{detail:1,clientX:80,clientY:140}));
+          const tap=(x=80)=>box.querySelector(".decision:not(.replyCard) .primary").dispatchEvent(
+            new MouseEvent("click",{detail:1,clientX:x,clientY:140}));
           tap();
           draw({...snapshot,pending:[{kind:"approval",request:"check-2",title:"Write file"}]});
           tap();
           if(acted.join()!=="check-1")throw Error("repeat activated a second approval");
           box.querySelector(".decision:not(.replyCard) .primary").click();
           if(acted.join()!=="check-1,check-2")throw Error("explicit activation blocked");
+          draw({...snapshot,pending:[{kind:"question",request:"fix",title:"Color",questions:[{question:"Color"}]}]});
+          tap(180);
+          syncReply({session:current.session,request:"fix",rejection:"BAD_DECISION",message:"请检查答案"});
+          const field=box.querySelector(".decision:not(.replyCard) textarea");
+          field.value="blue";field.dispatchEvent(new Event("input"));
+          tap(180);tap(180);
+          if(acted.join()!=="check-1,check-2,fix,fix")throw Error("answer correction not isolated");
         }finally{resolveDecision=original;}
         draw({...snapshot,events:[event,{kind:"text",role:"assistant",text:"more"}]});
         if(box.querySelector("textarea").value!=="Second")throw Error("lost draft");
