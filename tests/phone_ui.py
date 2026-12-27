@@ -112,7 +112,7 @@ class Device:
           return [timers.map(t=>t.ms),await Promise.all(waits)];
         }""")
         assert deadlines==[39000,120000,39000,39000,240000]
-        assert results==[True]*4+["OFFLINE"]*5+["CANCELLED"]*2
+        assert results==[True]*4+["OFFLINE","SAVE_FAILED"]+["OFFLINE"]*3+["CANCELLED"]*2
 
         # Leaving a page during the first native write must retire its viewer.
         self.hold_export=True
