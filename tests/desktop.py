@@ -24,6 +24,18 @@ async def workspace(b,root,session,other,peer,remote):
     await remote("create","--id","make",error="DENIED")
     await b.call("send",other,"ask","--id","ask")
     q=(await b.until(other,lambda s:s.get("pending")))["pending"][0]["request"]
+    # Both ACP processes use request 902. Stop one while the other remains actionable.
+    await b.call("send",session,"stop-ask","--id","stop-ask")
+    pending=await b.until(session,lambda s:s.get("pending"))
+    request=pending["pending"][0]["request"]
+    stop=("interrupt",session,pending["active_turn"],"--id","stop-pending")
+    sent=await remote(*stop)
+    assert sent["state"]=="submitted" and await remote(*stop)==sent
+    late=await b.call("resolve",session,request,"approve","--id","after-interrupt")
+    assert late["detail"]=="STALE_REQUEST"
+    finished=await b.until(session,lambda s:not s["active_turn"])
+    assert finished["stop_reason"]=="end_turn" and not finished.get("pending")
+    assert (await b.call("history",other))["pending"][0]["request"]==q
     await remote("alerts",error="DENIED")
     await remote("send",session,"invalid","--id","auto","--reviewer","auto_review",error="DENIED")
     await remote("files",error="DENIED")

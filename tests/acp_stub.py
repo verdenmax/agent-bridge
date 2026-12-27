@@ -101,9 +101,9 @@ for line in sys.stdin:
                 event("agent_message_chunk",content=dict(type="text",text=part))
             output(id=prompt,result=dict(stopReason="end_turn"))
             continue
-        if text in ("ask","changed-request"):
-            for path in ("README.md","README.md" if text=="ask" else "plan.md"):
-                output(id=902 if text=="ask" else 901,method="session/request_permission",params=dict(sessionId=sid,
+        if text in ("ask","stop-ask","changed-request"):
+            for path in ("README.md","plan.md" if text=="changed-request" else "README.md"):
+                output(id=901 if text=="changed-request" else 902,method="session/request_permission",params=dict(sessionId=sid,
                        toolCall=dict(title="Read project",rawInput={"path":path}),
                        options=[dict(kind="allow_always",optionId="never"),dict(kind="allow_once",optionId="once")]))
             if text=="changed-request":
@@ -121,6 +121,12 @@ for line in sys.stdin:
         for part in ("used ", model):
             event("agent_message_chunk",content=dict(type="text",text=part))
         output(id=key,result=dict(stopReason="end_turn"))
+    elif key in (902,903) and text=="stop-ask":
+        assert req["result"]==dict(outcome=dict(outcome="cancelled"))
+        withdrawing.remove(key)
+        if not withdrawing:
+            # The agent completed before it could honour cancellation.
+            output(id=prompt,result=dict(stopReason="end_turn"))
     elif key==902:
         assert req["result"]==dict(outcome=dict(outcome="selected",optionId="once"))
         event("agent_message_chunk",content=dict(type="text",text="allowed once"))
@@ -130,6 +136,11 @@ for line in sys.stdin:
         event("agent_message_chunk",content=dict(type="text",text="approval denied"))
         output(id=prompt,result=dict(stopReason="end_turn"))
     elif method=="session/cancel":
+        if text=="stop-ask":
+            withdrawing={902,903}
+            output(id=903,method="session/request_permission",params=dict(sessionId=sid,
+                   toolCall=dict(title="Late request"),options=[dict(kind="allow_once",optionId="once")]))
+            continue
         if text=="long-tools":
             event("tool_call_update",toolCallId="x",status="failed",rawOutput="stopped")
             event("tool_call",toolCallId="y",title="Reverse",status="in_progress")

@@ -37,9 +37,21 @@ function replaceTaskRows(list,nodes){
     next?.focus({preventScroll:true});
     next?.scrollIntoView({block:"nearest"});
   }else if(focused.dataset.session){
-    const next=nodes.find(n=>n.dataset.session===focused.dataset.session);
-    next?.focus({preventScroll:true});
-    if(next&&pane)pane.scrollTop+=next.getBoundingClientRect().top-top;
+    const thread=focused.dataset.thread;
+    function restore(rows){
+      const next=rows.find(n=>n.dataset.session===focused.dataset.session)||
+        thread&&rows.find(n=>n.dataset.thread===thread);
+      if(!next)return;
+      next.focus({preventScroll:true});
+      if(pane)pane.scrollTop+=next.getBoundingClientRect().top-top;
+      return true;
+    }
+    // A running thread can move between history and live tasks in one render.
+    // Wait for both lists without taking focus from a newly selected control.
+    if(!restore(nodes)&&thread&&pane)queueMicrotask(()=>{
+      if(document.activeElement===document.body&&pane.isConnected)
+        restore([...pane.querySelectorAll(".entry[data-session]")]);
+    });
   }
 }
 let childPoll=0,childPage;
@@ -214,7 +226,7 @@ function taskEntry(r){
   }
   taskActivity(b,r);
   b.title=[title,names[r.engine],connectionSource(r),r.project,clockLabel(taskTime(r),true)].filter(Boolean).join(" · ");
-  b.dataset.session=r.session;
+  b.dataset.session=r.session;b.dataset.thread=threadKey(r);
   if(b.classList.contains("selected"))b.setAttribute("aria-current","true");
   b.onclick=()=>{if(r.state==="history")return archive(r);if($("modal").open)dismiss();select(r);};
   return b;

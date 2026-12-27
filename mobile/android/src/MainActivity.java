@@ -42,7 +42,7 @@ public final class MainActivity extends Activity {
     // for an Android worker so they cannot start a fresh dial after disconnect.
     private volatile Object routeEpoch=new Object();
     private WebView web;
-    private final Updates updates=new Updates(this);
+    private final Updates updates=new Updates(this,localState);
     private final MessageActions messages=new MessageActions(this,media);
     void readEnded(String token,boolean failed){
         if(web!=null)web.evaluateJavascript("window.messageReadEnded("+JSONObject.quote(token)+","+failed+")",null);

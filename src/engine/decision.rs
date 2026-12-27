@@ -404,4 +404,18 @@ impl Channel {
         });
         self.hub.1.notify_waiters();
     }
+    // Resolve removes the card and enqueues its answer under this same lock.
+    // A concurrent local cancel must also withdraw answers not yet written.
+    pub(super) async fn withdraw_acp(&self, replies: &mut mpsc::Receiver<Reply>) -> Vec<Value> {
+        let mut list = self.hub.0.lock().await;
+        let mut ids: Vec<_> = list
+            .extract_if(.., |p| p.tx.same_channel(&self.tx))
+            .map(|mut p| p.frame["id"].take())
+            .collect();
+        while let Ok(mut reply) = replies.try_recv() {
+            ids.push(reply.body["id"].take());
+        }
+        self.hub.1.notify_waiters();
+        ids
+    }
 }

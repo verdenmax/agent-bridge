@@ -21,9 +21,10 @@ import org.json.JSONObject;
 @SuppressWarnings("deprecation")
 final class Updates {
     private final MainActivity host;
+    private final Executor local;
     private final ExecutorService worker=new ThreadPoolExecutor(1,1,0,TimeUnit.SECONDS,new ArrayBlockingQueue<Runnable>(2));
     private String checked,expected,verified;
-    Updates(MainActivity host){this.host=host;}
+    Updates(MainActivity host,Executor local){this.host=host;this.local=local;}
     void close(){worker.shutdownNow();}
     private static void fetch(String address,OutputStream out,int limit,int seconds)throws IOException{
         URL url=new URL(address);
@@ -71,7 +72,11 @@ final class Updates {
     }
     void handle(int id,JSONObject req){
         long queued=System.nanoTime();
-        try{worker.execute(()->{
+        // A release lookup or download must not block links and local version
+        // reads. Keep the entire update and install sequence on one worker.
+        String op=req.optString("action");
+        Executor queue=op.equals("appInfo")||op.equals("openLink")?local:worker;
+        try{queue.execute(()->{
             try{
                 // A tap must never open an installer/browser minutes after a slow download.
                 if(System.nanoTime()-queued>TimeUnit.SECONDS.toNanos(4)){

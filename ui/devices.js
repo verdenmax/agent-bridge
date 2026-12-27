@@ -85,8 +85,16 @@ const computers=(()=>{
     if(!raw)return;
     if(raw.to?.id)book={entries:[{target:route(raw)}],active:raw.to.id,preferred:raw.to.id};
     else book=raw;
-    if(!Array.isArray(book.entries)||!find(book.preferred))throw Error("BAD_TICKET");
+    if(!Array.isArray(book.entries)||!book.entries.length||
+      !book.entries.every(e=>typeof e?.target?.to?.id==="string"&&e.target.to.id))throw Error("BAD_TICKET");
     $("savedDevices").hidden=false;
+    if(!find(book.preferred)){
+      // The saved connections still belong to the user. Do not infer a new
+      // startup target from their ordering or the last active connection.
+      book.preferred=undefined;
+      $("welcomeError").textContent="找不到默认电脑。请从已配对的电脑中选择，或配对新电脑作为默认电脑。";
+      return;
+    }
     // An alert opens only its own active host, never a matching session on a different PC.
     if(book.active!==book.preferred){
       let notified;
@@ -113,7 +121,7 @@ const computers=(()=>{
     if(saving)throw Error("BUSY");
     const id=idOf(entry);
     if(id===target?.to.id&&!$("shell").hidden){dismiss();return;}
-    if(id!==book.active)await persist(book.entries,id,book.preferred);
+    if(id!==book.active||!book.preferred)await persist(book.entries,id,book.preferred||id);
     open();
   }
   // A native save may finish after the user has opened an unrelated dialog.
@@ -168,18 +176,18 @@ const computers=(()=>{
     parentPage(manage);
   }
   function manage(){
-    const list=el("div",null,"deviceList");
+    const list=el("div",null,"deviceList"),chooseDefault=!book.preferred;
     for(const entry of book.entries){
       const id=idOf(entry),here=!$("shell").hidden&&id===book.active;
       const row=el("div",null,"deviceRow"),copy=el("span");
       const action=button("","quiet deviceSelect",()=>choose(entry));
       const detail=[here?"当前电脑":"",id===book.preferred?"默认电脑":""].filter(Boolean);
-      copy.append(el("b",name(entry)),el("small",detail.join(" · ")||"切换到此电脑"));
+      copy.append(el("b",name(entry)),el("small",chooseDefault?"设为默认并连接":detail.join(" · ")||"切换到此电脑"));
       action.append(icon(here?"check":"devices"),copy);
       action.setAttribute("aria-current",String(here));
       const more=button("","quiet deviceEdit",()=>edit(entry));
       more.setAttribute("aria-label","管理 "+name(entry));more.append(icon("more"));
-      row.append(action,more);list.append(row);
+      row.append(action);if(!chooseDefault)row.append(more);list.append(row);
     }
     const add=button("添加电脑","quiet addComputer",()=>{
       if(saving)throw Error("BUSY");
@@ -187,7 +195,8 @@ const computers=(()=>{
       leave();return leaveForPairing();
     });
     add.prepend(icon("plus"));
-    modal("我的电脑",list,add,el("p","启动时自动连接默认电脑。点右侧菜单可更改默认电脑或名称。"));
+    modal(chooseDefault?"选择默认电脑":"我的电脑",list,add,el("p",chooseDefault?
+      "选择或添加的电脑将在启动时自动连接。":"启动时自动连接默认电脑。点右侧菜单可更改默认电脑或名称。"));
     if(!$("shell").hidden)parentPage(phone.settings);
   }
   function shortcut(){

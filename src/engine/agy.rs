@@ -26,6 +26,9 @@ async fn put(w: &mut ChildStdin, v: Value) -> Result<()> {
     w.flush().await?;
     Ok(())
 }
+fn cancelled(id: &Value) -> Value {
+    json!({"id":id,"jsonrpc":"2.0","result":{"outcome":{"outcome":"cancelled"}}})
+}
 impl Pipe {
     async fn read(&mut self) -> Result<Value> {
         read_frame(&mut self.out, &mut self.frame, 8 << 20)
@@ -121,7 +124,7 @@ impl Pipe {
     async fn reject(&mut self, v: &Value) -> Result<()> {
         if let Some(id) = v.get("id") {
             let reply = if v["method"] == "session/request_permission" {
-                json!({"id":id,"jsonrpc":"2.0","result":{"outcome":{"outcome":"cancelled"}}})
+                cancelled(id)
             } else {
                 json!({"id":id,"jsonrpc":"2.0","error":{"code":-32601,"message":"Unsupported"}})
             };
@@ -143,6 +146,7 @@ pub async fn probe(cfg: &Config) -> Result<Value> {
 struct View {
     events: Timeline,
     active: Option<String>,
+    cancelling: bool,
     models: Vec<String>,
     current: Option<String>,
     partial: bool,
@@ -342,7 +346,9 @@ impl Managed {
         let state = if v.dead {
             "offline"
         } else if v.active.is_some() {
-            ops.extend(["cancel", "interrupt"]);
+            if !v.cancelling {
+                ops.extend(["cancel", "interrupt"]);
+            }
             "active"
         } else {
             ops.push("send");
@@ -462,18 +468,24 @@ async fn drive(
                             Op::Interrupt{turn,..}=>Some(turn),
                             _=>None,
                         };
-                        if let Some(turn)=expected {
-                            if view.lock().await.active.as_ref()!=Some(turn){
-                                let _=reply.send(Err(anyhow::anyhow!("STALE_TURN")));continue
-                            }
-                        } else if prompt.is_none(){
-                            let _=reply.send(Err(anyhow::anyhow!("NOT_ACTIVE")));continue
+                        let mut state=view.lock().await;
+                        if state.cancelling || prompt.is_none() || expected.is_some_and(|turn| state.active.as_ref()!=Some(turn)) {
+                            let reason=if expected.is_some() {"STALE_TURN"} else {"NOT_ACTIVE"};
+                            let _=reply.send(Err(anyhow::anyhow!(reason)));continue
                         }
+                        state.cancelling=true;
+                        drop(state);
+                        let pending=requests.withdraw_acp(&mut replies).await;
                         put(&mut p.input,json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":id}})).await?;
+                        // The stop was written. A slow reader of the permission
+                        // replies must not turn that receipt into a timeout.
                         let _=reply.send(Ok(match expected {
                             Some(turn)=>json!({"state":"submitted","detail":turn}),
                             None=>json!({"cancel_requested":true}),
                         }));
+                        for request in pending {
+                            put(&mut p.input,cancelled(&request)).await?;
+                        }
                     }
                     _=>{let _=reply.send(Err(anyhow::anyhow!("NOT_ACTIVE")));}
                 }
@@ -484,7 +496,8 @@ async fn drive(
                     if v["method"]=="session/update" && v["params"]["sessionId"]==id {
                         view.lock().await.update(&v["params"]["update"]);
                     }
-                    if prompt.is_some() && v["method"]=="session/request_permission" && v["params"]["sessionId"]==id {
+                    if prompt.is_some() && v["method"]=="session/request_permission" && v["params"]["sessionId"]==id
+                        && !view.lock().await.cancelling {
                         if requests.offer(&v).await{continue}
                         view.lock().await.events.append(decision::unavailable());
                     }
@@ -493,6 +506,7 @@ async fn drive(
                     requests.clear(None).await;prompt=None;
                     let mut state=view.lock().await;
                     state.active=None;
+                    state.cancelling=false;
                     state.stop=Some(v["result"]["stopReason"].as_str().unwrap_or("error").into());
                 }
             }

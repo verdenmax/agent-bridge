@@ -230,6 +230,17 @@ class Device:
         await page.locator("#switcher").wait_for()
         assert store["target"]["active"]==second
         self.unsupported.clear()
+        # A stale preference must neither choose a host nor hide valid entries.
+        # Explicitly choosing the last active computer repairs the default too.
+        store["target"]["preferred"]="removed"
+        await page.reload()
+        await page.locator("#savedDevices").click()
+        await expect(page.locator("#shell")).to_be_hidden()
+        await expect(page.locator(".deviceSelect")).to_have_count(2)
+        await expect(page.locator(".deviceSelect").last).to_contain_text("设为默认并连接")
+        await page.locator(".deviceSelect").last.click()
+        await page.locator("#switcher").wait_for()
+        assert store["target"]["active"]==store["target"]["preferred"]==second
 
     async def offline_switch(self, store):
         page=self.page
