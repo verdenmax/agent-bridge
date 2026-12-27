@@ -715,10 +715,12 @@ function showReceipt(out,r,onSettled){
   out.classList.toggle("receiptIssue",!!r?.message&&(r.failed||r.check));
   out.replaceChildren(r?.message||"");
   if(r?.creation&&r.failed&&!onSettled)recoverCreation(r,out);
-  if(r?.check)out.append(button("查询状态","quiet",async()=>{
+  if(!r?.check)return;
+  const query=button("查询状态","quiet",async()=>{
     if(r.checking)return;
     const generation=cycle;
     r.checking=true;
+    query.textContent="正在查询…";
     try{
       const result=await rpc("status",{id:r.id});
       if(generation!==cycle)return;
@@ -726,6 +728,7 @@ function showReceipt(out,r,onSettled){
       if(!r.check){
         unconfirmed.delete(r);
         if(r.accepted&&r.commandDraft)consumeCommandDraft(r.session,r.commandDraft);
+        if(r.control)onSettled?.(r);
         if(r.accepted&&r.resume&&result.detail)linkResume(r,result.detail);
         if(r.creation){
           if(r.accepted){
@@ -737,11 +740,12 @@ function showReceipt(out,r,onSettled){
       }
       if(r.outgoing)finishOutgoing(r,true);
     }catch(e){if(generation!==cycle)return;r.message=failure(e);}
-    finally{r.checking=false;}
+    finally{r.checking=false;query.textContent="查询状态";}
     if(out!==$("receipt")&&out.isConnected&&!out.classList.contains("replyStatus"))showReceipt(out,r,onSettled);
     if(r.request)syncReply(r);
     receipt();
-  }));
+  });
+  out.append(query);
 }
 // Keep the original command ID even when there is no live session yet.
 const dispatching=new Set();
@@ -2634,7 +2638,8 @@ function commandMenu(chosen,arg="",draft=""){
     input.setAttribute("aria-label","会话名称");
     const confirm=button(prior?"仍要再次执行":"确认",prior?"border danger wide":"primary wide",async()=>{
       if(current?.session!==session)throw Error("STALE_BINDING");
-      if(prior?.checking)throw Error("正在核对上次操作，请稍候。");
+      if(prior?.checking)return;
+      if(prior&&!prior.check)return resolved(prior);
       if(!sessionReady())throw Error(online?"会话正在同步，请稍后再试。":"OFFLINE");
       if(!has(chosen))throw Error(snapshot?.active_turn||["active","busy"].includes(current.state)?
         "当前任务正在执行，请等本轮结束后再试。":"当前会话的可用操作已变化，请重新打开会话菜单。");
@@ -2658,11 +2663,16 @@ function commandMenu(chosen,arg="",draft=""){
       dismiss();
       await refresh();
     });
+    function resolved(record){
+      if(!inDialog(confirm))return;
+      dismiss();
+      flash(record.message||(record.accepted?"上次操作已提交":"上次操作未完成"));
+    }
     const body=[el("p",hint)];
     if(prior){
       const report=el("div");
       body.push(el("p","上次操作可能已执行。请先查询状态，避免重复执行。","problem"),report);
-      showReceipt(report,prior);
+      showReceipt(report,prior,resolved);
     }
     sessionModal(name,...body,...(chosen==="rename"?[input,confirm]:[guardRepeat(confirm)]));
     if(chosen==="rename"){
