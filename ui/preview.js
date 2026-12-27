@@ -369,6 +369,7 @@ const filePreview=(()=>{
     window.addEventListener("pagehide",cancel,{signal});
     function reset(){
       cancel();attempt=null;clearTimeout(timer);toast?.remove();clearError?.();clearError=null;
+      copyButton.removeAttribute("aria-busy");
       copyButton.replaceChildren(icon("copy"));
     }
     const copyButton=button("","quiet",async()=>{
@@ -379,9 +380,17 @@ const filePreview=(()=>{
       const active=()=>live()&&attempt?.signal===attemptSignal;
       const valid=()=>active()&&!attemptSignal.aborted&&!document.hidden;
       const image=async()=>{
-        const data=await original();
-        if(!valid())throw Error("CANCELLED");
-        return data;
+        // toBlob cannot be stopped. Allow another copy before its callback arrives.
+        let stop;
+        const cancelled=new Promise((_,reject)=>{
+          stop=()=>reject(Error("CANCELLED"));
+          attemptSignal.addEventListener("abort",stop,{once:true});
+        });
+        try{
+          const data=await Promise.race([original(),cancelled]);
+          if(!valid())throw Error("CANCELLED");
+          return data;
+        }finally{attemptSignal.removeEventListener("abort",stop);}
       };
       copyButton.setAttribute("aria-busy","true");
       const progress=setTimeout(()=>{
@@ -413,8 +422,10 @@ const filePreview=(()=>{
             e.message==="IMAGE_SIZE"?"图片过大，请下载原件。":"复制失败，请检查剪贴板权限或保存原件。");
         }
       }finally{
-        clearTimeout(progress);attempt=null;
-        copyButton.removeAttribute("aria-busy");
+        clearTimeout(progress);
+        if(attempt?.signal===attemptSignal){
+          attempt=null;copyButton.removeAttribute("aria-busy");
+        }
       }
     },{keepFocus:true});
     function copy(label,get,image=false){
