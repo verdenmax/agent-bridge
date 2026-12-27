@@ -24,6 +24,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
 
@@ -63,16 +65,41 @@ public final class MainActivity extends Activity {
     private ValueCallback<android.net.Uri[]> picker;
     // Only the system picker supplies a destination. No broad storage permission.
     private static final int EXPORT=10;
-    private ByteArrayOutputStream exportBytes;
-    private String exportToken,exportName;
-    private int exportCall;
-    private void clearTransfer(){
-        exportBytes=null;exportToken=exportName=null;
+    private static final int PART=32768;
+    // Keep full decoded chunks, packing short writes into the same blocks.
+    // Growing a single buffer would briefly need 16 + 32 MiB for one file.
+    private static final class DocumentTransfer {
+        final String token,name;
+        final List<byte[]> blocks=new ArrayList<>();
+        int size;
+        DocumentTransfer(String token,String name){this.token=token;this.name=name;}
+        void append(byte[] bytes){
+            for(int i=0;i<bytes.length;){
+                int used=size%PART,n=Math.min(PART-used,bytes.length-i);
+                if(n==PART)blocks.add(bytes);
+                else{
+                    if(used==0)blocks.add(new byte[PART]);
+                    System.arraycopy(bytes,i,blocks.get(blocks.size()-1),used,n);
+                }
+                i+=n;size+=n;
+            }
+        }
+        void writeTo(OutputStream out)throws IOException{
+            if(out==null)throw new IOException();
+            int left=size;
+            for(byte[] block:blocks){
+                int n=Math.min(left,PART);
+                out.write(block,0,n);
+                left-=n;
+            }
+        }
     }
+    private DocumentTransfer transfer;
+    private int exportCall;
     private void cancelSave(String token){
         // Entering the system picker hands control to the user. A late close
         // from the viewer may only discard its own unfinished transfer.
-        if(exportCall==0&&(token==null||token.equals(exportToken)))clearTransfer();
+        if(exportCall==0&&transfer!=null&&(token==null||token.equals(transfer.token)))transfer=null;
     }
     private void finishExport(int call,boolean saved){
         withPage(()->{
@@ -91,20 +118,21 @@ public final class MainActivity extends Activity {
                     name.contains("/")||name.contains("\\")||name.indexOf(0)>=0||
                     name.getBytes(StandardCharsets.UTF_8).length>255)throw new IOException();
             byte[] bytes=android.util.Base64.decode(req.getString("data"),android.util.Base64.NO_WRAP);
+            boolean finish=req.getBoolean("finish");
+            if(bytes.length>PART)throw new IOException();
             if(offset==0){
-                if(token.equals(exportToken))throw new IOException();
-                exportToken=token;exportName=name;
-                exportBytes=new ByteArrayOutputStream();
+                if(transfer!=null&&token.equals(transfer.token))throw new IOException();
+                transfer=new DocumentTransfer(token,name);
             }
-            if(!token.equals(exportToken)||!name.equals(exportName)||exportBytes==null||offset!=exportBytes.size()||
-                    bytes.length>32768||offset+bytes.length>32*1024*1024)throw new IOException();
-            exportBytes.write(bytes);
-            if(!req.getBoolean("finish")){result(id,true,true);return;}
+            if(transfer==null||!token.equals(transfer.token)||!name.equals(transfer.name)||
+                    offset!=transfer.size||offset+bytes.length>32*1024*1024)throw new IOException();
+            transfer.append(bytes);
+            if(!finish){result(id,true,true);return;}
             exportCall=id;
             Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                     .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,name);
             startActivityForResult(intent,EXPORT);
-        }catch(Exception e){
+        }catch(Exception|OutOfMemoryError e){
             exportCall=0;cancelSave(token);result(id,false,"SAVE_FAILED");
         }
     }
@@ -140,26 +168,26 @@ public final class MainActivity extends Activity {
         super.onActivityResult(code,result,data);
         if(code==EXPORT){
             final int call=exportCall;
-            final ByteArrayOutputStream bytes=exportBytes;
-            if(call==0||bytes==null)return;
+            final DocumentTransfer document=transfer;
+            if(call==0||document==null)return;
             // Keep the save busy until the provider has closed the output.
             // A reopened viewer must not race a second write to the same URI.
-            clearTransfer();
+            transfer=null;
             final android.net.Uri uri=data==null?null:data.getData();
             if(result!=RESULT_OK||uri==null||!"content".equals(uri.getScheme())){
                 exportCall=0;result(call,false,"CANCELLED");return;
             }
             media.execute(()->{
                 try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
-                    bytes.writeTo(out);
-                }catch(Exception e){finishExport(call,false);return;}
+                    document.writeTo(out);
+                }catch(Exception|OutOfMemoryError e){finishExport(call,false);return;}
                 finishExport(call,true);
             });
             return;
         }
         if(code!=9||picker==null)return;
         ValueCallback<android.net.Uri[]> cb=picker;picker=null;
-        java.util.List<android.net.Uri> all=new java.util.ArrayList<>();
+        List<android.net.Uri> all=new ArrayList<>();
         if(result==RESULT_OK&&data!=null){
             android.content.ClipData items=data.getClipData();
             if(items!=null){
@@ -556,6 +584,7 @@ public final class MainActivity extends Activity {
     @Override protected void onDestroy(){
         speech.cancel();
         releaseCamera();
+        transfer=null;exportCall=0;
         if(picker!=null){picker.onReceiveValue(null);picker=null;}
         routeEpoch=null;updates.close();io.shutdown();media.shutdown();localState.shutdown();
         if(web!=null){web.removeJavascriptInterface("BridgeNative");web.destroy();web=null;}
