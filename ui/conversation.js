@@ -264,7 +264,7 @@ function header(){
 
 // A deliberately small block renderer. Tool and model content never become HTML.
 function inline(node,text){
-  for(const part of text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/g)){
+  for(const part of messageFiles.inlineParts(text)){
     if(part.length>1&&part.startsWith("`")&&part.endsWith("`"))node.append(el("code",part.slice(1,-1)));
     else if(part.length>3&&part.startsWith("**")&&part.endsWith("**"))node.append(el("strong",part.slice(2,-2)));
     else node.append(part);
