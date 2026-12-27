@@ -108,6 +108,17 @@
       !box.textContent.includes("拒绝"))throw Error("parallel decisions");
     const typing=box.querySelector("input");
     typing.focus();typing.setSelectionRange(1,1);
+    const sendReply=box.querySelector(".primary"),lastError=watchError;
+    try{
+      online=false;controls();
+      if(!sendReply.matches(":disabled")||$("live").textContent!=="离线")
+        throw Error("offline reply remained actionable");
+      online=true;watchError="read failed";controls();
+      if(!sendReply.matches(":disabled"))throw Error("failed watch permitted a reply");
+      watchError="";controls();
+      if(sendReply.matches(":disabled")||typing.value!=="A, B")
+        throw Error("reply did not recover");
+    }finally{online=true;watchError=lastError;controls();}
     decisions([question]);
     if(document.activeElement!==typing||typing.selectionStart!==1)throw Error("reply interrupted by another decision");
     decisions([{...question,request:"array",questions:[{...question.questions[0],array:true}]}]);

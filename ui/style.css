@@ -715,6 +715,7 @@ body:not(.mobile) #modal.quotaPage::backdrop{background:transparent;backdrop-fil
 .decision .choice{min-height:40px;white-space:normal;overflow-wrap:anywhere;text-align:left;max-width:100%;margin:3px 5px 3px 0}
 .decision .choice[aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--accent);color:var(--accent)}
 .decision .row{flex-wrap:wrap;justify-content:flex-end;gap:8px}
+.decision fieldset{border:0;min-width:0;margin:0;padding:0}
 .decision input{margin:6px 0;min-width:0}
 .decision p{white-space:pre-wrap;margin:8px 0}
 .decision pre,.decision input{color:var(--ink);background:var(--bg)}
