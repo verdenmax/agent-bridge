@@ -492,7 +492,7 @@ function controls(){
   // Never briefly disable a focused draft while reconciling a read-only turn.
   $("text").disabled=!ready||(history||issue?!!blockedIssue||lock:!sendable&&!draftOnly);
   if(history||issue){
-    status(!online?"离线":!snapshot?"检查中":"",issue?"off":"");
+    status(!online?"离线":watchError?"同步中":!snapshot?"检查中":"",!ready||issue?"off":"");
     $("text").placeholder=!snapshot?"正在检查原会话…":blockedIssue?"":lock?"正在连接原会话…":"继续对话…";
     const message=blockedIssue||attempts.get(current.session)?.problem;
     $("draftError").hidden=!snapshot||!message;$("draftError").textContent=message||"";
@@ -672,6 +672,10 @@ function record(r,res,queried=false){
   if(r.op==="create"&&res.state==="accepted")r.message="任务已连接，消息尚未发送。请在任务列表核对。";
 }
 let firstDraft="",watchError="";
+function failedWatch(err){
+  watchError=failure(err);
+  banner(watchError+"，正在重新读取会话…","watch");
+}
 function select(row,initialText=""){
   messageActions.stop();
   pickers.close();clearChildren();
@@ -773,7 +777,7 @@ async function watch(session,id,initialText=""){
       // A single engine read cannot describe the connection to the whole host.
       since=undefined;
       if(e.message==="NO_HISTORY"){watchError="";snapshot={events:[]};draw(snapshot);recovered("watch");}
-      else{watchError=failure(e);banner(watchError+"，正在重新读取会话…","watch");}
+      else failedWatch(e);
       controls();
       await delay(backoff);backoff=Math.min(8000,backoff*2);
     }
@@ -1972,7 +1976,7 @@ $("retryWriter").onclick=async()=>{
     const page=row.state==="history"?await rpc("transcript",{session:row.session}):null;
     if(id!==version)return;
     roster=list;online=true;rechecked=id;
-    if(page){snapshot=page;observeDesktop(row,page);historyOptions(row,page);draw(page);}
+    if(page){watchError="";snapshot=page;observeDesktop(row,page);historyOptions(row,page);draw(page);}
     else{
       const latest=list.find(r=>r.session===row.session);
       if(!latest){select(null);return;}
@@ -2035,27 +2039,32 @@ function observeDesktop(row,page){
 async function refreshDesktop(){
   const panel=drawer?.panel||sidebar;
   if(!catalog?.workspace||(!panel&&current?.state!=="history"&&!idleTask(current)))return;
-  const generation=cycle,id=version,row=current;
-  let page,ownsObservation=false;
+  const generation=cycle,id=version,row=current,client=agentClient;
+  const stale=()=>id!==version||generation!==cycle||client!==agentClient;
+  let page,observed;
   try{
     if(Date.now()>=nextActivity){
       nextActivity=Date.now()+16000;
       page=await rpc("library",{sort:"recent",offset:0});
-      if(generation!==cycle||!online||!page.desktop_active)return;
+      if(generation!==cycle||client!==agentClient||!online||!page.desktop_active)return;
       const tasks=trackDesktop(page);
       sidebar?.activity(page,tasks);drawer?.panel?.activity(page,tasks);
     }
     if(id!==version||row?.state!=="history"||!snapshot||snapshot.readFailed||observing===id||
       !(row.engine==="codex"||snapshot.desktop_running||page?.desktop_active?.includes(row.session)))return;
-    observing=id;ownsObservation=true;
-    const change=await rpc("watch",{session:row.session,since:snapshot.observation});
-    if(id!==version||generation!==cycle||!change.snapshot)return;
-    snapshot=change.snapshot;
+    observing=id;observed=snapshot;
+    const change=await rpc("watch",{session:row.session,since:watchError?undefined:observed.observation});
+    if(stale()||snapshot!==observed||!change.snapshot)return;
+    watchError="";recovered("watch");snapshot=change.snapshot;
     observeDesktop(row,snapshot);
     historyOptions(row,snapshot);draw(snapshot);controls();
   }catch(err){
-    if(id===version&&generation===cycle&&mobile&&err.message==="DENIED")await recheckGrant();
-  }finally{if(ownsObservation&&observing===id)observing=null;}
+    if(stale())return;
+    // A failed index refresh is unrelated to the selected log. A manual
+    // transcript recheck can also have replaced the observed page meanwhile.
+    if(observed&&snapshot===observed){failedWatch(err);controls();}
+    if(mobile&&err.message==="DENIED")await recheckGrant();
+  }finally{if(observed&&observing===id)observing=null;}
 }
 function library(){
   const panel=historyPanel();modal("会话",panel.root);return panel.load();

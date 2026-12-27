@@ -434,6 +434,24 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             for selector in ("#attach","#policy","#modelPicker","#send"):
                 await expect(pc.locator(selector)).to_be_in_viewport(ratio=1)
         await expect(pc.locator("#text")).to_have_value("继续原会话")
+        # A selected log has a separate watch from both the roster and the
+        # history index. Its own read must recover before resuming a draft.
+        async def interrupt_log(route):
+            if route.request.post_data_json["op"]=="watch":return await route.abort()
+            await route.continue_()
+        await pc.route("**/rpc",interrupt_log)
+        try:
+            await pc.wait_for_function("()=>observing!==version")
+            await pc.evaluate("refreshDesktop()")
+            await expect(pc.locator("#live")).to_have_text("同步中")
+            await expect(pc.locator("#send")).to_be_disabled()
+            await expect(pc.locator("#pair")).to_be_enabled()
+            await expect(pc.locator("#text")).to_have_value("继续原会话")
+        finally:
+            await pc.unroute("**/rpc",interrupt_log)
+        await pc.evaluate("refreshDesktop()")
+        await expect(pc.locator("#send")).to_be_enabled()
+        await expect(pc.locator("#text")).to_have_value("继续原会话")
         lockfile=b.project/".codex"/"thread-writer-locks"/(parent+".lock")
         lockfile.parent.mkdir(exist_ok=True)
         async def occupied(page,label):
