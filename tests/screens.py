@@ -839,6 +839,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#prompt")).to_have_value("写给新任务的内容")
         await pc.keyboard.press("Escape")
         await expect(pc.locator("#text")).to_have_value(command)
+        await pc.locator("#text").press("Enter")
+        await pc.locator("#taskProject").select_option("")
+        await pc.locator("#projectPath").fill(str(b.project/"no-such-project"))
+        await pc.locator("#startTask").click()
+        await expect(pc.locator("#dialogError")).not_to_be_empty()
+        await pc.keyboard.press("Escape")
+        await expect(pc.locator("#text")).to_have_value(command)
         await pc.locator("#text").fill("")
         key=(await b.call("list"))[0]["session"]
         await pc.evaluate("""()=>{
@@ -1881,15 +1888,20 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             if req["op"]=="send":dispatched.append(req["id"])
             await route.continue_()
         await pc.route("**/rpc",lose_create)
-        await pc.locator("#new").click()
-        await pc.locator("#prompt").fill("仅保留为新任务草稿")
+        source_command="/new 仅保留为新任务草稿"
+        await pc.locator("#text").fill(source_command)
+        await pc.locator("#text").press("Enter")
+        await expect(pc.locator("#prompt")).to_have_value("仅保留为新任务草稿")
         await pc.locator("#startTask").click()
         await expect(pc.locator("#dialogBody")).to_contain_text("查询状态")
         await pc.locator("#close").click()
-        await pc.locator("#taskCheck").click()
+        await expect(pc.locator("#text")).to_have_value(source_command)
+        # A repeated Enter opens the original receipt, never a second create.
+        await pc.locator("#text").press("Enter")
         await pc.locator("#dialogBody").get_by_text("查询状态").click()
         await expect(pc.locator("#dialogBody")).to_contain_text("消息尚未发送")
         await pc.locator("#close").click()
+        await expect(pc.locator("#text")).to_have_value("")
         (identifier,session),=created_ids
         await pc.locator(f'#roster [data-session="{session}"]').click()
         await expect(pc.locator("#text")).to_have_value("仅保留为新任务草稿")

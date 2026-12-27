@@ -610,12 +610,12 @@ function keepFirstDraft(session,text){
   else drafts.set(session,text);
 }
 function updateTaskChecks(){
-  $("taskCheck").hidden=![...unconfirmed].some(r=>r.creation);
+  $("taskCheck").hidden=![...unconfirmed].some(r=>r.creation&&r.check);
 }
 $("taskCheck").onclick=()=>{
   const entries=[];
   for(const r of unconfirmed){
-    if(!r.creation)continue;
+    if(!r.creation||!r.check)continue;
     const report=el("div",null,"problem");
     entries.push(el("b",r.creation.project),el("p",r.creation.text),report);
     showReceipt(report,r);
@@ -637,7 +637,10 @@ function showReceipt(out,r,onSettled){
         unconfirmed.delete(r);
         if(r.accepted&&r.commandDraft)consumeCommandDraft(r.session,r.commandDraft);
         if(r.creation){
-          if(r.accepted)keepFirstDraft(result.detail,r.creation.text);
+          if(r.accepted){
+            consumeNewCommand(r.creation.origin);
+            keepFirstDraft(result.detail,r.creation.text);
+          }
           updateTaskChecks();
         }
         onSettled?.(r);
@@ -1090,6 +1093,9 @@ function finishOutgoing(r,queried=false){
     syncOutgoing();
   }
 }
+function consumeNewCommand(origin){
+  if(origin)consumeCommandDraft(origin.session,origin.draft);
+}
 // Local commands never enter a turn, including steering and redirection.
 function localCommand(text){
   const match=text.trim().match(/^\/([a-z][a-z0-9_-]*)(?:\s+([\s\S]*))?$/i);
@@ -1101,8 +1107,14 @@ function localCommand(text){
     banner("这条命令不接受参数，请单独使用 /"+name+"。");
   }else if(name==="new"&&catalog?.workspace&&catalog.write){
     const session=current.session;
-    if(!arg)clear();
-    taskDialog(false,arg,()=>consumeCommandDraft(session,text));
+    const prior=arg&&[...unconfirmed].find(({creation})=>
+      creation?.origin?.session===session&&creation.origin.draft===text);
+    if(prior?.check)$("taskCheck").click();
+    else if(prior)flash("任务正在创建，请稍候。");
+    else{
+      if(!arg)clear();
+      taskDialog(false,arg,arg?{session,draft:text}:null);
+    }
   }else if(name==="history"&&catalog?.workspace){
     clear();library();
   }else if(name==="model"&&!$("modelPicker").hidden&&!$("modelPicker").disabled){
@@ -1671,7 +1683,7 @@ function projectField(data,preferred){
   const node=fixed?el("p",paths[0],"fixedProject"):field("项目",control);
   return {nodes:[node,other],value:()=>control.value||other.value.trim()};
 }
-async function taskDialog(settings=false,initialText="",onStart){
+async function taskDialog(settings=false,initialText="",origin=null){
   const projectHint=(drawer?.panel?.project()??railFilter.project)||current?.project;
   const top=el("p"),projectSlot=el("div"),settingsSlot=el("div"),prompt=el("textarea");
   const form=el("fieldset",null,"dialogFields");
@@ -1777,28 +1789,30 @@ async function taskDialog(settings=false,initialText="",onStart){
       if(/^\/[a-z][a-z0-9_-]*(?:\s|$)/i.test(text))throw Error("请在会话中使用命令。也可以清空内容，先创建空任务。");
       if(!fitsMessage(text))throw Error("任务内容超过 32 KiB，请分段发送。");
       if(!project.value())throw Error("请选择项目目录");
-      // Cancelling or failing validation still leaves the original /new draft.
-      onStart?.();
+      // Keep the source draft until creation is confirmed, even if the form closes.
+      const path=project.value(),attempt={creation:{text,project:path,origin}};
+      unconfirmed.add(attempt);
       const preview=text&&messageRow({role:"user",text},null,"正在创建任务…");
       if(preview)prompt.replaceWith(preview);
       let row;
       try{
-        const path=project.value();
         row=await command("create",{project:path,...spec},r=>{
           if(generation!==cycle)return;
-          r.creation={text,project:path};
-          unconfirmed.add(r);updateTaskChecks();
+          Object.assign(attempt,r);
+          updateTaskChecks();
           if(!open())return;
           go.hidden=true;
-          showReceipt(report,r,receipt=>{
+          showReceipt(report,attempt,receipt=>{
             if(open()&&receipt.failed){form.disabled=false;go.hidden=false;updateAction();}
           });
         });
       }finally{
+        if(!attempt.check)unconfirmed.delete(attempt);
         if(preview)preview.replaceWith(prompt);
       }
       if(!row||generation!==cycle)return;
       if(!row.session||!row.actions)throw Error(row.detail||row.state);
+      consumeNewCommand(origin);
       if(!open()){
         // Closing the editor stops the automatic first send, even if create succeeded.
         keepFirstDraft(row.session,text);
@@ -1826,7 +1840,7 @@ async function taskDialog(settings=false,initialText="",onStart){
       $("dialogError").textContent=failure(err);
       pending.replaceWith(button("重新读取任务选项","border wide",()=>{
         const draft=prompt.value;
-        taskDialog(settings,draft,onStart);
+        taskDialog(settings,draft,origin);
       }));
     }
   }
