@@ -1929,7 +1929,10 @@ function applyScope(data,full=false,request=++scopeRead){
   // an otherwise readable conversation. select() resets them on replacement.
   if(lostFiles)messageFiles.closeProject();
   if(replaced||lostWrite||lostFiles||lostDecide||lostSandbox){
-    if(replaced||!editorAllowed?.(data)){
+    // Navigation stays useful when a capability disappears. Its actions
+    // follow the grant; an actual change of workspace still clears the view.
+    const navigation=mobile&&$("modal").matches("[open]:is(.navDrawer,.settingsPage)");
+    if(replaced||!navigation&&!editorAllowed?.(data)){
       dismiss();$("dialogBody").replaceChildren();
     }
     if(replaced){
@@ -1950,7 +1953,8 @@ function applyScope(data,full=false,request=++scopeRead){
     }
   }
   $("create").hidden=!(data.workspace&&data.write);
-  if(previous&&(!previous.decide&&data.decide||!previous.write&&data.write)&&
+  drawer?.syncAccess?.();
+  if(previous&&(!!previous.decide!==!!data.decide||!!previous.write!==!!data.write)&&
      $("modal").open&&$("modal").classList.contains("settingsPage"))phone.settings(data);
   quota.sync();
   if(current?.state==="history"&&snapshot)historyOptions(current,snapshot);
@@ -2245,11 +2249,16 @@ async function workspaceMenu(focusSearch=false,range=null){
       return;
     }
     const tools=el("div",null,"drawerTools");
-    tools.append(panel.search);
-    if(data.write)tools.append(button("新建任务","primary",()=>taskDialog()));
+    const create=button("新建任务","primary",()=>taskDialog());
+    const files=button("浏览项目文件","border wide",()=>browse());
+    tools.append(panel.search,create);
     top.textContent=data.machine?"":data.project;top.hidden=!top.textContent;
-    panel.root.prepend(tools,top,count,list);
-    if(projectFiles()&&!current)top.after(button("浏览项目文件","border wide",()=>browse()));
+    panel.root.prepend(tools,top,files,count,list);
+    drawer.syncAccess=()=>{
+      create.hidden=!catalog?.write;
+      files.hidden=!!current||!projectFiles();
+    };
+    drawer.syncAccess();
     body.replaceChildren(panel.root);
     if(focusSearch)focusFilter(panel.search,range);
     await panel.load();

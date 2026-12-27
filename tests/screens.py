@@ -1147,6 +1147,17 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         for check in ["write","decide","canInterrupt","fileGrant"]:
             await expect(pc.locator("#"+check)).not_to_be_checked()
         await guest.call("list",error="DENIED")
+        # A definitive rejection ends confirmation. An expired ticket must
+        # not obscure the reason or leave the old confirmation actionable.
+        async def retired_project(route):
+            if route.request.post_data_json["op"]=="pair_confirm":
+                return await route.fulfill(json={"ok":False,"error":"PROJECT_UNAVAILABLE"})
+            await route.continue_()
+        await pc.route("**/rpc",retired_project)
+        await pc.get_by_text("确认连接",exact=True).click()
+        await expect(pc.locator("#dialogBody")).to_contain_text("原项目目录")
+        await expect(pc.get_by_text("重新生成",exact=True)).to_be_visible()
+        await pc.unroute("**/rpc",retired_project)
         await pc.locator("#close").click()
         await pc.locator("#pair").click()
         qr=await pc.locator("canvas").screenshot()
@@ -1889,6 +1900,15 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
           body.scrollTop=body.scrollHeight;
           return rect.left===0&&rect.width<innerWidth&&body.scrollTop>0&&
             top===settings.getBoundingClientRect().top&&settings.getBoundingClientRect().bottom<=innerHeight;
+        }""")
+        # Losing access to one action should not close the whole drawer.
+        assert await app.evaluate("""()=>{
+          const saved=catalog,create=document.querySelector(".drawerTools .primary");
+          try{
+            applyScope({...saved,write:false,files:false});
+            if(!create.hidden||!$("modal").open)return false;
+          }finally{applyScope(saved,true);}
+          return create.isConnected&&!create.hidden;
         }""")
         await capture(app,"phone-drawer-landscape")
         await app.mouse.click(620,140)

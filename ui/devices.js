@@ -357,6 +357,12 @@ const phoneAccess=(()=>{
     modal("请核对配对结果",el("p","手机 · "+peer.slice(0,8)+" 的授权可能已生效。请先在「已配对设备」核对权限，必要时撤销。"),
       button("查看设备","primary wide",devices));
   }
+  function pairingError(error,machine){
+    // Confirmation may consume the ticket even on refusal. Retire polling
+    // before presenting the cause, so EXPIRED cannot overwrite it.
+    dismiss();
+    modal("配对手机",el("p",failure(error),"problem"),button("重新生成","border wide",()=>start(machine)));
+  }
   function confirmDevice(q,peer,code){
     const workspace=check("workspace",q.machine),files=fileGrant(workspace);
     const write=check("write"),interrupt=check("canInterrupt"),decide=check("decide");
@@ -389,7 +395,7 @@ const phoneAccess=(()=>{
         grant=await rpc("pair_confirm",{machine,project,token:q.token,session:q.session,peer,workspace:workspace.checked,files:files.checked,decide:decide.checked,write:write.checked,interrupt:interrupt.checked,persistent:ttl.value==="persistent",seconds:ttl.value==="persistent"?3600:Number(ttl.value)});
       }catch(e){
         if(ticket!==q||!inDialog(form))return;
-        if(!pairInterrupted(e)&&e.message!=="CLAIMED")throw e;
+        if(!pairInterrupted(e)&&e.message!=="CLAIMED")return pairingError(e,q.machine);
         // Only read back this ticket. An existing grant for the same device
         // could predate this request and is not evidence of its success.
         const receipt=await rpc("pair_check",{token:q.token}).catch(()=>null);
@@ -397,7 +403,7 @@ const phoneAccess=(()=>{
         if(receipt?.approved&&receipt.peer===peer)grant=receipt;
         else if(receipt?.peer===peer&&receipt.code===code)
           throw Error("电脑仍在等待确认，请核对数字和权限后再次确认。");
-        else if(receipt?.withdrawn)throw Error("手机已取消此次配对。");
+        else if(receipt?.withdrawn)return pairingError(Error("手机已取消此次配对。"),q.machine);
         else return checkPairedDevice(peer);
       }finally{q.confirming=form.disabled=false;}
       if(ticket!==q||!inDialog(form))return;
@@ -473,8 +479,7 @@ const phoneAccess=(()=>{
       }
     }catch(e){
       if(q?ticket!==q:!inDialog(loading))return;
-      dismiss();
-      modal("配对手机",el("p",failure(e),"problem"),button("重新生成","border wide",()=>start(machine)));
+      pairingError(e,machine);
     }
   }
   return {start,devices,cancel};
