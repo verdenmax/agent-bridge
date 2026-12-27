@@ -44,6 +44,29 @@ async def pair(host, *, legacy=False):
     return phone
 
 
+async def cancel_handshake(phone):
+    # Accept TCP and hold the TLS handshake open. A normal transport timeout
+    # reports RELAY_OFFLINE, so cancellation can be checked without a tight clock.
+    incoming = asyncio.Queue()
+    listener = await asyncio.start_server(lambda r, w: incoming.put_nowait((r, w)), "127.0.0.1", 0)
+    async with listener:
+        service = dict(phone.target["service"], addr="127.0.0.1:" + str(listener.sockets[0].getsockname()[1]))
+        target = dict(phone.target, service=service)
+        for body in [dict(op="relay_usage"), dict(op="pair_claim", token="0"*32, entry="0"*64)]:
+            req = dict(action="rpc", target=target, body=body)
+            call = asyncio.create_task(asyncio.to_thread(phone.native, req))
+            reader, writer = await asyncio.wait_for(incoming.get(), 12)
+            try:
+                assert await asyncio.wait_for(reader.read(1), 12)
+                assert (await asyncio.to_thread(phone.native, dict(action="disconnect")))["ok"]
+                reply = await asyncio.wait_for(call, 12)
+                assert not reply["ok"] and reply["error"] == "OFFLINE", body["op"]
+            finally:
+                writer.close()
+                await writer.wait_closed()
+    assert await phone.call("list") == []
+
+
 async def screens(admin, guest):
     # Follow the actual operator -> desktop -> camera path. Only OS integration is substituted.
     async with async_playwright() as pw:
@@ -167,6 +190,7 @@ async def test(root):
         await action(a, "relay_manage", request=dict(op="overview"), error="DENIED")
         assert await existing.call("list") == []
         phone_a, phone_b = await pair(a), await pair(b)
+        await cancel_handshake(phone_b)
         rows = (await manage("overview"))["members"]
         assert len(rows) == 2 and all(m["count"] == 1 and m["used"] > 0 for m in rows)
         assert "token" not in str(rows) and "digest" not in str(rows)

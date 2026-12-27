@@ -58,6 +58,12 @@ for line in sys.stdin:
                                 availableModels=[dict(modelId=m) for m in ("a","b")])))
     elif method == "session/set_model":
         if mode=="lost-model": sys.exit(1)
+        if mode=="invalid-model-reply":
+            output(id=key,result=False)
+            continue
+        if mode=="refused-model":
+            output(id=key,error=dict(code=-32602,message="Model not available"))
+            continue
         assert p["sessionId"] == sid
         model=p["modelId"]
         output(id=key,result={})
@@ -87,13 +93,15 @@ for line in sys.stdin:
                    toolCall=dict(title="Read project",rawInput={"path":"README.md"}),
                    options=[dict(kind="allow_always",optionId="never"),dict(kind="allow_once",optionId="once")]))
             continue
-        if text == "permission":
-            output(id=901,method="session/request_permission",params=dict(sessionId=sid,options=[]))
+        if text in ("permission","ambiguous-permission"):
+            options=[] if text=="permission" else [
+                dict(kind="allow_always",optionId="same"),dict(kind="allow_once",optionId="same")]
+            output(id=901,method="session/request_permission",params=dict(sessionId=sid,options=options))
             continue
         output(method="session/update",params=dict(sessionId="foreign",update=dict(
             sessionUpdate="agent_message_chunk",content=dict(text="FOREIGN"))))
         event("tool_call",toolCallId="x",kind="read",rawInput={"secret":"PRIVATE"},status="in_progress")
-        event("tool_call_update",toolCallId="x",status="completed")
+        event("tool_call_update",toolCallId="x",status="failed" if text=="recover" else "completed")
         for part in ("used ", model):
             event("agent_message_chunk",content=dict(type="text",text=part))
         output(id=key,result=dict(stopReason="end_turn"))

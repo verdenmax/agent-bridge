@@ -279,6 +279,12 @@ async fn call(key: SecretKey, raw: &[u8]) -> Result<Value> {
         return Ok(json!({"ok":true,"data":true}));
     }
     ensure!(req["action"] == "rpc", "BAD_FRAME");
+    // Include v3 admission and usage requests in the same cancellation scope
+    // as the host dial. A late relay reply must not start a new host request.
+    routes::until_disconnect(rpc(key, &req)).await
+}
+
+async fn rpc(key: SecretKey, req: &Value) -> Result<Value> {
     let target = &req["target"];
     let (addr, server) = target_address(target)?;
     let mut clean = req["body"].clone();

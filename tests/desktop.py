@@ -375,12 +375,18 @@ async def main(root):
             assert (result["state"],result["detail"])==(state_name,reason),result
             assert result==await b.call("status","init-"+case)
         assert not await b.call("list") and not (root/"calls").exists()
-        start.write_text("lost-model")
-        unconfirmed=(await b.call("new"))["session"]
-        result=await b.call("send",unconfirmed,"no","--id","lost-model","--model","b")
-        assert (result["state"],result["detail"])==("rejected","AGY_MODEL_UNCONFIRMED"),result
-        assert result==await b.call("status","lost-model") and not (root/"calls").exists()
-        await b.call("close",unconfirmed)
+        for case,reason in [("lost-model","AGY_MODEL_UNCONFIRMED"),
+                            ("invalid-model-reply","AGY_MODEL_UNCONFIRMED"),
+                            ("refused-model","NATIVE_REJECTED")]:
+            start.write_text(case)
+            unconfirmed=(await b.call("new"))["session"]
+            op=("send",unconfirmed,"no","--id",case,"--model","b")
+            result=await b.call(*op)
+            assert (result["state"],result["detail"])==("rejected",reason),result
+            assert result==await b.call("status",case)==await b.call(*op) and not (root/"calls").exists()
+            v=await b.until(unconfirmed,lambda s:s["offline"]==(reason=="AGY_MODEL_UNCONFIRMED"))
+            assert v["current_model"]==(None if v["offline"] else "a") and not v["events"]
+            await b.call("close",unconfirmed)
         start.write_text("1.5.30")
         p=await b.call("probe")
         assert p["protocol"]==1 and p["resume"]
@@ -409,7 +415,15 @@ async def main(root):
         row=next(r for r in await b.call("list") if r["session"]==other)
         assert row["state"]=="idle" and "send" in row["actions"]
         await b.call("send",other,"recover","--id","next-turn")
-        await b.until(other,lambda s:s["stop_reason"]=="end_turn")
+        recovered=await b.until(other,lambda s:s["stop_reason"]=="end_turn")
+        # The ACP peer restarts its call numbering each turn.
+        calls=[e for e in recovered["events"] if e["kind"]=="tool"]
+        assert [e["status"] for e in calls]==["done","failed"],calls
+        assert calls[0]["id"]!=calls[1]["id"]
+        for call,status in zip(calls,("completed","failed")):
+            detail=await b.call("tool-detail",other,call["id"],"--raw")
+            first,last=json.loads(detail["text"])
+            assert first["toolCallId"]==last["toolCallId"]=="x" and last["status"]==status
         print("PASS REC01/antigravity")
         turn = (await b.call("history",session))["active_turn"]
         assert turn
@@ -418,7 +432,10 @@ async def main(root):
         await b.call("cancel",session)
         await b.until(session,lambda s:s["stop_reason"]=="cancelled")
         await b.call("send",session,"permission","--id","4")
-        await b.until(session,lambda s:"approval denied" in str(s))
+        await b.until(session,lambda s:not s["active_turn"] and "approval denied" in str(s))
+        assert (await b.call("send",session,"ambiguous-permission","--id","ambiguous-permission"))["state"]=="submitted"
+        v=await b.until(session,lambda s:s.get("pending") or not s["active_turn"])
+        assert not v.get("pending") and sum(e.get("text")=="approval denied" for e in v["events"])==2,v
         print("PASS AG02 AG03 AG04 AG05 AG06 SEND11 SEND12 TOOL01/antigravity")
         addr=await b.call("address")
         phone=root/"peer"

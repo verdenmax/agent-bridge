@@ -93,7 +93,8 @@ impl Pipe {
                 ensure!(v["id"] == id, "BAD_ACP");
             }
             if v["id"] == id {
-                if v.get("error").is_some() {
+                if !v["error"].is_null() {
+                    ensure!(v["error"].is_object() && v["result"].is_null(), "BAD_ACP");
                     let e = v["error"]["message"]
                         .as_str()
                         .unwrap_or_default()
@@ -107,7 +108,13 @@ impl Pipe {
                     }
                     bail!("NATIVE_REJECTED")
                 }
-                return v.get("result").cloned().context("BAD_ACP");
+                let result = v.get("result").context("BAD_ACP")?;
+                // Accept an empty acknowledgement, never a flag or diagnostic
+                // in place of the ACP response to a model change.
+                if method == "session/set_model" {
+                    ensure!(result.is_object() || result.is_null(), "BAD_ACP");
+                }
+                return Ok(result.clone());
             }
         }
     }
@@ -179,11 +186,13 @@ impl View {
                     _ => "unknown",
                 };
                 let name = v.get("title").unwrap_or(&v["kind"]);
-                let e = detail(
-                    tool(&v["toolCallId"], name, status),
-                    "input",
-                    &v["rawInput"],
-                );
+                // A peer can reuse its native call IDs on the next prompt.
+                // Keep the original ID in the raw record, scoped to this turn in the UI.
+                let id = v["toolCallId"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .map(|id| binding("tool", self.active.as_deref().unwrap_or_default(), id));
+                let e = detail(tool(&json!(id), name, status), "input", &v["rawInput"]);
                 let out = v.get("rawOutput").unwrap_or(&v["content"]);
                 self.events.append(native(detail(e, "output", out), v))
             }
@@ -423,6 +432,7 @@ async fn drive(
                                 }
                                 _ => {
                                     // The model may have changed, but session/prompt was never written.
+                                    view.lock().await.current=None;
                                     let _=reply.send(Err(anyhow::anyhow!("AGY_MODEL_UNCONFIRMED")));
                                     return Ok(())
                                 }

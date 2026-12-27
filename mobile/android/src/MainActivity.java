@@ -35,6 +35,9 @@ public final class MainActivity extends Activity {
     private static final String ORIGIN="https://bridge.invalid/";
     private final ExecutorService localState=Executors.newSingleThreadExecutor();
     private final ExecutorService io=Executors.newFixedThreadPool(5);
+    // Rust cancels calls already in transport. Also invalidate calls still waiting
+    // for an Android worker so they cannot start a fresh dial after disconnect.
+    private volatile Object routeEpoch=new Object();
     private WebView web;
     private final Updates updates=new Updates(this);
     private final MessageActions messages=new MessageActions(this,io);
@@ -256,7 +259,7 @@ public final class MainActivity extends Activity {
     // A terminated renderer cannot be reused. Retrying creates a fresh owner
     // so late transport replies cannot match request IDs in the new page.
     private void showRecovery(WebView lost){
-        web=null;
+        routeEpoch=null;web=null;
         picker=null;notificationRequest=0;
         exportCall=0;exportBytes=null;exportToken=null;
         if(scanRequest!=0)finishScan(false,"CANCELLED");
@@ -299,63 +302,69 @@ public final class MainActivity extends Activity {
             // Large single-message exports are rendered locally. The
             // existing bound still applies to every other type of request.
             if(raw.length()>642*1024)return;
-            // Keep start / stop / cancellation ordered even during long polls on the I/O pool.
-            ExecutorService pool=io;
+            final Object epoch=routeEpoch;
+            if(epoch==null)return;
+            final long queued=android.os.SystemClock.elapsedRealtime();
             try{
-                JSONObject local=new JSONObject(raw);
-                int call=local.getInt("id");
-                if(raw.length()>100000&&!("shareMessage".equals(local.optString("action"))&&
-                    "pdf".equals(local.optString("format")))){result(call,false,"BAD_INPUT");return;}
-                switch(local.optString("action")){
-                    case "savePart":withPage(()->savePart(call,local));return;
-                    case "load":case "save":case "forget":case "disconnect":pool=localState;break;
+                final JSONObject req=new JSONObject(raw);
+                final int id=req.getInt("id");
+                final String action=req.getString("action");
+                if(raw.length()>100000&&!("shareMessage".equals(action)&&
+                    "pdf".equals(req.optString("format")))){result(id,false,"BAD_INPUT");return;}
+                ExecutorService pool=io;
+                // Keep local actions responsive even when all network workers are busy.
+                switch(action){
+                    case "savePart":withPage(()->savePart(id,req));return;
+                    case "notifications":withPage(()->notifications(id,req));return;
+                    case "noticeTarget":withPage(()->{
+                        if(req.optBoolean("peek")){
+                            result(id,true,restored?req.optString("active"):noticePeer==null?JSONObject.NULL:noticePeer);
+                            restored=false;
+                            return;
+                        }
+                        boolean same=noticePeer!=null&&noticePeer.equals(req.optString("peer"));
+                        result(id,true,same&&notice!=null?notice:JSONObject.NULL);notice=noticePeer=null;
+                    });return;
+                    case "scan":withPage(()->scan(id));return;
+                    case "disconnect":routeEpoch=new Object();pool=localState;break;
+                    case "identity":case "load":case "save":case "forget":pool=localState;break;
                     case "appInfo":case "releases":case "checkAsset":case "downloadUpdate":
-                    case "installUpdate":case "openLink":updates.handle(call,local);return;
+                    case "installUpdate":case "openLink":updates.handle(id,req);return;
                     case "readMessage":case "stopReading":case "shareMessage":
-                        withPage(()->messages.perform(call,local));return;
+                        withPage(()->messages.perform(id,req));return;
                     case "microphoneSettings":case "recognitionSettings":
                     case "dictate":case "finishVoice":case "cancelVoice":
-                        withPage(()->speech.perform(call,local));return;
+                        withPage(()->speech.perform(id,req));return;
                 }
-            }catch(Exception e){return;}
-            pool.execute(()->{
-                int id=0;
-                try {
-                    JSONObject req=new JSONObject(raw);
-                    final int index=id=req.getInt("id");
-                    switch(req.getString("action")){
-                        case "notifications":withPage(()->notifications(index,req));break;
-                        case "noticeTarget":withPage(()->{
-                            if(req.optBoolean("peek")){
-                                result(index,true,restored?req.optString("active"):noticePeer==null?JSONObject.NULL:noticePeer);
-                                restored=false;
-                                return;
-                            }
-                            boolean same=noticePeer!=null&&noticePeer.equals(req.optString("peer"));
-                            result(index,true,same&&notice!=null?notice:JSONObject.NULL);notice=noticePeer=null;
-                        });break;
-                        case "scan":withPage(()->scan(index));break;
-                        case "load":
-                            result(id,true,host.isFile()?new JSONObject(new String(Files.readAllBytes(host.toPath()),StandardCharsets.UTF_8)):JSONObject.NULL);
-                            break;
-                        case "save":
-                            JSONObject dest=req.getJSONObject("target");
-                            if(req.optBoolean("routeOnly")){
-                                JSONObject old=new JSONObject(new String(Files.readAllBytes(host.toPath()),StandardCharsets.UTF_8));
-                                if(!activeHost(old).getJSONObject("to").getString("id").equals(activeHost(dest).getJSONObject("to").getString("id"))){
-                                    result(id,false,"STALE_BINDING");break;
+                pool.execute(()->{
+                    try {
+                        switch(action){
+                            case "load":
+                                result(id,true,host.isFile()?new JSONObject(new String(Files.readAllBytes(host.toPath()),StandardCharsets.UTF_8)):JSONObject.NULL);
+                                break;
+                            case "save":
+                                JSONObject dest=req.getJSONObject("target");
+                                if(req.optBoolean("routeOnly")){
+                                    JSONObject old=new JSONObject(new String(Files.readAllBytes(host.toPath()),StandardCharsets.UTF_8));
+                                    if(!activeHost(old).getJSONObject("to").getString("id").equals(activeHost(dest).getJSONObject("to").getString("id"))){
+                                        result(id,false,"STALE_BINDING");break;
+                                    }
+                                }else stopService(new Intent(MainActivity.this,ApprovalService.class));
+                                activeHost(dest).getJSONObject("to").getString("id");
+                                save(host,dest.toString().getBytes(StandardCharsets.UTF_8));
+                                result(id,true,true);break;
+                            case "forget":stopService(new Intent(MainActivity.this,ApprovalService.class));Files.deleteIfExists(host.toPath());result(id,true,true);break;
+                            default:
+                                // The JS caller waits 39s and Rust allows 35s per call.
+                                if("rpc".equals(action)&&(epoch!=routeEpoch||android.os.SystemClock.elapsedRealtime()-queued>=4000)){
+                                    result(id,false,"OFFLINE");break;
                                 }
-                            }else stopService(new Intent(MainActivity.this,ApprovalService.class));
-                            activeHost(dest).getJSONObject("to").getString("id");
-                            save(host,dest.toString().getBytes(StandardCharsets.UTF_8));
-                            result(id,true,true);break;
-                        case "forget":stopService(new Intent(MainActivity.this,ApprovalService.class));Files.deleteIfExists(host.toPath());result(id,true,true);break;
-                        default:
-                            byte[] data=transport(key,raw.getBytes(StandardCharsets.UTF_8));
-                            respond(id,new JSONObject(new String(data,StandardCharsets.UTF_8)));
-                    }
-                } catch(Exception e){result(id,false,"OFFLINE");}
-            });
+                                byte[] data=transport(key,raw.getBytes(StandardCharsets.UTF_8));
+                                respond(id,new JSONObject(new String(data,StandardCharsets.UTF_8)));
+                        }
+                    } catch(Exception e){result(id,false,"OFFLINE");}
+                });
+            }catch(org.json.JSONException|java.util.concurrent.RejectedExecutionException ignored){}
         }
     }
     private void scan(int id){
@@ -466,7 +475,7 @@ public final class MainActivity extends Activity {
         speech.cancel();
         releaseCamera();
         if(picker!=null){picker.onReceiveValue(null);picker=null;}
-        updates.close();io.shutdown();localState.shutdown();
+        routeEpoch=null;updates.close();io.shutdown();localState.shutdown();
         if(web!=null){web.removeJavascriptInterface("BridgeNative");web.destroy();web=null;}
         super.onDestroy();
     }

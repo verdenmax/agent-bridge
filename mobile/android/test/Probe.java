@@ -53,6 +53,22 @@ public final class Probe extends Instrumentation {
         runOnMainSync(()->root.dispatchApplyWindowInsets(root.getRootWindowInsets()));
         until("Math.abs(innerHeight-"+height+")<=1",12);
     }
+    // A loopback socket that never answers keeps one strict dial and its
+    // followers busy. More calls than workers also exercise the Java queue.
+    private void queuedCalls()throws Exception{
+        try(DatagramSocket sink=new DatagramSocket(0,InetAddress.getByName("127.0.0.1"))){
+            sink.setSoTimeout(12000);
+            js("native({action:'identity'}).then(id=>{"+
+                "const target={v:2,relay:false,to:{id,addrs:[]},rendezvous:'127.0.0.1:"+sink.getLocalPort()+"'};"+
+                "Promise.all(Array.from({length:11},(_,i)=>native({action:'rpc',target,body:"+
+                "i===10?{op:'send',id:'never',session:'test',text:'discard'}:{op:'list'}})"+
+                ".then(()=>false,e=>e.message==='OFFLINE'))).then(flags=>window.queueCancelled=flags.every(Boolean));});");
+            sink.receive(new DatagramPacket(new byte[64],64));
+            js("native({action:'notifications'}).then(()=>native({action:'disconnect'}))"+
+                ".then(()=>window.queueDisconnected=true);");
+            until("window.queueCancelled&&window.queueDisconnected",12);
+        }
+    }
     // Observe the OS boundary, never launch a recipient from an admission test.
     private void checkShares()throws Exception{
         ArrayBlockingQueue<Intent> captured=new ArrayBlockingQueue<>(1);
@@ -124,6 +140,7 @@ public final class Probe extends Instrumentation {
             String engine=request("engine",read);
             boolean cx=engine.equals("codex");
             if(cx){
+                queuedCalls();
                 checkShares();
                 // Empty emulator, no speech service required. Use the real microphone lifecycle,
                 // decoder and JNI. Never infer transcription accuracy from a silent emulator.
@@ -161,7 +178,9 @@ public final class Probe extends Instrumentation {
                 js("document.getElementById('disconnect').click()");
                 until("document.querySelector('dialog[open]')?.innerText.includes('开启后台审批提醒')",20);
                 js("Array.from(document.querySelectorAll('#modal button')).find(b=>b.innerText==='开启后台审批提醒').click()");
-                until("!document.querySelector('dialog[open]')",25);
+                until("document.querySelector('#modal[open]')?.innerText.includes('停止后台提醒')",25);
+                js("document.getElementById('close').click()");
+                until("!document.querySelector('dialog[open]')",5);
                 until("(native({action:'notifications'}).then(v=>window.listening=v),window.listening)",20);
                 until("!document.getElementById('policy').disabled && !document.getElementById('policy').hidden",15);
                 js("document.getElementById('policy').click();Array.from(document.querySelectorAll('#choicePanel button')).find(b=>b.innerText==='接收审批与提问').click();document.querySelector('dialog button.primary').click()");
