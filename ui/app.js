@@ -1069,7 +1069,9 @@ function localCommand(text){
   if(arg&&name!=="new"&&name!=="rename"){
     banner("这条命令不接受参数，请单独使用 /"+name+"。");
   }else if(name==="new"&&catalog?.workspace&&catalog.write){
-    clear();taskDialog(false,arg);
+    const session=current.session;
+    if(!arg)clear();
+    taskDialog(false,arg,()=>consumeCommandDraft(session,text));
   }else if(name==="history"&&catalog?.workspace){
     clear();library();
   }else if(name==="model"&&!$("modelPicker").hidden&&!$("modelPicker").disabled){
@@ -1638,7 +1640,7 @@ function projectField(data,preferred){
   const node=fixed?el("p",paths[0],"fixedProject"):field("项目",control);
   return {nodes:[node,other],value:()=>control.value||other.value.trim()};
 }
-async function taskDialog(settings=false,initialText=""){
+async function taskDialog(settings=false,initialText="",onStart){
   const projectHint=(drawer?.panel?.project()??railFilter.project)||current?.project;
   const top=el("p"),projectSlot=el("div"),settingsSlot=el("div"),prompt=el("textarea");
   const form=el("fieldset",null,"dialogFields");
@@ -1744,6 +1746,8 @@ async function taskDialog(settings=false,initialText=""){
       if(/^\/[a-z][a-z0-9_-]*(?:\s|$)/i.test(text))throw Error("请在会话中使用命令。也可以清空内容，先创建空任务。");
       if(!fitsMessage(text))throw Error("任务内容超过 32 KiB，请分段发送。");
       if(!project.value())throw Error("请选择项目目录");
+      // Cancelling or failing validation still leaves the original /new draft.
+      onStart?.();
       const preview=text&&messageRow({role:"user",text},null,"正在创建任务…");
       if(preview)prompt.replaceWith(preview);
       let row;
@@ -1791,7 +1795,7 @@ async function taskDialog(settings=false,initialText=""){
       $("dialogError").textContent=failure(err);
       pending.replaceWith(button("重新读取任务选项","border wide",()=>{
         const draft=prompt.value;
-        taskDialog(settings,draft);
+        taskDialog(settings,draft,onStart);
       }));
     }
   }
