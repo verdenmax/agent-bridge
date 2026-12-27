@@ -826,6 +826,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#text")).to_have_value(draft)
         await expect(recover).to_have_count(0)
         await pc.unroute("**/rpc",reject)
+        command="/new 写给新任务的内容"
+        await pc.locator("#text").fill(command)
+        await pc.locator("#text").press("Enter")
+        await expect(pc.locator("#prompt")).to_have_value("写给新任务的内容")
+        await pc.keyboard.press("Escape")
+        await expect(pc.locator("#text")).to_have_value(command)
         await pc.locator("#text").fill("")
         key=(await b.call("list"))[0]["session"]
         await pc.evaluate("""()=>{

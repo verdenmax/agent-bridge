@@ -912,6 +912,7 @@ impl Task {
                         }
                         if v["type"] == "result" {
                             s.usage = v["usage"].clone();
+                            let mut status = "completed";
                             // A successful interrupt ACK can race a normal
                             // completion. Require Claude's terminal result too.
                             if stopping {
@@ -920,14 +921,16 @@ impl Task {
                                 }
                                 match (v["subtype"].as_str(), v["is_error"].as_bool()) {
                                     (Some("error_during_execution"), Some(true)) if claude_ack => {
-                                        return Ok("interrupted");
+                                        status = "interrupted";
                                     }
                                     (Some("success"), Some(false)) | (_, Some(true)) => (),
                                     _ => return Ok("unknown"),
                                 }
                             }
-                            ensure!(v["is_error"] != true, "NATIVE_REJECTED");
-                            s.settings = settings.clone();
+                            if status == "completed" {
+                                ensure!(v["is_error"] != true, "NATIVE_REJECTED");
+                                s.settings = settings.clone();
+                            }
                             // The native turn is final even if the optional log
                             // lookup is still running. Refuse late interactions.
                             s.stop = None;
@@ -939,7 +942,7 @@ impl Task {
                             {
                                 self.state.lock().await.observed["effort"] = json!(effort);
                             }
-                            return Ok("completed");
+                            return Ok(status);
                         }
 
                         if v["type"] == "system" && v["subtype"] == "init" {
