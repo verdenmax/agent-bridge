@@ -610,21 +610,37 @@ function keepFirstDraft(session,text){
   else drafts.set(session,text);
 }
 function updateTaskChecks(){
-  $("taskCheck").hidden=![...unconfirmed].some(r=>r.creation&&r.check);
+  const records=[...unconfirmed].filter(r=>r.creation&&(r.check||r.failed));
+  $("taskCheck").hidden=!records.length;
+  $("taskCheck").textContent=records.some(r=>r.check)?"核对新任务":"新任务创建失败 · 查看草稿";
 }
-$("taskCheck").onclick=()=>{
+function releaseCreation(r){
+  unconfirmed.delete(r);updateTaskChecks();
+}
+function taskChecks(){
   const entries=[];
   for(const r of unconfirmed){
-    if(!r.creation||!r.check)continue;
+    if(!r.creation||!(r.check||r.failed))continue;
     const report=el("div",null,"problem");
-    entries.push(el("b",r.creation.project),el("p",r.creation.text),report);
+    const {project,text}=r.creation;
+    entries.push(el("b",project),el("p",text),report);
     showReceipt(report,r);
   }
-  modal("核对新任务",...entries);
-};
+  if(entries.length)modal("核对新任务",...entries);else dismiss();
+}
+$("taskCheck").onclick=taskChecks;
+function recoverCreation(r,out){
+  const {text,origin}=r.creation;
+  out.append(button("重新编辑","quiet",()=>taskDialog(false,text,origin,r)),
+    button("丢弃草稿","quiet danger",()=>{
+      modal("丢弃这份新任务草稿？",el("p",text),button("取消","quiet",taskChecks),
+        button("确认丢弃","border danger",()=>{releaseCreation(r);taskChecks();}));
+    }));
+}
 function showReceipt(out,r,onSettled){
   out.classList.toggle("receiptIssue",!!r?.message&&(r.failed||r.check));
   out.replaceChildren(r?.message||"");
+  if(r?.creation&&r.failed&&!onSettled)recoverCreation(r,out);
   if(r?.check)out.append(button("查询状态","quiet",async()=>{
     if(r.checking)return;
     const generation=cycle;
@@ -640,10 +656,9 @@ function showReceipt(out,r,onSettled){
           if(r.accepted){
             consumeNewCommand(r.creation.origin);
             keepFirstDraft(result.detail,r.creation.text);
-          }
+          }else if(r.failed&&!onSettled?.(r))unconfirmed.add(r);
           updateTaskChecks();
         }
-        onSettled?.(r);
       }
       if(r.outgoing)finishOutgoing(r,true);
     }catch(e){if(generation!==cycle)return;r.message=failure(e);}
@@ -655,8 +670,8 @@ function showReceipt(out,r,onSettled){
 }
 // Keep the original command ID even when there is no live session yet.
 const dispatching=new Set();
-async function command(op,args,uncertain){
-  const r={id:nonce(),op};
+async function command(op,args,uncertain,id=nonce()){
+  const r={id,op};
   dispatching.add(r.id);
   try{
     const result=await rpc(op,{...args,id:r.id});
@@ -1116,7 +1131,7 @@ function localCommand(text){
     arg=taskText(text);
     const prior=arg&&[...unconfirmed].find(({creation})=>
       creation?.origin?.session===session&&creation.origin.draft===text);
-    if(prior?.check)$("taskCheck").click();
+    if(prior?.check||prior?.failed)$("taskCheck").click();
     else if(prior)flash("任务正在创建，请稍候。");
     else{
       if(!arg)clear();
@@ -1690,8 +1705,8 @@ function projectField(data,preferred){
   const node=fixed?el("p",paths[0],"fixedProject"):field("项目",control);
   return {nodes:[node,other],value:()=>control.value||other.value.trim()};
 }
-async function taskDialog(settings=false,initialText="",origin=null){
-  const projectHint=(drawer?.panel?.project()??railFilter.project)||current?.project;
+async function taskDialog(settings=false,initialText="",origin=null,recovery=null){
+  const projectHint=recovery?.creation.project||(drawer?.panel?.project()??railFilter.project)||current?.project;
   const top=el("p"),projectSlot=el("div"),settingsSlot=el("div"),prompt=el("textarea");
   const form=el("fieldset",null,"dialogFields");
   prompt.value=initialText;
@@ -1719,7 +1734,7 @@ async function taskDialog(settings=false,initialText="",origin=null){
     if(!open())return;
     if(!data.workspace||!data.write)throw Error("DENIED");
     let options=data.harnesses,installed=data.installations;
-    const defaults=data.defaults,project=projectField(data,projectHint);
+    const defaults=recovery?.creation.spec||data.defaults,project=projectField(data,projectHint);
     const h=el("select"),m=el("select"),e=el("select"),section=el("details",null,"taskOptions"),title=el("summary");
     h.id="harness";m.id="taskModel";e.id="taskEffort";section.open=settings;
     for(const key of Object.keys(names))if(options[key])h.add(new Option(names[key],key));
@@ -1798,7 +1813,8 @@ async function taskDialog(settings=false,initialText="",origin=null){
       if(!fitsMessage(text))throw Error("任务内容超过 32 KiB，请分段发送。");
       if(!project.value())throw Error("请选择项目目录");
       // Keep the source draft until creation is confirmed, even if the form closes.
-      const path=project.value(),attempt={creation:{text,project:path,origin}};
+      const path=project.value(),attempt={id:nonce(),op:"create",creation:{text,project:path,origin,spec}};
+      if(recovery)releaseCreation(recovery);
       unconfirmed.add(attempt);
       const preview=text&&messageRow({role:"user",text},null,"正在创建任务…");
       if(preview)prompt.replaceWith(preview);
@@ -1810,16 +1826,23 @@ async function taskDialog(settings=false,initialText="",origin=null){
           updateTaskChecks();
           if(!open())return;
           go.hidden=true;
-          showReceipt(report,attempt,receipt=>{
-            if(open()&&receipt.failed){form.disabled=false;go.hidden=false;updateAction();}
+          showReceipt(report,attempt,()=>{
+            if(!open())return false;
+            form.disabled=false;go.hidden=false;updateAction();
+            return true;
           });
-        });
+        },attempt.id);
+        if(!row||generation!==cycle)return;
+        if(!row.session||!row.actions)throw Error(row.detail||row.state);
+      }catch(e){
+        if(generation!==cycle)return;
+        if(open())throw e;
+        attempt.failed=true;attempt.message=failure(e);
+        updateTaskChecks();return;
       }finally{
-        if(!attempt.check)unconfirmed.delete(attempt);
+        if(!attempt.check&&!attempt.failed)unconfirmed.delete(attempt);
         if(preview)preview.replaceWith(prompt);
       }
-      if(!row||generation!==cycle)return;
-      if(!row.session||!row.actions)throw Error(row.detail||row.state);
       consumeNewCommand(origin);
       if(!open()){
         // Closing the editor stops the automatic first send, even if create succeeded.
@@ -1848,7 +1871,7 @@ async function taskDialog(settings=false,initialText="",origin=null){
       $("dialogError").textContent=failure(err);
       pending.replaceWith(button("重新读取任务选项","border wide",()=>{
         const draft=prompt.value;
-        taskDialog(settings,draft,origin);
+        taskDialog(settings,draft,origin,recovery);
       }));
     }
   }

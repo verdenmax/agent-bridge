@@ -65,7 +65,15 @@ const computers=(()=>{
       return copies.get(r);
     }
     for(const [k,v] of previous.attempts)attempts.set(k,copy(v));
-    for(const r of previous.pending)if(r.check)unconfirmed.add(copy(r));
+    for(const r of previous.pending){
+      if(!r.check&&!r.creation)continue;
+      const saved=copy(r);
+      // A device switch can detach the editor before its first receipt.
+      if(saved.creation&&!saved.failed&&!saved.check){
+        saved.check=true;saved.message="请核对新任务的创建结果。";
+      }
+      unconfirmed.add(saved);
+    }
     updateTaskChecks();
   }
   function open(){

@@ -847,7 +847,33 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#projectPath").fill(str(b.project/"no-such-project"))
         await pc.locator("#startTask").click()
         await expect(pc.locator("#dialogError")).not_to_be_empty()
+        # A rejection after closing must recover the *edited* prompt and its
+        # task options independently of the original slash command.
+        full="补充的任务说明\n    check()"
+        await pc.locator("#prompt").fill(full)
+        await pc.locator(".taskOptions summary").click()
+        await pc.locator("#harness").select_option("antigravity")
+        release=asyncio.Event()
+        async def delay_creation(route):
+            if route.request.post_data_json["op"]=="create":await release.wait()
+            await route.continue_()
+        await pc.route("**/rpc",delay_creation)
+        try:
+            await pc.locator("#startTask").click()
+            await pc.keyboard.press("Escape")
+        finally:
+            release.set()
+        await pc.locator("#taskCheck").click()
+        await pc.get_by_role("button",name="重新编辑").click()
+        await expect(pc.locator("#prompt")).to_have_value(full)
+        await expect(pc.locator("#harness")).to_have_value("antigravity")
+        await expect(pc.locator("#taskProject")).to_have_value(str(b.project/"no-such-project"))
         await pc.keyboard.press("Escape")
+        await pc.locator("#taskCheck").click()
+        await pc.get_by_role("button",name="丢弃草稿").click()
+        await pc.get_by_role("button",name="确认丢弃").click()
+        await expect(pc.locator("#taskCheck")).to_be_hidden()
+        await pc.unroute("**/rpc",delay_creation)
         await expect(pc.locator("#text")).to_have_value(command)
         await pc.locator("#text").fill("")
         key=(await b.call("list"))[0]["session"]
