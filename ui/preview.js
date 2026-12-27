@@ -272,37 +272,64 @@ const filePreview=(()=>{
   function mount({view,blob,name,line,text,mime,source,picture,sendImage,live,report}){
     const controller=new AbortController(),signal=controller.signal;
     const tools=$("previewTools"),viewer=$("fileViewer");
-    let read,isImage,copying=false;
+    let read,isImage,attempt,toast,timer,clearError;
+    // The fallback selection must belong to one click. The toolbar itself
+    // survives closing and reopening the viewer on a different file.
+    const cancel=()=>attempt?.remove();
+    document.addEventListener("visibilitychange",()=>{if(document.hidden)cancel();},{signal});
+    window.addEventListener("pagehide",cancel,{signal});
+    function reset(){
+      cancel();clearTimeout(timer);toast?.remove();clearError?.();clearError=null;
+      copyButton.replaceChildren(icon("copy"));
+    }
     const copyButton=button("","quiet",async()=>{
-      if(!read||copying||!live())return;
-      copying=true;
-      const original=read;
+      if(!read||!live()||document.hidden)return;
+      reset();
+      const original=read,host=attempt=el("span");
+      host.style.display="contents";
+      tools.append(host);
+      const valid=()=>live()&&original===read&&host.isConnected&&!document.hidden;
+      const image=async()=>{
+        const data=await original();
+        if(!valid())throw Error("CANCELLED");
+        return data;
+      };
+      copyButton.setAttribute("aria-busy","true");
+      const progress=setTimeout(()=>{
+        if(valid())copyButton.replaceChildren(el("span","复制中","copyProgress"));
+      },450);
       try{
-        if(isImage){
-          if(mobile){
-            const image=await read();
-            if(!live()||original!==read)return;
-            await sendImage(image);
-          }else{
-            // WebKit requires starting write() in the original click, before conversion.
-            await navigator.clipboard.write([new ClipboardItem({"image/png":read()})]);
-          }
-        }else await copyText(read(),tools);
-        if(live()&&original===read){
-          copyButton.replaceChildren(icon("check"));
-          flash("已复制",viewer);
-          setTimeout(()=>{if(live())copyButton.replaceChildren(icon("copy"));},1400);
+        if(!isImage)await copyText(original(),host);
+        else if(mobile)await sendImage(await image(),valid);
+        else{
+          // WebKit requires starting write() in the original click, before conversion.
+          if(!navigator.clipboard?.write||!window.ClipboardItem)throw Error("COPY_FAILED");
+          const data=image();
+          data.catch(()=>{}); // A denied write may never consume the conversion promise.
+          await navigator.clipboard.write([new ClipboardItem({"image/png":data})]);
         }
+        if(!valid())throw Error("CANCELLED");
+        copyButton.replaceChildren(icon("check"));
+        toast=flash("已复制",viewer);
+        timer=setTimeout(()=>copyButton.replaceChildren(icon("copy")),1400);
       }catch(e){
-        if(live())report(e.message==="IMAGE_SIZE"?"图片过大，请下载原件。":"复制失败，请检查剪贴板权限或保存原件。");
-      }finally{copying=false;}
-    });
+        if(live()&&original===read){
+          copyButton.replaceChildren(icon("copy"));
+          clearError=report(!valid()||e.message==="CANCELLED"?"复制已取消。":
+            e.message==="BUSY"?"请等待上一次传输完成后再复制。":
+            e.message==="IMAGE_SIZE"?"图片过大，请下载原件。":"复制失败，请检查剪贴板权限或保存原件。");
+        }
+      }finally{
+        clearTimeout(progress);host.remove();attempt=null;
+        copyButton.removeAttribute("aria-busy");
+      }
+    },{keepFocus:true});
     function copy(label,get,image=false){
-      read=get;isImage=image;
+      reset();read=get;isImage=image;
+      if(!get&&document.activeElement===copyButton)$("fileClose").focus({preventScroll:true});
       copyButton.hidden=!get;
       copyButton.title=label||"";
       copyButton.setAttribute("aria-label",label||"复制");
-      copyButton.replaceChildren(icon("copy"));
     }
     copy();tools.append(copyButton);
     if(mime==="application/pdf"){
@@ -311,27 +338,40 @@ const filePreview=(()=>{
     }else if(text!==undefined){
       const md=/\.(md|mdown|markdown|mkd)$/i.test(name),sheet=/\.[ct]sv$/i.test(name);
       const raw=source();
+      if(text){
+        raw.tabIndex=0;raw.setAttribute("role","region");raw.setAttribute("aria-label","文件原文");
+      }
       if(text&&(md||sheet)){
-        const toggle=button("","quiet previewToggle",()=>switchMode(!rendered));
-        tools.prepend(toggle);
+        const toggle=button("","quiet previewToggle",()=>switchMode(!rendered),{keepFocus:true});
+        toggle.setAttribute("aria-controls","fileBody");tools.prepend(toggle);
+        // Detaching a scroller resets its offsets in both WebKit and Chromium.
+        const positions=new Map();
         let formatted,rendered=false;
         async function switchMode(preview){
           if(preview&&!formatted){
-            toggle.disabled=true;
+            toggle.setAttribute("aria-disabled","true");
             try{
               formatted=md?await markdown(text,signal):tableView(text,/\.tsv$/i.test(name)?"\t":",");
               if(!live())return;
+              formatted.tabIndex=0;
+              if(sheet)formatted.setAttribute("role","region");
+              formatted.setAttribute("aria-label",sheet?"表格预览":"Markdown 预览");
             }catch{
               if(!live())return;
+              if(document.activeElement===toggle)raw.focus({preventScroll:true});
               toggle.hidden=true;
               report("此文件无法排版，已显示原文。");preview=false;
-            }finally{toggle.disabled=false;}
+            }finally{toggle.removeAttribute("aria-disabled");}
           }
+          const previous=view.firstElementChild,next=preview?formatted:raw;
+          if(previous===next)return;
+          if(previous)positions.set(previous,{top:previous.scrollTop,left:previous.scrollLeft});
           rendered=preview;
-          view.replaceChildren(preview?formatted:raw);
+          view.replaceChildren(next);
           toggle.textContent=preview?"源码":"预览";
-          if(preview&&md)copy("复制正文",()=>formatted.innerText);
+          if(preview&&md&&formatted.textContent.trim())copy("复制正文",()=>formatted.innerText);
           else copy("复制原文",()=>text);
+          if(positions.has(next))next.scrollTo(positions.get(next));
         }
         switchMode(false);
         if(!line)switchMode(true);
@@ -340,13 +380,14 @@ const filePreview=(()=>{
         if(text)copy("复制全文",()=>text);
       }
     }else if(mime.startsWith("image/")){
-      const frame=picture();
+      const frame=picture(),img=frame.querySelector("img");
+      img.addEventListener("load",()=>{
+        if(live())copy("复制图片",()=>raster(img),true);
+      },{once:true});
       view.append(frame);
-      copy("复制图片",()=>raster(frame.querySelector("img")),true);
     }else view.append(el("p","此文件可下载后用系统应用打开。","unavailable"));
     return ()=>{
-      controller.abort();tools.replaceChildren();
-      viewer.querySelectorAll(".toast").forEach(tip=>tip.remove());
+      controller.abort();reset();tools.replaceChildren();
     };
   }
   return {mount};

@@ -943,7 +943,9 @@ body:not(.mobile) #modal:has(.messageEdit,.sharePreview){width:min(620px,96vw)}
 #previewTools:empty{display:none}
 #previewTools .quiet{min-width:40px;height:42px;color:var(--ink)}
 #previewTools .previewToggle{font-size:13px;background:var(--hot);border-radius:18px;padding:0 12px;height:34px}
-#previewTools [aria-disabled=true]{opacity:.5;cursor:progress}
+#previewTools [aria-disabled=true]{cursor:progress}
+#previewTools .quiet:not(.previewToggle){width:42px;padding-inline:2px}
+.copyProgress{font-size:12px}
 .mobile #previewTools .quiet{min-width:48px;height:48px}
 .mobile #previewTools .previewToggle{border-block:6px solid transparent;background-clip:padding-box}
 #fileViewer .toast{position:absolute;bottom:50%;transform:translate(-50%,50%)}
