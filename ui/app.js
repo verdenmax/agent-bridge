@@ -1760,10 +1760,20 @@ async function connect(raw){
     await leaveForPairing(failure(e)+verify);
   }
 }
+// A camera callback can reach the page after the native view has closed.
+// Opening any other welcome action supersedes the scan, even if that
+// action is dismissed before the result arrives.
+let scanning;
+for(const id of ["paste","savedDevices","welcomeSettings"]){
+  $(id).addEventListener("click",()=>{
+    if(scanning!==pairGeneration)return;
+    ++pairGeneration;scanning=null;$("scan").disabled=false;
+  });
+}
 $("scan").onclick=async()=>{
   const seq=++pairGeneration;
   $("welcomeError").textContent="";
-  $("scan").disabled=true;
+  scanning=seq;$("scan").disabled=true;
   try{
     const value=await native({action:"scan"});
     if(seq!==pairGeneration)return;
@@ -1771,7 +1781,10 @@ $("scan").onclick=async()=>{
     else await connect(value);
   }catch(e){
     if(seq===pairGeneration&&e.message!=="CANCELLED")$("welcomeError").textContent=failure(e);
-  }finally{if(seq===pairGeneration)$("scan").disabled=false;}
+  }finally{
+    if(scanning===seq)scanning=null;
+    if(seq===pairGeneration)$("scan").disabled=false;
+  }
 };
 async function withdrawPairing(missingCode=false){
   const request=pairingRequest,seq=++pairGeneration;
@@ -1793,8 +1806,6 @@ async function withdrawPairing(missingCode=false){
 }
 $("paste").onclick=()=>{
   if($("scan").hidden){withdrawPairing();return;}
-  ++pairGeneration; // A late camera result cannot submit over the manual editor.
-  $("scan").disabled=false;
   const area=el("textarea");area.placeholder="粘贴电脑端复制的配对信息";area.setAttribute("aria-label","配对信息");area.spellcheck=false;area.autocomplete="off";
   modal("手动配对",el("p","仅使用自己电脑生成的内容，配对信息两分钟内有效。"),area,button("连接","primary wide",()=>{const text=area.value.trim();dismiss();connect(text);}));
 };

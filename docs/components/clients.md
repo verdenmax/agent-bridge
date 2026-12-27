@@ -22,7 +22,7 @@
 
 手机相机只在使用扫码时打开。[Android 取景器](../../mobile/android/src/ScanPanel.java) 和 [iOS 取景器](../../mobile/ios/Scanner.swift) 在系统安全区居中等比裁切预览，短屏优先保留取景框、退出和手动配对。Android 按预览比例将方框换算为 NV21 解码区域，iOS 使用预览层转换识别区域并检查码的中心。两端只在本机解码，不上传图像。布局参考 [Android 相机预览](https://developer.android.com/media/camera/camera2/camera-preview)、[系统栏与边衬区](https://developer.android.com/develop/ui/views/layout/edge-to-edge) 和 [Apple 相机预览层](https://developer.apple.com/documentation/avfoundation/avcapturevideopreviewlayer)。
 
-扫描结果仍是字符串，选「粘贴配对信息」时原生端关闭相机并返回 `{manual:true}`，只打开空白编辑框，等用户粘贴并确认。取消不报错。迟到的扫码结果不能覆盖手动输入。
+扫描结果仍是字符串，选「粘贴配对信息」时原生端关闭相机并返回 `{manual:true}`，只打开空白编辑框，等用户粘贴并确认。取消不报错。打开手动输入、已配对电脑或应用更新后，迟到的扫码结果不能覆盖新页面或发起配对。
 
 [设备管理](../../ui/devices.js) 分两端。电脑的 phoneAccess 管理临时配对票据、授权范围、设备列表与撤销，设置、右上角和中继页共用入口。关闭配对窗口会取消未完成的申请。票据不进入手机通讯录。
 
