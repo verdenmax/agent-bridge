@@ -1253,11 +1253,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.emulate_media(color_scheme="light")
         # Windows and POSIX paths, encoded spaces, boundary checks and inert external URLs.
         assert await pc.evaluate(r"""()=>{
-          const node=document.createElement('div');
-          node.textContent=String.raw`[ok](C:\work\src\main.rs:8) [encoded](docs/a%20b.md#L4) [escape](%2e%2e/a.md) [other](C:/work2/src.rs) [bad](file://bad/demo)`;
-          node.append(" src/native.rs:25");
-          messageFiles.links(node,{project:'C:/work'});
-          return [...node.querySelectorAll('button')].map(b=>b.title).join('|');
+          const text=String.raw`[ok](C:\work\src\main.rs:8) [encoded](docs/a%20b.md#L4) [escape](%2e%2e/a.md) [other](C:/work2/src.rs) [bad](file://bad/demo)`;
+          const node=messageRow({role:"assistant",text:text+" src/native.rs:25"},
+            {engine:"codex",project:"C:/work"});
+          return [...node.querySelectorAll('.fileLink,.fileOpen')].map(b=>b.title).join('|');
         }""")=="src/main.rs · 第 8 行|docs/a b.md · 第 4 行|src/native.rs · 第 25 行"
         assert await pc.evaluate("""()=>{
           const node=messageFiles.tool({name:"fileChange",cwd:"/work/src",input:JSON.stringify({changes:[
