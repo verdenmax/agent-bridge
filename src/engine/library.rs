@@ -858,9 +858,15 @@ fn verify_project(entry: &Entry) -> Result<()> {
     );
     check_project(Path::new(&entry.project))
 }
+struct HistoryFile {
+    file: File,
+    len: u64,
+    inherited_scope: Option<String>,
+}
+
 // Build a logical byte stream from verified, same-project prefixes. Never resolve
 // client-supplied paths or follow a parent beyond Codex's frozen fork offset.
-fn history_files(e: &Entry, entries: &Entries) -> Result<Vec<(File, u64)>> {
+fn history_files(e: &Entry, entries: &Entries) -> Result<Vec<HistoryFile>> {
     let mut files = vec![];
     let mut seen = BTreeSet::new();
     let mut row = e;
@@ -884,7 +890,11 @@ fn history_files(e: &Entry, entries: &Entries) -> Result<Vec<(File, u64)>> {
             f.read_exact(&mut last)?;
             ensure!(last[0] == b'\n', "CORRUPT_HISTORY");
         }
-        files.push((f, end));
+        files.push(HistoryFile {
+            file: f,
+            len: end,
+            inherited_scope: boundary.map(|_| row.pin().scoped),
+        });
         let Some((parent, offset)) = &row.base else {
             break;
         };
@@ -917,7 +927,7 @@ fn claude_entry(path: PathBuf, sid: &str) -> Result<Entry> {
 pub(super) fn claude_tail(path: PathBuf, sid: &str, project: &Path) -> Result<Vec<u8>> {
     let entry = claude_entry(path, sid)?;
     ensure!(Path::new(&entry.project) == project, "STALE_BINDING");
-    let (mut file, len) = history_files(&entry, &Entries::new())?
+    let HistoryFile { mut file, len, .. } = history_files(&entry, &Entries::new())?
         .pop()
         .context("NO_HISTORY")?;
     let start = len.saturating_sub(512 * 1024 + 1);
@@ -1050,21 +1060,25 @@ impl ArchiveCalls {
 }
 
 fn read_window(
-    mut files: Vec<(File, u64)>,
+    mut files: Vec<HistoryFile>,
     engine: &str,
     native: &str,
     inherited: Option<u64>,
     before: Option<u64>,
 ) -> Result<Value> {
-    let size = files
-        .iter()
-        .try_fold(0u64, |size, (_, len)| size.checked_add(*len))
-        .context("BAD_CURSOR")?;
+    let mut size = 0u64;
+    let mut sources = vec![];
+    for segment in &mut files {
+        size = size.checked_add(segment.len).context("BAD_CURSOR")?;
+        if let Some(scope) = segment.inherited_scope.take() {
+            sources.push((size, scope));
+        }
+    }
     let end = before.unwrap_or(size);
     ensure!(end <= size && size < MEMORY_BASE, "BAD_CURSOR");
     let mut floor = 0;
     if let Some(n) = inherited {
-        let mut input = BufReader::new(files[0].0.by_ref().take(end));
+        let mut input = BufReader::new(files[0].file.by_ref().take(end));
         for _ in 0..n {
             let len = input.skip_until(b'\n')?;
             if len == 0 {
@@ -1081,7 +1095,7 @@ fn read_window(
     loop {
         let mut offset = 0;
         data.clear();
-        for (f, len) in &mut files {
+        for HistoryFile { file: f, len, .. } in &mut files {
             let from = start.saturating_sub(offset);
             let to = end.saturating_sub(offset).min(*len);
             if from < to {
@@ -1183,6 +1197,14 @@ fn read_window(
         }
         for (index, event) in rows.iter_mut().enumerate() {
             event["position"] = json!(format!("{next}-{index}"));
+            // An inherited line still belongs to the verified prefix that
+            // supplied its bytes. Never look up the child's own rows there.
+            if event["role"] == "user"
+                && event["attachments"].is_array()
+                && let Some((_, source)) = sources.iter().find(|(end, _)| next < *end)
+            {
+                event["_media_scope"] = json!(source);
+            }
         }
         count += added;
         if !rows.is_empty() {

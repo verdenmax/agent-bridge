@@ -185,15 +185,19 @@ impl Store {
     pub async fn media_names(
         &self,
         scopes: Vec<String>,
-        keys: Vec<Vec<crate::engine::files::MediaKey>>,
+        keys: Vec<crate::engine::files::MediaQuery>,
     ) -> Result<Vec<crate::engine::files::MediaMatch>> {
         self.db(move |db| {
             let mut q =
                 db.prepare("SELECT names FROM media_names WHERE scope=? AND signature=?")?;
             keys.into_iter()
-                .map(|candidates| {
-                    for key in candidates {
-                        for scope in &scopes {
+                .map(|query| {
+                    let scopes = query
+                        .source
+                        .as_ref()
+                        .map_or(scopes.as_slice(), std::slice::from_ref);
+                    for key in query.keys {
+                        for scope in scopes {
                             if let Some(names) = q
                                 .query_row(params![scope, key.signature], |r| r.get::<_, String>(0))
                                 .optional()?
