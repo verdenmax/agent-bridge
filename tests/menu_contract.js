@@ -29,6 +29,11 @@
       }
       pickers.close();
     }
+    trigger.click();
+    [...panel.querySelectorAll(".actionRow")].find(b=>b.textContent.includes("复制")).click();
+    if(panel.getAttribute("aria-label")!=="复制"||!window.bridgeBack()||!panel.open||
+      panel.getAttribute("aria-label")!=="会话操作"||!window.bridgeBack()||panel.open)
+      throw Error("back must leave one menu level at a time");
     // A moved thread has one visible entry. Its log is still an
     // independent read handle and may have a different title and pin.
     const savedRoster=roster;

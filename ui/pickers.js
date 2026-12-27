@@ -10,6 +10,9 @@ const pickers=(()=>{
     anchor=valid=back=point=null;
     panel().close();panel().replaceChildren();
   }
+  function cancel(){
+    if(back&&check())back();else close();
+  }
   function check(){
     if(anchor&&(!anchor.isConnected||anchor.disabled||anchor.hidden||!valid()))close();
     return !!anchor;
@@ -22,7 +25,9 @@ const pickers=(()=>{
     const bottom=top+(window.visualViewport?.height||innerHeight);
     const up=r.top-top>Math.min(260,bottom-r.bottom)||r.top-top>bottom-r.bottom;
     const available=up?r.top-top:bottom-r.bottom;
-    box.style.maxHeight=Math.max(105,Math.min(420,available-22))+"px";
+    // A panned keyboard can leave the original anchor outside the viewport.
+    const limit=Math.max(0,bottom-top-2*edge);
+    box.style.maxHeight=Math.min(limit,Math.max(105,Math.min(420,available-22)))+"px";
     const left=point?r.left-box.offsetWidth/2:["commands","policy"].includes(anchor.id)?r.left:r.right-box.offsetWidth;
     box.style.left=Math.max(edge,Math.min(innerWidth-edge-box.offsetWidth,left))+"px";
     box.style.top=Math.max(top+edge,Math.min(bottom-edge-box.offsetHeight,up?r.top-box.offsetHeight-8:r.bottom+8))+"px";
@@ -30,7 +35,7 @@ const pickers=(()=>{
   function init(){
     const box=panel();
     box.onclose=()=>{if(!box.open)close();};
-    box.oncancel=e=>{e.preventDefault();if(back)back();else close();};
+    box.oncancel=e=>{e.preventDefault();cancel();};
     box.onpointerdown=e=>{
       const r=box.getBoundingClientRect();
       if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)close();
@@ -48,6 +53,7 @@ const pickers=(()=>{
     };
     window.addEventListener("resize",position);
     window.visualViewport?.addEventListener("resize",position);
+    window.visualViewport?.addEventListener("scroll",position);
     document.addEventListener("visibilitychange",()=>{if(document.hidden)close();});
   }
   function begin(trigger,allowed){
@@ -215,5 +221,5 @@ const pickers=(()=>{
     }
     draw(title,items,previous);
   }
-  return {init,close,check,models,permissions,label,strength,actions,displayName};
+  return {init,close,cancel,check,models,permissions,label,strength,actions,displayName};
 })();
