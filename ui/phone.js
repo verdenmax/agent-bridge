@@ -474,7 +474,7 @@ const phone=(()=>{
             try{await routeWrite;}finally{routeWrite=null;}
             if(target===old&&id===cycle){
               if(active())dismiss();
-              changeRoute(next);refresh();
+              changeRoute(next);
             }
           }finally{
             switching=false;

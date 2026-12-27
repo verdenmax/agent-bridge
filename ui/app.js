@@ -179,7 +179,7 @@ function bindDevice(destination){
 function changeRoute(destination){
   if(!target||target.to.id!==destination.to.id)throw Error("STALE_BINDING");
   target=destination;
-  scopeRequest=null;
+  restartObservations();
 }
 async function rpc(op,{session,...args}={}){
   if(!agentClient)throw Error("OFFLINE");
@@ -814,10 +814,10 @@ function select(row,initialText=""){
     observeSession(row,initialText);
   }
 }
-let visibilityRevision=0;
+let observationRevision=0;
 function observeSession(row,initialText=""){
-  const id=version,revision=visibilityRevision;
-  const active=()=>id===version&&revision===visibilityRevision;
+  const id=version,revision=observationRevision;
+  const active=()=>id===version&&revision===observationRevision;
   watch(row.session,active,initialText);
   if(row.engine==="codex"&&!document.hidden)stream(row.session,active);
 }
@@ -1616,15 +1616,17 @@ async function boot(){
   document.addEventListener("visibilitychange",()=>{
     if(hidden===document.hidden)return;
     hidden=document.hidden;
-    // Reads started before suspension can return after a fresh observation.
-    // Reopen only reads. An unconfirmed first prompt stays a manual draft.
-    ++visibilityRevision;refreshing=false;observing=null;scopeRequest=null;
-    if(hidden||$("shell").hidden)return;
-    // Another app may have started or ended a turn even during a short absence.
-    nextActivity=0;
-    refresh();
-    if(current&&current.state!=="history")observeSession(current);
+    restartObservations();
   });
+}
+// A route change and a return from the background both supersede old reads.
+// Never restart a command or auto-send a first draft on this path.
+function restartObservations(){
+  ++observationRevision;refreshing=false;observing=null;scopeRequest=null;
+  if(document.hidden||$("shell").hidden)return;
+  nextActivity=0;
+  refresh();
+  if(current&&current.state!=="history")observeSession(current);
 }
 
 // Workspace actions are discovered on the host. Never infer grants from a saved device.
@@ -2250,8 +2252,8 @@ function observeDesktop(row,page){
 async function refreshDesktop(){
   const panel=drawer?.panel||sidebar;
   if(!catalog?.workspace||(!panel&&current?.state!=="history"&&!idleTask(current)))return;
-  const generation=cycle,id=version,row=current,client=agentClient,revision=visibilityRevision;
-  const stale=()=>id!==version||generation!==cycle||client!==agentClient||revision!==visibilityRevision;
+  const generation=cycle,id=version,row=current,client=agentClient,revision=observationRevision;
+  const stale=()=>id!==version||generation!==cycle||client!==agentClient||revision!==observationRevision;
   let page,observed;
   try{
     if(Date.now()>=nextActivity){
@@ -2276,7 +2278,7 @@ async function refreshDesktop(){
     // transcript recheck can also have replaced the observed page meanwhile.
     if(observed&&snapshot===observed){failedWatch(err);controls();}
     if(mobile&&err.message==="DENIED")await recheckGrant();
-  }finally{if(observed&&observing===id&&revision===visibilityRevision)observing=null;}
+  }finally{if(observed&&observing===id&&revision===observationRevision)observing=null;}
 }
 function library(){
   const panel=historyPanel();modal("会话",panel.root);return panel.load();

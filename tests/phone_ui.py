@@ -347,7 +347,7 @@ class Device:
         await page.evaluate("""()=>{
           // The live fixture is idle. Retire its pending reads while presenting
           // the independent steering controls, then resume normal observation.
-          ++visibilityRevision;refreshing={client:agentClient};
+          ++observationRevision;refreshing={client:agentClient};
           window.testTurn=[current,snapshot];
           current={...current,managed:true,state:"active",actions:["history","steer","interrupt"]};
           snapshot={...snapshot,active_turn:"test-turn"};controls();
@@ -543,7 +543,10 @@ async def agent_contract(page):
           const peer={v:2,to:{id:"owner"}};
           bindDevice({...peer,fallback:"forward"});
           const result=rpc("create",{id:"original"});
+          const revision=observationRevision;
+          refreshing={client:agentClient};
           changeRoute(peer);
+          if(refreshing||observationRevision===revision)throw Error("stale route observation");
           bridgeResult(calls[0].id,{ok:true,data:"created"});
           if(await result!=="created")throw Error("lost route receipt");
           try{changeRoute({to:{id:"other"}});throw Error("changed owner")}
