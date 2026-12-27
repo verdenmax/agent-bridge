@@ -7,7 +7,7 @@ const messageFiles=(()=>{
   const type=f=>f.name.match(/\.([\da-z]{1,9})$/i)?.[1].toUpperCase()||"文件";
   const info=f=>[type(f),Number.isInteger(f.size)?size(f.size):null,f.line?"第 "+f.line+" 行":null].filter(Boolean).join(" · ");
   let generation=0,cacheVersion=0,activeURL,lineObserver,pendingExport,syncActions;
-  const thumbs=new Map(), pendingThumbs=new Map();
+  const thumbs=new Map(),pendingThumbs=new Map(),firstReads=new Map();
   function cancelExport(){
     const token=pendingExport;
     pendingExport=null;
@@ -26,7 +26,7 @@ const messageFiles=(()=>{
   }
   function reset(){
     close();
-    cacheVersion++;thumbs.clear();pendingThumbs.clear();queued.clear();
+    cacheVersion++;thumbs.clear();pendingThumbs.clear();firstReads.clear();queued.clear();
     visible?.disconnect();
   }
   const locator=/(?:#L|:)([1-9]\d{0,7})(?:(?:C|:)\d+)?(?:-L?\d+(?:[C:]\d+)?)?/i;
@@ -152,6 +152,27 @@ const messageFiles=(()=>{
     plain(text.slice(pos));
   }
 
+  // A grant revision invalidates issued IDs even when the conversation remains
+  // readable. Recheck only the original page, once for overlapping first reads.
+  async function attachment(f,offset,live){
+    const {session,id,before}=f;
+    const get=()=>rpc("attachment",{session,id,offset});
+    if(offset)return get();
+    const key=json([session,before]);
+    const batch=firstReads.get(key)||{count:0};
+    firstReads.set(key,batch);batch.count++;
+    try{return await get();}
+    catch(e){
+      const archived=e.message==="FILE_EXPIRED"&&session?.startsWith("log-");
+      if(!live()||!session||!id||e.message!=="DENIED"&&!archived)throw e;
+      const page=await (batch.page??=rpc("transcript",{session,before}));
+      if(!live())throw Error("CANCELLED");
+      if(!page.events.some(e=>e.attachments?.some(p=>p.id===id&&p.size===f.size)))throw Error("FILE_EXPIRED");
+      return get();
+    }finally{
+      if(!--batch.count&&firstReads.get(key)===batch)firstReads.delete(key);
+    }
+  }
   async function read(f,live,progress=()=>{}){
     if(f.local)return f.local;
     const parts=[];
@@ -160,7 +181,7 @@ const messageFiles=(()=>{
       if(!live())throw Error("CANCELLED");
       if(f.path&&(!catalog?.files||!catalog.machine&&catalog.project!==f.project))throw Error("DENIED");
       const p=f.path?await rpc("file_chunk",{project:f.project,path:f.path,offset,version:stamp}):
-        await rpc("attachment",{session:f.session,id:f.id,offset});
+        await attachment(f,offset,live);
       if(!live())throw Error("CANCELLED");
       const bytes=Uint8Array.from(atob(p.data),c=>c.charCodeAt(0));
       stamp??=p.version;total??=p.size;
@@ -245,7 +266,7 @@ const messageFiles=(()=>{
   function cards(e,thread){
     const list=el("div",null,"fileCards");
     for(const part of e.attachments||[]){
-      const f=part.unavailable?null:part.path?projectRef(part.path,thread,e.cwd):{...part,session:thread?.session};
+      const f=part.unavailable?null:part.path?projectRef(part.path,thread,e.cwd):{...part,session:thread?.session,before:e.pageEnd};
       if(f)list.append(card(f));
       else list.append(el("small",part.path||"附件不可用"));
     }
@@ -261,7 +282,7 @@ const messageFiles=(()=>{
     if(["Read","Write","Edit","MultiEdit"].includes(e.name))paths.push(input?.file_path);
     for(const path of new Set(paths.filter(Boolean).slice(0,12)))files.push({path});
     const cwd=e.cwd||input?.cwd;
-    return cards({attachments:files,cwd:typeof cwd==="string"?cwd:null},thread);
+    return cards({attachments:files,pageEnd:e.pageEnd,cwd:typeof cwd==="string"?cwd:null},thread);
   }
 
   // Detect content from bytes. Never give a file URL, HTML, SVG or PDF an
@@ -378,7 +399,8 @@ const messageFiles=(()=>{
     $("fileTitle").textContent=f.name;body.append(status);viewer.showModal();
     render().catch(e=>{
       if(!live())return;
-      status.textContent=e.message==="DENIED"?"无法读取文件，请检查项目范围和文件权限。":failure(e);
+      status.textContent=e.message==="DENIED"?
+        (f.path?"无法读取文件，请检查项目范围和文件权限。":"无法读取附件，请检查会话权限。"):failure(e);
       if(!["DENIED","FILE_TOO_LARGE","FILE_EXPIRED"].includes(e.message))
         body.append(button("重试","border",()=>{if(live())open(f,download);}));
     });
