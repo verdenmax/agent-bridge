@@ -58,6 +58,31 @@ final class ConsoleTests: XCTestCase {
         XCTAssertEqual(pending.append(last)?.finish,true)
         XCTAssertEqual(pending.bytes,Data("A".utf8))
     }
+    func testCancelledAndExpiredCallsNeverStart() {
+        let old=PendingRPCs()
+        let queue=DispatchQueue(label:"app.agentbridge.tests.deferred")
+        let completed=expectation(description:"retired call resolved")
+        queue.suspend()
+        queue.async {
+            let result=old.perform(before:.now()+60) {
+                XCTFail("queued request reached the previous computer")
+                return [:]
+            }
+            XCTAssertEqual(result["error"] as? String,"OFFLINE")
+            completed.fulfill()
+        }
+        old.cancel()
+        queue.resume()
+        wait(for:[completed],timeout:10)
+
+        let current=PendingRPCs()
+        var calls=0
+        let send:()->[String:Any]={calls+=1;return ["ok":true]}
+        let late=current.perform(before:.now(),send)
+        XCTAssertEqual(late["error"] as? String,"OFFLINE")
+        XCTAssertEqual(current.perform(before:.now()+60,send)["ok"] as? Bool,true)
+        XCTAssertEqual(calls,1)
+    }
     func testSingleMessageExport() throws {
         let image=try MessageActions.image("一条消息")
         XCTAssertEqual(image.size.width,1080)
