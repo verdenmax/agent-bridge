@@ -181,7 +181,7 @@ const computers=(()=>{
         try{await forget(entry,confirm);}finally{back.disabled=false;}
       });
       modal("忘记「"+name(entry)+"」？",el("p","只从本机移除这台电脑。若要撤销授权，请在电脑上打开「已配对设备」。"),
-        confirm,back);
+        guardRepeat(confirm),back);
       parentPage(cancel);
     }));
     modal("管理电脑",el("p","电脑名称仅在本机显示"),field,save,...options);
@@ -314,7 +314,7 @@ const phoneAccess=(()=>{
             cancel.disabled=true;
             await change("revoke",{peer:r.peer},confirm);
           });
-          modal("撤销设备权限？",info.cloneNode(true),el("p","该手机将无法继续访问这台电脑。恢复访问需要重新配对。"),cancel,confirm);
+          modal("撤销设备权限？",info.cloneNode(true),el("p","该手机将无法继续访问这台电脑。恢复访问需要重新配对。"),cancel,guardRepeat(confirm));
           parentPage(devices);
         });
         const edit=button("权限","quiet",()=>editScope(r));

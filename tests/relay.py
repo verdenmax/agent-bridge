@@ -94,7 +94,14 @@ async def screens(admin, guest):
         member = pc.locator(".relayMember").filter(has_text="Example")
         await member.click()
         reissue = pc.get_by_role("button", name="重新生成邀请码")
-        await reissue.click()
+        # Two taps at the same spot in split view cannot confirm the new dialog.
+        assert await reissue.evaluate("""b=>{
+            b.click();
+            const confirm=document.querySelector("#dialogBody button");
+            const locked=confirm.disabled;
+            confirm.click();
+            return locked;
+        }""")
         await reissue.click()
         fresh = await pc.get_by_label("邀请码", exact=True).input_value()
         if fresh == code:

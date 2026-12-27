@@ -62,7 +62,7 @@ const relayUI=(()=>{
           button("查看最新成员","primary wide",()=>members()));
       }
     });
-    page(title,back,el("p",message),yes);
+    page(title,back,el("p",message),guardRepeat(yes));
   }
   async function settings(){
     const panel=el("div",null,"relayPanel");
@@ -153,9 +153,10 @@ const relayUI=(()=>{
       const done=await change(op,data,box);
       if(active(box))return done?.();
     });
-    page(m?m.label:title,m?()=>detail(m):()=>members(),box,save);
+    page(m?m.label:title,m?()=>detail(m):()=>members(),box,guardRepeat(save));
   }
   function detail(m){
+    if(pendingChange)return members();
     const options=el("div",null,"relayPanel");
     const command=(op,title,description,danger=false)=>button(title,danger?"border danger wide":"quiet wide",()=>{
       confirm(title,m.label+" · "+description,yes=>change(op,{id:m.id},yes),()=>detail(m),danger);

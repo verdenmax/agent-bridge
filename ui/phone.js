@@ -379,13 +379,7 @@ const phone=(()=>{
               await native({action:"downloadUpdate",tag});
               if(!active())return;
               status.textContent=tag+" 已校验。安装会退出当前应用，请先保存草稿。";
-              // A second tap on the download button must never launch the installer.
-              const remaining=500-(performance.now()-tapped);
-              if(remaining>0){
-                install.disabled=true;
-                setTimeout(()=>{install.disabled=false;},remaining);
-              }
-              offer(install);
+              offer(guardRepeat(install,tapped));
             }catch(e){status.textContent=failure(e);}
           },{keepFocus:true});
           offer(download);

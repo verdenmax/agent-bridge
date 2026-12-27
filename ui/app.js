@@ -198,6 +198,15 @@ function button(label,cls,fn,{keepFocus=false}={}){
   };
   return b;
 }
+// A confirmation can appear underneath the finger that opened it in split view.
+function guardRepeat(node,tapped=performance.now()){
+  const remaining=500-(performance.now()-tapped);
+  if(remaining>0){
+    node.disabled=true;
+    setTimeout(()=>{node.disabled=false;},remaining);
+  }
+  return node;
+}
 function banner(message,source="action"){
   const node=$("banner");
   node.dataset.source=source;node.textContent=message;node.hidden=!message;
@@ -634,7 +643,7 @@ function recoverCreation(r,out){
   out.append(button("重新编辑","quiet",()=>taskDialog(false,text,origin,r)),
     button("丢弃草稿","quiet danger",()=>{
       modal("丢弃这份新任务草稿？",el("p",text),button("取消","quiet",taskChecks),
-        button("确认丢弃","border danger",()=>{releaseCreation(r);taskChecks();}));
+        guardRepeat(button("确认丢弃","border danger",()=>{releaseCreation(r);taskChecks();})));
     }));
 }
 function showReceipt(out,r,onSettled){
