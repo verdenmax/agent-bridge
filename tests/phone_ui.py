@@ -289,11 +289,15 @@ class Device:
         self.unsupported.clear()
         # A stale preference must neither choose a host nor hide valid entries.
         # Explicitly choosing the last active computer repairs the default too.
+        for entry in store["target"]["entries"]:
+            entry["name"]="工作电脑"
         store["target"]["preferred"]="removed"
         await page.reload()
         await page.locator("#savedDevices").click()
         await expect(page.locator("#shell")).to_be_hidden()
         await expect(page.locator(".deviceSelect")).to_have_count(2)
+        labels=await page.locator(".deviceSelect b").all_inner_texts()
+        assert len(set(labels))==2 and all(x.startswith("工作电脑 · ") for x in labels)
         await expect(page.locator(".deviceSelect").last).to_contain_text("设为默认并连接")
         await page.locator(".deviceSelect").last.click()
         await page.locator("#switcher").wait_for()
@@ -302,8 +306,11 @@ class Device:
     async def offline_switch(self, store):
         page=self.page
         await self.device_menu()
-        await page.locator(".deviceEdit").last.click()
+        name=await page.locator(".deviceSelect b").last.inner_text()
+        await page.get_by_role("button",name="管理 "+name,exact=True).click()
+        await expect(page.get_by_label("电脑名称")).to_have_value("工作电脑")
         await page.get_by_text("忘记这台电脑",exact=True).click()
+        await expect(page.locator("#dialogTitle")).to_contain_text(name)
         await page.get_by_text("确认忘记",exact=True).click()
         await expect(page.locator("#modal")).to_be_hidden()
         assert len(store["target"]["entries"])==1

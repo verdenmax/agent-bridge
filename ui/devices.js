@@ -8,7 +8,16 @@ const computers=(()=>{
   const idOf=entry=>entry.target.to.id;
   const find=id=>book.entries.find(e=>idOf(e)===id);
   const name=entry=>entry?.name||"电脑 · "+idOf(entry).slice(0,6);
-  const title=()=>name(find(book.active));
+  // A short public ID disambiguates identical labels without changing a nickname.
+  function label(entry){
+    const title=name(entry),id=idOf(entry);
+    const others=book.entries.filter(e=>idOf(e)!==id&&name(e)===title);
+    if(!others.length)return title;
+    let length=6;
+    while(length<id.length&&others.some(e=>idOf(e).startsWith(id.slice(0,length))))length++;
+    return title+" · "+id.slice(0,length);
+  }
+  const title=()=>label(find(book.active));
   function route({v,relay,to,rendezvous,fallback,service}){
     return {v,relay,to:{id:to.id,addrs:to.addrs},...(v===2?{rendezvous,fallback}:v===3?{service}:{})};
   }
@@ -183,11 +192,12 @@ const computers=(()=>{
         back.disabled=true;
         try{await forget(entry,confirm);}finally{back.disabled=false;}
       });
-      modal("忘记「"+name(entry)+"」？",el("p","只从本机移除这台电脑。若要撤销授权，请在电脑上打开「已配对设备」。"),
+      modal("忘记「"+label(entry)+"」？",el("p","只从本机移除这台电脑。若要撤销授权，请在电脑上打开「已配对设备」。"),
         guardRepeat(confirm),back);
       parentPage(cancel);
     }));
-    modal("管理电脑",el("p","电脑名称仅在本机显示"),field,save,...options);
+    const detail=label(entry);
+    modal("管理电脑",el("p",detail===name(entry)?"电脑名称仅在本机显示":detail),field,save,...options);
     parentPage(manage);
   }
   async function manage(){
@@ -208,11 +218,12 @@ const computers=(()=>{
       const row=el("div",null,"deviceRow"),copy=el("span");
       const action=button("","quiet deviceSelect",()=>choose(entry));
       const detail=[here?"当前电脑":"",id===book.preferred?"默认电脑":""].filter(Boolean);
-      copy.append(el("b",name(entry)),el("small",chooseDefault?"设为默认并连接":detail.join(" · ")||"切换到此电脑"));
+      const display=label(entry);
+      copy.append(el("b",display),el("small",chooseDefault?"设为默认并连接":detail.join(" · ")||"切换到此电脑"));
       action.append(icon(here?"check":"devices"),copy);
       action.setAttribute("aria-current",String(here));
       const more=button("","quiet deviceEdit",()=>edit(entry));
-      more.setAttribute("aria-label","管理 "+name(entry));more.append(icon("more"));
+      more.setAttribute("aria-label","管理 "+display);more.append(icon("more"));
       row.append(action);if(!chooseDefault)row.append(more);list.append(row);
     }
     const add=button("添加电脑","quiet addComputer",()=>{
