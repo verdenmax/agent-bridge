@@ -18,7 +18,7 @@ with ZipFile(sys.argv[1]) as apk:
     assert apk.read("assets/VOSK-LICENSE.txt")
     dex=apk.read("classes.dex")
     assert b"app/agentbridge/MessageActions" in dex and b"app/agentbridge/MessageProvider" in dex
-    assert b"ReleasePolicyTest" not in dex
+    assert b"ReleasePolicyTest" not in dex and b"DocumentTransferTest" not in dex
     manifest=ElementTree.parse(ROOT/"mobile/android/AndroidManifest.xml").getroot()
     version=manifest.attrib["{http://schemas.android.com/apk/res/android}versionName"]
     assert (ROOT/"mobile/ios/version.txt").read_text().strip()=="v"+version

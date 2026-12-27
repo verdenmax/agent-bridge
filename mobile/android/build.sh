@@ -72,8 +72,9 @@ if [ "${BRIDGE_PREVIEW:-0}" = 1 ]; then
 fi
 "$tools/aapt2" link "${rename[@]}" -I "$platform" --manifest "$manifest" -A "$out/assets" -o "$out/base.apk" "$out/resources.zip"
 javac --release 8 -encoding UTF-8 -classpath "$platform:$cache/zxing.jar" -d "$out/classes" src/*.java
-javac --release 8 -classpath "$out/classes" -d "$out/tests" test/ReleasePolicyTest.java
+javac --release 8 -classpath "$out/classes" -d "$out/tests" test/ReleasePolicyTest.java test/DocumentTransferTest.java
 java -cp "$out/classes:$out/tests" app.agentbridge.ReleasePolicyTest
+java -cp "$out/classes:$out/tests" app.agentbridge.DocumentTransferTest
 jar cf "$out/shell.jar" -C "$out/classes" .
 "$tools/d8" --release --min-api 26 --lib "$platform" --output "$out/dex" "$out/shell.jar" "$cache/zxing.jar" "$out/verifier.jar" "$cache/kotlin20.jar"
 (cd "$out" && cp dex/classes.dex . && zip -q -0 base.apk classes.dex lib/*/*.so)
