@@ -70,6 +70,7 @@ public final class MainActivity extends Activity {
     static final class DocumentTransfer {
         final String token,name;
         final boolean clipboard;
+        final Object handle=new Object();
         final List<byte[]> blocks=new ArrayList<>();
         int size;
         DocumentTransfer(String token,String name){this(token,name,false);}
@@ -97,7 +98,7 @@ public final class MainActivity extends Activity {
             }
         }
     }
-    private DocumentTransfer transfer;
+    private volatile DocumentTransfer transfer;
     private int exportCall;
     private void cancelSave(String token){
         // Entering the system picker hands control to the user. A late close
@@ -111,9 +112,12 @@ public final class MainActivity extends Activity {
             result(call,saved,saved?Boolean.TRUE:"SAVE_FAILED");
         });
     }
-    private void copyImage(int id,DocumentTransfer image){
-        // The clipboard carries a short-lived read-only URI, never a bitmap over Binder.
+    private void copyImage(int id,Object handle){
+        // A queued task retains only its handle so cancelling can release the PNG
+        // even while both media workers are busy with earlier requests.
         media.execute(()->{
+            DocumentTransfer image=transfer;
+            if(image==null||image.handle!=handle){result(id,false,"CANCELLED");return;}
             File file;
             try{file=MessageProvider.clipboardImage(getApplicationContext(),image);}
             catch(IOException|RuntimeException|OutOfMemoryError e){
@@ -129,6 +133,7 @@ public final class MainActivity extends Activity {
                 transfer=null;
                 try{
                     if(!hasWindowFocus())throw new IllegalStateException();
+                    // Send a short-lived read-only URI over Binder.
                     ClipData clip=ClipData.newUri(getContentResolver(),"图片",MessageProvider.publish(this,file));
                     getSystemService(ClipboardManager.class).setPrimaryClip(clip);
                     result(id,true,true);
@@ -160,7 +165,7 @@ public final class MainActivity extends Activity {
                     offset!=transfer.size||offset+bytes.length>32*1024*1024)throw new IOException();
             transfer.append(bytes);
             if(!finish){result(id,true,true);return;}
-            if(clipboard){copyImage(id,transfer);return;}
+            if(clipboard){copyImage(id,transfer.handle);return;}
             exportCall=id;
             Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                     .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,name);
