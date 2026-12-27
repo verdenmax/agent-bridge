@@ -83,7 +83,7 @@ npm pack --ignore-scripts --pack-destination "$cache" pdfjs-dist@6.5.438 marked@
 python3 ci/preview_assets.py "$cache"
 ```
 
-升级 PDF.js 后，用压缩的黑白扫描页检查 Worker 的流错误和空图像通知。4096 × 2048 的黑字页应能显示并复制图片。6400 × 3751 的超限页即使带有独立文字标题，也应提示下载、隐藏复制，并能保存完整原件。
+升级 PDF.js 后，用压缩的黑白扫描页检查 Worker 的流错误和空图像通知。4096 × 2048 的黑字页应能显示并复制图片。6400 × 3751 的超限页即使带有独立文字标题，也应隐藏复制，并提示点击网页的「下载」或手机的「保存到设备」。保存后的字节应与完整原件一致。
 
 静态入口由 src/desk.rs、Android 资源白名单和 iOS 本地目录分别提供。修改资源清单时同步核对两端打包脚本和 ci/check_apk.py。
 
