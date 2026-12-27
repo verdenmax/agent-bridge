@@ -1168,6 +1168,7 @@ async function submit(op){
   if(args.model&&$("effort").value)args.effort=$("effort").value;
   busy.add(session);setAttempt(session,r);
   if(op!=="interrupt"){
+    if(files.length)r.message="正在检查附件…";
     const caption=files.length?"["+files.length+" 个附件] "+text:text;
     r.outgoing={text,caption,files:files.length,local:files,session};
     r.outgoing.before=new Set(echoKeys(snapshot.events,r.outgoing));
@@ -1189,6 +1190,33 @@ async function submit(op){
     finishOutgoing(r);controls();
   }
   let linked=null;
+  // Validation, binding and uploading yield to other clients. A removed project
+  // file or permission must not silently return after the grant is restored.
+  function checkDraft(){
+    if(version!==guard)throw Error("会话已切换");
+    if(!sessionReady())throw Error(online?"会话正在同步":"OFFLINE");
+    if(op!=="send"&&(snapshot.active_turn!==turn||!has(op)))throw Error("STALE_TURN");
+    if(source.state==="history"&&!linked){
+      const issue=resumeIssue(current,snapshot);
+      if(issue)throw Error(issue);
+    }else if(op==="send"&&!linked&&!has("send_peer")&&(snapshot.active_turn||!has("send")))throw Error("BUSY");
+    if(args.model&&!has("send_with_model"))throw Error("BAD_MODEL");
+    const permission=args.permission||args.reviewer;
+    if(permission&&(!has(args.permission?"permission":"reviewer")||$("reviewer").value!==permission))
+      throw Error("上次发送时审批选项已变更");
+    if(files.length&&!has("upload"))throw Error("BAD_ATTACHMENT");
+    if(files.some(file=>fromProject.has(file)&&(!projectFiles()||!selected.includes(file))))
+      throw Error("上次发送时项目文件权限已变更");
+  }
+  // Check the whole batch locally before binding history or uploading a first byte.
+  if(files.length){
+    try{
+      for(const file of files){await messageFiles.checkUpload(file);checkDraft();}
+    }catch(e){
+      r.message=unsentReason(e);
+      finish();return;
+    }
+  }
   if(source.state==="history"){
     r.message="正在确认原会话…";syncOutgoing();
     try{
@@ -1215,21 +1243,6 @@ async function submit(op){
     }
   }
   if(files.length||linked){
-    // Binding and uploading both yield to other clients. A removed project
-    // file or permission must not silently return after the grant is restored.
-    function checkDraft(){
-      if(version!==guard)throw Error("会话已切换");
-      if(!sessionReady())throw Error(online?"会话正在同步":"OFFLINE");
-      if(op!=="send"&&(snapshot.active_turn!==turn||!has(op)))throw Error("STALE_TURN");
-      if(op==="send"&&!linked&&!has("send_peer")&&(snapshot.active_turn||!has("send")))throw Error("BUSY");
-      if(args.model&&!has("send_with_model"))throw Error("BAD_MODEL");
-      const permission=args.permission||args.reviewer;
-      if(permission&&(!has(args.permission?"permission":"reviewer")||$("reviewer").value!==permission))
-        throw Error("上次发送时审批选项已变更");
-      if(files.length&&!has("upload"))throw Error("BAD_ATTACHMENT");
-      if(files.some(file=>fromProject.has(file)&&(!projectFiles()||!selected.includes(file))))
-        throw Error("上次发送时项目文件权限已变更");
-    }
     try{
       if(files.length)args.attachments=[];
       for(const file of files){
