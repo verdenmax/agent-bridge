@@ -41,7 +41,7 @@ SQLite 的 media_names 只保存文件名、会话或项目与原生线程的标
 
 ## 从回复和工具打开文件
 
-工具输入超过 4500 字节预览时，只有本机或同时获工作区与文件权限的设备能收到补充路径。支持 fileChange 的 changes[].path、imageView 和 imageGeneration 的 savedPath 或 path，以及 Read、Write、Edit、MultiEdit 的 file_path。只取前 12 项并去重，路径和工具工作目录合计最多 4096 字节。已遮挡或含控制字符的路径跳过。输出截断不会生成路径，完整输入仍由界面解析。
+工具输入超过 4500 字节预览时，只有本机或同时获工作区与文件权限的设备能收到补充路径。支持 fileChange 的 changes[].path、imageView 和 imageGeneration 的 savedPath 或 path，以及 Read、Write、Edit、MultiEdit 的 file_path。只取前 12 项并去重，路径和工具工作目录合计最多 4096 字节。工具预览中，若路径字段含控制字符或清理改变了原值，显示「已隐藏」并跳过该引用。输出截断不会生成路径，完整输入仍由界面解析。
 
 相对路径以工具提供的 cwd 为准，缺失时使用会话项目根目录。工作目录位于项目之外时，界面不会改用项目内的同名文件。单会话设备只见工具摘要。工作区未授文件权限时保留原有工具详情权限，预览不额外附上路径。
 

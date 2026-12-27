@@ -826,59 +826,78 @@ fn scrub(v: &Value, depth: u8) -> Value {
         _ => v.clone(),
     }
 }
-// Keep the same known paths that a complete input preview would expose.
-// A partially hidden path cannot be used as a different file or directory.
-fn clipped_tool_paths(name: &Value, input: &Value, safe: &Value) -> Option<Value> {
-    fn path<'a>(raw: &'a Value, safe: &Value) -> Option<&'a str> {
-        raw.as_str().filter(|s| {
+// A tool preview must never redirect a card to another file by stripping
+// characters from its path. Leave unrelated tools and outputs untouched.
+fn tool_paths<'a>(
+    name: &Value,
+    input: &'a Value,
+    safe: &mut Value,
+) -> Option<(Option<&'a str>, Vec<&'a str>)> {
+    fn path<'a>(raw: &'a Value, shown: &mut Value, key: &str) -> Option<&'a str> {
+        let value = shown.get_mut(key)?;
+        if raw.get(key) != Some(&*value)
+            || value
+                .as_str()
+                .is_some_and(|s| s.chars().any(char::is_control))
+        {
+            *value = json!("[已隐藏]");
+            return None;
+        }
+        raw[key].as_str().filter(|s| {
             !s.is_empty()
                 && s.len() <= 4096
                 && s.encode_utf16().count() <= 2048
-                && !s.chars().any(char::is_control)
                 && !s.contains("[已隐藏]")
-                && raw == safe
         })
     }
-    let cwd = if input["cwd"].is_null() {
-        None
-    } else {
-        Some(path(&input["cwd"], &safe["cwd"])?)
-    };
-    let mut budget = 4096 - cwd.map_or(0, str::len);
     let mut paths = vec![];
-    let mut add = |raw: &Value, safe: &Value| {
-        if let Some(s) = path(raw, safe)
-            && s.len() <= budget
-            && !paths.iter().any(|v: &Value| v["path"] == s)
-        {
-            budget -= s.len();
-            paths.push(json!({"path":s}));
-        }
-    };
     match name.as_str()? {
         "fileChange" => {
-            for (i, change) in input["changes"].as_array()?.iter().take(12).enumerate() {
-                add(&change["path"], &safe["changes"][i]["path"]);
+            let changes = safe.get_mut("changes")?.as_array_mut()?;
+            for (index, change) in changes.iter_mut().take(12).enumerate() {
+                if let Some(p) = path(&input["changes"][index], change, "path")
+                    && !paths.contains(&p)
+                {
+                    paths.push(p);
+                }
             }
         }
         "imageView" | "imageGeneration" => {
-            let key = if input["savedPath"].is_null() || input["savedPath"] == "" {
-                "path"
+            let saved = path(input, safe, "savedPath");
+            let original = path(input, safe, "path");
+            paths.extend(if safe["savedPath"].is_null() || safe["savedPath"] == "" {
+                original
             } else {
-                "savedPath"
-            };
-            add(&input[key], &safe[key]);
+                saved
+            });
         }
-        "Read" | "Write" | "Edit" | "MultiEdit" => add(&input["file_path"], &safe["file_path"]),
+        "Read" | "Write" | "Edit" | "MultiEdit" => paths.extend(path(input, safe, "file_path")),
         _ => return None,
     }
-    (!paths.is_empty()).then(|| json!({"cwd":cwd,"attachments":paths}))
+    let cwd = path(input, safe, "cwd");
+    if !safe["cwd"].is_null() && cwd.is_none() {
+        return None;
+    }
+    let mut room = 4096 - cwd.map_or(0, str::len);
+    paths.retain(|s| {
+        if s.len() > room {
+            return false;
+        }
+        room -= s.len();
+        true
+    });
+    (!paths.is_empty()).then_some((cwd, paths))
 }
 pub fn detail(mut event: Value, key: &str, v: &Value) -> Value {
     if v.is_null() || v == "" || v.as_object().is_some_and(|m| m.is_empty()) {
         return event;
     }
-    let safe = scrub(v, 0);
+    let mut safe = scrub(v, 0);
+    let paths = if key == "input" {
+        tool_paths(&event["name"], v, &mut safe)
+    } else {
+        None
+    };
     let text = if let Some(s) = safe.as_str() {
         s.to_owned()
     } else {
@@ -890,10 +909,9 @@ pub fn detail(mut event: Value, key: &str, v: &Value) -> Value {
         .filter(|ch| !ch.is_control() || matches!(ch, '\n' | '\t'))
     {
         if value.len() + ch.len_utf8() > 4500 {
-            if key == "input"
-                && let Some(paths) = clipped_tool_paths(&event["name"], v, &safe)
-            {
-                event["_tool_paths"] = paths;
+            if let Some((cwd, paths)) = paths {
+                let files = paths.iter().map(|p| json!({"path":p})).collect::<Vec<_>>();
+                event["_tool_paths"] = json!({"cwd":cwd, "attachments":files});
             }
             event["truncated"] = json!(true);
             break;
