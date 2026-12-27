@@ -265,7 +265,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         photos=[]
         for color in range(6):
             data=io.BytesIO()
-            Image.new("RGB",(2,2),(color*40,110,180)).save(data,"PNG")
+            # The first photo spans two attachment reads.
+            side=260 if color==0 else 2
+            Image.new("RGB",(side,side),(color*40,110,180)).save(data,"PNG",compress_level=0)
             photos.append({"type":"input_image","image_url":"data:image/png;base64,"+base64.b64encode(data.getvalue()).decode()})
         (folder/"worker.jsonl").write_text("\n".join(map(json.dumps,[
             {"type":"session_meta","payload":{"id":"00000000-0000-4000-8000-000000000002","cwd":str(b.project),"thread_source":"subagent","agent_path":"/root/test_runner","parent_thread_id":parent,"forked_from_id":parent}},
@@ -929,9 +931,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         hold_catalog,hold_scope,release_catalog=asyncio.Event(),asyncio.Event(),asyncio.Event()
         hold_recheck=asyncio.Event()
         held_upload,release_upload=asyncio.Event(),asyncio.Event()
+        held_image,release_image=asyncio.Event(),asyncio.Event()
         held_inbox,release_inbox=asyncio.Event(),asyncio.Event()
         phone_sends,phone_uploads=[],[]
-        delay_catalog=delay_inbox=False
+        delay_catalog=delay_inbox=delay_image=False
         async def native(raw):
             nonlocal claims,approved
             v = json.loads(raw)
@@ -974,6 +977,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             if op=="upload" and v["body"]["name"]=="plan.md":
                 held_upload.set()
                 await release_upload.wait()
+            if op=="attachment" and delay_image and result.get("ok") and result["data"].get("next"):
+                held_image.set()
+                await release_image.wait()
             if op=="watch" and result.get("ok") and (result["data"].get("snapshot") or {}).get("pending") and not hold_approval.is_set():
                 hold_approval.set()
                 await release_approval.wait()
@@ -1612,12 +1618,18 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(reader.locator(".fileCard img")).to_have_count(len(photos))
         await change_scope(True,files=False)
         await app.evaluate("queryScope()")
+        delay_image=True
         await reader.locator(".fileOpen").first.click()
+        try:
+            await asyncio.wait_for(held_image.wait(),8)
+            # A second grant revision between chunks must not strand the preview.
+            await change_scope(True)
+            await app.evaluate("queryScope()")
+        finally:
+            release_image.set()
         await expect(app.locator("#fileViewer .fileCanvas img")).to_be_visible()
         await app.locator("#fileClose").click()
         await app.locator("#agentClose").click()
-        await change_scope(True)
-        await app.evaluate("queryScope()")
         # The history view has no live capabilities of its own. Reconcile
         # independent file and approval revocation while the preview is open.
         await app.locator("#attach").click()

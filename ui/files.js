@@ -7,7 +7,7 @@ const messageFiles=(()=>{
   const type=f=>f.name.match(/\.([\da-z]{1,9})$/i)?.[1].toUpperCase()||"文件";
   const info=f=>[type(f),Number.isInteger(f.size)?size(f.size):null,f.line?"第 "+f.line+" 行":null].filter(Boolean);
   let generation=0,cacheVersion=0,activeURL,lineObserver,titleObserver,pendingExport,syncActions,projectPreview=false;
-  const thumbs=new Map(),pendingThumbs=new Map(),firstReads=new Map();
+  const thumbs=new Map(),pendingThumbs=new Map(),readsByPage=new Map();
   function cancelExport(){
     const token=pendingExport;
     pendingExport=null;
@@ -27,7 +27,7 @@ const messageFiles=(()=>{
   }
   function reset(){
     close();
-    cacheVersion++;thumbs.clear();pendingThumbs.clear();firstReads.clear();queued.clear();
+    cacheVersion++;thumbs.clear();pendingThumbs.clear();readsByPage.clear();queued.clear();
     visible?.disconnect();
   }
   function closeProject(){
@@ -159,35 +159,37 @@ const messageFiles=(()=>{
   }
 
   // A grant revision invalidates issued IDs even when the conversation remains
-  // readable. Recheck only the original page, once for overlapping first reads.
-  async function attachment(f,offset,live){
+  // readable. Share the page check across concurrent reads. Allow one check
+  // to open the file and at most one more if a revision interrupts a transfer.
+  async function attachment(f,offset,live,recovery){
     const {session,id,before}=f;
     const get=()=>rpc("attachment",{session,id,offset});
-    if(offset)return get();
+    if(offset&&recovery.resumed)return get();
     const key=json([session,before]);
-    const batch=firstReads.get(key)||{count:0};
-    firstReads.set(key,batch);batch.count++;
+    const batch=readsByPage.get(key)||{count:0};
+    readsByPage.set(key,batch);batch.count++;
     try{return await get();}
     catch(e){
       const archived=e.message==="FILE_EXPIRED"&&session?.startsWith("log-");
       if(!live()||!session||!id||e.message!=="DENIED"&&!archived)throw e;
+      if(offset)recovery.resumed=true;
       const page=await (batch.page??=rpc("transcript",{session,before}));
       if(!live())throw Error("CANCELLED");
       if(!page.events.some(e=>e.attachments?.some(p=>p.id===id&&p.size===f.size)))throw Error("FILE_EXPIRED");
       return get();
     }finally{
-      if(!--batch.count&&firstReads.get(key)===batch)firstReads.delete(key);
+      if(!--batch.count&&readsByPage.get(key)===batch)readsByPage.delete(key);
     }
   }
   async function read(f,live,progress=()=>{}){
     if(f.local)return localCopy(f.local,f.name);
-    const parts=[];
+    const parts=[],recovery={};
     let offset=0,total,stamp;
     do{
       if(!live())throw Error("CANCELLED");
       if(f.path&&(!catalog?.files||!catalog.machine&&catalog.project!==f.project))throw Error("DENIED");
       const p=f.path?await rpc("file_chunk",{project:f.project,path:f.path,offset,version:stamp}):
-        await attachment(f,offset,live);
+        await attachment(f,offset,live,recovery);
       if(!live())throw Error("CANCELLED");
       const bytes=Uint8Array.from(atob(p.data),c=>c.charCodeAt(0));
       stamp??=p.version;total??=p.size;
