@@ -178,7 +178,9 @@ public final class Probe extends Instrumentation {
                 js("document.getElementById('disconnect').click()");
                 until("document.querySelector('dialog[open]')?.innerText.includes('开启后台审批提醒')",20);
                 js("Array.from(document.querySelectorAll('#modal button')).find(b=>b.innerText==='开启后台审批提醒').click()");
-                until("!document.querySelector('dialog[open]')",25);
+                until("document.querySelector('#modal[open]')?.innerText.includes('停止后台提醒')",25);
+                js("document.getElementById('close').click()");
+                until("!document.querySelector('dialog[open]')",5);
                 until("(native({action:'notifications'}).then(v=>window.listening=v),window.listening)",20);
                 until("!document.getElementById('policy').disabled && !document.getElementById('policy').hidden",15);
                 js("document.getElementById('policy').click();Array.from(document.querySelectorAll('#choicePanel button')).find(b=>b.innerText==='接收审批与提问').click();document.querySelector('dialog button.primary').click()");
