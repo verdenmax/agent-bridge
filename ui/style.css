@@ -273,6 +273,16 @@ body.mobile{--gutter:clamp(16px,5vw,24px);position:relative;overflow:hidden}
   .mobile .pairArt{width:min(54%,25dvh);margin-bottom:14px}
   .mobile #welcome:has(#scan[hidden]) .pairArt{display:none}
 }
+@media(max-height:380px) and (min-width:490px){
+  .mobile #welcome{padding-block:env(safe-area-inset-top,0px) env(safe-area-inset-bottom,0px)}
+  .mobile #welcome .intro:has(#scan:not([hidden])){
+    display:grid;grid-template-columns:1fr 1fr;column-gap:12px;padding-block:4px
+  }
+  .mobile .intro :is(h1,p,#welcomeError){grid-column:1/-1}
+  .mobile .intro h1{font-size:24px}
+  .mobile .intro #welcomeText{margin:6px 0 2px}
+  .mobile #welcome #savedDevices{margin-block:2px}
+}
 @media(max-height:520px){
   .mobile .pairArt,.mobile #welcome footer{display:none}
   .mobile #scan{margin-top:16px}
