@@ -45,7 +45,7 @@ async def preview_contract(pc,app,device,capture):
         await copy("复制全文")
         assert await copied()=="print('原样复制')"
         await close.click()
-        md="# 工作计划\n\n**检查**\n\n|编号|状态|\n|---|---|\n|26|通过|\n\n<script>window.unsafe=true</script>\n\n![图](https://example.invalid/test.jpg)"
+        md="# 工作计划\n\n**检查** `a    b\tc`\n\n|编号|状态|\n|---|---|\n|26|通过|\n\n<script>window.unsafe=true</script>\n\n![图](https://example.invalid/test.jpg)"
         await show("计划.md",md.encode())
         await expect(popup.locator("article h1")).to_have_text("工作计划")
         await expect(popup.locator("article strong")).to_have_text("检查")
@@ -55,7 +55,7 @@ async def preview_contract(pc,app,device,capture):
         if page is app:await device.check_sheet("#fileViewer")
         await copy("复制正文")
         text=await copied()
-        assert "工作计划" in text and "**检查**" not in text
+        assert "工作计划" in text and "**检查**" not in text and "a    b\tc" in text
         await popup.get_by_text("源码",exact=True).click()
         await copy("复制原文")
         assert await copied()==md
