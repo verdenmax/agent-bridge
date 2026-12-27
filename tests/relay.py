@@ -107,6 +107,18 @@ async def screens(admin, guest):
         if fresh == code:
             raise AssertionError("Expected a new invitation")
         code = fresh
+        # A successful retry replaces the error without writing an invite to the OS.
+        await pc.evaluate("""()=>{
+          Object.defineProperty(navigator,"clipboard",{value:{writeText:async()=>{throw Error()}},configurable:true});
+          document.execCommand=()=>false;
+        }""")
+        copy = pc.get_by_role("button", name="复制邀请码")
+        await copy.click()
+        await expect(pc.locator("#dialogError")).to_contain_text("剪贴板")
+        await pc.evaluate("navigator.clipboard.writeText=async()=>{}")
+        await copy.click()
+        await expect(pc.locator("#dialogError")).to_be_empty()
+        await pc.evaluate("delete navigator.clipboard;delete document.execCommand")
         await pc.locator("#dialogBack").click()
         await member.click()
         void = pc.get_by_role("button", name="作废邀请")

@@ -146,9 +146,7 @@ const relayUI=(()=>{
   function showCode(result){
     const code=el("textarea");
     code.value=result.code;code.rows=3;code.readOnly=true;code.setAttribute("aria-label","邀请码");
-    const copy=button("复制邀请码","primary wide",async()=>{
-      await copyText(result.code,copy.parentElement);copy.textContent="已复制";
-    });
+    const copy=copyCodeButton("复制邀请码","primary wide",result.code);
     page("邀请已创建",()=>members(),el("p","邀请码仅显示一次。请私下发送给朋友，在对方电脑的「网络与中继」中兑换。"),code,copy);
   }
   function form(m,op="invite"){

@@ -217,6 +217,18 @@ function button(label,cls,fn,{keepFocus=false,anchor}={}){
   };
   return b;
 }
+function copyCodeButton(label,style,value,done="已复制"){
+  let error;
+  const copy=button(label,style,async()=>{
+    copy.textContent=label;
+    try{await copyText(value,copy.parentElement);}
+    catch(e){error=failure(e);throw e;}
+    if(!inDialog(copy))return;
+    if($("dialogError").textContent===error)$("dialogError").textContent="";
+    copy.textContent=done;
+  });
+  return copy;
+}
 // A confirmation can appear underneath the finger that opened it in split view.
 const repeatWindow=500;
 function guardRepeat(node,tapped=performance.now()){

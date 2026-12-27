@@ -335,7 +335,8 @@ const phoneAccess=(()=>{
         for(const b of [edit,revoke])b.setAttribute("aria-label",b.textContent+" · 手机 "+r.peer.slice(0,8));
         row.append(info,edit,revoke);return row;
       });
-      loading.replaceWith(...(lines.length?lines:[el("p","暂无已授权的设备。点击右上角的「配对手机」即可开始。")]));
+      const tip=about?.network==="off"?"电脑服务未开启网络连接，暂时无法配对。":"点击右上角的「配对手机」即可开始。";
+      loading.replaceWith(...(lines.length?lines:[el("p","暂无已授权的设备。"+tip)]));
       return true;
     }catch(e){
       if(inDialog(loading))loading.replaceWith(el("p",failure(e)),button("重试","quiet",devices));
@@ -424,7 +425,7 @@ const phoneAccess=(()=>{
       const ctx=canvas.getContext("2d");ctx.fillStyle="#fff";ctx.fillRect(0,0,n*5,n*5);ctx.fillStyle="#151a31";
       for(let i=0;i<q.bits.length;i++)if(q.bits[i]==="1")ctx.fillRect((i%q.size+4)*5,(Math.floor(i/q.size)+4)*5,5,5);
       const info=el("p",null,"center");
-      const copy=button("复制配对信息","quiet wide",async()=>{await copyText(json(q.ticket),copy.parentElement);copy.textContent="已复制，请勿转发";});
+      const copy=copyCodeButton("复制配对信息","quiet wide",json(q.ticket),"已复制，请勿转发");
       canvas.style.width="min(100%,"+n*Math.max(3,Math.floor(334/n))+"px)";
       modal("配对手机",el("p",label+" · "+(q.ticket.v===3?"自建中继 · P2P 优先":about.network==="auto"?"P2P 优先 · 失败时由自有服务器转发":about.network==="p2p"?"仅 P2P 直连 · 需要新版手机端":about.network==="forward"?"自有服务器转发 · 可跨网络":q.ticket.relay?"允许公共中继":"直连 · 请连接同一局域网")),
         canvas,el("p","用手机 Agent Bridge 的「扫码配对」扫描。识别失败时可粘贴下方配对信息。","center"),info,copy);
