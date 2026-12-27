@@ -91,27 +91,32 @@ public final class Probe extends Instrumentation {
         ArrayBlockingQueue<Intent> captured=new ArrayBlockingQueue<>(1);
         AtomicBoolean unavailable=new AtomicBoolean();
         ActivityMonitor monitor=new ActivityMonitor(){
+            private boolean retry;
             @Override public ActivityResult onStartActivity(Intent intent){
                 if(!Intent.ACTION_CHOOSER.equals(intent.getAction())&&
                    !Intent.ACTION_CREATE_DOCUMENT.equals(intent.getAction()))return null;
                 captured.offer(intent);
                 if(unavailable.get())throw new ActivityNotFoundException();
+                if(Intent.ACTION_CREATE_DOCUMENT.equals(intent.getAction())){
+                    if(retry)return new ActivityResult(Activity.RESULT_OK,new Intent());
+                    retry=true;
+                }
                 return new ActivityResult(Activity.RESULT_CANCELED,null);
             }
         };
         addMonitor(monitor);
         try{
-            // Cancel a multi-part document, then try an empty one with the same name.
+            // Cancel a multi-part document, then confirm a same-name empty one without a URI.
             for(int n=1;n<=2;n++){
                 js("(async()=>{const save={action:'savePart',token:'save"+n+"',name:'附件.txt'},multi="+(n==1)+";"+
                    "if(multi)await native({...save,offset:0,data:btoa('A'.repeat(32768)),finish:false});"+
                    "return native({...save,offset:multi?32768:0,data:multi?'Qg==':'',finish:true})})()"+
-                   ".catch(e=>{if(e.message==='CANCELLED')window.cancelledSave="+n+"})");
+                   ".catch(e=>window.saveError=e.message)");
                 Intent save=captured.poll(12,TimeUnit.SECONDS);
                 if(save==null||!Intent.ACTION_CREATE_DOCUMENT.equals(save.getAction())||
                    !save.hasCategory(Intent.CATEGORY_OPENABLE)||!"附件.txt".equals(save.getStringExtra(Intent.EXTRA_TITLE)))
                     throw new AssertionError("save picker");
-                until("window.cancelledSave==="+n,12);
+                until("window.saveError==='"+(n==1?"CANCELLED":"SAVE_FAILED")+"'",12);
             }
             for(String format:new String[]{"text","image","pdf"}){
                 if(format.equals("text"))queuedCalls();
