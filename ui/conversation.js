@@ -692,8 +692,12 @@ function showOutgoing(text,status,local=[]){
   if(pane.files===local||!pane.files?.length&&!local.length&&pane.querySelector(".bubble")?.textContent===text){
     pane.querySelector(".messageFooter span").textContent=status;
   }else{
+    // WebKit clamps scrollTop while replacing the draft with its checked copies.
+    const scroll=pane.firstChild&&$("scroll"),follow=scroll&&nearEnd(),top=scroll?.scrollTop;
     pane.files=local;
     pane.replaceChildren(messageRow({role:"user",text,attachments:local.map(file=>({name:file.name,local:file,mime:file.type,size:file.size}))},current,status));
+    if(follow)end();
+    else if(scroll)scroll.scrollTop=top;
   }
 }
 
