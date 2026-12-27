@@ -517,4 +517,21 @@ async def agent_contract(page):
         }
         if(seen.length!==2||JSON.stringify(seen[0])!==JSON.stringify(seen[1])||
            seen[0].id!=="once"||seen[0].session!=="one"||seen[0].op!=="send")throw Error("bad dispatch");
+        const post=BridgeNative.post,calls=[];
+        try{
+          BridgeNative.post=raw=>calls.push(JSON.parse(raw));
+          const peer={v:2,to:{id:"owner"}};
+          bindDevice({...peer,fallback:"forward"});
+          const result=rpc("create",{id:"original"});
+          changeRoute(peer);
+          bridgeResult(calls[0].id,{ok:true,data:"created"});
+          if(await result!=="created")throw Error("lost route receipt");
+          try{changeRoute({to:{id:"other"}});throw Error("changed owner")}
+          catch(e){if(e.message!=="STALE_BINDING")throw e;}
+          const read=rpc("list");
+          bridgeResult(calls[1].id,{ok:true,data:[]});
+          await read;
+          if(calls.length!==2||!calls[0].target.fallback||calls[1].target.fallback||
+            calls[1].target.to.id!=="owner")throw Error("route ownership");
+        }finally{BridgeNative.post=post;bindDevice(null);}
     }""")

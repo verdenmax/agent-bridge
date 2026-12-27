@@ -167,11 +167,19 @@ let agentClient=mobile?null:createAgentClient(async body=>{
 });
 function bindDevice(destination){
   target=destination;
-  agentClient=destination?createAgentClient(async body=>{
-    if(target!==destination)throw Error("STALE_BINDING");
-    try{return await native({action:"rpc",target:destination,body});}
-    finally{if(target!==destination)throw Error("STALE_BINDING");}
+  // Identity belongs to this pairing. A validated route change on the same
+  // device affects the next stream without invalidating an outstanding receipt.
+  const client=destination?createAgentClient(async body=>{
+    if(agentClient!==client)throw Error("STALE_BINDING");
+    try{return await native({action:"rpc",target,body});}
+    finally{if(agentClient!==client)throw Error("STALE_BINDING");}
   }):null;
+  agentClient=client;
+}
+function changeRoute(destination){
+  if(!target||target.to.id!==destination.to.id)throw Error("STALE_BINDING");
+  target=destination;
+  scopeRequest=null;
 }
 async function rpc(op,{session,...args}={}){
   if(!agentClient)throw Error("OFFLINE");

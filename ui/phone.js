@@ -401,7 +401,15 @@ const phone=(()=>{
     const b=button(text,"settingsItem",action);
     b.prepend(icon(symbol));return b;
   }
+  let routeWrite;
   async function settings(grant){
+    if(routeWrite){
+      const wait=el("p","正在保存连接策略…");
+      modal("设置",wait);parentPage(workspaceMenu);
+      await routeWrite.catch(()=>{});
+      if(inDialog(wait))return settings();
+      return;
+    }
     // Forgetting a computer is local, even when the network is unavailable.
     const old=target,id=cycle,scope=el("p","正在读取权限…"),options=el("div");
     const active=()=>id===cycle&&target===old&&options.isConnected&&$("modal").open;
@@ -452,8 +460,12 @@ const phone=(()=>{
             const rows=await native({action:"rpc",target:next,body:{op:"list"}});
             if(!Array.isArray(rows))throw Error("OFFLINE");
             if(!active())return;
-            await computers.updateRoute(next);
-            if(target===old&&id===cycle){if(active())dismiss();bindDevice(next);refresh();}
+            routeWrite=computers.updateRoute(next);
+            try{await routeWrite;}finally{routeWrite=null;}
+            if(target===old&&id===cycle){
+              if(active())dismiss();
+              changeRoute(next);refresh();
+            }
           }finally{
             switching=false;
             if(active()&&automatic)scheduleRoute();
