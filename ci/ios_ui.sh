@@ -17,11 +17,12 @@ print(next(d["udid"] for r in runtimes for d in devices[r] if d["name"].startswi
 if ! xcodebuild -project AgentBridge.xcodeproj -scheme AgentBridge -configuration Debug \
   -destination "platform=iOS Simulator,id=$udid" -derivedDataPath build/SimulatorData \
   -parallel-testing-enabled NO -only-testing:AgentBridgeTests test 2>&1 | tee build/simulator.log; then
-  # Expose a short failure reason on the public run, never the complete log.
-  awk '/error:|Undefined symbols|^ld:|Test Case .*failed|Testing failed|Testing cancelled|XCTAssert|XCTUnwrap|unexpected signal|test runner exited|encountered an error/ && n++ < 8 {
+  # Prefer actual XCTest and compiler diagnostics. An Objective-C selector
+  # containing ":error:" or a quoted XCTest source line is not a failure.
+  awk '/(^|[[:space:]])(fatal )?error:|Undefined symbols|^ld:|Test Case .*failed|Testing failed|Testing cancelled|unexpected signal|test runner exited|encountered an error/ && n++ < 8 {
     gsub(/%/, "%25")
     print "::error title=iOS Simulator::" substr($0,1,380)
-  }' build/simulator.log
+  } END { if(!n) print "::error title=iOS Simulator::xcodebuild stopped without a test or compiler diagnostic" }' build/simulator.log
   exit 1
 fi
 grep -Eq 'testSessionMenuAndNativeBridge.*passed' build/simulator.log || {

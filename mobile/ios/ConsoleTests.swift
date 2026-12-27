@@ -58,7 +58,8 @@ final class ConsoleTests: XCTestCase {
     }
     @MainActor
     func testSessionMenuAndNativeBridge() async throws {
-        let window = try XCTUnwrap(UIApplication.shared.windows.first(where: { $0.isKeyWindow }))
+        // A keyboard or other system window can temporarily be the key window.
+        let window = try XCTUnwrap((UIApplication.shared.delegate as? AppDelegate)?.window)
         let view = try XCTUnwrap(window.rootViewController?.view)
         let web = try XCTUnwrap(view.subviews.compactMap { $0 as? WKWebView }.first)
         let ready = "typeof window.bridgeResult === 'function' && !document.getElementById('welcome').hidden"
