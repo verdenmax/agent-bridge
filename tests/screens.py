@@ -973,7 +973,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#text")).to_have_value(command)
         await pc.locator("#text").press("Enter")
         await pc.locator("#taskProject").select_option("")
-        await pc.locator("#projectPath").fill(str(b.project/"no-such-project"))
+        # A trailing space can distinguish two real project directories.
+        path=str(b.project/"no-such-project ")
+        await pc.locator("#projectPath").fill(path)
         await pc.locator("#startTask").click()
         await expect(pc.locator("#dialogError")).not_to_be_empty()
         # A rejection after closing must recover the *edited* prompt and its
@@ -996,7 +998,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.get_by_role("button",name="重新编辑").click()
         await expect(pc.locator("#prompt")).to_have_value(full)
         await expect(pc.locator("#harness")).to_have_value("antigravity")
-        await expect(pc.locator("#taskProject")).to_have_value(str(b.project/"no-such-project"))
+        await expect(pc.locator("#taskProject")).to_have_value(path)
         await pc.keyboard.press("Escape")
         await pc.locator("#taskCheck").click()
         await pc.get_by_role("button",name="丢弃草稿").click()
@@ -1542,10 +1544,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.evaluate("""()=>{
           const name="测".repeat(100)+".txt";
           $("text").value="字".repeat(10922);resize();
-          messageFiles.open({name,path:name,project:current.project,local:new Blob(["note"])});
+          messageFiles.open({name,path:name,line:120,project:current.project,local:new Blob(["note"])});
         }""")
         await expect(app.locator("#fileTitle")).to_have_text("测"*100+".txt")
         await expect(app.locator("#fileBody .fileInfo")).to_contain_text("测"*100+".txt")
+        await app.set_viewport_size({"width":380,"height":300})
+        await app.evaluate("new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))")
+        await expect(app.locator("#fileBody .fileInfo")).to_contain_text("当前文件只有 1 行")
         await app.get_by_text("引用路径",exact=True).click()
         await expect(app.locator("#fileViewer .problem")).to_contain_text("32 KiB")
         await expect(app.locator("#fileViewer .problem")).to_be_in_viewport(ratio=1)

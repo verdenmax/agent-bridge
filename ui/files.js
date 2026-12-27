@@ -361,7 +361,7 @@ const messageFiles=(()=>{
     await checkUpload(copy);
     return copy;
   }
-  function textPreview(text,line,status){
+  function textPreview(text,line,detail){
     const pre=el("pre",null,"filePreview");
     const lines=line&&text?text.split("\n"):[];
     if(line&&line<=lines.length){
@@ -377,7 +377,7 @@ const messageFiles=(()=>{
           pre.addEventListener(event,()=>observer.disconnect(),{once:true,passive:true});
       }else requestAnimationFrame(center);
     }else{
-      if(line)status.textContent+=" · 无法定位，当前文件只有 "+(text?lines.length:0)+" 行";
+      if(line)detail.push("无法定位，当前文件只有 "+(text?lines.length:0)+" 行");
       if(text)pre.textContent=text;
       else pre.setAttribute("aria-label","空文件");
     }
@@ -505,19 +505,19 @@ const messageFiles=(()=>{
       if(!live())return;
       const {mime,text}=await inspect(blob);
       if(!live())return;
-      const title=$("fileTitle"),path=f.path||f.name,detail=info({...f,size:blob.size}).join(" · ");
+      const title=$("fileTitle"),path=f.path||f.name,detail=info({...f,size:blob.size});
       const describe=()=>{
         const full=path!==f.name||title.scrollWidth>title.clientWidth;
-        status.textContent=full?detail+" · "+path:detail;
+        status.textContent=(full?[...detail,path]:detail).join(" · ");
       };
+      if(imageType.test(mime))body.append(picture(blob,mime));
+      else if(text!==undefined)body.append(textPreview(text,f.line,detail));
+      else body.append(el("p","此文件可下载后用系统应用打开。","unavailable"));
       describe();
       if(path===f.name){
         titleObserver=new ResizeObserver(describe);
         titleObserver.observe(title);
       }
-      if(imageType.test(mime))body.append(picture(blob,mime));
-      else if(text!==undefined)body.append(textPreview(text,f.line,status));
-      else body.append(el("p","此文件可下载后用系统应用打开。","unavailable"));
       const result=el("div",null,"problem");
       result.setAttribute("role","alert");
       function report(message){

@@ -1934,7 +1934,7 @@ function projectField(data,preferred){
   control.onchange=()=>{other.hidden=!!control.value;if(!other.hidden)other.focus();};
   const fixed=!data.machine;
   const node=fixed?el("p",paths[0],"fixedProject"):field("项目",control);
-  return {nodes:[node,other],value:()=>control.value||other.value.trim()};
+  return {nodes:[node,other],value:()=>control.value||other.value};
 }
 async function taskDialog(settings=false,initialText="",origin=null,recovery=null){
   const projectHint=recovery?.creation.project||(drawer?.panel?.project()??railFilter.project)||current?.project;
@@ -2043,9 +2043,10 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       const text=taskText(prompt.value);
       if(/^\s*\/[a-z][a-z0-9_-]*(?:\s|$)/i.test(text))throw Error("请在会话中使用命令。也可以清空内容，先创建空任务。");
       if(!fitsMessage(text))throw Error("任务内容超过 32 KiB，请分段发送。");
-      if(!project.value())throw Error("请选择项目目录");
+      const path=project.value();
+      if(!path.trim())throw Error("请选择项目目录");
       // Keep the source draft until creation is confirmed, even if the form closes.
-      const path=project.value(),attempt={id:nonce(),op:"create",creation:{text,project:path,origin,spec}};
+      const attempt={id:nonce(),op:"create",creation:{text,project:path,origin,spec}};
       if(recovery)releaseCreation(recovery);
       unconfirmed.add(attempt);
       const preview=text&&messageRow({role:"user",text},null,"正在创建任务…");
