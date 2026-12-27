@@ -1588,18 +1588,36 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator(f'#roster [data-session="{idle["session"]}"]').click()
         await pc.locator("#text").fill("等本轮结束后再发")
         await expect(pc.locator("#send")).to_be_enabled()
-        await visibility(pc,True)
+        # A delayed sidebar page can finish after the next activity check.
+        old_page,release_page=asyncio.Event(),asyncio.Event()
+        async def late_page(route):
+            if route.request.post_data_json["op"]!="library" or old_page.is_set():
+                return await route.continue_()
+            response=await route.fetch()
+            old_page.set()
+            await release_page.wait()
+            await route.fulfill(response=response)
         await pc.evaluate("nextActivity=Date.now()+16000")
-        with active_file.open("a") as f:
-            for no in range(216):
-                f.write(event("response_item",type="message",role="assistant",content=[{"text":f"History line {no}"}]))
-            f.write(event("turn_context",model="gpt-5.5",effort="high"))
-            f.write(event("event_msg",type="task_started",turn_id="native"))
-        await b.call("create","--resume","log-missing","--id","index-start")
-        # A short absence must not leave the idle binding writable for the
-        # remainder of the desktop activity polling period.
-        await visibility(pc,False)
-        await expect(pc.locator("#hint")).to_have_text("执行中",timeout=6000)
+        await pc.route("**/rpc",late_page)
+        earlier=asyncio.create_task(pc.evaluate("sidebar.load()"))
+        try:
+            await asyncio.wait_for(old_page.wait(),6)
+            await visibility(pc,True)
+            with active_file.open("a") as f:
+                for no in range(216):
+                    f.write(event("response_item",type="message",role="assistant",content=[{"text":f"History line {no}"}]))
+                f.write(event("turn_context",model="gpt-5.5",effort="high"))
+                f.write(event("event_msg",type="task_started",turn_id="native"))
+            await b.call("create","--resume","log-missing","--id","index-start")
+            # A short absence must not leave the idle binding writable for the
+            # remainder of the desktop activity polling period.
+            await visibility(pc,False)
+            await expect(pc.locator("#hint")).to_have_text("执行中",timeout=6000)
+        finally:
+            release_page.set()
+            await earlier
+            await pc.unroute("**/rpc",late_page)
+        await expect(pc.locator("#hint")).to_have_text("执行中")
         await expect(pc.locator("#send")).to_be_disabled()
         await expect(pc.locator("#text")).to_have_value("等本轮结束后再发")
         await pc.locator("#sideOrder").select_option("recent")

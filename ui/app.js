@@ -1960,12 +1960,12 @@ function historyPanel(search,filtersState){
   async function load(offset=0,depth=offset?0:rows.length||filtersState?.depth||0){
     if(!root.isConnected)return;
     clearTimeout(timer);
-    const generation=++seq;
+    const generation=++seq,read=++activityRead;
     const filter={project:project.value,query:q.value.trim(),sort:sort.value};
     loading=true;loadError="";
     if(!rows.length)drawRows();
     try{
-      const active=()=>seq===generation&&root.isConnected;
+      const active=()=>seq===generation&&(compact?root.isConnected:inDialog(root));
       const page=await libraryRange(filter,active,depth,offset?{items:rows,next:offset,total}:null);
       if(!page||!active())return;
       if(!offset||page.total!==total){
@@ -1975,7 +1975,7 @@ function historyPanel(search,filtersState){
       }
       rows=page.items;next=page.next;total=page.total;
       if(filtersState&&(!mobile||!filter.query&&!filter.project&&filter.sort==="recent"))filtersState.depth=rows.length;
-      activeRows=trackDesktop(page,!!filter.query||!!filter.project);
+      activeRows=trackDesktop(page,read,!!filter.query||!!filter.project)??activeRows;
     }catch(err){
       if(seq!==generation||!root.isConnected)return;
       if(!rows.length)count.textContent="";
@@ -1994,7 +1994,7 @@ function historyPanel(search,filtersState){
   }
   q.oninput=()=>reset(true);
   sort.onchange=project.onchange=()=>reset(false);
-  function activity(page,tasks=trackDesktop(page)){
+  function activity(page,tasks){
     const latest=new Set(page.desktop_active);
     let redraw=!!activeRows.length;
     activeRows=tasks;
@@ -2010,7 +2010,7 @@ function historyPanel(search,filtersState){
 }
 // Observe a selected Desktop log without attaching to its engine. A metadata
 // cursor avoids downloading the visible window until the source changes.
-let nextActivity=0,observing;
+let nextActivity=0,observing,activityRead=0,appliedActivity=0;
 // The account index may lag a completed watch by one cache interval. Use the
 // newer observation for both the promoted row and its ordinary history entry.
 let rechecked=null,checkingWriter=null,branching=null;
@@ -2080,7 +2080,14 @@ async function branchChat(){
 $("forkWriter").onclick=branchChat;
 const desktopEnds=new Map(),desktopRefs=new Set();
 const desktopBusy=row=>(row?.state==="history"||idleTask(row))&&desktopRefs.has(row.thread_ref);
-function trackDesktop(page,filtered=false){
+function trackDesktop(page,read,filtered=false){
+  // A delayed history page still supplies the requested rows, but a newer
+  // activity check may already have changed which threads are writable.
+  if(read<appliedActivity){
+    for(const row of page.items)row.desktop_running=desktopRefs.has(row.thread_ref);
+    return;
+  }
+  appliedActivity=read;
   const tasks=page.desktop_tasks||page.items.filter(r=>r.desktop_running);
   // A filtered view cannot clear activity outside the search results.
   if(!filtered)desktopRefs.clear();
@@ -2112,10 +2119,11 @@ async function refreshDesktop(){
   try{
     if(Date.now()>=nextActivity){
       nextActivity=Date.now()+16000;
+      const read=++activityRead;
       page=await rpc("library",{sort:"recent",offset:0});
       if(stale()||!online||!page.desktop_active)return;
-      const tasks=trackDesktop(page);
-      sidebar?.activity(page,tasks);drawer?.panel?.activity(page,tasks);
+      const tasks=trackDesktop(page,read);
+      if(tasks){sidebar?.activity(page,tasks);drawer?.panel?.activity(page,tasks);}
     }
     if(id!==version||row?.state!=="history"||!snapshot||snapshot.readFailed||observing===id||
       !(row.engine==="codex"||snapshot.desktop_running||page?.desktop_active?.includes(row.session)))return;
