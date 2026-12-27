@@ -67,7 +67,10 @@ async def message(req):
     if ordinary:
         if fail_turn.is_set():
             return web.json_response({"type":"error","error":{"type":"invalid_request_error","message":"fixture failure"}},status=400)
-        if len(requests)==8 and marks[-1]=="SECONDNEW": assert "FILE_SENTINEL" in text
+        if len(requests)==8 and marks[-1]=="SECONDNEW":
+            assert "FILE_SENTINEL" in text
+            assert any(p.get("type")=="image" and p["source"]["media_type"]=="image/png"
+                       for p in obj["messages"][-1]["content"])
         requests.append(marks)
         models.append(obj['model'])
         efforts.append((obj.get("output_config") or {}).get("effort"))
@@ -350,7 +353,10 @@ async def exercise(tui):
         created=await b.call("create","--id","make","--harness","claude","--model","sonnet","--effort","medium")
         key=created["session"]
         ask_next.set()
-        assert (await b.call("send",key,"SECONDFIRST","--id","new"))["state"]=="submitted"
+        # The first submission precedes Claude's native UUID. Verify the label
+        # survives the transition from the managed session to the archive.
+        first=await b.call("upload",key,"初稿.txt","U0VDT05ERklSU1Q=","--finish")
+        assert (await b.call("send",key,"","--id","new","--attachment",first["token"]))["state"]=="submitted"
         snap=await b.until(key,lambda s:s.get("pending") or not s["active_turn"])
         assert snap.get("pending"),snap
         assert snap["engine_settings"]["permission_mode"]=="default",snap["engine_settings"]
@@ -363,14 +369,12 @@ async def exercise(tui):
         await b.until(key,lambda s:not s["active_turn"] and "MODELREPLY8" in str(s))
         assert "upload" in next(r for r in await b.call("list") if r["session"]==key)["actions"]
         note=await b.call("upload",key,"note.txt","RklMRV9TRU5USU5FTA==","--finish")
-        await b.call("send",key,"SECONDNEW","--id","continue","--attachment",note["token"])
+        image="iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKklEQVR4nGPgMnKjKWIYtWDUglELRi0YtWDUglELRi0YtWDUglELhooFAFTQCB+hW5EAAAAAAElFTkSuQmCC"
+        photo=await b.call("upload",key,"示例.png",image,"--finish")
+        await b.call("send",key,"SECONDNEW","--id","continue","--attachment",note["token"],"--attachment",photo["token"])
         await b.until(key,lambda s:not s["active_turn"] and "MODELREPLY9" in str(s))
         assert requests[-1]==["SECONDFIRST","SECONDNEW"] and tui.returncode is None
         view=await b.call("history",key)
-        part=next(e for e in view["events"] if e.get("attachments"))
-        assert part["text"]=="SECONDNEW"
-        assert (await b.call("attachment",key,part["attachments"][0]["id"]))["data"]=="RklMRV9TRU5USU5FTA=="
-        print("PASS TASK01/claude")
         logs=(await b.call("library","--project",str(wd)))["items"]
         rows=await b.call("list")
         live=next(r for r in rows if r["session"].startswith("claude-"))
@@ -378,7 +382,15 @@ async def exercise(tui):
         assert (await b.call("create","--resume",log["session"],"--id","link"))["session"]==live["session"]
         ref=next(r["thread_ref"] for r in rows if r["session"]==key)
         prior=next(l for l in logs if l["thread_ref"]==ref)
-        displayed=(await b.call("transcript",prior["session"]))["engine_settings"]
+        archive=await b.call("transcript",prior["session"])
+        for handle,page in [(key,view),(prior["session"],archive)]:
+            first,part=[e for e in page["events"] if e.get("attachments")]
+            assert not first["text"] and first["attachments"][0]["name"]=="初稿.txt"
+            assert part["text"]=="SECONDNEW" and [f["name"] for f in part["attachments"]]==["note.txt","示例.png"]
+            for file,data in zip(first["attachments"]+part["attachments"],["U0VDT05ERklSU1Q=","RklMRV9TRU5USU5FTA==",image]):
+                assert (await b.call("attachment",handle,file["id"]))["data"]==data
+        print("PASS TASK01/claude")
+        displayed=archive["engine_settings"]
         assert displayed["model"]==models[-1] and displayed["effort"]==efforts[-1]=="medium",displayed
         assert displayed["permission_mode"]=="default" and displayed["reviewer"] is None
         assert view["engine_settings"]==displayed,view["engine_settings"]

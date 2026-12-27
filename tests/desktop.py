@@ -482,6 +482,11 @@ async def main(root):
             detail=await b.call("tool-detail",other,call["id"],"--raw")
             first,last=json.loads(detail["text"])
             assert first["toolCallId"]==last["toolCallId"]=="x" and last["status"]==status
+        photo=await b.call("upload",other,"仅图片.png","iVBORw0KGgo=","--finish")
+        assert (await b.call("send",other,"","--id","image-only","--attachment",photo["token"]))["state"]=="submitted"
+        page=await b.until(other,lambda s:not s["active_turn"] and "image received" in str(s))
+        message=next(e for e in reversed(page["events"]) if e.get("role")=="user")
+        assert not message["text"] and message["attachments"][0]["name"]=="仅图片.png"
         print("PASS REC01/antigravity")
         turn = (await b.call("history",session))["active_turn"]
         assert turn

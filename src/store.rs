@@ -185,22 +185,24 @@ impl Store {
     pub async fn media_names(
         &self,
         scopes: Vec<String>,
-        keys: Vec<String>,
-    ) -> Result<Vec<Vec<String>>> {
+        keys: Vec<crate::engine::files::MediaKeys>,
+    ) -> Result<Vec<crate::engine::files::MediaMatch>> {
         self.db(move |db| {
             let mut q =
                 db.prepare("SELECT names FROM media_names WHERE scope=? AND signature=?")?;
             keys.into_iter()
-                .map(|key| {
-                    for scope in &scopes {
-                        if let Some(names) = q
-                            .query_row(params![scope, key], |r| r.get::<_, String>(0))
-                            .optional()?
-                        {
-                            return Ok(serde_json::from_str(&names)?);
+                .map(|candidates| {
+                    for (count, key) in candidates {
+                        for scope in &scopes {
+                            if let Some(names) = q
+                                .query_row(params![scope, key], |r| r.get::<_, String>(0))
+                                .optional()?
+                            {
+                                return Ok(Some((count, serde_json::from_str(&names)?)));
+                            }
                         }
                     }
-                    Ok(vec![])
+                    Ok(None)
                 })
                 .collect()
         })
