@@ -15,6 +15,7 @@ pub struct Reply {
 pub struct Channel {
     hub: Decisions,
     session: String,
+    pub(super) managed_turn: Option<String>,
     tx: mpsc::Sender<Reply>,
 }
 struct Pending {
@@ -31,6 +32,7 @@ impl Decisions {
             Channel {
                 hub: self.clone(),
                 session: session.into(),
+                managed_turn: None,
                 tx,
             },
             rx,
@@ -383,6 +385,15 @@ impl Channel {
         let Some(mut view) = view else {
             return false;
         };
+        // A file approval links to a displayed row. Leave the native frame
+        // intact for retransmission checks and the eventual decision.
+        if let Some(item) = view["item"].as_str() {
+            let turn = self
+                .managed_turn
+                .as_deref()
+                .or_else(|| frame["params"]["turnId"].as_str());
+            view["item"] = json!(turn.map(|turn| binding("tool", turn, &clean(item))));
+        }
         if list.iter().filter(|p| p.session == self.session).count() >= 12 {
             return false;
         }

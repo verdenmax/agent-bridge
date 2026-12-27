@@ -937,24 +937,50 @@ pub(super) fn claude_page(
     );
     read_page(&entry, before, &Entries::new())
 }
-// Claude can reuse a tool_use ID. Its persisted result identifies the
-// assistant message that issued it, even when another call intervened.
+// Native call IDs can recur. Walk backwards within a turn, using Claude's
+// source message when present, otherwise pairing a result at most once.
 #[derive(Default)]
-struct ClaudeCalls {
+struct ArchiveCalls {
     results: HashSet<String>,
-    unlinked: HashMap<String, Option<String>>,
+    unlinked: HashMap<(&'static str, String), Option<String>>,
+    // Completed unlinked pairs survive a turn boundary, unlike candidates.
+    // Resolve the result to its start so appending it preserves the row ID.
+    pairs: HashMap<String, String>,
 }
-impl ClaudeCalls {
-    fn read(&mut self, v: &Value, offset: u64, rows: &mut Vec<Value>) {
+impl ArchiveCalls {
+    fn clear(&mut self) {
+        self.results.clear();
+        self.unlinked.clear();
+    }
+    fn codex(&mut self, v: &Value, offset: u64, rows: &mut Vec<Value>) {
+        codex::record(v, rows);
+        let p = &v["payload"];
+        let (family, start) = match (v["type"].as_str(), p["type"].as_str()) {
+            (Some("response_item"), Some("function_call")) => ("function", true),
+            (Some("response_item"), Some("function_call_output")) => ("function", false),
+            (Some("response_item"), Some("custom_tool_call")) => ("custom", true),
+            (Some("response_item"), Some("custom_tool_call_output")) => ("custom", false),
+            (Some("response_item"), Some("web_search_call")) => ("search", true),
+            (Some("turn_context"), _)
+            | (
+                Some("event_msg"),
+                Some(
+                    "task_started" | "turn_started" | "user_message" | "task_complete"
+                    | "turn_complete" | "turn_aborted" | "shutdown_complete" | "thread_rolled_back",
+                ),
+            ) => return self.clear(),
+            (Some("response_item"), Some("message")) if p["role"] == "user" => return self.clear(),
+            _ => return,
+        };
+        self.scope(rows, offset, family, start, &Value::Null);
+    }
+    fn claude(&mut self, v: &Value, offset: u64, rows: &mut Vec<Value>) {
         claude::record(v, rows);
-        // Walk backwards, pairing unlinked results at most once and
-        // never across a new user or peer prompt.
         if rows
             .iter()
             .any(|r| matches!(r["role"].as_str(), Some("user" | "peer")))
         {
-            self.results.clear();
-            self.unlinked.clear();
+            self.clear();
         }
         let start = v["type"] == "assistant";
         let source = if start {
@@ -962,29 +988,45 @@ impl ClaudeCalls {
         } else {
             &v["sourceToolAssistantUUID"]
         };
+        self.scope(rows, offset, "claude", start, source);
+    }
+    fn scope(
+        &mut self,
+        rows: &mut [Value],
+        offset: u64,
+        family: &'static str,
+        start: bool,
+        source: &Value,
+    ) {
         for row in rows.iter_mut().filter(|r| r["kind"] == "tool") {
             let Some(id) = row["id"].as_str().filter(|s| !s.is_empty()) else {
                 row["id"] = Value::Null;
                 continue;
             };
-            let mut scoped = match source.as_str().filter(|s| uuid::Uuid::parse_str(s).is_ok()) {
+            let scoped = match source.as_str().filter(|s| uuid::Uuid::parse_str(s).is_ok()) {
                 Some(uuid) => binding("tool", uuid, id),
                 None => binding("tool", &offset.to_string(), id),
             };
+            let key = (family, id.to_owned());
             if start {
-                if !self.results.contains(&scoped)
-                    && let Some(Some(result)) = self.unlinked.remove(id)
+                if !self.results.remove(&scoped)
+                    && let Some(Some(result)) = self.unlinked.get(&key)
                 {
-                    scoped = result;
+                    if self.results.remove(result) {
+                        self.pairs.insert(result.clone(), scoped.clone());
+                    } else {
+                        // Two starts before one result are ambiguous too.
+                        self.pairs.remove(result);
+                    }
                 }
-                self.results.remove(&scoped);
             } else {
                 if source.is_null() {
-                    // Two possible results with no source are ambiguous.
-                    self.unlinked
-                        .entry(id.to_owned())
-                        .and_modify(|link| *link = None)
-                        .or_insert_with(|| Some(scoped.clone()));
+                    let candidate = match self.unlinked.remove(&key) {
+                        Some(None) => None,
+                        Some(Some(prev)) if self.results.contains(&prev) => None,
+                        _ => Some(scoped.clone()),
+                    };
+                    self.unlinked.insert(key, candidate);
                 }
                 self.results.insert(scoped.clone());
             }
@@ -1047,7 +1089,7 @@ fn read_window(
     let mut blocks = vec![];
     let mut count = 0;
     let mut calls = BTreeSet::new();
-    let mut claude_calls = ClaudeCalls::default();
+    let mut tools = ArchiveCalls::default();
     let mut tool_edge = None;
     let mut skipped = false;
     let mut malformed = false;
@@ -1096,10 +1138,10 @@ fn read_window(
             }
             if engine == "claude" {
                 if v["sessionId"] == native {
-                    claude_calls.read(&v, next, &mut rows)
+                    tools.claude(&v, next, &mut rows)
                 }
             } else {
-                codex::record(&v, &mut rows)
+                tools.codex(&v, next, &mut rows)
             }
         } else if !line.iter().all(u8::is_ascii_whitespace) {
             malformed = true;
@@ -1117,7 +1159,7 @@ fn read_window(
             }
             added += 1;
         }
-        if page_full || (count > 0 && count + added > 96) {
+        if page_full || (count > 0 && count + added > 96 + tools.pairs.len()) {
             if before.is_some() || context_seen {
                 break;
             }
@@ -1130,7 +1172,7 @@ fn read_window(
         }
         count += added;
         if !rows.is_empty() {
-            if claude_calls.results.is_empty() {
+            if tools.results.is_empty() {
                 tool_edge = None;
             } else {
                 tool_edge.get_or_insert((cursor, blocks.len()));
@@ -1152,7 +1194,10 @@ fn read_window(
         cursor = 0;
     }
     let mut events = vec![];
-    for v in blocks.into_iter().rev().flatten() {
+    for mut v in blocks.into_iter().rev().flatten() {
+        if let Some(start) = v["id"].as_str().and_then(|id| tools.pairs.get(id)) {
+            v["id"] = json!(start);
+        }
         push(&mut events, v)
     }
     let mut page = json!({"events":events,"before":(cursor>0).then_some(cursor),"partial":skipped || cursor>0});

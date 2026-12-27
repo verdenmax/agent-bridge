@@ -94,7 +94,7 @@ class MockModel:
             "id": f"msg_{n}", "type": "message", "role": "assistant", "status": "completed",
             "content": [{"type": "output_text", "text": text, "annotations": []}],
         }
-        if TOOL and n == 2:
+        if TOOL and n in (2,4):
             matches = [t for t in data.get("tools",[]) if "echo" in json.dumps(t.get("name","")) or "lab" in str(t.get("name"))]
             check(any(t.get("name")=="mcp__lab" and any(f.get("name")=="echo" for f in t.get("tools",[])) for t in matches), "MCP 目录缺少 echo")
             msg = {"type":"function_call","id":"fc_test","call_id":"call_test",
@@ -331,7 +331,17 @@ async def exercise(env, model, project, master, screen, tui):
             await wait_for(lambda: len(model.inputs) == 3 and b"MOCKREPLY3" in screen)
             assert model.tool_result == ["call_test"]
             assert (project.parent / "calls.txt").read_text().splitlines() == ["PING"]
-            await b.until(key,lambda s:any(r["kind"]=="tool" and r["status"]=="done" for r in s["events"]))
+            await b.until(key,lambda s:not s["active_turn"] and any(r["kind"]=="tool" and r["status"]=="done" for r in s["events"]))
+            # The next turn deliberately reuses the same native MCP call ID.
+            sent=await b.call("send",key,"FROMPHONE","--id","next-tool")
+            assert sent["state"]=="accepted",sent
+            again=await b.until(key,lambda s:not s["active_turn"] and "MOCKREPLY5" in str(s))
+            first,second=[r for r in again["events"] if r["kind"]=="tool"]
+            assert first["id"]!=second["id"] and first["status"]==second["status"]=="done"
+            assert (project.parent / "calls.txt").read_text().splitlines()==["PING","PING"]
+            for row in (first,second):
+                frame,=json.loads((await b.call("tool-detail",key,row["id"],"--raw"))["text"])
+                assert frame["id"]=="call_test"
             passed("TOOL09/codex")
             return
         await wait_for(lambda: b"MOCKREPLY2" in screen)
