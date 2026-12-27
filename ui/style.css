@@ -60,6 +60,21 @@ body:not(.mobile) #modal.taskEditor{width:min(680px,94vw);padding:26px 30px 28px
   padding-inline:4px;margin-inline:-4px
 }
 #dialogError{flex:none;max-height:25dvh;overflow:auto;overflow-wrap:anywhere}
+/* A QR code must fit in one view, including its white margin. */
+@media(max-height:600px){
+  #modal:has(#dialogBody>canvas){padding:12px 18px;width:min(650px,94vw)}
+  #modal:has(#dialogBody>canvas) .dialogTop{margin-bottom:6px}
+  #modal #dialogBody:has(>canvas){
+    display:grid;grid-template-columns:min(52%,90dvh - 72px) minmax(0,1fr);
+    column-gap:18px;align-items:center
+  }
+  #dialogBody>canvas{grid-column:1;grid-row:1/span 4;margin:0 auto;align-self:start;position:sticky;top:0}
+  #dialogBody:has(>canvas) .wide{margin-top:4px}
+}
+@media(max-height:600px) and (max-width:490px) and (min-height:340px){
+  #modal #dialogBody:has(>canvas){display:flex;flex-direction:column;gap:6px}
+  #dialogBody>canvas{order:-1;position:static;flex:none;max-width:calc(90dvh - 72px)}
+}
 .mobile #modal.taskEditor #prompt{min-height:88px;height:clamp(96px,26dvh,220px)}
 .dialogFields{min-width:0;border:0;margin:0;padding:0}
 .taskOptions{background:var(--bg);padding:13px;border-radius:12px;margin-top:14px}

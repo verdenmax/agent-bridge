@@ -371,7 +371,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await bar.dblclick()
         await expect(bar).to_have_attribute("aria-valuenow",str(x))
         await pc.locator("#pair").click()
+        # Decode the whole visible code, including in a short desktop window.
+        size=pc.viewport_size
+        await pc.set_viewport_size({"width":704,"height":318})
+        await expect(pc.locator("canvas")).to_be_in_viewport(ratio=1)
         qr=await pc.locator("canvas").screenshot()
+        await pc.set_viewport_size(size)
         ticket=json.loads(zxingcpp.read_barcode(Image.open(io.BytesIO(qr))).text)
         token=ticket.pop("token")
         phone.target=ticket

@@ -256,7 +256,7 @@ const computers=(()=>{
 // Owner only. The one-time ticket belongs to the current pairing dialog.
 // Keep it separate from the phone's persistent computer list above.
 const phoneAccess=(()=>{
-  let ticket;
+  let ticket,issuing;
   function cancel(){
     if(!ticket)return;
     const {token}=ticket;ticket=null;
@@ -426,8 +426,14 @@ const phoneAccess=(()=>{
     modal("配对手机",loading);
     let q;
     try{
-      q={...await rpc("pair_start",session?{session}:{workspace:true}),session,label,project,machine};
-      if(!loading.isConnected||!$("modal").open){rpc("pair_cancel",{token:q.token}).catch(()=>{});return;}
+      // Issuing a ticket invalidates its predecessor on the host. A slow
+      // request from a closed dialog must finish before a newer one starts.
+      if(issuing)await issuing.catch(()=>{});
+      if(!inDialog(loading))return;
+      issuing=rpc("pair_start",session?{session}:{workspace:true});
+      try{q={...await issuing,session,label,project,machine};}
+      finally{issuing=null;}
+      if(!inDialog(loading)){rpc("pair_cancel",{token:q.token}).catch(()=>{});return;}
       ticket=q;
       const canvas=el("canvas"),n=q.size+8;
       canvas.width=canvas.height=n*5;
