@@ -629,7 +629,10 @@ function receipt(){
   }));
 }
 function editingDraft(){
-  return firstDraft||$("text").value||selected.length||$("model").value||$("reviewer").value||mobile&&phone.recording();
+  // A picker can already belong to the next message before it returns a value.
+  return firstDraft||$("text").value||selected.length||$("model").value||$("reviewer").value||
+    $("picker").onchange||$("fileViewer").open||$("choicePanel").open||dialogSession===version||
+    mobile&&phone.recording();
 }
 function setAttempt(session,r){
   // Keep unread text available without adding it to the next action's payload.

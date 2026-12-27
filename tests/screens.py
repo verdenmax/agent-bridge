@@ -653,9 +653,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#attach").click()
         async with pc.expect_file_chooser() as choose:
             await pc.get_by_text("添加图片或文件",exact=True).click()
-        await (await choose.value).set_files({"name":"next.txt","mimeType":"text/plain","buffer":b"next"})
+        # Reconcile while the system file chooser still owns the next attachment.
         await pc.locator("#receipt").get_by_text("查询状态").click()
         await expect(pc.locator("#receipt")).to_contain_text("上次发送时会话正忙，消息未发送")
+        await (await choose.value).set_files({"name":"next.txt","mimeType":"text/plain","buffer":b"next"})
         await expect(pc.locator("#text")).to_have_value("")
         await expect(pc.locator("#attachments .chip")).to_contain_text("next.txt")
         await pc.locator("#receipt").get_by_text("查看未发送的消息").click()
