@@ -333,22 +333,21 @@ const filePreview=(()=>{
     const controller=new AbortController(),signal=controller.signal;
     const tools=$("previewTools"),viewer=$("fileViewer");
     let read,isImage,attempt,toast,timer,clearError;
-    // The fallback selection must belong to one click. The toolbar itself
-    // survives closing and reopening the viewer on a different file.
-    const cancel=()=>attempt?.remove();
+    // Native image decoding can still be in flight after the last part.
+    const cancel=()=>attempt?.abort();
     document.addEventListener("visibilitychange",()=>{if(document.hidden)cancel();},{signal});
     window.addEventListener("pagehide",cancel,{signal});
     function reset(){
-      cancel();clearTimeout(timer);toast?.remove();clearError?.();clearError=null;
+      cancel();attempt=null;clearTimeout(timer);toast?.remove();clearError?.();clearError=null;
       copyButton.replaceChildren(icon("copy"));
     }
     const copyButton=button("","quiet",async()=>{
       if(!read||!live()||document.hidden)return;
       reset();
-      const original=read,host=attempt=el("span");
-      host.style.display="contents";
-      tools.append(host);
-      const valid=()=>live()&&original===read&&host.isConnected&&!document.hidden;
+      attempt=new AbortController();
+      const original=read,attemptSignal=attempt.signal;
+      const active=()=>live()&&attempt?.signal===attemptSignal;
+      const valid=()=>active()&&!attemptSignal.aborted&&!document.hidden;
       const image=async()=>{
         const data=await original();
         if(!valid())throw Error("CANCELLED");
@@ -359,8 +358,12 @@ const filePreview=(()=>{
         if(valid())copyButton.replaceChildren(el("span","复制中","copyProgress"));
       },450);
       try{
-        if(!isImage)await copyText(original(),host);
-        else if(mobile)await sendImage(await image(),valid);
+        if(!isImage){
+          // A delayed fallback must not create a selection in a reopened toolbar.
+          const host=el("span");host.style.display="contents";tools.append(host);
+          attemptSignal.addEventListener("abort",()=>host.remove(),{once:true});
+          try{await copyText(original(),host);}finally{host.remove();}
+        }else if(mobile)await sendImage(await image(),attemptSignal);
         else{
           // WebKit requires starting write() in the original click, before conversion.
           if(!navigator.clipboard?.write||!window.ClipboardItem)throw Error("COPY_FAILED");
@@ -373,14 +376,14 @@ const filePreview=(()=>{
         toast=flash("已复制",viewer);
         timer=setTimeout(()=>copyButton.replaceChildren(icon("copy")),1400);
       }catch(e){
-        if(live()&&original===read){
+        if(active()){
           copyButton.replaceChildren(icon("copy"));
           clearError=report(!valid()||e.message==="CANCELLED"?"复制已取消。":
             e.message==="BUSY"?"请等待上一次传输完成后再复制。":
             e.message==="IMAGE_SIZE"?"图片过大，请下载原件。":"复制失败，请检查剪贴板权限或保存原件。");
         }
       }finally{
-        clearTimeout(progress);host.remove();attempt=null;
+        clearTimeout(progress);attempt=null;
         copyButton.removeAttribute("aria-busy");
       }
     },{keepFocus:true});
