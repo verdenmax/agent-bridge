@@ -19,10 +19,10 @@ const messageFiles=(()=>{
   }
   function reset(){
     close();
-    cacheVersion++;thumbs.clear();pendingThumbs.clear();
+    cacheVersion++;thumbs.clear();pendingThumbs.clear();queued.clear();
     visible?.disconnect();
   }
-  function projectRef(raw,thread,cwd){
+  function projectRef(raw,thread,cwd,kind="path"){
     const root=thread?.project;
     if(!raw||!root||typeof raw!=="string"||raw.length>2048)return;
     const windows=/^[A-Za-z]:[\\/]/.test(root.replace(/^\\\\\?\\/,""));
@@ -30,26 +30,46 @@ const messageFiles=(()=>{
     const base=normalize(root);
     const fold=s=>windows?s.toLowerCase():s;
     const inside=s=>fold(s)===fold(base)||fold(s).startsWith(fold(base)+"/");
-    let path=raw.trim();
-    if(/^file:\/\/\//i.test(path))path=path.slice(windows?8:7);
-    try{path=decodeURIComponent(path);}catch{return;}
-    path=normalize(path);
-    const suffix=path.match(/(?:#L|:)([1-9]\d{0,7})(?:(?:C|:)\d+)?(?:-L?\d+(?:C\d+)?)?$/i);
+    let path=kind==="path"?raw:raw.trim();
+    const uri=kind!=="path"&&/^file:\/\/\//i.test(path);
+    if(uri)path=path.slice(windows?8:7);
+    const suffix=kind!=="path"&&path.match(/(?:#L|:)([1-9]\d{0,7})(?:(?:C|:)\d+)?(?:-L?\d+(?:C\d+)?)?$/i);
     if(suffix)path=path.slice(0,-suffix[0].length);
-    if(!path||path.startsWith("//")||path.includes("?")||path.includes("#"))return;
+    // Decode link destinations only. A native filename like "a%20b" is literal.
+    if(kind==="link"||uri){
+      if(/[?#]/.test(path))return;
+      try{path=decodeURIComponent(path);}catch{return;}
+    }
+    path=normalize(path);
+    if(!path||path.startsWith("//")||uri&&windows&&!/^[a-z]:\//i.test(path))return;
     if(/^(\/|[a-z]:\/)/i.test(path)){
       if(!inside(path))return;
       path=path.slice(base.length+1);
     }else{
       const dir=cwd?normalize(cwd):base;
       if(!inside(dir))return;
-      path=(dir===base?"":dir.slice(base.length+1)+"/")+path.replace(/^(\.\/)+/,"");
+      path=(fold(dir)===fold(base)?"":dir.slice(base.length+1)+"/")+path.replace(/^(\.\/)+/,"");
     }
     const parts=path.split("/");
     if(parts.some(p=>!p||p.startsWith(".")||/[:\x00-\x1f]/.test(p)))return;
     return {project:root,path,name:parts.at(-1),line:suffix?Number(suffix[1]):null};
   }
 
+  // Preserve the destination even when a Markdown label contains inline code.
+  const markdown=/(!?)\[([^\]\n]{0,256})\]\((<[^>\n]{1,2048}>|(?:[^()\n]|\([^()\n]*\)){1,2048})\)/;
+  const token=new RegExp(markdown.source+"|"+/`[^`\n]+`|\*\*[^*\n]+\*\*/.source,"g");
+  function* inlineParts(text){
+    let pos=0;
+    for(const match of text.matchAll(token)){
+      if(pos<match.index)yield text.slice(pos,match.index);
+      yield match[0];
+      pos=match.index+match[0].length;
+    }
+    if(pos<text.length)yield text.slice(pos);
+  }
+  const standalone=/(?:^|[\s，。；：])((?:[a-zA-Z]:[\\/]|\/|(?:\.|[\w-]+)[\\/])[\w\u3400-\u9fff./\\-]{1,512}\.[\w-]{1,12}(?:#L\d+(?:-L?\d+)?|:\d+(?::\d+)?)?)(?=$|[\s,，。；：)]|\.$)/;
+  const paths=new RegExp(markdown.source+"|"+standalone.source,"g");
+  const codePath=/^((?:[a-z]:)?[^\n<>:]{1,2048}\.[a-z][\w-]{0,11}(?:#L\d+(?:-L?\d+)?|:\d+(?::\d+)?)?)$/ig;
   // Recognize Markdown links and standalone file paths with a directory component.
   // Never rewrite fenced examples, remote links, URL fragments or ordinary prose.
   function links(node,thread,cwd){
@@ -58,19 +78,18 @@ const messageFiles=(()=>{
     for(const text of nodes){
       if(text.parentElement.closest("pre,.snippet,button"))continue;
       const code=text.parentElement.tagName==="CODE";
-      const rule=code?/^((?:[a-z]:)?[^\n<>:]{1,2048}\.[a-z][\w-]{0,11}(?:(?:#L|:)\d+)?)$/ig:
-        /(!?)\[([^\]\n]{1,256})\]\((<[^>\n]{1,2048}>|(?:[^()\n]|\([^()\n]*\)){1,2048})\)|(?:^|[\s，。；：])((?:[a-zA-Z]:[\\/]|\/|(?:\.|[\w-]+)[\\/])[\w\u3400-\u9fff./\\-]{1,512}\.[\w-]{1,12}(?:(?:#L|:)\d+)?)(?=$|[\s,，。；：)]|\.$)/g;
+      const rule=code?codePath:paths;
       const source=text.data,fragment=document.createDocumentFragment();
       let pos=0;
       for(const match of source.matchAll(rule)){
         const raw=code?match[1]:match[4]||match[3].replace(/^<|>$/g,"");
-        if(code&&!/[\\/]/.test(raw)&&!/^[-\w.]+\.(md|py|rs|toml|tsx?|jsx?|json|go|java|cpp|c|h|css|html|yaml|yml|sh|txt|csv|pdf|png|jpe?g)(?:#L\d+|:\d+)?$/i.test(raw))continue;
-        const f=projectRef(raw,thread,cwd);
+        const f=projectRef(raw,thread,cwd,code||match[4]?"reference":"link");
         if(!f)continue;
+        if(code&&!/[\\/]/.test(raw)&&!/^[-\w.]+\.(md|py|rs|toml|tsx?|jsx?|json|go|java|cpp|c|h|css|html|yaml|yml|sh|txt|csv|pdf|png|jpe?g)$/i.test(f.name))continue;
         fragment.append(source.slice(pos,match.index+(match[4]?match[0].length-match[4].length:0)));
         if(!code&&match[1])fragment.append(card(f));
         else{
-          const label=code||match[4]?raw:match[2]||f.name;
+          const label=code||match[4]?raw:match[2].replace(/^(`|\*\*)(.+)\1$/,"$2")||f.name;
           const b=button(label,"fileLink",()=>open(f));
           b.title=f.path+(f.line?" · 第 "+f.line+" 行":"");b.prepend(icon("document"));
           fragment.append(b);
@@ -103,12 +122,28 @@ const messageFiles=(()=>{
     return new Blob(parts);
   }
 
-  const jobs=new WeakMap();
-  const visible=typeof IntersectionObserver==="undefined"?null:new IntersectionObserver(entries=>{
-    for(const entry of entries)if(entry.isIntersecting||!entry.target.isConnected){
-      visible.unobserve(entry.target);
-      if(entry.isIntersecting)jobs.get(entry.target)?.();
+  // Four concurrent reads. Keep later cards eligible while they are visible.
+  const jobs=new WeakMap(),queued=new Set();
+  let loading=0;
+  function pump(){
+    while(loading<4&&queued.size){
+      const box=queued.values().next().value;
+      queued.delete(box);
+      visible?.unobserve(box);
+      const start=jobs.get(box);
+      if(!box.isConnected||!start)continue;
+      jobs.delete(box);
+      loading++;
+      start().finally(()=>{loading--;pump();});
     }
+  }
+  const visible=typeof IntersectionObserver==="undefined"?null:new IntersectionObserver(entries=>{
+    for(const entry of entries){
+      if(entry.isIntersecting)queued.add(entry.target);
+      else queued.delete(entry.target);
+      if(!entry.target.isConnected)visible.unobserve(entry.target);
+    }
+    pump();
   });
   function thumbnail(box,f){
     if(!imageType.test(f.mime)||(!f.local&&f.size>512*1024))return;
@@ -116,7 +151,7 @@ const messageFiles=(()=>{
     const live=()=>epoch===cacheVersion;
     const show=src=>{
       if(!live()||!box.isConnected)return;
-      const img=el("img");img.alt="";img.onload=()=>box.replaceChildren(img);img.src=src;
+      const img=el("img");img.alt="";img.onload=()=>{if(live()&&box.isConnected)box.replaceChildren(img);};img.src=src;
     };
     const start=async()=>{
       if(!live()||!box.isConnected)return;
@@ -124,7 +159,6 @@ const messageFiles=(()=>{
       if(thumbs.has(f.id))return show(thumbs.get(f.id));
       let job=pendingThumbs.get(f.id);
       if(!job){
-        if(pendingThumbs.size>=4)return;
         job=read(f,live).then(blob=>new Promise((ok,fail)=>{
           const r=new FileReader();r.onload=()=>ok(r.result);r.onerror=fail;r.readAsDataURL(blob.slice(0,blob.size,f.mime));
         }));
@@ -141,7 +175,7 @@ const messageFiles=(()=>{
       finally{if(pendingThumbs.get(f.id)===job)pendingThumbs.delete(f.id);}
     };
     jobs.set(box,start);
-    if(visible)visible.observe(box);else queueMicrotask(start);
+    if(visible)visible.observe(box);else{queued.add(box);queueMicrotask(pump);}
   }
   function card(f,draft=false){
     const box=el("span",null,draft?"fileCard chip":"fileCard"),mark=el("span",null,"fileMark");
@@ -174,7 +208,8 @@ const messageFiles=(()=>{
     if(["imageView","imageGeneration"].includes(e.name))paths.push(input?.savedPath||input?.path);
     if(["Read","Write","Edit","MultiEdit"].includes(e.name))paths.push(input?.file_path);
     for(const path of new Set(paths.filter(Boolean).slice(0,12)))files.push({path});
-    return cards({attachments:files},thread);
+    const cwd=e.cwd||input?.cwd;
+    return cards({attachments:files,cwd:typeof cwd==="string"?cwd:null},thread);
   }
 
   // Detect content from bytes. Never give a file URL, HTML, SVG or PDF an
@@ -184,7 +219,7 @@ const messageFiles=(()=>{
     const starts=(...sig)=>sig.every((b,i)=>head[i]===b);
     if(starts(137,80,78,71,13,10,26,10))return {mime:"image/png"};
     if(starts(255,216,255))return {mime:"image/jpeg"};
-    if(starts(71,73,70,56))return {mime:"image/gif"};
+    if(starts(71,73,70,56,55,97)||starts(71,73,70,56,57,97))return {mime:"image/gif"};
     if(starts(82,73,70,70)&&String.fromCharCode(...head.slice(8))==="WEBP")return {mime:"image/webp"};
     if(starts(37,80,68,70,45))return {mime:"application/pdf"};
     if(blob.size<=MiB){
@@ -287,5 +322,5 @@ const messageFiles=(()=>{
       if(live())status.textContent=e.message==="DENIED"?"无法读取文件，请检查项目范围和文件权限。":failure(e);
     }
   }
-  return {card,cards,open,close,reset,links,tool};
+  return {card,cards,open,close,reset,inlineParts,links,tool};
 })();

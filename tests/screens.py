@@ -1,5 +1,6 @@
 """Two isolated browser contexts. OS services are substituted."""
 import asyncio
+import base64
 import fcntl
 import io
 import json
@@ -72,9 +73,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
 """)
         usage.chmod(0o700)
         parent="00000000-0000-4000-8000-000000000000"
+        # More visible images than simultaneous readers, all with distinct content.
+        photos=[]
+        for color in range(6):
+            data=io.BytesIO()
+            Image.new("RGB",(2,2),(color*40,110,180)).save(data,"PNG")
+            photos.append({"type":"input_image","image_url":"data:image/png;base64,"+base64.b64encode(data.getvalue()).decode()})
         (folder/"worker.jsonl").write_text("\n".join(map(json.dumps,[
             {"type":"session_meta","payload":{"id":"00000000-0000-4000-8000-000000000002","cwd":str(b.project),"thread_source":"subagent","agent_path":"/root/test_runner","parent_thread_id":parent,"forked_from_id":parent}},
             {"type":"session_meta","payload":{"id":parent,"cwd":str(b.project)}},
+            {"type":"response_item","payload":{"type":"message","role":"user","content":photos}},
             {"type":"response_item","payload":{"type":"function_call","call_id":"one","name":"read","arguments":"child-only"}},
             {"type":"response_item","payload":{"type":"function_call_output","call_id":"one","output":"child first"}},
             {"type":"response_item","payload":{"type":"function_call","call_id":"two","name":"read","arguments":"second"}},
@@ -224,6 +232,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.get_by_text("test_runner",exact=True).click()
         await expect(pc.locator(".agentWork")).to_contain_text("Verified by worker")
         reader=pc.locator("#agentDialog")
+        await expect(reader.locator(".fileCard img")).to_have_count(len(photos))
         await expect(reader.locator(".msg .copyAnswer")).to_have_count(1)
         await expect(reader.locator(".steps")).to_have_count(1)
         assert await reader.evaluate("d=>d.clientWidth>=document.querySelector('#scroll').clientWidth-48")
@@ -734,10 +743,17 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
           return [...node.querySelectorAll('button')].map(b=>b.title).join('|');
         }""")=="src/main.rs · 第 8 行|docs/a b.md · 第 4 行|src/native.rs · 第 25 行"
         assert await pc.evaluate("""()=>{
-          const node=messageFiles.tool({name:"fileChange",input:JSON.stringify({changes:[
-            {path:"/work/src/main.rs"},{path:"/work/src/main.rs"},{path:"/outside.txt"}]})},{project:"/work"});
-          return node.querySelectorAll(".fileCard").length===1&&node.querySelector("b").innerText==="main.rs";
+          const node=messageFiles.tool({name:"fileChange",cwd:"/work/src",input:JSON.stringify({changes:[
+            {path:"a%20b.rs"},{path:"a%20b.rs"},{path:"/outside.txt"}]})},{project:"/work"});
+          return node.querySelectorAll(".fileCard").length===1&&node.querySelector(".fileOpen").title==="src/a%20b.rs";
         }""")
+        for page in (pc,app):
+            assert await page.evaluate("""()=>{
+              const row=messageRow({role:"assistant",cwd:"C:/WORK",text:
+                "[`main.rs`](src/main.rs:9:4) [`web.rs`](https://example.com/file) ![](img/p.png) `src/util.rs:3:1`"},
+                {engine:"codex",project:"C:/work"});
+              return [...row.querySelectorAll(".fileLink,.fileOpen")].map(b=>b.title);
+            }""")==["src/main.rs · 第 9 行","img/p.png","src/util.rs · 第 3 行"]
         print("PASS UI26")
 
         await app.locator("#attach").click()
