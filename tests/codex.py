@@ -622,7 +622,8 @@ async def attachment_labels(b,model,key,archive,image,peer,remote):
     long = "a"*4096
     cases = [("one.txt","YWJj",""),("two.txt","YWJj","  "),("三个.png",image,caption),
              ("four.png",image,long+"4"),("five.png",image,long+"5"),
-             ("six.png",image,"# AGENTS.md instructions for sample\n普通用户正文")]
+             ("six.png",image,"# AGENTS.md instructions for sample\n普通用户正文"),
+             ("seven.png",image,"# AGENTS.md instructions for sample\r\n普通用户正文")]
     for name, data, text in cases:
         file = await b.call("upload",key,name,data,"--finish")
         n = len(model.inputs)+1
@@ -636,7 +637,7 @@ async def attachment_labels(b,model,key,archive,image,peer,remote):
         assert len(users)==len(cases)
         for e,(name,_,text) in zip(users,cases):
             assert [f["name"] for f in e.get("attachments",[])]==[name]
-            assert e["text"]==(text[:4096] if page is limited else text).strip()
+            assert e["text"]==(text[:4096] if page is limited else text).replace("\r","").strip()
             assert "_caption_hash" not in e and "_requires_label" not in e
         assert users[0]["attachments"][0]["id"] == users[1]["attachments"][0]["id"]
 

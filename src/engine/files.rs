@@ -234,7 +234,7 @@ impl Uploads {
                 });
             }
             let text = prepared.message().unwrap().1;
-            let full = full_caption(&text_event("user", text));
+            let full = full_caption(text);
             let signature = signature(&ids, text, full.as_deref());
             Ok((prepared, Labels { signature, names }))
         })
@@ -631,15 +631,13 @@ fn codex_context(s: &str) -> bool {
     s.starts_with("<environment_context>") || s.starts_with("# AGENTS.md instructions")
 }
 
-// A single-session view exposes only the first 4096 characters. Match a
-// longer caption on its full normalized text without expanding that view.
-// A context-like caption must always use the full-text key, even when short.
-fn full_caption(event: &Value) -> Option<String> {
-    event["_text"]
-        .as_str()
-        .or_else(|| event["text"].as_str().filter(|s| codex_context(s)))
-        .filter(|s| s.len() <= 32 * 1024 && !s.trim().is_empty())
-        .map(digest)
+// A preview may clip the tail or strip carriage returns. Confirm literal
+// context blocks and any caption changed for display using the original bytes.
+fn full_caption(text: &str) -> Option<String> {
+    (text.len() <= 32 * 1024
+        && !text.trim().is_empty()
+        && (codex_context(text) || clean(text) != text))
+        .then(|| digest(text))
 }
 fn signature(ids: &[String], text: &str, full: Option<&str>) -> String {
     if let Some(hash) = full {
@@ -671,18 +669,13 @@ pub fn message_keys(event: &mut Value) -> Option<MediaQuery> {
     if event["role"] != "user" {
         return None;
     }
+    // Only native rows need a lookup. Managed sends already carry the
+    // original filenames, even if their display captions are identical.
+    let hash = event.as_object_mut()?.remove("_caption_hash")?;
+    let full = hash.as_str();
     let files = event["attachments"].as_array()?;
     let text = event["text"].as_str()?;
     let caption = event["_ambiguous"] == true;
-    let full = event["_caption_hash"].as_str();
-    // Managed sends already carry the exact labels; do not replace them
-    // with a guess based on a clipped caption.
-    if !caption
-        && full.is_none()
-        && (event["truncated"] == true || text.chars().count() > 4096 || codex_context(text))
-    {
-        return None;
-    }
     let mut keys = vec![];
     let mut add = |ids: Vec<String>, legacy| {
         let key = |count, text: &str| MediaKey {
@@ -724,7 +717,6 @@ pub fn message_keys(event: &mut Value) -> Option<MediaQuery> {
 
 pub fn label_message(event: &mut Value, matched: MediaMatch) {
     let fields = event.as_object_mut().unwrap();
-    fields.remove("_caption_hash");
     let ambiguous = fields.remove("_ambiguous").is_some();
     let requires_label = fields.remove("_requires_label").is_some();
     let files = event["attachments"].as_array_mut().unwrap();
@@ -802,7 +794,7 @@ pub(super) fn user_message(blocks: &[Value]) -> Value {
                             || !attachments.iter().all(|f| f["id"].is_string())
                             || s.len() > 32 * 1024
                             || s.chars()
-                                .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+                                .any(|c| c.is_control() && !matches!(c, '\r' | '\n' | '\t'))
                         {
                             continue;
                         }
@@ -833,20 +825,22 @@ pub(super) fn user_message(blocks: &[Value]) -> Value {
             }
         }
     }
-    let mut event = text_event("user", &text.join("\n"));
+    let body = text.join("\n");
+    let raw = caption.unwrap_or(&body);
+    let mut event = text_event("user", raw);
     if !attachments.is_empty() {
         if requires_label {
             event["_requires_label"] = json!(true);
         }
         // Preserve a possible caption unless the upload ledger confirms it.
-        if let Some(s) = caption {
-            event = text_event("user", s);
+        if caption.is_some() {
             event["_ambiguous"] = json!(true);
         }
-        if attachments.iter().all(|f| f["id"].is_string())
-            && let Some(hash) = full_caption(&event)
+        if (caption.is_some() || raw.len() <= 32 * 1024)
+            && attachments.iter().all(|f| f["id"].is_string())
         {
-            event["_caption_hash"] = json!(hash);
+            // Null means a native row whose displayed caption is sufficient.
+            event["_caption_hash"] = json!(full_caption(raw));
         }
         event["attachments"] = json!(attachments);
     }
