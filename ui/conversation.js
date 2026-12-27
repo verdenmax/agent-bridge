@@ -78,7 +78,7 @@ async function subagents(extend=false){
     const nodes=page.items.map(r=>{
       const open=button("","agentRow",()=>childView(r));
       open.dataset.session=r.session;
-      open.append(icon("fork"),el("span",r.title.replace(/^子 Agent · /,"")),el("time",clockLabel(r.updated,true)),icon("chevron"));
+      open.append(icon("fork"),el("span",r.title.replace(/^子 Agent · /,"")),exactTime(r.updated),icon("chevron"));
       return open;
     });
     if(page.next!=null)nodes.push(button("查看更多","more quiet",()=>subagents(true),{keepFocus:true}));
@@ -169,11 +169,37 @@ function taskTime(r){return r.updated||namesByThread.get(threadKey(r))?.updated;
 const clockTime=new Intl.DateTimeFormat("zh-CN",{hour:"2-digit",minute:"2-digit",hour12:false});
 const clockDay=new Intl.DateTimeFormat("zh-CN",{month:"numeric",day:"numeric"});
 const clockDate=new Intl.DateTimeFormat("zh-CN",{month:"numeric",day:"numeric",year:"numeric"});
-function clockLabel(value,exact=false){
-  const date=new Date(typeof value==="number"&&value<1e11?value*1000:value);
+function clockInstant(value){
+  return new Date(typeof value==="number"&&value<1e11?value*1000:value);
+}
+function clockLabel(value,exact=false,now=new Date()){
+  const date=value instanceof Date?value:clockInstant(value);
   if(!value||!Number.isFinite(date.valueOf()))return "";
-  const now=new Date(),day=date.toDateString()===now.toDateString()?"":(date.getFullYear()===now.getFullYear()?clockDay:clockDate).format(date);
+  const day=date.toDateString()===now.toDateString()?"":(date.getFullYear()===now.getFullYear()?clockDay:clockDate).format(date);
   return [day,(!day||exact)?clockTime.format(date):""].filter(Boolean).join(" ");
+}
+function exactTime(value){
+  const date=clockInstant(value),stamp=el("time");
+  if(value&&Number.isFinite(date.valueOf())){
+    stamp.dateTime=date.toISOString();
+    stamp.textContent=clockLabel(date,true);
+  }
+  return stamp;
+}
+// Paged history is deliberately outside the live row cache. Relabel clocks
+// where they are, keeping selections and open tool groups in every window.
+let displayedDay=new Date().toDateString();
+function refreshCalendar(now=new Date()){
+  const today=now.toDateString();
+  if(today!==displayedDay){
+    displayedDay=today;
+    for(const stamp of document.querySelectorAll("time[datetime]")){
+      const next=clockLabel(stamp.dateTime,true,now);
+      if(stamp.textContent!==next)stamp.textContent=next;
+    }
+    header();
+  }
+  return today;
 }
 // Render one row per native thread. Never use the display title as an identity,
 // and never use this display key as a dispatch target.
@@ -338,11 +364,10 @@ async function copyText(text,parent){
 }
 function messageFooter(e,agent){
   const bar=el("div",null,"messageFooter");
-  const time=clockLabel(e.timestamp,true);
-  if(time){
-    const stamp=el("time",time);
+  if(e.timestamp){
+    const stamp=exactTime(e.timestamp);
     stamp.title=({turn:"引擎轮次时间",received:"电脑收到消息的时间",native:"消息时间"})[e.time_source]||"消息时间";
-    bar.append(stamp);
+    if(stamp.dateTime)bar.append(stamp);
   }
   if(e.text){
     const copy=button("","quiet copyAnswer",async()=>{
@@ -463,7 +488,7 @@ function messageNodes(events,view,{thread=current,container=document.createDocum
   // Scope reuse to one page and one binding. Use position when available.
   // Interactive question cards have their own request-based lifecycle.
   const prior=liveWindow?pages.rows:null,rows=new Map();
-  const scope=liveWindow?json([thread.session,thread.engine,new Date().toDateString()]):null;
+  const scope=liveWindow?json([thread.session,thread.engine]):null;
   function row(event,index,content,build){
     if(!liveWindow)return build();
     const key=json([scope,event.position??index,content]);

@@ -848,6 +848,7 @@ async function watch(session,active,initialText=""){
 }
 async function refresh(){
   if(document.hidden||refreshing?.client===agentClient||(mobile&&!target))return;
+  const today=refreshCalendar();
   const c=cycle,id=version,client=agentClient,request={client};
   refreshing=request;
   const stale=()=>c!==cycle||id!==version||client!==agentClient||refreshing!==request;
@@ -874,7 +875,7 @@ async function refresh(){
         if(row.session!==current?.session){select(row);return;}
       }
     }
-    const key=new Date().toDateString()+json(list);
+    const key=today+json(list);
     if(lastList!==key){
       lastList=key;
       renderList();sidebar?.redraw();drawer?.panel?.redraw();

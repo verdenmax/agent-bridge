@@ -880,14 +880,24 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#messages .steps:not([open])")).to_have_count(1)
         await capture(pc,"tools-folded")
         await pc.locator("#messages .steps>summary").click()
-        await pc.evaluate("""()=>{liveAssistant=false;draw({...demoView,active_turn:null,events:demoView.events.concat({role:"assistant",text:"已检查工作目录。"})})}""")
+        await pc.evaluate("""()=>{
+          liveAssistant=false;
+          window.checkedLine={role:"assistant",text:"已检查工作目录。",timestamp:Date.now()};
+          draw({...demoView,active_turn:null,events:demoView.events.concat(checkedLine)});
+        }""")
         await expect(pc.locator("#messages .steps[open] .record")).to_have_count(8)
         # Appending a message must not disrupt copying text from an earlier reply.
         assert await pc.evaluate("""()=>{
           const selection=getSelection(),node=document.querySelector("#messages .bubble");
           selection.selectAllChildren(node);
+          const stamp=document.querySelector("#messages time"),today=stamp.textContent;
+          const tomorrow=new Date(checkedLine.timestamp);
+          tomorrow.setDate(tomorrow.getDate()+1);
+          refreshCalendar(tomorrow);
+          if(stamp.textContent===today)return false;
           draw({...demoView,active_turn:null,events:demoView.events.concat(
-            {role:"assistant",text:"已检查工作目录。"},{role:"assistant",text:"继续检查。"})});
+            checkedLine,{role:"assistant",text:"继续检查。"})});
+          refreshCalendar();delete window.checkedLine;
           return selection.toString()==="已检查工作目录。" && node.isConnected;
         }""")
         await expect(pc.locator("#messages .steps .compaction")).to_be_visible()
