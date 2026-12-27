@@ -93,10 +93,13 @@ for line in sys.stdin:
                 event("agent_message_chunk",content=dict(type="text",text=part))
             output(id=prompt,result=dict(stopReason="end_turn"))
             continue
-        if text == "ask":
-            output(id=902,method="session/request_permission",params=dict(sessionId=sid,
-                   toolCall=dict(title="Read project",rawInput={"path":"README.md"}),
-                   options=[dict(kind="allow_always",optionId="never"),dict(kind="allow_once",optionId="once")]))
+        if text in ("ask","changed-request"):
+            for path in ("README.md","README.md" if text=="ask" else "plan.md"):
+                output(id=902 if text=="ask" else 901,method="session/request_permission",params=dict(sessionId=sid,
+                       toolCall=dict(title="Read project",rawInput={"path":path}),
+                       options=[dict(kind="allow_always",optionId="never"),dict(kind="allow_once",optionId="once")]))
+            if text=="changed-request":
+                event("agent_message_chunk",content=dict(type="text",text="both sent "))
             continue
         if text in ("permission","ambiguous-permission"):
             options=[] if text=="permission" else [

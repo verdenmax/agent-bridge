@@ -360,25 +360,31 @@ fn answer(frame: &Value, decision: &str, answers: &[String]) -> Result<Value> {
 }
 impl Channel {
     pub async fn offer(&self, frame: &Value) -> bool {
-        let Some(mut view) = prompt(frame) else {
-            return false;
-        };
-        if native_id(frame).is_null()
-            || frame.to_string().len() > 64000
-            || view.to_string().len() > 64000
-        {
+        let id = native_id(frame);
+        if id.is_null() {
             return false;
         }
+        let view = prompt(frame)
+            .filter(|v| frame.to_string().len() <= 64000 && v.to_string().len() <= 64000);
         let mut list = self.hub.0.lock().await;
         list.retain(|p| !p.tx.is_closed());
-        if list.iter().filter(|p| p.session == self.session).count() >= 12 {
+        if let Some(index) = list
+            .iter()
+            .position(|p| p.session == self.session && native_id(&p.frame) == id)
+        {
+            // Only an exact retransmission can share the pending answer.
+            if list[index].frame == *frame {
+                return true;
+            }
+            list.remove(index);
+            self.hub.1.notify_waiters();
             return false;
         }
-        if list
-            .iter()
-            .any(|p| p.session == self.session && native_id(&p.frame) == native_id(frame))
-        {
-            return true;
+        let Some(mut view) = view else {
+            return false;
+        };
+        if list.iter().filter(|p| p.session == self.session).count() >= 12 {
+            return false;
         }
         let key = Uuid::new_v4().to_string();
         view["request"] = json!(key);
