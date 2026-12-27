@@ -41,6 +41,7 @@ impl Frame {
 struct Part {
     generation: Uuid,
     id: String,
+    tool_row: Option<String>,
     kind: &'static str,
     text: String,
     clipped: bool,
@@ -63,6 +64,9 @@ impl Feed {
         });
     }
     pub fn ingest(&self, method: &str, p: &Value) {
+        self.ingest_for_turn(method, p, None);
+    }
+    pub(super) fn ingest_for_turn(&self, method: &str, p: &Value, managed_turn: Option<&str>) {
         if method == "thread/settings/updated" {
             self.settings(&p["threadSettings"]);
             return;
@@ -97,9 +101,18 @@ impl Feed {
                         if f.items.len() >= 12 {
                             f.items.remove(0);
                         }
+                        // Keep the native ID for later deltas and item/completed.
+                        // Only tool output needs the same row ID as history.
+                        let tool_row = match kind {
+                            "command" | "patch" => managed_turn
+                                .or_else(|| p["turnId"].as_str())
+                                .map(|turn| binding("tool", turn, &clean(id))),
+                            _ => None,
+                        };
                         f.items.push(Part {
                             generation: Uuid::new_v4(),
                             id: id.to_owned(),
+                            tool_row,
                             kind,
                             text: String::new(),
                             clipped: false,
@@ -150,7 +163,8 @@ impl Feed {
             .filter(|p| details || !matches!(p.kind, "command" | "patch"))
             .map(|p| {
                 let offset=prior.and_then(|r|r.lengths.iter().find(|(id,_)|id==&p.generation)).map(|(_,n)|*n).unwrap_or(0);
-                json!({"id":p.id,"role":p.kind,"text":&p.text[offset..],"clipped":p.clipped,"append":offset>0})
+                let id = p.tool_row.as_deref().unwrap_or(&p.id);
+                json!({"id":id,"role":p.kind,"text":&p.text[offset..],"clipped":p.clipped,"append":offset>0})
             })
             .collect::<Vec<_>>();
         let mut data = json!(frame.settings);
