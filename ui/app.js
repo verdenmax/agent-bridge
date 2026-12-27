@@ -702,6 +702,7 @@ function failedWatch(err){
   banner(watchError+"，正在重新读取会话…","watch");
 }
 function select(row,initialText=""){
+  noticeSession=null;
   messageActions.stop();
   pickers.close();clearChildren();
   if(dialogSession===version)dismiss();
@@ -828,16 +829,20 @@ async function refresh(){
     }
     if(mobile&&catalog?.decide===false)for(const row of list)delete row.pending_count;
     online=true;recovered("list");roster=list;subagents();
-    if(noticeSession){
-      const row=list.find(r=>r.session===noticeSession&&r.pending_count);
-      noticeSession=null;
-      if(row){if($("modal").open)dismiss();select(row);return;}
-    }
     const next=list.find(r=>r.session===current?.session);
     if(next?.can_pin)recovered("pin:"+next.pinned);
     const waiting=list.reduce((n,row)=>n+(row.pending_count||0),0);
     $("switcher").classList.toggle("waiting",!!waiting);
     document.title=(waiting?"("+waiting+") ":"")+"Agent Bridge";
+    if(noticeSession){
+      const row=list.find(r=>r.session===noticeSession&&r.pending_count);
+      noticeSession=null;
+      if(row){
+        if($("modal").open)dismiss();
+        // Reopening the current task would discard in-progress answers.
+        if(row.session!==current?.session){select(row);return;}
+      }
+    }
     const key=new Date().toDateString()+json(list);
     if(lastList!==key){
       lastList=key;
@@ -1357,8 +1362,13 @@ let noticeSession;
 window.bridgeNotice=async()=>{
   if(!window.BridgeNative||!target)return;
   try{
-    const id=cycle,session=await native({action:"noticeTarget",peer:target.to.id});
-    if(id===cycle&&session){noticeSession=session;refresh();}
+    // The first list may select its default task while the inbox is opening.
+    // Any later choice takes precedence over that pending notice.
+    const id=cycle,latestChoice=version+(!current&&!online?1:0);
+    const session=await native({action:"noticeTarget",peer:target.to.id});
+    if(id!==cycle||!session||version>latestChoice)return;
+    // Only a list requested after the tap can confirm this task is pending.
+    noticeSession=session;refreshing=false;refresh();
   }catch{/* Older shells do not have a notice inbox. */}
 };
 function enter(){
