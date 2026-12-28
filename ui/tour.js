@@ -5,6 +5,7 @@
 const tour=(()=>{
   let offer,run;
   const shown=n=>n&&!n.disabled&&n.getClientRects().length;
+  const needsReply=()=>!$("decisions").hidden&&$("decisions").querySelector("[data-request]");
   const pages={
     chat:()=>!document.querySelector("dialog[open]")&&document.body,
     actions:()=>$("choicePanel").open&&$("choicePanel"),
@@ -65,7 +66,9 @@ const tour=(()=>{
   function paired(){offer={cycle};}
   async function ready(){
     if(run&&(!online||run.task!==current?.session))stop();
-    if(!offer||!online||!catalog||refreshing||document.hidden)return;
+    // The first snapshot can bring a decision and changes the action menu.
+    // Opening that menu before it settles would immediately invalidate it.
+    if(!offer||!online||!catalog||refreshing||document.hidden||current&&!snapshot)return;
     const ticket=offer;
     if(ticket.cycle!==cycle||ticket.pending)return;
     ticket.pending=true;
@@ -74,7 +77,7 @@ const tour=(()=>{
     if(ticket!==offer)return;
     offer=null;
     const focus=document.activeElement;
-    if(first&&ticket.cycle===cycle&&online&&!document.hidden&&pages.chat()&&!noticeSession&&
+    if(first&&ticket.cycle===cycle&&online&&!document.hidden&&pages.chat()&&!noticeSession&&!needsReply()&&
        !(shown(focus)&&focus.matches("input,textarea,button")))start();
   }
   function replay(){dismiss();start();}
@@ -199,9 +202,8 @@ const tour=(()=>{
     };
     const resize=new ResizeObserver(schedule),changes=new MutationObserver(schedule);
     // A new question or approval takes priority over education.
-    const decisions=$("decisions");
-    const urgent=new MutationObserver(()=>{if(!decisions.hidden&&decisions.querySelector("[data-request]"))stop();});
-    urgent.observe(decisions,{childList:true});
+    const urgent=new MutationObserver(()=>{if(needsReply())stop();});
+    urgent.observe($("decisions"),{childList:true});
     // A bottom sheet moves its header when asynchronous content arrives
     // without changing the size of the back button itself.
     for(const node of [host,anchor,card])resize.observe(node);

@@ -1408,6 +1408,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                     ("CAMERA_DENIED","CAMERA_PERMISSION","CAMERA_PREVIEW","CANCELLED")]
         scan_exits.append({"ok":True,"data":{"manual":True}})
         resetting,release_reset=asyncio.Event(),asyncio.Event()
+        first_watch,release_first=asyncio.Event(),asyncio.Event()
         hold_approval,release_approval=asyncio.Event(),asyncio.Event()
         next_watch,resume_watch=asyncio.Event(),asyncio.Event()
         hold_catalog,hold_scope,release_catalog=asyncio.Event(),asyncio.Event(),asyncio.Event()
@@ -1461,6 +1462,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             if op=="send":phone_sends.append(v["body"]["id"])
             if op=="upload":phone_uploads.append(v["body"]["name"])
             if op in ("pair_claim","pair_withdraw"): pairing_steps.append(op)
+            if op=="watch" and not first_watch.is_set():
+                first_watch.set()
+                await release_first.wait()
             if op=="watch" and release_approval.is_set() and not next_watch.is_set():
                 next_watch.set()
                 await resume_watch.wait()
@@ -1615,6 +1619,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.get_by_text("完成",exact=True).click()
         await pc.unroute("**/rpc",pair_loss)
         assert confirms==[True]
+        # The initial watch can change the menu or bring a pending decision.
+        try:
+            await asyncio.wait_for(first_watch.wait(),10)
+            await app.wait_for_function("()=>online&&catalog&&!refreshing")
+            assert device_ui.tour_offers==0
+        finally:
+            release_first.set()
         await app.get_by_text("used a",exact=True).wait_for()
         await device_ui.tour(capture,store)
         assert (claims,approved)==(3,2)
