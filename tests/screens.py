@@ -50,6 +50,7 @@ async def check_live_pages(pc,append):
         await reading.evaluate("line=>line.scrollIntoView({block:'center'})")
         y=(await reading.bounding_box())["y"]
         await append(text)
+        await expect(reading).to_be_in_viewport()
         assert abs((await reading.bounding_box())["y"]-y)<2
 
     scroll,earlier=pc.locator("#scroll"),pc.locator("#earlier")

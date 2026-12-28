@@ -1773,14 +1773,16 @@ $("redirect").onclick=()=>{
 
 function layout(){
   const bar=$("splitter"),shell=$("shell");
-  const max=()=>Math.min(680,innerWidth-455),min=220;
+  // Resize and media-query changes can arrive in separate frames. Even a
+  // hidden rail must keep a valid grid track when the window expands again.
+  const min=220,max=()=>Math.max(min,Math.min(680,innerWidth-455));
   let width=0;
   try{width=Number(localStorage.getItem("railWidth"))||0;}catch{}
   function apply(value,save=true){
     width=value;
     const actual=Math.round(Math.min(max(),Math.max(min,width||Math.max(245,Math.min(315,innerWidth*.22)))));
     shell.style.setProperty("--rail",actual+"px");
-    bar.setAttribute("aria-valuemin",min);bar.setAttribute("aria-valuemax",Math.max(min,max()));bar.setAttribute("aria-valuenow",actual);
+    bar.setAttribute("aria-valuemin",min);bar.setAttribute("aria-valuemax",max());bar.setAttribute("aria-valuenow",actual);
     if(save)try{localStorage.setItem("railWidth",String(width));}catch{}
   }
   bar.onpointerdown=e=>{if(e.button===0){bar.setPointerCapture(e.pointerId);shell.classList.add("dragging");}};
@@ -1792,7 +1794,12 @@ function layout(){
     const positions={ArrowLeft:x-16,ArrowRight:x+16,Home:min,End:max(),Enter:0};
     if(Object.hasOwn(positions,e.key)){e.preventDefault();apply(positions[e.key]===0?0:Math.max(min,Math.min(max(),positions[e.key])));}
   };
-  window.addEventListener("resize",()=>apply(width,false));apply(width,false);
+  // WebKit can remount the sidebar a frame before its window resize. Set
+  // the final width in that frame, before the reader restores its position.
+  const sync=()=>apply(width,false);
+  compactWindow.addEventListener("change",sync);
+  window.addEventListener("resize",sync);
+  sync();
   return ()=>apply(0);
 }
 const installSources={native:"Windows 原生",npm:"npm",desktop:"桌面应用",configured:"指定路径",wrapper:"启动脚本"};
