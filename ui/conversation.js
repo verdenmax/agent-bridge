@@ -27,8 +27,12 @@ function replaceTaskRows(list,nodes){
   // Record its visual offset before replacement, never after focus is lost.
   const pane=owned?list.closest("#sessionPane,#dialogBody,#agentRows"):null;
   const rect=pane&&focused.getBoundingClientRect(),top=rect?.top||0;
-  const viewport=more&&pane?.getBoundingClientRect();
+  const viewport=pane?.getBoundingClientRect();
   const inView=!viewport||rect.bottom>viewport.top&&top<viewport.bottom;
+  // After scrolling away from the focused task, keep the first visible
+  // row in place. At the top, allow new pins to appear normally.
+  const anchor=!inView&&!more&&pane.scrollTop>0?
+    readingAnchor(pane.querySelectorAll(".entry,.agentRow"),pane):null;
   const key=n=>n.dataset.thread||n.dataset.session;
   const seen=more?new Set([...list.querySelectorAll("[data-session]")].map(key)):null;
   updateRows(list,nodes);
@@ -56,7 +60,13 @@ function replaceTaskRows(list,nodes){
         thread&&rows.find(n=>n.dataset.thread===thread);
       if(!next)return;
       next.focus({preventScroll:true});
-      if(pane)pane.scrollTop+=next.getBoundingClientRect().top-top;
+      // The other list may gain a row later in this same render.
+      if(pane)queueMicrotask(()=>{
+        if(document.activeElement!==next||!pane.contains(next))return;
+        if(!inView){anchor?.();return;}
+        const row=next.getBoundingClientRect();
+        if(pane.scrollTop||row.bottom>viewport.bottom)pane.scrollTop+=row.top-top;
+      });
       return true;
     }
     // A running thread can move between history and live tasks in one render.
@@ -650,13 +660,13 @@ function liveLabel(rows){
 function renderList(){
   if(drawer){
     const rows=topTasks(drawer.panel),entry=taskEntries(drawer.list);
-    drawer.count.textContent=liveLabel(rows);
+    syncPlainText(drawer.count,liveLabel(rows));
     replaceTaskRows(drawer.list,rows.map(r=>entry(r,drawer.panel?.folder(r.project))));
   }
   if(!sidebar)return;
   sidebar.highlight();
   const rows=topTasks(sidebar),entry=taskEntries($("roster"));
-  $("count").textContent=liveLabel(rows);$("count").hidden=!$("count").textContent;
+  syncPlainText($("count"),liveLabel(rows));$("count").hidden=!$("count").textContent;
   replaceTaskRows($("roster"),rows.map(r=>entry(r,sidebar.folder(r.project))));
 }
 function header(){

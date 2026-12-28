@@ -4703,6 +4703,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#sessionTitle")).to_have_text("分页任务 62")
         # A second client pins a row while this filtered, two-page result is
         # scrolled to the bottom. The activity read must keep both pages.
+        await expect(pc.locator("#text")).to_be_enabled()
         await pc.locator("#text").focus()
         top=await pane.evaluate("p=>p.scrollTop")
         assert top>0
@@ -4715,10 +4716,18 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#commands").click()
         await expect(pc.locator("#choicePanel .actionRow").first).to_contain_text("取消置顶")
         await pc.keyboard.press("Escape")
+        # The keyboard focus is still on the pin, but the reader scrolled
+        # away. Demotion must not move the viewport to that task's new row.
+        await pc.locator("#roster .entry.selected").focus()
+        middle=links.nth(30)
+        await middle.evaluate('row=>row.scrollIntoView({block:"center"})')
+        offset=await middle.evaluate("row=>row.getBoundingClientRect().top")
         await b.call("pin",last_log,"--pinned","false")
         await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
         await expect(links).to_have_count(63)
         await expect(links.last).to_have_class(re.compile("selected"))
+        await expect(links.last).to_be_focused()
+        assert abs(await middle.evaluate("row=>row.getBoundingClientRect().top")-offset)<=1
         # The write reaches the host. Only the acknowledgement is lost.
         async def lose_pin(route):
             if route.request.post_data_json["op"]!="pin":return await route.continue_()

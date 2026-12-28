@@ -2957,7 +2957,7 @@ function restartObservations(){
   nextActivity=0;
   // A first index held for the roster can predate a foreground or route
   // change. Refresh its own filters before publishing the new roster.
-  if(isConnecting())(drawer?.panel||sidebar)?.load();
+  (drawer?.panel||sidebar)?.resume();
   // Non-Codex tasks may have no capability that reflects approval changes.
   refresh({verifyScope:true});
   if(current?.state==="history"){
@@ -3684,7 +3684,7 @@ function historyPanel(search,filtersState,initial=filtersState){
       }));
       project.value=paths.includes(value)?value:"";
     }
-    project.title=project.value;
+    if(project.title!==project.value)project.title=project.value;
     if(compact){header();}
     const promoted=new Set(atTop()?topTasks({observed,matches:visible,pins}).map(threadKey):[]);
     // Opening an old search result can put the current task beyond page one.
@@ -3695,7 +3695,8 @@ function historyPanel(search,filtersState,initial=filtersState){
       if(!promoted.has(key)&&!rows.some(row=>threadKey(row)===key))
         nodes.push(taskEntry(current,folder(current.project)));
     }
-    let previous="",hidden=0;
+    const headings=list.querySelectorAll(".period");
+    let previous="",hidden=0,period=0;
     for(const row of rows){
       const key=threadKey(row),binding=live.get(key);
       if(promoted.has(key)){hidden++;continue;}
@@ -3703,14 +3704,16 @@ function historyPanel(search,filtersState,initial=filtersState){
       const r=terminal(binding)?binding:historyRow(row);
       const label=group(r);
       if(label&&label!==previous){
-        const heading=el("div",groupBy==="project"?folder(label):label,"period");
-        if(groupBy==="project")heading.title=label;
+        const heading=headings[period++]||el("div",null,"period");
+        const path=groupBy==="project"?label:"";
+        syncPlainText(heading,path?folder(path):label);
+        if(heading.title!==path)heading.title=path;
         nodes.push(heading);
       }
       previous=label;
       nodes.push(taskEntry(r,folder(r.project),r===binding?null:binding||r));
     }
-    if(total!=null)count.textContent=total-hidden;
+    if(total!=null)syncPlainText(count,String(total-hidden));
     if(loadError)nodes.push(el("p",loadError),pageButton("重试",()=>{
       // The retry button will be removed. Keep a pending return anchored to
       // the title unless the reader deliberately focuses another control.
@@ -3749,9 +3752,12 @@ function historyPanel(search,filtersState,initial=filtersState){
     // Focused rows have their own position restoration in replaceTaskRows.
     const focused=pane.contains(document.activeElement)&&document.activeElement.matches(".entry,.more");
     const top=keepTop&&!focused&&pane.scrollTop;
+    const anchor=top>0&&top+pane.clientHeight<pane.scrollHeight-1?
+      readingAnchor(pane.querySelectorAll(".entry"),pane):null;
     if(!loading){pendingKeys=null;opening=false;}
     drawRows();if(atTop())renderList();
     if(top)pane.scrollTop=top;
+    anchor?.();
     // Restore on the winning paint, even if a poll superseded the original
     // request. A failed first read keeps this position for an explicit retry.
     if(afterFirstPage&&!loading&&!loadError){
@@ -3759,11 +3765,18 @@ function historyPanel(search,filtersState,initial=filtersState){
       restore();
     }
   }
+  // A pending filter is a preview, distinct from restoring a saved visit.
+  // The recent activity poll cannot replace its response after a route change.
+  const filtering=()=>atTop()&&pendingKeys&&!afterFirstPage;
+  function resume(){
+    if(filtering())load(0,0);
+    else if(isConnecting())load();
+  }
   async function load(offset=0,depth=offset?0:pageDepth()||filtersState?.depth||0,keepTop=false){
-    if(!mounted())return;
+    if(!mounted()||document.hidden&&filtering())return;
     clearTimeout(timer);
-    const generation=++seq,read=++activityRead;
-    const active=()=>seq===generation&&mounted();
+    const generation=++seq,read=++activityRead,revision=observationRevision;
+    const active=()=>seq===generation&&mounted()&&(!filtering()||revision===observationRevision);
     const filter={project:project.value,query:q.value.trim(),sort:sort.value};
     firstRead=atTop()&&!offset&&depth<=60&&!filter.query&&!filter.project&&filter.sort==="recent"?read:0;
     loading=true;loadError="";
@@ -3803,6 +3816,10 @@ function historyPanel(search,filtersState,initial=filtersState){
     afterFirstPage=null;retry=null;
     pane.scrollTop=0;
     pendingKeys=new Set(Array.from((compact?pane:root).querySelectorAll(".entry[data-thread]"),b=>b.dataset.thread));
+    // Include the visible selection from beyond page one in the same
+    // provisional results. Activity updates must not mutate the open task.
+    const extra=list.querySelector(".entry.selected:not(.log)")?.task;
+    if(extra&&extra===current&&extra.state==="history")rows.unshift({...extra});
     rows=rows.filter(r=>matches(r,false));
     next=null;total=null;loading=true;loadError="";firstRead=0;count.textContent="…";
     paint(false);
@@ -3850,7 +3867,7 @@ function historyPanel(search,filtersState,initial=filtersState){
   // The first roster refresh also releases an index that finished first.
   const redraw=()=>opening&&!loading?paint(false):drawRows();
   const filter=()=>({query:q.value,project:project.value,sort:sort.value,depth:pendingKeys?0:pageDepth()});
-  return {root,search:q,start,load,highlight,redraw,activity,observed,matches:visible,pins,folder,filter,project:()=>project.value};
+  return {root,search:q,start,load,resume,highlight,redraw,activity,observed,matches:visible,pins,folder,filter,project:()=>project.value};
 }
 // Observe a selected Desktop log without attaching to its engine. A metadata
 // cursor avoids downloading the visible window until the source changes.
@@ -4128,11 +4145,12 @@ function flash(text,host=$("modal").open?$("modal"):$("agentDialog").open?$("age
   host.append(tip);setTimeout(()=>tip.remove(),1400);
   return tip;
 }
-const pinning=new Set();
+// A delayed pin can outlive a device switch. Only block the same host and task.
+const pinning=new Set(),pinKey=session=>json([target?.to?.id,session]);
 async function setPin(row,pinned){
-  const generation=cycle,session=row.session;
-  if(pinning.has(session))return;
-  pinning.add(session);
+  const generation=cycle,session=row.session,key=pinKey(session);
+  if(pinning.has(key))return;
+  pinning.add(key);
   try{
     const result=await rpc("pin",{session,pinned});
     if(generation!==cycle)return;
@@ -4152,7 +4170,7 @@ async function setPin(row,pinned){
     if(generation!==cycle||current?.session!==session)return;
     if(!networkFailure(e)&&!["OFFLINE","DIRECT_FAILED","FRAME_TOO_LARGE"].includes(e.message))throw e;
     banner(failure(e)+"，请重新打开或刷新任务列表核对。","pin:"+pinned);
-  }finally{pinning.delete(session);}
+  }finally{pinning.delete(key);}
 }
 // A rejected first send can leave the log selected with a new, idle binding.
 function disconnectTarget(row){
@@ -4320,7 +4338,7 @@ function commandMenu(chosen,arg="",draft=""){
     const back=()=>commandMenu();
     const first=[];
     const pinned=!!row.pinned;
-    if(online&&closing!==session&&row.can_pin&&catalog?.workspace&&catalog.write&&!pinning.has(session)){
+    if(online&&closing!==session&&row.can_pin&&catalog?.workspace&&catalog.write&&!pinning.has(pinKey(session))){
       first.push(["pin",pinned?"取消置顶":"置顶",()=>setPin(row,!pinned),mobile?null:"P"]);
     }
     if(ready&&has("rename"))first.push(["rename","重命名",()=>commandMenu("rename"),"R"]);
