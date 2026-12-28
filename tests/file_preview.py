@@ -201,6 +201,36 @@ async def preview_contract(pc,app,device,capture):
                 await page.set_viewport_size(viewport)
                 await expect(row).to_be_in_viewport()
                 await close.click()
+        # The page color and markup must keep revisions and list labels legible.
+        await show("计划.html",("""<style>html{background:#15354c}body{color:white}
+        .废弃{display:none!important}.草稿{visibility:hidden}.未发布{opacity:0}</style>
+        <del>周五</del><ins>周四</ins><ol type="A" start="2"><li>交接</li></ol>
+        <p class="废弃" style="display:block">旧版</p><p class="草稿">草稿</p>
+        <img class="废弃" alt="插图"><p class="未发布">未发布</p>""").encode())
+        article=popup.locator(".fileHtml")
+        await expect(article).to_have_css("background-color","rgb(21, 53, 76)")
+        await expect(article.locator("del")).to_have_css("text-decoration-line","line-through")
+        await expect(article.locator("ins")).to_have_css("text-decoration-line","underline")
+        await expect(article.locator("ol")).to_have_attribute("type","A")
+        await copy("复制正文")
+        visible=await copied()
+        assert "交接" in visible and not any(s in visible for s in ("旧版","草稿","插图","未发布"))
+        await close.click()
+        # The adopted stylesheet must already apply when copy first checks the body.
+        await show("未发布.html",b"<style>.draft{display:none}</style><p class=draft>draft</p>")
+        await expect(popup.get_by_role("button",name="复制正文")).to_be_disabled()
+        await expect(popup.locator(".previewHint")).to_contain_text("静态正文")
+        await close.click()
+        # Closing the last section cannot leave a copy action that writes empty text.
+        await show("详情.html",b"<details><summary></summary><p>Details</p></details>")
+        summary=popup.locator(".fileHtml summary")
+        await expect(popup.get_by_role("button",name="复制正文")).to_be_disabled()
+        await summary.click()
+        await copy("复制正文")
+        assert "Details" in await copied()
+        await summary.click()
+        await expect(popup.get_by_role("button",name="复制正文")).to_be_disabled()
+        await close.click()
         empty=b'<div id="app"></div><script>window.badPreview=true</script>'
         await show("blank.html",empty)
         await expect(popup.locator(".previewHint")).to_contain_text("静态正文")

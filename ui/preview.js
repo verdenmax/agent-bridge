@@ -520,14 +520,40 @@ const filePreview=(()=>{
         toggle.setAttribute("aria-controls","fileBody");tools.prepend(toggle);
         // Detaching a scroller resets its offsets in both WebKit and Chromium.
         const positions=new Map();
-        let formatted,rendered=false;
+        let formatted,attached,rendered=false;
+        function bodyCopy(changed=false){
+          const article=html?formatted.shadowRoot.firstElementChild:formatted;
+          // innerText on a hidden body can return its entire textContent.
+          const visibleText=()=>article.getClientRects().length?article.innerText:"";
+          const available=!!visibleText().trim();
+          if(changed&&available===!!read)return;
+          view.querySelector(".previewHint")?.remove();
+          copy("复制正文",available?visibleText:null);
+          if(available)return;
+          if(!article.offsetHeight||!article.childElementCount)formatted.hidden=true;
+          const folded=html&&article.querySelector("details:not([open])")?.offsetHeight;
+          const hint=el("p",folded?"展开详情后可复制正文。":
+            html?"没有可预览的静态正文。这里不运行脚本，可点「源码」查看原文。":
+            "没有可复制的正文，可点「源码」查看原文。","previewHint");
+          hint.setAttribute("role","status");view.append(hint);
+        }
         async function switchMode(preview){
           if(preview&&!formatted){
             toggle.setAttribute("aria-disabled","true");
             try{
-              formatted=html?htmlPreview.render(text):md?await markdown(text,signal):tableView(text,/\.tsv$/i.test(name)?"\t":",");
+              if(html)({reader:formatted,attached}=htmlPreview.render(text));
+              else formatted=md?await markdown(text,signal):tableView(text,/\.tsv$/i.test(name)?"\t":",");
               if(!live())return;
               if(md||html)followParagraph(formatted);
+              if(html){
+                // Opening several details at once should measure the text once.
+                let pending=false;
+                formatted.shadowRoot.addEventListener("toggle",()=>{
+                  if(pending)return;
+                  pending=true;
+                  requestAnimationFrame(()=>{pending=false;if(rendered&&live())bodyCopy(true);});
+                },{capture:true,signal});
+              }
               formatted.tabIndex=0;
               if(sheet)formatted.setAttribute("role","region");
               formatted.setAttribute("aria-label",html?"HTML 静态预览":sheet?"表格预览":"Markdown 预览");
@@ -551,23 +577,21 @@ const filePreview=(()=>{
           }
           rendered=preview;
           view.replaceChildren(next);
+          if(preview&&attached){
+            try{attached();}
+            catch{
+              toggle.hidden=true;
+              report("此文件无法排版，已显示原文。");
+              return switchMode(false);
+            }finally{attached=null;}
+          }
           toggle.textContent=preview?"源码":"预览";
-          if(preview&&(md||html)){
-            const article=html?formatted.shadowRoot.firstElementChild:formatted;
-            // innerText on a hidden body can return its entire textContent.
-            const visibleText=()=>article.getClientRects().length?article.innerText:"";
-            if(visibleText().trim())copy("复制正文",visibleText);
-            else{
-              copy("复制正文");
-              if(!article.offsetHeight||!article.childElementCount)formatted.hidden=true;
-              const hint=el("p",html?"没有可预览的静态正文。这里不运行脚本，可点「源码」查看原文。":
-                "没有可复制的正文，可点「源码」查看原文。","previewHint");
-              hint.setAttribute("role","status");view.append(hint);
-            }
-          }else copy("复制原文",()=>text);
+          if(preview&&(md||html))bodyCopy();
+          else copy("复制原文",()=>text);
           for(const [node,position] of positions)if(node.isConnected)node.scrollTo(position);
         }
-        switchMode(false);
+        // HTML renders synchronously. Avoid laying out up to 1 MiB of source twice.
+        if(!html||line)switchMode(false);
         if(!line)switchMode(true);
       }else{
         view.append(raw);
