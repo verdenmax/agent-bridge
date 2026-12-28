@@ -531,7 +531,21 @@ header{flex-wrap:wrap;row-gap:0;flex:none}
 .mobile #heading:has(.agentToggle:not([hidden])){flex-basis:186px}
 #shell.compact #commands{margin-left:0}
 header .readStop{margin-left:auto}
-.mobile #live{order:1;margin-left:auto}
+/* Keep the title and file button in place while a phone turn starts or ends.
+   The empty slot has no visible or accessible status. Longer notices can wrap. */
+.turnStatus{display:contents}
+.mobile .turnStatus{
+  display:flex;order:1;margin-left:auto;align-items:center;justify-content:center;
+  min-width:26px;min-height:26px;
+}
+.mobile #live:is(.working:not(.subscribed),.resuming){font-size:0;gap:0;padding:0;background:none}
+.mobile #live.resuming:before{width:4px;height:4px;background:currentColor;box-shadow:-7px 0,7px 0}
+.mobile #live.working:before{
+  box-sizing:border-box;width:18px;height:18px;border:2px solid currentColor;
+  border-top-color:transparent;background:none;animation:task-spin .9s linear infinite;
+}
+.mobile #live.subscribed:before{width:14px;height:14px}
+.mobile #live.subscribed:not(.working):before{transform:scale(.5)}
 #sessionMeta{font:400 12px/1.6 system-ui;max-width:100%;unicode-bidi:plaintext}
 
 #commands{color:var(--ink);font-size:17px;max-width:100%;padding:4px 10px;gap:6px;border-radius:24px;margin-left:-10px}
@@ -613,11 +627,6 @@ body:not(.mobile) #agents[open]{
 @media(max-width:420px){
   .mobile header{padding-inline:8px;gap:4px}
   .mobile #heading{gap:2px}
-  .mobile #live.working{font-size:0;gap:0;padding:4px;background:none}
-  .mobile #live.working:before{
-    width:14px;height:14px;border-radius:50%;border:2px solid currentColor;
-    border-top-color:transparent;background:none;animation:task-spin .9s linear infinite;
-  }
   .mobile .agentToggle:has(.taskSpinner){padding-inline:3px;gap:3px;position:relative}
   .mobile .agentToggle .taskSpinner{position:absolute;top:4px;right:1px}
 }
