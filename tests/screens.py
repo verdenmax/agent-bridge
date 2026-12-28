@@ -1203,6 +1203,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#messages .compaction")).to_have_text("已压缩上下文 × 2")
         await pc.locator("#messages .note>summary").click()
         await capture(pc,"tools-running")
+        assert await pc.evaluate("""()=>{
+          const summary=$("messages").querySelector(".note>summary");
+          summary.focus();
+          demoView.events[0].text+="，等待确认";draw(demoView);
+          return summary===document.activeElement&&!summary.parentElement.open;
+        }""")
         # The external log can advance without an app-server turn handle.
         assert await pc.evaluate("""()=>{
           const first=$("messages").querySelector(".record"),note=$("messages").querySelector(".note");
@@ -1214,7 +1220,6 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         }""")
         await pc.evaluate("""()=>{
           document.activeElement.blur(); // No active reader. The group should now fold.
-          demoView.events.at(-1).status="done";
           // The stream is already rendering a reply. Its next patch beats
           // the matching tool in the synthetic watch, independent of the host.
           liveAssistant=true;
@@ -1224,8 +1229,20 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                       {id:"reply",role:"assistant",text:"reply-in-progress"}]);
         }""")
         await expect(pc.locator("#flow .delta")).to_have_count(4)
+        # A start event alone cannot replace output. Finishing the tool and
+        # appending the next delta must leave the selected reply intact.
         await pc.evaluate("draw(demoView)")
-        await expect(pc.locator("#flow pre")).to_have_text(["another-command","reply-in-progress"])
+        await expect(pc.locator("#flow pre")).to_have_text(["patch-before-watch","another-command","reply-in-progress"])
+        assert await pc.evaluate("""()=>{
+          const reply=$("flow").lastChild.lastChild.firstChild;
+          getSelection().setBaseAndExtent(reply,0,reply,5);
+          demoView.events.at(-1).status="done";draw(demoView);
+          if($("flow").querySelector('[data-tool="cmd7"]'))return false;
+          renderFlow([{id:"new",role:"command",text:"another-command"},
+                      {id:"reply",role:"assistant",text:"reply-in-progress…"}]);
+          return reply.isConnected&&getSelection().toString()==="reply";
+        }""")
+        await expect(pc.locator("#flow pre")).to_have_text(["another-command","reply-in-progress…"])
         await expect(pc.locator("#messages .note")).to_have_count(1)
         await expect(pc.locator("#messages .note[open]")).to_have_count(0)
         await expect(pc.locator("#messages .steps:not([open])")).to_have_count(1)

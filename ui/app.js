@@ -547,22 +547,29 @@ let liveAssistant=false,streamReady=false;
 function reconcileFlow(events){
   if(!liveAssistant||!events?.length)return;
   for(const row of $("flow").querySelectorAll("[data-tool]")){
-    if(events.some(e=>e.kind==="tool"&&e.id===row.dataset.tool))row.remove();
+    // The start event can precede the first byte of command output.
+    if(events.some(e=>e.kind==="tool"&&e.id===row.dataset.tool&&
+      (["done","failed","denied"].includes(e.status)||e.output===row.lastElementChild.textContent)))row.remove();
   }
 }
 function renderFlow(parts){
   const bottom=nearEnd(), pane=$("flow"), was=liveAssistant;
   liveAssistant=parts.some(p=>p.role==="assistant"&&p.text?.trim());
   pane.hidden=!parts.length;
-  pane.replaceChildren();
   if(was!==liveAssistant&&snapshot?.events.some(e=>e.streaming||e.kind==="tool"))draw(snapshot);
-  for(const item of parts){
+  const prior=new Map(Array.from(pane.children,row=>[row.partKey,row]));
+  updateRows(pane,parts.map(item=>{
     const label=({assistant:"正在回复",summary:"思考摘要",command:"命令输出",patch:"文件变更",plan:"执行计划"})[item.role];
-    const row=el("section",null,"delta");
-    if(item.id&&["command","patch"].includes(item.role))row.dataset.tool=item.id;
-    row.append(el("b",label+(item.clipped?" · 最近片段":"")),el("pre",item.text));
-    pane.append(row);
-  }
+    const key=json([item.role,item.id]),row=prior.get(key)||el("section",null,"delta");
+    if(!row.partKey){
+      row.partKey=key;
+      if(item.id&&["command","patch"].includes(item.role))row.dataset.tool=item.id;
+      row.append(el("b"),el("pre"));
+    }
+    syncPlainText(row.firstElementChild,label+(item.clipped?" · 最近片段":""));
+    syncPlainText(row.lastElementChild,item.text);
+    return row;
+  }));
   reconcileFlow(snapshot?.events);
   if(bottom)end();
 }

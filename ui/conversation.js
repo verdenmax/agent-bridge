@@ -747,7 +747,6 @@ function messageNodes(events,view,{thread=current,container=document.createDocum
   }
   const expanded=new Set(Array.from(container.querySelectorAll("details[open]"),d=>d.dataset.id));
   const settled=new Set(Array.from(container.querySelectorAll(".steps"),d=>d.dataset.id));
-  const notes=new Map(Array.from(container.querySelectorAll(".note"),n=>[n.dataset.key,n.open]));
   const first=events.find(e=>e.role==="user"||e.role==="peer");
   if(thread===current&&first&&!previews.has(current.session)){
     previews.set(current.session,first.text.trim().slice(0,44));renderList();
@@ -778,12 +777,13 @@ function messageNodes(events,view,{thread=current,container=document.createDocum
       continue;
     }
     if(["system","summary","plan"].includes(e.role)){
-      out.push(row(e,i,e,previous=>{
-        if(previous)return previous;
-        const note=el("details",null,"note");
-        note.dataset.key=json([e.role,e.turn,e.position??e.id??[e.timestamp,i]]);
-        note.open=notes.get(note.dataset.key)??(e.role!=="summary");
-        note.append(el("summary",({system:"系统提示",summary:"思考摘要",plan:"执行计划"})[e.role]),el("pre",e.text));
+      out.push(row(e,i,[e.role,e.turn,e.position??e.id??e.timestamp],previous=>{
+        const note=previous||el("details",null,"note");
+        if(!previous){
+          note.open=e.role!=="summary";
+          note.append(el("summary",({system:"系统提示",summary:"思考摘要",plan:"执行计划"})[e.role]),el("pre"));
+        }
+        syncPlainText(note.lastElementChild,e.text||"");
         return note;
       }));
       continue;
@@ -815,6 +815,12 @@ function assistantRow(previous,shape,text,thread){
   extendResponse(bubble,next);
   message.text=text;
   return previous;
+}
+// A growing single text node can keep both its scroll position and selection.
+function syncPlainText(parent,text){
+  const old=parent.firstChild;
+  if(!old||!text.startsWith(old.data))parent.textContent=text;
+  else if(text.length>old.length)appendText(old,text.slice(old.length));
 }
 function appendText(old,suffix){
   const parent=old.parentNode;

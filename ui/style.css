@@ -587,7 +587,7 @@ body:not(.mobile) #agents[open]{
 .mobile .snippet>div{padding:0 5px 0 13px}
 .mobile .taskOptions{padding-block:0}
 .mobile .taskOptions[open]{padding-bottom:13px}
-.mobile .taskOptions>summary,.mobile .callMeta>summary{
+.mobile :is(.taskOptions,.callMeta,.note)>summary{
   min-height:48px;padding-block:12px;line-height:1.6
 }
 .mobile .taskOptions>summary{margin-inline:-13px;padding-inline:13px}
