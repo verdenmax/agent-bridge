@@ -556,6 +556,8 @@ const messageFiles=(()=>{
     const guard=generation,id=version,viewer=$("fileViewer"),body=$("fileBody");
     const live=()=>guard===generation&&id===version&&viewer.open;
     const status=el("p","正在读取…","fileInfo"),actions=el("div",null,"fileActions");
+    // Keep focus for retry without exporting another copy on key repeat.
+    actions.onkeydown=e=>{if(e.key==="Enter"&&e.repeat)e.preventDefault();};
     status.setAttribute("role","status");
     $("fileTitle").textContent=f.name;body.append(status);presentDialog(viewer);
     // WebKit's keyboard navigation can still reach a dialog beneath a modal.
@@ -826,6 +828,12 @@ function fileBrowser({session,project,back,choose}={}){
         if(page.next&&page.next===after)throw Error("BAD_CURSOR");
         // Directories always sort first. Once we see a file the folder picker is done.
         const entries=choose?page.items.filter(entry=>entry.directory):page.items;
+        // A retry may have scrolled past earlier pages. Resume the saved
+        // visit only if the reader stayed on that retry button.
+        if(visit&&atTrigger()){
+          $("dialogTitle").focus({preventScroll:true});
+          scroll.scrollTop=0;
+        }
         const rows=entries.map(item),advance=atTrigger();
         list.append(...rows);
         next=entries.length===page.items.length?page.next:null;foot.replaceChildren();
@@ -838,7 +846,7 @@ function fileBrowser({session,project,back,choose}={}){
         if(advance)(rows[0]||list.lastElementChild)?.focus();
       }catch(e){
         if(!live()||request!==seq)return;
-        const retry=atTrigger();
+        const retry=atTrigger()||visit&&!scroll.scrollTop&&document.activeElement===$("dialogTitle");
         error(foot,e,()=>load(after));
         if(retry)foot.querySelector("button")?.focus();
       }finally{if(request===seq)loading=false;}

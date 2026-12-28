@@ -1969,7 +1969,17 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.get_by_label("搜索当前目录").fill("500.MD")
         await expect(rows).to_have_count(1)
         await expect(rows).to_contain_text("文件 500.md")
-        await app.locator("#dialogBack").click()
+        # If the parent read fails, retry should recover the row we left.
+        await app.evaluate("""()=>{
+          const send=rpc;
+          try{
+            rpc=(op,args)=>op==="files"?Promise.reject(Error("OFFLINE")):send(op,args);
+            $("dialogBack").click();
+          }finally{rpc=send;}
+        }""")
+        retry=app.locator(".fileStatus").get_by_role("button",name="重试")
+        await expect(retry).to_be_focused()
+        await app.keyboard.press("Enter")
         await expect(rows.filter(has_text="分页")).to_be_focused()
         await rows.filter(has_text="分页").click()
         await app.evaluate("()=>{$('dialogBack').click();document.querySelector('.fileSearch input').focus()}")
