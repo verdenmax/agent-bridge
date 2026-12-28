@@ -937,7 +937,7 @@ async function checkReceipt(r,onSettled){
   }catch(e){if(generation!==cycle)return;r.message=failure(e);}
   finally{r.checking=null;}
   if(r.request)syncReply(r);
-  if(r.followup&&current&&r.followup===followupKey(current,latestFollowup(snapshot?.events||[]))){
+  if(currentFollowup(r)){
     if(r.accepted)draw(snapshot);
     controls();
   }
@@ -1478,7 +1478,7 @@ function finishOutgoing(r,late=false){
     const editing=late?editingDraft():$("text").value;
     if(r.followup){
       // The form owns its answers, even after a late rejection. Never restore into the composer.
-      if(!here||!activeReply?.isConnected||r.followup!==followupKey(current,latestFollowup(snapshot?.events||[])))
+      if(!here||!currentFollowup(r)||!activeReply?.isConnected||activeReply.answerText()!==draft.text)
         keepUnsent(attempts.get(r.session)||r,draft.text);
     }else if(here&&!editing){
       $("text").value=draft.text;resize();
@@ -1536,11 +1536,12 @@ function localCommand(text){
 }
 const answeredFollowups=new Set();
 const followupKey=(row,q)=>q&&json([threadKey(row),q.id]);
+const currentFollowup=r=>r.followup&&current&&r.followup===followupKey(current,latestFollowup(snapshot?.events||[]));
 const awaitingAnswer="回答结果待核对，请先查询状态。";
 function followupBlock(q,sendable){
+  if(q&&[...unconfirmed].some(r=>r.followup===followupKey(current,q)))return awaitingAnswer;
   if(!q||!sessionReady()||catalog?.write===false)return "当前无法发送回答。";
   if(snapshot.pending?.length||snapshot.waiting_on)return "请先处理当前请求。";
-  if([...unconfirmed].some(r=>r.followup===followupKey(current,q)))return awaitingAnswer;
   if(busy.has(current.session))return "正在提交…";
   if(!sendable||desktopBusy(current)||writerBusy(current,snapshot))return "当前无法发送，请等待会话可写。";
   if(fileCheck||mobile&&phone.recording())return "请先结束附件选择或语音输入。";
@@ -1606,7 +1607,7 @@ async function submit(op,reply){
       if(args.model===$("model").value){$("model").value="";efforts($("effort"),modelOptions,"");}
     }
     finishOutgoing(r,guard!==version);
-    if(reply&&r.accepted&&guard===version)draw(snapshot);
+    if(r.accepted&&currentFollowup(r))draw(snapshot);
     controls();
   }
   let linked=null;

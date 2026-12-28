@@ -253,6 +253,18 @@ async def check_composer(page):
         box.querySelector(".primary").click();await Promise.resolve();
         if(calls.length!==4||calls[3].text!=="「Notes」keep"||!box.hidden||
            $("text").value!=="original"||selected[0]!==file)throw Error("answer did not submit directly");
+        // A second request and a return to the same task can both arrive before the receipt.
+        snapshot.events=[{...event,followup:{id:"late",questions:[{question:"Notes"}]}}];
+        draw(snapshot);controls();
+        box.querySelector("textarea").value="first";
+        response={state:"unknown"};box.querySelector(".primary").click();await Promise.resolve();
+        snapshot.waiting_on="approval";draw(snapshot);controls();
+        if(!$("messages").querySelector(".replyCard textarea").disabled)throw Error("unlocked unconfirmed answer");
+        draw({events:[]});delete snapshot.waiting_on;draw(snapshot);controls();
+        response={state:"rejected",detail:"BUSY"};await checkReceipt(attempts.get("card"));
+        if(calls.length!==6||calls[5].op!=="status"||calls[5].id!==calls[4].id||
+           attempts.get("card").unsent?.[0]!=="「Notes」first"||box.querySelector("textarea").value||
+           $("text").value!=="original")throw Error("lost rejected answer after reopening");
         draw({events:[{kind:"text",role:"assistant",text:"Choose - First - Second"}]});
         if($("messages").querySelector(".replyCard")||!box.hidden)throw Error("forged controls");
       }finally{

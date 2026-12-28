@@ -945,12 +945,14 @@ function followupCard(q,thread){
   };
   bar.append(button("稍后回复","quiet deferReply",defer));
   const send=el("button","发送回答","primary");
+  // The controller can compare a late rejection to the answer still on
+  // screen without holding a reference to the form after a session switch.
+  body.answerText=()=>answers.flatMap(({value},i)=>value.trim()?["「"+q.questions[i].question+"」"+value]:[]).join("\n");
   send.onclick=event=>{
     if(!body.isConnected||send.disabled||thread.session!==current?.session)return;
     if(event.detail&&repeatDecision(event))return;
-    const chunks=answers.flatMap(({value},i)=>value.trim()?["「"+q.questions[i].question+"」"+value]:[]);
-    if(!chunks.length){status.textContent="请先选择或输入回答。";return;}
-    const answer=chunks.join("\n");
+    const answer=body.answerText();
+    if(!answer){status.textContent="请先选择或输入回答。";return;}
     if(!fitsMessage(answer)){status.textContent="回答过长，请精简到 32 KiB 以内。";return;}
     if(event.detail)lastDecisionTap={x:event.clientX,y:event.clientY,time:event.timeStamp};
     status.textContent="";
