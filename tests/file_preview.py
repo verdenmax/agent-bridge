@@ -35,8 +35,21 @@ async def reply_cards(page,client,capture):
             await page.locator("#disconnect").click()
         else:
             await page.locator("#settings").click()
-        await expect(page.locator(f'[data-file-mode="{before}"]')).to_have_attribute("aria-pressed","true")
-        await page.locator(f'[data-file-mode="{after}"]').click()
+        selected=page.locator(f'[data-file-mode="{before}"]')
+        choice=page.locator(f'[data-file-mode="{after}"]')
+        await expect(selected).to_have_attribute("aria-pressed","true")
+        if after=="compact":
+            viewport=page.viewport_size
+            await selected.press("Tab")
+            await expect(choice).to_be_focused()
+            try:
+                await page.set_viewport_size({"width":844,"height":390})
+                await expect(choice).to_be_in_viewport(ratio=.95)
+                await page.keyboard.press("Space")
+                await expect(choice).to_have_attribute("aria-pressed","true")
+            finally:
+                await page.set_viewport_size(viewport)
+        else:await choice.click()
         await page.locator("#close").click()
         if after=="compact":
             await expect(cards.locator(".fileExcerpt")).to_have_count(0)

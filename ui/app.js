@@ -481,6 +481,8 @@ function presentDialog(dialog){
       if(!sidebar&&origin!==$("switcher"))$("switcher").focus({preventScroll:true});
       else if(sidebar&&origin===$("switcher")&&dialog.querySelector(".filePane[data-locations]"))
         $("computerFiles").focus({preventScroll:true});
+      else if(sidebar&&origin===$("switcher")&&dialog.querySelector(".fileDisplayOptions"))
+        $("settings").focus({preventScroll:true});
     };
   }
   if(dialog===$("fileViewer")&&action){
@@ -919,6 +921,7 @@ function renderFlow(parts,trackReplies=false){
   if(trackReplies)parts=replyParts(parts);
   else{streamedReplies.clear();++flowRevision;}
   const bottom=nearEnd(), pane=$("flow"), was=liveAssistant;
+  const held=messageFiles.pressedAnchor(bottom&&end);
   liveAssistant=parts.some(p=>p.role==="assistant"&&p.text?.trim());
   flowHadReply=liveAssistant||flowHadReply&&parts.length>0;
   if(was!==liveAssistant&&snapshot?.events.some(e=>e.streaming||e.kind==="tool"))draw(snapshot);
@@ -939,7 +942,8 @@ function renderFlow(parts,trackReplies=false){
     syncPlainText(row.lastElementChild,item.text);
     return row;
   }));
-  if(bottom)end();
+  if(held)held();
+  else if(bottom)end();
 }
 function mergeParts(prior,items){
   return items.map(p=>{
@@ -2722,6 +2726,13 @@ const resetLayout=mobile?null:layout();
 // Presentation belongs to this viewer, even when switching computers.
 // WKWebView uses a nonpersistent store. Its host seeds this bit before first paint.
 const fileDisplay=(()=>{
+  const body=$("dialogBody");
+  // A rotation can leave keyboard focus outside the settings scrollport.
+  new ResizeObserver(()=>{
+    const control=document.activeElement;
+    if(body.contains(control)&&control.matches("button:focus-visible")&&body.querySelector(".fileDisplayOptions"))
+      control.scrollIntoView({block:"nearest",inline:"nearest"});
+  }).observe(body);
   const key=mobile?"phone.fileDisplay":"console.fileDisplay";
   let compact=ios?window.bridgeCompactFiles===true:stored(),temporary=false,revision=0;
   function stored(){
@@ -2733,7 +2744,9 @@ const fileDisplay=(()=>{
       b.setAttribute("aria-pressed",String(compact===(b.dataset.fileMode==="compact")));
     const detail=compact?"显示文件类型和名称，点击可预览。":"图片、表格和代码片段直接显示在消息里。";
     const hint=temporary?"无法保存偏好，仅在当前页面生效。":"默认使用大图预览，仅在本机生效。";
-    syncPlainText(panel.querySelector("small"),detail+"\n"+hint);
+    const help=panel.querySelector("small");
+    syncPlainText(help,detail+"\n"+hint);
+    if(temporary&&panel.isConnected)help.scrollIntoView({block:"nearest",inline:"nearest"});
   }
   function apply(value){
     const changed=value!==compact;

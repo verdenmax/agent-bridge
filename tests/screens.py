@@ -3654,6 +3654,15 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
               return [...row.querySelectorAll(".replyFiles .fileOpen")].map(b=>b.title);
             }""")==["报告.txt"," 报告.txt","报告.txt "," 图.png "," 样本/设计.txt"]
             # Examples in code are not instructions to fetch project files.
+            # A similar name arriving mid-reply must not detach the first action.
+            assert await page.evaluate("""()=>{
+              const thread={engine:"codex",project:"/work"},shape={role:"assistant"};
+              const first="[表格](交付/本月渠道销售明细-上海-最终修订.xlsx)";
+              const row=assistantRow(null,shape,first,thread),opener=row.querySelector(".fileOpen");
+              assistantRow(row,shape,first+" 和 "+first.replace("上海","广州"),thread);
+              const buttons=row.querySelectorAll(".fileOpen");
+              return buttons.length===2&&buttons[0]===opener&&buttons[1].title.includes("广州");
+            }""")
             # Keep one card per real path even when it occurs more than once.
             assert await page.evaluate(r"""()=>{
               const thread={engine:"codex",project:"/work"};

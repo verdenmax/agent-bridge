@@ -1475,6 +1475,7 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 .fileDisplayOptions h3{margin:0 0 7px 12px;font-size:13px;line-height:1.5;font-weight:500;color:var(--muted)}
 .fileDisplayOptions>div{display:flex;gap:10px}
 .fileDisplayOptions button{
+  scroll-margin-block:4px;
   flex:1;min-width:0;min-height:48px;flex-direction:column;gap:7px;white-space:normal;overflow-wrap:anywhere;
   background:var(--chip);padding:10px;border-radius:15px;border:1px solid transparent;color:var(--ink)
 }

@@ -40,17 +40,25 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
   // commit this reader's layout changes together after native activation.
   let press;
   function release(){
-    const changes=press?.changes;
+    const changes=press?.changes,follow=press?.timer&&press.follow;
     clearTimeout(press?.timer);
     press=null;
     if(changes?.length)batch(()=>{for(const apply of changes)apply();});
+    if(follow)follow();
+  }
+  function pressedAnchor(follow){
+    if(!press?.file||press.view!==$("scroll"))return;
+    const restore=readingAnchor([press.file],press.view);
+    if(restore&&follow)press.follow=follow;
+    return restore;
   }
   document.addEventListener("pointerdown",e=>{
     if(!e.isPrimary)return;
     const view=e.target.closest?.("#scroll,#agentMessages");
     if(view!==press?.view)release();
     clearTimeout(press?.timer);
-    if(view)press={view,id:e.pointerId,changes:press?.changes||[]};
+    if(view)press={view,id:e.pointerId,changes:press?.changes||[],
+      file:e.target.closest(".fileOpen,.fileSave,.fileLink")};
   },true);
   document.addEventListener("pointerup",e=>{
     // A busy WebView may paint between pointerup and the native click.
@@ -222,5 +230,5 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
     for(const task of pending)task.abort();
     pending.clear();
   }
-  return {attach,syncDisplay,refresh,reset};
+  return {attach,syncDisplay,refresh,reset,pressedAnchor};
 }

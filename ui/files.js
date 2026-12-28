@@ -480,11 +480,17 @@ const messageFiles=(()=>{
     let i=0;
     for(const f of files){
       const folder=folderFor?.(f.path),split=splits?.get(f.name);
-      const key=json([f,folder,split]),old=list.children[i++];
-      if(old?.cardKey===key&&!f.local)continue;
-      const node=typeof f==="string"?el("small",f):card(f,false,preview,folder,split);
-      node.cardKey=key;
-      if(old)old.replaceWith(node);else list.append(node);
+      const key=json(f),old=list.children[i++];
+      const reuse=old?.cardKey===key&&!f.local;
+      const node=reuse?old:typeof f==="string"?el("small",f):card(f,false,preview,folder,split);
+      if(reuse){
+        // A second similar filename can arrive while this one's menu is
+        // open. Only its label changes, never the action or loaded preview.
+        if(node.nameSplit!==split)node.querySelector(".fileLabel b").replaceWith(fileName(f,split));
+        if(node.folderHint!==folder)
+          node.querySelector(".fileDirectory").textContent=folder||f.path.slice(0,-f.name.length);
+      }else if(old)old.replaceWith(node);else list.append(node);
+      node.cardKey=key;node.nameSplit=split;node.folderHint=folder;
     }
     while(list.childElementCount>i)list.lastChild.remove();
     if(!i){list.remove();return null;}
@@ -1000,7 +1006,8 @@ const messageFiles=(()=>{
       if(intent==="share"&&mobile)share?.click();
     }
   }
-  return {listedSize,card,cards,folderHints,open,bindMenu,back,close,closeProject,reset,inline,tool,checkUpload,prepareUpload,syncReferences,syncDisplay:displays.syncDisplay,choosingPath,sync:()=>syncActions?.()};
+  return {listedSize,card,cards,folderHints,open,bindMenu,back,close,closeProject,reset,inline,tool,checkUpload,prepareUpload,
+    syncReferences,syncDisplay:displays.syncDisplay,pressedAnchor:displays.pressedAnchor,choosingPath,sync:()=>syncActions?.()};
 })();
 
 // A single read-only navigator for a task, an approved computer location and

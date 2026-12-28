@@ -1154,6 +1154,7 @@ function draw(view,settled){
   if(view.reply_at)taskReplies.observe([{...current,reply_at:view.reply_at,reply_ref:view.reply_ref}]);
   const events=view.events.filter(e=>!e.streaming||!liveAssistant);
   const bottom=nearEnd(),container=$("messages"),restoreInteraction=readingInteraction(container);
+  const held=messageFiles.pressedAnchor(bottom&&end);
   const editing=document.activeElement?.closest(".replyCard .answerField :is(textarea,.choice)");
   // Grouping can temporarily detach the live stack and clamp scrollTop.
   // Measure the individual step before messageNodes moves it.
@@ -1192,7 +1193,8 @@ function draw(view,settled){
   if(mobile)phone.syncToolSheet(events,current);
   syncOutgoing(events);header();decisions(view.pending||[],prompt,view.waiting_on,replies);
   activeReply=q?document.querySelector("#decisions .replyCard,#messages .replyCard"):null;
-  if(bottom)end();
+  if(held)held();
+  else if(bottom)end();
   else{restore?.();$("latest").hidden=false;}
   handoff?.();
   // Moving an async question between the transcript and the request panel
