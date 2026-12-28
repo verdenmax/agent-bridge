@@ -268,11 +268,12 @@ class Device:
         """Operate the real paired phone, including the menus behind the tips."""
         page=self.page
         guide=page.locator("#tour")
-        await expect(guide).to_have_attribute("data-topic","task")
+        await expect(guide).to_have_attribute("data-topic","files")
         await touch_targets(page,"#tour button")
         await capture(page,"phone-tour")
         await guide.get_by_text("跳过",exact=True).click()
         await expect(guide).to_have_count(0)
+        await expect(page.locator("#taskFolder")).to_be_focused()
         await page.locator("#text").fill("保留草稿")
         await page.locator("#switcher").click()
         await page.locator("#disconnect").click()
@@ -284,9 +285,42 @@ class Device:
             await page.locator(selector).click()
         await tap("task","#commands")
         await expect(page.locator("#choicePanel")).to_be_visible()
-        await tap("task","#tour .primary")
+        # An external turn changes the picker while this step is being read.
+        # Refresh the live idle row afterwards and keep the lesson both ways.
+        await page.evaluate("""()=>{
+          current={...current,state:"active",actions:["steer","interrupt"]};
+          controls();
+        }""")
+        await expect(page.locator("#choicePanel #tour")).to_be_visible()
+        await page.evaluate("refresh()")
+        await expect(page.locator("#choicePanel #tour")).to_be_visible()
+        # Rotate with the real action menu open. The narrow landscape case
+        # has no room beside the menu, even when it has only three actions.
+        viewport=page.viewport_size
+        for width,height in [(320,480),(480,320),(568,320)]:
+            await page.set_viewport_size(dict(width=width,height=height))
+            await page.wait_for_function("""()=>{
+                const card=document.querySelector("#choicePanel .tourCard");
+                if(!card)return false;
+                const a=card.getBoundingClientRect(),b=$("choicePanel").getBoundingClientRect();
+                const text=card.querySelector(".tourContent");
+                return a.top>=0&&a.left>=0&&a.right<=innerWidth&&a.bottom<=innerHeight&&
+                    (a.top>b.bottom||a.left>b.right)&&text.scrollHeight<=text.clientHeight+1;
+            }""")
+        await page.set_viewport_size(viewport)
+        # Keyboard navigation stays inside the tip, not the underlying menu.
+        await page.keyboard.press("Shift+Tab")
+        await expect(guide.locator(".primary")).to_be_focused()
+        await page.keyboard.press("Enter")
         await tap("files","#taskFolder")
         await expect(page.locator("#modal.fileBrowser")).to_be_visible()
+        # A short folder should still look populated behind the explanation.
+        await page.wait_for_function("""()=>{
+            const row=document.querySelector("#modal .fileEntry"),tip=document.querySelector("#modal .tourCard");
+            return row&&tip&&row.getBoundingClientRect().bottom<tip.getBoundingClientRect().top;
+        }""")
+        await page.locator("#modal .fileEntry").first.click(button="right")
+        await expect(page.locator("#choicePanel")).to_be_hidden()
         await tap("files","#close")
         # On a slow connection the drawer footer works before its list arrives.
         await page.wait_for_function("()=>!scopeRequest&&!catalogRequest")
@@ -773,8 +807,42 @@ class Device:
         await expect(page.locator("#dictation")).to_be_hidden()
         await expect(page.locator("#prompt")).to_have_value("独立任务草稿")
         await page.locator("#close").click()
+        await page.get_by_role("button",name="放弃修改并退出").click()
         await expect(box).to_have_value("请核对手机端。")
         self.voice_failure=None
+        # A question arriving does not end dictation. Moving to the answer
+        # does, and a late transcription error must not take the keyboard.
+        await page.evaluate("()=>{++observationRevision;refreshing={client:agentClient};}")
+        try:
+            await box.fill("待替换的草稿")
+            await box.evaluate("el=>el.select()")
+            await page.locator("#mic").click()
+            await expect(page.locator("#hearing")).to_have_text("请核对")
+            await page.evaluate("""()=>decisions([{kind:"question",request:"during-voice",
+              title:"补充说明",questions:[{question:"文件名",options:[{label:"初稿"}]}]}])""")
+            await expect(page.locator("#finishVoice")).to_be_enabled()
+            answer=page.locator("#decisions textarea")
+            await page.locator("#decisions .choice").click()
+            await expect(box).to_have_value("请核对手机端。")
+            await expect(answer).to_have_value("初稿")
+            self.voice_failure=asyncio.Event()
+            await page.locator("#mic").click()
+            await expect(page.locator("#hearing")).to_have_text("请核对")
+            await answer.fill("项目说明")
+            await answer.evaluate("e=>e.setSelectionRange(0,2)")
+            await expect(page.locator("#voiceState")).to_have_text("正在转写…")
+            self.voice_failure.set()
+            await expect(page.locator("#banner")).to_contain_text("语音服务")
+            await expect(answer).to_be_focused()
+            await page.keyboard.insert_text("接口")
+            await expect(answer).to_have_value("接口说明")
+            await expect(box).to_have_value("请核对手机端。")
+        finally:
+            if self.voice_failure:self.voice_failure.set()
+            self.voice_failure=None
+            await page.evaluate("""()=>{
+              phone.cancel();draw(snapshot);controls();refreshing=false;observeSession(current);
+            }""")
         # An idle binding can share a thread with a running desktop task.
         await page.locator("#mic").click()
         await expect(page.locator("#hearing")).to_have_text("请核对")
@@ -948,13 +1016,21 @@ class Device:
         }""")
         buttons = page.locator("#sample .activity")
         await buttons.first.click()
+        command=page.get_by_label("复制命令",exact=True)
+        await command.focus()
+        await page.evaluate("""()=>{
+          phone.syncToolSheet([{...sampleCommand,output:"# Guide"}],current);
+        }""")
+        await expect(command).to_be_focused()
         meta=page.locator(".callMeta summary")
         await meta.press("Enter")
         await page.evaluate("""()=>{
+          getSelection().selectAllChildren(document.querySelector(".callBox .part:last-child pre"));
           phone.syncToolSheet([{...sampleCommand,status:"done",meta:"exitCode: 0",
             output:"# Guide\\nPlease review the changes.\\n<img src=x>"}],current);
           delete window.sampleCommand;
         }""")
+        assert await page.evaluate("getSelection().toString()")=="# Guide"
         await expect(meta).to_be_focused()
         await expect(page.locator(".callMeta[open]")).to_contain_text("exitCode: 0")
         await meta.press("Enter")

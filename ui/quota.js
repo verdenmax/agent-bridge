@@ -41,6 +41,10 @@ const quota=(()=>{
     const key=selected();
     paint(allowed()?cache.get(key)?.view:null);
     if(allowed()&&(!mobile||$("modal").classList.contains("navDrawer")&&$("modal").open))fetchQuota(key);
+    // Either scope discovery or the first successful read after an outage
+    // can supply the initial grant. Only fill the still-open waiting page.
+    const waiting=mobile&&catalog&&document.querySelector("#modal[open].quotaPage .quotaGrant");
+    if(waiting)populate(waiting.parentElement);
   }
   function render(node,data){
     const head=node.querySelector("h3");
@@ -63,11 +67,22 @@ const quota=(()=>{
     if(data.observed)node.append(el("p","来自本地记录 · "+clockLabel(data.observed,true)));
   }
   function open(){
-    const list=el("div",null,"quotaList"),id=cycle;
+    const list=el("div",null,"quotaList");
     list.setAttribute("aria-live","polite");
     modal("账户额度",list);
     $("modal").classList.add("quotaPage");
     drawerParent(".quotaRing");
+    if(mobile&&!catalog){
+      const waiting=el("p","正在核对权限…","quotaGrant");
+      list.append(waiting);
+      readScope().catch(e=>{if(inDialog(waiting))waiting.textContent=failure(e);});
+      return;
+    }
+    populate(list);
+  }
+  function populate(list){
+    const id=cycle;
+    list.replaceChildren();
     if(!allowed()){list.append(el("p",messages.denied));return;}
     for(const key of ["codex","claude","antigravity"]){
       const node=el("section"),head=el("h3",names[key]);

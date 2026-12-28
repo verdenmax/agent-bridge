@@ -79,7 +79,7 @@ const messageActions=(()=>{
     field.oninput=field.onselect=field.onkeyup=field.onmouseup=field.onselectionchange=sync;
     const bar=el("div",null,"row messageEditActions");
     bar.append(all,reset,copy);
-    sessionModal("选择文本",el("p","仅编辑这份副本，原消息保持不变。"),field,bar);
+    sessionEditor(()=>true,"选择文本",el("p","仅编辑这份副本，原消息保持不变。"),field,bar);
     field.scrollTop=0;sync();
   }
 
