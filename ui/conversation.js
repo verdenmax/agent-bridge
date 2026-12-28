@@ -313,6 +313,15 @@ function childList(selected,top){
     agentRows(list,page,choose,more);
   }
 }
+// The opener may have moved into a folded group or offscreen during a
+// resize. Keep the reader's stored anchor in sync with the visible tool.
+function restoreChildTool(source,view,reader){
+  const group=source.closest(".steps");
+  if(group)group.open=true;
+  source.focus({preventScroll:true});
+  source.scrollIntoView({block:"nearest"});
+  rememberReading(view,reader,atTail(view));
+}
 function backChild(){
   const child=childReading,parent=child?.up;
   if(!parent)return closeChild();
@@ -325,7 +334,8 @@ function backChild(){
   scroll.onscroll=parent.onscroll;
   scroll.scrollTop=parent.top;
   reflowReader(scroll,parent);
-  parent.focus?.focus({preventScroll:true});
+  if(child.source&&scroll.contains(child.source))restoreChildTool(child.source,scroll,parent);
+  else parent.focus?.focus({preventScroll:true});
   if(parent.pending)parent.load();
   if(child.listTop!=null)childList(child.row.session,child.listTop);
 }
@@ -358,12 +368,7 @@ function closeChild(){
     // cannot restore a button inside a closed disclosure on dialog.close().
     // A child no longer in the authorized pages leaves only its tool summary.
     const source=origin.source.hidden?origin.source.closest(".record")?.firstElementChild||$("agentToggle"):origin.source;
-    const group=source.closest(".steps");
-    if(group)group.open=true;
-    source.focus({preventScroll:true});
-    source.scrollIntoView({block:"nearest"});
-    const view=$("scroll");
-    rememberReading(view,pages,atTail(view));
+    restoreChildTool(source,$("scroll"),pages);
     $("latest").hidden=pages.following;
   }
   delete dialog.dataset.session;
