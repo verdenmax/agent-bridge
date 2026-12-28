@@ -159,8 +159,11 @@ function linkedChild(ref,session){
   const rows=page?.items.filter(r=>r.thread_ref===ref);
   if(rows?.length===1&&!alreadyReading(rows[0],page===childPage?null:childReading))return rows[0];
 }
-function childLink(event,thread){
+function childLink(event,thread,previous){
   if(!event.agent_ref||!catalog?.workspace)return;
+  // A changed tool output should not detach the focus target of an open reader.
+  const prior=previous?.querySelector("[data-agent-ref]");
+  if(prior?.dataset.agentRef===event.agent_ref&&prior.dataset.parentSession===thread.session)return prior;
   const link=button("查看子 Agent","quiet",()=>{
     const row=linkedChild(event.agent_ref,thread.session);
     if(!row||!link.isConnected||thread.session!==(childReading?.row.session||current?.session))return;
@@ -203,10 +206,23 @@ async function readBranch(reader,list){
     if(!active())return;
     if(e.message==="DENIED"){clearChildren();if(mobile)await recheckGrant();}
     else if(list)throw e;
+    else{
+      const trigger=$("agentBranch");
+      reader.retryBranch=true;
+      trigger.hidden=false;
+      trigger.title="子 Agent 列表读取失败，点击重试";
+      trigger.setAttribute("aria-label",trigger.title);
+      trigger.querySelector("b").textContent="重试";
+    }
   }
 }
 function childList(selected){
   const reader=childReading,list=el("div");
+  if(reader?.retryBranch){
+    reader.retryBranch=false;
+    $("agentBranch").querySelector("b").textContent="读取中";
+    readBranch(reader);return;
+  }
   if(!reader?.page?.total||!catalog?.workspace)return;
   sessionModal("子 Agent · "+reader.page.total,list);
   const choose=row=>{dismiss();childView(row,true);};
@@ -1367,7 +1383,7 @@ function toolCard(event,open,thread=current,previous){
   const parts=[bar];
   const files=messageFiles.tool(event,thread);
   if(files)parts.push(files);
-  const child=childLink(event,thread);
+  const child=childLink(event,thread,previous);
   if(child)parts.push(child);
   for(const [key,label] of [["input","输入"],["output","输出"],["meta","执行信息"]]){
     if(!event[key])continue;

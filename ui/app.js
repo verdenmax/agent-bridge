@@ -3276,10 +3276,16 @@ function commandMenu(chosen,arg="",draft=""){
   if(!["status","help"].includes(chosen)){
     const anchor=$("commands"),id=version;
     const valid=()=>current?.session===session&&id===version;
-    const copy=(label,value)=>["copy",label,async()=>{await copyText(value,document.body);flash("已复制"+label);}];
-    const copies=[copy("会话标题",$("sessionTitle").textContent)];
-    if(row.project)copies.push(copy("项目路径",row.project));
-    copies.push(copy("会话 ID",session));
+    const copy=(label,read)=>["copy",label,async()=>{
+      // Another client can rename this task while the copy submenu is open.
+      const here=()=>valid()&&!document.querySelector("dialog[open]");
+      try{await copyText(read(),document.body);}
+      catch(err){if(here())throw err;return;}
+      if(here())flash("已复制"+label);
+    }];
+    const copies=[copy("会话标题",()=>$("sessionTitle").textContent)];
+    if(row.project)copies.push(copy("项目路径",()=>row.project));
+    copies.push(copy("会话 ID",()=>session));
     const back=()=>commandMenu();
     const first=[];
     const pinned=!!row.pinned;
