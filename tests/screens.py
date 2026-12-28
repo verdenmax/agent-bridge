@@ -1923,6 +1923,28 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.get_by_text("plan.md",exact=True).click()
         await expect(app.locator(".filePreview")).to_contain_text("概要")
         await expect(app.locator(".fileActions button:visible")).to_have_text(["复制路径"])
+        # A denied path copy remains keyboard-retryable. Retry clears its error.
+        path_copy=viewer.get_by_role("button",name="复制路径",exact=True)
+        restore=await app.evaluate_handle("""()=>{
+          const saved=Object.getOwnPropertyDescriptor(navigator,"clipboard");
+          Object.defineProperty(navigator,"clipboard",{value:null,configurable:true});
+          document.execCommand=()=>false;
+          return ()=>{
+            delete navigator.clipboard;delete document.execCommand;
+            if(saved)Object.defineProperty(navigator,"clipboard",saved);
+          };
+        }""")
+        try:
+            await path_copy.press("Enter")
+            await expect(viewer.locator(".problem")).to_contain_text("剪贴板")
+            await expect(path_copy).to_be_focused()
+            await app.evaluate('document.execCommand=()=>true')
+            await app.keyboard.press("Enter")
+            await expect(viewer.locator(".toast")).to_have_text("已复制相对路径")
+            await expect(viewer.locator(".problem")).to_be_empty()
+        finally:
+            await restore.evaluate("run=>run()")
+            await restore.dispose()
         await change_scope(True)
         await app.evaluate("readScope()")
         await expect(app.locator("#fileViewer")).to_be_hidden()
