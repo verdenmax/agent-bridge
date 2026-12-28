@@ -38,7 +38,8 @@ const pickers=(()=>{
     const box=panel();
     box.onclose=()=>{if(!box.open)close();};
     box.oncancel=e=>{e.preventDefault();cancel();};
-    box.onpointerdown=e=>{
+    box.onclick=e=>{
+      if(e.target!==box)return;
       const r=box.getBoundingClientRect();
       if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)close();
     };

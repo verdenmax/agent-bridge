@@ -274,9 +274,11 @@ function recovered(source){
 }
 // A repeated click can hit a new sheet or a just uncovered action. Keep
 // only surface IDs and pointer geometry. Keyboard activation stays explicit.
-let sheetPage=0,lastSurfaceTap;
+let sheetPage=0,lastSurfaceTap,pressedSurface;
 document.addEventListener("input",()=>{lastSurfaceTap=null;},true);
+document.addEventListener("keydown",e=>{if(e.key==="Escape")lastSurfaceTap=null;},true);
 document.addEventListener("pointerdown",event=>{
+  pressedSurface={layer:event.target.closest?.("dialog")?.id,page:sheetPage};
   if(lastSurfaceTap)lastSurfaceTap.held=repeatTap(lastSurfaceTap,event);
 },true);
 document.addEventListener("click",event=>{
@@ -284,14 +286,29 @@ document.addEventListener("click",event=>{
   if(!event.detail){if(event.isTrusted)lastSurfaceTap=null;return;}
   const dialog=event.target.closest?.("dialog"),layer=dialog?.id;
   const control=event.target.closest?.("button");
+  // A long press can open a menu beneath the finger. Tapping its backdrop
+  // may also close it on pointerdown before a WebView dispatches click.
+  const pressed=event.isTrusted&&pressedSurface;
+  if(event.isTrusted)pressedSurface=null;
+  if(pressed&&(pressed.layer!==layer||layer&&pressed.page!==sheetPage)){
+    if(pressed.page===sheetPage)
+      lastSurfaceTap={...pressed,x:event.clientX,y:event.clientY,time:event.timeStamp};
+    event.preventDefault();event.stopImmediatePropagation();return;
+  }
   if(!control&&event.target!==dialog){lastSurfaceTap=null;return;}
   // Acknowledging Send may immediately reveal Stop or restore a rejected draft.
-  const composer=control?.matches("#send,#stop,#finishVoice"),last=lastSurfaceTap;
-  if(last&&(last.layer!==layer||layer&&last.page!==sheetPage||composer&&last.composer)&&
+  // The guide already restricts clicks to its highlighted control, which
+  // may intentionally overlap the next step in a small window.
+  const composer=control?.matches("#send,#stop,#finishVoice"),last=$("tour")?null:lastSurfaceTap;
+  // Consecutive navigation inside the same dialog is intentional, including
+  // the fixed back button on short screens and revisiting archive folders.
+  const back=control?.id==="dialogBack";
+  const navigate=back&&last?.back||control?.matches(".cancel,.archiveRow");
+  if(last&&(last.layer!==layer||layer&&last.page!==sheetPage&&!navigate||composer&&last.composer)&&
      (last.held||repeatTap(last,event))){
     event.preventDefault();event.stopImmediatePropagation();return;
   }
-  lastSurfaceTap={layer,page:sheetPage,composer,x:event.clientX,y:event.clientY,time:event.timeStamp};
+  lastSurfaceTap={layer,page:sheetPage,composer,back,x:event.clientX,y:event.clientY,time:event.timeStamp};
 },true);
 let modalBack,editorAllowed,draftDialog=false,dialogSession=null,drawerVisit;
 function parentPage(action){
@@ -367,6 +384,7 @@ $("modal").addEventListener("keydown",e=>{
   if(modalBack||$("modal").classList.contains("fileBrowser"))navigateEscape(e,back);
 });
 window.bridgeBack=()=>{
+  lastSurfaceTap=null;
   if(tour.stop())return true;
   if($("fileViewer").open){messageFiles.back();return true;}
   if($("choicePanel").open){pickers.cancel();return true;}

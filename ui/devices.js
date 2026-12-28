@@ -221,7 +221,7 @@ const computers=(()=>{
     options.push(button("忘记这台电脑","quiet danger wide",()=>{
       if(saving)return manage();
       const cancel=()=>edit(entry,field.value);
-      const back=button("取消","quiet wide",cancel);
+      const back=button("取消","quiet wide cancel",cancel);
       const confirm=button("确认忘记","border danger wide",async()=>{
         back.disabled=true;
         try{await forget(entry,confirm);}finally{back.disabled=false;}
@@ -410,7 +410,7 @@ const phoneAccess=(()=>{
         const info=el("div");info.append(el("b","手机 · "+r.peer.slice(0,8)),el("p",(r.session?"#"+short(r.session):r.machine?"整台电脑":r.project||"旧版工作区")+" · "+(r.interrupt?"读写及中断":r.write?"可读写":"只读")),el("p",r.persistent?"持续授权 · 直到撤销":new Date(r.expires*1000).toLocaleString()+" 到期"));
         if(r.files)info.append(el("p","文件 · "+({machine:"整台电脑",custom:"自定义目录"}[r.file_policy?.mode]||"仅任务目录")));
         const revoke=button("撤销","border danger",()=>{
-          const cancel=button("取消","quiet wide",devices);
+          const cancel=button("取消","quiet wide cancel",devices);
           const confirm=button("确认撤销","border danger wide",async()=>{
             if(!r.revision)throw Error("STALE_GRANT");
             cancel.disabled=true;
