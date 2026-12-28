@@ -30,8 +30,7 @@ impl Saved {
 
 pub(crate) async fn directory(cfg: &Config) -> Result<Vec<Saved>> {
     let (mut pipe, init) = Pipe::start(cfg).await?;
-    let caps = &init["agentCapabilities"]["sessionCapabilities"];
-    ensure!(history_supported(&init), "UNSUPPORTED");
+    ensure!(init.history(), "UNSUPPORTED");
     let mut entries = HashMap::new();
     let mut seen = HashSet::new();
     let mut params = json!({});
@@ -83,7 +82,7 @@ pub(crate) async fn directory(cfg: &Config) -> Result<Vec<Saved>> {
                     project,
                     stamp,
                     title,
-                    fork: caps["fork"].is_object(),
+                    fork: init.fork,
                 },
             );
         }
@@ -135,13 +134,12 @@ pub(super) async fn replay(pipe: &mut Pipe, cfg: &Config, id: &str) -> Result<Vi
 // A transient reader has no writer route, approval channel, or prompt operation.
 pub(crate) async fn transcript(cfg: &Config, record: &Saved, before: Option<u64>) -> Result<Value> {
     let (mut pipe, init) = Pipe::start(cfg).await?;
-    ensure!(history_supported(&init), "UNSUPPORTED");
+    ensure!(init.history(), "UNSUPPORTED");
     let view = replay(&mut pipe, cfg, &record.id).await?;
     let mut page = view.page(before)?;
     if before.is_none() {
         page["model_options"] = json!(view.options.models);
-        page["can_upload"] =
-            json!(init["agentCapabilities"]["promptCapabilities"]["image"] == true);
+        page["can_upload"] = json!(init.images);
     }
     Ok(page)
 }

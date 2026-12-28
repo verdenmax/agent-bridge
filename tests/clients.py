@@ -478,7 +478,8 @@ async def codex_receipts(b, _link):
     entries = [dict(turnId="old",startedAtMs=1720000000000,
                     item=dict(type="agentMessage",id=str(n),text=str(n))) for n in reversed(range(151))]
     writes, full, retries, actions = [], [], [], []
-    version, resumed = "0.180.0", None
+    version, resumed = "99.42.0", None
+    stop, compactions = "never", []
     observer = None
 
     async def serve(request):
@@ -491,7 +492,11 @@ async def codex_receipts(b, _link):
             if method == "initialized":
                 continue
             if method == "initialize":
-                result = {"userAgent":"codex/"+version}
+                result = {"userAgent":"codex/"+version} if version else {"userAgent":None}
+            elif method=="thread/compact/start":
+                compactions.append(method)
+                await ws.send_json({"id":req["id"],"error":{"code":-32601,"message":"Method not found"}})
+                continue
             elif method == "thread/loaded/list":
                 result = {"data":[thread["id"]]}
             elif method == "model/list":
@@ -559,6 +564,17 @@ async def codex_receipts(b, _link):
         await web.UnixSite(server,str(folder/"app-server-control.sock")).start()
         row, = await b.call("list")
         latest="completed"
+        assert "compact" in row["actions"] and "send" in row["actions"]
+        version=""
+        r=await b.call("send",row["session"],"sample","--id","broken-init")
+        assert r["state"]=="rejected" and not writes,r
+        version="99.42.0"
+        for i in range(2):
+            r=await b.call("control",row["session"],"compact","--id",f"compact-{i}")
+            assert (r["state"],r["detail"])==("rejected","UNSUPPORTED"),r
+            after,=await b.call("list")
+            assert set(after["actions"])==set(row["actions"])-{"compact"},after
+        assert len(compactions)==1 and not writes
         # A catalog with no visible entries cannot prove a chosen model is absent.
         for stop,reason in [("hidden-models","CODEX_MODELS_FAILED"),("other-model","BAD_MODEL")]:
             args=("send",row["session"],"sample","--model","chosen","--id",stop)

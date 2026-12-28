@@ -25,7 +25,6 @@ struct Session {
     #[cfg(unix)]
     job: Option<String>,
 }
-const VERIFIED: &str = "2.1.355";
 
 // A live registration can reserve its native conversation even when we cannot
 // safely speak its inbox protocol or offer a local attach.
@@ -83,10 +82,7 @@ fn session(registration: Registration) -> Result<Session> {
         record: v,
     } = registration;
     let job = if v["kind"] == "bg" {
-        ensure!(
-            v["version"] == VERIFIED && v["entrypoint"] == "cli",
-            "READ_ONLY"
-        );
+        ensure!(v["entrypoint"] == "cli", "READ_ONLY");
         let key = v["jobId"].as_str().context("NO_JOB")?;
         ensure!(
             key.len() == 8
@@ -104,7 +100,6 @@ fn session(registration: Registration) -> Result<Session> {
     let writable = false;
     #[cfg(unix)]
     let writable = v["peerProtocol"] == 1
-        && v["version"] == VERIFIED
         && socket.is_absolute()
         && socket.file_name().and_then(|s| s.to_str()) == Some(&format!("{pid}.sock"))
         && socket
@@ -143,8 +138,7 @@ fn session(registration: Registration) -> Result<Session> {
         ops,
         v["status"].as_str().unwrap_or("unknown"),
     );
-    #[cfg(windows)]
-    {
+    if !writable {
         info.readonly_reason = Some("READ_ONLY");
     }
     info.project = Some(project);
@@ -258,10 +252,13 @@ pub async fn join(cfg: &Config, session: &str) -> Result<()> {
     );
     let s = target(cfg, session).await?;
     let job = s.job.context("NOT_BACKGROUND")?;
-    let version = probe(cfg, &["--version"]).await?;
+    let help = probe(cfg, &["attach", "--help"]).await?;
     ensure!(
-        std::str::from_utf8(&version)?.trim() == format!("{VERIFIED} (Claude Code)"),
-        "UNSUPPORTED_VERSION"
+        std::str::from_utf8(&help)?.lines().any(|line| line
+            .split_whitespace()
+            .take(3)
+            .eq(["Usage:", "claude", "attach"])),
+        "UNSUPPORTED"
     );
     let rows: Vec<Value> = serde_json::from_slice(&probe(cfg, &["agents", "--json"]).await?)?;
     let mut matches = rows.iter().filter(|r| r["id"] == job);
@@ -527,6 +524,7 @@ pub async fn send(
     );
     // The process may keep the same socket while changing project.
     let latest = target(cfg, session).await?;
+    ensure!(latest.info.actions.contains(&"send_peer"), "READ_ONLY");
     let priority = if let Some(turn) = expected {
         ensure!(s.busy.as_deref() == Some(turn), "STALE_TURN");
         ensure!(latest.busy.as_deref() == Some(turn), "STALE_TURN");

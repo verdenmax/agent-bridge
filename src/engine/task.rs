@@ -1035,6 +1035,10 @@ impl Task {
                     continue;
                 }
                 if !v["error"].is_null() {
+                    ensure!(
+                        v["error"].is_object() && v.get("result").is_none(),
+                        "INVALID_RESPONSE"
+                    );
                     bail!(codex::refusal(&v["error"]))
                 }
                 if v["id"] == 3 {
@@ -1206,7 +1210,7 @@ async fn read_models(w: &mut ChildStdin, r: &mut BufReader<ChildStdout>) -> Resu
 }
 
 async fn initialize(w: &mut ChildStdin, r: &mut BufReader<ChildStdout>) -> Result<()> {
-    stdio_call(
+    let reply = stdio_call(
         w,
         r,
         1,
@@ -1214,6 +1218,7 @@ async fn initialize(w: &mut ChildStdin, r: &mut BufReader<ChildStdout>) -> Resul
         json!({"clientInfo":{"name":"agent_bridge","version":env!("CARGO_PKG_VERSION")}}),
     )
     .await?;
+    compat::codex(&reply)?;
     put(w, json!({"method":"initialized"})).await
 }
 async fn stdio_call(
@@ -1240,6 +1245,10 @@ async fn stdio_call(
         // Only one request is in flight during the stdio handshake.
         ensure!(v["id"] == id, "INVALID_RESPONSE");
         if !v["error"].is_null() {
+            ensure!(
+                v["error"].is_object() && v.get("result").is_none(),
+                "INVALID_RESPONSE"
+            );
             bail!(codex::refusal(&v["error"]))
         }
         return v

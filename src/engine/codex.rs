@@ -27,6 +27,9 @@ pub(crate) fn writer_busy(cfg: &Config, id: &str) -> bool {
 // Native refusal is authoritative even when a writer arrived after our probe.
 // Never relay upstream error text (may contain local paths or account details).
 pub(super) fn refusal(error: &Value) -> &'static str {
+    if error["code"] == -32601 {
+        return "UNSUPPORTED";
+    }
     let msg = error["message"]
         .as_str()
         .unwrap_or_default()
@@ -83,7 +86,7 @@ struct Client {
     ws: WebSocketStream<platform::Control>,
     seq: u64,
     instance: String,
-    certified: bool,
+    methods: compat::Methods,
     legacy_review: bool,
 }
 impl Client {
@@ -98,7 +101,7 @@ impl Client {
             ws,
             seq: 0,
             instance,
-            certified: false,
+            methods: compat::Methods::default(),
             legacy_review: false,
         };
 
@@ -109,19 +112,16 @@ impl Client {
             params["capabilities"] = json!({"experimentalApi":true});
         }
         let init = c.call("initialize", params).await?;
-        let version = init["userAgent"]
-            .as_str()
-            .unwrap_or("")
+        // Narrow workaround for a released server bug, never a compatibility gate.
+        c.legacy_review = compat::codex(&init)?
             .split_whitespace()
-            .filter_map(|p| p.rsplit_once('/').map(|(_, v)| v))
-            .find(|v| matches!(*v, "0.177.4" | "0.179.0" | "0.180.0"));
-        c.certified = version.is_some();
-        c.legacy_review = version == Some("0.177.4");
+            .any(|word| word.rsplit_once('/').is_some_and(|(_, v)| v == "0.177.4"));
         c.ws.send(Message::text(r#"{"method":"initialized"}"#))
             .await?;
         Ok(c)
     }
     async fn call(&mut self, method: &str, params: Value) -> Result<Value> {
+        ensure!(self.methods.allows(&self.instance, method), "UNSUPPORTED");
         self.seq += 1;
         let req = json!({"id":self.seq,"method":method,"params":params});
         self.ws.send(Message::text(req.to_string())).await?;
@@ -132,6 +132,14 @@ impl Client {
                 continue;
             }
             if let Some(e) = v.get("error") {
+                ensure!(
+                    e.is_object() && v.get("result").is_none(),
+                    "INVALID_RESPONSE"
+                );
+                if e["code"] == -32601 {
+                    self.methods.reject(&self.instance, method);
+                    bail!("UNSUPPORTED")
+                }
                 if matches!(method, "turn/steer" | "turn/interrupt") {
                     bail!(turn_refusal(e))
                 }
@@ -186,6 +194,7 @@ impl Client {
             meta["thread"]["historyMode"] == t["historyMode"],
             "STALE_BINDING"
         );
+        fresh.methods = self.methods.clone();
         *self = fresh;
         Ok(())
     }
@@ -340,7 +349,7 @@ pub(super) async fn attached(cfg: &Config, id: &str) -> Result<Option<Info>> {
     }
     let key = binding("codex", &client.instance, id);
     // A loaded non-interactive or unsupported instance must not fall through to a second writer.
-    let info = list(cfg)
+    let info = list(cfg, None)
         .await?
         .into_iter()
         // Return the actual cwd. The host checks both the historical grant and
@@ -358,8 +367,11 @@ pub(super) fn ready(thread: &Value) -> bool {
     )
 }
 
-pub async fn list(cfg: &Config) -> Result<Vec<Info>> {
+pub async fn list(cfg: &Config, observers: Option<&Observers>) -> Result<Vec<Info>> {
     let mut c = Client::open(cfg).await?;
+    if let Some(observers) = observers {
+        c.methods = observers.methods.clone();
+    }
     let loaded = c.loaded().await?;
     let mut out = vec![];
     let mut seen = HashSet::new();
@@ -397,7 +409,7 @@ pub async fn list(cfg: &Config) -> Result<Vec<Info>> {
         ensure!(seen.insert(id.to_string()), "AMBIGUOUS");
         let busy = t["status"]["type"] == "active";
         let unavailable = !busy && !ready(t);
-        let ops = if !c.certified || unavailable {
+        let mut ops = if unavailable {
             vec!["history"]
         } else if busy {
             vec![
@@ -422,6 +434,7 @@ pub async fn list(cfg: &Config) -> Result<Vec<Info>> {
                 "observe",
             ]
         };
+        c.methods.filter(&c.instance, &mut ops);
         let mut info = Info::new(
             "codex",
             &c.instance,
@@ -435,11 +448,7 @@ pub async fn list(cfg: &Config) -> Result<Vec<Info>> {
                 "idle"
             },
         );
-        info.readonly_reason = if unavailable {
-            Some("READ_ONLY")
-        } else {
-            (!c.certified).then_some("UNSUPPORTED_VERSION")
-        };
+        info.readonly_reason = unavailable.then_some("READ_ONLY");
         info.project = Some(cwd);
         info.title = t["name"]
             .as_str()
@@ -960,7 +969,14 @@ pub async fn run(
     machine: bool,
 ) -> Result<Value> {
     // Failure to establish the shared control channel precedes all user writes.
-    let mut c = Client::open(cfg).await.context("OFFLINE_OR_BUSY")?;
+    let mut c = Client::open(cfg)
+        .await
+        .map_err(|e| match e.to_string().as_str() {
+            "INVALID_RESPONSE" => anyhow::anyhow!("CODEX_INVALID_RESPONSE"),
+            "UNSUPPORTED" => e,
+            _ => anyhow::anyhow!("OFFLINE_OR_BUSY"),
+        })?;
+    c.methods = observers.methods.clone();
     let id = c
         .loaded()
         .await?
@@ -994,7 +1010,10 @@ pub async fn run(
                     if before.is_none()
                         && matches!(
                             e.to_string().as_str(),
-                            "NATIVE_REJECTED" | "BAD_PAGE" | "CODEX_HISTORY_OVERSIZE"
+                            "NATIVE_REJECTED"
+                                | "UNSUPPORTED"
+                                | "BAD_PAGE"
+                                | "CODEX_HISTORY_OVERSIZE"
                         ) => {}
                 result => return result,
             }
@@ -1027,7 +1046,6 @@ pub async fn run(
         view["model_provider"] = t["modelProvider"].clone();
         return Ok(view);
     }
-    ensure!(c.certified, "UNSUPPORTED_VERSION");
     if matches!(op, Op::Models { .. }) {
         let options = c.models(&t["modelProvider"]).await?;
         return Ok(
@@ -1040,6 +1058,7 @@ pub async fn run(
     } = op
     {
         let (method, params) = control(&id, command, argument)?;
+        ensure!(c.methods.allows(&c.instance, method), "UNSUPPORTED");
         let joined = c.join_loaded(cfg, &id).await?;
         if command != "rename" || joined["status"]["type"] != "active" {
             c.check_ready(cfg, t, &joined, observers, session).await?;
@@ -1126,13 +1145,11 @@ pub async fn run(
 
 pub(super) async fn quota(cfg: &Config) -> Result<Value> {
     let mut c = Client::open(cfg).await?;
-    ensure!(c.certified, "UNSUPPORTED_VERSION");
     c.call("account/rateLimits/read", json!({})).await
 }
 
 pub(super) async fn options(cfg: &Config) -> Result<Vec<Value>> {
     let mut c = Client::open(cfg).await?;
-    ensure!(c.certified, "UNSUPPORTED_VERSION");
     let items = c.pages("model/list", json!({})).await?;
     Ok(model_options(items))
 }
@@ -1363,6 +1380,7 @@ struct Subscription {
 }
 #[derive(Default)]
 pub struct Observers {
+    methods: compat::Methods,
     subscriptions: Mutex<std::collections::HashMap<String, Subscription>>,
     pages: Mutex<std::collections::VecDeque<PageHint>>,
     reviews: Mutex<std::collections::VecDeque<(String, String)>>,
@@ -1446,7 +1464,7 @@ impl Observers {
             ensure!(all.len() < 32, "BUSY");
         }
         let mut c = Client::connect(cfg, true).await?;
-        ensure!(c.certified, "UNSUPPORTED_VERSION");
+        c.methods = self.methods.clone();
         let id = c
             .loaded()
             .await?

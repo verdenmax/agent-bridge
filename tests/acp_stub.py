@@ -61,7 +61,13 @@ for line in sys.stdin:
         capabilities=dict(sessionCapabilities=caps)
         if mode!="images-absent":
             capabilities["promptCapabilities"]=dict(image=mode!="images-off")
-        output(id=key,result=dict(protocolVersion=1,agentInfo=dict(name="fixture", version=version),
+        capabilities["_meta"]=dict(antigravity={})
+        if mode=="thin":
+            capabilities={}
+        if mode=="missing-caps":
+            capabilities=None
+        output(id=key,result=dict(protocolVersion=2 if mode=="bad-protocol" else 1,
+                                agentInfo=dict(name="Antigravity ACP Server", version=version),
                                 agentCapabilities=capabilities))
     elif method=="session/list":
         assert mode=="archive"

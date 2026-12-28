@@ -638,10 +638,8 @@ async def main(root):
         async with Bridge(env, root, state) as b:
             p=await b.call("probe")
             assert p["protocol"]==1 and p["managed"] and p["resume"] and not p["attach_existing_tui"],p
-            assert p["version"] in ("1.6.2","1.6.3","1.6.4") and p["fork"],p
-            if p["version"]=="1.6.4":
-                assert p["history"] and p["steer"]
-                assert (await b.call("library"))["total"]==0
+            assert p["version"] and p["fork"] and p["images"] and p["history"] and p["steer"],p
+            assert (await b.call("library"))["total"]==0
             print("AGY",p)
             await b.call("new",error="AUTH_REQUIRED")
             await b.call("new","--resume","00000000-0000-4000-8000-000000000009",error="AUTH_REQUIRED")
@@ -665,20 +663,26 @@ async def main(root):
         # usage read must neither grant nor hide support for the ACP version.
         start=root/"acp-startup"
         assert (await b.call("quota","antigravity"))["status"]=="ok"
-        for version in ("1.6.2","1.6.3","1.6.4"):
+        for version in ("1.6.2","1.6.3","1.6.4","1.99.0"):
             start.write_text(version)
             probe=await b.call("probe")
             assert probe["managed"] and probe["version"]==version
             task=await b.call("create","--harness","antigravity","--id","create-"+version)
             assert task["state"]=="idle",task
             await b.call("close",task["session"])
-        start.write_text("1.99.0")
-        unknown=await b.call("probe")
-        assert not any(unknown[key] for key in ("managed","resume","fork"))
+        start.write_text("thin")
+        thin=await b.call("probe")
+        assert thin["managed"] and not any(thin[k] for k in ("history","images","steer","resume","fork"))
+        await b.call("new","--resume","session-b",error="UNSUPPORTED")
+        only=(await b.call("new"))["session"]
+        row,=await b.call("list")
+        assert "send" in row["actions"] and not {"fork","upload","steer"}.intersection(row["actions"])
+        await b.call("close",only)
         # Only the handshake can prove that session/new has not run.
         for case,state_name,reason in [
             ("bad-initialize","rejected","AGY_INVALID_RESPONSE"),
-            ("1.99.0","rejected","AGY_UNSUPPORTED_VERSION"),
+            ("bad-protocol","rejected","AGY_UNSUPPORTED_PROTOCOL"),
+            ("missing-caps","rejected","AGY_INVALID_RESPONSE"),
             ("lost-receipt","unknown","BAD_ACP_FRAME"),
         ]:
             start.write_text(case)

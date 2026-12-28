@@ -90,10 +90,10 @@ async fn eng_instance_identity() {
         agy: root.join("agy"),
     };
     fs::create_dir(&cfg.project).unwrap();
-    // A running background CLI still owns its UUID if this version cannot join it.
+    // A running background CLI still owns its UUID when its entrypoint is unsupported.
     let pid = std::process::id();
     let id = uuid::Uuid::new_v4().to_string();
-    let mut registration = json!({"kind":"bg","entrypoint":"cli","pid":pid,"sessionId":id,
+    let mut registration = json!({"kind":"bg","entrypoint":"other","pid":pid,"sessionId":id,
         "cwd":cfg.project,"version":"unknown","jobId":"12345678"});
     #[cfg(target_os = "linux")]
     {
@@ -109,7 +109,8 @@ async fn eng_instance_identity() {
             .await
             .is_err_and(|e| e.to_string() == "READ_ONLY")
     );
-    registration["version"] = json!("2.1.355");
+    registration["entrypoint"] = json!("cli");
+    registration["version"] = json!("99.1.0");
     fs::write(&file, registration.to_string()).unwrap();
     let live = task::attached(&cfg, "claude", &id).await.unwrap().unwrap();
     assert_eq!(live.actions.contains(&"claude_join"), cfg!(unix));
@@ -128,8 +129,12 @@ async fn eng_instance_identity() {
         let socket = sessions.join(format!("{pid}.sock"));
         fs::set_permissions(&sessions, fs::Permissions::from_mode(0o700)).unwrap();
         drop(UnixListener::bind(&socket).unwrap());
-        registration["peerProtocol"] = json!(1);
         registration["messagingSocketPath"] = json!(socket);
+        registration["peerProtocol"] = json!(2);
+        fs::write(&file, registration.to_string()).unwrap();
+        let s = task::attached(&cfg, "claude", &id).await.unwrap().unwrap();
+        assert!(s.actions.contains(&"history") && !s.actions.contains(&"send_peer"));
+        registration["peerProtocol"] = json!(1);
         fs::write(&file, registration.to_string()).unwrap();
         let s = task::attached(&cfg, "claude", &id).await.unwrap().unwrap();
         assert!(s.actions.contains(&"send_peer"));

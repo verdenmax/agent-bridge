@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 pub mod agy;
 pub mod claude;
 pub mod codex;
+mod compat;
 pub mod decision;
 pub mod files;
 mod forms;

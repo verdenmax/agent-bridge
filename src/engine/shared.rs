@@ -9,7 +9,7 @@ use tokio::{
 use uuid::Uuid;
 
 // The local join is a standalone command, separate from the running host.
-// Resolve once so that version, status and join address the same program.
+// Resolve once so that help, status and join address the same program.
 async fn program() -> Result<PathBuf> {
     #[cfg(windows)]
     return crate::platform::Installations::default()
@@ -104,11 +104,13 @@ fn statuses(output: &str) -> Result<Vec<(String, bool)>> {
     Ok(ids)
 }
 
-async fn check_version(exe: &Path) -> Result<()> {
-    ensure!(
-        agy::shared_version(&read(exe, &["--version"]).await?),
-        "UNSUPPORTED_VERSION"
-    );
+async fn check_join(exe: &Path, target: &str) -> Result<()> {
+    let help = read(exe, &["--help"]).await?;
+    let declares = |key: &str| {
+        help.lines()
+            .any(|line| line.split_whitespace().next() == Some(key))
+    };
+    ensure!(declares("--server") && declares(target), "UNSUPPORTED");
     Ok(())
 }
 
@@ -117,7 +119,6 @@ pub async fn active() -> Result<Value> {
 }
 
 async fn inspect(exe: &Path) -> Result<Value> {
-    check_version(exe).await?;
     let state = read(exe, &["server", "status"]).await?;
     let status = state
         .lines()
@@ -143,8 +144,9 @@ pub async fn join(id: Option<&str>) -> Result<()> {
     client.arg("--server");
     if let Some(id) = id {
         ensure!(uuid(id), "BAD_SESSION");
+        check_join(&exe, "--conversation").await?;
         let found = inspect(&exe).await?;
-        ensure!(found["shared_server"] != "inactive", "NO_SHARED_SERVER");
+        ensure!(found["shared_server"] == "running", "NO_SHARED_SERVER");
         ensure!(
             found["active_ids"]
                 .as_array()
@@ -155,7 +157,7 @@ pub async fn join(id: Option<&str>) -> Result<()> {
         );
         client.args(["--conversation", id]);
     } else {
-        check_version(&exe).await?;
+        check_join(&exe, "agentview").await?;
         client.arg("agentview");
     }
     #[cfg(unix)]

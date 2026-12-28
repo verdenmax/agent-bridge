@@ -219,9 +219,12 @@ impl Host {
         }
         row
     }
-    async fn running(cfg: &Config) -> Vec<Info> {
+    async fn running(&self, cfg: &Config) -> Vec<Info> {
         let (cx, cc) = tokio::join!(
-            timeout(Duration::from_secs(4), codex::list(cfg)),
+            timeout(
+                Duration::from_secs(4),
+                codex::list(cfg, Some(&self.observers))
+            ),
             claude::list(cfg)
         );
         let mut out = cx.ok().and_then(Result::ok).unwrap_or_default();
@@ -229,7 +232,7 @@ impl Host {
         out
     }
     async fn list(&self, a: &Access) -> Result<Vec<Info>> {
-        let mut out = Self::running(&self.cfg).await;
+        let mut out = self.running(&self.cfg).await;
         // Cache only bindings, never conversation content. A transient probe failure must not
         // redirect an already selected foreign session to the fallback working directory.
         out.retain_mut(|r| {
@@ -266,8 +269,12 @@ impl Host {
                 .iter()
                 .any(|s| matches!(*s, "send" | "steer" | "interrupt"))
         {
-            item.actions.extend(["stream", "upload"]);
-            if a.decide {
+            item.actions.push("stream");
+            let input = item.actions.contains(&"send") || item.actions.contains(&"steer");
+            if input {
+                item.actions.push("upload");
+            }
+            if input && a.decide {
                 item.actions.push("reviewer");
                 if a.sandbox {
                     item.actions.push("permission")
@@ -1360,7 +1367,6 @@ impl Host {
                         "STALE_BINDING"
                         | "DENIED"
                         | "UNSUPPORTED"
-                        | "UNSUPPORTED_VERSION"
                         | "READ_ONLY"
                         | "STALE_REQUEST"
                         | "CORRUPT_HISTORY"
@@ -1408,7 +1414,6 @@ impl Host {
                         | "AGY_INVALID_RESPONSE"
                         | "AGY_INIT_FAILED"
                         | "AGY_UNSUPPORTED_PROTOCOL"
-                        | "AGY_UNSUPPORTED_VERSION"
                         | "NATIVE_REJECTED"
                         | "OFFLINE_OR_BUSY" => ("rejected", reason),
                         // These can occur after a command has crossed the engine boundary.

@@ -32,7 +32,7 @@ with tempfile.TemporaryDirectory(prefix="shared-",dir=os.getenv("LAB_TMPDIR","/t
     env = dict(PATH=os.environ["PATH"], HOME=d, USER="tester", LANG="C.UTF-8",
                TERM="xterm-256color", TMPDIR=d, XDG_CONFIG_HOME=d+"/.config",
                XDG_CACHE_HOME=d+"/.cache", BRIDGE_STATE=d+"/state")
-    assert run("agy","--version").strip() in ("1.6.2","1.6.3","1.6.4")
+    assert run("agy","--version").strip()
     assert json.loads(run(BIN,"agy-active"))["data"]=={
         "shared_server":"inactive", "active_ids":[], "scope":"local_account"}
     assert "LOCAL_ONLY" in run(BIN,"--to","{}","agy-active",success=False)
@@ -51,7 +51,11 @@ with tempfile.TemporaryDirectory(prefix="shared-",dir=os.getenv("LAB_TMPDIR","/t
     stub.write_text("""#!/usr/bin/env python3
 import json,os,sys
 a=sys.argv[1:]
-if a==["--version"]: print("1.6.3")
+if a==["--version"]: print("9.0.0")
+elif a==["--help"]:
+    print("--conversation string")
+    print("agentview")
+    print("--serverless" if os.getenv("NO_SERVER") else "--server")
 elif a==["server","status"]: print("Status: running")
 elif a==["conversations","list","--limit","0"]:
     print("ID SIZE MODIFIED STATUS TITLE")
@@ -70,6 +74,9 @@ else:
     assert "NOT_ACTIVE" in run(BIN,"agy-join",IDLE,terminal=True,success=False)
     run(BIN,"agy-join",ACTIVE,terminal=True)
     run(BIN,"agy-join",terminal=True)
+    env["NO_SERVER"]="1"
+    assert "UNSUPPORTED" in run(BIN,"agy-join",ACTIVE,terminal=True,success=False)
+    assert "UNSUPPORTED" in run(BIN,"agy-join",terminal=True,success=False)
     assert [json.loads(x) for x in (root/"calls").read_text().splitlines()]==[
         ["--server","--conversation",ACTIVE],["--server","agentview"]]
     print("PASS AG11")

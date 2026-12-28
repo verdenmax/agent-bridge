@@ -13,15 +13,6 @@ use tokio::{
 };
 use uuid::Uuid;
 
-pub(super) fn shared_version(version: &str) -> bool {
-    matches!(version, "1.6.2" | "1.6.3" | "1.6.4")
-}
-
-fn managed_version(init: &Value) -> bool {
-    let version = init["agentInfo"]["version"].as_str().unwrap_or_default();
-    version == "1.5.30" || shared_version(version)
-}
-
 struct Pipe {
     input: ChildStdin,
     out: BufReader<ChildStdout>,
@@ -56,7 +47,7 @@ impl Pipe {
                 }
             })
     }
-    async fn start(cfg: &Config) -> Result<(Self, Value)> {
+    async fn start(cfg: &Config) -> Result<(Self, compat::Acp)> {
         let mut child = engine_command(cfg.program("antigravity").await?)
             .args(["acp", "--disable-telemetry"])
             .env_remove("BRIDGE_FORWARD_ADDR")
@@ -84,11 +75,11 @@ impl Pipe {
             .context("AGY_INIT_TIMEOUT")?
             .map_err(|err| match err.to_string().as_str() {
                 "AUTH_REQUIRED" | "NATIVE_REJECTED" => err,
+                "UNSUPPORTED" => anyhow::anyhow!("AGY_UNSUPPORTED_PROTOCOL"),
                 "BAD_ACP" => anyhow::anyhow!("AGY_INVALID_RESPONSE"),
                 _ => anyhow::anyhow!("AGY_INIT_FAILED"),
             })?;
-        ensure!(v["protocolVersion"] == 1, "AGY_UNSUPPORTED_PROTOCOL");
-        Ok((p, v))
+        Ok((p, compat::Acp::negotiate(&v)?))
     }
     async fn request(&mut self, method: &str, params: Value) -> Result<u64> {
         self.n += 1;
@@ -111,6 +102,7 @@ impl Pipe {
         let id = self.request(method, params).await?;
         loop {
             let v = self.read().await?;
+            ensure!(v["jsonrpc"] == "2.0", "BAD_ACP");
             if v.get("method").is_some() {
                 if v["method"] == "session/update" {
                     update(&v["params"])
@@ -124,6 +116,7 @@ impl Pipe {
             if v["id"] == id {
                 if !v["error"].is_null() {
                     ensure!(v["error"].is_object() && v["result"].is_null(), "BAD_ACP");
+                    ensure!(v["error"]["code"] != -32601, "UNSUPPORTED");
                     let e = v["error"]["message"]
                         .as_str()
                         .unwrap_or_default()
@@ -167,24 +160,11 @@ impl Pipe {
         Ok(())
     }
 }
-fn can_load(init: &Value) -> bool {
-    let caps = &init["agentCapabilities"];
-    init["agentInfo"]["version"] == "1.6.4"
-        && (caps["loadSession"] == true || caps["sessionCapabilities"]["load"].is_object())
-}
-fn history_supported(init: &Value) -> bool {
-    can_load(init) && init["agentCapabilities"]["sessionCapabilities"]["list"].is_object()
-}
 pub async fn probe(cfg: &Config) -> Result<Value> {
-    let (_, v) = Pipe::start(cfg).await?;
-    let caps = &v["agentCapabilities"]["sessionCapabilities"];
-    let managed = managed_version(&v);
-    Ok(
-        json!({"protocol":v["protocolVersion"],"name":v["agentInfo"]["name"],
-        "version":v["agentInfo"]["version"],"managed":managed,"attach_existing_tui":false,
-        "history":history_supported(&v),"steer":v["agentInfo"]["version"]=="1.6.4",
-        "resume":managed && caps["resume"].is_object(),"fork":managed && caps["fork"].is_object()}),
-    )
+    let (_, caps) = Pipe::start(cfg).await?;
+    Ok(json!({"protocol":1,"name":caps.name,"version":caps.version,
+        "managed":true,"attach_existing_tui":false,"history":caps.history(),
+        "steer":caps.steer,"resume":caps.resume,"fork":caps.fork,"images":caps.images}))
 }
 #[derive(Default)]
 struct View {
@@ -420,19 +400,17 @@ impl Managed {
         selection: &Value,
     ) -> Result<Self> {
         let (mut p, init) = Pipe::start(cfg).await?;
-        ensure!(managed_version(&init), "AGY_UNSUPPORTED_VERSION");
-        let caps = &init["agentCapabilities"]["sessionCapabilities"];
-        let supports_fork = caps["fork"].is_object();
+        let supports_fork = init.fork;
         let mut params = json!({"cwd":cfg.project,"mcpServers":[]});
         let method = match start {
             Start::New => "session/new",
             Start::Resume(id) => {
-                ensure!(caps["resume"].is_object(), "UNSUPPORTED");
+                ensure!(init.resume, "UNSUPPORTED");
                 params["sessionId"] = json!(id);
                 "session/resume"
             }
             Start::Load(_) => {
-                ensure!(can_load(&init), "UNSUPPORTED");
+                ensure!(init.load, "UNSUPPORTED");
                 "session/load"
             }
             Start::Fork(parent) => {
@@ -521,8 +499,8 @@ impl Managed {
             key,
             native,
             supports_fork,
-            steering: init["agentInfo"]["version"] == "1.6.4",
-            images: init["agentCapabilities"]["promptCapabilities"]["image"] == true,
+            steering: init.steer,
+            images: init.images,
             tx,
             view,
         })
