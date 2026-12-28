@@ -3490,7 +3490,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 original=plan.read_text()
                 reads=store["plan_reads"]=[]
                 try:
-                    for content in (original,original.replace("safe","edit")):
+                    # An equal-length replacement with CR line endings must
+                    # still highlight the same logical line in both views.
+                    for content in (original,original.replace("safe","edit").replace("\n","\r")):
                         if content!=original:plan.write_text(content)
                         await file_links.click()
                         await expect(app.locator("#fileViewer mark")).to_have_text(content.splitlines()[1])

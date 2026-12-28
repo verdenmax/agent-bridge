@@ -419,7 +419,7 @@ async def preview_contract(pc,app,device,capture):
         await expect(article.locator("ol")).to_have_attribute("type","A")
         await copy("复制正文")
         visible=await copied()
-        assert all(s in visible for s in ("交接","新链接","新图例"))
+        assert all(s in visible for s in ("~~周五~~周四","交接","新链接","新图例"))
         assert not any(s in visible for s in ("旧版","草稿","插图","未发布","过期链接","过期图例","旧说明"))
         await close.click()
         # The adopted stylesheet must already apply when copy first checks the body.
@@ -468,7 +468,7 @@ async def preview_contract(pc,app,device,capture):
             await expect(popup.get_by_role("button",name="保存到设备")).to_be_disabled()
         await close.click()
         if page is app:await asyncio.wait_for(device.export_cancelled.wait(),5)
-        md="# 工作计划\n\n**检查** `a    b\tc`\n\n|编号|状态|\n|---|---|\n|26|通过|\n\n<script>window.unsafe=true</script>\n\n![图](https://example.invalid/test.jpg)"
+        md="# 工作计划\n\n**检查** `a    b\tc`\n\n~~210~~180\n\n|编号|状态|\n|---|---|\n|26|通过|\n\n<script>window.unsafe=true</script>\n\n![图](https://example.invalid/test.jpg)"
         await show("计划.md",md.encode())
         await expect(popup.locator("article h1")).to_have_text("工作计划")
         await expect(popup.locator("article strong")).to_have_text("检查")
@@ -479,6 +479,8 @@ async def preview_contract(pc,app,device,capture):
         await copy("复制正文")
         text=await copied()
         assert "工作计划" in text and "**检查**" not in text and "a    b\tc" in text
+        assert "~~210~~180" in text
+        await expect(popup.locator("article del")).to_have_text("210")
         await popup.get_by_text("源码",exact=True).click()
         await copy("复制原文")
         assert await copied()==md

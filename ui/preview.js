@@ -184,6 +184,19 @@ const filePreview=(()=>{
     resize.observe(table);resize.observe(first);
     signal.addEventListener("abort",()=>resize.disconnect(),{once:true});
   }
+  // Flattening a revision such as <del>210</del>180 to "210180" changes
+  // its meaning. Keep deletion marks in excerpts and plain-text copies.
+  function markDeletions(root){
+    const marks=[];
+    const edits=[...root.querySelectorAll("del,s")].filter(edit=>root.isConnected?
+      edit.getClientRects().length&&edit.innerText.trim():edit.textContent.trim());
+    for(const edit of edits){
+      const left=document.createTextNode("~~"),right=document.createTextNode("~~");
+      edit.prepend(left);edit.append(right);
+      marks.push(left,right);
+    }
+    return ()=>{for(const mark of marks)mark.remove();};
+  }
   async function markdownExcerpt(text,signal){
     // Skip complete front matter only in the card. A leading horizontal
     // rule or an unfinished block is not enough to discard the first section.
@@ -191,6 +204,7 @@ const filePreview=(()=>{
     if(front&&/^[^\s#:-][^:\r\n]*:(?:[ \t]|$)/m.test(front[1]))text=text.slice(front[0].length);
     const doc=await markdown(text,signal,true);
     if(signal.aborted)return null;
+    markDeletions(doc);
     const labels=Array.from(doc.querySelectorAll("h1,h2,h3,h4,h5,h6"),h=>h.textContent.trim()).filter(Boolean);
     const [title,...sections]=labels;
     const body=Array.from(doc.querySelectorAll("p,li,pre")).find(p=>p.textContent.trim());
@@ -495,6 +509,7 @@ const filePreview=(()=>{
       attached();
       const body=reader.shadowRoot.querySelector("body");
       if(!body.getClientRects().length)return null;
+      markDeletions(body);
       const visible=body.innerText.trim();
       const heading=body.querySelector("h1,h2,h3")?.innerText.trim();
       return heading&&visible.startsWith(heading)?paragraph("html",heading,visible.slice(heading.length)):
@@ -814,7 +829,10 @@ const filePreview=(()=>{
           const available=!!visibleText().trim();
           if(changed&&available===!!read)return;
           view.querySelector(".previewHint")?.remove();
-          copy("复制正文",available?visibleText:null);
+          copy("复制正文",available?()=>{
+            const restore=markDeletions(article);
+            try{return visibleText();}finally{restore();}
+          }:null);
           if(available)return;
           if(!article.offsetHeight||!article.childElementCount)formatted.hidden=true;
           const folded=html&&article.querySelector("details:not([open])")?.offsetHeight;

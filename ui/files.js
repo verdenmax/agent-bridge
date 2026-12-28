@@ -567,8 +567,25 @@ const messageFiles=(()=>{
     await checkUpload(copy);
     return copy;
   }
+  function sourceLines(text){
+    if(!text.includes("\r"))return text;
+    // Compact UTF-8 in place. A global string replacement can create
+    // millions of fragments on newline-heavy files.
+    const bytes=new TextEncoder().encode(text);
+    let end=0;
+    for(let i=0;i<bytes.length;i++){
+      if(bytes[i]===13){
+        if(bytes[i+1]===10)i++;
+        bytes[end++]=10;
+      }else bytes[end++]=bytes[i];
+    }
+    return new TextDecoder("utf-8",{ignoreBOM:true}).decode(bytes.subarray(0,end));
+  }
   function textPreview(text,line,detail){
     const pre=el("pre",null,"filePreview");
+    // Match the card's CR, LF and CRLF boundaries. Only normalize the view,
+    // keeping the original text and bytes for copying and saving.
+    text=sourceLines(text);
     // A 16 MiB source can have millions of short lines. Keep just two offsets.
     let start=0,number=text?1:0;
     while(number&&number<line){
