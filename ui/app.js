@@ -3324,7 +3324,15 @@ async function readHistory(){
   try{page=await rpc("transcript",{session:current.session});}
   catch(err){
     if(stale())return;
-    if(mobile&&err.message==="DENIED"){dismiss();select(null);refresh();return;}
+    if(mobile&&err.message==="DENIED"){
+      // Retire the reader and its session controls. Recheck the grant
+      // before dismissing an independently opened workspace editor.
+      const owner=cycle;
+      select(null);
+      await recheckGrant();
+      if(owner===cycle)refresh();
+      return;
+    }
     page={events:[],resume_error:err.message||"UNAVAILABLE",readFailed:true};
   }
   if(stale())return;

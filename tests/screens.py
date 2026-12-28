@@ -1753,6 +1753,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 store.clear()
                 return {"ok":True}
             op=v.get("body",{}).get("op")
+            if op=="transcript" and (gate:=store.pop("deny_history",None)):
+                started,release=gate
+                started.set()
+                await release.wait()
+                return {"ok":False,"error":"DENIED"}
             if op=="catalog" and not v["body"].get("scope_only") and store.pop("fail_discovery",False):
                 return {"ok":False,"error":"OFFLINE"}
             if op=="catalog" and (gate:=store.get("grant_gate")):
@@ -2847,6 +2852,26 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         assert await delayed_search.evaluate("async load=>{const before=activityRead;await load();return activityRead===before}")
         await delayed_search.dispose()
         await app.set_viewport_size({"width":390,"height":844})
+        # A denied history read can finish after the user started another
+        # task. The workspace grant still allows writing the new prompt.
+        started,release_history=store["deny_history"]=asyncio.Event(),asyncio.Event()
+        try:
+            await app.locator("#switcher").click()
+            await app.locator("#dialogBody .log").filter(has_text="Start 0").click()
+            await asyncio.wait_for(started.wait(),6)
+            await app.locator("#switcher").click()
+            await app.locator(".drawerTools button").click()
+            await app.locator("#prompt").fill("独立的新任务")
+            await app.locator(".taskOptions summary").click()
+            await app.locator("#harness").select_option("claude")
+        finally:
+            release_history.set()
+        await app.wait_for_function("()=>current?.state!=='history'")
+        await expect(app.locator("#prompt")).to_be_visible()
+        await expect(app.locator("#prompt")).to_have_value("独立的新任务")
+        await expect(app.locator("#harness")).to_have_value("claude")
+        await app.locator("#close").click()
+        await app.get_by_role("button",name="放弃修改并退出").click()
         await app.locator("#switcher").click()
         await app.locator("#dialogBody .log").filter(has_text="Start 0").click()
         await expect(app.locator("#text")).to_be_enabled()
