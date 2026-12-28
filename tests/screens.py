@@ -4501,7 +4501,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await b.call("send",key,"<img src=x onerror=alert(1)>","--id","html")
         await app.get_by_text("<img src=x onerror=alert(1)>", exact=True).wait_for()
         await expect(unread).to_be_visible(timeout=8000)
-        assert not await app.locator("#messages img").count()
+        # Earlier attachments can have legitimate previews. Only allow those
+        # decoded local blobs, never an image element from the message text.
+        assert await app.locator("#messages img").evaluate_all(
+            """images=>images.every(img=>img.matches('.fileExcerpt.excerptImage > img[src^="blob:"]:not([onerror])'))""")
         await expect(app.locator("#draftError")).to_be_hidden()
         await fork_from_menu(app)
         await app.evaluate("""() => {
