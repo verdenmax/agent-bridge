@@ -31,7 +31,7 @@ dialog{background:var(--surface);width:min(390px,92vw);color:inherit;max-height:
 @media(max-width:760px){header{min-height:66px;padding:9px 16px;gap:10px}.heading{font-size:15px;gap:10px}.status{font-size:11px;padding:4px 8px}#pair{font-size:11px;gap:4px;padding:6px 8px}article{padding:17px 16px 3px}.msg{gap:10px;margin-bottom:20px}.msg .badge{width:27px;height:27px}.msg .copy{max-width:87%}.tool{margin-left:0}.bubble{font-size:15px;line-height:1.75}.me .bubble{padding:10px 14px}#footer{padding:7px 12px 0}#composer{padding:11px 12px}textarea{font-size:16px;min-height:34px}.toolbar{gap:6px}#hint{font-size:11px}.art{max-width:62vw}#empty p{font-size:13px}.mobile #empty{padding-bottom:15vh}}
 
 /* Shared workspace and history */
-.navActions,.recordActions{display:flex;align-items:center;gap:8px;margin:14px 0 2px}
+.navActions{display:flex;align-items:center;gap:8px;margin:14px 0 2px}
 .navActions .primary{flex:1}
 #switcher{display:none}
 /* The task list and its controls switch together, including short split views. */
@@ -114,6 +114,19 @@ summary{cursor:pointer;color:var(--accent);overflow-wrap:anywhere}
 .filters{display:grid;gap:9px;margin-bottom:10px}
 .filters>*,.decision textarea,.rename,:where(#projectPath){width:100%;border:1px solid var(--line);background:#fff;border-radius:10px;padding:10px;min-width:0;outline-color:var(--accent);margin:5px 0}
 #modal:has(.results),#modal:has(.source){width:min(690px,94vw)}
+/* Keep Close and the two distinct actions in place while tool pages arrive. */
+#modal:has(.source){height:min(90dvh,40dvh + 15rem)}
+#modal #dialogBody:has(>.source){display:flex;flex-direction:column;flex:1}
+#modal #dialogBody>.source{flex:1 0 5rem;max-height:none}
+.recordActions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));flex:none;gap:8px;margin:14px 0 4px}
+.recordActions button{white-space:normal;min-height:48px}
+.recordActions .quiet{grid-column:2}
+@media(max-height:340px){
+  #modal:has(.source){padding-block:12px 8px}
+  #modal:has(.source) .dialogTop{padding-top:0;margin-bottom:4px}
+  #dialogBody>.source{margin-block:4px;padding-block:6px}
+  .recordActions{margin-top:4px}
+}
 .results{overflow:auto;max-height:51vh}
 .results .log,.entry.log{width:100%;max-width:100%;white-space:normal;justify-content:flex-start;flex:none;text-align:left}
 .results .log div{min-width:0}
@@ -330,6 +343,9 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
 }
 .mobile .pickRow{width:100%;text-align:left;justify-content:space-between;padding:14px 2px;white-space:normal}
 .pickRow b,.pickRow small{display:block}.pickRow small{font-size:13px;color:var(--muted);margin-top:3px}
+/* The opening tap must not paint over the new sheet. */
+.mobile :is(.activity,.agentRow,.agentToggle,#commands){-webkit-tap-highlight-color:transparent}
+.mobile :is(.activity,.agentRow,#commands):enabled:active{background:var(--hot)}
 .mobile .activityLog{padding:0 0 12px}
 .mobile .activity{color:var(--muted);text-align:left;font-size:14px;line-height:1.5;max-width:100%;justify-content:flex-start;gap:6px;padding:7px 0;width:100%}
 .mobile .activity span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -341,6 +357,7 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
 .mobile dialog .dialogTop{padding-top:9px;touch-action:pan-x pinch-zoom;position:relative}
 .mobile .dialogTop:before{content:"";display:block;position:absolute;left:50%;top:-10px;transform:translateX(-50%);width:34px;height:4px;border-radius:4px;background:#bcbcbc}
 .mobile #modal.toolSheet{--sheet-limit:83dvh;max-width:100%;width:100%;border:none;background:var(--surface)}
+.mobile #modal.toolSheet.liveTool{height:min(var(--sheet-limit),36rem)}
 .mobile #modal.toolSheet .dialogTop{margin-bottom:0}
 .mobile #modal.toolSheet #dialogTitle{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mobile .toolSheet h2{font:600 17px/1.5 system-ui}
@@ -613,6 +630,11 @@ body:not(.mobile) #agents[open]{
 :is(#agentClose,#agentBack){flex:none;height:40px;width:40px}
 #agentMessages{overflow:auto;overscroll-behavior:contain;overflow-anchor:none;min-height:0;flex:1;width:100%;max-width:none;padding:18px clamp(12px,3vw,42px)}
 #agentMessages .bubble p{font-size:inherit;color:inherit;line-height:inherit}
+/* Keep the pending child action's space without exposing an unverified link. */
+#agentDialog.readingBranch .record>[data-agent-ref][hidden],
+.mobile #agentDialog[open].readingBranch~#modal.toolSheet #dialogBody>[data-agent-ref][hidden]{
+  display:flex!important;visibility:hidden;pointer-events:none
+}
 .mobile #agentDialog[open]{width:100%;--sheet-limit:88dvh}
 .mobile #agentDialog .dialogTop{padding-top:16px}
 .mobile #agentDialog .dialogTop:before{top:8px}

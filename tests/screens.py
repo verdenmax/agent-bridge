@@ -574,9 +574,14 @@ async def check_composer(page):
             record:true,output:"line\\n".repeat(120),attachments:[{id:"sample",name:"notes.txt",size:1}]};
           const pending=approval?[{kind:"approval",title:"Edit",item:tool.id,request:"edit-request"}]:[];
           const update=event=>{snapshot={events:[event],pending,active_turn:"t"};draw(snapshot);};
-          update(tool);
+          update(mobile?{...tool,output:""}:tool);
           const source=(approval?box:$("messages")).querySelector(mobile?".activity":".record");
-          if(mobile){source.focus();source.click();}else source.open=true;
+          if(mobile){
+            source.focus();source.click();
+            const y=$("close").getBoundingClientRect().top;
+            update(tool);
+            if(Math.abs(y-$("close").getBoundingClientRect().top)>1)throw Error("live tool moved Close");
+          }else source.open=true;
           const view=mobile?$("dialogBody"):source,output=view.querySelector("pre");
           const action=view.querySelector(mobile?".copyPart":".toolRecord");
           action.focus({preventScroll:true});
@@ -614,10 +619,18 @@ async def check_composer(page):
             if(!$("previous").contains(source))throw Error("tool did not move to older history");
           }else update({...next,status:"done",pageEnd:52});
           if(document.activeElement!==record)throw Error("lost tool record focus");
-          response={text:"details"};record.click();
+          response={text:"details\\n".repeat(120),next:512,revision:"a"};record.click();
           const call=calls.at(-1);
           if(call.op!=="tool_detail"||call.before!==52||call.call!==tool.id||call.session!==current.session)
             throw Error("stale tool cursor");
+          const closeTop=()=>$("close").getBoundingClientRect().top,initial=closeTop();
+          await Promise.resolve();await Promise.resolve();
+          const more=$("modal").querySelector(".recordActions .border"),rect=more.getBoundingClientRect();
+          if(!rect.width||Math.abs(initial-closeTop())>1)throw Error("loading tool moved Close");
+          response={text:"tail",next:null,revision:"a"};await more.onclick();
+          const raw=$("modal").querySelector(".recordActions .quiet");
+          if(!more.hidden||raw.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2))||
+             Math.abs(initial-closeTop())>1)throw Error("last tool page displaced actions");
           dismiss();
           if(mobile&&document.activeElement!==source)throw Error("lost tool row on return");
           if(mobile&&!approval)resetPages();

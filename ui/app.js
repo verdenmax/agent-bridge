@@ -489,7 +489,7 @@ function modal(title,...children) {
   parentPage(null);
   drawer=null;
   pickers.close();
-  $("modal").classList.remove("toolSheet","taskEditor","navDrawer","settingsPage","quotaPage","fileBrowser");
+  $("modal").classList.remove("toolSheet","liveTool","taskEditor","navDrawer","settingsPage","quotaPage","fileBrowser");
   // A new page clears transient feedback. Live updates on this page keep it.
   $("modal").querySelectorAll(":scope > .toast").forEach(tip=>tip.remove());
   $("dialogTitle").textContent=title;$("dialogError").textContent="";

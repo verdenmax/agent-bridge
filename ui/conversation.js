@@ -123,7 +123,13 @@ async function subagents(extend=false){
     childPage=page;
     agentSummary($("agentToggle"),page);
     $("agentsTitle").textContent="子 Agent · "+page.total;
-    agentRows($("agentRows"),page,childView,()=>subagents(true));
+    // A scrolled list may have no focused row, especially behind a reader.
+    const list=$("agentRows");
+    const preserve=panel.open&&!list.contains(document.activeElement)&&(selected||list.scrollTop);
+    const restore=preserve&&readingAnchor(
+      selected?[...list.children].filter(n=>n.dataset.session===selected):list.children,list);
+    agentRows(list,page,childView,()=>subagents(true));
+    if(restore)restore();
     syncChildLinks();
   }catch(err){
     if(!active())return;
@@ -220,6 +226,7 @@ function syncChildLinks(){
 // the original tool disclosures, pagination and image observers survive Back.
 function childHeader(reader){
   for(const tip of $("agentDialog").querySelectorAll(".toast"))tip.remove();
+  $("agentDialog").classList.remove("readingBranch");
   $("agentDialog").dataset.session=reader.row.session;
   $("agentTitle").title=reader.row.title;
   $("agentTitle").textContent=agentName(reader.row);
@@ -231,6 +238,7 @@ function childHeader(reader){
 // Only the opened reader asks for its own first page. Fetch the next page
 // on demand, and expire that request with the list which initiated it.
 async function readBranch(reader,list){
+  if(!list)$("agentDialog").classList.add("readingBranch");
   const active=()=>reader===childReading&&catalog?.workspace&&(!list||inDialog(list));
   try{
     const page=await libraryRange({parent:reader.row.thread_ref},active,0,list?reader.page:null);
@@ -251,6 +259,8 @@ async function readBranch(reader,list){
       trigger.setAttribute("aria-label",trigger.title);
       trigger.querySelector("b").textContent="重试";
     }
+  }finally{
+    if(!list&&active())$("agentDialog").classList.remove("readingBranch");
   }
 }
 function childList(selected,top){

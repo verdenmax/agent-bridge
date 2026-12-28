@@ -419,6 +419,8 @@ const phone=(()=>{
       updateRows(body,parts);
     }else{
       sessionModal(view.title,...parts);$("modal").classList.add("toolSheet");
+      // A live tool can fill the sheet before the user releases Close.
+      $("modal").classList.toggle("liveTool",e.status==="running");
     }
     sheets.set(parts[0],{approval,event:e,session,source});
   }
