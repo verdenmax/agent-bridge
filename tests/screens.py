@@ -3592,11 +3592,17 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             store["inbox"]=session
             await app.evaluate("window.bridgeNotice()")
             await app.wait_for_function("()=>!refreshing&&!noticeSession",timeout=6000)
-        async def check_pending_tour():
-            await app.wait_for_function("()=>!refreshing")
+        async def offer_tour():
             device_ui.tour_offers=0
-            await app.evaluate("async()=>{document.activeElement.blur();tour.paired();await tour.ready()}")
+            # Arrange the offer in the same browser task as the idle check.
+            # A poll between two driver calls would defer takeTour until its reply.
+            await asyncio.wait_for(app.evaluate("""async()=>{
+                while(refreshing)await new Promise(requestAnimationFrame);
+                document.activeElement.blur();tour.paired();await tour.ready();
+            }"""),6)
             assert device_ui.tour_offers==1
+        async def check_pending_tour():
+            await offer_tour()
             await expect(app.locator("#tour")).to_have_count(0)
         try:
             await asyncio.wait_for(next_watch.wait(),10)
@@ -4322,9 +4328,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(dot).to_be_visible(timeout=8000)
         # The first offer can arrive behind a drawer. Show it once, only
         # when Back returns to the chat, without acknowledging the reply.
-        await app.wait_for_function("()=>!refreshing")
-        device_ui.tour_offers=0
-        await app.evaluate("async()=>{tour.paired();await tour.ready()}")
+        await offer_tour()
         await expect(app.locator("#tour")).to_have_count(0)
         await app.evaluate("window.bridgeBack()")
         await app.locator("#tour").wait_for()
