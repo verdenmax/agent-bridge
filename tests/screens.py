@@ -496,7 +496,7 @@ async def screens(b, link):
         pc, app = await view(1250,820), await view(390,844)
         folder=b.project/".codex"/"sessions"/"2026"/"01"/"01"
         folder.mkdir(parents=True)
-        other_project="/example/second/"+b.project.name
+        other_project="/example/two  spaces/second/"+b.project.name
         for index,cwd in enumerate([str(b.project),other_project]):
             (folder/f"rollout-{index}.jsonl").write_text("\n".join(map(json.dumps,[
                 {"type":"session_meta","payload":{"cwd":cwd,"id":f"00000000-0000-4000-8000-00000000000{index}"}},
@@ -583,6 +583,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         x=int(await bar.get_attribute("aria-valuenow"))
         await bar.press("ArrowRight")
         await expect(bar).to_have_attribute("aria-valuenow",str(x+16))
+        # The task list and QR can both be ready before the project catalog.
+        projects_ready=asyncio.Event()
+        async def slow_projects(route):
+            if route.request.post_data_json["op"]=="catalog":await asyncio.wait_for(projects_ready.wait(),15)
+            await route.continue_()
+        await pc.route("**/rpc",slow_projects)
         await pc.reload()
         await expect(bar).to_have_attribute("aria-valuenow",str(x+16))
         await bar.dblclick()
@@ -602,6 +608,15 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         confirm=pc.get_by_text("确认连接",exact=True)
         await expect(confirm).to_be_disabled()
         await pc.locator("#workspace").check()
+        try:
+            await expect(pc.locator("#pairScope")).to_have_value("")
+            await expect(confirm).to_be_disabled()
+        finally:
+            projects_ready.set()
+            await pc.unroute("**/rpc",slow_projects)
+        await expect(pc.locator("#pairScope")).to_have_value(str(b.project.resolve()))
+        await pc.locator("#pairScope").select_option(other_project)
+        assert other_project in await pc.locator(".digits + p").inner_text()
         await pc.locator("#pairScope").select_option("*")
         # Closing a pending confirmation and starting a second pairing must
         # isolate the tickets, even when the first grant already succeeded.
@@ -2128,6 +2143,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await capture(pc,"desktop-file-access")
         await pc.get_by_text("保存权限",exact=True).click()
         await expect(pc.locator("#dialogTitle")).to_have_text("已配对设备")
+        await expect(pc.locator("#dialogBody")).to_contain_text("自定义目录 · 仅预览")
+        await expect(pc.locator("#dialogBody")).to_contain_text("审批和回答问题")
         await pc.locator("#close").click()
         await app.locator("#switcher").click()
         await app.get_by_text("电脑文件",exact=True).click()

@@ -10,6 +10,14 @@ function localPhoneLabel(){
   }).catch(()=>{});
   return label;
 }
+function grantSummary(data){
+  const extra=[],policy=data.file_policy;
+  if(data.write&&data.decide)extra.push("审批和回答问题");
+  if(data.sandbox)extra.push("切换 Codex 沙箱");
+  const mode={machine:"整台电脑",custom:"自定义目录"}[policy?.mode]||"任务目录";
+  const files=[mode,policy?.preview_only&&"仅预览",policy?.hidden&&"显示隐藏项"].filter(Boolean);
+  return {files:data.files?files.join(" · "):"未授权",extra:extra.join("、")};
+}
 // The address book belongs to this installation. Only one route enters a transport request.
 const computers=(()=>{
   // Until storage returns successfully an unknown book must never become an empty one.
@@ -336,6 +344,10 @@ const phoneAccess=(()=>{
     if(invalidFolders)return note;
     await devices(note);
   }
+  function deviceRange(r){
+    if(r.session)return (r.workspace?"旧版工作区和":"")+"任务 #"+short(r.session);
+    return r.machine?"整台电脑":r.project||"旧版工作区";
+  }
   function editScope(r){
     const files=check("fileGrant",r.files),decide=check("scopeDecide",r.decide);
     decide.disabled=!r.write;
@@ -418,7 +430,7 @@ const phoneAccess=(()=>{
     for(const input of [files,decide,sandbox,mode,hidden,exports])input.onchange=changed;
     function show(){
       modal("设备权限",el("p",phoneLabel(r.peer)),
-        el("p","会话范围 · "+(r.machine?"整台电脑":r.project||(!r.workspace?"仅此任务":"旧版工作区"))),
+        el("p","会话范围 · "+deviceRange(r),"grantRange"),
         field("允许浏览电脑文件",files),options,
         el("p","修改项目或任务范围需要重新配对。"),
         field("允许审批和回答问题",decide),el("p",r.write?"仅能处理授权范围内仍在等待的请求。":"只读设备无法审批。重新配对可授予写权限。"),
@@ -444,9 +456,12 @@ const phoneAccess=(()=>{
       const list=await rpc("devices");
       if(!inDialog(loading))return;
       const lines=list.map(r=>{
-        const row=el("div",null,"row");
-        const info=el("div");info.append(el("b",phoneLabel(r.peer)),el("p",(r.session?"#"+short(r.session):r.machine?"整台电脑":r.project||"旧版工作区")+" · "+(r.interrupt?"读写及中断":r.write?"可读写":"只读")),el("p",r.persistent?"持续授权 · 直到撤销":new Date(r.expires*1000).toLocaleString()+" 到期"));
-        if(r.files)info.append(el("p","文件 · "+({machine:"整台电脑",custom:"自定义目录"}[r.file_policy?.mode]||"仅任务目录")));
+        const row=el("div",null,"row grantRow"),info=el("div"),{files,extra}=grantSummary(r);
+        info.append(el("b",phoneLabel(r.peer)),
+          el("p",deviceRange(r)+" · "+(r.interrupt?"读写及中断":r.write?"可读写":"只读"),"grantRange"),
+          el("p",r.persistent?"持续授权 · 直到撤销":new Date(r.expires*1000).toLocaleString()+" 到期"));
+        if(r.files)info.append(el("p","文件 · "+files));
+        if(extra)info.append(el("p",extra));
         const revoke=button("撤销","border danger",()=>{
           const cancel=button("取消","quiet wide",devices);
           const confirm=button("确认撤销","border danger wide",async()=>{
@@ -490,20 +505,30 @@ const phoneAccess=(()=>{
     warning.hidden=true;ttl.id="duration";ttl.onchange=()=>warning.hidden=ttl.value!=="persistent";
     const workspaceOnly=!q.session;
     const scope=el("select");scope.id="pairScope";
-    for(const path of knownProjects(catalog,q.project))scope.add(new Option("项目 · "+path,path));
-    scope.add(new Option("整台电脑 · 所有项目与历史","*"));
-    if(q.machine)scope.value="*";
-    const choose=field("授权范围",scope);choose.hidden=!workspace.checked;
-    const targetLabel=el("p");
+    const choose=field("授权范围",scope);
+    const targetLabel=el("p",null,"grantRange");
+    targetLabel.id="pairTarget";scope.setAttribute("aria-describedby",targetLabel.id);
+    const missingRange=()=>workspace.checked?!scope.value:workspaceOnly;
     function showScope(){
       choose.hidden=!workspace.checked;
-      targetLabel.replaceChildren(phoneLabel(peer),el("br"),workspace.checked?scope.selectedOptions[0].textContent:q.label);
+      confirm.disabled=missingRange();
+      const range=scope.value&&scope.value!=="*"?"项目 · "+scope.value:scope.selectedOptions[0]?.textContent;
+      const initial=workspaceOnly?"请选择项目或整台电脑。":q.label;
+      targetLabel.replaceChildren(phoneLabel(peer),el("br"),workspace.checked?range||"请选择授权范围":initial);
     }
-    workspace.addEventListener("change",showScope);scope.onchange=showScope;showScope();
+    function projects(data,loading=false){
+      const selected=scope.value,paths=knownProjects(data,q.project||data?.project),labels=projectLabels(paths);
+      // Native options collapse spaces even if the surrounding label wraps.
+      const items=paths.map(path=>new Option("项目 · "+labels.get(path).replaceAll(" ","\u00a0"),path));
+      if(!items.length)items.push(new Option(loading?"正在读取项目…":"暂时无法读取项目",""));
+      scope.replaceChildren(...items,new Option("整台电脑 · 所有项目与历史","*"));
+      scope.value=selected||(q.machine?"*":paths[0]||"");
+      showScope();
+    }
     const form=el("fieldset",null,"dialogFields");
     const confirm=button("确认连接","primary wide",async()=>{
       if(ticket!==q||!inDialog(form))return;
-      if(workspaceOnly&&!workspace.checked)throw Error("BAD_GRANT");
+      if(missingRange())throw Error("BAD_GRANT");
       const machine=workspace.checked&&scope.value==="*";
       const project=workspace.checked&&!machine?scope.value:undefined;
       q.confirming=form.disabled=true;
@@ -530,10 +555,14 @@ const phoneAccess=(()=>{
       if(grant?.relay_synced===false){modal("电脑已授权，中继待同步",targetLabel,el("p","若手机不能直连，请在「已配对设备」中撤销后重新扫码。"),manage);return;}
       modal("电脑已授权",targetLabel,el("p","请在手机上确认连接结果。"),button("完成","primary wide",dismiss),manage);
     });
-    if(workspaceOnly&&!q.machine){
-      confirm.disabled=true;
-      workspace.addEventListener("change",()=>confirm.disabled=!workspace.checked);
-    }
+    // A fast scan can beat engine discovery. Never default a normal pairing
+    // to the whole computer just because its project list is still pending.
+    const pending=!catalog&&catalogRequest?.promise;
+    workspace.addEventListener("change",showScope);scope.onchange=showScope;
+    projects(catalog,!!pending);
+    if(pending)pending.catch(()=>null).then(data=>{
+      if(ticket===q&&!q.confirming&&inDialog(form))projects(data);
+    });
     form.append(el("p","核对手机上的六位数字。仅当两端一致时确认。"),
       el("div",code,"digits"),targetLabel,
       field("允许发送消息",write),field("允许停止或改方向",interrupt),...(q.machine?[]:[field(workspaceOnly?"授权项目或整台电脑（必选）":"扩大到项目或整台电脑",workspace)]),choose,field("允许浏览授权项目文件",files),field("允许审批和回答问题",decide),field("授权时长",ttl),warning,
