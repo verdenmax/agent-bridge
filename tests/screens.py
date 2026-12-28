@@ -701,6 +701,26 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await links.first.click()
         await expect(pc.locator("#text")).to_have_value("继续原会话")
         assert not await b.call("list")
+        # Leaving a log while resume is pending must not strand its progress text.
+        release_denial=asyncio.Event()
+        async def deny_resume(route):
+            if route.request.post_data_json["op"]!="create":return await route.continue_()
+            await release_denial.wait()
+            await route.fulfill(json={"ok":False,"error":"DENIED"})
+        await pc.route("**/rpc",deny_resume)
+        try:
+            await pc.locator("#send").click()
+            await expect(pc.locator("#outgoing .bubble")).to_have_text("继续原会话")
+            await links.filter(has_text="Start 1").click()
+        finally:
+            release_denial.set()
+        await pc.wait_for_function("()=>!busy.size")
+        await pc.unroute("**/rpc",deny_resume)
+        await expect(pc.locator("#draftError")).to_contain_text("目录")
+        await links.filter(has_text="Start 0").click()
+        await expect(pc.locator("#draftError")).to_contain_text("没有权限")
+        await expect(pc.locator("#receipt")).to_be_empty()
+        await expect(pc.locator("#text")).to_have_value("继续原会话")
         # Drop a real create receipt. A status lookup must not send the draft.
         sent,bind,queried=[],[],[]
         resume=asyncio.Event()

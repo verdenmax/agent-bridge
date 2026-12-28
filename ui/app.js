@@ -118,6 +118,12 @@ const networkFailure=e=>/^(Failed to fetch|Load failed|NetworkError when attempt
 const failure = e => errors[e.message] || (networkFailure(e)?"连接中断，请检查网络":e.message) || "操作失败";
 // A failed send remains readable after another client has finished its turn.
 const busySend="上次发送时会话正忙，消息未发送";
+function resumeFailure(reason){
+  if(reason==="BUSY")return busySend;
+  if(reason==="WRITER_BUSY")return "上次发送时对话被其他应用占用，消息未发送";
+  if(reason==="NO_HISTORY")return "找不到原会话，请刷新列表";
+  return "接续失败 · "+(errors[reason]||reason||"消息未发送");
+}
 const checkReason=e=>e.message==="FRAME_TOO_LARGE"?"响应过大，请先核对操作状态":failure(e)+" · 请先核对";
 const unsentReason=e=>e.message==="BUSY"?busySend:failure(e)+" · 消息未发送";
 const inDialog=node=>node.isConnected&&$("modal").open;
@@ -984,6 +990,7 @@ function record(r,res,queried=false){
   }
   r.message=({accepted:"引擎已接收",submitted:"已提交，等待引擎更新",recorded:"已写入历史",dispatching:"正在派发",rejected:errors[res.detail]||"引擎拒绝了操作"})[res.state]||"请核对原终端";
   if(r.failed&&r.outgoing&&r.rejection==="BUSY")r.message=busySend;
+  if(r.failed&&r.resume)r.message=resumeFailure(r.rejection);
   if(res.state==="unknown"){
     const why=Object.hasOwn(uncertainReason,res.detail)?uncertainReason[res.detail]:uncertainReason.VERIFY_STATUS;
     r.message=(queried?"尚无新回执。":"")+why+"。操作可能已执行，请先核对，避免重复提交。";
@@ -1628,9 +1635,9 @@ async function submit(op,reply){
       if(!row||r.generation!==cycle)return;
       // The binding can replace the log in the rail before its reply arrives.
       // Associate the draft with that binding even when dispatch was cancelled.
-      if(row.session&&row.actions)linkResume(r,row.session);
+      if(!row.session||!row.actions)throw Error(row.detail||"STALE_BINDING");
+      linkResume(r,row.session);
       if(guard!==version){r.message="已切换会话，消息未发送";return;}
-      if(!row.session||!row.actions)throw Error(row.detail==="NO_HISTORY"?"找不到原会话，请刷新列表":row.detail||"STALE_BINDING");
       if(!row.actions.some(a=>a==="send"||a==="send_peer"))throw Error(row.readonly_reason||(row.state==="active"?"BUSY":"READ_ONLY"));
       if(busy.has(row.session))throw Error("BUSY");
       if(files.length&&!row.actions.includes("upload"))throw Error("原会话当前不支持上传附件");
@@ -1639,11 +1646,12 @@ async function submit(op,reply){
       session=args.session=row.session;linked=row;
       busy.add(session);setAttempt(session,r);
     }catch(e){
-      if(version===guard){
-        if(e.message==="WRITER_BUSY"){markOccupied(r);return;}
-        r.problem=unsentReason(e)+"，草稿已保留";r.message="";
-        $("draftError").textContent=r.problem;$("draftError").hidden=false;
-      }
+      if(r.generation!==cycle)return;
+      if(version===guard&&e.message==="WRITER_BUSY"){markOccupied(r);return;}
+      // Keep the outcome on the originating attempt even after the user leaves.
+      // Only controls() for that task may display it.
+      r.problem=resumeFailure(e.message);
+      r.message="";
       return;
     }finally{
       if(!linked)finish();
