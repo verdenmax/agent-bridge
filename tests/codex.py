@@ -292,10 +292,14 @@ async def branch_while_active(b, model, session, remote):
         child = await remote(*fork)
         assert child["thread_ref"] != parent["thread_ref"]
         assert (await remote(*fork))["session"] == child["session"] and len(model.inputs) == n
-        assert "PCAGAIN" in str(await remote("history",child["session"]))
+        initial = await remote("history",child["session"])
+        frame = await remote("stream",child["session"])
+        assert "PCAGAIN" in str(initial) and frame["parts"] == []
         await remote("send",child["session"],"FROMQUEUE","--id",f"child-{n}")
         await b.until(child["session"], lambda s:not s["active_turn"] and f"MOCKREPLY{n+1}" in str(s))
         assert model.inputs[-1] == model.inputs[-2] + ["FROMQUEUE"]
+        for settings in (initial["engine_settings"], frame):
+            assert (settings["model"],settings.get("effort")) == (model.models[-1],model.efforts[-1])
         assert (await remote("history",session))["active_turn"] == turn
     finally:
         model.release[n].set()
@@ -488,13 +492,17 @@ async def exercise(env, model, project, master, screen, tui):
         assert next(r for r in await b.call("list") if r["session"]==key)["pinned"]
         assert (await b.call("library"))["items"][0]["session"]==original["session"]
         assert not (await b.call("pin",original["session"],"--pinned","false"))["pinned"]
-        fork=("create","--harness","codex","--fork",key,"--id","branch")
+        fork=("create","--harness","codex","--fork",key,"--model",TARGET,"--effort","medium","--id","branch")
         branch=await b.call(*fork)
         clone=branch["session"]
         assert branch["thread_ref"]!=original["thread_ref"] and (await b.call(*fork))["session"]==clone
-        assert "PCFIRST" in str(await b.call("history",clone)) and len(model.inputs)==15
+        initial=await b.call("history",clone)
+        frame=await b.call("stream",clone)
+        assert "PCFIRST" in str(initial) and len(model.inputs)==15 and not frame["parts"]
         await b.call("send",clone,"FROMPHONE","--id","fork-send")
         await b.until(clone,lambda s:not s["active_turn"] and "MOCKREPLY16" in str(s))
+        for settings in (initial["engine_settings"],frame):
+            assert (settings["model"],settings["effort"])==(TARGET,"medium")==(model.models[-1],model.efforts[-1])
         assert model.inputs[-1][0]=="PCFIRST" and model.inputs[-1][-1]=="FROMPHONE"
         assert "MOCKREPLY16" not in str(await b.call("history",key))
         passed("TASK01/codex TASK03/codex")
