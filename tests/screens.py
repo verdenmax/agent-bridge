@@ -1567,6 +1567,53 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await change_scope(True)
         await app.evaluate("queryScope()")
         await expect(viewer).to_be_hidden()
+        # Same browser and preview for a task and a computer location. Editing
+        # another grant must not leave the previous location or its bytes open.
+        await app.locator("#text").fill("目录浏览不应丢失草稿")
+        await app.locator("#taskFolder").click()
+        await expect(app.locator(".filePane")).to_contain_text("plan.md")
+        await expect(app.locator("#dialogBack")).to_be_hidden()
+        await capture(app,"phone-task-files")
+        await app.get_by_text("plan.md",exact=True).click(button="right")
+        await expect(app.locator("#fileViewer")).to_be_hidden()
+        await app.locator("#choicePanel").get_by_text("分享文件",exact=True).click()
+        await expect(app.get_by_text("分享文件",exact=True)).to_be_enabled()
+        assert device_ui.shared_file==("plan.md",(b.project/"plan.md").read_bytes())
+        await app.locator("#fileClose").click()
+        await app.locator("#close").click()
+        await expect(app.locator("#text")).to_have_value("目录浏览不应丢失草稿")
+        await pc.locator("#settings").click()
+        await pc.locator("#devices").click()
+        await pc.get_by_text("权限",exact=True).click()
+        await pc.locator("#fileMode").select_option("custom")
+        await pc.get_by_text("选择文件夹",exact=True).click()
+        await pc.locator(".filePane").get_by_text("主目录",exact=True).click()
+        await pc.get_by_text("选择此文件夹",exact=True).click()
+        await pc.locator("#fileExport").uncheck()
+        manual=pc.get_by_label("授权目录路径")
+        await manual.fill(str(b.project/"bin"))
+        await expect(pc.get_by_text("保存权限",exact=True)).to_be_disabled()
+        await pc.get_by_text("添加",exact=True).click()
+        await pc.locator(".fileGrantOptions .row").filter(has_text=str(b.project/"bin")).get_by_text("移除").click()
+        await capture(pc,"desktop-file-access")
+        await pc.get_by_text("保存权限",exact=True).click()
+        await expect(pc.locator("#dialogTitle")).to_have_text("已配对设备")
+        await pc.locator("#close").click()
+        await app.locator("#switcher").click()
+        await app.get_by_text("电脑文件",exact=True).click()
+        await expect(app.locator(".filePane .fileEntry")).to_have_count(1)
+        await capture(app,"phone-file-access")
+        await app.locator(".filePane .fileEntry").click()
+        await app.get_by_label("文件排序").select_option("size")
+        await app.get_by_text("plan.md",exact=True).click()
+        await expect(app.locator(".filePreview")).to_contain_text("概要")
+        await expect(app.locator(".fileActions button:visible")).to_have_text(["复制路径"])
+        await change_scope(True)
+        await app.evaluate("readScope()")
+        await expect(app.locator("#fileViewer")).to_be_hidden()
+        await expect(app.locator("#modal")).to_be_hidden()
+        await expect(app.locator("#text")).to_have_value("目录浏览不应丢失草稿")
+        await app.locator("#text").fill("")
         # Withhold the upload receipt while the project file grant is revoked
         # and restored. Never send a file that has left the draft.
         before_upload=len(phone_sends)
@@ -1577,12 +1624,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#attach").click()
         await app.get_by_text("浏览项目文件",exact=True).click()
         await app.get_by_text("分页",exact=True).click()
-        await app.get_by_text("下一页",exact=True).click()
-        await expect(app.locator("#modal .results .entry")).to_have_text(["文件 500.md"])
-        await app.get_by_text("上一页",exact=True).click()
-        await expect(app.locator("#modal .results .entry")).to_have_count(500)
+        rows=app.locator(".filePane .fileEntry")
+        await expect(rows).to_have_count(500)
+        await app.locator(".fileScroll").evaluate("s=>s.scrollTop=s.scrollHeight")
+        await expect(rows).to_have_count(501)
+        await expect(rows.last).to_contain_text("文件 500.md")
+        await app.get_by_label("搜索当前目录").fill("500.MD")
+        await expect(rows).to_have_count(1)
+        await expect(rows).to_contain_text("文件 500.md")
         await app.locator("#dialogBack").click()
-        await expect(app.get_by_text("分页",exact=True)).to_be_focused()
+        await expect(rows.filter(has_text="分页")).to_be_focused()
         await app.get_by_text("plan.md",exact=True).click()
         await app.get_by_text("作为附件添加",exact=True).click()
         local_note=b.project/"本机.txt"
@@ -1734,7 +1785,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # Close during native transfer, then export the same name again.
         device_ui.hold_export=True
         export="""byte=>messageFiles.open({name:'测'.repeat(100)+'.txt',
-            local:new Blob([new Uint8Array(65537).fill(byte)])},true)"""
+            local:new Blob([new Uint8Array(65537).fill(byte)])},"save")"""
         await app.evaluate(export,1)
         await asyncio.wait_for(device_ui.export_started.wait(),5)
         saving=app.locator("#fileViewer").get_by_role("button",name="保存到设备")
@@ -1803,13 +1854,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.get_by_text("plan.md",exact=True).click()
         await expect(app.locator(".filePreview")).to_contain_text("UI preview safe")
         assert not await app.locator(".filePreview script").count()
-        # A read-only interval leaves only the permitted download.
+        # Losing chat writes hides both ways of adding to the conversation.
         assert await app.evaluate("""()=>{
           const saved=catalog;
           try{
             applyScope({...saved,write:false});
             const buttons=$("fileBody").querySelectorAll(".fileActions button:not([hidden])");
-            return buttons.length===1&&buttons[0].textContent==="保存到设备";
+            return [...buttons].map(b=>b.textContent).join("|")==="复制路径|分享文件|保存到设备";
           }finally{applyScope(saved,true);}
         }""")
         await app.get_by_text("引用路径",exact=True).click()

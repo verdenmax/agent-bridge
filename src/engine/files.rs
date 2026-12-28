@@ -255,7 +255,7 @@ type OrderKey = (bool, std::cmp::Reverse<u64>, String);
 #[derive(Default)]
 pub struct Listing {
     prefix: usize,
-    hidden: bool,
+    pub(crate) hidden: bool,
     system_root: bool,
     sort: String,
     query: String,

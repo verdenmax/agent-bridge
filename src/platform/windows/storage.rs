@@ -216,6 +216,12 @@ pub fn browse(
     let mut path = root.to_owned();
     let mut ancestors = vec![directory(&path, true)?];
     ensure!(canonical_project(root)? == root, "DENIED");
+    let hidden = listing.hidden;
+    let visible = |m: &fs::Metadata| {
+        let flags = m.file_attributes();
+        flags & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_SYSTEM) == 0
+            && (hidden || flags & FILE_ATTRIBUTE_HIDDEN == 0)
+    };
     if !relative.is_empty() {
         let mut parts = relative.split('/').peekable();
         while let Some(name) = parts.next() {
@@ -223,7 +229,10 @@ pub fn browse(
             path.push(name);
             if file && parts.peek().is_none() {
                 let f = checked(&path)?;
-                ensure!(info(&f)?.nNumberOfLinks == 1, "DENIED");
+                ensure!(
+                    visible(&f.metadata()?) && info(&f)?.nNumberOfLinks == 1,
+                    "DENIED"
+                );
                 let mut buf = vec![0u16; 32768];
                 let len = unsafe {
                     GetFinalPathNameByHandleW(
@@ -241,7 +250,9 @@ pub fn browse(
                 );
                 return Ok(Some(f));
             }
-            ancestors.push(directory(&path, true)?);
+            let dir = directory(&path, true)?;
+            ensure!(visible(&dir.metadata()?), "DENIED");
+            ancestors.push(dir);
             ensure!(canonical_project(&path)? == path, "DENIED");
         }
     }
@@ -254,7 +265,7 @@ pub fn browse(
             continue;
         }
         let Ok(m) = item.metadata() else { continue };
-        if m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0 && (m.is_file() || m.is_dir()) {
+        if visible(&m) && (m.is_file() || m.is_dir()) {
             listing.consider(m.is_file(), &name, || {
                 if m.is_file() && info(&checked(&item.path()).ok()?).ok()?.nNumberOfLinks != 1 {
                     return None;

@@ -98,7 +98,7 @@ transcript 最新窗口及受管任务 history 的 engine_settings 可包含 mod
 
 启用 --ui 时本机输出带私有片段的控制台 URL。HTTP POST /rpc 的 Host、Origin 和 X-Bridge 必须匹配当前服务实例。专用请求为 about、devices、pair_start、pair_check、pair_confirm、pair_cancel。pair_start 必须二选一，传运行中的 session 或仅传 workspace=true。后者在 pair_confirm 时还须再次明确 workspace=true 且不传 session。about.network 可取 off、direct、relay、forward、p2p、auto。forward 沿用 v1 票据，连接地址只含外部 UDP 入口和主机公钥。p2p 和 auto 使用下文的 v2 票据。普通操作仅开放明确的白名单。手机只经 Iroh 接入，支持只接受 op 和 token 的握手请求 pair_claim、pair_poll、pair_withdraw。pair_poll 只报告本次申请是否已获确认，每次读写仍检查实时授权。新二维码不覆盖其他公钥尚在有效期内的确认回执，保留上限见[客户端](components/clients.md)。
 
-本机 `scope` 通过 files=true 启用，file_mode 取 project、custom 或 machine。仅 custom 接受 file_roots 数组，CLI 可重复传 `--file-root`。仅单任务授权时须显式指定模式。文件范围不改变会话范围。未开启 files 时省略文件策略选项。已开启时 catalog 返回 file_policy，含 mode、hidden、preview_only、revision。文件根标识随授权轮换，不能跨设备复用。详见[文件授权](components/files.md)。
+本机 `scope` 通过 files=true 启用，file_mode 取 project、custom 或 machine。仅 custom 接受 file_roots 数组，CLI 可重复传 `--file-root`。仅单任务授权时须显式指定模式。文件范围不改变会话范围。未开启 files 时省略文件策略选项。已开启时 catalog 返回 file_policy，含 mode、hidden、preview_only、revision，自定义模式还有已授权的 roots 供界面判断任务入口。可用位置及其标识仍以 file_roots 为准。文件根标识随授权轮换，不能跨设备复用。详见[文件授权](components/files.md)。
 
 本机 `devices` 的每个条目包含 `revision`。基于列表修改或撤销时，`scope` 和 `revoke` 应传入原值作为 `if_revision`，CLI 对应 `--if-revision`。授权已变化、过期或撤销时返回 STALE_GRANT，需重新读取并确认。省略版本仍允许机主显式整体替换或按设备公钥直接撤销当前授权。
 

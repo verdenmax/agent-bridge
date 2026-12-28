@@ -36,8 +36,14 @@ impl FilePolicy {
         self.mode != Mode::Custom || self.roots.iter().any(|r| root.starts_with(r))
     }
     pub fn descriptor(&self, grant: &Access) -> Value {
-        json!({"mode": self.mode, "hidden": self.hidden, "preview_only": self.preview_only,
-            "revision": digest(&grant.revision)})
+        let mut policy = json!({"mode": self.mode, "hidden": self.hidden, "preview_only": self.preview_only,
+            "revision": digest(&grant.revision)});
+        // Let a client hide unavailable task folders without probing every task.
+        // The host independently checks each read against the current grant.
+        if self.mode == Mode::Custom {
+            policy["roots"] = json!(self.roots);
+        }
+        policy
     }
     pub fn from_scope(
         enabled: bool,
@@ -128,11 +134,21 @@ fn location_id(a: &Access, path: &Path) -> String {
 }
 pub fn roots(a: &Access) -> Result<Value> {
     ensure!(a.files && a.file_policy.global(), "DENIED");
-    let rows:Vec<_>=a.file_policy.locations().into_iter().filter_map(|(name,path)| {
-        check_root(&path).ok()?;
-        check_project(&path).ok()?;
-        Some(json!({"id":location_id(a,&path),"name":name,"path":path,"volume":path.parent().is_none()}))
-    }).collect();
+    let rows: Vec<_> = a
+        .file_policy
+        .locations()
+        .into_iter()
+        .filter_map(|(name, path)| {
+            check_root(&path).ok()?;
+            check_project(&path).ok()?;
+            Some(json!({
+                "id": location_id(a, &path),
+                "name": name,
+                "path": path,
+                "volume": path.parent().is_none()
+            }))
+        })
+        .collect();
     Ok(json!({"roots":rows}))
 }
 pub fn location(a: &Access, id: &str) -> Result<PathBuf> {
@@ -178,6 +194,10 @@ pub(super) fn sensitive(name: &str) -> bool {
             | ".docker"
             | ".config"
             | ".local"
+            | ".mozilla"
+            | ".cache"
+            | ".pki"
+            | ".passwords"
             | ".codex"
             | ".claude"
             | ".npmrc"
@@ -188,6 +208,11 @@ pub(super) fn sensitive(name: &str) -> bool {
             | ".zsh_history"
             | ".password-store"
             | "keychains"
+            | "mobile documents"
+            | "application support"
+            | "login.keychain-db"
+            | "key4.db"
+            | "logins.json"
             | "appdata"
             | "login data"
             | "cookies"
