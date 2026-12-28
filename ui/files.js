@@ -379,11 +379,12 @@ const messageFiles=(()=>{
   const displays=createFileCards({source:byteSource,inspect,schedule,unschedule,size:listedSize,type});
   // An empty relative folder is a project copy at the root. An absent
   // folder belongs to a local file, even if the name and size are identical.
-  function copyLabel({local:file,localNumber}){
+  function copyLabel({local:file,copyNumber},shortFolder){
     const path=fromProject.get(file);
-    if(path===undefined&&!localNumber)return;
-    const folder=localNumber?"本机 "+localNumber:path||"项目根目录";
-    return {folder,title:path?path+file.name:file.name+"（"+folder+"）"};
+    if(path===undefined&&!copyNumber)return;
+    const folder=path===undefined?"本机 "+copyNumber:path||"项目根目录";
+    const prefix=path!==undefined&&copyNumber?"副本 "+copyNumber+" · ":"";
+    return {folder:prefix+(shortFolder||folder),title:prefix+(path?path+file.name:file.name+"（"+folder+"）")};
   }
   // Ellipses can hide more than one difference, e.g. both the region
   // and the quarter. Let only similar names use an extra line if needed.
@@ -432,14 +433,14 @@ const messageFiles=(()=>{
     if(!preview){mark.append(icon("document"));thumbnail(mark,f);}
     const b=button("","fileOpen",()=>{if(!$("choicePanel").open)open(f);}),label=el("span",null,"fileLabel");
     // The adjacent save button can bypass preview. Identify its source on touch screens too.
-    const copy=copyLabel(f);
+    const copy=copyLabel(f,shortFolder);
     const folder=copy?.folder||f.path?.slice(0,-f.name.length);
     const target=copy?.title||(folder||"")+f.name;
     const metadata=preview?[]:info(f);
     label.append(fileName(f,similar));
     if(folder&&!preview){
-      const origin=el("small",null,"fileFolder"),path=el("bdi",shortFolder||folder);
-      if(shortFolder)origin.classList.add("shortFolder");
+      const origin=el("small",null,"fileFolder"),path=el("bdi",folder);
+      if(shortFolder||f.copyNumber)origin.classList.add("shortFolder");
       path.dir="ltr";origin.append(path);label.append(origin);
       metadata.shift(); // Use the type's space for the folder. Keep sizes and line numbers.
     }

@@ -2082,10 +2082,12 @@ function renderFiles(){
   const folderFor=messageFiles.folderHints(selected.filter(f=>fromProject.has(f)).map(f=>fromProject.get(f)+f.name));
   const similar=messageFiles.similarNames(selected);
   for(const file of selected){
-    const namesakes=selected.filter(other=>!fromProject.has(other)&&other.name===file.name);
-    const localNumber=namesakes.length>1?namesakes.indexOf(file)+1:0;
-    const folder=fromProject.has(file)?folderFor(fromProject.get(file)+file.name):null;
-    const chip=messageFiles.card({local:file,name:file.name,size:file.size,mime:file.type,localNumber},true,false,folder,similar.has(file.name));
+    // Local files have no directory, project-root copies have an empty one.
+    const path=fromProject.get(file);
+    const copies=selected.filter(other=>fromProject.get(other)===path&&other.name===file.name);
+    const copyNumber=copies.length>1?copies.indexOf(file)+1:0;
+    const folder=path===undefined?null:folderFor(path+file.name);
+    const chip=messageFiles.card({local:file,name:file.name,size:file.size,mime:file.type,copyNumber},true,false,folder,similar.has(file.name));
     const remove=el("button",null,"quiet");
     remove.onclick=event=>{
       if(busy.has(current.session))return;

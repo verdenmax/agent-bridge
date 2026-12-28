@@ -3288,9 +3288,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator("#attachments .chip b")).to_have_text(["本机.txt"])
         await app.get_by_label("移除 本机.txt").click()
         # A root copy and a local namesake must remain distinguishable even at equal size.
-        await app.locator("#taskFolder").click()
-        await app.locator('.fileEntry[title="plan.md"]').click()
-        await app.get_by_text("作为附件添加",exact=True).click()
+        for _ in range(2):
+            await app.locator("#taskFolder").click()
+            await app.locator('.fileEntry[title="plan.md"]').click()
+            await app.get_by_text("作为附件添加",exact=True).click()
+        await expect(drafts.locator(".fileFolder")).to_have_text(["副本 1 · 项目根目录","副本 2 · 项目根目录"])
+        await drafts.get_by_label("移除 副本 1 · plan.md（项目根目录）",exact=True).press("Enter")
         await app.locator("#attach").click()
         async with app.expect_file_chooser() as local_plan:
             await app.get_by_text("添加图片或文件",exact=True).click()
