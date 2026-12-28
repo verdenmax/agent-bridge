@@ -29,7 +29,9 @@ async def preview_contract(pc,app,device,capture):
 <form><input autofocus><button>提交</button></form></body></html>"""
     archive=io.BytesIO()
     with zipfile.ZipFile(archive,"w") as out:
-        out.writestr("文档/摘要.html",html,zipfile.ZIP_DEFLATED)
+        # bsdtar -acf archive.zip . stores a root record and prefixes member names.
+        out.writestr("./文档/摘要.html",html,zipfile.ZIP_DEFLATED)
+        out.writestr("./","")
         out.writestr("文档/说明.md","# 本地说明")
         for i in range(24):out.writestr(f"文档/清单/记录{i}.txt",str(i))
         out.writestr("../skip.txt","outside")

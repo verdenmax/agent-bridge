@@ -35,7 +35,10 @@ const archivePreview=(()=>{
       if(cursor>length)throw invalid();
       if(n>1024||mode&&mode!==0x4000&&mode!==0x8000){skipped++;continue;}
       const raw=new Uint8Array(index.buffer,row+46,n);
-      const path=filename(raw,flags).replaceAll("\\","/");
+      // bsdtar includes "./" for the root. Keep raw names for local header checks.
+      const decoded=filename(raw,flags).replaceAll("\\","/");
+      const path=decoded.replace(/^(?:\.\/)+/,"");
+      if(decoded&&!path)continue;
       const folder=path.endsWith("/")||mode===0x4000;
       const parts=path.replace(/\/$/,"").split("/");
       if(parts.length>24||parts.some(s=>!s||s==="."||s===".."||/[:\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(s))){
