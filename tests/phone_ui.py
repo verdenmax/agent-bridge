@@ -48,7 +48,7 @@ class Device:
             return {"ok":True,"data":{"state":"rejected","detail":"BUSY"}}
         if action=="save" and self.save_gate:
             await self.save_gate.wait()
-        if action in ("savePart","copyImagePart"):
+        if action in ("savePart","copyImagePart","shareFilePart"):
             import base64
             token=req["token"]
             data=self.transfers.setdefault(token,bytearray())
@@ -64,6 +64,7 @@ class Device:
                 return {"ok":False,"error":"CANCELLED"}
             if req["finish"]:
                 if copying:self.clip_image=self.transfers.pop(token)
+                elif action=="shareFilePart":self.shared_file=(req["name"],self.transfers.pop(token))
                 else:self.exports[req["name"]]=self.transfers.pop(token)
             value=True
         elif action == "cancelSave":
@@ -151,7 +152,7 @@ class Device:
         # Leaving a page during the first native write must retire its viewer.
         self.hold_export=True
         await self.page.evaluate("""()=>messageFiles.open({name:"pending.bin",
-          local:new Blob([new Uint8Array(32769)])},true)""")
+          local:new Blob([new Uint8Array(32769)])},"save")""")
         await asyncio.wait_for(self.export_started.wait(),5)
         await self.page.evaluate("()=>window.dispatchEvent(new Event('pagehide'))")
         await asyncio.wait_for(self.export_cancelled.wait(),5)
@@ -434,15 +435,15 @@ class Device:
         details=page.locator(".connectionInfo")
         await expect(details).to_contain_text("可发送消息")
         await expect(details).to_contain_text("审批和回答问题")
-        await expect(details).to_contain_text("浏览项目文件")
+        await expect(details).to_contain_text("文件范围 · 任务目录")
         await change_scope(True,files=False)
         await page.evaluate("queryScope()")
-        await expect(details).not_to_contain_text("浏览项目文件")
+        await expect(details).to_contain_text("文件范围 · 未授权")
         await expect(details).to_contain_text("审批和回答问题")
         await change_scope(False)
         await page.evaluate("queryScope()")
         await expect(details).not_to_contain_text("审批和回答问题")
-        await expect(details).to_contain_text("浏览项目文件")
+        await expect(details).to_contain_text("文件范围 · 任务目录")
         await change_scope(True)
         await page.evaluate("queryScope()")
         await expect(details).to_contain_text("审批和回答问题")

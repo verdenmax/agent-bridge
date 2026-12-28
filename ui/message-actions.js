@@ -23,18 +23,24 @@ const messageActions=(()=>{
       ]],()=>live(more),"消息操作",null,at);
       if(reading?.source===more)reading.refresh=refresh;
     }
-    const interactive=event=>event.target.closest("button,a,summary,input,textarea,select");
+    bindHold(bubble,menu,event=>event.target.closest("button,a,summary,input,textarea,select"));
+  }
+  function bindHold(bubble,menu,interactive=()=>false){
     const point=event=>({left:event.clientX,top:event.clientY,bottom:event.clientY});
+    const invoke=at=>{
+      clearHold();
+      if(live(bubble)&&!$("choicePanel").open)menu(at);
+    };
     bubble.oncontextmenu=event=>{
       if(interactive(event)||!mobile&&window.getSelection()?.toString())return;
       event.preventDefault();
-      if(!$("choicePanel").open)menu(point(event));
+      invoke(point(event));
     };
     bubble.onpointerdown=event=>{
       clearHold();
       if(event.pointerType==="mouse"||!event.isPrimary||interactive(event))return;
       const at=point(event);
-      hold={id:event.pointerId,type:event.pointerType,at,timer:setTimeout(()=>menu(at),480)};
+      hold={id:event.pointerId,type:event.pointerType,at,timer:setTimeout(()=>invoke(at),480)};
     };
     // A WebView can emit a compatibility mouse move during a touch hold.
     const ownsHold=event=>hold&&event.pointerId===hold.id&&event.pointerType===hold.type;
@@ -178,5 +184,5 @@ const messageActions=(()=>{
     const link=el("a");link.download="message.png";link.href=URL.createObjectURL(blob);
     link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
   }
-  return {bind,stop};
+  return {bind,bindHold,stop};
 })();

@@ -39,7 +39,7 @@ const messageFiles=(()=>{
   const validHint=s=>typeof s==="string"&&s!==""&&!/[\x00-\x1f\x7f-\x9f]/.test(s)&&!s.includes("[已隐藏]");
   function projectRef(raw,thread,cwd,kind="path"){
     const root=thread?.project;
-    if(!raw||!root||typeof raw!=="string")return;
+    if(!raw||!root||typeof raw!=="string"||!withinFileScope(root))return;
     const windows=/^[A-Za-z]:[\\/]/.test(root.replace(/^\\\\\?\\/,""));
     const normalize=s=>s.replace(/^\\\\\?\\/,"").replaceAll("\\","/").replace(/\/+$/,"");
     const base=normalize(root);
@@ -71,8 +71,8 @@ const messageFiles=(()=>{
     // The wire limit is on the decoded, project-relative UTF-8 path.
     if(!fitsBytes(path,2048))return;
     const parts=path.split("/");
-    if(parts.some(p=>!p||p.startsWith(".")||/[:\x00-\x1f]/.test(p)))return;
-    return {project:root,path,name:parts.at(-1),line:suffix?Number(suffix[1]):null};
+    if(parts.some(p=>!p||p==="."||p===".."||p.startsWith(".")&&!catalog?.file_policy?.hidden||/[:\x00-\x1f]/.test(p)))return;
+    return {project:root,fileSession:thread.session,path,name:parts.at(-1),line:suffix?Number(suffix[1]):null};
   }
 
   // Parse the whole destination before formatting the label. In particular
@@ -190,8 +190,9 @@ const messageFiles=(()=>{
     let offset=0,total,stamp;
     do{
       if(!live())throw Error("CANCELLED");
-      if(f.path&&(!catalog?.files||!catalog.machine&&catalog.project!==f.project))throw Error("DENIED");
-      const p=f.path?await rpc("file_chunk",{project:f.project,path:f.path,offset,version:stamp}):
+      if(f.path&&(!catalog?.files||!f.root&&!catalog.machine&&catalog.project!==f.project&&!!f.project))throw Error("DENIED");
+      const selector=f.root?{root:f.root}:f.fileSession&&catalog?.file_policy?{session:f.fileSession}:{project:f.project};
+      const p=f.path?await rpc("file_chunk",{...selector,path:f.path,offset,version:stamp}):
         await attachment(f,offset,live,recovery);
       if(!live())throw Error("CANCELLED");
       const bytes=Uint8Array.from(atob(p.data),c=>c.charCodeAt(0));
@@ -269,8 +270,8 @@ const messageFiles=(()=>{
     info(f).forEach((part,i,all)=>detail.append(el("span",part+(i+1<all.length?" · ":""))));
     label.append(el("b",f.name),detail);
     b.title=f.path||f.name;b.setAttribute("aria-label","预览 "+f.name);b.append(mark,label);box.append(b);
-    if(!draft){
-      const save=button("","fileSave",()=>open(f,true));
+    if(!draft&&!(f.path&&catalog?.file_policy?.preview_only)){
+      const save=button("","fileSave",()=>open(f,"save"));
       save.title=filePreview.saveLabel()+" "+f.name;save.setAttribute("aria-label",save.title);
       save.append(icon("download"));box.append(save);
     }
@@ -490,9 +491,40 @@ const messageFiles=(()=>{
       if(pendingExport===token)cancelExport();
     }
   }
+  const canQuote=f=>!f.root&&current&&f.path&&f.project===current.project&&projectFiles()&&
+    !$("text").disabled&&!(mobile&&phone.recording());
+  function returnToChat(){
+    close();
+    if($("modal").open)dismiss();
+    if($("agentDialog").open)closeChild();
+    if($("agents").open)closeAgents();
+    resize();$("text").focus();
+  }
+  function quote(f){
+    if(!canQuote(f))throw Error("当前无法引用项目文件。");
+    const box=$("text"),draft=box.value+(box.value?" ":"")+"@"+f.path+" ";
+    if(!fitsMessage(draft))throw Error("引用后会超过 32 KiB，请先缩短草稿。");
+    box.value=draft;returnToChat();
+  }
+  function bindMenu(row,f,live){
+    const available=()=>live()&&row.isConnected;
+    messageActions.bindHold(row,at=>{
+      if(!available())return;
+      const items=[["document","预览",()=>open(f)],["copy","复制路径",async()=>{
+        await copyText(f.path,$("modal"));
+        if(available())flash("已复制相对路径");
+      }]];
+      if(canQuote(f))items.push(["paste","引用路径",()=>quote(f)]);
+      if(!catalog.file_policy?.preview_only){
+        items.push(["download",filePreview.saveLabel(),()=>open(f,"save")]);
+        if(mobile)items.push(["share","分享文件",()=>open(f,"share")]);
+      }
+      pickers.actions(row,[items],available,"文件操作",null,at);
+    });
+  }
   // Opening the modal is synchronous. Its read must never disable the
   // trigger that the browser restores focus to when the user presses Esc.
-  function open(f,download=false){
+  function open(f,intent="preview"){
     close();
     projectPreview=!!f.path||fromProject.has(f.local);
     const guard=generation,id=version,viewer=$("fileViewer"),body=$("fileBody");
@@ -505,7 +537,7 @@ const messageFiles=(()=>{
       status.textContent=e.message==="DENIED"?
         (f.path?"无法读取文件，请检查项目范围和文件权限。":"无法读取附件，请检查会话权限。"):failure(e);
       if(!["DENIED","FILE_TOO_LARGE","FILE_EXPIRED"].includes(e.message))
-        body.append(button("重试","border",()=>{if(live())open(f,download);}));
+        body.append(button("重试","border",()=>{if(live())open(f,intent);}));
     });
     async function render(){
       const blob=await read(f,live,(n,total)=>{status.textContent="正在读取 "+size(n)+" / "+size(total);});
@@ -543,7 +575,7 @@ const messageFiles=(()=>{
       const exportFile=async()=>{
         result.textContent="";
         downloadButton.setAttribute("aria-busy","true");
-        try{await save(blob,f.name,live,progress);if(download&&live())close();}
+        try{await save(blob,f.name,live,progress);if(intent==="save"&&live())close();}
         catch(e){
           if(live()&&e.message!=="CANCELLED")report(e.message==="BUSY"?
             "文件仍在传输，请稍后重试。":failure(e));
@@ -552,27 +584,17 @@ const messageFiles=(()=>{
       const downloadButton=button("","primary",exportFile);
       downloadButton.setAttribute("aria-label",action);
       downloadButton.append(icon("download"),label);
-      const canReference=()=>live()&&f.path&&f.project===current?.project&&projectFiles()&&
-        !$("text").disabled&&!(mobile&&phone.recording());
-      const returnToChat=()=>{
-        close();
-        if($("modal").open)dismiss();
-        if($("agentDialog").open)closeChild();
-        if($("agents").open)closeAgents();
-        resize();$("text").focus();
-      };
+      const canReference=()=>live()&&canQuote(f);
       if(f.path){
         const reference=button("引用路径","border",()=>{
-          if(!canReference())return report("当前无法引用项目文件。");
-          const box=$("text"),draft=box.value+(box.value?" ":"")+"@"+f.path+" ";
-          if(!fitsMessage(draft))return report("引用后会超过 32 KiB，请先缩短草稿。");
-          box.value=draft;returnToChat();
+          if(!live())return;
+          try{quote(f);}catch(e){report(e.message);}
         });
         actions.append(reference);
         let add;
         if(blob.size&&blob.size<=8*MiB&&(imageType.test(mime)||text!==undefined&&blob.size<=textLimit)){
           add=button("作为附件添加","border",()=>{
-            if(!canReference()||!has("upload"))return report("当前无法添加附件。");
+            if(!canReference()||!has("upload")||catalog?.file_policy?.preview_only)return report("当前无法添加附件。");
             const file=memoryFile(blob,boundedName(f.name),mime);
             fromProject.add(file);
             try{addFiles([file]);returnToChat();}catch(e){report(failure(e));}
@@ -582,13 +604,174 @@ const messageFiles=(()=>{
         // Keep permitted reads open when write access changes independently.
         syncActions=()=>{
           reference.hidden=!canReference();
-          if(add)add.hidden=reference.hidden||!has("upload")||busy.has(current.session);
+          if(add)add.hidden=reference.hidden||catalog?.file_policy?.preview_only||!has("upload")||busy.has(current.session);
         };
         syncActions();
       }
-      actions.append(downloadButton);body.append(actions,result);
-      if(download)downloadButton.click();
+      const canExport=!f.path||!catalog?.file_policy?.preview_only;
+      let share;
+      if(f.path){
+        actions.append(button("复制路径","border",async()=>{
+          try{await copyText(f.path,viewer);if(live())flash("已复制相对路径",viewer);}
+          catch(e){if(live())report(e.message);}
+        }));
+        const webFile=!mobile&&navigator.canShare&&new File([blob],downloadName(f.name),{type:mime||"application/octet-stream"});
+        if(canExport&&(mobile||webFile&&navigator.canShare({files:[webFile]}))){
+          share=button("分享文件","border",async()=>{
+            try{
+              if(mobile)await save(blob,f.name,live,()=>{},"shareFilePart");
+              else await navigator.share({files:[webFile]});
+            }catch(e){
+              if(live()&&e.name!=="AbortError"&&e.message!=="CANCELLED")report(failure(e));
+            }
+          });
+          share.prepend(icon("share"));actions.append(share);
+        }
+      }
+      if(canExport)actions.append(downloadButton);
+      body.append(actions,result);
+      if(intent==="save"&&canExport)downloadButton.click();
+      if(intent==="share"&&mobile)share?.click();
     }
   }
-  return {card,cards,open,close,closeProject,reset,inline,tool,checkUpload,prepareUpload,sync:()=>syncActions?.()};
+  return {size,card,cards,open,bindMenu,close,closeProject,reset,inline,tool,checkUpload,prepareUpload,sync:()=>syncActions?.()};
 })();
+
+// A single read-only navigator for a task, an approved computer location and
+// the local owner's folder picker. Retain navigation positions, never file bytes.
+function fileBrowser({session,project,back,choose}={}){
+  const scope=catalog?.file_policy?.revision,owner=cycle,task=version;
+  const global=!session&&!project;
+  const pane=el("div",null,"filePane");
+  const valid=()=>owner===cycle&&inDialog(pane)&&scope===catalog?.file_policy?.revision&&(global||task===version);
+  const title=choose?"选择授权文件夹":global?"电脑文件":"任务文件";
+  if(global)modal(title,pane);else sessionModal(title,pane);
+  $("modal").classList.add("fileBrowser");
+  function row(name,detail,folder,action){
+    const b=button("","entry fileEntry",action),label=el("div");
+    label.append(el("b",name));
+    if(detail)label.append(el("small",detail));
+    b.append(icon(folder?"folder":"document"),label);
+    if(folder)b.append(icon("chevron"));
+    b.title=name;
+    return b;
+  }
+  function error(target,e,retry){
+    if(!valid())return;
+    target.replaceChildren(el("p",e.message==="DENIED"?"无权访问此位置，请在电脑检查文件授权。":failure(e)));
+    if(e.message!=="DENIED")target.append(button("重试","quiet",retry));
+    else if(mobile)recheckGrant();
+  }
+  function start(){
+    $("dialogBody").scrollTop=0;
+    pane.replaceChildren();
+    $("dialogError").textContent="";
+  }
+  async function locations(){
+    start();parentPage(back);
+    const box=el("div",null,"results");
+    box.append(el("p","正在读取位置…"));pane.append(box);
+    try{
+      const {roots}=await rpc("file_roots");
+      if(!valid()||!box.isConnected)return;
+      box.replaceChildren();
+      let last;
+      for(const location of roots){
+        const section=location.volume?"存储位置":catalog.file_policy.mode==="custom"?"授权目录":"常用位置";
+        if(last!==section)box.append(el("h3",section,"locationLabel"));
+        last=section;
+        box.append(row(location.name,location.path===location.name?"":location.path,true,()=>directory({location})));
+      }
+      if(!roots.length)box.append(el("p","没有可用的文件夹，请检查电脑上的授权目录。"));
+    }catch(e){if(box.isConnected)error(box,e,locations);}
+  }
+  function directory(state){
+    if(!valid())return;
+    start();
+    const {location,folder="",parent}=state;
+    const selector=location?{root:location.id}:session&&catalog.file_policy?{session}:{project};
+    const top=el("div",null,"fileToolbar"),trail=el("nav",null,"fileTrail"),tools=el("div",null,"fileSearch");
+    const list=el("div",null,"results"),foot=el("div",null,"fileStatus");
+    const scroll=el("div",null,"fileScroll"),search=el("input"),sort=el("select");
+    const live=()=>valid()&&top.isConnected;
+    parentPage(parent?()=>directory(parent):location?locations:back);
+    trail.setAttribute("aria-label","当前位置");
+    const lineage=[];
+    for(let p=state;p;p=p.parent)lineage.unshift(p);
+    for(const p of lineage){
+      if(trail.childNodes.length)trail.append(icon("chevron"));
+      const name=p.folder?p.folder.split("/").at(-1):location?.name||folderName(project)||"当前任务";
+      const crumb=button(name,"quiet",()=>directory(p));
+      if(p===state)crumb.setAttribute("aria-current","page");
+      crumb.title=p.folder||location?.path||project||name;
+      trail.append(crumb);
+    }
+    search.type="search";search.placeholder="搜索当前目录";search.setAttribute("aria-label",search.placeholder);
+    search.value=state.query||"";search.maxLength=256;
+    sort.setAttribute("aria-label","文件排序");
+    for(const [key,name] of [["name","名称"],["modified","最近修改"],["size","大小"]])sort.add(new Option(name,key));
+    sort.value=state.sort||"name";
+    if(!catalog.file_policy){search.hidden=sort.hidden=true;}
+    tools.append(search,sort);top.append(trail,tools);scroll.append(list,foot);pane.append(top,scroll);
+    if(choose){
+      const sep=location.path.includes("\\")?"\\":"/";
+      const absolute=folder?location.path.replace(/[\\/]+$/,"")+sep+folder.split("/").join(sep):location.path;
+      const pick=button("选择此文件夹","primary wide",()=>choose(absolute));
+      pick.disabled=!folder&&location.volume;pick.title=absolute;
+      top.append(pick);
+    }
+    trail.scrollLeft=trail.scrollWidth;
+    foot.setAttribute("role","status");
+    let seq=0,timer,loading=false,next,focus;
+    function item(entry){
+      const path=(folder?folder+"/":"")+entry.name;
+      const detail=[!entry.directory&&entry.size!=null?messageFiles.size(entry.size):"",clockLabel(entry.modified,true)].filter(Boolean).join(" · ");
+      const file={path,project,fileSession:session,root:location?.id,name:entry.name};
+      const open=row(entry.name,detail,entry.directory,()=>{
+        if(!live()||$("choicePanel").open)return;
+        if(!entry.directory)return messageFiles.open(file);
+        state.top=scroll.scrollTop;state.focus=entry.name;state.count=list.childElementCount;
+        directory({folder:path,location,parent:state,sort:sort.value});
+      });
+      if(!entry.directory)messageFiles.bindMenu(open,file,live);
+      if(entry.name===state.focus)focus=open;
+      return open;
+    }
+    async function load(after,restore=false){
+      const request=++seq;
+      loading=true;next=null;foot.replaceChildren(el("p","正在读取目录…"));
+      try{
+        const filters=catalog.file_policy?{sort:sort.value,query:search.value.trim()}:{};
+        const page=await rpc("files",{...selector,folder,after,...filters});
+        if(!live()||request!==seq)return;
+        if(page.next&&page.next===after)throw Error("BAD_CURSOR");
+        list.append(...page.items.filter(entry=>!choose||entry.directory).map(item));
+        next=page.next;foot.replaceChildren();
+        if(next&&restore&&list.childElementCount<state.count&&!focus)return load(next,true);
+        if(next)foot.append(button("加载更多","quiet wide",()=>load(next)));
+        else if(page.partial)foot.append(el("p","旧版电脑端仅显示前 500 项，升级电脑端后可加载更多。"));
+        else if(!list.childElementCount)foot.append(el("p",search.value?"没有匹配的项目":choose?"没有可进入的子文件夹":"此目录没有可显示的文件"));
+        if(restore){
+          scroll.scrollTop=state.top||0;
+          focus?.focus({preventScroll:true});
+        }
+      }catch(e){
+        if(live()&&request===seq)error(foot,e,()=>load(after,restore));
+      }finally{if(request===seq)loading=false;}
+    }
+    function filter(debounce){
+      clearTimeout(timer);++seq;next=null;
+      state.sort=sort.value;state.query=search.value;state.top=0;state.count=0;state.focus=null;focus=null;
+      list.replaceChildren();foot.replaceChildren();scroll.scrollTop=0;
+      timer=setTimeout(()=>{if(live())load();},debounce?220:0);
+    }
+    search.oninput=()=>filter(true);
+    sort.onchange=()=>filter(false);
+    scroll.onscroll=()=>{
+      if(!live())return;
+      if(next&&!loading&&scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<180)load(next);
+    };
+    load(undefined,true);
+  }
+  if(global)locations();else directory({});
+}

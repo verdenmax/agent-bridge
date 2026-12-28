@@ -325,6 +325,7 @@ async fn rpc(key: SecretKey, req: &Value) -> Result<Value> {
                     | "alerts"
                     | "stream"
                     | "upload"
+                    | "file_roots"
                     | "files"
                     | "read_file"
                     | "file_chunk"

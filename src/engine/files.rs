@@ -1,7 +1,9 @@
 //! Guide: docs/components/files.md
 //! Untrusted phone bytes never become a host path. Host reads use a separate capability.
 use super::*;
+mod access;
 use crate::store::Access;
+pub use access::{FilePolicy, location, roots};
 use base64::{Engine, engine::general_purpose::STANDARD};
 #[cfg(unix)]
 use rustix::fs::{Dir, FileType, Mode, OFlags, open, openat};
@@ -236,76 +238,98 @@ impl Uploads {
     }
 }
 
-fn allowed(name: &str) -> bool {
-    let lower = name.to_lowercase();
+fn allowed(name: &str, hidden: bool) -> bool {
     !name.is_empty()
-        // A valid name on NTFS or APFS can exceed 255 UTF-8 bytes.
         && name.encode_utf16().count() <= 255
-        && !name.starts_with('.')
+        && (hidden || !name.starts_with('.'))
+        && !access::sensitive(name)
         && !name
             .chars()
             .any(|c| c.is_control() || matches!(c, '/' | '\\'))
-        && !matches!(
-            lower.as_str(),
-            "id_rsa" | "id_ed25519" | "id_ecdsa" | "credentials" | "node_modules" | "target"
-        )
-        && ![
-            ".key",
-            ".pem",
-            ".p12",
-            ".pfx",
-            ".jks",
-            ".keystore",
-            ".env",
-            ".sqlite",
-            ".db",
-        ]
-        .iter()
-        .any(|suffix| lower.ends_with(suffix))
 }
-// Both platforms order directories before files. Reopen and recheck on every
-// request. The cursor is a sort key, never a path or an open directory handle.
+
+// The cursor is a sort position, never a path or a directory handle.
+// Reverse the numeric column only, so equal values always sort by name.
 const PAGE: usize = 500;
+type OrderKey = (bool, std::cmp::Reverse<u64>, String);
 #[derive(Default)]
 pub struct Listing {
     prefix: usize,
-    after: Option<(bool, String)>,
-    rows: std::collections::BTreeSet<(bool, String)>,
+    pub(crate) hidden: bool,
+    system_root: bool,
+    sort: String,
+    query: String,
+    after: Option<OrderKey>,
+    rows: std::collections::BTreeMap<OrderKey, (u64, u64)>,
 }
 impl Listing {
-    fn new(folder: &str, after: Option<&str>) -> Result<Self> {
-        let after = if let Some(cursor) = after {
-            let (kind, name) = cursor.split_once(':').context("BAD_CURSOR")?;
-            ensure!(matches!(kind, "d" | "f") && allowed(name), "BAD_CURSOR");
-            Some((kind == "f", name.to_owned()))
-        } else {
-            None
-        };
-        Ok(Self {
+    fn new(root: &Path, folder: &str, op: &Op, hidden: bool) -> Result<Self> {
+        let mut l = Self {
             prefix: folder.len() + usize::from(!folder.is_empty()),
-            after,
+            hidden,
+            system_root: cfg!(unix) && root.parent().is_none() && folder.is_empty(),
             ..Default::default()
-        })
-    }
-    pub fn consider(&mut self, file: bool, name: &str, readable: impl FnOnce() -> bool) {
-        if self.prefix + name.len() > 2048 || !allowed(name) {
-            return;
+        };
+        if let Op::Files {
+            query, sort, after, ..
+        } = op
+        {
+            l.query = query.as_deref().unwrap_or_default().trim().to_lowercase();
+            l.sort = sort.clone().unwrap_or_default();
+            ensure!(
+                l.query.len() <= 1024
+                    && matches!(l.sort.as_str(), "" | "name" | "modified" | "size"),
+                "BAD_FIELD"
+            );
+            if let Some(cursor) = after {
+                let (kind, rest) = cursor.split_once(':').context("BAD_CURSOR")?;
+                let (order, name) = if matches!(l.sort.as_str(), "size" | "modified") {
+                    let (n, name) = rest.split_once(':').context("BAD_CURSOR")?;
+                    (n.parse::<u64>().context("BAD_CURSOR")?, name)
+                } else {
+                    (0, rest)
+                };
+                ensure!(
+                    matches!(kind, "d" | "f") && allowed(name, hidden),
+                    "BAD_CURSOR"
+                );
+                l.after = Some((kind == "f", std::cmp::Reverse(order), name.into()));
+            }
         }
-        let key = (file, name);
-        if self
-            .after
-            .as_ref()
-            .is_some_and(|(f, n)| key <= (*f, n.as_str()))
-            || self.rows.len() > PAGE
-                && self
-                    .rows
-                    .last()
-                    .is_some_and(|(f, n)| key >= (*f, n.as_str()))
-            || !readable()
+        Ok(l)
+    }
+    pub fn consider(
+        &mut self,
+        file: bool,
+        name: &str,
+        metadata: impl FnOnce() -> Option<(u64, u64)>,
+    ) {
+        if self.prefix + name.len() > 2048
+            || !allowed(name, self.hidden)
+            || (self.system_root && matches!(name, "proc" | "sys" | "dev" | "run"))
+            || (!self.query.is_empty() && !name.to_lowercase().contains(&self.query))
         {
             return;
         }
-        self.rows.insert((file, name.to_owned()));
+        let Some((size, modified)) = metadata() else {
+            return;
+        };
+        let order = match self.sort.as_str() {
+            "modified" => modified,
+            "size" if file => size,
+            _ => 0,
+        };
+        let key = (file, std::cmp::Reverse(order), name.to_owned());
+        if self.after.as_ref().is_some_and(|after| key <= *after)
+            || self.rows.len() > PAGE
+                && self
+                    .rows
+                    .last_key_value()
+                    .is_some_and(|(last, _)| key >= *last)
+        {
+            return;
+        }
+        self.rows.insert(key, (size, modified));
         if self.rows.len() > PAGE + 1 {
             self.rows.pop_last();
         }
@@ -314,27 +338,42 @@ impl Listing {
         let more = self.rows.len() > PAGE;
         let next = if more {
             self.rows.pop_last();
-            self.rows
-                .last()
-                .map(|(file, name)| format!("{}:{name}", if *file { "f" } else { "d" }))
+            self.rows.last_key_value().map(|((file, order, name), _)| {
+                let kind = if *file { "f" } else { "d" };
+                if matches!(self.sort.as_str(), "size" | "modified") {
+                    format!("{kind}:{}:{name}", order.0)
+                } else {
+                    format!("{kind}:{name}")
+                }
+            })
         } else {
             None
         };
         let items: Vec<_> = self
             .rows
             .into_iter()
-            .map(|(file, name)| json!({"name":name,"directory":!file}))
+            .map(|((file, _, name), (size, modified))| {
+                let mut item = json!({"name":name,"directory":!file});
+                if !self.sort.is_empty() {
+                    item["modified"] = json!(modified);
+                    if file {
+                        item["size"] = json!(size);
+                    }
+                }
+                item
+            })
             .collect();
         json!({"items":items,"partial":more,"next":next})
     }
 }
 
-pub fn browse(root: &Path, op: &Op) -> Result<Value> {
-    let (path, is_file, after) = match op {
-        Op::Files { folder, after, .. } => {
-            (folder.as_deref().unwrap_or(""), false, after.as_deref())
-        }
-        Op::ReadFile { path, .. } | Op::FileChunk { path, .. } => (path.as_str(), true, None),
+pub fn browse(root: &Path, op: &Op, policy: &FilePolicy) -> Result<Value> {
+    access::check_root(root)?;
+    check_project(root)?;
+    ensure!(policy.describes(root), "DENIED");
+    let (path, is_file) = match op {
+        Op::Files { folder, .. } => (folder.as_deref().unwrap_or(""), false),
+        Op::ReadFile { path, .. } | Op::FileChunk { path, .. } => (path.as_str(), true),
         _ => bail!("UNSUPPORTED"),
     };
     ensure!(
@@ -342,9 +381,16 @@ pub fn browse(root: &Path, op: &Op) -> Result<Value> {
         "DENIED"
     );
     if !path.is_empty() {
-        ensure!(path.split('/').all(allowed), "DENIED");
+        ensure!(path.split('/').all(|s| allowed(s, policy.hidden)), "DENIED");
+        #[cfg(unix)]
+        if root.parent().is_none() {
+            ensure!(
+                !matches!(path.split('/').next(), Some("proc" | "dev" | "sys" | "run")),
+                "DENIED"
+            );
+        }
     }
-    let mut listing = Listing::new(path, after)?;
+    let mut listing = Listing::new(root, path, op, policy.hidden)?;
     #[cfg(unix)]
     let file = unix_browse(root, path, is_file, &mut listing)?;
     #[cfg(windows)]
@@ -375,7 +421,16 @@ fn unix_browse(
     use rustix::fs::{AtFlags, statat};
     use std::{fs::File, os::unix::fs::MetadataExt};
     let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
-    let mut fd = open(root, flags | OFlags::DIRECTORY, Mode::empty()).context("DENIED")?;
+    let mut fd = open("/", flags | OFlags::DIRECTORY, Mode::empty()).context("DENIED")?;
+    for part in root.components().skip(1) {
+        fd = openat(
+            &fd,
+            part.as_os_str(),
+            flags | OFlags::DIRECTORY,
+            Mode::empty(),
+        )
+        .context("DENIED")?;
+    }
     if !path.is_empty() {
         let mut names = path.split('/').peekable();
         while let Some(name) = names.next() {
@@ -414,10 +469,21 @@ fn unix_browse(
             kind => kind,
         };
         match kind {
-            FileType::Directory => listing.consider(false, name, || true),
-            FileType::RegularFile => listing.consider(true, name, || {
-                stat().is_ok_and(|m| m.st_uid == owner && m.st_nlink == 1)
-            }),
+            FileType::Directory | FileType::RegularFile => {
+                let file = kind == FileType::RegularFile;
+                listing.consider(file, name, || {
+                    let m = stat().ok()?;
+                    if FileType::from_raw_mode(m.st_mode) != kind
+                        || file && (m.st_uid != owner || m.st_nlink != 1)
+                    {
+                        return None;
+                    }
+                    Some((
+                        m.st_size.max(0) as u64,
+                        (m.st_mtime.max(0) as u64).saturating_mul(1000),
+                    ))
+                });
+            }
             _ => {}
         }
     }

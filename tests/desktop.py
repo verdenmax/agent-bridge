@@ -13,7 +13,7 @@ import tempfile
 async def workspace(b,root,session,other,peer,remote):
     # Exercise public owner, agent and paired phone transports using the same operations.
     actions=await b.call("actions")
-    assert all(op in actions for op in ["catalog","pin","quota","create","resolve","pair_start","tool_detail","cancel"])
+    assert all(op in actions for op in ["catalog","pin","quota","create","resolve","pair_start","tool_detail","cancel","file_roots"])
     assert not {"grant","shutdown","address"} & actions.keys()
     catalog=await b.call("action",stdin=b'{"op":"catalog"}')
     assert catalog["defaults"]["harness"]=="codex"
@@ -54,7 +54,36 @@ async def workspace(b,root,session,other,peer,remote):
     for path in ["manual/link","manual/.env","manual/alias/readme.md","../anything","/absolute","manual/../manual/readme.md"]:
         await remote("read-file",path,error="DENIED")
         await remote("file-chunk",path,error="DENIED")
+    # An old project grant must not become a general filesystem selector.
+    await remote("file-roots",error="DENIED")
+    assert (await remote("read-file","manual/readme.md","--session",session))["text"]=="project preview"
+    await remote("files","--project",str(root.parent),error="DENIED")
+    await b.call("scope",peer,"--workspace","--files","--file-mode","custom",error="BAD_GRANT")
+    await b.call("scope",peer,"--workspace","--files","--file-mode","custom","--file-root",str(folder),
+                 "--hidden-files","--preview-only")
+    location,=(await remote("file-roots"))["roots"]
+    assert location["path"]==str(folder)
+    selector=("--root",location["id"])
+    await remote("files","--session",session,error="DENIED")
+    await remote("file-chunk","manual/readme.md",error="DENIED")
+    (folder/".editorconfig").write_text("safe")
+    (folder/"more.MD").write_bytes(b"x"*200000)
+    assert {x["name"] for x in (await remote("files",*selector))["items"]}=={"readme.md",".editorconfig","more.MD"}
+    page=await remote("files",*selector,"--query",".md","--sort","size")
+    assert [x["name"] for x in page["items"]]==["more.MD","readme.md"] and page["items"][0]["size"]==200000
+    for name in [".env","link","../other","alias/readme.md"]:
+        await remote("file-chunk",name,*selector,error="DENIED")
+    part=await remote("file-chunk","more.MD",*selector)
+    await b.call("scope",peer,"--workspace","--files","--file-mode","machine")
+    await remote("file-chunk","more.MD",*selector,"--offset",str(part["next"]),"--version",part["version"],error="DENIED")
+    volume=next(v for v in (await remote("file-roots"))["roots"] if v["volume"])
+    assert volume["path"]=="/"
+    path=(folder/"readme.md").relative_to("/").as_posix()
+    assert (await remote("read-file",path,"--root",volume["id"]))["text"]=="project preview"
+    await remote("read-file","../manual/readme.md","--session",session,error="DENIED")
+    await remote("files","--root",volume["id"],"--folder","proc",error="DENIED")
     await b.call("scope",peer,"--workspace")
+    await remote("files","--root",volume["id"],error="DENIED")
     await remote("read-file","manual/readme.md",error="DENIED")
     await remote("file-chunk","manual/readme.md",error="DENIED")
     print("PASS FILE01 POL07")
@@ -119,7 +148,8 @@ async def workspace(b,root,session,other,peer,remote):
     assert outside["session"] not in str(await remote("list"))
     await remote("history",outside["session"],error="DENIED")
     await remote("send",outside["session"],"blocked","--id","other-project",error="DENIED")
-    await b.call("grant",peer,"--project",str(elsewhere),"--write")
+    await b.call("grant",peer,"--project",str(elsewhere),"--write","--files")
+    await remote("files","--session",local["session"],error="DENIED")
     await remote("transcript",local["session"],error="DENIED")
     await remote("watch",local["session"],error="DENIED")
     owner_tool=(await b.call("transcript",local["session"]))["events"][0]["id"]
@@ -228,6 +258,10 @@ async def workspace(b,root,session,other,peer,remote):
     # Scope grants must apply even to direct RPCs using keys obtained before a re-pair.
     await b.call("grant",peer,"--machine","--write","--files")
     assert (await remote("catalog"))["machine"]
+    await remote("file-roots",error="DENIED")
+    (elsewhere/"history.txt").write_text("other project")
+    assert (await remote("read-file","history.txt","--session",foreign["session"]))["text"]=="other project"
+    await remote("files","--project",str(root.parent),error="DENIED")
     await remote("configure","claude","--model","sonnet","--effort","high")
     new=await remote("create","--id","else","--project",str(elsewhere))
     assert new["project"]==str(elsewhere)
@@ -590,6 +624,12 @@ async def main(root):
         await b.call("grant",peer,session)
         rows=await remote("list")
         assert len(rows)==1 and rows[0]["session"]==session and "send" not in rows[0]["actions"]
+        await b.call("scope",peer,"--files","--file-mode","project")
+        (root/"task-note.txt").write_text("one task")
+        assert (await remote("read-file","task-note.txt","--session",session))["text"]=="one task"
+        await remote("files","--session",other,error="DENIED")
+        await remote("files","--project",str(root),error="DENIED")
+        await remote("file-roots",error="DENIED")
         await b.call("send",session,"many-chunks","--id","many-chunks")
         full=(await b.until(session,lambda s:not s["active_turn"]))["events"][-1]
         preview=(await remote("history",session))["events"][-1]

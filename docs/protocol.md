@@ -39,7 +39,7 @@ Windows 允许新建任务的完整 catalog 增加 installations，复用 engine
 | `library` | project、query、sort、offset、parent 可选 | 需工作区，按目录筛选，全量排序后每页 60 条。sort 支持 recent、oldest、title、project。query 按浏览器上限接受 256 个 UTF-16 码元，可匹配标题、项目、引擎名称和可见会话 ID |
 | `transcript` | session，before 可选 | 单会话可读该运行绑定的历史页。读取 log 需工作区授权。before 取上次返回值 |
 | `tool-detail` | session、call，offset、before、raw 可选 | 需工作区。JSON op 为 tool_detail。call 使用当前页工具事件的 id，这是不透明值，不能从原生调用编号推算。分块读取使用同一页的 before，客户端核对各块返回的 revision 一致 |
-| `scope` | peer、workspace，可选 decide、files、sandbox、if_revision | 本机替换已配对设备的附加权限。JSON 必须传 workspace，附加开关省略时关闭。已按项目或整机授权的设备不能用此操作切换范围 |
+| `scope` | peer、workspace，可选 decide、files、file_mode、file_roots、hidden_files、preview_only、sandbox、if_revision | 本机替换已配对设备的附加权限。JSON 必须传 workspace，附加开关省略时关闭。已按项目或整机授权的设备不能用此操作切换范围 |
 | `control` | session、command、id，可选 argument | 已驻留或已启动的受管 Codex 的 compact、rename、review 需工作区写入。普通对话运行中可按 actions 改名，压缩与内联审查要求空闲。observe 与 detach 需决策权限 |
 | `resolve` | session、request、decision、id，重复 --answer | 需写和 decide。approve、deny、answer，原始请求明确提供时可选 cancel。JSON answers 是按问题顺序排列的字符串数组 |
 | `identity` | 无 | 输出本地 Iroh 公钥，未创建则生成 |
@@ -52,10 +52,11 @@ Windows 允许新建任务的完整 catalog 增加 installations，复用 engine
 | `alerts` | 可选 --since | 写与审批权限，按授权汇总待处理项，仅返回会话、请求和类型，最长等待 12 秒 |
 | `stream` | session，可选 --since | 已授权写入的 Codex 会话，返回临时增量视图和引擎报告的审批方式。命令和补丁输出另需工作区权限 |
 | `upload` | session、name、data，可选 token、offset、finish | 写权限。按偏移追加 Base64 块，完成后取得[临时附件引用](components/files.md)。已发送的引用在空间紧张时会被回收，上传空间不足返回 UPLOAD_FULL |
-| `files` | 可选 project、folder、after | 机主或另授 files 的工作区设备。每页至多 500 项。next 非空时，保持项目与目录不变，原样传给 after 继续。旧版客户端仍可使用 partial |
+| `file-roots` | 无 | JSON 名 file_roots。电脑机主或明确获 custom、machine 文件权限的设备。返回 roots 数组，每个位置有 id、name、path、volume。仅使用 id 请求目录 |
+| `files` | session、root、project 最多选一个。可选 folder、after、sort、query | 默认兼容旧版项目列表。sort 取 name、modified、size 时附带 modified 毫秒和文件 size 字节。query 在本层按名称过滤。每页至多 500 项，保持其他参数不变，将 next 原样传给 after |
 | `attachment` | session、id，可选 offset | 在同一授权下先读消息，使用 attachments 中的内容 ID 读取分块。授权设备和会话不匹配会拒绝 |
-| `file-chunk` | path，可选 project、offset、version | 同 files，JSON 名 file_chunk，续读必须带首块 version。两个接口均返回 offset、size、version、Base64 data 和 next，结束时 next 为 null |
-| `read-file` | path，可选 project | 同 files，JSON 名 read_file，返回受限的文本或图片预览 |
+| `file-chunk` | path，可选 session、root 或 project，以及 offset、version | 同 files，JSON 名 file_chunk，续读必须带首块 version。两个接口均返回 offset、size、version、Base64 data 和 next，结束时 next 为 null |
+| `read-file` | path，可选 session、root 或 project | 同 files，JSON 名 read_file，返回受限的文本或图片预览 |
 | `watch` | session，可选 --since 和 --settled（排除另行订阅的临时文本） | 运行实例沿用 history 权限，log 需工作区授权。首次或有变化时返回 cursor 与 snapshot，未变化只返回 cursor |
 | `send` | session，text，id，可选 model、effort、reviewer、permission、attachments | 受支持的写设备。Codex 新轮或 Claude 协作消息，ACP 使用受管会话 |
 | `steer` | session，turn，text，id，可选 attachments | 受支持的写设备。只向 Codex 指定的活动轮追问 |
@@ -96,6 +97,8 @@ transcript 最新窗口及受管任务 history 的 engine_settings 可包含 mod
 ## 配对与界面
 
 启用 --ui 时本机输出带私有片段的控制台 URL。HTTP POST /rpc 的 Host、Origin 和 X-Bridge 必须匹配当前服务实例。专用请求为 about、devices、pair_start、pair_check、pair_confirm、pair_cancel。pair_start 必须二选一，传运行中的 session 或仅传 workspace=true。后者在 pair_confirm 时还须再次明确 workspace=true 且不传 session。about.network 可取 off、direct、relay、forward、p2p、auto。forward 沿用 v1 票据，连接地址只含外部 UDP 入口和主机公钥。p2p 和 auto 使用下文的 v2 票据。普通操作仅开放明确的白名单。手机只经 Iroh 接入，支持只接受 op 和 token 的握手请求 pair_claim、pair_poll、pair_withdraw。pair_poll 只报告本次申请是否已获确认，每次读写仍检查实时授权。新二维码不覆盖其他公钥尚在有效期内的确认回执，保留上限见[客户端](components/clients.md)。
+
+本机 `scope` 通过 files=true 启用，file_mode 取 project、custom 或 machine。仅 custom 接受 file_roots 数组，CLI 可重复传 `--file-root`。仅单任务授权时须显式指定模式。文件范围不改变会话范围。未开启 files 时省略文件策略选项。已开启时 catalog 返回 file_policy，含 mode、hidden、preview_only、revision，自定义模式还有已授权的 roots 供界面判断任务入口。可用位置及其标识仍以 file_roots 为准。文件根标识随授权轮换，不能跨设备复用。详见[文件授权](components/files.md)。
 
 本机 `devices` 的每个条目包含 `revision`。基于列表修改或撤销时，`scope` 和 `revoke` 应传入原值作为 `if_revision`，CLI 对应 `--if-revision`。授权已变化、过期或撤销时返回 STALE_GRANT，需重新读取并确认。省略版本仍允许机主显式整体替换或按设备公钥直接撤销当前授权。
 

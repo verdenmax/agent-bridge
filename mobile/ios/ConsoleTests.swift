@@ -61,6 +61,15 @@ final class ConsoleTests: XCTestCase {
         copy["offset"]=1
         XCTAssertNil(clip.append(copy))
         XCTAssertTrue(clip.bytes.isEmpty)
+        var share=part("share",0)
+        share["action"]="shareFilePart"
+        XCTAssertNotNil(clip.append(share))
+        XCTAssertTrue(clip.sharing)
+        XCTAssertNil(clip.append(part("share",1)))
+        XCTAssertTrue(clip.bytes.isEmpty)
+        XCTAssertNotNil(clip.append(share))
+        clip.background()
+        XCTAssertTrue(clip.bytes.isEmpty)
         pending.background()
         XCTAssertEqual(pending.bytes,Data("AA".utf8))
         var last=part("new",2)

@@ -66,13 +66,16 @@ public final class MainActivity extends Activity {
     // Growing a single buffer would briefly need 16 + 32 MiB for one file.
     static final class DocumentTransfer {
         final String token,name;
-        final boolean clipboard;
+        final boolean clipboard,share;
         final Object handle=new Object();
         final List<byte[]> blocks=new ArrayList<>();
         int size;
         DocumentTransfer(String token,String name){this(token,name,false);}
         DocumentTransfer(String token,String name,boolean clipboard){
-            this.token=token;this.name=name;this.clipboard=clipboard;
+            this(token,name,clipboard,false);
+        }
+        DocumentTransfer(String token,String name,boolean clipboard,boolean share){
+            this.token=token;this.name=name;this.clipboard=clipboard;this.share=share;
         }
         void append(byte[] bytes){
             for(int i=0;i<bytes.length;){
@@ -109,18 +112,19 @@ public final class MainActivity extends Activity {
             result(call,saved,saved?Boolean.TRUE:"SAVE_FAILED");
         });
     }
-    private void copyImage(int id,Object handle){
+    private void publishDocument(int id,Object handle){
         // A queued task retains only its handle so cancelling can release the PNG
         // even while both media workers are busy with earlier requests.
         media.execute(()->{
             DocumentTransfer image=transfer;
             if(image==null||image.handle!=handle){result(id,false,"CANCELLED");return;}
             File file;
-            try{file=MessageProvider.clipboardImage(getApplicationContext(),image);}
+            try{file=image.share?MessageProvider.document(getApplicationContext(),image):
+                MessageProvider.clipboardImage(getApplicationContext(),image);}
             catch(IOException|RuntimeException|OutOfMemoryError e){
                 withPage(()->{
                     if(transfer!=image){result(id,false,"CANCELLED");return;}
-                    transfer=null;result(id,false,"COPY_FAILED");
+                    transfer=null;result(id,false,image.share?"SHARE_FAILED":"COPY_FAILED");
                 });return;
             }
             runOnUiThread(()->{
@@ -130,11 +134,19 @@ public final class MainActivity extends Activity {
                 transfer=null;
                 try{
                     if(!hasWindowFocus())throw new IllegalStateException();
-                    // Send a short-lived read-only URI over Binder.
-                    ClipData clip=ClipData.newUri(getContentResolver(),"图片",MessageProvider.publish(this,file));
-                    getSystemService(ClipboardManager.class).setPrimaryClip(clip);
+                    // Only a random cache key goes to disk. The name is display metadata.
+                    if(image.share){
+                        android.net.Uri uri=MessageProvider.publish(this,file).buildUpon().appendQueryParameter("name",image.name).build();
+                        Intent intent=new Intent(Intent.ACTION_SEND).setType(getContentResolver().getType(uri))
+                            .putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        intent.setClipData(ClipData.newRawUri(image.name,uri));
+                        startActivity(Intent.createChooser(intent,null));
+                    }else{
+                        ClipData clip=ClipData.newUri(getContentResolver(),"图片",MessageProvider.publish(this,file));
+                        getSystemService(ClipboardManager.class).setPrimaryClip(clip);
+                    }
                     result(id,true,true);
-                }catch(RuntimeException e){file.delete();result(id,false,"COPY_FAILED");}
+                }catch(RuntimeException e){file.delete();result(id,false,image.share?"SHARE_FAILED":"COPY_FAILED");}
             });
         });
     }
@@ -144,8 +156,9 @@ public final class MainActivity extends Activity {
         try{
             String name=req.getString("name");
             boolean clipboard="copyImagePart".equals(req.getString("action"));
+            boolean share="shareFilePart".equals(req.getString("action"));
             int offset=req.getInt("offset");
-            if(clipboard&&(!hasWindowFocus()||(offset>0&&transfer==null))){
+            if((share||clipboard)&&(!hasWindowFocus()||(offset>0&&transfer==null))){
                 cancelSave(token);result(id,false,"CANCELLED");return;
             }
             if(token.isEmpty()||name.isEmpty()||name.equals(".")||name.equals("..")||
@@ -156,13 +169,13 @@ public final class MainActivity extends Activity {
             if(bytes.length>PART)throw new IOException();
             if(offset==0){
                 if(transfer!=null&&token.equals(transfer.token))throw new IOException();
-                transfer=new DocumentTransfer(token,name,clipboard);
+                transfer=new DocumentTransfer(token,name,clipboard,share);
             }
-            if(transfer==null||transfer.clipboard!=clipboard||!token.equals(transfer.token)||!name.equals(transfer.name)||
+            if(transfer==null||transfer.clipboard!=clipboard||transfer.share!=share||!token.equals(transfer.token)||!name.equals(transfer.name)||
                     offset!=transfer.size||offset+bytes.length>32*1024*1024)throw new IOException();
             transfer.append(bytes);
             if(!finish){result(id,true,true);return;}
-            if(clipboard){copyImage(id,transfer.handle);return;}
+            if(clipboard||share){publishDocument(id,transfer.handle);return;}
             exportCall=id;
             Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                     .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,name);
@@ -452,7 +465,7 @@ public final class MainActivity extends Activity {
                 ExecutorService pool=io;
                 // Keep local actions responsive even when all network workers are busy.
                 switch(action){
-                    case "copyImagePart":case "savePart":withPage(()->savePart(id,req));return;
+                    case "copyImagePart":case "shareFilePart":case "savePart":withPage(()->savePart(id,req));return;
                     case "cancelSave":withPage(()->{cancelSave(req.optString("token"));result(id,true,true);});return;
                     case "notifications":withPage(()->notifications(id,req));return;
                     case "noticeTarget":withPage(()->{
@@ -622,7 +635,7 @@ public final class MainActivity extends Activity {
         if(scanner!=null)finishScan(false,"CANCELLED");
         // A delayed copy must not overwrite another app's clipboard on return.
         // The document picker can put this activity in the background during a save.
-        if(transfer!=null&&transfer.clipboard)transfer=null;
+        if(transfer!=null&&(transfer.clipboard||transfer.share))transfer=null;
         messages.background();speech.cancel();OfflineSpeech.background();super.onStop();
     }
     @Override protected void onDestroy(){

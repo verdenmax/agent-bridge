@@ -283,37 +283,86 @@ const phoneAccess=(()=>{
     source.textContent=label;
     const done=rpc(op,params).then(
       result=>result?.relay_synced===false?"电脑已撤权，中继暂未同步。":"",
-      e=>pairInterrupted(e)?"未收到操作结果，请核对设备当前权限。":failure(e));
+      e=>pairInterrupted(e)?"未收到操作结果，请核对设备当前权限。":
+        op==="scope"&&params.file_mode==="custom"&&["BAD_GRANT","PROJECT_UNAVAILABLE","DENIED"].includes(e.message)?
+          "未保存。请检查设备授权是否有效，文件夹是否存在、可访问且不在受保护的位置。":failure(e));
     changing={label,done};
     const note=await done;
     changing=null;
     if(inDialog(source))await devices(note);
   }
   function editScope(r){
-    const files=check("fileGrant",r.workspace&&r.files),decide=check("scopeDecide",r.decide);
+    const files=check("fileGrant",r.files),decide=check("scopeDecide",r.decide);
     decide.disabled=!r.write;
-    const sandbox=check("scopeSandbox",r.sandbox);
+    const sandbox=check("scopeSandbox",r.sandbox),policy=r.file_policy||{};
+    const mode=el("select"),options=el("div",null,"fileGrantOptions"),folders=el("div"),warning=el("p");
+    const hidden=check("showHidden",policy.hidden),exports=check("fileExport",!policy.preview_only);
+    const roots=[...(policy.roots||[])];
+    mode.id="fileMode";
+    for(const [id,title] of [["project","仅任务目录"],["custom","自定义目录"],["machine","整台电脑"]])mode.add(new Option(title,id));
+    mode.value=policy.mode||"project";
+    const add=button("选择文件夹","border wide",()=>{
+      fileBrowser({choose:path=>{
+        if(!roots.includes(path))roots.push(path);
+        show();
+      },back:show});
+    });
+    const path=el("input",null,"rename");
+    path.placeholder="或输入电脑上的绝对路径";path.setAttribute("aria-label","授权目录路径");
+    const insert=button("添加","border",()=>{
+      if(!path.value.trim()||roots.length>=16)return;
+      if(!roots.includes(path.value))roots.push(path.value);
+      path.value="";changed();
+    });
+    path.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing){e.preventDefault();insert.click();}};
+    path.oninput=changed;
+    const pathRow=el("div",null,"row");pathRow.append(path,insert);
+    const locations=el("div");locations.append(folders,add,pathRow);
+    options.append(field("文件范围",mode),locations,warning,field("显示隐藏项",hidden),
+      field("允许保存和分享",exports),el("p","隐藏项仍会排除常见凭据。关闭保存和分享只隐藏 App 的导出入口，预览仍会传输文件内容。"));
+    function config(){
+      if(!files.checked)return {files:false};
+      return {files:true,file_mode:mode.value,file_roots:mode.value==="custom"?roots:[],
+        hidden_files:hidden.checked,preview_only:!exports.checked};
+    }
+    const before=json(config());
     const save=button("保存权限","primary wide",async()=>{
       if(!r.revision)throw Error("STALE_GRANT");
-      files.disabled=decide.disabled=sandbox.disabled=true;
-      await change("scope",{peer:r.peer,if_revision:r.revision,workspace:r.workspace,
-        files:files.checked,decide:decide.checked,sandbox:sandbox.checked},save);
+      const params={peer:r.peer,if_revision:r.revision,workspace:r.workspace,
+        ...config(),decide:decide.checked,sandbox:sandbox.checked};
+      for(const input of $("dialogBody").querySelectorAll("input,select,button"))input.disabled=true;
+      await change("scope",params,save);
     });
     function changed(){
       sandbox.disabled=!decide.checked;
       if(sandbox.disabled)sandbox.checked=false;
-      save.disabled=files.checked===!!r.files&&decide.checked===!!r.decide&&sandbox.checked===!!r.sandbox;
+      options.hidden=!files.checked;
+      locations.hidden=mode.value!=="custom";
+      warning.textContent=mode.value==="machine"?"允许这台手机从系统根目录或本地磁盘浏览文件，范围可能超出已授权的会话。":
+        mode.value==="custom"?"仅允许查看选定的目录及子目录，任务文件也受此范围限制。":"只允许在任务所属项目内浏览。";
+      warning.classList.toggle("fileWarning",mode.value==="machine");
+      folders.replaceChildren(...roots.map((root,index)=>{
+        const line=el("div",null,"row"),remove=button("移除","quiet",()=>{roots.splice(index,1);changed();});
+        line.append(el("span",root),remove);return line;
+      }));
+      path.disabled=roots.length>=16;
+      add.disabled=path.disabled||!!path.value.trim();
+      insert.disabled=path.disabled||!path.value.trim();
+      save.disabled=files.checked&&!locations.hidden&&(!roots.length||!!path.value.trim())||
+        before===json(config())&&decide.checked===!!r.decide&&sandbox.checked===!!r.sandbox;
     }
-    files.onchange=decide.onchange=sandbox.onchange=changed;
-    changed();
-    modal("设备权限",el("p","手机 · "+r.peer.slice(0,8)),
-      el("p",r.machine?"整台电脑":r.project||(!r.workspace?"仅此任务":"旧版工作区")),...(r.workspace?[field("允许浏览项目文件",files)]:[]),
-      el("p","修改项目或任务范围需要重新配对。"),
-      field("允许审批和回答问题",decide),el("p",r.write?"仅能处理授权范围内仍在等待的请求。":"只读设备无法审批。重新配对可授予写权限。"),
-      ...(r.machine&&r.write?[field("允许切换 Codex 沙箱",sandbox),
-        el("p","包括完全访问，允许不经审批联网、读写任意文件。可能影响电脑上的后续轮次。")]:[]),
-      ...(r.workspace||r.write?[save]:[]));
-    parentPage(devices);
+    for(const input of [files,decide,sandbox,mode,hidden,exports])input.onchange=changed;
+    function show(){
+      modal("设备权限",el("p","手机 · "+r.peer.slice(0,8)),
+        el("p","会话范围 · "+(r.machine?"整台电脑":r.project||(!r.workspace?"仅此任务":"旧版工作区"))),
+        field("允许浏览电脑文件",files),options,
+        el("p","修改项目或任务范围需要重新配对。"),
+        field("允许审批和回答问题",decide),el("p",r.write?"仅能处理授权范围内仍在等待的请求。":"只读设备无法审批。重新配对可授予写权限。"),
+        ...(r.machine&&r.write?[field("允许切换 Codex 沙箱",sandbox),
+          el("p","包括完全访问，允许不经审批联网、读写任意文件。可能影响电脑上的后续轮次。")]:[]),save);
+      parentPage(devices);changed();
+    }
+    show();
   }
   async function devices(note=""){
     const pending=changing;
@@ -333,6 +382,7 @@ const phoneAccess=(()=>{
       const lines=list.map(r=>{
         const row=el("div",null,"row");
         const info=el("div");info.append(el("b","手机 · "+r.peer.slice(0,8)),el("p",(r.session?"#"+short(r.session):r.machine?"整台电脑":r.project||"旧版工作区")+" · "+(r.interrupt?"读写及中断":r.write?"可读写":"只读")),el("p",r.persistent?"持续授权 · 直到撤销":new Date(r.expires*1000).toLocaleString()+" 到期"));
+        if(r.files)info.append(el("p","文件 · "+({machine:"整台电脑",custom:"自定义目录"}[r.file_policy?.mode]||"仅任务目录")));
         const revoke=button("撤销","border danger",()=>{
           const cancel=button("取消","quiet wide",devices);
           const confirm=button("确认撤销","border danger wide",async()=>{
