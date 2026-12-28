@@ -1569,8 +1569,10 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 .replyFile .excerptPdf>span{grid-area:2/2/3/3;align-self:start;margin-top:4px}
 .replyFile[data-preview=pdf] .fileSave{top:calc(50% - 24px)}
 .replyFile .fileOpen .excerptCode,.replyFile .fileOpen .excerptTable{background:var(--chip);overflow:hidden;border-radius:9px;color:var(--ink)}
+.excerptTable{container-type:inline-size}
 .excerptTable table{width:100%;table-layout:fixed;font-size:12px;line-height:1.4;border-collapse:collapse}
 .excerptTable :is(td,th){padding:6px 9px;overflow:hidden;text-overflow:ellipsis;text-align:left;white-space:nowrap}
+@container (max-width:285px){.excerptTable :is(td,th){padding-inline:4px}}
 .excerptTable td{border-top:1px solid var(--stroke)}
 .excerptTable th{color:var(--secondary);font-weight:500}
 .replyFile .fileOpen .excerptCode{padding:6px 0;font:12px/1.75 ui-monospace,Consolas,monospace}

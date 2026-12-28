@@ -460,7 +460,7 @@ function presentDialog(dialog){
       origin.scrollIntoView({block:"nearest",inline:"nearest"});
     };
   }else if(dialog.matches("#modal,#fileViewer")&&
-           (origin?.matches(".fileScroll .fileEntry")||action&&origin.closest("#agentMessages,.toolSheet"))){
+           (origin?.matches(".fileScroll .fileEntry")||action&&origin.closest("#attachments,#agentMessages,.toolSheet"))){
     // The covered list or reader may have shrunk while focus was in the dialog.
     // Let a retry, attachment or path insertion finish moving focus first.
     const directory=origin.closest(".fileScroll");

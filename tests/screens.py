@@ -3332,8 +3332,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # Keep the distinguishing part of similarly named attachments visible before sending.
         reports=["门店反馈-"+region+"-最终汇总.txt" for region in ("华东","西南")]
         await (await duplicate.value).set_files([
-            {"name":name,"mimeType":"text/plain","buffer":bytes([i])}
-            for i,name in enumerate(reports+["a.txt","a.txt"],65)])
+            {"name":name,"mimeType":"text/plain","buffer":data}
+            for name,data in zip(reports+["a.txt","a.txt"],(b"east",b"west",b"a",b"b"))])
         await expect(drafts.locator(".chip b")).to_have_text(reports+["a.txt","a.txt"])
         assert await drafts.locator(".chip b,.chip b bdi").evaluate_all(
             "nodes=>nodes.every(n=>n.clientWidth>0&&n.scrollWidth<=n.clientWidth&&n.scrollHeight<=n.clientHeight)")
@@ -3345,6 +3345,14 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(last).to_be_focused()
             await app.set_viewport_size({"width":360,"height":570})
             await expect(last).to_be_in_viewport(ratio=.95)
+            await last.press("Shift+Tab")
+            opener=drafts.get_by_label("预览 a.txt（本机 2）")
+            await opener.press("Enter")
+            await expect(app.locator("#fileBody pre")).to_have_text("b")
+            await app.set_viewport_size({"width":700,"height":320})
+            await app.keyboard.press("Escape")
+            await expect(opener).to_be_focused()
+            await expect(opener).to_be_in_viewport(ratio=.95)
         finally:
             await app.set_viewport_size(previous_size)
         for name in reports:
