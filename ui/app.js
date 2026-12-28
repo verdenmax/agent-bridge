@@ -348,7 +348,10 @@ function dismiss(){
 }
 $("fileClose").onclick=messageFiles.close;
 $("fileParent").onclick=messageFiles.back;
-$("fileViewer").oncancel=e=>{e.preventDefault();messageFiles.back();};
+$("fileViewer").oncancel=e=>{
+  if(!e.cancelable)return messageFiles.close();
+  e.preventDefault();messageFiles.back();
+};
 // Chromium can mark consecutive native cancel events non-cancelable.
 // Let nested editors handle Escape before navigating up one level.
 function navigateEscape(e,goBack){

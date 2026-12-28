@@ -103,7 +103,19 @@ async def preview_contract(pc,app,device,capture):
             await popup.get_by_label("返回压缩包").click()
             await focused_row(16)
             await page.set_viewport_size(viewport)
+        # A delayed local header cannot reopen a member after the reader went up.
+        await rows.nth(9).evaluate("""row=>{
+          const read=Blob.prototype.arrayBuffer;
+          try{
+            Blob.prototype.arrayBuffer=function(){
+              return new Promise(resolve=>{window.resumeEntry=()=>resolve(read.call(this));});
+            };
+            row.click();
+          }finally{Blob.prototype.arrayBuffer=read;}
+        }""")
         await popup.get_by_label("上一级目录").click()
+        await page.evaluate("window.resumeEntry();delete window.resumeEntry")
+        await expect(popup.locator(".archiveBar b")).to_have_text("文档")
         await popup.get_by_text("说明.md",exact=True).click()
         await expect(popup.locator("article h1")).to_have_text("本地说明")
         await popup.get_by_label("返回压缩包").click()
@@ -217,6 +229,19 @@ async def preview_contract(pc,app,device,capture):
         await popup.get_by_text("源码",exact=True).click()
         await copy("复制原文")
         assert await copied()==md
+        await close.click()
+        # Switching to source preserves the scroll offsets inside Markdown too.
+        table="|栏目"*18+"|\n"+"|---"*18+"|\n"+"|数据"*18+"|"
+        await show("代码.md",("```\n"+("x"*240+"\n")*96+"```\n\n"+table).encode())
+        code=popup.locator(".fileMarkdown pre")
+        grid=popup.locator(".fileMarkdown .markdownTable")
+        await code.evaluate("e=>e.scrollTo(120,180)")
+        await grid.evaluate("e=>e.scrollTo(90,0)")
+        await popup.get_by_text("源码",exact=True).click()
+        await popup.get_by_text("预览",exact=True).click()
+        await expect(code).to_have_js_property("scrollTop",180)
+        await expect(code).to_have_js_property("scrollLeft",120)
+        await expect(grid).to_have_js_property("scrollLeft",90)
         await close.click()
         csv='标题,内容\n"含,逗号","双""引号"\n记录,"第一行\n第二行"\n""'
         await show("数据.csv",csv.encode())

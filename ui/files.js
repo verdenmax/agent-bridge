@@ -13,7 +13,7 @@ const messageFiles=(()=>{
     pendingExport=null;
     if(token)native({action:"cancelSave",token}).catch(()=>{});
   }
-  let archiveBack;
+  let archiveBack,covered=[];
   function back(){
     if(!archiveBack?.())close();
   }
@@ -25,6 +25,8 @@ const messageFiles=(()=>{
     lineObserver?.disconnect();lineObserver=null;
     titleObserver?.disconnect();titleObserver=null;
     const dialog=$("fileViewer");
+    for(const lower of covered)lower.inert=false;
+    covered=[];
     if(dialog.open)dialog.close();
     $("fileBody").replaceChildren();
     $("fileTitle").textContent="";
@@ -543,6 +545,9 @@ const messageFiles=(()=>{
     const status=el("p","正在读取…","fileInfo"),actions=el("div",null,"fileActions");
     status.setAttribute("role","status");
     $("fileTitle").textContent=f.name;body.append(status);presentDialog(viewer);
+    // WebKit's keyboard navigation can still reach a dialog beneath a modal.
+    covered=[...document.querySelectorAll("dialog[open]:not([inert]):not(#fileViewer)")];
+    for(const lower of covered)lower.inert=true;
     render().catch(e=>{
       if(!live())return;
       status.textContent=e.message==="DENIED"?
@@ -553,7 +558,8 @@ const messageFiles=(()=>{
     async function render(){
       const blob=await read(f,live,(n,total)=>{status.textContent="正在读取 "+size(n)+" / "+size(total);});
       if(!live())return;
-      const {mime,text}=await inspect(blob);
+      // Returning from a member reuses the immutable ZIP with its parsed index.
+      const {mime,text}=folder?{mime:"application/zip"}:await inspect(blob);
       if(!live())return;
       // A ZIP member never acquires a project path or triggers another host read.
       // Preserve the root snapshot and its scope across navigation.
@@ -576,8 +582,10 @@ const messageFiles=(()=>{
       if(parent)detail.push("来自 "+parent.label);
       if(f.previewOnly)detail.push("仅在本机预览，未添加到消息");
       const describe=()=>{
-        const full=path!==f.name||title.scrollWidth>title.clientWidth;
-        status.textContent=(full?[...detail,path]:detail).join(" · ");
+        const full=!parent&&(path!==f.name||title.scrollWidth>title.clientWidth);
+        const summary=(full?[...detail,path]:detail).join(" · ");
+        if(status.textContent!==summary)status.textContent=summary;
+        status.tabIndex=status.scrollHeight>status.clientHeight?0:-1;
       };
       const view=el("div",null,"documentView"),result=el("div",null,"problem");
       body.append(view);
@@ -588,10 +596,9 @@ const messageFiles=(()=>{
           return save(image,"preview.png",live,()=>{},"copyImagePart",signal);
         }});
       describe();
-      if(path===f.name){
-        titleObserver=new ResizeObserver(describe);
-        titleObserver.observe(title);
-      }
+      titleObserver=new ResizeObserver(describe);
+      titleObserver.observe(status);
+      if(path===f.name&&!parent)titleObserver.observe(title);
       result.setAttribute("role","alert");
       function report(message){
         lineObserver?.disconnect();
@@ -697,7 +704,7 @@ function fileBrowser({session,project,back,choose}={}){
     pane.replaceChildren();
     $("dialogError").textContent="";
   }
-  async function locations(){
+  async function locations(previous){
     start();parentPage(back);
     const box=el("div",null,"results");
     box.append(el("p","正在读取位置…"));pane.append(box);
@@ -705,15 +712,18 @@ function fileBrowser({session,project,back,choose}={}){
       const {roots}=await rpc("file_roots");
       if(!valid()||!box.isConnected)return;
       box.replaceChildren();
-      let last;
+      let last,selected;
       for(const location of roots){
         const section=location.volume?"存储位置":catalog.file_policy.mode==="custom"?"授权目录":"常用位置";
         if(last!==section)box.append(el("h3",section,"locationLabel"));
         last=section;
-        box.append(row(location.name,location.path===location.name?"":location.path,true,()=>directory({location})));
+        const entry=row(location.name,location.path===location.name?"":location.path,true,()=>directory({location}));
+        if(location.id===previous?.id)selected=entry;
+        box.append(entry);
       }
+      if(document.activeElement===document.body)selected?.focus();
       if(!roots.length)box.append(el("p","没有可用的文件夹，请检查电脑上的授权目录。"));
-    }catch(e){if(box.isConnected)error(box,e,locations);}
+    }catch(e){if(box.isConnected)error(box,e,()=>locations(previous));}
   }
   function directory(state){
     if(!valid())return;
@@ -724,7 +734,7 @@ function fileBrowser({session,project,back,choose}={}){
     const list=el("div",null,"results"),foot=el("div",null,"fileStatus");
     const scroll=el("div",null,"fileScroll"),search=el("input"),sort=el("select");
     const live=()=>valid()&&top.isConnected;
-    parentPage(parent?()=>directory(parent):location?locations:back);
+    parentPage(parent?()=>directory(parent):location?()=>locations(location):back);
     trail.setAttribute("aria-label","当前位置");
     const lineage=[];
     for(let p=state;p;p=p.parent)lineage.unshift(p);
@@ -783,6 +793,7 @@ function fileBrowser({session,project,back,choose}={}){
         else if(!list.childElementCount)foot.append(el("p",search.value?"没有匹配的项目":choose?"没有可进入的子文件夹":"此目录没有可显示的文件"));
         if(restore){
           scroll.scrollTop=state.top||0;
+          if(pane.contains(document.activeElement))return;
           focus?.focus({preventScroll:true});
           focus?.scrollIntoView({block:"nearest"});
         }

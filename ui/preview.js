@@ -540,7 +540,15 @@ const filePreview=(()=>{
           }
           const previous=view.firstElementChild,next=preview?formatted:raw;
           if(previous===next)return;
-          if(previous)positions.set(previous,{top:previous.scrollTop,left:previous.scrollLeft});
+          if(previous){
+            const remember=node=>{
+              const {scrollTop:top,scrollLeft:left}=node;
+              if(top||left)positions.set(node,{top,left});
+              else positions.delete(node);
+            };
+            remember(previous);
+            if(md&&previous===formatted)previous.querySelectorAll("pre,.markdownTable").forEach(remember);
+          }
           rendered=preview;
           view.replaceChildren(next);
           toggle.textContent=preview?"源码":"预览";
@@ -557,7 +565,7 @@ const filePreview=(()=>{
               hint.setAttribute("role","status");view.append(hint);
             }
           }else copy("复制原文",()=>text);
-          if(positions.has(next))next.scrollTo(positions.get(next));
+          for(const [node,position] of positions)if(node.isConnected)node.scrollTo(position);
         }
         switchMode(false);
         if(!line)switchMode(true);
