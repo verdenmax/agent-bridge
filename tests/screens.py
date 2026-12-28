@@ -2189,8 +2189,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(allow).to_be_disabled()
         finally:
             release_reply.set()
-        await pc.locator("#decisions").get_by_text("查询状态").click()
+        query=pc.locator("#decisions").get_by_text("查询状态",exact=True)
+        await query.press("Enter")
         await expect(pc.locator("#decisions")).to_contain_text("未查到该命令")
+        await expect(query).to_be_focused()
         await expect(allow).to_be_disabled()
         assert decisions==[("resolve",decisions[0][1]),("status",decisions[0][1])]
         await pc.unroute("**/rpc",offline_approval)

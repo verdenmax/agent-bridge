@@ -912,26 +912,30 @@ function recoverCreation(r,out){
     }));
 }
 function showReceipt(out,r,onSettled){
+  const inCard=out.classList.contains("replyStatus"),refocus=inCard&&out.contains(document.activeElement);
   out.classList.toggle("receiptIssue",!!r?.message&&(r.failed||r.check));
   // Interrupt has no outgoing bubble. Name the request even after changing turns.
   const prefix=out===$("receipt")&&r?.op==="interrupt"?r.label+" · ":"";
   out.replaceChildren(r?.message?prefix+r.message:"");
   if(r?.creation&&r.failed&&!onSettled)recoverCreation(r,out);
   if(!r?.check)return;
-  const query=button("查询状态","quiet",follow);
+  const query=button("查询状态","quiet",follow,{keepFocus:inCard});
   out.append(query);
-  if(r.checking)follow();
+  // A newly opened view joins the read. The original control stays
+  // focused through a keyboard check unless the user has moved on.
+  if(r.checking){query.disabled=true;follow();}
+  else if(refocus)query.focus();
   async function follow(){
     const generation=cycle;
     if(r.check&&!r.checking)r.checking=checkReceipt(r,onSettled);
     if(r.checking){
-      query.disabled=true;query.textContent="正在查询…";
+      query.textContent="正在查询…";
       await r.checking;
     }
     if(generation!==cycle||!query.isConnected)return;
     query.disabled=false;query.textContent="查询状态";
     if(!r.check&&r.control)onSettled?.(r);
-    if(out!==$("receipt")&&out.isConnected&&!out.classList.contains("replyStatus"))showReceipt(out,r,onSettled);
+    if(out!==$("receipt")&&out.isConnected&&!inCard)showReceipt(out,r,onSettled);
   }
 }
 // A receipt can be open in multiple views. Apply the result once; views
