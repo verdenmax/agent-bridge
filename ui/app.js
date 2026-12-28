@@ -1288,6 +1288,7 @@ async function models(session,id){
 }
 async function watch(session,active,initialText=""){
   let since,backoff=900,permission=decisionRevision;
+  const initialWrite=writeRevision;
   function releaseDraft(){
     if(!firstDraft||!active())return;
     if(!$("text").value)$("text").value=firstDraft;
@@ -1317,8 +1318,8 @@ async function watch(session,active,initialText=""){
       backoff=900;
       if(data.snapshot||watchError){watchError="";recovered("watch");controls();}
       if(mobile&&data.snapshot)tour.ready();
-      if(first&&!document.hidden&&data.snapshot&&!snapshot.active_turn&&has("send")&&!$("send").disabled&&
-        $("text").value===first&&!selected.length)submit("send");
+      if(first&&initialWrite===writeRevision&&!document.hidden&&data.snapshot&&!snapshot.active_turn&&
+        has("send")&&!$("send").disabled&&$("text").value===first&&!selected.length)submit("send");
       await delay(data.snapshot?280:100);
     }catch(e){
       if(!active())return;
@@ -1850,7 +1851,7 @@ async function submit(op,reply){
   if(!reply&&op==="send"&&!turn&&modelNeedsReview())return;
   if(source.state==="history"&&resumeIssue(source,snapshot))return;
   const files=!reply&&op!=="interrupt"?selected.slice():[];
-  const guard=version;
+  const guard=version,write=writeRevision;
   const r={id:nonce(),op,generation:cycle,message:"正在提交…",session,thread:threadKey(source),
     label:op==="interrupt"?"停止请求":text||"附件消息"};
   const args={id:r.id,session};
@@ -1895,6 +1896,7 @@ async function submit(op,reply){
   function checkDraft(){
     if(version!==guard)throw Error("会话已切换");
     if(!sessionReady())throw Error(online?"会话正在同步":"OFFLINE");
+    if(write!==writeRevision)throw Error("上次提交时发送权限已变更");
     if(op!=="send"&&(snapshot.active_turn!==turn||!has(op)))throw Error("STALE_TURN");
     if(source.state==="history"&&!linked){
       const issue=resumeIssue(current,snapshot);
@@ -2459,7 +2461,7 @@ function restartObservations(){
 
 // Workspace actions are discovered on the host. Never infer grants from a saved device.
 let catalogRequest,catalogAt=0,defaultsRevision=0,defaultsWrite;
-let scopeRead=0,appliedScope=0,decisionRevision=0;
+let scopeRead=0,appliedScope=0,decisionRevision=0,writeRevision=0;
 async function saveDefaults(spec){
   if(defaultsWrite?.generation===cycle)throw Error("BUSY");
   const generation=cycle,promise=rpc("configure",spec);
@@ -2536,7 +2538,8 @@ function applyScope(data,full=false,request=++scopeRead){
   if(!previous||fileScopeKey(previous)!==fileScopeKey(data))messageFiles.syncReferences();
   const lostSandbox=previous?.sandbox&&!data.sandbox;
   const lostWrite=previous?.write&&!data.write;
-  if(lostWrite){fileCheck=null;clearPicker();clearModelChoice();}
+  // A later grant cannot revive an earlier first send, resume or upload.
+  if(lostWrite){++writeRevision;fileCheck=null;clearPicker();clearModelChoice();}
   // Losing access to project paths must not detach lazy thumbnails from
   // an otherwise readable conversation. select() resets them on replacement.
   if(lostFiles||staleRoots)messageFiles.closeProject();

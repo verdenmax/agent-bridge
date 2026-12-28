@@ -456,6 +456,28 @@ async def check_composer(page):
              attempts.has(moved.session)||!$("send").disabled||$("text").value!=="old project only")
             throw Error("moved project inherited a draft from a status lookup");
         }finally{roster=priorList;}
+        if(mobile){
+          // Same project and identical grants at completion. Observe the
+          // temporary read-only interval before each pending read returns.
+          const revoke=()=>{
+            const granted=catalog;
+            applyScope({...granted,write:false});applyScope(granted,true);
+          };
+          selected=[];renderFiles();calls.length=0;
+          response={...moved,project:current.project};
+          const resumed=submit("send");
+          revoke();await resumed;
+          if(calls.length!==1||calls[0].op!=="create"||$("text").value!=="old project only"||
+             !$("receipt").textContent.includes("发送权限"))throw Error("revived an earlier resume");
+          attempts.delete(moved.session);
+          current=response;response={snapshot:{events:[]}};calls.length=0;
+          write("");firstDraft="new task";
+          const reading=watch(current.session,()=>!!firstDraft,firstDraft);
+          revoke();await reading;
+          const taskCalls=calls.filter(call=>call.session===current.session);
+          if(taskCalls.length!==1||taskCalls[0].op!=="watch"||$("text").value!=="new task")
+            throw Error("revived an earlier first send");
+        }
       }finally{
         unconfirmed.delete(attempts.get("card"));attempts.delete("card");
         [current,snapshot,$("text").value,catalog,rpc,refresh,selected,online]=saved;
