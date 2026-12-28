@@ -172,12 +172,18 @@ async def check_composer(page):
         response={state:"submitted"};
         tapAction();await Promise.resolve();tapAction();await Promise.resolve();
         if(calls.length!==1||calls[0].op!=="steer"||$("stop").disabled)throw Error("append interrupted");
+        response={state:"unknown"};
         $("stop").click();await Promise.resolve();
         if(calls[1]?.op!=="interrupt"||calls[1].turn!=="turn")throw Error("explicit stop blocked");
+        snapshot.active_turn="later";controls();
         response={state:"rejected",detail:"STALE_TURN"};
+        $("receipt").querySelector("button").click();await Promise.resolve();
+        if(calls[2]?.op!=="status"||calls[2].id!==calls[1].id||
+           !$("receipt").textContent.includes("停止请求")||!$("receipt").textContent.includes("原轮次"))
+          throw Error("stale stop reported on a new turn");
         write("revised");tapAction();await Promise.resolve();tapAction();await Promise.resolve();
         $("text").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",repeat:true}));
-        if(calls.length!==3||calls[2].text!=="revised"||$("text").value!=="revised")
+        if(calls.length!==4||calls[3].text!=="revised"||$("text").value!=="revised")
           throw Error("repeated or lost rejected message");
         calls.length=0;
         const event={kind:"text",role:"assistant",text:"Choose",followup:{id:"test-live",questions:[

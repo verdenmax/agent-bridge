@@ -892,7 +892,9 @@ function recoverCreation(r,out){
 }
 function showReceipt(out,r,onSettled){
   out.classList.toggle("receiptIssue",!!r?.message&&(r.failed||r.check));
-  out.replaceChildren(r?.message||"");
+  // Interrupt has no outgoing bubble. Name the request even after changing turns.
+  const prefix=out===$("receipt")&&r?.op==="interrupt"?r.label+" · ":"";
+  out.replaceChildren(r?.message?prefix+r.message:"");
   if(r?.creation&&r.failed&&!onSettled)recoverCreation(r,out);
   if(!r?.check)return;
   const query=button("查询状态","quiet",follow);
@@ -1015,6 +1017,12 @@ function record(r,res,queried=false){
   r.message=({accepted:"引擎已接收",submitted:"已提交，等待引擎更新",recorded:"已写入历史",dispatching:"正在派发",rejected:errors[res.detail]||"引擎拒绝了操作"})[res.state]||"请核对原终端";
   if(r.failed&&r.outgoing&&r.rejection==="BUSY")r.message=busySend;
   if(r.failed&&r.resume)r.message=resumeFailure(r.rejection);
+  if(r.failed&&r.rejection==="STALE_TURN"){
+    // A status query for an earlier turn may arrive while another is running.
+    if(r.op==="steer")r.message="原轮次状态已变，未追加消息。请核对最新回复。";
+    if(r.op==="redirect")r.message="原轮次状态已变，新指令未发送。";
+    if(r.op==="interrupt")r.message="原轮次状态已变，操作未执行。";
+  }
   if(res.state==="unknown"){
     const why=Object.hasOwn(uncertainReason,res.detail)?uncertainReason[res.detail]:uncertainReason.VERIFY_STATUS;
     r.message=(queried?"尚无新回执。":"")+why+"。操作可能已执行，请先核对，避免重复提交。";
@@ -1563,8 +1571,8 @@ async function submit(op,reply){
   if(source.state==="history"&&resumeIssue(source,snapshot))return;
   const files=!reply&&op!=="interrupt"?selected.slice():[];
   const guard=version;
-  const r={id:nonce(),generation:cycle,message:"正在提交…",session,thread:threadKey(source),
-    label:op==="interrupt"?"停止当前轮次":text||"附件消息"};
+  const r={id:nonce(),op,generation:cycle,message:"正在提交…",session,thread:threadKey(source),
+    label:op==="interrupt"?"停止请求":text||"附件消息"};
   const args={id:r.id,session};
   if(reply)r.followup=reply.key;
   if(op!=="send")args.turn=turn;
@@ -1688,9 +1696,6 @@ async function submit(op,reply){
     const res=await rpc(op,args);
     if(r.generation!==cycle)return;
     record(r,res);
-    if(op==="steer"&&res.state==="rejected"&&res.detail==="STALE_TURN"){
-      r.message="原轮次已结束，未追加消息。草稿已保留，请核对最新回复后再发送。";
-    }
     if(res.state==="rejected"&&res.detail==="WRITER_BUSY"&&guard===version){markOccupied(r);return;}
     if(linked&&res.state==="rejected")r.message+=" · 草稿已保留";
     if(linked&&r.accepted){
