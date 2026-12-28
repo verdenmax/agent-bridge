@@ -285,10 +285,12 @@ if(mobile){
     contact=false;
     const control=e.target.closest("button");
     if(!tap||!control){last=null;return;}
-    if(last&&last.page!==sheetPage&&control.closest("#modal,#fileViewer")&&repeatTap(last,e)){
+    const exposed=last?.guided&&!tour.active()||
+      last&&last.page!==sheetPage&&control.closest("#modal,#fileViewer");
+    if(exposed&&repeatTap(last,e)){
       e.preventDefault();e.stopImmediatePropagation();return;
     }
-    last={page:sheetPage,x:e.clientX,y:e.clientY,time:e.timeStamp};
+    last={page:sheetPage,guided:tour.active(),x:e.clientX,y:e.clientY,time:e.timeStamp};
   },true);
 }
 let modalBack,editorAllowed,draftDialog=false,dialogSession=null,drawerVisit;
@@ -477,7 +479,7 @@ const taskReplies=(()=>{
     frame=requestAnimationFrame(()=>{
       frame=0;
       if(!current||!snapshot||snapshot.readFailed||document.hidden||!document.hasFocus()||
-        $("shell").hidden||document.querySelector("dialog[open]")||!nearEnd())return;
+        $("shell").hidden||tour.active()||document.querySelector("dialog[open]")||!nearEnd())return;
       if(!snapshot.events.some(e=>e.role==="assistant"&&!e.streaming))return;
       const key=threadKey(current),entry=entries.get(key),ref=snapshot.reply_ref;
       // An old view can still be on screen when the list gets ahead of watch.
@@ -2035,7 +2037,7 @@ window.bridgeNotice=async()=>{
     if(id!==cycle||intent!==noticeIntent||!session||version>latestChoice)return;
     if(editorAllowed&&$("modal").open)return;
     // Only a list requested after the tap can confirm this task is pending.
-    tour.stop();noticeSession=session;refreshing=false;refresh();
+    tour.interrupt();noticeSession=session;refreshing=false;refresh();
   }catch{/* Older shells do not have a notice inbox. */}
 };
 function enter(){

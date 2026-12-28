@@ -60,10 +60,22 @@ const tour=(()=>{
     offer=null;
     if(!run)return false;
     run.dispose();run=null;
+    taskReplies.visible();
+    return true;
+  }
+  // Only the panel visited by the current lesson may be covering a new
+  // decision. Skip/Back still leave that panel open for independent browsing.
+  function interrupt(){
+    if(!run)return false;
+    const host=pages[run.page]?.();
+    stop();
+    if(host===$("modal"))dismiss();
+    else if(host===$("choicePanel"))pickers.close();
+    else if(host===$("agents"))closeAgents();
     return true;
   }
   function paired(){offer={cycle};}
-  // A decision may have arrived before the first coach starts observing.
+  // A decision may already be visible when the guide becomes eligible.
   function hasDecision(){
     const panel=$("decisions");
     return !panel.hidden&&!!panel.querySelector("[data-request]");
@@ -105,6 +117,14 @@ const tour=(()=>{
       session.queue.shift();show(session);
     }
     const [page,id,title,text,action,custom]=step;
+    session.page=page;
+    // The first watch invalidates the actions captured by the loading menu.
+    // Rebuild once, using the ordinary capability checks on this same task.
+    if(page==="actions"&&session.loadingMenu&&sessionReady()&&pages.chat()&&
+       !document.hidden&&!hasDecision()&&shown($("commands"))){
+      session.loadingMenu=false;
+      commandMenu();
+    }
     const host=pages[page]();
     if(!host)return void stop();
     const anchor=$(id);
@@ -124,6 +144,10 @@ const tour=(()=>{
     session.dispose=coach(host,anchor,{
       topic:topic.id,title,text:typeof text==="function"?text():text,action,custom,
       progress:(session.completed+1)+" / "+total,
+      opening:()=>{
+        session.page=(topic.steps[index+1]||session.queue[1]?.steps[0])?.[0];
+        session.loadingMenu=session.page==="actions"&&!sessionReady();
+      },
       valid:()=>session===run&&session.cycle===cycle&&session.task===current?.session&&pages[page]()===host&&(!topic.when||topic.when()),
       advance,skipTopic,refresh:()=>show(session,index)
     });
@@ -152,7 +176,7 @@ const tour=(()=>{
       frame=0;
       if(!anchor.isConnected&&$(anchor.id))return step.refresh();
       if(!alive()){
-        if(!step.valid())return void stop();
+        if(!step.valid())return step.refresh();
         return step.skipTopic();
       }
       position(layer,anchor);
@@ -160,6 +184,7 @@ const tour=(()=>{
     function schedule(){if(!changing&&!disposed&&!frame)frame=requestAnimationFrame(layout);}
     function forward(){
       changing=true;
+      step.opening();
       cancelAnimationFrame(frame);
       frame=requestAnimationFrame(step.advance);
     }
@@ -205,10 +230,6 @@ const tour=(()=>{
       else anchor.click();
     };
     const resize=new ResizeObserver(schedule),changes=new MutationObserver(schedule);
-    // A new question or approval takes priority over education.
-    const decisions=$("decisions");
-    const urgent=new MutationObserver(()=>{if(hasDecision())stop();});
-    urgent.observe(decisions,{childList:true});
     // A bottom sheet moves its header when asynchronous content arrives
     // without changing the size of the back button itself.
     for(const node of [host,anchor,card])resize.observe(node);
@@ -228,7 +249,7 @@ const tour=(()=>{
     return ()=>{
       disposed=true;
       for(const [node,name,fn] of listeners)node?.removeEventListener(name,fn,true);
-      urgent.disconnect();resize.disconnect();changes.disconnect();cancelAnimationFrame(frame);layer.remove();
+      resize.disconnect();changes.disconnect();cancelAnimationFrame(frame);layer.remove();
     };
   }
   function position(layer,anchor){
@@ -260,5 +281,5 @@ const tour=(()=>{
     card.dataset.side=beside?(before?"left":"right"):above?"top":"bottom";
     card.style.setProperty("--tip",clamp(20,beside?cy-top:cx-left,(beside?h:w)-20)+"px");
   }
-  return {paired,ready,replay,stop};
+  return {paired,ready,replay,stop,interrupt,active:()=>!!run};
 })();

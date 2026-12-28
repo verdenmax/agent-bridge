@@ -1190,6 +1190,10 @@ function decisions(items,followup,waiting,replies){
   const panel=$("decisions"),key=json([current?.session,items.map(q=>q.request),followup?.id,notice,subscribe]);
   if(key===decisionKey)return syncApprovalTools(panel,items);
   const existing=new Map(Array.from(panel.children,node=>[node.dataset.request,node]));
+  // A real question or approval must be reachable even inside a lesson.
+  // Do not let the next tap meant for the guide accept a newly exposed action.
+  const interrupted=mobile&&(items.some(q=>!existing.has(q.request))||
+    followup&&!existing.has(json([current.session,followup.id])))&&tour.interrupt();
   const rows=[];
   decisionKey=key;panel.hidden=!items.length&&!followup&&!notice;
   if(notice){
@@ -1269,6 +1273,7 @@ function decisions(items,followup,waiting,replies){
     for(const action of ["cancel","deny","answer","approve"]){
       if(!available.includes(action))continue;
       const b=el("button",labels[action],action==="answer"||action==="approve"?"primary":"border danger");
+      if(interrupted)guardRepeat(b);
       // An edited, explicitly rejected answer may retry immediately. The
       // exception belongs only to this card and this submission, never Skip.
       const repeatedTap=e=>repeatDecision(e)&&!(action==="answer"&&correctedTap===lastDecisionTap);

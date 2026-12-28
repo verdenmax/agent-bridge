@@ -1535,6 +1535,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         scan_exits.append({"ok":True,"data":{"manual":True}})
         resetting,release_reset=asyncio.Event(),asyncio.Event()
         hold_approval,release_approval=asyncio.Event(),asyncio.Event()
+        first_watch=asyncio.Event()
         next_watch,resume_watch=asyncio.Event(),asyncio.Event()
         hold_catalog,hold_scope,release_catalog=asyncio.Event(),asyncio.Event(),asyncio.Event()
         hold_recheck=asyncio.Event()
@@ -1587,6 +1588,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             if op=="send":phone_sends.append(v["body"]["id"])
             if op=="upload":phone_uploads.append(v["body"]["name"])
             if op in ("pair_claim","pair_withdraw"): pairing_steps.append(op)
+            if op=="watch":await first_watch.wait()
             if op=="watch" and release_approval.is_set() and not next_watch.is_set():
                 next_watch.set()
                 await resume_watch.wait()
@@ -1741,7 +1743,17 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.get_by_text("完成",exact=True).click()
         await pc.unroute("**/rpc",pair_loss)
         assert confirms==[True]
+        # The first menu may open from list metadata before watch reports
+        # the actual capabilities. The guide must survive its replacement.
+        try:
+            await app.locator('#tour[data-topic="task"]').wait_for()
+            await app.locator("#commands").click()
+            await app.locator("#choicePanel #tour").wait_for()
+        finally:
+            first_watch.set()
         await app.get_by_text("used a",exact=True).wait_for()
+        await expect(app.locator("#choicePanel #tour")).to_be_visible()
+        await app.locator("#tour .primary").click()
         await device_ui.tour(capture,store)
         assert (claims,approved)==(3,2)
         assert '"token"' not in json.dumps(store["target"])
@@ -2403,9 +2415,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             assert not await app.locator("#decisions .primary").count()
             await change_scope(True)
             await app.evaluate("queryScope()")
+            await app.locator("#switcher").click()
+            await app.locator("#disconnect").click()
+            await app.locator("#replayTour").click()
+            await app.locator("#commands").click()
+            await app.locator("#choicePanel #tour").wait_for()
         finally:
             resume_watch.set()
         await app.get_by_text("Read project",exact=True).wait_for()
+        await expect(app.locator("#tour,dialog[open]")).to_have_count(0)
+        await app.locator("#decisions .primary").first.click(trial=True)
         # A notification requires a fresh list, even on the selected task.
         # Keep its pending form in place when an earlier list finishes late.
         await app.wait_for_function("()=>!refreshing")
@@ -2859,8 +2878,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # A live snapshot behind the drawer doesn't count as a read either.
         await b.call("send",key,"抽屉后面的回复","--id","covered-reply")
         await expect(dot).to_be_visible(timeout=8000)
-        await source.click()
+        await app.locator("#disconnect").click()
+        await app.locator("#replayTour").click()
+        await app.locator("#tour").wait_for()
         await expect(app.locator("#messages")).to_contain_text("抽屉后面的回复")
+        assert await app.evaluate("()=>taskReplies.unread(threadKey(current))")
+        await app.locator("#tour .quiet").click()
+        await app.wait_for_function("()=>!taskReplies.unread(threadKey(current))")
         await expect(unread).to_be_visible()
         await app.locator("#switcher").click()
         await expect(source).to_be_visible()

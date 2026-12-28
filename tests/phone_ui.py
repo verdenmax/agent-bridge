@@ -267,7 +267,7 @@ class Device:
         """Operate the real paired phone, including the menus behind the tips."""
         page=self.page
         guide=page.locator("#tour")
-        await expect(guide).to_have_attribute("data-topic","task")
+        await expect(guide).to_have_attribute("data-topic","files")
         await touch_targets(page,"#tour button")
         await capture(page,"phone-tour")
         await guide.get_by_text("跳过",exact=True).click()
