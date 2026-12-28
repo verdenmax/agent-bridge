@@ -3506,10 +3506,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         assert len(phone_sends)==before_upload+1
         await expect(app.locator("#receipt")).not_to_contain_text("项目文件权限")
         # A cached response must track new grants without disabling its embedded attachments.
+        project_card=app.get_by_label("预览 test.png")
+        await project_card.press("Enter")
+        await expect(app.locator(".fileCanvas img")).to_be_visible()
         await change_scope(True,files=False)
         await app.evaluate("readScope()")
+        await expect(app.locator("#fileViewer")).to_be_hidden()
         await expect(app.locator("#messages .fileLink")).to_be_disabled()
-        await expect(app.get_by_label("预览 test.png")).to_be_disabled()
+        await expect(project_card).to_be_disabled()
+        await expect(project_card).to_have_attribute("aria-description","未获文件权限")
+        await expect(app.locator(".fileCard").filter(has=project_card)).to_be_focused()
         await expect(app.locator("#messages .replyFile .fileExcerpt")).to_have_count(0)
         photo_button=app.get_by_label("预览 图.png")
         await expect(photo_button).to_be_enabled()

@@ -966,7 +966,7 @@ function drawerReadingRef(node){
 // reappear in the previous page in the same update.
 function readingAnchor(rows,viewport=$("scroll"),tasks=false,reference=readingRef){
   const bounds=viewport.getBoundingClientRect();
-  const center=tasks||viewport===$("scroll")?bounds.top+bounds.height/2:bounds.top;
+  const center=tasks||viewport===$("scroll")||viewport===$("agentMessages")?bounds.top+bounds.height/2:bounds.top;
   let restore;
   for(const node of rows){
     if(!viewport.contains(node)||node.closest(".steps:not([open]) .activityLog"))continue;

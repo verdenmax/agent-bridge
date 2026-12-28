@@ -36,10 +36,43 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
       return {kind:"image",node,detail:img.naturalWidth+" × "+img.naturalHeight};
     }finally{URL.revokeObjectURL(url);}
   }
+  // Don't move a target under a finger. Bytes can finish loading, but
+  // commit this reader's layout changes together after native activation.
+  let press;
+  function release(){
+    const changes=press?.changes;
+    press=null;
+    if(changes?.length)batch(()=>{for(const apply of changes)apply();});
+  }
+  document.addEventListener("pointerdown",e=>{
+    if(!e.isPrimary)return;
+    const view=e.target.closest?.("#scroll,#agentMessages");
+    if(view!==press?.view)release();
+    if(view)press={view,id:e.pointerId,changes:press?.changes||[]};
+  },true);
+  document.addEventListener("pointerup",e=>{
+    const held=press;
+    if(held&&held.id===e.pointerId)requestAnimationFrame(()=>{if(press===held)release();});
+  },true);
+  document.addEventListener("pointercancel",e=>{if(press?.id===e.pointerId)release();},true);
+  window.addEventListener("blur",release);
+  document.addEventListener("visibilitychange",()=>{if(document.hidden)release();});
+  function focusedFile(view){
+    const button=document.activeElement;
+    if(view?.contains(button)&&button.matches(":focus-visible:is(.fileOpen,.fileSave,.fileLink)"))
+      return readingAnchor([button],view);
+  }
   // Do not move a reader who is inspecting earlier messages. If they were
   // following the reply, let its bottom edge follow the new card height.
-  function update(box,change){
+  function update(box,live,change){
+    if(!live())return;
+    if(press?.view.contains(box)){
+      press.changes.push(()=>{if(live())change();});
+      return;
+    }
     const view=box.closest("#scroll,#agentMessages");
+    const restore=focusedFile(view);
+    if(restore){change();restore();return;}
     const follow=view&&view.clientHeight&&atTail(view);
     // Hold the first full message below a partly clipped group. A grid
     // can grow one row at a time while its top stays outside the view.
@@ -62,6 +95,9 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
     origin.append(extra);
     label.append(origin);
     function info(detail,bytes,warning=false){
+      origin.classList.toggle("fileWarning",warning);
+      if(warning)open.setAttribute("aria-description",detail);
+      else open.removeAttribute("aria-description");
       const tail=[!folder&&ext,!warning&&f.line?"第 "+f.line+" 行":detail,bytes!=null&&!f.line?size(bytes):null].filter(Boolean);
       extra.textContent=(folder&&tail.length?" · ":"")+tail.join(" · ");
     }
@@ -115,7 +151,7 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
           const partial=total>blob.size;
           const result=binary&&partial?null:photo?await picture(blob,signal):
             await filePreview.excerpt({blob,name:f.name,line:f.line,partial,signal});
-          if(live())update(box,()=>{
+          update(box,live,()=>{
             version=reader.version;
             info(result?.detail,total);
             if(result){
@@ -126,7 +162,7 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
         }catch(e){
           if(!live())return;
           if(e.message==="FILE_TOO_LARGE")info("超出预览上限",null,true);
-          if(e.message==="DENIED")update(box,()=>{
+          if(e.message==="DENIED")update(box,live,()=>{
             // A path in prose may be an example or a file yet to be created.
             // Its original link remains the retry target.
             if(f.implicit)box.hidden=true;
@@ -166,8 +202,8 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
     const restore=[];
     for(const view of document.querySelectorAll("#scroll,#agentMessages")){
       if(!view.clientHeight)continue;
-      restore.push(atTail(view)?()=>{view.scrollTop=view.scrollHeight;}:
-        readingAnchor(view.querySelectorAll(".bubble,.replyFile,.steps>summary,.record,.note"),view));
+      restore.push(focusedFile(view)||(atTail(view)?()=>{view.scrollTop=view.scrollHeight;}:
+        readingAnchor(view.querySelectorAll(".bubble,.replyFile,.steps>summary,.record,.note"),view)));
     }
     change();
     for(const apply of restore)apply?.();
@@ -180,6 +216,7 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
     });
   }
   function reset(){
+    press=null;
     for(const task of pending)task.abort();
     pending.clear();
   }

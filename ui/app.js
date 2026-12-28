@@ -483,6 +483,20 @@ function presentDialog(dialog){
         $("computerFiles").focus({preventScroll:true});
     };
   }
+  if(dialog===$("fileViewer")&&action){
+    // Revoking a file grant disables the opener before the dialog closes.
+    // Keep Tab in the same message without re-enabling any action.
+    const restore=dialog.restoreMessage;
+    dialog.restoreMessage=()=>{
+      if(!origin.disabled&&(!origin.matches(".projectSave")||origin.getClientRects().length))return restore?.();
+      const row=origin.closest(".fileCard,.bubble");
+      if(row?.isConnected&&(document.activeElement===document.body||dialog.contains(document.activeElement))){
+        row.tabIndex=-1;
+        row.focus({preventScroll:true});
+        row.scrollIntoView({block:"nearest"});
+      }
+    };
+  }
   sheetPage++;
   cancelNotice();
   if(mobile)phone.coverComposer();

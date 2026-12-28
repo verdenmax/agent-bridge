@@ -723,6 +723,7 @@ const filePreview=(()=>{
           clearError=report(!valid()||e.message==="CANCELLED"?"复制已取消。":
             e.message==="BUSY"?"请等待上一次传输完成后再复制。":
             e.message==="IMAGE_SIZE"?"图片过大，无法复制。"+openHint:
+            e.message==="IMAGE"?"无法生成可复制的图片。":
             canExport?"复制失败，请检查剪贴板权限或保存原件。":"复制失败，请检查剪贴板权限。");
         }
       }finally{

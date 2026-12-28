@@ -1293,7 +1293,7 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 .fileTable th,.fileTable td{white-space:pre;vertical-align:top}
 .workbookTable :is(th,td){max-width:clamp(144px,45vw,320px);white-space:pre-wrap;overflow-wrap:anywhere}
 .fileTable:not(.multilineHeader) th{position:sticky;top:0}
-.pdfView{display:flex;flex-direction:column;min-height:clamp(62px,var(--reader-height) * .4 - 24px,210px);gap:min(8px,var(--reader-height) * .015);flex:1}
+.pdfView{display:flex;flex-direction:column;min-height:62px;gap:min(8px,var(--reader-height) * .015);flex:1}
 .pdfBar{display:flex;min-height:40px;gap:4px;align-items:center;justify-content:center;font-size:13px;font-variant-numeric:tabular-nums;flex:none}
 .pdfBar i{width:1px;height:20px;background:var(--stroke);margin:0 10px}
 .pdfBar .quiet{width:40px;height:40px;color:var(--ink);font:22px/1 system-ui}
@@ -1523,6 +1523,9 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 .replyFile .fileLabel small span{overflow:hidden;text-overflow:ellipsis}
 .replyFile .fileLabel .fileDirectory+span{flex:0 1 auto;max-width:55%}
 .replyFile .fileLabel .fileDirectory{flex:0 0 auto;max-width:75%}
+.replyFile .fileOpen:disabled .fileLabel{grid-column:2/-1}
+.replyFile .fileWarning .fileDirectory{flex-shrink:1}
+.replyFile .fileWarning .fileDirectory+span{flex:none;max-width:100%}
 .replyFile .fileOpen .fileMark{--type-color:var(--secondary);color:var(--type-color);background:color-mix(in srgb,var(--type-color) 11%,var(--surface))}
 .replyFile .fileOpen [data-kind=image]{--type-color:#594bd9}
 .replyFile .fileOpen [data-kind=pdf]{--type-color:#ca3837}

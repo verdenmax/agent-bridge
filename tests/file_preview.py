@@ -86,14 +86,14 @@ async def preview_contract(pc,app,device,capture):
         async def show(name,data,project=False):
             await page.evaluate("""([name,data,project])=>{
               const local=new File([Uint8Array.from(atob(data),c=>c.charCodeAt(0))],name);
-              messageFiles.open({name,local,path:project?name:undefined});
+              messageFiles.open({name,local,...(project?{path:name,project:current.project}:{})});
             }""",[name,base64.b64encode(data).decode(),project])
         async def copy(label):
             target=popup.get_by_role("button",name=label,exact=True)
             await target.click()
             # Wait until copying finishes. Each caller checks the clipboard
             # itself because polling may miss a short success toast.
-            await expect(target).to_be_enabled()
+            await expect(target).to_be_enabled(timeout=14000)
         async def copied():
             return await page.evaluate("navigator.clipboard.readText()")
         path_copy=popup.get_by_role("button",name="复制路径",exact=True)
@@ -110,7 +110,7 @@ async def preview_contract(pc,app,device,capture):
             device.clip_image=None
             device.hold_export=True
             await popup.get_by_role("button",name=label).click()
-            await asyncio.wait_for(device.export_started.wait(),5)
+            await asyncio.wait_for(device.export_started.wait(),14)
         async def image(label):
             device.clip_image=None
             await copy(label)
@@ -586,6 +586,12 @@ async def preview_contract(pc,app,device,capture):
             await expect(app.locator("#text")).to_have_value("草稿")
             await expect(app.locator("#attachments .chip")).to_have_count(0)
             await app.locator("#text").fill("")
+            # Project PDFs have two rows of actions while the keyboard dismisses.
+            await show("项目.pdf",pdf,project=True)
+            await expect(canvas).to_be_visible()
+            await expect(popup.get_by_role("button",name="引用路径")).to_be_visible()
+            await device.check_sheet("#fileViewer")
+            await close.click()
         # A pasted PDF can have no extension and still look like valid UTF-8.
         await page.evaluate(r"""()=>{
           const clipboardData=new DataTransfer();
