@@ -56,16 +56,31 @@ const tour=(()=>{
     return "在这里查找和切换任务。"+(shown($("agentToggle"))?"":"有子 Agent 时，标题旁会出现列表入口。");
   }
 
-  function stop(){
+  function stop(restoreFocus=false){
     offer=null;
     if(!run)return false;
-    // While a step is still waiting for its control, Back belongs to the drawer.
-    const visible=!!$("tour");
-    run.dispose();run=null;
-    return visible;
+    run.dispose(restoreFocus);run=null;
+    taskReplies.visible();
+    return true;
+  }
+  // Only the panel visited by the current lesson may be covering a new
+  // decision. Skip/Back still leave that panel open for independent browsing.
+  function interrupt(){
+    offer=null;
+    if(!run)return false;
+    const host=pages[run.page]?.();
+    stop();
+    if(host===$("modal"))dismiss();
+    else if(host===$("choicePanel"))pickers.close();
+    else if(host===$("agents"))closeAgents();
+    return true;
   }
   function paired(){offer={cycle};}
-  // A decision may have arrived before the first coach starts observing.
+  // A drawer can open before the first list, and the app can leave the
+  // foreground while native storage is responding. Keep that one offer
+  // only for the original task, until its chat is visible again.
+  document.addEventListener("close",()=>{if(offer)ready();},true);
+  // A decision may already be visible when the guide becomes eligible.
   function hasDecision(){
     const panel=$("decisions");
     return !panel.hidden&&!!panel.querySelector("[data-request]");
@@ -76,15 +91,24 @@ const tour=(()=>{
     // Opening that menu before it settles would immediately invalidate it.
     if(!offer||!online||!catalog||refreshing||document.hidden||current&&!snapshot)return;
     const ticket=offer;
-    if(ticket.cycle!==cycle||ticket.pending)return;
-    ticket.pending=true;
-    // This local, one-shot flag is independent of the book, pairing and host.
-    const first=await native({action:"takeTour"}).catch(()=>false);
-    if(ticket!==offer)return;
+    if(!ticket.claimed){
+      if(ticket.pending)return;
+      ticket.pending=true;
+      ticket.task=current?.session;
+      ticket.claimed=await native({action:"takeTour"}).catch(()=>false);
+      ticket.pending=false;
+      if(ticket!==offer)return;
+    }
+    // The list can already need attention before watch returns, including
+    // a request in another task. Only suppress the automatic offer.
+    if(!ticket.claimed||ticket.cycle!==cycle||ticket.task!==current?.session||
+       noticeSession||hasDecision()||roster.some(row=>row.pending_count>0)){
+      offer=null;return;
+    }
+    if(!online||document.hidden||!pages.chat())return;
     offer=null;
     const focus=document.activeElement;
-    if(first&&ticket.cycle===cycle&&online&&!document.hidden&&pages.chat()&&!noticeSession&&!hasDecision()&&
-       !(shown(focus)&&focus.matches("input,textarea,button")))start();
+    if(!phone.recording()&&!(shown(focus)&&focus.matches("input,textarea,button:not(#switcher)")))start();
   }
   function replay(){
     if(!online)throw Error("连接电脑后，再点「使用教程」。");
@@ -103,32 +127,40 @@ const tour=(()=>{
     function advance(){
       if(session!==run)return;
       if(index+1<topic.steps.length)show(session,index+1);
-      else{session.completed++;skipTopic();}
+      else skipTopic(true);
     }
-    function skipTopic(){
+    function skipTopic(visited=false){
+      if(visited)session.completed++;
       session.queue.shift();show(session);
     }
     const [page,id,title,text,action,custom]=step;
+    session.page=page;
+    // The first watch or a turn on another device can invalidate the menu.
+    // Rebuild only for changed actions on this task. A replay can start with
+    // an existing request. A new request interrupts the guide in decisions().
+    if(page==="actions"&&sessionReady()&&pages.chat()&&!document.hidden&&
+       shown($("commands"))&&session.menu!==commandMenuState()){
+      session.menu=commandMenuState();
+      commandMenu();
+    }
     const host=pages[page]();
     if(!host)return void stop();
-    const anchor=$(id);
     if(topic.when&&!topic.when())return skipTopic();
-    // The scope check populates the drawer asynchronously. Let it finish
-    // without fetching another catalog or waiting for the entire history.
-    if(!anchor&&id==="drawerFiles"&&!drawer&&!index&&!session.waited){
-      session.waited=true;
-      const resume=()=>show(session,index),observer=new MutationObserver(resume);
-      const timeout=setTimeout(resume,1500);
-      observer.observe($("dialogBody"),{childList:true});
-      observer.observe(host,{attributes:true,attributeFilter:["open"]});
-      session.dispose=()=>{observer.disconnect();clearTimeout(timeout);};
-      return;
-    }
+    // The empty workspace has no folder shortcut on its header. While the
+    // drawer verifies its grant, let the person choose whether to wait.
+    const waiting=id==="drawerFiles"&&!drawer&&!!scopeRequest;
+    const anchor=waiting?$("dialogBody").firstElementChild:$(id);
     if(!shown(anchor)||!host.contains(anchor))return skipTopic();
     const total=session.completed+session.queue.filter(t=>!t.when||t.when()).length;
     session.dispose=coach(host,anchor,{
-      topic:topic.id,title,text:typeof text==="function"?text():text,action,custom,
+      topic:topic.id,title,waiting,custom,
+      text:waiting?"权限确认后，这里会标出电脑允许访问的文件入口。":typeof text==="function"?text():text,
+      action:waiting?"先看下一项":action,
       progress:(session.completed+1)+" / "+total,
+      opening:()=>{
+        session.page=(topic.steps[index+1]||session.queue[1]?.steps[0])?.[0];
+        if(session.page==="actions")session.menu=commandMenuState();
+      },
       valid:()=>session===run&&session.cycle===cycle&&session.task===current?.session&&pages[page]()===host&&(!topic.when||topic.when()),
       advance,skipTopic,refresh:()=>show(session,index)
     });
@@ -140,6 +172,7 @@ const tour=(()=>{
     const heading=el("strong",step.title),description=el("div",step.text);
     layer.id="tour";layer.dataset.topic=step.topic;
     card.setAttribute("role","dialog");card.tabIndex=-1;
+    card.setAttribute("aria-modal","true");
     heading.id="tourTitle";description.id="tourText";
     card.setAttribute("aria-labelledby",heading.id);card.setAttribute("aria-describedby",description.id);
     const meta=el("div",null,"tourMeta"),label=el("span","使用教程 · "+computers.title(true));
@@ -155,9 +188,10 @@ const tour=(()=>{
     const alive=()=>step.valid()&&anchor.isConnected&&shown(anchor)&&host.contains(anchor);
     function layout(){
       frame=0;
+      if(step.waiting&&(!scopeRequest||drawer))return step.refresh();
       if(!anchor.isConnected&&$(anchor.id))return step.refresh();
       if(!alive()){
-        if(!step.valid())return void stop();
+        if(!step.valid())return step.refresh();
         return step.skipTopic();
       }
       if(anchor.id==="drawerFiles"||anchor.id==="computerPicker")anchor.scrollIntoView({block:"end"});
@@ -168,11 +202,12 @@ const tour=(()=>{
     function schedule(){if(!changing&&!disposed&&!frame)frame=requestAnimationFrame(layout);}
     function forward(){
       changing=true;
+      step.opening();
       cancelAnimationFrame(frame);
       frame=requestAnimationFrame(step.advance);
     }
     function hit(e){
-      return !step.custom&&anchor.contains(e.target);
+      return !step.waiting&&!step.custom&&anchor.contains(e.target);
     }
     function click(e){
       if(card.contains(e.target))return;
@@ -197,79 +232,119 @@ const tour=(()=>{
       if(!changing&&!card.contains(e.target)&&!hit(e)&&alive())card.focus({preventScroll:true});
     }
     function keys(e){
-      if(e.key==="Escape"){e.preventDefault();e.stopImmediatePropagation();stop();return;}
+      if(e.key==="Escape"){e.preventDefault();e.stopImmediatePropagation();stop(true);return;}
       if(e.key==="Tab"){
         e.preventDefault();
         const items=[...buttons.children],i=items.indexOf(document.activeElement);
-        items[(i+(e.shiftKey?items.length-1:1))%items.length].focus({preventScroll:true});
+        const next=e.shiftKey?(i<=0?items.length-1:i-1):(i+1)%items.length;
+        items[next].focus({preventScroll:true});
+      }
+      // On a short screen only the instructions scroll. Keyboard focus stays
+      // on the same guide action instead of moving through the menu below.
+      const page=body.clientHeight;
+      const dy={ArrowUp:-40,ArrowDown:40,PageUp:-page,PageDown:page,Home:-body.scrollHeight,End:body.scrollHeight}[e.key];
+      if(dy&&!e.altKey&&!e.metaKey&&!e.ctrlKey){
+        e.preventDefault();body.scrollTop+=dy;
       }
       // A shortcut in the real action menu must not run behind an explanation.
       if(!card.contains(e.target)||!["Enter"," "].includes(e.key))e.stopImmediatePropagation();
     }
-    skip.onclick=stop;
+    skip.onclick=()=>stop(true);
     next.onclick=()=>{
       if(changing||!alive())return schedule();
+      if(step.waiting)return step.skipTopic(true);
       if(step.custom){forward();step.custom();}
       else anchor.click();
     };
     const resize=new ResizeObserver(schedule),changes=new MutationObserver(schedule);
-    // A new question or approval takes priority over education.
-    const decisions=$("decisions");
-    const urgent=new MutationObserver(()=>{if(hasDecision())stop();});
-    urgent.observe(decisions,{childList:true});
     // A bottom sheet moves its header when asynchronous content arrives
     // without changing the size of the back button itself.
     for(const node of [host,anchor,card])resize.observe(node);
     if(host===document.body)for(const node of $("heading").children)resize.observe(node);
+    if(step.waiting)changes.observe($("dialogBody"),{childList:true});
     for(const dialog of document.querySelectorAll("dialog"))
       changes.observe(dialog,{attributes:true,attributeFilter:["open","class"]});
     changes.observe(anchor,{attributes:true,attributeFilter:["hidden","disabled"]});
     const listeners=[
       [document,"click",click],[document,"keydown",keys],[document,"pointerdown",pointer],[document,"focusin",focus],
-      [window,"resize",schedule],[window,"scroll",schedule],[window,"animationend",schedule],
+      // A secondary click can dispatch contextmenu even after pointerdown
+      // was cancelled. Do not let a file or message menu cover the guide.
+      [document,"contextmenu",e=>{e.preventDefault();e.stopImmediatePropagation();}],
+      // Measuring a narrow card at full width can reset its own scroll offset.
+      [window,"scroll",e=>{if(e.target!==body)schedule();}],
+      [window,"resize",schedule],[window,"animationend",schedule],
       [window.visualViewport,"resize",schedule],[window.visualViewport,"scroll",schedule],
       [card,"pointerdown",e=>e.stopPropagation()]
     ];
     for(const [node,name,fn] of listeners)node?.addEventListener(name,fn,true);
     layout();card.focus({preventScroll:true});
-    return ()=>{
+    return restoreFocus=>{
       disposed=true;
       for(const [node,name,fn] of listeners)node?.removeEventListener(name,fn,true);
-      urgent.disconnect();resize.disconnect();changes.disconnect();cancelAnimationFrame(frame);layer.remove();
+      resize.disconnect();changes.disconnect();cancelAnimationFrame(frame);layer.remove();
+      if(anchor.id==="choicePanel"){anchor.style.height="";anchor.style.marginTop="";}
+      if(restoreFocus){
+        const target=anchor.id==="choicePanel"?anchor.querySelector("button:enabled"):step.waiting?$("dialogTitle"):anchor;
+        if(shown(target))target.focus({preventScroll:true});
+      }
     };
   }
   function position(layer,anchor){
     const [ring,card]=layer.children,view=window.visualViewport;
     const x=view?.offsetLeft||0,y=view?.offsetTop||0;
     const width=view?.width||innerWidth,height=view?.height||innerHeight;
-    const box=anchor.getBoundingClientRect(),gap=16;
+    const gap=16,menu=anchor.id==="choicePanel";
+    // Pinch zoom changes the visual viewport without changing media queries.
+    const narrow=width<220,edge=narrow?Math.max(2,Math.min(8,(width-102)/2)):gap;
+    card.toggleAttribute("data-narrow",narrow);
+    // A magnified title can otherwise use most of the height above the menu.
+    if(menu)anchor.style.marginTop=narrow?y+edge-parseFloat(anchor.style.top)+"px":"";
+    let box=anchor.getBoundingClientRect();
     const right=x+width,bottom=y+height;
+    const before=box.left-x>right-box.right;
+    const sideSpace=Math.min(width,before?box.left-x:right-box.right);
+    const canFitSide=sideSpace>=(menu||anchor.id==="drawerFiles"?184:260)+2*gap;
+    // Reserve the measured text and buttons before fitting the scrollable
+    // action menu. Its picker still owns the normal maximum height.
+    card.removeAttribute("data-wide");
+    card.style.width=Math.min(336,width-2*edge)+"px";
+    const buttons=card.lastElementChild.offsetHeight;
+    const needed=card.firstElementChild.scrollHeight+buttons+gap+edge;
+    if(menu){
+      const natural=anchor.scrollHeight+anchor.offsetHeight-anchor.clientHeight;
+      const limit=Math.max(66,bottom-box.top-needed); // keep at least one action
+      anchor.style.height=canFitSide||natural<=limit?"":limit+"px";
+      box=anchor.getBoundingClientRect();
+    }
     const cx=(box.left+box.right)/2,cy=(box.top+box.bottom)/2;
     const above=box.top-y>bottom-box.bottom;
     const room=above?box.top-y:bottom-box.bottom;
     const clamp=(a,v,b)=>Math.max(a,Math.min(v,b));
-    const before=box.left-x>right-box.right;
-    const sideSpace=before?box.left-x:right-box.right;
-    // A tall menu or a wide drawer row leaves little room above or below.
-    const sideWidth=anchor.id==="choicePanel"||anchor.id==="drawerFiles"?184:260;
-    const beside=room<215&&sideSpace>=sideWidth+2*gap;
-    const w=Math.min(336,(beside?sideSpace:width)-2*gap);
-    const left=beside?(before?box.left-gap-w:box.right+gap):clamp(x+gap,cx-w/2,right-gap-w);
+    const beside=room<needed&&canFitSide;
+    // A full-height panel starts just below Back or Close. Keep its real
+    // contents in view, including when there are only one or two rows.
+    const preview=!above&&!beside&&anchor.matches("#close,#dialogBack,#agentsClose");
+    // A short drawer can leave only one line above the buttons. In landscape
+    // use the remaining width for text and keep the buttons alongside it.
+    const wide=!beside&&width>=440&&room<needed+(preview?3*48:0);
+    card.toggleAttribute("data-wide",wide);
+    const w=Math.min(wide?560:336,(beside?sideSpace:width)-2*edge);
+    const left=clamp(x+edge,beside?(before?box.left-gap-w:box.right+gap):cx-w/2,right-edge-w);
     const origin=layer.getBoundingClientRect();
     Object.assign(ring.style,{left:box.left-origin.left-3+"px",top:box.top-origin.top-3+"px",
       width:box.width+6+"px",height:box.height+6+"px"});
     card.style.width=w+"px";
-    // Keep the title and buttons visible in split view without covering the row.
-    const minHeight=anchor.id==="choicePanel"?136:100;
-    const limit=Math.min(height-gap*2,beside?height:Math.max(minHeight,room-gap*2));
+    // Keep a scrollable line above the buttons under extreme magnification.
+    const limit=Math.min(height-2*edge,beside?height:Math.max(buttons+36,room-gap-edge));
     card.querySelector(".tourMeta").hidden=limit<120;
     card.style.maxHeight=limit+"px";
     const h=card.offsetHeight;
-    const top=clamp(y+gap,beside?cy-h/2:above?box.top-gap-h:box.bottom+gap,bottom-gap-h);
+    const aligned=above?box.top-gap-h:box.bottom+gap;
+    const top=clamp(y+edge,preview?bottom-edge-h:beside?cy-h/2:aligned,bottom-edge-h);
     card.style.left=left-origin.left+"px";
     card.style.top=top-origin.top+"px";
     card.dataset.side=beside?(before?"left":"right"):above?"top":"bottom";
     card.style.setProperty("--tip",clamp(20,beside?cy-top:cx-left,(beside?h:w)-20)+"px");
   }
-  return {paired,ready,replay,stop};
+  return {paired,ready,replay,stop,interrupt,active:()=>!!run};
 })();

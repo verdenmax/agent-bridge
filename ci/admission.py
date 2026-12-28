@@ -102,7 +102,7 @@ def self_test(plan):
         raise AssertionError("gate failed to reject invalid coverage")
 
 
-def execute(cmd, timeout=180):
+def execute(cmd, timeout):
     with subprocess.Popen(cmd, cwd=ROOT, text=True, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT) as proc:
         try:
@@ -147,7 +147,10 @@ def main():
             checks=rust_cases(execute(command,timeout=600))
         else:
             checks=[]
-        output=execute([sys.executable,"-B","tests/"+params[0],*params[1:]])
+        # The two browser contexts share one host for all 26 UI cases.
+        # Keep each action's own timeout and bound the combined run separately.
+        output=execute([sys.executable,"-B","tests/"+params[0],*params[1:]],
+                       timeout=420 if suite=="screens" else 180)
         cases=checks+[k for line in output.splitlines() if line.startswith("PASS ") for k in line.split()[1:]]
         match(plan[suite],cases)
         passed[suite]=sorted(cases)

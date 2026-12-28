@@ -553,10 +553,7 @@ const messageFiles=(()=>{
   const canQuote=f=>!catalog?.file_policy?.preview_only&&!f.root&&current&&f.path&&f.project===current.project&&projectFiles()&&
     !$("text").disabled&&!(mobile&&phone.recording());
   function returnToChat(){
-    close();
-    if($("modal").open)dismiss();
-    if($("agentDialog").open)closeChild();
-    if($("agents").open)closeAgents();
+    revealConversation();
     resize();$("text").focus();
   }
   function quote(f){

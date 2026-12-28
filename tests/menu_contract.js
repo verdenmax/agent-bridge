@@ -192,13 +192,13 @@
     typing.value="one\ntwo";typing.dispatchEvent(new Event("input"));
     if(box.textContent.includes("4 KiB")||typing.value!=="one\ntwo")throw Error("answer correction");
     decisions([{...question,request:"array",questions:[{...question.questions[0],array:true}]}]);
-    if(box.querySelector("input").value!=="[]")throw Error("initial array value");
+    if(box.querySelector("input").value!=="[]"||hasAnswerDraft())throw Error("initial array value");
     decisions([{...question,request:"optional",questions:[{...question.questions[0],optional:true,array:true}]}]);
     const option=box.querySelector(".choice"),answer=box.querySelector("input");
     if(!option.closest('[role="group"]')?.getAttribute("aria-label")?.includes("Select scopes"))
       throw Error("unnamed question options");
     option.click();
-    if(answer.value!=='["A"]')throw Error("array answer");
+    if(answer.value!=='["A"]'||!hasAnswerDraft())throw Error("array answer");
     option.click();
     if(answer.value||option.getAttribute("aria-pressed")!=="false")throw Error("optional answer was not cleared");
     const checking={session:current.session,request:question.request,check:true,message:"未收到回执"};

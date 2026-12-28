@@ -73,14 +73,16 @@ const phone=(()=>{
   // Never leave a hidden microphone recording behind another editor. Finish
   // an active capture so recognized words can still reach the original draft.
   function coverComposer(){
-    if(!dictation||dictation.finishing)return;
+    if(!dictation)return;
+    dictation.covered=true;
+    if(dictation.finishing)return;
     if(dictation.timer)finish();else cancel();
   }
   function voiceError(code,ctx){
     if(code==="CANCELLED")return;
     if(code==="OFFLINE")code="SPEECH_FAILURE";
     if(code==="BUSY")code="SPEECH_BUSY";
-    if(document.querySelector("dialog[open]")){
+    if(ctx.covered||document.querySelector("dialog[open]")){
       banner(failure(Error(code)),"voice");return;
     }
     const items=[el("p",failure(Error(code)))];
@@ -234,6 +236,14 @@ const phone=(()=>{
       NO_SPEECH:"没有听清。请检查系统麦克风总开关后再试。"
     });
     $("disconnect").onclick=()=>settings();
+    // Inline and deferred answers share these controls. A new question
+    // alone must not interrupt dictation. Wait for the user to edit it.
+    $("shell").addEventListener("focusin",e=>{
+      if(e.target.matches(".answerField textarea"))coverComposer();
+    });
+    $("shell").addEventListener("click",e=>{
+      if(e.target.closest(".answerField .choice"))coverComposer();
+    });
     $("mic").onclick=()=>record();
     $("finishVoice").onclick=finish;$("cancelVoice").onclick=cancel;
     document.addEventListener("keydown",e=>{
@@ -325,7 +335,7 @@ const phone=(()=>{
       copy.replaceChildren(icon("copy"));
       const source=code.textContent;
       await copyText(source,row);
-      if(source!==code.textContent)return flash("已复制点击时的内容",$("dialogBody"));
+      if(source!==code.textContent)return flash("已复制点击时的内容");
       copy.replaceChildren(icon("check"));setTimeout(()=>copy.replaceChildren(icon("copy")),1200);
     },{keepFocus:true});
     copy.setAttribute("aria-label","复制"+label);copy.append(icon("copy"));row.append(copy);return row;
@@ -346,7 +356,7 @@ const phone=(()=>{
     const parts=[],blocks=[],box=body?.querySelector(".callBox")||el("div",null,"callBox");
     const files=messageFiles.tool(e,thread,body);
     if(files)parts.push(files);
-    const child=childLink(e,thread,body);
+    const child=childLink(e,thread,body,source);
     if(child)parts.push(child);
     if(view.queries?.length){
       for(const q of view.queries){

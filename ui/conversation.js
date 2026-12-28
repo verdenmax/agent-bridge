@@ -85,6 +85,13 @@ function clearChildren(){
   $("agentRows").replaceChildren();$("agentsError").textContent="";
   syncChildLinks();
 }
+function selectedChild(){
+  // A spawn link opens the reader without opening the header list. Keep
+  // its row in scope while reading and after Back returns focus to the tool.
+  const focus=document.activeElement;
+  return rootReader()?.row.session||$("agentRows").querySelector(".agentRow:focus")?.dataset.session||
+    linkedChild(focus?.dataset.agentRef||focus?.toolEvent?.agent_ref,current?.session)?.session;
+}
 async function subagents(extend=false){
   const ref=current?.thread_ref,id=version,panel=$("agents"),previous=childPage;
   if(!ref||!catalog?.workspace||current.engine!=="codex")return;
@@ -92,12 +99,12 @@ async function subagents(extend=false){
   childPoll=Date.now()+16000;
   const active=()=>id===version&&current?.thread_ref===ref&&catalog?.workspace&&childPage===previous;
   try{
-    const depth=panel.open?previous?.items.length:0;
+    const depth=panel.open||selectedChild()?previous?.items.length:0;
     let page=await libraryRange({parent:ref},active,depth,extend?previous:null);
     if(!page||!active())return;
     // A newly updated child can push the selected row past the page boundary.
     // Look one page further only if this refresh displaced a known row.
-    const selected=panel.open&&(rootReader()?.row.session||$("agentRows").querySelector(".agentRow:focus")?.dataset.session);
+    const selected=selectedChild();
     if(selected&&page.next!=null&&previous?.items.some(r=>r.session===selected)&&
        !page.items.some(r=>r.session===selected)){
       page=await libraryRange({parent:ref},active,0,page);
@@ -167,7 +174,7 @@ function linkedChild(ref,session){
   const rows=page?.items.filter(r=>r.thread_ref===ref);
   if(rows?.length===1&&!alreadyReading(rows[0],page===childPage?null:childReading))return rows[0];
 }
-function childLink(event,thread,parent){
+function childLink(event,thread,parent,source){
   if(!event.agent_ref||!catalog?.workspace)return;
   // Refresh the tool in place while its child reader has the focus.
   const prior=parent?.querySelector(":scope > [data-agent-ref]");
@@ -176,7 +183,7 @@ function childLink(event,thread,parent){
     const row=linkedChild(event.agent_ref,thread.session);
     if(!row||!link.isConnected||thread.session!==(childReading?.row.session||current?.session))return;
     if($("modal").open)dismiss();
-    childView(row);
+    childView(row,undefined,source||link);
   });
   link.dataset.agentRef=event.agent_ref;
   link.dataset.parentSession=thread.session;
@@ -292,21 +299,34 @@ function closeChild(){
       list.querySelector(".more")||$("agentsClose");
     source.focus({preventScroll:true});
     source.scrollIntoView({block:"nearest"});
+  }else if(childPage&&origin?.source?.isConnected&&
+           (origin.source.toolEvent?.agent_ref||origin.source.dataset.agentRef)===origin.row.thread_ref){
+    // A live tool can be grouped while the reader owns focus. The browser
+    // cannot restore a button inside a closed disclosure on dialog.close().
+    // A child no longer in the authorized pages leaves only its tool summary.
+    const source=origin.source.hidden?origin.source.closest(".record")?.firstElementChild||$("agentToggle"):origin.source;
+    const group=source.closest(".steps");
+    if(group)group.open=true;
+    source.focus({preventScroll:true});
+    source.scrollIntoView({block:"nearest"});
+    const view=$("scroll");
+    rememberReading(view,pages,atTail(view));
+    $("latest").hidden=pages.following;
   }
   delete dialog.dataset.session;
 }
-function childView(row,listTop){
+function childView(row,listTop,source){
   if(alreadyReading(row,childReading))return;
   messageActions.stop();
   const dialog=$("agentDialog"),scroll=$("agentMessages"),id=version;
   const body=el("div"),older=el("div"),more=button("加载中…","quiet earlier",load,{keepFocus:true});
   const up=childReading,frame=el("div");
   if(up){
-    up.focus=document.activeElement;
+    up.focus=source||document.activeElement;
     rememberReading(scroll,up,atTail(scroll));
     up.frame.hidden=true;
   }
-  const position=childReading={row,frame,up,listTop,load,top:0,following:true};
+  const position=childReading={row,frame,up,listTop,source,load,top:0,following:true};
   const active=()=>id===version&&dialog.open&&childReading===position&&catalog?.workspace;
   let cursor,loading=false,failed=false;
   childHeader(position);
@@ -1211,6 +1231,10 @@ function decisions(items,followup,waiting,replies){
   const panel=$("decisions"),key=json([current?.session,items.map(q=>q.request),followup?.id,notice,subscribe]);
   if(key===decisionKey)return syncApprovalTools(panel,items);
   const existing=new Map(Array.from(panel.children,node=>[node.dataset.request,node]));
+  // A real question or approval must be reachable even inside a lesson.
+  // Do not let the next tap meant for the guide accept a newly exposed action.
+  const interrupted=mobile&&(items.some(q=>!existing.has(q.request))||
+    followup&&!existing.has(json([current.session,followup.id])))&&tour.interrupt();
   const rows=[];
   decisionKey=key;panel.hidden=!items.length&&!followup&&!notice;
   if(notice){
@@ -1290,6 +1314,7 @@ function decisions(items,followup,waiting,replies){
     for(const action of ["cancel","deny","answer","approve"]){
       if(!available.includes(action))continue;
       const b=el("button",labels[action],action==="answer"||action==="approve"?"primary":"border danger");
+      if(interrupted)guardRepeat(b);
       // An edited, explicitly rejected answer may retry immediately. The
       // exception belongs only to this card and this submission, never Skip.
       const repeatedTap=e=>repeatDecision(e)&&!(action==="answer"&&correctedTap===lastDecisionTap);
