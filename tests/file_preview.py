@@ -59,6 +59,21 @@ async def preview_contract(pc,app,device,capture):
             await expect(target).to_be_enabled()
         async def copied():
             return await page.evaluate("navigator.clipboard.readText()")
+        path_copy=popup.get_by_role("button",name="复制路径",exact=True)
+        async def delay_path():
+            await page.evaluate("""()=>{
+              navigator.clipboard.writeText=()=>new Promise((_,reject)=>window.denyCopy=reject);
+            }""")
+            await path_copy.click()
+        async def deny_path():
+            await page.evaluate("()=>{delete navigator.clipboard.writeText;denyCopy(Error());delete window.denyCopy;}")
+        async def hold_image(label):
+            device.export_started.clear()
+            device.export_cancelled.clear()
+            device.clip_image=None
+            device.hold_export=True
+            await popup.get_by_role("button",name=label).click()
+            await asyncio.wait_for(device.export_started.wait(),5)
         async def image(label):
             device.clip_image=None
             await copy(label)
@@ -182,10 +197,15 @@ async def preview_contract(pc,app,device,capture):
             await expect(popup.get_by_role("button",name="保存到设备",exact=True)).to_be_enabled()
             assert device.exports.pop("摘要.html")==html.encode()
         else:
+            downloads=[]
+            def downloaded(item):downloads.append(item)
+            page.on("download",downloaded)
             async with page.expect_download() as pending:
-                await popup.get_by_role("button",name="下载",exact=True).click()
+                await popup.get_by_role("button",name="下载",exact=True).dblclick()
             download=await pending.value
             assert download.suggested_filename=="摘要.html" and (await download.path()).read_bytes()==html.encode()
+            page.remove_listener("download",downloaded)
+            assert len(downloads)==1
         # Consecutive native dialog cancellations must go up just one level each.
         await page.keyboard.press("Escape")
         await expect(popup.get_by_label("上一级目录")).to_be_visible()
@@ -197,7 +217,7 @@ async def preview_contract(pc,app,device,capture):
         await close.click()
         await page.evaluate("""data=>{
           const local=new File([Uint8Array.from(atob(data),c=>c.charCodeAt(0))],"project.zip");
-          fromProject.add(local);
+          fromProject.set(local,"");
           messageFiles.open({name:local.name,local});
         }""",base64.b64encode(packed).decode())
         await popup.get_by_text("文档",exact=True).click()
@@ -322,13 +342,10 @@ async def preview_contract(pc,app,device,capture):
         assert await copied()=="print('原样复制')"
         if page is pc:
             # A delayed denial cannot trigger fallback copying in the next document.
-            await page.evaluate("""()=>{
-              navigator.clipboard.writeText=()=>new Promise((_,reject)=>window.denyCopy=reject);
-            }""")
-            await popup.get_by_role("button",name="复制路径").click()
+            await delay_path()
             await close.click()
             await show("other.txt",b"other")
-            await page.evaluate("()=>{delete navigator.clipboard.writeText;denyCopy(Error());delete window.denyCopy;}")
+            await deny_path()
             assert await copied()=="print('原样复制')"
         else:
             device.export_started.clear()
@@ -378,9 +395,21 @@ async def preview_contract(pc,app,device,capture):
         await page.evaluate("""()=>{
           const c=document.createElement('canvas');c.width=640;c.height=320;
           c.getContext('2d').fillRect(0,0,300,210);
-          c.toBlob(local=>messageFiles.open({name:'例子.jpg',local}),'image/jpeg');
+          c.toBlob(local=>messageFiles.open({name:'例子.jpg',path:'例子.jpg',local}),'image/jpeg');
         }""")
+        # The later copy wins in either order, including native image decoding.
+        if page is pc:await delay_path()
         await image("复制图片")
+        if page is pc:
+            await deny_path()
+            await expect(path_copy).to_be_enabled()
+            assert await page.evaluate("(async()=>(await navigator.clipboard.read())[0].types.includes('image/png'))()")
+        else:
+            await hold_image("复制图片")
+            await path_copy.click()
+            await asyncio.wait_for(device.export_cancelled.wait(),5)
+            await expect(popup.locator(".toast")).to_have_text("已复制相对路径")
+            assert device.clip_image is None and not device.transfers and await copied()=="例子.jpg"
         frame=popup.locator(".fileCanvas")
         await frame.press("Enter")
         viewport=page.viewport_size
@@ -431,12 +460,7 @@ async def preview_contract(pc,app,device,capture):
         }""")
         await image("复制本页图片")
         if page is app:
-            device.export_started.clear()
-            device.export_cancelled.clear()
-            device.clip_image=None
-            device.hold_export=True
-            await popup.get_by_role("button",name="复制本页图片").click()
-            await asyncio.wait_for(device.export_started.wait(),5)
+            await hold_image("复制本页图片")
         await popup.get_by_role("button",name="跳转页码").click()
         await popup.get_by_role("textbox",name="页码").fill("1")
         await popup.get_by_role("button",name="跳转",exact=True).click()

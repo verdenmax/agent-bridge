@@ -660,13 +660,14 @@ const copyDenied="浏览器未允许复制，请检查剪贴板权限";
 // A delayed permission denial must not copy a newer selection or overwrite
 // a later copy through the synchronous fallback.
 let copyAttempt=0;
+function beginCopy(){return ++copyAttempt;}
 const staleCopy=Error("复制已取消");
 async function copyText(text,parent){
   // Only discard a prior clipboard error in the same reading surface.
   const dialog=parent?.closest("dialog");
   if(!dialog&&$("banner").textContent===copyDenied)banner("");
   if(dialog===$("modal")&&$("dialogError").textContent===copyDenied)$("dialogError").textContent="";
-  const attempt=++copyAttempt;
+  const attempt=beginCopy();
   function check(){
     const dialog=document.activeElement?.closest("dialog");
     if(attempt!==copyAttempt||document.hidden||!parent?.isConnected||
