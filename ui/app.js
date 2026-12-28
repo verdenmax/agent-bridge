@@ -306,6 +306,12 @@ function attachmentId(file){
   return attachmentIds.get(file);
 }
 function composerCommand(button){
+  // The same plus button can switch between a picker and direct browsing.
+  if(button?.id==="attach")return json([version,button.id,button.onclick===attachmentOptions]);
+  // Follow-up answers can stay mounted as the same turn becomes idle
+  // or a different turn starts. They do not include the main draft's files.
+  if(button?.matches(".replyCard .primary"))
+    return json([version,snapshot?.active_turn,button.closest(".replyCard").dataset.request,sendAction()]);
   if(button?.matches("#send,#stop,#redirect"))
     return json([version,snapshot?.active_turn,button.id,button.id==="send"?sendAction():null,
       button.id==="stop"?null:selected.map(attachmentId)]);
@@ -369,15 +375,18 @@ document.addEventListener("click",event=>{
   // Starting another dictation is intentional. Only guard Mic when a turn
   // action vanishes and leaves the microphone under the finger.
   const repeatCommand=composer==="mic"?["send","stop"].includes(last?.composer):composer&&last?.composer;
+  // A deferred or incomplete answer dispatches nothing. A new approval
+  // may still arrive under the same finger before the next tap.
+  const deciding=control?.matches(".decision .row button");
   // Removing one attachment can put another under the same finger.
   const removing=control?.matches("#attachments .chip button.quiet");
   if(last&&!reopen&&(last.guided||last.layer!==layer||layer&&last.page!==sheetPage&&!navigate||
-     repeatCommand||removing&&last.removing)&&
+     repeatCommand||deciding&&last.decision||removing&&last.removing)&&
      (last.held||repeatTap(last,event))){
     event.preventDefault();event.stopImmediatePropagation();return;
   }
   lastSurfaceTap={layer,page:sheetPage,guided,adding:control?.classList.contains("addComputer"),
-    composer,back,removing,
+    composer,back,removing,decision:!!control?.closest(".decision"),
     x:event.clientX,y:event.clientY,time:event.timeStamp};
 },true);
 let modalBack,editorAllowed,draftDialog=false,dialogSession=null,drawerVisit;
@@ -744,6 +753,9 @@ function revealDecisionField(){
 $("decisions").addEventListener("focusin",e=>{
   if(e.target.matches(":focus-visible"))requestAnimationFrame(revealDecisionField);
 });
+// A multiline edit can grow underneath the sticky reply buttons
+// without resizing the panel itself.
+$("decisions").addEventListener("input",()=>requestAnimationFrame(revealDecisionField),true);
 new ResizeObserver(revealDecisionField).observe($("decisions"));
 $("scroll").onscroll=()=>{
   const view=$("scroll");

@@ -399,6 +399,13 @@ async def check_composer(page):
           resolveDecision=(_,q)=>acted.push(q.request);
           const tap=(x=80)=>box.querySelector(".decision:not(.replyCard) .primary").dispatchEvent(
             new MouseEvent("click",{detail:1,clientX:x,clientY:140}));
+          // A blank answer fails locally. A new approval under the second
+          // tap must still wait for a distinct action.
+          draw({...snapshot,pending:[{kind:"question",request:"empty",title:"Answer",questions:[{question:"What?"}]}]});
+          tap(300);
+          draw({...snapshot,pending:[{...request,request:"check-1"}]});
+          tap(300);
+          if(acted.length)throw Error("blank answer accepted a different request");
           tap();
           box.scrollTop=box.scrollHeight;
           draw({...snapshot,pending:[{...request,request:"check-2",title:"Write file"}]});
@@ -428,6 +435,12 @@ async def check_composer(page):
         const file=new File(["private"],"draft.txt");
         selected=[file];renderFiles();response={state:"rejected",detail:"STALE_TURN"};
         const send=box.querySelector(".primary");
+        // The same follow-up can survive a turn change while Space is held.
+        send.dispatchEvent(new KeyboardEvent("keydown",{key:" ",bubbles:true}));
+        snapshot.active_turn="next";draw(snapshot);controls();
+        if(send.dispatchEvent(new KeyboardEvent("keyup",{key:" ",bubbles:true,cancelable:true})))
+          throw Error("answer crossed turns");
+        snapshot.active_turn="turn";
         send.click();send.click();await Promise.resolve();
         if(calls.length!==1||calls[0].op!=="steer"||calls[0].turn!=="turn"||
            calls[0].text!=="「Choose」Second"||calls[0].attachments||$("text").value!=="original"||
@@ -478,6 +491,21 @@ async def check_composer(page):
            $("text").value!=="original")throw Error("lost rejected answer after reopening");
         draw({events:[{kind:"text",role:"assistant",text:"Choose - First - Second"}]});
         if($("messages").querySelector(".replyCard")||!box.hidden)throw Error("forged controls");
+        // The approval's tool can arrive after editing has already started
+        // on the next request. Keep the visible answer at the same offset.
+        {
+          const pending=[{kind:"approval",title:"Edit",item:"late",request:"before"},
+            {kind:"question",title:"Answer",request:"after",questions:Array(6).fill({question:"Notes"})}];
+          snapshot={events:[],pending,active_turn:"turn"};draw(snapshot);
+          const field=box.querySelector("textarea");
+          field.value="blue";field.focus();field.setSelectionRange(1,3);
+          field.scrollIntoView({block:"center"});
+          const offset=()=>field.getBoundingClientRect().top-box.getBoundingClientRect().top,top=offset();
+          snapshot.events=[{kind:"tool",id:"late",status:"running",name:"fileChange",output:"data ".repeat(200)}];
+          draw(snapshot);
+          if(Math.abs(offset()-top)>1||document.activeElement!==field||field.selectionStart!==1||field.selectionEnd!==3)
+            throw Error("late tool moved the answer");
+        }
         // Keep the same selection, scroll and keyboard target as output grows,
         // both in the transcript and in a request that references the tool.
         for(const approval of [false,true]){
@@ -680,7 +708,12 @@ async def check_composer(page):
       const typing=sample();
       // The other client finished a managed turn. Its transcript can update
       // before the list, while the local user is typing the next message.
+      const plus=$("attach");
+      plus.dispatchEvent(new KeyboardEvent("keydown",{key:" ",bubbles:true}));
       current={...current,actions:["history","models"]};
+      controls();
+      if(plus.dispatchEvent(new KeyboardEvent("keyup",{key:" ",bubbles:true,cancelable:true})))
+        throw Error("plus changed action during a press");
       reconcileReviewer(current);
       if($("reviewer").value!=="auto_review")throw Error("stopping a peer turn discarded our next policy");
       $("text").focus();

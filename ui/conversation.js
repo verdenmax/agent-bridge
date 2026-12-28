@@ -1321,21 +1321,30 @@ function syncFollowup(card,blocked,locked){
   if((blocked||status.hasAttribute("data-blocked"))&&status.textContent!==blocked)status.textContent=blocked;
   status.toggleAttribute("data-blocked",!!blocked);
 }
+// A preceding approval can grow without resizing the panel. Anchor only
+// a visible answer, so scrolling away from a focused field stays possible.
+function answerAnchor(rows){
+  const field=document.activeElement;
+  if(field?.closest("#decisions .answerField")&&(!rows||rows.includes(field.closest(".decision"))))
+    return readingAnchor([field],$("decisions"));
+}
 // Cards can be replaced while a reply is in flight. The binding and request
 // identify the only card we may update. Do not retain its DOM or answer values.
 function syncReply(r){
   if(current?.session!==r.session)return;
   const card=[...$("decisions").children].find(node=>node.dataset.request===r.request);
   if(!card)return;
-  const editable=["BAD_DECISION","BAD_INPUT"].includes(r.rejection);
+  const restore=answerAnchor(),editable=["BAD_DECISION","BAD_INPUT"].includes(r.rejection);
   card.toggleAttribute("data-correctable",editable);
   for(const field of card.querySelectorAll("button.choice,input,textarea,.row button"))field.disabled=!editable;
   showReceipt(card.querySelector(".replyStatus"),r);
+  restore?.();
 }
 // A request may precede its tool event. Refresh only that part of the card
 // so a new snapshot never replaces the answer or the focused approval button.
 const approvalTools=new WeakMap();
 function syncApprovalTools(panel,items){
+  let restore;
   for(const q of items){
     if(!q.item)continue;
     const card=[...panel.children].find(node=>node.dataset.request===q.request);
@@ -1343,6 +1352,7 @@ function syncApprovalTools(panel,items){
     const tool=snapshot?.events?.find(e=>e.kind==="tool"&&e.id===q.item);
     const prior=approvalTools.get(card),key=json(tool);
     if(prior?.key===key)continue;
+    restore??=answerAnchor();
     if(!tool){prior?.node.remove();approvalTools.delete(card);continue;}
     // The request owns this tool row. Replacing it resets the output's own
     // scroll position and breaks focus restoration when a phone sheet closes.
@@ -1350,6 +1360,7 @@ function syncApprovalTools(panel,items){
     if(!prior)card.querySelector("fieldset").before(node);
     approvalTools.set(card,{key,node,event:tool});
   }
+  restore?.();
   if(mobile)phone.syncApprovalSheet(approvalTools);
 }
 // Resolving a card can move a different decision under the same finger.
@@ -1467,7 +1478,7 @@ function decisions(items,followup,waiting,replies){
   }
   // Keep a surviving request in place as earlier cards disappear. A new
   // set starts at its title instead of inheriting the previous actions' offset.
-  const restore=readingAnchor(rows,panel);
+  const restore=answerAnchor(rows)||readingAnchor(rows,panel);
   updateRows(panel,rows);
   syncApprovalTools(panel,items);
   // An unrelated request must not replace a focused status query.
