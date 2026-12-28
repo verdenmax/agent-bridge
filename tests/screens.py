@@ -586,8 +586,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # The task list and QR can both be ready before the project catalog.
         projects_ready=asyncio.Event()
         async def slow_projects(route):
-            if route.request.post_data_json["op"]=="catalog":await asyncio.wait_for(projects_ready.wait(),15)
-            await route.continue_()
+            if route.request.post_data_json["op"]!="catalog":return await route.continue_()
+            response=await route.fetch()
+            await asyncio.wait_for(projects_ready.wait(),15)
+            await route.fulfill(response=response)
         await pc.route("**/rpc",slow_projects)
         await pc.reload()
         await expect(bar).to_have_attribute("aria-valuenow",str(x+16))
@@ -613,8 +615,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(confirm).to_be_disabled()
         finally:
             projects_ready.set()
-            await pc.unroute("**/rpc",slow_projects)
         await expect(pc.locator("#pairScope")).to_have_value(str(b.project.resolve()))
+        await pc.unroute("**/rpc",slow_projects)
         await pc.locator("#pairScope").select_option(other_project)
         assert other_project in await pc.locator(".digits + p").inner_text()
         await pc.locator("#pairScope").select_option("*")
