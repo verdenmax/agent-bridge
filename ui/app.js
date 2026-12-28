@@ -334,6 +334,7 @@ window.bridgeBack=()=>{
   if($("modal").open){back();return true;}
   if($("agentDialog").open){backChild();return true;}
   if($("agents").open){closeAgents();return true;}
+  if(mobile&&phone.recording()){phone.cancel();return true;}
   return false;
 };
 $("agentToggle").onclick=()=>openAgents();

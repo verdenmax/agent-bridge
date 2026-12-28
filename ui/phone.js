@@ -223,6 +223,10 @@ const phone=(()=>{
     $("disconnect").onclick=()=>settings();
     $("mic").onclick=()=>record();
     $("finishVoice").onclick=e=>composerAction(e,finish);$("cancelVoice").onclick=cancel;
+    document.addEventListener("keydown",e=>{
+      if(e.key!=="Escape"||!dictation||e.isComposing||e.defaultPrevented||document.querySelector("dialog[open]"))return;
+      e.preventDefault();cancel();
+    });
     $("welcomeSettings").hidden=false;$("welcomeSettings").onclick=()=>updates();
     window.voicePreview=preview;
     window.voiceLevel=volume;

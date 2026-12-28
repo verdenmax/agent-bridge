@@ -628,10 +628,12 @@ class Device:
                 self.speech_error=None
                 await page.get_by_text("重新听写",exact=True).click()
                 await expect(page.locator("#hearing")).to_have_text("请核对")
-                await page.locator("#cancelVoice").click()
+                await page.keyboard.press("Escape")
+                await expect(page.locator("#dictation")).to_be_hidden()
         await page.get_by_text("使用系统识别重试",exact=True).click()
         await expect(page.locator("#hearing")).to_have_text("请核对")
-        await page.locator("#cancelVoice").click()
+        assert await page.evaluate("bridgeBack()")
+        await expect(page.locator("#dictation")).to_be_hidden()
         self.speech_error = None
         self.unsupported.add("finishVoice")
         await page.locator("#mic").click()
