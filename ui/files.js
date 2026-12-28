@@ -791,10 +791,11 @@ const messageFiles=(()=>{
       if(f.path&&overLimit(f.size))throw Error("FILE_TOO_LARGE");
       const source=folder?.source||byteSource(f);
       const isZip=!parent&&(/\.zip$/i.test(f.name)||/^application\/(zip|x-zip-compressed)$/.test(f.local?.type||f.mime));
+      const fullExport=f.path&&intent!=="preview"&&!catalog?.file_policy?.preview_only;
       let blob,kind;
       if(parent){
         blob=f.local;kind=parent.kind;
-      }else if(isZip||folder){
+      }else if(isZip&&!fullExport||folder){
         // No speculative file payload. Resolve the exact size and version even
         // when a listing supplied an earlier size for this path.
         if(!folder)await source.read(0,0,live);
@@ -810,13 +811,14 @@ const messageFiles=(()=>{
       const {mime,text}=kind;
       let archive;
       if(!parent&&mime==="application/zip"){
-        archive={...folder,source,inspect,size:listedSize,reopen:()=>{if(live())open(f);},show(name,member,kind,position){
+        const input=blob?byteSource({local:blob,name:f.name}):source;
+        archive={...folder,source:input,inspect,size:listedSize,reopen:()=>{if(live())open(f);},show(name,member,kind,position){
           if(!live())return;
           const restricted=projectPreview;
           // Member paths are display-only. Return to the same pinned directory.
           open({name,local:memoryFile(member,name,"")},"preview",{
             restricted,kind,label:[originLabel,f.name,position.path].filter(Boolean).join(" / "),
-            restore:()=>open(f,"preview",null,{...position,source})
+            restore:()=>open(f,"preview",null,{...position,source:input})
           });
         }};
         archiveBack=()=>archive.up?.();

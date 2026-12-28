@@ -6,9 +6,16 @@ const pickers=(()=>{
   const strength=v=>({minimal:"Minimal",low:"Low",medium:"Medium",high:"High",xhigh:"Extra High",max:"Max",none:"Off"})[v]||v;
   function close(){
     if(!anchor)return;
+    const origin=anchor;
     anchor.setAttribute("aria-expanded","false");
     anchor=valid=back=point=null;
     panel().close();panel().replaceChildren();
+    // A rotation can move the focused file out of the transcript while the
+    // menu covers it. Never steal focus from a follow-up dialog or editor.
+    if(origin.matches(".fileLink,.fileOpen,.fileSave,.fileEntry"))queueMicrotask(()=>{
+      if(!panel().open&&document.activeElement===origin)
+        origin.scrollIntoView({block:"nearest",inline:"nearest"});
+    });
   }
   function cancel(){
     if(back&&check())back();else close();

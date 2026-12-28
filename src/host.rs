@@ -1088,8 +1088,13 @@ impl Host {
             | Op::Redirect { .. } => self.submit(a.clone(), op).await?,
             _ => bail!("UNSUPPORTED"),
         };
-        if catalog && a.peer != LOCAL {
-            v["grant_revision"] = json!(digest(&a.revision));
+        if catalog {
+            // Reading an issued message attachment is independent of a
+            // project-files grant. Old clients ignore this capability.
+            v["attachment_ranges"] = json!(true);
+            if a.peer != LOCAL {
+                v["grant_revision"] = json!(digest(&a.revision));
+            }
         }
         if catalog && a.files {
             v["files"] = json!(true);

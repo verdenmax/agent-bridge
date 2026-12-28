@@ -109,6 +109,8 @@ const archivePreview=(()=>{
        u16(header,8)!==method||u16(header,26)!==raw.length||raw.some((b,i)=>header.getUint8(30+i)!==b))throw invalid();
     if(!method&&packed!==size)throw invalid();
     if(signal.aborted)throw Error("CANCELLED");
+    const cached=await input.cachedRange?.(start,packed,()=>!signal.aborted);
+    if(cached)input={read:(at,n)=>cached.slice(at-start,at-start+n)};
     // Pull only this member, with backpressure through the decompressor.
     // Preserve transport errors separately from invalid deflate data.
     let decoder;

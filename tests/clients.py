@@ -725,6 +725,7 @@ async def codex_receipts(b, _link):
         assert remote["session"]==live["session"]
         scope=await phone.call("catalog",scope_only=True)
         assert not scope["files"] and scope["grant_revision"]==remote["grant_revision"]
+        assert scope["attachment_ranges"] and "file_policy" not in scope
         assert not (await phone.call("library"))["items"]
         await phone.call("transcript",session=old["session"],error="DENIED")
         await b.call("grant",peer,"--machine","--write")

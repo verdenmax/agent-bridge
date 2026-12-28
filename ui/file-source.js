@@ -2,13 +2,22 @@
 // A file preview is pinned to one host version. The cache retains bytes, never
 // a grant: each independent read checks today's permission before using a hit.
 const fileSnapshots=(()=>{
-  const entries=new Map();
+  const entries=new Map(),pending=new Map();
   let used=0;
   function discard(key){
     const item=entries.get(key);
     if(item){used-=item.bytes;entries.delete(key);}
   }
-  function clear(){entries.clear();used=0;}
+  function clear(){entries.clear();pending.clear();used=0;}
+  function waitFor(owner,live){
+    // The previous row can disappear while its RPC is still on the wire.
+    // Check liveness only while two consumers are contending for a file.
+    return new Promise(resolve=>{
+      const timer=setInterval(()=>{if(!live()||!owner.live())finish();},120);
+      function finish(){clearInterval(timer);resolve();}
+      owner.transfer.then(finish,finish);
+    });
+  }
   function decode(data){
     if(Uint8Array.fromBase64)return Uint8Array.fromBase64(data);
     const raw=atob(data),bytes=new Uint8Array(raw.length);
@@ -30,17 +39,31 @@ const fileSnapshots=(()=>{
       if(until>end)blob=new Blob([blob,part.slice(end-pos)]);
       if(pos<start){blob=new Blob([part.slice(0,start-pos),blob]);start=pos;}
     }
-    if(entry.ranges.size<64){
-      entry.ranges.set(start,blob);entry.bytes+=blob.size;
+    if(entry.ranges.size>=64){
+      const first=entry.ranges.keys().next().value;
+      entry.bytes-=entry.ranges.get(first).size;entry.ranges.delete(first);
     }
+    entry.ranges.set(start,blob);entry.bytes+=blob.size;
     entries.set(key,entry);used+=entry.bytes;
     while(entries.size>48||used>filePreview.fileLimit)discard(entries.keys().next().value);
   }
   function source(f,request,zipHeader){
     const key=JSON.stringify(f.path?["file",f.fileSession,f.root,f.project,f.path]:["attachment",f.session,f.id]);
     let total,stamp;
-    async function read(start,length,live,progress=()=>{},detectZip=false,cap){
-      const ranges=!!catalog?.file_policy?.ranges;
+    // A visible excerpt, a second mention and a tap can race for the same
+    // bytes. Join only the transfer, never a caller's permission or failure.
+    async function read(start,length,live,...options){
+      while(pending.get(key)?.live()){
+        await waitFor(pending.get(key),live);
+        if(!live())throw Error("CANCELLED");
+      }
+      const transfer=fill(start,length,live,...options);
+      pending.set(key,{transfer,live});
+      try{return await transfer;}
+      finally{if(pending.get(key)?.transfer===transfer)pending.delete(key);}
+    }
+    async function fill(start,length,live,progress=()=>{},detectZip=false,cap){
+      const ranges=!!catalog?.file_policy?.ranges||!!(f.id&&catalog?.attachment_ranges);
       if(!live())throw Error("CANCELLED");
       if(f.path&&!ranges&&length!==undefined)throw Error("请更新电脑端后再按需浏览 ZIP。");
       if(!ranges&&cap)return null;
@@ -106,7 +129,14 @@ const fileSnapshots=(()=>{
       if(ranges)remember(key,stamp,total,start,blob);
       return blob;
     }
-    return {read,prefix:(cap,live)=>read(0,undefined,live,undefined,false,cap),
+    // Give an already buffered ZIP member one checked Blob. Cold reads
+    // still stream with backpressure instead of buffering the whole member.
+    function cachedRange(start,length,live){
+      const entry=entries.get(key);
+      if(length&&entry&&stamp===entry.stamp&&[...entry.ranges].some(([pos,b])=>
+        pos<=start&&pos+b.size>=start+length))return read(start,length,live);
+    }
+    return {read,cachedRange,prefix:(cap,live)=>read(0,undefined,live,undefined,false,cap),
       get size(){return total;},get version(){return stamp;}};
   }
   return {source,clear};
