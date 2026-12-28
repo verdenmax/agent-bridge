@@ -92,8 +92,23 @@ async def preview_contract(pc,app,device,capture):
         page.on("request",observe)
         await page.evaluate("""data=>{
           const local=new File([Uint8Array.from(atob(data),c=>c.charCodeAt(0))],"说明.zip",{type:"application/zip"});
+          // Fail just the first directory lookup on this synthetic file.
+          local.slice=function(start,end){
+            if(start!==this.size-22)return File.prototype.slice.call(this,start,end);
+            delete this.slice;throw Error("OFFLINE");
+          };
           return addLocalFiles([local]);
         }""",base64.b64encode(packed).decode())
+        # A second tap at the same point cannot enter the newly visible directory.
+        retry=popup.get_by_role("button",name="重试")
+        box=await retry.bounding_box()
+        point=(box["x"]+box["width"]/2,box["y"]+box["height"]/2)
+        tap=page.touchscreen.tap if page is app else page.mouse.click
+        await tap(*point)
+        await expect(popup.locator(".archiveRow").first).to_be_visible()
+        assert await page.evaluate("([x,y])=>!!document.elementFromPoint(x,y)?.closest('.archiveRow')",point)
+        await tap(*point)
+        assert not await popup.locator(".archiveRow[aria-busy=true],.problem:not(:empty)").count()
         await expect(popup).to_contain_text("未添加到消息")
         await expect(popup).to_contain_text("已略过 1")
         # Check the two groups without relying on locale-specific name ordering.
@@ -154,6 +169,24 @@ async def preview_contract(pc,app,device,capture):
         await expect(popup.locator("pre")).to_have_text("10")
         await popup.get_by_label("返回压缩包").click()
         await focused_row(10)
+        # A cancelled header must release its row before the old read replies.
+        await hold_entry(9)
+        await page.evaluate("()=>{window.resumeFirst=window.resumeEntry}")
+        await hold_entry(10)
+        await expect(rows.nth(9)).to_be_enabled()
+        await rows.nth(9).click()
+        await page.evaluate("()=>{resumeEntry();resumeFirst();delete window.resumeEntry;delete window.resumeFirst;}")
+        await expect(popup.locator("pre")).to_have_text("9")
+        await popup.get_by_label("返回压缩包").click()
+        await focused_row(9)
+        if page is app:
+            await rows.nth(9).evaluate("""async row=>{
+              row.scrollIntoView({block:"center"});
+              await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+            }""")
+            await page.set_viewport_size({"width":820,"height":360})
+            await focused_row(9)
+            await page.set_viewport_size(viewport)
         # A delayed local header cannot reopen a member after the reader went up.
         await hold_entry(9)
         if page is app:assert await page.evaluate("bridgeBack()")
@@ -384,6 +417,15 @@ async def preview_contract(pc,app,device,capture):
         await copy("复制原文")
         assert await copied()==md
         await close.click()
+        # A long preview can be a single unwrapped line in source view.
+        for name,body in [("折行.html","<p>"+"内容"*900+"</p>"),("折行.md","内容"*900)]:
+            await show(name,body.encode())
+            await expect(popup.locator(".fileHtml,.fileMarkdown")).to_be_visible()
+            top=await close.evaluate("e=>e.getBoundingClientRect().top")
+            for label in ("源码","预览"):
+                await popup.get_by_text(label,exact=True).click()
+                assert abs(await close.evaluate("e=>e.getBoundingClientRect().top")-top)<1
+            await close.click()
         # Switching to source preserves the scroll offsets inside Markdown too.
         table="|栏目"*18+"|\n"+"|---"*18+"|\n"+"|数据"*18+"|"
         await show("代码.md",("```\n"+("x"*240+"\n")*96+"```\n\n"+table).encode())
@@ -459,7 +501,16 @@ async def preview_contract(pc,app,device,capture):
         await expect(canvas).to_have_attribute("aria-label","PDF 第 1 页")
         await copy("复制本页文字")
         assert "Document 26" in await copied()
-        await popup.get_by_role("button",name="放大",exact=True).click()
+        zoom=popup.get_by_role("button",name="放大",exact=True)
+        before=await zoom.bounding_box()
+        await zoom.evaluate("""b=>b.addEventListener("click",()=>{
+          const copy=$("previewTools").querySelector("button");
+          b.copyReserved=copy.disabled&&copy.getClientRects().length>0;
+        },{once:true})""")
+        await zoom.click()
+        assert await zoom.evaluate("b=>b.copyReserved")
+        await expect(popup.locator(".pdfPage")).not_to_have_attribute("aria-busy","true")
+        assert await zoom.bounding_box()==before
         await expect(canvas).to_have_css("display","block")
         await expect(popup.locator(".pdfBar")).to_contain_text("150%")
         await popup.get_by_role("button",name="下一页",exact=True).click()

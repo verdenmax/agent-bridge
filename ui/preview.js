@@ -208,7 +208,9 @@ const filePreview=(()=>{
       note.textContent=issue+openHint;
       frame.removeAttribute("aria-busy");frame.replaceChildren(note);
     }
-    function limit(){
+    function beginRender(){
+      // Keep the title and toolbar stable while the worker prepares each page.
+      copy("复制本页");
       clearTimeout(timeout);
       timeout=setTimeout(failure,30000);
     }
@@ -228,7 +230,7 @@ const filePreview=(()=>{
       }
     }
     signal.addEventListener("abort",dispose,{once:true});
-    limit();
+    beginRender();
     try{
       await load("pdf-reader.js",signal);
       if(!live())return;
@@ -332,10 +334,11 @@ const filePreview=(()=>{
       resize.observe(frame);
       async function draw(){
         if(!live())return;
-        limit();copy();
+        beginRender();
         // Keep keyboard focus on the active control while the worker paints.
         for(const b of controls)b.setAttribute("aria-disabled","true");
-        count.textContent=index+" / "+doc.numPages;
+        // Figure spaces keep the controls still when the page number gains a digit.
+        count.textContent=String(index).padStart(String(doc.numPages).length,"\u2007")+" / "+doc.numPages;
         count.setAttribute("aria-label",doc.numPages>1?"跳转页码，当前第 "+index+" 页，共 "+doc.numPages+" 页":"共 1 页");
         ratio.textContent=Math.round(zoom*100)+"%";
         frame.setAttribute("aria-busy","true");
@@ -526,7 +529,14 @@ const filePreview=(()=>{
         raw.tabIndex=0;raw.setAttribute("role","region");raw.setAttribute("aria-label","文件原文");
       }
       if(text&&(md||sheet||html)){
-        const toggle=button("","quiet previewToggle",()=>switchMode(!rendered),{keepFocus:true});
+        if(md||html)view.classList.add("textView");
+        let preparing=false;
+        const toggle=button("","quiet previewToggle",()=>{
+          if(!preparing)return switchMode(!rendered);
+          // Source is available immediately, even when the worker is slow.
+          toggle.setAttribute("aria-disabled","true");
+          switchMode(false);
+        },{keepFocus:true});
         toggle.setAttribute("aria-controls","fileBody");tools.prepend(toggle);
         // Detaching a scroller resets its offsets in both WebKit and Chromium.
         const positions=new Map();
@@ -549,7 +559,13 @@ const filePreview=(()=>{
         }
         async function switchMode(preview){
           if(preview&&!formatted){
-            toggle.setAttribute("aria-disabled","true");
+            if(md&&!line){
+              const note=el("p","正在排版…","previewWait");
+              note.setAttribute("role","status");
+              if(text.length>512)view.style.height="62dvh";
+              view.append(note);preparing=true;
+              toggle.textContent="源码";copy("复制正文");
+            }else toggle.setAttribute("aria-disabled","true");
             try{
               if(html)({reader:formatted,attached}=htmlPreview.render(text));
               else formatted=md?await markdown(text,signal):tableView(text,/\.tsv$/i.test(name)?"\t":",");
@@ -572,10 +588,15 @@ const filePreview=(()=>{
               if(document.activeElement===toggle)raw.focus({preventScroll:true});
               toggle.hidden=true;
               report("此文件无法排版，已显示原文。");preview=false;
-            }finally{toggle.removeAttribute("aria-disabled");}
+            }finally{preparing=false;toggle.removeAttribute("aria-disabled");}
+            if(md&&!line&&view.firstElementChild===raw)return;
           }
           const previous=view.firstElementChild,next=preview?formatted:raw;
           if(previous===next)return;
+          // Preserve the reading area when a long article fits on one source
+          // line. Let genuinely short documents keep their compact layout.
+          if((md||html)&&previous&&!view.style.height&&!previous.matches(".previewWait"))
+            view.style.height=previous.scrollHeight>previous.clientHeight?"62dvh":view.getBoundingClientRect().height+"px";
           if(previous){
             const remember=node=>{
               const {scrollTop:top,scrollLeft:left}=node;
@@ -600,15 +621,15 @@ const filePreview=(()=>{
           else copy("复制原文",()=>text);
           for(const [node,position] of positions)if(node.isConnected)node.scrollTo(position);
         }
-        // HTML renders synchronously. Avoid laying out up to 16 MiB of source twice.
-        if(!html||line)switchMode(false);
-        if(!line)switchMode(true);
+        switchMode(!line);
       }else{
         view.append(raw);
         if(text)copy("复制全文",()=>text);
       }
     }else if(mime.startsWith("image/")){
       const frame=picture(openHint,signal),img=frame.querySelector("img");
+      copy("复制图片");
+      img.addEventListener("error",()=>{if(live())copy();},{once:true});
       img.addEventListener("load",()=>{
         if(live())copy("复制图片",()=>raster(img),true);
       },{once:true});

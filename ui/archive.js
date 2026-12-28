@@ -173,6 +173,26 @@ const archivePreview=(()=>{
     let current=archive.folder||root,reading,clearError;
     const cancelRead=()=>{reading?.abort();reading=null;};
     signal.addEventListener("abort",cancelRead,{once:true});
+    // Keep a visible selection reachable on rotation. A deliberate scroll
+    // away from the focused file must not drag the reader back to it.
+    let width,height,pin;
+    const resized=()=>width!==list.clientWidth||height!==list.clientHeight;
+    function remember(){
+      if(resized())return;
+      const row=document.activeElement;
+      pin=null;
+      if(!list.contains(row)||!row.matches(".archiveRow"))return;
+      const box=list.getBoundingClientRect(),rect=row.getBoundingClientRect();
+      if(rect.bottom>box.top+48&&rect.top<box.bottom)pin=row;
+    }
+    const resize=new ResizeObserver(()=>{
+      if(pin&&resized()&&pin===document.activeElement)pin.scrollIntoView({block:"nearest"});
+      width=list.clientWidth;height=list.clientHeight;remember();
+    });
+    resize.observe(list);
+    list.addEventListener("scroll",remember,{signal,passive:true});
+    list.addEventListener("focusin",remember,{signal});
+    signal.addEventListener("abort",()=>resize.disconnect(),{once:true});
     function draw(folder,focus){
       cancelRead();clearError?.();current=folder;list.replaceChildren();
       // Keep macOS sidecars available after the ordinary files and folders.
@@ -206,8 +226,17 @@ const archivePreview=(()=>{
           const request=reading=new AbortController();
           clearError?.();row.setAttribute("aria-busy","true");
           try{
-            const member=await extract(archive.source,entry,request.signal);
-            if(!request.signal.aborted)archive.show(entry.name,member,{
+            // A cancelled range read may still be on the wire. Unlock the
+            // old row immediately so it can be selected again.
+            const cancelled=new Promise(done=>request.signal.addEventListener("abort",done,{once:true}));
+            // Keep the directory and Back action available until even the
+            // member's type is known. Avoid an intermediate loading dialog.
+            async function prepare(){
+              const member=await extract(archive.source,entry,request.signal);
+              if(!request.signal.aborted)return {member,kind:await archive.inspect(member)};
+            }
+            const ready=await Promise.race([prepare(),cancelled]);
+            if(!request.signal.aborted)archive.show(entry.name,ready.member,ready.kind,{
               index,folder:current,focus:entry,top:list.scrollTop,path:[...paths,entry.name].join("/")
             });
           }catch(e){

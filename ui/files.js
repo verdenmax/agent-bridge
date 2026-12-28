@@ -723,17 +723,22 @@ const messageFiles=(()=>{
         try{quote(f);}catch(e){report(e.message);}
       });
       actions.append(reference);
-      let add,decoded=!image;
-      const canAdd=()=>decoded&&live()&&canQuote(f)&&has("upload")&&!busy.has(current.session);
+      let add;
+      const canAdd=()=>live()&&canQuote(f)&&has("upload")&&!busy.has(current.session);
       if(blob){
         add=button("作为附件添加","border",()=>{
-          if(!canAdd())return report("当前无法添加附件。");
+          if(add.disabled||!canAdd())return report("当前无法添加附件。");
           const file=memoryFile(blob,boundedName(f.name),mime);
           fromProject.set(file,f.path.slice(0,-f.name.length));
           try{addFiles([file]);returnToChat();}catch(e){report(failure(e));}
         });
         actions.append(add);
-        image?.addEventListener("load",()=>{decoded=true;if(live())syncActions();},{once:true});
+        // Keep Copy and Share under the same finger while the image decodes.
+        if(image){
+          add.disabled=true;
+          image.addEventListener("load",()=>{add.disabled=false;},{once:true});
+          image.addEventListener("error",()=>add.remove(),{once:true});
+        }
       }
       // Keep permitted reads open when write access changes independently.
       syncActions=()=>{
@@ -756,7 +761,9 @@ const messageFiles=(()=>{
       const source=folder?.source||byteSource(f);
       const isZip=!parent&&(/\.zip$/i.test(f.name)||/^application\/(zip|x-zip-compressed)$/.test(f.local?.type||f.mime));
       let blob,kind;
-      if(isZip||folder){
+      if(parent){
+        blob=f.local;kind=parent.kind;
+      }else if(isZip||folder){
         // No speculative file payload. Resolve the exact size and version even
         // when a listing supplied an earlier size for this path.
         if(!folder)await source.read(0,0,live);
@@ -771,12 +778,12 @@ const messageFiles=(()=>{
       const {mime,text}=kind;
       let archive;
       if(!parent&&mime==="application/zip"){
-        archive={...folder,source,size:listedSize,reopen:()=>{if(live())open(f);},show(name,member,position){
+        archive={...folder,source,inspect,size:listedSize,reopen:()=>{if(live())open(f);},show(name,member,kind,position){
           if(!live())return;
           const restricted=projectPreview;
           // Member paths are display-only. Return to the same pinned directory.
           open({name,local:memoryFile(member,name,"")},"preview",{
-            restricted,label:[originLabel,f.name,position.path].filter(Boolean).join(" / "),
+            restricted,kind,label:[originLabel,f.name,position.path].filter(Boolean).join(" / "),
             restore:()=>open(f,"preview",null,{...position,source})
           });
         }};

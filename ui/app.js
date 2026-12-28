@@ -363,12 +363,12 @@ document.addEventListener("click",event=>{
   // may intentionally overlap the next step in a small window.
   const composer=control?.matches("#send,#stop,#finishVoice,#mic")?control.id:null,guided=tour.active();
   const last=guided?null:lastSurfaceTap;
-  // Consecutive navigation inside the same dialog is intentional, including
-  // the fixed back button on short screens and revisiting archive folders.
+  // Consecutive navigation inside the same dialog is intentional. Archive
+  // folders share a page, but Retry replaces it with a fresh list.
   const back=control?.id==="dialogBack";
   // Desktop forms often replace a button with the next step at identical
   // coordinates. Confirmations have their own guard, even for mouse input.
-  const navigate=layer==="modal"&&pressed?.mouse||back&&last?.back||control?.matches(".cancel,.archiveRow");
+  const navigate=layer==="modal"&&pressed?.mouse||back&&last?.back||control?.matches(".cancel");
   // "Add computer" can occupy the same spot as the read-only way back.
   // Reopening the list cannot select a device or begin pairing.
   const reopen=last?.adding&&control?.id==="savedDevices";

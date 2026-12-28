@@ -3200,9 +3200,21 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 await expect(file_links).to_be_in_viewport()
             finally:
                 await page.evaluate('$("laterReply").remove()')
+            # Capture the action positions just before the image's load handlers run.
+            await page.locator("#fileViewer").evaluate("""viewer=>{
+              viewer.addEventListener("load",()=>{
+                const positions=()=>JSON.stringify([...viewer.querySelectorAll(".fileActions button:not([hidden])")]
+                  .map(b=>b.getBoundingClientRect()));
+                const before=positions();
+                viewer.stableActions=()=>before===positions();
+              },{capture:true,once:true});
+            }""")
             await page.get_by_label("预览 test.png").click()
             await expect(page.locator(".fileCanvas img")).to_be_visible()
-            await expect(page.get_by_role("button",name="作为附件添加")).to_be_visible()
+            add=page.get_by_role("button",name="作为附件添加")
+            await expect(add).to_be_visible()
+            await expect(add).to_be_enabled()
+            assert await page.locator("#fileViewer").evaluate("viewer=>viewer.stableActions()")
             await page.get_by_role("button",name="放大图片").press("Enter")
             frame=page.locator(".fileCanvas")
             geometry=await frame.evaluate("""e=>[e.clientWidth,e.scrollLeft,e.scrollWidth,

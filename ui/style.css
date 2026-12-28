@@ -1148,6 +1148,8 @@ body:not(.mobile) #modal:has(.messageEdit,.sharePreview){width:min(620px,96vw)}
 #fileBody pre:empty::before{content:"空文件";color:var(--muted)}
 .fileCanvas{width:100%;height:min(58dvh,640px);overflow:auto;background:var(--bg);border-radius:13px;overscroll-behavior:contain}
 .fileCanvas img.filePreview{width:100%;height:100%;max-height:none;max-width:none;object-fit:contain;cursor:zoom-in}
+/* A mouse press that starts during decoding cannot activate a newly enabled button. */
+.fileActions button:disabled,#previewTools button:disabled{pointer-events:none}
 .fileActions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;flex:none}
 .fileActions button{min-height:42px;font-size:14px;padding:10px 15px}
 .mobile #fileViewer{
@@ -1157,7 +1159,7 @@ body:not(.mobile) #modal:has(.messageEdit,.sharePreview){width:min(620px,96vw)}
 .mobile #fileViewer .dialogTop{padding-top:clamp(0px,var(--reader-height) - 320px,9px)}
 .mobile #fileBody>button{min-height:48px}
 .mobile .fileActions button{flex:1 0 auto;padding:10px 12px;min-height:48px}
-.mobile .fileActions .primary span{width:5em;text-align:center}
+.mobile .fileActions button[aria-label] span{width:5em;text-align:center}
 .mobile #fileParent,.mobile #fileClose{width:48px;height:48px}
 @media(max-width:380px){
   #fileViewer .fileActions{gap:6px}
@@ -1182,6 +1184,10 @@ body:not(.mobile) #modal:has(.messageEdit,.sharePreview){width:min(620px,96vw)}
 #fileViewer .toast{position:absolute;bottom:50%;transform:translate(-50%,50%)}
 #fileBody [tabindex="0"]:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .documentView{display:contents}
+.textView{display:flex;flex-direction:column;min-height:clamp(44px,var(--reader-height) * .4 - 70px,130px);max-height:62dvh;gap:inherit}
+#fileBody .textView>:is(pre.filePreview,.fileHtml,.fileMarkdown,.previewWait){min-height:0;flex:1 1 auto}
+.textView .previewHint{overflow:auto}
+.previewWait{display:grid;place-items:center}
 .previewHint{margin:0;padding:12px 14px;border-radius:12px;background:var(--bg);font-size:14px;color:var(--secondary)}
 .archiveList,.fileHtml{
   max-height:62dvh;min-height:96px;width:100%;overflow:auto;overscroll-behavior:contain;
@@ -1228,9 +1234,10 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 .fileTable th,.fileTable td{white-space:pre;vertical-align:top}
 .fileTable:not(.multilineHeader) th{position:sticky;top:0}
 .pdfView{display:flex;flex-direction:column;min-height:clamp(62px,var(--reader-height) * .4 - 24px,210px);gap:min(8px,var(--reader-height) * .015);flex:1}
-.pdfBar{display:flex;gap:4px;align-items:center;justify-content:center;font-size:13px;font-variant-numeric:tabular-nums;flex:none}
+.pdfBar{display:flex;min-height:40px;gap:4px;align-items:center;justify-content:center;font-size:13px;font-variant-numeric:tabular-nums;flex:none}
 .pdfBar i{width:1px;height:20px;background:var(--stroke);margin:0 10px}
 .pdfBar .quiet{width:40px;height:40px;color:var(--ink);font:22px/1 system-ui}
+.mobile .pdfBar{min-height:48px}
 .mobile .pdfBar .quiet{width:48px;height:48px}
 .pdfBar .quiet:disabled{opacity:.35}
 .pdfBar span{white-space:nowrap;text-align:center}
@@ -1244,17 +1251,19 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 .pdfCount,.pdfJump button,.pdfJump input{height:40px}
 .mobile :is(.pdfCount,.pdfJump button,.pdfJump input){height:48px}
 .mobile :is(.pdfCount,.pdfJump button){min-width:48px}
-.pdfPage{background:var(--hot);border:1px solid var(--stroke);position:relative;flex:1 1 auto;min-height:0}
-.pdfPage[aria-busy] canvas{opacity:.45}
+/* Reserve the page before the first bitmap arrives and keep zoom inside it. */
+.pdfPage{background:var(--hot);border:1px solid var(--stroke);position:relative;flex:1 1 62dvh;min-height:0}
+/* Brief repaints keep the previous bitmap at full contrast. */
+.pdfPage[aria-busy] canvas{opacity:.45;transition:opacity 80ms 120ms}
 .pdfPage canvas{display:block;background:white;height:auto;margin:0;image-rendering:auto}
 .previewNote{display:grid;align-content:center;min-height:100%;padding:8px 12px;text-align:center;color:var(--muted)}
 /* In landscape, leave the document and the actions visible above the keyboard. */
 @media(min-width:560px) and (max-height:480px){
-  #fileBody:has(.pdfBar:not(:empty):not([hidden])){
-    display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto minmax(44px,1fr) auto;
+  #fileBody:has(.pdfBar:not([hidden])){
+    height:100dvh;display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto minmax(44px,1fr) auto;
     align-items:center;row-gap:1px
   }
-  .pdfView:has(.pdfBar:not(:empty):not([hidden])){display:contents}
+  .pdfView:has(.pdfBar:not([hidden])){display:contents}
   .pdfPage{grid-column:1/-1;align-self:stretch;min-width:0}
   .pdfView~*{grid-column:1/-1}
 }
