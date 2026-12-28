@@ -710,6 +710,18 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(pc.locator("#text")).to_be_enabled()
         finally:
             release_log.set()
+        # The command opens a second list over the desktop sidebar.
+        await pc.locator("#text").fill("/history")
+        await pc.keyboard.press("Enter")
+        await pc.keyboard.press("/")
+        history_search=pc.locator("#modal input[type=search]")
+        await expect(history_search).to_be_focused()
+        await history_search.fill("Start 0")
+        await expect(pc.locator("#modal .entry")).to_have_count(1)
+        await pc.keyboard.press("ArrowDown")
+        await expect(pc.locator("#modal .entry")).to_be_focused()
+        await pc.keyboard.press("Enter")
+        await expect(pc.locator("#text")).to_be_focused()
         await pc.locator("#text").fill("继续原会话")
         assert not await b.call("list")
         await expect(pc.locator("#reviewer option").first).to_have_text("Approve for me · 按需请求")
@@ -2617,6 +2629,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#close").focus()
         await hold_key(app,"Enter")
         await expect(approval).to_be_focused()
+        # Selecting the same pending task lands on its reader instead.
+        await app.keyboard.press("/")
+        await app.locator("#modal .entry.selected").focus()
+        await hold_key(app,"Enter")
+        await expect(app.locator("#scroll")).to_be_focused()
+        await expect(approval).to_be_enabled()
         await pc.set_viewport_size({"width":667,"height":375})
         await expect(pc.locator("#decisions")).to_be_visible()
         for selector in ("#scroll","#decisions","#text","#stop"):

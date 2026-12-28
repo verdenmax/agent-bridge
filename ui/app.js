@@ -1383,20 +1383,27 @@ function focusOpenedTask(){
   if(document.activeElement===$("scroll")&&!document.hidden&&!snapshot.pending?.length&&!$("text").disabled)
     $("text").focus({preventScroll:true});
 }
+function taskNavigation(){
+  if(!$("modal").open)return {list:$("sessionPane"),search:sidebar?.search};
+  if(drawer)return {list:drawer.panel?.root||drawer.list,search:drawer.panel?.search};
+  // /history opens its own history panel, even when the rail is visible.
+  const list=$("dialogBody").querySelector(".historyPanel");
+  return {list,search:list?.querySelector("input[type=search]")};
+}
 function navigateTasks(e){
   if(!["ArrowDown","ArrowUp","Enter"].includes(e.key)||e.shiftKey||e.ctrlKey||e.metaKey||e.altKey)return;
-  const search=(drawer?.panel||sidebar)?.search;
-  const list=drawer?.panel?.root||$("sessionPane");
+  const {list,search}=taskNavigation();
+  if(!list)return;
   const selector=".entry[data-session]:enabled,.results .more:enabled";
   const row=e.target.matches(selector)&&list.contains(e.target);
   if(!row&&e.target!==search)return;
   if(e.key==="Enter"){
-    if(!row||mobile||!e.target.dataset.session)return;
+    if(!row||!e.target.dataset.session)return;
     e.preventDefault();
     e.target.click();
     if(current&&e.target.dataset.thread===threadKey(current)){
       $("scroll").focus({preventScroll:true});
-      keyboardTask=version;focusOpenedTask();
+      if(!mobile){keyboardTask=version;focusOpenedTask();}
     }
     return;
   }
@@ -1415,10 +1422,11 @@ document.onkeydown=e=>{
   if(e.key!=="/")return navigateTasks(e);
   if(e.ctrlKey||e.metaKey||e.altKey||$("shell").hidden||
      $("choicePanel").open||$("agents").open||$("agentDialog").open||$("fileViewer").open||/TEXTAREA|INPUT|SELECT/.test(e.target.tagName))return;
-  if($("modal").open&&!drawer?.panel)return;
+  const {search}=taskNavigation();
+  if($("modal").open&&!search)return;
   e.preventDefault();
-  if(drawer?.panel)focusFilter(drawer.panel.search);
-  else if(sidebar)$("filter").focus();
+  if(drawer)focusFilter(search);
+  else if(search)search.focus();
   else workspaceMenu(true);
 };
 // Drafts keep local File handles only while this session is selected. Upload on send.
