@@ -473,6 +473,12 @@ async def check_composer(page):
           current=response;response={snapshot:{events:[]}};calls.length=0;
           write("");firstDraft="new task";
           const reading=watch(current.session,()=>!!firstDraft,firstDraft);
+          // Neither a new task nor a single-task grant has can_pin. A
+          // list-only refresh must still notice the disappearing actions.
+          const row={session:current.session,workspace:catalog.workspace,files:catalog.files,
+            file_revision:catalog.file_policy?.revision,actions:current.actions};
+          if(needsScope([row]))throw Error("rechecked unchanged writable task");
+          if(!needsScope([{...row,actions:["history","models"]}]))throw Error("missed possible write withdrawal");
           revoke();await reading;
           const taskCalls=calls.filter(call=>call.session===current.session);
           if(taskCalls.length!==1||taskCalls[0].op!=="watch"||$("text").value!=="new task")

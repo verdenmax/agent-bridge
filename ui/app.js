@@ -2885,12 +2885,16 @@ function needsScope(list){
   // Recheck grants without re-enumerating engines on every list refresh.
   if(!catalog)return computers.sealed()||catalogRequest?.generation!==cycle;
   const menu=$("reviewer");
+  const writeHint=row=>row.can_pin||row.actions.some(a=>!readAction(a));
   return !online||!list.length||singleSession&&singleSession!==list[0].session||
     current?.state==="history"||snapshot?.pending?.length||
     list.some(r=>typeof r.can_pin==="boolean"&&r.can_pin!==catalog.write)||
     menu.value&&list.some(r=>r.session===current?.session&&!r.actions.includes(menu.dataset.intent||"reviewer"))||
     catalog.decide===false&&list.some(r=>r.pending_count)||
-    catalog.write===false&&list.some(r=>r.actions.some(a=>!readAction(a)))||
+    // Single-task grants and new bindings can lack can_pin. If all write
+    // actions disappear, distinguish a grant change from a busy engine.
+    catalog.write&&(editorAllowed||current&&writeHint(current))&&!list.some(writeHint)||
+    catalog.write===false&&list.some(writeHint)||
     !!list[0].workspace!==catalog.workspace||!!list[0].files!==!!catalog.files||
     list[0].file_revision!==catalog.file_policy?.revision||
     list.some(r=>r.actions.includes("stream")&&(r.actions.includes("reviewer")!==catalog.decide||
