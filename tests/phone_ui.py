@@ -690,7 +690,16 @@ class Device:
               buttons[i].contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)) &&
               boxes.every((o,j)=>i===j || r.right<=o.left || o.right<=r.left || r.bottom<=o.top || o.bottom<=r.top));
         }""")
-        await page.locator("#mic").click()
+        # On a narrow phone starting dictation can move Stop to the old mic position.
+        assert await page.evaluate("""()=>{
+          const mic=$("mic"),stop=$("stop"),before=stop.onclick;
+          const {x,y,height}=mic.getBoundingClientRect();
+          const tap=button=>button.dispatchEvent(new MouseEvent("click",{detail:1,clientX:x+8,clientY:y+height/2}));
+          let interrupted=false;
+          stop.onclick=()=>{interrupted=true;};
+          try{tap(mic);tap(stop);return !interrupted;}
+          finally{stop.onclick=before;}
+        }""")
         await expect(page.locator("#hearing")).to_have_text("请核对")
         viewport=page.viewport_size
         await page.set_viewport_size({"width":568,"height":260})

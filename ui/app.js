@@ -251,8 +251,8 @@ function copyCodeButton(label,style,value,done="已复制"){
 }
 // A confirmation can appear underneath the finger that opened it in split view.
 const repeatWindow=500;
-function repeatTap(prior,{clientX:x,clientY:y,timeStamp:time}){
-  return prior&&time-prior.time<repeatWindow&&Math.hypot(x-prior.x,y-prior.y)<24;
+function repeatTap(prior,{clientX:x,clientY:y,timeStamp:time},radius=24){
+  return prior&&time-prior.time<repeatWindow&&Math.hypot(x-prior.x,y-prior.y)<radius;
 }
 function guardRepeat(node,tapped=performance.now()){
   const remaining=repeatWindow-(performance.now()-tapped);
@@ -278,8 +278,12 @@ let sheetPage=0,lastSurfaceTap,pressedSurface;
 document.addEventListener("input",()=>{lastSurfaceTap=null;},true);
 document.addEventListener("keydown",e=>{if(e.key==="Escape")lastSurfaceTap=null;},true);
 document.addEventListener("pointerdown",event=>{
-  pressedSurface={layer:event.target.closest?.("dialog")?.id,page:sheetPage};
-  if(lastSurfaceTap)lastSurfaceTap.held=repeatTap(lastSurfaceTap,event);
+  const layer=event.target.closest?.("dialog")?.id;
+  // Distinct rows in consecutive panels can be less than a fingertip apart.
+  // Keep the wider guard when a sheet uncovers a different surface.
+  const radius=event.pointerType==="mouse"&&layer&&lastSurfaceTap?.layer===layer?5:24;
+  pressedSurface={layer,page:sheetPage,radius};
+  if(lastSurfaceTap)lastSurfaceTap.held=repeatTap(lastSurfaceTap,event,radius);
 },true);
 document.addEventListener("click",event=>{
   // Keyboard activation and programmatic .click() have no tap coordinates.
@@ -305,10 +309,12 @@ document.addEventListener("click",event=>{
   const back=control?.id==="dialogBack";
   const navigate=back&&last?.back||control?.matches(".cancel,.archiveRow");
   if(last&&(last.layer!==layer||layer&&last.page!==sheetPage&&!navigate||composer&&last.composer)&&
-     (last.held||repeatTap(last,event))){
+     (last.held||repeatTap(last,event,pressed?.radius))){
     event.preventDefault();event.stopImmediatePropagation();return;
   }
-  lastSurfaceTap={layer,page:sheetPage,composer,back,x:event.clientX,y:event.clientY,time:event.timeStamp};
+  // Starting dictation can move Stop under the finger on narrow phones.
+  lastSurfaceTap={layer,page:sheetPage,composer:composer||control?.id==="mic",back,
+    x:event.clientX,y:event.clientY,time:event.timeStamp};
 },true);
 let modalBack,editorAllowed,draftDialog=false,dialogSession=null,drawerVisit;
 function parentPage(action){
