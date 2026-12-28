@@ -3672,6 +3672,8 @@ function selectedHistoryPin(pinned,read=0){
     if(typeof live?.pinned==="boolean")pinned=live.pinned;
   }
   if(typeof pinned!=="boolean")return;
+  // A confirmed unpin can move the selected log beyond the first page.
+  if(read>=rosterRead)syncRosterPins([{...current,pinned}],read);
   current.pinned=pinned;
   recovered("pin:"+pinned);
   pickers.check();

@@ -4923,6 +4923,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
         await expect(links).to_have_count(63)
         await expect(links.last).to_have_class(re.compile("selected"))
+        assert await pc.evaluate("current.pinned===false")
         await expect(links.last).to_be_focused()
         assert abs(await middle.evaluate("row=>row.getBoundingClientRect().top")-offset)<=1
         # The write reaches the host. Only the acknowledgement is lost.
