@@ -1982,12 +1982,21 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator("#dialogBody .log")).to_have_count(2)
         await capture(app,"phone-list")
         for page,selector,tag in [(pc,"aside","desktop"),(app,"#modal","phone")]:
+            if page is app:
+                await app.locator("#historyOrder").select_option("title")
+                await app.get_by_role("searchbox").fill("Start 0")
+                await expect(app.locator("#dialogBody .log")).to_have_count(1)
             await page.locator(selector+" .quotaRing").click()
             await expect(page.locator(".quotaList section")).to_have_count(3)
             for value in ("剩余 43%","22,118","剩余 87%","剩余 61%","剩余 12"):
                 await expect(page.locator(".quotaList")).to_contain_text(value)
             assert "never return me" not in str(await page.evaluate("rpc('quota',{harness:'codex'})"))
             await capture(page,tag+"-quota")
+            if page is app:
+                await app.locator("#dialogBack").click()
+                await expect(app.locator("#modal .quotaRing")).to_be_focused()
+                await expect(app.get_by_role("searchbox")).to_have_value("Start 0")
+                await expect(app.locator("#historyOrder")).to_have_value("title")
             await page.locator("#close").click()
         await app.locator("#switcher").click()
         await expect(app.locator("#dialogBody .log")).to_have_count(2)
@@ -2516,6 +2525,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await pc.locator("#close").focus()
             await expect(pc.locator("#modal #disconnect")).to_be_in_viewport(ratio=1)
             await expect(pc.locator("#modal .quotaRing")).to_be_in_viewport(ratio=1)
+        # Escape goes back a level on a narrow desktop, preserving paged results.
+        await pc.locator("#disconnect").click()
+        await expect(pc.locator("#dialogBack")).to_be_visible()
+        await pc.keyboard.press("Escape")
+        await expect(pc.locator("#modal #disconnect")).to_be_focused()
+        await expect(pc.locator("#dialogBody .entry.selected")).to_be_in_viewport(ratio=1)
         # Only a focused search should follow the user into the other layout.
         query=pc.get_by_role("searchbox")
         await query.focus()

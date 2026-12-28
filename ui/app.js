@@ -261,7 +261,7 @@ function banner(message,source="action"){
 function recovered(source){
   if($("banner").dataset.source===source)banner("");
 }
-let modalBack,editorAllowed,draftDialog=false,dialogSession=null;
+let modalBack,editorAllowed,draftDialog=false,dialogSession=null,drawerVisit;
 function parentPage(action){
   modalBack=action;
   $("dialogBack").hidden=!action;
@@ -279,6 +279,7 @@ function editorModal(allowed,...args){
   editorAllowed=allowed;
 }
 function modal(title,...children) {
+  if(drawer)drawerVisit={cycle,filter:drawer.panel?.filter(),top:$("dialogBody").scrollTop};
   editorAllowed=null;draftDialog=false;
   dialogSession=null;
   parentPage(null);
@@ -300,7 +301,7 @@ function composerModal(...args){
 }
 function dismiss(){
   editorAllowed=null;draftDialog=false;
-  drawer=null;
+  drawer=null;drawerVisit=null;
   pickers.close();
   phoneAccess.cancel();
   $("modal").close();
@@ -328,7 +329,14 @@ $("agents").onclick=e=>{
 $("agentClose").onclick=closeChild;
 $("agentDialog").oncancel=e=>{e.preventDefault();closeChild();};
 $("close").onclick=dismiss;
-$("modal").oncancel=e=>{e.preventDefault();back();};
+// Repeated Escapes on the same native dialog can produce a non-cancelable
+// close. Handle navigation first, after editors and popovers get the key.
+$("modal").onkeydown=e=>{
+  if(e.key!=="Escape"||e.defaultPrevented||e.isComposing||!modalBack)return;
+  e.preventDefault();
+  if(!e.repeat)back();
+};
+$("modal").oncancel=e=>{e.preventDefault();if(e.cancelable)back();else dismiss();};
 function status(label,cls=""){
   $("live").hidden=!label;$("live").textContent=label;$("live").className="status "+cls;
 }
@@ -1346,7 +1354,7 @@ async function browse(page={},id=version){
   const project=current?.project||catalog?.project;
   const valid=node=>id===version&&node.isConnected&&$("modal").open&&projectFiles()&&project===(current?.project||catalog?.project);
   if(parent)parentPage(()=>browse(parent,id));
-  else if(!current)parentPage(workspaceMenu);
+  else if(!current)drawerParent(".drawerFiles");
   else parentPage(()=>$("attach").click());
   const status=el("p","正在读取目录…");status.setAttribute("role","status");root.append(status);
   let result;
@@ -1777,6 +1785,7 @@ function desktopSettings(){
   checks.prepend(icon("code"));checks.id="engineCheck";
   const mode=el("p","连接方式 · 正在读取…");
   modal("设置",defaults,...(about?.windows?[checks]:[]),computer,devicesButton,...(["off","relay"].includes(about?.network)?[]:[service]),refreshButton,...(sidebar?[reset]:[]),mode);
+  drawerParent("#disconnect");
   // A different console can join or leave a relay while this tab stays open.
   refreshMode(mode).catch(()=>{mode.textContent="连接方式 · 暂时无法读取";});
 }
@@ -2206,6 +2215,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
   editorModal(scope=>scope.workspace&&scope.write,settings?"默认设置":"新建任务",form);
   if(settings)parentPage(mobile?phone.settings:desktopSettings);
   else{
+    drawerParent(".drawerTools button");
     $("modal").classList.add("taskEditor");
     prompt.focus();
   }
@@ -2425,26 +2435,41 @@ async function recheckGrant(){
       "无法确认当前权限，请稍后从已配对的电脑重新连接。");
   }
 }
-async function workspaceMenu(focusSearch=false,range=null){
+// Returning within the same drawer visit restores the search, not an old
+// authorization or cached DOM. A fresh open on a phone starts unfiltered.
+function drawerParent(trigger){
+  if(!drawerVisit)return;
+  const visit={...drawerVisit,trigger};
+  parentPage(()=>sidebar?dismiss():workspaceMenu(false,null,visit));
+}
+async function workspaceMenu(focusSearch=false,range=null,visit=null){
   const top=el("p","正在读取工作区…");
   modal(mobile?computers.title(true):"会话与历史",top);
+  drawerVisit=null;
   $("modal").classList.add("navDrawer");quota.sync();
   openingSearch=range?{top,range}:null;
   try{
     const data=await readScope();
     if(!top.isConnected||!$("modal").open)return;
     const body=$("dialogBody");
-    const count=el("p"),list=el("div",null,"liveTasks"),panel=data.workspace?historyPanel(null,railFilter):null;
+    if(visit?.cycle!==cycle)visit=null;
+    const count=el("p"),list=el("div",null,"liveTasks"),panel=data.workspace?historyPanel(null,railFilter,visit?.filter):null;
+    function restoreTrigger(){
+      if(!visit||document.activeElement!==$("dialogTitle")||body.scrollTop)return;
+      body.scrollTop=visit.top;
+      $("modal").querySelector(visit.trigger)?.focus({preventScroll:true});
+    }
     openingSearch=null;drawer={count,list,panel};
     renderList();
     if(!panel){
       top.textContent="仅限已配对的任务。需要更多项目时请在电脑端重新配对。";
       body.append(count,list);
+      restoreTrigger();
       return;
     }
     const tools=el("div",null,"drawerTools");
     const create=button("新建任务","primary",()=>taskDialog());
-    const files=button("浏览项目文件","border wide",()=>browse());
+    const files=button("浏览项目文件","border wide drawerFiles",()=>browse());
     tools.append(panel.search,create);
     top.textContent=data.machine?"":data.project;top.hidden=!top.textContent;
     panel.root.prepend(tools,top,files,count,list);
@@ -2455,16 +2480,17 @@ async function workspaceMenu(focusSearch=false,range=null){
     drawer.syncAccess();
     body.replaceChildren(panel.root);
     if(focusSearch)focusFilter(panel.search,range);
-    await panel.load();
+    await panel.load(0,visit?.filter?.depth);
+    if(visit&&drawer?.panel===panel){restoreTrigger();return;}
     if(drawer?.panel===panel&&!focusSearch&&!body.scrollTop&&!body.contains(document.activeElement)){
       body.querySelector(".entry.selected")?.scrollIntoView({block:"nearest"});
     }
   }catch(err){
-    if(inDialog(top))top.replaceWith(el("p",failure(err)),button("重试","quiet",()=>workspaceMenu(focusSearch,range)));
+    if(inDialog(top))top.replaceWith(el("p",failure(err)),button("重试","quiet",()=>workspaceMenu(focusSearch,range,visit)));
   }
 }
 // One account index for the desktop rail and the phone drawer. Server sorts before pagination.
-function historyPanel(search,filtersState){
+function historyPanel(search,filtersState,initial=filtersState){
   const compact=!!search, root=el("section",null,"historyPanel"),filters=el("div",null,"historyFilters");
   const q=search||el("input"),project=el("select"),sort=el("select"),list=el("div",null,"results");
   const count=el("span","…"),caption=el("div","历史会话","caption");
@@ -2477,10 +2503,10 @@ function historyPanel(search,filtersState){
   project.setAttribute("aria-label","按项目筛选");sort.setAttribute("aria-label","会话排序");
   project.add(new Option("所有项目",""));
   for(const [value,name] of [["recent","最近更新"],["oldest","最早更新"],["title","标题"],["project","项目"]])sort.add(new Option(name,value));
-  if(filtersState){
-    q.value=filtersState.query;
-    if(filtersState.project)project.add(new Option(filtersState.project,filtersState.project,true,true));
-    sort.value=filtersState.sort;
+  if(initial){
+    q.value=initial.query;
+    if(initial.project)project.add(new Option(initial.project,initial.project,true,true));
+    sort.value=initial.sort;
   }
   filters.append(project,sort);root.append(caption,filters,list);
   let seq=0,timer,rows=[],next=null,activeRows=[],total,loading=false,loadError="";
@@ -2607,7 +2633,8 @@ function historyPanel(search,filtersState){
     }
     if(redraw||activeRows.length){drawRows();renderList();}
   }
-  return {root,search:q,load,highlight,redraw:drawRows,activity,observed,matches,pins,folder,project:()=>project.value};
+  const filter=()=>({query:q.value,project:project.value,sort:sort.value,depth:rows.length});
+  return {root,search:q,load,highlight,redraw:drawRows,activity,observed,matches,pins,folder,filter,project:()=>project.value};
 }
 // Observe a selected Desktop log without attaching to its engine. A metadata
 // cursor avoids downloading the visible window until the source changes.

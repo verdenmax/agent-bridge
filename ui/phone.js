@@ -573,7 +573,7 @@ const phone=(()=>{
     let routeError;
     if(routeWrite){
       const original=target,wait=el("p","正在保存连接策略…");
-      modal("设置",wait);parentPage(workspaceMenu);
+      modal("设置",wait);drawerParent("#disconnect");
       try{await routeWrite;}catch(e){if(target===original)routeError=failure(e);}
       if(!inDialog(wait))return;
       grant=null;
@@ -608,7 +608,7 @@ const phone=(()=>{
         group("任务与提醒",options),
         group("应用",setting("系统权限","shield",permissions),
           setting("检查更新","refresh",()=>updates(settings),versionLabel)));
-      parentPage(workspaceMenu);
+      drawerParent("#disconnect");
       // Local version only. Opening settings does not fetch releases.
       native({action:"appInfo"}).then(app=>{
         if(active()&&app?.version)versionLabel.textContent=updateDownload?"正在下载 "+updateDownload.tag:app.version;
