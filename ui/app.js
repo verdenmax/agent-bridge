@@ -1853,6 +1853,7 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
       }
     }
     if(current?.state==="history"){
+      selectedHistoryPin();
       // An explicit writer check reads the selected log itself after this list.
       if(!writerCheck)refreshDesktop();
       if(snapshot)historyOptions(current,snapshot);
@@ -3650,8 +3651,14 @@ function syncRosterPins(items,read){
     lastList="";pickers.check();renderList();
   }
 }
-function selectedHistoryPin(pinned){
-  if(current?.state!=="history"||typeof pinned!=="boolean")return;
+function selectedHistoryPin(pinned,read=0){
+  if(current?.state!=="history")return;
+  // An open log can have a newer pin on its matching live binding.
+  if(read<rosterRead){
+    const key=pinBinding(current),live=roster.find(r=>pinBinding(r)===key);
+    if(typeof live?.pinned==="boolean")pinned=live.pinned;
+  }
+  if(typeof pinned!=="boolean")return;
   current.pinned=pinned;
   recovered("pin:"+pinned);
   pickers.check();
@@ -3730,7 +3737,15 @@ function historyPanel(search,filtersState,initial=filtersState){
   }
   function observed(){
     if(!atTop())return [];
-    return activeRows.map(historyRow).filter(r=>r.desktop_running&&matches(r));
+    const tasks=activeRows.map(historyRow).filter(r=>r.desktop_running&&matches(r));
+    if(!tasks.length||!roster.length)return tasks;
+    // An external running log wins over an idle managed binding. Its
+    // activity can still predate the binding's last confirmed pin.
+    const pins=new Map(roster.map(r=>[pinBinding(r),r.pinned]));
+    return tasks.map(row=>{
+      const pinned=pins.get(pinBinding(row));
+      return typeof pinned==="boolean"&&row.pinned!==pinned?{...row,pinned}:row;
+    });
   }
   const highlight=()=>{
     for(const b of list.querySelectorAll(".log"))highlightTask(b,b.dataset.session===current?.session);
@@ -3885,8 +3900,8 @@ function historyPanel(search,filtersState,initial=filtersState){
       const selected=page.items.find(row=>row.session===current?.session);
       // Existing pages retained by Load more are not fresh observations.
       const fetched=offset&&page.items[0]===rows[0]?page.items.slice(rows.length):page.items;
-      syncRosterPins(fetched,read);
-      if(selected&&read>=appliedActivity&&fetched.includes(selected))selectedHistoryPin(selected.pinned);
+      syncRosterPins([...fetched,...(page.desktop_tasks||[])],read);
+      if(selected&&read>=appliedActivity&&fetched.includes(selected))selectedHistoryPin(selected.pinned,read);
       rows=page.items;next=page.next;total=page.total;
       syncActivity(page);rememberLogs(rows);
       if(filtersState&&(!mobile||!filter.query&&!filter.project&&filter.sort==="recent"))filtersState.depth=rows.length;
@@ -4127,9 +4142,9 @@ async function refreshDesktop(){
       if(stale()||!online||!page.desktop_active)return;
       const tasks=trackDesktop(page,read);
       if(tasks){
-        syncRosterPins(page.items,read);
+        syncRosterPins([...page.items,...(page.desktop_tasks||[])],read);
         const pins=recentPins(page,read);
-        if(row?.state==="history")selectedHistoryPin(pins.value(row.session));
+        if(row?.state==="history")selectedHistoryPin(pins.value(row.session),read);
         sidebar?.activity(page,tasks,pins);drawer?.panel?.activity(page,tasks,pins);
       }
     }

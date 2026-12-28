@@ -4677,6 +4677,20 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         active=pc.locator("#roster .entry").filter(has_text="分析输入记录")
         await expect(active).to_have_count(1)
         await expect(active).to_contain_text("仅查看")
+        # The running log wins over its idle binding. Its stale pin cannot
+        # cover the new roster while the next activity poll is still pending.
+        for pinned in (True,False):
+            await b.call("pin",idle["session"],"--pinned",str(pinned).lower())
+            assert await pc.evaluate("""async ([session,pinned])=>{
+              while(refreshing)await new Promise(requestAnimationFrame);
+              const next=nextActivity;
+              try{
+                nextActivity=Date.now()+16000;
+                await refresh();
+                return roster.find(row=>row.session===session)?.pinned===pinned;
+              }finally{nextActivity=next;}
+            }""",[idle["session"],pinned])
+            await expect(active.locator(".pinMark")).to_have_count(int(pinned))
         await pc.locator("#filter").fill("分析输入记录")
         await expect(pc.locator("#sessionPane .entry").filter(has_text="分析输入记录")).to_have_count(1)
         # A narrower query cannot clear an unrelated busy task. A later
