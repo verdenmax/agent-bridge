@@ -46,7 +46,7 @@ const tour=(()=>{
     ]},
     {id:"settings",steps:[
       ["drawer","disconnect","打开设置","在这里管理电脑、连接和应用偏好，也可以重看使用教程。","打开设置"],
-      ["settings","computerPicker","切换或添加电脑","这里可以切换电脑或设为默认。本次无需切换。","完成",()=>dismiss()]
+      ["settings","computerPicker","切换或添加电脑","这里可设默认电脑。教程不会切换连接。","完成",()=>dismiss()]
     ]}
   ];
   function menuHint(){
@@ -59,8 +59,10 @@ const tour=(()=>{
   function stop(){
     offer=null;
     if(!run)return false;
+    // While a step is still waiting for its control, Back belongs to the drawer.
+    const visible=!!$("tour");
     run.dispose();run=null;
-    return true;
+    return visible;
   }
   function paired(){offer={cycle};}
   // A decision may have arrived before the first coach starts observing.
@@ -70,7 +72,9 @@ const tour=(()=>{
   }
   async function ready(){
     if(run&&(!online||run.task!==current?.session))stop();
-    if(!offer||!online||!catalog||refreshing||document.hidden)return;
+    // The first snapshot can bring a decision and changes the action menu.
+    // Opening that menu before it settles would immediately invalidate it.
+    if(!offer||!online||!catalog||refreshing||document.hidden||current&&!snapshot)return;
     const ticket=offer;
     if(ticket.cycle!==cycle||ticket.pending)return;
     ticket.pending=true;
@@ -116,6 +120,7 @@ const tour=(()=>{
       const resume=()=>show(session,index),observer=new MutationObserver(resume);
       const timeout=setTimeout(resume,1500);
       observer.observe($("dialogBody"),{childList:true});
+      observer.observe(host,{attributes:true,attributeFilter:["open"]});
       session.dispose=()=>{observer.disconnect();clearTimeout(timeout);};
       return;
     }
@@ -155,7 +160,10 @@ const tour=(()=>{
         if(!step.valid())return void stop();
         return step.skipTopic();
       }
+      if(anchor.id==="drawerFiles"||anchor.id==="computerPicker")anchor.scrollIntoView({block:"end"});
       position(layer,anchor);
+      // A sliding drawer moves the target without resizing it.
+      if(host.getAnimations?.().some(animation=>animation.playState==="running"))schedule();
     }
     function schedule(){if(!changing&&!disposed&&!frame)frame=requestAnimationFrame(layout);}
     function forward(){
@@ -223,7 +231,6 @@ const tour=(()=>{
       [card,"pointerdown",e=>e.stopPropagation()]
     ];
     for(const [node,name,fn] of listeners)node?.addEventListener(name,fn,true);
-    if(anchor.id==="drawerFiles"||anchor.id==="computerPicker")anchor.scrollIntoView({block:"nearest"});
     layout();card.focus({preventScroll:true});
     return ()=>{
       disposed=true;
@@ -243,8 +250,8 @@ const tour=(()=>{
     const clamp=(a,v,b)=>Math.max(a,Math.min(v,b));
     const before=box.left-x>right-box.right;
     const sideSpace=before?box.left-x:right-box.right;
-    // On short screens a tall task menu needs a narrower tip on its side.
-    const sideWidth=anchor.id==="choicePanel"?184:260;
+    // A tall menu or a wide drawer row leaves little room above or below.
+    const sideWidth=anchor.id==="choicePanel"||anchor.id==="drawerFiles"?184:260;
     const beside=room<215&&sideSpace>=sideWidth+2*gap;
     const w=Math.min(336,(beside?sideSpace:width)-2*gap);
     const left=beside?(before?box.left-gap-w:box.right+gap):clamp(x+gap,cx-w/2,right-gap-w);
@@ -252,7 +259,11 @@ const tour=(()=>{
     Object.assign(ring.style,{left:box.left-origin.left-3+"px",top:box.top-origin.top-3+"px",
       width:box.width+6+"px",height:box.height+6+"px"});
     card.style.width=w+"px";
-    card.style.maxHeight=Math.min(height-gap*2,beside?height:Math.max(136,room-gap*2))+"px";
+    // Keep the title and buttons visible in split view without covering the row.
+    const minHeight=anchor.id==="choicePanel"?136:100;
+    const limit=Math.min(height-gap*2,beside?height:Math.max(minHeight,room-gap*2));
+    card.querySelector(".tourMeta").hidden=limit<120;
+    card.style.maxHeight=limit+"px";
     const h=card.offsetHeight;
     const top=clamp(y+gap,beside?cy-h/2:above?box.top-gap-h:box.bottom+gap,bottom-gap-h);
     card.style.left=left-origin.left+"px";

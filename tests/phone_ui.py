@@ -301,9 +301,18 @@ class Device:
             release.set()
         await tap("settings","#disconnect")
         await expect(page.locator("#computerPicker")).to_be_visible()
+        # After rotation the ring must still point to the real row before
+        # Playwright scrolls it into view for the click.
+        size=page.viewport_size
+        await page.set_viewport_size({"width":568,"height":240})
+        await page.wait_for_function("""()=>{
+          const r=document.querySelector("#tour .tourRing")?.getBoundingClientRect();
+          return r&&$("computerPicker").contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+        }""")
         await tap("settings","#computerPicker")
         await expect(page.locator("#computerPicker")).to_be_visible()
         await tap("settings","#tour .primary")
+        await page.set_viewport_size(size)
         await expect(guide).to_have_count(0)
         assert original==await page.evaluate("[target.to.id,current.session]")
         await expect(page.locator("#text")).to_have_value("保留草稿")

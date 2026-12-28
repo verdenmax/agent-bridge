@@ -1220,6 +1220,7 @@ async function watch(session,active,initialText=""){
       }
       // A delayed watch cannot clear a list outage or enable writes offline.
       watchError="";backoff=900;recovered("watch");controls();
+      if(mobile&&data.snapshot)tour.ready();
       if(first&&!document.hidden&&data.snapshot&&!snapshot.active_turn&&has("send")&&!$("send").disabled&&
         $("text").value===first&&!selected.length)submit("send");
       await delay(data.snapshot?280:100);
@@ -1237,6 +1238,7 @@ async function watch(session,active,initialText=""){
       if(e.message==="NO_HISTORY"){watchError="";snapshot={events:[]};draw(snapshot);recovered("watch");}
       else failedWatch(e);
       controls();
+      if(mobile&&e.message==="NO_HISTORY")tour.ready();
       await delay(backoff);backoff=Math.min(8000,backoff*2);
     }
   }
