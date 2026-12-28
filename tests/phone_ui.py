@@ -660,6 +660,8 @@ class Device:
         await expect(page.locator("#voiceMeter")).to_be_hidden()
         # While the engine works, dictation remains independent of both
         # interrupt and steer. Finishing it is still just a draft edit.
+        draft="草稿\n"*8
+        await box.fill(draft)
         await page.evaluate("""()=>{
           // The live fixture is idle. Retire its pending reads while presenting
           // the independent steering controls, then resume normal observation.
@@ -689,8 +691,11 @@ class Device:
           [current,snapshot]=testTurn;delete window.testTurn;
           refreshing=false;controls();observeSession(current);
         }""")
-        await page.locator("#finishVoice").click()
-        await expect(box).to_have_value("草稿请核对手机端。")
+        # A fast final transcript can put Send under the second tap.
+        await page.locator("#finishVoice").dblclick(delay=40)
+        await expect(box).to_have_value(draft+"请核对手机端。")
+        assert await box.evaluate("""e=>e.selectionStart===e.value.length &&
+          e.scrollTop+e.clientHeight>=e.scrollHeight-1""")
         await box.evaluate("el=>el.select()")
         await page.locator("#mic").click()
         await page.locator("#finishVoice").click()
@@ -707,10 +712,15 @@ class Device:
             assert self.steps[-1] == action
             await expect(box).to_have_value("请核对手机端。")
             if code=="SPEECH_PERMISSION":
-                await page.locator("#close").click()
+                self.speech_error=None
+                await page.get_by_text("重新听写",exact=True).click()
+                await expect(page.locator("#hearing")).to_have_text("请核对")
+                await page.keyboard.press("Escape")
+                await expect(page.locator("#dictation")).to_be_hidden()
         await page.get_by_text("使用系统识别重试",exact=True).click()
         await expect(page.locator("#hearing")).to_have_text("请核对")
-        await page.locator("#cancelVoice").click()
+        assert await page.evaluate("bridgeBack()")
+        await expect(page.locator("#dictation")).to_be_hidden()
         self.speech_error = None
         self.unsupported.add("finishVoice")
         await page.locator("#mic").click()
@@ -734,6 +744,19 @@ class Device:
         await page.locator("#close").click()
         await expect(box).to_have_value("请核对手机端。")
         self.voice_failure=None
+        # An idle binding can share a thread with a running desktop task.
+        await page.locator("#mic").click()
+        await expect(page.locator("#hearing")).to_have_text("请核对")
+        assert await page.evaluate("""()=>{
+          const row=current,grant=catalog;
+          try{
+            current={...row,session:"task-voice",engine:"codex",state:"idle",thread_ref:"voice-ref"};
+            desktopRefs.set("voice-ref","log-voice");
+            applyScope({...grant,write:false});
+            return !phone.recording()&&$("mic").hidden&&$("text").disabled;
+          }finally{desktopRefs.delete("voice-ref");current=row;applyScope(grant,true);}
+        }""")
+        await expect(box).to_have_value("请核对手机端。")
         await box.fill("")
 
     async def message_actions(self,capture):
@@ -744,7 +767,13 @@ class Device:
         panel=page.locator("#choicePanel")
         await page.locator("#text").fill("另一条草稿")
         bubble=row.locator(".bubble")
-        await bubble.dispatch_event("pointerdown",dict(pointerType="touch",isPrimary=True,pointerId=1,clientX=180,clientY=300))
+        touch=dict(pointerType="touch",isPrimary=True,pointerId=1,clientX=180,clientY=300)
+        # Following a streamed reply can scroll without moving the finger.
+        await bubble.dispatch_event("pointerdown",touch)
+        await page.locator("#scroll").dispatch_event("scroll")
+        await page.wait_for_timeout(550)
+        await expect(panel).to_be_hidden()
+        await bubble.dispatch_event("pointerdown",touch)
         # A compatibility mouse event may reuse the touch ID in a WebView.
         await bubble.dispatch_event("pointermove",dict(pointerType="mouse",isPrimary=True,pointerId=1,clientX=10,clientY=50))
         await expect(panel.locator(".actionRow")).to_have_text(["复制","选择文本","朗读","分享"])
@@ -763,15 +792,53 @@ class Device:
         await copy.click()
         await page.set_viewport_size(viewport)
         assert await page.evaluate("navigator.clipboard.readText()")=="编辑"
-        await trigger.click()
-        await choose("选择文本")
-        await expect(field).to_have_value(text)
-        await capture(page,"message-selection")
+        # A permission denial can arrive after a second copy or after opening
+        # an editor. Neither the old fallback nor its feedback belongs there.
+        await page.evaluate("""()=>{
+          window.copies=[];
+          navigator.clipboard.writeText=text=>new Promise((ok,no)=>copies.push({text,ok,no}));
+          document.execCommand=()=>{copies.fallback=true;return true;};
+        }""")
+        try:
+            direct=row.locator(".copyAnswer")
+            await direct.click()
+            await page.locator("#messages .msg:not(.me) .copyAnswer").last.click()
+            await page.evaluate("copies[1].ok();copies[0].no()")
+            await direct.click()
+            await trigger.click()
+            await choose("选择文本")
+            await expect(field).to_have_value(text)
+            await capture(page,"message-selection")
+            await field.select_text()
+            await page.evaluate("copies[2].no()")
+            assert await page.evaluate("copies.length===3&&!copies.fallback")
+            await copy.click()
+            await field.fill("等待复制时继续编辑")
+            await page.evaluate("copies[3].ok()")
+            await expect(field).to_have_value("等待复制时继续编辑")
+        finally:
+            await page.evaluate("delete navigator.clipboard.writeText;delete document.execCommand;delete window.copies")
         await page.locator("#close").click()
         await trigger.click()
         await choose("朗读")
         request=self.steps[-1]
         assert request==dict(action="readMessage",token=request["token"],text=text)
+        # A subscription and child tasks must still leave the session title
+        # and separate touch targets while speech is in progress.
+        await page.set_viewport_size({"width":320,"height":680})
+        await touch_targets(page,"header .readStop")
+        assert await page.evaluate("""()=>{
+          const live=$("live"),agents=$("agentToggle"),before=[live.hidden,live.textContent,agents.hidden];
+          try{
+            agents.hidden=live.hidden=false;live.textContent="处理中 · 已订阅";
+            const controls=[...document.querySelectorAll("header button,#live")]
+              .filter(n=>n.offsetWidth).map(n=>n.getBoundingClientRect());
+            const title=$("sessionTitle");
+            return title.clientWidth>=Math.min(32,title.scrollWidth)&&controls.every((a,i)=>a.right<=innerWidth&&
+              controls.slice(i+1).every(b=>a.right<=b.left||b.right<=a.left||a.bottom<=b.top||b.bottom<=a.top));
+          }finally{[live.hidden,live.textContent,agents.hidden]=before;}
+        }""")
+        await page.set_viewport_size(viewport)
         # Completing naturally while the menu is open keeps the same message
         # and presents a working replay action in place of Stop.
         await trigger.click()
@@ -803,14 +870,29 @@ class Device:
             assert self.steps[-1]==dict(action="shareMessage",format=kind,text=text)
         # A long Unicode reply can still leave the phone as a single PDF,
         # without placing the reply or adjacent messages in an intent extra.
-        long_text="单条消息"*9000
+        await trigger.click()
+        await choose("朗读")
+        prior=self.steps[-1]
+        long_text="第一段\r\n"+"单条消息"*9000
         await page.evaluate("""text=>{
           const host=document.createElement("div");host.id="longReply";
           const body=document.createElement("div"),bar=document.createElement("div");
+          bar.className="messageFooter";
           host.append(body,bar);document.body.prepend(host);
           messageActions.bind(body,bar,()=>text,false);
           bar.querySelector(".messageMore").click();
         }""",long_text)
+        await choose("朗读")
+        await expect(page.locator("#banner")).to_contain_text("无法朗读全文")
+        assert prior["action"]=="readMessage" and self.steps[-1]==prior
+        await page.locator(".readStop").click()
+        long_trigger=page.locator("#longReply .messageMore")
+        await long_trigger.click()
+        await choose("选择文本")
+        await expect(page.locator("#banner")).to_be_hidden()
+        await expect(page.get_by_text("还原",exact=True)).to_be_disabled()
+        await page.locator("#close").click()
+        await long_trigger.click()
         await choose("分享")
         await expect(page.locator(".shareChoices button")).to_have_text(["分享 PDF"])
         await page.get_by_text("分享 PDF",exact=True).click()

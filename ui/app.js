@@ -215,17 +215,18 @@ function button(label,cls,fn,{keepFocus=false,anchor}={}){
     const owner=cycle,source=anchor||b,dialog=source.closest("#modal,#agentDialog");
     const child=dialog===$("agentDialog"),message=source.closest(".messageFooter,.snippet");
     if(child)$("agentError").textContent="";
+    else if(message&&!dialog)recovered("message");
     try{
       const result=fn();
       if(!result?.then)return;
       if(keepFocus)b.setAttribute("aria-disabled","true");else b.disabled=true;
       try{await result;}finally{if(keepFocus)b.removeAttribute("aria-disabled");else b.disabled=false;}
     }catch(e){
-      if(owner!==cycle||dialog&&(!source.isConnected||!dialog.open)||e.message==="STALE_BINDING"&&!source.isConnected)return;
+      if(e===staleCopy||owner!==cycle||dialog&&(!source.isConnected||!dialog.open)||e.message==="STALE_BINDING"&&!source.isConnected)return;
       if(child&&source.closest("[hidden]"))return;
       if(child)$("agentError").textContent=failure(e);
       else if(message&&!dialog){
-        if(source.isConnected)banner(failure(e));
+        if(source.isConnected)banner(failure(e),"message");
       }else if($("modal").open)$("dialogError").textContent=failure(e);else banner(failure(e));
     }finally{
       // Showing the error footer can shrink the scrollable body. Leave a
@@ -285,7 +286,7 @@ document.addEventListener("click",event=>{
   const control=event.target.closest?.("button");
   if(!control&&event.target!==dialog){lastSurfaceTap=null;return;}
   // Acknowledging Send may immediately reveal Stop or restore a rejected draft.
-  const composer=control===$("send")||control===$("stop"),last=lastSurfaceTap;
+  const composer=control?.matches("#send,#stop,#finishVoice"),last=lastSurfaceTap;
   if(last&&(last.layer!==layer||layer&&last.page!==sheetPage||composer&&last.composer)&&
      (last.held||repeatTap(last,event))){
     event.preventDefault();event.stopImmediatePropagation();return;
@@ -372,6 +373,7 @@ window.bridgeBack=()=>{
   if($("modal").open){back();return true;}
   if($("agentDialog").open){backChild();return true;}
   if($("agents").open){closeAgents();return true;}
+  if(mobile&&phone.recording()){phone.cancel();return true;}
   return false;
 };
 $("agentToggle").onclick=()=>openAgents();
@@ -788,9 +790,11 @@ function controls(){
     status(online?"":"离线",online?"":"off");return;
   }
   const active=!!snapshot?.active_turn;
-  const issue=history?resumeIssue(current,snapshot):writerBusy(current,snapshot)?errors.WRITER_BUSY:desktopBusy(current)?"Codex 正在执行，请在任务列表查看本轮进度。":"";
+  // Waiting for the desktop writer permits drafting only on writable devices.
+  const external=desktopBusy(current)&&(!mobile||catalog?.write);
+  const issue=history?resumeIssue(current,snapshot):writerBusy(current,snapshot)?errors.WRITER_BUSY:external?"Codex 正在执行，请在任务列表查看本轮进度。":"";
   const occupied=!!snapshot&&issue===errors.WRITER_BUSY;
-  const waiting=occupied||!!snapshot&&!!issue&&(history?!resumeIssue(current,snapshot,true):desktopBusy(current));
+  const waiting=occupied||!!snapshot&&!!issue&&(history?!resumeIssue(current,snapshot,true):external);
   const blockedIssue=waiting?"":issue;
   $("composer").classList.toggle("blocked",!!blockedIssue&&!!snapshot);
   const ready=sessionReady();
@@ -818,7 +822,7 @@ function controls(){
   const attach=$("attach"),canBrowse=projectFiles(),canUpload=has("upload")&&!blockedIssue;
   attach.hidden=!canUpload&&!canBrowse;
   attach.disabled=lock||!!fileCheck||!ready;
-  attach.onclick=()=>attachmentOptions(canUpload);
+  attach.onclick=canUpload?attachmentOptions:()=>browse();
   attach.title=canUpload?(canBrowse?"添加附件或浏览项目":"添加附件"):"浏览项目文件";
   attach.setAttribute("aria-label",attach.title);
   const sendable=!waiting&&(history?!issue:has("send_peer")||(active?has("steer"):has("send")));
@@ -1466,16 +1470,16 @@ function pasteMessage(e){
   if(box===$("text"))banner(pasteWarning);else $("dialogError").textContent=pasteWarning;
 }
 $("text").onpaste=pasteMessage;
-function attachmentOptions(canUpload){
+function attachmentOptions(){
+  // The upload action or the connection can disappear before Back is pressed.
+  if($("attach").disabled||!has("upload"))return dismiss();
   const id=version;
-  const items=[];
-  if(canUpload)items.push(button("添加图片或文件","border wide",()=>{
+  const items=[button("添加图片或文件","border wide",()=>{
     if(id!==version||!has("upload"))throw Error("STALE_BINDING");
     dismiss();chooseFiles(id);
-  }),el("p","支持常用图片和 UTF-8 文本。单个文本不超过 256 KiB，最多 4 个附件，共 8 MiB。发送后内容会交给当前模型。单选 PDF 或 ZIP 可在本机预览，不会添加到消息。"));
+  }),el("p","支持常用图片和 UTF-8 文本。单个文本不超过 256 KiB，最多 4 个附件，共 8 MiB。发送后内容会交给当前模型。单选 PDF 或 ZIP 可在本机预览，不会添加到消息。")];
   if(projectFiles())items.push(button("浏览项目文件","border wide",()=>browse({fromAttach:true},id)));
-  if(canUpload)composerModal("添加到对话",...items);
-  else sessionModal("查看文件",...items);
+  composerModal("添加到对话",...items);
 }
 async function upload(session,file,checkDraft){
   let token,offset=0;
@@ -1493,9 +1497,7 @@ async function upload(session,file,checkDraft){
 function browse({fromAttach=false}={},id=version){
   if(id!==version||!projectFiles())return;
   const project=current?.project||catalog?.project;
-  const back=fromAttach?()=>{
-    if($("attach").disabled)dismiss();else $("attach").click();
-  }:drawer?drawerBack(".drawerFiles"):null;
+  const back=fromAttach?attachmentOptions:drawer?drawerBack(".drawerFiles"):null;
   fileBrowser({project,session:current?.session,back});
 }
 $("taskFolder").onclick=()=>browse();
@@ -1827,14 +1829,16 @@ $("redirect").onclick=()=>{
 
 function layout(){
   const bar=$("splitter"),shell=$("shell");
-  const max=()=>Math.min(680,innerWidth-455),min=220;
+  // Resize and media-query changes can arrive in separate frames. Even a
+  // hidden rail must keep a valid grid track when the window expands again.
+  const min=220,max=()=>Math.max(min,Math.min(680,innerWidth-455));
   let width=0;
   try{width=Number(localStorage.getItem("railWidth"))||0;}catch{}
   function apply(value,save=true){
     width=value;
     const actual=Math.round(Math.min(max(),Math.max(min,width||Math.max(245,Math.min(315,innerWidth*.22)))));
     shell.style.setProperty("--rail",actual+"px");
-    bar.setAttribute("aria-valuemin",min);bar.setAttribute("aria-valuemax",Math.max(min,max()));bar.setAttribute("aria-valuenow",actual);
+    bar.setAttribute("aria-valuemin",min);bar.setAttribute("aria-valuemax",max());bar.setAttribute("aria-valuenow",actual);
     if(save)try{localStorage.setItem("railWidth",String(width));}catch{}
   }
   bar.onpointerdown=e=>{if(e.button===0){bar.setPointerCapture(e.pointerId);shell.classList.add("dragging");}};
@@ -1846,7 +1850,12 @@ function layout(){
     const positions={ArrowLeft:x-16,ArrowRight:x+16,Home:min,End:max(),Enter:0};
     if(Object.hasOwn(positions,e.key)){e.preventDefault();apply(positions[e.key]===0?0:Math.max(min,Math.min(max(),positions[e.key])));}
   };
-  window.addEventListener("resize",()=>apply(width,false));apply(width,false);
+  // WebKit can remount the sidebar a frame before its window resize. Set
+  // the final width in that frame, before the reader restores its position.
+  const sync=()=>apply(width,false);
+  compactWindow.addEventListener("change",sync);
+  window.addEventListener("resize",sync);
+  sync();
   return ()=>apply(0);
 }
 const installSources={native:"Windows 原生",npm:"npm",desktop:"桌面应用",configured:"指定路径",wrapper:"启动脚本"};

@@ -7,6 +7,10 @@ const messageActions=(()=>{
   const live=button=>button.isConnected&&!button.closest("[hidden]")&&
     (!button.closest("dialog")||button.closest("dialog").open);
   function clearHold(){clearTimeout(hold?.timer);hold=null;}
+  // Following new output can scroll the reader under a stationary finger.
+  document.addEventListener("scroll",event=>{
+    if(hold&&event.target.contains(hold.target))clearHold();
+  },true);
   function bind(bubble,footer,readText,truncated){
     const more=button("","quiet messageMore",()=>menu());
     more.title="消息操作";more.setAttribute("aria-label",more.title);
@@ -17,7 +21,7 @@ const messageActions=(()=>{
       // Keep this menu and its editor/share preview on one explicit snapshot.
       const text=readText();
       const refresh=pickers.actions(more,[[
-        ["copy",truncated?"复制可见部分":"复制",async()=>{await copyText(text,footer);if(live(more)&&!$("modal").open)flash("已复制");}],
+        ["copy",truncated?"复制可见部分":"复制",async()=>{await copyText(text,footer);if(live(more)&&!$("modal").open)flash("已复制",footer);}],
         ["select","选择文本",()=>edit(text)],
         ()=>reading?.source===more?["stop","停止朗读",stop]:["speaker","朗读",()=>speak(more,text)],
         ["share","分享",()=>share(text,truncated),"›"]
@@ -41,7 +45,7 @@ const messageActions=(()=>{
       clearHold();
       if(event.pointerType==="mouse"||!event.isPrimary||interactive(event))return;
       const at=point(event);
-      hold={id:event.pointerId,type:event.pointerType,at,timer:setTimeout(()=>invoke(at),480)};
+      hold={id:event.pointerId,type:event.pointerType,target:event.target,at,timer:setTimeout(()=>invoke(at),480)};
     };
     // A WebView can emit a compatibility mouse move during a touch hold.
     const ownsHold=event=>hold&&event.pointerId===hold.id&&event.pointerType===hold.type;
@@ -52,17 +56,21 @@ const messageActions=(()=>{
   }
   // Keep edits local to this one invocation. The clipboard shortcut also
   // works without having to open the system selection toolbar.
-  function edit(original){
+  function edit(text){
     const field=el("textarea",null,"messageEdit");
-    field.value=original;field.spellcheck=false;
+    field.value=text;field.spellcheck=false;
+    const original=field.value; // The textarea normalizes CRLF to LF.
     field.rows=Math.max(4,Math.min(14,original.split("\n").length+Math.floor(original.length/24)));
     field.setAttribute("aria-label","临时编辑的消息");
     const reset=button("还原","quiet",()=>{field.value=original;field.setSelectionRange(0,0);field.scrollTop=0;sync();});
     const all=button("全选","quiet",()=>{field.focus();field.select();sync();});
     const copy=button("","primary",async()=>{
-      const value=field.value.slice(field.selectionStart,field.selectionEnd)||field.value;
-      await copyText(value,bar);
-      if(inDialog(field)){dismiss();flash("已复制");}
+      const {value,selectionStart:start,selectionEnd:end}=field;
+      await copyText(value.slice(start,end)||value,bar);
+      if(!inDialog(field))return;
+      if(field.value!==value||field.selectionStart!==start||field.selectionEnd!==end)
+        return flash("已复制点击时的内容",bar);
+      dismiss();flash("已复制");
     },{keepFocus:true});
     const sync=()=>{
       copy.textContent=field.selectionStart!==field.selectionEnd?"复制所选":"复制全文";
@@ -98,20 +106,23 @@ const messageActions=(()=>{
   const plainLimit=99000;
   function checked(request){
     const document=request.action==="shareMessage"&&request.format==="pdf";
-    if(!fitsBytes(json(request),document?641*1024:plainLimit))throw Error("这条消息过长，请先选择部分文字。");
-    return native(request);
+    if(!fitsBytes(json(request),document?641*1024:plainLimit))
+      throw Error(request.action==="readMessage"?"这条消息过长，无法朗读全文。":"这条消息过长，可在「选择文本」中复制片段。");
+    return request;
   }
   async function speak(source,text){
     if(mobile&&phone.recording())throw Error("请先完成或取消语音输入。");
+    // An unreadable replacement must not stop the message already playing.
+    const token=nonce(),request=mobile&&checked({action:"readMessage",text,token});
     stop();
-    const token=nonce(),control=button("停止朗读","quiet readStop",stop);
+    const control=button("停止朗读","quiet readStop",stop);
     control.prepend(icon("stop"));
     const close=source.closest("#agentDialog")?.querySelector("#agentClose");
     if(close)close.before(control);
     else document.querySelector("main header").append(control);
     reading={source,token,control};
     try{
-      if(mobile)await checked({action:"readMessage",text,token});
+      if(mobile)await native(request);
       else{
         if(!window.speechSynthesis)throw Error("当前浏览器不支持朗读。");
         const item=new SpeechSynthesisUtterance(text);
@@ -140,10 +151,14 @@ const messageActions=(()=>{
         if(!inDialog(choices)||choices.hasAttribute("aria-disabled"))return;
         choices.setAttribute("aria-disabled","true");$("dialogError").textContent="";
         try{
-          if(mobile)await checked({action:"shareMessage",format,text});
+          if(mobile)await native(checked({action:"shareMessage",format,text}));
           else if(format==="text"){
             if(navigator.share)await navigator.share({text});
-            else{await copyText(text,choices);if(inDialog(choices))flash("已复制");}
+            else{
+              await copyText(text,choices);
+              if(inDialog(choices)){dismiss();flash("已复制");}
+              return;
+            }
           }else if(format==="image")await saveImage(text,choices);
           else printMessage(text);
           if(inDialog(choices))dismiss();

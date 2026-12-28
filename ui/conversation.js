@@ -571,21 +571,34 @@ function renderResponse(node,text,thread,cwd){
   }
 }
 const copyDenied="浏览器未允许复制，请检查剪贴板权限";
+// A delayed permission denial must not copy a newer selection or overwrite
+// a later copy through the synchronous fallback.
+let copyAttempt=0;
+const staleCopy=Error("复制已取消");
 async function copyText(text,parent){
   // Only discard a prior clipboard error in the same reading surface.
   const dialog=parent?.closest("dialog");
   if(!dialog&&$("banner").textContent===copyDenied)banner("");
   if(dialog===$("modal")&&$("dialogError").textContent===copyDenied)$("dialogError").textContent="";
-  try{await navigator.clipboard.writeText(text);return;}
+  const attempt=++copyAttempt;
+  function check(){
+    const dialog=document.activeElement?.closest("dialog");
+    if(attempt!==copyAttempt||document.hidden||!parent?.isConnected||
+       parent.closest("[hidden],dialog:not([open])")||dialog&&!dialog.contains(parent))throw staleCopy;
+  }
+  try{await navigator.clipboard.writeText(text);}
   catch{
-    if(!parent?.isConnected||parent.closest("dialog:not([open])"))throw Error("复制已取消");
+    check();
     const field=el("textarea");field.value=text;field.className="clipboardFallback";
     const prior=document.activeElement;parent.append(field);
-    try{field.select();if(document.execCommand?.("copy"))return;}
-    catch{/* Some WebViews expose the method but forbid it. */}
+    try{
+      field.focus({preventScroll:true});field.select();
+      if(document.activeElement===field&&document.execCommand?.("copy"))return;
+    }catch{/* Some WebViews expose the method but forbid it. */}
     finally{field.remove();prior?.focus({preventScroll:true});}
     throw Error(copyDenied);
   }
+  check();
 }
 function messageFooter(e,agent){
   const bar=el("div",null,"messageFooter");
@@ -597,7 +610,9 @@ function messageFooter(e,agent){
   if(e.text){
     const copy=button("","quiet copyAnswer",async()=>{
       copy.replaceChildren(icon("copy"));
-      await copyText(e.text,bar);
+      const text=e.text;
+      await copyText(text,bar);
+      if(e.text!==text)return flash("已复制点击时的内容",bar);
       copy.replaceChildren(icon("check"));setTimeout(()=>copy.replaceChildren(icon("copy")),1400);
     },{keepFocus:true});
     copy.title=e.truncated?"复制可见部分":agent?"复制回复":"复制消息";

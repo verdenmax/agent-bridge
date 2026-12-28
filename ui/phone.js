@@ -23,13 +23,22 @@ const phone=(()=>{
     $("redirect").disabled||=!!dictation;
     if(dictation&&(!sendable||!ready))cancel();
   }
-  function stopUI(){
+  function stopUI(transcript){
+    const ctx=dictation;
     stopMeter();
     dictation=null;
     $("composer").classList.remove("listening");$("dictation").hidden=true;
     $("hearing").textContent="";
     $("finishVoice").disabled=false;
-    if(current)controls();
+    if(transcript){
+      // A fast reply can arrive while Chromium still holds the hidden
+      // editor's old selection. Leave selections in the conversation alone.
+      const box=$("text"),selection=document.getSelection();
+      if(selection?.anchorNode===$("composer"))selection.removeAllRanges();
+      box.setRangeText(transcript,ctx.start,ctx.end,"end");
+      resize();
+      if(ctx.end===ctx.draft.length)box.scrollTop=box.scrollHeight;
+    }else if(current)controls();
   }
   function cancel(){
     if(!dictation)return;
@@ -58,45 +67,45 @@ const phone=(()=>{
   function voiceError(code,ctx){
     if(code==="CANCELLED")return;
     if(code==="OFFLINE")code="SPEECH_FAILURE";
+    if(code==="BUSY")code="SPEECH_BUSY";
     if(document.querySelector("dialog[open]")){
       banner(failure(Error(code)),"voice");return;
     }
     const items=[el("p",failure(Error(code)))];
     const valid=()=>ctx.id===version&&$("text").value===ctx.draft;
-    if(window.BridgeNative&&code!=="APP_UNSUPPORTED"){
-      const permission=code==="SPEECH_PERMISSION";
-      if(!permission&&code!=="SPEECH_MODEL"&&code!=="SPEECH_AUDIO"){
-        items.push(button("用内置中文离线识别重试","border wide",()=>{
-          dismiss();
-          if(!valid())return;
-          $("text").setSelectionRange(ctx.start,ctx.end);record(false,true);
-        }));
-      }
-      if(permission||["SPEECH_SERVICE_PERMISSION","SPEECH_LANGUAGE"].includes(code)){
-        items.push(button(permission?"打开应用权限设置":"打开系统语音设置","border wide",async()=>{
-          await native({action:permission?"microphoneSettings":"recognitionSettings"});
-        }));
-      }
-      if(!ctx.system&&["SPEECH_SERVICE_PERMISSION","SPEECH_FAILURE","SPEECH_LANGUAGE","SPEECH_NETWORK"].includes(code)){
+    const retry=(label,system,offline)=>button(label,"border wide",()=>{
+      dismiss();
+      if(!valid())return;
+      $("text").setSelectionRange(ctx.start,ctx.end);record(system,offline);
+    });
+    if(code==="SPEECH_PERMISSION"){
+      items.push(button("打开应用权限设置","border wide",()=>native({action:ios?"systemSettings":"microphoneSettings"})));
+    }
+    if(["SPEECH_PERMISSION","SPEECH_AUDIO","SPEECH_MODEL","SPEECH_BUSY","NO_SPEECH"].includes(code)||ios&&code==="SPEECH_FAILURE"){
+      items.push(retry("重新听写",ctx.system,ctx.offline));
+    }
+    if(window.BridgeNative){
+      const service=["SPEECH_SERVICE_PERMISSION","SPEECH_FAILURE","SPEECH_LANGUAGE","SPEECH_NETWORK"].includes(code);
+      if(!ctx.offline&&(service||["SPEECH_BUSY","NO_SPEECH","SPEECH_UNAVAILABLE"].includes(code)))
+        items.push(retry("用内置中文离线识别重试",false,true));
+      if(["SPEECH_SERVICE_PERMISSION","SPEECH_LANGUAGE"].includes(code))
+        items.push(button("打开系统语音设置","border wide",()=>native({action:"recognitionSettings"})));
+      if(!ctx.system&&service){
         items.push(el("p","也可以重新说一次，使用系统默认服务。该服务可能联网处理语音。"),
-          button("使用系统识别重试","border wide",()=>{
-            dismiss();
-            if(!valid())return;
-            $("text").setSelectionRange(ctx.start,ctx.end);record(true);
-          }));
+          retry("使用系统识别重试",true,false));
       }
     }
     items.push(button("用键盘输入","primary wide",()=>{
       dismiss();
       if(valid())$("text").focus();
     }),el("p","也可以使用输入法自带的麦克风。"));
-    modal("语音输入",...items);
+    sessionModal("语音输入",...items);
   }
   async function record(system=false,offline=false){
     if(dictation||!current||$("mic").disabled||$("mic").hidden)return;
     recovered("voice");messageActions.stop();
     const box=$("text");
-    const ctx={token:nonce(),system,id:version,draft:box.value,start:box.selectionStart,end:box.selectionEnd};
+    const ctx={token:nonce(),system,offline,id:version,draft:box.value,start:box.selectionStart,end:box.selectionEnd};
     dictation=ctx;
     $("composer").classList.add("listening");$("dictation").hidden=false;
     $("voiceState").textContent="正在启动麦克风…";$("finishVoice").disabled=true;
@@ -108,8 +117,7 @@ const phone=(()=>{
       if(box.value!==ctx.draft)throw Error("输入框已改变，未覆盖原稿");
       const value=ctx.draft.slice(0,ctx.start)+result.trim()+ctx.draft.slice(ctx.end);
       if(!fitsMessage(value))throw Error("内容太长，请分段听写");
-      box.setRangeText(result.trim(),ctx.start,ctx.end,"end");
-      resize();
+      stopUI(result.trim());
     }catch(e){
       if(dictation!==ctx)return;
       stopUI();
@@ -201,12 +209,12 @@ const phone=(()=>{
     $("composer").before($("receipt"));
     followViewport();followDraft();
     Object.assign(errors,{APP_UNSUPPORTED:"当前手机应用不支持此操作，请先更新应用。",NO_HANDLER:"没有可用的系统应用处理此操作。",NO_SPEECH:"没有听清，请再试一次。",SPEECH_PERMISSION:"请在系统设置中允许麦克风和语音识别。",SPEECH_UNAVAILABLE:"当前设备未提供可用的系统语音识别服务。",SPEECH_FAILURE:"语音服务暂不可用，请检查网络和系统语言设置。",UPDATE_FAILED:"暂时无法连接 GitHub，请稍后重试。",BAD_UPDATE:"安装包校验失败，已停止安装。",SIGNATURE:"签名或应用标识与当前版本不同，无法覆盖安装。",INSTALL_PERMISSION:"如系统提示，请允许本应用安装更新，返回后再次点击「确认安装」。"});
+    errors.SPEECH_BUSY="语音输入正忙，请稍后再试。";
     if(window.BridgeNative)Object.assign(errors,{
       UPDATE_STORAGE:"无法保存安装包。请检查手机剩余空间，清理后重新检查版本。",
-      SPEECH_PERMISSION:"应用没有麦克风权限。请在应用权限中将麦克风设为「仅在使用时允许」，返回后再点麦克风。",
+      SPEECH_PERMISSION:"应用没有麦克风权限。请在应用权限中将麦克风设为「仅在使用时允许」，返回后点「重新听写」。",
       SPEECH_SERVICE_PERMISSION:"应用已有麦克风权限，但系统语音服务拒绝了请求。请检查默认语音服务及其麦克风权限。",
       SPEECH_AUDIO:"无法录音。请检查系统麦克风总开关，或关闭正在占用麦克风的应用。",
-      SPEECH_BUSY:"系统识别服务正忙，请稍后再试。",
       SPEECH_LANGUAGE:"当前识别服务不支持系统语言，或尚未安装对应的离线语音包。",
       SPEECH_NETWORK:"系统识别服务网络不可用，请检查网络或离线语音包。",
       SPEECH_MODEL:"内置中文识别初始化失败。请确认手机有足够剩余空间，再重试。",
@@ -216,6 +224,10 @@ const phone=(()=>{
     $("disconnect").onclick=()=>settings();
     $("mic").onclick=()=>record();
     $("finishVoice").onclick=finish;$("cancelVoice").onclick=cancel;
+    document.addEventListener("keydown",e=>{
+      if(e.key!=="Escape"||!dictation||e.isComposing||e.defaultPrevented||document.querySelector("dialog[open]"))return;
+      e.preventDefault();cancel();
+    });
     $("welcomeSettings").hidden=false;$("welcomeSettings").onclick=()=>updates();
     window.voicePreview=preview;
     window.voiceLevel=volume;

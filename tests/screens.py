@@ -51,6 +51,7 @@ async def check_live_pages(pc,append):
         await reading.evaluate("line=>line.scrollIntoView({block:'center'})")
         y=(await reading.bounding_box())["y"]
         await append(text)
+        await expect(reading).to_be_in_viewport()
         assert abs((await reading.bounding_box())["y"]-y)<2
 
     scroll,earlier=pc.locator("#scroll"),pc.locator("#earlier")
@@ -667,6 +668,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await reader.locator(".messageMore").first.click()
         await pc.locator("#choicePanel").get_by_text("复制",exact=True).click()
         await expect(reader.locator("#agentError")).to_contain_text("剪贴板")
+        retry_copy=reader.locator(".copyAnswer").first
+        await retry_copy.press("Enter")
+        await expect(retry_copy).to_be_focused()
         await expect(pc.locator("#banner")).to_be_empty()
         await pc.evaluate("""()=>{
           Object.defineProperty(navigator,"clipboard",{configurable:true,value:{
@@ -1762,6 +1766,17 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             row=pc.locator("#messages "+selector).last
             await row.locator(".copyAnswer").click()
             assert await pc.evaluate("navigator.clipboard.readText()")==await row.locator(".bubble").inner_text()
+        # The desktop text fallback confirms the copy in the conversation
+        # after closing the preview, never in the next message's dialog.
+        await pc.evaluate('Object.defineProperty(navigator,"share",{value:undefined,configurable:true})')
+        try:
+            await row.locator(".messageMore").click()
+            await pc.locator("#choicePanel").get_by_text("分享",exact=True).click()
+            await pc.locator(".shareChoices").get_by_text("复制文本",exact=True).click()
+            await expect(pc.locator("#modal")).to_be_hidden()
+            await expect(pc.locator("body>.toast").last).to_have_text("已复制")
+        finally:
+            await pc.evaluate("delete navigator.share")
         # Browsers without the async Clipboard API still support a user-initiated copy.
         await pc.evaluate("""()=>{
           Object.defineProperty(navigator,"clipboard",{value:null,configurable:true});
@@ -1859,12 +1874,24 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#fileClose").click()
         await app.locator("#close").click()
         await expect(app.locator("#text")).to_have_value("目录浏览不应丢失草稿")
+        pages=b.project/"分页"
+        pages.mkdir()
+        for i in range(501):
+            (pages/f"文件 {i:03}.md").touch()
         await pc.locator("#settings").click()
         await pc.locator("#devices").click()
         await pc.get_by_text("权限",exact=True).click()
         await pc.locator("#fileMode").select_option("custom")
         await pc.get_by_text("选择文件夹",exact=True).click()
         await pc.locator(".filePane").get_by_text("主目录",exact=True).click()
+        size=pc.viewport_size
+        await pc.set_viewport_size({"width":820,"height":360})
+        await pc.locator(".filePane").get_by_text("分页",exact=True).click()
+        await expect(pc.locator(".fileStatus")).to_have_text("没有可进入的子文件夹")
+        await expect(pc.locator(".fileTrail [aria-current]")).to_be_in_viewport()
+        await pc.get_by_label("文件排序").select_option("size")
+        await pc.locator("#dialogBack").click()
+        await pc.set_viewport_size(size)
         await pc.get_by_text("选择此文件夹",exact=True).click()
         await pc.locator("#fileExport").uncheck()
         manual=pc.get_by_label("授权目录路径")
@@ -1872,15 +1899,26 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.get_by_text("保存权限",exact=True)).to_be_disabled()
         await pc.get_by_text("添加",exact=True).click()
         await pc.locator(".fileGrantOptions .row").filter(has_text=str(b.project/"bin")).get_by_text("移除").click()
+        extra_root=b.project/("shared-"*10+"  资料")
+        extra_root.mkdir()
+        await manual.fill(str(extra_root))
+        await pc.get_by_text("添加",exact=True).click()
+        assert await pc.locator(".fileGrantOptions span").last.inner_text()==str(extra_root)
         await capture(pc,"desktop-file-access")
         await pc.get_by_text("保存权限",exact=True).click()
         await expect(pc.locator("#dialogTitle")).to_have_text("已配对设备")
         await pc.locator("#close").click()
         await app.locator("#switcher").click()
         await app.get_by_text("电脑文件",exact=True).click()
-        await expect(app.locator(".filePane .fileEntry")).to_have_count(1)
+        locations=app.locator(".filePane>.results .fileEntry")
+        await expect(locations).to_have_count(2)
+        assert await locations.last.locator("small").evaluate("s=>s.innerText===s.textContent&&s.scrollWidth<=s.clientWidth+1")
         await capture(app,"phone-file-access")
-        await app.locator(".filePane .fileEntry").click()
+        await locations.last.click()
+        await expect(app.locator(".fileTrail [aria-current]")).to_have_text(extra_root.name)
+        await app.locator("#dialogBack").click()
+        await expect(locations.last).to_be_focused()
+        await locations.first.click()
         await app.get_by_label("文件排序").select_option("size")
         await app.get_by_text("plan.md",exact=True).click()
         await expect(app.locator(".filePreview")).to_contain_text("概要")
@@ -1894,23 +1932,27 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # Withhold the upload receipt while the project file grant is revoked
         # and restored. Never send a file that has left the draft.
         before_upload=len(phone_sends)
-        pages=b.project/"分页"
-        pages.mkdir()
-        for i in range(501):
-            (pages/f"文件 {i:03}.md").touch()
         await app.locator("#attach").click()
         await app.get_by_text("浏览项目文件",exact=True).click()
         await app.get_by_text("分页",exact=True).click()
         rows=app.locator(".filePane .fileEntry")
         await expect(rows).to_have_count(500)
-        await app.locator(".fileScroll").evaluate("s=>s.scrollTop=s.scrollHeight")
+        await app.locator(".fileScroll").evaluate("""s=>{
+            s.querySelector(".fileStatus button").focus({preventScroll:true});
+            s.scrollTop=s.scrollHeight;
+        }""")
         await expect(rows).to_have_count(501)
         await expect(rows.last).to_contain_text("文件 500.md")
+        await expect(rows.last).to_be_focused()
         await app.get_by_label("搜索当前目录").fill("500.MD")
         await expect(rows).to_have_count(1)
         await expect(rows).to_contain_text("文件 500.md")
         await app.locator("#dialogBack").click()
         await expect(rows.filter(has_text="分页")).to_be_focused()
+        await rows.filter(has_text="分页").click()
+        await app.evaluate("()=>{$('dialogBack').click();document.querySelector('.fileSearch input').focus()}")
+        await expect(rows.filter(has_text="分页")).to_be_visible()
+        await expect(app.get_by_label("搜索当前目录")).to_be_focused()
         await app.get_by_text("plan.md",exact=True).click()
         await app.get_by_text("作为附件添加",exact=True).click()
         # Changing decision authority alone leaves a valid project draft intact.
@@ -2142,7 +2184,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         (b.project/long_name).touch()
         await app.locator("#attach").click()
         await app.get_by_text("浏览项目文件",exact=True).click()
-        await expect(app.get_by_text(long_name,exact=True)).to_be_visible()
+        long_item=app.get_by_text(long_name,exact=True)
+        await expect(long_item).to_be_visible()
+        assert await long_item.inner_text()==long_name
         assert await app.locator("#dialogBody .results").evaluate("d=>d.scrollWidth<=d.clientWidth+1")
         await app.get_by_text("plan.md",exact=True).click()
         await expect(app.locator(".filePreview")).to_contain_text("UI preview safe")
@@ -2464,9 +2508,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
           const saved=catalog;
           try{
             applyScope({...saved,write:false});
+            $("attach").click();
             return current.state==="history"&&!has("upload")&&$("text").disabled&&
-              !$("attach").hidden&&!$("attach").disabled&&$("attach").title==="浏览项目文件";
-          }finally{applyScope(saved,true);}
+              !$("attach").hidden&&!$("attach").disabled&&$("attach").title==="浏览项目文件"&&
+              $("modal").matches("[open].fileBrowser")&&$("dialogBack").hidden;
+          }finally{dismiss();applyScope(saved,true);}
         }""")
         # Restoring authority must not restore an override from a revoked grant.
         await expect(app.locator("#model")).to_have_value("")
