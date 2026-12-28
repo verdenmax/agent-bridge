@@ -1414,7 +1414,6 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#disconnect").click()
         notices=app.get_by_role("switch",name="后台审批提醒")
         await expect(notices).to_have_attribute("aria-checked","false")
-        await expect(app.get_by_text("切换为仅 P2P 直连",exact=True)).to_have_count(0)
         started,release_notice=store["notice_gate"]=asyncio.Event(),asyncio.Event()
         try:
             await app.get_by_role("switch",name="后台审批提醒",checked=False).click()

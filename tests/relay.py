@@ -203,7 +203,8 @@ async def screens(admin, guest):
         target = saved["entries"][0]["target"]
         assert set(target) == {"v","to","service","relay"} and target["v"] == 3
         await app.evaluate("phone.settings()")
-        await expect(app.locator(".relaySummary")).to_contain_text("有效")
+        await app.get_by_text("连接详情",exact=True).click()
+        await expect(app.locator(".connectionInfo .relaySummary")).to_contain_text("有效")
         await pc.locator("#dialogBack").click()
         await pc.get_by_text("Example", exact=True).click()
         await pc.get_by_text("撤销成员", exact=True).click()

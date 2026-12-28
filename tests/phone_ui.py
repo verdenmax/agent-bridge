@@ -246,6 +246,7 @@ class Device:
         await touch_targets(page,".settingsRows button:visible")
         await page.get_by_text("连接详情",exact=True).click()
         await expect(page.locator(".connectionInfo")).to_contain_text("本次连接")
+        await expect(page.get_by_text("切换为仅 P2P 直连",exact=True)).to_have_count(0)
         await page.locator("#dialogBack").click()
         await page.emulate_media(color_scheme="dark")
         await page.get_by_text("系统权限",exact=True).click()
