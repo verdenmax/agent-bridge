@@ -710,7 +710,7 @@ body:not(.mobile) #agents[open]{
   position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:8px;
   padding:4px 0 8px;background:var(--surface)
 }
-#modal.navDrawer .drawerTools .primary{min-height:48px;border-radius:24px;padding-inline:12px}
+#modal.navDrawer .drawerTools .primary{flex:none;min-width:48px;min-height:48px;border-radius:24px;padding-inline:12px}
 #modal.navDrawer :is(#dialogBody,.historyPanel)>p:not(:empty){margin:10px 10px 6px}
 #modal.navDrawer .historyPanel>.wide{margin:4px 0 8px;min-height:48px;border-radius:26px}
 #modal.navDrawer .entry{min-height:56px;border-radius:18px;gap:12px;padding:8px 10px}

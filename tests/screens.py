@@ -3808,6 +3808,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(match).to_have_count(1)
         await search.press("ArrowDown")
         await expect(match).to_be_focused()
+        # The sliding transform can round a 48px box down to 47.99998 mid-frame.
+        await app.locator("#modal").evaluate("el=>Promise.allSettled(el.getAnimations().map(a=>a.finished))")
         await touch_targets(app,".drawerTools input,.drawerTools button,#close,#drawerQuota,#disconnect")
         await match.tap()
         await app.set_viewport_size(portrait)
