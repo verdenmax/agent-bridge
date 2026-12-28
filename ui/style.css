@@ -450,7 +450,15 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
 }
 @keyframes task-spin{to{transform:rotate(1turn)}}
 @media(prefers-reduced-motion:reduce){.taskSpinner{animation:none}}
-#heading{flex:1;align-items:center;gap:6px}
+/* Leave room for the title and its fixed controls. The status and actions
+   can wrap when a sidebar or a read-aloud control narrows the header. */
+header{flex-wrap:wrap;row-gap:0;flex:none}
+#heading{flex:1 1 132px;align-items:center;gap:6px}
+#heading:has(.agentToggle:not([hidden])){flex-basis:232px}
+.mobile #heading:has(.agentToggle:not([hidden])){flex-basis:186px}
+#shell.compact #commands{margin-left:0}
+header .readStop{margin-left:auto}
+.mobile #live{order:1;margin-left:auto}
 #sessionMeta{font:400 12px/1.6 system-ui;max-width:100%;unicode-bidi:plaintext}
 
 #commands{color:var(--ink);font-size:17px;max-width:100%;padding:4px 10px;gap:6px;border-radius:24px;margin-left:-10px}
@@ -548,8 +556,8 @@ body:not(.mobile) #agents[open]{
 @media(max-width:440px){
   #agentDialog .dialogTop{gap:4px;padding-inline:8px}
   #agentTitle{font-size:17px}
-  #agentDialog .readStop{flex:none;width:48px;padding:4px 8px;white-space:normal;line-height:1.25}
-  #agentDialog .readStop svg{display:none}
+  :is(#agentDialog,header) .readStop{flex:none;width:48px;padding:4px 8px;white-space:normal;line-height:1.25}
+  :is(#agentDialog,header) .readStop svg{display:none}
 }
 #hint.executionHint{display:block;min-width:0;flex:0 0 auto;color:var(--muted);font-size:12px;white-space:nowrap}
 #hint.executionHint:before{content:"";display:inline-block;width:6px;height:6px;margin-right:5px;vertical-align:2px;background:currentColor;border-radius:50%}
@@ -634,7 +642,7 @@ body:not(.mobile) #agents[open]{
   width:48px;height:48px;flex:none;border-radius:50%;padding:0;color:var(--ink)
 }
 .mobile #switcher svg{width:24px;height:24px}
-.mobile header{padding:4px var(--gutter) 4px calc(var(--gutter) - 8px);gap:5px}
+.mobile header{padding:4px var(--gutter) 4px calc(var(--gutter) - 8px);column-gap:5px}
 #modal.navDrawer[open]{
   --gutter:clamp(16px,5vw,24px);
   position:fixed;inset:var(--visible-top,0px) auto auto 0;margin:0;

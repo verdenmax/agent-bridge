@@ -736,6 +736,22 @@ class Device:
         await choose("朗读")
         request=self.steps[-1]
         assert request==dict(action="readMessage",token=request["token"],text=text)
+        # A subscription and child tasks must still leave the session title
+        # and separate touch targets while speech is in progress.
+        await page.set_viewport_size({"width":320,"height":680})
+        await touch_targets(page,"header .readStop")
+        assert await page.evaluate("""()=>{
+          const live=$("live"),agents=$("agentToggle"),before=[live.hidden,live.textContent,agents.hidden];
+          try{
+            agents.hidden=live.hidden=false;live.textContent="处理中 · 已订阅";
+            const controls=[...document.querySelectorAll("header button,#live")]
+              .filter(n=>n.offsetWidth).map(n=>n.getBoundingClientRect());
+            const title=$("sessionTitle");
+            return title.clientWidth>=Math.min(32,title.scrollWidth)&&controls.every((a,i)=>a.right<=innerWidth&&
+              controls.slice(i+1).every(b=>a.right<=b.left||b.right<=a.left||a.bottom<=b.top||b.bottom<=a.top));
+          }finally{[live.hidden,live.textContent,agents.hidden]=before;}
+        }""")
+        await page.set_viewport_size(viewport)
         # Completing naturally while the menu is open keeps the same message
         # and presents a working replay action in place of Stop.
         await trigger.click()
