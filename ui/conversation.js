@@ -944,9 +944,16 @@ function readingRef(node){
   const last=node.matches(".steps>summary")?node.nextElementSibling.lastElementChild:null;
   return ()=>node.isConnected?node:last?.closest(".steps")?.firstElementChild;
 }
+// A drawer return builds fresh authorized buttons. Keep only display keys,
+// and ignore a row that moved to the pins while the user was away.
+function drawerReadingRef(node){
+  const key=node.dataset.thread,log=node.classList.contains("log");
+  return ()=>Array.from($("dialogBody").querySelectorAll(".entry")).find(
+    row=>row.dataset.thread===key&&row.classList.contains("log")===log);
+}
 // Measure before either page changes. Rows may leave the live window and
 // reappear in the previous page in the same update.
-function readingAnchor(rows,viewport=$("scroll"),tasks=false){
+function readingAnchor(rows,viewport=$("scroll"),tasks=false,reference=readingRef){
   const bounds=viewport.getBoundingClientRect();
   const center=tasks||viewport===$("scroll")?bounds.top+bounds.height/2:bounds.top;
   let restore;
@@ -956,7 +963,7 @@ function readingAnchor(rows,viewport=$("scroll"),tasks=false){
     if(rect.bottom<=bounds.top||rect.top>=bounds.bottom)continue;
     if(restore&&rect.top>center)break;
     // A task at the center may itself move between history and the pins.
-    const offset=rect.top-bounds.top,anchor=readingRef(node),fallback=tasks?restore:null;
+    const offset=rect.top-bounds.top,anchor=reference(node),fallback=tasks?restore:null;
     restore=()=>{
       const row=anchor();
       if(!viewport.contains(row))return fallback?.();

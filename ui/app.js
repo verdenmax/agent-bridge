@@ -505,8 +505,10 @@ function modal(title,...children) {
   if(drawer){
     // The footer works while a previous return is still loading its pages.
     // Empty rows and a zero scroll offset are not a new reading position.
-    const pending=drawer.restoring;
-    drawerVisit={cycle,filter:pending?.filter||drawer.panel?.filter(),top:$("dialogBody").scrollTop||pending?.top||0};
+    const pending=drawer.restoring,body=$("dialogBody");
+    const anchor=pending?.anchor||(body.scrollTop>0&&drawer.panel?
+      readingAnchor(body.querySelectorAll(".entry"),body,true,drawerReadingRef):null);
+    drawerVisit={cycle,filter:pending?.filter||drawer.panel?.filter(),top:pending?.top??body.scrollTop,anchor};
   }
   editorAllowed=null;draftDialog=false;
   dialogSession=null;
@@ -3589,6 +3591,7 @@ async function fillDrawer(top,focusSearch,range,visit,grant){
     function restoreTrigger(){
       if(!visit||document.activeElement!==$("dialogTitle")||body.scrollTop)return;
       body.scrollTop=visit.top;
+      if(panel)visit.anchor?.();
       $("modal").querySelector(visit.trigger)?.focus({preventScroll:true});
     }
     openingSearch=null;drawer={count,list,panel,restoring:panel&&visit};

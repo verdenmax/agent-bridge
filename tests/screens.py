@@ -5012,6 +5012,18 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#modal #disconnect")).to_be_focused()
         await expect(pc.locator("#dialogBody .log")).to_have_count(63)
         await expect(pc.locator("#dialogBody .entry.selected")).to_be_in_viewport(ratio=1)
+        # While settings covers the drawer, another client promotes a row
+        # below the reader. Restore the same task, not just the old scrollTop.
+        reading=pc.locator("#dialogBody .log").filter(has=pc.get_by_text("分页任务 30",exact=True))
+        await reading.evaluate('row=>row.scrollIntoView({block:"center"})')
+        offset=await reading.evaluate("row=>row.getBoundingClientRect().top")
+        await pc.locator("#disconnect").click()
+        await b.call("pin",last_log,"--pinned","true")
+        await hold_key(pc,"Escape")
+        await expect(pc.locator("#modal #disconnect")).to_be_focused()
+        await expect(pc.locator("#dialogBody .log")).to_have_count(62)
+        assert abs(await reading.evaluate("row=>row.getBoundingClientRect().top")-offset)<=1
+        await b.call("pin",last_log,"--pinned","false")
         # Only a focused search should follow the user into the other layout.
         query=pc.get_by_role("searchbox")
         await query.focus()
