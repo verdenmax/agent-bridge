@@ -745,11 +745,13 @@ function fileBrowser({session,project,back,choose}={}){
         const page=await rpc("files",{...selector,folder,after,...filters});
         if(!live()||request!==seq)return;
         if(page.next&&page.next===after)throw Error("BAD_CURSOR");
-        list.append(...page.items.filter(entry=>!choose||entry.directory).map(item));
-        next=page.next;foot.replaceChildren();
+        // Directories always sort first. Once we see a file the folder picker is done.
+        const entries=choose?page.items.filter(entry=>entry.directory):page.items;
+        list.append(...entries.map(item));
+        next=entries.length===page.items.length?page.next:null;foot.replaceChildren();
         if(next&&restore&&list.childElementCount<state.count&&!focus)return load(next,true);
         if(next)foot.append(button("加载更多","quiet wide",()=>load(next)));
-        else if(page.partial)foot.append(el("p","旧版电脑端仅显示前 500 项，升级电脑端后可加载更多。"));
+        else if(page.partial&&!page.next)foot.append(el("p","旧版电脑端仅显示前 500 项，升级电脑端后可加载更多。"));
         else if(!list.childElementCount)foot.append(el("p",search.value?"没有匹配的项目":choose?"没有可进入的子文件夹":"此目录没有可显示的文件"));
         if(restore){
           scroll.scrollTop=state.top||0;

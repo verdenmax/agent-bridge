@@ -1165,7 +1165,12 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 .fileGrantOptions span{min-width:0}
 .fileGrantOptions button{flex:none}
 .fileGrantOptions .fileWarning{color:var(--danger,#bc5421)}
-@media(max-height:400px){.fileToolbar{display:flex;align-items:center;gap:5px}.fileTrail,.fileSearch{flex:1;min-width:0;margin-bottom:0}}
+@media(max-height:400px){
+  .fileToolbar{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
+  .fileTrail{flex:1 1 74px;min-width:0;margin-bottom:0}
+  .fileSearch{flex:1 1 170px;min-width:0}
+  .fileToolbar .wide{flex:auto;width:auto;margin-top:0}
+}
 
 /* Local first-connection guide. The cutout never owns the action underneath. */
 .mobile #tour{

@@ -1781,12 +1781,24 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#fileClose").click()
         await app.locator("#close").click()
         await expect(app.locator("#text")).to_have_value("目录浏览不应丢失草稿")
+        pages=b.project/"分页"
+        pages.mkdir()
+        for i in range(501):
+            (pages/f"文件 {i:03}.md").touch()
         await pc.locator("#settings").click()
         await pc.locator("#devices").click()
         await pc.get_by_text("权限",exact=True).click()
         await pc.locator("#fileMode").select_option("custom")
         await pc.get_by_text("选择文件夹",exact=True).click()
         await pc.locator(".filePane").get_by_text("主目录",exact=True).click()
+        size=pc.viewport_size
+        await pc.set_viewport_size({"width":820,"height":360})
+        await pc.locator(".filePane").get_by_text("分页",exact=True).click()
+        await expect(pc.locator(".fileStatus")).to_have_text("没有可进入的子文件夹")
+        await expect(pc.locator(".fileTrail [aria-current]")).to_be_in_viewport()
+        await pc.get_by_label("文件排序").select_option("size")
+        await pc.locator("#dialogBack").click()
+        await pc.set_viewport_size(size)
         await pc.get_by_text("选择此文件夹",exact=True).click()
         await pc.locator("#fileExport").uncheck()
         manual=pc.get_by_label("授权目录路径")
@@ -1823,10 +1835,6 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # Withhold the upload receipt while the project file grant is revoked
         # and restored. Never send a file that has left the draft.
         before_upload=len(phone_sends)
-        pages=b.project/"分页"
-        pages.mkdir()
-        for i in range(501):
-            (pages/f"文件 {i:03}.md").touch()
         await app.locator("#attach").click()
         await app.get_by_text("浏览项目文件",exact=True).click()
         await app.get_by_text("分页",exact=True).click()
