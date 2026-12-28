@@ -487,6 +487,10 @@ impl Console {
                 "text/javascript; charset=utf-8",
                 Bytes::from_static(include_bytes!("../ui/quota.js")),
             ),
+            (&Method::GET, "/tour.js") => (
+                "text/javascript; charset=utf-8",
+                Bytes::from_static(include_bytes!("../ui/tour.js")),
+            ),
             (&Method::GET, "/devices.js") => (
                 "text/javascript; charset=utf-8",
                 Bytes::from_static(include_bytes!("../ui/devices.js")),
