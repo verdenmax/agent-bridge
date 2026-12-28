@@ -1,6 +1,18 @@
 "use strict";
 // Device-only interactions. Session writes still go through app.js and Host.
 const phone=(()=>{
+  function launchButton(label,style,request){
+    let problem;
+    const launch=button(label,style,async()=>{
+      try{await native(request);}
+      catch(e){
+        if(e.message==="OFFLINE")e=Error("暂时无法确认是否打开系统应用，请稍后重试。");
+        problem=failure(e);throw e;
+      }
+      if(inDialog(launch)&&$("dialogError").textContent===problem)$("dialogError").textContent="";
+    },{keepFocus:true});
+    return launch;
+  }
   function cameraProblem(code){
     const denied=code==="CAMERA_DENIED",blocked=code==="CAMERA_PERMISSION";
     const help=denied?"相机只用于识别电脑上的配对二维码，画面只在本机处理。":
@@ -8,7 +20,7 @@ const phone=(()=>{
       code==="CAMERA_PREVIEW"?"没有收到可用画面。请检查系统相机开关，关闭其他使用相机的应用后重试。":
       "请检查系统相机开关，关闭其他使用相机的应用后重试。";
     const actions=[];
-    if(blocked)actions.push(button("打开应用设置","primary wide",()=>native({action:"systemSettings"})));
+    if(blocked)actions.push(launchButton("打开应用设置","primary wide",{action:"systemSettings"}));
     actions.push(button(denied?"重新申请":"重试扫码",blocked?"border wide":"primary wide",()=>{
       dismiss();$("scan").click();
     }),button("粘贴配对信息","quiet wide",()=>{dismiss();$("paste").click();}));
@@ -79,7 +91,7 @@ const phone=(()=>{
       $("text").setSelectionRange(ctx.start,ctx.end);record(system,offline);
     });
     if(code==="SPEECH_PERMISSION"){
-      items.push(button("打开应用权限设置","border wide",()=>native({action:ios?"systemSettings":"microphoneSettings"})));
+      items.push(launchButton("打开应用权限设置","border wide",{action:ios?"systemSettings":"microphoneSettings"}));
     }
     if(["SPEECH_PERMISSION","SPEECH_AUDIO","SPEECH_MODEL","SPEECH_BUSY","NO_SPEECH"].includes(code)||ios&&code==="SPEECH_FAILURE"){
       items.push(retry("重新听写",ctx.system,ctx.offline));
@@ -89,7 +101,7 @@ const phone=(()=>{
       if(!ctx.offline&&(service||["SPEECH_BUSY","NO_SPEECH","SPEECH_UNAVAILABLE"].includes(code)))
         items.push(retry("用内置中文离线识别重试",false,true));
       if(["SPEECH_SERVICE_PERMISSION","SPEECH_LANGUAGE"].includes(code))
-        items.push(button("打开系统语音设置","border wide",()=>native({action:"recognitionSettings"})));
+        items.push(launchButton("打开系统语音设置","border wide",{action:"recognitionSettings"}));
       if(!ctx.system&&service){
         items.push(el("p","也可以重新说一次，使用系统默认服务。该服务可能联网处理语音。"),
           retry("使用系统识别重试",true,false));
@@ -447,7 +459,7 @@ const phone=(()=>{
     const actions=el("div"),meter=downloadMeter(),card=el("section",null,"releaseCard");
     const mark=el("span",null,"releaseMark");mark.append(icon("download"));
     card.append(mark,info,status,meter.panel);
-    const visit=button("查看 GitHub 发布页","quiet wide",()=>native({action:"openLink",url:releases}));
+    const visit=launchButton("查看 GitHub 发布页","quiet wide",{action:"openLink",url:releases});
     status.setAttribute("role","status");status.tabIndex=-1;
     function revealStatus(){
       if(inDialog(status)&&document.activeElement!==visit)status.scrollIntoView({block:"nearest"});
@@ -593,7 +605,7 @@ const phone=(()=>{
   }
   function permissions(){
     const rows=el("div",null,"systemPermissions"),help=el("p","需要使用相应功能时，应用才会请求权限。","settingsHelp");
-    const open=button("打开应用设置","border wide",()=>native({action:"systemSettings"}));
+    const open=launchButton("打开应用设置","border wide",{action:"systemSettings"});
     settingsModal("系统权限",group("此设备",rows),help,open);
     parentPage(settings);
     let revision=0;

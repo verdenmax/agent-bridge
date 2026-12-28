@@ -32,6 +32,7 @@ class Device:
         self.download_gate = None
         self.partial = 0
         self.camera_granted = False
+        self.settings_failure = False
         self.save_gate = None
         self.scope_gate = None
         self.scope_offline = False
@@ -123,6 +124,9 @@ class Device:
         elif action in ("cancelVoice","finishVoice"):
             self.voice[req["token"]].set()
             value = True
+        elif action == "systemSettings" and self.settings_failure:
+            self.settings_failure=False
+            return {"ok":False,"error":"NO_HANDLER"}
         elif action == "openLink":
             self.steps.append((action,req["url"]))
             value = True
@@ -376,6 +380,13 @@ class Device:
         camera=page.locator(".systemPermission").filter(has_text="相机")
         await expect(camera).to_contain_text("未允许")
         await capture(page,"phone-system-permissions")
+        self.settings_failure=True
+        launch=page.get_by_role("button",name="打开应用设置",exact=True)
+        await launch.press("Enter")
+        await expect(page.locator("#dialogError")).to_contain_text("没有可用的系统应用")
+        await expect(launch).to_be_focused()
+        await page.keyboard.press("Enter")
+        await expect(page.locator("#dialogError")).to_be_empty()
         self.camera_granted=True
         await page.evaluate("window.dispatchEvent(new Event('blur'));window.dispatchEvent(new Event('focus'))")
         await expect(camera).to_contain_text("已允许")
