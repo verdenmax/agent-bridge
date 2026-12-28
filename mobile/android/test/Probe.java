@@ -215,7 +215,15 @@ public final class Probe extends Instrumentation {
                 until("window.canScan",15);
                 js("document.getElementById('scan').click()");
                 ScanPanelProbe.expectPreview(this,app);
-                runOnMainSync(app::onBackPressed);
+                runOnMainSync(()->{
+                    if(!app.hasWindowFocus())throw new AssertionError("scanner lost focus");
+                    // Dispatch only to this Activity. Never inject a global key into another app.
+                    app.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_BACK));
+                    app.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_BACK));
+                    ViewGroup root=app.findViewById(android.R.id.content);
+                    if(root.getChildCount()!=1||root.getChildAt(0)!=web)
+                        throw new AssertionError("back did not close scanner");
+                });
                 until("!document.getElementById('scan').disabled&&document.getElementById('welcomeError').textContent===''",15);
                 checkPartialExports();
                 checkChoosers();

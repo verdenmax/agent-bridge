@@ -62,6 +62,17 @@ body:not(.mobile) #modal.taskEditor{width:min(680px,94vw);padding:26px 30px 28px
   padding-inline:4px;margin-inline:-4px
 }
 #dialogError{flex:none;max-height:25dvh;overflow:auto;overflow-wrap:anywhere}
+/* Preserve space to correct a paste when a landscape keyboard is open. */
+.mobile #modal:has(#pairInput){
+  --extra:calc(var(--visible-height,100dvh) - 240px);
+  padding-block:clamp(12px,var(--extra),18px) clamp(6px,var(--extra),18px)
+}
+.mobile #modal:has(#pairInput) .dialogTop{
+  padding-top:clamp(0px,var(--extra),9px);margin-bottom:clamp(0px,var(--extra),13px)
+}
+.mobile #modal:has(#pairInput) #dialogError:not(:empty){
+  margin-top:clamp(4px,var(--extra),12px);max-height:calc(var(--visible-height,100dvh) / 4)
+}
 /* A QR code must fit in one view, including its white margin. */
 @media(max-height:600px){
   #modal:has(#dialogBody>canvas){padding:12px 18px;width:min(650px,94vw)}
@@ -527,6 +538,18 @@ body:not(.mobile) #agents[open]{
 .mobile .agentToggle .taskSpinner{order:1;margin:0;width:12px;height:12px}
 .mobile .agentToggle span{display:none}
 @media(max-width:680px){.agentToggle span{display:none}}
+@media(max-width:420px){
+  .mobile header{padding-inline:8px;gap:4px}
+  .mobile #heading{gap:2px}
+  .mobile #live.working{font-size:0;gap:0;padding:4px;background:none}
+  .mobile #live.working:before{
+    width:14px;height:14px;border-radius:50%;border:2px solid currentColor;
+    border-top-color:transparent;background:none;animation:task-spin .9s linear infinite;
+  }
+  .mobile .agentToggle:has(.taskSpinner){padding-inline:3px;gap:3px;position:relative}
+  .mobile .agentToggle .taskSpinner{position:absolute;top:4px;right:1px}
+}
+@media(prefers-reduced-motion:reduce){.mobile #live.working:before{animation:none}}
 .agentRow{display:flex;width:100%;text-align:left;justify-content:flex-start;gap:10px;padding:12px 10px;border-radius:14px;min-height:48px}
 .agentRow:hover{background:var(--bg)}
 .agentRow span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -966,6 +989,7 @@ body:not(.mobile) #modal:has(.messageEdit,.sharePreview){width:min(620px,96vw)}
 .fileCards{display:flex;flex-wrap:wrap;gap:8px;max-width:100%;margin:4px 0 6px}
 .me .fileCards{justify-content:flex-end}
 .fileCard,.fileCard.chip{display:inline-flex;align-items:center;width:244px;max-width:100%;gap:0;vertical-align:middle;line-height:1.35;padding:3px;border:1px solid var(--stroke);border-radius:16px;background:var(--surface);color:var(--ink);text-align:left;overflow:hidden}
+.noFileExport .projectSave{display:none}
 .fileCard.chip{width:100%;max-width:230px}
 .me .fileCards+.bubble{width:fit-content;max-width:100%;margin-left:auto}
 .fileCard.chip .fileOpen{gap:6px;padding:4px}
@@ -994,7 +1018,7 @@ body:not(.mobile) #modal:has(.messageEdit,.sharePreview){width:min(620px,96vw)}
 #fileViewer[open]{display:flex;flex-direction:column}
 #fileViewer .dialogTop{margin:0;gap:10px;flex:none;min-width:0}
 #fileTitle{flex:1;min-width:0;font-size:18px;text-overflow:ellipsis;white-space:pre;overflow:hidden}
-#fileClose{width:42px;height:42px;flex:none;color:var(--ink)}
+#fileParent,#fileClose{width:42px;height:42px;flex:none;color:var(--ink)}
 #fileBody{display:flex;flex-direction:column;min-height:0;overflow:auto;gap:clamp(4px,var(--reader-height) * .03 - 4px,12px)}
 #fileBody .fileInfo{
   margin:0;font-size:13px;color:var(--secondary);white-space:break-spaces;overflow-wrap:anywhere;
@@ -1018,7 +1042,7 @@ body:not(.mobile) #modal:has(.messageEdit,.sharePreview){width:min(620px,96vw)}
 .mobile #fileBody>button{min-height:48px}
 .mobile .fileActions button{flex:1 0 auto;padding:10px 12px;min-height:48px}
 .mobile .fileActions .primary span{width:5em;text-align:center}
-.mobile #fileClose{width:48px;height:48px}
+.mobile #fileParent,.mobile #fileClose{width:48px;height:48px}
 @media(max-width:380px){
   #fileViewer .fileActions{gap:6px}
   #fileViewer .fileActions button{padding-inline:clamp(4px,15vw - 43px,12px)}
@@ -1032,6 +1056,7 @@ body:not(.mobile) #modal:has(.messageEdit,.sharePreview){width:min(620px,96vw)}
 #previewTools{display:flex;align-items:center;flex:none;gap:3px}
 #previewTools:empty{display:none}
 #previewTools .quiet{min-width:40px;height:42px;color:var(--ink)}
+#previewTools .quiet:disabled{opacity:.35}
 #previewTools .previewToggle{font-size:13px;background:var(--hot);border-radius:18px;padding:0 12px;height:34px}
 #previewTools [aria-disabled=true]{cursor:progress}
 #previewTools .quiet:not(.previewToggle){width:42px;padding-inline:2px}
@@ -1041,6 +1066,27 @@ body:not(.mobile) #modal:has(.messageEdit,.sharePreview){width:min(620px,96vw)}
 #fileViewer .toast{position:absolute;bottom:50%;transform:translate(-50%,50%)}
 #fileBody [tabindex="0"]:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .documentView{display:contents}
+.previewHint{margin:0;padding:12px 14px;border-radius:12px;background:var(--bg);font-size:14px;color:var(--secondary)}
+.archiveList,.fileHtml{
+  max-height:62dvh;min-height:96px;width:100%;overflow:auto;overscroll-behavior:contain;
+  border-radius:14px;border:1px solid var(--line);overflow-wrap:anywhere
+}
+.fileHtml{contain:content;isolation:isolate;color-scheme:light;color:#202124;background:white;font:16px/1.5 system-ui,sans-serif}
+.archiveList{scroll-padding-top:48px}
+.archiveBar,.archiveRow{display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:8px 14px;min-height:48px}
+.archiveBar{position:sticky;top:0;z-index:1;background:var(--chip);padding-block:0}
+.archiveBar b,.archiveRow span{flex:1;min-width:0;overflow-wrap:anywhere;white-space:break-spaces}
+/* Clip the beginning of long paths. The isolated path retains its own text direction. */
+.archiveBar b{font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:pre;direction:rtl}
+.archiveBar button{width:48px;height:48px;margin-left:-12px}
+.archiveList small,.archiveHint{font-size:13px;color:var(--muted)}
+.archiveHint{margin:10px 14px}
+.archiveRow{border-radius:0;color:var(--ink)}
+.archiveRow+.archiveRow{border-top:1px solid var(--line)}
+.archiveRow svg{flex:none;color:var(--secondary)}
+.archiveRow svg:last-child{transform:rotate(-90deg)}
+.archiveRow:is(:hover,:active){background:var(--hot)}
+.archiveRow[aria-busy=true]{cursor:progress;opacity:.6}
 /* Only the outer reader needs a minimum. Nested code blocks size to their contents. */
 #fileBody :is(pre.filePreview,.fileMarkdown,.fileTable,.fileCanvas){min-height:clamp(44px,var(--reader-height) * .4 - 70px,130px)}
 .fileMarkdown,.fileTable,.pdfPage{border-radius:12px;overflow:auto;overscroll-behavior:contain;max-height:62dvh}
@@ -1140,7 +1186,7 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 .mobile .fileSearch :is(input,select){min-height:48px;font-size:16px}
 .fileTrail{display:flex;gap:3px;align-items:center;overflow-x:auto;scrollbar-width:none;margin-bottom:6px}
 .fileTrail>*{flex:none;color:var(--muted)}
-.fileTrail .quiet{display:block;max-width:75%;padding:4px 9px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.fileTrail .quiet{display:block;max-width:75%;padding:4px 9px;overflow:hidden;white-space:pre;text-overflow:ellipsis}
 .fileTrail .quiet[aria-current]{color:var(--ink);font-weight:600}
 .mobile .fileTrail .quiet{min-height:48px;min-width:48px}
 .filePane .fileEntry{min-height:58px;gap:14px;padding:10px 8px;border-radius:13px;margin:0;justify-content:flex-start;text-align:left}
@@ -1149,7 +1195,7 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 .fileEntry{-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
 .fileEntry:has(svg:nth-child(3))>svg:first-child{color:#4285ed;fill:currentColor}
 .fileEntry div{min-width:0}
-.filePane .fileEntry b{font-weight:500;font-size:15px;white-space:normal;overflow-wrap:anywhere;unicode-bidi:plaintext}
+.filePane .fileEntry b{font-weight:500;font-size:15px;white-space:break-spaces;overflow-wrap:anywhere;unicode-bidi:plaintext}
 .fileEntry small{margin-top:3px;font-weight:400;color:var(--muted)}
 #modal .filePane .locationLabel{margin:12px 8px 7px;font-size:13px;color:var(--muted)}
 .fileStatus{text-align:center;padding-bottom:12px;color:var(--muted)}
@@ -1170,6 +1216,7 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
   background:transparent;color:var(--ink);pointer-events:none;z-index:50;font:400 15px/1.55 system-ui;text-align:left;
   --tour-tint:#345cca
 }
+.mobile #modal:has(#tour) #dialogBody{touch-action:pinch-zoom}
 #tour::backdrop{background:transparent;pointer-events:none}
 #tour .tourRing{
   position:absolute;border-radius:16px;box-shadow:0 0 0 2px var(--tour-tint),0 0 0 150vmax rgb(15 21 34 / .38)
@@ -1202,4 +1249,5 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
   #tour .tourContent{padding:10px 16px 0}
   #tour strong{font-size:16px;margin:2px 0}
   #tour .tourButtons{padding:6px 10px}
+  #tour .tourCard:is([data-side=left],[data-side=right]) .tourButtons button{padding-inline:8px;min-width:48px}
 }

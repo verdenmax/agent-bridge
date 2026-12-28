@@ -26,6 +26,7 @@ final class ScanPanel extends FrameLayout {
         addView(guide);
         title=label("扫码配对",18);
         title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+        title.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         if(android.os.Build.VERSION.SDK_INT>=28)title.setAccessibilityHeading(true);
         title.setMinHeight(dp(48));
         LayoutParams heading=position(-2,-2,Gravity.CENTER_HORIZONTAL|Gravity.TOP,8);
@@ -55,7 +56,11 @@ final class ScanPanel extends FrameLayout {
     void lighting(boolean dark){
         if(dim==dark)return;
         dim=dark;
-        hint.setText(dark?"画面过暗，请检查系统相机开关或镜头遮挡":"将电脑上的配对二维码放入框内");
+        // The title stays visible even when the secondary hint cannot fit.
+        title.setTextSize(dark?15:18);
+        title.setText(dark?"检查相机开关":"扫码配对");
+        title.setContentDescription(dark?"画面过暗，请检查系统相机开关或镜头遮挡":null);
+        hint.setText(dark?"画面过暗，请检查镜头是否被遮挡":"将电脑上的配对二维码放入框内");
     }
 
     private int dp(float n){return Math.round(n*density);}

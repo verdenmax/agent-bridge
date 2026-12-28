@@ -13,7 +13,12 @@ const messageFiles=(()=>{
     pendingExport=null;
     if(token)native({action:"cancelSave",token}).catch(()=>{});
   }
+  let archiveBack;
+  function back(){
+    if(!archiveBack?.())close();
+  }
   function close(){
+    archiveBack=null;$("fileParent").hidden=true;
     generation++;syncActions=null;projectPreview=false;
     cancelExport();
     disposePreview?.();disposePreview=null;
@@ -114,7 +119,7 @@ const messageFiles=(()=>{
   const standalone=String.raw`(?:${absolute}|${relative})\.[\w-]{1,12}(?:${locator.source})?`;
   const paths=new RegExp(String.raw`\b[a-z][\w+.-]*://\S+|(?:^|[\s,，。；：、(（“‘「])(${standalone})(?=$|[\s,，。；：、)）”’」]|\.(?:$|\s))`,"giu");
   const codePath=/^(?:[a-z]:)?[^\n<>:]+\.[a-z][\w-]{0,11}$/i;
-  const basename=/^[\p{L}\p{M}\p{N}\p{So}_+%.-]+\.(md|mdown|markdown|mkd|py|rs|toml|tsx?|jsx?|json|go|java|cpp|c|h|css|html|yaml|yml|sh|txt|[ct]sv|pdf|png|jpe?g|gif|webp)$/iu;
+  const basename=/^[\p{L}\p{M}\p{N}\p{So}_+%.-]+\.(md|mdown|markdown|mkd|py|rs|toml|tsx?|jsx?|json|go|java|cpp|c|h|css|html?|zip|yaml|yml|sh|txt|[ct]sv|pdf|png|jpe?g|gif|webp)$/iu;
   function inline(node,text,thread,cwd){
     const ref=(raw,kind="reference")=>projectRef(raw,thread,cwd,kind);
     function plain(s){
@@ -270,9 +275,10 @@ const messageFiles=(()=>{
     info(f).forEach((part,i,all)=>detail.append(el("span",part+(i+1<all.length?" · ":""))));
     label.append(el("b",f.name),detail);
     b.title=f.path||f.name;b.setAttribute("aria-label","预览 "+f.name);b.append(mark,label);box.append(b);
-    if(!draft&&!(f.path&&catalog?.file_policy?.preview_only)){
+    if(!draft){
       const save=button("","fileSave",()=>open(f,"save"));
       save.title=filePreview.saveLabel()+" "+f.name;save.setAttribute("aria-label",save.title);
+      if(f.path)save.classList.add("projectSave");
       save.append(icon("download"));box.append(save);
     }
     return box;
@@ -327,6 +333,7 @@ const messageFiles=(()=>{
     if(starts(71,73,70,56,55,97)||starts(71,73,70,56,57,97))return {mime:"image/gif"};
     if(starts(82,73,70,70)&&String.fromCharCode(...head.slice(8))==="WEBP")return {mime:"image/webp"};
     if(starts(37,80,68,70,45))return {mime:"application/pdf"};
+    if(starts(80,75,3,4)||starts(80,75,5,6))return {mime:"application/zip"};
     if(blob.size<=(upload?textLimit:MiB)){
       const bytes=await blob.arrayBuffer();
       try{
@@ -387,12 +394,12 @@ const messageFiles=(()=>{
     }
     return pre;
   }
-  function picture(blob,mime){
+  function picture(blob,mime,openHint){
     const frame=el("div",null,"fileCanvas"),img=el("img",null,"filePreview");
     img.alt="图片预览";img.draggable=false;
     activeURL=URL.createObjectURL(blob.slice(0,blob.size,mime));
     img.src=activeURL;
-    img.onerror=()=>frame.replaceWith(el("p","无法显示此图片，点「"+filePreview.saveLabel()+"」保留原件。"));
+    img.onerror=()=>frame.replaceWith(el("p","无法显示此图片。"+openHint));
     let zoom=1,pinch;
     frame.tabIndex=0;frame.setAttribute("role","button");
     const updateLabel=()=>{
@@ -491,7 +498,7 @@ const messageFiles=(()=>{
       if(pendingExport===token)cancelExport();
     }
   }
-  const canQuote=f=>!f.root&&current&&f.path&&f.project===current.project&&projectFiles()&&
+  const canQuote=f=>!catalog?.file_policy?.preview_only&&!f.root&&current&&f.path&&f.project===current.project&&projectFiles()&&
     !$("text").disabled&&!(mobile&&phone.recording());
   function returnToChat(){
     close();
@@ -524,9 +531,13 @@ const messageFiles=(()=>{
   }
   // Opening the modal is synchronous. Its read must never disable the
   // trigger that the browser restores focus to when the user presses Esc.
-  function open(f,intent="preview"){
+  function open(f,intent="preview",parent=null,folder=null){
     close();
-    projectPreview=!!f.path||fromProject.has(f.local);
+    projectPreview=!!f.path||fromProject.has(f.local)||!!parent?.restricted;
+    if(parent){
+      $("fileParent").hidden=false;
+      archiveBack=()=>{parent.restore();return true;};
+    }
     const guard=generation,id=version,viewer=$("fileViewer"),body=$("fileBody");
     const live=()=>guard===generation&&id===version&&viewer.open;
     const status=el("p","正在读取…","fileInfo"),actions=el("div",null,"fileActions");
@@ -544,7 +555,25 @@ const messageFiles=(()=>{
       if(!live())return;
       const {mime,text}=await inspect(blob);
       if(!live())return;
+      // A ZIP member never acquires a project path or triggers another host read.
+      // Preserve the root snapshot and its scope across navigation.
+      let archive;
+      if(!parent&&(mime==="application/zip"||/\.zip$/i.test(f.name))){
+        archive={...folder,size,show(name,member,position){
+          if(!live())return;
+          const restricted=projectPreview;
+          const root={...f,local:memoryFile(blob,f.name,mime)};
+          if(restricted)fromProject.add(root.local);
+          open({name,local:memoryFile(member,name,"")},"preview",{
+            restricted,label:[f.name,position.path].filter(Boolean).join(" / "),restore:()=>open(root,"preview",null,position)
+          });
+        }};
+        archiveBack=()=>archive.up?.();
+      }
       const title=$("fileTitle"),path=f.path||f.name,detail=info({...f,size:blob.size});
+      const canExport=!(projectPreview&&catalog?.file_policy?.preview_only);
+      if(!canExport)detail.push("仅预览");
+      if(parent)detail.push("来自 "+parent.label);
       if(f.previewOnly)detail.push("仅在本机预览，未添加到消息");
       const describe=()=>{
         const full=path!==f.name||title.scrollWidth>title.clientWidth;
@@ -552,8 +581,8 @@ const messageFiles=(()=>{
       };
       const view=el("div",null,"documentView"),result=el("div",null,"problem");
       body.append(view);
-      disposePreview=filePreview.mount({view,blob,text,mime,name:f.name,line:f.line,live,report,
-        source:()=>textPreview(text,f.line,detail),picture:()=>picture(blob,mime),
+      disposePreview=filePreview.mount({view,blob,text,mime,archive,canExport,name:f.name,line:f.line,live,report,
+        source:()=>textPreview(text,f.line,detail),picture:openHint=>picture(blob,mime,openHint),
         sendImage:(image,signal)=>{
           if(!image.size||image.size>32*MiB)throw Error("IMAGE_SIZE");
           return save(image,"preview.png",live,()=>{},"copyImagePart",signal);
@@ -592,7 +621,7 @@ const messageFiles=(()=>{
         });
         actions.append(reference);
         let add;
-        if(blob.size&&blob.size<=8*MiB&&(imageType.test(mime)||text!==undefined&&blob.size<=textLimit)){
+        if(!archive&&blob.size&&blob.size<=8*MiB&&(imageType.test(mime)||text!==undefined&&blob.size<=textLimit)){
           add=button("作为附件添加","border",()=>{
             if(!canReference()||!has("upload")||catalog?.file_policy?.preview_only)return report("当前无法添加附件。");
             const file=memoryFile(blob,boundedName(f.name),mime);
@@ -608,7 +637,6 @@ const messageFiles=(()=>{
         };
         syncActions();
       }
-      const canExport=!f.path||!catalog?.file_policy?.preview_only;
       let share;
       if(f.path){
         actions.append(button("复制路径","border",async()=>{
@@ -629,12 +657,13 @@ const messageFiles=(()=>{
         }
       }
       if(canExport)actions.append(downloadButton);
-      body.append(actions,result);
+      if(actions.childElementCount)body.append(actions);
+      body.append(result);
       if(intent==="save"&&canExport)downloadButton.click();
       if(intent==="share"&&mobile)share?.click();
     }
   }
-  return {size,card,cards,open,bindMenu,close,closeProject,reset,inline,tool,checkUpload,prepareUpload,sync:()=>syncActions?.()};
+  return {size,card,cards,open,bindMenu,back,close,closeProject,reset,inline,tool,checkUpload,prepareUpload,sync:()=>syncActions?.()};
 })();
 
 // A single read-only navigator for a task, an approved computer location and
@@ -643,7 +672,8 @@ function fileBrowser({session,project,back,choose}={}){
   const scope=catalog?.file_policy?.revision,owner=cycle,task=version;
   const global=!session&&!project;
   const pane=el("div",null,"filePane");
-  const valid=()=>owner===cycle&&inDialog(pane)&&scope===catalog?.file_policy?.revision&&(global||task===version);
+  if(global)pane.dataset.locations="";
+  const valid=()=>owner===cycle&&inDialog(pane)&&(global?scope===catalog?.file_policy?.revision:task===version);
   const title=choose?"选择授权文件夹":global?"电脑文件":"任务文件";
   if(global)modal(title,pane);else sessionModal(title,pane);
   $("modal").classList.add("fileBrowser");
@@ -754,6 +784,7 @@ function fileBrowser({session,project,back,choose}={}){
         if(restore){
           scroll.scrollTop=state.top||0;
           focus?.focus({preventScroll:true});
+          focus?.scrollIntoView({block:"nearest"});
         }
       }catch(e){
         if(live()&&request===seq)error(foot,e,()=>load(after,restore));
@@ -766,6 +797,10 @@ function fileBrowser({session,project,back,choose}={}){
       timer=setTimeout(()=>{if(live())load();},debounce?220:0);
     }
     search.oninput=()=>filter(true);
+    search.onkeydown=e=>{
+      if(e.key!=="Escape"||e.isComposing||!search.value)return;
+      e.preventDefault();search.value="";filter(false);
+    };
     sort.onchange=()=>filter(false);
     scroll.onscroll=()=>{
       if(!live())return;

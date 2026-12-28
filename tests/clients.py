@@ -494,6 +494,8 @@ async def codex_receipts(b, _link):
                 result = {"userAgent":"codex/"+version}
             elif method == "thread/loaded/list":
                 result = {"data":[thread["id"]]}
+            elif method == "model/list":
+                result = {"data":[{"id":"other","hidden":stop=="hidden-models"}]}
             elif method in ("thread/read","thread/resume"):
                 if method == "thread/resume" and stop == "before":
                     break
@@ -553,6 +555,12 @@ async def codex_receipts(b, _link):
         await web.UnixSite(server,str(folder/"app-server-control.sock")).start()
         row, = await b.call("list")
         latest="completed"
+        # A catalog with no visible entries cannot prove a chosen model is absent.
+        for stop,reason in [("hidden-models","CODEX_MODELS_FAILED"),("other-model","BAD_MODEL")]:
+            args=("send",row["session"],"sample","--model","chosen","--id",stop)
+            receipt=await b.call(*args)
+            assert (receipt["state"],receipt["detail"])==("rejected",reason),receipt
+            assert await b.call("status",stop)==receipt and not writes
         for stop, state, detail, count in [("never","accepted","new-turn",1),
                 ("before","rejected","CODEX_PREFLIGHT_FAILED",1),("after","unknown","DISCONNECTED",2),
                 ("empty-turn","unknown","UNKNOWN_RESULT",3)]:

@@ -3,6 +3,7 @@ import asyncio
 import base64
 import fcntl
 import io
+import zipfile
 import json
 import os
 from pathlib import Path
@@ -589,6 +590,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             if(b.title!=="GPT-5.4 Mini · Extra High"||b.firstChild!==before)throw Error("label changed");
           }
           if(pickers.displayName("gpt-5.4-mini","Custom")!=="Custom")throw Error("lost alias");
+          const rows=[{id:"gpt-5.5",is_default:true,default_effort:"medium"}];
+          pickers.label(b,rows,{value:""},null,{});
+          if(b.title!=="模型未确认")throw Error("catalog mistaken for session settings");
+          pickers.label(b,rows,{value:""},null,{model:"gpt-5.5"});
+          if(b.title!=="GPT-5.5")throw Error("catalog effort mistaken for an observation");
         }""")
         await pc.locator("#policy").click()
         await expect(pc.locator('#choicePanel [role="radio"]')).to_have_count(3)
@@ -951,6 +957,22 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#receipt button")).to_have_count(0)
         await expect(pc.locator("#text")).to_have_value("首次启动草稿")
         assert events==["send"],events
+        # Only an explicit refresh or reselect retries a missing session catalog.
+        for retry in ("#refresh","#roster .entry"):
+            events.clear()
+            (b.project/"bad-model-page").touch()
+            await pc.evaluate("models(current.session,version)")
+            (b.project/"bad-model-page").unlink()
+            await pc.evaluate("refresh()")
+            await expect(pc.locator("#modelPicker")).to_be_disabled()
+            assert events==["models"],events
+            if retry=="#refresh":
+                await pc.locator("#settings").click()
+            await pc.locator(retry).click()
+            await expect(pc.locator("#modelPicker")).to_be_enabled()
+            await expect(pc.locator("#model")).to_have_value("")
+            await expect(pc.locator("#text")).to_have_value("首次启动草稿")
+            assert events==["models","models"],events
         await pc.unroute("**/rpc",startup)
         await capture(pc,"startup-rejected")
         # The same UI must not invite a blind retry when a side effect is possible.
@@ -998,6 +1020,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#close").click()
         await pc.evaluate("""()=>{
           catalog.defaults={harness:"codex"};
+          // A catalog default can differ from the model configured for the project.
+          catalog.harnesses.codex.find(m=>m.id==="gpt-5.5").is_default=true;
           catalog.harnesses.codex.push({id:"single",efforts:["high"]});
           about.windows=true;
           catalog.installations={
@@ -1014,7 +1038,14 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#startTask")).to_be_enabled()
         await expect(pc.locator("#prompt")).to_have_value("保留草稿")
         await pc.locator("#harness").select_option("codex")
+        await expect(pc.locator("#taskPicker")).to_have_attribute("title","引擎默认")
         await pc.locator("#taskPicker").click()
+        await expect(pc.locator("#effortRange")).to_have_count(0)
+        await pc.locator('[data-model="gpt-5.5"]').click()
+        await expect(pc.locator("#taskPicker")).to_have_attribute("title","GPT-5.5")
+        await expect(pc.locator("#taskEffort")).to_have_value("")
+        await expect(pc.locator(".rangeHint")).to_contain_text("模型默认强度 · Medium")
+        await pc.locator(".pickerModel").click()
         await pc.locator('[data-model="single"]').click()
         await expect(pc.locator("#taskEffort")).to_have_value("")
         await pc.get_by_role("radio",name="High",exact=True).click()
@@ -1653,9 +1684,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         assert pairing_steps[:9]==cancelled*2+["pair_claim","disconnect","pair_claim"],pairing_steps
         await device_ui.offline_switch(store)
         await app.get_by_text("used a",exact=True).wait_for()
+        await device_ui.interrupted_grant()
         device,=await pc.evaluate("rpc('devices')")
-        async def change_scope(enabled,files=True):
-            await pc.evaluate("grant=>rpc('scope',grant)",dict(peer=device["peer"],workspace=True,files=files,decide=enabled))
+        async def change_scope(enabled,files=True,**options):
+            await pc.evaluate("grant=>rpc('scope',grant)",dict(peer=device["peer"],workspace=True,files=files,decide=enabled,**options))
         assert device["persistent"] and device["expires"] is None
         await app.locator("#switcher").click()
         await app.locator("#disconnect").click()
@@ -1776,6 +1808,42 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             return menu.top>=0&&menu.top<=8&&menu.height>=48&&gap>=4&&gap<=12;
         }""")
         (b.project/"plan.md").write_text("概要\nUI preview safe <script>demo</script>")
+        # A member inherits its archive's read policy. Rotating the policy
+        # must close the open member even if files stays enabled.
+        package=b.project/"预览  文件.zip"
+        with zipfile.ZipFile(package,"w") as archive:
+            archive.writestr("加密.txt","locked")
+            archive.writestr("超长.html",b"x"*(1024*1024+1),zipfile.ZIP_DEFLATED)
+            archive.writestr("损坏.png",b"\x89PNG\r\n\x1a\ninvalid")
+            archive.writestr("损坏.pdf",b"%PDF-1.7\ninvalid")
+            archive.writestr("摘要.html","<h1>项目摘要</h1>")
+        # The first entry declares encryption in the central directory.
+        packed=bytearray(package.read_bytes())
+        packed[packed.index(b"PK\x01\x02")+8]|=1
+        package.write_bytes(packed)
+        await change_scope(True,preview_only=True)
+        await app.evaluate("queryScope()")
+        await app.locator("#attach").click()
+        await app.get_by_text("浏览项目文件",exact=True).click()
+        entry=app.locator('.fileEntry[title="预览  文件.zip"] b')
+        assert await entry.inner_text()==package.name
+        await entry.click()
+        viewer=app.locator("#fileViewer")
+        await viewer.get_by_text("加密.txt",exact=True).click()
+        await expect(viewer.locator(".problem")).to_contain_text("加密")
+        await expect(viewer).not_to_contain_text("保存")
+        for name in ("超长.html","损坏.png","损坏.pdf"):
+            await viewer.get_by_text(name,exact=True).click()
+            await expect(viewer).to_contain_text("请在电脑上")
+            await expect(viewer).not_to_contain_text("保存")
+            await expect(viewer).not_to_contain_text("下载")
+            await viewer.get_by_label("返回压缩包").click()
+        await viewer.get_by_text("摘要.html",exact=True).click()
+        await expect(viewer.locator(".fileHtml h1")).to_have_text("项目摘要")
+        await expect(viewer.get_by_role("button",name="保存到设备")).to_have_count(0)
+        await change_scope(True)
+        await app.evaluate("queryScope()")
+        await expect(viewer).to_be_hidden()
         # Same browser and preview for a task and a computer location. Editing
         # another grant must not leave the previous location or its bytes open.
         await app.locator("#text").fill("目录浏览不应丢失草稿")
@@ -1845,6 +1913,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(rows.filter(has_text="分页")).to_be_focused()
         await app.get_by_text("plan.md",exact=True).click()
         await app.get_by_text("作为附件添加",exact=True).click()
+        # Changing decision authority alone leaves a valid project draft intact.
+        for enabled in (False,True):
+            await change_scope(enabled)
+            await app.evaluate("queryScope()")
+            await expect(app.locator("#attachments .chip b")).to_have_text(["plan.md"])
         local_note=b.project/"本机.txt"
         local_note.write_text("原始内容")
         await app.locator("#attach").click()
@@ -2170,6 +2243,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # A notification requires a fresh list, even on the selected task.
         # Keep its pending form in place when an earlier list finishes late.
         await app.wait_for_function("()=>!refreshing")
+        # A first-run offer arriving after watch must yield to the existing decision.
+        device_ui.tour_offers=0
+        await app.evaluate("async()=>{document.activeElement.blur();tour.paired();await tour.ready()}")
+        assert device_ui.tour_offers==1
+        await expect(app.locator("#tour")).to_have_count(0)
         await app.evaluate('window.noticeCard=$("decisions").querySelector(".primary")')
         delay_inbox=True
         earlier=asyncio.create_task(app.evaluate("refresh()"))
@@ -2379,6 +2457,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
               !$("attach").hidden&&!$("attach").disabled&&$("attach").title==="浏览项目文件";
           }finally{applyScope(saved,true);}
         }""")
+        # Restoring authority must not restore an override from a revoked grant.
+        await expect(app.locator("#model")).to_have_value("")
+        await expect(app.locator("#effort")).to_have_value("")
+        await expect(app.locator("#modelPicker")).to_have_attribute("title","GPT-5.5 · High")
         await occupied(app,"phone")
         await app.locator("#commands").click()
         await app.locator("#choicePanel").get_by_text("置顶",exact=True).click()

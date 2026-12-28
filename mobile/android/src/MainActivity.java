@@ -392,7 +392,7 @@ public final class MainActivity extends Activity {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
                 String url=r.getUrl().toString();
                 String file=url.startsWith(ORIGIN)?url.substring(ORIGIN.length()):"";
-                String mime=file.equals("index.html")?"text/html":file.equals("style.css")?"text/css":(file.equals("app.js")||file.equals("phone.js")||file.equals("devices.js")||file.equals("quota.js")||file.equals("tour.js")||file.equals("relay.js")||file.equals("files.js")||file.equals("preview.js")||file.equals("pdf-reader.js")||file.equals("pdf-fonts.js")||file.equals("markdown-parser.js")||file.equals("agent.js")||file.equals("conversation.js")||file.equals("message-actions.js")||file.equals("pickers.js"))?"text/javascript":null;
+                String mime=file.equals("index.html")?"text/html":file.equals("style.css")?"text/css":(file.equals("app.js")||file.equals("phone.js")||file.equals("devices.js")||file.equals("quota.js")||file.equals("tour.js")||file.equals("relay.js")||file.equals("files.js")||file.equals("archive.js")||file.equals("html-preview.js")||file.equals("preview.js")||file.equals("pdf-reader.js")||file.equals("pdf-fonts.js")||file.equals("markdown-parser.js")||file.equals("agent.js")||file.equals("conversation.js")||file.equals("message-actions.js")||file.equals("pickers.js"))?"text/javascript":null;
                 if (mime!=null && r.getMethod().equals("GET")) {
                     try { return new WebResourceResponse(mime,"UTF-8",getAssets().open(file)); }
                     catch(IOException ignored){}
@@ -587,6 +587,7 @@ public final class MainActivity extends Activity {
         if(code!=7||scanRequest==0||!waitingPermission)return;
         waitingPermission=false;
         if(checkSelfPermission(Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED)openScanner();
+        else if(grants.length==0)finishScan(false,"CANCELLED");
         else finishScan(false,shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)?
             "CAMERA_DENIED":"CAMERA_PERMISSION");
     }
@@ -630,7 +631,7 @@ public final class MainActivity extends Activity {
         super.onResume();resumed=true;openScanner();
     }
     @Override public void onBackPressed(){
-        if(scanner!=null){finishScan(false,"CANCELLED");return;}
+        if(scanRequest!=0){finishScan(false,"CANCELLED");return;}
         if(web==null){super.onBackPressed();return;}
         web.evaluateJavascript("window.bridgeBack?.()===true", handled->{
             if(!"true".equals(handled)&&!isFinishing())super.onBackPressed();
@@ -638,7 +639,9 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onPause(){resumed=false;if(camera!=null)camera.pause();super.onPause();}
     @Override protected void onStop(){
-        if(scanner!=null)finishScan(false,"CANCELLED");
+        // A full-screen permission prompt may stop us. Once it has answered,
+        // cancel on leaving even if the window never regained focus.
+        if(scanRequest!=0&&!waitingPermission)finishScan(false,"CANCELLED");
         // A delayed copy must not overwrite another app's clipboard on return.
         // The document picker can put this activity in the background during a save.
         if(transfer!=null&&(transfer.clipboard||transfer.share))transfer=null;

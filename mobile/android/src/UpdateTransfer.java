@@ -85,10 +85,14 @@ final class UpdateTransfer {
         throw new IOException();
     }
     static String text(String address,int limit)throws IOException{
+        return text(offset->connect(address,offset),limit);
+    }
+    static String text(Source source,int limit)throws IOException{
         long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(25);
-        HttpURLConnection c=connect(address,0);
+        HttpURLConnection c=source.open(0);
         try{
-            if(c.getResponseCode()!=200||c.getContentLengthLong()>limit)throw new IOException();
+            long length=c.getContentLengthLong();
+            if(c.getResponseCode()!=200||length>limit)throw new IOException();
             try(InputStream in=c.getInputStream()){
                 ByteArrayOutputStream out=new ByteArrayOutputStream();
                 byte[] buf=new byte[16384];
@@ -96,6 +100,7 @@ final class UpdateTransfer {
                     if(System.nanoTime()>deadline||(limit-=n)<0)throw new IOException();
                     out.write(buf,0,n);
                 }
+                if(length>=0&&out.size()!=length)throw new EOFException();
                 return out.toString(StandardCharsets.UTF_8.name());
             }
         }finally{c.disconnect();}
@@ -105,6 +110,13 @@ final class UpdateTransfer {
         if(!m.matches()||Long.parseLong(m.group(1))!=offset)return -1;
         long end=Long.parseLong(m.group(2)),size=Long.parseLong(m.group(3));
         return size>offset&&end==size-1&&(length<0||length==size-offset)?size:-1;
+    }
+    static final class StorageFailure extends IOException {
+        StorageFailure(IOException cause){super(cause);}
+    }
+    private static OutputStream openPart(File part,boolean append)throws StorageFailure{
+        try{return new FileOutputStream(part,append);}
+        catch(IOException e){throw new StorageFailure(e);}
     }
     void download(File part,Source source)throws IOException{
         long deadline=System.nanoTime()+TimeUnit.MINUTES.toNanos(30);
@@ -126,12 +138,13 @@ final class UpdateTransfer {
                 try(InputStream in=c.getInputStream()){
                     if(paused)break;
                     bytes=previous=offset;measured=System.nanoTime();
-                    try(OutputStream out=new FileOutputStream(part,offset>0)){
+                    try(OutputStream out=openPart(part,offset>0)){
                         byte[] buf=new byte[65536];
                         for(int n;(n=in.read(buf))!=-1;){
                             if(paused||System.nanoTime()>deadline)throw new InterruptedIOException();
                             if(bytes+n>LIMIT||(total>0&&bytes+n>total))throw new IllegalArgumentException();
-                            out.write(buf,0,n);
+                            try{out.write(buf,0,n);}
+                            catch(IOException e){throw new StorageFailure(e);}
                             report(bytes+n);
                         }
                     }
