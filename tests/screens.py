@@ -322,6 +322,19 @@ async def check_composer(page):
       if(!$("choicePanel").open)throw Error("model update closed the approval picker");
       liveOptions({reviewer:"user"});
       if($("choicePanel").open)throw Error("outdated approval picker");
+      // The active preset is read-only for this device. A short viewport
+      // must scroll to the enabled action that actually has keyboard focus.
+      const view=visualViewport;
+      try{
+        Object.defineProperty(view,"height",{value:185,configurable:true});
+        liveOptions({sandbox:"dangerFullAccess",approval_policy:"never"});
+        $("policy").click();
+        const menu=$("choicePanel"),choice=menu.querySelector(".choiceRow");
+        const bounds=menu.getBoundingClientRect(),r=choice.getBoundingClientRect();
+        if(!menu.querySelector(".fullAccess:disabled[aria-checked=true]")||
+           document.activeElement!==choice||r.top<bounds.top||r.bottom>bounds.bottom)
+          throw Error("approval focus clipped");
+      }finally{delete view.height;pickers.close();}
       liveSettings=seen;
       // A different device starts a turn before we send our overrides.
       $("model").add(pending);$("model").value=pending.value;$("reviewer").value="auto_review";
@@ -969,6 +982,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#close").click()
         await pc.evaluate("""()=>{
           catalog.defaults={harness:"codex"};
+          catalog.harnesses.codex.push({id:"single",efforts:["high"]});
           about.windows=true;
           catalog.installations={
             codex:{status:"incomplete",selected:null,sources:["desktop"]},
@@ -985,6 +999,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#prompt")).to_have_value("保留草稿")
         await pc.locator("#harness").select_option("codex")
         await pc.locator("#taskPicker").click()
+        await pc.locator('[data-model="single"]').click()
+        await expect(pc.locator("#taskEffort")).to_have_value("")
+        await pc.get_by_role("radio",name="High",exact=True).click()
+        await expect(pc.locator("#taskEffort")).to_have_value("high")
+        await pc.locator("#taskPicker").click()
+        await pc.locator(".pickerModel").click()
         await pc.locator('[data-model="gpt-5.5"]').click()
         await pc.locator("#effortRange").press("End")
         await pc.keyboard.press("Escape")
@@ -1094,6 +1114,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await capture(pc,"desktop-model-list")
         await pc.locator('[data-model="sonnet"]').click()
         await check_surface(pc,"#choicePanel")
+        await pc.locator("#effortRange").press("Home")
+        await expect(pc.locator("#taskEffort")).to_have_value("low")
         await pc.locator("#effortRange").press("End")
         await expect(pc.locator("#taskEffort")).to_have_value("high")
         await pc.locator(".pickerModel").click()
