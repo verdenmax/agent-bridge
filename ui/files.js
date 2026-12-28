@@ -53,7 +53,7 @@ const messageFiles=(()=>{
     displays.reset();
     if(!keepFiles)fileSnapshots.clear();
     cacheVersion++;thumbs.clear();pendingThumbs.clear();readsByPage.clear();queued.clear();active.clear();
-    visible?.disconnect();
+    visible?.disconnect();removals.disconnect();
   }
   function closeProject(){
     if(projectPreview)close();
@@ -278,6 +278,11 @@ const messageFiles=(()=>{
   }
   // Four concurrent reads. Keep later cards eligible while they are visible.
   const jobs=new WeakMap(),queued=new Set(),active=new Map();
+  // A row that already scrolled off screen may be replaced without another
+  // intersection event. Watch for this only while a visible card is waiting.
+  const removals=new MutationObserver(changes=>{
+    if(changes.some(change=>change.removedNodes.length))pump();
+  });
   function pump(){
     // Only live projections own slots. A cancelled RPC can complete much
     // later, including after a new job has taken ownership of the same row.
@@ -295,10 +300,12 @@ const messageFiles=(()=>{
         pump();
       });
     }
+    if(queued.size)removals.observe(document.body,{childList:true,subtree:true});
+    else removals.disconnect();
   }
   const visible=typeof IntersectionObserver==="undefined"?null:new IntersectionObserver(entries=>{
     for(const entry of entries){
-      if(entry.isIntersecting)queued.add(entry.target);
+      if(entry.isIntersecting&&jobs.has(entry.target))queued.add(entry.target);
       else queued.delete(entry.target);
       if(!entry.target.isConnected)visible.unobserve(entry.target);
     }
@@ -341,6 +348,7 @@ const messageFiles=(()=>{
   }
   function unschedule(box){
     visible?.unobserve(box);jobs.delete(box);queued.delete(box);
+    if(!queued.size)removals.disconnect();
     if(active.delete(box)&&queued.size)queueMicrotask(pump);
   }
   const displays=createFileCards({source:byteSource,inspect,schedule,unschedule,size:listedSize,type});

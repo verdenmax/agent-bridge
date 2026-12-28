@@ -67,7 +67,7 @@ const fileSnapshots=(()=>{
       const ranges=hasRanges();
       if(!live())throw Error("CANCELLED");
       if(f.path&&!ranges&&length!==undefined)throw Error("请更新电脑端后再按需浏览 ZIP。");
-      if(!ranges&&cap)return null;
+      if(!ranges&&cap&&!whole)return null;
       const recovery={};
       async function get(offset,count){
         if(!live())throw Error("CANCELLED");
@@ -84,7 +84,7 @@ const fileSnapshots=(()=>{
       let offset=start;
       const parts=[];
       const cached=ranges&&entries.get(key);
-      const goal=length===undefined?cap:start+length;
+      const goal=length===undefined?(ranges?cap:undefined):start+length;
       if(length===0){
         await get(0,0);
         return new Blob();
@@ -94,7 +94,7 @@ const fileSnapshots=(()=>{
       const spans=cached?[...cached.ranges]
         .filter(([pos,part])=>pos+part.size>start&&(goal===undefined||pos<goal))
         .sort(([a],[b])=>a-b):[];
-      if(whole||spans.length&&spans[0][0]<=offset)await get(0,0);
+      if((whole&&ranges)||(spans.length&&spans[0][0]<=offset))await get(0,0);
       if(whole&&total>cap)return null;
       const end=()=>total===undefined?goal:Math.min(goal??total,total);
       let sniff=detectZip&&ranges&&!start;
@@ -115,6 +115,7 @@ const fileSnapshots=(()=>{
         }else{
           const until=Math.min(sniff?4:Infinity,pos??Infinity,goal??Infinity);
           const bytes=await get(offset,Number.isFinite(until)?until-offset:undefined);
+          if(whole&&total>cap)return null;
           if(detectZip&&!ranges&&!offset&&zipHeader(bytes))return null;
           parts.push(bytes);offset+=bytes.length;
         }
@@ -139,7 +140,7 @@ const fileSnapshots=(()=>{
         pos<=start&&pos+b.size>=start+length))return read(start,length,live);
     }
     return {read,cachedRange,prefix:(cap,live)=>read(0,undefined,live,undefined,false,{cap}),
-      smallFile:hasRanges()?(cap,live,progress)=>read(0,undefined,live,progress,false,{cap,whole:true}):null,
+      smallFile:(cap,live,progress)=>read(0,undefined,live,progress,false,{cap,whole:true}),
       get size(){return total;},get version(){return stamp;}};
   }
   return {source,clear};

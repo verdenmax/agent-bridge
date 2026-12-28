@@ -703,10 +703,11 @@ function header(){
 // A deliberately small block renderer. Tool and model content never become HTML.
 function renderResponse(node,text,thread,cwd,refs,quoted=false){
   const inline=(element,value)=>messageFiles.inline(element,value,thread,cwd,refs);
+  const fenceStart=/^[ \t]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)?(~{3,}|`{3,})(.*)$/;
   const lines=text.split("\n"),cells=line=>line.trim().replace(/^\||\|$/g,"").split("|").map(s=>s.trim());
   for(let i=0;i<lines.length;i++){
     const line=lines[i],heading=line.match(/^(#{1,5})\s+(.+)/);
-    const fence=line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+    const fence=line.match(fenceStart);
     // Treat examples inside quotations and indented code as inert source,
     // including paths that would normally generate a preview.
     const indent=/^(?: {4}|\t)/;
@@ -715,7 +716,7 @@ function renderResponse(node,text,thread,cwd,refs,quoted=false){
       if(!fence){
         do{code.push(lines[i].replace(indent,""));}while(indent.test(lines[i+1])&&++i);
       }else{
-        const end=new RegExp("^ {0,3}"+fence[1][0]+"{"+fence[1].length+",}[ \\t]*$");
+        const end=new RegExp("^[ \t]*"+fence[1][0]+"{"+fence[1].length+",}[ \\t]*$");
         while(++i<lines.length&&!end.test(lines[i]))code.push(lines[i]);
       }
       const block=el("div",null,"snippet"),bar=el("div",language||"代码");
@@ -746,7 +747,7 @@ function renderResponse(node,text,thread,cwd,refs,quoted=false){
     if(/^\s*[-*] /.test(line)){
       const list=el("ul");
       do{const li=el("li");inline(li,lines[i].replace(/^\s*[-*] /,""));list.append(li);}
-      while(/^\s*[-*] /.test(lines[i+1])&&++i);
+      while(/^\s*[-*] /.test(lines[i+1])&&!fenceStart.test(lines[i+1])&&++i);
       node.append(list);continue;
     }
     if(!quoted&&/^ {0,3}>/.test(line)){

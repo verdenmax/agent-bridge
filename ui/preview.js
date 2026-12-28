@@ -96,6 +96,7 @@ const filePreview=(()=>{
           }
           case "codespan":parent.append(el("code",item.text));break;
           case "list":{
+            if(brief&&parent.localName==="li")break;
             const list=nest(item.ordered?"ol":"ul",item.items);
             if(item.ordered)list.start=item.start;
             break;
@@ -137,7 +138,8 @@ const filePreview=(()=>{
         }
       }
     }
-    render(root,brief?tokens.slice(0,12):tokens);
+    // Whitespace and comments between badges should not use the card's block budget.
+    render(root,brief?tokens.filter(t=>!["space","def","html"].includes(t.type)).slice(0,12):tokens);
     if(brief)return root;
     // Let keyboard users reach nested scrollers without tabbing through every short example.
     const blocks=root.querySelectorAll("pre,.markdownTable");

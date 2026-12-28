@@ -3649,7 +3649,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             # Keep one card per real path even when it occurs more than once.
             assert await page.evaluate(r"""()=>{
               const thread={engine:"codex",project:"/work"};
-              const text="> ```md\n> [example](docs/a.md)\n> ```\n\n    ![](x.png)\n\n"+
+              const text="- 生成结果\n  - 先看日志\n    ```sh\n    cat docs/log.txt\n    ```\n"+
+                "> ```md\n> [example](docs/a.md)\n> ```\n\n    ![](x.png)\n\n"+
                 "`cat docs/a.md` `data/*.csv` `订单.xlsx` [表格](订单.xlsx) `trace.log` [目录](data/)";
               const row=messageRow({role:"assistant",text},thread);
               return [...row.querySelectorAll(".replyFiles .fileOpen")].map(b=>b.title);
