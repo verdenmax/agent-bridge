@@ -188,6 +188,8 @@ const pickers=(()=>{
       range.value=Math.max(0,levels.indexOf(level));
       range.setAttribute("aria-label","推理强度");
       const dots=el("div",null,"effortDots"),note=el("small",hint||"选择档位后生效","rangeHint");
+      const reset=el("button","恢复默认强度"+(option.default_effort?" · "+strength(option.default_effort):""));
+      reset.onclick=()=>{choose(model.value);close();};
       for(const x of levels)dots.append(el("i"));
       function reflect(text){
         const x=Number(range.value)/Number(range.max);
@@ -195,6 +197,7 @@ const pickers=(()=>{
         range.setAttribute("aria-valuetext",text);
         value.textContent=text;
         note.hidden=levels.includes(level)||!!effort.value;
+        reset.hidden=!effort.value;
         track.classList.toggle("unset",!note.hidden);
       }
       range.oninput=()=>{
@@ -206,10 +209,22 @@ const pickers=(()=>{
       // stop with a pointer or keyboard does not fire a native input event.
       const first=()=>{if(!note.hidden)range.oninput();};
       range.onclick=first;
+      // Some WebViews emit neither click nor input when the thumb is tapped
+      // at its initial position. Only an unmoved touch on that thumb counts.
+      let start;
+      range.onpointerdown=e=>{
+        start=e.isPrimary&&e.pointerType==="touch"&&!note.hidden&&
+          e.clientX-range.getBoundingClientRect().left<=34?e:null;
+      };
+      range.onpointerup=e=>{
+        if(start?.pointerId===e.pointerId&&range.value==="0"&&
+          Math.hypot(e.clientX-start.clientX,e.clientY-start.clientY)<10)first();
+        start=null;
+      };
       range.onkeydown=e=>{
         if(!e.ctrlKey&&!e.metaKey&&!e.altKey&&["Home","ArrowLeft","ArrowDown"].includes(e.key))first();
       };
-      draw("模型与推理强度",[heading,track,note]);
+      draw("模型与推理强度",[heading,track,note,reset]);
     }
     function menuOnly(){menu();back=null;}
     if(reselect)menuOnly();else overview();
@@ -251,6 +266,7 @@ const pickers=(()=>{
         if(!node.isConnected||!check())return;
         close();await run();
       },{anchor:trigger});
+      node.disabled=!run;
       node.append(icon(symbol),el("span",label));
       if(key==="›")node.append(icon("chevron"));
       else if(key){node.dataset.key=key;node.append(el("kbd",key));}

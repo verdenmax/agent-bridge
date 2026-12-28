@@ -19,14 +19,16 @@ const messageActions=(()=>{
       clearHold();
       if(!live(more))return;
       // Keep this menu and its editor/share preview on one explicit snapshot.
-      const text=readText();
+      const text=readText(),waiting=mobile&&phone.recording();
       const refresh=pickers.actions(more,[[
         ["copy",truncated?"复制可见部分":"复制",async()=>{await copyText(text,footer);if(live(more)&&!$("modal").open)flash("已复制",footer);}],
         ["select","选择文本",()=>edit(text)],
-        ()=>reading?.source===more?["stop","停止朗读",stop]:["speaker","朗读",()=>speak(more,text)],
+        ()=>reading?.source===more?["stop","停止朗读",stop]:
+          mobile&&phone.recording()?["speaker","朗读（转写中）",null]:["speaker","朗读",()=>speak(more,text)],
         ["share","分享",()=>share(text,truncated),"›"]
       ]],()=>live(more),"消息操作",null,at);
       if(reading?.source===more)reading.refresh=refresh;
+      if(waiting)phone.afterDictation(refresh);
     }
     bindHold(bubble,menu,event=>event.target.closest("button,a,summary,input,textarea,select"));
   }

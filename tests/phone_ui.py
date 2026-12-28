@@ -737,6 +737,7 @@ class Device:
         }""")
         await expect(page.locator("#stop")).to_be_in_viewport(ratio=1)
         await expect(page.locator("#send")).to_be_enabled()
+        await self.touch_during_speech()
         # The actions can change while typing. Each must remain independently tappable.
         assert await page.locator(".composerActions button:visible").evaluate_all("""buttons=>{
             const boxes=buttons.map(b=>b.getBoundingClientRect());
@@ -857,6 +858,71 @@ class Device:
         }""")
         await expect(box).to_have_value("请核对手机端。")
         await box.fill("")
+
+    async def touch_during_speech(self):
+        # A real tap delivers a compatibility click after touchend. Resolve the
+        # native result during contact, before the browser picks that target.
+        page=self.page
+        await page.evaluate("""()=>{
+          const row=messageRow({role:"assistant",text:"[plan.md](plan.md)"},current);
+          row.id="touchMessage";$("messages").append(row);end();
+          window.touchTest={row,current,snapshot,submit,post:BridgeNative.post,draft:$("text").value,writes:[]};
+          submit=op=>touchTest.writes.push(op);
+          BridgeNative.post=raw=>{
+            const {action,id,token}=JSON.parse(raw);
+            if(action==="dictate"){
+              touchTest.finish=()=>bridgeResult(id,{ok:true,data:"转写"});
+              voicePreview(token,"转写");
+            }else if(action==="finishVoice")bridgeResult(id,{ok:true,data:true});
+            else return touchTest.post(raw);
+          };
+        }""")
+        mic,finish=page.locator("#mic"),page.locator("#finishVoice")
+        menu=page.locator("#choicePanel")
+        trigger=page.locator("#touchMessage .messageMore")
+        try:
+            await page.locator("#text").fill("草稿")
+            for running in (True,False):
+                await mic.tap()
+                await finish.evaluate("b=>b.addEventListener('touchstart',touchTest.finish,{once:true})")
+                await finish.tap()
+                await expect(page.locator("#text")).to_have_value("草稿转写" if running else "草稿转写转写")
+                if running:
+                    # The same button changes from Steer to Send.
+                    await page.evaluate("""()=>$("send").addEventListener("touchstart",()=>{
+                      [current,snapshot]=testTurn;controls();
+                    },{once:true})""")
+                    await page.locator("#send").tap()
+            assert await page.evaluate("touchTest.writes")==[]
+            await page.locator("#send").tap()
+            assert await page.evaluate("touchTest.writes")==["send"]
+            await mic.tap()
+            await trigger.tap()
+            await expect(menu.get_by_text("朗读（转写中）")).to_be_disabled()
+            await page.evaluate("touchTest.finish()")
+            await menu.get_by_text("朗读",exact=True).tap()
+            await trigger.tap()
+            request=self.steps[-1]
+            assert request["action"]=="readMessage"
+            stop=menu.get_by_text("停止朗读",exact=True)
+            await stop.evaluate("""(b,token)=>b.addEventListener("touchstart",()=>messageReadEnded(token),
+              {once:true})""",request["token"])
+            await stop.tap()
+            await expect(menu.get_by_text("朗读",exact=True)).to_be_enabled()
+            assert self.steps[-1]==request
+            await page.keyboard.press("Escape")
+            await mic.tap()
+            await page.locator("#touchMessage .fileLink").dispatch_event("contextmenu")
+            await expect(menu.get_by_text("引用路径（转写中）")).to_be_disabled()
+            await page.evaluate("touchTest.finish()")
+            await menu.get_by_text("引用路径",exact=True).tap()
+            await expect(page.locator("#text")).to_have_value("草稿转写转写转写转写 @plan.md ")
+        finally:
+            await page.evaluate("""()=>{
+              pickers.close();phone.cancel();touchTest.row.remove();
+              ({current,snapshot,submit,post:BridgeNative.post,draft:$("text").value}=touchTest);
+              delete window.touchTest;resize();
+            }""")
 
     async def message_actions(self,capture):
         page=self.page
