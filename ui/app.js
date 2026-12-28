@@ -356,13 +356,16 @@ document.addEventListener("click",event=>{
   if(!event.detail){if(event.isTrusted)lastSurfaceTap=null;return;}
   const dialog=event.target.closest?.("dialog"),layer=dialog?.id;
   const control=event.target.closest?.("button");
+  // A rejected tap or double-click can still focus the task that moved
+  // under the pointer. Enter must not open that task.
+  function resetTaskFocus(){
+    if(control!==document.activeElement||!control?.matches(".entry[data-session],.more"))return;
+    if($("dialogBody").contains(control))$("dialogTitle").focus({preventScroll:true});
+    else if($("sessionPane").contains(control))$("sessionPane").focus({preventScroll:true});
+  }
   if(pressed&&(pressed.command!==composerCommand(control)||
       pressed.touch&&(pressed.cancelled||control&&pressedButtons.get(control)!==pressed))){
-    // A synthesized touch click can focus a different task before being
-    // cancelled. Enter must not open that task after the rejected tap.
-    if(pressed.touch&&drawer&&control===document.activeElement&&
-         control?.matches(".entry[data-session],.more")&&$("dialogBody").contains(control))
-      $("dialogTitle").focus({preventScroll:true});
+    if(pressed.touch)resetTaskFocus();
     event.preventDefault();event.stopImmediatePropagation();return;
   }
   // Opening a long-press menu or dismissing a sheet must not activate
@@ -397,15 +400,19 @@ document.addEventListener("click",event=>{
   // A deferred or incomplete answer dispatches nothing. A new approval
   // may still arrive under the same finger before the next tap.
   const deciding=control?.matches(".decision .row button");
+  // Loading or retrying a page can place a task under the same finger
+  // or mouse on the desktop rail, where there is no dialog to change.
+  const pageRow=last?.paging&&control?.matches(".entry[data-session]");
   // Removing one attachment can put another under the same finger.
   const removing=control?.matches("#attachments .chip button.quiet");
   if(last&&!reopen&&(last.guided||last.layer!==layer||layer&&last.page!==sheetPage&&!navigate||
-     repeatCommand||deciding&&last.decision||removing&&last.removing)&&
+     pageRow||repeatCommand||deciding&&last.decision||removing&&last.removing)&&
      (last.held||repeatTap(last,event))){
+    resetTaskFocus();
     event.preventDefault();event.stopImmediatePropagation();return;
   }
   lastSurfaceTap={layer,page:sheetPage,guided,adding:control?.classList.contains("addComputer"),
-    composer,back,removing,decision:!!control?.closest(".decision"),
+    composer,back,removing,paging:control?.matches(".results .more"),decision:!!control?.closest(".decision"),
     x:event.clientX,y:event.clientY,time:event.timeStamp};
 },true);
 let modalBack,editorAllowed,draftDialog=false,dialogSession=null,drawerVisit;
@@ -3656,10 +3663,11 @@ function historyPanel(search,filtersState,initial=filtersState){
   // A partial restore has no painted rows. Its retry must still reach the
   // saved position before a foreground poll can consume that position.
   const pageDepth=()=>retry?.depth||rows.length;
+  const initialDepth=initial?.depth??filtersState?.depth??0;
   function start(restore){
     opening=true;afterFirstPage=restore;
     pendingKeys=new Set();
-    return load(0,initial?.depth??filtersState?.depth??0);
+    return load(0,initialDepth);
   }
   const visible=row=>(!pendingKeys||pendingKeys.has(threadKey(row)))&&matches(row);
   function matches(row,aliases=true){
@@ -3814,18 +3822,18 @@ function historyPanel(search,filtersState,initial=filtersState){
       restore();
     }
   }
-  // A pending filter is a preview, distinct from restoring a saved visit.
-  // The recent activity poll cannot replace its response after a route change.
-  const filtering=()=>atTop()&&pendingKeys&&!afterFirstPage;
+  // Refresh an unfinished visit at its saved depth. A new filter starts
+  // on page one. Neither can rely on the unfiltered activity poll.
+  const pendingIndex=()=>atTop()&&(pendingKeys||afterFirstPage&&loading);
   function resume(){
-    if(filtering())load(0,0);
+    if(pendingIndex())load(0,afterFirstPage?initialDepth:0);
     else if(isConnecting())load();
   }
   async function load(offset=0,depth=offset?0:pageDepth()||filtersState?.depth||0,keepTop=false){
-    if(!mounted()||document.hidden&&filtering())return;
+    if(!mounted()||document.hidden&&pendingIndex())return;
     clearTimeout(timer);
     const generation=++seq,read=++activityRead,revision=observationRevision;
-    const active=()=>seq===generation&&mounted()&&(!filtering()||revision===observationRevision);
+    const active=()=>seq===generation&&mounted()&&(!pendingIndex()||revision===observationRevision);
     const filter={project:project.value,query:q.value.trim(),sort:sort.value};
     firstRead=atTop()&&!offset&&depth<=60&&!filter.query&&!filter.project&&filter.sort==="recent"?read:0;
     loading=true;loadError="";

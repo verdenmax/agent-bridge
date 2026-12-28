@@ -4910,7 +4910,22 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(retry).to_have_text("重试")
         finally:
             await pc.unroute("**/rpc",lose_second_page)
-        await retry.click()
+        # A retry with the saved sort and page depth can stall in the
+        # background. A foreground activity poll is not the requested list.
+        old_page.clear();release_page.clear();page_delivered.clear()
+        await pc.route("**/rpc",late_page)
+        try:
+            await retry.click()
+            await asyncio.wait_for(old_page.wait(),6)
+            await visibility(pc,True)
+            await visibility(pc,False)
+            await expect(pc.locator("#modal #disconnect")).to_be_focused()
+            await expect(pc.locator("#dialogBody .log")).to_have_count(63)
+            release_page.set()
+            await asyncio.wait_for(page_delivered.wait(),6)
+        finally:
+            release_page.set()
+            await pc.unroute("**/rpc",late_page)
         await expect(pc.locator("#modal #disconnect")).to_be_focused()
         await expect(pc.locator("#dialogBody .log")).to_have_count(63)
         await expect(pc.locator("#dialogBody .entry.selected")).to_be_in_viewport(ratio=1)
