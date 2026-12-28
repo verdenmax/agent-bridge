@@ -865,7 +865,7 @@ function controls(){
   $("hint").textContent=running?"执行中":has("send_peer")?(active?"发送将排队":"协作消息"):(active&&has("steer")?"追加指令":"");
   showSettings();syncPickers(ready,lock);
   if(mobile)phone.controls(ready,active,lock,sendable||waiting||draftOnly);
-  messageFiles.sync();receipt();
+  messageFiles.sync();receipt();focusOpenedTask();
 }
 let receiptKey;
 function receipt(){
@@ -1347,6 +1347,41 @@ $("text").onkeydown=e=>{
     if(!e.repeat)$("send").click();
   }
 };
+// The reader is a stable focus target while a keyboard selection loads.
+// Any subsequent navigation takes precedence over moving into the editor.
+let keyboardTask;
+function focusOpenedTask(){
+  if(keyboardTask!==version||!snapshot)return;
+  keyboardTask=null;
+  if(document.activeElement===$("scroll")&&!document.hidden&&!snapshot.pending?.length&&!$("text").disabled)
+    $("text").focus({preventScroll:true});
+}
+function navigateTasks(e){
+  if(!["ArrowDown","ArrowUp","Enter"].includes(e.key)||e.defaultPrevented||e.isComposing||
+    e.shiftKey||e.ctrlKey||e.metaKey||e.altKey||!(e.target instanceof HTMLElement))return;
+  const search=(drawer?.panel||sidebar)?.search;
+  const list=drawer?.panel?.root||$("sessionPane");
+  const selector=".entry[data-session]:enabled,.results .more:enabled";
+  const row=e.target.matches(selector)&&list.contains(e.target);
+  if(!row&&e.target!==search)return;
+  if(e.key==="Enter"){
+    if(!row||mobile||!e.target.dataset.session)return;
+    e.preventDefault();
+    if(e.repeat)return;
+    e.target.click();
+    if(current&&e.target.dataset.thread===threadKey(current)){
+      $("scroll").focus({preventScroll:true});
+      keyboardTask=version;focusOpenedTask();
+    }
+    return;
+  }
+  if(!row&&e.key==="ArrowUp")return;
+  const rows=[...list.querySelectorAll(selector)];
+  const i=rows.indexOf(e.target)+(e.key==="ArrowDown"?1:-1);
+  const next=i<0?search:rows[i];
+  if(next){e.preventDefault();next.focus();}
+}
+document.addEventListener("keydown",navigateTasks);
 document.onkeydown=e=>{
   if(e.key!=="/"||e.ctrlKey||e.metaKey||e.altKey||e.isComposing||$("shell").hidden||
      $("choicePanel").open||$("agents").open||$("agentDialog").open||$("fileViewer").open||/TEXTAREA|INPUT|SELECT/.test(e.target.tagName))return;
