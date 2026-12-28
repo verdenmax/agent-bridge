@@ -35,6 +35,7 @@ class Device:
         self.save_gate = None
         self.scope_gate = None
         self.scope_offline = False
+        self.list_offline = False
         self.lost_send = None
         self.tour_offers = 0
 
@@ -45,7 +46,7 @@ class Device:
             return {"ok":True,"data":self.tour_offers==1}
         if action in self.unsupported:return {"ok":False,"error":"UNSUPPORTED"}
         body=req.get("body",{})
-        if body.get("scope_only") and self.scope_offline:
+        if (body.get("scope_only") and self.scope_offline) or (body.get("op")=="list" and self.list_offline):
             return {"ok":False,"error":"OFFLINE"}
         if body.get("scope_only") and self.scope_gate:
             await asyncio.wait_for(self.scope_gate.wait(),15)
@@ -565,7 +566,7 @@ class Device:
         await expect(page.locator("#text")).to_have_value(draft)
         await page.locator("#text").fill("")
 
-    async def settings_grants(self,change_scope):
+    async def settings_grants(self,change_scope,visibility):
         page=self.page
         # These pages use local state. A narrower project grant shouldn't
         # dismiss them or redirect navigation back to the top of settings.
@@ -585,6 +586,26 @@ class Device:
         await change_scope(True,files=False)
         await page.evaluate("queryScope()")
         await expect(details).to_contain_text("文件范围 · 未授权")
+        await expect(details).to_contain_text("审批和回答问题")
+        # Without file revisions, an idle ACP list cannot announce a change
+        # to approval rights while this page is in the background.
+        await visibility(page,True)
+        try:await change_scope(False,files=False)
+        finally:await visibility(page,False)
+        await expect(details).not_to_contain_text("审批和回答问题")
+        self.list_offline=True
+        try:
+            await page.wait_for_function("()=>!refreshing")
+            await page.evaluate("refresh()")
+            await expect(details).to_contain_text("连接中断")
+            # A separate grant read may finish after the roster failed.
+            await change_scope(True,files=False)
+            await page.evaluate("queryScope()")
+            await expect(details).not_to_contain_text("可发送消息")
+            await expect(details).to_contain_text("暂未确认连接路径")
+        finally:
+            self.list_offline=False
+        await page.evaluate("refresh()")
         await expect(details).to_contain_text("审批和回答问题")
         await change_scope(False)
         await page.evaluate("queryScope()")

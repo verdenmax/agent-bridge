@@ -1256,7 +1256,7 @@ function reconcileReviewer(row){
   if(paused&&!row.actions.some(a=>["stream","reviewer","send"].includes(a)))return;
   menu.value="";
 }
-async function refresh({writerCheck=false}={}){
+async function refresh({writerCheck=false,verifyScope=false}={}){
   if(document.hidden||(!writerCheck&&refreshing?.client===agentClient)||(mobile&&!target))return;
   const today=refreshCalendar();
   const c=cycle,id=version,client=agentClient,request={client};
@@ -1265,13 +1265,16 @@ async function refresh({writerCheck=false}={}){
   try{
     const list=await rpc("list");
     if(stale())return;
-    if(mobile&&needsScope(list)){
-      await readScope();
+    let grant;
+    if(mobile&&(verifyScope||needsScope(list))){
+      grant=await readScope();
       if(stale())return;
     }
     if(mobile&&catalog?.decide===false)for(const row of list)delete row.pending_count;
     if(mobile)computers.verified(list);
+    const reconnect=!online||verifyScope;
     online=true;recovered("list");roster=list;subagents();
+    if(reconnect&&grant)phone.syncConnection(grant);
     taskReplies.observe(list);
     const next=list.find(r=>r.session===current?.session);
     if(next?.can_pin)recovered("pin:"+next.pinned);
@@ -1322,6 +1325,7 @@ async function refresh({writerCheck=false}={}){
     if(stale())return;
     if(mobile&&e.message==="DENIED"){await recheckGrant();return;}
     online=false;lastList="";renderList();sidebar?.redraw();drawer?.panel?.redraw();
+    if(mobile){scopeRequest=null;phone.syncConnection();}
     controls();banner(failure(e)+"，正在重试…","list");
   }finally{if(refreshing===request){refreshing=false;tour.ready();}}
 }
@@ -2241,7 +2245,8 @@ function restartObservations(){
   ++observationRevision;refreshing=false;observing=null;checkingWriter=null;scopeRequest=null;
   if(document.hidden||$("shell").hidden)return;
   nextActivity=0;
-  refresh();
+  // Non-Codex tasks may have no capability that reflects approval changes.
+  refresh({verifyScope:true});
   if(current?.state==="history"){
     if(!snapshot)readHistory();
   }else if(current)observeSession(current);
@@ -2604,7 +2609,8 @@ function needsScope(list){
   // Recheck grants without re-enumerating engines on every list refresh.
   if(!catalog)return computers.sealed()||catalogRequest?.generation!==cycle;
   const menu=$("reviewer");
-  return !list.length||current?.state==="history"||snapshot?.pending?.length||
+  return !online||!list.length||current?.state==="history"||snapshot?.pending?.length||
+    list.some(r=>typeof r.can_pin==="boolean"&&r.can_pin!==catalog.write)||
     menu.value&&list.some(r=>r.session===current?.session&&!r.actions.includes(menu.dataset.intent||"reviewer"))||
     catalog.decide===false&&list.some(r=>r.pending_count)||
     catalog.write===false&&list.some(r=>r.actions.some(a=>!readAction(a)))||
