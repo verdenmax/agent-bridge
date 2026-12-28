@@ -162,6 +162,24 @@ async def check_composer(page):
         refresh=()=>{};
         rpc=async(op,args)=>{calls.push({op,...args});return response;};
         catalog={...catalog,write:true};
+        // A fast acknowledgement can put Stop exactly where the user tapped Append.
+        snapshot={events:[],active_turn:"turn"};draw(snapshot);
+        const write=text=>{$("text").value=text;$("text").dispatchEvent(new Event("input"));};
+        write("append");
+        const {x,y,width,height}=$("send").getBoundingClientRect(),clientX=x+width/2,clientY=y+height/2;
+        const tapAction=()=>document.elementFromPoint(clientX,clientY).closest("button")?.dispatchEvent(
+          new MouseEvent("click",{detail:1,clientX,clientY}));
+        response={state:"submitted"};
+        tapAction();await Promise.resolve();tapAction();await Promise.resolve();
+        if(calls.length!==1||calls[0].op!=="steer"||$("stop").disabled)throw Error("append interrupted");
+        $("stop").click();await Promise.resolve();
+        if(calls[1]?.op!=="interrupt"||calls[1].turn!=="turn")throw Error("explicit stop blocked");
+        response={state:"rejected",detail:"STALE_TURN"};
+        write("revised");tapAction();await Promise.resolve();tapAction();await Promise.resolve();
+        $("text").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",repeat:true}));
+        if(calls.length!==3||calls[2].text!=="revised"||$("text").value!=="revised")
+          throw Error("repeated or lost rejected message");
+        calls.length=0;
         const event={kind:"text",role:"assistant",text:"Choose",followup:{id:"test-live",questions:[
           {question:"Choose",options:[{label:"First"},{label:"Second"},{label:"Third"}]}]}};
         snapshot={events:[event],active_turn:"turn"};draw(snapshot);controls();

@@ -243,6 +243,9 @@ function copyCodeButton(label,style,value,done="已复制"){
 }
 // A confirmation can appear underneath the finger that opened it in split view.
 const repeatWindow=500;
+function repeatTap(prior,{clientX:x,clientY:y,timeStamp:time}){
+  return prior&&time-prior.time<repeatWindow&&Math.hypot(x-prior.x,y-prior.y)<24;
+}
 function guardRepeat(node,tapped=performance.now()){
   const remaining=repeatWindow-(performance.now()-tapped);
   if(remaining>0){
@@ -1198,9 +1201,12 @@ $("model").onchange=()=>{
 function resize(){
   const box=$("text");box.style.height="auto";box.style.height=Math.min(140,box.scrollHeight)+"px";controls();
 }
-$("text").oninput=()=>{recovered("action");recovered("voice");resize();};
+$("text").oninput=()=>{lastComposerTap=null;recovered("action");recovered("voice");resize();};
 $("text").onkeydown=e=>{
-  if(!mobile&&e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();$("send").click();}
+  if(!mobile&&e.key==="Enter"&&!e.shiftKey&&!e.isComposing){
+    e.preventDefault();
+    if(!e.repeat)$("send").click();
+  }
 };
 document.onkeydown=e=>{
   if(e.key!=="/"||e.ctrlKey||e.metaKey||e.altKey||e.isComposing||$("shell").hidden||
@@ -1683,8 +1689,23 @@ async function submit(op,reply){
     }else{r.message=checkReason(e);r.check=true;}
   }finally{finish();if(r.generation===cycle)refresh();}
 }
-$("send").onclick=()=>submit(snapshot?.active_turn&&has("steer")?"steer":"send");
-$("stop").onclick=()=>submit("interrupt");
+// Stop can move under the finger that just tapped Send. A quick rejection
+// can also restore the draft before the second tap. Remember no message data.
+let lastComposerTap;
+document.addEventListener("pointerdown",event=>{
+  if(!lastComposerTap)return;
+  if(event.target.closest("#send,#stop"))lastComposerTap.held=repeatTap(lastComposerTap,event);
+  else lastComposerTap=null;
+},true);
+function composerAction(event,op){
+  if(event.detail){
+    if(lastComposerTap?.held||repeatTap(lastComposerTap,event))return;
+    lastComposerTap={x:event.clientX,y:event.clientY,time:event.timeStamp};
+  }
+  return submit(op);
+}
+$("send").onclick=e=>composerAction(e,snapshot?.active_turn&&has("steer")?"steer":"send");
+$("stop").onclick=e=>composerAction(e,"interrupt");
 $("redirect").onclick=()=>{
   if(localCommand($("text").value))return;
   const turn=snapshot.active_turn,session=current.session;
