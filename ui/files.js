@@ -659,7 +659,7 @@ function fileBrowser({session,project,back,choose}={}){
   function error(target,e,retry){
     if(!valid())return;
     target.replaceChildren(el("p",e.message==="DENIED"?"无权访问此位置，请在电脑检查文件授权。":failure(e)));
-    if(e.message!=="DENIED")target.append(button("重试","quiet",retry));
+    if(e.message!=="DENIED")target.append(button("重试","quiet",retry,{keepFocus:true}));
     else if(mobile)recheckGrant();
   }
   function start(){
@@ -755,9 +755,15 @@ function fileBrowser({session,project,back,choose}={}){
       if(entry.directory&&entry.name===visit?.name)visit.focus=open;
       return open;
     }
+    const nearEnd=()=>scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<180;
     async function load(after){
-      const request=++seq;
-      loading=true;next=null;foot.replaceChildren(el("p","正在读取目录…"));
+      const request=++seq,trigger=foot.querySelector("button"),progress="正在读取目录…";
+      const atTrigger=()=>trigger&&document.activeElement===trigger&&nearEnd();
+      loading=true;next=null;
+      // Tabbing to the button also scrolls it into view and can start the read.
+      if(trigger){
+        trigger.setAttribute("aria-disabled","true");trigger.textContent=progress;
+      }else foot.replaceChildren(el("p",progress));
       try{
         const filters=catalog.file_policy?{sort:sort.value,query:search.value.trim()}:{};
         const page=await rpc("files",{...selector,folder,after,...filters});
@@ -765,16 +771,21 @@ function fileBrowser({session,project,back,choose}={}){
         if(page.next&&page.next===after)throw Error("BAD_CURSOR");
         // Directories always sort first. Once we see a file the folder picker is done.
         const entries=choose?page.items.filter(entry=>entry.directory):page.items;
-        list.append(...entries.map(item));
+        const rows=entries.map(item),advance=atTrigger();
+        list.append(...rows);
         next=entries.length===page.items.length?page.next:null;foot.replaceChildren();
         if(next&&visit&&!visit.focus&&list.childElementCount<visit.count)return load(next);
-        if(next)foot.append(button("加载更多","quiet wide",()=>load(next)));
+        if(next)foot.append(button("加载更多","quiet wide",()=>load(next),{keepFocus:true}));
         else if(page.partial&&!page.next)foot.append(el("p","旧版电脑端仅显示前 500 项，升级电脑端后可加载更多。"));
         else if(!list.childElementCount)foot.append(el("p",search.value?"没有匹配的项目":choose?"没有可进入的子文件夹":"此目录没有可显示的文件"));
         restore(scroll,visit,visit?.focus);
         visit=null;
+        if(advance)(rows[0]||list.lastElementChild)?.focus();
       }catch(e){
-        if(live()&&request===seq)error(foot,e,()=>load(after));
+        if(!live()||request!==seq)return;
+        const retry=atTrigger();
+        error(foot,e,()=>load(after));
+        if(retry)foot.querySelector("button")?.focus();
       }finally{if(request===seq)loading=false;}
     }
     function filter(debounce){
@@ -787,7 +798,7 @@ function fileBrowser({session,project,back,choose}={}){
     sort.onchange=()=>filter(false);
     scroll.onscroll=()=>{
       if(!live())return;
-      if(next&&!loading&&scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<180)load(next);
+      if(next&&!loading&&nearEnd())load(next);
     };
     load();
   }

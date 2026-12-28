@@ -1844,9 +1844,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.get_by_text("分页",exact=True).click()
         rows=app.locator(".filePane .fileEntry")
         await expect(rows).to_have_count(500)
-        await app.locator(".fileScroll").evaluate("s=>s.scrollTop=s.scrollHeight")
+        await app.locator(".fileScroll").evaluate("""s=>{
+            s.querySelector(".fileStatus button").focus({preventScroll:true});
+            s.scrollTop=s.scrollHeight;
+        }""")
         await expect(rows).to_have_count(501)
         await expect(rows.last).to_contain_text("文件 500.md")
+        await expect(rows.last).to_be_focused()
         await app.get_by_label("搜索当前目录").fill("500.MD")
         await expect(rows).to_have_count(1)
         await expect(rows).to_contain_text("文件 500.md")
