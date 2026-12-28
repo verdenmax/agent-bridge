@@ -57,6 +57,7 @@ final class ScanPanel extends FrameLayout {
         if(dim==dark)return;
         dim=dark;
         // The title stays visible even when the secondary hint cannot fit.
+        title.setTextSize(dark?15:18);
         title.setText(dark?"检查相机开关":"扫码配对");
         title.setContentDescription(dark?"画面过暗，请检查系统相机开关或镜头遮挡":null);
         hint.setText(dark?"画面过暗，请检查镜头是否被遮挡":"将电脑上的配对二维码放入框内");

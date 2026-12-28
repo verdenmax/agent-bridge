@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.app.Instrumentation;
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.graphics.Color;
 import android.view.ViewGroup;
 import java.util.concurrent.atomic.AtomicBoolean;
 import android.content.res.Configuration;
@@ -16,6 +17,17 @@ import java.util.ArrayList;
 
 /** Disposable emulator only. Layout probes never change global display settings. */
 public final class ScanPanelProbe {
+    private static boolean lit(Bitmap frame){
+        // Use luminance across several samples, not a single hot pixel.
+        int count=0;
+        for(int y=0;y<16;y++)for(int x=0;x<16;x++){
+            int pixel=frame.getPixel(x,y);
+            int light=3*Color.red(pixel)+6*Color.green(pixel)+Color.blue(pixel);
+            if(light>24*10&&++count>=8)return true;
+        }
+        return false;
+    }
+
     // An open panel alone does not prove the camera delivered a visible frame.
     public static void expectPreview(Instrumentation owner,Activity app)throws Exception{
         AtomicBoolean visible=new AtomicBoolean();
@@ -28,10 +40,7 @@ public final class ScanPanelProbe {
                 if(panel.side<=0||!panel.preview.isAvailable())return;
                 Bitmap frame=panel.preview.getBitmap(16,16);
                 if(frame==null)return;
-                try{
-                    for(int y=0;y<16;y++)for(int x=0;x<16;x++)
-                        if((frame.getPixel(x,y)&0xffffff)>0x202020){visible.set(true);return;}
-                }finally{frame.recycle();}
+                try{visible.set(lit(frame));}finally{frame.recycle();}
             });
             if(visible.get())return;
             Thread.sleep(250);
@@ -46,7 +55,7 @@ public final class ScanPanelProbe {
             Context context=host.createConfigurationContext(config);
             float density=context.getResources().getDisplayMetrics().density;
             ScanPanel panel=new ScanPanel(context,v->{},v->{});
-            for(int[] size:new int[][]{{320,568},{568,290},{393,852}})
+            for(int[] size:new int[][]{{320,568},{568,290},{320,280},{393,852}})
             for(boolean dark:new boolean[]{false,true,false}){
                 panel.lighting(dark);
                 int w=Math.round(size[0]*density),h=Math.round(size[1]*density);
