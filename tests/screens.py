@@ -2172,6 +2172,17 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator("#choicePanel [role=radio]")).to_have_count(0)
         await app.keyboard.press("Escape")
         await change_scope(True)
+        # Another edit can invalidate the recheck itself. The paired client
+        # must accept the current grant without reissuing the original action.
+        hold_recheck.clear()
+        delay_catalog=True
+        try:
+            await app.evaluate("recheckGrant()")
+            assert hold_recheck.is_set()
+            assert await app.evaluate("catalog?.files&&catalog.decide")
+            await expect(app.locator("#shell")).to_be_visible()
+        finally:
+            delay_catalog=False
         await app.locator("#switcher").click()
         await app.locator("#projectFilter").select_option(other_project)
         await expect(app.locator(".results .log")).to_have_count(1)

@@ -2426,13 +2426,18 @@ async function queryScope(request=++scopeRead){
 // Updating a grant invalidates in-flight reads. A fresh request distinguishes
 // a changed scope from a revoked device without retrying the original action.
 async function recheckGrant(){
-  const id=cycle,client=agentClient,request=++scopeRead;
-  try{await queryScope(request);}
-  catch(e){
-    // Only a newer successful read can supersede this failed recheck.
-    if(request<appliedScope)return;
-    if(id===cycle&&client===agentClient)await leaveForPairing(e.message==="DENIED"?"当前授权已失效，请重新配对。":
-      "无法确认当前权限，请稍后从已配对的电脑重新连接。");
+  const id=cycle,client=agentClient;
+  for(let attempt=0;attempt<2;attempt++){
+    const request=++scopeRead;
+    try{await queryScope(request);return;}
+    catch(e){
+      if(request<appliedScope||id!==cycle||client!==agentClient)return;
+      // A second grant edit can invalidate even this read at the host's
+      // final revision check. Confirm only membership, never replay a write.
+      if(!attempt&&e.message==="DENIED")continue;
+      return leaveForPairing(e.message==="DENIED"?"当前授权已失效，请重新配对。":
+        "无法确认当前权限，请稍后从已配对的电脑重新连接。");
+    }
   }
 }
 // Returning within the same drawer visit restores the search, not an old
