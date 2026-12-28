@@ -2065,6 +2065,10 @@ let selected=[],fileCheck,projectFilesRemoved=false;
 // Membership marks a restricted copy even for files at the root. The relative
 // folder is only a draft label, never part of the File name or upload.
 const fromProject=new WeakMap();
+// Attachment rows can reflow from several columns to a single scrollable list.
+new ResizeObserver(()=>{
+  $("attachments").querySelector(":focus-visible")?.scrollIntoView({block:"nearest"});
+}).observe($("attachments"));
 function resetFiles(){
   projectFilesRemoved=false;
   selected=[];fileCheck=null;clearPicker();$("attachments").replaceChildren();$("attachments").hidden=true;
@@ -2076,11 +2080,12 @@ function renderFiles(){
   tray.replaceChildren();
   $("attach").dataset.count=selected.length;
   const folderFor=messageFiles.folderHints(selected.filter(f=>fromProject.has(f)).map(f=>fromProject.get(f)+f.name));
+  const similar=messageFiles.similarNames(selected);
   for(const file of selected){
     const namesakes=selected.filter(other=>!fromProject.has(other)&&other.name===file.name);
     const localNumber=namesakes.length>1?namesakes.indexOf(file)+1:0;
     const folder=fromProject.has(file)?folderFor(fromProject.get(file)+file.name):null;
-    const chip=messageFiles.card({local:file,name:file.name,size:file.size,mime:file.type,localNumber},true,false,folder);
+    const chip=messageFiles.card({local:file,name:file.name,size:file.size,mime:file.type,localNumber},true,false,folder,similar.has(file.name));
     const remove=el("button",null,"quiet");
     remove.onclick=event=>{
       if(busy.has(current.session))return;
@@ -2728,11 +2733,26 @@ const resetLayout=mobile?null:layout();
 // WKWebView uses a nonpersistent store. Its host seeds this bit before first paint.
 const fileDisplay=(()=>{
   const body=$("dialogBody");
-  // A rotation can leave keyboard focus outside the settings scrollport.
+  function revealRetry(panel){
+    panel.querySelector("small").scrollIntoView({block:"nearest",inline:"nearest"});
+    panel.retry={width:body.clientWidth,height:body.clientHeight,top:body.scrollTop};
+  }
+  // Rotation can clamp scrollTop before the new layout has settled. Only
+  // relinquish the anchor for a scroll within an unchanged viewport.
+  body.addEventListener("scroll",()=>{
+    if(!temporary)return;
+    const panel=body.querySelector(".fileDisplayOptions"),at=panel?.retry;
+    if(at&&at.width===body.clientWidth&&at.height===body.clientHeight&&at.top!==body.scrollTop)
+      panel.retry=null;
+  });
+  // Keep the current control or retry hint in view across rotation.
+  // A new panel or a user who scrolled away has no such anchor.
   new ResizeObserver(()=>{
-    const control=document.activeElement;
-    if(body.contains(control)&&control.matches("button:focus-visible")&&body.querySelector(".fileDisplayOptions"))
-      control.scrollIntoView({block:"nearest",inline:"nearest"});
+    const panel=body.querySelector(".fileDisplayOptions"),control=document.activeElement;
+    if(!panel)return;
+    const focused=body.contains(control)&&control.matches("button:focus-visible");
+    if(temporary&&panel.retry&&(!focused||panel.contains(control)))revealRetry(panel);
+    if(focused)control.scrollIntoView({block:"nearest",inline:"nearest"});
   }).observe(body);
   const key=mobile?"phone.fileDisplay":"console.fileDisplay";
   let compact=ios?window.bridgeCompactFiles===true:stored(),temporary=false,revision=0;
@@ -2744,10 +2764,10 @@ const fileDisplay=(()=>{
     for(const b of panel.querySelectorAll("button"))
       b.setAttribute("aria-pressed",String(compact===(b.dataset.fileMode==="compact")));
     const detail=compact?"显示文件类型和名称，点击可预览。":"图片、表格和代码片段直接显示在消息里。";
-    const hint=temporary?"无法保存偏好，仅在当前页面生效。":"默认使用大图预览，仅在本机生效。";
+    const hint=temporary?"无法保存偏好，仅本页生效。再点当前选项可重试。":"默认使用大图预览，仅在本机生效。";
     const help=panel.querySelector("small");
     syncPlainText(help,detail+"\n"+hint);
-    if(temporary&&panel.isConnected)help.scrollIntoView({block:"nearest",inline:"nearest"});
+    if(temporary&&panel.isConnected)revealRetry(panel);
   }
   function apply(value){
     const changed=value!==compact;

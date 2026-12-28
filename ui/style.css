@@ -195,7 +195,7 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
 
 #attach{width:34px;height:34px;flex-shrink:0;padding:6px;border-radius:50%;color:#242424;background:#f1f1f1}
 #attachments{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,var(--chip-width,156px)),1fr));gap:7px;max-height:24dvh;overflow:auto;margin-bottom:10px}
-#attachments:has(.fileFolder){--chip-width:230px}
+#attachments:has(.fileFolder,.similarName){--chip-width:230px}
 .filePreview{max-width:100%;max-height:48dvh;display:block;margin:0 auto}
 .copyAnswer{padding:6px 3px;color:#747474;font-size:12px}
 .copyAnswer svg{width:16px;height:16px}
@@ -1153,6 +1153,7 @@ body:not(.mobile) #modal:has(.messageEdit,.sharePreview){width:min(620px,96vw)}
 .fileOpen:disabled+.projectSave,.bubble .fileLink:disabled svg{display:none}
 .bubble .fileLink:disabled{background:none;opacity:1;color:inherit;cursor:text;text-decoration:none;font-size:inherit;padding:0;user-select:text}
 .fileCard.chip{width:100%;max-width:230px}
+.fileCard.chip:has(.similarName){max-width:none}
 /* A receipt or timestamp can be wider than a short outgoing message. */
 .me .bubble{width:fit-content;max-width:100%;margin-left:auto}
 .fileCard.chip .fileOpen{gap:6px;padding:4px}
@@ -1178,6 +1179,7 @@ body:not(.mobile) #modal:has(.messageEdit,.sharePreview){width:min(620px,96vw)}
 .fileCard .fileLabel b.similarName{white-space:pre-wrap;overflow-wrap:anywhere}
 .fileCard.chip .fileLabel:has(.fileFolder){display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:6px}
 .fileCard.chip .fileLabel b{grid-column:1/-1}
+.fileCard.chip .fileLabel .shortFolder{white-space:pre-wrap;overflow-wrap:anywhere;height:auto}
 .fileCard .fileOpen .fileMark{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:10px;background:var(--chip);color:var(--ink);overflow:hidden}
 .fileMark svg{width:22px;height:22px}
 .fileCard .fileMark img{width:100%;height:100%;object-fit:cover}
@@ -1526,7 +1528,8 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 .replyFile .fileLabel .fileDirectory+span{flex:0 1 auto;max-width:55%}
 .replyFile .fileLabel .fileDirectory{flex:0 0 auto;max-width:75%}
 .replyFile .fileOpen:disabled .fileLabel{grid-column:2/-1}
-.replyFile.sameName .fileLabel small{display:block;height:auto;white-space:normal}
+.replyFile.sameName .fileLabel small,
+.replyFile .fileLabel small:has(>span:only-child){display:block;height:auto;white-space:normal;text-wrap:pretty}
 .replyFile.sameName .fileLabel .fileDirectory{white-space:pre-wrap;overflow-wrap:anywhere;max-width:none}
 .replyFile.sameName .fileDirectory+span{display:inline-block;max-width:100%;white-space:normal;vertical-align:top}
 .replyFile .fileWarning .fileDirectory{flex-shrink:1}

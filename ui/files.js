@@ -992,7 +992,7 @@ const messageFiles=(()=>{
       if(intent==="share"&&mobile)share?.click();
     }
   }
-  return {listedSize,card,cards,folderHints,open,bindMenu,back,close,closeProject,reset,inline,tool,checkUpload,prepareUpload,
+  return {listedSize,card,cards,folderHints,similarNames,open,bindMenu,back,close,closeProject,reset,inline,tool,checkUpload,prepareUpload,
     syncReferences,syncDisplay:displays.syncDisplay,pressedAnchor:displays.pressedAnchor,choosingPath,sync:()=>syncActions?.()};
 })();
 

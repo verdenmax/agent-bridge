@@ -3329,8 +3329,26 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#attach").click()
         async with app.expect_file_chooser() as duplicate:
             await app.get_by_text("添加图片或文件",exact=True).click()
+        # Keep the distinguishing part of similarly named attachments visible before sending.
+        reports=["门店反馈-"+region+"-最终汇总.txt" for region in ("华东","西南")]
         await (await duplicate.value).set_files([
-            {"name":"a.txt","mimeType":"text/plain","buffer":data} for data in (b"a",b"b")])
+            {"name":name,"mimeType":"text/plain","buffer":bytes([i])}
+            for i,name in enumerate(reports+["a.txt","a.txt"],65)])
+        await expect(drafts.locator(".chip b")).to_have_text(reports+["a.txt","a.txt"])
+        assert await drafts.locator(".chip b,.chip b bdi").evaluate_all(
+            "nodes=>nodes.every(n=>n.clientWidth>0&&n.scrollWidth<=n.clientWidth&&n.scrollHeight<=n.clientHeight)")
+        previous_size=app.viewport_size
+        try:
+            await app.set_viewport_size({"width":890,"height":510})
+            await app.locator("#text").press("Shift+Tab")
+            last=drafts.get_by_label("移除 a.txt（本机 2）")
+            await expect(last).to_be_focused()
+            await app.set_viewport_size({"width":360,"height":570})
+            await expect(last).to_be_in_viewport(ratio=.95)
+        finally:
+            await app.set_viewport_size(previous_size)
+        for name in reports:
+            await drafts.get_by_label("移除 "+name,exact=True).press("Enter")
         await expect(drafts.locator(".fileFolder")).to_have_text(["本机 1","本机 2"])
         await expect(drafts.get_by_label("移除 a.txt（本机 2）")).to_be_visible()
         await drafts.evaluate("""tray=>{
