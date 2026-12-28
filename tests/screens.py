@@ -2422,6 +2422,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 resetting.set()
                 await release_reset.wait()
             result=await asyncio.to_thread(phone.native,v)
+            if op=="file_chunk" and "plan_reads" in store and v["body"]["path"]=="plan.md" and result.get("ok"):
+                store["plan_reads"].append(len(base64.b64decode(result["data"]["data"])))
             if op=="file_chunk" and "zip_reads" in store and result.get("ok") and v["body"]["path"]==package.name:
                 part=result["data"]
                 store["zip_reads"].append((part["offset"],len(base64.b64decode(part["data"]))))
@@ -3436,6 +3438,22 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 await expect(file_links).to_be_in_viewport()
             finally:
                 await page.evaluate('$("laterReply").remove()')
+            if page is app:
+                # Observe payload bytes on a repeat open and a same-size edit.
+                plan=b.project/"plan.md"
+                original=plan.read_text()
+                reads=store["plan_reads"]=[]
+                try:
+                    for content in (original,original.replace("safe","edit")):
+                        if content!=original:plan.write_text(content)
+                        await file_links.click()
+                        await expect(app.locator("#fileViewer mark")).to_have_text(content.splitlines()[1])
+                        await app.locator("#fileClose").click()
+                        assert reads and sum(reads)==(0 if content==original else plan.stat().st_size),reads
+                        reads.clear()
+                finally:
+                    del store["plan_reads"]
+                    plan.write_text(original)
             # Capture the action positions just before the image's load handlers run.
             await page.locator("#fileViewer").evaluate("""viewer=>{
               viewer.addEventListener("load",()=>{

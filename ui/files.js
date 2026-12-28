@@ -50,6 +50,7 @@ const messageFiles=(()=>{
   }
   function reset(){
     close();
+    fileSnapshots.clear();
     cacheVersion++;thumbs.clear();pendingThumbs.clear();readsByPage.clear();queued.clear();
     visible?.disconnect();
   }
@@ -132,6 +133,7 @@ const messageFiles=(()=>{
       (!catalog.file_policy?.hidden&&f.path.split("/").some(p=>p.startsWith(".")));
   }
   function syncReferences(){
+    fileSnapshots.clear();
     for(const control of document.querySelectorAll(".fileLink,.fileOpen")){
       if(control.fileReference)syncReference(control);
     }
@@ -231,46 +233,27 @@ const messageFiles=(()=>{
   // One version for the entire preview, including member reads after Back.
   // A source outlives a particular view. Each read supplies its own liveness check.
   function byteSource(f){
-    let total=f.local?.size,stamp;
-    async function read(start,length,live,progress=()=>{},detectZip=false){
+    if(!f.local){
+      return fileSnapshots.source(f,(offset,length,version,live,recovery)=>{
+        if(!f.path)return attachment(f,offset,live,recovery,length);
+        if(!catalog?.files||!f.root&&!catalog.machine&&catalog.project!==f.project&&!!f.project)throw Error("DENIED");
+        const selector=f.root?{root:f.root}:f.fileSession&&catalog.file_policy?{session:f.fileSession}:{project:f.project};
+        return rpc("file_chunk",{...selector,path:f.path,offset,version,length});
+      },zipHeader);
+    }
+    const total=f.local.size;
+    async function read(start,length,live,progress,detectZip=false){
       if(!live())throw Error("CANCELLED");
       if(overLimit(total))throw Error("FILE_TOO_LARGE");
-      if(f.local){
-        if(detectZip){
-          const head=await localBytes(f.local.slice(0,4),f.name);
-          if(zipHeader(new Uint8Array(head)))return null;
-        }
-        if(length===undefined)return localCopy(f.local,f.name,fileLimit);
-        if(start+length>total)throw Error("FILE_CHANGED");
-        return f.local.slice(start,start+length);
+      if(detectZip){
+        const head=await localBytes(f.local.slice(0,4),f.name);
+        if(zipHeader(new Uint8Array(head)))return null;
       }
-      const parts=[],recovery={};
-      let offset=start,end=length===undefined?total:start+length;
-      do{
-        if(!live())throw Error("CANCELLED");
-        if(f.path&&(!catalog?.files||!f.root&&!catalog.machine&&catalog.project!==f.project&&!!f.project))throw Error("DENIED");
-        const selector=f.root?{root:f.root}:f.fileSession&&catalog?.file_policy?{session:f.fileSession}:{project:f.project};
-        // For an unlabelled file, stop on ZIP magic before fetching the body.
-        if(f.path&&length!==undefined&&!catalog.file_policy?.ranges)
-          throw Error("请更新电脑端后再按需浏览 ZIP。");
-        const probe=detectZip&&!offset&&catalog?.file_policy?.ranges;
-        const count=probe?4:length===undefined?undefined:end-offset;
-        const p=f.path?await rpc("file_chunk",{...selector,path:f.path,offset,version:stamp,length:count}):
-          await attachment(f,offset,live,recovery,count);
-        if(!live())throw Error("CANCELLED");
-        const bytes=Uint8Array.from(atob(p.data),c=>c.charCodeAt(0));
-        stamp??=p.version;total??=p.size;end??=total;
-        if(!stamp||p.version!==stamp||p.offset!==offset||p.size!==total||!Number.isSafeInteger(total)||
-          total<0||total>fileLimit||end>total||offset+bytes.length>end||(!bytes.length&&offset<end)||
-          (f.id&&(stamp!==f.id||total!==f.size)))throw Error("FILE_CHANGED");
-        if(detectZip&&!offset&&zipHeader(bytes))return null;
-        parts.push(bytes);offset+=bytes.length;
-        progress(offset-start,end-start);
-        if(p.next!==(offset<total?offset:null))throw Error("BAD_FRAME");
-      }while(offset<end);
-      return new Blob(parts);
+      if(length===undefined)return localCopy(f.local,f.name,fileLimit);
+      if(start+length>total)throw Error("FILE_CHANGED");
+      return f.local.slice(start,start+length);
     }
-    return {read,get size(){return total;}};
+    return {read,size:total};
   }
   // Four concurrent reads. Keep later cards eligible while they are visible.
   const jobs=new WeakMap(),queued=new Set();

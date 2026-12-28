@@ -565,6 +565,10 @@ impl Blobs {
     fn read(&mut self, key: (String, String), offset: usize, limit: usize) -> Result<Arc<Vec<u8>>> {
         let bytes = self.get(&key.1).context("FILE_EXPIRED")?;
         ensure!(offset < bytes.len(), "BAD_CURSOR");
+        // Checking a cached attachment is not a competing download.
+        if limit == 0 {
+            return Ok(bytes);
+        }
         self.transfers.retain(|(k, _)| k != &key);
         if offset + limit < bytes.len() {
             self.transfers.push_back((key, Instant::now()));
@@ -619,6 +623,8 @@ fn polling_full_pages_cannot_interrupt_a_partial_read() {
     let data = Arc::new(vec![5; CHUNK + 1]);
     pool.insert("older".into(), data.clone());
     pool.read(key("phone"), 0, CHUNK).unwrap();
+    pool.read(key("web"), 0, 0).unwrap();
+    assert_eq!(pool.transfers.len(), 1);
     pool.read(key("web"), 0, CHUNK).unwrap();
     pool.read(key("web"), CHUNK, CHUNK).unwrap();
     let fill = |pool: &mut Blobs, page| {

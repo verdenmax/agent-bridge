@@ -475,6 +475,10 @@ impl Console {
                 "text/javascript; charset=utf-8",
                 Bytes::from_static(include_bytes!("../ui/markdown-parser.js")),
             ),
+            (&Method::GET, "/file-source.js") => (
+                "text/javascript; charset=utf-8",
+                Bytes::from_static(include_bytes!("../ui/file-source.js")),
+            ),
             (&Method::GET, "/files.js") => (
                 "text/javascript; charset=utf-8",
                 Bytes::from_static(include_bytes!("../ui/files.js")),
