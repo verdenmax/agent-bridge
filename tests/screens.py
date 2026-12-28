@@ -1369,6 +1369,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 store.clear()
                 return {"ok":True}
             op=v.get("body",{}).get("op")
+            if op=="catalog" and not v["body"].get("scope_only") and store.pop("fail_discovery",False):
+                return {"ok":False,"error":"OFFLINE"}
             if op=="catalog" and (gate:=store.get("grant_gate")):
                 started,release=gate
                 started.set()
@@ -2377,6 +2379,22 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#projectFilter").select_option(other_project)
         await expect(app.locator(".results .log")).to_have_count(1)
         await expect(app.locator(".liveTasks .entry")).to_have_count(0)
+        # A retry still belongs to the project picked in this drawer, even
+        # though the drawer has already been replaced by the task editor.
+        await app.evaluate("delete catalog.harnesses")
+        store["fail_discovery"]=True
+        await app.locator(".drawerTools button").click()
+        await app.locator("#prompt").fill("保留项目和内容")
+        await app.get_by_role("button",name="重新读取任务选项").click()
+        await expect(app.locator("#taskProject")).to_have_value(other_project)
+        await expect(app.locator("#taskProject option:checked")).to_have_text("second/"+b.project.name)
+        await expect(app.locator("#selectedProject")).to_have_text(other_project)
+        await expect(app.locator("#prompt")).to_have_value("保留项目和内容")
+        await app.locator("#taskProject").select_option("")
+        await expect(app.locator("#selectedProject")).to_be_hidden()
+        await touch_targets(app,"#projectPath")
+        await app.locator("#dialogBack").click()
+        await expect(app.locator("#projectFilter")).to_have_value(other_project)
         await app.locator(".results .log").click()
         await expect(app.locator("#messages")).to_contain_text("Start 1")
         assert not await app.get_by_text("新建分支",exact=True).count()

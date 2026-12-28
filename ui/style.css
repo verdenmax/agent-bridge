@@ -83,7 +83,7 @@ body:not(.mobile) #modal.taskEditor{width:min(680px,94vw);padding:26px 30px 28px
 summary{cursor:pointer;color:var(--accent);overflow-wrap:anywhere}
 .taskOptions select{max-width:65%;background:white;border:1px solid var(--line)}
 .filters{display:grid;gap:9px;margin-bottom:10px}
-.filters>*,.decision textarea,.rename{width:100%;border:1px solid var(--line);background:#fff;border-radius:10px;padding:10px;min-width:0;outline-color:var(--accent);margin:5px 0}
+.filters>*,.decision textarea,.rename,:where(#projectPath){width:100%;border:1px solid var(--line);background:#fff;border-radius:10px;padding:10px;min-width:0;outline-color:var(--accent);margin:5px 0}
 #modal:has(.results),#modal:has(.source){width:min(690px,94vw)}
 .results{overflow:auto;max-height:51vh}
 .results .log,.entry.log{width:100%;max-width:100%;white-space:normal;justify-content:flex-start;flex:none;text-align:left}
@@ -433,8 +433,7 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
 #settings{flex:1;margin:4px 0;min-width:0}
 .settingsItem{width:100%;justify-content:flex-start;gap:12px;padding:12px}
 #settings:hover,.settingsItem:hover{background:var(--bg)}
-#taskProject,#pairScope,#projectPath{min-width:0;max-width:74%;text-overflow:ellipsis}
-#projectPath{max-width:100%;width:100%}
+#taskProject,#pairScope{min-width:0;max-width:74%;text-overflow:ellipsis}
 .fixedProject{overflow-wrap:anywhere}
 #count{padding:15px 5px 6px;font-weight:500;font-size:12px;color:var(--muted)}
 #roster .entry{padding:10px 8px;gap:9px}
@@ -742,8 +741,9 @@ body:not(.mobile) #agents[open]{
 .mobile .deviceEdit svg{stroke-width:3}
 .mobile #modal .danger{color:#b3261e}
 .mobile #modal :is(input.rename,#projectPath,textarea){font-size:16px}
-.mobile #modal .rename{min-height:50px;padding:12px;background:var(--bg);border-color:var(--line)}
+.mobile #modal :is(.rename,#projectPath){min-height:50px;padding:12px;background:var(--bg);border-color:var(--line)}
 .mobile #choicePanel .choiceRow:disabled{opacity:.76}
+.mobile #modal :is(.installHint,.defaultWarning) button{min-height:48px}
 .mobile #modal .row select,.mobile #modal .taskPicker{min-height:48px;font-size:16px}
 .mobile #modal #taskProject{max-width:calc(100% - 2em - 12px)}
 .mobile #modal .taskPicker{height:auto;flex-wrap:wrap;gap:0 5px}

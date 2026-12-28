@@ -2272,18 +2272,29 @@ function knownProjects(data,preferred){
   return [...new Set([preferred,...(data?.projects||[]),...roster.map(r=>r.project),data?.project].filter(Boolean))];
 }
 function projectField(data,preferred){
-  const paths=knownProjects(data,data.machine&&preferred||data.project);
+  if(!data.machine)return {nodes:[el("p",data.project,"fixedProject")],value:()=>data.project};
+  const paths=knownProjects(data,preferred||data.project),labels=projectLabels(paths);
   const control=el("select");control.id="taskProject";
-  paths.forEach(path=>control.add(new Option(path,path)));
+  // Native selects clip long common prefixes. Use the rail's distinguishing
+  // names and leave the exact destination visible outside the select.
+  const path=el("p",null,"fixedProject");path.id="selectedProject";
+  control.setAttribute("aria-describedby",path.id);
+  paths.forEach(value=>control.add(new Option(labels.get(value),value)));
   const other=el("input");other.placeholder="输入电脑上的绝对路径";other.id="projectPath";other.setAttribute("aria-label","电脑上的项目绝对路径");other.hidden=true;
-  if(data.machine)control.add(new Option("其他目录…",""));
-  control.onchange=()=>{other.hidden=!!control.value;if(!other.hidden)other.focus();};
-  const fixed=!data.machine;
-  const node=fixed?el("p",paths[0],"fixedProject"):field("项目",control);
-  return {nodes:[node,other],value:()=>control.value||other.value};
+  control.add(new Option("其他目录…",""));
+  control.onchange=()=>{
+    path.textContent=control.value;
+    path.hidden=!control.value||control.value===labels.get(control.value);
+    other.hidden=!!control.value;
+    if(!other.hidden)other.focus();
+  };
+  control.onchange();
+  return {nodes:[field("项目",control),path,other],value:()=>control.value||other.value};
 }
-async function taskDialog(settings=false,initialText="",origin=null,recovery=null){
-  const projectHint=recovery?.creation.project||(drawer?.panel?.project()??railFilter.project)||current?.project;
+// Resolve the destination once. A retry may outlive both the drawer and the
+// previously selected task. The fresh catalog still decides the allowed scope.
+async function taskDialog(settings=false,initialText="",origin=null,recovery=null,
+  projectHint=recovery?.creation.project||(drawer?.panel?.project()??railFilter.project)||current?.project||null){
   const top=el("p"),projectSlot=el("div"),settingsSlot=el("div"),prompt=el("textarea");
   const form=el("fieldset",null,"dialogFields");
   prompt.value=initialText;
@@ -2313,7 +2324,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     if(!open())return;
     if(!data.workspace||!data.write)throw Error("DENIED");
     let options=data.harnesses,installed=data.installations;
-    const defaults=recovery?.creation.spec||data.defaults,project=projectField(data,projectHint);
+    const defaults=recovery?.creation.spec||data.defaults,project=settings?null:projectField(data,projectHint);
     const h=el("select"),m=el("select"),e=el("select"),section=el("details",null,"taskOptions"),title=el("summary");
     h.id="harness";m.id="taskModel";e.id="taskEffort";section.open=settings;
     for(const key of Object.keys(names))if(options[key])h.add(new Option(names[key],key));
@@ -2455,7 +2466,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       finally{form.disabled=go.hidden;go.textContent=pending.textContent;}
     });
     go.id="startTask";
-    projectSlot.replaceChildren(...project.nodes);
+    if(project)projectSlot.replaceChildren(...project.nodes);
     settingsSlot.replaceChildren(section,missing,installHint,go);
     form.after(report);
     setModels();
@@ -2464,7 +2475,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       $("dialogError").textContent=failure(err);
       pending.replaceWith(button("重新读取任务选项","border wide",()=>{
         const draft=prompt.value;
-        taskDialog(settings,draft,origin,recovery);
+        taskDialog(settings,draft,origin,recovery,projectHint);
       }));
     }
   }
