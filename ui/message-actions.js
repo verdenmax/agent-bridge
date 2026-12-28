@@ -43,6 +43,13 @@ const messageActions=(()=>{
       event.preventDefault();
       invoke(point(event));
     };
+    // Some WebViews do not translate a keyboard menu request to contextmenu.
+    bubble.addEventListener("keydown",event=>{
+      if(event.target!==bubble||event.altKey||event.ctrlKey||event.metaKey||event.isComposing)return;
+      if(event.key!=="ContextMenu"&&!(event.shiftKey&&event.key==="F10"))return;
+      event.preventDefault();
+      if(!event.repeat)invoke();
+    });
     bubble.onpointerdown=event=>{
       // A nested file link owns its own hold. Let it finish when this
       // same event bubbles to the surrounding message.

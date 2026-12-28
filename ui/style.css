@@ -1175,6 +1175,8 @@ body:not(.mobile) #modal:has(.messageEdit,.sharePreview){width:min(620px,96vw)}
 .fileCard .fileLabel b.splitName{display:flex;align-items:baseline;min-width:0}
 .splitName bdi{white-space:pre;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .splitName bdi:last-child{flex:none;max-width:65%}
+.splitName bdi.fileDifference{flex:none;max-width:44%}
+.splitName .fileDifference+bdi{max-width:36%}
 .fileCard.chip .fileLabel:has(.fileFolder){display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:6px}
 .fileCard.chip .fileLabel b{grid-column:1/-1}
 .fileCard .fileOpen .fileMark{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:10px;background:var(--chip);color:var(--ink);overflow:hidden}

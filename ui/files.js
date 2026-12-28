@@ -360,26 +360,64 @@ const messageFiles=(()=>{
     const folder=localNumber?"本机 "+localNumber:path||"项目根目录";
     return {folder,title:path?path+file.name:file.name+"（"+folder+"）"};
   }
+  // Neighbours in sorted order share the longest prefixes. Keep the first
+  // differing characters on screen even when both ends look the same.
+  function splitPoints(values){
+    const points=new Map();
+    let prior="",previous=[];
+    for(const value of [...new Set(values)].sort()){
+      const chars=Array.from(value);
+      let i=0;
+      while(i<chars.length&&chars[i]===previous[i])i++;
+      if(i>=5){
+        points.set(prior,Math.max(points.get(prior)||0,i));
+        points.set(value,i);
+      }
+      prior=value;previous=chars;
+    }
+    return points;
+  }
   function folderHints(paths){
-    const labels=projectLabels(paths);
+    const hints=new Map();
+    for(const [path,suffix] of projectLabels(paths)){
+      if(!suffix.includes("/"))continue;
+      hints.set(path,(suffix===path?"":"…/")+suffix.slice(0,suffix.lastIndexOf("/")+1));
+    }
+    const points=splitPoints(hints.values());
     return path=>{
-      const suffix=labels.get(path);
-      if(suffix?.includes("/")&&suffix!==path)return "…/"+suffix.slice(0,suffix.lastIndexOf("/")+1);
+      const label=hints.get(path),at=points.get(label);
+      return at>=9?"…"+Array.from(label).slice(at-3).join(""):label;
     };
   }
-  function fileName(f){
+  function fileName(f,split){
     const title=el("b"),ext=type(f),name=f.name;
     const stem=Array.from(ext==="文件"?name:name.slice(0,-ext.length-1));
     // The end often carries a revision or a region. Keep it together with
     // the extension instead of truncating all similar names to one prefix.
     if(stem.length>10){
-      const start=stem.slice(0,-4).join("");
+      const start=stem.slice(0,Math.min(split??Infinity,stem.length-4)).join("");
       title.className="splitName";
-      title.append(el("bdi",start),el("bdi",name.slice(start.length)));
+      const tail=name.slice(start.length);
+      title.append(el("bdi",start));
+      if(split&&ext!=="文件"&&split<stem.length-4){
+        title.append(el("bdi",tail.slice(0,-ext.length-1),"fileDifference"),
+          el("bdi",tail.slice(-ext.length-1)));
+      }else title.append(el("bdi",tail));
     }else title.textContent=name;
     return title;
   }
-  function card(f,draft=false,preview=false,shortFolder){
+  // A cached download can finish before the second click. Scope the
+  // guard to this one control and keep keyboard activation independent.
+  function guardDownload(control){
+    if(mobile)return;
+    let last;
+    control.addEventListener("click",event=>{
+      if(!event.detail){last=null;return;}
+      if(repeatTap(last,event)){event.stopImmediatePropagation();return;}
+      last={x:event.clientX,y:event.clientY,time:event.timeStamp};
+    },true);
+  }
+  function card(f,draft=false,preview=false,shortFolder,split){
     const box=el("span",null,draft?"fileCard chip":"fileCard"),mark=el("span",null,"fileMark");
     if(!preview){mark.append(icon("document"));thumbnail(mark,f);}
     const b=button("","fileOpen",()=>{if(!$("choicePanel").open)open(f);}),label=el("span",null,"fileLabel");
@@ -388,7 +426,7 @@ const messageFiles=(()=>{
     const folder=copy?.folder||f.path?.slice(0,-f.name.length);
     const target=copy?.title||(folder||"")+f.name;
     const metadata=preview?[]:info(f);
-    label.append(fileName(f));
+    label.append(fileName(f,split));
     if(folder&&!preview){
       const origin=el("small",null,"fileFolder"),path=el("bdi",shortFolder||folder);
       if(shortFolder)origin.classList.add("shortFolder");
@@ -404,6 +442,7 @@ const messageFiles=(()=>{
     if(f.path)syncReference(b,f);
     if(!draft){
       const save=button("","fileSave",()=>open(f,"save"));
+      guardDownload(save);
       save.title=filePreview.saveLabel()+" "+target;save.setAttribute("aria-label",save.title);
       if(f.path)save.classList.add("projectSave");
       save.append(icon("download"));box.append(save);
@@ -435,14 +474,15 @@ const messageFiles=(()=>{
     // Keep the distinguishing segment visible when basenames collide.
     // Full paths remain on the open and save targets.
     const folderFor=preview&&files.length>1?folderHints(files.filter(f=>f.path).map(f=>f.path)):null;
+    const splits=files.length>1?splitPoints(files.map(f=>f.name).filter(Boolean)):null;
     // Streaming Markdown is reparsed, but stable cards keep their preview,
     // menu target and pending reads. A changed destination owns a new card.
     let i=0;
     for(const f of files){
-      const folder=folderFor?.(f.path);
-      const key=json([f,folder]),old=list.children[i++];
+      const folder=folderFor?.(f.path),split=splits?.get(f.name);
+      const key=json([f,folder,split]),old=list.children[i++];
       if(old?.cardKey===key&&!f.local)continue;
-      const node=typeof f==="string"?el("small",f):card(f,false,preview,folder);
+      const node=typeof f==="string"?el("small",f):card(f,false,preview,folder,split);
       node.cardKey=key;
       if(old)old.replaceWith(node);else list.append(node);
     }
@@ -933,16 +973,7 @@ const messageFiles=(()=>{
       }
       const downloadButton=exportButton("save",filePreview.saveLabel(),async progress=>
         save(await original(progress),f.name,live,progress));
-      if(!mobile){
-        // Browser downloads return before the second click of a double click.
-        // Keep this guard local to the file and leave keyboard activation alone.
-        let last;
-        downloadButton.addEventListener("click",event=>{
-          if(!event.detail){last=null;return;}
-          if(repeatTap(last,event)){event.stopImmediatePropagation();return;}
-          last={x:event.clientX,y:event.clientY,time:event.timeStamp};
-        },true);
-      }
+      guardDownload(downloadButton);
       let share;
       if(f.path){
         const image=view.querySelector(".fileCanvas img");

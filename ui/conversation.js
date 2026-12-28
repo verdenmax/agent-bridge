@@ -833,6 +833,18 @@ function rememberReading(view,state,following){
     return;
   }
 }
+function focusedFile(view){
+  const button=document.activeElement;
+  if(!view?.contains(button)||!button.matches(":focus-visible:is(.fileOpen,.fileSave,.fileLink)"))return;
+  const restore=readingAnchor([button],view);
+  if(!restore)return;
+  return ()=>{
+    restore();
+    // Showing a scrollbar may resize the reader before its scroll event.
+    const state=view===$("scroll")?pages:childReading;
+    if(state)rememberReading(view,state,atTail(view));
+  };
+}
 function reflowReader(view,state){
   if(!state||!view.clientWidth)return;
   // An approval can move the editor into the transcript before the keyboard

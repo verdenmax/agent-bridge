@@ -6,6 +6,21 @@ import zipfile
 from playwright.async_api import expect
 
 
+async def download_once(page,control,name,data):
+    """A mouse double-click should save one original, even from a warm cache."""
+    downloads=[]
+    def received(item):downloads.append(item)
+    page.on("download",received)
+    try:
+        async with page.expect_download() as pending:
+            await control.dblclick(delay=90)
+        item=await pending.value
+        assert item.suggested_filename==name and (await item.path()).read_bytes()==data
+        assert len(downloads)==1
+    finally:
+        page.remove_listener("download",received)
+
+
 async def reply_cards(page,client,capture):
     """Exercise the settings a user sees against the same live reply."""
     cards=page.locator("#messages .replyFile")
@@ -269,15 +284,7 @@ async def preview_contract(pc,app,device,capture):
             await expect(popup.get_by_role("button",name="保存到设备",exact=True)).to_be_enabled()
             assert device.exports.pop("摘要.html")==html.encode()
         else:
-            downloads=[]
-            def downloaded(item):downloads.append(item)
-            page.on("download",downloaded)
-            async with page.expect_download() as pending:
-                await popup.get_by_role("button",name="下载",exact=True).dblclick()
-            download=await pending.value
-            assert download.suggested_filename=="摘要.html" and (await download.path()).read_bytes()==html.encode()
-            page.remove_listener("download",downloaded)
-            assert len(downloads)==1
+            await download_once(page,popup.get_by_role("button",name="下载",exact=True),"摘要.html",html.encode())
         # Consecutive native dialog cancellations must go up just one level each.
         await page.keyboard.press("Escape")
         await expect(popup.get_by_label("上一级目录")).to_be_visible()

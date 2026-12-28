@@ -15,7 +15,7 @@ from playwright.async_api import async_playwright, expect
 import zxingcpp
 from clients import Phone, main
 from phone_ui import Device, agent_contract, touch_targets
-from file_preview import preview_contract,reply_cards
+from file_preview import download_once,preview_contract,reply_cards
 
 
 async def hold_key(page,key):
@@ -3442,6 +3442,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(page.locator("#fileViewer")).to_be_hidden()
             await page.keyboard.press("Escape")
             await expect(file_links).to_be_focused()
+            if page is pc:
+                await page.keyboard.press("Shift+F10")
+                await expect(page.locator("#choicePanel")).to_contain_text("复制路径")
+                await page.keyboard.press("Escape")
+                await expect(file_links).to_be_focused()
             await page.keyboard.press("Enter")
             await expect(file_links).to_be_enabled()
             await expect(page.locator("#fileViewer mark")).to_have_text("UI preview safe <script>demo</script>")
@@ -3545,10 +3550,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.get_by_text("分享文本",exact=True).click()
         await expect(app.locator("#modal")).to_be_hidden()
         assert device_ui.steps[-1]==dict(action="shareMessage",format="text",text="预览附件")
-        async with pc.expect_download() as ticket:
-            await pc.get_by_label("下载 笔记.txt").click()
-        downloaded=await ticket.value
-        assert downloaded.suggested_filename=="笔记.txt" and (await downloaded.path()).read_bytes()==b"only-in-preview"
+        await download_once(pc,pc.get_by_label("下载 笔记.txt"),"笔记.txt",b"only-in-preview")
         await app.emulate_media(color_scheme="dark")
         # The OS share sheet is a mock. Scroll the photo into view first:
         # its clipped edge can coincide with the preceding Share tap.

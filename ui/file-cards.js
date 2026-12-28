@@ -41,6 +41,7 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
   let press;
   function release(){
     const changes=press?.changes;
+    clearTimeout(press?.timer);
     press=null;
     if(changes?.length)batch(()=>{for(const apply of changes)apply();});
   }
@@ -48,20 +49,20 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
     if(!e.isPrimary)return;
     const view=e.target.closest?.("#scroll,#agentMessages");
     if(view!==press?.view)release();
+    clearTimeout(press?.timer);
     if(view)press={view,id:e.pointerId,changes:press?.changes||[]};
   },true);
   document.addEventListener("pointerup",e=>{
-    const held=press;
-    if(held&&held.id===e.pointerId)requestAnimationFrame(()=>{if(press===held)release();});
+    // A busy WebView may paint between pointerup and the native click.
+    // A drag or text selection may not produce a click at all.
+    if(press&&press.id===e.pointerId)press.timer=setTimeout(release,350);
+  },true);
+  window.addEventListener("click",e=>{
+    if(press?.timer&&e.isTrusted&&e.detail)release();
   },true);
   document.addEventListener("pointercancel",e=>{if(press?.id===e.pointerId)release();},true);
   window.addEventListener("blur",release);
   document.addEventListener("visibilitychange",()=>{if(document.hidden)release();});
-  function focusedFile(view){
-    const button=document.activeElement;
-    if(view?.contains(button)&&button.matches(":focus-visible:is(.fileOpen,.fileSave,.fileLink)"))
-      return readingAnchor([button],view);
-  }
   // Do not move a reader who is inspecting earlier messages. If they were
   // following the reply, let its bottom edge follow the new card height.
   function update(box,live,change){
@@ -216,6 +217,7 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
     });
   }
   function reset(){
+    clearTimeout(press?.timer);
     press=null;
     for(const task of pending)task.abort();
     pending.clear();
