@@ -849,15 +849,19 @@ class Device:
               buttons[i].contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)) &&
               boxes.every((o,j)=>i===j || r.right<=o.left || o.right<=r.left || r.bottom<=o.top || o.bottom<=r.top));
         }""")
-        # On a narrow phone starting dictation can move Stop to the old mic position.
+        # A second tap can land on Mic after sending, or on Stop after starting dictation.
         assert await page.evaluate("""()=>{
-          const mic=$("mic"),stop=$("stop"),before=stop.onclick;
+          const mic=$("mic"),stop=$("stop"),send=$("send");
           const {x,y,height}=mic.getBoundingClientRect();
-          const tap=button=>button.dispatchEvent(new MouseEvent("click",{detail:1,clientX:x+8,clientY:y+height/2}));
-          let interrupted=false;
-          stop.onclick=()=>{interrupted=true;};
-          try{tap(mic);tap(stop);return !interrupted;}
-          finally{stop.onclick=before;}
+          const tap=(button,dx=0)=>button.dispatchEvent(new MouseEvent("click",{
+            detail:1,cancelable:true,clientX:x+8+dx,clientY:y+height/2}));
+          const before=[send.onclick,stop.onclick],hits=[];
+          send.onclick=()=>hits.push("send");stop.onclick=()=>hits.push("stop");
+          try{
+            tap(send,54);
+            if(tap(mic,54)||phone.recording())return false;
+            tap(mic);tap(stop);return hits.join()==="send";
+          }finally{[send.onclick,stop.onclick]=before;}
         }""")
         await expect(page.locator("#hearing")).to_have_text("请核对")
         viewport=page.viewport_size

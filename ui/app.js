@@ -355,7 +355,7 @@ document.addEventListener("click",event=>{
   // Acknowledging Send may immediately reveal Stop or restore a rejected draft.
   // The guide already restricts clicks to its highlighted control, which
   // may intentionally overlap the next step in a small window.
-  const composer=control?.matches("#send,#stop,#finishVoice"),guided=tour.active();
+  const composer=control?.matches("#send,#stop,#finishVoice,#mic")?control.id:null,guided=tour.active();
   const last=guided?null:lastSurfaceTap;
   // Consecutive navigation inside the same dialog is intentional, including
   // the fixed back button on short screens and revisiting archive folders.
@@ -366,13 +366,15 @@ document.addEventListener("click",event=>{
   // "Add computer" can occupy the same spot as the read-only way back.
   // Reopening the list cannot select a device or begin pairing.
   const reopen=last?.adding&&control?.id==="savedDevices";
-  if(last&&!reopen&&(last.guided||last.layer!==layer||layer&&last.page!==sheetPage&&!navigate||composer&&last.composer)&&
+  // Starting another dictation is intentional. Only guard Mic when a turn
+  // action vanishes and leaves the microphone under the finger.
+  const repeatCommand=composer==="mic"?["send","stop"].includes(last?.composer):composer&&last?.composer;
+  if(last&&!reopen&&(last.guided||last.layer!==layer||layer&&last.page!==sheetPage&&!navigate||repeatCommand)&&
      (last.held||repeatTap(last,event))){
     event.preventDefault();event.stopImmediatePropagation();return;
   }
-  // Starting dictation can move Stop under the finger on narrow phones.
   lastSurfaceTap={layer,page:sheetPage,guided,adding:control?.classList.contains("addComputer"),
-    composer:composer||control?.id==="mic",back,
+    composer,back,
     x:event.clientX,y:event.clientY,time:event.timeStamp};
 },true);
 let modalBack,editorAllowed,draftDialog=false,dialogSession=null,drawerVisit;
