@@ -3111,6 +3111,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await idle_row.click()
         await expect(pc.locator("#messages")).to_contain_text(history_line(0))
         assert await pc.evaluate("current.session")==origin["session"]
+        await expect(pc.locator("#text")).to_have_value("最初的草稿")
         await expect(idle_dot).to_have_count(0)
         # Reading clears the dot. Reselecting the highlighted idle binding
         # while editing must not load an older timeline or discard the draft.
@@ -3118,11 +3119,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await idle_row.click()
         await expect(pc.locator("#text")).to_have_value("先核对新回复")
         await expect(pc.locator("#messages")).to_contain_text(history_line(0))
-        await pc.locator("#text").fill("")
         await expect(pc.locator("#filter")).to_have_value("分析输入记录")
         # Editing in the newer history reader replaces the original draft.
         # The same row opens the idle binding after the reply has been read.
-        await expect(pc.locator("#text")).to_have_value("最初的草稿")
         await pc.locator("#text").fill("等本轮结束后再发")
         await pc.locator("#filter").fill("")
         await pc.get_by_text("检查项目 1 的测试结果",exact=True).click()
