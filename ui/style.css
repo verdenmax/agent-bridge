@@ -455,7 +455,7 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
   .grantRow>div{width:100%}
   .grantRow button{flex:1}
 }
-.fixedProject{overflow-wrap:anywhere}
+.fixedProject{white-space:break-spaces;overflow-wrap:anywhere}
 #count{padding:15px 5px 6px;font-weight:500;font-size:12px;color:var(--muted)}
 #roster .entry{padding:10px 8px;gap:9px}
 .entry div{flex:1}
@@ -630,7 +630,7 @@ body:not(.mobile) #agents[open]{
 .mobile .steps>summary{display:flex;align-items:center}
 /* Give standalone actions the whole row, including its existing padding.
    Keep links in prose inline so they do not push neighbouring lines apart. */
-.mobile :is(.snippet .quiet,.decision button,.more,.queryLink),
+.mobile :is(.snippet .quiet,.decision button,.more,.queryLink,.readRetry),
 .mobile #receipt button{min-width:48px;min-height:48px}
 .mobile #receipt button{display:inline-flex}
 .mobile .snippet>div{padding:0 5px 0 13px}
