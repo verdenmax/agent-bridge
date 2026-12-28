@@ -52,6 +52,17 @@
           dismiss();
           unconfirmed.delete(pending);
         }
+        // A newer message can own the footer while a fork still needs checking.
+        const fork={session:current.session,fork:true,check:true,message:"未收到回执"};
+        unconfirmed.add(fork);
+        try{
+          trigger.click();
+          const check=[...panel.querySelectorAll(".actionRow")].find(b=>b.textContent==="核对分支");
+          if(!check||panel.textContent.includes("新建分支"))throw Error("unguarded fork");
+          check.click();
+          const text=$("dialogBody").textContent;
+          if(!text.includes("查询状态")||!text.includes("仍要新建分支"))throw Error("lost fork receipt");
+        }finally{dismiss();unconfirmed.delete(fork);}
       }
     }
     trigger.click();

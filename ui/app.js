@@ -810,8 +810,8 @@ function controls(){
     $("writerMessage").textContent=state+"请在 Codex App 或其他客户端关闭此对话后重试。";
     $("retryWriter").disabled=lock||checkingWriter===version;
     $("forkWriter").hidden=!canBranch(current);
-    $("forkWriter").disabled=!ready||lock||checkingWriter===version||!!attempts.get(current.session)?.check;
-    $("forkWriter").textContent=branching===version?"正在创建…":"分支对话";
+    $("forkWriter").disabled=!ready||branchBlocked(current);
+    $("forkWriter").textContent=branching===version?"正在创建…":pendingBranch(current)?"核对分支":"分支对话";
   }else if(!writerBusy(current,snapshot))rechecked=null;
   $("reviewer").hidden=!has("reviewer")||active;
   $("reviewer").disabled=!ready||lock||!!blockedIssue;
@@ -975,7 +975,7 @@ function showReceipt(out,r,onSettled){
     }
     if(generation!==cycle||!query.isConnected)return;
     query.disabled=false;query.textContent="查询状态";
-    if(!r.check&&r.control)onSettled?.(r);
+    if(!r.check&&(r.control||r.fork))onSettled?.(r);
     if(out!==$("receipt")&&out.isConnected&&!inCard)showReceipt(out,r,onSettled);
   }
 }
@@ -1003,6 +1003,7 @@ async function checkReceipt(r,onSettled){
   }catch(e){if(generation!==cycle)return;r.message=failure(e);}
   finally{r.checking=null;}
   if(r.request)syncReply(r);
+  if(r.fork)controls();
   if(currentFollowup(r)){
     if(r.accepted)draw(snapshot);
     controls();
@@ -2949,16 +2950,38 @@ $("retryWriter").onclick=async()=>{
     if(mobile&&err.message==="DENIED")await recheckGrant();
   }finally{if(!stale()){checkingWriter=null;controls();}}
 };
-async function branchChat(){
+function branchBlocked(row){
+  const last=attempts.get(row.session);
+  return busy.has(row.session)||checkingWriter===version||last?.check&&!last.fork;
+}
+// A later message replaces the footer receipt, not the unresolved fork.
+function pendingBranch(row){
+  return [...unconfirmed].find(r=>r.fork&&r.check&&(r.session===row.session||r.thread===threadKey(row)));
+}
+async function branchChat(confirmed){
   const row=current,id=version,generation=cycle;
-  if(!sessionReady()||!canBranch(row)||busy.has(row.session)||attempts.get(row.session)?.check)return;
+  if(!sessionReady()||!canBranch(row)||branchBlocked(row))return;
+  const prior=pendingBranch(row);
+  if(prior&&prior!==confirmed){
+    const report=el("div");
+    const again=confirmation("仍要新建分支","border danger wide",()=>{
+      if(prior.checking)return;
+      if(id!==version||!canBranch(current))throw Error("STALE_BINDING");
+      if(!sessionReady()||branchBlocked(current))throw Error(online?"BUSY":"OFFLINE");
+      dismiss();
+      if(prior.check)return branchChat(prior);
+    });
+    sessionModal("核对分支",el("p","上次操作可能已创建分支。请先查询状态，避免重复创建。"),report,again);
+    showReceipt(report,prior,()=>again.remove());
+    return;
+  }
   const session=row.session;
   busy.add(session);branching=id;controls();
   try{
     const child=await command("create",{fork:session,harness:row.engine,project:row.project,model:"",effort:""},
       r=>{
         if(generation!==cycle)return;
-        setAttempt(session,r);rememberAction(row,"新建分支",r);
+        r.fork=true;setAttempt(session,r);rememberAction(row,"新建分支",r);
       });
     if(!child||id!==version)return;
     if(!child.session||!child.actions)throw Error(child.detail||"STALE_BINDING");
@@ -2973,7 +2996,7 @@ async function branchChat(){
     if(generation===cycle){busy.delete(session);branching=null;controls();refresh();}
   }
 }
-$("forkWriter").onclick=branchChat;
+$("forkWriter").onclick=()=>branchChat();
 const desktopEnds=new Map(),desktopRefs=new Map();
 const desktopBusy=row=>(row?.state==="history"||idleTask(row))&&desktopRefs.has(row.thread_ref);
 function clearActivity(row){
@@ -3291,7 +3314,10 @@ function commandMenu(chosen,arg="",draft=""){
     first.push(["copy","复制",()=>pickers.actions(anchor,[copies],valid,"复制",back),"›"]);
     first.push(["info","会话详情",()=>commandMenu("status"),"I"]);
     const actions=[];
-    if(ready&&canBranch(row))actions.push(["fork","新建分支",branchChat]);
+    const branchLabel=()=>ready&&canBranch(current)&&!branchBlocked(current)?
+      pendingBranch(current)?"核对分支":"新建分支":"";
+    const fork=branchLabel();
+    if(fork)actions.push(["fork",fork,branchChat]);
     for(const [key,symbol] of [["compact","compact"],["review","search"]]){
       if(ready&&has(key))actions.push([symbol,commands[key][0],()=>commandMenu(key)]);
     }
@@ -3300,7 +3326,7 @@ function commandMenu(chosen,arg="",draft=""){
     if(handle)close.push(["unlink","断开 Bridge 连接",()=>confirmDisconnect(handle,valid)]);
     const caps=json(row.actions),wasOnline=online,active=!!snapshot?.active_turn;
     pickers.actions(anchor,[first,actions,close],()=>valid()&&wasOnline===online&&ready===sessionReady()&&
-      active===!!snapshot?.active_turn&&handle?.session===disconnectTarget(current)?.session&&
+      active===!!snapshot?.active_turn&&fork===branchLabel()&&handle?.session===disconnectTarget(current)?.session&&
       json(current.actions)===caps&&pinned===!!current.pinned);
     return;
   }
