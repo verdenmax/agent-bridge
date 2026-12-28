@@ -2581,7 +2581,10 @@ function historyPanel(search,filtersState,initial=filtersState){
     if(loadError)nodes.push(el("p",loadError),button("重试","more quiet",()=>load(next||0),{keepFocus:true}));
     else if(next!=null){
       const more=button("加载更多","more quiet wide",()=>load(next),{keepFocus:true});
-      more.disabled=loading;nodes.push(more);
+      // A poll may rebuild this button while the next page is in flight.
+      // Match button(..., {keepFocus:true}) so the replacement can take focus.
+      if(loading)more.setAttribute("aria-disabled","true");
+      nodes.push(more);
     }
     if(!nodes.length&&rows.length===hidden)nodes.push(el("p",loading?"正在读取历史…":q.value||project.value?"没有匹配的会话":"尚无历史会话"));
     replaceTaskRows(list,nodes);highlight();

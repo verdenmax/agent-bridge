@@ -2488,6 +2488,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         task(59,"分页任务 61a")
         task(0)
         await b.call("create","--resume","log-missing","--id","page-insert")
+        # Rebuild the list as a roster poll would, after activation and
+        # before the next page arrives. Focus must survive both renders.
+        await more.evaluate("""b=>b.addEventListener("click",()=>{
+            sidebar.redraw();renderList();
+        },{once:true})""")
         await more.press("Enter")
         expected=sorted(["分页任务 00a","分页任务 61a"]+[f"分页任务 {i:02d}" for i in range(63) if i not in (59,60)])
         await expect(links.locator("b")).to_have_text(expected)
