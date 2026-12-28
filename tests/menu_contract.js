@@ -73,6 +73,8 @@
           project.value=path;search.value=term;panel.redraw();
           if(project.value!==path||topTasks(panel).length!==expected||panel.root.querySelector(".entry"))
             throw Error("moved "+engine+" entry failed project or title filter");
+          if(expected&&panel.root.querySelector(".results").textContent.includes("没有匹配"))
+            throw Error("a live match should not show an empty search");
         }
         for(const other of [{engine:"other"},{thread_ref:"another"},{thread_ref:null}]){
           if(connected({...old,...other}))throw Error("unrelated live binding");
@@ -128,8 +130,9 @@
     decisions([question]);
     const box=$("decisions"),choices=box.querySelectorAll(".choice");
     choices[0].click();choices[1].click();
-    decisions([question,{request:"test-two",kind:"approval",title:"Check command"}]);
-    if(box.querySelector("textarea").value!=="A, B"||!box.textContent.includes("允许本次")||
+    snapshot.pending=[question,{request:"test-two",kind:"approval",title:"Check command"}];
+    decisions(snapshot.pending);controls();delete snapshot.pending;
+    if(!$("live").textContent.includes("2")||box.querySelector("textarea").value!=="A, B"||!box.textContent.includes("允许本次")||
       !box.textContent.includes("拒绝"))throw Error("parallel decisions");
     const typing=box.querySelector("textarea");
     typing.focus();typing.setSelectionRange(1,1);
@@ -155,10 +158,21 @@
     if(box.querySelector("input").value!=="[]")throw Error("initial array value");
     decisions([{...question,request:"optional",questions:[{...question.questions[0],optional:true,array:true}]}]);
     const option=box.querySelector(".choice"),answer=box.querySelector("input");
+    if(!option.closest('[role="group"]')?.getAttribute("aria-label")?.includes("Select scopes"))
+      throw Error("unnamed question options");
     option.click();
     if(answer.value!=='["A"]')throw Error("array answer");
     option.click();
     if(answer.value||option.getAttribute("aria-pressed")!=="false")throw Error("optional answer was not cleared");
+    const checking={session:current.session,request:question.request,check:true,message:"未收到回执"};
+    unconfirmed.add(checking);
+    try{
+      decisions([question]);
+      const query=box.querySelector(".replyStatus button");
+      query.focus();
+      decisions([question,{request:"next",kind:"approval",title:"Check file"}]);
+      if(document.activeElement!==query||!query.isConnected)throw Error("approval interrupted receipt check");
+    }finally{unconfirmed.delete(checking);}
     decisions([{request:"restricted",kind:"approval",title:"Check command",decisions:["cancel"]}]);
     if(box.querySelectorAll("button").length!==1||!box.textContent.includes("取消本轮"))
       throw Error("unavailable command decision");
@@ -191,6 +205,12 @@
     if(!box.hidden||box.children.length)throw Error("stale decision");
     decisions([],null,"approval");
     if(!box.querySelector(".terminalWait")||box.querySelector(".primary"))throw Error("invented approval");
+    snapshot.waiting_on="approval";
+    current.actions=["observe"];controls();
+    if(!box.querySelector(".terminalWait button"))throw Error("missing terminal subscription");
+    current.actions=["detach"];controls();
+    if(!box.querySelector(".terminalWait")||box.querySelector("button"))throw Error("stale terminal subscription");
+    delete snapshot.waiting_on;
     decisions([],{id:"test-async",questions:[{question:"Pick one",options:[{label:"A"},{label:"B"},{label:"C"}]}]});
     if(box.querySelectorAll(".choice").length!==3||!box.textContent.includes("发送回答")||
       box.textContent.includes("允许本次"))throw Error("async question routing");

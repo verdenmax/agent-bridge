@@ -222,6 +222,7 @@ function button(label,cls,fn,{keepFocus=false,anchor}={}){
       try{await result;}finally{if(keepFocus)b.removeAttribute("aria-disabled");else b.disabled=false;}
     }catch(e){
       if(owner!==cycle||dialog&&(!source.isConnected||!dialog.open)||e.message==="STALE_BINDING"&&!source.isConnected)return;
+      if(child&&source.closest("[hidden]"))return;
       if(child)$("agentError").textContent=failure(e);
       else if(message&&!dialog){
         if(source.isConnected)banner(failure(e));
@@ -364,7 +365,7 @@ window.bridgeBack=()=>{
   if($("fileViewer").open){messageFiles.back();return true;}
   if($("choicePanel").open){pickers.cancel();return true;}
   if($("modal").open){back();return true;}
-  if($("agentDialog").open){closeChild();return true;}
+  if($("agentDialog").open){backChild();return true;}
   if($("agents").open){closeAgents();return true;}
   return false;
 };
@@ -375,7 +376,14 @@ $("agents").onclick=e=>{
   if(!mobile&&e.target===$("agents")&&e.clientX<e.target.getBoundingClientRect().left)closeAgents();
 };
 $("agentClose").onclick=closeChild;
-$("agentDialog").oncancel=e=>{e.preventDefault();closeChild();};
+$("agentBranch").onclick=()=>childList();
+$("agentBack").onclick=backChild;
+$("agentDialog").onkeydown=e=>{
+  if(e.key!=="Escape"||e.defaultPrevented||e.isComposing||!childReading?.up)return;
+  e.preventDefault();
+  if(!e.repeat)backChild();
+};
+$("agentDialog").oncancel=e=>{e.preventDefault();backChild();};
 $("close").onclick=dismiss;
 $("modal").oncancel=e=>{e.preventDefault();if(e.cancelable)back();else dismiss();};
 function status(label,cls=""){
@@ -549,6 +557,16 @@ new ResizeObserver(()=>{
   if(pages.following)taskReplies.visible();
 }).observe($("scroll"));
 new ResizeObserver(()=>reflowReader($("agentMessages"),childReading)).observe($("agentMessages"));
+// Native tabbing can stop underneath the sticky reply actions. The keyboard
+// can also shrink the panel after focus was already placed.
+function revealDecisionField(){
+  const field=document.activeElement;
+  if(field?.closest("#decisions .answerField"))field.scrollIntoView({block:"nearest"});
+}
+$("decisions").addEventListener("focusin",e=>{
+  if(e.target.matches(":focus-visible"))requestAnimationFrame(revealDecisionField);
+});
+new ResizeObserver(revealDecisionField).observe($("decisions"));
 $("scroll").onscroll=()=>{
   const view=$("scroll");
   if(reflowing(view,pages))return;
@@ -565,22 +583,29 @@ let liveAssistant=false,streamReady=false;
 function reconcileFlow(events){
   if(!liveAssistant||!events?.length)return;
   for(const row of $("flow").querySelectorAll("[data-tool]")){
-    if(events.some(e=>e.kind==="tool"&&e.id===row.dataset.tool))row.remove();
+    // The start event can precede the first byte of command output.
+    if(events.some(e=>e.kind==="tool"&&e.id===row.dataset.tool&&
+      (["done","failed","denied"].includes(e.status)||e.output===row.lastElementChild.textContent)))row.remove();
   }
 }
 function renderFlow(parts){
   const bottom=nearEnd(), pane=$("flow"), was=liveAssistant;
   liveAssistant=parts.some(p=>p.role==="assistant"&&p.text?.trim());
   pane.hidden=!parts.length;
-  pane.replaceChildren();
   if(was!==liveAssistant&&snapshot?.events.some(e=>e.streaming||e.kind==="tool"))draw(snapshot);
-  for(const item of parts){
+  const prior=new Map(Array.from(pane.children,row=>[row.partKey,row]));
+  updateRows(pane,parts.map(item=>{
     const label=({assistant:"正在回复",summary:"思考摘要",command:"命令输出",patch:"文件变更",plan:"执行计划"})[item.role];
-    const row=el("section",null,"delta");
-    if(item.id&&["command","patch"].includes(item.role))row.dataset.tool=item.id;
-    row.append(el("b",label+(item.clipped?" · 最近片段":"")),el("pre",item.text));
-    pane.append(row);
-  }
+    const key=json([item.role,item.id]),row=prior.get(key)||el("section",null,"delta");
+    if(!row.partKey){
+      row.partKey=key;
+      if(item.id&&["command","patch"].includes(item.role))row.dataset.tool=item.id;
+      row.append(el("b"),el("pre"));
+    }
+    syncPlainText(row.firstElementChild,label+(item.clipped?" · 最近片段":""));
+    syncPlainText(row.lastElementChild,item.text);
+    return row;
+  }));
   reconcileFlow(snapshot?.events);
   if(bottom)end();
 }
@@ -764,6 +789,9 @@ function controls(){
   const blockedIssue=waiting?"":issue;
   $("composer").classList.toggle("blocked",!!blockedIssue&&!!snapshot);
   const ready=sessionReady();
+  // A subscription changes the action list even when the terminal is
+  // waiting on exactly the same question and watch has no new snapshot.
+  if(snapshot?.waiting_on&&!snapshot.pending?.length)decisions([],null,snapshot.waiting_on);
   // A connection lock is independent of each request's submission lock.
   for(const group of $("decisions").querySelectorAll("fieldset,.terminalWait button"))
     group.toggleAttribute("disabled",!ready);
@@ -822,7 +850,7 @@ function controls(){
   $("send").title=action;$("send").setAttribute("aria-label",action);
   $("stop").hidden=!canStop;$("stop").disabled=lock||!ready;
 
-  if(ready&&snapshot.pending?.length)status("待处理","busy");
+  if(ready&&snapshot.pending?.length)status(snapshot.pending.length>1?snapshot.pending.length+" 项待处理":"待处理","busy");
   else if(ready&&(has("detach")||has("receiving")))status(active?"处理中 · 已订阅":"已订阅","busy");
   const running=waiting&&!occupied;
   $("hint").classList.toggle("executionHint",running);
@@ -919,24 +947,30 @@ function recoverCreation(r,out){
     }));
 }
 function showReceipt(out,r,onSettled){
+  const inCard=out.classList.contains("replyStatus"),refocus=inCard&&out.contains(document.activeElement);
   out.classList.toggle("receiptIssue",!!r?.message&&(r.failed||r.check));
-  out.replaceChildren(r?.message||"");
+  // Interrupt has no outgoing bubble. Name the request even after changing turns.
+  const prefix=out===$("receipt")&&r?.op==="interrupt"?r.label+" · ":"";
+  out.replaceChildren(r?.message?prefix+r.message:"");
   if(r?.creation&&r.failed&&!onSettled)recoverCreation(r,out);
   if(!r?.check)return;
-  const query=button("查询状态","quiet",follow);
+  const query=button("查询状态","quiet",follow,{keepFocus:inCard});
   out.append(query);
-  if(r.checking)follow();
+  // A newly opened view joins the read. The original control stays
+  // focused through a keyboard check unless the user has moved on.
+  if(r.checking){query.disabled=true;follow();}
+  else if(refocus)query.focus();
   async function follow(){
     const generation=cycle;
     if(r.check&&!r.checking)r.checking=checkReceipt(r,onSettled);
     if(r.checking){
-      query.disabled=true;query.textContent="正在查询…";
+      query.textContent="正在查询…";
       await r.checking;
     }
     if(generation!==cycle||!query.isConnected)return;
     query.disabled=false;query.textContent="查询状态";
     if(!r.check&&r.control)onSettled?.(r);
-    if(out!==$("receipt")&&out.isConnected&&!out.classList.contains("replyStatus"))showReceipt(out,r,onSettled);
+    if(out!==$("receipt")&&out.isConnected&&!inCard)showReceipt(out,r,onSettled);
   }
 }
 // A receipt can be open in multiple views. Apply the result once; views
@@ -963,7 +997,7 @@ async function checkReceipt(r,onSettled){
   }catch(e){if(generation!==cycle)return;r.message=failure(e);}
   finally{r.checking=null;}
   if(r.request)syncReply(r);
-  if(r.followup&&current&&r.followup===followupKey(current,latestFollowup(snapshot?.events||[]))){
+  if(currentFollowup(r)){
     if(r.accepted)draw(snapshot);
     controls();
   }
@@ -1056,6 +1090,12 @@ function record(r,res,queried=false){
   r.message=({accepted:"引擎已接收",submitted:"已提交，等待引擎更新",recorded:"已写入历史",dispatching:"正在派发",rejected:errors[res.detail]||"引擎拒绝了操作"})[res.state]||"请核对原终端";
   if(r.failed&&r.outgoing&&r.rejection==="BUSY")r.message=busySend;
   if(r.failed&&r.resume)r.message=resumeFailure(r.rejection);
+  if(r.failed&&r.rejection==="STALE_TURN"){
+    // A status query for an earlier turn may arrive while another is running.
+    if(r.op==="steer")r.message="原轮次状态已变，未追加消息。请核对最新回复。";
+    if(r.op==="redirect")r.message="原轮次状态已变，新指令未发送。";
+    if(r.op==="interrupt")r.message="原轮次状态已变，操作未执行。";
+  }
   if(res.state==="unknown"){
     const why=Object.hasOwn(uncertainReason,res.detail)?uncertainReason[res.detail]:uncertainReason.VERIFY_STATUS;
     r.message=(queried?"尚无新回执。":"")+why+"。操作可能已执行，请先核对，避免重复提交。";
@@ -1523,7 +1563,7 @@ function finishOutgoing(r,late=false){
     const editing=late?editingDraft():$("text").value;
     if(r.followup){
       // The form owns its answers, even after a late rejection. Never restore into the composer.
-      if(!here||!activeReply?.isConnected||r.followup!==followupKey(current,latestFollowup(snapshot?.events||[])))
+      if(!here||!currentFollowup(r)||!activeReply?.isConnected||activeReply.answerText()!==draft.text)
         keepUnsent(attempts.get(r.session)||r,draft.text);
     }else if(here&&!editing){
       $("text").value=draft.text;resize();
@@ -1581,11 +1621,12 @@ function localCommand(text){
 }
 const answeredFollowups=new Set();
 const followupKey=(row,q)=>q&&json([threadKey(row),q.id]);
+const currentFollowup=r=>r.followup&&current&&r.followup===followupKey(current,latestFollowup(snapshot?.events||[]));
 const awaitingAnswer="回答结果待核对，请先查询状态。";
 function followupBlock(q,sendable){
+  if(q&&[...unconfirmed].some(r=>r.followup===followupKey(current,q)))return awaitingAnswer;
   if(!q||!sessionReady()||catalog?.write===false)return "当前无法发送回答。";
   if(snapshot.pending?.length||snapshot.waiting_on)return "请先处理当前请求。";
-  if([...unconfirmed].some(r=>r.followup===followupKey(current,q)))return awaitingAnswer;
   if(busy.has(current.session))return "正在提交…";
   if(!sendable||desktopBusy(current)||writerBusy(current,snapshot))return "当前无法发送，请等待会话可写。";
   if(fileCheck||mobile&&phone.recording())return "请先结束附件选择或语音输入。";
@@ -1616,8 +1657,8 @@ async function submit(op,reply){
   if(source.state==="history"&&resumeIssue(source,snapshot))return;
   const files=!reply&&op!=="interrupt"?selected.slice():[];
   const guard=version;
-  const r={id:nonce(),generation:cycle,message:"正在提交…",session,thread:threadKey(source),
-    label:op==="interrupt"?"停止当前轮次":text||"附件消息"};
+  const r={id:nonce(),op,generation:cycle,message:"正在提交…",session,thread:threadKey(source),
+    label:op==="interrupt"?"停止请求":text||"附件消息"};
   const args={id:r.id,session};
   if(reply)r.followup=reply.key;
   if(op!=="send")args.turn=turn;
@@ -1651,7 +1692,7 @@ async function submit(op,reply){
       if(args.model===$("model").value){$("model").value="";efforts($("effort"),modelOptions,"");}
     }
     finishOutgoing(r,guard!==version);
-    if(reply&&r.accepted&&guard===version)draw(snapshot);
+    if(r.accepted&&currentFollowup(r))draw(snapshot);
     controls();
   }
   let linked=null;
@@ -1742,9 +1783,6 @@ async function submit(op,reply){
     const res=await rpc(op,args);
     if(r.generation!==cycle)return;
     record(r,res);
-    if(op==="steer"&&res.state==="rejected"&&res.detail==="STALE_TURN"){
-      r.message="原轮次已结束，未追加消息。草稿已保留，请核对最新回复后再发送。";
-    }
     if(res.state==="rejected"&&res.detail==="WRITER_BUSY"&&guard===version){markOccupied(r);return;}
     if(linked&&res.state==="rejected")r.message+=" · 草稿已保留";
     if(linked&&r.accepted){
@@ -2286,11 +2324,10 @@ function applyScope(data,full=false,request=++scopeRead){
       }
       selected=selected.filter(file=>!fromProject.has(file));renderFiles();syncOutgoing();
     }
-    if(lostWrite||lostSandbox)$("reviewer").value="";
-    if(lostDecide){
-      $("reviewer").value="";decisions([]);
-      if(snapshot)delete snapshot.pending;
-    }
+    if(lostWrite||lostSandbox||lostDecide)$("reviewer").value="";
+    // Remove privileged requests without discarding an ordinary message
+    // answer that is still writable under the new grant.
+    if(lostDecide&&snapshot)delete snapshot.pending;
   }
   $("create").hidden=!(data.workspace&&data.write);
   drawer?.syncAccess?.();
@@ -2298,7 +2335,7 @@ function applyScope(data,full=false,request=++scopeRead){
     phone.syncSettings(previous,data);
   quota.sync();
   if(current?.state==="history"&&snapshot)historyOptions(current,snapshot);
-  if(snapshot&&previous&&previous.write!==data.write)draw(snapshot);
+  if(snapshot&&(lostDecide||previous&&previous.write!==data.write))draw(snapshot);
   controls();
   tour.ready();
   return data;
@@ -2329,18 +2366,29 @@ function knownProjects(data,preferred){
   return [...new Set([preferred,...(data?.projects||[]),...roster.map(r=>r.project),data?.project].filter(Boolean))];
 }
 function projectField(data,preferred){
-  const paths=knownProjects(data,data.machine&&preferred||data.project);
+  if(!data.machine)return {nodes:[el("p",data.project,"fixedProject")],value:()=>data.project};
+  const paths=knownProjects(data,preferred||data.project),labels=projectLabels(paths);
   const control=el("select");control.id="taskProject";
-  paths.forEach(path=>control.add(new Option(path,path)));
+  // Native selects clip long common prefixes. Use the rail's distinguishing
+  // names and leave the exact destination visible outside the select.
+  const path=el("p",null,"fixedProject");path.id="selectedProject";
+  control.setAttribute("aria-describedby",path.id);
+  paths.forEach(value=>control.add(new Option(labels.get(value),value)));
   const other=el("input");other.placeholder="输入电脑上的绝对路径";other.id="projectPath";other.setAttribute("aria-label","电脑上的项目绝对路径");other.hidden=true;
-  if(data.machine)control.add(new Option("其他目录…",""));
-  control.onchange=()=>{other.hidden=!!control.value;if(!other.hidden)other.focus();};
-  const fixed=!data.machine;
-  const node=fixed?el("p",paths[0],"fixedProject"):field("项目",control);
-  return {nodes:[node,other],value:()=>control.value||other.value};
+  control.add(new Option("其他目录…",""));
+  control.onchange=()=>{
+    path.textContent=control.value;
+    path.hidden=!control.value||control.value===labels.get(control.value);
+    other.hidden=!!control.value;
+    if(!other.hidden)other.focus();
+  };
+  control.onchange();
+  return {nodes:[field("项目",control),path,other],value:()=>control.value||other.value};
 }
-async function taskDialog(settings=false,initialText="",origin=null,recovery=null){
-  const projectHint=recovery?.creation.project||(drawer?.panel?.project()??railFilter.project)||current?.project;
+// Resolve the destination once. A retry may outlive both the drawer and the
+// previously selected task. The fresh catalog still decides the allowed scope.
+async function taskDialog(settings=false,initialText="",origin=null,recovery=null,
+  projectHint=recovery?.creation.project||(drawer?.panel?.project()??railFilter.project)||current?.project||null){
   const top=el("p"),projectSlot=el("div"),settingsSlot=el("div"),prompt=el("textarea");
   const form=el("fieldset",null,"dialogFields");
   prompt.value=initialText;
@@ -2370,7 +2418,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     if(!open())return;
     if(!data.workspace||!data.write)throw Error("DENIED");
     let options=data.harnesses,installed=data.installations;
-    const defaults=recovery?.creation.spec||data.defaults,project=projectField(data,projectHint);
+    const defaults=recovery?.creation.spec||data.defaults,project=settings?null:projectField(data,projectHint);
     const h=el("select"),m=el("select"),e=el("select"),section=el("details",null,"taskOptions"),title=el("summary");
     h.id="harness";m.id="taskModel";e.id="taskEffort";section.open=settings;
     for(const key of Object.keys(names))if(options[key])h.add(new Option(names[key],key));
@@ -2387,11 +2435,14 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     section.ontoggle=summary;
     const missing=el("div",null,"defaultWarning");
     missing.setAttribute("role","alert");
+    const selection=()=>({harness:h.value,model:m.value,effort:e.value});
+    let unavailable;
     const updateAction=()=>{
       const info=installed?.[h.value];
+      missing.hidden=!unavailable;
       go.disabled=!missing.hidden||(!settings&&!!info&&!info.selected);
     };
-    const chosen=()=>{missing.hidden=true;updateAction();summary();};
+    const chosen=()=>{unavailable=null;updateAction();summary();};
     trigger.onclick=()=>{
       const key=h.value;
       pickers.models(trigger,options[key],m,e,null,chosen,()=>h.value===key&&open()&&section.open&&!form.disabled);
@@ -2411,7 +2462,9 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
             const latest=await loadCatalog();
             if(!open()||!latest.workspace||!latest.write)return;
             options=latest.harnesses;installed=latest.installations;
-            setModels(missing.hidden?{model:m.value,effort:e.value}:defaults);
+            // A temporary empty catalog must not replace this choice with the
+            // saved defaults, which may even belong to a different engine.
+            setModels(unavailable||selection());
           }catch(e){if(open())throw e;}
           finally{form.disabled=false;}
         }));
@@ -2423,12 +2476,11 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       m.disabled=!rows.length;
       if(rows.some(x=>x.id===saved.model))m.value=saved.model;
       efforts(e,rows,m.value,saved.effort);summary();
-      const unavailable=(saved.model&&!m.value)||(saved.effort&&!e.value);
-      missing.hidden=!unavailable;
+      unavailable=(saved.model&&!m.value)||(saved.effort&&!e.value)?saved:null;
       if(unavailable){
         section.open=true;
         const old=[saved.model,pickers.strength(saved.effort)].filter(Boolean).join(" · ");
-        missing.replaceChildren(el("span","已保存的 "+old+" 暂不可用，请重新选择。"),
+        missing.replaceChildren(el("span",old+" 暂不可用，请重新选择。"),
           button("使用引擎默认值","quiet",()=>{m.value="";m.onchange();}));
       }
       top.textContent=settings?(data.machine?"应用于这台电脑上新建的任务。":"仅应用于已授权的项目。"):h.value==="antigravity"&&!rows.length?"首次连接后可从会话中选择模型。":"";
@@ -2452,7 +2504,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       }
     };
     async function commit(){
-      const generation=cycle,spec={harness:h.value,model:m.value,effort:e.value};
+      const generation=cycle,spec=selection();
       if(settings){
         await saveDefaults(spec);
         if(generation===cycle&&open())dismiss();
@@ -2512,7 +2564,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       finally{form.disabled=go.hidden;go.textContent=pending.textContent;}
     });
     go.id="startTask";
-    projectSlot.replaceChildren(...project.nodes);
+    if(project)projectSlot.replaceChildren(...project.nodes);
     settingsSlot.replaceChildren(section,missing,installHint,go);
     form.after(report);
     setModels();
@@ -2521,7 +2573,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       $("dialogError").textContent=failure(err);
       pending.replaceWith(button("重新读取任务选项","border wide",()=>{
         const draft=prompt.value;
-        taskDialog(settings,draft,origin,recovery);
+        taskDialog(settings,draft,origin,recovery,projectHint);
       }));
     }
   }
@@ -2719,9 +2771,14 @@ function historyPanel(search,filtersState,initial=filtersState){
     if(projectList!==json(paths)){
       projectList=json(paths);labels=projectLabels(paths);
       const value=project.value;
-      project.replaceChildren(new Option("所有项目",""),...paths.map(path=>new Option(path,path)));
+      project.replaceChildren(new Option("所有项目",""),...paths.map(path=>{
+        const option=new Option(folder(path),path);
+        option.title=path;
+        return option;
+      }));
       project.value=paths.includes(value)?value:"";
     }
+    project.title=project.value;
     for(const row of rows){
       if(row.session===current?.session)current.pinned=!!row.pinned;
     }
@@ -2730,11 +2787,15 @@ function historyPanel(search,filtersState,initial=filtersState){
     let previous="",hidden=0;
     for(const row of rows){
       const key=threadKey(row),binding=live.get(key);
-      if(promoted.has(key))continue;
+      if(promoted.has(key)){hidden++;continue;}
       if(binding&&binding.project!==row.project&&(atTop()||!matches(binding))){hidden++;continue;}
       const r=terminal(binding)?binding:historyRow(row);
       const label=group(r);
-      if(label&&label!==previous)nodes.push(el("div",label,"period"));
+      if(label&&label!==previous){
+        const heading=el("div",sort.value==="project"?folder(label):label,"period");
+        if(sort.value==="project")heading.title=label;
+        nodes.push(heading);
+      }
       previous=label;
       if(r===binding){nodes.push(taskEntry(r,folder(r.project)));continue;}
       const open=button("","entry log",()=>openTask(r)),body=el("div");
@@ -2753,7 +2814,10 @@ function historyPanel(search,filtersState,initial=filtersState){
       if(loading)more.setAttribute("aria-disabled","true");
       nodes.push(more);
     }
-    if(!nodes.length&&rows.length===hidden)nodes.push(el("p",loading?"正在读取历史…":q.value||project.value?"没有匹配的会话":"尚无历史会话"));
+    // Pinned, running and connected results already appear above the filters.
+    // Keep the filters usable even when there is no second group to label.
+    if(!loading)caption.hidden=!nodes.length;
+    if(!nodes.length&&(loading||!promoted.size))nodes.push(el("p",loading?"正在读取历史…":q.value||project.value?"没有匹配的会话":"尚无历史会话"));
     replaceTaskRows(list,nodes);highlight();
   }
   function syncActivity(page){

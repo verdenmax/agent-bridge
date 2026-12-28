@@ -80,12 +80,14 @@ function clearChildren(){
     closeChild();
   }
   closeAgents();
-  $("agentToggle").hidden=true;$("agentRows").replaceChildren();$("agentsError").textContent="";
+  agentSummary($("agentToggle"));
+  $("agentsTitle").textContent="子 Agent";
+  $("agentRows").replaceChildren();$("agentsError").textContent="";
   syncChildLinks();
 }
 async function subagents(extend=false){
   const ref=current?.thread_ref,id=version,panel=$("agents"),previous=childPage;
-  if(!ref||!catalog?.workspace||current.engine!=="codex"||current.subagent)return;
+  if(!ref||!catalog?.workspace||current.engine!=="codex")return;
   if(extend?previous?.next==null:childPoll>Date.now())return;
   childPoll=Date.now()+16000;
   const active=()=>id===version&&current?.thread_ref===ref&&catalog?.workspace&&childPage===previous;
@@ -99,25 +101,9 @@ async function subagents(extend=false){
       clearChildren();childPoll=Date.now()+16000;return;
     }
     childPage=page;
-    const trigger=$("agentToggle"),running=page.agent_running||0;
-    trigger.hidden=false;
-    trigger.querySelector("b").textContent=page.total;
-    trigger.title=page.total+" 个子 Agent"+(running?"，"+running+" 个正在执行":"");
-    trigger.setAttribute("aria-label",trigger.title);
-    taskActivity(trigger,{state:running?"active":"idle"});
+    agentSummary($("agentToggle"),page);
     $("agentsTitle").textContent="子 Agent · "+page.total;
-    const nodes=page.items.map(r=>{
-      const open=button("","agentRow",()=>childView(r));
-      open.dataset.session=r.session;
-      const state=({running:"运行中",completed:"已完成",stopped:"已停止"})[r.agent_status];
-      if(r.agent_status==="running")taskActivity(open,{state:"active"});
-      else open.append(icon(r.agent_status==="completed"?"check":"fork"));
-      open.append(el("span",r.title.replace(/^子 Agent · /,"")),state?el("small",state):exactTime(r.updated),icon("chevron"));
-      open.title=clockLabel(r.updated,true);
-      return open;
-    });
-    if(page.next!=null)nodes.push(button("查看更多","more quiet",()=>subagents(true),{keepFocus:true}));
-    replaceTaskRows($("agentRows"),nodes);
+    agentRows($("agentRows"),page,childView,()=>subagents(true));
     syncChildLinks();
   }catch(err){
     if(!active())return;
@@ -125,60 +111,176 @@ async function subagents(extend=false){
     else if(panel.open)$("agentsError").textContent=failure(err);
   }
 }
+function agentSummary(trigger,page){
+  trigger.hidden=!page?.total;
+  if(trigger.hidden){
+    trigger.removeAttribute("title");trigger.removeAttribute("aria-label");
+    trigger.querySelector("b").textContent="";
+    trigger.querySelector(".taskSpinner")?.remove();
+    return;
+  }
+  const running=page.agent_running||0;
+  trigger.querySelector("b").textContent=page.total;
+  trigger.title=page.total+" 个子 Agent"+(running?"，"+running+" 个正在执行":"");
+  trigger.setAttribute("aria-label",trigger.title);
+  taskActivity(trigger,{state:running?"active":"idle"});
+}
+const agentName=row=>row.title.replace(/^子 Agent · /,"");
+// Malformed ancestry can point back to a live binding through its log row.
+function alreadyReading(row,reader){
+  const same=r=>r&&(r.session===row.session||r.thread_ref&&r.thread_ref===row.thread_ref);
+  for(let level=reader;level;level=level.up)if(same(level.row))return true;
+  return !!same(current);
+}
+function agentRows(list,page,choose,more){
+  const nodes=page.items.map(r=>{
+    const open=button("","agentRow",()=>choose(r));
+    open.dataset.session=r.session;
+    if(alreadyReading(r,list===$("agentRows")?null:childReading)){
+      open.disabled=true;
+      open.append(el("span",agentName(r)),el("small","上级记录"));
+      return open;
+    }
+    const state=({running:"运行中",completed:"已完成",stopped:"已停止"})[r.agent_status];
+    if(r.agent_status==="running")taskActivity(open,{state:"active"});
+    else open.append(icon(r.agent_status==="completed"?"check":"fork"));
+    open.append(el("span",agentName(r)),state?el("small",state):exactTime(r.updated),icon("chevron"));
+    open.title=[r.title,clockLabel(r.updated,true)].filter(Boolean).join(" · ");
+    return open;
+  });
+  if(page.next!=null)nodes.push(button("查看更多","more quiet",more,{keepFocus:true}));
+  replaceTaskRows(list,nodes);
+}
 // The tool only hints at an opaque reference. Resolve it against the currently
 // authorized direct children, never a guessed title, native ID or tool text.
-function linkedChild(ref){
-  if(!catalog?.workspace||!ref)return;
-  const rows=childPage?.items.filter(r=>r.thread_ref===ref);
-  if(rows?.length===1)return rows[0];
+function linkedChild(ref,session){
+  if(!catalog?.workspace||!ref||!session)return;
+  const page=session===current?.session?childPage:session===childReading?.row.session?childReading.page:null;
+  const rows=page?.items.filter(r=>r.thread_ref===ref);
+  if(rows?.length===1&&!alreadyReading(rows[0],page===childPage?null:childReading))return rows[0];
 }
 function childLink(event,thread){
-  if(!event.agent_ref||!catalog?.workspace||thread.session!==current?.session)return;
+  if(!event.agent_ref||!catalog?.workspace)return;
   const link=button("查看子 Agent","quiet",()=>{
-    const row=linkedChild(event.agent_ref);
-    if(!row||thread.session!==current?.session||!link.isConnected)return;
+    const row=linkedChild(event.agent_ref,thread.session);
+    if(!row||!link.isConnected||thread.session!==(childReading?.row.session||current?.session))return;
     if($("modal").open)dismiss();
     childView(row);
   });
   link.dataset.agentRef=event.agent_ref;
-  link.hidden=!linkedChild(event.agent_ref);
+  link.dataset.parentSession=thread.session;
+  link.hidden=!linkedChild(event.agent_ref,thread.session);
   return link;
 }
 function syncChildLinks(){
   for(const link of document.querySelectorAll("[data-agent-ref]"))
-    link.hidden=!linkedChild(link.dataset.agentRef);
+    link.hidden=!linkedChild(link.dataset.agentRef,link.dataset.parentSession);
 }
-// The child owns only its reader and cursor. Tool details use the normal
-// modal above this dialog, so dismissing a record never loses the thread.
+// A reader never changes the main session. Its parent stays mounted so that
+// the original tool disclosures, pagination and image observers survive Back.
+function childHeader(reader){
+  for(const tip of $("agentDialog").querySelectorAll(".toast"))tip.remove();
+  $("agentDialog").dataset.session=reader.row.session;
+  $("agentTitle").title=reader.row.title;
+  $("agentTitle").textContent=agentName(reader.row);
+  $("agentBack").hidden=!reader.up;
+  $("agentError").textContent="";
+  agentSummary($("agentBranch"),reader.page);
+  syncChildLinks();
+}
+// Only the opened reader asks for its own first page. Fetch the next page
+// on demand, and expire that request with the list which initiated it.
+async function readBranch(reader,list){
+  const active=()=>reader===childReading&&catalog?.workspace&&(!list||inDialog(list));
+  try{
+    const page=await libraryRange({parent:reader.row.thread_ref},active,0,list?reader.page:null);
+    if(!page||!active())return;
+    reader.page=page;
+    agentSummary($("agentBranch"),page);
+    syncChildLinks();
+    return page;
+  }catch(e){
+    if(!active())return;
+    if(e.message==="DENIED"){clearChildren();if(mobile)await recheckGrant();}
+    else if(list)throw e;
+  }
+}
+function childList(selected){
+  const reader=childReading,list=el("div");
+  if(!reader?.page?.total||!catalog?.workspace)return;
+  sessionModal("子 Agent · "+reader.page.total,list);
+  const choose=row=>{dismiss();childView(row,true);};
+  agentRows(list,reader.page,choose,more);
+  if(selected){
+    const source=[...list.children].find(n=>n.dataset.session===selected);
+    source?.focus({preventScroll:true});
+    source?.scrollIntoView({block:"nearest"});
+  }
+  async function more(){
+    const page=await readBranch(reader,list);
+    if(!page||!inDialog(list))return;
+    if(!page.total){dismiss();return;}
+    $("dialogTitle").textContent="子 Agent · "+page.total;
+    $("dialogError").textContent="";
+    agentRows(list,page,choose,more);
+  }
+}
+function backChild(){
+  const child=childReading,parent=child?.up;
+  if(!parent)return closeChild();
+  messageActions.stop();
+  const scroll=$("agentMessages");
+  child.frame.remove();
+  childReading=parent;
+  parent.frame.hidden=false;
+  childHeader(parent);
+  scroll.onscroll=parent.onscroll;
+  scroll.scrollTop=parent.top;
+  reflowReader(scroll,parent);
+  parent.focus?.focus({preventScroll:true});
+  if(parent.pending)parent.load();
+  if(child.fromList)childList(child.row.session);
+}
 function closeChild(){
   messageActions.stop();
   const dialog=$("agentDialog");
   dialog.close();
   $("agentError").textContent="";
+  $("agentTitle").textContent=$("agentTitle").title="";
+  agentSummary($("agentBranch"));
+  let origin=childReading;
+  while(origin?.up)origin=origin.up;
   childReading=null;
   $("agentMessages").onscroll=null;
   $("agentMessages").replaceChildren();
   // The list may have been refreshed or resized while the child was open.
   if(childPage&&$("agents").open){
-    const source=[...$("agents").querySelectorAll(".agentRow")].find(n=>n.dataset.session===dialog.dataset.session);
+    const source=[...$("agents").querySelectorAll(".agentRow")].find(n=>n.dataset.session===origin?.row.session);
     source?.focus({preventScroll:true});
     source?.scrollIntoView({block:"nearest"});
   }
   delete dialog.dataset.session;
 }
-function childView(row){
+function childView(row,fromList=false){
+  if(alreadyReading(row,childReading))return;
   messageActions.stop();
   const dialog=$("agentDialog"),scroll=$("agentMessages"),id=version;
   const body=el("div"),older=el("div"),more=button("加载中…","quiet earlier",load,{keepFocus:true});
-  const active=()=>id===version&&dialog.open&&body.isConnected;
+  const up=childReading,frame=el("div");
+  if(up){
+    up.focus=document.activeElement;
+    rememberReading(scroll,up,atTail(scroll));
+    up.frame.hidden=true;
+  }
+  const position=childReading={row,frame,up,fromList,load,top:0,following:true};
+  const active=()=>id===version&&dialog.open&&childReading===position&&catalog?.workspace;
   let cursor,loading=false,failed=false;
-  const position=childReading={top:0,following:true};
-  dialog.dataset.session=row.session;
-  $("agentTitle").textContent=row.title;
+  childHeader(position);
   dialog.style.setProperty("--reader-width",Math.max(280,$("scroll").clientWidth-32)+"px");
-  scroll.replaceChildren(more,older,body);
-  presentDialog(dialog);
-  scroll.onscroll=()=>{
+  frame.append(more,older,body);scroll.append(frame);
+  if(!dialog.open)presentDialog(dialog);
+  else $("agentBack").focus({preventScroll:true});
+  scroll.onscroll=position.onscroll=()=>{
     if(reflowing(scroll,position))return;
     const up=scroll.scrollTop<position.top;
     rememberReading(scroll,position,atTail(scroll));
@@ -188,8 +290,13 @@ function childView(row){
     if(loading||!active())return;
     loading=true;more.setAttribute("aria-disabled","true");failed=false;
     try{
-      const page=await rpc("transcript",{session:row.session,before:cursor});
-      if(!active())return;
+      const page=position.pending??await rpc("transcript",{session:row.session,before:cursor});
+      position.pending=null;
+      if(!active()){
+        // Measure the prepended page only when its reader owns the viewport.
+        if(id===version&&frame.isConnected&&catalog?.workspace)position.pending=page;
+        return;
+      }
       if(cursor!=null&&page.before===cursor)throw Error("BAD_CURSOR");
       const height=scroll.scrollHeight,y=scroll.scrollTop;
       const rows=messageNodes(page.events.map(e=>({...e,pageEnd:cursor})),page,{thread:row,container:body});
@@ -203,9 +310,10 @@ function childView(row){
       scroll.scrollTop=first?scroll.scrollHeight:y+scroll.scrollHeight-height;
       if(keyboard)focusRecord(rows.at(-1));
       rememberReading(scroll,position,first||atTail(scroll));
+      if(first&&row.thread_ref)readBranch(position);
     }catch(e){
-      if(!active())return;
-      if(e.message==="DENIED"){closeChild();if(mobile)await recheckGrant();return;}
+      if(id!==version||!frame.isConnected)return;
+      if(e.message==="DENIED"){clearChildren();if(mobile)await recheckGrant();return;}
       failed=true;more.textContent=failure(e)+" · 重试";
     }finally{loading=false;more.removeAttribute("aria-disabled");}
   }
@@ -589,13 +697,15 @@ function updateRows(container,rows){
 }
 // Measure before either page changes. Rows may leave the live window and
 // reappear in the previous page in the same update.
-function readingAnchor(rows){
-  const viewport=$("scroll"),bounds=viewport.getBoundingClientRect();
+function readingAnchor(rows,viewport=$("scroll")){
+  const bounds=viewport.getBoundingClientRect();
   for(const node of rows){
-    if(!node.isConnected)continue;
+    if(!viewport.contains(node))continue;
     const rect=node.getBoundingClientRect();
-    if(rect.bottom>bounds.top&&rect.top<bounds.bottom)
-      return ()=>{viewport.scrollTop+=node.getBoundingClientRect().top-rect.top;};
+    if(rect.bottom>bounds.top&&rect.top<bounds.bottom){
+      const offset=rect.top-bounds.top;
+      return ()=>{viewport.scrollTop+=node.getBoundingClientRect().top-viewport.getBoundingClientRect().top-offset;};
+    }
   }
 }
 // Reparenting during folding or pagination can clear focus and native selection.
@@ -683,6 +793,7 @@ function draw(view){
   if(view.reply_at)taskReplies.observe([{...current,reply_at:view.reply_at,reply_ref:view.reply_ref}]);
   const events=view.events.filter(e=>!e.streaming||!liveAssistant);
   const bottom=nearEnd(),container=$("messages"),restoreInteraction=readingInteraction(container);
+  const editing=document.activeElement?.closest(".replyCard .answerField :is(textarea,.choice)");
   let displaced;
   // Retain the rows displaced from the current window when a new turn arrives.
   if(!pages.paging)pages.cursor=view.before;
@@ -715,6 +826,17 @@ function draw(view){
   activeReply=q?document.querySelector("#decisions .replyCard,#messages .replyCard"):null;
   if(bottom)end();
   else{restore?.();$("latest").hidden=false;}
+  // Moving an async question between the transcript and the request panel
+  // detaches its controls. Keep typing in that same field, never a replacement.
+  if(editing?.isConnected&&editing!==document.activeElement){
+    editing.focus({preventScroll:true});
+    editing.scrollIntoView({block:"center"});
+    if(container.contains(editing)){
+      const reader=$("scroll");
+      rememberReading(reader,pages,atTail(reader));
+      $("latest").hidden=pages.following;
+    }
+  }
   pages.top=$("scroll").scrollTop;
 }
 function messageNodes(events,view,{thread=current,container=document.createDocumentFragment(),liveWindow=false,prior=liveWindow?pages.rows:null,replies}={}){
@@ -733,7 +855,6 @@ function messageNodes(events,view,{thread=current,container=document.createDocum
   }
   const expanded=new Set(Array.from(container.querySelectorAll("details[open]"),d=>d.dataset.id));
   const settled=new Set(Array.from(container.querySelectorAll(".steps"),d=>d.dataset.id));
-  const notes=new Map(Array.from(container.querySelectorAll(".note"),n=>[n.dataset.key,n.open]));
   const first=events.find(e=>e.role==="user"||e.role==="peer");
   if(thread===current&&first&&!previews.has(current.session)){
     previews.set(current.session,first.text.trim().slice(0,44));renderList();
@@ -758,18 +879,25 @@ function messageNodes(events,view,{thread=current,container=document.createDocum
       const start=i-group.length+1;
       // A page boundary can split a group. Reuse its calls by their own
       // positions, independently of which step is first in the new group.
-      const step=(event,offset,content,build)=>row(event,start+offset,content,old=>old||build());
+      const step=(event,offset,content,build)=>row(event,start+offset,content,old=>{
+        const revision=liveWindow&&json(event);
+        if(old&&old.stepRevision===revision)return old;
+        const node=build(old);
+        node.stepRevision=revision;
+        return node;
+      });
       out.push(row(e,start,["activity",e.turn,e.id],previous=>
         toolGroup(group,expanded,live,thread,settled,previous,step)));
       continue;
     }
     if(["system","summary","plan"].includes(e.role)){
-      out.push(row(e,i,e,previous=>{
-        if(previous)return previous;
-        const note=el("details",null,"note");
-        note.dataset.key=json([e.role,e.turn,e.position??e.id??[e.timestamp,i]]);
-        note.open=notes.get(note.dataset.key)??(e.role!=="summary");
-        note.append(el("summary",({system:"系统提示",summary:"思考摘要",plan:"执行计划"})[e.role]),el("pre",e.text));
+      out.push(row(e,i,[e.role,e.turn,e.position??e.id??e.timestamp],previous=>{
+        const note=previous||el("details",null,"note");
+        if(!previous){
+          note.open=e.role!=="summary";
+          note.append(el("summary",({system:"系统提示",summary:"思考摘要",plan:"执行计划"})[e.role]),el("pre"));
+        }
+        syncPlainText(note.lastElementChild,e.text||"");
         return note;
       }));
       continue;
@@ -801,6 +929,12 @@ function assistantRow(previous,shape,text,thread){
   extendResponse(bubble,next);
   message.text=text;
   return previous;
+}
+// A growing single text node can keep both its scroll position and selection.
+function syncPlainText(parent,text){
+  const old=parent.firstChild;
+  if(!old||!text.startsWith(old.data))parent.textContent=text;
+  else if(text.length>old.length)appendText(old,text.slice(old.length));
 }
 function appendText(old,suffix){
   const parent=old.parentNode;
@@ -881,14 +1015,14 @@ function messageRow(e,thread,status,replies){
   row.append(wrap);return row;
 }
 
-let decisionKey="",activeReply;
+let decisionKey="",activeReply,answerErrorId=0;
 const deferredQuestions=new Set();
 function latestFollowup(events){
   return events.findLast(e=>e.followup||e.role==="user"||e.role==="peer")?.followup;
 }
 // A blocking question belongs to its live request. A non-blocking question
 // sends a normal message. Never manufacture a decision from chat text.
-function questionFields(parent,questions,changed){
+function questionFields(parent,questions,changed,{blocking=false}={}){
   const answers=[];
   for(const item of questions){
     const body=el("div",null,"answerField");
@@ -900,9 +1034,15 @@ function questionFields(parent,questions,changed){
       if(!item.optional)input.value="[]";
     }else{
       input.rows=1;input.placeholder=item.optional?"可选":"输入回答";
+      input.required=blocking&&!item.optional;
     }
     input.setAttribute("aria-label",item.question);
-    body.append(el("p",item.question));
+    const title=item.multiSelect?item.question+(item.optional?"（选填，可多选）":"（可多选）"):item.question;
+    if(item.options?.length){
+      body.setAttribute("role","group");
+      body.setAttribute("aria-label",title);
+    }
+    body.append(el("p",title));
     if(item.description)body.append(el("small",item.description));
     const picked=new Set(),choices=[];
     function sync(){for(const b of choices)b.setAttribute("aria-pressed",String(picked.has(b.dataset.value)));}
@@ -945,13 +1085,19 @@ function followupCard(q,thread){
   };
   bar.append(button("稍后回复","quiet deferReply",defer));
   const send=el("button","发送回答","primary");
+  // The controller can compare a late rejection to the answer still on
+  // screen without holding a reference to the form after a session switch.
+  body.answerText=()=>answers.flatMap(({value},i)=>value.trim()?["「"+q.questions[i].question+"」"+value]:[]).join("\n");
+  function warn(message){
+    status.textContent=message;
+    status.scrollIntoView({block:"center"});
+  }
   send.onclick=event=>{
     if(!body.isConnected||send.disabled||thread.session!==current?.session)return;
     if(event.detail&&repeatDecision(event))return;
-    const chunks=answers.flatMap(({value},i)=>value.trim()?["「"+q.questions[i].question+"」"+value]:[]);
-    if(!chunks.length){status.textContent="请先选择或输入回答。";return;}
-    const answer=chunks.join("\n");
-    if(!fitsMessage(answer)){status.textContent="回答过长，请精简到 32 KiB 以内。";return;}
+    const answer=body.answerText();
+    if(!answer)return warn("请先选择或输入回答。");
+    if(!fitsMessage(answer))return warn("回答过长，请精简到 32 KiB 以内。");
     if(event.detail)lastDecisionTap={x:event.clientX,y:event.clientY,time:event.timeStamp};
     status.textContent="";
     sendFollowup(q,answer);
@@ -1030,20 +1176,29 @@ function decisions(items,followup,waiting,replies){
     const session=current.session,body=el("section",null,"decision");
     body.dataset.request=q.request;
     body.append(el("b",q.title));
+    if(q.reason)body.append(el("p",q.reason));
     const question=q.kind==="question";
     const alert=el("div","","problem replyStatus");
+    alert.setAttribute("role","status");
     function checkAnswer(input,index){
       const field=input.parentElement,prior=field.querySelector(".answerError");
-      const invalid=!fitsBytes(input.value,4096);
-      if(invalid&&!prior){
-        const warning=el("div","第 "+(index+1)+" 项回答超过 4 KiB，请精简后再提交。","problem answerError");
-        warning.setAttribute("role","alert");
-        field.append(warning);
-        input.setAttribute("aria-invalid","true");
-      }else if(!invalid&&prior){
-        prior.remove();input.removeAttribute("aria-invalid");
+      const target=input.type==="hidden"?field:input;
+      const issue=input.required&&!input.value.trim()?"请填写第 "+(index+1)+" 项回答。":
+        !fitsBytes(input.value,4096)?"第 "+(index+1)+" 项回答超过 4 KiB，请精简后再提交。":"";
+      if(issue){
+        const warning=prior||el("div","","problem answerError");
+        if(!prior){
+          warning.id="answerError"+(++answerErrorId);
+          warning.setAttribute("role","alert");
+          field.append(warning);
+          target.setAttribute("aria-invalid","true");
+          target.setAttribute("aria-describedby",warning.id);
+        }
+        if(warning.textContent!==issue)warning.textContent=issue;
+      }else if(prior){
+        prior.remove();target.removeAttribute("aria-invalid");target.removeAttribute("aria-describedby");
       }
-      return invalid;
+      return !!issue;
     }
     let submittedTap,correctedTap;
     const answers=question?questionFields(body,q.questions,input=>{
@@ -1051,12 +1206,9 @@ function decisions(items,followup,waiting,replies){
         body.removeAttribute("data-correctable");
         correctedTap=submittedTap;alert.textContent="";
       }
-      if(input.hasAttribute("aria-invalid"))checkAnswer(input,answers.indexOf(input));
-    }):[];
-    if(question){
-      if(q.reason)body.prepend(el("p",q.reason));
-    }else{
-      if(q.reason)body.append(el("p",q.reason));
+      if(input.parentElement.querySelector(".answerError"))checkAnswer(input,answers.indexOf(input));
+    },{blocking:true}):[];
+    if(!question){
       const details=Object.fromEntries(Object.entries(q).filter(([key,val])=>
         !["request","kind","title","reason","questions","decisions","item"].includes(key)&&val!=null));
       if(Object.keys(details).length)body.append(el("pre",JSON.stringify(details,null,2)));
@@ -1070,7 +1222,7 @@ function decisions(items,followup,waiting,replies){
           // Array answers use a hidden input. Bring the choices into view
           // without transferring focus to an invisible field.
           if(invalid.type!=="hidden")invalid.focus({preventScroll:true});
-          invalid.parentElement.querySelector(".answerError").scrollIntoView({block:"center"});
+          invalid.parentElement.querySelector(".answerError").scrollIntoView({block:"end"});
           return;
         }
       }
@@ -1105,9 +1257,14 @@ function decisions(items,followup,waiting,replies){
     }
     body.append(bar,alert);rows.push(body);
   }
+  // Keep a surviving request in place as earlier cards disappear. A new
+  // set starts at its title instead of inheriting the previous actions' offset.
+  const restore=readingAnchor(rows,panel);
   updateRows(panel,rows);
   syncApprovalTools(panel,items);
-  for(const r of unconfirmed)if(r.request)syncReply(r);
+  // An unrelated request must not replace a focused status query.
+  for(const r of unconfirmed)if(r.request&&!existing.has(r.request))syncReply(r);
+  if(restore)restore();else panel.scrollTop=0;
 }
 
 // Local delivery feedback never enters the transcript, tool cursors or task title.
@@ -1131,20 +1288,27 @@ function showOutgoing(text,status,local=[]){
 function activity(e){
   return e?.kind==="tool"||e?.role==="system"&&e.text==="已压缩上下文";
 }
+const callKey=e=>json([e.turn,e.id,e.position]);
 // Keep original records on the host. Expanded cards request pages lazily.
 function toolGroup(group,expanded,live,thread,settled,previous,step=(_e,_i,_key,build)=>build()){
   const folded=previous?.classList.contains("steps")?previous:null;
   const stack=folded?.lastElementChild||previous||el("div",null,"activityLog"),tools=[],rows=[];
+  let changed=false;
   for(let i=0;i<group.length;i++){
     const e=group[i];
     if(e.role!=="system"){
       tools.push(e);
-      rows.push(step(e,i,e,()=>toolCard(e,expanded.has(e.id),thread)));
+      const key=callKey(e);
+      rows.push(step(e,i,["tool",key],old=>{
+        changed=true;
+        return toolCard(e,expanded.has(key),thread,old);
+      }));
     }else{
       const start=i;
       while(group[i+1]?.role==="system")i++;
       const text=e.text+(i>start?" × "+(i-start+1):"");
-      rows.push(step(e,start,text,()=>{
+      rows.push(step(e,start,text,old=>{
+        if(old)return old;
         const line=el("div",null,"compaction");
         line.append(icon("compact"),el("span",text));
         return line;
@@ -1152,9 +1316,9 @@ function toolGroup(group,expanded,live,thread,settled,previous,step=(_e,_i,_key,
     }
   }
   if(rows.length!==stack.childElementCount||rows.some((n,i)=>stack.children[i]!==n))updateRows(stack,rows);
-  else if(folded)return folded;
+  else if(folded&&!changed)return folded;
   if(!tools.length||group.length===1)return stack;
-  const key="steps-"+(tools[0].id||tools[0].position||"");
+  const key="steps-"+callKey(tools[0]);
   // The transient stream can clear before the final snapshot. Keep the user's choice.
   if(live&&!settled?.has(key))return stack;
   const list=folded||el("details",null,"steps"),title=folded?.firstElementChild||el("summary");
@@ -1171,26 +1335,30 @@ function toolGroup(group,expanded,live,thread,settled,previous,step=(_e,_i,_key,
   }
   return list;
 }
-function toolCard(event,open,thread=current){
+function toolCard(event,open,thread=current,previous){
   const session=thread.session;
-  if(mobile)return phone.tool(event,session,thread);
-  const box=el("details",null,"record"),bar=el("summary",null,"tool");
-  box.dataset.id=event.id||"";box.open=open;
+  if(mobile)return phone.tool(event,session,thread,previous);
+  const box=previous||el("details",null,"record"),bar=box.firstElementChild||el("summary",null,"tool");
+  if(!previous){box.dataset.id=callKey(event);box.open=open;}
   const description=phone.describe(event);bar.title=description.label;
-  bar.append(icon(description.icon),el("span",description.label),el("small",({running:"执行中",done:"已完成",failed:"失败",denied:"已拒绝"})[event.status]||"未知",event.status));
-  box.append(bar);
+  bar.replaceChildren(icon(description.icon),el("span",description.label),el("small",({running:"执行中",done:"已完成",failed:"失败",denied:"已拒绝"})[event.status]||"未知",event.status));
+  const parts=[bar];
   const files=messageFiles.tool(event,thread);
-  if(files)box.append(files);
+  if(files)parts.push(files);
   const child=childLink(event,thread);
-  if(child)box.append(child);
+  if(child)parts.push(child);
   for(const [key,label] of [["input","输入"],["output","输出"],["meta","执行信息"]]){
-    if(event[key])box.append(el("small",label),el("pre",event[key]));
+    if(!event[key])continue;
+    const block=box.querySelector("pre."+key)||el("pre",null,key);
+    syncPlainText(block,event[key]);
+    parts.push(el("small",label),block);
   }
-  if(event.truncated)box.append(el("small","预览已截断。"));
+  if(event.truncated)parts.push(el("small","预览已截断。"));
   if(event.record){
     const before=event.pageEnd;
-    box.append(button("查看工具记录","quiet",()=>toolRecord(session,before,event.id,false)));
-  }else if(!event.input&&!event.output&&!event.meta)box.append(el("small","当前授权或引擎未提供详情。"));
+    parts.push(button("查看工具记录","quiet",()=>toolRecord(session,before,event.id,false)));
+  }else if(!event.input&&!event.output&&!event.meta)parts.push(el("small","当前授权或引擎未提供详情。"));
+  updateRows(box,parts);
   return box;
 }
 function toolRecord(session,before,call,raw){

@@ -69,9 +69,12 @@ const pickers=(()=>{
     box.replaceChildren(...items);
     if(!box.open)presentDialog(box);
     position();box.scrollTop=0;
-    const target=box.querySelector('[aria-checked="true"]')||box.querySelector("button:enabled");
+    // A current permission may be visible but unavailable on this device.
+    // Scroll to the button that can actually receive keyboard focus.
+    const target=box.querySelector('button:enabled[aria-checked="true"]')||box.querySelector("button:enabled");
     target?.focus({preventScroll:true});
-    if(target?.offsetTop+target?.offsetHeight>box.clientHeight)box.scrollTop=target.offsetTop-box.clientHeight/2;
+    if(target&&target.offsetTop+target.offsetHeight>box.clientHeight)
+      box.scrollTop=target.offsetTop-Math.max(0,(box.clientHeight-target.offsetHeight)/2);
   }
   function row(title,detail,click,checked){
     const node=el("button",null,"choiceRow"),text=el("span");
@@ -120,10 +123,11 @@ const pickers=(()=>{
     const current=()=>selection(rows,model,effort,observed);
     function choose(id,level=""){
       if(!check())return;
-      const candidate=rows.find(m=>m.id===id);
-      if((id&&!candidate)||(level&&!candidate?.efforts.includes(level)))return close();
-      model.value=id;
-      efforts(effort,rows,id,level);
+      if(model.value!==id||effort.value!==level){
+        model.value=id;
+        efforts(effort,rows,id,level);
+      }
+      // Reselecting the same model can resolve an unavailable saved effort.
       change();
     }
     function menu(){
@@ -133,8 +137,10 @@ const pickers=(()=>{
       const choices=[row("默认",description,()=>{choose("");close();},!model.value)];
       for(const m of rows){
         const option=row(displayName(m.id,m.name),null,()=>{
-          if(model.value!==m.id)choose(m.id);
-          if(m.efforts?.length>1)overview();else close();
+          // Keep only an explicit, supported level. An observed default is
+          // presentation only and must not become an override on another model.
+          choose(m.id,effort.value);
+          if(m.efforts?.length)overview();else close();
         },model.value===m.id);
         option.dataset.model=m.id;option.title=m.id;choices.push(option);
       }
@@ -142,35 +148,48 @@ const pickers=(()=>{
     }
     function overview(){
       const {id,option,name,level}=current(),levels=option?.efforts||[];
-      if(levels.length<2)return menuOnly();
+      if(!levels.length)return menuOnly();
       const heading=el("button",null,"pickerModel"),value=el("small",strength(level)||"默认强度");
-      heading.append(icon("bolt"),el("span",name),value,icon("chevron"));
+      heading.append(icon("bolt"),el("span",name));
+      if(levels.length>1)heading.append(value);
+      heading.append(icon("chevron"));
       heading.onclick=menu;
+      if(levels.length===1){
+        // A single supported level is still an override, distinct from
+        // leaving the setting to the engine. A slider cannot express both.
+        const only=levels[0];
+        return draw("模型与推理强度",[heading,list([
+          row("默认强度",null,()=>{choose(model.value);close();},!effort.value),
+          row(strength(only),null,()=>{choose(id,only);close();},effort.value===only)
+        ],"推理强度")]);
+      }
       const track=el("div",null,"effortTrack"),range=el("input");
       range.type="range";range.id="effortRange";range.min=0;range.max=levels.length-1;range.step=1;
       range.value=Math.max(0,levels.indexOf(level));
       range.setAttribute("aria-label","推理强度");
-      const dots=el("div",null,"effortDots");
+      const dots=el("div",null,"effortDots"),note=el("small","选择档位后生效","rangeHint");
       for(const x of levels)dots.append(el("i"));
       function reflect(text){
         const x=Number(range.value)/Number(range.max);
         track.style.setProperty("--fill",x*100+"%");
         range.setAttribute("aria-valuetext",text);
         value.textContent=text;
-        track.classList.toggle("unset",!levels.includes(level)&&!effort.value);
+        note.hidden=levels.includes(level)||!!effort.value;
+        track.classList.toggle("unset",!note.hidden);
       }
       range.oninput=()=>{
         const next=levels[Number(range.value)];
         choose(id,next);reflect(strength(next));
       };
       reflect(value.textContent);track.append(dots,range);
-      const items=[heading,track];
-      if(!levels.includes(level)){
-        const note=el("small","选择档位后生效","rangeHint");items.push(note);
-        range.onchange=()=>{range.oninput();note.hidden=true;};
-        range.onclick=()=>{if(!effort.value)range.onchange();};
-      }
-      draw("模型与推理强度",items);
+      // The thumb starts at zero for an unknown default. Choosing that first
+      // stop with a pointer or keyboard does not fire a native input event.
+      const first=()=>{if(!note.hidden)range.oninput();};
+      range.onclick=first;
+      range.onkeydown=e=>{
+        if(!e.ctrlKey&&!e.metaKey&&!e.altKey&&["Home","ArrowLeft","ArrowDown"].includes(e.key))first();
+      };
+      draw("模型与推理强度",[heading,track,note]);
     }
     function menuOnly(){menu();back=null;}
     overview();

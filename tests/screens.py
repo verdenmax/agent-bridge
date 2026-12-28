@@ -173,12 +173,18 @@ async def check_composer(page):
         response={state:"submitted"};
         tapAction();await Promise.resolve();tapAction();await Promise.resolve();
         if(calls.length!==1||calls[0].op!=="steer"||$("stop").disabled)throw Error("append interrupted");
+        response={state:"unknown"};
         $("stop").click();await Promise.resolve();
         if(calls[1]?.op!=="interrupt"||calls[1].turn!=="turn")throw Error("explicit stop blocked");
+        snapshot.active_turn="later";controls();
         response={state:"rejected",detail:"STALE_TURN"};
+        $("receipt").querySelector("button").click();await Promise.resolve();
+        if(calls[2]?.op!=="status"||calls[2].id!==calls[1].id||
+           !$("receipt").textContent.includes("停止请求")||!$("receipt").textContent.includes("原轮次"))
+          throw Error("stale stop reported on a new turn");
         write("revised");tapAction();await Promise.resolve();tapAction();await Promise.resolve();
         $("text").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",repeat:true}));
-        if(calls.length!==3||calls[2].text!=="revised"||$("text").value!=="revised")
+        if(calls.length!==4||calls[3].text!=="revised"||$("text").value!=="revised")
           throw Error("repeated or lost rejected message");
         calls.length=0;
         const event={kind:"text",role:"assistant",text:"Choose",followup:{id:"test-live",questions:[
@@ -191,8 +197,20 @@ async def check_composer(page):
         $("text").value="original";box.querySelector(".primary").click();
         choose.click();
         if(box.textContent.includes("请先选择"))throw Error("stale answer warning");
-        draw({...snapshot,pending:[{kind:"approval",request:"check-1",title:"Read file"}]});
-        if($("messages").querySelector(".replyCard textarea")?.value!=="Second")throw Error("answer lost during approval");
+        const editing=box.querySelector("textarea");
+        editing.focus();editing.setSelectionRange(1,4);
+        if(mobile){
+          const saved=catalog;
+          try{
+            applyScope({...saved,decide:true});
+            applyScope({...saved,decide:false});
+            if(!box.contains(editing)||editing.value!=="Second")throw Error("decision grant removed ordinary answer");
+          }finally{applyScope(saved,true);}
+        }
+        const request={kind:"approval",title:"Read file",reason:"Check a file. ".repeat(250)};
+        draw({...snapshot,pending:[{...request,request:"check-1"}]});
+        if(!$("messages").contains(editing)||document.activeElement!==editing||editing.value!=="Second"||
+           editing.selectionStart!==1||editing.selectionEnd!==4)throw Error("answer interrupted by approval");
         // An adjacent decision can move into the first one's coordinates.
         const original=resolveDecision,acted=[];
         try{
@@ -200,21 +218,31 @@ async def check_composer(page):
           const tap=(x=80)=>box.querySelector(".decision:not(.replyCard) .primary").dispatchEvent(
             new MouseEvent("click",{detail:1,clientX:x,clientY:140}));
           tap();
-          draw({...snapshot,pending:[{kind:"approval",request:"check-2",title:"Write file"}]});
+          box.scrollTop=box.scrollHeight;
+          draw({...snapshot,pending:[{...request,request:"check-2",title:"Write file"}]});
+          if(box.scrollTop)throw Error("new request opened at old approval buttons");
           tap();
           if(acted.join()!=="check-1")throw Error("repeat activated a second approval");
           box.querySelector(".decision:not(.replyCard) .primary").click();
           if(acted.join()!=="check-1,check-2")throw Error("explicit activation blocked");
-          draw({...snapshot,pending:[{kind:"question",request:"fix",title:"Color",questions:[{question:"Color"}]}]});
+          draw({...snapshot,pending:[{kind:"question",request:"fix",title:"Color",questions:[
+            {question:"Color"},{question:"Notes",optional:true}]}]});
+          const field=box.querySelector(".decision:not(.replyCard) textarea");
+          field.value="  ";tap(180);
+          if(acted.length!==2||document.activeElement!==field||box.querySelectorAll(".answerError").length!==1||
+             !$(field.getAttribute("aria-describedby"))?.textContent.includes("第 1 项"))
+            throw Error("missing answer sent or optional answer required");
+          field.value="red";field.dispatchEvent(new Event("input"));
+          if(field.hasAttribute("aria-invalid")||box.querySelector(".answerError"))throw Error("stale answer error");
           tap(180);
           syncReply({session:current.session,request:"fix",rejection:"BAD_DECISION",message:"请检查答案"});
-          const field=box.querySelector(".decision:not(.replyCard) textarea");
           field.value="blue";field.dispatchEvent(new Event("input"));
           tap(180);tap(180);
           if(acted.join()!=="check-1,check-2,fix,fix")throw Error("answer correction not isolated");
         }finally{resolveDecision=original;}
+        editing.focus();
         draw({...snapshot,events:[event,{kind:"text",role:"assistant",text:"more"}]});
-        if(box.querySelector("textarea").value!=="Second")throw Error("lost draft");
+        if(document.activeElement!==editing||!box.contains(editing)||editing.value!=="Second")throw Error("lost draft");
         const file=new File(["private"],"draft.txt");
         selected=[file];renderFiles();response={state:"rejected",detail:"STALE_TURN"};
         const send=box.querySelector(".primary");
@@ -248,6 +276,18 @@ async def check_composer(page):
         box.querySelector(".primary").click();await Promise.resolve();
         if(calls.length!==4||calls[3].text!=="「Notes」keep"||!box.hidden||
            $("text").value!=="original"||selected[0]!==file)throw Error("answer did not submit directly");
+        // A second request and a return to the same task can both arrive before the receipt.
+        snapshot.events=[{...event,followup:{id:"late",questions:[{question:"Notes"}]}}];
+        draw(snapshot);controls();
+        box.querySelector("textarea").value="first";
+        response={state:"unknown"};box.querySelector(".primary").click();await Promise.resolve();
+        snapshot.waiting_on="approval";draw(snapshot);controls();
+        if(!$("messages").querySelector(".replyCard textarea").disabled)throw Error("unlocked unconfirmed answer");
+        draw({events:[]});delete snapshot.waiting_on;draw(snapshot);controls();
+        response={state:"rejected",detail:"BUSY"};await checkReceipt(attempts.get("card"));
+        if(calls.length!==6||calls[5].op!=="status"||calls[5].id!==calls[4].id||
+           attempts.get("card").unsent?.[0]!=="「Notes」first"||box.querySelector("textarea").value||
+           $("text").value!=="original")throw Error("lost rejected answer after reopening");
         draw({events:[{kind:"text",role:"assistant",text:"Choose - First - Second"}]});
         if($("messages").querySelector(".replyCard")||!box.hidden)throw Error("forged controls");
       }finally{
@@ -283,6 +323,19 @@ async def check_composer(page):
       if(!$("choicePanel").open)throw Error("model update closed the approval picker");
       liveOptions({reviewer:"user"});
       if($("choicePanel").open)throw Error("outdated approval picker");
+      // The active preset is read-only for this device. A short viewport
+      // must scroll to the enabled action that actually has keyboard focus.
+      const view=visualViewport;
+      try{
+        Object.defineProperty(view,"height",{value:185,configurable:true});
+        liveOptions({sandbox:"dangerFullAccess",approval_policy:"never"});
+        $("policy").click();
+        const menu=$("choicePanel"),choice=menu.querySelector(".choiceRow");
+        const bounds=menu.getBoundingClientRect(),r=choice.getBoundingClientRect();
+        if(!menu.querySelector(".fullAccess:disabled[aria-checked=true]")||
+           document.activeElement!==choice||r.top<bounds.top||r.bottom>bounds.bottom)
+          throw Error("approval focus clipped");
+      }finally{delete view.height;pickers.close();}
       liveSettings=seen;
       // A different device starts a turn before we send our overrides.
       $("model").add(pending);$("model").value=pending.value;$("reviewer").value="auto_review";
@@ -382,8 +435,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             side=260 if color==0 else 2
             Image.new("RGB",(side,side),(color*40,110,180)).save(data,"PNG",compress_level=0)
             photos.append({"type":"input_image","image_url":"data:image/png;base64,"+base64.b64encode(data.getvalue()).decode()})
+        worker_id="00000000-0000-4000-8000-000000000002"
         (folder/"worker.jsonl").write_text("\n".join(map(json.dumps,[
-            {"type":"session_meta","payload":{"id":"00000000-0000-4000-8000-000000000002","cwd":str(b.project),"thread_source":"subagent","agent_path":"/root/test_runner","parent_thread_id":parent,"forked_from_id":parent,"subagent_history_start_ordinal":2}},
+            {"type":"session_meta","payload":{"id":worker_id,"cwd":str(b.project),"thread_source":"subagent","agent_path":"/root/test_runner","parent_thread_id":parent,"forked_from_id":parent,"subagent_history_start_ordinal":2}},
             {"type":"session_meta","payload":{"id":parent,"cwd":str(b.project)}},
             {"type":"event_msg","payload":{"type":"task_started","turn_id":"running-child"}},
             {"type":"response_item","payload":{"type":"message","role":"user","content":photos}},
@@ -392,6 +446,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             {"type":"response_item","payload":{"type":"function_call","call_id":"two","name":"read","arguments":"second"}},
             {"type":"response_item","payload":{"type":"function_call_output","call_id":"two","output":"child second"}},
             {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"text":"Verified by worker [结果](worker.md#L1)"}]}}
+        ]))+"\n")
+        (folder/"reporter.jsonl").write_text("\n".join(map(json.dumps,[
+            {"type":"session_meta","payload":{"id":"00000000-0000-4000-8000-000000000003","cwd":str(b.project),
+              "thread_source":"subagent","agent_path":"/root/test_runner/reporter","parent_thread_id":worker_id}},
+            {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"text":"Nested result"}]}}
         ]))+"\n")
         # Desktop stays light even if the OS requests dark surfaces.
         await pc.emulate_media(color_scheme="dark")
@@ -563,6 +622,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.keyboard.press("Escape")
         await expect(reader).to_be_visible()
         await capture(pc,"child-agent")
+        await reader.locator("#agentBranch").click()
+        nested=pc.locator("#dialogBody .agentRow")
+        await expect(nested).to_contain_text("reporter")
+        await nested.press("Enter")
+        await expect(reader.get_by_text("Nested result",exact=True)).to_be_visible()
+        await expect(reader.locator(".fileLink")).to_be_hidden()
+        await pc.keyboard.press("Escape")
+        await expect(nested).to_be_focused()
+        await pc.keyboard.press("Escape")
+        await expect(reader.locator(".steps[open] .record[open]")).to_be_visible()
         await reader.locator(".fileLink").click()
         await pc.locator("#fileViewer").get_by_role("button",name="重试").click()
         await pc.unroute("**/rpc",lose_first_read)
@@ -917,22 +986,36 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#roster .entry")).to_have_count(0)
         # Same catalog contract as a Windows machine. Missing tools should never
         # discard the prompt or prevent selecting another installed harness.
+        saved_default=dict(harness="codex",model="retired",effort="high")
         async def retired(route):
             if not route.request.post_data_json.get("scope_only"):
                 return await route.continue_()
             payload=await (await route.fetch()).json()
-            payload["data"]["defaults"]=dict(harness="codex",model="retired",effort="high")
+            payload["data"]["defaults"]=saved_default
             await route.fulfill(json=payload)
         await pc.route("**/rpc",retired)
         await pc.locator("#new").click()
         await expect(pc.locator("#dialogBody")).to_contain_text("retired")
-        await pc.unroute("**/rpc",retired)
         await expect(pc.locator("#startTask")).to_be_disabled()
         await pc.get_by_role("button",name="使用引擎默认值",exact=True).click()
         await expect(pc.locator("#startTask")).to_be_enabled()
         await pc.locator("#close").click()
+        # The model still exists but its old effort no longer does. Reselect
+        # that same model without switching away or dropping the model itself.
+        saved_default.update(harness="claude",model="haiku")
+        await pc.locator("#settings").click()
+        await pc.locator("#defaults").click()
+        await expect(pc.locator("#startTask")).to_be_disabled()
+        await pc.unroute("**/rpc",retired)
+        await pc.locator("#taskPicker").click()
+        await pc.locator('[data-model="haiku"]').click()
+        await expect(pc.locator("#taskModel")).to_have_value("haiku")
+        await expect(pc.locator("#taskEffort")).to_have_value("")
+        await expect(pc.locator("#startTask")).to_be_enabled()
+        await pc.locator("#close").click()
         await pc.evaluate("""()=>{
           catalog.defaults={harness:"codex"};
+          catalog.harnesses.codex.push({id:"single",efforts:["high"]});
           about.windows=true;
           catalog.installations={
             codex:{status:"incomplete",selected:null,sources:["desktop"]},
@@ -948,16 +1031,38 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#startTask")).to_be_enabled()
         await expect(pc.locator("#prompt")).to_have_value("保留草稿")
         await pc.locator("#harness").select_option("codex")
+        await pc.locator("#taskPicker").click()
+        await pc.locator('[data-model="single"]').click()
+        await expect(pc.locator("#taskEffort")).to_have_value("")
+        await pc.get_by_role("radio",name="High",exact=True).click()
+        await expect(pc.locator("#taskEffort")).to_have_value("high")
+        await pc.locator("#taskPicker").click()
+        await pc.locator(".pickerModel").click()
+        await pc.locator('[data-model="gpt-5.5"]').click()
+        await pc.locator("#effortRange").press("End")
+        await pc.keyboard.press("Escape")
+        missing=True
         async def refreshed(route):
-            if route.request.post_data_json["op"]!="catalog":
+            request=route.request.post_data_json
+            if request["op"]!="catalog" or request.get("scope_only"):
                 return await route.continue_()
             result=await route.fetch()
             body=await result.json()
-            body["data"]["installations"]={"codex":dict(status="found",selected="npm",sources=["npm"])}
+            if missing:
+                body["data"]["harnesses"]["codex"]=[]
+                body["data"]["installations"]={"codex":dict(status="not_found",selected=None,sources=[])}
+            else:
+                body["data"]["installations"]={"codex":dict(status="found",selected="npm",sources=["npm"])}
             await route.fulfill(response=result,json=body)
         await pc.route("**/rpc",refreshed)
         await pc.get_by_text("重新检测",exact=True).click()
+        await expect(pc.locator(".defaultWarning")).to_contain_text("gpt-5.5")
+        await expect(pc.locator("#startTask")).to_be_disabled()
+        missing=False
+        await pc.get_by_text("重新检测",exact=True).click()
         await expect(pc.locator(".installHint")).to_contain_text("npm")
+        await expect(pc.locator("#taskModel")).to_have_value("gpt-5.5")
+        await expect(pc.locator("#taskEffort")).to_have_value("xhigh")
         await expect(pc.locator("#startTask")).to_be_enabled()
         await expect(pc.locator("#prompt")).to_have_value("保留草稿")
         await pc.unroute("**/rpc",refreshed)
@@ -1042,8 +1147,18 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await capture(pc,"desktop-model-list")
         await pc.locator('[data-model="sonnet"]').click()
         await check_surface(pc,"#choicePanel")
+        await pc.locator("#effortRange").press("Home")
+        await expect(pc.locator("#taskEffort")).to_have_value("low")
         await pc.locator("#effortRange").press("End")
         await expect(pc.locator("#taskEffort")).to_have_value("high")
+        await pc.locator(".pickerModel").click()
+        await pc.locator('[data-model="opus"]').click()
+        await expect(pc.locator("#taskEffort")).to_have_value("high")
+        await pc.locator("#effortRange").press("End")
+        await expect(pc.locator("#taskEffort")).to_have_value("max")
+        await pc.locator(".pickerModel").click()
+        await pc.locator('[data-model="sonnet"]').click()
+        await expect(pc.locator("#taskEffort")).to_have_value("")
         await pc.keyboard.press("Escape")
         await expect(pc.locator("#modal")).to_be_visible()
         await pc.locator("#harness").select_option("antigravity")
@@ -1188,18 +1303,28 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#messages .compaction")).to_have_text("已压缩上下文 × 2")
         await pc.locator("#messages .note>summary").click()
         await capture(pc,"tools-running")
+        assert await pc.evaluate("""()=>{
+          const summary=$("messages").querySelector(".note>summary");
+          summary.focus();
+          demoView.events[0].text+="，等待确认";draw(demoView);
+          return summary===document.activeElement&&!summary.parentElement.open;
+        }""")
         # The external log can advance without an app-server turn handle.
         assert await pc.evaluate("""()=>{
           const first=$("messages").querySelector(".record"),note=$("messages").querySelector(".note");
           first.open=true;first.querySelector("summary").focus();
+          const output=first.querySelector("pre.output");
+          getSelection().setBaseAndExtent(output.firstChild,0,output.firstChild,6);
+          demoView.events[1].output+=" continued";
           demoView.events.at(-1).output="more tool output";
           draw({...demoView,active_turn:null,desktop_running:true});
-          return note.isConnected&&first.contains(document.activeElement)&&first.open&&
+          const kept=output.textContent.endsWith(" continued")&&getSelection().toString()==="result";
+          getSelection().removeAllRanges();
+          return kept&&note.isConnected&&first.contains(document.activeElement)&&first.open&&
             !$("messages").querySelector(".steps");
         }""")
         await pc.evaluate("""()=>{
           document.activeElement.blur(); // No active reader. The group should now fold.
-          demoView.events.at(-1).status="done";
           // The stream is already rendering a reply. Its next patch beats
           // the matching tool in the synthetic watch, independent of the host.
           liveAssistant=true;
@@ -1209,8 +1334,20 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                       {id:"reply",role:"assistant",text:"reply-in-progress"}]);
         }""")
         await expect(pc.locator("#flow .delta")).to_have_count(4)
+        # A start event alone cannot replace output. Finishing the tool and
+        # appending the next delta must leave the selected reply intact.
         await pc.evaluate("draw(demoView)")
-        await expect(pc.locator("#flow pre")).to_have_text(["another-command","reply-in-progress"])
+        await expect(pc.locator("#flow pre")).to_have_text(["patch-before-watch","another-command","reply-in-progress"])
+        assert await pc.evaluate("""()=>{
+          const reply=$("flow").lastChild.lastChild.firstChild;
+          getSelection().setBaseAndExtent(reply,0,reply,5);
+          demoView.events.at(-1).status="done";draw(demoView);
+          if($("flow").querySelector('[data-tool="cmd7"]'))return false;
+          renderFlow([{id:"new",role:"command",text:"another-command"},
+                      {id:"reply",role:"assistant",text:"reply-in-progress…"}]);
+          return reply.isConnected&&getSelection().toString()==="reply";
+        }""")
+        await expect(pc.locator("#flow pre")).to_have_text(["another-command","reply-in-progress…"])
         await expect(pc.locator("#messages .note")).to_have_count(1)
         await expect(pc.locator("#messages .note[open]")).to_have_count(0)
         await expect(pc.locator("#messages .steps:not([open])")).to_have_count(1)
@@ -1332,6 +1469,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 store.clear()
                 return {"ok":True}
             op=v.get("body",{}).get("op")
+            if op=="catalog" and not v["body"].get("scope_only") and store.pop("fail_discovery",False):
+                return {"ok":False,"error":"OFFLINE"}
             if op=="catalog" and (gate:=store.get("grant_gate")):
                 started,release=gate
                 started.set()
@@ -2147,8 +2286,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(allow).to_be_disabled()
         finally:
             release_reply.set()
-        await pc.locator("#decisions").get_by_text("查询状态").click()
+        query=pc.locator("#decisions").get_by_text("查询状态",exact=True)
+        await query.press("Enter")
         await expect(pc.locator("#decisions")).to_contain_text("未查到该命令")
+        await expect(query).to_be_focused()
         await expect(allow).to_be_disabled()
         assert decisions==[("resolve",decisions[0][1]),("status",decisions[0][1])]
         await pc.unroute("**/rpc",offline_approval)
@@ -2330,6 +2471,14 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         reader=app.locator("#agentDialog")
         await expect(reader.locator(".fileCard img")).to_have_count(len(photos))
         await device_ui.check_sheet("#agentDialog")
+        await expect(reader.locator("#agentBranch")).to_be_visible()
+        await touch_targets(app,"#agentBranch")
+        await reader.locator("#agentBranch").click()
+        await app.locator("#dialogBody .agentRow").click()
+        await expect(reader.get_by_text("Nested result",exact=True)).to_be_visible()
+        await touch_targets(app,"#agentBack,#agentClose")
+        assert await app.evaluate("bridgeBack() && bridgeBack()")
+        await expect(reader.locator(".fileOpen").first).to_be_visible()
         await change_scope(True,files=False)
         await app.evaluate("queryScope()")
         delay_image=True
@@ -2398,6 +2547,22 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#projectFilter").select_option(other_project)
         await expect(app.locator(".results .log")).to_have_count(1)
         await expect(app.locator(".liveTasks .entry")).to_have_count(0)
+        # A retry still belongs to the project picked in this drawer, even
+        # though the drawer has already been replaced by the task editor.
+        await app.evaluate("delete catalog.harnesses")
+        store["fail_discovery"]=True
+        await app.locator(".drawerTools button").click()
+        await app.locator("#prompt").fill("保留项目和内容")
+        await app.get_by_role("button",name="重新读取任务选项").click()
+        await expect(app.locator("#taskProject")).to_have_value(other_project)
+        await expect(app.locator("#taskProject option:checked")).to_have_text("second/"+b.project.name)
+        await expect(app.locator("#selectedProject")).to_have_text(other_project)
+        await expect(app.locator("#prompt")).to_have_value("保留项目和内容")
+        await app.locator("#taskProject").select_option("")
+        await expect(app.locator("#selectedProject")).to_be_hidden()
+        await touch_targets(app,"#projectPath")
+        await app.locator("#dialogBack").click()
+        await expect(app.locator("#projectFilter")).to_have_value(other_project)
         await app.locator(".results .log").click()
         await expect(app.locator("#messages")).to_contain_text("Start 1")
         assert not await app.get_by_text("新建分支",exact=True).count()
@@ -2551,7 +2716,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # The filtered page predates a reply from another app. The activity
         # poll must update the read target without clearing the search.
         await pc.locator("#filter").fill("分析输入记录")
-        await expect(pc.locator("#recent .caption span")).to_have_text("1")
+        await expect(pc.locator("#recent .results")).to_be_empty()
+        await expect(pc.locator("#recent .caption")).to_be_hidden()
         with active_file.open("a") as f:
             f.write(event("response_item",type="message",role="assistant",content=[{"text":history_line(0)}]))
             f.write(json.dumps(dict(type="event_msg",timestamp=datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -2622,7 +2788,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             f.write(event("event_msg",type="turn_aborted",turn_id="first-desktop"))
         await b.call("create","--resume","log-missing","--id","index-paused")
         await pc.locator("#filter").fill(origin["session"])
-        await expect(pc.locator("#recent .caption span")).to_have_text("1")
+        await expect(pc.locator("#recent .results")).to_be_empty()
         await expect(idle_row).to_be_visible()
         await expect(pc.locator("#recent .log")).to_have_count(0)
         await expect(pc.locator("#send")).to_be_enabled()

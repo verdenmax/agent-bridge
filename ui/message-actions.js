@@ -4,7 +4,8 @@
 // the row, a transcript, a thread ID or HTML from a conversation.
 const messageActions=(()=>{
   let reading,hold,readError;
-  const live=button=>button.isConnected&&(!button.closest("dialog")||button.closest("dialog").open);
+  const live=button=>button.isConnected&&!button.closest("[hidden]")&&
+    (!button.closest("dialog")||button.closest("dialog").open);
   function clearHold(){clearTimeout(hold?.timer);hold=null;}
   function bind(bubble,footer,readText,truncated){
     const more=button("","quiet messageMore",()=>menu());
@@ -105,7 +106,9 @@ const messageActions=(()=>{
     stop();
     const token=nonce(),control=button("停止朗读","quiet readStop",stop);
     control.prepend(icon("stop"));
-    (source.closest("#agentDialog")?.querySelector(".dialogTop")||document.querySelector("main header")).append(control);
+    const close=source.closest("#agentDialog")?.querySelector("#agentClose");
+    if(close)close.before(control);
+    else document.querySelector("main header").append(control);
     reading={source,token,control};
     try{
       if(mobile)await checked({action:"readMessage",text,token});

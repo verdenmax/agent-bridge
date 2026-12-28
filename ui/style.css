@@ -83,7 +83,7 @@ body:not(.mobile) #modal.taskEditor{width:min(680px,94vw);padding:26px 30px 28px
 summary{cursor:pointer;color:var(--accent);overflow-wrap:anywhere}
 .taskOptions select{max-width:65%;background:white;border:1px solid var(--line)}
 .filters{display:grid;gap:9px;margin-bottom:10px}
-.filters>*,.decision textarea,.rename{width:100%;border:1px solid var(--line);background:#fff;border-radius:10px;padding:10px;min-width:0;outline-color:var(--accent);margin:5px 0}
+.filters>*,.decision textarea,.rename,:where(#projectPath){width:100%;border:1px solid var(--line);background:#fff;border-radius:10px;padding:10px;min-width:0;outline-color:var(--accent);margin:5px 0}
 #modal:has(.results),#modal:has(.source){width:min(690px,94vw)}
 .results{overflow:auto;max-height:51vh}
 .results .log,.entry.log{width:100%;max-width:100%;white-space:normal;justify-content:flex-start;flex:none;text-align:left}
@@ -368,6 +368,7 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
 .historyPanel{min-width:0}
 .historyPanel .caption{padding:12px 4px 6px;font-weight:600;gap:6px;display:flex;align-items:center}
 .historyPanel .caption span{font-size:11px;font-weight:500}
+.historyPanel .caption[hidden]+.historyFilters{margin-top:10px}
 .historyFilters{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px;margin:0 0 9px}
 .historyFilters select,.historyPanel input{border:1px solid var(--line);border-radius:10px;padding:8px;font:13px system-ui;background:transparent;color:inherit;min-width:0;max-width:100%;text-overflow:ellipsis}
 .historyPanel input{width:100%;margin-top:12px}
@@ -432,8 +433,7 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
 #settings{flex:1;margin:4px 0;min-width:0}
 .settingsItem{width:100%;justify-content:flex-start;gap:12px;padding:12px}
 #settings:hover,.settingsItem:hover{background:var(--bg)}
-#taskProject,#pairScope,#projectPath{min-width:0;max-width:74%;text-overflow:ellipsis}
-#projectPath{max-width:100%;width:100%}
+#taskProject,#pairScope{min-width:0;max-width:74%;text-overflow:ellipsis}
 .fixedProject{overflow-wrap:anywhere}
 #count{padding:15px 5px 6px;font-weight:500;font-size:12px;color:var(--muted)}
 #roster .entry{padding:10px 8px;gap:9px}
@@ -501,12 +501,12 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
   #pair{padding:6px 8px}
 }
 /* A read-only child list never takes space from answers or the composer. */
-#agentToggle{flex:none;gap:5px;border-radius:20px;background:var(--bg);padding:7px 11px;font-size:13px;font-weight:500}
-#agentToggle b{font:inherit;font-variant-numeric:tabular-nums}
-#agentToggle:has(.taskSpinner){color:var(--accent);background:var(--pale)}
-#agentToggle:has(.taskSpinner) [data-icon]{display:none}
-#agentToggle .taskSpinner{color:inherit;order:-1;margin:0 3px}
-#agentToggle:hover,#agentToggle[aria-expanded=true]{background:var(--hot)}
+.agentToggle{flex:none;gap:5px;border-radius:20px;background:var(--bg);padding:7px 11px;font-size:13px;font-weight:500}
+.agentToggle b{font:inherit;font-variant-numeric:tabular-nums}
+.agentToggle:has(.taskSpinner){color:var(--accent);background:var(--pale)}
+.agentToggle:has(.taskSpinner) [data-icon]{display:none}
+.agentToggle .taskSpinner{color:inherit;order:-1;margin:0 3px}
+.agentToggle:hover,.agentToggle[aria-expanded=true]{background:var(--hot)}
 #agents[open]{display:flex;flex-direction:column;overflow:hidden;padding:0}
 body:not(.mobile) #agents[open]{
   position:fixed;inset:0 0 0 auto;margin:0;width:min(380px,94vw);height:100dvh;max-height:100dvh;
@@ -521,11 +521,12 @@ body:not(.mobile) #agents[open]{
 .mobile #agents[open]{--sheet-limit:78dvh;width:100%}
 .mobile #agents .dialogTop{padding:16px 10px 6px 20px}
 .mobile #agents .dialogTop:before{top:8px}
-.mobile #agentsClose,.mobile #agentToggle{height:48px;min-width:48px}
-.mobile #agentToggle{background:transparent;padding-inline:6px}
-.mobile #agentToggle:has(.taskSpinner) [data-icon]{display:flex}
-.mobile #agentToggle .taskSpinner{order:1;margin:0;width:12px;height:12px}
-.mobile #agentToggle span{display:none}
+.mobile #agentsClose,.mobile .agentToggle{height:48px;min-width:48px}
+.mobile .agentToggle{background:transparent;padding-inline:6px}
+.mobile .agentToggle:has(.taskSpinner) [data-icon]{display:flex}
+.mobile .agentToggle .taskSpinner{order:1;margin:0;width:12px;height:12px}
+.mobile .agentToggle span{display:none}
+@media(max-width:680px){.agentToggle span{display:none}}
 @media(max-width:420px){
   .mobile header{padding-inline:8px;gap:4px}
   .mobile #heading{gap:2px}
@@ -534,11 +535,10 @@ body:not(.mobile) #agents[open]{
     width:14px;height:14px;border-radius:50%;border:2px solid currentColor;
     border-top-color:transparent;background:none;animation:task-spin .9s linear infinite;
   }
-  .mobile #agentToggle:has(.taskSpinner){padding-inline:3px;gap:3px}
-  .mobile #agentToggle .taskSpinner{display:none}
+  .mobile .agentToggle:has(.taskSpinner){padding-inline:3px;gap:3px;position:relative}
+  .mobile .agentToggle .taskSpinner{position:absolute;top:4px;right:1px}
 }
 @media(prefers-reduced-motion:reduce){.mobile #live.working:before{animation:none}}
-@media(max-width:680px){#agentToggle span{display:none}}
 .agentRow{display:flex;width:100%;text-align:left;justify-content:flex-start;gap:10px;padding:12px 10px;border-radius:14px;min-height:48px}
 .agentRow:hover{background:var(--bg)}
 .agentRow span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -550,13 +550,19 @@ body:not(.mobile) #agents[open]{
 #agentDialog[open]{width:min(var(--reader-width),95vw);height:min(88dvh,100% - 32px);padding:0;overflow:hidden;display:flex;flex-direction:column}
 #agentError:not(:empty){flex:none;max-height:25dvh;overflow:auto;overflow-wrap:anywhere;padding:10px 16px;margin:0;border-top:1px solid var(--line)}
 #agentDialog .dialogTop{flex:none;gap:12px;min-width:0;padding:10px 16px;margin:0;border-bottom:1px solid var(--line)}
-#agentTitle{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#agentClose{flex:none;height:40px;width:40px}
+#agentTitle{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+:is(#agentClose,#agentBack){flex:none;height:40px;width:40px}
 #agentMessages{overflow:auto;overscroll-behavior:contain;overflow-anchor:none;min-height:0;flex:1;width:100%;max-width:none;padding:18px clamp(12px,3vw,42px)}
 #agentMessages .bubble p{font-size:inherit;color:inherit;line-height:inherit}
 .mobile #agentDialog[open]{width:100%;--sheet-limit:88dvh}
 .mobile #agentDialog .dialogTop{padding-top:16px}
 .mobile #agentDialog .dialogTop:before{top:8px}
+@media(max-width:440px){
+  #agentDialog .dialogTop{gap:4px;padding-inline:8px}
+  #agentTitle{font-size:17px}
+  #agentDialog .readStop{flex:none;width:48px;padding:4px 8px;white-space:normal;line-height:1.25}
+  #agentDialog .readStop svg{display:none}
+}
 #hint.executionHint{display:block;min-width:0;flex:0 0 auto;color:var(--muted);font-size:12px;white-space:nowrap}
 #hint.executionHint:before{content:"";display:inline-block;width:6px;height:6px;margin-right:5px;vertical-align:2px;background:currentColor;border-radius:50%}
 @container(min-width:696px){#hint.executionHint:after{content:" · 本轮结束后可发送"}}
@@ -598,7 +604,7 @@ body:not(.mobile) #agents[open]{
 .mobile .snippet>div{padding:0 5px 0 13px}
 .mobile .taskOptions{padding-block:0}
 .mobile .taskOptions[open]{padding-bottom:13px}
-.mobile .taskOptions>summary,.mobile .callMeta>summary{
+.mobile :is(.taskOptions,.callMeta,.note)>summary{
   min-height:48px;padding-block:12px;line-height:1.6
 }
 .mobile .taskOptions>summary{margin-inline:-13px;padding-inline:13px}
@@ -636,7 +642,7 @@ body:not(.mobile) #agents[open]{
 
 /* On phones only the navigation drawer owns the fixed settings action. */
 #modal:not(.navDrawer) .railFooter{display:none}
-.mobile #switcher,.mobile #close,.mobile #agentClose,.mobile #dialogBack{
+.mobile #switcher,.mobile #close,.mobile #agentClose,.mobile #agentBack,.mobile #dialogBack{
   width:48px;height:48px;flex:none;border-radius:50%;padding:0;color:var(--ink)
 }
 .mobile #switcher svg{width:24px;height:24px}
@@ -753,8 +759,9 @@ body:not(.mobile) #agents[open]{
 .mobile .deviceEdit svg{stroke-width:3}
 .mobile #modal .danger{color:#b3261e}
 .mobile #modal :is(input.rename,#projectPath,textarea){font-size:16px}
-.mobile #modal .rename{min-height:50px;padding:12px;background:var(--bg);border-color:var(--line)}
+.mobile #modal :is(.rename,#projectPath){min-height:50px;padding:12px;background:var(--bg);border-color:var(--line)}
 .mobile #choicePanel .choiceRow:disabled{opacity:.76}
+.mobile #modal :is(.installHint,.defaultWarning) button{min-height:48px}
 .mobile #modal .row select,.mobile #modal .taskPicker{min-height:48px;font-size:16px}
 .mobile #modal #taskProject{max-width:calc(100% - 2em - 12px)}
 .mobile #modal .taskPicker{height:auto;flex-wrap:wrap;gap:0 5px}
