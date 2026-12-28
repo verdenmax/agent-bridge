@@ -651,6 +651,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await reader.locator(".messageMore").first.click()
         await pc.locator("#choicePanel").get_by_text("复制",exact=True).click()
         await expect(reader.locator("#agentError")).to_contain_text("剪贴板")
+        retry_copy=reader.locator(".copyAnswer").first
+        await retry_copy.press("Enter")
+        await expect(retry_copy).to_be_focused()
         await expect(pc.locator("#banner")).to_be_empty()
         await pc.evaluate("""()=>{
           Object.defineProperty(navigator,"clipboard",{configurable:true,value:{
@@ -1720,6 +1723,17 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             row=pc.locator("#messages "+selector).last
             await row.locator(".copyAnswer").click()
             assert await pc.evaluate("navigator.clipboard.readText()")==await row.locator(".bubble").inner_text()
+        # The desktop text fallback confirms the copy in the conversation
+        # after closing the preview, never in the next message's dialog.
+        await pc.evaluate('Object.defineProperty(navigator,"share",{value:undefined,configurable:true})')
+        try:
+            await row.locator(".messageMore").click()
+            await pc.locator("#choicePanel").get_by_text("分享",exact=True).click()
+            await pc.locator(".shareChoices").get_by_text("复制文本",exact=True).click()
+            await expect(pc.locator("#modal")).to_be_hidden()
+            await expect(pc.locator("body>.toast").last).to_have_text("已复制")
+        finally:
+            await pc.evaluate("delete navigator.share")
         # Browsers without the async Clipboard API still support a user-initiated copy.
         await pc.evaluate("""()=>{
           Object.defineProperty(navigator,"clipboard",{value:null,configurable:true});

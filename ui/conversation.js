@@ -538,7 +538,7 @@ function renderResponse(node,text,thread,cwd){
         const source=pre.textContent;
         await copyText(source,bar);
         if(pre.textContent===source)copy.textContent="已复制";
-      });
+      },{keepFocus:true});
       bar.append(copy);
       block.append(bar,pre);node.append(block);continue;
     }
@@ -569,17 +569,31 @@ function renderResponse(node,text,thread,cwd){
     if(i+1<lines.length)node.append("\n");
   }
 }
+// A delayed permission denial must not copy a newer selection or overwrite
+// a later copy through the synchronous fallback.
+let copyAttempt=0;
+const staleCopy=Error("复制已取消"),copyDenied=Error("浏览器未允许复制，请检查剪贴板权限");
 async function copyText(text,parent){
-  try{await navigator.clipboard.writeText(text);return;}
+  recovered("clipboard");
+  const attempt=++copyAttempt;
+  function check(){
+    const dialog=document.activeElement?.closest("dialog");
+    if(attempt!==copyAttempt||document.hidden||!parent?.isConnected||
+       parent.closest("[hidden],dialog:not([open])")||dialog&&!dialog.contains(parent))throw staleCopy;
+  }
+  try{await navigator.clipboard.writeText(text);}
   catch{
-    if(!parent?.isConnected||parent.closest("dialog:not([open])"))throw Error("复制已取消");
+    check();
     const field=el("textarea");field.value=text;field.className="clipboardFallback";
     const prior=document.activeElement;parent.append(field);
-    try{field.select();if(document.execCommand?.("copy"))return;}
-    catch{/* Some WebViews expose the method but forbid it. */}
+    try{
+      field.focus({preventScroll:true});field.select();
+      if(document.activeElement===field&&document.execCommand?.("copy"))return;
+    }catch{/* Some WebViews expose the method but forbid it. */}
     finally{field.remove();prior?.focus({preventScroll:true});}
-    throw Error("浏览器未允许复制，请检查剪贴板权限");
+    throw copyDenied;
   }
+  check();
 }
 function messageFooter(e,agent){
   const bar=el("div",null,"messageFooter");
@@ -590,9 +604,11 @@ function messageFooter(e,agent){
   }
   if(e.text){
     const copy=button("","quiet copyAnswer",async()=>{
-      await copyText(e.text,bar);
+      const text=e.text;
+      await copyText(text,bar);
+      if(e.text!==text)return flash("已复制点击时的内容",bar);
       copy.replaceChildren(icon("check"));setTimeout(()=>copy.replaceChildren(icon("copy")),1400);
-    });
+    },{keepFocus:true});
     copy.title=e.truncated?"复制可见部分":agent?"复制回复":"复制消息";
     copy.setAttribute("aria-label",copy.title);copy.append(icon("copy"));bar.append(copy);
   }

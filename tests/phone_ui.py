@@ -699,10 +699,32 @@ class Device:
         await copy.click()
         await page.set_viewport_size(viewport)
         assert await page.evaluate("navigator.clipboard.readText()")=="编辑"
-        await trigger.click()
-        await choose("选择文本")
-        await expect(field).to_have_value(text)
-        await capture(page,"message-selection")
+        # A permission denial can arrive after a second copy or after opening
+        # an editor. Neither the old fallback nor its feedback belongs there.
+        await page.evaluate("""()=>{
+          window.copies=[];
+          navigator.clipboard.writeText=text=>new Promise((ok,no)=>copies.push({text,ok,no}));
+          document.execCommand=()=>{copies.fallback=true;return true;};
+        }""")
+        try:
+            direct=row.locator(".copyAnswer")
+            await direct.click()
+            await page.locator("#messages .msg:not(.me) .copyAnswer").last.click()
+            await page.evaluate("copies[1].ok();copies[0].no()")
+            await direct.click()
+            await trigger.click()
+            await choose("选择文本")
+            await expect(field).to_have_value(text)
+            await capture(page,"message-selection")
+            await field.select_text()
+            await page.evaluate("copies[2].no()")
+            assert await page.evaluate("copies.length===3&&!copies.fallback")
+            await copy.click()
+            await field.fill("等待复制时继续编辑")
+            await page.evaluate("copies[3].ok()")
+            await expect(field).to_have_value("等待复制时继续编辑")
+        finally:
+            await page.evaluate("delete navigator.clipboard.writeText;delete document.execCommand;delete window.copies")
         await page.locator("#close").click()
         await trigger.click()
         await choose("朗读")

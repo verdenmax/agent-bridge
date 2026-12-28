@@ -221,11 +221,11 @@ function button(label,cls,fn,{keepFocus=false,anchor}={}){
       if(keepFocus)b.setAttribute("aria-disabled","true");else b.disabled=true;
       try{await result;}finally{if(keepFocus)b.removeAttribute("aria-disabled");else b.disabled=false;}
     }catch(e){
-      if(owner!==cycle||dialog&&(!source.isConnected||!dialog.open)||e.message==="STALE_BINDING"&&!source.isConnected)return;
+      if(e===staleCopy||owner!==cycle||dialog&&(!source.isConnected||!dialog.open)||e.message==="STALE_BINDING"&&!source.isConnected)return;
       if(child&&source.closest("[hidden]"))return;
       if(child)$("agentError").textContent=failure(e);
       else if(message&&!dialog){
-        if(source.isConnected)banner(failure(e));
+        if(source.isConnected)banner(failure(e),e===copyDenied?"clipboard":"action");
       }else if($("modal").open)$("dialogError").textContent=failure(e);else banner(failure(e));
     }finally{
       // Showing the error footer can shrink the scrollable body. Leave a

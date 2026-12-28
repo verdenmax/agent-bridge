@@ -17,7 +17,7 @@ const messageActions=(()=>{
       // Keep this menu and its editor/share preview on one explicit snapshot.
       const text=readText();
       const refresh=pickers.actions(more,[[
-        ["copy",truncated?"复制可见部分":"复制",async()=>{await copyText(text,footer);if(live(more)&&!$("modal").open)flash("已复制");}],
+        ["copy",truncated?"复制可见部分":"复制",async()=>{await copyText(text,footer);if(live(more)&&!$("modal").open)flash("已复制",footer);}],
         ["select","选择文本",()=>edit(text)],
         ()=>reading?.source===more?["stop","停止朗读",stop]:["speaker","朗读",()=>speak(more,text)],
         ["share","分享",()=>share(text,truncated),"›"]
@@ -60,9 +60,12 @@ const messageActions=(()=>{
     const reset=button("还原","quiet",()=>{field.value=original;field.setSelectionRange(0,0);field.scrollTop=0;sync();});
     const all=button("全选","quiet",()=>{field.focus();field.select();sync();});
     const copy=button("","primary",async()=>{
-      const value=field.value.slice(field.selectionStart,field.selectionEnd)||field.value;
-      await copyText(value,bar);
-      if(inDialog(field)){dismiss();flash("已复制");}
+      const {value,selectionStart:start,selectionEnd:end}=field;
+      await copyText(value.slice(start,end)||value,bar);
+      if(!inDialog(field))return;
+      if(field.value!==value||field.selectionStart!==start||field.selectionEnd!==end)
+        return flash("已复制点击时的内容",bar);
+      dismiss();flash("已复制");
     },{keepFocus:true});
     const sync=()=>{
       copy.textContent=field.selectionStart!==field.selectionEnd?"复制所选":"复制全文";
@@ -143,7 +146,11 @@ const messageActions=(()=>{
           if(mobile)await checked({action:"shareMessage",format,text});
           else if(format==="text"){
             if(navigator.share)await navigator.share({text});
-            else{await copyText(text,choices);if(inDialog(choices))flash("已复制");}
+            else{
+              await copyText(text,choices);
+              if(inDialog(choices)){dismiss();flash("已复制");}
+              return;
+            }
           }else if(format==="image")await saveImage(text,choices);
           else printMessage(text);
           if(inDialog(choices))dismiss();
