@@ -272,6 +272,7 @@ class Device:
         await capture(page,"phone-tour")
         await guide.get_by_text("跳过",exact=True).click()
         await expect(guide).to_have_count(0)
+        await expect(page.locator("#taskFolder")).to_be_focused()
         await page.locator("#text").fill("保留草稿")
         await page.locator("#switcher").click()
         await page.locator("#disconnect").click()
@@ -297,7 +298,10 @@ class Device:
                     (a.top>b.bottom||a.left>b.right)&&text.scrollHeight<=text.clientHeight+1;
             }""")
         await page.set_viewport_size(viewport)
-        await tap("task","#tour .primary")
+        # Keyboard navigation stays inside the tip, not the underlying menu.
+        await page.keyboard.press("Shift+Tab")
+        await expect(guide.locator(".primary")).to_be_focused()
+        await page.keyboard.press("Enter")
         await tap("files","#taskFolder")
         await expect(page.locator("#modal.fileBrowser")).to_be_visible()
         await tap("files","#close")

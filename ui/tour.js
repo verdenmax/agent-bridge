@@ -56,10 +56,10 @@ const tour=(()=>{
     return "在这里查找和切换任务。"+(shown($("agentToggle"))?"":"有子 Agent 时，标题旁会出现列表入口。");
   }
 
-  function stop(){
+  function stop(restoreFocus=false){
     offer=null;
     if(!run)return false;
-    run.dispose();run=null;
+    run.dispose(restoreFocus);run=null;
     taskReplies.visible();
     return true;
   }
@@ -166,6 +166,7 @@ const tour=(()=>{
     const heading=el("strong",step.title),description=el("div",step.text);
     layer.id="tour";layer.dataset.topic=step.topic;
     card.setAttribute("role","dialog");card.tabIndex=-1;
+    card.setAttribute("aria-modal","true");
     heading.id="tourTitle";description.id="tourText";
     card.setAttribute("aria-labelledby",heading.id);card.setAttribute("aria-describedby",description.id);
     const meta=el("div",null,"tourMeta"),label=el("span","使用教程 · "+computers.title(true));
@@ -223,16 +224,24 @@ const tour=(()=>{
       if(!changing&&!card.contains(e.target)&&!hit(e)&&alive())card.focus({preventScroll:true});
     }
     function keys(e){
-      if(e.key==="Escape"){e.preventDefault();e.stopImmediatePropagation();stop();return;}
+      if(e.key==="Escape"){e.preventDefault();e.stopImmediatePropagation();stop(true);return;}
       if(e.key==="Tab"){
         e.preventDefault();
         const items=[...buttons.children],i=items.indexOf(document.activeElement);
-        items[(i+(e.shiftKey?items.length-1:1))%items.length].focus({preventScroll:true});
+        const next=e.shiftKey?(i<=0?items.length-1:i-1):(i+1)%items.length;
+        items[next].focus({preventScroll:true});
+      }
+      // On a short screen only the instructions scroll. Keyboard focus stays
+      // on the same guide action instead of moving through the menu below.
+      const page=body.clientHeight;
+      const dy={ArrowUp:-40,ArrowDown:40,PageUp:-page,PageDown:page,Home:-body.scrollHeight,End:body.scrollHeight}[e.key];
+      if(dy&&!e.altKey&&!e.metaKey&&!e.ctrlKey){
+        e.preventDefault();body.scrollTop+=dy;
       }
       // A shortcut in the real action menu must not run behind an explanation.
       if(!card.contains(e.target)||!["Enter"," "].includes(e.key))e.stopImmediatePropagation();
     }
-    skip.onclick=stop;
+    skip.onclick=()=>stop(true);
     next.onclick=()=>{
       if(changing||!alive())return schedule();
       if(step.waiting)return step.skipTopic(true);
@@ -258,11 +267,15 @@ const tour=(()=>{
     ];
     for(const [node,name,fn] of listeners)node?.addEventListener(name,fn,true);
     layout();card.focus({preventScroll:true});
-    return ()=>{
+    return restoreFocus=>{
       disposed=true;
       for(const [node,name,fn] of listeners)node?.removeEventListener(name,fn,true);
       resize.disconnect();changes.disconnect();cancelAnimationFrame(frame);layer.remove();
       if(anchor.id==="choicePanel"){anchor.style.height="";anchor.style.marginTop="";}
+      if(restoreFocus){
+        const target=anchor.id==="choicePanel"?anchor.querySelector("button:enabled"):step.waiting?$("dialogTitle"):anchor;
+        if(shown(target))target.focus({preventScroll:true});
+      }
     };
   }
   function position(layer,anchor){

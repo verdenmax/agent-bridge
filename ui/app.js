@@ -369,7 +369,7 @@ $("modal").addEventListener("keydown",e=>{
   if(modalBack||$("modal").classList.contains("fileBrowser"))navigateEscape(e,back);
 });
 window.bridgeBack=()=>{
-  if(tour.active())return tour.stop();
+  if(tour.active())return tour.stop(true);
   if($("fileViewer").open){messageFiles.back();return true;}
   if($("choicePanel").open){pickers.cancel();return true;}
   if($("modal").open){back();return true;}
