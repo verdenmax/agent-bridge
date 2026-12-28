@@ -85,6 +85,13 @@ function clearChildren(){
   $("agentRows").replaceChildren();$("agentsError").textContent="";
   syncChildLinks();
 }
+function selectedChild(){
+  // A spawn link opens the reader without opening the header list. Keep
+  // its row in scope while reading and after Back returns focus to the tool.
+  const focus=document.activeElement;
+  return rootReader()?.row.session||$("agentRows").querySelector(".agentRow:focus")?.dataset.session||
+    linkedChild(focus?.dataset.agentRef||focus?.toolEvent?.agent_ref,current?.session)?.session;
+}
 async function subagents(extend=false){
   const ref=current?.thread_ref,id=version,panel=$("agents"),previous=childPage;
   if(!ref||!catalog?.workspace||current.engine!=="codex")return;
@@ -92,12 +99,12 @@ async function subagents(extend=false){
   childPoll=Date.now()+16000;
   const active=()=>id===version&&current?.thread_ref===ref&&catalog?.workspace&&childPage===previous;
   try{
-    const depth=panel.open?previous?.items.length:0;
+    const depth=panel.open||selectedChild()?previous?.items.length:0;
     let page=await libraryRange({parent:ref},active,depth,extend?previous:null);
     if(!page||!active())return;
     // A newly updated child can push the selected row past the page boundary.
     // Look one page further only if this refresh displaced a known row.
-    const selected=panel.open&&(rootReader()?.row.session||$("agentRows").querySelector(".agentRow:focus")?.dataset.session);
+    const selected=selectedChild();
     if(selected&&page.next!=null&&previous?.items.some(r=>r.session===selected)&&
        !page.items.some(r=>r.session===selected)){
       page=await libraryRange({parent:ref},active,0,page);
@@ -278,11 +285,13 @@ function closeChild(){
       list.querySelector(".more")||$("agentsClose");
     source.focus({preventScroll:true});
     source.scrollIntoView({block:"nearest"});
-  }else if(childPage&&origin?.source?.isConnected&&!origin.source.hidden&&
+  }else if(childPage&&origin?.source?.isConnected&&
            (origin.source.toolEvent?.agent_ref||origin.source.dataset.agentRef)===origin.row.thread_ref){
     // A live tool can be grouped while the reader owns focus. The browser
     // cannot restore a button inside a closed disclosure on dialog.close().
-    const source=origin.source,group=source.closest(".steps");
+    // A child no longer in the authorized pages leaves only its tool summary.
+    const source=origin.source.hidden?origin.source.closest(".record")?.firstElementChild||$("agentToggle"):origin.source;
+    const group=source.closest(".steps");
     if(group)group.open=true;
     source.focus({preventScroll:true});
     source.scrollIntoView({block:"nearest"});

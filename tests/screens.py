@@ -55,6 +55,15 @@ async def check_spawn_return(page):
     link=page.locator("#dialogBody [data-agent-ref]" if mobile else "#messages [data-agent-ref]")
     await link.press("Enter")
     await expect(page.locator("#agentDialog")).to_contain_text("Verified by worker")
+    # A sibling pushes the opened child beyond the first page while the
+    # reader is open. The spawning tool did not open the header list.
+    await page.evaluate("""async()=>{
+      const original=rpc,worker=childPage.items[0],parent=current.thread_ref;
+      const sibling={...worker,session:"other-child",thread_ref:"other-thread"};
+      rpc=async(op,args)=>op==="library"&&args?.parent===parent?
+        {items:[args.offset?worker:sibling],next:args.offset?null:1,total:2}:original(op,args);
+      try{childPoll=0;await subagents();}finally{rpc=original;}
+    }""")
     await page.evaluate("""()=>{
       sampleSteps[0].output="worker";sampleSteps[1].status="done";
       draw({events:[...sampleSteps,{role:"assistant",text:"Done"}]});
@@ -64,7 +73,18 @@ async def check_spawn_return(page):
     else:await page.locator("#agentClose").click()
     await expect(source if mobile else link).to_be_focused()
     await expect(source if mobile else link).to_be_in_viewport(ratio=1)
-    await page.evaluate("draw(snapshot)")
+    if not mobile:
+        await link.press("Enter")
+        await expect(page.locator("#agentDialog")).to_contain_text("Verified by worker")
+        # The reader can outlast its listing. Keep the missing link hidden.
+        await page.evaluate("""()=>{
+          childPage={...childPage,items:childPage.items.slice(0,1),total:1};
+          syncChildLinks();
+        }""")
+        await page.keyboard.press("Escape")
+        await expect(link).to_be_hidden()
+        await expect(source).to_be_focused()
+    await page.evaluate("async()=>{childPoll=0;await subagents();draw(snapshot)}")
 
 
 def history_line(index):
