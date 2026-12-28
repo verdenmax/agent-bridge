@@ -1,3 +1,4 @@
+//! Guide: docs/components/files.md
 "use strict";
 // A file preview is pinned to one host version. The cache retains bytes, never
 // a grant: each independent read checks today's permission before using a hit.

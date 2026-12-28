@@ -1,3 +1,4 @@
+//! Guide: docs/components/files.md
 "use strict";
 // Message-only projection. The original file actions, authority, byte source
 // and full reader stay in files.js. No model requests and no workspace writes.
