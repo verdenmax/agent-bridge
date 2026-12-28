@@ -2980,6 +2980,12 @@ function trackDesktop(page,read,filtered=false){
   }
   appliedActivity=read;
   taskReplies.observe(page.items);
+  // Even a filtered index can report a finished turn in the open log.
+  // Do not infer freshness from the unread flag or another binding of this thread.
+  if(current?.state==="history"){
+    const log=page.items.find(item=>item.session===current.session);
+    if(log)current.reply_at=log.reply_at;
+  }
   const tasks=page.desktop_tasks||page.items.filter(r=>r.desktop_running);
   // A filtered page can retire only the exact logs it rechecked. Another
   // project's record may share the same thread reference.
@@ -3021,8 +3027,9 @@ async function refreshDesktop(){
       const tasks=trackDesktop(page,read);
       if(tasks){sidebar?.activity(page,tasks);drawer?.panel?.activity(page,tasks);}
     }
-    if(id!==version||row?.state!=="history"||!snapshot||snapshot.readFailed||observing===id||
-      !(row.engine==="codex"||snapshot.desktop_running||page?.desktop_active?.includes(row.session)))return;
+    if(id!==version||row?.state!=="history"||!snapshot||snapshot.readFailed||observing===id)return;
+    const newerReply=row.reply_at>(snapshot.reply_at||0);
+    if(!newerReply&&row.engine!=="codex"&&!snapshot.desktop_running&&!page?.desktop_active?.includes(row.session))return;
     observing=id;observed=snapshot;
     const change=await rpc("watch",{session:row.session,since:watchError?undefined:observed.observation});
     if(stale()||snapshot!==observed||!change.snapshot)return;
@@ -3067,7 +3074,10 @@ async function openTask(row){
   // Keep the draft and pending answers. A log and its original CLI can
   // share a thread key while supporting different actions.
   if(next.session===current?.session&&!snapshot?.readFailed){
-    if(taskReplies.unread(threadKey(next)))end();
+    if(taskReplies.unread(threadKey(next))){
+      end();
+      if(next.state==="history"&&current.reply_at>(snapshot?.reply_at||0))refreshDesktop();
+    }
     return retryMissingModels();
   }
   if(!mobile&&compactWindow.matches)railFilter.reveal=next.session;

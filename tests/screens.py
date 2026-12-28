@@ -26,6 +26,29 @@ async def visibility(page,hidden):
     }""",hidden)
 
 
+async def check_history_reply(b,pc):
+    # The original CLI can finish a turn without ever registering a live task.
+    import datetime
+    sid="31000000-0000-4000-8000-000000000001"
+    log=b.project/".claude"/"projects"/"passive"/(sid+".jsonl")
+    log.parent.mkdir(parents=True,exist_ok=True)
+    def append(role,**message):
+        with log.open("a") as f:
+            f.write(json.dumps(dict(sessionId=sid,cwd=str(b.project),type=role,message=message,
+                        timestamp=datetime.datetime.now(datetime.timezone.utc).isoformat()))+"\n")
+    append("user",content="Passive task")
+    await b.call("create","--resume","log-missing","--id","index-passive")
+    await pc.evaluate("sidebar.load()")
+    await pc.locator("#recent").get_by_text("Passive task",exact=True).click()
+    await expect(pc.locator("#messages")).to_contain_text("Passive task")
+    await pc.locator("#text").fill("保留草稿")
+    append("assistant",content="外部终端已回复",stop_reason="end_turn")
+    await b.call("create","--resume","log-missing","--id","index-result")
+    await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+    await expect(pc.locator("#messages")).to_contain_text("外部终端已回复")
+    await expect(pc.locator("#text")).to_have_value("保留草稿")
+
+
 async def check_surface(page, selector, *, dark=False):
     # Check what the user sees, including native dialog defaults and top-layer menus.
     node=page.locator(selector)
@@ -3176,6 +3199,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.reload()
         await expect(source_task).to_be_visible()
         await expect(unread).to_have_count(0)
+        await check_history_reply(b,pc)
         assert not errors, errors
         print("PASS UI02 UI03 UI04 UI05 UI06 UI07 UI08 UI09 UI10 UI11 UI12 UI13 UI14 UI15 UI16 UI17 UI18 UI19 UI20 UI21 UI22 UI23 UI24 UI25")
         await browser.close()
