@@ -34,6 +34,9 @@ final class ScanCamera implements TextureView.SurfaceTextureListener {
         private boolean visible;
         void reset(long now){display=decode=now;visible=false;}
         long remaining(long now){return LIMIT-(now-Math.min(display,decode));}
+        void decoding(long now){
+            if(remaining(now)>0)decode=now;
+        }
         void displayed(long now){
             if(remaining(now)<=0)return;
             display=now;visible=true;
@@ -129,7 +132,7 @@ final class ScanCamera implements TextureView.SurfaceTextureListener {
                 int best=0;
                 for(Camera.Size size:p.getSupportedPreviewSizes()){
                     int pixels=size.width*size.height;
-                    if(pixels<=1920*1080&&pixels>best){
+                    if(pixels<=1280*720&&pixels>best){
                         p.setPreviewSize(size.width,size.height);
                         best=pixels;
                     }
@@ -151,10 +154,13 @@ final class ScanCamera implements TextureView.SurfaceTextureListener {
             camera.startPreview();
             panel.post(()->{
                 if(id!=epoch)return;
+                // Driver setup and the first QR decode each need a bounded
+                // startup budget. The existing timer follows both streams.
+                progress.reset(SystemClock.uptimeMillis());
                 activeSurface=texture;
                 width=size.width;height=size.height;rotation=angle;
                 position();
-                frame(id);
+                frame(id,true);
             });
         }catch(SecurityException e){release();error(id,"CAMERA_PERMISSION");}
         catch(Exception e){release();error(id,"CAMERA_UNAVAILABLE");}
@@ -166,7 +172,7 @@ final class ScanCamera implements TextureView.SurfaceTextureListener {
     }
     // One outstanding callback. Let the driver size the NV21 buffer, including
     // any device-specific padding, instead of handing it a tightly packed array.
-    private void frame(int id){
+    private void frame(int id,boolean first){
         int side=panel.side,w=width,h=height;
         driver.post(()->{
             if(id!=epoch||camera==null)return;
@@ -174,6 +180,7 @@ final class ScanCamera implements TextureView.SurfaceTextureListener {
                 camera.setOneShotPreviewCallback((bytes,source)->{
                     if(id!=epoch||source!=camera)return;
                     if(bytes==null||bytes.length<w*h){error(id,"CAMERA_PREVIEW");return;}
+                    if(first)panel.post(()->{if(id==epoch)progress.decoding(SystemClock.uptimeMillis());});
                     boolean dark=QrFrame.dark(bytes,w*h);
                     String text=dark?null:QrFrame.read(bytes,w,h,side);
                     panel.post(()->{
@@ -182,7 +189,7 @@ final class ScanCamera implements TextureView.SurfaceTextureListener {
                         panel.lighting(darkFrames>=12);
                         boolean visible=progress.received(SystemClock.uptimeMillis());
                         if(visible&&text!=null&&side==panel.side)callback.finish(true,text);
-                        else frame(id);
+                        else frame(id,false);
                     });
                 });
             }catch(RuntimeException e){error(id,"CAMERA_PREVIEW");}

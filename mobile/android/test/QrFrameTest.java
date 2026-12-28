@@ -25,6 +25,15 @@ public final class QrFrameTest {
         frames.displayed(11000);
         if(frames.remaining(11100)>0||frames.received(11101))
             throw new AssertionError("display hid stalled decoder");
+        // Hardware warm-up and the first frame took most of the initial
+        // budget. Give decoding time without reviving a stalled display.
+        frames.reset(7200);
+        frames.displayed(8000);
+        frames.decoding(11000);
+        frames.displayed(12100);
+        if(!frames.received(14500))throw new AssertionError("cold decoder");
+        frames.decoding(18000);
+        if(frames.received(18001))throw new AssertionError("late frame");
         frames.reset(12000);
         for(int now=16000;now<120000;now+=4000){
             frames.displayed(now);
