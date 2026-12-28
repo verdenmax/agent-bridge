@@ -275,6 +275,9 @@ async def preview_contract(pc,app,device,capture):
         if page is app:await device.check_sheet("#fileViewer")
         await popup.get_by_role("button",name="跳转页码").click()
         await popup.get_by_role("textbox",name="页码").fill("2")
+        # The keyboard can be dismissed while the jump is still unconfirmed.
+        await popup.locator(".pdfPage").evaluate("n=>{n.scrollTop=n.scrollHeight;n.focus()}")
+        await page.keyboard.press("PageDown")
         if page is app:assert await page.evaluate("window.bridgeBack()")
         else:await page.keyboard.press("Escape")
         await expect(popup.get_by_role("button",name="跳转页码")).to_be_focused()

@@ -299,7 +299,7 @@ const filePreview=(()=>{
         field.focus({preventScroll:true});field.select();
       }
       frame.onkeydown=e=>{
-        if(e.altKey||e.metaKey||e.ctrlKey||e.shiftKey||e.isComposing)return;
+        if(preview.cancelEdit||e.altKey||e.metaKey||e.ctrlKey||e.shiftKey||e.isComposing)return;
         if(e.key==="PageDown"&&frame.scrollTop+frame.clientHeight>=frame.scrollHeight-1){
           e.preventDefault();next.click();
         }else if(e.key==="PageUp"&&frame.scrollTop<=1){
