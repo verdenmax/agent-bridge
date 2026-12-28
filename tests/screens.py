@@ -2244,7 +2244,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             op=v.get("body",{}).get("op")
             if op=="files" and store.pop("offline_directory",False):
                 return {"ok":False,"error":"OFFLINE"}
-            if op=="transcript" and (gate:=store.pop("deny_history",None)):
+            if (op=="files" and v["body"].get("query") and (gate:=store.pop("deny_search",None)) or
+                    op=="transcript" and (gate:=store.pop("deny_history",None))):
                 started,release=gate
                 started.set()
                 await release.wait()
@@ -2797,16 +2798,22 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         assert device_ui.exports.pop(broken.name)==broken.read_bytes()
         await app.locator("#fileClose").click()
         await app.get_by_label("文件排序").select_option("modified")
+        # A delayed directory read can cross a change of approval authority.
+        started,release=store["deny_search"]=asyncio.Event(),asyncio.Event()
         await app.get_by_label("搜索当前目录").fill("plan.md")
         await app.get_by_text("plan.md",exact=True).click(button="right")
         await expect(app.locator("#fileViewer")).to_be_hidden()
         await app.locator("#choicePanel").get_by_text("分享文件",exact=True).click()
         await expect(app.locator("#fileViewer").get_by_role("button",name="分享文件",exact=True)).to_be_enabled()
         assert device_ui.shared_file==("plan.md",(b.project/"plan.md").read_bytes())
-        # Removing approval authority must not discard the task directory
-        # underneath a still-authorized preview.
-        await change_scope(False)
-        await app.evaluate("queryScope()")
+        # The host denies old revisions. A fresh listing under the new
+        # grant must preserve the original file and its return target.
+        try:
+            await asyncio.wait_for(started.wait(),6)
+            await change_scope(False)
+        finally:
+            release.set()
+        await expect(app.locator(".fileStatus")).to_be_empty()
         await expect(viewer).to_be_visible()
         await app.locator("#fileClose").click()
         await expect(app.get_by_label("搜索当前目录")).to_have_value("plan.md")

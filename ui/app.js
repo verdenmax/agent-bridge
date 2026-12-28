@@ -3411,7 +3411,7 @@ async function queryScope(request=++scopeRead,share=false){
 }
 const connectionInterrupted=e=>networkFailure(e)||["OFFLINE","DIRECT_FAILED","RELAY_OFFLINE"].includes(e.message);
 // Updating a grant invalidates in-flight reads. A fresh request distinguishes
-// a changed scope from a revoked device without retrying the original action.
+// a changed scope from a revoked device without retrying a write.
 async function recheckGrant(){
   const id=cycle,client=agentClient;
   for(let attempt=0;attempt<2;attempt++){

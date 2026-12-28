@@ -905,14 +905,14 @@ function fileBrowser({session,project,back,choose}={}){
     b.title=name;
     return b;
   }
-  function error(target,e,retry){
+  function error(target,e,retry,checked=false){
     if(!valid())return;
     let message=failure(e);
     if(e.message==="DENIED")message="此位置可能已移动、删除或不在授权范围内，请返回上一级查看。";
     else if(global&&e.message==="PROJECT_UNAVAILABLE")message="此位置已移动或暂时不可用，请返回查看可用位置。";
     target.replaceChildren(el("p",message));
     if(e.message!=="DENIED")target.append(button("重试","quiet readRetry",retry,{keepFocus:true}));
-    else if(mobile)recheckGrant();
+    else if(mobile&&!checked)recheckGrant();
   }
   function start(){
     // A second tap on a folder or location retry can land on its first file.
@@ -1066,9 +1066,25 @@ function fileBrowser({session,project,back,choose}={}){
         ++sheetPage;
         trigger.setAttribute("aria-disabled","true");trigger.textContent=progress;
       }else foot.replaceChildren(el("p",progress));
+      let checked=false;
       try{
         const filters=catalog.file_policy?{sort:sort.value,query:search.value.trim()}:{};
-        const page=await rpc("files",{...selector,folder,after,...filters});
+        const grant=catalog,read=()=>rpc("files",{...selector,folder,after,...filters});
+        let page;
+        try{page=await read();}
+        catch(e){
+          // A grant edit can invalidate a response even when the task's
+          // file policy did not change. Verify it before one fresh listing.
+          if(!mobile||global||!grant.grant_revision||e.message!=="DENIED")throw e;
+          if(!live()||request!==seq)return;
+          checked=true;
+          await recheckGrant();
+          if(!live()||request!==seq)return;
+          if(!catalog?.grant_revision||catalog.grant_revision===grant.grant_revision||
+             !projectFiles()||fileScopeKey(grant)!==fileScopeKey(catalog))throw e;
+          checked=false;
+          page=await read();
+        }
         if(!live()||request!==seq)return;
         if(page.next&&page.next===after)throw Error("BAD_CURSOR");
         // A parent listing can be stale. Only a successful read confirms this folder.
@@ -1128,7 +1144,7 @@ function fileBrowser({session,project,back,choose}={}){
         list.hidden=false;
         if(pick&&["DENIED","PROJECT_UNAVAILABLE"].includes(e.message))pick.disabled=true;
         const retry=atTrigger()||(visit&&document.activeElement===$("dialogTitle")&&!scroll.scrollTop);
-        error(foot,e,()=>load(after));
+        error(foot,e,()=>load(after),checked);
         if(retry)foot.querySelector("button")?.focus();
       }finally{if(request===seq)loading=false;}
     }
