@@ -676,18 +676,23 @@ async def codex_receipts(b, _link):
         assert (await b.call("control",key,"observe","--id","before-move"))["state"]=="accepted"
         # The pending file approval must reference the exact visible tool row.
         item=dict(type="fileChange",id="152",status="inProgress",changes=[])
+        for turn in ("prior","old"):
+            entries.insert(0,dict(turnId=turn,item=dict(type="agentMessage",id="153",text="text")))
         entries.insert(0,dict(turnId="prior",item=dict(item,status="completed")))
         entries.insert(0,dict(turnId="old",item=item))
         params=dict(threadId=thread["id"],turnId="old",itemId=item["id"])
         patch="item/fileChange/outputDelta"
         await observer.send_json(dict(method=patch,params=dict(params,delta="first")))
-        await observer.send_json(dict(method="item/agentMessage/delta",params=dict(params,itemId="answer",delta="text")))
+        await observer.send_json(dict(method="item/agentMessage/delta",params=dict(params,itemId="153",delta="text")))
         await observer.send_json(dict(id=73,method="item/fileChange/requestApproval",params=params))
         approval=await b.until(key,lambda h:h.get("pending"))
         previous,current=approval["events"][-2:]
         assert previous["id"]!=current["id"]==approval["pending"][0]["item"]
         stream=await b.call("stream",key)
-        assert [(p["role"],p["id"]) for p in stream["parts"]]==[("patch",current["id"]),("assistant","answer")]
+        assert [(p["role"],p["id"]) for p in stream["parts"]]==[("patch",current["id"]),("assistant","153")]
+        earlier,answer=approval["events"][-4:-2]
+        part=stream["parts"][1]
+        assert part["turn"]=="old" and earlier["message_ref"]!=answer["message_ref"]==part["message_ref"]
         await observer.send_json(dict(method=patch,params=dict(params,delta="next")))
         await observer.send_json(dict(method="serverRequest/resolved",params=dict(threadId=thread["id"],requestId=73)))
         await b.until(key,lambda h:not h.get("pending"))
@@ -696,7 +701,7 @@ async def codex_receipts(b, _link):
         assert delta["id"]==current["id"] and delta["append"] and delta["text"]=="next"
         await observer.send_json(dict(method="item/completed",params=dict(params,item=dict(item,status="completed"))))
         finished=await b.call("stream",key,"--since",streamed["cursor"])
-        assert [p["id"] for p in finished["parts"]]==["answer"]
+        assert [p["id"] for p in finished["parts"]]==["153"]
         other=b.project/"moved"
         other.mkdir()
         thread.update(cwd=str(other),name="Current title")

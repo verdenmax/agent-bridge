@@ -1124,7 +1124,7 @@ impl Task {
                         s.streaming.clear();
                     }
                     let mut batch = Vec::new();
-                    codex::item(&mut batch, item);
+                    codex::item(&mut batch, item, s.active.as_deref());
                     for event in batch {
                         s.record(event);
                     }

@@ -778,15 +778,17 @@ let liveAssistant=false,streamReady=false,flowHadReply=false,flowRevision=0;
 // history row. Keep the last rendered text until that handoff, or suppress
 // the item's late deltas if watch already published it.
 const streamedReplies=new Map();
+const recordedReply=(view,part)=>part.message_ref&&view?.events.some(e=>e.message_ref===part.message_ref);
 function replyParts(parts){
   const seen=new Set(),visible=[];
   for(const part of parts){
     if(part.role!=="assistant"||!part.text?.trim()){visible.push(part);continue;}
-    seen.add(part.id);
-    let r=streamedReplies.get(part.id);
-    const turn=snapshot?.active_turn;
+    const id=part.message_ref||part.id;
+    seen.add(id);
+    let r=streamedReplies.get(id);
+    const turn=part.turn||snapshot?.active_turn;
     if(!r||r.waiting||r.settled&&turn&&turn!==r.turn&&!part.append){
-      r={turn};streamedReplies.set(part.id,r);
+      r={turn,settled:recordedReply(snapshot,part)};streamedReplies.set(id,r);
     }
     r.part=part;r.index=visible.length;
     if(!r.settled)visible.push(part);
@@ -802,8 +804,8 @@ function replyParts(parts){
 }
 function settleReplies(view,waiting){
   if(!streamedReplies.size)return;
-  // Only look past the prior tail. Older pages and repeated text cannot
-  // claim a new reply. A new history position can replace at most one item.
+  // On older hosts without item references, only compare newly appended
+  // text. A new history position can replace at most one item.
   const tail=snapshot?.events.findLast(e=>!e.streaming&&e.position!=null);
   const at=tail?view.events.findIndex(e=>e.position===tail.position):
     view.events.findLastIndex(e=>e.role==="user"||e.role==="peer");
@@ -813,11 +815,13 @@ function settleReplies(view,waiting){
   for(const [id,r] of streamedReplies){
     if(r.settled)continue;
     const part=r.part;
-    const ended=r.turn?r.turn!==view.active_turn:!view.active_turn&&waiting.includes(r);
-    const index=rows.findIndex(e=>(!r.turn||!e.turn||r.turn===e.turn)&&
+    // A delta can already belong to the next turn before watch catches up.
+    const ended=r.turn&&r.turn===snapshot?.active_turn?r.turn!==view.active_turn:
+      !view.active_turn&&waiting.includes(r);
+    const index=part.message_ref?-1:rows.findIndex(e=>(!r.turn||!e.turn||r.turn===e.turn)&&
       (e.text.startsWith(part.text)||e.truncated&&part.text.startsWith(e.text)||part.clipped&&e.text.endsWith(part.text)));
     if(index>=0)rows.splice(index,1);
-    else if(!ended&&!fallback){r.turn??=view.active_turn;continue;}
+    else if(!ended&&!fallback&&!recordedReply(view,part)){r.turn??=view.active_turn;continue;}
     settled.add(json(["assistant",id]));
     if(r.waiting)streamedReplies.delete(id);
     else r.settled=true;
@@ -856,7 +860,7 @@ function renderFlow(parts,trackReplies=false){
   const prior=new Map(Array.from(pane.children,row=>[row.partKey,row]));
   updateRows(pane,visible.map(item=>{
     const label=({assistant:"正在回复",summary:"思考摘要",command:"命令输出",patch:"文件变更",plan:"执行计划"})[item.role];
-    const key=json([item.role,item.id]),row=prior.get(key)||el("section",null,"delta");
+    const key=json([item.role,item.message_ref||item.id]),row=prior.get(key)||el("section",null,"delta");
     if(!row.partKey){
       row.partKey=key;
       if(toolPart(item))row.dataset.tool=item.id;
@@ -871,7 +875,7 @@ function renderFlow(parts,trackReplies=false){
 function mergeParts(prior,items){
   return items.map(p=>{
     if(!p.append)return p;
-    const base=prior.find(item=>item.id===p.id&&item.role===p.role);
+    const base=prior.find(item=>item.id===p.id&&item.role===p.role&&item.message_ref===p.message_ref);
     if(!base)throw Error("BAD_CURSOR");
     return {...p,text:base.text+p.text};
   });
@@ -925,6 +929,8 @@ function showSettings(){
   if(model.options.length&&model.options[0].text!==option)model.options[0].text=option;
   menu.dataset.detail=permission||reviewText;
 }
+const sameReading=(a,b)=>["model","effort","reviewer","approval_policy","sandbox"]
+  .every(k=>(a?.[k]??null)===(b?.[k]??null));
 function liveOptions(frame){
   // A transport gap or delta without settings is not a model change.
   if(!frame?.model&&!frame?.reviewer&&!frame?.effort&&!frame?.approval_policy&&!frame?.sandbox)return;
@@ -932,7 +938,7 @@ function liveOptions(frame){
   if(frame.model&&frame.model!==next.model)delete next.effort;
   for(const k of ["model","reviewer","effort"])if(frame[k])next[k]=frame[k];
   // Two partial readings must not combine into evidence of full access.
-  if(frame.sandbox||frame.approval_policy){
+  if("sandbox" in frame||"approval_policy" in frame){
     next.sandbox=frame.sandbox||null;next.approval_policy=frame.approval_policy||null;
   }
   if(json(next)===json(liveSettings))return;
@@ -978,7 +984,7 @@ async function stream(session,active){
       const frame=await rpc("stream",{session,since});
       if(!active())return;
       if(!has("stream")||revision!==flowRevision)continue;
-      const superseded=priorSettings!==liveSettings;
+      const superseded=priorSettings!==liveSettings&&!sameReading(frame,liveSettings);
       if(frame.parts){
         streamReady=true;
         // A managed watch can receive the same feed's new settings first.
@@ -1496,7 +1502,7 @@ function record(r,res,queried=false){
   }
   if(r.op==="create"&&res.state==="accepted")r.message="任务已连接，消息尚未发送。请在任务列表核对。";
 }
-let firstDraft="",watchError="";
+let firstDraft="",watchError="",awaitingResume=false;
 function failedWatch(err){
   watchError=failure(err);
   banner(watchError+"，正在重新读取会话…","watch");
@@ -1547,6 +1553,8 @@ function select(row,{initialText="",createdAtRevision,resuming=false}={}){
   const live=historyDraftBinding(row);
   if(live&&row.session!==current?.session)moveDraft(live.session,row.session);
   awaitingSettings=null;
+  // Retiring the old page on an error does not constitute a successful read.
+  awaitingResume=resuming;
   current=row;snapshot=null;watchError="";modelOptions=[];$("effort").replaceChildren();
   taskReplies.opened(row);
   streamReady=false;resetFiles();renderFlow([]);$("reviewer").value="";liveSettings=null;catalogModel="";
@@ -1621,7 +1629,7 @@ async function models(session,id){
 }
 async function watch(session,active,initialText=""){
   let since,backoff=900,permission=decisionRevision;
-  const initialWrite=writeRevision,resuming=pages.resuming;
+  const initialWrite=writeRevision;
   function releaseDraft(){
     if(!firstDraft||!active())return;
     if(!$("text").value)$("text").value=firstDraft;
@@ -1652,14 +1660,13 @@ async function watch(session,active,initialText=""){
         const changed=!!snapshot?.active_turn!==!!data.snapshot.active_turn;
         settleReplies(data.snapshot,waiting);
         // For managed Codex both channels read the same engine feed.
-        // Drop the previous stream overlay only on a changed native reading
-        // when no newer live settings arrived during this watch.
+        // The feed can change and revert between two snapshots. Compare
+        // with the latest reading unless the stream changed during this poll.
         const observed=data.snapshot.engine_settings;
-        if(current.managed&&current.engine==="codex"&&priorSettings===liveSettings&&snapshot&&observed?.model&&
-          ["model","effort","reviewer","approval_policy","sandbox"].some(k=>
-            observed[k]&&observed[k]!==snapshot.engine_settings?.[k]&&observed[k]!==liveSettings?.[k]))
+        if(current.managed&&current.engine==="codex"&&priorSettings===liveSettings&&observed?.model&&
+          !sameReading(observed,liveSettings||snapshot?.engine_settings))
           liveSettings={...observed};
-        snapshot=data.snapshot;since=data.cursor;
+        snapshot=data.snapshot;since=data.cursor;awaitingResume=false;
         if(mobile&&catalog?.decide===false)delete snapshot.pending;
         draw(snapshot);
         if(changed)refresh();
@@ -1685,7 +1692,7 @@ async function watch(session,active,initialText=""){
       }
       // A single engine read cannot describe the connection to the whole host.
       since=undefined;
-      if(e.message==="NO_HISTORY"&&(!resuming||snapshot)){watchError="";snapshot={events:[]};draw(snapshot);recovered("watch");}
+      if(e.message==="NO_HISTORY"&&!awaitingResume){watchError="";snapshot={events:[]};draw(snapshot);recovered("watch");}
       else failedWatch(e);
       controls();
       if(mobile&&e.message==="NO_HISTORY")tour.ready();

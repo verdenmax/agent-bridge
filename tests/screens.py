@@ -314,6 +314,18 @@ async def check_composer(page):
             if(!streamFirst){await tick(stream,{parts:[part]});check(false);}
             await tick(stream,{parts:[]});check(false);
           }
+          const first={...part,turn:"turn",message_ref:"one"};
+          const second={...part,turn:"next",message_ref:"two"};
+          const published={...prior,events:[...prior.events,{...older,position:3,message_ref:"one"}]};
+          await tick(watch,{snapshot:published});
+          await tick(stream,{parts:[first]});check(false);
+          // A second turn can reuse the native ID and the exact same text.
+          await tick(stream,{parts:[second]});check(true,1);
+          await tick(watch,{snapshot:{...published,active_turn:"next"}});check(true,1);
+          await tick(watch,{snapshot:{active_turn:"next",events:[...published.events,
+            {...older,position:4,message_ref:"two"}]}});check(false,1);
+          await tick(stream,{parts:[]});
+          snapshot=final;draw(snapshot);
           await tick(stream,{parts:[part]});await tick(stream,Error("DENIED"));check(false);
           // A confirmed resume leaves a non-interactive view of the last
           // transcript until the new binding publishes its own first page.
@@ -819,6 +831,14 @@ async def check_composer(page):
         release({...previous,parts:[]});await Promise.resolve();watching=false;
         if(picker.firstChild!==name||picker.title!=="GPT-5.4 · High"||policy.title!=="Approve for me")
           throw Error("late stream overwrote the native reading");
+        // Full access can start and end between two identical watch readings.
+        liveOptions({...observed,sandbox:"dangerFullAccess",approval_policy:"never"});
+        if(policy.title!=="完全访问")throw Error("missing confirmed sandbox");
+        watching=true;watch(id,()=>watching);await Promise.resolve();watching=false;
+        if(policy.title!=="Approve for me")throw Error("stale full access");
+        liveOptions({...observed,sandbox:"dangerFullAccess",approval_policy:"never"});
+        liveOptions({...observed,sandbox:null,approval_policy:null});
+        if(policy.title==="完全访问")throw Error("missing permission became full access");
         const targets=()=>[policy,picker,$("mic")].map(b=>b.getBoundingClientRect().x);
         const running=targets();
         current={...idle,state:"active",actions:["history","models"]};controls();

@@ -106,6 +106,8 @@ transcript 最新窗口及受管任务 history 的 engine_settings 可包含 mod
 
 只有原申请公钥可用 `pair_withdraw` 取消待确认的配对。取消先于确认时，返回 `withdrawn=true`，控制台 `pair_check` 也得到此标记并关闭票据，旧确认无效。确认已开始则返回 CLAIMED，已有同一设备的成功回执则返回 `approved=true`。两者均不改变授权。
 
+Codex 的 stream.parts 中，助手文字可携带 turn 和 message_ref。history 与 watch.snapshot 的对应事件携带相同的 message_ref。它只在同一会话内关联一轮中的一条助手消息，不能用于发送、审批、翻页或授权。旧客户端可忽略这两个可选字段。缺少标识时不要按正文在整份历史中去重。
+
 watch 校验 since 为 64 位十六进制串。运行实例对完整授权视图计算摘要，包括模型、工具和停止原因，轮询预算约三秒。log 使用 transcript.observation 比较文件状态。下次请求传返回的 cursor，别传嵌套 snapshot.revision。断线重新获取，无持久化事件回放。受管 ACP 另提供 current_model。
 
 ## 发言与按轮中断的结果

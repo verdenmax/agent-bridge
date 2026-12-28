@@ -545,6 +545,11 @@ async def exercise(env, model, project, master, screen, tui):
                 model.chunks[n].set()
             await b.until(session,lambda s:not s["active_turn"] and "MOCKREPLY"+str(n) in str(s))
             view=await call("history",session)
+            # Both the original CLI and managed stdio must correlate the
+            # live reply with the same assistant item after completion.
+            reply=next(e for e in reversed(view["events"]) if "MOCKREPLY"+str(n) in e.get("text",""))
+            part=frame["parts"][0]
+            assert part["message_ref"].startswith("message-") and reply.get("message_ref")==part["message_ref"],(reply,part)
             event=next(e for e in reversed(view["events"]) if e.get("attachments"))
             assert event["text"]=="FROMPHONE" and [f["name"] for f in event["attachments"]]==["sample.png",note_name],event
             assert image not in str(view) and "FILE_SENTINEL" not in str(view)

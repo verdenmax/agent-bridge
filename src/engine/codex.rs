@@ -559,7 +559,11 @@ fn followup(item: &Value) -> Option<Value> {
     event["followup"] = json!({"id":id,"questions":questions});
     Some(event)
 }
-pub(super) fn item(rows: &mut Vec<Value>, i: &Value) {
+// A turn may stream several independent assistant items.
+pub(super) fn message_ref(turn: &str, id: &str) -> Option<String> {
+    (identifier(turn) && !id.is_empty() && id.len() <= 256).then(|| binding("message", turn, id))
+}
+pub(super) fn item(rows: &mut Vec<Value>, i: &Value, turn: Option<&str>) {
     let name = i["type"].as_str().unwrap_or_default();
     match name {
         "userMessage" => {
@@ -571,8 +575,8 @@ pub(super) fn item(rows: &mut Vec<Value>, i: &Value) {
             }
         }
         "agentMessage" => {
-            if let Some(event) = followup(i) {
-                push(rows, event)
+            let mut event = if let Some(event) = followup(i) {
+                event
             } else if let Some(s) = i["text"].as_str() {
                 let mut event = text_event("assistant", s);
                 let cwd = &i["fileEnvironment"]["cwd"];
@@ -580,8 +584,16 @@ pub(super) fn item(rows: &mut Vec<Value>, i: &Value) {
                     // An invalid base must not silently resolve names from the project root.
                     event["cwd"] = json!(files::literal_path(cwd).unwrap_or("[已隐藏]"));
                 }
-                push(rows, event)
+                event
+            } else {
+                return;
+            };
+            if let (Some(turn), Some(id)) = (turn, i["id"].as_str())
+                && let Some(key) = message_ref(turn, id)
+            {
+                event["message_ref"] = json!(key);
             }
+            push(rows, event)
         }
         "mcpToolCall"
         | "dynamicToolCall"
@@ -723,7 +735,7 @@ impl Recent {
             self.media_bytes += bytes;
         }
         let mut batch = Vec::new();
-        item(&mut batch, i);
+        item(&mut batch, i, turn.as_str());
         for (part, mut event) in batch.into_iter().enumerate().rev() {
             let pos = position(turn, &key, part);
             if let Some(seek) = self.seek {

@@ -42,6 +42,7 @@ struct Part {
     generation: Uuid,
     id: String,
     tool_row: Option<String>,
+    reply: Option<(String, String)>,
     kind: &'static str,
     text: String,
     clipped: bool,
@@ -102,17 +103,22 @@ impl Feed {
                             f.items.remove(0);
                         }
                         // Keep the native ID for later deltas and item/completed.
-                        // Only tool output needs the same row ID as history.
+                        let turn = managed_turn.or_else(|| p["turnId"].as_str());
                         let tool_row = match kind {
-                            "command" | "patch" => managed_turn
-                                .or_else(|| p["turnId"].as_str())
-                                .map(|turn| binding("tool", turn, &clean(id))),
+                            "command" | "patch" => turn.map(|t| binding("tool", t, &clean(id))),
+                            _ => None,
+                        };
+                        let reply = match (kind, turn) {
+                            ("assistant", Some(t)) => {
+                                codex::message_ref(t, id).map(|key| (t.to_owned(), key))
+                            }
                             _ => None,
                         };
                         f.items.push(Part {
                             generation: Uuid::new_v4(),
                             id: id.to_owned(),
                             tool_row,
+                            reply,
                             kind,
                             text: String::new(),
                             clipped: false,
@@ -164,7 +170,12 @@ impl Feed {
             .map(|p| {
                 let offset=prior.and_then(|r|r.lengths.iter().find(|(id,_)|id==&p.generation)).map(|(_,n)|*n).unwrap_or(0);
                 let id = p.tool_row.as_deref().unwrap_or(&p.id);
-                json!({"id":id,"role":p.kind,"text":&p.text[offset..],"clipped":p.clipped,"append":offset>0})
+                let mut part = json!({"id":id,"role":p.kind,"text":&p.text[offset..],"clipped":p.clipped,"append":offset>0});
+                if let Some((turn, key)) = &p.reply {
+                    part["turn"] = json!(turn);
+                    part["message_ref"] = json!(key);
+                }
+                part
             })
             .collect::<Vec<_>>();
         let mut data = json!(frame.settings);
