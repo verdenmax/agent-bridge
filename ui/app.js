@@ -2860,11 +2860,7 @@ function historyPanel(search,filtersState,initial=filtersState){
     return activeRows.map(historyRow).filter(r=>r.desktop_running&&matches(r));
   }
   const highlight=()=>{
-    for(const b of list.querySelectorAll(".log")){
-      const selected=b.dataset.session===current?.session;
-      b.classList.toggle("selected",selected);
-      if(selected)b.setAttribute("aria-current","true");else b.removeAttribute("aria-current");
-    }
+    for(const b of list.querySelectorAll(".log"))highlightTask(b,b.dataset.session===current?.session);
   };
   function group(r){
     if(sort.value==="project")return r.project;
@@ -2885,7 +2881,7 @@ function historyPanel(search,filtersState,initial=filtersState){
     }
   }
   function drawRows(){
-    const nodes=[],live=bindings(roster);
+    const nodes=[],live=bindings(roster),entry=taskEntries(list);
     const paths=[...new Set([...projects,...roster.map(r=>r.project).filter(Boolean),...(project.value?[project.value]:[])])].sort();
     if(projectList!==json(paths)){
       projectList=json(paths);labels=projectLabels(paths);
@@ -2921,13 +2917,7 @@ function historyPanel(search,filtersState,initial=filtersState){
         nodes.push(heading);
       }
       previous=label;
-      if(r===binding){nodes.push(taskEntry(r,folder(r.project)));continue;}
-      const open=button("","entry log",()=>openTask(r)),body=el("div");
-      open.dataset.session=r.session;open.dataset.thread=key;open.title=r.title+" · "+r.project;
-      body.append(el("b",r.title),el("small",[folder(r.project),clockLabel(r.updated)].filter(Boolean).join(" · ")));
-      open.append(badge(r.engine),body);
-      taskActivity(open,binding||r);
-      nodes.push(open);
+      nodes.push(entry(r,folder(r.project),r===binding?null:binding||r));
     }
     if(total!=null)count.textContent=total-hidden;
     if(loadError)nodes.push(el("p",loadError),button("重试","more quiet",()=>load(next||0),{keepFocus:true}));

@@ -3182,7 +3182,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#count")).to_contain_text("仅查看")
         await expect(pc.locator("#count")).to_contain_text("可操作")
         await expect(active.get_by_role("img",name="正在执行")).to_be_visible()
+        # An activity poll can finish between pressing and releasing this row.
+        await active.evaluate("""row=>row.addEventListener("pointerdown",()=>{
+            sidebar.redraw();renderList();
+        },{once:true})""")
         await active.click()
+        assert await pc.evaluate("current.session")==origin["session"]
         await expect(pc.locator("#draftError")).to_be_hidden()
         await expect(pc.locator("#hint")).to_have_text("执行中")
         await expect(pc.locator("#text")).to_be_enabled()
@@ -3315,7 +3320,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         next_row=links.filter(has=pc.get_by_text("分页任务 61",exact=True))
         await expect(next_row).to_be_focused()
         await expect(next_row).to_be_in_viewport()
-        await pc.evaluate("sidebar.redraw();renderList()")
+        assert await next_row.evaluate("""row=>{
+            const entries=[...$("sessionPane").querySelectorAll(".entry")];
+            sidebar.redraw();renderList();
+            return entries.every(n=>n.isConnected)&&row===document.activeElement;
+        }""")
         await expect(next_row).to_be_focused()
         await expect(next_row).to_be_in_viewport()
         await links.last.click()
