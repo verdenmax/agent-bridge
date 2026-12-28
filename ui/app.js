@@ -107,7 +107,7 @@ Object.assign(errors,{
   OFFLINE_OR_BUSY:"引擎暂不可用，请稍后重试。"
 });
 const nonce=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join("");
-Object.assign(errors,{FILE_CHANGED:"文件已更新，请重新打开",FILE_TOO_LARGE:"文件超过 32 MiB，请在电脑查看",
+Object.assign(errors,{FILE_CHANGED:"文件已更新，请重新打开",FILE_TOO_LARGE:"文件超过 64 MiB，请在电脑查看",
   UPLOAD_FULL:"电脑上的临时附件空间已满，请稍后重试",
   BAD_ATTACHMENT:"上次发送的附件可能已失效，请核对原附件后重试",
   BAD_FIELD:"请求参数不兼容，请核对手机和电脑上的版本",
@@ -1729,7 +1729,7 @@ async function addLocalFiles(files){
   }
   // Preview-only documents must never silently enter a message or split a batch.
   const documentFile=batch.find(f=>/\.(pdf|zip)$/i.test(f.name)||/^application\/(pdf|zip|x-zip-compressed)$/.test(f.type)||
-    /\.html?$/i.test(f.name)&&f.size>256*1024);
+    f.size>256*1024&&(/^text\//i.test(f.type)||/\.(html?|md|markdown|mdown|mkd|txt|csv|tsv|json|xml|svg|ya?ml|toml|ini|log|css|[cm]?js|jsx|tsx?|py|rs|go|java|kt|swift|cpp|c|h|sh|sql)$/i.test(f.name)));
   if(documentFile){
     const kind=/\.pdf$/i.test(documentFile.name)||documentFile.type==="application/pdf"?"PDF":"此文件";
     if(batch.length>1)return report(Error(kind+" 仅支持预览，请单独选择。此次未添加任何附件。"));

@@ -2,13 +2,13 @@
 // One renderer and reader for drafts, immutable message parts and mutable host files.
 // A path in assistant output is a hint, never a permission or a URL to navigate to.
 const messageFiles=(()=>{
-  const MiB=1024*1024, fileLimit=32*MiB, textLimit=256*1024, imageType=/^image\/(png|jpeg|webp|gif)$/;
+  const MiB=1024*1024, fileLimit=filePreview.fileLimit, textLimit=256*1024, imageType=/^image\/(png|jpeg|webp|gif)$/;
   const overLimit=n=>Number.isInteger(n)&&n>fileLimit;
   const size=n=>n>=MiB?(n/MiB).toFixed(1)+" MiB":n>=1024?Math.ceil(n/1024)+" KiB":n+" B";
   function listedSize(n){
     const label=size(n);
     if(!overLimit(n))return label;
-    return label===size(fileLimit)?"超过 32 MiB":label+" · 超出上限";
+    return label===size(fileLimit)?"超过 64 MiB":label+" · 超出上限";
   }
   const type=f=>f.name.match(/\.([\da-z]{1,9})$/i)?.[1].toUpperCase()||"文件";
   const info=f=>[type(f),Number.isInteger(f.size)?size(f.size):null,f.line?"第 "+f.line+" 行":null].filter(Boolean);
@@ -191,9 +191,9 @@ const messageFiles=(()=>{
   // A grant revision invalidates issued IDs even when the conversation remains
   // readable. Share the page check across concurrent reads. Allow one check
   // to open the file and at most one more if a revision interrupts a transfer.
-  async function attachment(f,offset,live,recovery){
+  async function attachment(f,offset,live,recovery,length){
     const {session,id,before}=f;
-    const get=()=>rpc("attachment",{session,id,offset});
+    const get=()=>rpc("attachment",{session,id,offset,length});
     if(offset&&recovery.resumed)return get();
     const key=json([session,before]);
     const batch=readsByPage.get(key)||{count:0};
@@ -213,29 +213,51 @@ const messageFiles=(()=>{
       if(!--batch.count&&readsByPage.get(key)===batch)readsByPage.delete(key);
     }
   }
-  async function read(f,live,progress=()=>{}){
-    if(f.local)return localCopy(f.local,f.name,fileLimit);
-    const parts=[],recovery={};
-    let offset=0,total,stamp;
-    do{
+  const zipHeader=b=>b[0]===80&&b[1]===75&&(b[2]===3&&b[3]===4||b[2]===5&&b[3]===6);
+  // One version for the entire preview, including member reads after Back.
+  // A source outlives a particular view. Each read supplies its own liveness check.
+  function byteSource(f){
+    let total=f.local?.size,stamp;
+    async function read(start,length,live,progress=()=>{},detectZip=false){
       if(!live())throw Error("CANCELLED");
-      if(f.path&&(!catalog?.files||!f.root&&!catalog.machine&&catalog.project!==f.project&&!!f.project))throw Error("DENIED");
-      const selector=f.root?{root:f.root}:f.fileSession&&catalog?.file_policy?{session:f.fileSession}:{project:f.project};
-      const p=f.path?await rpc("file_chunk",{...selector,path:f.path,offset,version:stamp}):
-        await attachment(f,offset,live,recovery);
-      if(!live())throw Error("CANCELLED");
-      const bytes=Uint8Array.from(atob(p.data),c=>c.charCodeAt(0));
-      stamp??=p.version;total??=p.size;
-      if(!stamp||p.version!==stamp||p.offset!==offset||p.size!==total||!Number.isSafeInteger(total)||
-        total<0||total>fileLimit||offset+bytes.length>total||(!bytes.length&&total)||
-        (f.id&&(stamp!==f.id||total!==f.size)))throw Error("FILE_CHANGED");
-      parts.push(bytes);offset+=bytes.length;
-      progress(offset,total);
-      if(p.next!==(offset<total?offset:null))throw Error("BAD_FRAME");
-    }while(offset<total);
-    return new Blob(parts);
+      if(overLimit(total))throw Error("FILE_TOO_LARGE");
+      if(f.local){
+        if(detectZip){
+          const head=await localBytes(f.local.slice(0,4),f.name);
+          if(zipHeader(new Uint8Array(head)))return null;
+        }
+        if(length===undefined)return localCopy(f.local,f.name,fileLimit);
+        if(start+length>total)throw Error("FILE_CHANGED");
+        return f.local.slice(start,start+length);
+      }
+      const parts=[],recovery={};
+      let offset=start,end=length===undefined?total:start+length;
+      do{
+        if(!live())throw Error("CANCELLED");
+        if(f.path&&(!catalog?.files||!f.root&&!catalog.machine&&catalog.project!==f.project&&!!f.project))throw Error("DENIED");
+        const selector=f.root?{root:f.root}:f.fileSession&&catalog?.file_policy?{session:f.fileSession}:{project:f.project};
+        // For an unlabelled file, stop on ZIP magic before fetching the body.
+        if(f.path&&length!==undefined&&!catalog.file_policy?.ranges)
+          throw Error("请更新电脑端后再按需浏览 ZIP。");
+        const probe=detectZip&&!offset&&catalog?.file_policy?.ranges;
+        const count=probe?4:length===undefined?undefined:end-offset;
+        const p=f.path?await rpc("file_chunk",{...selector,path:f.path,offset,version:stamp,length:count}):
+          await attachment(f,offset,live,recovery,count);
+        if(!live())throw Error("CANCELLED");
+        const bytes=Uint8Array.from(atob(p.data),c=>c.charCodeAt(0));
+        stamp??=p.version;total??=p.size;end??=total;
+        if(!stamp||p.version!==stamp||p.offset!==offset||p.size!==total||!Number.isSafeInteger(total)||
+          total<0||total>fileLimit||end>total||offset+bytes.length>end||(!bytes.length&&offset<end)||
+          (f.id&&(stamp!==f.id||total!==f.size)))throw Error("FILE_CHANGED");
+        if(detectZip&&!offset&&zipHeader(bytes))return null;
+        parts.push(bytes);offset+=bytes.length;
+        progress(offset-start,end-start);
+        if(p.next!==(offset<total?offset:null))throw Error("BAD_FRAME");
+      }while(offset<end);
+      return new Blob(parts);
+    }
+    return {read,get size(){return total;}};
   }
-
   // Four concurrent reads. Keep later cards eligible while they are visible.
   const jobs=new WeakMap(),queued=new Set();
   let loading=0;
@@ -273,7 +295,7 @@ const messageFiles=(()=>{
       if(thumbs.has(f.id))return show(thumbs.get(f.id));
       let job=pendingThumbs.get(f.id);
       if(!job){
-        job=read(f,live).then(blob=>new Promise((ok,fail)=>{
+        job=byteSource(f).read(0,undefined,live).then(blob=>new Promise((ok,fail)=>{
           const r=new FileReader();r.onload=()=>ok(r.result);r.onerror=fail;r.readAsDataURL(blob.slice(0,blob.size,f.mime));
         }));
         pendingThumbs.set(f.id,job);
@@ -366,8 +388,8 @@ const messageFiles=(()=>{
     if(starts(71,73,70,56,55,97)||starts(71,73,70,56,57,97))return {mime:"image/gif"};
     if(starts(82,73,70,70)&&String.fromCharCode(...head.slice(8))==="WEBP")return {mime:"image/webp"};
     if(starts(37,80,68,70,45))return {mime:"application/pdf"};
-    if(starts(80,75,3,4)||starts(80,75,5,6))return {mime:"application/zip"};
-    if(blob.size<=(upload?textLimit:MiB)){
+    if(zipHeader(head))return {mime:"application/zip"};
+    if(blob.size<=(upload?textLimit:filePreview.textLimit)){
       const bytes=await blob.arrayBuffer();
       try{
         const text=new TextDecoder("utf-8",{fatal:true}).decode(bytes);
@@ -384,14 +406,17 @@ const messageFiles=(()=>{
     copies.add(copy);
     return copy;
   }
-  async function localCopy(file,name=file.name,max=8*MiB){
-    if(copies.has(file))return file;
-    if(file.size>max)throw Error("文件大小不能超过 "+max/MiB+" MiB");
+  async function localBytes(file,name){
     try{
       const bytes=await file.arrayBuffer();
       if(bytes.byteLength!==file.size)throw Error("FILE_CHANGED");
-      return memoryFile(bytes,name,file.type);
+      return bytes;
     }catch{throw Error("无法读取附件「"+name+"」，请重新选择");}
+  }
+  async function localCopy(file,name=file.name,max=8*MiB){
+    if(copies.has(file))return file;
+    if(file.size>max)throw Error("文件大小不能超过 "+max/MiB+" MiB");
+    return memoryFile(await localBytes(file,name),name,file.type);
   }
   async function checkUpload(file){
     const kind=await inspect(file,true);
@@ -407,11 +432,17 @@ const messageFiles=(()=>{
   }
   function textPreview(text,line,detail){
     const pre=el("pre",null,"filePreview");
-    const lines=line&&text?text.split("\n"):[];
-    if(line&&line<=lines.length){
-      const focus=el("mark",lines[line-1]);
-      pre.append(line>1?lines.slice(0,line-1).join("\n")+"\n":"",focus,
-        line<lines.length?"\n"+lines.slice(line).join("\n"):"");
+    // A 16 MiB source can have millions of short lines. Keep just two offsets.
+    let start=0,number=text?1:0;
+    while(number&&number<line){
+      const next=text.indexOf("\n",start);
+      if(next<0)break;
+      start=next+1;number++;
+    }
+    if(line&&number===line){
+      const next=text.indexOf("\n",start),end=next<0?text.length:next;
+      const focus=el("mark",text.slice(start,end));
+      pre.append(text.slice(0,start),focus,text.slice(end));
       // Keep the requested line in view on rotation, until the reader takes over.
       const center=()=>{if(focus.isConnected)focus.scrollIntoView({block:"center",inline:"nearest"});};
       if(window.ResizeObserver){
@@ -421,7 +452,7 @@ const messageFiles=(()=>{
           pre.addEventListener(event,()=>observer.disconnect(),{once:true,passive:true});
       }else requestAnimationFrame(center);
     }else{
-      if(line)detail.push("无法定位，当前文件只有 "+(text?lines.length:0)+" 行");
+      if(line)detail.push("无法定位，当前文件只有 "+number+" 行");
       if(text)pre.textContent=text;
       else pre.setAttribute("aria-label","空文件");
     }
@@ -524,6 +555,7 @@ const messageFiles=(()=>{
     return base+ext;
   }
   async function save(blob,name,live,progress,action="savePart",signal){
+    if(!live()||signal?.aborted)throw Error("CANCELLED");
     name=downloadName(name);
     if(!mobile){
       const a=el("a"),url=URL.createObjectURL(blob.slice(0,blob.size,"application/octet-stream"));
@@ -687,29 +719,38 @@ const messageFiles=(()=>{
     }
     async function render(){
       if(f.path&&overLimit(f.size))throw Error("FILE_TOO_LARGE");
-      const blob=await read(f,live,(n,total)=>{status.textContent="正在读取 "+size(n)+" / "+size(total);});
+      const source=folder?.source||byteSource(f);
+      const isZip=!parent&&(/\.zip$/i.test(f.name)||/^application\/(zip|x-zip-compressed)$/.test(f.local?.type||f.mime));
+      let blob,kind;
+      if(isZip||folder){
+        // No speculative file payload. Resolve the exact size and version even
+        // when a listing supplied an earlier size for this path.
+        if(!folder)await source.read(0,0,live);
+        kind={mime:"application/zip"};
+      }else{
+        const progress=(n,total)=>{status.textContent="正在读取 "+size(n)+" / "+size(total);};
+        blob=await source.read(0,undefined,live,progress,!parent&&!f.id&&intent==="preview");
+        if(!live())return;
+        kind=blob?await inspect(blob):{mime:"application/zip"};
+      }
       if(!live())return;
-      // Returning from a member reuses the immutable ZIP with its parsed index.
-      const {mime,text}=folder?{mime:"application/zip"}:await inspect(blob);
-      if(!live())return;
-      // A ZIP member never acquires a project path or triggers another host read.
-      // Preserve the root snapshot and its scope across navigation.
+      const {mime,text}=kind;
       let archive;
-      if(!parent&&(mime==="application/zip"||/\.zip$/i.test(f.name))){
-        archive={...folder,size:listedSize,show(name,member,position){
+      if(!parent&&mime==="application/zip"){
+        archive={...folder,source,size:listedSize,reopen:()=>{if(live())open(f);},show(name,member,position){
           if(!live())return;
           const restricted=projectPreview;
-          const root={...f,local:memoryFile(blob,f.name,mime)};
-          if(restricted)fromProject.add(root.local);
+          // Member paths are display-only. Return to the same pinned directory.
           open({name,local:memoryFile(member,name,"")},"preview",{
-            restricted,label:[f.name,position.path].filter(Boolean).join(" / "),restore:()=>open(root,"preview",null,position)
+            restricted,label:[f.name,position.path].filter(Boolean).join(" / "),
+            restore:()=>open(f,"preview",null,{...position,source})
           });
         }};
         archiveBack=()=>archive.up?.();
       }
       // A source-line hint is meaningful only for a decoded text view.
       const line=text!==undefined&&!archive?f.line:null;
-      const title=$("fileTitle"),path=f.path||f.name,detail=info({...f,line,size:blob.size});
+      const title=$("fileTitle"),path=f.path||f.name,detail=info({...f,line,size:source.size});
       const canExport=!(projectPreview&&catalog?.file_policy?.preview_only);
       if(!canExport)detail.push("仅预览");
       if(parent)detail.push("来自 "+parent.label);
@@ -748,23 +789,36 @@ const messageFiles=(()=>{
               "文件仍在传输，请稍后重试。":failure(e));
           }finally{
             for(const b of exports)b.disabled=false;
-            control.removeAttribute("aria-busy");progress(action);
+            control.removeAttribute("aria-busy");progress(control.getAttribute("aria-label"));
           }
         },{keepFocus:true});
         control.setAttribute("aria-label",action);
         control.append(icon(kind==="save"?"download":"share"),label);
         exports.push(control);return control;
       }
-      const downloadButton=exportButton("save",filePreview.saveLabel(),progress=>save(blob,f.name,live,progress));
+      async function original(progress){
+        if(blob)return blob;
+        progress("正在读取…");
+        return source.read(0,undefined,live,(n,total)=>progress("读取 "+Math.floor(n*100/(total||1))+"%"));
+      }
+      const downloadButton=exportButton("save",filePreview.saveLabel(),async progress=>
+        save(await original(progress),f.name,live,progress));
       let share;
       if(f.path){
         const image=view.querySelector(".fileCanvas img");
         const attachable=!archive&&blob.size&&blob.size<=8*MiB&&(image||text!==undefined&&blob.size<=textLimit);
         pathActions(attachable?blob:null,mime,image);
-        const webFile=!mobile&&navigator.canShare&&new File([blob],downloadName(f.name),{type:mime||"application/octet-stream"});
-        if(canExport&&(mobile||webFile&&navigator.canShare({files:[webFile]}))){
-          share=exportButton("share","分享文件",progress=>mobile?
-            save(blob,f.name,live,progress,"shareFilePart"):navigator.share({files:[webFile]}));
+        const webCopy=data=>new File([data],downloadName(f.name),{type:mime||"application/octet-stream"});
+        let webFile=!mobile&&navigator.canShare&&blob&&webCopy(blob);
+        if(canExport&&(mobile||navigator.canShare?.({files:[webFile||webCopy(new Blob())]}))){
+          // Native Web Share requires a fresh gesture after fetching an archive.
+          const prepare=!mobile&&!webFile;
+          share=exportButton("share",prepare?"准备分享":"分享文件",async progress=>{
+            if(mobile)return save(await original(progress),f.name,live,progress,"shareFilePart");
+            if(webFile)return navigator.share({files:[webFile]});
+            webFile=webCopy(await original(progress));
+            share.setAttribute("aria-label","分享文件");
+          });
           actions.append(share);
         }
       }

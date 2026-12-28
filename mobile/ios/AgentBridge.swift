@@ -131,7 +131,7 @@ struct DocumentTransfer {
               let encoded=request["data"] as? String, let data=Data(base64Encoded:encoded), data.count<=32768,
               let finish=request["finish"] as? Bool,
               offset==0 ? key != token : key==token && sharing==share && clipboard==copy && filename.utf8.elementsEqual(name.utf8) && offset==bytes.count,
-              offset<=32*1024*1024-data.count else {
+              offset<=64*1024*1024-data.count else {
             cancel(request)
             return nil
         }

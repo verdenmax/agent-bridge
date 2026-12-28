@@ -29,6 +29,7 @@ async def preview_contract(pc,app,device,capture):
 <form><input autofocus><button>提交</button></form></body></html>"""
     archive=io.BytesIO()
     with zipfile.ZipFile(archive,"w") as out:
+        out.comment="说明".encode()
         # bsdtar -acf archive.zip . stores a root record and prefixes member names.
         out.writestr("./文档/摘要.html",html,zipfile.ZIP_DEFLATED)
         out.writestr("./","")
@@ -125,10 +126,11 @@ async def preview_contract(pc,app,device,capture):
               const read=Blob.prototype.arrayBuffer;
               try{
                 Blob.prototype.arrayBuffer=function(){
+                  Blob.prototype.arrayBuffer=read;
                   return new Promise(resolve=>{window.resumeEntry=()=>resolve(read.call(this));});
                 };
                 row.click();
-              }finally{Blob.prototype.arrayBuffer=read;}
+              }catch(e){Blob.prototype.arrayBuffer=read;throw e;}
             }""")
         # Selecting a different member supersedes the pending local header read.
         await hold_entry(9)
@@ -207,28 +209,37 @@ async def preview_contract(pc,app,device,capture):
         await expect(popup).to_be_hidden()
         # Refuse unsupported and oversized members before allocating their output.
         start=packed.index(b"PK\x01\x02")
-        for offset,value,reason in [(8,b"\x01","加密"),(24,(32*1024*1024+1).to_bytes(4,"little"),"32 MiB")]:
+        for offset,value,reason in [(8,b"\x01","加密"),(24,(64*1024*1024+1).to_bytes(4,"little"),"64 MiB")]:
             changed=bytearray(packed)
             changed[start+offset:start+offset+len(value)]=value
             await show("limited.zip",changed)
             await popup.get_by_text("文档",exact=True).click()
             if offset==24:
-                await expect(popup.locator(".archiveRow").filter(has_text="摘要.html")).to_contain_text("超过 32 MiB")
+                await expect(popup.locator(".archiveRow").filter(has_text="摘要.html")).to_contain_text("超过 64 MiB")
             await popup.get_by_text("摘要.html",exact=True).click()
             await expect(popup.locator(".problem")).to_contain_text(reason)
             await close.click()
         # A long path remains keyboard-readable even without a preview.
         await page.evaluate("""()=>messageFiles.open({name:"报告.zip",
-            path:"资料/进度/".repeat(90)+"报告.zip",size:32*1024*1024+1})""")
+            path:"资料/进度/".repeat(90)+"报告.zip",size:64*1024*1024+1})""")
         await expect(popup.locator(".fileInfo")).to_have_attribute("tabindex","0")
         await close.click()
         # Retrying the same File cannot change its declared size.
         await page.evaluate("""()=>{
             const block=new Blob([new Uint8Array(1024*1024)]);
-            return addLocalFiles([new File([...Array(32).fill(block),"!"],"超限.zip")]);
+            return addLocalFiles([new File([...Array(64).fill(block),"!"],"超限.zip")]);
         }""")
-        await expect(popup).to_contain_text("超过 32 MiB")
+        await expect(popup).to_contain_text("超过 64 MiB")
         await expect(popup.get_by_role("button",name="重试")).to_have_count(0)
+        await close.click()
+        # Exercise the exact text ceiling without constructing a huge visible DOM.
+        await page.evaluate("""()=>{
+          const prefix="<h1>16 MiB</h1><!--",suffix="-->";
+          const padding="x".repeat(16*1024*1024-prefix.length-suffix.length);
+          return addLocalFiles([new File([prefix,padding,suffix],"large.html")]);
+        }""")
+        await expect(popup.locator(".fileHtml h1")).to_have_text("16 MiB")
+        await expect(popup).to_contain_text("未添加到消息")
         await close.click()
         await show("bad.zip",b"PK\x03\x04invalid")
         await expect(popup.locator(".archiveHint")).to_contain_text("损坏")

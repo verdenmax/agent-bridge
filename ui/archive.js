@@ -1,10 +1,22 @@
 //! Guide: docs/components/files.md
 "use strict";
-// The directory and entry offsets refer to one immutable Blob. Paths are labels only.
+// All ranges belong to one local File or one host version. Paths are labels only.
 const archivePreview=(()=>{
-  const maxSize=32*1024*1024,maxEntries=2048;
+  const maxEntries=2048;
   const invalid=()=>Error("ZIP 目录或文件数据损坏，无法预览。");
-  const bytes=(blob,start,length)=>blob.slice(start,start+length).arrayBuffer().then(buffer=>new DataView(buffer));
+  async function bytes(source,start,length,signal){
+    const part=await source.read(start,length,()=>!signal.aborted);
+    if(part.size!==length)throw invalid();
+    if(signal.aborted)throw Error("CANCELLED");
+    try{return new DataView(await part.arrayBuffer());}
+    catch{throw Error("FILE_CHANGED");}
+  }
+  function prepend(prefix,tail,length=tail.byteLength){
+    const joined=new Uint8Array(prefix.byteLength+length);
+    joined.set(new Uint8Array(prefix.buffer,prefix.byteOffset,prefix.byteLength));
+    joined.set(new Uint8Array(tail.buffer,tail.byteOffset,length),prefix.byteLength);
+    return new DataView(joined.buffer);
+  }
   const u16=(view,at)=>view.getUint16(at,true),u32=(view,at)=>view.getUint32(at,true);
   const utf8=new TextDecoder("utf-8",{fatal:true});
   function filename(raw,flags){
@@ -14,17 +26,35 @@ const archivePreview=(()=>{
       try{return new TextDecoder("gb18030",{fatal:true}).decode(raw);}catch{return "";}
     }
   }
-  async function directory(blob){
-    const tail=await bytes(blob,Math.max(0,blob.size-65557),65557);
-    let end=tail.byteLength-22;
-    while(end>=0&&(u32(tail,end)!==0x06054b50||end+22+u16(tail,end+20)!==tail.byteLength))end--;
+  async function directory(source,signal){
+    // A normal archive ends in exactly 22 bytes. Only a ZIP comment
+    // requires a backwards search, bounded by its 16-bit length.
+    if(source.size<22)throw invalid();
+    let tail=await bytes(source,source.size-22,22,signal),end=0;
+    const found=()=>u32(tail,end)===0x06054b50&&end+22+u16(tail,end+20)===tail.byteLength;
+    // Grow the search window for comments. A short comment should not
+    // turn a small ZIP into a full download. Never fetch a tail byte twice.
+    for(const window of [64,512,4096,65557]){
+      if(end>=0&&found())break;
+      const n=Math.min(source.size,window),extra=n-tail.byteLength;
+      if(!extra)throw invalid();
+      const prefix=await bytes(source,source.size-n,extra,signal);
+      tail=prepend(prefix,tail);
+      end=n-22;
+      while(end>=0&&!found())end--;
+    }
     if(end<0)throw invalid();
     const count=u16(tail,end+10),length=u32(tail,end+12),at=u32(tail,end+16);
     if(u32(tail,end+4)||count!==u16(tail,end+8)||count===65535||at===0xffffffff||length===0xffffffff)
       throw Error("暂不支持分卷或 ZIP64 格式。");
     if(count>maxEntries||length>2*1024*1024)throw Error("压缩包目录太大，最多预览 2048 项。");
-    if(at+length!==blob.size-tail.byteLength+end)throw invalid();
-    const index=await bytes(blob,at,length);
+    if(at+length!==source.size-tail.byteLength+end)throw invalid();
+    let index;
+    if(length<=end)index=new DataView(tail.buffer,end-length,length);
+    else{
+      const prefix=await bytes(source,at,length-end,signal);
+      index=end?prepend(prefix,tail,end):prefix;
+    }
     const root={name:"",children:new Map()};
     let cursor=0,skipped=0,nodes=0;
     for(let i=0;i<count;i++){
@@ -34,7 +64,7 @@ const archivePreview=(()=>{
       cursor+=46+n+u16(index,row+30)+u16(index,row+32);
       if(cursor>length)throw invalid();
       if(n>1024||mode&&mode!==0x4000&&mode!==0x8000){skipped++;continue;}
-      const raw=new Uint8Array(index.buffer,row+46,n);
+      const raw=new Uint8Array(index.buffer,index.byteOffset+row+46,n);
       // bsdtar includes "./" for the root. Keep raw names for local header checks.
       const decoded=filename(raw,flags).replaceAll("\\","/");
       const path=decoded.replace(/^(?:\.\/)+/,"");
@@ -67,25 +97,39 @@ const archivePreview=(()=>{
     for(let i=0;i<8;i++)x=(x>>>1)^(x&1?0xedb88320:0);
     return x;
   });
-  async function extract(blob,file,signal){
+  async function extract(input,file,signal){
     const {offset,limit,flags,method,raw,size,packed,crc}=file;
     if(flags&0x41||method===99)throw Error("无法预览加密文件。");
     if(method!==0&&method!==8)throw Error("暂不支持这个文件的压缩方式。");
-    if(size>maxSize)throw Error("单个文件解压后不能超过 32 MiB。");
-    if(offset+30>limit)throw invalid();
-    const header=await bytes(blob,offset,30+raw.length);
+    if(size>filePreview.fileLimit)throw Error("单个文件解压后不能超过 64 MiB。");
+    if(offset+30+raw.length>limit)throw invalid();
+    const header=await bytes(input,offset,30+raw.length,signal);
     const start=offset+30+raw.length+u16(header,28);
     if(start+packed>limit||u32(header,0)!==0x04034b50||u16(header,6)!==flags||
        u16(header,8)!==method||u16(header,26)!==raw.length||raw.some((b,i)=>header.getUint8(30+i)!==b))throw invalid();
     if(!method&&packed!==size)throw invalid();
     if(signal.aborted)throw Error("CANCELLED");
-    let source=blob.slice(start,start+packed).stream();
+    // Pull only this member, with backpressure through the decompressor.
+    // Preserve transport errors separately from invalid deflate data.
+    let decoder;
     if(method===8){
-      let decoder;
       try{decoder=new DecompressionStream("deflate-raw");}
       catch{throw Error("此设备不支持解压 DEFLATE 文件。");}
-      source=source.pipeThrough(decoder);
     }
+    let pos=start,readError;
+    const end=start+packed;
+    let source=new ReadableStream({
+      async pull(controller){
+        if(pos===end)return controller.close();
+        try{
+          const length=Math.min(192*1024,end-pos);
+          const part=await bytes(input,pos,length,signal);
+          pos+=length;
+          controller.enqueue(new Uint8Array(part.buffer));
+        }catch(e){readError=e;controller.error(e);}
+      }
+    });
+    if(decoder)source=source.pipeThrough(decoder);
     const reader=source.getReader(),parts=[];
     const stop=()=>reader.cancel().catch(()=>{});
     signal.addEventListener("abort",stop,{once:true});
@@ -107,16 +151,22 @@ const archivePreview=(()=>{
       }
       if(actual!==size||(~sum>>>0)!==crc)throw invalid();
       return new Blob(parts);
-    }catch{stop();throw invalid();}
+    }catch{stop();throw readError||invalid();}
     finally{signal.removeEventListener("abort",stop);}
   }
 
-  async function mount({blob,view,signal,copy,report,archive,openHint}){
+  async function mount({view,signal,copy,report,archive,openHint}){
     const list=el("section",null,"archiveList"),hint=el("p","正在读取目录…","archiveHint");
     view.append(list);list.append(hint);
     let index=archive.index;
-    try{index??=await directory(blob);}
-    catch(e){if(!signal.aborted)hint.textContent=e.message+openHint;return;}
+    try{index??=await directory(archive.source,signal);}
+    catch(e){
+      if(signal.aborted)return;
+      hint.textContent=failure(e)+openHint;
+      if(networkFailure(e)||["OFFLINE","RELAY_OFFLINE","DIRECT_FAILED"].includes(e.message))
+        list.append(button("重试","border",archive.reopen));
+      return;
+    }
     if(signal.aborted)return;
     const {root,skipped}=index;
     const order=new Intl.Collator("zh",{numeric:true});
@@ -156,12 +206,12 @@ const archivePreview=(()=>{
           const request=reading=new AbortController();
           clearError?.();row.setAttribute("aria-busy","true");
           try{
-            const member=await extract(blob,entry,request.signal);
+            const member=await extract(archive.source,entry,request.signal);
             if(!request.signal.aborted)archive.show(entry.name,member,{
               index,folder:current,focus:entry,top:list.scrollTop,path:[...paths,entry.name].join("/")
             });
           }catch(e){
-            if(!request.signal.aborted)clearError=report(e.message+openHint);
+            if(!request.signal.aborted)clearError=report(failure(e)+(e.message==="FILE_CHANGED"?"":openHint));
           }finally{
             if(reading===request)reading=null;
             row.removeAttribute("aria-busy");

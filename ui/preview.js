@@ -1,6 +1,7 @@
 "use strict";
 // An opened snapshot owns all UI and workers. Renderers never read paths or call the host.
 const filePreview=(()=>{
+  const fileLimit=64*1024*1024,textLimit=16*1024*1024;
   const saveLabel=()=>mobile?"保存到设备":"下载";
   const scripts=new Map(),retries=new Map();
   function load(name,signal){
@@ -510,7 +511,7 @@ const filePreview=(()=>{
     }
     const preview={dispose(){controller.abort();reset();tools.replaceChildren();}};
     if(archive){
-      archivePreview.mount({blob,view,signal,copy,report,archive,openHint});
+      archivePreview.mount({view,signal,copy,report,archive,openHint});
     }else if(mime==="application/pdf"){
       view.classList.add("pdfView");
       pdf(view,blob,signal,copy,openHint,preview);
@@ -595,7 +596,7 @@ const filePreview=(()=>{
           else copy("复制原文",()=>text);
           for(const [node,position] of positions)if(node.isConnected)node.scrollTo(position);
         }
-        // HTML renders synchronously. Avoid laying out up to 1 MiB of source twice.
+        // HTML renders synchronously. Avoid laying out up to 16 MiB of source twice.
         if(!html||line)switchMode(false);
         if(!line)switchMode(true);
       }else{
@@ -611,10 +612,10 @@ const filePreview=(()=>{
     }else{
       // Unsupported binary data can also exceed the text limit. Don't
       // guess the file format from its extension.
-      const limit=blob.size>1024*1024?"文件大小已超过文本预览上限（1 MiB）。":"";
+      const limit=blob.size>textLimit?"文件大小已超过文本预览上限（16 MiB）。":"";
       view.append(el("p","此文件无法预览。"+limit+openHint,"unavailable"));
     }
     return preview;
   }
-  return {mount,saveLabel};
+  return {mount,saveLabel,fileLimit,textLimit};
 })();

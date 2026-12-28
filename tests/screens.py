@@ -1974,6 +1974,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 resetting.set()
                 await release_reset.wait()
             result=await asyncio.to_thread(phone.native,v)
+            if op=="file_chunk" and "zip_reads" in store and result.get("ok") and v["body"]["path"]==package.name:
+                part=result["data"]
+                store["zip_reads"].append((part["offset"],len(base64.b64decode(part["data"]))))
             if op=="list" and result.get("ok") and store.pop("empty_roster",False):
                 return {"ok":True,"data":[]}
             if op=="list" and delay_inbox and not held_inbox.is_set():
@@ -2367,7 +2370,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         }""")
         (b.project/"plan.md").write_text("概要\nUI preview safe <script>demo</script>")
         large=b.project/"超限.bin"
-        with large.open("wb") as out:out.truncate(32*1024*1024+1)
+        with large.open("wb") as out:out.truncate(64*1024*1024+1)
         broken=b.project/"截断.png"
         broken.write_bytes(b"\x89PNG\r\n\x1a\ninvalid")
         # A member inherits its archive's read policy. Rotating the policy
@@ -2375,13 +2378,18 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         package=b.project/"预览  文件.zip"
         with zipfile.ZipFile(package,"w") as archive:
             archive.writestr("加密.txt","locked")
-            archive.writestr("超长.html",b"x"*(1024*1024+1),zipfile.ZIP_DEFLATED)
+            archive.writestr("未选中.bin",b"x"*600000)
+            archive.writestr("超长.html",b"x"*(16*1024*1024+1),zipfile.ZIP_DEFLATED)
             archive.writestr("损坏.png",b"\x89PNG\r\n\x1a\ninvalid")
             archive.writestr("损坏.pdf",b"%PDF-1.7\ninvalid")
             archive.writestr("摘要.html","<h1>项目摘要</h1>")
         # The first entry declares encryption in the central directory.
         packed=bytearray(package.read_bytes())
-        packed[packed.index(b"PK\x01\x02")+8]|=1
+        central=packed.index(b"PK\x01\x02")
+        footer=len(packed)-22
+        packed[central+8]|=1
+        with zipfile.ZipFile(package) as archive:
+            first_selected=archive.getinfo("超长.html").header_offset
         package.write_bytes(packed)
         await change_scope(True,preview_only=True)
         await app.evaluate("queryScope()")
@@ -2392,28 +2400,43 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # authoritative and allow only a copy under the preview-only grant.
         await app.evaluate("""name=>messageFiles.open({name,path:name,
             project:current.project,fileSession:current.session})""",large.name)
-        await expect(viewer).to_contain_text("超过 32 MiB")
+        await expect(viewer).to_contain_text("超过 64 MiB")
         await expect(viewer.locator(".fileActions button:visible")).to_have_text(["复制路径"])
         await app.locator("#fileClose").click()
         entry=app.locator('.fileEntry[title="预览  文件.zip"] b')
         assert await entry.inner_text()==package.name
+        reads=store["zip_reads"]=[]
         await entry.click()
         await viewer.get_by_text("加密.txt",exact=True).click()
         await expect(viewer.locator(".problem")).to_contain_text("加密")
+        # Neither opening the directory nor rejecting encryption reads any payload.
+        assert reads==[(0,0),(footer,22),(central,footer-central)],reads
         await expect(viewer).not_to_contain_text("保存")
         for name in ("超长.html","损坏.png","损坏.pdf"):
             await viewer.get_by_text(name,exact=True).click()
             await expect(viewer).to_contain_text("请在电脑上")
-            if name=="超长.html":await expect(viewer).to_contain_text("文本预览上限（1 MiB）")
+            if name=="超长.html":await expect(viewer).to_contain_text("文本预览上限（16 MiB）")
             await expect(viewer).not_to_contain_text("保存")
             await expect(viewer).not_to_contain_text("下载")
             await viewer.get_by_label("返回压缩包").click()
         await viewer.get_by_text("摘要.html",exact=True).click()
         await expect(viewer.locator(".fileHtml h1")).to_have_text("项目摘要")
+        # Back reuses the pinned directory. No reads of the large sibling or the index.
+        assert all(first_selected<=pos<pos+length<=central for pos,length in reads[3:]),reads
+        del store["zip_reads"]
         await expect(viewer.get_by_role("button",name="保存到设备")).to_have_count(0)
         await change_scope(True)
         await app.evaluate("queryScope()")
         await expect(viewer).to_be_hidden()
+        # A replaced archive must never satisfy a member read from the old index.
+        await app.evaluate("""name=>messageFiles.open({name,path:name,
+            project:current.project,fileSession:current.session})""",package.name)
+        member=viewer.get_by_text("摘要.html",exact=True)
+        await expect(member).to_be_visible()
+        with package.open("ab") as out:out.write(b"!")
+        await member.click()
+        await expect(viewer.locator(".problem")).to_contain_text("文件已更新")
+        await app.locator("#fileClose").click()
         # Same browser and preview for a task and a computer location. Editing
         # another grant must not leave the previous location or its bytes open.
         await app.locator("#text").fill("目录浏览不应丢失草稿")
@@ -2428,13 +2451,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator("#dialogBack")).to_be_hidden()
         await capture(app,"phone-task-files")
         row=app.locator('.fileEntry[title="超限.bin"]')
-        await expect(row).to_contain_text("超过 32 MiB")
+        await expect(row).to_contain_text("超过 64 MiB")
         # With size already known, do not read even if the file has since shrunk.
         large.write_bytes(b"new")
         await row.click(button="right")
         await expect(app.locator("#choicePanel button")).to_have_text(["文件信息","复制路径","引用路径"])
         await app.locator("#choicePanel").get_by_text("文件信息",exact=True).click()
-        await expect(viewer).to_contain_text("超过 32 MiB")
+        await expect(viewer).to_contain_text("超过 64 MiB")
         await expect(viewer.locator(".fileActions button:visible")).to_have_text(["引用路径","复制路径"])
         await app.locator("#fileClose").click()
         await app.locator('.fileEntry[title="截断.png"]').click()
@@ -2583,9 +2606,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(rows).to_have_count(500)
         # A changed sort key can bring the same name back on page two.
         moving=pages/"文件 499.md"
-        with moving.open("wb") as out:out.truncate(32*1024*1024+1)
+        with moving.open("wb") as out:out.truncate(64*1024*1024+1)
         await app.get_by_label("文件排序").select_option("size")
-        await expect(rows.first).to_contain_text("超过 32 MiB")
+        await expect(rows.first).to_contain_text("超过 64 MiB")
         moving.write_bytes(b"")
         await app.locator(".fileScroll").evaluate("""s=>{
             s.querySelector(".fileStatus button").focus({preventScroll:true});

@@ -25,7 +25,7 @@ public final class DocumentTransferTest extends OutputStream {
             throw new AssertionError("wrong document size or block count");
     }
     public static void main(String[] args)throws IOException{
-        check(0,1);check(32769,1);check(65537,32767);check(32*1024*1024,32768);
+        check(0,1);check(32769,1);check(65537,32767);check(64*1024*1024,32768);
         System.out.println("PASS document export bytes and block count");
     }
 }

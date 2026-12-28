@@ -63,7 +63,7 @@ public final class MainActivity extends Activity {
     private static final int EXPORT=10;
     private static final int PART=32768;
     // Keep full decoded chunks, packing short writes into the same blocks.
-    // Growing a single buffer would briefly need 16 + 32 MiB for one file.
+    // Growing a single buffer would briefly need 32 + 64 MiB for one file.
     static final class DocumentTransfer {
         final String token,name;
         final boolean clipboard,share;
@@ -172,7 +172,7 @@ public final class MainActivity extends Activity {
                 transfer=new DocumentTransfer(token,name,clipboard,share);
             }
             if(transfer==null||transfer.clipboard!=clipboard||transfer.share!=share||!token.equals(transfer.token)||!name.equals(transfer.name)||
-                    offset!=transfer.size||offset+bytes.length>32*1024*1024)throw new IOException();
+                    offset!=transfer.size||offset+bytes.length>64*1024*1024)throw new IOException();
             transfer.append(bytes);
             if(!finish){result(id,true,true);return;}
             if(clipboard||share){publishDocument(id,transfer.handle);return;}

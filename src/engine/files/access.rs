@@ -37,7 +37,7 @@ impl FilePolicy {
     }
     pub fn descriptor(&self, grant: &Access) -> Value {
         let mut policy = json!({"mode": self.mode, "hidden": self.hidden, "preview_only": self.preview_only,
-            "revision": digest(&grant.revision)});
+            "revision": digest(&grant.revision), "ranges": true});
         // Let a client hide unavailable task folders without probing every task.
         // The host independently checks each read against the current grant.
         if self.mode == Mode::Custom {
