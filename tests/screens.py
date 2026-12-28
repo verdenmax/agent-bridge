@@ -1871,6 +1871,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 resetting.set()
                 await release_reset.wait()
             result=await asyncio.to_thread(phone.native,v)
+            if op=="list" and result.get("ok") and store.pop("empty_roster",False):
+                return {"ok":True,"data":[]}
             if op=="list" and delay_inbox and not held_inbox.is_set():
                 held_inbox.set()
                 await release_inbox.wait()
@@ -2251,6 +2253,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             return menu.top>=0&&menu.top<=8&&menu.height>=48&&gap>=4&&gap<=12;
         }""")
         (b.project/"plan.md").write_text("概要\nUI preview safe <script>demo</script>")
+        large=b.project/"超限.bin"
+        with large.open("wb") as out:out.truncate(32*1024*1024+1)
+        broken=b.project/"截断.png"
+        broken.write_bytes(b"\x89PNG\r\n\x1a\ninvalid")
         # A member inherits its archive's read policy. Rotating the policy
         # must close the open member even if files stays enabled.
         package=b.project/"预览  文件.zip"
@@ -2268,16 +2274,24 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.evaluate("queryScope()")
         await app.locator("#attach").click()
         await app.get_by_text("浏览项目文件",exact=True).click()
+        viewer=app.locator("#fileViewer")
+        # Message paths and older hosts omit size. Keep the host's limit
+        # authoritative and allow only a copy under the preview-only grant.
+        await app.evaluate("""name=>messageFiles.open({name,path:name,
+            project:current.project,fileSession:current.session})""",large.name)
+        await expect(viewer).to_contain_text("超过 32 MiB")
+        await expect(viewer.locator(".fileActions button:visible")).to_have_text(["复制路径"])
+        await app.locator("#fileClose").click()
         entry=app.locator('.fileEntry[title="预览  文件.zip"] b')
         assert await entry.inner_text()==package.name
         await entry.click()
-        viewer=app.locator("#fileViewer")
         await viewer.get_by_text("加密.txt",exact=True).click()
         await expect(viewer.locator(".problem")).to_contain_text("加密")
         await expect(viewer).not_to_contain_text("保存")
         for name in ("超长.html","损坏.png","损坏.pdf"):
             await viewer.get_by_text(name,exact=True).click()
             await expect(viewer).to_contain_text("请在电脑上")
+            if name=="超长.html":await expect(viewer).to_contain_text("文本预览上限（1 MiB）")
             await expect(viewer).not_to_contain_text("保存")
             await expect(viewer).not_to_contain_text("下载")
             await viewer.get_by_label("返回压缩包").click()
@@ -2294,6 +2308,24 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator(".filePane")).to_contain_text("plan.md")
         await expect(app.locator("#dialogBack")).to_be_hidden()
         await capture(app,"phone-task-files")
+        row=app.locator('.fileEntry[title="超限.bin"]')
+        await expect(row).to_contain_text("超过 32 MiB")
+        # With size already known, do not read even if the file has since shrunk.
+        large.write_bytes(b"new")
+        await row.click(button="right")
+        await expect(app.locator("#choicePanel button")).to_have_text(["文件信息","复制路径","引用路径"])
+        await app.locator("#choicePanel").get_by_text("文件信息",exact=True).click()
+        await expect(viewer).to_contain_text("超过 32 MiB")
+        await expect(viewer.locator(".fileActions button:visible")).to_have_text(["引用路径","复制路径"])
+        await app.locator("#fileClose").click()
+        await app.locator('.fileEntry[title="截断.png"]').click()
+        await expect(viewer).to_contain_text("无法显示此图片")
+        await expect(viewer.get_by_role("button",name="作为附件添加")).to_have_count(0)
+        save=viewer.get_by_role("button",name="保存到设备")
+        await save.click()
+        await expect(save).to_be_enabled()
+        assert device_ui.exports.pop(broken.name)==broken.read_bytes()
+        await app.locator("#fileClose").click()
         await app.get_by_label("文件排序").select_option("modified")
         await app.get_by_label("搜索当前目录").fill("plan.md")
         await app.get_by_text("plan.md",exact=True).click(button="right")
@@ -2444,6 +2476,33 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.get_by_label("搜索当前目录").fill("500.MD")
         await expect(rows).to_have_count(1)
         await expect(rows).to_contain_text("文件 500.md")
+        # A landscape keyboard can pan and shrink only the visual viewport.
+        # The search controls and first match must remain tappable together.
+        await app.set_viewport_size({"width":780,"height":430})
+        assert await rows.evaluate("""async row=>{
+            const view=visualViewport;
+            const settle=async()=>{
+                view.dispatchEvent(new Event("resize"));
+                await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+            };
+            try{
+                Object.defineProperty(view,"height",{configurable:true,value:174});
+                Object.defineProperty(view,"offsetTop",{configurable:true,value:40});
+                await settle();
+                const search=document.querySelector(".fileSearch input");
+                const targets=[row,$("dialogBack"),$("close"),document.querySelector(".fileTrail [aria-current]"),
+                    search,document.querySelector(".fileSearch select")];
+                return document.activeElement===search&&targets.every(target=>{
+                    const r=target.getBoundingClientRect();
+                    return r.top>=view.offsetTop&&r.bottom<=view.offsetTop+view.height&&
+                        target.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+                });
+            }finally{
+                delete view.height;delete view.offsetTop;
+                await settle();
+            }
+        }""")
+        await app.set_viewport_size(portrait)
         # If the parent read fails, retry should recover the row we left.
         await app.evaluate("""()=>{
           const send=rpc;
@@ -2583,6 +2642,14 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 await expect(app.locator("#latest")).to_be_hidden()
                 await expect(app.locator("#messages .me .fileCard").first).to_be_in_viewport(ratio=1)
             await capture(page,name+"-attachments")
+            # The link owns the hold even inside a message with its own menu.
+            if page is app:
+                await file_links.dispatch_event("pointerdown",{"pointerType":"touch","isPrimary":True})
+            else:
+                await file_links.click(button="right")
+            await expect(page.locator("#choicePanel")).to_contain_text("复制路径")
+            await expect(page.locator("#fileViewer")).to_be_hidden()
+            await page.keyboard.press("Escape")
             await file_links.press("Enter")
             await expect(file_links).to_be_enabled()
             await expect(page.locator("#fileViewer mark")).to_have_text("UI preview safe <script>demo</script>")
@@ -2604,6 +2671,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 await page.evaluate('$("laterReply").remove()')
             await page.get_by_label("预览 test.png").click()
             await expect(page.locator(".fileCanvas img")).to_be_visible()
+            await expect(page.get_by_role("button",name="作为附件添加")).to_be_visible()
             await page.get_by_role("button",name="放大图片").press("Enter")
             frame=page.locator(".fileCanvas")
             geometry=await frame.evaluate("""e=>[e.clientWidth,e.scrollLeft,e.scrollWidth,
@@ -3271,6 +3339,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#taskProject").select_option("")
         await expect(app.locator("#selectedProject")).to_be_hidden()
         await touch_targets(app,"#projectPath")
+        # Swiping away a sheet must protect the same draft as Back.
+        await app.locator("#modal .dialogTop").evaluate("""bar=>{
+            for(const [type,key,y] of [["touchstart","touches",40],["touchend","changedTouches",150]]){
+                const event=new Event(type,{bubbles:true});
+                Object.defineProperty(event,key,{value:[{clientX:100,clientY:y}]});
+                bar.dispatchEvent(event);
+            }
+        }""")
+        await app.get_by_role("button",name="继续编辑").click()
+        await expect(app.locator("#prompt")).to_have_value("保留项目和内容")
         await app.locator("#dialogBack").click()
         await app.get_by_role("button",name="继续编辑").click()
         await expect(app.locator("#prompt")).to_have_value("保留项目和内容")
@@ -3401,6 +3479,40 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await capture(app,"codex")
         await app.get_by_label("移除 note.txt").click()
         await expect(app.locator(".chip")).to_have_count(0)
+        original=await app.evaluate("current.session")
+        async def leave_computer():
+            await device_ui.device_menu()
+            await app.locator(".addComputer").click()
+            await app.locator("#savedDevices").wait_for()
+        async def reopen_computer():
+            await app.locator("#savedDevices").click()
+            await app.locator(".deviceSelect").click()
+            await app.wait_for_function("()=>catalog?.workspace===false&&!!snapshot")
+        # The same session no longer belongs to the same grant.
+        await app.locator("#text").fill("整机范围的草稿")
+        await leave_computer()
+        await b.call("grant",device["peer"],original,"--write")
+        await reopen_computer()
+        await expect(app.locator("#text")).to_have_value("")
+        # Missing the first discovery probe does not prove the task changed.
+        await app.locator("#text").fill("仅此任务")
+        await leave_computer()
+        store["empty_roster"]=True
+        await reopen_computer()
+        await expect(app.locator("#text")).to_have_value("仅此任务")
+        await b.call("grant",device["peer"],key,"--write")
+        await pc.evaluate("""peer=>rpc("scope",{peer,workspace:false,files:true,file_mode:"project"})""",device["peer"])
+        await app.wait_for_function("key=>roster[0]?.session===key",arg=key)
+        assert await app.evaluate("old=>current?.session===roster[0].session&&!drafts.has(old)",original)
+        # Opening the drawer reads a lightweight grant with a redacted project.
+        await app.locator("#switcher").click()
+        await app.locator("#dialogBody .entry").click()
+        await app.locator("#taskFolder").click()
+        await app.locator('.fileEntry[title="plan.md"]').click()
+        await expect(app.get_by_text("作为附件添加",exact=True)).to_be_visible()
+        await app.get_by_text("引用路径",exact=True).click()
+        await expect(app.locator("#text")).to_have_value("@plan.md ")
+        await app.locator("#text").fill("")
         await app.evaluate("window.oldSession=agentClient.session(current.session)")
         await app.locator("#mic").click()
         await expect(app.locator("#hearing")).to_have_text("请核对")
@@ -3469,6 +3581,20 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # Editing in the newer history reader replaces the original draft.
         # The same row opens the idle binding after the reply has been read.
         await pc.locator("#text").fill("等本轮结束后再发")
+        # A late rejection belongs to the receipt immediately, even if the
+        # reader clears or submits this newer draft before leaving the page.
+        recovered=await pc.evaluate("""session=>{
+            const prior=attempts.get(session);
+            const r={session,generation:cycle,outgoing:{text:"上次发言",dispatched:true}};
+            attempts.set(session,r);
+            try{
+                finishOutgoing(r,true);
+                return r.unsent;
+            }finally{
+                if(prior)attempts.set(session,prior);else attempts.delete(session);
+            }
+        }""",idle["session"])
+        assert recovered==["上次发言"]
         await pc.locator("#filter").fill("")
         await pc.get_by_text("检查项目 1 的测试结果",exact=True).click()
         await expect(pc.locator("#text")).to_have_value("")

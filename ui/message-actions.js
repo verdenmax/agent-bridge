@@ -42,8 +42,11 @@ const messageActions=(()=>{
       invoke(point(event));
     };
     bubble.onpointerdown=event=>{
+      // A nested file link owns its own hold. Let it finish when this
+      // same event bubbles to the surrounding message.
+      if(interactive(event))return;
       clearHold();
-      if(event.pointerType==="mouse"||!event.isPrimary||interactive(event))return;
+      if(event.pointerType==="mouse"||!event.isPrimary)return;
       const at=point(event);
       hold={id:event.pointerId,type:event.pointerType,target:event.target,at,timer:setTimeout(()=>invoke(at),480)};
     };

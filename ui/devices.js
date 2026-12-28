@@ -80,8 +80,7 @@ const computers=(()=>{
     }
   }
   // A single-task grant does not expose a project in its catalog.
-  const boundary=list=>json([!!catalog.workspace,!!catalog.machine,catalog.project,
-    catalog.workspace?null:list.map(row=>row.session).sort()]);
+  const boundary=()=>json([!!catalog.workspace,!!catalog.machine,catalog.project]);
   // A live roster can precede the first full catalog. Its session IDs,
   // native thread IDs, project names and workspace mode must still match.
   const firstList=list=>json(list.map(row=>[row.session,row.thread_ref,row.project,!!row.workspace]).sort());
@@ -94,7 +93,10 @@ const computers=(()=>{
       const text=new Map(drafts);
       if(current)text.set(current.session,firstDraft||$("text").value);
       if(!attempts.size&&!unconfirmed.size&&![...text.values()].some(Boolean))return;
-      const scope=catalog?{grant:boundary(roster)}:{roster:firstList(roster)};
+      // The owner can replace the grant while a different computer is open.
+      const scope={session:singleSession};
+      if(catalog)scope.grant=boundary();
+      else scope.roster=firstList(roster);
       // Keep the receipt ID and caption. Release device files and project
       // data cached under the previous grant.
       const frozen=new Map();
@@ -119,18 +121,20 @@ const computers=(()=>{
   }
   function verified(list){
     if(!catalog||!sealed())return;
-    const previous=scratch.get(target.to.id);
+    const previous=scratch.get(target.to.id),{scope}=previous;
+    // A failed discovery probe can produce an empty list. Keep the draft
+    // private until we can verify the single task or a different scope.
+    if(scope.session&&!catalog.workspace&&!list.length)return;
     scratch.delete(target.to.id);
-    const same=previous.scope.roster
-      ?previous.scope.roster===firstList(list)&&list.every(row=>!!row.workspace===catalog.workspace)
-      :previous.scope.grant===boundary(list);
+    const same=scope.roster
+      ?scope.roster===firstList(list)&&list.every(row=>!!row.workspace===catalog.workspace)
+      :scope.grant===boundary()&&scope.session===singleSession;
     if(same)restore(previous);
   }
   function restore(previous){
-    for(const [k,v] of previous.drafts)drafts.set(k,v);
     for(const [k,v] of previous.attempts){
       v.generation=cycle;
-      attempts.set(k,v);
+      if(!attempts.has(k))attempts.set(k,v);
     }
     for(const saved of previous.pending){
       if(!saved.check&&!saved.creation)continue;
@@ -141,6 +145,9 @@ const computers=(()=>{
       }
       unconfirmed.add(saved);
     }
+    // The history drawer can open a conversation before the live list arrives.
+    for(const [session,text] of previous.drafts)if(text)restoreDraft(session,text);
+    if(current)syncOutgoing(snapshot?.events);
     updateTaskChecks();
   }
   function open(){

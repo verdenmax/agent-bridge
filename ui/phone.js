@@ -267,7 +267,7 @@ const phone=(()=>{
     // A hidden page can still be waiting for the system picker. Only
     // leaving the page retires a viewer and its unfinished native transfer.
     window.addEventListener("pagehide",()=>{cancel();messageFiles.close();});
-    bindSheet($("modal"),dismiss);
+    bindSheet($("modal"),closeSheet);
     bindSheet($("fileViewer"),messageFiles.close);
     bindSheet($("agentDialog"),closeChild);
     bindSheet($("agents"),closeAgents);

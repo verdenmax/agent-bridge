@@ -608,7 +608,12 @@ const filePreview=(()=>{
         if(live())copy("复制图片",()=>raster(img),true);
       },{once:true});
       view.append(frame);
-    }else view.append(el("p","此文件无法预览。"+openHint,"unavailable"));
+    }else{
+      // Unsupported binary data can also exceed the text limit. Don't
+      // guess the file format from its extension.
+      const limit=blob.size>1024*1024?"文件大小已超过文本预览上限（1 MiB）。":"";
+      view.append(el("p","此文件无法预览。"+limit+openHint,"unavailable"));
+    }
     return preview;
   }
   return {mount,saveLabel};
