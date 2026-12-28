@@ -554,6 +554,7 @@ const messageFiles=(()=>{
       const blob=await read(f,live,(n,total)=>{status.textContent="正在读取 "+size(n)+" / "+size(total);});
       if(!live())return;
       const {mime,text}=await inspect(blob);
+      if(!live())return;
       // A ZIP member never acquires a project path or triggers another host read.
       // Preserve the root snapshot and its scope across navigation.
       let archive;
@@ -569,7 +570,6 @@ const messageFiles=(()=>{
         }};
         archiveBack=()=>archive.up?.();
       }
-      if(!live())return;
       const title=$("fileTitle"),path=f.path||f.name,detail=info({...f,size:blob.size});
       const readOnly=projectPreview&&catalog?.file_policy?.preview_only;
       if(readOnly)detail.push("仅预览");
@@ -673,7 +673,8 @@ function fileBrowser({session,project,back,choose}={}){
   const scope=catalog?.file_policy?.revision,owner=cycle,task=version;
   const global=!session&&!project;
   const pane=el("div",null,"filePane");
-  const valid=()=>owner===cycle&&inDialog(pane)&&scope===catalog?.file_policy?.revision&&(global||task===version);
+  if(global)pane.dataset.locations="";
+  const valid=()=>owner===cycle&&inDialog(pane)&&(global?scope===catalog?.file_policy?.revision:task===version);
   const title=choose?"选择授权文件夹":global?"电脑文件":"任务文件";
   if(global)modal(title,pane);else sessionModal(title,pane);
   $("modal").classList.add("fileBrowser");
@@ -784,6 +785,7 @@ function fileBrowser({session,project,back,choose}={}){
         if(restore){
           scroll.scrollTop=state.top||0;
           focus?.focus({preventScroll:true});
+          focus?.scrollIntoView({block:"nearest"});
         }
       }catch(e){
         if(live()&&request===seq)error(foot,e,()=>load(after,restore));
@@ -796,6 +798,10 @@ function fileBrowser({session,project,back,choose}={}){
       timer=setTimeout(()=>{if(live())load();},debounce?220:0);
     }
     search.oninput=()=>filter(true);
+    search.onkeydown=e=>{
+      if(e.key!=="Escape"||e.isComposing||!search.value)return;
+      e.preventDefault();search.value="";filter(false);
+    };
     sort.onchange=()=>filter(false);
     scroll.onscroll=()=>{
       if(!live())return;

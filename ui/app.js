@@ -270,6 +270,25 @@ function banner(message,source="action"){
 function recovered(source){
   if($("banner").dataset.source===source)banner("");
 }
+// Only remember the touch coordinates and the page generation. A second
+// tap in the same spot must not activate the sheet that just opened.
+let sheetPage=0;
+if(mobile){
+  let contact=false,last;
+  document.addEventListener("touchstart",e=>{contact=e.touches.length===1;},{capture:true,passive:true});
+  document.addEventListener("touchcancel",()=>{contact=false;},{capture:true,passive:true});
+  document.addEventListener("click",e=>{
+    if(!e.isTrusted)return;
+    const tap=contact&&e.detail;
+    contact=false;
+    const control=e.target.closest("button");
+    if(!tap||!control){last=null;return;}
+    if(last&&last.page!==sheetPage&&control.closest("#modal,#fileViewer")&&repeatTap(last,e)){
+      e.preventDefault();e.stopImmediatePropagation();return;
+    }
+    last={page:sheetPage,x:e.clientX,y:e.clientY,time:e.timeStamp};
+  },true);
+}
 let modalBack,editorAllowed,draftDialog=false,dialogSession=null,drawerVisit;
 function parentPage(action){
   modalBack=action;
@@ -278,6 +297,7 @@ function parentPage(action){
 $("dialogBack").onclick=back;
 function back(){if(modalBack)modalBack();else dismiss();}
 function presentDialog(dialog){
+  sheetPage++;
   cancelNotice();
   if(mobile)phone.coverComposer();
   dialog.showModal();
@@ -292,6 +312,7 @@ function settingsModal(...args){
   $("modal").classList.add("settingsPage");
 }
 function modal(title,...children) {
+  sheetPage++;
   if(drawer)drawerVisit={cycle,filter:drawer.panel?.filter(),top:$("dialogBody").scrollTop};
   editorAllowed=null;draftDialog=false;
   dialogSession=null;
@@ -327,6 +348,17 @@ function dismiss(){
 $("fileClose").onclick=messageFiles.close;
 $("fileParent").onclick=messageFiles.back;
 $("fileViewer").oncancel=e=>{e.preventDefault();messageFiles.back();};
+// Chromium can mark consecutive native cancel events non-cancelable.
+// Let nested editors handle Escape before navigating up one level.
+function navigateEscape(e,goBack){
+  if(e.key!=="Escape"||e.defaultPrevented||e.isComposing)return;
+  e.preventDefault();
+  if(!e.repeat)goBack();
+}
+$("fileViewer").addEventListener("keydown",e=>navigateEscape(e,messageFiles.back));
+$("modal").addEventListener("keydown",e=>{
+  if(modalBack||$("modal").classList.contains("fileBrowser"))navigateEscape(e,back);
+});
 window.bridgeBack=()=>{
   if($("fileViewer").open){messageFiles.back();return true;}
   if($("choicePanel").open){pickers.cancel();return true;}
@@ -344,16 +376,10 @@ $("agents").onclick=e=>{
 $("agentClose").onclick=closeChild;
 $("agentDialog").oncancel=e=>{e.preventDefault();closeChild();};
 $("close").onclick=dismiss;
-// Repeated Escapes on the same native dialog can produce a non-cancelable
-// close. Handle navigation first, after editors and popovers get the key.
-$("modal").onkeydown=e=>{
-  if(e.key!=="Escape"||e.defaultPrevented||e.isComposing||!modalBack)return;
-  e.preventDefault();
-  if(!e.repeat)back();
-};
 $("modal").oncancel=e=>{e.preventDefault();if(e.cancelable)back();else dismiss();};
 function status(label,cls=""){
   $("live").hidden=!label;$("live").textContent=label;$("live").className="status "+cls;
+  $("live").classList.toggle("working",label==="处理中");
 }
 let sidebar,drawer,openingSearch;
 // Read positions are local presentation state. Never use a read to subscribe,
@@ -711,7 +737,7 @@ function controls(){
 
   $("taskFolder").hidden=!current||!projectFiles();
   $("taskFolder").disabled=!online;
-  $("sessionMeta").classList.toggle("folderLink",!$("taskFolder").hidden&&online);
+  $("sessionMeta").classList.toggle("folderLink",!mobile&&!$("taskFolder").hidden&&online);
   $("computerFiles").hidden=!computerFiles();
   $("computerFiles").disabled=!online;
   const history=current?.state==="history";
@@ -2181,6 +2207,14 @@ function loadCatalog(){
   catalogRequest={generation,promise,revision:defaultsRevision};
   return promise;
 }
+// Approval changes rotate the whole grant, even when project file access
+// is unchanged. Custom roots are opaque and must be rebound on every revision.
+function fileScopeKey(data){
+  if(!data?.files)return "";
+  const policy=data.file_policy;
+  return json([policy?.mode||"project",!!policy?.hidden,!!policy?.preview_only,
+    policy?.mode==="custom"?policy.revision:null]);
+}
 function grantKey(data){
   return json([!!data.workspace,!!data.machine,data.project,!!data.write,!!data.decide,!!data.files,data.file_policy,!!data.sandbox]);
 }
@@ -2196,7 +2230,9 @@ function applyScope(data,full=false,request=++scopeRead){
   if(previous&&!!previous.decide!==!!data.decide)++decisionRevision;
   const replaced=previous&&(previous.workspace!==data.workspace||!!previous.machine!==!!data.machine||
     (data.workspace&&previous.project!==data.project));
-  const lostFiles=previous?.files&&(!data.files||json(previous.file_policy)!==json(data.file_policy));
+  const lostFiles=previous?.files&&fileScopeKey(previous)!==fileScopeKey(data);
+  const staleRoots=previous?.files&&previous.file_policy?.revision!==data.file_policy?.revision&&
+    $("modal").open&&!!$("modal").querySelector(".filePane[data-locations]");
   const lostDecide=mobile&&!data.decide&&(previous?.decide||snapshot?.pending?.length);
   catalog=full||replaced?data:{...catalog,...data};
   if(!catalog.files)delete catalog.file_policy;
@@ -2206,8 +2242,8 @@ function applyScope(data,full=false,request=++scopeRead){
   if(lostWrite){fileCheck=null;clearPicker();}
   // Losing access to project paths must not detach lazy thumbnails from
   // an otherwise readable conversation. select() resets them on replacement.
-  if(lostFiles)messageFiles.closeProject();
-  if(replaced||lostWrite||lostFiles||lostDecide||lostSandbox){
+  if(lostFiles||staleRoots)messageFiles.closeProject();
+  if(replaced||lostWrite||lostFiles||staleRoots||lostDecide||lostSandbox){
     // Navigation stays useful when a capability disappears. Its actions
     // follow the grant; an actual change of workspace still clears the view.
     const navigation=mobile&&$("modal").matches("[open]:is(.navDrawer,.settingsPage)");

@@ -1725,6 +1725,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(rows.filter(has_text="分页")).to_be_focused()
         await app.get_by_text("plan.md",exact=True).click()
         await app.get_by_text("作为附件添加",exact=True).click()
+        # Changing decision authority alone leaves a valid project draft intact.
+        for enabled in (False,True):
+            await change_scope(enabled)
+            await app.evaluate("queryScope()")
+            await expect(app.locator("#attachments .chip b")).to_have_text(["plan.md"])
         local_note=b.project/"本机.txt"
         local_note.write_text("原始内容")
         await app.locator("#attach").click()

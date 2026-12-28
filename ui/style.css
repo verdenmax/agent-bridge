@@ -526,6 +526,18 @@ body:not(.mobile) #agents[open]{
 .mobile #agentToggle:has(.taskSpinner) [data-icon]{display:flex}
 .mobile #agentToggle .taskSpinner{order:1;margin:0;width:12px;height:12px}
 .mobile #agentToggle span{display:none}
+@media(max-width:420px){
+  .mobile header{padding-inline:8px;gap:4px}
+  .mobile #heading{gap:2px}
+  .mobile #live.working{font-size:0;gap:0;padding:4px;background:none}
+  .mobile #live.working:before{
+    width:14px;height:14px;border-radius:50%;border:2px solid currentColor;
+    border-top-color:transparent;background:none;animation:task-spin .9s linear infinite;
+  }
+  .mobile #agentToggle:has(.taskSpinner){padding-inline:3px;gap:3px}
+  .mobile #agentToggle .taskSpinner{display:none}
+}
+@media(prefers-reduced-motion:reduce){.mobile #live.working:before{animation:none}}
 @media(max-width:680px){#agentToggle span{display:none}}
 .agentRow{display:flex;width:100%;text-align:left;justify-content:flex-start;gap:10px;padding:12px 10px;border-radius:14px;min-height:48px}
 .agentRow:hover{background:var(--bg)}

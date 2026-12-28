@@ -133,8 +133,11 @@ async def preview_contract(pc,app,device,capture):
                 await popup.get_by_role("button",name="下载",exact=True).click()
             download=await pending.value
             assert download.suggested_filename=="摘要.html" and (await download.path()).read_bytes()==html.encode()
-        await page.evaluate("bridgeBack()")
-        await popup.get_by_label("上一级目录").click()
+        # Consecutive native dialog cancellations must go up just one level each.
+        await page.keyboard.press("Escape")
+        await expect(popup.get_by_label("上一级目录")).to_be_visible()
+        await page.keyboard.press("Escape")
+        await expect(popup).to_be_visible()
         await expect(popup.locator(".archiveRow")).to_have_count(2)
         assert not requested and not await page.evaluate("!!window.badPreview")
         page.remove_listener("request",observe)
