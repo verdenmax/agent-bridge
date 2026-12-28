@@ -13,7 +13,7 @@ const messageFiles=(()=>{
     pendingExport=null;
     if(token)native({action:"cancelSave",token}).catch(()=>{});
   }
-  let archiveBack,restoreMessage,covered=[];
+  let archiveBack,covered=[];
   function back(){
     if(preview?.cancelEdit)return preview.cancelEdit();
     if(!archiveBack?.())close();
@@ -28,8 +28,7 @@ const messageFiles=(()=>{
     const dialog=$("fileViewer");
     for(const lower of covered)lower.inert=false;
     covered=[];
-    if(dialog.open)dialog.close();
-    restoreMessage?.();restoreMessage=null;
+    if(dialog.open)closeReaderDialog(dialog);
     dialog.querySelectorAll(".toast").forEach(tip=>tip.remove());
     $("fileBody").replaceChildren();
     $("fileTitle").textContent="";
@@ -318,7 +317,7 @@ const messageFiles=(()=>{
     }
     return list.childElementCount?list:null;
   }
-  function tool(e,thread){
+  function tool(e,thread,parent){
     let input;
     try{input=JSON.parse(e.input);}catch{}
     // A clipped input may carry separate path hints. Invalid work directories
@@ -339,7 +338,15 @@ const messageFiles=(()=>{
       if(["Read","Write","Edit","MultiEdit"].includes(e.name))paths.add(input?.file_path);
       for(const path of paths)if(validHint(path))files.push({path});
     }
-    return cards({attachments:files,pageEnd:e.pageEnd,cwd},thread);
+    if(!files.length)return null;
+    // Output can grow while a preview covers this tool. Restore focus to the
+    // same button only while its file, binding and history cursor still match.
+    const key=!files.some(f=>f?.local)&&json([thread.session,thread.project,e.pageEnd,cwd,files]);
+    const prior=parent?.querySelector(":scope > .fileCards");
+    if(key&&prior?.toolFiles===key)return prior;
+    const list=cards({attachments:files,pageEnd:e.pageEnd,cwd},thread);
+    list.toolFiles=key;
+    return list;
   }
 
   // Detect content from bytes. Never give a file URL, HTML, SVG or PDF an
@@ -578,17 +585,6 @@ const messageFiles=(()=>{
   // trigger that the browser restores focus to when the user presses Esc.
   function open(f,intent="preview",parent=null,folder=null){
     close();
-    // A reply can keep growing behind this dialog. Native focus restoration
-    // alone may leave the file link above the visible part of the conversation.
-    const origin=document.activeElement,scroll=$("scroll");
-    if(scroll.contains(origin)&&origin.matches(".fileLink,.fileOpen,.fileSave")){
-      const offset=origin.getBoundingClientRect().top-scroll.getBoundingClientRect().top;
-      restoreMessage=()=>{
-        if(document.activeElement!==origin||!scroll.contains(origin))return;
-        scroll.scrollTop+=origin.getBoundingClientRect().top-scroll.getBoundingClientRect().top-offset;
-        origin.scrollIntoView({block:"nearest",inline:"nearest"});
-      };
-    }
     projectPreview=!!f.path||fromProject.has(f.local)||!!parent?.restricted;
     if(parent){
       $("fileParent").hidden=false;

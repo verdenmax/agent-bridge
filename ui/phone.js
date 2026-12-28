@@ -325,7 +325,7 @@ const phone=(()=>{
       copy.replaceChildren(icon("copy"));
       const source=code.textContent;
       await copyText(source,row);
-      if(source!==code.textContent)return flash("已复制点击时的内容");
+      if(source!==code.textContent)return flash("已复制点击时的内容",$("dialogBody"));
       copy.replaceChildren(icon("check"));setTimeout(()=>copy.replaceChildren(icon("copy")),1200);
     },{keepFocus:true});
     copy.setAttribute("aria-label","复制"+label);copy.append(icon("copy"));row.append(copy);return row;
@@ -344,7 +344,7 @@ const phone=(()=>{
   function details(e,session,thread,approval,source,body){
     const view=describe(e);
     const parts=[],blocks=[],box=body?.querySelector(".callBox")||el("div",null,"callBox");
-    const files=messageFiles.tool(e,thread);
+    const files=messageFiles.tool(e,thread,body);
     if(files)parts.push(files);
     const child=childLink(e,thread,body);
     if(child)parts.push(child);

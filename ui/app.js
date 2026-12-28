@@ -325,10 +325,31 @@ function parentPage(action){
 $("dialogBack").onclick=back;
 function back(){if(modalBack)modalBack();else dismiss();}
 function presentDialog(dialog){
+  // The live transcript can fold or follow a new reply behind the dialog.
+  const origin=document.activeElement,scroll=$("scroll");
+  if(dialog.matches("#modal,#agentDialog,#fileViewer")&&
+     scroll.contains(origin)&&origin.matches(".fileLink,.fileOpen,.fileSave,.activity,.toolRecord,[data-agent-ref]")){
+    const relativeTop=()=>origin.getBoundingClientRect().top-scroll.getBoundingClientRect().top;
+    const offset=relativeTop();
+    dialog.restoreMessage=()=>{
+      if(!scroll.contains(origin)||origin.hidden||origin.disabled)return;
+      const group=origin.closest(".steps");
+      if(group)group.open=true;
+      origin.focus({preventScroll:true});
+      if(document.activeElement!==origin)return;
+      scroll.scrollTop+=relativeTop()-offset;
+      origin.scrollIntoView({block:"nearest",inline:"nearest"});
+    };
+  }
   sheetPage++;
   cancelNotice();
   if(mobile)phone.coverComposer();
   dialog.showModal();
+}
+function closeReaderDialog(dialog){
+  dialog.close();
+  dialog.restoreMessage?.();
+  delete dialog.restoreMessage;
 }
 // Only editors with an explicit, still valid scope survive a narrower grant.
 function editorModal(allowed,...args){
@@ -366,7 +387,7 @@ function dismiss(){
   drawer=null;drawerVisit=null;
   pickers.close();
   phoneAccess.cancel();
-  $("modal").close();
+  closeReaderDialog($("modal"));
   if(dialogSession!==null||$("pairInput")||$("modal").classList.contains("fileBrowser")){
     parentPage(null);
     dialogSession=null;

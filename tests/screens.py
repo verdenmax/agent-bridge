@@ -339,7 +339,7 @@ async def check_composer(page):
         // both in the transcript and in a request that references the tool.
         for(const approval of [false,true]){
           const tool={kind:"tool",id:"edit",position:4,turn:"t",status:"running",name:"fileChange",
-            record:true,output:"line\\n".repeat(120)};
+            record:true,output:"line\\n".repeat(120),attachments:[{id:"sample",name:"notes.txt",size:1}]};
           const pending=approval?[{kind:"approval",title:"Edit",item:tool.id,request:"edit-request"}]:[];
           const update=event=>{snapshot={events:[event],pending,active_turn:"t"};draw(snapshot);};
           update(tool);
@@ -364,6 +364,12 @@ async def check_composer(page):
             finally{copyText=original;}
             if(copied!==next.output)throw Error("copied old tool output");
           }
+          const file=view.querySelector(".fileOpen");
+          file.focus();response={version:"sample",offset:0,size:1,data:"eA==",next:null};
+          file.click();
+          update({...next,output:next.output+" more"});
+          messageFiles.close();
+          if(document.activeElement!==file)throw Error("lost file while tool output grew");
           const record=view.querySelector(".toolRecord");
           record.focus({preventScroll:true});
           update({...next,status:"done",pageEnd:52});
@@ -375,6 +381,21 @@ async def check_composer(page):
           dismiss();
           if(mobile&&document.activeElement!==source)throw Error("lost tool row on return");
         }
+        // The tool can fold and move offscreen behind its record.
+        const run={kind:"tool",status:"running",turn:"run",name:"Read",record:true};
+        const tools=[{...run,id:"one",position:1},{...run,id:"two",position:2}];
+        snapshot={active_turn:"run",events:tools};draw(snapshot);
+        const call=$("messages").querySelector(mobile?".activity":".record");
+        if(!mobile)call.open=true;
+        const trigger=mobile?call:call.querySelector(".toolRecord");
+        trigger.focus();response={text:"detail"};trigger.click();
+        if(mobile)$("dialogBody").querySelector(".toolRecord").click();
+        snapshot={events:[...tools.map(e=>({...e,status:"done"})),{role:"assistant",text:"reply\\n".repeat(100)}]};
+        draw(snapshot);dismiss();
+        const rect=trigger.getBoundingClientRect();
+        if(document.activeElement!==trigger||!trigger.closest(".steps")?.open||
+           !trigger.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2)))
+          throw Error("returned to a hidden or offscreen tool");
       }finally{
         unconfirmed.delete(attempts.get("card"));attempts.delete("card");
         [current,snapshot,$("text").value,catalog,rpc,refresh,selected,online]=saved;

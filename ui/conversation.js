@@ -277,7 +277,7 @@ function rootReader(){
 function closeChild(){
   messageActions.stop();
   const dialog=$("agentDialog");
-  dialog.close();
+  closeReaderDialog(dialog);
   $("agentError").textContent="";
   $("agentTitle").textContent=$("agentTitle").title="";
   agentSummary($("agentBranch"));
@@ -1402,7 +1402,7 @@ function toolCard(event,open,thread=current,previous){
   const description=phone.describe(event);bar.title=description.label;
   bar.replaceChildren(icon(description.icon),el("span",description.label),el("small",({running:"执行中",done:"已完成",failed:"失败",denied:"已拒绝"})[event.status]||"未知",event.status));
   const parts=[bar];
-  const files=messageFiles.tool(event,thread);
+  const files=messageFiles.tool(event,thread,box);
   if(files)parts.push(files);
   const child=childLink(event,thread,box);
   if(child)parts.push(child);
