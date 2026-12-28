@@ -587,16 +587,29 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(links.first).to_contain_text("Start 0")
         # First-page failures should offer the same recovery as a later page.
         interrupted={"transcript","tool_detail","file_chunk"}
+        held_log,release_log=asyncio.Event(),asyncio.Event()
         async def lose_first_read(route):
             op=route.request.post_data_json["op"]
             if op in interrupted:
                 interrupted.remove(op)
                 return await route.abort()
+            if op=="transcript" and not held_log.is_set():
+                held_log.set()
+                await release_log.wait()
+                return await route.abort()
             await route.continue_()
         await pc.route("**/rpc",lose_first_read)
         await links.first.click()
-        await pc.locator("#messages").get_by_role("button",name=re.compile("重试")).click()
-        await expect(pc.locator("#text")).to_be_enabled()
+        # Resuming while the initial log page is in flight should start a
+        # fresh read, without waiting for the suspended request to fail.
+        try:
+            await pc.locator("#messages").get_by_role("button",name=re.compile("重试")).click()
+            await asyncio.wait_for(held_log.wait(),6)
+            await visibility(pc,True)
+            await visibility(pc,False)
+            await expect(pc.locator("#text")).to_be_enabled()
+        finally:
+            release_log.set()
         await pc.locator("#text").fill("继续原会话")
         assert not await b.call("list")
         await expect(pc.locator("#reviewer option").first).to_have_text("Approve for me · 按需请求")

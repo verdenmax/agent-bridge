@@ -2237,7 +2237,9 @@ function restartObservations(){
   if(document.hidden||$("shell").hidden)return;
   nextActivity=0;
   refresh();
-  if(current&&current.state!=="history")observeSession(current);
+  if(current?.state==="history"){
+    if(!snapshot)readHistory();
+  }else if(current)observeSession(current);
 }
 
 // Workspace actions are discovered on the host. Never infer grants from a saved device.
@@ -3065,7 +3067,6 @@ function resumeIssue(row,page,ignoreActivity=false){
   if(live&&!live.actions.some(a=>["send","send_peer","steer"].includes(a)))return "当前终端仅支持读取。";
   return "";
 }
-let reading=0;
 async function openTask(row){
   if($("modal").open)dismiss();
   row=taskReplies.source(row);
@@ -3083,14 +3084,21 @@ async function openTask(row){
   if(!mobile&&compactWindow.matches)railFilter.reveal=next.session;
   if(next.state!=="history")return select(next);
   select({...row,actions:["transcript"]});
-  const generation=++reading,id=version;
+  return readHistory();
+}
+// A foreground or route change supersedes even the first page. Keep the
+// selected task and its draft while replacing just the interrupted read.
+async function readHistory(){
+  const id=version,revision=observationRevision;
+  const stale=()=>id!==version||revision!==observationRevision;
   let page;
-  try{page=await rpc("transcript",{session:row.session});}
+  try{page=await rpc("transcript",{session:current.session});}
   catch(err){
-    if(mobile&&err.message==="DENIED"){if(id===version){dismiss();select(null);refresh();}return;}
+    if(stale())return;
+    if(mobile&&err.message==="DENIED"){dismiss();select(null);refresh();return;}
     page={events:[],resume_error:err.message||"UNAVAILABLE",readFailed:true};
   }
-  if(id!==version||generation!==reading)return;
+  if(stale())return;
   snapshot=page;
   observeDesktop(current,page);
   historyOptions(current,page);
