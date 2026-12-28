@@ -234,6 +234,9 @@ class Device:
             await page.get_by_text("继续下载",exact=True).click()
         finally:
             self.download_gate.set()
+        self.update_errors["installUpdate"]="OFFLINE"
+        await page.get_by_text("确认安装",exact=True).click()
+        await expect(page.locator(".releaseCard [role=status]")).to_contain_text("未能确认系统安装界面")
         # The OS can evict a previously verified APK before the installation tap.
         self.update_errors["installUpdate"]="BAD_UPDATE"
         await page.get_by_text("确认安装",exact=True).click()
@@ -595,6 +598,26 @@ class Device:
         await change_scope(True)
         await page.evaluate("queryScope()")
         await expect(details).to_contain_text("审批和回答问题")
+        # Older v1 pairings can see an optional direct route. The first
+        # connection advertised one but the live test host no longer does.
+        await page.evaluate("""async()=>{
+          const clock=window.setTimeout,prior=online;
+          const offered=()=>!!$("dialogBody").querySelector(".routeChoice button");
+          let inspect;
+          window.setTimeout=(fn,ms,...args)=>{
+            if(ms===3000&&fn.name==="inspectRoute"){inspect=fn;return -1;}
+            return clock(fn,ms,...args);
+          };
+          try{
+            const direct_target={v:2,relay:false,to:target.to,rendezvous:"192.0.2.1:1234"};
+            await phone.settings({...catalog,direct_target},true);
+            if(!offered())throw Error("missing direct route");
+            online=false;await inspect();
+            if(offered())throw Error("offline route retained");
+            online=true;await inspect();
+            if(offered())throw Error("old route restored");
+          }finally{online=prior;window.setTimeout=clock;}
+        }""")
         await page.locator("#dialogBack").click()
 
     async def check_sheet(self,selector):

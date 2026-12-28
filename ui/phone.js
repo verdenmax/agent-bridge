@@ -524,7 +524,7 @@ const phone=(()=>{
           try{
             await native({action:"installUpdate",tag});status.textContent="已打开系统安装界面。若已取消，可再次点击「确认安装」。";
           }catch(e){
-            status.textContent=failure(e);
+            status.textContent=e.message==="OFFLINE"?"未能确认系统安装界面是否已打开，请先查看手机上的安装提示。":failure(e);
             // An evicted or rejected package cannot be reused by the installer.
             if(e.message==="BAD_UPDATE"||e.message==="SIGNATURE")offer(retry);
           }
@@ -572,7 +572,7 @@ const phone=(()=>{
         try{
           const result=await transfer.done;
           if(!active())return;
-          if(result?.paused)available(tag,result.partial);
+          if(result?.paused)available(tag,result.partial,result.partial?null:tag+" 下载已暂停，尚未收到数据。");
           else ready(tag);
         }catch(e){
           if(!active())return;
@@ -680,6 +680,12 @@ const phone=(()=>{
       if(connection&&routeCurrent!==!!data){
         if(data)showGrant(scope,data);
         else scope.textContent="连接中断，暂时无法核对权限。";
+        // A saved v2 route can be changed offline. Other offers belong to
+        // the current connection and must be rediscovered on reconnect.
+        if(old.v!==2){
+          routeChoice.replaceChildren();
+          offerRoute(data?.direct_target);
+        }
       }
       routeCurrent=!!data;
       const label=({lan:"局域网直连",ipv6:"IPv6 直连",p2p:"公网 P2P 直连",forward:automatic?"自有服务器转发 · 后台尝试直连":"自有服务器转发",relay:"中继"})[data?.connection_path];
@@ -780,16 +786,17 @@ const phone=(()=>{
     if(data?.write&&data.decide)allowAlerts?.();
     showPath(data);
     scheduleRoute();
-    if(connection&&old.v!==2)offerRoute(data?.direct_target);
   }
   let noticeWrite;
   function noticeSettings(options,old,active){
     const state=el("p","正在检查后台提醒…"),panel=el("div");
     const help=el("p","已有 Codex 终端还需开启「接收审批与提问」。");
     let enabled,revision=0,changing=false,allowed=false;
+    const unconfirmed="暂时无法确认本机提醒状态，请重新打开设置核对。";
     function show(value){
       if(typeof value!=="boolean")throw Error("暂时无法读取后台提醒状态。");
       enabled=value;
+      if($("dialogError").textContent===unconfirmed)$("dialogError").textContent="";
       if(!enabled&&!allowed){panel.remove();return;}
       if(!panel.isConnected)options.append(panel);
       toggle.hidden=help.hidden=false;
@@ -839,6 +846,9 @@ const phone=(()=>{
         try{
           const value=await promise;
           if(active()){show(value);$("dialogError").textContent="";}
+        }catch(e){
+          if(e.message==="OFFLINE")throw Error(unconfirmed);
+          throw e;
         }finally{if(noticeWrite?.promise===promise)noticeWrite=null;}
       }finally{changing=false;}
     }
