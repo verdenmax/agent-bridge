@@ -392,7 +392,7 @@ public final class MainActivity extends Activity {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
                 String url=r.getUrl().toString();
                 String file=url.startsWith(ORIGIN)?url.substring(ORIGIN.length()):"";
-                String mime=file.equals("index.html")?"text/html":file.equals("style.css")?"text/css":(file.equals("app.js")||file.equals("phone.js")||file.equals("devices.js")||file.equals("quota.js")||file.equals("relay.js")||file.equals("files.js")||file.equals("archive.js")||file.equals("html-preview.js")||file.equals("preview.js")||file.equals("pdf-reader.js")||file.equals("pdf-fonts.js")||file.equals("markdown-parser.js")||file.equals("agent.js")||file.equals("conversation.js")||file.equals("message-actions.js")||file.equals("pickers.js"))?"text/javascript":null;
+                String mime=file.equals("index.html")?"text/html":file.equals("style.css")?"text/css":(file.equals("app.js")||file.equals("phone.js")||file.equals("devices.js")||file.equals("quota.js")||file.equals("tour.js")||file.equals("relay.js")||file.equals("files.js")||file.equals("archive.js")||file.equals("html-preview.js")||file.equals("preview.js")||file.equals("pdf-reader.js")||file.equals("pdf-fonts.js")||file.equals("markdown-parser.js")||file.equals("agent.js")||file.equals("conversation.js")||file.equals("message-actions.js")||file.equals("pickers.js"))?"text/javascript":null;
                 if (mime!=null && r.getMethod().equals("GET")) {
                     try { return new WebResourceResponse(mime,"UTF-8",getAssets().open(file)); }
                     catch(IOException ignored){}
@@ -496,7 +496,7 @@ public final class MainActivity extends Activity {
                         // the switch. A chooser already presented belongs to the OS.
                         withPage(()->{cancelSave(null);messages.background();});
                         pool=localState;break;
-                    case "identity":case "load":case "save":case "forget":pool=localState;break;
+                    case "identity":case "load":case "save":case "forget":case "takeTour":pool=localState;break;
                     case "appInfo":case "releases":case "checkAsset":case "downloadUpdate":
                     case "pauseUpdate":case "updateProgress":
                     case "installUpdate":case "openLink":updates.handle(id,req);return;
@@ -509,6 +509,12 @@ public final class MainActivity extends Activity {
                 pool.execute(()->{
                     try {
                         switch(action){
+                            case "takeTour":
+                                android.content.SharedPreferences prefs=getPreferences(MODE_PRIVATE);
+                                boolean first=!prefs.getBoolean("offeredTour",false);
+                                if(first)prefs.edit().putBoolean("offeredTour",true).apply();
+                                result(id,true,first);
+                                break;
                             case "load":
                                 if(Files.notExists(host.toPath())){result(id,true,JSONObject.NULL);break;}
                                 JSONObject book=new JSONObject(new String(Files.readAllBytes(host.toPath()),StandardCharsets.UTF_8));

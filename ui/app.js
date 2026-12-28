@@ -360,6 +360,7 @@ $("modal").addEventListener("keydown",e=>{
   if(modalBack||$("modal").classList.contains("fileBrowser"))navigateEscape(e,back);
 });
 window.bridgeBack=()=>{
+  if(tour.stop())return true;
   if($("fileViewer").open){messageFiles.back();return true;}
   if($("choicePanel").open){pickers.cancel();return true;}
   if($("modal").open){back();return true;}
@@ -1254,7 +1255,7 @@ async function refresh(){
     if(mobile&&e.message==="DENIED"){await recheckGrant();return;}
     online=false;lastList="";renderList();sidebar?.redraw();drawer?.panel?.redraw();
     controls();banner(failure(e)+"，正在重试…","list");
-  }finally{if(refreshing===request)refreshing=false;}
+  }finally{if(refreshing===request){refreshing=false;tour.ready();}}
 }
 
 $("new").onclick=$("create").onclick=()=>taskDialog();
@@ -1891,6 +1892,7 @@ function pairingControls(disconnecting){
   $("scan").disabled=$("paste").disabled=$("savedDevices").disabled=disconnecting;
 }
 function landing(error=""){
+  tour.stop();
   pairingRequest=null;
   if(mobile)phone.cancel();
   messageFiles.reset();++version;++cycle;++pairGeneration;busy.clear();quota.reset();
@@ -1946,7 +1948,7 @@ window.bridgeNotice=async()=>{
     if(id!==cycle||intent!==noticeIntent||!session||version>latestChoice)return;
     if(editorAllowed&&$("modal").open)return;
     // Only a list requested after the tap can confirm this task is pending.
-    noticeSession=session;refreshing=false;refresh();
+    tour.stop();noticeSession=session;refreshing=false;refresh();
   }catch{/* Older shells do not have a notice inbox. */}
 };
 function enter(){
@@ -2011,12 +2013,17 @@ async function connect(data){
       wait=900;$("welcomeText").textContent=help;
       if(result.approved){
         $("paste").disabled=true;
+        const first=!computers.hasEntries();
         try{await computers.remember(target);}
         catch(e){
           if(seq===pairGeneration)await leaveForPairing(failure(e)+" 电脑已授权，手机未能确认保存。若不再连接，请在电脑的「已配对设备」中撤销授权。");
           return;
         }
-        if(seq===pairGeneration)enter();return;
+        if(seq===pairGeneration){
+          if(first)tour.paired();
+          enter();
+        }
+        return;
       }
     }
   }catch(e){
@@ -2251,6 +2258,7 @@ function applyScope(data,full=false,request=++scopeRead){
       dismiss();$("dialogBody").replaceChildren();
     }
     if(replaced){
+      tour.stop();
       ++cycle;busy.clear();quota.reset();refreshing=false;roster=[];lastList="";select(null);
       clearWorkspaceMemory();
     }
@@ -2275,6 +2283,7 @@ function applyScope(data,full=false,request=++scopeRead){
   if(current?.state==="history"&&snapshot)historyOptions(current,snapshot);
   if(snapshot&&previous&&previous.write!==data.write)draw(snapshot);
   controls();
+  tour.ready();
   return data;
 }
 async function readCatalog(){
@@ -2565,7 +2574,9 @@ function drawerParent(trigger){
 async function workspaceMenu(focusSearch=false,range=null,visit=null){
   const top=el("p","正在读取工作区…");
   modal(mobile?computers.title(true):"会话与历史",top);
-  drawerVisit=null;
+  // The footer is interactive before the scope and task list arrive. A fast
+  // tap on usage or settings must still have a valid route back to the drawer.
+  drawerVisit=visit?.cycle===cycle?visit:{cycle,top:0};
   $("modal").classList.add("navDrawer");quota.sync();
   openingSearch=range?{top,range}:null;
   try{
@@ -2582,6 +2593,7 @@ async function workspaceMenu(focusSearch=false,range=null,visit=null){
     openingSearch=null;drawer={count,list,panel};
     renderList();
     const files=button("电脑文件","sideButton drawerFiles",()=>computerFiles()?fileBrowser({back:drawerBack(".drawerFiles")}):browse());
+    files.id="drawerFiles";
     files.prepend(icon("folder"));
     drawer.syncAccess=()=>{
       files.hidden=!computerFiles()&&(!!current||!projectFiles());

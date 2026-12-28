@@ -249,6 +249,7 @@ const computers=(()=>{
   }
   function shortcut(){
     const action=button("","quiet computers",manage),label=el("span");
+    action.id="computerPicker";
     label.append(el("b","切换或添加电脑"),el("small",title(),"computerName"));
     action.append(icon("devices"),label,icon("chevron"));
     return action;

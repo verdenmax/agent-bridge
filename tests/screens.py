@@ -1494,12 +1494,15 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.unroute("**/rpc",pair_loss)
         assert confirms==[True]
         await app.get_by_text("used a",exact=True).wait_for()
+        await device_ui.tour(capture,store)
         assert (claims,approved)==(3,2)
         assert '"token"' not in json.dumps(store["target"])
         # Reopen an older single-route installation before adding a second real host.
         store["target"]=store["target"]["entries"][0]["target"]
         await app.reload()
         await app.get_by_text("used a",exact=True).wait_for()
+        assert device_ui.tour_offers==1
+        await expect(app.locator("#tour")).to_have_count(0)
 
         async def second_host(_, url):
             other = await view(1000,720)
@@ -2304,8 +2307,21 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.keyboard.press("Escape")
         await app.emulate_media(color_scheme="light")
         # The child transcript remains readable after losing project file access.
+        await change_scope(True,files=False)
+        await app.evaluate("queryScope()")
+        await app.locator("#switcher").click()
+        await app.locator("#disconnect").click()
+        await app.locator("#replayTour").click()
+        await app.locator("#tour .primary").click()
+        await app.locator("#tour").get_by_text("下一步",exact=True).click()
+        await expect(app.locator("#tour")).to_have_attribute("data-topic","agents")
         await app.locator("header #agentToggle").click()
         await expect(app.locator("#agents")).to_be_visible()
+        await app.locator("#agents #tour .quiet").click()
+        await expect(app.locator("#tour")).to_have_count(0)
+        await change_scope(True)
+        await app.evaluate("queryScope()")
+        print("PASS UI27")
         await touch_targets(app,"#agentToggle,#agentsClose,#agents .agentRow")
         await device_ui.check_sheet("#agents")
         await capture(app,"phone-children")
