@@ -780,6 +780,17 @@ class Device:
     async def keyboard(self,capture):
         page=self.page
         box=page.locator("#text")
+        # A draft wraps onto more lines after rotation, before the next edit.
+        viewport=page.viewport_size
+        await page.set_viewport_size({"width":844,"height":390})
+        await page.wait_for_function("()=>innerWidth===844")
+        await box.fill("0123456789 Test "*7+"END")
+        await page.set_viewport_size(viewport)
+        await page.wait_for_function("""()=>{
+          const box=$("text");
+          return innerWidth<500&&box.clientHeight>=Math.min(box.scrollHeight,parseFloat(getComputedStyle(box).maxHeight))-1&&
+            box.scrollTop+box.clientHeight>=box.scrollHeight-1;
+        }""")
         # Some WebViews resize only the visible rectangle. Exercises the
         # same composer with a taller draft and a panned visual viewport.
         for lines,height,offset in [(1,360,0),(6,268,20)]:
@@ -794,6 +805,7 @@ class Device:
               const field=document.querySelector("#text"),send=document.querySelector("#send");
               const r=send.getBoundingClientRect(),v=visualViewport;
               return field===document.activeElement&&field.getBoundingClientRect().top>=v.offsetTop&&
+                field.scrollTop+field.clientHeight>=field.scrollHeight-1&&
                 r.bottom<=v.height+v.offsetTop&&!send.disabled&&
                 send.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
             }""")
@@ -848,7 +860,16 @@ class Device:
         }""",next(iter(self.voice)))
         await expect(page.locator("#send")).to_be_disabled()
         await capture(page,"phone-voice")
-        await page.locator("#cancelVoice").click()
+        # The second tap can fall on Attach at idle, or select the draft during a turn.
+        async def cancel_twice():
+            rect=await page.locator("#cancelVoice").bounding_box()
+            point=rect["x"]+rect["width"]/2,rect["y"]+rect["height"]/2
+            await page.touchscreen.tap(*point)
+            await page.touchscreen.tap(*point)
+            await expect(page.locator("#dictation")).to_be_hidden()
+            await expect(page.locator("#modal")).to_be_hidden()
+            await expect(box).not_to_be_focused()
+        await cancel_twice()
         await expect(box).to_have_value("草稿")
         await expect(page.locator("#voiceMeter")).to_be_hidden()
         # While the engine works, dictation remains independent of both
@@ -865,6 +886,30 @@ class Device:
         }""")
         await expect(page.locator("#stop")).to_be_in_viewport(ratio=1)
         await expect(page.locator("#send")).to_be_enabled()
+        await page.locator("#mic").tap()
+        await expect(page.locator("#hearing")).to_have_text("请核对")
+        await cancel_twice()
+        await expect(box).to_have_value(draft)
+        # A keyboard can leave Stop immediately below an approval. Its upper
+        # edge and the lower edge of Send must both stay in the scrolling footer.
+        viewport=page.viewport_size
+        try:
+            await page.set_viewport_size({"width":568,"height":210})
+            await box.focus()
+            await page.evaluate("""()=>{
+              selected=[new File(["x"],"note.txt",{type:"text/plain"})];renderFiles();
+              decisions([{kind:"approval",request:"near-stop",title:"检查文件"}]);
+            }""")
+            await page.wait_for_function("""()=>{
+              const stop=$("stop"),send=$("send"),box=$("footer").getBoundingClientRect();
+              const a=stop.getBoundingClientRect(),b=send.getBoundingClientRect();
+              return a.top>=box.top-1&&b.bottom<=Math.min(innerHeight,box.bottom)+1&&
+                stop.contains(document.elementFromPoint(a.left+a.width/2,a.top+2))&&
+                send.contains(document.elementFromPoint(b.left+b.width/2,b.bottom-2));
+            }""")
+        finally:
+            await page.evaluate("()=>{decisions([]);resetFiles();controls();}")
+            await page.set_viewport_size(viewport)
         await self.touch_during_speech()
         # The actions can change while typing. Each must remain independently tappable.
         assert await page.locator(".composerActions button:visible").evaluate_all("""buttons=>{
@@ -889,10 +934,11 @@ class Device:
         }""")
         await expect(page.locator("#hearing")).to_have_text("请核对")
         viewport=page.viewport_size
-        await page.set_viewport_size({"width":568,"height":260})
         await page.evaluate("token=>voicePreview(token,'测试很长的转写。'.repeat(20))",next(reversed(self.voice)))
-        for control in ("#stop","#finishVoice","#cancelVoice"):
-            await expect(page.locator(control)).to_be_in_viewport(ratio=1)
+        for height in (260,160):
+            await page.set_viewport_size({"width":568,"height":height})
+            for control in ("#stop","#finishVoice","#cancelVoice"):
+                await expect(page.locator(control)).to_be_in_viewport(ratio=1)
         await page.set_viewport_size(viewport)
         await page.evaluate("""()=>{
           [current,snapshot]=testTurn;delete window.testTurn;

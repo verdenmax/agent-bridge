@@ -339,6 +339,14 @@ document.addEventListener("pointerdown",event=>{
     pressedButtons.set(button,pressedSurface);
   if(lastSurfaceTap)lastSurfaceTap.held=repeatTap(lastSurfaceTap,event);
 },true);
+// A second tap on Cancel can select the draft before the compatibility click.
+function repeatedVoiceCancel(event){
+  const last=lastSurfaceTap;
+  return last?.composer==="cancelVoice"&&(last.held||repeatTap(last,event));
+}
+$("composer").addEventListener("mousedown",event=>{
+  if(repeatedVoiceCancel(event))event.preventDefault();
+});
 // WebKit may synthesize a click after canceling a hidden target.
 document.addEventListener("pointercancel",()=>{if(pressedSurface)pressedSurface.cancelled=true;},true);
 document.addEventListener("click",event=>{
@@ -359,11 +367,15 @@ document.addEventListener("click",event=>{
       lastSurfaceTap={...pressed,x:event.clientX,y:event.clientY,time:event.timeStamp};
     event.preventDefault();event.stopImmediatePropagation();return;
   }
+  // At idle the attachment picker takes the same spot as Cancel.
+  if(repeatedVoiceCancel(event)&&event.target.closest("#composer")){
+    event.preventDefault();event.stopImmediatePropagation();return;
+  }
   if(!control&&event.target!==dialog){lastSurfaceTap=null;return;}
   // Acknowledging Send may immediately reveal Stop or restore a rejected draft.
   // The guide already restricts clicks to its highlighted control, which
   // may intentionally overlap the next step in a small window.
-  const composer=control?.matches("#send,#stop,#finishVoice,#mic")?control.id:null,guided=tour.active();
+  const composer=control?.matches("#send,#stop,#finishVoice,#cancelVoice,#mic")?control.id:null,guided=tour.active();
   const last=guided?null:lastSurfaceTap;
   // Consecutive navigation inside the same dialog is intentional. Archive
   // folders share a page, but Retry replaces it with a fresh list.
@@ -1836,8 +1848,36 @@ $("commands").onclick=()=>commandMenu();
 $("model").onchange=()=>{
   efforts($("effort"),modelOptions,$("model").value);controls();
 };
+const fitDraft=(()=>{
+  const box=$("text"),nativeSize=CSS.supports("field-sizing:content");
+  function followCaret(){
+    if(box===document.activeElement&&box.selectionStart===box.value.length)
+      box.scrollTop=box.scrollHeight;
+  }
+  function fit(){
+    if(!nativeSize&&box.clientWidth){
+      // Older WebViews measure at two rows. Freeze the composer so a temporary
+      // expansion of the conversation cannot clamp its scroll position.
+      const composer=$("composer");
+      composer.style.height=composer.getBoundingClientRect().height+"px";
+      box.style.height="auto";
+      box.style.height=Math.min(140,box.scrollHeight)+"px";
+      composer.style.height="";
+    }
+    followCaret();
+  }
+  let width;
+  new ResizeObserver(([entry])=>{
+    // A keyboard can shorten the field without moving the insertion point.
+    const next=entry.contentRect.width;
+    if(!nativeSize&&next&&next!==width)requestAnimationFrame(fit);
+    else followCaret();
+    width=next;
+  }).observe(box);
+  return fit;
+})();
 function resize(){
-  const box=$("text");box.style.height="auto";box.style.height=Math.min(140,box.scrollHeight)+"px";controls();
+  controls();fitDraft();
 }
 $("text").oninput=()=>{projectFilesRemoved=false;recovered("action");recovered("voice");resize();};
 $("text").onkeydown=e=>{

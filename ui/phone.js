@@ -223,7 +223,9 @@ const phone=(()=>{
       if((!dictation&&document.activeElement!==text)||footer.scrollHeight<=footer.clientHeight)return;
       const box=footer.getBoundingClientRect();
       const entry=(dictation?$("cancelVoice"):text).getBoundingClientRect();
-      const top=entry.top-box.top;
+      // In a running turn Stop or Redirect can sit one row above Send.
+      const control=$("stop").hidden?$("redirect"):$("stop");
+      const top=Math.min(entry.top,control.getClientRects()[0]?.top??entry.top)-box.top;
       const bottom=Math.max(entry.bottom,bar.getBoundingClientRect().bottom)-box.bottom;
       if(top<0)footer.scrollTop+=Math.floor(top);
       else if(bottom>0)footer.scrollTop+=Math.min(Math.floor(top),Math.ceil(bottom)+3);

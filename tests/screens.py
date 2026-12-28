@@ -339,6 +339,21 @@ async def check_composer(page):
         // A fast acknowledgement can put Stop exactly where the user tapped Append.
         snapshot={events:[],active_turn:"turn"};draw(snapshot);
         const write=text=>{$("text").value=text;$("text").dispatchEvent(new Event("input"));};
+        // A capped draft stays the same height as more characters arrive.
+        // The reader must stay put even when no resize event follows.
+        {
+          const view=$("scroll"),draft="待办\\n".repeat(12);
+          draw({events:Array.from({length:20},(_,position)=>({role:"user",position,text:"已有内容"}))});
+          write(draft);end();
+          const bottom=view.scrollTop;
+          if(bottom<300)throw Error("short composer fixture");
+          for(const top of [bottom,bottom-250]){
+            view.scrollTop=top;
+            write(draft+"字");
+            if(Math.abs(view.scrollTop-top)>1)throw Error("typing displaced the conversation");
+          }
+          draw(snapshot);end();
+        }
         write("append");
         const stop=$("stop");
         stop.dispatchEvent(new KeyboardEvent("keydown",{key:" ",bubbles:true}));

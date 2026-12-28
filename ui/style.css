@@ -439,7 +439,10 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
 .historyPanel .more[aria-disabled=true]{opacity:.45;cursor:progress}
 #draftError{overflow-wrap:anywhere;color:#b33626;font-size:13px;padding:2px 4px 9px}
 #composer #draftError[role=status]{color:var(--muted)}
-#composer.blocked #text{min-height:0;height:1.6em}
+/* Let line wrapping resize the draft. Keep the default two rows when space permits. */
+#text{field-sizing:content;min-height:2lh}
+.mobile #text{min-height:calc(2lh + 4px)}
+#composer.blocked #text:placeholder-shown{min-height:0;height:1.6em}
 #composer.blocked .toolbar:not(:has(button:not([hidden]))){display:none}
 #empty #showSessions{margin-top:10px}
 #sessionPane #roster:not(:empty){border-bottom:1px solid var(--line);padding:0 0 8px}
@@ -963,7 +966,7 @@ body:not(.mobile) .quotaList section{padding-top:9px}
   header,.mobile header{min-height:48px;padding-block:3px}
   #footer,.mobile #footer{padding-block:4px}
   #composer,.mobile #composer{padding-block:5px}
-  #composer #text{min-height:32px;max-height:10dvh}
+  #composer #text{min-height:clamp(32px,10dvh,2lh);max-height:10dvh}
   #decisions{max-height:26dvh;margin-block:2px}
   .toolbar{padding-top:3px}
 }
@@ -974,17 +977,19 @@ body:not(.mobile) .quotaList section{padding-top:9px}
   .mobile #scroll{min-height:12cqh}
   .mobile #footer{max-height:65cqh;padding-block:3px}
   .mobile #composer{padding-block:5px}
-  .mobile #composer #text{min-height:32px;max-height:clamp(32px,15cqh,68px)}
+  .mobile #composer #text{min-height:clamp(32px,15cqh,2lh + 4px);max-height:clamp(32px,15cqh,68px)}
   .mobile #decisions{max-height:26cqh;margin-block:2px}
   .mobile #banner{max-height:12cqh}
 }
 @container phoneScreen (max-height:280px){
   .mobile header{padding-block:0}
-  .mobile #scroll{min-height:26px}
+  /* Fit two 48px targets below the 48px header, even with a panned keyboard. */
+  .mobile #scroll{min-height:clamp(0px,100cqh - 144px,26px)}
+  .mobile #composer{padding-block:9px 1px}
   .mobile #hearing{max-height:1.5em;margin-block:0 3px}
   .mobile #attachments{max-height:62px}
   .mobile #decisions{margin-block:0}
-  .mobile #composer #text{max-height:32px}
+  .mobile #composer #text{min-height:32px;max-height:32px}
   .mobile #footer{max-height:78cqh}
 }
 @container phoneScreen (height>500px){
@@ -993,11 +998,16 @@ body:not(.mobile) .quotaList section{padding-top:9px}
 }
 @container phoneScreen (max-height:500px){
   .mobile #footer:has(.listening){min-height:108px}
-  .mobile #footer:has(#text:focus){min-height:calc(clamp(32px,15cqh,68px) + 60px)}
+  .mobile #footer:has(#text:focus,.toolbar:is(:active,:focus-within)){min-height:max(96px,clamp(32px,15cqh,68px) + 60px)}
   /* Keep an inline answer visible alongside the approval and draft. */
   .mobile #scroll:has(.answerField :focus){min-height:max(52px,18cqh)}
   .mobile #messages .answerField textarea{max-height:18cqh}
   .mobile #scroll:has(.answerField :focus)+.latestAnchor{visibility:hidden}
+}
+/* Two 48px rows must also fit before the keyboard finishes closing. */
+@container phoneScreen (max-height:181px){
+  .mobile #footer:has(.listening){min-height:96px}
+  .mobile #composer.listening .toolbar{padding-top:0}
 }
 .mobile #composer:has(#attachments:not([hidden])) #attach{position:relative}
 .mobile #composer:has(#attachments:not([hidden])) #attach:after{
