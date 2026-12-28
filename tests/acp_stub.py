@@ -69,7 +69,8 @@ for line in sys.stdin:
             output(id=key,result=dict(sessions=[],nextCursor="page2"))
             continue
         assert p=={"cursor":"page2"}
-        row=dict(sessionId=saved,cwd=str(home),title="Archived CLI",updatedAt="2026-10-09T12:23:00Z")
+        folder=home/"moved" if (home/"moved").is_dir() else home
+        row=dict(sessionId=saved,cwd=str(folder),title="Archived CLI",updatedAt="2026-10-09T12:23:00Z")
         output(id=key,result=dict(sessions=[row]*(2 if (home/"ambiguous").exists() else 1)))
     elif method=="session/load":
         assert p==dict(sessionId=saved,cwd=str(home),mcpServers=[]) and not (home/"held").exists()

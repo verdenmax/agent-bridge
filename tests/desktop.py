@@ -585,7 +585,7 @@ async def acp_history(root):
     root.mkdir()
     env={"HOME":str(root),"PATH":str(fixture_path(root)),"TMPDIR":str(root),"LANG":"C.UTF-8","USER":"tester"}
     (root/"acp-startup").write_text("archive")
-    async with Bridge(env,root,root/"state") as b:
+    async with Bridge(env,root,root/"state",("--network","direct")) as b:
         row,=(await b.call("library","--project",str(root),"--query","Archived"))["items"]
         key=row["session"]
         assert row["can_resume"] and row["can_fork"] and row["engine"]=="antigravity"
@@ -601,18 +601,32 @@ async def acp_history(root):
         fork=await b.call("create","--fork",key,"--harness","antigravity","--id","child")
         assert fork["state"]=="idle",fork
         (root/"held").unlink()
+        phone=root/"reader"
+        peer=await b.call("identity",state=phone)
+        addr=await b.call("address")
+        await b.call("grant",peer,fork["session"],"--write")
+        await b.call("transcript",key,to=addr,state=phone,error="DENIED")
+        await b.call("scope",peer,"--workspace")
+        assert (await b.call("transcript",key,to=addr,state=phone))["events"][-1]["text"]=="replayed"
+        (root/"moved").mkdir()
+        await b.call("transcript",key,to=addr,state=phone,error="NO_HISTORY")
+        (root/"moved").rmdir()
         (root/"ambiguous").touch()
         assert (await b.call("create","--resume",key,"--id","collision"))["detail"]=="NO_HISTORY"
         (root/"ambiguous").unlink()
         live=(await b.call("create","--resume",key,"--id","continue"))["session"]
         assert live!=fork["session"] and (await b.call("history",live))["events"][-1]["text"]=="replayed"
         assert (await b.call("create","--resume",key,"--id","reuse"))["session"]==live
-        await b.call("configure","antigravity","--model","a")
+        await b.call("configure","antigravity","--model","b")
         closed=await b.call("close",live)
         assert closed["history"]["session"]==key and closed["history"]["pinned"]
     async with Bridge(env,root,root/"state") as b:
+        catalog=await b.call("catalog")
+        saved,=catalog["harnesses"]["antigravity"]
+        assert saved["saved"] and saved["id"]==catalog["defaults"]["model"]=="b"
         task=await b.call("create","--id","cold")
-        assert (await b.call("history",task["session"]))["current_model"]=="a"
+        assert (await b.call("history",task["session"]))["current_model"]=="b"
+        assert not any(m.get("saved") for m in (await b.call("catalog"))["harnesses"]["antigravity"])
 
 
 async def main(root):

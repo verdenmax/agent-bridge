@@ -984,6 +984,38 @@ async def check_composer(page):
     }""")
 
 
+async def check_acp_history(b, link, browser):
+    # Cold options and an occupied conversation must coexist. Read without
+    # attaching, then prove that the first send reaches the restored writer once.
+    root=b.project
+    (root/"acp-startup").write_text("archive")
+    old=(await b.call("new"))["session"]
+    await b.call("configure","antigravity","--model","b")
+    await b.call("close",old)
+    key=(await b.call("library"))["items"][0]["session"]
+    (root/"held").touch()
+    page=await browser.new_page()
+    try:
+        await page.goto(link)
+        await page.locator("#new").click()
+        await expect(page.locator("#taskModel")).to_have_value("b")
+        await expect(page.locator("#startTask")).to_be_enabled()
+        await page.locator("#close").click()
+        await page.locator(f'[data-session="{key}"]:visible').first.click()
+        await expect(page.locator("#writerMessage")).to_contain_text("Antigravity")
+        await expect(page.locator("#forkWriter")).to_be_visible()
+        (root/"held").unlink()
+        await page.locator("#retryWriter").click()
+        await expect(page.locator("#messages")).to_contain_text("replayed")
+        assert not await b.call("list")
+        await page.locator("#text").fill("from-history")
+        await page.locator("#send").click()
+        await expect(page.locator("#messages")).to_contain_text("used a",timeout=11000)
+        assert (root/"calls").read_text().splitlines()==["from-history a"]
+    finally:
+        await page.close()
+
+
 async def screens(b, link):
     errors = []
     phone = Phone()
@@ -991,6 +1023,7 @@ async def screens(b, link):
     captures = os.environ.get("CAPTURE_DIR")
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(ignore_default_args=["--hide-scrollbars"], executable_path=shutil.which("chromium") or shutil.which("google-chrome"))
+        await main(lambda host,url:check_acp_history(host,url,browser))
         async def view(w,h,*,touch=False):
             page = await browser.new_page(viewport={"width":w,"height":h},has_touch=touch)
             page.on("pageerror",lambda e:errors.append(str(e)))

@@ -108,6 +108,7 @@
     // A moved thread has one visible entry. Its log is still an
     // independent read handle and may have a different title and pin.
     const savedRoster=roster;
+    catalog={workspace:true,machine:true,write:true};
     for(const engine of ["codex","claude","antigravity"]){
       const old={engine,session:"log-before",thread_ref:"ref-test",state:"history",
         project:"C:\\Users\\sample",title:"Original title",actions:["transcript"],pinned:true};

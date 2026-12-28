@@ -113,7 +113,7 @@ pub enum Op {
         #[serde(skip_serializing_if = "Option::is_none")]
         length: Option<usize>,
     },
-    /// Subscribe to a compact view of in-progress Codex items.
+    /// Subscribe to live Codex items or managed Antigravity replies.
     Stream {
         session: String,
         #[arg(long)]

@@ -3382,7 +3382,10 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
         missing.replaceChildren(el("span",old+" 暂不可用，请重新选择。"),
           button("使用引擎默认值","quiet",()=>{m.value="";m.onchange();}));
       }
-      top.textContent=settings?(data.machine?"应用于这台电脑上新建的任务。":"仅应用于已授权的项目。"):h.value==="antigravity"&&!rows.length?"首次连接后可从会话中选择模型。":"";
+      const scope=settings?(data.machine?"应用于这台电脑上新建的任务。":"仅应用于已授权的项目。"):"";
+      const tip=h.value!=="antigravity"?"":rows[0]?.saved?"当前只显示已保存的选项，创建时由引擎核对。":
+        !rows.length?"首次连接后可从会话中选择模型。":"";
+      top.textContent=scope+tip;
       top.hidden=!top.textContent;trigger.parentElement?.toggleAttribute("hidden",!rows.length);showAvailability();
     };
     h.onchange=()=>setModels(choices.get(h.value));

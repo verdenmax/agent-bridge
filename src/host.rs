@@ -298,7 +298,7 @@ impl Host {
             });
         }
     }
-    async fn acp_models(&self, a: &Access) -> Vec<Value> {
+    async fn acp_models(&self, a: &Access, defaults: &Value) -> Vec<Value> {
         let sessions: Vec<_> = self
             .managed
             .lock()
@@ -324,6 +324,19 @@ impl Host {
                 }
             }
         }
+        // Preserve a saved selection across host restarts. Mark it as a
+        // preference, never as evidence that the engine offers this model.
+        if options.is_empty()
+            && defaults["harness"] == "antigravity"
+            && let Some(id) = defaults["model"].as_str().filter(|id| identifier(id))
+        {
+            let levels: Vec<_> = defaults["effort"]
+                .as_str()
+                .filter(|e| identifier(e))
+                .into_iter()
+                .collect();
+            return vec![json!({"id":id,"efforts":levels,"saved":true})];
+        }
         options.into_values().collect()
     }
     async fn settings(&self, a: &Access, cfg: &Config, op: &Op) -> Result<Value> {
@@ -337,7 +350,7 @@ impl Host {
         // Only the new session can confirm its model and dependent effort.
         // A cold host has no live ACP catalog, even for valid saved defaults.
         let acp = if selection.engine == "antigravity" && matches!(op, Op::Configure { .. }) {
-            Some(self.acp_models(a).await)
+            Some(self.acp_models(a, &defaults).await)
         } else {
             None
         };
@@ -366,13 +379,14 @@ impl Host {
                     .map(|r| r.cfg.project.clone()),
             );
         }
-        let acp = self.acp_models(a).await;
+        let defaults = self.db.preferences(a, None).await?;
+        let acp = self.acp_models(a, &defaults).await;
         let mut harnesses = json!({});
         for h in task::ENGINES {
             harnesses[h] = json!(task::models(&base, h, &acp).await?);
         }
         let result = json!({"workspace":true,"write":a.write,"decide":a.decide,"sandbox":a.sandbox,"files":a.files,"machine":a.machine(),"project":base.project,"projects":projects,
-            "defaults":self.db.preferences(a,None).await?,
+            "defaults":defaults,
             "harnesses":harnesses});
         #[cfg(windows)]
         if a.write {

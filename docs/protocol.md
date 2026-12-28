@@ -64,7 +64,7 @@ Windows 允许新建任务的完整 catalog 增加 installations，复用 engine
 | `interrupt` | session，turn，id | 仅本机或同时有写入和中断权限的同目标设备。turn 必须是观察到的 active_turn，过期拒绝，按 id 去重 |
 | `status` | id | 查询同设备提交。远端授权必须仍然有效且目标一致 |
 | `new` | resume 可选 | 本机创建受管 Antigravity 会话，或指定原生 ID 恢复。已受管的同一原生会话返回 BUSY。不能传桥接 session 引用 |
-| `probe` | 无 | 本机启动短时 agy ACP 握手，不创建会话。version 是 ACP 自报版本，managed 表示 Bridge 接受该版本，resume 和 fork 同时要求对应原生能力。登录状态单独核对 |
+| `probe` | 无 | 本机启动短时 agy ACP 握手，不创建会话。version 是 ACP 自报版本，managed 表示 Bridge 接受该版本，resume 和 fork 同时要求对应原生能力。history 表示当前版本支持列表及回放，steer 表示支持轮中追加。登录状态单独核对 |
 | `cancel` | session | 仅本机请求取消受管 ACP 当前轮，最终结果看 history |
 | `close` | session | 仅本机断开 Bridge 管理的空闲或失联绑定，成功返回 closed 为 true。唯一匹配到历史时附带 history 行。拒绝关闭原终端或活动任务 |
 | `address` | 无 | 本机输出 Iroh 地址对象。可用 CLI 全局 --qr 渲染 |
@@ -105,6 +105,8 @@ transcript 最新窗口及受管任务 history 的 engine_settings 可包含 mod
 本机 `pair_check` 只读查询原票据。无人申请时返回空对象，等待确认时返回 peer 与 code，已确认且回执仍有效时返回 peer、approved=true 和可选的 relay_synced。回执只证明本次确认成功，设备可能已经更改授权。查询不重复执行授权或中继操作。撤销清除该公钥的回执。
 
 只有原申请公钥可用 `pair_withdraw` 取消待确认的配对。取消先于确认时，返回 `withdrawn=true`，控制台 `pair_check` 也得到此标记并关闭票据，旧确认无效。确认已开始则返回 CLAIMED，已有同一设备的成功回执则返回 `approved=true`。两者均不改变授权。
+
+Antigravity 冷启动时，如果只有已保存的默认模型，catalog 在对应条目中返回 `saved: true`。它只用于回显偏好。客户端不能当作实时能力证明，主机在新会话内再次验证。
 
 Codex 和受管 Antigravity 的 stream.parts 中，助手文字可携带 turn 和 message_ref。history 与 watch.snapshot 的对应事件携带相同的 message_ref。它只在同一会话内关联一轮中的一条助手消息，不能用于发送、审批、翻页或授权。旧客户端可忽略这两个可选字段。缺少标识时不要按正文在整份历史中去重。
 
