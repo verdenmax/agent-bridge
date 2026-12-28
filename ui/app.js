@@ -333,6 +333,104 @@ function status(label,cls=""){
   $("live").hidden=!label;$("live").textContent=label;$("live").className="status "+cls;
 }
 let sidebar,drawer,openingSearch;
+// Read positions are local presentation state. Never use a read to subscribe,
+// attach to another engine or fetch the transcripts of inactive tasks.
+const taskReplies=(()=>{
+  const storageKey=id=>"taskReplies.v1:"+(id||"console");
+  let store,baseline,entries=new Map(),opening=0,frame=0;
+  function merge(key,at,read=false,ref){
+    if(!Number.isSafeInteger(at)||at<baseline||at===baseline&&!ref)return false;
+    const old=entries.get(key);
+    if(ref&&ref===old?.ref&&old.read)read=true;
+    if(old&&(old.at>at||old.at===at&&(old.read||!read)))return false;
+    entries.set(key,{at,read,ref});
+    return true;
+  }
+  function save(){
+    if(entries.size>1024){
+      const sorted=[...entries].sort((a,b)=>b[1].at-a[1].at);
+      baseline=sorted[1024][1].at;
+      entries=new Map(sorted.slice(0,1024));
+    }
+    try{localStorage.setItem(store,json({baseline,entries:[...entries]}));}catch{}
+  }
+  function load(){
+    try{
+      const data=JSON.parse(localStorage.getItem(store));
+      if(Number.isSafeInteger(data?.baseline)&&Array.isArray(data.entries)){
+        baseline=data.baseline;
+        for(const [key,value] of data.entries)merge(key,value.at,value.read,value.ref);
+        return true;
+      }
+    }catch{}
+    return false;
+  }
+  function start(){
+    store=storageKey(target?.to.id);
+    entries.clear();baseline=Date.now();
+    if(!load())save();
+  }
+  function forget(id){
+    try{localStorage.removeItem(storageKey(id));}catch{}
+  }
+  const unread=key=>entries.get(key)?.read===false;
+  function repaint(){
+    for(const row of document.querySelectorAll(".entry[data-thread]"))taskDot(row,row.dataset.thread);
+  }
+  window.addEventListener("storage",e=>{
+    if(e.key===store&&e.newValue&&load())repaint();
+  });
+  function observe(rows){
+    let changed=false;
+    for(const row of rows){
+      if(!row.reply_at&&!entries.has(row.session))continue;
+      const key=threadKey(row);
+      // A new managed task can receive its native ID after the first watch.
+      const early=row.thread_ref&&entries.get(row.session);
+      if(early){
+        merge(key,early.at,early.read,early.ref);
+        entries.delete(row.session);changed=true;
+      }
+      if(merge(key,row.reply_at,false,row.reply_ref))changed=true;
+    }
+    if(changed){save();repaint();visible();}
+  }
+  function opened(row){
+    opening=row&&entries.get(threadKey(row))?.at||0;
+  }
+  function source(row){
+    if(!row.managed||row.state!=="idle"||!row.thread_ref)return row;
+    const key=threadKey(row),entry=entries.get(key),log=namesByThread.get(key);
+    // An external client can finish a newer turn while the managed timeline
+    // is idle. Only a click can open the newer authorized history reader.
+    return entry&&!entry.read&&entry.at>(row.reply_at||0)&&log?.reply_at===entry.at&&
+      log.project===row.project?log:row;
+  }
+  function visible(){
+    if(frame||!current||!snapshot)return;
+    const key=threadKey(current),ref=snapshot.reply_ref;
+    if(!unread(key)&&(!ref||ref===entries.get(key)?.ref))return;
+    frame=requestAnimationFrame(()=>{
+      frame=0;
+      if(!current||!snapshot||snapshot.readFailed||document.hidden||!document.hasFocus()||
+        $("shell").hidden||document.querySelector("dialog[open]")||!nearEnd())return;
+      if(!snapshot.events.some(e=>e.role==="assistant"&&!e.streaming))return;
+      const key=threadKey(current),entry=entries.get(key),ref=snapshot.reply_ref;
+      // An old view can still be on screen when the list gets ahead of watch.
+      if(entry&&!entry.read&&entry.at>Math.max(opening,snapshot.reply_at||0)&&
+        !(ref&&ref===entry.ref))return;
+      // In a shared CLI the completed watch often precedes the library by
+      // one poll. Remember that exact turn, never a guessed completion time.
+      if(!entry&&!ref||entry?.read&&(!ref||entry.ref===ref))return;
+      entries.set(key,{at:entry?.at??baseline,read:true,ref:ref||entry?.ref});
+      save();repaint();
+    });
+  }
+  window.addEventListener("focus",visible);
+  document.addEventListener("visibilitychange",visible);
+  document.addEventListener("close",visible,true);
+  return {start,forget,observe,opened,unread,visible,source};
+})();
 // Desktop keeps filters across layouts. Phone remembers only the unfiltered
 // page depth until the computer or workspace changes.
 const railFilter={query:"",project:"",sort:"recent"};
@@ -386,6 +484,7 @@ function end(){
   s.scrollTop=s.scrollHeight;
   rememberReading(s,pages,true);
   $("latest").hidden=true;
+  taskReplies.visible();
 }
 $("latest").onclick=end;
 // Keep following the last line while the viewport or composer changes size.
@@ -394,6 +493,7 @@ new ResizeObserver(()=>{
   if(!current||$("scroll").hidden)return;
   reflowReader($("scroll"),pages);
   $("latest").hidden=pages.following;
+  if(pages.following)taskReplies.visible();
 }).observe($("scroll"));
 new ResizeObserver(()=>reflowReader($("agentMessages"),childReading)).observe($("agentMessages"));
 $("scroll").onscroll=()=>{
@@ -402,6 +502,7 @@ $("scroll").onscroll=()=>{
   const up=view.scrollTop<pages.top;
   rememberReading(view,pages,atTail(view));
   $("latest").hidden=pages.following;
+  if(pages.following)taskReplies.visible();
   if(up&&pages.top<240&&!pages.failed)loadEarlier();
 };
 $("earlier").onclick=()=>loadEarlier();
@@ -904,6 +1005,7 @@ function select(row,initialText="",createdAtRevision){
     }
   }
   current=row;snapshot=null;watchError="";modelOptions=[];$("effort").replaceChildren();
+  taskReplies.opened(row);
   streamReady=false;resetFiles();renderFlow([]);$("reviewer").value="";liveSettings=null;catalogModel="";
   decisions([]);resetPages();
   firstDraft=initialText;
@@ -1022,6 +1124,7 @@ async function refresh(){
     }
     if(mobile&&catalog?.decide===false)for(const row of list)delete row.pending_count;
     online=true;recovered("list");roster=list;subagents();
+    taskReplies.observe(list);
     const next=list.find(r=>r.session===current?.session);
     if(next?.can_pin)recovered("pin:"+next.pinned);
     const waiting=list.reduce((n,row)=>n+(row.pending_count||0),0);
@@ -1054,13 +1157,17 @@ async function refresh(){
     }
     // close can finish before the refresh that raced it. Let its reply restore the log.
     if(!next&&closing&&current?.session===closing)return;
-    if(!next && (current||list.length)) select(current?null:list[0]);
+    // A single-task grant opens its only conversation directly. The workspace
+    // must not acknowledge the first unread task merely by restoring the list.
+    const single=mobile&&catalog?.workspace===false;
+    if(!next&&current)select(null);
+    else if(!current&&list.length&&(single||!taskReplies.unread(threadKey(list[0]))))select(list[0]);
     else if(next){
       const load=!has("models")&&next.actions.includes("models");
       reconcileReviewer(next);
       if(!next.title&&current.title)next.title=current.title;
       current=next;header();if(load)models(current.session,version);
-    }else if(!list.length&&$("empty").hidden)select(null);
+    }else if($("empty").hidden)select(null);
     controls();
   }catch(e){
     if(stale())return;
@@ -1752,6 +1859,7 @@ window.bridgeNotice=async()=>{
 };
 function enter(){
   pairingRequest=null;
+  taskReplies.start();
   $("welcome").hidden=true;$("shell").hidden=false;
   $("create").hidden=mobile;$("disconnect").hidden=false;$("pair").hidden=mobile;
   mountSidebar();
@@ -2417,7 +2525,7 @@ function historyPanel(search,filtersState){
     }
     for(const row of rows){
       if(row.session===current?.session)current.pinned=!!row.pinned;
-      if(row.thread_ref)namesByThread.set(threadKey(row),{title:row.title,updated:row.updated});
+      if(row.thread_ref)namesByThread.set(threadKey(row),row);
     }
     if(compact){header();}
     const promoted=new Set(atTop()?topTasks({observed,matches,pins}).map(threadKey):[]);
@@ -2581,6 +2689,7 @@ function trackDesktop(page,read,filtered=false){
     return;
   }
   appliedActivity=read;
+  taskReplies.observe(page.items);
   const tasks=page.desktop_tasks||page.items.filter(r=>r.desktop_running);
   // A filtered view cannot clear activity outside the search results.
   if(!filtered)desktopRefs.clear();
@@ -2658,11 +2767,15 @@ function resumeIssue(row,page,ignoreActivity=false){
 let reading=0;
 async function openTask(row){
   if($("modal").open)dismiss();
+  row=taskReplies.source(row);
   const live=row.state==="history"?connected(row):row;
   const next=terminal(live)?live:row;
   // Only identical bindings are a no-op. A log and its original CLI can
   // share a thread key while supporting different actions.
-  if(next.session===current?.session&&!snapshot?.readFailed)return;
+  if(next.session===current?.session&&!snapshot?.readFailed){
+    if(taskReplies.unread(threadKey(next)))end();
+    return;
+  }
   if(!mobile&&compactWindow.matches)railFilter.reveal=next.session;
   if(next.state!=="history")return select(next);
   select({...row,actions:["transcript"]});

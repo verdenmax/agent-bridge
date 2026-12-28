@@ -215,10 +215,24 @@ function childView(row){
 const executing=r=>["active","busy"].includes(r.state);
 // An idle managed binding holds a reusable thread ID, not a running engine.
 const idleTask=r=>r?.state==="idle"&&r.engine==="codex"&&r.session.startsWith("task-")&&!!r.thread_ref;
+function taskDot(button,key){
+  const dot=button.querySelector(".taskUnread");
+  if(!taskReplies.unread(key)||button.querySelector(".taskSpinner")){dot?.remove();return;}
+  if(dot)return;
+  const mark=el("i",null,"taskUnread");
+  mark.setAttribute("role","img");
+  mark.title="有未读回复";mark.setAttribute("aria-label",mark.title);
+  button.append(mark);
+}
 function taskActivity(button,r){
   const running=online&&(executing(r)||r.desktop_running);
   const indicator=button.querySelector(".taskSpinner");
-  if(!running){indicator?.remove();return;}
+  if(!running){
+    indicator?.remove();
+    if(r.session)taskDot(button,threadKey(r));
+    return;
+  }
+  button.querySelector(".taskUnread")?.remove();
   if(indicator)return;
   const ring=el("i",null,"taskSpinner");
   ring.setAttribute("role","img");
@@ -666,6 +680,7 @@ function bridgeGap(before,container){
   }
 }
 function draw(view){
+  if(view.reply_at)taskReplies.observe([{...current,reply_at:view.reply_at,reply_ref:view.reply_ref}]);
   const events=view.events.filter(e=>!e.streaming||!liveAssistant);
   const bottom=nearEnd(),container=$("messages"),restoreInteraction=readingInteraction(container);
   let displaced;

@@ -364,6 +364,8 @@ public final class MainActivity extends Activity {
         web.getSettings().setAllowFileAccess(false);
         web.getSettings().setAllowContentAccess(false);
         web.getSettings().setJavaScriptEnabled(true);
+        // Only the bundled app origin can retain local task read positions.
+        web.getSettings().setDomStorageEnabled(true);
         web.getSettings().setCacheMode(WebSettings.LOAD_NO_CACHE);
         // Allow pinch magnification without legacy buttons covering the composer.
         web.getSettings().setBuiltInZoomControls(true);

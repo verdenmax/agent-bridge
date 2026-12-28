@@ -161,6 +161,7 @@ const computers=(()=>{
     const preferred=id===book.preferred?active:book.preferred;
     const changed=active!==book.active;
     await persist(entries,active,preferred);
+    taskReplies.forget(id);
     scratch.delete(id);
     if(!entries.length)landing();
     else if(changed)open();
