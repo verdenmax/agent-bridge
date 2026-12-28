@@ -739,12 +739,15 @@ pub fn identity(pid: u32) -> Result<String> {
     Ok(format!("darwin:{pid}:{}", mac_start(pid)?.as_micros()))
 }
 
+// Match the spelling used by canonical_project without resolving links
+// or accepting a new project before the host checks the caller's scope.
+pub fn project_path(s: &str) -> &Path {
+    #[cfg(windows)]
+    let s = crate::platform::native_path(s);
+    Path::new(s)
+}
 pub fn same_dir(p: &Value, project: &Path) -> bool {
-    p.as_str().is_some_and(|s| {
-        #[cfg(windows)]
-        let s = crate::platform::native_path(s);
-        Path::new(s) == project
-    })
+    p.as_str().is_some_and(|s| project_path(s) == project)
 }
 pub async fn line<R: AsyncBufRead + Unpin>(r: &mut R, cap: u64) -> Result<Value> {
     let mut buf = vec![];

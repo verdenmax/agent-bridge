@@ -102,7 +102,11 @@ trust_level = "trusted"
         from bridge import file_chunks
         await file_chunks(b.call,project)
         extended="\\\\?\\"+str(project)
+        # Extended drive paths and ordinary selectors must target the same files.
         assert (await b.call("read-file","notes.txt","--project",extended))["text"]=="中文预览"
+        for args in (("files",),("file-chunk","notes.txt")):
+            assert await b.call(*args,"--project",extended)==await b.call(*args,"--project",str(project))
+        await b.call("read-file","hidden.txt","--project",extended,error="DENIED")
         for name in ("../outside/private.txt","junction/private.txt","alias.txt","notes.txt:other","CON","notes.txt."):
             await b.call("read-file",name,error="DENIED")
             await b.call("file-chunk",name,error="DENIED")

@@ -90,13 +90,9 @@ impl Host {
     fn select_project(&self, a: &Access, project: Option<&str>) -> Result<Config> {
         let mut cfg = self.base_config(a);
         if let Some(path) = project {
-            #[cfg(windows)]
-            let path = crate::platform::native_path(path);
-            ensure!(
-                a.machine() || cfg.project == std::path::Path::new(path),
-                "DENIED"
-            );
-            cfg.project = path.into();
+            let path = project_path(path);
+            ensure!(a.machine() || cfg.project == path, "DENIED");
+            cfg.project = path.to_owned();
         }
         check_project(&cfg.project)?;
         Ok(cfg)
@@ -155,8 +151,8 @@ impl Host {
             // Compatibility for old project-only clients. Machine-wide task
             // discovery alone must not make arbitrary paths into file roots.
             let path = project
-                .as_ref()
-                .map(std::path::PathBuf::from)
+                .as_deref()
+                .map(|s| project_path(s).to_owned())
                 .unwrap_or_else(|| base.project.clone());
             if path != base.project && a.peer != LOCAL {
                 ensure!(a.machine(), "DENIED");

@@ -75,7 +75,7 @@ impl FilePolicy {
                 path.len() <= 2048 && !path.chars().any(char::is_control),
                 "BAD_GRANT"
             );
-            let root = PathBuf::from(path);
+            let root = project_path(path).to_owned();
             check_project(&root)?;
             check_root(&root).context("BAD_GRANT")?;
             ensure!(

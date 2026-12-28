@@ -84,7 +84,19 @@ def rust_cases(output):
     return names
 
 
+def failure_site(output):
+    # Public annotations contain source locations only, never the traceback text.
+    frames = re.findall(r'File "[^"\n]*/tests/([\w]+\.py)", line (\d+)', output)
+    sites = [f"{name}:{line}" for name, line in frames[-3:]]
+    sites += re.findall(r"^test ([\w:]+) \.\.\. FAILED$", output, re.M)[:3]
+    return " ".join(sites)
+
+
 def self_test(plan):
+    sample_error = '  File "/private/tests/screens.py", line 42, in run\nAssertionError: private'
+    require(failure_site(sample_error) == "screens.py:42", "unexpected public failure details")
+    require(failure_site("test acceptance::case ... FAILED") == "acceptance::case", "missing Rust test")
+
     # A previous revision may predate new suites, but never drop its registered checks.
     old = read("rust first\ncodex before", baseline=True)
     compare(old, {**old, "new-suite":{"extra"}})
@@ -102,7 +114,7 @@ def self_test(plan):
         raise AssertionError("gate failed to reject invalid coverage")
 
 
-def execute(cmd, timeout):
+def execute(cmd, timeout, suite):
     with subprocess.Popen(cmd, cwd=ROOT, text=True, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT) as proc:
         try:
@@ -114,8 +126,10 @@ def execute(cmd, timeout):
                 proc.communicate(timeout=40)
             except subprocess.TimeoutExpired:
                 proc.kill()
+            print(f"::error title=Admission {suite}::Timeout after {timeout}s", flush=True)
             raise SystemExit(f"timed out {cmd}") from None
     if proc.returncode:
+        print(f"::error title=Admission {suite}::Exit {proc.returncode} {failure_site(output)}", flush=True)
         # These harnesses use only isolated synthetic fixtures. Do not log request history.
         print("\n".join(output.splitlines()[-14:]), file=sys.stderr)
         raise SystemExit(f"failed {cmd}")
@@ -134,7 +148,7 @@ def main():
     if args.base:
         compare(read(args.base.read_text(), baseline=True),plan)
     command = ["cargo","test","--locked","--bin","agent-bridge","--","--color","never"]
-    output=execute(command, timeout=1000)
+    output=execute(command, timeout=1000, suite="rust")
     rust=rust_cases(output)
     match(plan["rust"],rust)
     passed={"rust":sorted(rust)}
@@ -144,13 +158,13 @@ def main():
             continue
         if suite=="relay":
             command=["cargo","test","--locked","--manifest-path","relay/Cargo.toml","--bin","bridge-relay","--","--color","never"]
-            checks=rust_cases(execute(command,timeout=600))
+            checks=rust_cases(execute(command, timeout=600, suite=suite))
         else:
             checks=[]
         # The two browser contexts share one host for all 26 UI cases.
         # Keep each action's own timeout and bound the combined run separately.
         output=execute([sys.executable,"-B","tests/"+params[0],*params[1:]],
-                       timeout=420 if suite=="screens" else 180)
+                       timeout=420 if suite=="screens" else 180, suite=suite)
         cases=checks+[k for line in output.splitlines() if line.startswith("PASS ") for k in line.split()[1:]]
         match(plan[suite],cases)
         passed[suite]=sorted(cases)
