@@ -756,9 +756,11 @@ function controls(){
     status(online?"":"离线",online?"":"off");return;
   }
   const active=!!snapshot?.active_turn;
-  const issue=history?resumeIssue(current,snapshot):writerBusy(current,snapshot)?errors.WRITER_BUSY:desktopBusy(current)?"Codex 正在执行，请在任务列表查看本轮进度。":"";
+  // Waiting for the desktop writer permits drafting only on writable devices.
+  const external=desktopBusy(current)&&(!mobile||catalog?.write);
+  const issue=history?resumeIssue(current,snapshot):writerBusy(current,snapshot)?errors.WRITER_BUSY:external?"Codex 正在执行，请在任务列表查看本轮进度。":"";
   const occupied=!!snapshot&&issue===errors.WRITER_BUSY;
-  const waiting=occupied||!!snapshot&&!!issue&&(history?!resumeIssue(current,snapshot,true):desktopBusy(current));
+  const waiting=occupied||!!snapshot&&!!issue&&(history?!resumeIssue(current,snapshot,true):external);
   const blockedIssue=waiting?"":issue;
   $("composer").classList.toggle("blocked",!!blockedIssue&&!!snapshot);
   const ready=sessionReady();

@@ -652,6 +652,19 @@ class Device:
         await page.locator("#close").click()
         await expect(box).to_have_value("请核对手机端。")
         self.voice_failure=None
+        # An idle binding can share a thread with a running desktop task.
+        await page.locator("#mic").click()
+        await expect(page.locator("#hearing")).to_have_text("请核对")
+        assert await page.evaluate("""()=>{
+          const row=current,grant=catalog;
+          try{
+            current={...row,session:"task-voice",engine:"codex",state:"idle",thread_ref:"voice-ref"};
+            desktopRefs.set("voice-ref","log-voice");
+            applyScope({...grant,write:false});
+            return !phone.recording()&&$("mic").hidden&&$("text").disabled;
+          }finally{desktopRefs.delete("voice-ref");current=row;applyScope(grant,true);}
+        }""")
+        await expect(box).to_have_value("请核对手机端。")
         await box.fill("")
 
     async def message_actions(self,capture):
