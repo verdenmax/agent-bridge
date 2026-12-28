@@ -25,13 +25,18 @@ function replaceTaskRows(list,nodes){
   const owned=list.contains(focused),more=owned&&focused.matches(".more");
   // Removing a focused row may empty the scroll viewport during blur.
   // Record its visual offset before replacement, never after focus is lost.
-  const pane=owned&&!more?list.closest("#sessionPane,#dialogBody,#agentRows"):null;
-  const top=pane?focused.getBoundingClientRect().top:0;
+  const pane=owned?list.closest("#sessionPane,#dialogBody,#agentRows"):null;
+  const rect=pane&&focused.getBoundingClientRect(),top=rect?.top||0;
+  const viewport=more&&pane?.getBoundingClientRect();
+  const inView=!viewport||rect.bottom>viewport.top&&top<viewport.bottom;
   const key=n=>n.dataset.thread||n.dataset.session;
   const seen=more?new Set([...list.querySelectorAll("[data-session]")].map(key)):null;
   updateRows(list,nodes);
   if(!owned)return;
   if(more){
+    // An activity poll can repaint the same page after the user scrolled
+    // away. Keep their reading position even if a page is still in flight.
+    if(nodes.includes(focused))return;
     // Only carry keyboard focus forward if it stayed on the load button.
     const entries=nodes.filter(n=>n.dataset.session);
     // Follow the largest surviving group, not an isolated row that may
@@ -43,7 +48,7 @@ function replaceTaskRows(list,nodes){
     });
     const next=entries[boundary]||list.querySelector(".more")||entries.at(-1);
     next?.focus({preventScroll:true});
-    next?.scrollIntoView({block:"nearest"});
+    if(inView)next?.scrollIntoView({block:"nearest"});
   }else if(focused.dataset.session){
     const thread=focused.dataset.thread;
     function restore(rows){
@@ -591,7 +596,7 @@ function liveLabel(rows){
   return [running?"正在执行 "+running:"",available?"可操作 "+available:"",viewOnly?"仅查看 "+viewOnly:"",offline?"离线 "+offline:""].filter(Boolean).join(" · ");
 }
 function renderList(){
-  if(drawer&&!drawer.pendingIndex){
+  if(drawer){
     const rows=topTasks(drawer.panel),entry=taskEntries(drawer.list);
     drawer.count.textContent=liveLabel(rows);
     replaceTaskRows(drawer.list,rows.map(r=>entry(r,drawer.panel?.folder(r.project))));

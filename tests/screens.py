@@ -3625,19 +3625,22 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator(".toast").last).to_have_text("已置顶")
         # Hold the index across a roster repaint. A live task must never be
         # offered at the position the pinned history row will occupy.
-        started,release=store["drawer_gate"]=asyncio.Event(),asyncio.Event()
-        try:
-            await app.locator("#switcher").click()
-            await asyncio.wait_for(started.wait(),5)
-            await expect(app.get_by_role("searchbox")).to_be_visible()
-            await expect(app.locator("#disconnect")).to_be_enabled()
-            assert await app.evaluate("()=>{renderList();return roster.some(row=>!row.pinned)}")
-            visible=await app.locator("#dialogBody .entry:visible").all_text_contents()
-            assert not visible or "Start 0" in visible[0],visible
-        finally:
-            del store["drawer_gate"]
-            release.set()
-        await expect(app.locator(".liveTasks .entry").first).to_contain_text("Start 0")
+        for opening in (True,False):
+            started,release=store["drawer_gate"]=asyncio.Event(),asyncio.Event()
+            try:
+                if opening:await app.locator("#switcher").click()
+                else:await app.locator("#historyOrder").select_option("title")
+                await asyncio.wait_for(started.wait(),5)
+                await expect(app.get_by_role("searchbox")).to_be_visible()
+                await expect(app.locator("#disconnect")).to_be_enabled()
+                assert await app.evaluate("()=>{renderList();return roster.some(row=>!row.pinned)}")
+                visible=await app.locator("#dialogBody .entry:visible").all_text_contents()
+                # On a sort change an existing pin must remain in place.
+                assert (opening and not visible) or (visible and "Start 0" in visible[0]),visible
+            finally:
+                del store["drawer_gate"]
+                release.set()
+            await expect(app.locator(".liveTasks .entry").first).to_contain_text("Start 0")
         await expect(app.locator(".liveTasks .pinMark")).to_have_count(1)
         await capture(app,"phone-pinned")
         await app.locator(".liveTasks .entry").first.click()
@@ -4278,6 +4281,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         with first_page_task.open("a") as f:
             f.write(event("event_msg",type="task_complete",turn_id="page-one"))
         await b.call("create","--resume","log-missing","--id","page-stopped")
+        # A passive refresh must not scroll back to the focused paging button.
+        assert await more.evaluate("""b=>{
+          b.focus();$("sessionPane").scrollTop=0;
+          sidebar.redraw();renderList();
+          return b===document.activeElement&&!$("sessionPane").scrollTop;
+        }""")
         await more.evaluate("""b=>b.addEventListener("pointerdown",()=>{
             sidebar.redraw();renderList();
         },{once:true})""")
@@ -4398,7 +4407,21 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             release_page.set()
             await pc.unroute("**/rpc",late_page)
         await expect(pc.locator("#dialogBack")).to_be_visible()
-        await hold_key(pc,"Escape")
+        # Losing the second page on the return trip must not discard the
+        # saved position or offer a partial first page as a successful retry.
+        async def lose_second_page(route):
+            body=route.request.post_data_json
+            if body["op"]=="library" and body.get("offset")==60:
+                return await route.abort("connectionreset")
+            await route.continue_()
+        await pc.route("**/rpc",lose_second_page)
+        try:
+            await hold_key(pc,"Escape")
+            retry=pc.locator("#dialogBody .more")
+            await expect(retry).to_have_text("重试")
+        finally:
+            await pc.unroute("**/rpc",lose_second_page)
+        await retry.click()
         await expect(pc.locator("#modal #disconnect")).to_be_focused()
         await expect(pc.locator("#dialogBody .log")).to_have_count(63)
         await expect(pc.locator("#dialogBody .entry.selected")).to_be_in_viewport(ratio=1)
