@@ -755,7 +755,60 @@ $("scroll").onscroll=()=>{
   if(up&&pages.top<240&&!pages.failed)loadEarlier();
 };
 $("earlier").onclick=()=>loadEarlier();
-let liveAssistant=false,streamReady=false;
+let liveAssistant=false,streamReady=false,flowHadReply=false,flowRevision=0;
+// Feed removes an assistant item independently of watch publishing its
+// history row. Keep the last rendered text until that handoff, or suppress
+// the item's late deltas if watch already published it.
+const streamedReplies=new Map();
+function replyParts(parts){
+  const seen=new Set(),visible=[];
+  for(const part of parts){
+    if(part.role!=="assistant"||!part.text?.trim()){visible.push(part);continue;}
+    seen.add(part.id);
+    let r=streamedReplies.get(part.id);
+    const turn=snapshot?.active_turn;
+    if(!r||r.waiting||r.settled&&turn&&turn!==r.turn&&!part.append){
+      r={turn};streamedReplies.set(part.id,r);
+    }
+    r.part=part;r.index=visible.length;
+    if(!r.settled)visible.push(part);
+  }
+  // Share Feed's 12-part bound even if watch stays offline across many items.
+  let room=12-parts.length;
+  for(const [id,r] of [...streamedReplies].reverse()){
+    if(seen.has(id))continue;
+    if(r.settled||room<=0)streamedReplies.delete(id);
+    else{r.waiting=true;room--;visible.splice(r.index,0,r.part);}
+  }
+  return visible;
+}
+function settleReplies(view,waiting){
+  if(!streamedReplies.size)return;
+  // Only look past the prior tail. Older pages and repeated text cannot
+  // claim a new reply. A new history position can replace at most one item.
+  const tail=snapshot?.events.findLast(e=>!e.streaming&&e.position!=null);
+  const at=tail?view.events.findIndex(e=>e.position===tail.position):
+    view.events.findLastIndex(e=>e.role==="user"||e.role==="peer");
+  const rows=tail&&at<0||!snapshot&&view.active_turn?[]:
+    view.events.slice(at+1).filter(e=>e.role==="assistant"&&!e.streaming&&e.position!=null&&e.text);
+  const pane=$("flow"),settled=new Set(),fallback=!streamReady&&view.events.some(e=>e.streaming);
+  for(const [id,r] of streamedReplies){
+    if(r.settled)continue;
+    const part=r.part;
+    const ended=r.turn?r.turn!==view.active_turn:!view.active_turn&&waiting.includes(r);
+    const index=rows.findIndex(e=>(!r.turn||!e.turn||r.turn===e.turn)&&
+      (e.text.startsWith(part.text)||e.truncated&&part.text.startsWith(e.text)||part.clipped&&e.text.endsWith(part.text)));
+    if(index>=0)rows.splice(index,1);
+    else if(!ended&&!fallback){r.turn??=view.active_turn;continue;}
+    settled.add(json(["assistant",id]));
+    if(r.waiting)streamedReplies.delete(id);
+    else r.settled=true;
+  }
+  if(!settled.size)return;
+  for(const row of [...pane.children])if(settled.has(row.partKey))row.remove();
+  pane.hidden=!pane.childElementCount;
+  liveAssistant=[...streamedReplies.values()].some(r=>!r.settled);
+}
 // Stream and watch are independent. Whichever arrives second must remove
 // duplicate output without touching other streamed text or its selection.
 const toolPart=item=>item.id&&["command","patch"].includes(item.role);
@@ -765,19 +818,23 @@ function toolInHistory(events,id,text){
     (["done","failed","denied"].includes(e.status)||e.output===text));
 }
 function reconcileFlow(events){
-  if(!liveAssistant||!events?.length)return;
+  if(!flowHadReply||!events?.length)return;
   for(const row of $("flow").querySelectorAll("[data-tool]")){
     if(toolInHistory(events,row.dataset.tool,row.lastElementChild.textContent))row.remove();
   }
+  if(!$("flow").childElementCount)$("flow").hidden=true;
 }
-function renderFlow(parts){
+function renderFlow(parts,trackReplies=false){
+  if(trackReplies)parts=replyParts(parts);
+  else{streamedReplies.clear();++flowRevision;}
   const bottom=nearEnd(), pane=$("flow"), was=liveAssistant;
   liveAssistant=parts.some(p=>p.role==="assistant"&&p.text?.trim());
-  pane.hidden=!parts.length;
+  flowHadReply=liveAssistant||flowHadReply&&parts.length>0;
   if(was!==liveAssistant&&snapshot?.events.some(e=>e.streaming||e.kind==="tool"))draw(snapshot);
   // Keep the stream's complete append baseline, but don't reinsert a command
   // already shown in history on every new chunk of the assistant's reply.
-  const visible=liveAssistant?parts.filter(p=>!toolPart(p)||!toolInHistory(snapshot?.events,p.id,p.text)):parts;
+  const visible=flowHadReply?parts.filter(p=>!toolPart(p)||!toolInHistory(snapshot?.events,p.id,p.text)):parts;
+  pane.hidden=!visible.length;
   const prior=new Map(Array.from(pane.children,row=>[row.partKey,row]));
   updateRows(pane,visible.map(item=>{
     const label=({assistant:"正在回复",summary:"思考摘要",command:"命令输出",patch:"文件变更",plan:"执行计划"})[item.role];
@@ -870,24 +927,31 @@ function projectFiles(){
     (!current?!!catalog.workspace:catalog.machine||!current.project||current.project===catalog.project);
 }
 async function stream(session,active){
-  let since,parts=[];
+  let since,parts=[],revision=flowRevision;
   while(active()){
-    if(!has("stream")&&streamReady){liveOptions(null);streamReady=false;since=undefined;parts=[];renderFlow([]);}
+    if(revision!==flowRevision){revision=flowRevision;since=undefined;parts=[];}
+    if(!has("stream")&&streamReady){
+      streamReady=false;since=undefined;parts=[];
+      // Interrupt can remove stream before the last partial is recorded.
+      renderFlow([],current.state==="active"&&has("history")&&catalog?.write!==false);
+    }
     if(document.hidden||!has("stream")){await delay(900);continue;}
     try{
       const frame=await rpc("stream",{session,since});
       if(!active())return;
+      if(!has("stream")||revision!==flowRevision)continue;
       if(frame.parts){
         streamReady=true;
         liveOptions(frame);
-        parts=mergeParts(parts,frame.parts);renderFlow(parts);
+        parts=mergeParts(parts,frame.parts);renderFlow(parts,true);
       }
       since=frame.cursor;
       await delay(45);
-    }catch{
+    }catch(err){
       if(!active())return;
       since=undefined;parts=[];streamReady=false;
-      renderFlow([]);liveOptions(null);
+      const transient=connectionInterrupted(err)||err.message==="BAD_CURSOR";
+      renderFlow([],has("stream")&&transient);
       await delay(1600);
     }
   }
@@ -1491,7 +1555,10 @@ async function watch(session,active,initialText=""){
     const first=initialText,client=agentClient;initialText="";
     try{
       if(permission!==decisionRevision){permission=decisionRevision;since=undefined;}
-      const data=await rpc("watch",{session,since,settled:streamReady||undefined});
+      // A short turn may start and end between watches. The first read
+      // started after the empty frame can confirm there is no active turn.
+      const waiting=snapshot?.active_turn?[]:[...streamedReplies.values()].filter(r=>r.waiting);
+      const data=await rpc("watch",{session,since:waiting.length?undefined:since,settled:streamReady||undefined});
       if(!active())return;
       releaseDraft();
       // Re-read the authorized snapshot even when a grant was removed and
@@ -1499,6 +1566,7 @@ async function watch(session,active,initialText=""){
       if(permission!==decisionRevision)continue;
       if(data.snapshot){
         const changed=!!snapshot?.active_turn!==!!data.snapshot.active_turn;
+        settleReplies(data.snapshot,waiting);
         snapshot=data.snapshot;since=data.cursor;
         if(mobile&&catalog?.decide===false)delete snapshot.pending;
         draw(snapshot);
@@ -1515,6 +1583,7 @@ async function watch(session,active,initialText=""){
       if(!active())return;
       releaseDraft();
       if(client!==agentClient){since=undefined;continue;}
+      if(["DENIED","NO_HISTORY","STALE_BINDING"].includes(e.message)){streamReady=false;renderFlow([]);}
       if(mobile&&e.message==="DENIED"){
         await recheckGrant();
         if(!active())return;
@@ -2753,7 +2822,10 @@ function applyScope(data,full=false,request=++scopeRead){
   const lostSandbox=previous?.sandbox&&!data.sandbox;
   const lostWrite=previous?.write&&!data.write;
   // A later grant cannot revive an earlier first send, resume or upload.
-  if(lostWrite){++writeRevision;fileCheck=null;clearPicker();clearModelChoice();}
+  if(lostWrite){
+    ++writeRevision;fileCheck=null;clearPicker();clearModelChoice();
+    streamReady=false;renderFlow([]);
+  }
   // Losing access to project paths must not detach lazy thumbnails from
   // an otherwise readable conversation. select() resets them on replacement.
   if(lostFiles||staleRoots)messageFiles.closeProject();

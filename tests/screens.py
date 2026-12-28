@@ -251,6 +251,39 @@ async def check_composer(page):
         refresh=()=>{};
         rpc=async(op,args)=>{calls.push({op,...args});if(response instanceof Error)throw response;return response;};
         catalog={...catalog,write:true};
+        // Watch and stream can finish in either order. Exercise one response
+        // per loop in this browser task without yielding to unrelated live polls.
+        const originalReady=streamReady,savedCard=current;
+        const tick=async(loop,data)=>{
+          response=data;
+          let active=true;
+          loop(current.session,()=>active);
+          await Promise.resolve();
+          active=false;
+        };
+        try{
+          current={...current,actions:["history","stream","steer"]};
+          const older={kind:"text",role:"assistant",position:1,text:"same reply"};
+          const prior={active_turn:"turn",events:[older,{role:"user",position:2,text:"repeat"}]};
+          const final={...prior,events:[...prior.events,{...older,position:3}]};
+          const part={role:"assistant",id:"native",text:older.text};
+          const check=(live,extra=0)=>{
+            if($("messages").querySelectorAll(".msg").length!==(live?2:3)+extra||
+              $("flow").hidden===live||$("flow").querySelectorAll("pre").length!==Number(live))
+              throw Error("missing or duplicated assistant reply");
+          };
+          for(const streamFirst of [false,true]){
+            snapshot=prior;draw(snapshot);
+            await tick(stream,{parts:[part]});
+            await tick(watch,{snapshot:{...prior,events:[{...older,position:0},...prior.events]}});check(true,1);
+            await tick(watch,{snapshot:prior});check(true);
+            if(streamFirst){await tick(stream,{parts:[]});check(true);}
+            await tick(watch,{snapshot:final});check(false);
+            if(!streamFirst){await tick(stream,{parts:[part]});check(false);}
+            await tick(stream,{parts:[]});check(false);
+          }
+          await tick(stream,{parts:[part]});await tick(stream,Error("DENIED"));check(false);
+        }finally{streamReady=originalReady;renderFlow([]);current=savedCard;calls.length=0;response=undefined;}
         // A fast acknowledgement can put Stop exactly where the user tapped Append.
         snapshot={events:[],active_turn:"turn"};draw(snapshot);
         const write=text=>{$("text").value=text;$("text").dispatchEvent(new Event("input"));};
