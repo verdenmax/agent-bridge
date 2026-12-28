@@ -60,7 +60,7 @@ Windows 本地盘符路径可能带有扩展前缀。新建任务、文件预览
 | Codex 旧版命令和补丁审批 | 使用同一决策卡 | 检查 conversationId，使用旧版决定格式 |
 | Claude Code 的 can_use_tool | 普通工具及退出计划展示操作，AskUserQuestion 支持多选 | 由原控制请求返回，保留工具的其他输入 |
 | Codex 与 Claude 的 MCP 表单 | 校验文本、数字、布尔、枚举和枚举数组 | 由 [表单适配器](../../src/engine/forms.rs) 按原字段和类型组织答案 |
-| Antigravity ACP | 仅在提供单次授权时显示许可卡 | 选原生 allow_once 或 reject_once，缺少单次拒绝时取消 |
+| Antigravity ACP | 单次许可和非敏感表单提问 | 选原生 allow_once 或 reject_once，缺少单次拒绝时取消。表单按原字段返回 accept、decline 或 cancel |
 
 需要审批权的操作由 [决策通道](../../src/engine/decision.rs) 持有。共享终端要事先主动订阅，退出、撤权或原端已决时丢弃过期请求。只取得日志、审批状态或异步问题的场景不提供批准按钮。Claude Peer Inbox 与独立图形客户端不保证把原有交互交给 Bridge。未开放的外部登录、凭据、证明、动态工具和长期许可不自动代答。受管通道遇到不支持的交互会提示用户。MCP 表单只接受日常非敏感字段，用户不应填写密钥或个人凭据。
 

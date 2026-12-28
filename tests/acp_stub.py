@@ -33,6 +33,7 @@ for line in sys.stdin:
         if mode=="bad-initialize":
             print("private local diagnostic",flush=True)
             sys.exit(1)
+        assert "form" in p["clientCapabilities"]["elicitation"]
         # A redirected Windows process can write CRLF separators and a UTF-8 BOM.
         print(chr(13))
         print(chr(0xfeff),end="")
@@ -72,6 +73,11 @@ for line in sys.stdin:
         output(id=key,result={})
     elif method == "session/prompt":
         assert p["sessionId"] == sid
+        if p["prompt"][-1].get("text")=="steering":
+            assert text=="form" and prompt!=key
+            output(id=key,result=dict(stopReason="end_turn"))
+            event("agent_message_chunk",content=dict(text="steered"))
+            continue
         prompt = key
         if p["prompt"][-1]["type"]=="image":
             assert p["prompt"]==[{"type":"image","mimeType":"image/png","data":"iVBORw0KGgo="}]
@@ -91,6 +97,11 @@ for line in sys.stdin:
                 continue
         with Path("calls").open("a") as f:
             print(text,model,file=f)
+        if text in ("form","private-form","cancel-form"):
+            field="password" if text=="private-form" else "color"
+            output(id=911,method="elicitation/create",params=dict(sessionId=sid,mode="form",message="Choose",
+                requestedSchema=dict(type="object",properties={field:dict(type="string",enum=["red","blue"])},required=[field])))
+            continue
         if text == "failed-turn":
             output(id=prompt,error=dict(code=-32603,message="fixture failure"))
             continue
@@ -129,6 +140,14 @@ for line in sys.stdin:
         for part in ("used ", model):
             event("agent_message_chunk",content=dict(type="text",text=part))
         output(id=key,result=dict(stopReason="end_turn"))
+    elif key==911:
+        assert req["jsonrpc"]=="2.0"
+        if text=="form":
+            assert req["result"]==dict(action="accept",content=dict(color="blue"))
+        else:
+            assert req["result"]==dict(action="cancel")
+        event("agent_message_chunk",content=dict(text="form closed"))
+        output(id=prompt,result=dict(stopReason="end_turn"))
     elif key in (902,903) and text=="stop-ask":
         assert req["result"]==dict(outcome=dict(outcome="cancelled"))
         withdrawing.remove(key)
@@ -144,6 +163,8 @@ for line in sys.stdin:
         event("agent_message_chunk",content=dict(type="text",text="approval denied"))
         output(id=prompt,result=dict(stopReason="end_turn"))
     elif method=="session/cancel":
+        if text=="cancel-form":
+            continue
         if text=="stop-ask":
             withdrawing={902,903}
             output(id=903,method="session/request_permission",params=dict(sessionId=sid,

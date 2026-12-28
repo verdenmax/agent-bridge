@@ -59,7 +59,7 @@ Windows 允许新建任务的完整 catalog 增加 installations，复用 engine
 | `read-file` | path，可选 session、root 或 project | 同 files，JSON 名 read_file，返回受限的文本或图片预览 |
 | `watch` | session，可选 --since 和 --settled（排除另行订阅的临时文本） | 运行实例沿用 history 权限，log 需工作区授权。首次或有变化时返回 cursor 与 snapshot，未变化只返回 cursor |
 | `send` | session，text，id，可选 model、effort、reviewer、permission、attachments | 受支持的写设备。Codex 新轮或 Claude 协作消息，ACP 使用受管会话 |
-| `steer` | session，turn，text，id，可选 attachments | 受支持的写设备。只向 Codex 指定的活动轮追问 |
+| `steer` | session，turn，text，id，可选 attachments | 受支持的写设备。只向 Codex 或支持追加的 Antigravity 受管会话的指定活动轮追问 |
 | `redirect` | session，turn，text，id | Claude 高优先级改方向。需与 interrupt 相同的授权。turn 为观察到的忙碌区间，操作会投递新消息 |
 | `interrupt` | session，turn，id | 仅本机或同时有写入和中断权限的同目标设备。turn 必须是观察到的 active_turn，过期拒绝，按 id 去重 |
 | `status` | id | 查询同设备提交。远端授权必须仍然有效且目标一致 |

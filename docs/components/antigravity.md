@@ -29,6 +29,10 @@
 | 结束 | drive | 只使用匹配请求号的回复清空活动标记并记录 stop_reason。进程异常退出时保留已有视图，未完轮次标 unknown |
 | 关闭 | Host::handle | 仅本机可关闭非活动绑定。发送端全部释放后读循环结束，子进程随 Pipe 释放 |
 
+[官方 ACP](https://antigravity.google/docs/ide/extensions/acp/) 在 1.6.4 支持运行中追加。只有声明 `steer` 的受管绑定接受携带当前轮次的追加。普通 `send` 仍在忙时拒绝。第二次 `session/prompt` 的回执不得清空原轮次、审批和提问，也不重置排序时间。
+
+客户端仅声明表单提问。当前会话的 `elicitation/create` 与其他引擎共用字段校验、设备授权和一次性答复。敏感字段、URL 和不支持的结构不转发。撤销时表单返回 `action=cancel`，许可请求返回 `outcome=cancelled`。
+
 本机取消或经授权中断后，Bridge 只撤下该 ACP 连接的待处理审批，尚未写出的选择和迟到的审批都向引擎回复 cancelled。其他会话即使复用同一请求编号也不受影响。原轮次继续接收工具收尾更新，暂不允许再次中断或发送新消息。以原生 prompt 最终回执判断是否确实取消，正常完成仍保留 end_turn。
 
 随发言切换模型时，先等待 session/set_model 回执。对象或空回执可确认切换。引擎明确拒绝时保留原模型与连接。超时、断线或响应损坏会清空当前模型的观察值、终止该连接，并返回 AGY_MODEL_UNCONFIRMED。上述失败均不发送 session/prompt。

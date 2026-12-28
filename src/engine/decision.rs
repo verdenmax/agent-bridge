@@ -289,6 +289,8 @@ fn answer(frame: &Value, decision: &str, answers: &[String]) -> Result<Value> {
         let result = forms::result(frame, decline, answers)?;
         return Ok(if claude(frame) {
             json!({"type":"control_response","response":{"subtype":"success","request_id":id,"response":result}})
+        } else if frame["method"] == "elicitation/create" {
+            json!({"jsonrpc":"2.0","id":id,"result":result})
         } else {
             json!({"id":id,"result":result})
         });
@@ -419,14 +421,14 @@ impl Channel {
     // A concurrent local cancel must also withdraw answers not yet written.
     pub(super) async fn withdraw_acp(&self, replies: &mut mpsc::Receiver<Reply>) -> Vec<Value> {
         let mut list = self.hub.0.lock().await;
-        let mut ids: Vec<_> = list
+        let mut frames: Vec<_> = list
             .extract_if(.., |p| p.tx.same_channel(&self.tx))
-            .map(|mut p| p.frame["id"].take())
+            .map(|p| agy::cancelled(&p.frame))
             .collect();
-        while let Ok(mut reply) = replies.try_recv() {
-            ids.push(reply.body["id"].take());
+        while let Ok(reply) = replies.try_recv() {
+            frames.push(agy::cancelled(&reply.body));
         }
         self.hub.1.notify_waiters();
-        ids
+        frames
     }
 }

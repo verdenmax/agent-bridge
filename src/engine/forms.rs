@@ -1,5 +1,5 @@
 //! Guide: docs/components/tasks.md
-//! MCP form-mode elicitation shared by Codex and Claude. Only explicit,
+//! MCP and ACP form-mode elicitation shared by the managed engines. Only explicit,
 //! non-secret fields from the original request can be returned to its owner.
 use super::*;
 
@@ -14,6 +14,7 @@ fn source(v: &Value) -> (&Value, &Value, &Value) {
 }
 pub(super) fn is_form(v: &Value) -> bool {
     v["method"] == "mcpServer/elicitation/request"
+        || v["method"] == "elicitation/create"
         || (v["type"] == "control_request" && v["request"]["subtype"] == "elicitation")
 }
 fn sensitive(text: &str) -> bool {
@@ -111,8 +112,13 @@ pub(super) fn prompt(v: &Value) -> Option<Value> {
         qs.push(json!({"id":name,"question":label,"description":spec["description"].as_str(),
             "optional":!required.iter().any(|k|k==name),"options":options,"multiSelect":many,"array":many}));
     }
+    let title = if v["method"] == "elicitation/create" {
+        "Antigravity".to_owned()
+    } else {
+        server.as_str()?.to_owned()
+    };
     Some(
-        json!({"title":format!("{} · 请求填写信息",server.as_str()?),"reason":reason,
+        json!({"title":format!("{title} · 请求填写信息"),"reason":reason,
        "kind":if qs.is_empty(){"approval"}else{"question"},"questions":qs}),
     )
 }

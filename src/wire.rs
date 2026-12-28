@@ -294,7 +294,7 @@ pub enum Op {
         #[arg(long)]
         model: Option<String>,
     },
-    /// Append to a specific active Codex turn.
+    /// Append to a specific active Codex or supported ACP turn.
     Steer {
         #[arg(long = "attachment")]
         #[serde(default, skip_serializing_if = "Vec::is_empty")]

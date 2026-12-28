@@ -106,6 +106,7 @@ async def workspace(b,root,session,other,peer,remote):
     assert (await remote(*answer))["state"]=="submitted"
     assert (await b.call("resolve",other,q,"approve","--id","late"))["detail"]=="STALE_REQUEST"
     await b.until(other,lambda s:"allowed once" in str(s))
+    await acp_question(b,remote,other)
     print("PASS DEC01 DEC02 ACT01")
 
     records=root/".codex"/"archived_sessions"
@@ -468,6 +469,32 @@ async def workspace(b,root,session,other,peer,remote):
     assert not (await activity())["desktop_running"]
     print("PASS LIB05")
 
+
+async def acp_question(b,remote,key):
+    # An acknowledgement of the second prompt cannot complete the first.
+    await remote("send",key,"form","--id","form")
+    view=await b.until(key,lambda s:s.get("pending"))
+    turn=view["active_turn"]
+    question,=view["pending"]
+    assert question["kind"]=="question" and question["questions"][0]["id"]=="color"
+    assert "steer" in next(r for r in await remote("list") if r["session"]==key)["actions"]
+    assert (await remote("steer",key,"old","steering","--id","stale"))["detail"]=="STALE_TURN"
+    op=("steer",key,turn,"steering","--id","steer-form")
+    receipt=await remote(*op)
+    assert receipt["state"]=="submitted" and await remote(*op)==receipt
+    update=await b.until(key,lambda s:"steered" in str(s))
+    assert update["active_turn"]==turn and update["pending"]==view["pending"]
+    resolve=("resolve",key,question["request"],"answer","--answer")
+    assert (await remote(*resolve,"invalid","--id","invalid"))["detail"]=="BAD_DECISION"
+    assert (await remote(*resolve,"blue","--id","blue"))["state"]=="submitted"
+    await b.until(key,lambda s:not s["active_turn"] and "form closed" in str(s))
+    await remote("send",key,"private-form","--id","sensitive")
+    private=await b.until(key,lambda s:not s["active_turn"] and not s["offline"])
+    assert "password" not in str(private) and not private.get("pending")
+    await remote("send",key,"cancel-form","--id","cancel-form")
+    turn=await b.until(key,lambda s:s.get("pending"))
+    await b.call("interrupt",key,turn["active_turn"],"--id","form-stop")
+    await b.until(key,lambda s:not s["active_turn"] and not s["offline"] and not s.get("pending"))
 
 async def acp_branch(b, root, session):
     parent = next(r for r in await b.call("list") if r["session"] == session)

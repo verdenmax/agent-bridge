@@ -31,8 +31,15 @@ async fn put(w: &mut ChildStdin, v: Value) -> Result<()> {
     w.flush().await?;
     Ok(())
 }
-fn cancelled(id: &Value) -> Value {
-    json!({"id":id,"jsonrpc":"2.0","result":{"outcome":{"outcome":"cancelled"}}})
+// Can receive the pending request or its queued, unwritten response.
+pub(super) fn cancelled(frame: &Value) -> Value {
+    let result = if frame["method"] == "elicitation/create" || frame["result"]["action"].is_string()
+    {
+        json!({"action":"cancel"})
+    } else {
+        json!({"outcome":{"outcome":"cancelled"}})
+    };
+    json!({"id":frame["id"],"jsonrpc":"2.0","result":result})
 }
 impl Pipe {
     async fn read(&mut self) -> Result<Value> {
@@ -68,7 +75,7 @@ impl Pipe {
         };
         // No session/new, resume or prompt has been sent yet. Later errors
         // keep the normal uncertain-delivery rules.
-        let params = json!({"protocolVersion":1,"clientCapabilities":{},"clientInfo":{"name":"agent-bridge","version":"0.1"}});
+        let params = json!({"protocolVersion":1,"clientCapabilities":{"elicitation":{"form":{}}},"clientInfo":{"name":"agent-bridge","version":"0.1"}});
         let v = timeout(Duration::from_secs(8), p.rpc("initialize", params))
             .await
             .context("AGY_INIT_TIMEOUT")?
@@ -128,8 +135,11 @@ impl Pipe {
     }
     async fn reject(&mut self, v: &Value) -> Result<()> {
         if let Some(id) = v.get("id") {
-            let reply = if v["method"] == "session/request_permission" {
-                cancelled(id)
+            let reply = if matches!(
+                v["method"].as_str(),
+                Some("session/request_permission" | "elicitation/create")
+            ) {
+                cancelled(v)
             } else {
                 json!({"id":id,"jsonrpc":"2.0","error":{"code":-32601,"message":"Unsupported"}})
             };
@@ -243,6 +253,7 @@ pub struct Managed {
     pub key: String,
     native: String,
     supports_fork: bool,
+    steering: bool,
     images: bool,
     tx: mpsc::Sender<Job>,
     view: Arc<Mutex<View>>,
@@ -331,6 +342,7 @@ impl Managed {
             key,
             native,
             supports_fork,
+            steering: init["agentInfo"]["version"] == "1.6.4",
             images: init["agentCapabilities"]["promptCapabilities"]["image"] == true,
             tx,
             view,
@@ -364,6 +376,12 @@ impl Managed {
         } else if v.active.is_some() {
             if !v.cancelling {
                 ops.extend(["cancel", "interrupt"]);
+                if self.steering {
+                    ops.push("steer");
+                    if self.supports_upload() {
+                        ops.push("upload");
+                    }
+                }
             }
             "active"
         } else {
@@ -422,7 +440,11 @@ impl Managed {
                 ensure!(!v.models.is_empty(), "UNSUPPORTED");
                 Ok(json!({"models":v.models,"current":v.current,"scope":"session"}))
             }
-            Op::Send { .. } | Op::Cancel { .. } | Op::Interrupt { .. } => {
+            Op::Send { .. } | Op::Steer { .. } | Op::Cancel { .. } | Op::Interrupt { .. } => {
+                ensure!(
+                    !matches!(op, Op::Steer { .. }) || self.steering,
+                    "UNSUPPORTED"
+                );
                 ensure!(
                     op.attachments().is_empty() || self.supports_upload(),
                     "UNSUPPORTED"
@@ -446,6 +468,9 @@ async fn drive(
     mut replies: mpsc::Receiver<decision::Reply>,
 ) -> Result<()> {
     let mut prompt = None;
+    // A second session/prompt during a turn is a steering request. Its
+    // acknowledgement must never finish the original prompt or drop questions.
+    let mut steering = std::collections::HashSet::new();
     loop {
         tokio::select! {
             Some(reply)=replies.recv()=>{put(&mut p.input,reply.body).await?;let _=reply.ack.send(());}
@@ -485,6 +510,20 @@ async fn drive(
                         v.events.append(received(files::outgoing(&op)));
                         let _=reply.send(Ok(json!({"state":"submitted"})));
                     }
+                    Op::Steer{ref turn,..}=>{
+                        let state=view.lock().await;
+                        if state.cancelling || prompt.is_none() || state.active.as_ref()!=Some(turn){
+                            let _=reply.send(Err(anyhow::anyhow!("STALE_TURN")));continue
+                        }
+                        if steering.len()>=16 {
+                            let _=reply.send(Err(anyhow::anyhow!("BUSY")));continue
+                        }
+                        drop(state);
+                        let n=p.request("session/prompt",json!({"sessionId":id,"prompt":files::prompt(&op,false)})).await?;
+                        steering.insert(n);
+                        view.lock().await.events.append(received(files::outgoing(&op)));
+                        let _=reply.send(Ok(json!({"state":"submitted","detail":turn})));
+                    }
                     Op::Cancel{..} | Op::Interrupt{..} =>{
                         let expected=match &op {
                             Op::Interrupt{turn,..}=>Some(turn),
@@ -506,7 +545,7 @@ async fn drive(
                             None=>json!({"cancel_requested":true}),
                         }));
                         for request in pending {
-                            put(&mut p.input,cancelled(&request)).await?;
+                            put(&mut p.input,request).await?;
                         }
                     }
                     _=>{let _=reply.send(Err(anyhow::anyhow!("NOT_ACTIVE")));}
@@ -518,13 +557,18 @@ async fn drive(
                     if v["method"]=="session/update" && v["params"]["sessionId"]==id {
                         view.lock().await.update(&v["params"]["update"]);
                     }
-                    if prompt.is_some() && v["method"]=="session/request_permission" && v["params"]["sessionId"]==id
+                    if prompt.is_some() && matches!(v["method"].as_str(),Some("session/request_permission"|"elicitation/create")) && v["params"]["sessionId"]==id
                         && !view.lock().await.cancelling {
                         if requests.offer(&v).await{continue}
                         view.lock().await.events.append(decision::unavailable());
                     }
                     p.reject(&v).await?;
+                }else if v["id"].as_u64().is_some_and(|n| steering.remove(&n)){
+                    if !v["error"].is_null(){
+                        view.lock().await.events.append(received(text_event("system","Antigravity 未接受这条追加指令。")));
+                    }
                 }else if prompt.is_some() && v["id"].as_u64()==prompt{
+                    steering.clear();
                     requests.clear(None).await;prompt=None;
                     let mut state=view.lock().await;
                     state.active=None;
