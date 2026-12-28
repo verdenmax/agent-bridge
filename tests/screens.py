@@ -2336,10 +2336,29 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         origin,=(await b.call("library","--query","分析输入记录"))["items"]
         idle=await b.call("create","--resume",origin["session"],"--id","idle-copy")
         await pc.evaluate("refresh()")
-        await pc.locator(f'#roster [data-session="{idle["session"]}"]').click()
+        idle_row=pc.locator(f'#roster [data-session="{idle["session"]}"]')
+        # The filtered page predates a reply from another app. The activity
+        # poll must update the read target without clearing the search.
+        await pc.locator("#filter").fill("分析输入记录")
+        await expect(pc.locator("#recent .caption span")).to_have_text("1")
+        with active_file.open("a") as f:
+            f.write(event("response_item",type="message",role="assistant",content=[{"text":history_line(0)}]))
+            f.write(json.dumps(dict(type="event_msg",timestamp=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                                    payload=dict(type="task_complete",turn_id="first")))+"\n")
+        await b.call("create","--resume","log-missing","--id","index-reply")
+        await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop();sidebar.redraw();renderList()}")
+        idle_dot=idle_row.get_by_role("img",name="有未读回复")
+        await expect(idle_dot).to_be_visible()
+        await idle_row.click()
+        await expect(pc.locator("#messages")).to_contain_text(history_line(0))
+        assert await pc.evaluate("current.session")==origin["session"]
+        await expect(idle_dot).to_have_count(0)
+        await expect(pc.locator("#filter")).to_have_value("分析输入记录")
+        await pc.locator("#filter").fill("")
+        await idle_row.click()
         await pc.locator("#text").fill("等本轮结束后再发")
         await expect(pc.locator("#send")).to_be_enabled()
-        await pc.locator(f'#roster [data-session="{idle["session"]}"]').focus()
+        await idle_row.focus()
         # A delayed sidebar page can finish after the next activity check.
         old_page,release_page=asyncio.Event(),asyncio.Event()
         async def late_page(route):
@@ -2356,7 +2375,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await asyncio.wait_for(old_page.wait(),6)
             await visibility(pc,True)
             with active_file.open("a") as f:
-                for no in range(216):
+                for no in range(1,216):
                     f.write(event("response_item",type="message",role="assistant",content=[{"text":history_line(no)}]))
                 f.write(event("turn_context",model="gpt-5.5",effort="high"))
                 f.write(event("event_msg",type="task_started",turn_id="native"))

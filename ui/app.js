@@ -425,8 +425,11 @@ const taskReplies=(()=>{
       if(!snapshot.events.some(e=>e.role==="assistant"&&!e.streaming))return;
       const key=threadKey(current),entry=entries.get(key),ref=snapshot.reply_ref;
       // An old view can still be on screen when the list gets ahead of watch.
-      if(entry&&!entry.read&&entry.at>Math.max(opening,snapshot.reply_at||0)&&
-        !(ref&&ref===entry.ref))return;
+      if(entry&&!entry.read){
+        // Only fall back to the time of opening when the reader has no
+        // comparable evidence. A stale first frame is not a read receipt.
+        if(ref&&entry.ref?ref!==entry.ref:entry.at>(snapshot.reply_at||opening))return;
+      }
       // In a shared CLI the completed watch often precedes the library by
       // one poll. Remember that exact turn, never a guessed completion time.
       if(!entry&&!ref||entry?.read&&(!ref||entry.ref===ref))return;
@@ -2545,6 +2548,17 @@ function historyPanel(search,filtersState,initial=filtersState){
     const days=(Date.UTC(now.getFullYear(),now.getMonth(),now.getDate())-Date.UTC(then.getFullYear(),then.getMonth(),then.getDate()))/86400000;
     return days<=0?"今天":days===1?"昨天":days<7?"过去 7 天":days<30?"过去 30 天":then.getFullYear()+" 年 "+(then.getMonth()+1)+" 月";
   }
+  function rememberLogs(items){
+    // Recent activity can advance a reply while search or paging keeps
+    // older rows on screen. Redrawing those rows must not undo the update.
+    for(const row of items){
+      if(!row.thread_ref)continue;
+      const key=threadKey(row),prior=namesByThread.get(key);
+      if(prior&&(prior.updated>row.updated||
+        prior.updated===row.updated&&prior.reply_at>(row.reply_at||0)))continue;
+      namesByThread.set(key,row);
+    }
+  }
   function drawRows(){
     const nodes=[],live=bindings(roster);
     const paths=[...new Set([...projects,...roster.map(r=>r.project).filter(Boolean),...(project.value?[project.value]:[])])].sort();
@@ -2556,7 +2570,6 @@ function historyPanel(search,filtersState,initial=filtersState){
     }
     for(const row of rows){
       if(row.session===current?.session)current.pinned=!!row.pinned;
-      if(row.thread_ref)namesByThread.set(threadKey(row),row);
     }
     if(compact){header();}
     const promoted=new Set(atTop()?topTasks({observed,matches,pins}).map(threadKey):[]);
@@ -2605,6 +2618,7 @@ function historyPanel(search,filtersState,initial=filtersState){
       const selected=page.items.find(row=>row.session===current?.session);
       if(selected)recovered("pin:"+selected.pinned);
       rows=page.items;next=page.next;total=page.total;
+      rememberLogs(rows);
       if(filtersState&&(!mobile||!filter.query&&!filter.project&&filter.sort==="recent"))filtersState.depth=rows.length;
       activeRows=trackDesktop(page,read,!!filter.query||!!filter.project)??activeRows;
     }catch(err){
@@ -2630,6 +2644,7 @@ function historyPanel(search,filtersState,initial=filtersState){
   };
   sort.onchange=project.onchange=()=>reset(false);
   function activity(page,tasks){
+    rememberLogs(page.items);
     const latest=new Set(page.desktop_active);
     let redraw=!!activeRows.length;
     activeRows=tasks;
