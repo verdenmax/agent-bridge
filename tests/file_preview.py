@@ -217,6 +217,14 @@ async def preview_contract(pc,app,device,capture):
             await popup.get_by_text("摘要.html",exact=True).click()
             await expect(popup.locator(".problem")).to_contain_text(reason)
             await close.click()
+        # Retrying the same File cannot change its declared size.
+        await page.evaluate("""()=>{
+            const block=new Blob([new Uint8Array(1024*1024)]);
+            return addLocalFiles([new File([...Array(32).fill(block),"!"],"超限.zip")]);
+        }""")
+        await expect(popup).to_contain_text("超过 32 MiB")
+        await expect(popup.get_by_role("button",name="重试")).to_have_count(0)
+        await close.click()
         await show("bad.zip",b"PK\x03\x04invalid")
         await expect(popup.locator(".archiveHint")).to_contain_text("损坏")
         await close.click()

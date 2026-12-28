@@ -620,7 +620,7 @@ const messageFiles=(()=>{
       }
       status.textContent=e.message==="DENIED"?
         (f.path?"无法读取文件，可能已移动、删除或不在授权范围内。请返回目录刷新。":"无法读取附件，请检查会话权限。"):failure(e);
-      if(!["DENIED","FILE_TOO_LARGE","FILE_EXPIRED"].includes(e.message))
+      if(!overLimit(f.local?.size)&&!["DENIED","FILE_TOO_LARGE","FILE_EXPIRED"].includes(e.message))
         body.append(button("重试","border",()=>{if(live())open(f,intent);}));
     });
     function report(message){
