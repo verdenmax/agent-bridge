@@ -91,7 +91,8 @@ async def preview_contract(pc,app,device,capture):
         async def copy(label):
             target=popup.get_by_role("button",name=label,exact=True)
             await target.click()
-            await expect(popup.locator(".toast").last).to_have_text("已复制")
+            # Wait until copying finishes. Each caller checks the clipboard
+            # itself because polling may miss a short success toast.
             await expect(target).to_be_enabled()
         async def copied():
             return await page.evaluate("navigator.clipboard.readText()")
@@ -113,6 +114,7 @@ async def preview_contract(pc,app,device,capture):
         async def image(label):
             device.clip_image=None
             await copy(label)
+            await expect(popup.locator(".problem:not(:empty)")).to_have_count(0)
             if page is app:
                 assert device.clip_image and device.clip_image.startswith(b"\x89PNG\r\n\x1a\n")
             else:
