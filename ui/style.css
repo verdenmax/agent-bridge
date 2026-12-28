@@ -1354,7 +1354,7 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 #taskFolder svg,.drawerFiles svg,#computerFiles svg{width:21px;height:21px}
 @media(hover:hover){#sessionMeta.folderLink:hover{text-decoration:underline}}
 @media(hover:hover){#taskFolder:hover,#computerFiles:hover,.fileEntry:hover,.fileTrail button:hover,.drawerFiles:hover{background:var(--bg)}}
-#modal .drawerFiles{width:100%;gap:12px;min-height:48px;margin-bottom:6px;padding-inline:12px}
+#modal .drawerFiles{width:100%;gap:12px;min-height:48px;margin-bottom:6px;padding-inline:12px;color:var(--ink)}
 #modal.fileBrowser{width:min(690px,94vw);height:min(740px,90dvh)}
 #modal.fileBrowser #dialogBody{display:flex;flex:1;overflow:hidden}
 .mobile #modal.fileBrowser[open]{

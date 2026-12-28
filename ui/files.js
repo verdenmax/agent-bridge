@@ -162,7 +162,15 @@ const messageFiles=(()=>{
     if(/^(?:console\.log|(?:node|next|nuxt|vue|react|express)\.js)$/i.test(raw))return false;
     const path=raw.replace(lineSuffix,"");
     if(!/^(?:[a-z]:)?[^\n<>:*?{}|]+\.[a-z][\w-]{0,11}$/i.test(path))return false;
-    if(/[\\/]/.test(path))return !/^[a-z][\w.+-]*\s+/i.test(path);
+    if(/[\\/]/.test(path)){
+      const args=path.match(/^(\S+)\s+(\S+)/);
+      if(!args)return true;
+      // A script, interpreter or flag before another filename is a
+      // command. Keep ordinary spaces in paths such as ./初稿 A/文件.md.
+      const program=args[1].split(/[\\/]/).at(-1);
+      return !/^[a-z][\w.+-]*$/i.test(args[1])&&!/^--?\S/.test(args[2])&&
+        !/^(?:python[\d.]*|node|bash|sh|pwsh|.+\.(?:[cm]?[jt]s|py|sh|ps1|exe|bat|cmd))$/i.test(program);
+    }
     return !/\s/.test(path)&&(filePreview.codeNames.test(path)||
       /\.(?:md|mdown|markdown|mkd|html?|zip|txt|log|[ct]sv|xlsx?|ods|pdf|png|jpe?g|gif|webp)$/i.test(path));
   }

@@ -3708,6 +3708,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
               const text="- 生成结果\n  - 先看日志\n    ```sh\n    cat docs/log.txt\n    ```\n"+
                 "> ```md\n> [example](docs/a.md)\n> ```\n\n    ![](x.png)\n\n"+
                 "```md\r\n[示例](docs/example.md)\r\n```\r\n"+
+                "`./scripts/check.sh src/main.ts` `./bin/export --format csv reports/orders.csv` "+
                 "`cat docs/a.md` `data/*.csv` `订单.xlsx` [表格](订单.xlsx) `trace.log` [目录](data/)"+
                 " `Next.js` `console.log` `./node.js` `Node.js`";
               const row=messageRow({role:"assistant",text},thread);
