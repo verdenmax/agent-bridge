@@ -590,6 +590,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             if(b.title!=="GPT-5.4 Mini · Extra High"||b.firstChild!==before)throw Error("label changed");
           }
           if(pickers.displayName("gpt-5.4-mini","Custom")!=="Custom")throw Error("lost alias");
+          const rows=[{id:"gpt-5.5",is_default:true,default_effort:"medium"}];
+          pickers.label(b,rows,{value:""},null,{});
+          if(b.title!=="模型未确认")throw Error("catalog mistaken for session settings");
+          pickers.label(b,rows,{value:""},null,{model:"gpt-5.5"});
+          if(b.title!=="GPT-5.5")throw Error("catalog effort mistaken for an observation");
         }""")
         await pc.locator("#policy").click()
         await expect(pc.locator('#choicePanel [role="radio"]')).to_have_count(3)
@@ -1015,6 +1020,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#close").click()
         await pc.evaluate("""()=>{
           catalog.defaults={harness:"codex"};
+          // A catalog default can differ from the model configured for the project.
+          catalog.harnesses.codex.find(m=>m.id==="gpt-5.5").is_default=true;
           catalog.harnesses.codex.push({id:"single",efforts:["high"]});
           about.windows=true;
           catalog.installations={
@@ -1031,7 +1038,14 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#startTask")).to_be_enabled()
         await expect(pc.locator("#prompt")).to_have_value("保留草稿")
         await pc.locator("#harness").select_option("codex")
+        await expect(pc.locator("#taskPicker")).to_have_attribute("title","引擎默认")
         await pc.locator("#taskPicker").click()
+        await expect(pc.locator("#effortRange")).to_have_count(0)
+        await pc.locator('[data-model="gpt-5.5"]').click()
+        await expect(pc.locator("#taskPicker")).to_have_attribute("title","GPT-5.5")
+        await expect(pc.locator("#taskEffort")).to_have_value("")
+        await expect(pc.locator(".rangeHint")).to_contain_text("模型默认强度 · Medium")
+        await pc.locator(".pickerModel").click()
         await pc.locator('[data-model="single"]').click()
         await expect(pc.locator("#taskEffort")).to_have_value("")
         await pc.get_by_role("radio",name="High",exact=True).click()
@@ -2432,6 +2446,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
               !$("attach").hidden&&!$("attach").disabled&&$("attach").title==="浏览项目文件";
           }finally{applyScope(saved,true);}
         }""")
+        # Restoring authority must not restore an override from a revoked grant.
+        await expect(app.locator("#model")).to_have_value("")
+        await expect(app.locator("#effort")).to_have_value("")
+        await expect(app.locator("#modelPicker")).to_have_attribute("title","GPT-5.5 · High")
         await occupied(app,"phone")
         await app.locator("#commands").click()
         await app.locator("#choicePanel").get_by_text("置顶",exact=True).click()

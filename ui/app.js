@@ -629,7 +629,7 @@ function sessionSettings(){
   const entry=modelOptions.find(m=>m.id===model);
   const modelName=entry?.name||catalog?.harnesses?.[current?.engine]?.find(m=>m.id===model)?.name;
   const fallback=entry?.default_effort;
-  const strength=effort||(fallback?"默认 "+fallback:"");
+  const strength=effort||(fallback?"模型默认强度 "+pickers.strength(fallback):"");
   const modelText=[model,strength].filter(Boolean).join(" · ");
   const who=native.reviewer||configured.reviewer;
   const full=["danger-full-access","dangerFullAccess"].includes(native.sandbox)&&native.approval_policy==="never";
@@ -724,7 +724,7 @@ function syncPickers(ready,lock){
   policy.hidden=!$("hint").classList.contains("executionHint")&&!mode.dataset.detail&&!["reviewer","observe","detach","receiving"].some(has);
   policy.disabled=!ready||lock;
   const canSelect=has("send_with_model")&&!snapshot?.active_turn&&$("model").options.length>1;
-  trigger.hidden=!observed.model&&(!canSelect||!snapshot);
+  trigger.hidden=!observed.model&&!observed.effort&&(!canSelect||!snapshot);
   trigger.disabled=!ready||lock||!canSelect;
   // An override is for our next message. Another device can start a different turn first.
   const pending=!mode.hidden&&mode.value;
@@ -1157,6 +1157,9 @@ function observeSession(row,initialText=""){
   const active=()=>id===version&&revision===observationRevision;
   watch(row.session,active,initialText);
   if(row.engine==="codex"&&!document.hidden)stream(row.session,active);
+}
+function clearModelChoice(){
+  $("model").value="";efforts($("effort"),modelOptions,"");
 }
 function installModels(rows){
   if(modelOptions===rows||json(modelOptions)===json(rows))return;
@@ -1689,7 +1692,7 @@ async function submit(op,reply){
     if(!reply&&guard===version&&r.outgoing&&(newerDraft||r.outgoing.dispatched&&(r.accepted||r.check))){
       if(files.length)resetFiles();
       if(args.permission||args.reviewer)$("reviewer").value="";
-      if(args.model===$("model").value){$("model").value="";efforts($("effort"),modelOptions,"");}
+      if(args.model===$("model").value)clearModelChoice();
     }
     finishOutgoing(r,guard!==version);
     if(r.accepted&&currentFollowup(r))draw(snapshot);
@@ -1706,7 +1709,8 @@ async function submit(op,reply){
       const issue=resumeIssue(current,snapshot);
       if(issue)throw Error(issue);
     }else if(op==="send"&&!linked&&!has("send_peer")&&(snapshot.active_turn||!has("send")))throw Error("BUSY");
-    if(args.model&&!has("send_with_model"))throw Error("BAD_MODEL");
+    if(args.model&&(!has("send_with_model")||$("model").value!==args.model||$("effort").value!==(args.effort||"")))
+      throw Error("上次发送时模型选项已变更");
     const permission=args.permission||args.reviewer;
     if(permission&&(!has(args.permission?"permission":"reviewer")||$("reviewer").value!==permission))
       throw Error("上次发送时审批选项已变更");
@@ -2301,7 +2305,7 @@ function applyScope(data,full=false,request=++scopeRead){
   document.body.classList.toggle("noFileExport",!data.files||!!data.file_policy?.preview_only);
   const lostSandbox=previous?.sandbox&&!data.sandbox;
   const lostWrite=previous?.write&&!data.write;
-  if(lostWrite){fileCheck=null;clearPicker();}
+  if(lostWrite){fileCheck=null;clearPicker();clearModelChoice();}
   // Losing access to project paths must not detach lazy thumbnails from
   // an otherwise readable conversation. select() resets them on replacement.
   if(lostFiles||staleRoots)messageFiles.closeProject();
@@ -2427,10 +2431,9 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     const trigger=el("button",null,"taskPicker");trigger.type="button";trigger.id="taskPicker";
     m.hidden=e.hidden=true;
     const summary=()=>{
-      const name=options[h.value]?.find(x=>x.id===(m.value||defaults.model))?.name;
-      title.textContent=section.open?"引擎与模型":[names[h.value],m.value?pickers.displayName(m.value,name):"默认模型",pickers.strength(e.value)].filter(Boolean).join("  ·  ");
       trigger.disabled=m.disabled;
       pickers.label(trigger,options[h.value]||[],m,e);
+      title.textContent=section.open?"引擎与模型":names[h.value]+"  ·  "+trigger.title;
     };
     section.ontoggle=summary;
     const missing=el("div",null,"defaultWarning");
