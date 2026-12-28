@@ -485,6 +485,8 @@ async def acp_options(b,remote,root):
     assert result["state"]=="submitted",result
     result=await b.until(key,lambda s:not s["active_turn"])
     assert result["events"][-1]["text"]=="try b high plan"
+    plan,=[e for e in result["events"] if e["kind"]=="tool"]
+    assert plan["name"]=="执行计划" and plan["status"]=="done" and "Read" in plan["output"]
     assert result["engine_settings"]==dict(model="b",effort="high",permission_mode="plan")
     assert result["name"]=="Options task" and result["usage"]["used"]==77
     assert (await remote("models",key))["options"][1]["efforts"]==["low","high"]
@@ -514,10 +516,14 @@ async def acp_question(b,remote,key):
     assert receipt["state"]=="submitted" and await remote(*op)==receipt
     update=await b.until(key,lambda s:"steered" in str(s))
     assert update["active_turn"]==turn and update["pending"]==view["pending"]
+    part,=(await remote("stream",key))["parts"]
+    assert part["text"]=="steered" and part["turn"]==turn and update["events"][-1]["streaming"]
     resolve=("resolve",key,question["request"],"answer","--answer")
     assert (await remote(*resolve,"invalid","--id","invalid"))["detail"]=="BAD_DECISION"
     assert (await remote(*resolve,"blue","--id","blue"))["state"]=="submitted"
-    await b.until(key,lambda s:not s["active_turn"] and "form closed" in str(s))
+    done=await b.until(key,lambda s:not s["active_turn"] and "form closed" in str(s))
+    assert done["events"][-1]["message_ref"]==part["message_ref"]
+    assert not (await remote("stream",key))["parts"]
     await remote("send",key,"private-form","--id","sensitive")
     private=await b.until(key,lambda s:not s["active_turn"] and not s["offline"])
     assert "password" not in str(private) and not private.get("pending")
@@ -561,6 +567,8 @@ async def acp_tool_pages(b):
     assert first["status"]=="running" and first["output"]=="progress"
     await b.call("cancel",key)
     stopped=await b.until(key,lambda h:h["stop_reason"]=="cancelled")
+    # The only change in this page is the live final row settling in place.
+    assert hot["events"][-1].pop("streaming") and hot["events"][-1]["message_ref"]
     assert stopped["before"]==hot["before"] and stopped["events"]==hot["events"]
     refreshed=await b.call("transcript",key,"--before",cursor)
     assert [e["position"] for e in refreshed["events"]]==[e["position"] for e in previous["events"]]
@@ -584,6 +592,7 @@ async def acp_history(root):
         assert (await b.call("pin",key,"--pinned","true"))["pinned"]
         page=await b.call("transcript",key)
         assert "timestamp" not in page["events"][0]
+        assert page["can_upload"] and page["model_options"][0]["id"]=="a"
         assert [e.get("role",e["kind"]) for e in page["events"]]==["user","tool","assistant"],page
         assert page["events"][-1]["text"]=="replayed" and not await b.call("list")
         (root/"held").touch()
@@ -599,6 +608,8 @@ async def acp_history(root):
         assert live!=fork["session"] and (await b.call("history",live))["events"][-1]["text"]=="replayed"
         assert (await b.call("create","--resume",key,"--id","reuse"))["session"]==live
         await b.call("configure","antigravity","--model","a")
+        closed=await b.call("close",live)
+        assert closed["history"]["session"]==key and closed["history"]["pinned"]
     async with Bridge(env,root,root/"state") as b:
         task=await b.call("create","--id","cold")
         assert (await b.call("history",task["session"]))["current_model"]=="a"
@@ -614,6 +625,9 @@ async def main(root):
             p=await b.call("probe")
             assert p["protocol"]==1 and p["managed"] and p["resume"] and not p["attach_existing_tui"],p
             assert p["version"] in ("1.6.2","1.6.3","1.6.4") and p["fork"],p
+            if p["version"]=="1.6.4":
+                assert p["history"] and p["steer"]
+                assert (await b.call("library"))["total"]==0
             print("AGY",p)
             await b.call("new",error="AUTH_REQUIRED")
             await b.call("new","--resume","00000000-0000-4000-8000-000000000009",error="AUTH_REQUIRED")

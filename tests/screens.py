@@ -2167,6 +2167,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#text").fill("")
         key=(await b.call("list"))[0]["session"]
         await pc.evaluate("""()=>{
+          // This rendering exercise owns both fake channels. Reject late frames
+          // from the actual ACP peer until its real snapshot is restored below.
+          ++observationRevision;
           const events=Array.from({length:8},(_,i)=>({kind:"tool",id:"cmd"+i,name:"commandExecution",input:JSON.stringify({command:"git status "+i}),output:"result "+i,status:i===7?"running":i===5?"failed":"done"}));
           events.splice(5,0,...[5,6].map(position=>({role:"system",position,text:"已压缩上下文"})));
           events.unshift({role:"system",position:0,text:"本轮已中断"});
@@ -2266,7 +2269,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#messages .steps .compaction")).to_be_visible()
         await expect(pc.locator("#messages .note[open]")).to_have_count(0)
         await capture(pc,"tools-expanded")
-        await pc.evaluate("draw(snapshot)")
+        await pc.evaluate("()=>{draw(snapshot);observeSession(current)}")
         # Global pairing must ignore the selected live session and still require an owner decision.
         await pc.locator("#settings").click()
         await pc.locator("#pairComputer").click()

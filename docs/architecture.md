@@ -77,7 +77,7 @@ flowchart TD
 
 已有会话的本机查询和交互式加入由 main 直接进入 shared 模块，使用调用方账户和本机终端，禁止网络调用。它不经过 Host 的项目列表、授权或命令账本。活动对话可能属于其他工作目录，不能按原生 ID 发远端请求。
 
-另一条路径由本机显式启动 `agy acp --disable-telemetry`，使用 JSON-RPC 行协议。每个会话一个受管子进程，协议读循环与控制请求并发。帧缓冲需要跨 select 取消保留。握手成功与登录可用分别验证。session/new、session/resume、session/set_model、session/prompt、session/cancel 和 session/update 由此处理。支持模型以服务端返回的 availableModels 为准。仅通过明确的单次许可选项处理权限请求，无适用选项返回 cancelled。协议错误或进程退出时，历史仍可读，未完轮次标 unknown。
+另一条路径由本机显式启动 `agy acp --disable-telemetry`，使用 JSON-RPC 行协议。每个会话一个受管子进程，协议读循环与控制请求并发。帧缓冲需要跨 select 取消保留。握手成功与登录可用分别验证。1.6.4 在工作区目录合并 session/list 的摘要。打开时短暂回放，发送时才为原会话注册受管写入连接。模型和权限以会话返回的 configOptions 为准，旧版模型兼容 availableModels。追加、表单、流式文本与中断复用主机的轮次、决策和增量通道。仅通过明确的单次许可选项处理权限请求，无适用选项返回 cancelled。协议错误或进程退出时，历史仍可读，未完轮次标 unknown。
 
 ## 暂未交付的边界
 

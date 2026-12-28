@@ -23,6 +23,60 @@ struct Checkpoint {
     lengths: Vec<(Uuid, usize)>,
 }
 impl Frame {
+    fn delta(
+        &mut self,
+        kind: &'static str,
+        id: &str,
+        delta: &str,
+        refs: impl FnOnce() -> (Option<String>, Option<(String, String)>),
+    ) -> bool {
+        if id.len() > 256 || delta.is_empty() {
+            return false;
+        }
+        if !self
+            .items
+            .iter()
+            .any(|part| part.id == id && part.kind == kind)
+        {
+            if self.items.len() >= 12 {
+                self.items.remove(0);
+            }
+            let (tool_row, reply) = refs();
+            self.items.push(Part {
+                generation: Uuid::new_v4(),
+                id: id.to_owned(),
+                tool_row,
+                reply,
+                kind,
+                text: String::new(),
+                clipped: false,
+            });
+        }
+        let part = self
+            .items
+            .iter_mut()
+            .find(|part| part.id == id && part.kind == kind)
+            .unwrap();
+        for ch in delta
+            .chars()
+            .filter(|ch| !ch.is_control() || matches!(ch, '\n' | '\t'))
+        {
+            part.text.push(ch);
+        }
+        // Keep the tail of long output. The finalized tool record has an independent reader.
+        if part.text.len() > 65536 {
+            let mut n = part.text.len() - 49152;
+            while !part.text.is_char_boundary(n) {
+                n += 1
+            }
+            part.text.drain(..n);
+            part.clipped = true;
+            part.generation = Uuid::new_v4();
+        }
+        self.publish();
+        true
+    }
+
     fn publish(&mut self) {
         self.cursor = Uuid::new_v4().to_string();
         if self.recent.len() >= 64 {
@@ -52,6 +106,13 @@ impl Feed {
         self.0.send_replace(Frame {
             cursor: Uuid::new_v4().to_string(),
             ..Frame::default()
+        });
+    }
+    pub(super) fn assistant(&self, turn: &str, key: &str, text: &str) {
+        self.0.send_if_modified(|frame| {
+            frame.delta("assistant", key, text, || {
+                (None, Some((turn.to_owned(), key.to_owned())))
+            })
         });
     }
     pub fn observed(&self) -> Option<Value> {
@@ -91,17 +152,7 @@ impl Feed {
                     else {
                         return false;
                     };
-                    if id.len() > 256 || delta.is_empty() {
-                        return false;
-                    }
-                    if !f
-                        .items
-                        .iter()
-                        .any(|part| part.id == id && part.kind == kind)
-                    {
-                        if f.items.len() >= 12 {
-                            f.items.remove(0);
-                        }
+                    return f.delta(kind, id, delta, || {
                         // Keep the native ID for later deltas and item/completed.
                         let turn = managed_turn.or_else(|| p["turnId"].as_str());
                         let tool_row = match kind {
@@ -114,37 +165,8 @@ impl Feed {
                             }
                             _ => None,
                         };
-                        f.items.push(Part {
-                            generation: Uuid::new_v4(),
-                            id: id.to_owned(),
-                            tool_row,
-                            reply,
-                            kind,
-                            text: String::new(),
-                            clipped: false,
-                        });
-                    }
-                    let part = f
-                        .items
-                        .iter_mut()
-                        .find(|part| part.id == id && part.kind == kind)
-                        .unwrap();
-                    for ch in delta
-                        .chars()
-                        .filter(|ch| !ch.is_control() || matches!(ch, '\n' | '\t'))
-                    {
-                        part.text.push(ch);
-                    }
-                    // Keep the tail of long output. The finalized tool record has an independent reader.
-                    if part.text.len() > 65536 {
-                        let mut n = part.text.len() - 49152;
-                        while !part.text.is_char_boundary(n) {
-                            n += 1
-                        }
-                        part.text.drain(..n);
-                        part.clipped = true;
-                        part.generation = Uuid::new_v4();
-                    }
+                        (tool_row, reply)
+                    });
                 }
             }
             f.publish();

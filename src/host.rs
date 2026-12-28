@@ -759,11 +759,18 @@ impl Host {
                 feed.poll(since.as_deref(), a.workspace).await
             }
             Op::Stream { session, since } => {
-                let Some(Managed::Cli(task)) = self.managed.lock().await.get(session).cloned()
-                else {
-                    bail!("UNSUPPORTED")
+                let task = self
+                    .managed
+                    .lock()
+                    .await
+                    .get(session)
+                    .cloned()
+                    .context("UNSUPPORTED")?;
+                let feed = match task {
+                    Managed::Cli(task) => task.feed()?,
+                    Managed::Acp(task) => task.feed().await,
                 };
-                task.feed()?.poll(since.as_deref(), a.workspace).await
+                feed.poll(since.as_deref(), a.workspace).await
             }
             Op::Upload { .. } => match self.uploads.append(&a, &op).await {
                 // An expired grant may still have a partial transfer. A full
@@ -1245,7 +1252,6 @@ impl Host {
             let mut result = json!({"closed": true});
             // A missing or ambiguous log must not turn a successful close into a retry.
             if let Some(reference) = info.thread_ref
-                && matches!(info.engine, "codex" | "claude")
                 && let Some(history) = self
                     .library
                     .closed_history(
@@ -1253,6 +1259,7 @@ impl Host {
                         &cfg.project,
                         &reference,
                         &self.db.pins(a).await.unwrap_or_default(),
+                        info.engine,
                     )
                     .await
             {

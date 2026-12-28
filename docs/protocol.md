@@ -50,7 +50,7 @@ Windows 允许新建任务的完整 catalog 增加 installations，复用 engine
 | `history` | session | 最近至多 128 条可显示事件、revision、active_turn、partial。ACP 还返回 offline、stop_reason |
 | `models` | session | Codex 当前提供商的模型目录。ACP 仅当引擎返回模型列表时提供 |
 | `alerts` | 可选 --since | 写与审批权限，按授权汇总待处理项，仅返回会话、请求和类型，最长等待 12 秒 |
-| `stream` | session，可选 --since | 已授权写入的 Codex 会话，返回临时增量视图和引擎报告的审批方式。命令和补丁输出另需工作区权限 |
+| `stream` | session，可选 --since | 已授权写入的 Codex 和受管 Antigravity 会话，返回临时增量视图。Codex 还可报告审批方式。命令和补丁输出另需工作区权限 |
 | `upload` | session、name、data，可选 token、offset、finish | 写权限。按偏移追加 Base64 块，完成后取得[临时附件引用](components/files.md)。已发送的引用在空间紧张时会被回收，上传空间不足返回 UPLOAD_FULL |
 | `file-roots` | 无 | JSON 名 file_roots。电脑机主或明确获 custom、machine 文件权限的设备。返回 roots 数组，每个位置有 id、name、path、volume。仅使用 id 请求目录 |
 | `files` | session、root、project 最多选一个。可选 folder、after、sort、query | 默认兼容旧版项目列表。sort 取 name、modified、size 时附带 modified 毫秒和文件 size 字节。query 在本层按名称过滤。每页至多 500 项，保持其他参数不变，将 next 原样传给 after |
@@ -90,7 +90,7 @@ Windows 允许新建任务的完整 catalog 增加 installations，复用 engine
 
 Codex 的 transcript 和日志 watch 快照带 writer_busy，只表示检测到写入锁，不能据此确定持有者。受管任务正在接续原线程时，list 已为 active，确认前 history 没有 active_turn，也不提供发送、追加、停止或关闭操作。list 中相同 thread_ref 的现有可控终端仍可复用。独立写入遇到 WRITER_BUSY 时，保留草稿。重试只重读 list 和 transcript，释放后由用户再次发言。MISSING_HISTORY_BASE 表示继承的历史不可用。
 
-明确选择分支时调用 `{"op":"create","harness":"codex","project":"<原项目>","fork":"log-…","model":"","effort":"","id":"branch-1"}`。fork 也可传声明 fork 动作的 Codex 或 Claude Code 受管任务 ID 或终端绑定 ID，Antigravity 允许传支持 session/fork 的在线 ACP 绑定，不接受原生 ID。harness 和 project 须与原会话匹配。运行中可从已发布的历史分支，具体时点见[分支语义](components/tasks.md#占用与分支)。返回新绑定，需另行 send。用同一 ID 核对重复提交，结果未知先查 status。设备须具备相应工作区的写权限，单会话授权不能创建分支。
+明确选择分支时调用 `{"op":"create","harness":"codex","project":"<原项目>","fork":"log-…","model":"","effort":"","id":"branch-1"}`。fork 也可传声明 fork 动作的 Codex 或 Claude Code 受管任务 ID 或终端绑定 ID，Antigravity 允许传支持 session/fork 的在线 ACP 绑定或经过验证的 1.6.4 历史键，不接受原生 ID。harness 和 project 须与原会话匹配。运行中可从已发布的历史分支，具体时点见[分支语义](components/tasks.md#占用与分支)。返回新绑定，需另行 send。用同一 ID 核对重复提交，结果未知先查 status。设备须具备相应工作区的写权限，单会话授权不能创建分支。
 
 transcript 最新窗口及受管任务 history 的 engine_settings 可包含 model、effort、reviewer、approval_policy、sandbox、permission_mode。字段缺失或为 null 表示没有证据。stream 带有内容的帧在顶层提供 Codex 设置，优先于日志。模型目录可选 default_effort 表示该型号默认值。不得将展示值自动写回 send 或视为修改设备授权。
 
@@ -106,7 +106,7 @@ transcript 最新窗口及受管任务 history 的 engine_settings 可包含 mod
 
 只有原申请公钥可用 `pair_withdraw` 取消待确认的配对。取消先于确认时，返回 `withdrawn=true`，控制台 `pair_check` 也得到此标记并关闭票据，旧确认无效。确认已开始则返回 CLAIMED，已有同一设备的成功回执则返回 `approved=true`。两者均不改变授权。
 
-Codex 的 stream.parts 中，助手文字可携带 turn 和 message_ref。history 与 watch.snapshot 的对应事件携带相同的 message_ref。它只在同一会话内关联一轮中的一条助手消息，不能用于发送、审批、翻页或授权。旧客户端可忽略这两个可选字段。缺少标识时不要按正文在整份历史中去重。
+Codex 和受管 Antigravity 的 stream.parts 中，助手文字可携带 turn 和 message_ref。history 与 watch.snapshot 的对应事件携带相同的 message_ref。它只在同一会话内关联一轮中的一条助手消息，不能用于发送、审批、翻页或授权。旧客户端可忽略这两个可选字段。缺少标识时不要按正文在整份历史中去重。
 
 watch 校验 since 为 64 位十六进制串。运行实例对完整授权视图计算摘要，包括模型、工具和停止原因，轮询预算约三秒。log 使用 transcript.observation 比较文件状态。下次请求传返回的 cursor，别传嵌套 snapshot.revision。断线重新获取，无持久化事件回放。受管 ACP 另提供 current_model。
 

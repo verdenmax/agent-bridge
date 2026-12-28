@@ -147,6 +147,8 @@ for line in sys.stdin:
                 requestedSchema=dict(type="object",properties={field:dict(type="string",enum=["red","blue"])},required=[field])))
             continue
         if mode=="options":
+            event("plan",entries=[dict(content="Read",status="in_progress",priority="high")])
+            event("plan",entries=[dict(content="Read",status="completed",priority="high")])
             event("usage_update",used=77,size=1000)
             event("session_info_update",title="Options task")
             event("agent_message_chunk",content=dict(text=f"{text} {model} {strength} {access}"))

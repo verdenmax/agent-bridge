@@ -167,6 +167,14 @@ impl Pipe {
         Ok(())
     }
 }
+fn can_load(init: &Value) -> bool {
+    let caps = &init["agentCapabilities"];
+    init["agentInfo"]["version"] == "1.6.4"
+        && (caps["loadSession"] == true || caps["sessionCapabilities"]["load"].is_object())
+}
+fn history_supported(init: &Value) -> bool {
+    can_load(init) && init["agentCapabilities"]["sessionCapabilities"]["list"].is_object()
+}
 pub async fn probe(cfg: &Config) -> Result<Value> {
     let (_, v) = Pipe::start(cfg).await?;
     let caps = &v["agentCapabilities"]["sessionCapabilities"];
@@ -174,6 +182,7 @@ pub async fn probe(cfg: &Config) -> Result<Value> {
     Ok(
         json!({"protocol":v["protocolVersion"],"name":v["agentInfo"]["name"],
         "version":v["agentInfo"]["version"],"managed":managed,"attach_existing_tui":false,
+        "history":history_supported(&v),"steer":v["agentInfo"]["version"]=="1.6.4",
         "resume":managed && caps["resume"].is_object(),"fork":managed && caps["fork"].is_object()}),
     )
 }
@@ -182,6 +191,8 @@ struct View {
     events: Timeline,
     active: Option<String>,
     replaying: bool,
+    feed: live::Feed,
+    streaming: Option<String>,
     cancelling: bool,
     options: Options,
     title: Option<String>,
@@ -192,10 +203,34 @@ struct View {
     dead: bool,
 }
 impl View {
+    // ACP does not send message IDs. A run of adjacent assistant chunks
+    // forms one item. The completed row and the feed share its opaque ID.
+    fn settle(&mut self) {
+        if let Some(key) = self.streaming.take() {
+            if let Some(last) = self.events.tail.last_mut() {
+                last["message_ref"] = json!(key);
+            }
+            self.feed.reset();
+        }
+    }
+    fn append(&mut self, event: Value) {
+        self.settle();
+        self.events.append(event);
+    }
+
     fn page(&self, before: Option<u64>) -> Result<Value> {
         let mut out = self
             .events
             .view(self.active.clone(), self.partial, "", before)?;
+        if before.is_none()
+            && let Some(key) = &self.streaming
+            && let Some(row) = out["events"]
+                .as_array_mut()
+                .and_then(|rows| rows.last_mut())
+        {
+            row["streaming"] = json!(true);
+            row["message_ref"] = json!(key);
+        }
         out["stop_reason"] = json!(self.stop);
         out["offline"] = json!(self.dead);
         out["current_model"] = json!(self.options.current);
@@ -247,8 +282,21 @@ impl View {
                 } else {
                     "user"
                 };
-                if let Some(t) = v["content"]["text"].as_str() {
+                if let Some(t) = v["content"]["text"].as_str().filter(|s| !s.is_empty()) {
+                    let continuing = self.replaying || self.streaming.is_some();
+                    if role == "assistant"
+                        && !self.replaying
+                        && let Some(turn) = self.active.as_deref()
+                    {
+                        let key = self
+                            .streaming
+                            .get_or_insert_with(|| Uuid::new_v4().to_string());
+                        self.feed.assistant(turn, key, t);
+                    } else {
+                        self.settle();
+                    }
                     if let Some(last) = self.events.tail.last_mut()
+                        && continuing
                         && role == "assistant"
                         && last["role"] == role
                     {
@@ -285,6 +333,21 @@ impl View {
                     }
                 }
             }
+            "plan" if v["entries"].is_array() => {
+                let turn = self.active.as_deref().unwrap_or_default();
+                let key = binding("plan", "antigravity", turn);
+                let done = v["entries"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|e| e["status"] == "completed");
+                let row = tool(
+                    &json!(key),
+                    &json!("执行计划"),
+                    if done { "done" } else { "running" },
+                );
+                self.append(native(detail(row, "output", &v["entries"]), v))
+            }
             "tool_call" | "tool_call_update" => {
                 let status = match v["status"].as_str() {
                     Some("completed") => "done",
@@ -311,7 +374,7 @@ impl View {
                 let name = v.get("title").or(previous).unwrap_or(&v["kind"]);
                 let e = detail(tool(&json!(id), name, status), "input", &v["rawInput"]);
                 let out = v.get("rawOutput").unwrap_or(&v["content"]);
-                self.events.append(native(detail(e, "output", out), v))
+                self.append(native(detail(e, "output", out), v))
             }
             _ => (),
         }
@@ -369,12 +432,7 @@ impl Managed {
                 "session/resume"
             }
             Start::Load(_) => {
-                ensure!(
-                    init["agentInfo"]["version"] == "1.6.4"
-                        && (caps["load"].is_object()
-                            || init["agentCapabilities"]["loadSession"] == true),
-                    "UNSUPPORTED"
-                );
+                ensure!(can_load(&init), "UNSUPPORTED");
                 "session/load"
             }
             Start::Fork(parent) => {
@@ -453,6 +511,7 @@ impl Managed {
             let _ = drive(p, id, rx, shared.clone(), &requests, replies).await;
             requests.clear(None).await;
             let mut v = shared.lock().await;
+            v.settle();
             v.dead = true;
             if v.active.take().is_some() {
                 v.stop = Some("unknown".to_owned())
@@ -467,6 +526,9 @@ impl Managed {
             tx,
             view,
         })
+    }
+    pub async fn feed(&self) -> live::Feed {
+        self.view.lock().await.feed.clone()
     }
     pub async fn models(&self) -> Vec<Value> {
         let v = self.view.lock().await;
@@ -505,6 +567,9 @@ impl Managed {
             }
             "idle"
         };
+        if !v.dead {
+            ops.push("stream");
+        }
         if !v.dead && self.supports_fork {
             ops.push("fork");
         }
@@ -644,7 +709,7 @@ async fn drive(
                         drop(state);
                         let n=p.request("session/prompt",json!({"sessionId":id,"prompt":files::prompt(&op,false)})).await?;
                         steering.insert(n);
-                        view.lock().await.events.append(received(files::outgoing(&op)));
+                        view.lock().await.append(received(files::outgoing(&op)));
                         let _=reply.send(Ok(json!({"state":"submitted","detail":turn})));
                     }
                     Op::Cancel{..} | Op::Interrupt{..} =>{
@@ -683,17 +748,18 @@ async fn drive(
                     if prompt.is_some() && matches!(v["method"].as_str(),Some("session/request_permission"|"elicitation/create")) && v["params"]["sessionId"]==id
                         && !view.lock().await.cancelling {
                         if requests.offer(&v).await{continue}
-                        view.lock().await.events.append(decision::unavailable());
+                        view.lock().await.append(decision::unavailable());
                     }
                     p.reject(&v).await?;
                 }else if v["id"].as_u64().is_some_and(|n| steering.remove(&n)){
                     if !v["error"].is_null(){
-                        view.lock().await.events.append(received(text_event("system","Antigravity 未接受这条追加指令。")));
+                        view.lock().await.append(received(text_event("system","Antigravity 未接受这条追加指令。")));
                     }
                 }else if prompt.is_some() && v["id"].as_u64()==prompt{
                     steering.clear();
                     requests.clear(None).await;prompt=None;
                     let mut state=view.lock().await;
+                    state.settle();
                     state.active=None;
                     let completed=!state.cancelling && v["result"]["stopReason"]=="end_turn";
                     state.events.finish_reply(completed);

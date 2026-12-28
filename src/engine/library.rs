@@ -660,7 +660,16 @@ impl Library {
         project: &Path,
         reference: &str,
         pins: &HashSet<String>,
+        engine: &str,
     ) -> Option<Value> {
+        if engine == "antigravity" {
+            let rows = self.saved_rows(cfg, true).await.ok()?;
+            let entry = rows
+                .iter()
+                .find(|r| r.project == project && binding("ref", engine, &r.id) == reference)?;
+            let entry = Summary::acp(entry);
+            return Some(entry.describe(cfg, true, true, entry.pin().matches(pins)));
+        }
         let data = self.entries(cfg, true).await.ok()?;
         let mut matches = data.values().filter(|e| {
             !e.subagent

@@ -814,7 +814,7 @@ let liveAssistant=false,streamReady=false,flowHadReply=false,flowRevision=0;
 // history row. Keep the last rendered text until that handoff, or suppress
 // the item's late deltas if watch already published it.
 const streamedReplies=new Map();
-const recordedReply=(view,part)=>part.message_ref&&view?.events.find(e=>e.message_ref===part.message_ref);
+const recordedReply=(view,part)=>part.message_ref&&view?.events.find(e=>!e.streaming&&e.message_ref===part.message_ref);
 function replyParts(parts){
   const seen=new Set(),visible=[];
   for(const part of parts){
@@ -1206,7 +1206,9 @@ function controls(){
     const running=desktopBusy(current)||history&&snapshot.desktop_running;
     syncPlainText($("writerTitle"),running?"其他应用正在执行此对话":"其他应用仍占用此对话");
     const state=running?"":rechecked===version?"仍被占用，未检测到执行。":"未检测到执行，写入权尚未释放。";
-    syncPlainText($("writerMessage"),state+"请在 Codex App 或其他客户端关闭此对话后重试。");
+    const message=current.engine==="antigravity"?"请在原 Antigravity 客户端关闭此对话后重试。":
+      state+"请在 Codex App 或其他客户端关闭此对话后重试。";
+    syncPlainText($("writerMessage"),message);
     $("retryWriter").disabled=lock||checkingWriter===version;
     $("forkWriter").hidden=!canBranch(current);
     $("forkWriter").disabled=!ready||branchBlocked(current);
@@ -1658,7 +1660,7 @@ function observeSession(row,initialText=""){
   const id=version,revision=observationRevision;
   const active=()=>id===version&&revision===observationRevision;
   watch(row.session,active,initialText);
-  if(row.engine==="codex"&&!document.hidden)stream(row.session,active);
+  if((row.engine==="codex"||row.engine==="antigravity")&&!document.hidden)stream(row.session,active);
 }
 function clearModelChoice(){
   $("model").value="";efforts($("effort"),modelOptions,"");
@@ -3501,7 +3503,7 @@ function needsScope(list){
     catalog.write===false&&list.some(writeHint)||
     !!list[0].workspace!==catalog.workspace||!!list[0].files!==!!catalog.files||
     list[0].file_revision!==catalog.file_policy?.revision||
-    list.some(r=>r.actions.includes("stream")&&(r.actions.includes("reviewer")!==catalog.decide||
+    list.some(r=>r.engine==="codex"&&r.actions.includes("stream")&&(r.actions.includes("reviewer")!==catalog.decide||
       r.actions.includes("permission")!==!!catalog.sandbox));
 }
 // The drawer, settings and roster may ask for the same live grant together.
@@ -4016,7 +4018,7 @@ function writerBusy(row,page){
   if(row.state!=="history")return row.readonly_reason==="WRITER_BUSY";
   const live=connected(row);
   // A shared interactive writer is the preferred route, even though it owns a lock.
-  if(live&&(terminal(live)||live.state==="active"))return false;
+  if(live&&(terminal(live)||live.state==="active"||row.engine==="antigravity"&&live.managed))return false;
   return !!page.writer_busy||live?.readonly_reason==="WRITER_BUSY";
 }
 function markOccupied(r){
@@ -4263,14 +4265,14 @@ async function readHistory(){
 }
 function historyOptions(row,page){
   const caps=["transcript"];
-  if(!resumeIssue(row,page,true)&&["codex","claude"].includes(row.engine)&&
+  if(!resumeIssue(row,page,true)&&(["codex","claude"].includes(row.engine)||row.engine==="antigravity"&&page.can_upload)&&
     (row.engine==="codex"||!connected(row)||connected(row).actions.includes("upload")))caps.push("upload");
   if(!resumeIssue(row,page,true)&&row.engine==="codex"){
     if(!mobile||catalog?.decide)caps.push("reviewer");
     if(!mobile||catalog?.sandbox)caps.push("permission");
   }
   current.actions=caps;
-  const opts=catalog?.harnesses?.[row.engine]||[];
+  const opts=page.model_options??catalog?.harnesses?.[row.engine]??[];
   const matching=connected(row);
   if(!resumeIssue(row,page,true)&&(!matching||matching.actions.includes("send_with_model"))){
     if(opts.length)current.actions.push("send_with_model");

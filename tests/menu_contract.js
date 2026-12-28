@@ -116,6 +116,10 @@
           actions:["send"],state:"idle",managed:false,pinned:false};
         const idle={...old,state:"idle",session:"task-before",managed:true};
         if(engine==="antigravity")live.managed=true;
+        if(engine==="antigravity"){
+          roster=[];
+          if(!writerBusy(old,{writer_busy:true}))throw Error("external ACP writer was ignored");
+        }
         roster=live.managed?[live]:[idle,live];
         const search=document.createElement("input"),panel=historyPanel(search);
         panel.activity({projects:[old.project],items:[old],total:1,desktop_active:[old.session]},[old]);
