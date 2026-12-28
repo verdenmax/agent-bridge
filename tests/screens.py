@@ -2855,6 +2855,21 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator("#text")).to_have_value("草稿中的项目文件")
         await expect(app.locator("#attachments .chip")).to_have_count(0)
         await app.locator("#text").fill("")
+        # Removing a copy can shift another button under the same fingertip.
+        await app.locator("#attach").click()
+        async with app.expect_file_chooser() as duplicate:
+            await app.get_by_text("添加图片或文件",exact=True).click()
+        await (await duplicate.value).set_files([
+            {"name":"a.txt","mimeType":"text/plain","buffer":data} for data in (b"a",b"b")])
+        await expect(drafts.locator(".fileFolder")).to_have_text(["本机 1","本机 2"])
+        await expect(drafts.get_by_label("移除 a.txt（本机 2）")).to_be_visible()
+        await drafts.evaluate("""tray=>{
+          for(let i=0;i<2;i++)tray.querySelector("button.quiet").dispatchEvent(
+            new MouseEvent("click",{bubbles:true,detail:1,clientX:140,clientY:320}));
+        }""")
+        await expect(drafts.locator(".chip")).to_have_count(1)
+        await drafts.get_by_label("移除 a.txt",exact=True).press("Enter")
+        await expect(drafts.locator(".chip")).to_have_count(0)
         # Send through the phone bridge, then reopen from the owner's independently
         # projected timeline. Preview and export are the same actions for both sources.
         buf=io.BytesIO()

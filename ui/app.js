@@ -369,12 +369,15 @@ document.addEventListener("click",event=>{
   // Starting another dictation is intentional. Only guard Mic when a turn
   // action vanishes and leaves the microphone under the finger.
   const repeatCommand=composer==="mic"?["send","stop"].includes(last?.composer):composer&&last?.composer;
-  if(last&&!reopen&&(last.guided||last.layer!==layer||layer&&last.page!==sheetPage&&!navigate||repeatCommand)&&
+  // Removing one attachment can put another under the same finger.
+  const removing=control?.matches("#attachments .chip button.quiet");
+  if(last&&!reopen&&(last.guided||last.layer!==layer||layer&&last.page!==sheetPage&&!navigate||
+     repeatCommand||removing&&last.removing)&&
      (last.held||repeatTap(last,event))){
     event.preventDefault();event.stopImmediatePropagation();return;
   }
   lastSurfaceTap={layer,page:sheetPage,guided,adding:control?.classList.contains("addComputer"),
-    composer,back,
+    composer,back,removing,
     x:event.clientX,y:event.clientY,time:event.timeStamp};
 },true);
 let modalBack,editorAllowed,draftDialog=false,dialogSession=null,drawerVisit;
@@ -1725,7 +1728,9 @@ function renderFiles(){
   tray.replaceChildren();
   $("attach").dataset.count=selected.length;
   for(const file of selected){
-    const chip=messageFiles.card({local:file,name:file.name,size:file.size,mime:file.type},true);
+    const namesakes=selected.filter(other=>!fromProject.has(other)&&other.name===file.name);
+    const localNumber=namesakes.length>1?namesakes.indexOf(file)+1:0;
+    const chip=messageFiles.card({local:file,name:file.name,size:file.size,mime:file.type,localNumber},true);
     const remove=el("button",null,"quiet");
     remove.onclick=event=>{
       if(busy.has(current.session))return;

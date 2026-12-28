@@ -322,10 +322,10 @@ const messageFiles=(()=>{
   }
   // An empty relative folder is a project copy at the root. An absent
   // folder belongs to a local file, even if the name and size are identical.
-  function copyLabel(file){
+  function copyLabel({local:file,localNumber}){
     const path=fromProject.get(file);
-    if(path===undefined)return;
-    const folder=path||"项目根目录";
+    if(path===undefined&&!localNumber)return;
+    const folder=localNumber?"本机 "+localNumber:path||"项目根目录";
     return {folder,title:path?path+file.name:file.name+"（"+folder+"）"};
   }
   function card(f,draft=false){
@@ -333,7 +333,7 @@ const messageFiles=(()=>{
     mark.append(icon("document"));thumbnail(mark,f);
     const b=button("","fileOpen",()=>{if(!$("choicePanel").open)open(f);}),label=el("span",null,"fileLabel");
     // The adjacent save button can bypass preview. Identify its source on touch screens too.
-    const copy=copyLabel(f.local);
+    const copy=copyLabel(f);
     const folder=copy?.folder||f.path?.slice(0,-f.name.length);
     const target=copy?.title||(folder||"")+f.name;
     const metadata=info(f);
@@ -672,7 +672,7 @@ const messageFiles=(()=>{
       archiveBack=()=>{parent.restore();return true;};
     }
     const guard=generation,id=version,viewer=$("fileViewer"),body=$("fileBody");
-    const originLabel=f.rootLabel||(f.path?distinctFileRoot(f.project):copyLabel(f.local)?.folder);
+    const originLabel=f.rootLabel||(f.path?distinctFileRoot(f.project):copyLabel(f)?.folder);
     const origin=originLabel&&"来自 "+originLabel;
     const live=()=>guard===generation&&id===version&&viewer.open;
     const status=el("p","正在读取…","fileInfo"),actions=el("div",null,"fileActions");
