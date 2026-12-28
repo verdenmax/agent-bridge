@@ -67,14 +67,16 @@ const computers=(()=>{
   // A live roster can precede the first full catalog. Its session IDs,
   // native thread IDs, project names and workspace mode must still match.
   const firstList=list=>json(list.map(row=>[row.session,row.thread_ref,row.project,!!row.workspace]).sort());
-  const sealed=()=>!!scratch.get(target?.to.id)?.scope;
-  function leave(scope){
+  const sealed=()=>scratch.has(target?.to.id);
+  function leave(){
     // Reopening an offline computer and then switching away must not
     // replace its still-sealed drafts with the empty loading screen.
     if(sealed())return;
     if(target&&target.to.id===book.active&&!$("shell").hidden){
       const text=new Map(drafts);
       if(current)text.set(current.session,firstDraft||$("text").value);
+      if(!attempts.size&&!unconfirmed.size&&![...text.values()].some(Boolean))return;
+      const scope=catalog?{grant:boundary(roster)}:{roster:firstList(roster)};
       // Keep the receipt ID and caption. Release device files and project
       // data cached under the previous grant.
       const frozen=new Map();
@@ -92,9 +94,9 @@ const computers=(()=>{
   }
   function suspended(interrupted){
     if(!interrupted)scratch.delete(target?.to.id);
-    else if(!sealed()&&(catalog||current&&snapshot&&roster.length)){
+    else if(!sealed()&&(catalog||roster.length)){
       interruptDelivery();
-      leave(catalog?{grant:boundary(roster)}:{roster:firstList(roster)});
+      leave();
     }
   }
   function verified(list){
@@ -129,11 +131,6 @@ const computers=(()=>{
     if(!entry)return;
     // A → B → A still creates a fresh binding. Queued replies cannot cross the switch.
     bindDevice({...entry.target});
-    const previous=scratch.get(book.active);
-    if(previous&&!previous.scope){
-      restore(previous);
-      scratch.delete(book.active);
-    }
     enter();
   }
   async function boot(){

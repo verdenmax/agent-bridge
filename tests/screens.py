@@ -1961,6 +1961,17 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator("#attachments .chip")).to_have_count(2)
         # The old receipt must not tell the user to replace the new local files.
         await expect(app.locator("#receipt")).to_contain_text(re.compile("上次发送.*项目文件权限.*消息未发送"))
+        # Re-granting write access during local file preparation must not
+        # restart a Send authorized by an earlier grant.
+        await app.evaluate("""async()=>{
+          const saved=catalog,delivery=submit("send");
+          try{applyScope({...saved,write:false});}
+          finally{applyScope(saved,true);}
+          await delivery;
+        }""")
+        assert len(phone_sends)==before_upload
+        await expect(app.locator("#receipt")).to_contain_text("写入权限已变更")
+        await expect(app.locator("#attachments .chip")).to_have_count(2)
         # A rejected pick must leave the existing upload queue intact.
         await app.locator("#attach").click()
         async with app.expect_file_chooser() as choice:

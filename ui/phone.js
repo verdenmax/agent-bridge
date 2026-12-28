@@ -790,7 +790,13 @@ const phone=(()=>{
       if(enabled===undefined)return read();
       changing=true;
       try{
-        if(!enabled)await rpc("alerts");
+        if(!enabled){
+          try{await rpc("alerts");}
+          catch(e){
+            if(active()&&e.message==="DENIED")await recheckGrant();
+            throw e;
+          }
+        }
         if(!active())return;
         const promise=native({action:"notifications",enabled:!enabled,peer:old.to.id});
         noticeWrite={target:old,promise};

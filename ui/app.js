@@ -1246,7 +1246,7 @@ function reconcileReviewer(row){
   if(paused&&!row.actions.some(a=>["stream","reviewer","send"].includes(a)))return;
   menu.value="";
 }
-async function refresh(){
+async function refresh(verifyGrant=false){
   if(document.hidden||refreshing?.client===agentClient||(mobile&&!target))return;
   const today=refreshCalendar();
   const c=cycle,id=version,client=agentClient,request={client};
@@ -1255,13 +1255,14 @@ async function refresh(){
   try{
     const list=await rpc("list");
     if(stale())return;
-    if(mobile&&needsScope(list)){
+    if(mobile&&(verifyGrant||needsScope(list))){
       await readScope();
       if(stale())return;
     }
     if(mobile&&catalog?.decide===false)for(const row of list)delete row.pending_count;
     if(mobile)computers.verified(list);
     online=true;recovered("list");roster=list;subagents();
+    if(mobile&&$("modal").open&&$("pendingRoster"))workspaceMenu();
     taskReplies.observe(list);
     const next=list.find(r=>r.session===current?.session);
     if(next?.can_pin)recovered("pin:"+next.pinned);
@@ -1659,7 +1660,7 @@ async function submit(op,reply){
   if(!reply&&op!=="interrupt"&&localCommand(text))return;
   if(source.state==="history"&&resumeIssue(source,snapshot))return;
   const files=!reply&&op!=="interrupt"?selected.slice():[];
-  const guard=version;
+  const guard=version,writeAtStart=writeRevision;
   const r={id:nonce(),op,generation:cycle,message:"正在提交…",session,thread:threadKey(source),
     label:op==="interrupt"?"停止请求":text||"附件消息"};
   const args={id:r.id,session};
@@ -1703,6 +1704,7 @@ async function submit(op,reply){
   // file or permission must not silently return after the grant is restored.
   function checkDraft(){
     if(version!==guard)throw Error("会话已切换");
+    if(writeAtStart!==writeRevision||mobile&&catalog?.write===false)throw Error("上次发送时写入权限已变更");
     if(!sessionReady())throw Error(online?"会话正在同步":"OFFLINE");
     if(op!=="send"&&(snapshot.active_turn!==turn||!has(op)))throw Error("STALE_TURN");
     if(source.state==="history"&&!linked){
@@ -2223,15 +2225,18 @@ async function boot(){
 // Never restart a command or auto-send a first draft on this path.
 function restartObservations(){
   ++observationRevision;refreshing=false;observing=null;scopeRequest=null;
+  // Neither a late denial nor a late success from an earlier foreground
+  // or route can prove the current grant. Keep outstanding commands intact.
+  if(mobile)appliedScope=++scopeRead;
   if(document.hidden||$("shell").hidden)return;
   nextActivity=0;
-  refresh();
+  refresh(true);
   if(current&&current.state!=="history")observeSession(current);
 }
 
 // Workspace actions are discovered on the host. Never infer grants from a saved device.
 let catalogRequest,catalogAt=0,defaultsRevision=0,defaultsWrite;
-let scopeRead=0,appliedScope=0,decisionRevision=0;
+let scopeRead=0,appliedScope=0,decisionRevision=0,writeRevision=0;
 async function saveDefaults(spec){
   if(defaultsWrite?.generation===cycle)throw Error("BUSY");
   const generation=cycle,promise=rpc("configure",spec);
@@ -2288,12 +2293,15 @@ function applyScope(data,full=false,request=++scopeRead){
   const previous=mobile&&catalog;
   // A slow engine catalog can race the lightweight grant check in either
   // direction. Keep its models only if the newer read permits the same scope.
+  if(!catalog&&request<appliedScope)throw Error("CANCELLED");
   if(catalog&&request<appliedScope){
     if(!full||grantKey(catalog)!==grantKey(data))return catalog;
     if(catalog.defaults)data.defaults=catalog.defaults;
   }
   appliedScope=Math.max(appliedScope,request);
   if(previous&&!!previous.decide!==!!data.decide)++decisionRevision;
+  // A later re-grant cannot authorize a previously initiated upload.
+  if(mobile&&data.write===false&&previous?.write!==false)++writeRevision;
   const replaced=previous&&(previous.workspace!==data.workspace||!!previous.machine!==!!data.machine||
     (data.workspace&&previous.project!==data.project));
   const lostFiles=previous?.files&&fileScopeKey(previous)!==fileScopeKey(data);
@@ -2331,7 +2339,13 @@ function applyScope(data,full=false,request=++scopeRead){
     if(lostWrite||lostSandbox||lostDecide)$("reviewer").value="";
     // Remove privileged requests without discarding an ordinary message
     // answer that is still writable under the new grant.
-    if(lostDecide&&snapshot)delete snapshot.pending;
+    if(lostDecide){
+      if(snapshot)delete snapshot.pending;
+      for(const row of roster)delete row.pending_count;
+      if(current)delete current.pending_count;
+      $("switcher").classList.remove("waiting");document.title="Agent Bridge";
+      lastList="";renderList();drawer?.panel?.redraw();
+    }
   }
   $("create").hidden=!(data.workspace&&data.write);
   drawer?.syncAccess?.();
@@ -2590,6 +2604,7 @@ function needsScope(list){
     menu.value&&list.some(r=>r.session===current?.session&&!r.actions.includes(menu.dataset.intent||"reviewer"))||
     $("model").value&&list.some(r=>r.session===current?.session&&!r.actions.includes("send_with_model"))||
     catalog.decide===false&&list.some(r=>r.pending_count)||
+    list.some(r=>typeof r.can_pin==="boolean"&&r.can_pin!==catalog.write)||
     catalog.write===false&&list.some(r=>r.actions.some(a=>!readAction(a)))||
     !!list[0].workspace!==catalog.workspace||!!list[0].files!==!!catalog.files||
     list[0].file_revision!==catalog.file_policy?.revision||
@@ -2654,6 +2669,12 @@ async function workspaceMenu(focusSearch=false,range=null,visit=null){
   drawerVisit=visit?.cycle===cycle?visit:{cycle,top:0};
   $("modal").classList.add("navDrawer");quota.sync();
   openingSearch=range?{top,range}:null;
+  // Keep device settings available, but don't let a new task or history
+  // draft enter a workspace whose previous receipts are still locked.
+  if(mobile&&computers.sealed()){
+    top.id="pendingRoster";top.textContent="正在核实权限和会话列表…";
+    return;
+  }
   try{
     const data=await readScope();
     if(!top.isConnected||!$("modal").open)return;
@@ -3050,6 +3071,7 @@ function resumeIssue(row,page,ignoreActivity=false){
 }
 let reading=0;
 async function openTask(row){
+  cancelNotice();
   if($("modal").open)dismiss();
   row=taskReplies.source(row);
   const live=row.state==="history"?connected(row):row;
