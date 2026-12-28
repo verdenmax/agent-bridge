@@ -128,14 +128,15 @@ const pickers=(()=>{
     }
     if(!trigger.hasAttribute("aria-haspopup"))trigger.setAttribute("aria-haspopup","dialog");
   }
-  function models(trigger,rows,model,effort,observed,change,allowed){
+  function models(trigger,rows,model,effort,observed,change,allowed,reselect=false){
     begin(trigger,allowed);
     const current=()=>selection(rows,model,effort,observed);
     function choose(id,level=""){
       if(!check())return;
-      if(model.value!==id||effort.value!==level){
+      if(reselect||model.value!==id||effort.value!==level){
         model.value=id;
         efforts(effort,rows,id,level);
+        reselect=false;
       }
       // Reselecting the same model can resolve an unavailable saved effort.
       change();
@@ -204,7 +205,7 @@ const pickers=(()=>{
       draw("模型与推理强度",[heading,track,note]);
     }
     function menuOnly(){menu();back=null;}
-    overview();
+    if(reselect)menuOnly();else overview();
   }
   function permissions(trigger,mode,flags,confirm,subscribe,change,allowed){
     begin(trigger,allowed);

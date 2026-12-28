@@ -756,13 +756,14 @@ async function stream(session,active){
   }
 }
 $("modelPicker").onclick=()=>{
-  const id=version,rows=modelOptions,seen=sessionSettings();
-  pickers.models($("modelPicker"),rows,$("model"),$("effort"),seen,controls,()=>{
+  const id=version,rows=modelOptions,seen=sessionSettings(),allowed=has("send_with_model");
+  // If the capability disappeared, offer only the action that clears the override.
+  pickers.models($("modelPicker"),allowed?rows:[],$("model"),$("effort"),seen,controls,()=>{
     // A different client can change the default without changing the catalog.
     const latest=sessionSettings();
-    return version===id&&rows===modelOptions&&has("send_with_model")&&!$("modelPicker").hidden&&
+    return version===id&&rows===modelOptions&&allowed===has("send_with_model")&&!$("modelPicker").hidden&&
       !$("modelPicker").disabled&&seen.model===latest.model&&seen.effort===latest.effort;
-  });
+  },modelNeedsReview());
 };
 $("policy").onclick=()=>{
   const id=version,mode=$("reviewer");
@@ -778,7 +779,7 @@ function syncPickers(ready,lock){
   const observed=sessionSettings();
   policy.hidden=!$("hint").classList.contains("executionHint")&&!mode.dataset.detail&&!["reviewer","observe","detach","receiving"].some(has);
   policy.disabled=!ready||lock;
-  const canSelect=has("send_with_model")&&!snapshot?.active_turn&&$("model").options.length>1;
+  const canSelect=!snapshot?.active_turn&&(!!$("model").value||has("send_with_model")&&modelOptions.length>0);
   trigger.hidden=!observed.model&&!observed.effort&&(!canSelect||!snapshot);
   trigger.disabled=!ready||lock||!canSelect;
   // An override is for our next message. Another device can start a different turn first.
@@ -894,10 +895,12 @@ function controls(){
   if(ready&&!active&&sendable&&(snapshot.last_turn?.status==="failed"||snapshot.stop_reason==="error")){
     message="上一轮未完成，可以继续发送。";
   }
+  const reviewModel=!active&&modelNeedsReview()&&!commandLine($("text").value);
+  if(ready&&sendable&&reviewModel)message="所选模型或推理强度暂不可用，请重新选择或使用默认设置。";
   // Replacing an unchanged alert on each keystroke also clears a text selection.
   syncPlainText($("draftError"),message);
   $("draftError").toggleAttribute("hidden",!snapshot||!message);
-  $("send").disabled=!ready||lock||!!fileCheck||!sendable||(!selected.length&&!$("text").value.trim());
+  $("send").disabled=!ready||lock||!!fileCheck||!sendable||reviewModel||(!selected.length&&!$("text").value.trim());
   $("redirect").hidden=!(active&&has("redirect"));$("redirect").disabled=$("send").disabled;
   const canStop=active&&has("interrupt");
   const hasInput=!!($("text").value.trim()||selected.length);
@@ -1245,13 +1248,23 @@ function observeSession(row,initialText=""){
 function clearModelChoice(){
   $("model").value="";efforts($("effort"),modelOptions,"");
 }
+function modelNeedsReview(){
+  const id=$("model").value,level=$("effort").value;
+  if(!id)return false;
+  const row=modelOptions.find(m=>m.id===id);
+  return !has("send_with_model")||!row||!!level&&!row.efforts?.includes(level);
+}
 function installModels(rows){
   if(modelOptions===rows||json(modelOptions)===json(rows))return;
   const menu=$("model"),choice=menu.value,level=$("effort").value;
   modelOptions=rows;
   menu.replaceChildren(new Option("",""),...rows.map(m=>new Option(m.id,m.id)));
-  if(choice&&rows.some(m=>m.id===choice))menu.value=choice;
+  // Keep draft intent in the hidden fields, even across a partial discovery.
+  // Only the current rows are offered for selection or eligible for dispatch.
+  if(choice&&!rows.some(m=>m.id===choice))menu.add(new Option(choice,choice));
+  menu.value=choice;
   efforts($("effort"),rows,menu.value,level);
+  if(level&&!$("effort").value)$("effort").add(new Option(level,level,false,true));
 }
 // A cold catalog probe can start a CLI. Retry only on an explicit user action.
 function retryMissingModels(){
@@ -1748,8 +1761,11 @@ function taskText(raw){
   const text=raw.replace(/^\s*\/new(?:\s|$)/i,"");
   return text.trim()?text:"";
 }
+function commandLine(text){
+  return text.trim().match(/^\/([a-z][a-z0-9_-]*)(?:\s+([\s\S]*))?$/i);
+}
 function localCommand(text){
-  const match=text.trim().match(/^\/([a-z][a-z0-9_-]*)(?:\s+([\s\S]*))?$/i);
+  const match=commandLine(text);
   if(!match)return false;
   let [,name,arg=""]=match;
   name=name.toLowerCase();
@@ -1815,6 +1831,7 @@ async function submit(op,reply){
     banner("请输入消息，长度不超过 32 KiB。");return;
   }
   if(!reply&&op!=="interrupt"&&localCommand(text))return;
+  if(!reply&&op==="send"&&!turn&&modelNeedsReview())return;
   if(source.state==="history"&&resumeIssue(source,snapshot))return;
   const files=!reply&&op!=="interrupt"?selected.slice():[];
   const guard=version;
@@ -1867,7 +1884,7 @@ async function submit(op,reply){
       const issue=resumeIssue(current,snapshot);
       if(issue)throw Error(issue);
     }else if(op==="send"&&!linked&&!has("send_peer")&&(snapshot.active_turn||!has("send")))throw Error("BUSY");
-    if(args.model&&(!has("send_with_model")||$("model").value!==args.model||$("effort").value!==(args.effort||"")))
+    if(args.model&&(modelNeedsReview()||$("model").value!==args.model||$("effort").value!==(args.effort||"")))
       throw Error("上次发送时模型选项已变更");
     const permission=args.permission||args.reviewer;
     if(permission&&(!has(args.permission?"permission":"reviewer")||$("reviewer").value!==permission))
@@ -2703,7 +2720,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     // not clear errors returned by the host or an interrupted request.
     let validation="";
     function validate(text,path){
-      if(/^\s*\/[a-z][a-z0-9_-]*(?:\s|$)/i.test(text))return "请在会话中使用命令。也可以清空内容，先创建空任务。";
+      if(commandLine(text))return "请在会话中使用命令。也可以清空内容，先创建空任务。";
       if(!fitsMessage(text))return "任务内容超过 32 KiB，请分段发送。";
       return path.trim()?"":"请选择项目目录";
     }
@@ -3398,8 +3415,8 @@ function historyOptions(row,page){
   current.actions=caps;
   const opts=catalog?.harnesses?.[row.engine]||[];
   const matching=connected(row);
-  if(!resumeIssue(row,page,true)&&opts.length&&(!matching||matching.actions.includes("send_with_model"))){
-    current.actions.push("send_with_model");
+  if(!resumeIssue(row,page,true)&&(!matching||matching.actions.includes("send_with_model"))){
+    if(opts.length)current.actions.push("send_with_model");
     installModels(opts);
   }
 }

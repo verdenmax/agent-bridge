@@ -3024,6 +3024,20 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.keyboard.press("Escape")
         await expect(app.locator("#reviewer")).to_have_value("")
         await capture(app,"phone-history")
+        # A failed discovery must not silently send the draft with session defaults.
+        assert await app.evaluate("""()=>{
+          const saved=catalog,text=$("text").value,level=$("effort").value;
+          try{
+            $("text").value="继续原会话";
+            applyScope({...saved,harnesses:{...saved.harnesses,codex:[]}},true);
+            if(!$("send").disabled||!$("draftError").textContent.includes("重新选择"))return false;
+            $("modelPicker").click();
+            if(!$("choicePanel").open||$("choicePanel").querySelector("[data-model]"))return false;
+            applyScope(saved,true);
+            return !$("choicePanel").open&&!$("send").disabled&&$("model").value==="gpt-5.5"&&
+              $("effort").value===level&&$("text").value==="继续原会话";
+          }finally{pickers.close();$("text").value=text;applyScope(saved,true);}
+        }""")
         # A project grant also applies while the current archive is read-only.
         assert await app.evaluate("""()=>{
           const saved=catalog;
