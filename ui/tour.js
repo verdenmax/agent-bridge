@@ -133,11 +133,11 @@ const tour=(()=>{
     }
     const [page,id,title,text,action,custom]=step;
     session.page=page;
-    // The first watch invalidates the actions captured by the loading menu.
-    // Rebuild once, using the ordinary capability checks on this same task.
-    if(page==="actions"&&session.loadingMenu&&sessionReady()&&pages.chat()&&
-       !document.hidden&&!hasDecision()&&shown($("commands"))){
-      session.loadingMenu=false;
+    // The first watch or a turn on another device can invalidate the menu.
+    // Rebuild only for a new set of actions on the same task.
+    if(page==="actions"&&sessionReady()&&pages.chat()&&!document.hidden&&
+       !hasDecision()&&shown($("commands"))&&session.menu!==commandMenuState()){
+      session.menu=commandMenuState();
       commandMenu();
     }
     const host=pages[page]();
@@ -156,7 +156,7 @@ const tour=(()=>{
       progress:(session.completed+1)+" / "+total,
       opening:()=>{
         session.page=(topic.steps[index+1]||session.queue[1]?.steps[0])?.[0];
-        session.loadingMenu=session.page==="actions"&&!sessionReady();
+        if(session.page==="actions")session.menu=commandMenuState();
       },
       valid:()=>session===run&&session.cycle===cycle&&session.task===current?.session&&pages[page]()===host&&(!topic.when||topic.when()),
       advance,skipTopic,refresh:()=>show(session,index)

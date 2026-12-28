@@ -3303,6 +3303,10 @@ function titleError(value){
   if(/[\x00-\x1f\x7f-\x9f]/.test(value))return "会话名称不能包含控制字符";
   return "";
 }
+// Both the open picker and its optional tour step track these same changes.
+function commandMenuState(){
+  return json([online,sessionReady(),current?.actions,!!current?.pinned]);
+}
 function commandMenu(chosen,arg="",draft=""){
   const row=current, session=row.session,ready=sessionReady();
   const commands={observe:["接收审批与提问","在这里回答已有 Codex 终端转来的审批与提问。电脑仍可回答，不会自动批准。停止接收、终端断开或授权失效后结束。"],
@@ -3388,9 +3392,8 @@ function commandMenu(chosen,arg="",draft=""){
     const close=[];
     const handle=disconnectTarget(row);
     if(handle)close.push(["unlink","断开 Bridge 连接",()=>confirmDisconnect(handle,valid)]);
-    const caps=json(row.actions),wasOnline=online;
-    pickers.actions(anchor,[first,actions,close],()=>valid()&&wasOnline===online&&ready===sessionReady()&&
-      json(current.actions)===caps&&pinned===!!current.pinned);
+    const state=commandMenuState();
+    pickers.actions(anchor,[first,actions,close],()=>valid()&&state===commandMenuState());
     return;
   }
   const when=clockLabel(taskTime(row),true);

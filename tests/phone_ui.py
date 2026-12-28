@@ -284,6 +284,15 @@ class Device:
             await page.locator(selector).click()
         await tap("task","#commands")
         await expect(page.locator("#choicePanel")).to_be_visible()
+        # An external turn changes the picker while this step is being read.
+        # Refresh the live idle row afterwards and keep the lesson both ways.
+        await page.evaluate("""()=>{
+          current={...current,state:"active",actions:["steer","interrupt"]};
+          controls();
+        }""")
+        await expect(page.locator("#choicePanel #tour")).to_be_visible()
+        await page.evaluate("refresh()")
+        await expect(page.locator("#choicePanel #tour")).to_be_visible()
         # Rotate with the real action menu open. The narrow landscape case
         # has no room beside the menu, even when it has only three actions.
         viewport=page.viewport_size
