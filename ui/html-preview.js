@@ -42,7 +42,12 @@ const htmlPreview=(()=>{
         const selector=part.trim();
         if(!/^[\p{L}\p{M}\p{N}_.#-]+(?:\s+[\p{L}\p{M}\p{N}_.#-]+){0,3}$/u.test(selector)||++count>256)continue;
         try{
-          const at=output.insertRule(selector+"{}",output.cssRules.length);
+          // Links and images are inert placeholders. Keep the original tag
+          // selectors distinct without changing their CSS specificity.
+          const mapped=selector.replace(/(^|\s)(a|img|span)(?=[.#\s]|$)/gi,(_,space,tag)=>
+            space+(tag.toLowerCase()==="span"?"span:where(:not([data-tag]))":
+              "span:where([data-tag="+tag.toLowerCase()+"])"));
+          const at=output.insertRule(mapped+"{}",output.cssRules.length);
           declarations(rule.style,output.cssRules[at].style);
         }catch{} // Unsupported selectors do not prevent reading the rest.
       }
@@ -63,6 +68,7 @@ const htmlPreview=(()=>{
     let nodes=0,styleSize=0;
     const scratch=document.createElement("div").style;
     function attributes(node,clean){
+      if(node.localName==="img"||node.localName==="a")clean.dataset.tag=node.localName;
       for(const key of ["class","id","dir","lang"]){
         const value=node.getAttribute(key);
         if(value&&value.length<=256)clean.setAttribute(key,value);

@@ -2737,7 +2737,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(page.locator("#choicePanel")).to_contain_text("复制路径")
             await expect(page.locator("#fileViewer")).to_be_hidden()
             await page.keyboard.press("Escape")
-            await file_links.press("Enter")
+            await expect(file_links).to_be_focused()
+            await page.keyboard.press("Enter")
             await expect(file_links).to_be_enabled()
             await expect(page.locator("#fileViewer mark")).to_have_text("UI preview safe <script>demo</script>")
             assert await page.locator("#fileBody pre").text_content()==(b.project/"plan.md").read_text()
@@ -3648,7 +3649,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await app.locator(".addComputer").click()
             await app.locator("#savedDevices").wait_for()
         async def reopen_computer():
+            # Immediately returning to the list can hit the same coordinates
+            # as Add. Opening the list must still require an explicit choice.
             await app.locator("#savedDevices").click()
+            await expect(app.locator(".deviceSelect")).to_be_visible()
             await app.locator(".deviceSelect").click()
             await app.wait_for_function("()=>catalog?.workspace===false&&!!snapshot")
         # The same session no longer belongs to the same grant.

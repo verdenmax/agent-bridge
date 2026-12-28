@@ -147,7 +147,8 @@ class Device:
             window.setTimeout=(run,ms)=>-timers.push({run,ms});
             waits=[send({action:"scan"}),send({action:"dictate"}),send({action:"savePart",finish:true}),
               send({action:"notifications",enabled:true}),send({action:"rpc"}),send({action:"savePart",finish:false}),
-              send({action:"notifications"}),send({action:"notifications",enabled:false}),send({action:"downloadUpdate"})];
+              send({action:"notifications"}),send({action:"notifications",enabled:false}),send({action:"downloadUpdate"}),
+              ...["load","save","forget","noticeTarget"].map(action=>send({action}))];
             for(const {run} of timers)run();
             for(const id of calls)bridgeResult(id,{ok:true,data:true});
             waits.push(send({action:"scan"}));
@@ -160,8 +161,10 @@ class Device:
           if(!calls.every(id=>Number.isInteger(id)&&id>0xffff&&id<=0x7fffffff))throw Error("native ID");
           return [timers.map(t=>t.ms),await Promise.all(waits)];
         }""")
-        assert deadlines==[39000,120000,39000,39000,1860000]
-        assert results==[True]*4+["OFFLINE","SAVE_FAILED"]+["OFFLINE"]*3+["CANCELLED"]*2
+        assert deadlines==[39000,120000,39000,39000,1860000]+[39000]*4
+        assert results[:9]==[True]*4+["OFFLINE","SAVE_FAILED"]+["OFFLINE"]*3
+        assert all(text in error for text,error in zip(("读取手机","保存电脑列表","移除这台电脑","通知来自"),results[9:13],strict=True))
+        assert results[13:]==["CANCELLED"]*2
 
         # Leaving a page during the first native write must retire its viewer.
         self.hold_export=True
@@ -236,8 +239,21 @@ class Device:
         finally:
             self.download_gate.set()
         self.update_errors["installUpdate"]="OFFLINE"
-        await page.get_by_text("确认安装",exact=True).click()
+        install=page.get_by_text("确认安装",exact=True)
+        await expect(install).to_be_enabled()
+        await install.scroll_into_view_if_needed()
+        # A pending native response may unlock the focused button while
+        # a second finger press is still in progress.
+        await install.evaluate("""button=>{
+          button.setAttribute("aria-disabled","true");
+          button.addEventListener("pointerdown",()=>button.removeAttribute("aria-disabled"),{once:true});
+        }""")
+        rect=await install.bounding_box()
+        await page.touchscreen.tap(rect["x"]+rect["width"]/2,rect["y"]+rect["height"]/2)
+        await expect(install).to_be_enabled()
+        await install.click()
         await expect(page.locator(".releaseCard [role=status]")).to_contain_text("未能确认系统安装界面")
+        assert sum(step[0]=="installUpdate" for step in self.steps)==1
         # The OS can evict a previously verified APK before the installation tap.
         self.update_errors["installUpdate"]="BAD_UPDATE"
         await page.get_by_text("确认安装",exact=True).click()
