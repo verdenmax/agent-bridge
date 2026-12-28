@@ -39,5 +39,6 @@ for engine in codex claude; do
     device shell pm grant app.agentbridge android.permission.POST_NOTIFICATIONS
   fi
   device shell pm grant app.agentbridge android.permission.RECORD_AUDIO
+  device shell pm grant app.agentbridge android.permission.CAMERA
   python3 -B tests/android_ui.py "$engine"
 done

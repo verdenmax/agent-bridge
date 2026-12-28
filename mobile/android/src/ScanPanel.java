@@ -51,6 +51,13 @@ final class ScanPanel extends FrameLayout {
         addView(paste,action);
     }
 
+    private boolean dim;
+    void lighting(boolean dark){
+        if(dim==dark)return;
+        dim=dark;
+        hint.setText(dark?"画面过暗，请检查系统相机开关或镜头遮挡":"将电脑上的配对二维码放入框内");
+    }
+
     private int dp(float n){return Math.round(n*density);}
     private LayoutParams position(int w,int h,int gravity,int margin){
         LayoutParams p=new LayoutParams(w<0?w:dp(w),h<0?h:dp(h),gravity);

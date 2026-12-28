@@ -10,7 +10,9 @@ public final class QrFrameTest {
     public static void main(String[] args)throws Exception{
         int w=1920,h=1080,side=600;
         byte[] frame=new byte[w*h*3/2];
+        if(!QrFrame.dark(frame,w*h))throw new AssertionError("black preview");
         Arrays.fill(frame,(byte)235);
+        if(QrFrame.dark(frame,w*h))throw new AssertionError("lit preview");
         char[] sample=new char[780];
         Arrays.fill(sample,'a');
         String ticket="pairing-"+new String(sample);

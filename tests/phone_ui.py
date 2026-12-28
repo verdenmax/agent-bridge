@@ -28,6 +28,8 @@ class Device:
         self.speech_error = None
         self.fail_download = False
         self.download_gate = None
+        self.partial = 0
+        self.camera_granted = False
         self.save_gate = None
         self.lost_send = None
 
@@ -66,6 +68,8 @@ class Device:
             self.transfers.pop(req["token"])
             self.export_cancelled.set()
             value=True
+        elif action=="permissionStatus":
+            value={"camera":self.camera_granted,"microphone":True}
         elif action == "appInfo":
             value = {"name":"Agent Bridge Preview","version":"v0.1.0-beta.2"}
         elif action == "releases":
@@ -74,13 +78,19 @@ class Device:
             <link rel="alternate" href="https://github.com/verdenmax/agent-bridge/releases/tag/v0.1.0-beta.10"/>
             <link rel="alternate" href="https://github.com/verdenmax/agent-bridge/releases/tag/v0.1.0-beta.3"/>
             </entry></feed>"""
+        elif action=="updateProgress":
+            value={"bytes":1048576,"total":4194304,"speed":524288}
+        elif action=="pauseUpdate":
+            self.partial=1048576
+            self.download_gate.set()
+            value=True
         elif action in ("checkAsset","downloadUpdate","installUpdate"):
             self.steps.append((action,req["tag"]))
             if action=="downloadUpdate" and self.fail_download:
                 return {"ok":False,"error":"SIGNATURE"}
             if action=="downloadUpdate" and self.download_gate:
                 await asyncio.wait_for(self.download_gate.wait(),10)
-            value = True
+            value = {"paused":True,"partial":self.partial} if self.partial else True
         elif action in ("microphoneSettings","recognitionSettings"):
             self.steps.append(action)
             value = True
@@ -133,7 +143,7 @@ class Device:
           if(!calls.every(id=>Number.isInteger(id)&&id>0xffff&&id<=0x7fffffff))throw Error("native ID");
           return [timers.map(t=>t.ms),await Promise.all(waits)];
         }""")
-        assert deadlines==[39000,120000,39000,39000,240000]
+        assert deadlines==[39000,120000,39000,39000,1860000]
         assert results==[True]*4+["OFFLINE","SAVE_FAILED"]+["OFFLINE"]*3+["CANCELLED"]*2
 
         # Leaving a page during the first native write must retire its viewer.
@@ -174,6 +184,16 @@ class Device:
             await page.locator("#welcomeSettings").click()
             await expect(page.locator("#dialogBody")).to_contain_text("正在下载并校验")
             assert [action for action,_ in self.steps]==["checkAsset","downloadUpdate","downloadUpdate"]
+            await expect(page.locator(".downloadMeter")).to_contain_text("25%")
+            await expect(page.locator(".downloadMeter")).to_contain_text("512.0 KiB/s")
+            await capture(page,"phone-download")
+            await page.get_by_text("暂停下载",exact=True).click()
+            await page.get_by_text("继续下载",exact=True).wait_for()
+            await page.locator("#close").click()
+            await page.locator("#welcomeSettings").click()
+            await expect(page.locator("#dialogBody")).to_contain_text("已下载 1.0 MiB")
+            self.partial=0
+            await page.get_by_text("继续下载",exact=True).click()
         finally:
             self.download_gate.set()
         await page.get_by_text("确认安装",exact=True).click()
@@ -223,6 +243,23 @@ class Device:
         await page.locator("#disconnect").click()
         await page.get_by_text("新任务默认设置",exact=True).wait_for()
         await capture(page,"phone-settings")
+        await touch_targets(page,".settingsRows button:visible")
+        await page.get_by_text("连接详情",exact=True).click()
+        await expect(page.locator(".connectionInfo")).to_contain_text("本次连接")
+        await expect(page.get_by_text("切换为仅 P2P 直连",exact=True)).to_have_count(0)
+        await page.locator("#dialogBack").click()
+        await page.emulate_media(color_scheme="dark")
+        await page.get_by_text("系统权限",exact=True).click()
+        camera=page.locator(".systemPermission").filter(has_text="相机")
+        await expect(camera).to_contain_text("未允许")
+        await capture(page,"phone-system-permissions")
+        self.camera_granted=True
+        await page.evaluate("window.dispatchEvent(new Event('blur'));window.dispatchEvent(new Event('focus'))")
+        await expect(camera).to_contain_text("已允许")
+        await page.locator("#dialogBack").click()
+        await page.get_by_text("新任务默认设置",exact=True).wait_for()
+        await capture(page,"phone-settings-dark")
+        await page.emulate_media(color_scheme="light")
         await page.locator("#dialogBack").click()
         await expect(page.locator("#modal.navDrawer #disconnect")).to_be_visible()
         await page.locator("#disconnect").click()

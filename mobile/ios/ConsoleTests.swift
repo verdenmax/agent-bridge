@@ -207,6 +207,10 @@ final class ConsoleTests: XCTestCase {
             (async () => {
                 const info = await native({action:"appInfo"});
                 if (!info.version.startsWith("v")) return "invalid version";
+                window.bridgeProbe = "system permissions";
+                const grants = await native({action:"permissionStatus"});
+                if (!["camera","microphone","recognition"].every(key=>typeof grants[key]==="boolean"))
+                    return "missing permission status";
                 window.bridgeProbe = "identity";
                 const first = await native({action:"identity"});
                 if (typeof first !== "string" || !first) return "empty identity";
@@ -220,7 +224,7 @@ final class ConsoleTests: XCTestCase {
         var stage = "starting"
         for _ in 0..<300 {
             stage = try await web.evaluateJavaScript("window.bridgeProbe") as? String ?? "missing probe"
-            if !["version", "identity", "repeat identity"].contains(stage) { break }
+            if !["version", "system permissions", "identity", "repeat identity"].contains(stage) { break }
             try await Task.sleep(nanoseconds: 200_000_000)
         }
         XCTAssertEqual(stage, "passed")

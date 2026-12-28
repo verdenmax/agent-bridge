@@ -1222,7 +1222,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         claims=approved=0
         pairing_steps=[]
         scanning,release_scan=asyncio.Event(),asyncio.Event()
-        scan_exits=[{"ok":False,"error":"CANCELLED"},{"ok":True,"data":{"manual":True}}]
+        scan_exits=[{"ok":False,"error":code} for code in
+                    ("CAMERA_DENIED","CAMERA_PERMISSION","CAMERA_PREVIEW","CANCELLED")]
+        scan_exits.append({"ok":True,"data":{"manual":True}})
         resetting,release_reset=asyncio.Event(),asyncio.Event()
         hold_approval,release_approval=asyncio.Event(),asyncio.Event()
         next_watch,resume_watch=asyncio.Event(),asyncio.Event()
@@ -1249,6 +1251,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                         await release.wait()
                     store["enabled"]=v["enabled"]
                 return {"ok":True,"data":store.get("enabled",False)}
+            if action == "systemSettings":
+                store["settings"]=True
+                return {"ok":True,"data":True}
             if action == "scan":
                 if scan_exits:return scan_exits.pop(0)
                 ticket=barcode.text
@@ -1318,6 +1323,18 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await capture(app,"phone-scan")
         await agent_contract(app)
         await device_ui.updates(capture)
+        await app.locator("#scan").click()
+        await app.get_by_text("重新申请",exact=True).click()
+        await app.get_by_text("打开应用设置",exact=True).wait_for()
+        await touch_targets(app,"#dialogBody button:visible")
+        await app.get_by_text("打开应用设置",exact=True).click()
+        await expect(app.locator("#modal button",has_text="打开应用设置")).to_be_enabled()
+        assert store.pop("settings")
+        await app.get_by_text("重试扫码",exact=True).click()
+        await expect(app.locator("#dialogTitle")).to_have_text("相机预览未启动")
+        await app.locator("#modal button",has_text="粘贴配对信息").click()
+        await expect(app.get_by_label("配对信息",exact=True)).to_have_value("")
+        await app.locator("#close").click()
         # Exiting the camera never submits a code or reads the clipboard.
         await app.locator("#scan").click()
         await expect(app.locator("#scan")).to_be_enabled()
@@ -1427,11 +1444,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         assert device["persistent"] and device["expires"] is None
         await app.locator("#switcher").click()
         await app.locator("#disconnect").click()
-        await app.get_by_text("开启后台审批提醒",exact=True).wait_for()
-        await expect(app.get_by_text("切换为仅 P2P 直连",exact=True)).to_have_count(0)
+        notices=app.get_by_role("switch",name="后台审批提醒")
+        await expect(notices).to_have_attribute("aria-checked","false")
         started,release_notice=store["notice_gate"]=asyncio.Event(),asyncio.Event()
         try:
-            await app.get_by_text("开启后台审批提醒",exact=True).click()
+            await app.get_by_role("switch",name="后台审批提醒",checked=False).click()
             await asyncio.wait_for(started.wait(),5)
             await app.locator("#close").click()
             await app.locator("#switcher").click()
@@ -1440,7 +1457,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         finally:
             del store["notice_gate"]
             release_notice.set()
-        await expect(app.get_by_text("停止后台提醒",exact=True)).to_be_visible()
+        await expect(notices).to_have_attribute("aria-checked","true")
         assert store.get("enabled")
         # Android also lets the user stop alerts from the ongoing notification.
         for background in (True,False):
@@ -1449,8 +1466,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             store["enabled"]=False
             if background:await visibility(app,False)
             else:await app.evaluate("window.dispatchEvent(new Event('focus'))")
-            await app.get_by_text("开启后台审批提醒",exact=True).click()
-            await expect(app.get_by_text("停止后台提醒",exact=True)).to_be_visible()
+            await app.get_by_role("switch",name="后台审批提醒",checked=False).click()
+            await expect(notices).to_have_attribute("aria-checked","true")
             assert store.get("enabled")
         await app.locator("#close").click()
         await device_ui.speech(capture)

@@ -1,6 +1,7 @@
 import UIKit
 import WebKit
 import AVFoundation
+import Speech
 import Security
 
 @main
@@ -370,12 +371,28 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
             }
         case "load", "save", "forget":
             deliver(id,ComputerBook.perform(action,request,store:.standard))
+        case "permissionStatus":
+            deliver(id,["ok":true,"data":[
+                "camera":AVCaptureDevice.authorizationStatus(for:.video) == .authorized,
+                "microphone":AVCaptureDevice.authorizationStatus(for:.audio) == .authorized,
+                "recognition":SFSpeechRecognizer.authorizationStatus() == .authorized
+            ]])
+        case "systemSettings":
+            guard let url=URL(string:UIApplication.openSettingsURLString) else {
+                deliver(id,["ok":false,"error":"NO_HANDLER"]);return
+            }
+            UIApplication.shared.open(url,options:[:]) { [weak self] ok in
+                self?.deliver(id,["ok":ok,"data":ok,"error":"NO_HANDLER"])
+            }
         case "scan":
             AVCaptureDevice.requestAccess(for:.video) { [weak self] allowed in
                 DispatchQueue.main.async {
                     guard let owner = self, !owner.pageLost else {return}
-                    guard allowed, owner.presentedViewController == nil else {
-                        owner.deliver(id,["ok":false,"error":"CAMERA"]);return
+                    guard allowed else {
+                        owner.deliver(id,["ok":false,"error":"CAMERA_PERMISSION"]);return
+                    }
+                    guard owner.presentedViewController == nil else {
+                        owner.deliver(id,["ok":false,"error":"BUSY"]);return
                     }
                     let scanner = Scanner()
                     scanner.modalPresentationStyle = .fullScreen

@@ -73,7 +73,7 @@ fi
 "$tools/aapt2" link "${rename[@]}" -I "$platform" --manifest "$manifest" -A "$out/assets" -o "$out/base.apk" "$out/resources.zip"
 javac --release 8 -encoding UTF-8 -classpath "$platform:$cache/zxing.jar" -d "$out/classes" src/*.java
 javac --release 8 -classpath "$out/classes:$cache/zxing.jar" -d "$out/tests" test/*Test.java
-for suite in ReleasePolicyTest DocumentTransferTest QrFrameTest; do
+for suite in ReleasePolicyTest UpdateTransferTest DocumentTransferTest QrFrameTest; do
   java -cp "$out/classes:$out/tests:$cache/zxing.jar" "app.agentbridge.$suite"
 done
 jar cf "$out/shell.jar" -C "$out/classes" .

@@ -11,7 +11,7 @@
   <uses-feature android:name="android.hardware.microphone" android:required="false"/>
   <queries><intent><action android:name="android.speech.RecognitionService"/></intent><intent><action android:name="android.intent.action.TTS_SERVICE"/></intent></queries>
   <uses-feature android:name="android.hardware.camera" android:required="false"/>
-  <application android:allowBackup="false" android:usesCleartextTraffic="false"
+  <application android:hardwareAccelerated="true" android:allowBackup="false" android:usesCleartextTraffic="false"
     android:icon="@drawable/ic_bridge" android:label="Agent Bridge"
     android:theme="@android:style/Theme.Material.Light.NoActionBar">
     <service android:name="app.agentbridge.ApprovalService" android:exported="false"

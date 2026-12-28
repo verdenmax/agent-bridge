@@ -2,16 +2,12 @@ package app.agentbridge;
 
 import android.Manifest;
 import android.app.Activity;
-import android.app.Dialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
-import android.graphics.ImageFormat;
-import android.graphics.SurfaceTexture;
-import android.hardware.Camera;
 import android.os.Bundle;
 import android.os.Build;
 import android.view.*;
@@ -58,8 +54,9 @@ public final class MainActivity extends Activity {
     }
     private byte[] key;
     private File host;
-    private Dialog scanner;
-    private Camera camera;
+    private ScanPanel scanner;
+    private ScanCamera camera;
+    private boolean waitingPermission,resumed;
     private int scanRequest;
     private ValueCallback<android.net.Uri[]> picker;
     // Only the system picker supplies a destination. No broad storage permission.
@@ -465,6 +462,18 @@ public final class MainActivity extends Activity {
                         boolean same=noticePeer!=null&&noticePeer.equals(req.optString("peer"));
                         result(id,true,same&&notice!=null?notice:JSONObject.NULL);notice=noticePeer=null;
                     });return;
+                    case "systemSettings":withPage(()->{
+                        try{
+                            startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                android.net.Uri.fromParts("package",getPackageName(),null)));
+                            result(id,true,true);
+                        }catch(RuntimeException e){result(id,false,"NO_HANDLER");}
+                    });return;
+                    case "permissionStatus":
+                        result(id,true,new JSONObject()
+                            .put("camera",checkSelfPermission(Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED)
+                            .put("microphone",checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED));
+                        return;
                     case "scan":withPage(()->scan(id));return;
                     case "disconnect":
                         routeEpoch=new Object();
@@ -474,6 +483,7 @@ public final class MainActivity extends Activity {
                         pool=localState;break;
                     case "identity":case "load":case "save":case "forget":pool=localState;break;
                     case "appInfo":case "releases":case "checkAsset":case "downloadUpdate":
+                    case "pauseUpdate":case "updateProgress":
                     case "installUpdate":case "openLink":updates.handle(id,req);return;
                     case "readMessage":case "stopReading":case "shareMessage":
                         withPage(()->messages.perform(id,req));return;
@@ -530,11 +540,12 @@ public final class MainActivity extends Activity {
         }
     }
     private void scan(int id){
-        if(scanRequest!=0){result(id,false,"CAMERA");return;}
+        if(scanRequest!=0){result(id,false,"CAMERA_UNAVAILABLE");return;}
         scanRequest=id;
         if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){
+            waitingPermission=true;
             try{requestPermissions(new String[]{Manifest.permission.CAMERA},7);}
-            catch(RuntimeException e){finishScan(false,"CAMERA");}
+            catch(RuntimeException e){finishScan(false,"CAMERA_PERMISSION");}
         }else openScanner();
     }
     @Override public void onRequestPermissionsResult(int code,String[] p,int[] grants){
@@ -552,114 +563,61 @@ public final class MainActivity extends Activity {
             else result(id,false,"NOTIFICATIONS");
             return;
         }
-        if(code!=7||scanRequest==0)return;
-        if(grants.length==1&&grants[0]==PackageManager.PERMISSION_GRANTED)openScanner();
-        else finishScan(false,"CAMERA");
-    }
-    private void releaseCamera(){
-        if(camera!=null){
-            Camera c=camera;camera=null;
-            try{c.stopPreview();}catch(RuntimeException ignored){}
-            c.release();
-        }
+        if(code!=7||scanRequest==0||!waitingPermission)return;
+        waitingPermission=false;
+        if(checkSelfPermission(Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED)openScanner();
+        else finishScan(false,shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)?
+            "CAMERA_DENIED":"CAMERA_PERMISSION");
     }
     private void finishScan(boolean ok,Object value){
-        int id=scanRequest;scanRequest=0;
-        releaseCamera();
-        Dialog current=scanner;scanner=null;
-        if(current!=null)current.dismiss();
+        int id=scanRequest;scanRequest=0;waitingPermission=false;
+        if("CAMERA_PERMISSION".equals(value)&&checkSelfPermission(Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED)
+            value="CAMERA_UNAVAILABLE";
+        if(camera!=null){camera.close();camera=null;}
+        if(scanner!=null){
+            if(scanner.getParent() instanceof ViewGroup)((ViewGroup)scanner.getParent()).removeView(scanner);
+            scanner=null;
+            if(web!=null)web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        }
         if(id!=0)result(id,ok,value);
     }
     private void openScanner(){
-        try{showScanner();}
-        catch(RuntimeException e){finishScan(false,"CAMERA");}
+        // Permission callbacks may precede onResume and a focused window.
+        if(scanRequest==0||waitingPermission||!resumed||!hasWindowFocus()||web==null||isFinishing())return;
+        if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){
+            finishScan(false,"CAMERA_PERMISSION");return;
+        }
+        try{
+            if(scanner==null){
+                // Share the Activity's accelerated, inset-aware surface and back handling.
+                scanner=new ScanPanel(this,
+                    v->finishScan(false,"CANCELLED"),
+                    v->finishScan(true,new JSONObject(java.util.Collections.singletonMap("manual",true))));
+                web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+                scanner.setClickable(true);
+                addContentView(scanner,new FrameLayout.LayoutParams(-1,-1));
+                camera=new ScanCamera(scanner,this::finishScan);
+            }
+            camera.resume();
+        }catch(RuntimeException e){finishScan(false,"CAMERA_UNAVAILABLE");}
     }
-    private void showScanner(){
-        Dialog owner=new Dialog(this,android.R.style.Theme_Material_NoActionBar);
-        scanner=owner;
-        FrameLayout safe=new FrameLayout(this);
-        systemBars(owner.getWindow(),safe,Color.BLACK);
-        ScanPanel panel=new ScanPanel(owner.getContext(),
-            v->{if(scanner==owner)finishScan(false,"CANCELLED");},
-            v->{if(scanner==owner)finishScan(true,new JSONObject(java.util.Collections.singletonMap("manual",true)));});
-        safe.addView(panel);
-        panel.preview.setSurfaceTextureListener(new TextureView.SurfaceTextureListener(){
-            private final Camera.CameraInfo info=new Camera.CameraInfo();
-            private void position(int w,int h){
-                int degrees=(info.orientation+360-getWindowManager().getDefaultDisplay().getRotation()*90)%360;
-                camera.setDisplayOrientation(degrees);
-                Camera.Size size=camera.getParameters().getPreviewSize();
-                panel.transform(w,h,size.width,size.height,degrees);
-            }
-            // A dismissed dialog's callbacks may arrive after the next scan starts.
-            @Override public void onSurfaceTextureAvailable(SurfaceTexture surface,int w,int h){
-                if(scanner!=owner)return;
-                try{
-                    camera=Camera.open();
-                    camera.setErrorCallback((error,source)->{if(source==camera)finishScan(false,"CAMERA");});
-                    Camera.Parameters p=camera.getParameters();
-                    p.setPreviewFormat(ImageFormat.NV21);
-                    // Prefer more samples for dense tickets, with one bounded
-                    // NV21 buffer. Leave the device default if none fit.
-                    int best=0;
-                    for(Camera.Size size:p.getSupportedPreviewSizes()){
-                        int pixels=size.width*size.height;
-                        if(pixels<=1920*1080&&pixels>best){
-                            p.setPreviewSize(size.width,size.height);
-                            best=pixels;
-                        }
-                    }
-                    if(p.getSupportedFocusModes().contains(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE))
-                        p.setFocusMode(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE);
-                    camera.setParameters(p);
-                    for(int i=0;i<Camera.getNumberOfCameras();i++){
-                        Camera.getCameraInfo(i,info);
-                        if(info.facing==Camera.CameraInfo.CAMERA_FACING_BACK)break;
-                    }
-                    position(w,h);
-                    camera.setPreviewTexture(surface);
-                    camera.startPreview();
-                    frame(camera,panel,camera.getParameters().getPreviewSize());
-                }catch(Exception e){finishScan(false,"CAMERA");}
-            }
-            @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture s){if(scanner==owner)releaseCamera();return true;}
-            @Override public void onSurfaceTextureSizeChanged(SurfaceTexture s,int w,int h){
-                if(scanner!=owner||camera==null)return;
-                try{position(w,h);}catch(RuntimeException e){finishScan(false,"CAMERA");}
-            }
-            @Override public void onSurfaceTextureUpdated(SurfaceTexture s){}
-        });
-        owner.setOnCancelListener(d->{if(scanner==owner)finishScan(false,"CANCELLED");});
-        owner.setContentView(safe);owner.show();
-        Window window=owner.getWindow();
-        window.setLayout(WindowManager.LayoutParams.MATCH_PARENT,WindowManager.LayoutParams.MATCH_PARENT);
+    @Override public void onWindowFocusChanged(boolean focused){
+        super.onWindowFocusChanged(focused);
+        if(focused)openScanner();
     }
-    private void frame(Camera c,ScanPanel panel,Camera.Size size){
-        // A single buffer keeps slow decoders from queueing stale frames.
-        c.setPreviewCallbackWithBuffer((bytes,source)->{
-            if(source!=camera)return;
-            if(bytes==null){finishScan(false,"CAMERA");return;}
-            int side=panel.side;
-            media.execute(()->{
-                String text=QrFrame.read(bytes,size.width,size.height,side);
-                runOnUiThread(()->{
-                    if(source!=camera)return;
-                    if(text!=null&&side==panel.side){finishScan(true,text);return;}
-                    try{source.addCallbackBuffer(bytes);}
-                    catch(RuntimeException e){finishScan(false,"CAMERA");}
-                });
-            });
-        });
-        c.addCallbackBuffer(new byte[size.width*size.height*ImageFormat.getBitsPerPixel(ImageFormat.NV21)/8]);
+    @Override protected void onResume(){
+        super.onResume();resumed=true;openScanner();
     }
     @Override public void onBackPressed(){
+        if(scanner!=null){finishScan(false,"CANCELLED");return;}
         if(web==null){super.onBackPressed();return;}
         web.evaluateJavascript("window.bridgeBack?.()===true", handled->{
             if(!"true".equals(handled)&&!isFinishing())super.onBackPressed();
         });
     }
-    @Override protected void onPause(){if(scanner!=null)finishScan(false,"CANCELLED");super.onPause();}
+    @Override protected void onPause(){resumed=false;if(camera!=null)camera.pause();super.onPause();}
     @Override protected void onStop(){
+        if(scanner!=null)finishScan(false,"CANCELLED");
         // A delayed copy must not overwrite another app's clipboard on return.
         // The document picker can put this activity in the background during a save.
         if(transfer!=null&&transfer.clipboard)transfer=null;
@@ -667,7 +625,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onDestroy(){
         speech.cancel();
-        releaseCamera();
+        if(scanRequest!=0)finishScan(false,"CANCELLED");
         transfer=null;exportCall=0;
         if(picker!=null){picker.onReceiveValue(null);picker=null;}
         routeEpoch=null;updates.close();io.shutdown();media.shutdown();localState.shutdown();

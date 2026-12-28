@@ -9,6 +9,11 @@ import com.google.zxing.qrcode.QRCodeReader;
 
 /** Centered square in the unrotated camera buffer. Never scan outside the guide. */
 final class QrFrame {
+    // The system camera privacy switch can supply black frames despite a grant.
+    static boolean dark(byte[] frame,int pixels){
+        for(int i=0;i<pixels;i+=Math.max(1,pixels/512))if((frame[i]&255)>24)return false;
+        return true;
+    }
     static String read(byte[] nv21,int width,int height,int side){
         if(side<=0||side>width||side>height)return null;
         try{

@@ -1,6 +1,20 @@
 "use strict";
 // Device-only interactions. Session writes still go through app.js and Host.
 const phone=(()=>{
+  function cameraProblem(code){
+    const denied=code==="CAMERA_DENIED",blocked=code==="CAMERA_PERMISSION";
+    const help=denied?"相机只用于识别电脑上的配对二维码，画面只在本机处理。":
+      blocked?"请在系统设置中允许此应用使用相机，返回后再点「重试扫码」。":
+      code==="CAMERA_PREVIEW"?"没有收到可用画面。请检查系统相机开关，关闭其他使用相机的应用后重试。":
+      "请检查系统相机开关，关闭其他使用相机的应用后重试。";
+    const actions=[];
+    if(blocked)actions.push(button("打开应用设置","primary wide",()=>native({action:"systemSettings"})));
+    actions.push(button(denied?"重新申请":"重试扫码",blocked?"border wide":"primary wide",()=>{
+      dismiss();$("scan").click();
+    }),button("粘贴配对信息","quiet wide",()=>{dismiss();$("paste").click();}));
+    modal(denied||blocked?"扫码需要相机权限":code==="CAMERA_PREVIEW"?"相机预览未启动":"相机暂时不可用",
+      el("p",help),...actions);
+  }
   let dictation=null;
   function sync(ready,active,lock,sendable){
     $("mic").hidden=!sendable;
@@ -209,7 +223,8 @@ const phone=(()=>{
     let blurred=false;
     function resumeSettings(){
       blurred=false;
-      $("modal").querySelector(".noticeSettings")?.dispatchEvent(new Event("resume"));
+      if($("modal").open)for(const panel of $("modal").querySelectorAll(".noticeSettings,.systemPermissions"))
+        panel.dispatchEvent(new Event("resume"));
     }
     window.addEventListener("blur",()=>{blurred=!document.hidden;});
     window.addEventListener("focus",()=>{if(blurred&&!document.hidden)resumeSettings();});
@@ -379,10 +394,33 @@ const phone=(()=>{
   }
   // The OS update belongs to the application, not to a settings page or computer.
   let updateDownload;
+  function byteSize(bytes){
+    if(bytes>=1048576)return (bytes/1048576).toFixed(1)+" MiB";
+    if(bytes>=1024)return (bytes/1024).toFixed(1)+" KiB";
+    return bytes+" B";
+  }
+  function downloadMeter(){
+    const panel=el("div",null,"downloadMeter"),bar=el("progress");
+    const count=el("span"),speed=el("span"),stats=el("div");
+    bar.setAttribute("aria-label","安装包下载进度");
+    stats.append(count,speed);panel.append(bar,stats);panel.hidden=true;
+    return {panel,show({bytes=0,total=0,speed:rate=0,verifying=false}){
+      panel.hidden=false;
+      if(total>0){
+        bar.max=total;bar.value=bytes;
+        count.textContent=Math.min(100,Math.floor(bytes*100/total))+"% · "+byteSize(bytes)+" / "+byteSize(total);
+      }else{
+        bar.removeAttribute("value");count.textContent=byteSize(bytes);
+      }
+      speed.textContent=verifying?"校验中":byteSize(rate)+"/s";
+    }};
+  }
   async function updates(parent){
     const pending=updateDownload;
     const info=el("p","正在读取版本…"),status=el("p","仅在你点检查时访问本项目的 GitHub Releases。");
-    const actions=el("div");
+    const actions=el("div"),meter=downloadMeter(),card=el("section",null,"releaseCard");
+    const mark=el("span",null,"releaseMark");mark.append(icon("download"));
+    card.append(mark,info,status,meter.panel);
     const visit=button("查看 GitHub 发布页","quiet wide",()=>native({action:"openLink",url:releases}));
     status.setAttribute("role","status");status.tabIndex=-1;
     function offer(next){
@@ -390,7 +428,7 @@ const phone=(()=>{
       actions.replaceChildren(next);
       if(focused)status.focus({preventScroll:true});
     }
-    modal("应用更新",info,status,actions,visit);parentPage(parent);
+    modal("应用更新",card,actions,visit);parentPage(parent);
     const active=()=>actions.isConnected&&$("modal").open;
     try{
       const app=await native({action:"appInfo"});
@@ -402,20 +440,28 @@ const phone=(()=>{
         try{
           const tag=nextTag(await native({action:"releases"}),app.version);
           if(!active())return;
-          if(!tag){status.textContent="没有发现更新的版本。";return;}
+          if(!tag){
+            if(!ios)await native({action:"checkAsset",tag:app.version});
+            status.textContent="没有发现更新的版本。";return;
+          }
           if(ios){status.textContent="发现 "+tag+"。iPhone 需通过原签名分发渠道安装，请查看发布说明。";return;}
           const asset=await native({action:"checkAsset",tag});
           if(!active())return;
           if(!asset){status.textContent=tag+" 暂未提供适合此安装渠道的 APK。";return;}
-          status.textContent="发现 "+tag+"，下载后将校验安装包和签名。";
           if(asset==="verified")return ready(tag);
-          const download=button("下载更新","primary wide",()=>{
-            updateDownload={tag,done:native({action:"downloadUpdate",tag})};
-            return follow(updateDownload);
-          },{keepFocus:true});
-          offer(download);
+          available(tag,asset.partial);
         }catch(e){status.textContent=failure(e);}
       },{keepFocus:true});
+      function available(tag,partial,message){
+        status.textContent=message||(partial>0?tag+" 已下载 "+byteSize(partial)+"，可以继续。":
+          "发现 "+tag+"，下载后将校验安装包和签名。");
+        offer(button(partial>0?"继续下载":"下载更新","primary wide",()=>{
+          if(updateDownload)return;
+          const transfer={tag,done:native({action:"downloadUpdate",tag})};
+          updateDownload=transfer;
+          return follow(transfer);
+        },{keepFocus:true}));
+      }
       function ready(tag){
         status.textContent=tag+" 已校验。安装会退出当前应用，请先保存草稿。";
         const install=button("确认安装","primary wide",async()=>{
@@ -427,14 +473,45 @@ const phone=(()=>{
       }
       async function follow(transfer){
         status.textContent="正在下载并校验 "+transfer.tag+"…";
+        const tag=transfer.tag;
+        let timer,finished=false;
+        const pause=button("暂停下载","border wide",async()=>{
+          await native({action:"pauseUpdate",tag});
+          if(!finished&&active()){
+            status.textContent="正在暂停…";
+            pause.setAttribute("aria-disabled","true");
+          }
+        });
+        offer(guardRepeat(pause));
+        async function refresh(){
+          if(finished||!active())return;
+          if(!document.hidden){
+            try{
+              const sample=await native({action:"updateProgress",tag});
+              if(finished||!active())return;
+              if(Number.isFinite(sample?.bytes)){
+                meter.show(sample);
+                pause.hidden=sample.verifying===true;
+              }
+            }catch{} // The transfer result is authoritative, even if a sample was lost.
+          }
+          if(!finished&&active())timer=setTimeout(refresh,500);
+        }
+        refresh();
         try{
-          await transfer.done;
-          if(active())ready(transfer.tag);
+          const result=await transfer.done;
+          if(!active())return;
+          if(result?.paused)available(tag,result.partial);
+          else ready(tag);
         }catch(e){
           if(!active())return;
-          status.textContent=failure(e);
-          if(!actions.childElementCount)offer(retry);
+          if(e.message==="SIGNATURE"||e.message==="BAD_UPDATE")available(tag,0,failure(e));
+          else{
+            status.textContent="下载中断。请重新检查版本，以恢复可用的下载进度。";
+            offer(retry);
+          }
         }finally{
+          finished=true;clearTimeout(timer);meter.panel.hidden=true;
           if(updateDownload===transfer)updateDownload=null;
         }
       }
@@ -451,12 +528,48 @@ const phone=(()=>{
       offer(button("重试读取版本","primary wide",()=>updates(parent)));
     }
   }
-  function setting(text,symbol,action){
-    const b=button(text,"settingsItem",action);
-    b.prepend(icon(symbol));return b;
+  function setting(text,symbol,action,subtitle){
+    const b=button("","settingsItem",action),label=el("span");
+    label.append(el("b",text));
+    if(subtitle)label.append(subtitle);
+    b.append(icon(symbol),label,icon("chevron"));
+    return b;
+  }
+  function group(title,...children){
+    const section=el("section",null,"settingsGroup"),rows=el("div",null,"settingsRows");
+    rows.append(...children);
+    section.append(el("h3",title),rows);
+    return section;
+  }
+  function permissions(){
+    const rows=el("div",null,"systemPermissions"),help=el("p","需要使用相应功能时，应用才会请求权限。","settingsHelp");
+    const open=button("打开应用设置","border wide",()=>native({action:"systemSettings"}));
+    modal("系统权限",group("此设备",rows),help,open);
+    parentPage(settings);
+    let revision=0;
+    async function read(){
+      const attempt=++revision;
+      try{
+        const status=await native({action:"permissionStatus"});
+        if(!inDialog(rows)||attempt!==revision)return;
+        const items=[["相机","扫码配对",status.camera],["麦克风","语音输入",status.microphone]];
+        if(ios)items.push(["语音识别","将语音转为草稿",status.recognition]);
+        rows.replaceChildren();
+        for(const [name,use,allowed] of items){
+          const row=el("div",null,"systemPermission"),label=el("span");
+          label.append(el("b",name),el("small",use));
+          row.append(label,el("span",allowed?"已允许":"未允许"));
+          rows.append(row);
+        }
+      }catch(e){
+        if(inDialog(rows)&&attempt===revision)rows.textContent="暂时无法读取权限，请在系统设置中查看。";
+      }
+    }
+    rows.addEventListener("resume",read);
+    rows.textContent="正在读取权限…";read();
   }
   let routeWrite;
-  async function settings(grant){
+  async function settings(grant,connection=false){
     let routeError;
     if(routeWrite){
       const original=target,wait=el("p","正在保存连接策略…");
@@ -466,11 +579,11 @@ const phone=(()=>{
       grant=null;
     }
     // Forgetting a computer is local, even when the network is unavailable.
-    const old=target,id=cycle,scope=el("p","正在读取权限…"),options=el("div");
-    const active=()=>id===cycle&&target===old&&options.isConnected&&$("modal").open;
+    const old=target,id=cycle,scope=el("p","正在读取权限…"),options=el("div",null,"connectionOptions");
+    const route=el(connection?"p":"small","正在检查连接…");
+    const active=()=>id===cycle&&target===old&&inDialog(route);
     const automatic=old.v===2&&old.fallback==="forward";
     const policy=old.v===3?"自建中继 · P2P 优先":automatic?"P2P 优先 · 自动回切":old.v===2?"仅 P2P 直连":old.relay?"允许中继":"使用配对时的入口";
-    const route=el("p","正在检查连接…");
     const probe=el("p");probe.hidden=true;
     let routeCurrent=false;
     function showPath(data){
@@ -479,15 +592,28 @@ const phone=(()=>{
       const reason=({coordinator:"未收到协调服务回复",candidate:"未收到电脑的公网候选地址",peer:"未收到电脑的直连确认",route:"候选地址不可用",handshake:"直连握手未完成",validation:"直连授权检查未通过",network:"当前网络无法建立直连"})[data?.direct_probe];
       probe.hidden=!automatic||data?.connection_path!=="forward"||!reason;
       probe.textContent=probe.hidden?"":"上次直连尝试 · "+reason;
-      route.textContent=label?"本次连接 · "+label:"暂未确认连接路径";
+      route.textContent=(connection?"本次连接 · ":"")+(label||"暂未确认连接路径");
     }
-    options.className="connectionOptions";
-    const details=el("div",null,"connectionInfo");
-    details.append(scope,el("p","连接策略 · "+policy),route,probe);
-    if(old.v===3)relayUI.usage(details);
-    const routeChoice=el("div");
-    modal("设置",computers.shortcut(),details,routeChoice,options,setting("检查更新","refresh",()=>updates(settings)));
-    parentPage(workspaceMenu);
+    const routeChoice=el("div",null,"routeChoice");
+    if(connection){
+      const details=el("div",null,"connectionInfo");
+      details.append(scope,el("p","连接策略 · "+policy),route,probe);
+      if(old.v===3)relayUI.usage(details);
+      modal("连接详情",group(computers.title(),details),routeChoice);
+      parentPage(settings);
+    }else{
+      const versionLabel=el("small");
+      modal("设置",
+        group("设备与连接",computers.shortcut(),setting("连接详情","globe",()=>settings(null,true),route)),
+        group("任务与提醒",options),
+        group("应用",setting("系统权限","shield",permissions),
+          setting("检查更新","refresh",()=>updates(settings),versionLabel)));
+      parentPage(workspaceMenu);
+      // Local version only. Opening settings does not fetch releases.
+      native({action:"appInfo"}).then(app=>{
+        if(active()&&app?.version)versionLabel.textContent=updateDownload?"正在下载 "+updateDownload.tag:app.version;
+      }).catch(()=>{});
+    }
     $("modal").classList.add("settingsPage");
     if(routeError)$("dialogError").textContent=routeError;
     // Refresh the displayed route from the actual shared stream, even if settings stay open.
@@ -502,7 +628,7 @@ const phone=(()=>{
         let latest;
         try{latest=await readScope();}catch(e){if(active()&&e.message==="DENIED")return recheckGrant();}
         if(active()&&!switching){
-          if(!data&&latest)return settings(latest);
+          if(!data&&latest)return settings(latest,connection);
           showPath(latest);
         }
       }
@@ -539,7 +665,7 @@ const phone=(()=>{
         }),el("p",automatic?"仅直连模式在打洞失败时将无法连接。":"直连不可用时经自有服务器转发，直连恢复后自动切回。验证成功才保存。"));
       }
     }
-    if(old.v===2)offerRoute(old);
+    if(connection&&old.v===2)offerRoute(old);
     let data;
     try{data=grant||await (!catalog&&catalogRequest?.generation===cycle?catalogRequest.promise:readScope());}
     catch(e){if(active())scope.textContent=failure(e);}
@@ -547,12 +673,12 @@ const phone=(()=>{
     if(data){
       scope.textContent="授权范围 · "+(data.machine?"整台电脑":data.workspace?data.project:"仅当前任务");
 
-      if(data.workspace&&data.write)options.append(setting("新任务默认设置","layers",()=>taskDialog(true)));
+      if(!connection&&data.workspace&&data.write)options.append(setting("新任务默认设置","layers",()=>taskDialog(true)));
     }
     showPath(data);
     scheduleRoute();
-    if(old.v!==2)offerRoute(data?.direct_target);
-    if(window.BridgeNative&&!ios)noticeSettings(options,old,data,active);
+    if(connection&&old.v!==2)offerRoute(data?.direct_target);
+    if(!connection&&window.BridgeNative&&!ios)noticeSettings(options,old,data,active);
   }
   let noticeWrite;
   function noticeSettings(options,old,data,active){
@@ -564,8 +690,11 @@ const phone=(()=>{
       enabled=value;
       if(!enabled&&!(data?.write&&data.decide)){panel.remove();return;}
       toggle.hidden=help.hidden=false;
-      toggle.replaceChildren(icon("bell"),enabled?"停止后台提醒":"开启后台审批提醒");
-      state.textContent=enabled?"已开启，仅提醒当前电脑。切换电脑后需重新开启。":"后台审批提醒已关闭。";
+      toggle.replaceChildren(icon("bell"),el("span","后台审批提醒"),el("i",null,"noticeSwitch"));
+      toggle.setAttribute("role","switch");
+      toggle.setAttribute("aria-checked",String(enabled));
+      state.hidden=!enabled;
+      state.textContent=enabled?"仅提醒当前电脑，切换电脑后需重新开启。":"";
     }
     // The persistent notification can stop alerts outside this page. Only
     // refresh the mounted panel, never race the system permission prompt.
@@ -584,6 +713,7 @@ const phone=(()=>{
         if(!active()||id!==revision)return;
         enabled=undefined;
         toggle.hidden=e.message==="APP_UNSUPPORTED";
+        state.hidden=false;toggle.removeAttribute("role");toggle.removeAttribute("aria-checked");
         toggle.replaceChildren(icon("bell"),"重试读取后台提醒");
         help.hidden=true;
         state.textContent=toggle.hidden?"当前手机应用不支持后台提醒，请先更新应用。":"暂时无法读取后台提醒状态。";
@@ -613,5 +743,5 @@ const phone=(()=>{
     options.append(panel);
     read();
   }
-  return {init,settings,controls:sync,tool,describe,syncApprovalSheet,syncToolSheet,updates,cancel,coverComposer,recording:()=>!!dictation,nextTag};
+  return {init,settings,cameraProblem,controls:sync,tool,describe,syncApprovalSheet,syncToolSheet,updates,cancel,coverComposer,recording:()=>!!dictation,nextTag};
 })();

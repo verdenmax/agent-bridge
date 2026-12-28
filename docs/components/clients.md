@@ -14,11 +14,19 @@
 
 ## 手机导航与电脑选择
 
+手机设置参考 [Android 设置分组与层级](https://developer.android.com/develop/ui/views/components/settings/organize-your-settings) 和 [Apple 设置指南](https://developer.apple.com/design/human-interface-guidelines/settings)。一级展示设备与连接、任务与提醒、应用。连接详情集中显示授权、路径、诊断和策略切换，只有打开详情才读取中继用量。系统权限页只查询本机授权，回到前台时重读。进入设置不请求相机、麦克风或通知权限，也不主动访问发布源。后台提醒只在支持的设备和授权下提供，已开启时始终保留关闭入口。
+
 名称没有改变时禁用保存。管理其他电脑时，如果正编辑名称，设为默认的按钮会明确显示「保存并设为默认电脑」，在同一笔设备目录写入中保存两项。设为默认不切换当前连接。
 
-检查更新、下载、系统安装分开确认。状态由读屏播报，切换操作时焦点移到结果。下载时返回再进入会跟随同一笔下载。下载结束后重新检查时，只有本次运行已验证过的相同版本、校验和，且缓存文件仍在，才会再次提供安装。即便下载立即完成，双击下载也不能触发安装。
+检查更新、下载、系统安装分开确认。状态由读屏播报，切换操作时焦点移到结果。下载时返回再进入会跟随同一笔下载。重启后打开更新页重新检查版本，同一版本和渠道的下载可以续传。已完整下载的文件重新通过校验后才提供安装。即便下载立即完成，双击下载也不能触发安装。
 
 左上角打开任务抽屉。只有中间列表滚动，底部设置独立于网络和项目授权。在同一授权范围内收紧单项权限时，抽屉与设置保留，并按最新授权更新操作。更换工作区时关闭旧页面。搜索与项目筛选共用同一份条件，作用于连接中、执行中和历史任务。设备设置、设备列表、编辑和忘记确认共用上一级返回动作，关闭按钮退出弹层。保存电脑名称后，已打开的设置或抽屉同步更新名称，保留当前页面和滚动位置。
+
+### Android 更新与缓存
+
+[更新入口](../../mobile/android/src/Updates.java)负责限定 GitHub 仓库、校验清单、渠道、版本及签名。所有安装包读写在同一个串行工作线程中执行。页面仅在展示下载时读取本机进度快照，不写入会话或发送给电脑。速度按本次新增字节计算，长度未知时显示字节数。退出页面不取消下载，主动暂停或系统回收后可在缓存仍在时恢复。只有用户选择检查更新时才读取发布源。
+
+[下载器](../../mobile/android/src/UpdateTransfer.java)只在应用私有缓存写入带版本和摘要的临时文件。按 [HTTP Range](https://www.rfc-editor.org/rfc/rfc9110.html#section-14.2) 请求剩余字节，严格检查 206 起点、终点、总量与长度。200 重写，416 或错误区间只从零重试一次。总大小最多 128 MiB。清单确认新包时，只清理自己管理的过期安装包与分片。查询失败保留可恢复文件，完整性错误删除坏包。通过校验才原子发布为按摘要命名的 APK。交给安装器前再次验证摘要、应用标识、签名和版本。iOS 只提供发布说明。
 
 ### 手机系统栏与留白
 
@@ -29,7 +37,9 @@
 
 底部面板、文件预览和子 Agent 阅读器共用可视区域的高度和偏移。原生已经避让系统栏，页面不再额外加安全区。新增面板时沿用这一规则，用 `--sheet-limit` 限制最大展开高度，标题和关闭键留在滚动内容之外。文件预览的最小高度也跟随可见高度缩短，给底部操作留空间。模型等浮动菜单还需根据 `visualViewport` 横向位置与宽度重新定位，避免放大后菜单落到屏幕外。
 
-手机相机只在使用扫码时打开。[Android 取景器](../../mobile/android/src/ScanPanel.java) 和 [iOS 取景器](../../mobile/ios/Scanner.swift) 在系统安全区居中等比裁切预览，先按系统字号测量标题、可换行提示和粘贴按钮，再从上下两侧为控件保留空间。容不下提示时隐藏辅助说明，短屏优先保留取景框、退出和手动配对。调整字号后，绘制与识别仍使用同一个居中方框。参见 [Android 非线性文字缩放](https://developer.android.com/about/versions/14/features) 和 [Apple 大字号评估](https://developer.apple.com/help/app-store-connect/manage-app-accessibility/larger-text-evaluation-criteria/)。Android 横屏在两侧能容纳标题和按钮时将它们移到框外两侧。Android 优先选择不超过 1080p 像素数的最大预览，按预览比例将方框换算为 [NV21 解码区域](../../mobile/android/src/QrFrame.java)。[单帧缓冲](https://developer.android.com/reference/android/hardware/Camera#addCallbackBuffer(byte[]))在解码结束后归还，慢帧不排队。iOS 使用预览层转换识别区域并检查码的中心。两端只在本机解码，不上传图像。布局参考 [Android 相机预览](https://developer.android.com/media/camera/camera2/camera-preview)、[系统栏与边衬区](https://developer.android.com/develop/ui/views/layout/edge-to-edge) 和 [Apple 相机预览层](https://developer.apple.com/documentation/avfoundation/avcapturevideopreviewlayer)。
+手机相机只在使用扫码时打开。[Android 取景器](../../mobile/android/src/ScanPanel.java) 和 [iOS 取景器](../../mobile/ios/Scanner.swift) 在系统安全区居中等比裁切预览，先按系统字号测量标题、可换行提示和粘贴按钮，再从上下两侧为控件保留空间。容不下提示时隐藏辅助说明，短屏优先保留取景框、退出和手动配对。调整字号后，绘制与识别仍使用同一个居中方框。参见 [Android 非线性文字缩放](https://developer.android.com/about/versions/14/features) 和 [Apple 大字号评估](https://developer.apple.com/help/app-store-connect/manage-app-accessibility/larger-text-evaluation-criteria/)。Android 横屏在两侧能容纳标题和按钮时将它们移到框外两侧。Android 优先选择不超过 1080p 像素数的最大预览，按预览比例将方框换算为 [NV21 解码区域](../../mobile/android/src/QrFrame.java)。[相机驱动](../../mobile/android/src/ScanCamera.java)在专用线程上串行打开与释放，只在上一帧处理结束后再向系统请求一帧，避免按固定布局分配缓冲。iOS 使用预览层转换识别区域并检查码的中心。两端只在本机解码，不上传图像。布局参考 [Android 相机预览](https://developer.android.com/media/camera/camera2/camera-preview)、[系统栏与边衬区](https://developer.android.com/develop/ui/views/layout/edge-to-edge) 和 [Apple 相机预览层](https://developer.apple.com/documentation/avfoundation/avcapturevideopreviewlayer)。
+
+遵循 [Android 运行时授权](https://developer.android.com/training/permissions/requesting) 和 [iOS 相机授权](https://developer.apple.com/documentation/avfoundation/requesting-authorization-to-capture-and-save-media)。点击扫码才请求授权，拒绝后按系统状态提供重新申请或应用设置。Android 等待授权、前台、窗口焦点和预览表面，暂停时释放设备，退入后台取消。每次重建预览都会让旧回调失效。5 秒内显示帧或识别帧缺失时，用设备默认参数再试一次。持续黑帧提示检查遮挡和系统相机开关。预览或硬件故障保留重试和粘贴入口。
 
 扫描结果仍是字符串，选「粘贴配对信息」时原生端关闭相机并返回 `{manual:true}`，只打开空白编辑框，等用户粘贴并确认。取消不报错。打开手动输入、已配对电脑或应用更新后，迟到的扫码结果不能覆盖新页面或发起配对。
 
