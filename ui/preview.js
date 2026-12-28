@@ -405,15 +405,16 @@ const filePreview=(()=>{
       const original=read,attemptSignal=attempt.signal;
       const active=()=>live()&&attempt?.signal===attemptSignal;
       const valid=()=>active()&&!attemptSignal.aborted&&!document.hidden;
-      const image=async()=>{
-        // toBlob cannot be stopped. Allow another copy before its callback arrives.
+      const cancellable=async task=>{
+        // Conversion and clipboard callbacks may outlive the selected view.
+        // Release the button immediately when that copy is abandoned.
         let stop;
         const cancelled=new Promise((_,reject)=>{
           stop=()=>reject(Error("CANCELLED"));
           attemptSignal.addEventListener("abort",stop,{once:true});
         });
         try{
-          const data=await Promise.race([original(),cancelled]);
+          const data=await Promise.race([task(),cancelled]);
           if(!valid())throw Error("CANCELLED");
           return data;
         }finally{attemptSignal.removeEventListener("abort",stop);}
@@ -427,16 +428,16 @@ const filePreview=(()=>{
           // A delayed fallback must not create a selection in a reopened toolbar.
           const host=el("span");host.style.display="contents";tools.append(host);
           attemptSignal.addEventListener("abort",()=>host.remove(),{once:true});
-          try{await copyText(original(),host);}finally{host.remove();}
-        }else if(mobile)await sendImage(await image(),attemptSignal);
+          try{await cancellable(()=>copyText(original(),host));}finally{host.remove();}
+        }else if(mobile)await sendImage(await cancellable(original),attemptSignal);
         else{
           // WebKit requires starting write() in the original click, before conversion.
           if(!navigator.clipboard?.write||!window.ClipboardItem)throw Error("COPY_FAILED");
-          const data=image();
+          const data=cancellable(original);
           data.catch(()=>{}); // A denied write may never consume the conversion promise.
           // WebKit can turn the conversion error into a generic permission failure.
           const write=navigator.clipboard.write([new ClipboardItem({"image/png":data})]);
-          await Promise.all([data,write]);
+          await cancellable(()=>Promise.all([data,write]));
         }
         if(!valid())throw Error("CANCELLED");
         copyButton.replaceChildren(icon("check"));

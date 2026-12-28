@@ -125,8 +125,11 @@ const archivePreview=(()=>{
     signal.addEventListener("abort",cancelRead,{once:true});
     function draw(folder,focus){
       cancelRead();clearError?.();current=folder;list.replaceChildren();
+      // Keep macOS sidecars available after the ordinary files and folders.
+      const auxiliary=entry=>entry.children?folder===root&&entry.name==="__MACOSX":
+        entry.name===".DS_Store"||entry.name.startsWith("._")&&folder.children.has(entry.name.slice(2));
       const entries=Array.from(folder.children.values()).sort((a,b)=>
-        Number(!!b.children)-Number(!!a.children)||order.compare(a.name,b.name));
+        Number(auxiliary(a))-Number(auxiliary(b))||Number(!!b.children)-Number(!!a.children)||order.compare(a.name,b.name));
       const label=entry=>entry.name+(entry.children?"/":"");
       copy("复制目录",entries.length?()=>entries.map(label).join("\n"):null);
       const paths=[];
@@ -141,14 +144,14 @@ const archivePreview=(()=>{
       path.append(el("bdi",path.title));
       bar.append(path,el("small",entries.length+" 项"));
       list.append(bar);
-      if(skipped)list.append(el("p","已略过 "+skipped+" 个不安全、重复或无法识别的条目。","archiveHint"));
+      if(folder===root&&skipped)list.append(el("p","已略过 "+skipped+" 个不安全、重复或无法识别的条目。","archiveHint"));
       if(!entries.length)list.append(el("p","此目录为空","archiveHint"));
       const rows=el("div",null,"archiveRows");list.append(rows);
       let selected;
       for(const entry of entries){
         const row=button("","quiet archiveRow",async()=>{
           if(signal.aborted)return;
-          if(entry.children){draw(entry);return;}
+          if(entry.children){folder.top=list.scrollTop;draw(entry);return;}
           cancelRead();
           const request=reading=new AbortController();
           clearError?.();row.setAttribute("aria-busy","true");
@@ -170,17 +173,16 @@ const archivePreview=(()=>{
         if(entry===focus)selected=row;
       }
       list.scrollTop=0;
-      if(selected&&focus===archive.focus){
+      if(selected){
         // A cached index renders before the footer is attached. Restore once
         // the list has its final height, accounting for rotation and reflow.
         queueMicrotask(()=>{
           if(!selected.isConnected)return;
-          list.scrollTop=archive.top||0;
+          list.scrollTop=(focus===archive.focus?archive.top:folder.top)||0;
           selected.focus({preventScroll:true});
           selected.scrollIntoView({block:"nearest"});
         });
-      }else if(selected)selected.focus();
-      else if(focus||folder!==root)bar.querySelector("button")?.focus({preventScroll:true});
+      }else if(focus||folder!==root)bar.querySelector("button")?.focus({preventScroll:true});
     }
     archive.up=()=>{
       if(!current.parent)return false;
