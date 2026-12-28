@@ -557,9 +557,18 @@ const messageFiles=(()=>{
       if(pendingExport===token)cancelExport();
     }
   }
-  const quoteAllowed=f=>!catalog?.file_policy?.preview_only&&!f.root&&current&&f.path&&f.project===current.project&&projectFiles()&&
-    !$("text").disabled;
+  const taskPath=f=>!catalog?.file_policy?.preview_only&&!f.root&&current&&f.path&&f.project===current.project&&projectFiles();
+  const quoteAllowed=f=>taskPath(f)&&!$("text").disabled;
   const canQuote=f=>quoteAllowed(f)&&!(mobile&&phone.recording());
+  // A project attachment copy has no path. Only a task file can add a new
+  // reference, even while the first chunk is still being read.
+  let viewingTaskPath=false;
+  function choosingPath(){
+    if($("fileViewer").open&&viewingTaskPath)return true;
+    if(!$("choicePanel").open)return false;
+    const anchor=document.querySelector('.fileLink[aria-expanded="true"],.fileOpen[aria-expanded="true"]');
+    return !!anchor?.fileReference&&taskPath(anchor.fileReference);
+  }
   function returnToChat(){
     revealConversation();
     resize();$("text").focus();
@@ -596,6 +605,7 @@ const messageFiles=(()=>{
   function open(f,intent="preview",parent=null,folder=null){
     close();
     projectPreview=!!f.path||fromProject.has(f.local)||!!parent?.restricted;
+    viewingTaskPath=!!taskPath(f);
     if(parent){
       $("fileParent").hidden=false;
       archiveBack=()=>{parent.restore();return true;};
@@ -765,7 +775,7 @@ const messageFiles=(()=>{
       if(intent==="share"&&mobile)share?.click();
     }
   }
-  return {listedSize,card,cards,open,bindMenu,back,close,closeProject,reset,inline,tool,checkUpload,prepareUpload,syncReferences,sync:()=>syncActions?.()};
+  return {listedSize,card,cards,open,bindMenu,back,close,closeProject,reset,inline,tool,checkUpload,prepareUpload,syncReferences,choosingPath,sync:()=>syncActions?.()};
 })();
 
 // A single read-only navigator for a task, an approved computer location and

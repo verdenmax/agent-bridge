@@ -318,7 +318,7 @@ document.addEventListener("pointerdown",event=>{
   const button=event.target.closest?.("button");
   pressedSurface={layer:event.target.closest?.("dialog")?.id,page:sheetPage,mouse:event.pointerType==="mouse",
     touch:event.pointerType==="touch",command:composerCommand(button)};
-  if(event.isPrimary&&button&&!button.matches(':disabled,[aria-disabled="true"]'))
+  if(event.isPrimary&&button&&!button.matches(":disabled")&&!button.closest('[aria-disabled="true"]'))
     pressedButtons.set(button,pressedSurface);
   if(lastSurfaceTap)lastSurfaceTap.held=repeatTap(lastSurfaceTap,event);
 },true);
@@ -385,8 +385,8 @@ function leaveDialog(leave,trigger){
 function presentDialog(dialog){
   // The live transcript can fold or follow a new reply behind the dialog.
   const origin=document.activeElement,scroll=$("scroll");
-  if(dialog.matches("#modal,#agentDialog,#fileViewer")&&
-     scroll.contains(origin)&&origin.matches(".fileLink,.fileOpen,.fileSave,.activity,.toolRecord,[data-agent-ref]")){
+  const action=origin?.matches(".fileLink,.fileOpen,.fileSave,.activity,.toolRecord,[data-agent-ref]");
+  if(dialog.matches("#modal,#agentDialog,#fileViewer")&&action&&scroll.contains(origin)){
     const relativeTop=()=>origin.getBoundingClientRect().top-scroll.getBoundingClientRect().top;
     const offset=relativeTop();
     dialog.restoreMessage=()=>{
@@ -398,6 +398,16 @@ function presentDialog(dialog){
       scroll.scrollTop+=relativeTop()-offset;
       origin.scrollIntoView({block:"nearest",inline:"nearest"});
     };
+  }else if(dialog.matches("#modal,#fileViewer")&&
+           (origin?.matches(".fileScroll .fileEntry")||action&&origin.closest("#agentMessages,.toolSheet"))){
+    // The covered list or reader may have shrunk while focus was in the dialog.
+    // Let a retry, attachment or path insertion finish moving focus first.
+    dialog.restoreMessage=()=>queueMicrotask(()=>{
+      if(document.activeElement!==origin)return;
+      origin.scrollIntoView({block:"nearest",inline:"nearest"});
+      const view=origin.closest("#agentMessages");
+      if(view&&childReading)rememberReading(view,childReading,atTail(view));
+    });
   }
   sheetPage++;
   cancelNotice();
@@ -696,7 +706,11 @@ new ResizeObserver(()=>{
   $("latest").hidden=pages.following;
   if(pages.following)taskReplies.visible();
 }).observe($("scroll"));
-new ResizeObserver(()=>reflowReader($("agentMessages"),childReading)).observe($("agentMessages"));
+new ResizeObserver(()=>{
+  // Back may have already placed the focused control in the new viewport.
+  const view=$("agentMessages");
+  if(childReading&&reflowing(view,childReading))reflowReader(view,childReading);
+}).observe($("agentMessages"));
 // Native tabbing can stop underneath the sticky reply actions. The keyboard
 // can also shrink the panel after focus was already placed.
 function revealDecisionField(){
@@ -981,6 +995,8 @@ function controls(){
   $("reviewer").disabled=!ready||lock||!!blockedIssue;
   // A read-only archive can still belong to an authorized project.
   const attach=$("attach"),canBrowse=projectFiles(),canUpload=has("upload")&&!blockedIssue;
+  const projectChoice=$("browseAttachment");
+  if(projectChoice)projectChoice.hidden=!canBrowse;
   attach.hidden=!canUpload&&!canBrowse;
   attach.disabled=lock||!!fileCheck||!ready;
   attach.onclick=canUpload?attachmentOptions:()=>browse();
@@ -1069,10 +1085,10 @@ function receipt(){
     }));
   }));
 }
-// An open composer dialog can already be picking a file for the next message.
-// Attachments and options still in the tray belong to the in-flight one.
+// A task path can start a new draft from the directory or the conversation.
+// A preview of the outgoing attachment still belongs to the in-flight one.
 function startedNextDraft(){
-  return !!$("text").value||draftDialog&&$("modal").open;
+  return !!$("text").value||draftDialog&&$("modal").open||messageFiles.choosingPath();
 }
 function editingDraft(){
   // A picker can already belong to the next message before it returns a value.
@@ -1340,6 +1356,9 @@ function select(row,initialText="",createdAtRevision){
   const id=++version;
   if(current){
     const draft=firstDraft||$("text").value;
+    // A pending upload or fork owns its files until that operation settles.
+    if(row&&row.session!==current.session&&selected.length&&!busy.has(current.session))
+      flash("返回时请重选附件",$("shell"));
     drafts.set(current.session,draft);
     const linked=current.state==="history"&&attempts.get(current.session);
     if(linked?.draftSource===current.session&&linked.session!==closing)moveHistoryDraft(linked);
@@ -1777,8 +1796,9 @@ function attachmentOptions(){
     if(id!==version||!has("upload"))throw Error("STALE_BINDING");
     dismiss();chooseFiles(id);
   }),el("p","支持常用图片和 UTF-8 文本。单个文本不超过 256 KiB，最多 4 个附件，共 8 MiB。发送后内容会交给当前模型。单选 PDF 或 ZIP 可在本机预览，不会添加到消息。")];
-  if(projectFiles())items.push(button("浏览项目文件","border wide",()=>browse({fromAttach:true},id)));
-  composerModal("添加到对话",...items);
+  const projectChoice=button("浏览项目文件","border wide",()=>browse({fromAttach:true},id));
+  projectChoice.id="browseAttachment";projectChoice.hidden=!projectFiles();
+  composerModal("添加到对话",...items,projectChoice);
 }
 async function upload(session,file,checkDraft){
   let token,offset=0;

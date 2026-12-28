@@ -244,13 +244,17 @@ class Device:
         await install.scroll_into_view_if_needed()
         # A pending native response may unlock the focused button while
         # a second finger press is still in progress.
-        await install.evaluate("""button=>{
-          button.setAttribute("aria-disabled","true");
-          button.addEventListener("pointerdown",()=>button.removeAttribute("aria-disabled"),{once:true});
-        }""")
-        rect=await install.bounding_box()
-        await page.touchscreen.tap(rect["x"]+rect["width"]/2,rect["y"]+rect["height"]/2)
-        await expect(install).to_be_enabled()
+        # The pending state can belong to a whole group, as in the share sheet.
+        for group in (False,True):
+            await install.evaluate("""(button,group)=>{
+              const scope=group?button.parentElement:button;
+              scope.setAttribute("aria-disabled","true");
+              button.addEventListener("pointerdown",()=>scope.removeAttribute("aria-disabled"),{once:true});
+            }""",group)
+            rect=await install.bounding_box()
+            await page.touchscreen.tap(rect["x"]+rect["width"]/2,rect["y"]+rect["height"]/2)
+            await expect(install).to_be_enabled()
+            assert not any(step[0]=="installUpdate" for step in self.steps)
         await install.click()
         await expect(page.locator(".releaseCard [role=status]")).to_contain_text("未能确认系统安装界面")
         assert sum(step[0]=="installUpdate" for step in self.steps)==1
