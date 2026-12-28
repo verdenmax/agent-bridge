@@ -46,7 +46,7 @@ const tour=(()=>{
     ]},
     {id:"settings",steps:[
       ["drawer","disconnect","打开设置","在这里管理电脑、连接和应用偏好，也可以重看使用教程。","打开设置"],
-      ["settings","computerPicker","切换或添加电脑","这里可以切换电脑或设为默认。本次无需切换。","完成",()=>dismiss()]
+      ["settings","computerPicker","切换或添加电脑","这里可设默认电脑。教程不会切换连接。","完成",()=>dismiss()]
     ]}
   ];
   function menuHint(){
@@ -87,7 +87,9 @@ const tour=(()=>{
   }
   async function ready(){
     if(run&&(!online||run.task!==current?.session))stop();
-    if(!offer||!online||!catalog||refreshing||document.hidden)return;
+    // The first snapshot can bring a decision and changes the action menu.
+    // Opening that menu before it settles would immediately invalidate it.
+    if(!offer||!online||!catalog||refreshing||document.hidden||current&&!snapshot)return;
     const ticket=offer;
     if(!ticket.claimed){
       if(ticket.pending)return;
@@ -192,8 +194,10 @@ const tour=(()=>{
         if(!step.valid())return step.refresh();
         return step.skipTopic();
       }
-      if(anchor.id==="drawerFiles"||anchor.id==="computerPicker")anchor.scrollIntoView({block:"nearest"});
+      if(anchor.id==="drawerFiles"||anchor.id==="computerPicker")anchor.scrollIntoView({block:"end"});
       position(layer,anchor);
+      // A sliding drawer moves the target without resizing it.
+      if(host.getAnimations?.().some(animation=>animation.playState==="running"))schedule();
     }
     function schedule(){if(!changing&&!disposed&&!frame)frame=requestAnimationFrame(layout);}
     function forward(){
@@ -299,7 +303,7 @@ const tour=(()=>{
     const right=x+width,bottom=y+height;
     const before=box.left-x>right-box.right;
     const sideSpace=Math.min(width,before?box.left-x:right-box.right);
-    const canFitSide=sideSpace>=(menu?184:260)+2*gap;
+    const canFitSide=sideSpace>=(menu||anchor.id==="drawerFiles"?184:260)+2*gap;
     // Reserve the measured text and buttons before fitting the scrollable
     // action menu. Its picker still owns the normal maximum height.
     card.removeAttribute("data-wide");
@@ -331,7 +335,9 @@ const tour=(()=>{
       width:box.width+6+"px",height:box.height+6+"px"});
     card.style.width=w+"px";
     // Keep a scrollable line above the buttons under extreme magnification.
-    card.style.maxHeight=Math.min(height-2*edge,beside?height:Math.max(buttons+36,room-gap-edge))+"px";
+    const limit=Math.min(height-2*edge,beside?height:Math.max(buttons+36,room-gap-edge));
+    card.querySelector(".tourMeta").hidden=limit<120;
+    card.style.maxHeight=limit+"px";
     const h=card.offsetHeight;
     const aligned=above?box.top-gap-h:box.bottom+gap;
     const top=clamp(y+edge,preview?bottom-edge-h:beside?cy-h/2:aligned,bottom-edge-h);

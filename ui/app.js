@@ -131,10 +131,13 @@ const delay = ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const short = s=>s.slice(s.indexOf("-")+1,s.indexOf("-")+9);
 const readAction=action=>["history","transcript","models"].includes(action);
 const has=action=>current?.actions.includes(action)&&
+  // Watch can see another client's new turn before list retires idle commands.
+  !(snapshot?.active_turn&&["compact","review"].includes(action))&&
   (!desktopBusy(current)||["history","transcript","models","stream","upload","send_with_model","reviewer","permission"].includes(action))&&
   !(mobile&&catalog?.write===false&&!readAction(action))&&
   !(mobile&&action==="permission"&&!catalog?.sandbox)&&
   !(mobile&&catalog?.decide===false&&["reviewer","permission","observe","detach","receiving"].includes(action));
+const liveSendable=()=>has("send_peer")||has(snapshot?.active_turn?"steer":"send");
 const json = value=>JSON.stringify(value);
 function native(req,signal){
   return new Promise((resolve,reject)=>{
@@ -849,8 +852,8 @@ function controls(){
     $("writerMessage").textContent=state+"请在 Codex App 或其他客户端关闭此对话后重试。";
     $("retryWriter").disabled=lock||checkingWriter===version;
     $("forkWriter").hidden=!canBranch(current);
-    $("forkWriter").disabled=!ready||lock||checkingWriter===version||!!attempts.get(current.session)?.check;
-    $("forkWriter").textContent=branching===version?"正在创建…":"分支对话";
+    $("forkWriter").disabled=!ready||branchBlocked(current);
+    $("forkWriter").textContent=branching===version?"正在创建…":pendingBranch(current)?"核对分支":"分支对话";
   }else if(!writerBusy(current,snapshot))rechecked=null;
   $("reviewer").hidden=!has("reviewer")||active;
   $("reviewer").disabled=!ready||lock||!!blockedIssue;
@@ -861,7 +864,7 @@ function controls(){
   attach.onclick=canUpload?attachmentOptions:()=>browse();
   attach.title=canUpload?(canBrowse?"添加附件或浏览项目":"添加附件"):"浏览项目文件";
   attach.setAttribute("aria-label",attach.title);
-  const sendable=!waiting&&(history?!issue:has("send_peer")||(active?has("steer"):has("send")));
+  const sendable=!waiting&&(history?!issue:liveSendable());
   if(activeReply?.isConnected){
     const q=snapshot&&latestFollowup(snapshot.events||[]);
     const reason=followupBlock(q,sendable);
@@ -903,7 +906,7 @@ function controls(){
   $("hint").textContent=running?"执行中":has("send_peer")?(active?"发送将排队":"协作消息"):(active&&has("steer")?"追加指令":"");
   showSettings();syncPickers(ready,lock);
   if(mobile)phone.controls(ready,active,lock,sendable||waiting||draftOnly);
-  messageFiles.sync();receipt();
+  messageFiles.sync();receipt();focusOpenedTask();
 }
 let receiptKey;
 function receipt(){
@@ -1019,7 +1022,7 @@ function showReceipt(out,r,onSettled){
     }
     if(generation!==cycle||!query.isConnected)return;
     query.disabled=false;query.textContent="查询状态";
-    if(!r.check&&r.control)onSettled?.(r);
+    if(!r.check&&(r.control||r.fork))onSettled?.(r);
     if(out!==$("receipt")&&out.isConnected&&!inCard)showReceipt(out,r,onSettled);
   }
 }
@@ -1047,6 +1050,7 @@ async function checkReceipt(r,onSettled){
   }catch(e){if(generation!==cycle)return;r.message=failure(e);}
   finally{r.checking=null;}
   if(r.request)syncReply(r);
+  if(r.fork)controls();
   if(currentFollowup(r)){
     if(r.accepted)draw(snapshot);
     controls();
@@ -1283,6 +1287,7 @@ async function watch(session,active,initialText=""){
       }
       // A delayed watch cannot clear a list outage or enable writes offline.
       watchError="";backoff=900;recovered("watch");controls();
+      if(mobile&&data.snapshot)tour.ready();
       if(first&&!document.hidden&&data.snapshot&&!snapshot.active_turn&&has("send")&&!$("send").disabled&&
         $("text").value===first&&!selected.length)submit("send");
       await delay(data.snapshot?280:100);
@@ -1300,6 +1305,7 @@ async function watch(session,active,initialText=""){
       if(e.message==="NO_HISTORY"){watchError="";snapshot={events:[]};draw(snapshot);recovered("watch");}
       else failedWatch(e);
       controls();
+      if(mobile&&e.message==="NO_HISTORY")tour.ready();
       await delay(backoff);backoff=Math.min(8000,backoff*2);
     }
   }
@@ -1313,8 +1319,8 @@ function reconcileReviewer(row){
   if(paused&&!row.actions.some(a=>["stream","reviewer","send"].includes(a)))return;
   menu.value="";
 }
-async function refresh(){
-  if(document.hidden||refreshing?.client===agentClient||(mobile&&!target))return;
+async function refresh({writerCheck=false,verifyScope=false}={}){
+  if(document.hidden||(!writerCheck&&refreshing?.client===agentClient)||(mobile&&!target))return;
   const today=refreshCalendar();
   const c=cycle,id=version,client=agentClient,request={client};
   refreshing=request;
@@ -1322,13 +1328,16 @@ async function refresh(){
   try{
     const list=await rpc("list");
     if(stale())return;
-    if(mobile&&needsScope(list)){
-      await readScope();
+    let grant;
+    if(mobile&&(verifyScope||needsScope(list))){
+      grant=await readScope();
       if(stale())return;
     }
     if(mobile&&catalog?.decide===false)for(const row of list)delete row.pending_count;
     if(mobile)computers.verified(list);
+    const reconnect=!online||verifyScope;
     online=true;recovered("list");roster=list;subagents();
+    if(reconnect&&grant)phone.syncConnection(grant);
     taskReplies.observe(list);
     const next=list.find(r=>r.session===current?.session);
     if(next?.can_pin)recovered("pin:"+next.pinned);
@@ -1354,7 +1363,8 @@ async function refresh(){
       lastList=key;
       renderList();sidebar?.redraw();drawer?.panel?.redraw();
     }
-    refreshDesktop();
+    // An explicit writer check reads the selected log itself after this list.
+    if(!writerCheck)refreshDesktop();
     if(current&&!next&&(current.state==="history"||terminal(current))){
       const live=connected(current);
       if(terminal(live)&&!busy.has(current.session)&&!attempts.get(current.session)?.check&&!selected.length){
@@ -1363,7 +1373,7 @@ async function refresh(){
     }
     if(current?.state==="history"){
       if(snapshot)historyOptions(current,snapshot);
-      controls();return;
+      controls();return true;
     }
     // close can finish before the refresh that raced it. Let its reply restore the log.
     if(!next&&closing&&current?.session===closing)return;
@@ -1378,11 +1388,12 @@ async function refresh(){
       if(!next.title&&current.title)next.title=current.title;
       current=next;header();if(load)models(current.session,version);
     }else if($("empty").hidden)select(null);
-    controls();
+    controls();return true;
   }catch(e){
     if(stale())return;
     if(mobile&&e.message==="DENIED"){await recheckGrant();return;}
     online=false;lastList="";renderList();sidebar?.redraw();drawer?.panel?.redraw();
+    if(mobile){scopeRequest=null;phone.syncConnection();}
     controls();banner(failure(e)+"，正在重试…","list");
   }finally{if(refreshing===request){refreshing=false;tour.ready();}}
 }
@@ -1404,6 +1415,41 @@ $("text").onkeydown=e=>{
     if(!e.repeat)$("send").click();
   }
 };
+// The reader is a stable focus target while a keyboard selection loads.
+// Any subsequent navigation takes precedence over moving into the editor.
+let keyboardTask;
+function focusOpenedTask(){
+  if(keyboardTask!==version||!snapshot)return;
+  keyboardTask=null;
+  if(document.activeElement===$("scroll")&&!document.hidden&&!snapshot.pending?.length&&!$("text").disabled)
+    $("text").focus({preventScroll:true});
+}
+function navigateTasks(e){
+  if(!["ArrowDown","ArrowUp","Enter"].includes(e.key)||e.defaultPrevented||e.isComposing||
+    e.shiftKey||e.ctrlKey||e.metaKey||e.altKey||!(e.target instanceof HTMLElement))return;
+  const search=(drawer?.panel||sidebar)?.search;
+  const list=drawer?.panel?.root||$("sessionPane");
+  const selector=".entry[data-session]:enabled,.results .more:enabled";
+  const row=e.target.matches(selector)&&list.contains(e.target);
+  if(!row&&e.target!==search)return;
+  if(e.key==="Enter"){
+    if(!row||mobile||!e.target.dataset.session)return;
+    e.preventDefault();
+    if(e.repeat)return;
+    e.target.click();
+    if(current&&e.target.dataset.thread===threadKey(current)){
+      $("scroll").focus({preventScroll:true});
+      keyboardTask=version;focusOpenedTask();
+    }
+    return;
+  }
+  if(!row&&e.key==="ArrowUp")return;
+  const rows=[...list.querySelectorAll(selector)];
+  const i=rows.indexOf(e.target)+(e.key==="ArrowDown"?1:-1);
+  const next=i<0?search:rows[i];
+  if(next){e.preventDefault();next.focus();}
+}
+document.addEventListener("keydown",navigateTasks);
 document.onkeydown=e=>{
   if(e.key!=="/"||e.ctrlKey||e.metaKey||e.altKey||e.isComposing||$("shell").hidden||
      $("choicePanel").open||$("agents").open||$("agentDialog").open||$("fileViewer").open||/TEXTAREA|INPUT|SELECT/.test(e.target.tagName))return;
@@ -1671,6 +1717,7 @@ function localCommand(text){
   const match=text.trim().match(/^\/([a-z][a-z0-9_-]*)(?:\s+([\s\S]*))?$/i);
   if(!match)return false;
   let [,name,arg=""]=match;
+  name=name.toLowerCase();
   if(name==="resume")name="history";
   const clear=()=>{$("text").value="";resize();};
   if(arg&&name!=="new"&&name!=="rename"){
@@ -1718,8 +1765,7 @@ function sendFollowup(q,text){
   if(!current||json(latestFollowup(snapshot?.events||[]))!==json(q))return;
   const key=followupKey(current,q);
   const active=!!snapshot.active_turn;
-  const sendable=current.state==="history"?!resumeIssue(current,snapshot):
-    has("send_peer")||(active?has("steer"):has("send"));
+  const sendable=current.state==="history"?!resumeIssue(current,snapshot):liveSendable();
   if(answeredFollowups.has(key)||followupBlock(q,sendable))return;
   return submit(active&&has("steer")?"steer":"send",{key,text});
 }
@@ -2142,9 +2188,10 @@ async function connect(data){
     const code=reply?.code;
     if(typeof code!=="string"||!/^\d{6}$/.test(code))return withdrawPairing(true);
     $("welcomeTitle").textContent="在电脑上确认";
-    $("welcomeText").textContent="请核对两边的数字，并在电脑上选择权限。";
+    const help="请核对两边的数字，并在电脑上选择权限。",prompt=el("span",help),label=localPhoneLabel();
+    $("welcomeText").replaceChildren(prompt,label);
     $("digits").textContent=code;$("digits").hidden=false;
-    const deadline=Date.now()+125000,help=$("welcomeText").textContent;
+    const deadline=Date.now()+125000;
     let wait=900;
     while(seq===pairGeneration){
       await delay(wait);
@@ -2156,18 +2203,19 @@ async function connect(data){
       catch(e){
         if(seq!==pairGeneration)return;
         if(!["OFFLINE","RELAY_OFFLINE","DIRECT_FAILED"].includes(e.message))throw e;
-        $("welcomeText").textContent="连接中断，正在重新查询配对结果…";
+        prompt.textContent="连接中断，正在重新查询配对结果…";
         wait=Math.min(wait*2,3600);
         continue;
       }
       if(seq!==pairGeneration)return;
-      wait=900;$("welcomeText").textContent=help;
+      wait=900;prompt.textContent=help;
       if(result.approved){
         $("paste").disabled=true;
         const first=!computers.hasEntries();
         try{await computers.remember(target);}
         catch(e){
-          if(seq===pairGeneration)await leaveForPairing(failure(e)+" 电脑已授权，手机未能确认保存。若不再连接，请在电脑的「已配对设备」中撤销授权。");
+          const device=label.textContent?"「"+label.textContent+"」":"";
+          if(seq===pairGeneration)await leaveForPairing(failure(e)+" 电脑已授权"+device+"，手机未能确认保存。若不再连接，请在电脑的「已配对设备」中撤销授权。");
           return;
         }
         if(seq===pairGeneration){
@@ -2318,11 +2366,14 @@ async function boot(){
 // A route change and a return from the background both supersede old reads.
 // Never restart a command or auto-send a first draft on this path.
 function restartObservations(){
-  ++observationRevision;refreshing=false;observing=null;scopeRequest=null;
+  ++observationRevision;refreshing=false;observing=null;checkingWriter=null;scopeRequest=null;
   if(document.hidden||$("shell").hidden)return;
   nextActivity=0;
-  refresh();
-  if(current&&current.state!=="history")observeSession(current);
+  // Non-Codex tasks may have no capability that reflects approval changes.
+  refresh({verifyScope:true});
+  if(current?.state==="history"){
+    if(!snapshot)readHistory();
+  }else if(current)observeSession(current);
 }
 
 // Workspace actions are discovered on the host. Never infer grants from a saved device.
@@ -2696,7 +2747,8 @@ function needsScope(list){
   // Recheck grants without re-enumerating engines on every list refresh.
   if(!catalog)return computers.sealed()||catalogRequest?.generation!==cycle;
   const menu=$("reviewer");
-  return !list.length||current?.state==="history"||snapshot?.pending?.length||
+  return !online||!list.length||current?.state==="history"||snapshot?.pending?.length||
+    list.some(r=>typeof r.can_pin==="boolean"&&r.can_pin!==catalog.write)||
     menu.value&&list.some(r=>r.session===current?.session&&!r.actions.includes(menu.dataset.intent||"reviewer"))||
     catalog.decide===false&&list.some(r=>r.pending_count)||
     catalog.write===false&&list.some(r=>r.actions.some(a=>!readAction(a)))||
@@ -3072,35 +3124,60 @@ function canBranch(row){
     (row.can_fork||row.actions.includes("fork"))&&(!mobile||catalog.machine||row.same_project||row.state!=="history");
 }
 $("retryWriter").onclick=async()=>{
-  const id=version,row=current;
+  const id=version,row=current,revision=observationRevision;
   if(!row||checkingWriter===id||busy.has(row.session))return;
+  const stale=()=>id!==version||revision!==observationRevision;
   checkingWriter=id;controls();
+  let observed;
   try{
-    // Only read state. Never replay a previous create or message.
-    const list=await rpc("list");
-    const page=row.state==="history"?await rpc("transcript",{session:row.session}):null;
-    if(id!==version)return;
-    roster=list;online=true;rechecked=id;
-    if(page){watchError="";snapshot=page;observeDesktop(row,page);historyOptions(row,page);draw(page);}
-    else{
-      const latest=list.find(r=>r.session===row.session);
-      if(!latest){select(null);return;}
-      current=latest;
+    // Only the regular roster path can restore connectivity and grants.
+    if(!await refresh({writerCheck:true})||stale())return;
+    if(row.state==="history"){
+      observed=snapshot;
+      const page=await rpc("transcript",{session:row.session});
+      if(stale()||!online||snapshot!==observed)return;
+      watchError="";recovered("watch");snapshot=page;
+      observeDesktop(row,page);historyOptions(row,page);draw(page);
     }
-    banner("");renderList();
-  }catch(err){if(id===version)banner(failure(err));}
-  finally{if(id===version){checkingWriter=null;controls();}}
+    rechecked=id;
+  }catch(err){
+    if(stale()||!online||snapshot!==observed)return;
+    failedWatch(err);
+    if(mobile&&err.message==="DENIED")await recheckGrant();
+  }finally{if(!stale()){checkingWriter=null;controls();}}
 };
-async function branchChat(){
+function branchBlocked(row){
+  const last=attempts.get(row.session);
+  return busy.has(row.session)||checkingWriter===version||last?.check&&!last.fork;
+}
+// A later message replaces the footer receipt, not the unresolved fork.
+function pendingBranch(row){
+  return [...unconfirmed].find(r=>r.fork&&r.check&&(r.session===row.session||r.thread===threadKey(row)));
+}
+async function branchChat(confirmed){
   const row=current,id=version,generation=cycle;
-  if(!sessionReady()||!canBranch(row)||busy.has(row.session)||attempts.get(row.session)?.check)return;
+  if(!sessionReady()||!canBranch(row)||branchBlocked(row))return;
+  const prior=pendingBranch(row);
+  if(prior&&prior!==confirmed){
+    const report=el("div");
+    const again=confirmation("仍要新建分支","border danger wide",()=>{
+      if(prior.checking)return;
+      if(id!==version||!canBranch(current))throw Error("STALE_BINDING");
+      if(!sessionReady()||branchBlocked(current))throw Error(online?"BUSY":"OFFLINE");
+      dismiss();
+      if(prior.check)return branchChat(prior);
+    });
+    sessionModal("核对分支",el("p","上次操作可能已创建分支。请先查询状态，避免重复创建。"),report,again);
+    showReceipt(report,prior,()=>again.remove());
+    return;
+  }
   const session=row.session;
   busy.add(session);branching=id;controls();
   try{
     const child=await command("create",{fork:session,harness:row.engine,project:row.project,model:"",effort:""},
       r=>{
         if(generation!==cycle)return;
-        setAttempt(session,r);rememberAction(row,"新建分支",r);
+        r.fork=true;setAttempt(session,r);rememberAction(row,"新建分支",r);
       });
     if(!child||id!==version)return;
     if(!child.session||!child.actions)throw Error(child.detail||"STALE_BINDING");
@@ -3115,7 +3192,7 @@ async function branchChat(){
     if(generation===cycle){busy.delete(session);branching=null;controls();refresh();}
   }
 }
-$("forkWriter").onclick=branchChat;
+$("forkWriter").onclick=()=>branchChat();
 const desktopEnds=new Map(),desktopRefs=new Map();
 const desktopBusy=row=>(row?.state==="history"||idleTask(row))&&desktopRefs.has(row.thread_ref);
 function clearActivity(row){
@@ -3130,6 +3207,12 @@ function trackDesktop(page,read,filtered=false){
   }
   appliedActivity=read;
   taskReplies.observe(page.items);
+  // Even a filtered index can report a finished turn in the open log.
+  // Do not infer freshness from the unread flag or another binding of this thread.
+  if(current?.state==="history"){
+    const log=page.items.find(item=>item.session===current.session);
+    if(log)current.reply_at=log.reply_at;
+  }
   const tasks=page.desktop_tasks||page.items.filter(r=>r.desktop_running);
   // A filtered page can retire only the exact logs it rechecked. Another
   // project's record may share the same thread reference.
@@ -3175,8 +3258,9 @@ async function refreshDesktop(){
         sidebar?.activity(page,tasks,pins);drawer?.panel?.activity(page,tasks,pins);
       }
     }
-    if(id!==version||row?.state!=="history"||!snapshot||snapshot.readFailed||observing===id||
-      !(row.engine==="codex"||snapshot.desktop_running||page?.desktop_active?.includes(row.session)))return;
+    if(id!==version||row?.state!=="history"||!snapshot||snapshot.readFailed||observing===id)return;
+    const newerReply=row.reply_at>(snapshot.reply_at||0);
+    if(!newerReply&&row.engine!=="codex"&&!snapshot.desktop_running&&!page?.desktop_active?.includes(row.session))return;
     observing=id;observed=snapshot;
     const change=await rpc("watch",{session:row.session,since:watchError?undefined:observed.observation});
     if(stale()||snapshot!==observed||!change.snapshot)return;
@@ -3212,29 +3296,38 @@ function resumeIssue(row,page,ignoreActivity=false){
   if(live&&!live.actions.some(a=>["send","send_peer","steer"].includes(a)))return "当前终端仅支持读取。";
   return "";
 }
-let reading=0;
-async function openTask(row){
-  if($("modal").open)dismiss();
+async function openTask(row,{keepDialog=false}={}){
+  if(!keepDialog&&$("modal").open)dismiss();
   row=taskReplies.source(row);
   const live=row.state==="history"?connected(row):row;
   const next=terminal(live)?live:row;
   // Keep the draft and pending answers. A log and its original CLI can
   // share a thread key while supporting different actions.
   if(next.session===current?.session&&!snapshot?.readFailed){
-    if(taskReplies.unread(threadKey(next)))end();
+    if(taskReplies.unread(threadKey(next))){
+      end();
+      if(next.state==="history"&&current.reply_at>(snapshot?.reply_at||0))refreshDesktop();
+    }
     return retryMissingModels();
   }
   if(!mobile&&compactWindow.matches)railFilter.reveal=next.session;
   if(next.state!=="history")return select(next);
   select({...row,actions:["transcript"]});
-  const generation=++reading,id=version;
+  return readHistory();
+}
+// A foreground or route change supersedes even the first page. Keep the
+// selected task and its draft while replacing just the interrupted read.
+async function readHistory(){
+  const id=version,revision=observationRevision;
+  const stale=()=>id!==version||revision!==observationRevision;
   let page;
-  try{page=await rpc("transcript",{session:row.session});}
+  try{page=await rpc("transcript",{session:current.session});}
   catch(err){
-    if(mobile&&err.message==="DENIED"){if(id===version){dismiss();select(null);refresh();}return;}
+    if(stale())return;
+    if(mobile&&err.message==="DENIED"){dismiss();select(null);refresh();return;}
     page={events:[],resume_error:err.message||"UNAVAILABLE",readFailed:true};
   }
-  if(id!==version||generation!==reading)return;
+  if(stale())return;
   snapshot=page;
   observeDesktop(current,page);
   historyOptions(current,page);
@@ -3299,11 +3392,13 @@ function confirmDisconnect(row,valid){
     "仅移除 Bridge 的续聊入口。已有历史会保留，原终端不受影响。";
   const extra=row.pinned?"这条会话已置顶，断开后仍会置顶。":"";
   const warning=selected.length||$("text").value.trim()?"请先保存未发送的草稿和附件。":"";
-  modal("断开 Bridge 连接",el("p",note+extra+warning),confirmation("确认断开","border wide",async()=>{
+  const notice=el("p",note+extra+warning);
+  sessionModal("断开 Bridge 连接",notice,confirmation("确认断开","border wide",async()=>{
     if(!valid()||disconnectTarget(current)?.session!==session)throw Error("STALE_BINDING");
     if(closing)throw Error("BUSY");
     const source=current.session,linked=attempts.get(source),generation=cycle;
-    closing=session;busy.add(source);controls();
+    // Close may start in a log while its separate live row is still selectable.
+    closing=session;busy.add(source);busy.add(session);controls();
     try{
       const result=await rpc("close",{session});
       if(!result.closed)throw Error("STALE_BINDING");
@@ -3311,26 +3406,22 @@ function confirmDisconnect(row,valid){
       if(linked?.session===session)delete linked.draftSource;
       const history=result.history;
       const matched=history&&threadKey(history)===threadKey(row);
-      if(!valid()){
-        // The user left while Close was in flight. Keep the draft reachable
-        // through the matching log without taking them away from their new task.
-        if(source===session&&matched)moveDraft(session,history.session);
-        return;
-      }
-      dismiss();
+      // A different editor may have replaced the confirmation while we waited.
+      if(inDialog(notice)){dismiss();flash("已断开 Bridge 连接");}
       roster=roster.filter(r=>r.session!==session);
       lastList="";
-      if(source===session){
+      // After leaving and reopening the closed binding, the input is newer
+      // than its saved draft. Never switch away from an unrelated task.
+      if(current?.session===session){
         if(matched){
           drafts.set(history.session,$("text").value);
-          await openTask(history);
+          await openTask(history,{keepDialog:true});
         }else select(null);
-      }
+      }else if(source===session&&matched)moveDraft(session,history.session);
       sidebar?.redraw();
       sidebar?.load();
-      flash("已断开 Bridge 连接");
     }finally{
-      closing=null;busy.delete(source);controls();refresh();
+      closing=null;busy.delete(source);busy.delete(session);controls();refresh();
     }
   }));
 }
@@ -3347,10 +3438,28 @@ function titleError(value){
 }
 // Both the open picker and its optional tour step track these same changes.
 function commandMenuState(){
-  return json([online,sessionReady(),current?.actions,!!current?.pinned]);
+  return json([online,sessionReady()&&closing!==current?.session,!!snapshot?.active_turn,current?.actions,!!current?.pinned]);
+}
+function commandHelp(row,commands){
+  if(!online||row.state==="offline")return "离线，显示上次读取的会话信息。";
+  if(closing===row.session)return "正在断开 Bridge 连接。";
+  if(!sessionReady())return "正在同步会话信息。";
+  if(catalog?.write===false)return "当前设备仅可查看。";
+  if(row.state==="history"){
+    const issue=resumeIssue(row,snapshot);
+    if(issue)return issue;
+  }else if(!liveSendable()){
+    return errors[row.readonly_reason]||(snapshot.active_turn||executing(row)||desktopBusy(row)?
+      "本轮暂时无法使用输入框命令。":"当前会话仅可查看。");
+  }
+  const available=["status",...Object.keys(commands).filter(has)];
+  if(catalog?.workspace){if(catalog.write)available.push("new");available.push("history");}
+  if(!$("modelPicker").hidden&&!$("modelPicker").disabled)available.push("model");
+  return available.map(k=>"/"+k).join("  ");
 }
 function commandMenu(chosen,arg="",draft=""){
-  const row=current, session=row.session,ready=sessionReady();
+  const row=current,session=row.session;
+  const canAct=()=>sessionReady()&&closing!==session;
   const commands={observe:["接收审批与提问","在这里回答已有 Codex 终端转来的审批与提问。电脑仍可回答，不会自动批准。停止接收、终端断开或授权失效后结束。"],
     detach:["停止接收审批","断开此终端的审批订阅，保留原会话。"],
     compact:["压缩上下文","让 Codex 压缩当前对话上下文。"],
@@ -3358,6 +3467,8 @@ function commandMenu(chosen,arg="",draft=""){
     rename:["重命名会话","输入新的会话名称。"]};
   if(has(chosen)&&Object.prototype.hasOwnProperty.call(commands,chosen)){
     const [name,hint]=commands[chosen], input=el("input");
+    // A single-line input would silently join the lines of a pasted command.
+    if(chosen==="rename"&&/[\r\n]/.test(arg))return banner("会话名称不能换行，请修改后再确认。");
     const same=r=>r.control===chosen&&(r.session===session||r.thread===threadKey(row));
     if([...dispatching.keys()].some(same))return flash(name+"正在提交，请等待结果。");
     const prior=["review","compact"].includes(chosen)&&[...unconfirmed].find(r=>r.check&&same(r));
@@ -3367,13 +3478,15 @@ function commandMenu(chosen,arg="",draft=""){
       if(current?.session!==session)throw Error("STALE_BINDING");
       if(prior?.checking)return;
       if(prior&&!prior.check)return resolved(prior);
-      if(!sessionReady())throw Error(online?"会话正在同步，请稍后再试。":"OFFLINE");
+      if(!canAct())throw Error(online?"会话正在同步，请稍后再试。":"OFFLINE");
       if(!has(chosen))throw Error(snapshot?.active_turn||["active","busy"].includes(current.state)?
         "当前任务正在执行，请等本轮结束后再试。":"当前会话的可用操作已变化，请重新打开会话菜单。");
       const argument=chosen==="rename"?input.value.trim():undefined;
       const invalid=chosen==="rename"&&titleError(argument);
       if(invalid){input.focus();throw Error(invalid);}
       const generation=cycle;
+      $("dialogError").textContent="";
+      input.readOnly=true;
       const res=await command("control",{session,command:chosen,argument},r=>{
         if(generation!==cycle)return;
         r.commandDraft=draft;
@@ -3381,6 +3494,9 @@ function commandMenu(chosen,arg="",draft=""){
         if(!inDialog(confirm))return;
         const report=el("div",null,"problem");
         confirm.replaceWith(report);showReceipt(report,r);
+      }).finally(()=>{
+        // An uncertain result replaces Confirm with the original receipt.
+        if(inDialog(confirm))input.readOnly=false;
       });
       if(!res||generation!==cycle)return;
       if(!["accepted","submitted"].includes(res.state))throw Error(res.detail||res.state);
@@ -3404,30 +3520,41 @@ function commandMenu(chosen,arg="",draft=""){
     if(chosen==="rename"){
       sessionEditor(scope=>scope.write,name,...body,input,confirm);
       input.oninput=()=>{$("dialogError").textContent=titleError(input.value.trim());};
-      input.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing)confirm.click();};
+      input.onkeydown=e=>{
+        if(e.key!=="Enter"||e.isComposing)return;
+        e.preventDefault();
+        if(!e.repeat&&!input.readOnly)confirm.click();
+      };
       input.focus();input.select();
     }else sessionModal(name,...body,guardRepeat(confirm));
     return;
   }
-  const status=[names[row.engine],connectionSource(row.state==="history"?connected(row)||row:row),has("receiving")?"正在接收审批 · 由发起端管理":"",sessionSettings().modelText||"模型未确认",sessionSettings().reviewText,sessionSettings().permission,snapshot?.stop_reason].filter(Boolean);
   if(!["status","help"].includes(chosen)){
-    const anchor=$("commands"),id=version;
+    const anchor=$("commands"),id=version,ready=canAct();
     const valid=()=>current?.session===session&&id===version;
-    const copy=(label,value)=>["copy",label,async()=>{await copyText(value,document.body);flash("已复制"+label);}];
-    const copies=[copy("会话标题",$("sessionTitle").textContent)];
-    if(row.project)copies.push(copy("项目路径",row.project));
-    copies.push(copy("会话 ID",session));
+    const copy=(label,read)=>["copy",label,async()=>{
+      try{await copyText(read(),document.body);}
+      // The shared button handler ignores superseded clipboard attempts.
+      catch(err){if(valid())throw err;return;}
+      if(valid())flash("已复制"+label,document.body);
+    }];
+    const copies=[copy("会话标题",()=>$("sessionTitle").textContent)];
+    if(row.project)copies.push(copy("项目路径",()=>row.project));
+    copies.push(copy("会话 ID",()=>session));
     const back=()=>commandMenu();
     const first=[];
     const pinned=!!row.pinned;
-    if(online&&row.can_pin&&catalog?.workspace&&catalog.write&&!pinning.has(session)){
+    if(online&&closing!==session&&row.can_pin&&catalog?.workspace&&catalog.write&&!pinning.has(session)){
       first.push(["pin",pinned?"取消置顶":"置顶",()=>setPin(row,!pinned),mobile?null:"P"]);
     }
     if(ready&&has("rename"))first.push(["rename","重命名",()=>commandMenu("rename"),"R"]);
     first.push(["copy","复制",()=>pickers.actions(anchor,[copies],valid,"复制",back),"›"]);
     first.push(["info","会话详情",()=>commandMenu("status"),"I"]);
     const actions=[];
-    if(ready&&canBranch(row))actions.push(["fork","新建分支",branchChat]);
+    const branchLabel=()=>ready&&canBranch(current)&&!branchBlocked(current)?
+      pendingBranch(current)?"核对分支":"新建分支":"";
+    const fork=branchLabel();
+    if(fork)actions.push(["fork",fork,branchChat]);
     for(const [key,symbol] of [["compact","compact"],["review","search"]]){
       if(ready&&has(key))actions.push([symbol,commands[key][0],()=>commandMenu(key)]);
     }
@@ -3435,16 +3562,17 @@ function commandMenu(chosen,arg="",draft=""){
     const handle=disconnectTarget(row);
     if(handle)close.push(["unlink","断开 Bridge 连接",()=>confirmDisconnect(handle,valid)]);
     const state=commandMenuState();
-    pickers.actions(anchor,[first,actions,close],()=>valid()&&state===commandMenuState());
+    pickers.actions(anchor,[first,actions,close],()=>valid()&&state===commandMenuState()&&
+      fork===branchLabel()&&handle?.session===disconnectTarget(current)?.session);
     return;
   }
   const when=clockLabel(taskTime(row),true);
-  const info=[row.project,when?"更新于 "+when:"",...status].filter(Boolean);
-  const available=["status",...(ready?Object.keys(commands).filter(has):[])];
-  if(catalog?.workspace){if(catalog.write)available.push("new");available.push("history");}
-  if(!$("modelPicker").hidden&&!$("modelPicker").disabled)available.push("model");
+  const {modelText,reviewText,permission}=sessionSettings();
+  const info=[row.project,when?"更新于 "+when:"",names[row.engine],connectionSource(row.state==="history"?connected(row)||row:row),
+    has("receiving")?"正在接收审批 · 由发起端管理":"",modelText||"模型未确认",reviewText,permission,snapshot?.stop_reason].filter(Boolean);
   sessionModal("会话详情",el("p",info.join(" · ")),...(snapshot?.usage?[el("details",null,"usage")]:[]),
-    el("p",row.engine==="claude"&&session.startsWith("claude-")?"审批和提问请在 Claude Code 原终端处理。":available.map(k=>"/"+k).join("  ")));
+    ...(row.engine==="claude"&&terminal(row)?[el("p","审批和提问请在 Claude Code 原终端处理。")]:[]),
+    el("p",commandHelp(row,commands)));
   const usage=$("dialogBody").querySelector(".usage");
   if(usage)usage.append(el("summary","用量"),el("pre",JSON.stringify(snapshot.usage,null,2)));
 }

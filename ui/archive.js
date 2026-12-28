@@ -110,9 +110,12 @@ const archivePreview=(()=>{
     if(signal.aborted)return;
     const {root,skipped}=index;
     const order=new Intl.Collator("zh",{numeric:true});
-    let current=archive.folder||root,busy=false,clearError;
+    let current=archive.folder||root,reading,clearError;
+    // Leaving a folder must also retire the member being unpacked there.
+    function cancelRead(){reading?.abort();reading=null;}
+    signal.addEventListener("abort",cancelRead,{once:true});
     function draw(folder,focus){
-      clearError?.();current=folder;list.replaceChildren();
+      cancelRead();clearError?.();current=folder;list.replaceChildren();
       const entries=Array.from(folder.children.values()).sort((a,b)=>
         Number(!!b.children)-Number(!!a.children)||order.compare(a.name,b.name));
       const label=entry=>entry.name+(entry.children?"/":"");
@@ -121,7 +124,7 @@ const archivePreview=(()=>{
       for(let p=folder;p.parent;p=p.parent)paths.unshift(p.name);
       const bar=el("div",null,"archiveBar");
       if(folder.parent){
-        const up=button("","quiet",()=>{if(!busy)draw(folder.parent,folder);});
+        const up=button("","quiet",()=>draw(folder.parent,folder));
         up.setAttribute("aria-label","上一级目录");up.append(icon("back"));bar.append(up);
       }
       const path=el("b");
@@ -135,17 +138,21 @@ const archivePreview=(()=>{
       let selected;
       for(const entry of entries){
         const row=button("","quiet archiveRow",async()=>{
-          if(busy||signal.aborted)return;
+          if(reading||signal.aborted)return;
           if(entry.children){draw(entry);return;}
-          busy=true;clearError?.();row.setAttribute("aria-busy","true");
+          const request=reading=new AbortController();
+          clearError?.();row.setAttribute("aria-busy","true");
           try{
-            const member=await extract(blob,entry,signal);
-            if(!signal.aborted)archive.show(entry.name,member,{
+            const member=await extract(blob,entry,request.signal);
+            if(!request.signal.aborted)archive.show(entry.name,member,{
               index,folder:current,focus:entry,top:list.scrollTop,path:[...paths,entry.name].join("/")
             });
           }catch(e){
-            if(!signal.aborted)clearError=report(e.message+openHint);
-          }finally{busy=false;row.removeAttribute("aria-busy");}
+            if(!request.signal.aborted)clearError=report(e.message+openHint);
+          }finally{
+            if(reading===request)reading=null;
+            row.removeAttribute("aria-busy");
+          }
         },{keepFocus:true});
         row.append(icon(entry.children?"folder":"document"),el("span",entry.name),
           entry.children?icon("chevron"):el("small",archive.size(entry.size)));
@@ -167,7 +174,7 @@ const archivePreview=(()=>{
     }
     archive.up=()=>{
       if(!current.parent)return false;
-      if(!busy)draw(current.parent,current);
+      draw(current.parent,current);
       return true;
     };
     draw(current,archive.focus);

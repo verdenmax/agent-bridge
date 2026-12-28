@@ -299,7 +299,7 @@ const filePreview=(()=>{
         field.focus({preventScroll:true});field.select();
       }
       frame.onkeydown=e=>{
-        if(e.altKey||e.metaKey||e.ctrlKey||e.shiftKey||e.isComposing)return;
+        if(preview.cancelEdit||e.altKey||e.metaKey||e.ctrlKey||e.shiftKey||e.isComposing)return;
         if(e.key==="PageDown"&&frame.scrollTop+frame.clientHeight>=frame.scrollHeight-1){
           e.preventDefault();next.click();
         }else if(e.key==="PageUp"&&frame.scrollTop<=1){
@@ -570,7 +570,7 @@ const filePreview=(()=>{
         if(text)copy("复制全文",()=>text);
       }
     }else if(mime.startsWith("image/")){
-      const frame=picture(openHint),img=frame.querySelector("img");
+      const frame=picture(openHint,signal),img=frame.querySelector("img");
       img.addEventListener("load",()=>{
         if(live())copy("复制图片",()=>raster(img),true);
       },{once:true});

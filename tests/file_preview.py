@@ -104,6 +104,15 @@ async def preview_contract(pc,app,device,capture):
             await focused_row(16)
             await page.set_viewport_size(viewport)
         await popup.get_by_label("上一级目录").click()
+        await popup.get_by_text("清单",exact=True).click()
+        # Go up before the first asynchronous member read can complete.
+        await rows.nth(9).evaluate("""row=>{
+          row.click();
+          if(!row.hasAttribute("aria-busy"))throw Error("member read not started");
+          if(mobile)window.bridgeBack();
+          else row.closest(".archiveList").querySelector(".archiveBar button").click();
+        }""")
+        await expect(rows.filter(has_text="清单")).to_be_focused()
         await popup.get_by_text("说明.md",exact=True).click()
         await expect(popup.locator("article h1")).to_have_text("本地说明")
         await popup.get_by_label("返回压缩包").click()
@@ -250,6 +259,19 @@ async def preview_contract(pc,app,device,capture):
           c.toBlob(local=>messageFiles.open({name:'例子.jpg',local}),'image/jpeg');
         }""")
         await image("复制图片")
+        frame=popup.locator(".fileCanvas")
+        await frame.press("Enter")
+        viewport=page.viewport_size
+        rotated={"width":820,"height":360} if page is app else {"width":390,"height":760}
+        for target in (rotated,viewport):
+            await page.set_viewport_size(target)
+            await page.wait_for_function("""width=>{
+              const f=document.querySelector(".fileCanvas");
+              return innerWidth===width&&f.scrollWidth>f.clientWidth&&
+                Math.abs(2*f.scrollLeft+f.clientWidth-f.scrollWidth)<3&&
+                Math.abs(2*f.scrollTop+f.clientHeight-f.scrollHeight)<3;
+            }""",arg=target["width"])
+        await frame.press("Space")
         await close.click()
         if page is app:
             # The system picker may return a PDF. Do not add it to an existing draft.
@@ -266,6 +288,9 @@ async def preview_contract(pc,app,device,capture):
         if page is app:await device.check_sheet("#fileViewer")
         await popup.get_by_role("button",name="跳转页码").click()
         await popup.get_by_role("textbox",name="页码").fill("2")
+        # The keyboard can be dismissed while the jump is still unconfirmed.
+        await popup.locator(".pdfPage").evaluate("n=>{n.scrollTop=n.scrollHeight;n.focus()}")
+        await page.keyboard.press("PageDown")
         if page is app:assert await page.evaluate("window.bridgeBack()")
         else:await page.keyboard.press("Escape")
         await expect(popup.get_by_role("button",name="跳转页码")).to_be_focused()
