@@ -225,6 +225,19 @@ public final class Probe extends Instrumentation {
                         throw new AssertionError("back did not close scanner");
                 });
                 until("!document.getElementById('scan').disabled&&document.getElementById('welcomeError').textContent===''",15);
+                // Deliver a real scan post while the asynchronous back result is pending.
+                js("(()=>{const back=window.bridgeBack;window.bridgeBack=()=>{window.bridgeBack=back;"+
+                    "const scan=document.getElementById('scan');scan.click();window.pendingBack=scan.disabled;return false;};})()");
+                runOnMainSync(()->{
+                    app.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_BACK));
+                    app.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_BACK));
+                });
+                until("window.pendingBack&&!document.getElementById('scan').disabled&&document.getElementById('welcomeError').textContent===''",15);
+                runOnMainSync(()->{
+                    ViewGroup root=app.findViewById(android.R.id.content);
+                    if(!app.hasWindowFocus()||app.isFinishing()||root.getChildCount()!=1||root.getChildAt(0)!=web)
+                        throw new AssertionError("delayed back left scanner or activity");
+                });
                 checkPartialExports();
                 checkChoosers();
                 // Empty emulator, no speech service required. Use the real microphone lifecycle,

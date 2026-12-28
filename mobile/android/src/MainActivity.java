@@ -56,8 +56,8 @@ public final class MainActivity extends Activity {
     private File host;
     private ScanPanel scanner;
     private ScanCamera camera;
-    private boolean waitingPermission,resumed;
-    private int scanRequest;
+    private boolean waitingPermission,resumed,stopped;
+    private int scanRequest,scanCode=256;
     private ValueCallback<android.net.Uri[]> picker;
     // Only the system picker supplies a destination. No broad storage permission.
     private static final int EXPORT=10;
@@ -561,13 +561,11 @@ public final class MainActivity extends Activity {
         }
     }
     private void scan(int id){
+        // A bridge post can arrive after onStop or while the window is paused.
+        if(stopped){result(id,false,"CANCELLED");return;}
         if(scanRequest!=0){result(id,false,"CAMERA_UNAVAILABLE");return;}
         scanRequest=id;
-        if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){
-            waitingPermission=true;
-            try{requestPermissions(new String[]{Manifest.permission.CAMERA},7);}
-            catch(RuntimeException e){finishScan(false,"CAMERA_PERMISSION");}
-        }else openScanner();
+        openScanner();
     }
     @Override public void onRequestPermissionsResult(int code,String[] p,int[] grants){
         super.onRequestPermissionsResult(code,p,grants);
@@ -584,15 +582,20 @@ public final class MainActivity extends Activity {
             else result(id,false,"NOTIFICATIONS");
             return;
         }
-        if(code!=7||scanRequest==0||!waitingPermission)return;
+        if(code!=scanCode||scanRequest==0||!waitingPermission)return;
         waitingPermission=false;
         if(checkSelfPermission(Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED)openScanner();
         else if(grants.length==0)finishScan(false,"CANCELLED");
         else finishScan(false,shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)?
             "CAMERA_DENIED":"CAMERA_PERMISSION");
     }
+    private void finishScan(int owner,boolean ok,Object value){
+        if(owner==scanRequest)finishScan(ok,value);
+    }
     private void finishScan(boolean ok,Object value){
         int id=scanRequest;scanRequest=0;waitingPermission=false;
+        // Retire both permission and back callbacks. Low codes belong to other prompts.
+        scanCode=scanCode==65535?256:scanCode+1;
         if("CAMERA_PERMISSION".equals(value)&&checkSelfPermission(Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED)
             value="CAMERA_UNAVAILABLE";
         if(camera!=null){camera.close();camera=null;}
@@ -607,18 +610,23 @@ public final class MainActivity extends Activity {
         // Permission callbacks may precede onResume and a focused window.
         if(scanRequest==0||waitingPermission||!resumed||!hasWindowFocus()||web==null||isFinishing())return;
         if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){
-            finishScan(false,"CAMERA_PERMISSION");return;
+            if(scanner!=null){finishScan(false,"CAMERA_PERMISSION");return;}
+            waitingPermission=true;
+            try{requestPermissions(new String[]{Manifest.permission.CAMERA},scanCode);}
+            catch(RuntimeException e){finishScan(false,"CAMERA_PERMISSION");}
+            return;
         }
         try{
             if(scanner==null){
                 // Share the Activity's accelerated, inset-aware surface and back handling.
+                int owner=scanRequest;
                 scanner=new ScanPanel(this,
-                    v->finishScan(false,"CANCELLED"),
-                    v->finishScan(true,new JSONObject(java.util.Collections.singletonMap("manual",true))));
+                    v->finishScan(owner,false,"CANCELLED"),
+                    v->finishScan(owner,true,new JSONObject(java.util.Collections.singletonMap("manual",true))));
                 web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
                 scanner.setClickable(true);
                 addContentView(scanner,new FrameLayout.LayoutParams(-1,-1));
-                camera=new ScanCamera(scanner,this::finishScan);
+                camera=new ScanCamera(scanner,(ok,value)->finishScan(owner,ok,value));
             }
             camera.resume();
         }catch(RuntimeException e){finishScan(false,"CAMERA_UNAVAILABLE");}
@@ -628,17 +636,22 @@ public final class MainActivity extends Activity {
         if(focused)openScanner();
     }
     @Override protected void onResume(){
-        super.onResume();resumed=true;openScanner();
+        super.onResume();stopped=false;resumed=true;openScanner();
     }
     @Override public void onBackPressed(){
         if(scanRequest!=0){finishScan(false,"CANCELLED");return;}
         if(web==null){super.onBackPressed();return;}
+        int before=scanCode;
         web.evaluateJavascript("window.bridgeBack?.()===true", handled->{
-            if(!"true".equals(handled)&&!isFinishing())super.onBackPressed();
+            if("true".equals(handled)||web==null||isFinishing()||stopped||before!=scanCode)return;
+            // The scan tap can reach the UI thread before this asynchronous reply.
+            if(scanRequest!=0)finishScan(false,"CANCELLED");
+            else super.onBackPressed();
         });
     }
     @Override protected void onPause(){resumed=false;if(camera!=null)camera.pause();super.onPause();}
     @Override protected void onStop(){
+        stopped=true;
         // A full-screen permission prompt may stop us. Once it has answered,
         // cancel on leaving even if the window never regained focus.
         if(scanRequest!=0&&!waitingPermission)finishScan(false,"CANCELLED");

@@ -307,15 +307,21 @@ const phoneAccess=(()=>{
     if(changing)return;
     const label=op==="revoke"?"正在撤销权限…":"正在保存权限…";
     source.textContent=label;
+    let invalidFolders=false;
     const done=rpc(op,params).then(
       result=>result?.relay_synced===false?"电脑已撤权，中继暂未同步。":"",
-      e=>pairInterrupted(e)?"未收到操作结果，请核对设备当前权限。":
-        op==="scope"&&params.file_mode==="custom"&&["BAD_GRANT","PROJECT_UNAVAILABLE","DENIED"].includes(e.message)?
-          "未保存。请检查设备授权是否有效，文件夹是否存在、可访问且不在受保护的位置。":failure(e));
+      e=>{
+        if(pairInterrupted(e))return "未收到操作结果，请核对设备当前权限。";
+        invalidFolders=params.file_mode==="custom"&&["BAD_GRANT","PROJECT_UNAVAILABLE"].includes(e.message);
+        return invalidFolders?"未保存。请检查目录是否存在、可访问且不在受保护的位置。":failure(e);
+      });
     changing={label,done};
     const note=await done;
     changing=null;
-    if(inDialog(source))await devices(note);
+    if(!inDialog(source))return;
+    // Only a definite input rejection can be corrected against this revision.
+    if(invalidFolders)return note;
+    await devices(note);
   }
   function editScope(r){
     const files=check("fileGrant",r.files),decide=check("scopeDecide",r.decide);
@@ -323,23 +329,37 @@ const phoneAccess=(()=>{
     const sandbox=check("scopeSandbox",r.sandbox),policy=r.file_policy||{};
     const mode=el("select"),options=el("div",null,"fileGrantOptions"),folders=el("div"),warning=el("p");
     const hidden=check("showHidden",policy.hidden),exports=check("fileExport",!policy.preview_only);
-    const roots=[...(policy.roots||[])];
+    const roots=[...(policy.roots||[])],limit=16;
     mode.id="fileMode";
     for(const [id,title] of [["project","仅任务目录"],["custom","自定义目录"],["machine","整台电脑"]])mode.add(new Option(title,id));
     mode.value=policy.mode||"project";
     const add=button("选择文件夹","border wide",()=>{
-      fileBrowser({choose:path=>{
-        if(!roots.includes(path))roots.push(path);
-        show();
-      },back:show});
+      fileBrowser({choose:value=>addFolder(value,true),back:()=>{show();add.focus();}});
     });
     const path=el("input",null,"rename");
     path.placeholder="或输入电脑上的绝对路径";path.setAttribute("aria-label","授权目录路径");
-    const insert=button("添加","border",()=>{
-      if(!path.value.trim()||roots.length>=16)return;
-      if(!roots.includes(path.value))roots.push(path.value);
-      path.value="";changed();
-    });
+    const insert=button("添加","border",()=>addFolder(path.value));
+    function folderRow(root){
+      const line=el("div",null,"row"),remove=button("移除","quiet",()=>{
+        const next=line.nextElementSibling||line.previousElementSibling||path;
+        roots.splice(roots.indexOf(root),1);line.remove();changed();next.focus();
+      });
+      line.tabIndex=-1;
+      remove.setAttribute("aria-label","移除 "+root);
+      line.append(el("span",root),remove);return line;
+    }
+    folders.append(...roots.map(folderRow));
+    function addFolder(value,picked=false){
+      if(!value.trim()||roots.length>=limit)return;
+      const key=filePathKey(value),existing=roots.findIndex(root=>filePathKey(root)===key);
+      if(existing<0){roots.push(value);folders.append(folderRow(value));}
+      path.value="";
+      if(picked)show();else changed();
+      if(existing>=0){
+        $("dialogError").textContent="此目录已添加。";
+        folders.children[existing].focus();
+      }else (path.disabled?folders.lastElementChild:picked?add:path).focus();
+    }
     path.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing){e.preventDefault();insert.click();}};
     path.oninput=changed;
     const pathRow=el("div",null,"row");pathRow.append(path,insert);
@@ -356,10 +376,18 @@ const phoneAccess=(()=>{
       if(!r.revision)throw Error("STALE_GRANT");
       const params={peer:r.peer,if_revision:r.revision,workspace:r.workspace,
         ...config(),decide:decide.checked,sandbox:sandbox.checked};
-      for(const input of $("dialogBody").querySelectorAll("input,select,button"))input.disabled=true;
-      await change("scope",params,save);
+      const enabled=$("dialogBody").querySelectorAll(":is(input,select,button):enabled");
+      for(const input of enabled)input.disabled=true;
+      const error=await change("scope",params,save);
+      if(error){
+        for(const input of enabled)input.disabled=false;
+        save.textContent="保存权限";
+        $("dialogError").textContent=error;
+        (path.disabled?folders.lastElementChild:path).focus();
+      }
     });
     function changed(){
+      $("dialogError").textContent="";
       sandbox.disabled=!decide.checked;
       if(sandbox.disabled)sandbox.checked=false;
       options.hidden=!files.checked;
@@ -367,11 +395,8 @@ const phoneAccess=(()=>{
       warning.textContent=mode.value==="machine"?"允许这台手机从系统根目录或本地磁盘浏览文件，范围可能超出已授权的会话。":
         mode.value==="custom"?"仅允许查看选定的目录及子目录，任务文件也受此范围限制。":"只允许在任务所属项目内浏览。";
       warning.classList.toggle("fileWarning",mode.value==="machine");
-      folders.replaceChildren(...roots.map((root,index)=>{
-        const line=el("div",null,"row"),remove=button("移除","quiet",()=>{roots.splice(index,1);changed();});
-        line.append(el("span",root),remove);return line;
-      }));
-      path.disabled=roots.length>=16;
+      path.disabled=roots.length>=limit;
+      if(!locations.hidden&&path.disabled)warning.textContent+="已达 "+limit+" 个目录上限，请先移除一个再添加。";
       add.disabled=path.disabled||!!path.value.trim();
       insert.disabled=path.disabled||!path.value.trim();
       save.disabled=files.checked&&!locations.hidden&&(!roots.length||!!path.value.trim())||

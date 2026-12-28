@@ -694,14 +694,22 @@ function liveOptions(frame){
 function computerFiles(){
   return catalog?.files&&["machine","custom"].includes(catalog.file_policy?.mode);
 }
+// Match path components without changing case, significant spaces or parent segments.
+function filePathKey(path){
+  const value=/^[A-Za-z]:[\\/]/.test(path)?path.replaceAll("\\","/"):path;
+  const prefix=value.startsWith("/")?"/":"";
+  return prefix+value.split("/").filter(part=>part&&part!==".").join("/");
+}
 function withinFileScope(project){
   const policy=catalog?.file_policy;
   // Single-task grants may intentionally omit the absolute path.
-  if(!project||policy?.mode!=="custom")return true;
-  const trim=path=>path.replace(/[\\/]+$/,"");
+  if(policy?.mode!=="custom")return true;
+  if(!project)return policy.task_files??(current?.file_revision===policy.revision&&current?.task_files===true);
+  // Older grants can contain repeated separators or a trailing “/.”.
+  const path=filePathKey(project);
   return policy.roots?.some(root=>{
-    const base=trim(root);
-    return trim(project)===base||project.startsWith(base+(/^[A-Za-z]:/.test(base)?"\\":"/"));
+    const base=filePathKey(root);
+    return base&&(path===base||path.startsWith(base+"/"));
   });
 }
 function projectFiles(){
@@ -2306,13 +2314,15 @@ function loadCatalog(){
   catalogRequest={generation,promise,revision:defaultsRevision};
   return promise;
 }
-// Approval changes rotate the whole grant, even when project file access
-// is unchanged. Custom roots are opaque and must be rebound on every revision.
+// Approval changes rotate location IDs, but do not invalidate a task draft
+// when the actual set of authorized folders is unchanged.
 function fileScopeKey(data){
   if(!data?.files)return "";
   const policy=data.file_policy;
+  const roots=policy?.mode==="custom"?(Array.isArray(policy.roots)?
+    policy.roots.map(filePathKey).sort():policy.revision):null;
   return json([policy?.mode||"project",!!policy?.hidden,!!policy?.preview_only,
-    policy?.mode==="custom"?policy.revision:null]);
+    roots]);
 }
 function grantKey(data){
   return json([data.grant_revision,!!data.workspace,!!data.machine,data.project,!!data.write,!!data.decide,!!data.files,data.file_policy,!!data.sandbox]);
@@ -2339,6 +2349,7 @@ function applyScope(data,full=false,request=++scopeRead){
   catalog=full||replaced?data:{...catalog,...data};
   if(!catalog.files)delete catalog.file_policy;
   document.body.classList.toggle("noFileExport",!data.files||!!data.file_policy?.preview_only);
+  if(!previous||fileScopeKey(previous)!==fileScopeKey(data))messageFiles.syncReferences();
   const lostSandbox=previous?.sandbox&&!data.sandbox;
   const lostWrite=previous?.write&&!data.write;
   if(lostWrite){fileCheck=null;clearPicker();clearModelChoice();}
