@@ -29,6 +29,7 @@ final class UpdateTransfer {
     UpdateTransfer(String tag){this.tag=tag;}
     void pause(){paused=true;}
     boolean paused(){return paused;}
+    boolean mayBeComplete(){return bytes>0&&(total<0||bytes==total);}
     long speed(){
         return paused||verifying||System.nanoTime()-measured>TimeUnit.SECONDS.toNanos(2)?0:rate;
     }
@@ -114,8 +115,8 @@ final class UpdateTransfer {
     static final class StorageFailure extends IOException {
         StorageFailure(IOException cause){super(cause);}
     }
-    private static OutputStream openPart(File part,boolean append)throws StorageFailure{
-        try{return new FileOutputStream(part,append);}
+    private static RandomAccessFile openPart(File part)throws StorageFailure{
+        try{return new RandomAccessFile(part,"rw");}
         catch(IOException e){throw new StorageFailure(e);}
     }
     void download(File part,Source source)throws IOException{
@@ -138,7 +139,13 @@ final class UpdateTransfer {
                 try(InputStream in=c.getInputStream()){
                     if(paused)break;
                     bytes=previous=offset;measured=System.nanoTime();
-                    try(OutputStream out=openPart(part,offset>0)){
+                    // When a 200 ignores Range, overwrite from zero but keep the old
+                    // suffix until EOF. A short read must not discard a longer prefix.
+                    try(RandomAccessFile out=openPart(part)){
+                        if(offset>0){
+                            if(out.length()!=offset)throw new IOException();
+                            try{out.seek(offset);}catch(IOException e){throw new StorageFailure(e);}
+                        }
                         byte[] buf=new byte[65536];
                         for(int n;(n=in.read(buf))!=-1;){
                             if(paused||System.nanoTime()>deadline)throw new InterruptedIOException();
@@ -147,8 +154,10 @@ final class UpdateTransfer {
                             catch(IOException e){throw new StorageFailure(e);}
                             report(bytes+n);
                         }
+                        if(paused||bytes==0||total>0&&bytes!=total)throw new EOFException();
+                        try{if(out.length()>bytes)out.setLength(bytes);}
+                        catch(IOException e){throw new StorageFailure(e);}
                     }
-                    if(paused||bytes==0||total>0&&bytes!=total)throw new EOFException();
                     verifying=true;
                     return;
                 }

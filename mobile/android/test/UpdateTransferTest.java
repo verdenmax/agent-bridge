@@ -11,6 +11,9 @@ import java.util.Collections;
 public final class UpdateTransferTest {
     private static void check(boolean ok){if(!ok)throw new AssertionError();}
     private static HttpURLConnection reply(int status,String range,long length,String data)throws IOException{
+        return reply(status,range,length,new ByteArrayInputStream(data.getBytes()));
+    }
+    private static HttpURLConnection reply(int status,String range,long length,InputStream data)throws IOException{
         return new HttpURLConnection(new URL(ReleasePolicy.ROOT)){
             public void disconnect(){}
             public void connect(){}
@@ -18,7 +21,7 @@ public final class UpdateTransferTest {
             public int getResponseCode(){return status;}
             public String getHeaderField(String name){return range;}
             public long getContentLengthLong(){return length;}
-            public InputStream getInputStream(){return new ByteArrayInputStream(data.getBytes());}
+            public InputStream getInputStream(){return data;}
         };
     }
     public static void main(String[] args)throws Exception{
@@ -41,6 +44,13 @@ public final class UpdateTransferTest {
                 throw new AssertionError("truncated file");
             }catch(EOFException expected){}
             check(part.length()==3);
+            for(String restart:new String[]{"","a","ab"}){
+                try{
+                    new UpdateTransfer(tag).download(part,n->{check(n==3);return reply(200,null,6,restart);});
+                    throw new AssertionError("short restart");
+                }catch(EOFException expected){}
+                check(Arrays.equals("abc".getBytes(),Files.readAllBytes(part.toPath())));
+            }
             UpdateTransfer resumed=new UpdateTransfer(tag);
             resumed.download(part,n->{check(n==3);return reply(206,"bytes 3-5/6",3,"def");});
             check(resumed.bytes==6&&resumed.total==6&&resumed.verifying);
@@ -55,11 +65,32 @@ public final class UpdateTransferTest {
                 });
                 check(Arrays.equals(full,Files.readAllBytes(part.toPath())));
             }
+            // A successful shorter replacement must not inherit the old tail.
+            new UpdateTransfer(tag).download(part,n->reply(200,null,3,"123"));
+            check(Arrays.equals("123".getBytes(),Files.readAllBytes(part.toPath())));
+            // Pause exactly between the last write and EOF. Only a known short
+            // response can skip checking whether this is already the whole APK.
+            for(long length:new long[]{6,-1,9}){
+                UpdateTransfer last=new UpdateTransfer(tag);
+                InputStream body=new ByteArrayInputStream(full){
+                    @Override public int read(byte[] b,int off,int len){
+                        if(available()==0)last.pause();
+                        return super.read(b,off,len);
+                    }
+                };
+                try{
+                    last.download(part,n->reply(200,null,length,body));
+                    throw new AssertionError("pause at EOF");
+                }catch(EOFException expected){}
+                check(last.paused()&&last.mayBeComplete()==(length!=9));
+                check(Arrays.equals(full,Files.readAllBytes(part.toPath())));
+            }
             UpdateTransfer stopped=new UpdateTransfer(tag);
             try{
                 stopped.download(part,n->{stopped.pause();return reply(200,null,1,"x");});
                 throw new AssertionError("paused");
             }catch(InterruptedIOException expected){}
+            check(!stopped.mayBeComplete());
             try{
                 new UpdateTransfer(tag).download(part,n->reply(200,null,UpdateTransfer.LIMIT+1,"x"));
                 throw new AssertionError("oversized");
