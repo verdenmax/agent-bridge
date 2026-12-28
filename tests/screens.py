@@ -438,6 +438,24 @@ async def check_composer(page):
           dismiss();
           if(mobile&&document.activeElement!==source)throw Error("lost tool row on return");
         }
+        // The original terminal moved after the user selected the log.
+        // Even a writable binding cannot inherit this text or attachment.
+        current={...current,state:"history",project:"/before",same_project:true,can_resume:true,actions:["transcript","upload"]};
+        const moved={...current,state:"idle",managed:false,session:"codex-moved",project:"/after",actions:["send","upload"]};
+        snapshot={events:[]};draw(snapshot);calls.length=0;
+        write("old project only");response=moved;await submit("send");
+        if(calls.length!==1||calls[0].op!=="create"||$("text").value!=="old project only"||
+           selected[0]!==file||!$("draftError").textContent.includes("切换项目"))
+          throw Error("sent a history draft to a different project");
+        response={state:"unknown"};await submit("send");
+        const pendingResume=attempts.get("card"),priorList=roster;
+        try{
+          roster=[moved];response={state:"accepted",detail:moved.session};
+          await checkReceipt(pendingResume);controls();
+          if(calls.length!==3||calls[2].op!=="status"||calls[2].id!==calls[1].id||
+             attempts.has(moved.session)||!$("send").disabled||$("text").value!=="old project only")
+            throw Error("moved project inherited a draft from a status lookup");
+        }finally{roster=priorList;}
       }finally{
         unconfirmed.delete(attempts.get("card"));attempts.delete("card");
         [current,snapshot,$("text").value,catalog,rpc,refresh,selected,online]=saved;
@@ -3355,6 +3373,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop();sidebar.redraw();renderList()}")
         idle_dot=idle_row.get_by_role("img",name="有未读回复")
         await expect(idle_dot).to_be_visible()
+        # An approval still belongs to the live binding, even with a newer unread log.
+        assert await idle_row.evaluate("row=>taskReplies.source({...row.task,pending_count:1}).session===row.dataset.session")
         await idle_row.click()
         await expect(pc.locator("#messages")).to_contain_text(history_line(0))
         assert await pc.evaluate("current.session")==origin["session"]

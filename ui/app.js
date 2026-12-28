@@ -118,6 +118,7 @@ const networkFailure=e=>/^(Failed to fetch|Load failed|NetworkError when attempt
 const failure = e => errors[e.message] || (networkFailure(e)?"连接中断，请检查网络":e.message) || "操作失败";
 // A failed send remains readable after another client has finished its turn.
 const busySend="上次发送时会话正忙，消息未发送";
+const movedProject="原终端已切换项目，请在任务列表中重新选择并核对。";
 function resumeFailure(reason){
   if(reason==="BUSY")return busySend;
   if(reason==="WRITER_BUSY")return "上次发送时对话被其他应用占用，消息未发送";
@@ -493,11 +494,11 @@ const taskReplies=(()=>{
     opening=row&&entries.get(threadKey(row))?.at||0;
   }
   function source(row){
-    if(!row.managed||row.state!=="idle"||!row.thread_ref)return row;
+    if(!row.managed||row.state!=="idle"||!row.thread_ref||row.pending_count)return row;
     const key=threadKey(row),entry=entries.get(key),log=namesByThread.get(key);
     // Reading the reply clears the dot, not the draft. Reselecting the
     // highlighted task must not swap in an older idle binding mid-edit.
-    if(!row.pending_count&&current?.state==="history"&&current.project===row.project&&
+    if(current?.state==="history"&&current.project===row.project&&
       threadKey(current)===key&&editingDraft())return current;
     // An external client can finish a newer turn while the managed timeline
     // is idle. Only a click can open the newer authorized history reader.
@@ -1046,7 +1047,10 @@ async function checkReceipt(r,onSettled){
     if(!r.check){
       unconfirmed.delete(r);
       if(r.accepted&&r.commandDraft)consumeCommandDraft(r.session,r.commandDraft);
-      if(r.accepted&&r.resume&&result.detail)linkResume(r,result.detail);
+      if(r.accepted&&r.resume&&result.detail){
+        r.resumeTarget=result.detail;
+        matchResume(r);
+      }
       if(r.creation){
         if(r.accepted){
           consumeNewCommand(r.creation.origin);
@@ -1196,7 +1200,7 @@ function select(row,initialText="",createdAtRevision){
     drafts.set(current.session,draft);
     const linked=current.state==="history"&&attempts.get(current.session);
     if(linked?.draftSource===current.session&&linked.session!==closing)moveHistoryDraft(linked);
-    else if(draft&&!(linked?.resume&&linked.check)){
+    else if(draft&&!(linked?.resume&&(linked.check||linked.resumeTarget))){
       const next=row&&threadKey(row)===threadKey(current)?row:historyDraftBinding(current);
       if(next&&next.project===current.project&&next.session!==current.session){
         // A late rejection may already have restored the older text there.
@@ -1371,13 +1375,15 @@ async function refresh({writerCheck=false,verifyScope=false}={}){
     const key=today+json(list);
     if(lastList!==key){
       lastList=key;
+      for(const r of attempts.values())if(r.resumeTarget)matchResume(r);
       renderList();sidebar?.redraw();drawer?.panel?.redraw();
     }
     // An explicit writer check reads the selected log itself after this list.
     if(!writerCheck)refreshDesktop();
     if(current&&!next&&(current.state==="history"||terminal(current))){
       const live=connected(current);
-      if(terminal(live)&&!busy.has(current.session)&&!attempts.get(current.session)?.check&&!selected.length){
+      if(terminal(live)&&(terminal(current)||live.project===current.project)&&
+        !busy.has(current.session)&&!attempts.get(current.session)?.check&&!selected.length){
         select(live);return;
       }
     }
@@ -1672,6 +1678,14 @@ function keepUnsentForSession(session,text){
   attempts.set(session,record);
   if(current?.session===session)receipt();
 }
+// Status gives only the binding ID. Wait for the authorized project before
+// transferring a draft, even when the receipt beats the first matching list.
+function matchResume(r){
+  const row=roster.find(item=>item.session===r.resumeTarget);
+  if(!row)return;
+  delete r.resumeTarget;
+  if(row.project===r.resumeProject)linkResume(r,row.session);
+}
 // A resume receipt identifies the exact binding. It never authorizes a resend.
 function linkResume(r,session){
   const source=r.session;
@@ -1881,11 +1895,18 @@ async function submit(op,reply){
   if(source.state==="history"){
     r.message="正在确认原会话…";syncOutgoing();
     try{
-      const row=await command("create",{resume:source.session},pending=>Object.assign(r,pending,{resume:true}));
+      const row=await command("create",{resume:source.session},pending=>
+        Object.assign(r,pending,{resume:true,resumeProject:source.project}));
       if(!row||r.generation!==cycle)return;
       // The binding can replace the log in the rail before its reply arrives.
       // Associate the draft with that binding even when dispatch was cancelled.
       if(!row.session||!row.actions)throw Error(row.detail||"STALE_BINDING");
+      // A machine grant can legitimately resolve a moved terminal. The user
+      // composed for the original directory, before seeing this new target.
+      if(row.project!==source.project){
+        r.problem=movedProject;r.message="消息未发送，草稿已保留。";r.failed=true;
+        refresh();return;
+      }
       linkResume(r,row.session);
       if(guard!==version){r.message="已切换会话，消息未发送";return;}
       if(!row.actions.some(a=>a==="send"||a==="send_peer"))throw Error(row.readonly_reason||(row.state==="active"?"BUSY":"READ_ONLY"));
@@ -3313,6 +3334,7 @@ function resumeIssue(row,page,ignoreActivity=false){
   if(!ignoreActivity&&writerBusy(row,page))return errors.WRITER_BUSY;
   if(!ignoreActivity&&(page.desktop_running||desktopBusy(row)))return "Codex 正在执行，本轮结束后可继续对话。";
   const live=connected(row);
+  if(live&&live.project!==row.project)return movedProject;
   if(ignoreActivity&&live?.readonly_reason==="WRITER_BUSY")return "";
   if(live?.readonly_reason)return errors[live.readonly_reason]||"当前终端仅支持读取。";
   if(live?.state==="active"&&!live.actions.includes("send_peer"))return live.actions.includes("steer")?
