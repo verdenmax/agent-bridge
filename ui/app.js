@@ -271,25 +271,27 @@ function banner(message,source="action"){
 function recovered(source){
   if($("banner").dataset.source===source)banner("");
 }
-// Only remember the touch coordinates and the page generation. A second
-// tap in the same spot must not activate the sheet that just opened.
-let sheetPage=0;
-if(mobile){
-  let contact=false,last;
-  document.addEventListener("touchstart",e=>{contact=e.touches.length===1;},{capture:true,passive:true});
-  document.addEventListener("touchcancel",()=>{contact=false;},{capture:true,passive:true});
-  document.addEventListener("click",e=>{
-    if(!e.isTrusted)return;
-    const tap=contact&&e.detail;
-    contact=false;
-    const control=e.target.closest("button");
-    if(!tap||!control){last=null;return;}
-    if(last&&last.page!==sheetPage&&control.closest("#modal,#fileViewer,#choicePanel")&&repeatTap(last,e)){
-      e.preventDefault();e.stopImmediatePropagation();return;
-    }
-    last={page:sheetPage,x:e.clientX,y:e.clientY,time:e.timeStamp};
-  },true);
-}
+// A repeated click can hit a new sheet or a just uncovered action. Keep
+// only surface IDs and pointer geometry. Keyboard activation stays explicit.
+let sheetPage=0,lastSurfaceTap;
+document.addEventListener("input",()=>{lastSurfaceTap=null;},true);
+document.addEventListener("pointerdown",event=>{
+  if(lastSurfaceTap)lastSurfaceTap.held=repeatTap(lastSurfaceTap,event);
+},true);
+document.addEventListener("click",event=>{
+  // Keyboard activation and programmatic .click() have no tap coordinates.
+  if(!event.detail){if(event.isTrusted)lastSurfaceTap=null;return;}
+  const dialog=event.target.closest?.("dialog"),layer=dialog?.id;
+  const control=event.target.closest?.("button");
+  if(!control&&event.target!==dialog){lastSurfaceTap=null;return;}
+  // Acknowledging Send may immediately reveal Stop or restore a rejected draft.
+  const composer=control===$("send")||control===$("stop"),last=lastSurfaceTap;
+  if(last&&(last.layer!==layer||layer&&last.page!==sheetPage||composer&&last.composer)&&
+     (last.held||repeatTap(last,event))){
+    event.preventDefault();event.stopImmediatePropagation();return;
+  }
+  lastSurfaceTap={layer,page:sheetPage,composer,x:event.clientX,y:event.clientY,time:event.timeStamp};
+},true);
 let modalBack,editorAllowed,draftDialog=false,dialogSession=null,drawerVisit;
 function parentPage(action){
   modalBack=action;
@@ -1329,7 +1331,7 @@ $("model").onchange=()=>{
 function resize(){
   const box=$("text");box.style.height="auto";box.style.height=Math.min(140,box.scrollHeight)+"px";controls();
 }
-$("text").oninput=()=>{lastComposerTap=null;recovered("action");recovered("voice");resize();};
+$("text").oninput=()=>{recovered("action");recovered("voice");resize();};
 $("text").onkeydown=e=>{
   if(!mobile&&e.key==="Enter"&&!e.shiftKey&&!e.isComposing){
     e.preventDefault();
@@ -1806,29 +1808,8 @@ async function submit(op,reply){
     }else{r.message=checkReason(e);r.check=true;}
   }finally{dispatching.delete(r);finish();if(r.generation===cycle)refresh();}
 }
-// Stop can move under the finger that just tapped Send. A quick rejection
-// can also restore the draft before the second tap. Remember no message data.
-let lastComposerTap;
-// A dialog can disappear after Copy and expose Send or Stop at the same
-// coordinates. Capture the first click before its action closes the dialog.
-document.addEventListener("click",event=>{
-  if(event.detail&&event.target.closest?.("dialog[open]"))
-    lastComposerTap={x:event.clientX,y:event.clientY,time:event.timeStamp};
-},true);
-document.addEventListener("pointerdown",event=>{
-  if(!lastComposerTap)return;
-  if(event.target.closest("#send,#stop"))lastComposerTap.held=repeatTap(lastComposerTap,event);
-  else lastComposerTap=null;
-},true);
-function composerAction(event,op){
-  if(event.detail){
-    if(lastComposerTap?.held||repeatTap(lastComposerTap,event))return;
-    lastComposerTap={x:event.clientX,y:event.clientY,time:event.timeStamp};
-  }
-  return submit(op);
-}
-$("send").onclick=e=>composerAction(e,snapshot?.active_turn&&has("steer")?"steer":"send");
-$("stop").onclick=e=>composerAction(e,"interrupt");
+$("send").onclick=()=>submit(snapshot?.active_turn&&has("steer")?"steer":"send");
+$("stop").onclick=()=>submit("interrupt");
 $("redirect").onclick=()=>{
   if(localCommand($("text").value))return;
   const turn=snapshot.active_turn,session=current.session;

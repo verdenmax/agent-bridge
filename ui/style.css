@@ -571,8 +571,10 @@ body:not(.mobile) #agents[open]{
 @media(max-width:440px){
   #agentDialog .dialogTop{gap:4px;padding-inline:8px}
   #agentTitle{font-size:17px}
-  #agentDialog .readStop{flex:none;width:48px;padding:4px 8px;white-space:normal;line-height:1.25}
-  #agentDialog .readStop svg{display:none}
+  #agentDialog .readStop,.mobile header .readStop{
+    flex:none;width:max(48px,2.1em);padding:0;white-space:normal;line-height:1.25
+  }
+  #agentDialog .readStop svg,.mobile header .readStop svg{display:none}
 }
 #hint.executionHint{display:block;min-width:0;flex:0 0 auto;color:var(--muted);font-size:12px;white-space:nowrap}
 #hint.executionHint:before{content:"";display:inline-block;width:6px;height:6px;margin-right:5px;vertical-align:2px;background:currentColor;border-radius:50%}
