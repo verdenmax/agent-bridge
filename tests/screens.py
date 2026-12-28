@@ -795,6 +795,31 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 await page.locator("#retryWriter").click()
                 await expect(page.locator("#writerMessage")).to_contain_text("仍被占用")
                 await expect(page.locator("#send")).to_be_disabled()
+                if label=="desktop":
+                    # A late manual probe must not undo a newer list outage.
+                    paused,resume=asyncio.Event(),asyncio.Event()
+                    async def slow_check(route):
+                        op=route.request.post_data_json["op"]
+                        if op=="list" and paused.is_set():return await route.abort()
+                        if op=="transcript":
+                            result=await route.fetch()
+                            paused.set()
+                            await resume.wait()
+                            return await route.fulfill(response=result)
+                        await route.continue_()
+                    await page.route("**/rpc",slow_check)
+                    try:
+                        await page.locator("#retryWriter").click()
+                        await asyncio.wait_for(paused.wait(),6)
+                        await page.evaluate("refresh()")
+                        await expect(page.locator("#live")).to_have_text("离线")
+                        resume.set()
+                        await page.wait_for_function("()=>!checkingWriter")
+                        await expect(page.locator("#live")).to_have_text("离线")
+                    finally:
+                        resume.set()
+                        await page.unroute("**/rpc",slow_check)
+                    await page.evaluate("refresh()")
             # Only the lock changed. No log write, file deletion or retry click.
             await expect(page.locator("#writerNotice")).to_be_hidden(timeout=9000)
         await occupied(pc,"desktop")

@@ -1252,8 +1252,8 @@ function reconcileReviewer(row){
   if(paused&&!row.actions.some(a=>["stream","reviewer","send"].includes(a)))return;
   menu.value="";
 }
-async function refresh(){
-  if(document.hidden||refreshing?.client===agentClient||(mobile&&!target))return;
+async function refresh({writerCheck=false}={}){
+  if(document.hidden||(!writerCheck&&refreshing?.client===agentClient)||(mobile&&!target))return;
   const today=refreshCalendar();
   const c=cycle,id=version,client=agentClient,request={client};
   refreshing=request;
@@ -1288,7 +1288,8 @@ async function refresh(){
       lastList=key;
       renderList();sidebar?.redraw();drawer?.panel?.redraw();
     }
-    refreshDesktop();
+    // An explicit writer check reads the selected log itself after this list.
+    if(!writerCheck)refreshDesktop();
     if(current&&!next&&(current.state==="history"||terminal(current))){
       const live=connected(current);
       if(terminal(live)&&!busy.has(current.session)&&!attempts.get(current.session)?.check&&!selected.length){
@@ -1297,7 +1298,7 @@ async function refresh(){
     }
     if(current?.state==="history"){
       if(snapshot)historyOptions(current,snapshot);
-      controls();return;
+      controls();return true;
     }
     // close can finish before the refresh that raced it. Let its reply restore the log.
     if(!next&&closing&&current?.session===closing)return;
@@ -1312,7 +1313,7 @@ async function refresh(){
       if(!next.title&&current.title)next.title=current.title;
       current=next;header();if(load)models(current.session,version);
     }else if($("empty").hidden)select(null);
-    controls();
+    controls();return true;
   }catch(e){
     if(stale())return;
     if(mobile&&e.message==="DENIED"){await recheckGrant();return;}
@@ -2233,7 +2234,7 @@ async function boot(){
 // A route change and a return from the background both supersede old reads.
 // Never restart a command or auto-send a first draft on this path.
 function restartObservations(){
-  ++observationRevision;refreshing=false;observing=null;scopeRequest=null;
+  ++observationRevision;refreshing=false;observing=null;checkingWriter=null;scopeRequest=null;
   if(document.hidden||$("shell").hidden)return;
   nextActivity=0;
   refresh();
@@ -2924,24 +2925,27 @@ function canBranch(row){
     (row.can_fork||row.actions.includes("fork"))&&(!mobile||catalog.machine||row.same_project||row.state!=="history");
 }
 $("retryWriter").onclick=async()=>{
-  const id=version,row=current;
+  const id=version,row=current,revision=observationRevision;
   if(!row||checkingWriter===id||busy.has(row.session))return;
+  const stale=()=>id!==version||revision!==observationRevision;
   checkingWriter=id;controls();
+  let observed;
   try{
-    // Only read state. Never replay a previous create or message.
-    const list=await rpc("list");
-    const page=row.state==="history"?await rpc("transcript",{session:row.session}):null;
-    if(id!==version)return;
-    roster=list;online=true;rechecked=id;
-    if(page){watchError="";snapshot=page;observeDesktop(row,page);historyOptions(row,page);draw(page);}
-    else{
-      const latest=list.find(r=>r.session===row.session);
-      if(!latest){select(null);return;}
-      current=latest;
+    // Only the regular roster path can restore connectivity and grants.
+    if(!await refresh({writerCheck:true})||stale())return;
+    if(row.state==="history"){
+      observed=snapshot;
+      const page=await rpc("transcript",{session:row.session});
+      if(stale()||!online||snapshot!==observed)return;
+      watchError="";recovered("watch");snapshot=page;
+      observeDesktop(row,page);historyOptions(row,page);draw(page);
     }
-    banner("");renderList();
-  }catch(err){if(id===version)banner(failure(err));}
-  finally{if(id===version){checkingWriter=null;controls();}}
+    rechecked=id;
+  }catch(err){
+    if(stale()||!online||snapshot!==observed)return;
+    failedWatch(err);
+    if(mobile&&err.message==="DENIED")await recheckGrant();
+  }finally{if(!stale()){checkingWriter=null;controls();}}
 };
 async function branchChat(){
   const row=current,id=version,generation=cycle;
