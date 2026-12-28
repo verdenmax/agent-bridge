@@ -3202,7 +3202,8 @@ function confirmDisconnect(row,valid){
     if(!valid()||disconnectTarget(current)?.session!==session)throw Error("STALE_BINDING");
     if(closing)throw Error("BUSY");
     const source=current.session,linked=attempts.get(source),generation=cycle;
-    closing=session;busy.add(source);controls();
+    // Close may start in a log while its separate live row is still selectable.
+    closing=session;busy.add(source);busy.add(session);controls();
     try{
       const result=await rpc("close",{session});
       if(!result.closed)throw Error("STALE_BINDING");
@@ -3225,7 +3226,7 @@ function confirmDisconnect(row,valid){
       sidebar?.redraw();
       sidebar?.load();
     }finally{
-      closing=null;busy.delete(source);controls();refresh();
+      closing=null;busy.delete(source);busy.delete(session);controls();refresh();
     }
   }));
 }
@@ -3242,6 +3243,7 @@ function titleError(value){
 }
 function commandHelp(row,commands){
   if(!online||row.state==="offline")return "离线，显示上次读取的会话信息。";
+  if(closing===row.session)return "正在断开 Bridge 连接。";
   if(!sessionReady())return "正在同步会话信息。";
   if(catalog?.write===false)return "当前设备仅可查看。";
   if(row.state==="history"){
@@ -3257,7 +3259,8 @@ function commandHelp(row,commands){
   return available.map(k=>"/"+k).join("  ");
 }
 function commandMenu(chosen,arg="",draft=""){
-  const row=current, session=row.session,ready=sessionReady();
+  const row=current,session=row.session;
+  const canAct=()=>sessionReady()&&closing!==session;
   const commands={observe:["接收审批与提问","在这里回答已有 Codex 终端转来的审批与提问。电脑仍可回答，不会自动批准。停止接收、终端断开或授权失效后结束。"],
     detach:["停止接收审批","断开此终端的审批订阅，保留原会话。"],
     compact:["压缩上下文","让 Codex 压缩当前对话上下文。"],
@@ -3276,7 +3279,7 @@ function commandMenu(chosen,arg="",draft=""){
       if(current?.session!==session)throw Error("STALE_BINDING");
       if(prior?.checking)return;
       if(prior&&!prior.check)return resolved(prior);
-      if(!sessionReady())throw Error(online?"会话正在同步，请稍后再试。":"OFFLINE");
+      if(!canAct())throw Error(online?"会话正在同步，请稍后再试。":"OFFLINE");
       if(!has(chosen))throw Error(snapshot?.active_turn||["active","busy"].includes(current.state)?
         "当前任务正在执行，请等本轮结束后再试。":"当前会话的可用操作已变化，请重新打开会话菜单。");
       const argument=chosen==="rename"?input.value.trim():undefined;
@@ -3328,7 +3331,7 @@ function commandMenu(chosen,arg="",draft=""){
     return;
   }
   if(!["status","help"].includes(chosen)){
-    const anchor=$("commands"),id=version;
+    const anchor=$("commands"),id=version,ready=canAct();
     const valid=()=>current?.session===session&&id===version;
     const copy=(label,read)=>["copy",label,async()=>{
       try{await copyText(read(),document.body);}
@@ -3342,7 +3345,7 @@ function commandMenu(chosen,arg="",draft=""){
     const back=()=>commandMenu();
     const first=[];
     const pinned=!!row.pinned;
-    if(online&&row.can_pin&&catalog?.workspace&&catalog.write&&!pinning.has(session)){
+    if(online&&closing!==session&&row.can_pin&&catalog?.workspace&&catalog.write&&!pinning.has(session)){
       first.push(["pin",pinned?"取消置顶":"置顶",()=>setPin(row,!pinned),mobile?null:"P"]);
     }
     if(ready&&has("rename"))first.push(["rename","重命名",()=>commandMenu("rename"),"R"]);
@@ -3360,7 +3363,7 @@ function commandMenu(chosen,arg="",draft=""){
     const handle=disconnectTarget(row);
     if(handle)close.push(["unlink","断开 Bridge 连接",()=>confirmDisconnect(handle,valid)]);
     const caps=json(row.actions),wasOnline=online,active=!!snapshot?.active_turn;
-    pickers.actions(anchor,[first,actions,close],()=>valid()&&wasOnline===online&&ready===sessionReady()&&
+    pickers.actions(anchor,[first,actions,close],()=>valid()&&wasOnline===online&&ready===canAct()&&
       active===!!snapshot?.active_turn&&fork===branchLabel()&&handle?.session===disconnectTarget(current)?.session&&
       json(current.actions)===caps&&pinned===!!current.pinned);
     return;

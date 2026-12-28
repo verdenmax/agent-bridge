@@ -988,6 +988,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                     await pc.locator("#roster .entry").click()
                     latest="返回后修改的草稿"
                     await pc.locator("#text").fill(latest)
+                    await expect(pc.locator("#send")).to_be_disabled()
+                    await pc.locator("#commands").click()
+                    await expect(pc.locator("#choicePanel .actionRow span")).to_have_text(["复制","会话详情"])
+                    await pc.keyboard.press("Escape")
                     await pc.locator("#new").click()
                     await pc.locator("#prompt").fill("新任务草稿")
                 finally:
