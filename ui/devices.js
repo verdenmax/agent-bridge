@@ -21,7 +21,7 @@ function grantSummary(data){
 // The address book belongs to this installation. Only one route enters a transport request.
 const computers=(()=>{
   // Until storage returns successfully an unknown book must never become an empty one.
-  let book,saving;
+  let book,saving,saveProblem;
   const scratch=new Map();
   const idOf=entry=>entry.target.to.id;
   const find=id=>book.entries.find(e=>idOf(e)===id);
@@ -61,6 +61,9 @@ const computers=(()=>{
     // during a write must not start a claim that the completed switch drops.
     const welcome=!paired&&!$("welcome").hidden;
     if(welcome){
+      // A retry supersedes only this write's error. The owner may still
+      // need to check a different computer's unconfirmed pairing.
+      saveProblem?.remove();
       $("scan").disabled=$("paste").disabled=true;
       $("welcomeTitle").textContent="正在保存电脑列表…";
     }
@@ -83,7 +86,14 @@ const computers=(()=>{
         if(caption)caption.textContent=title();
       }
     }catch(e){
-      if(welcome)$("welcomeError").textContent=failure(e);
+      if(welcome){
+        if(e.message==="OFFLINE")e=Error("暂时无法确认手机是否已保存电脑列表。");
+        const note=$("welcomeError"),message=failure(e);
+        if(!note.textContent.includes(message)){
+          saveProblem=el("div",message);
+          note.append(saveProblem);
+        }
+      }
       throw e;
     }finally{
       if(welcome&&!$("welcome").hidden)pairingControls(false);

@@ -618,6 +618,24 @@ class Device:
             await expect(page.locator("#text")).to_have_value("")
         finally:
             self.scope_offline=False
+        # Retrying a local change must not replace the outstanding grant warning.
+        note=page.locator("#welcomeError")
+        await expect(note).to_contain_text("无法确认当前权限")
+        warning=await note.inner_text()
+        await page.locator("#savedDevices").click()
+        await page.locator(".deviceEdit").click()
+        await page.get_by_label("电脑名称").fill("工作电脑")
+        save=page.get_by_text("保存",exact=True)
+        self.unsupported.add("save")
+        try:
+            await save.click()
+            await expect(page.locator("#dialogError")).to_contain_text("不支持")
+        finally:
+            self.unsupported.remove("save")
+        await save.click()
+        await expect(page.locator(".deviceSelect b")).to_have_text("工作电脑")
+        await page.locator("#close").click()
+        await expect(note).to_have_text(warning)
         await page.locator("#savedDevices").click()
         await page.locator(".deviceSelect").click()
         await expect(page.locator("#text")).to_have_value(draft)
