@@ -783,14 +783,29 @@ class Device:
             assert self.steps[-1]==dict(action="shareMessage",format=kind,text=text)
         # A long Unicode reply can still leave the phone as a single PDF,
         # without placing the reply or adjacent messages in an intent extra.
-        long_text="单条消息"*9000
+        await trigger.click()
+        await choose("朗读")
+        prior=self.steps[-1]
+        long_text="第一段\r\n"+"单条消息"*9000
         await page.evaluate("""text=>{
           const host=document.createElement("div");host.id="longReply";
           const body=document.createElement("div"),bar=document.createElement("div");
+          bar.className="messageFooter";
           host.append(body,bar);document.body.prepend(host);
           messageActions.bind(body,bar,()=>text,false);
           bar.querySelector(".messageMore").click();
         }""",long_text)
+        await choose("朗读")
+        await expect(page.locator("#banner")).to_contain_text("无法朗读全文")
+        assert prior["action"]=="readMessage" and self.steps[-1]==prior
+        await page.locator(".readStop").click()
+        long_trigger=page.locator("#longReply .messageMore")
+        await long_trigger.click()
+        await choose("选择文本")
+        await expect(page.locator("#banner")).to_be_hidden()
+        await expect(page.get_by_text("还原",exact=True)).to_be_disabled()
+        await page.locator("#close").click()
+        await long_trigger.click()
         await choose("分享")
         await expect(page.locator(".shareChoices button")).to_have_text(["分享 PDF"])
         await page.get_by_text("分享 PDF",exact=True).click()

@@ -215,6 +215,7 @@ function button(label,cls,fn,{keepFocus=false,anchor}={}){
     const owner=cycle,source=anchor||b,dialog=source.closest("#modal,#agentDialog");
     const child=dialog===$("agentDialog"),message=source.closest(".messageFooter,.snippet");
     if(child)$("agentError").textContent="";
+    else if(message&&!dialog)recovered("message");
     try{
       const result=fn();
       if(!result?.then)return;
@@ -225,7 +226,7 @@ function button(label,cls,fn,{keepFocus=false,anchor}={}){
       if(child&&source.closest("[hidden]"))return;
       if(child)$("agentError").textContent=failure(e);
       else if(message&&!dialog){
-        if(source.isConnected)banner(failure(e),e===copyDenied?"clipboard":"action");
+        if(source.isConnected)banner(failure(e),"message");
       }else if($("modal").open)$("dialogError").textContent=failure(e);else banner(failure(e));
     }finally{
       // Showing the error footer can shrink the scrollable body. Leave a

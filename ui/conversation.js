@@ -572,9 +572,8 @@ function renderResponse(node,text,thread,cwd){
 // A delayed permission denial must not copy a newer selection or overwrite
 // a later copy through the synchronous fallback.
 let copyAttempt=0;
-const staleCopy=Error("复制已取消"),copyDenied=Error("浏览器未允许复制，请检查剪贴板权限");
+const staleCopy=Error("复制已取消");
 async function copyText(text,parent){
-  recovered("clipboard");
   const attempt=++copyAttempt;
   function check(){
     const dialog=document.activeElement?.closest("dialog");
@@ -591,7 +590,7 @@ async function copyText(text,parent){
       if(document.activeElement===field&&document.execCommand?.("copy"))return;
     }catch{/* Some WebViews expose the method but forbid it. */}
     finally{field.remove();prior?.focus({preventScroll:true});}
-    throw copyDenied;
+    throw Error("浏览器未允许复制，请检查剪贴板权限");
   }
   check();
 }

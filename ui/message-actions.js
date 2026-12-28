@@ -56,9 +56,10 @@ const messageActions=(()=>{
   }
   // Keep edits local to this one invocation. The clipboard shortcut also
   // works without having to open the system selection toolbar.
-  function edit(original){
+  function edit(text){
     const field=el("textarea",null,"messageEdit");
-    field.value=original;field.spellcheck=false;
+    field.value=text;field.spellcheck=false;
+    const original=field.value; // The textarea normalizes CRLF to LF.
     field.rows=Math.max(4,Math.min(14,original.split("\n").length+Math.floor(original.length/24)));
     field.setAttribute("aria-label","临时编辑的消息");
     const reset=button("还原","quiet",()=>{field.value=original;field.setSelectionRange(0,0);field.scrollTop=0;sync();});
@@ -105,20 +106,23 @@ const messageActions=(()=>{
   const plainLimit=99000;
   function checked(request){
     const document=request.action==="shareMessage"&&request.format==="pdf";
-    if(!fitsBytes(json(request),document?641*1024:plainLimit))throw Error("这条消息过长，请先选择部分文字。");
-    return native(request);
+    if(!fitsBytes(json(request),document?641*1024:plainLimit))
+      throw Error(request.action==="readMessage"?"这条消息过长，无法朗读全文。":"这条消息过长，可在「选择文本」中复制片段。");
+    return request;
   }
   async function speak(source,text){
     if(mobile&&phone.recording())throw Error("请先完成或取消语音输入。");
+    // An unreadable replacement must not stop the message already playing.
+    const token=nonce(),request=mobile&&checked({action:"readMessage",text,token});
     stop();
-    const token=nonce(),control=button("停止朗读","quiet readStop",stop);
+    const control=button("停止朗读","quiet readStop",stop);
     control.prepend(icon("stop"));
     const close=source.closest("#agentDialog")?.querySelector("#agentClose");
     if(close)close.before(control);
     else document.querySelector("main header").append(control);
     reading={source,token,control};
     try{
-      if(mobile)await checked({action:"readMessage",text,token});
+      if(mobile)await native(request);
       else{
         if(!window.speechSynthesis)throw Error("当前浏览器不支持朗读。");
         const item=new SpeechSynthesisUtterance(text);
@@ -147,7 +151,7 @@ const messageActions=(()=>{
         if(!inDialog(choices)||choices.hasAttribute("aria-disabled"))return;
         choices.setAttribute("aria-disabled","true");$("dialogError").textContent="";
         try{
-          if(mobile)await checked({action:"shareMessage",format,text});
+          if(mobile)await native(checked({action:"shareMessage",format,text}));
           else if(format==="text"){
             if(navigator.share)await navigator.share({text});
             else{
