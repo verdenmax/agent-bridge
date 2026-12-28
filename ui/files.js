@@ -2,8 +2,14 @@
 // One renderer and reader for drafts, immutable message parts and mutable host files.
 // A path in assistant output is a hint, never a permission or a URL to navigate to.
 const messageFiles=(()=>{
-  const MiB=1024*1024, textLimit=256*1024, imageType=/^image\/(png|jpeg|webp|gif)$/;
+  const MiB=1024*1024, fileLimit=32*MiB, textLimit=256*1024, imageType=/^image\/(png|jpeg|webp|gif)$/;
+  const overLimit=n=>Number.isInteger(n)&&n>fileLimit;
   const size=n=>n>=MiB?(n/MiB).toFixed(1)+" MiB":n>=1024?Math.ceil(n/1024)+" KiB":n+" B";
+  function listedSize(n){
+    const label=size(n);
+    if(!overLimit(n))return label;
+    return label===size(fileLimit)?"超过 32 MiB":label+" · 超出上限";
+  }
   const type=f=>f.name.match(/\.([\da-z]{1,9})$/i)?.[1].toUpperCase()||"文件";
   const info=f=>[type(f),Number.isInteger(f.size)?size(f.size):null,f.line?"第 "+f.line+" 行":null].filter(Boolean);
   let generation=0,cacheVersion=0,activeURL,lineObserver,titleObserver,pendingExport,syncActions,preview,projectPreview=false;
@@ -110,6 +116,7 @@ const messageFiles=(()=>{
   // Message nodes can outlive an individual file grant. Update only their
   // host-path controls, leaving embedded files, text selections and tool state alone.
   function syncReference(control,f=control.fileReference){
+    if(!control.fileReference)bindMenu(control,f,()=>!control.disabled&&!control.closest("dialog:not([open])"));
     control.fileReference=f;
     control.disabled=!catalog?.files||!withinFileScope(f.project)||
       (!catalog.file_policy?.hidden&&f.path.split("/").some(p=>p.startsWith(".")));
@@ -120,7 +127,7 @@ const messageFiles=(()=>{
     }
   }
   function link(f,label){
-    const b=button(label||f.name,"fileLink",()=>open(f));
+    const b=button(label||f.name,"fileLink",()=>{if(!$("choicePanel").open)open(f);});
     syncReference(b,f);
     b.title=f.path+(f.line?" · 第 "+f.line+" 行":"");b.prepend(icon("document"));
     return b;
@@ -204,7 +211,7 @@ const messageFiles=(()=>{
     }
   }
   async function read(f,live,progress=()=>{}){
-    if(f.local)return localCopy(f.local,f.name,32*MiB);
+    if(f.local)return localCopy(f.local,f.name,fileLimit);
     const parts=[],recovery={};
     let offset=0,total,stamp;
     do{
@@ -217,7 +224,7 @@ const messageFiles=(()=>{
       const bytes=Uint8Array.from(atob(p.data),c=>c.charCodeAt(0));
       stamp??=p.version;total??=p.size;
       if(!stamp||p.version!==stamp||p.offset!==offset||p.size!==total||!Number.isSafeInteger(total)||
-        total<0||total>32*MiB||offset+bytes.length>total||(!bytes.length&&total)||
+        total<0||total>fileLimit||offset+bytes.length>total||(!bytes.length&&total)||
         (f.id&&(stamp!==f.id||total!==f.size)))throw Error("FILE_CHANGED");
       parts.push(bytes);offset+=bytes.length;
       progress(offset,total);
@@ -284,7 +291,7 @@ const messageFiles=(()=>{
   function card(f,draft=false){
     const box=el("span",null,draft?"fileCard chip":"fileCard"),mark=el("span",null,"fileMark");
     mark.append(icon("document"));thumbnail(mark,f);
-    const b=button("","fileOpen",()=>open(f)),label=el("span",null,"fileLabel");
+    const b=button("","fileOpen",()=>{if(!$("choicePanel").open)open(f);}),label=el("span",null,"fileLabel");
     const detail=el("small");
     info(f).forEach((part,i,all)=>detail.append(el("span",part+(i+1<all.length?" · ":""))));
     label.append(el("b",f.name),detail);
@@ -555,12 +562,13 @@ const messageFiles=(()=>{
     const available=()=>live()&&row.isConnected;
     messageActions.bindHold(row,at=>{
       if(!available())return;
-      const items=[["document","预览",()=>open(f)],["copy","复制路径",async()=>{
+      const limited=overLimit(f.size);
+      const items=[["document",limited?"文件信息":"预览",()=>open(f)],["copy","复制路径",async()=>{
         await copyText(f.path,row);
         if(available())flash("已复制相对路径");
       }]];
       if(canQuote(f))items.push(["paste","引用路径",()=>quote(f)]);
-      if(!catalog.file_policy?.preview_only){
+      if(!limited&&!catalog.file_policy?.preview_only){
         items.push(["download",filePreview.saveLabel(),()=>open(f,"save")]);
         if(mobile)items.push(["share","分享文件",()=>open(f,"share")]);
       }
@@ -579,16 +587,61 @@ const messageFiles=(()=>{
     const guard=generation,id=version,viewer=$("fileViewer"),body=$("fileBody");
     const live=()=>guard===generation&&id===version&&viewer.open;
     const status=el("p","正在读取…","fileInfo"),actions=el("div",null,"fileActions");
+    const result=el("div",null,"problem");
+    result.setAttribute("role","alert");
     status.setAttribute("role","status");
     $("fileTitle").textContent=f.name;body.append(status);presentDialog(viewer);
     render().catch(e=>{
       if(!live())return;
+      if(f.path&&e.message==="FILE_TOO_LARGE"){
+        status.textContent=failure(e)+" · "+f.path;
+        pathActions();
+        body.append(actions,result);
+        return;
+      }
       status.textContent=e.message==="DENIED"?
         (f.path?"无法读取文件，可能已移动、删除或不在授权范围内。请返回目录刷新。":"无法读取附件，请检查会话权限。"):failure(e);
       if(!["DENIED","FILE_TOO_LARGE","FILE_EXPIRED"].includes(e.message))
         body.append(button("重试","border",()=>{if(live())open(f,intent);}));
     });
+    function report(message){
+      lineObserver?.disconnect();
+      result.textContent=message;
+      body.scrollTop=body.scrollHeight;
+      return ()=>{if(live()&&result.textContent===message)result.textContent="";};
+    }
+    // A path remains useful even if the host cannot transfer the file.
+    function pathActions(blob,mime,image){
+      const reference=button("引用路径","border",()=>{
+        if(!live())return;
+        try{quote(f);}catch(e){report(e.message);}
+      });
+      actions.append(reference);
+      let add,decoded=!image;
+      const canAdd=()=>decoded&&live()&&canQuote(f)&&has("upload")&&!busy.has(current.session);
+      if(blob){
+        add=button("作为附件添加","border",()=>{
+          if(!canAdd())return report("当前无法添加附件。");
+          const file=memoryFile(blob,boundedName(f.name),mime);
+          fromProject.add(file);
+          try{addFiles([file]);returnToChat();}catch(e){report(failure(e));}
+        });
+        actions.append(add);
+        image?.addEventListener("load",()=>{decoded=true;if(live())syncActions();},{once:true});
+      }
+      // Keep permitted reads open when write access changes independently.
+      syncActions=()=>{
+        reference.hidden=!live()||!canQuote(f);
+        if(add)add.hidden=!canAdd();
+      };
+      syncActions();
+      actions.append(button("复制路径","border",async()=>{
+        try{await copyText(f.path,actions);if(live())flash("已复制相对路径",viewer);}
+        catch(e){if(live()&&e!==staleCopy)report(e.message);}
+      }));
+    }
     async function render(){
+      if(f.path&&overLimit(f.size))throw Error("FILE_TOO_LARGE");
       const blob=await read(f,live,(n,total)=>{status.textContent="正在读取 "+size(n)+" / "+size(total);});
       if(!live())return;
       const {mime,text}=await inspect(blob);
@@ -608,7 +661,9 @@ const messageFiles=(()=>{
         }};
         archiveBack=()=>archive.up?.();
       }
-      const title=$("fileTitle"),path=f.path||f.name,detail=info({...f,size:blob.size});
+      // A source-line hint is meaningful only for a decoded text view.
+      const line=text!==undefined&&!archive?f.line:null;
+      const title=$("fileTitle"),path=f.path||f.name,detail=info({...f,line,size:blob.size});
       const canExport=!(projectPreview&&catalog?.file_policy?.preview_only);
       if(!canExport)detail.push("仅预览");
       if(parent)detail.push("来自 "+parent.label);
@@ -617,25 +672,18 @@ const messageFiles=(()=>{
         const full=path!==f.name||title.scrollWidth>title.clientWidth;
         status.textContent=(full?[...detail,path]:detail).join(" · ");
       };
-      const view=el("div",null,"documentView"),result=el("div",null,"problem");
+      const view=el("div",null,"documentView");
       body.append(view);
-      preview=filePreview.mount({view,blob,text,mime,archive,canExport,name:f.name,line:f.line,live,report,
-        source:()=>textPreview(text,f.line,detail),picture:(openHint,signal)=>picture(blob,mime,openHint,signal),
+      preview=filePreview.mount({view,blob,text,mime,archive,canExport,name:f.name,line,live,report,
+        source:()=>textPreview(text,line,detail),picture:(openHint,signal)=>picture(blob,mime,openHint,signal),
         sendImage:(image,signal)=>{
-          if(!image.size||image.size>32*MiB)throw Error("IMAGE_SIZE");
+          if(!image.size||image.size>fileLimit)throw Error("IMAGE_SIZE");
           return save(image,"preview.png",live,()=>{},"copyImagePart",signal);
         }});
       describe();
       if(path===f.name){
         titleObserver=new ResizeObserver(describe);
         titleObserver.observe(title);
-      }
-      result.setAttribute("role","alert");
-      function report(message){
-        lineObserver?.disconnect();
-        result.textContent=message;
-        body.scrollTop=body.scrollHeight;
-        return ()=>{if(live()&&result.textContent===message)result.textContent="";};
       }
       // Both actions use the same native transfer slot, including the OS picker.
       const exports=[];
@@ -662,36 +710,11 @@ const messageFiles=(()=>{
         exports.push(control);return control;
       }
       const downloadButton=exportButton("save",filePreview.saveLabel(),progress=>save(blob,f.name,live,progress));
-      const canReference=()=>live()&&canQuote(f);
-      if(f.path){
-        const reference=button("引用路径","border",()=>{
-          if(!live())return;
-          try{quote(f);}catch(e){report(e.message);}
-        });
-        actions.append(reference);
-        let add;
-        if(!archive&&blob.size&&blob.size<=8*MiB&&(imageType.test(mime)||text!==undefined&&blob.size<=textLimit)){
-          add=button("作为附件添加","border",()=>{
-            if(!canReference()||!has("upload")||catalog?.file_policy?.preview_only)return report("当前无法添加附件。");
-            const file=memoryFile(blob,boundedName(f.name),mime);
-            fromProject.add(file);
-            try{addFiles([file]);returnToChat();}catch(e){report(failure(e));}
-          });
-          actions.append(add);
-        }
-        // Keep permitted reads open when write access changes independently.
-        syncActions=()=>{
-          reference.hidden=!canReference();
-          if(add)add.hidden=reference.hidden||catalog?.file_policy?.preview_only||!has("upload")||busy.has(current.session);
-        };
-        syncActions();
-      }
       let share;
       if(f.path){
-        actions.append(button("复制路径","border",async()=>{
-          try{await copyText(f.path,actions);if(live())flash("已复制相对路径",viewer);}
-          catch(e){if(live()&&e!==staleCopy)report(e.message);}
-        }));
+        const image=view.querySelector(".fileCanvas img");
+        const attachable=!archive&&blob.size&&blob.size<=8*MiB&&(image||text!==undefined&&blob.size<=textLimit);
+        pathActions(attachable?blob:null,mime,image);
         const webFile=!mobile&&navigator.canShare&&new File([blob],downloadName(f.name),{type:mime||"application/octet-stream"});
         if(canExport&&(mobile||webFile&&navigator.canShare({files:[webFile]}))){
           share=exportButton("share","分享文件",progress=>mobile?
@@ -706,7 +729,7 @@ const messageFiles=(()=>{
       if(intent==="share"&&mobile)share?.click();
     }
   }
-  return {size,card,cards,open,bindMenu,back,close,closeProject,reset,inline,tool,checkUpload,prepareUpload,syncReferences,sync:()=>syncActions?.()};
+  return {listedSize,card,cards,open,bindMenu,back,close,closeProject,reset,inline,tool,checkUpload,prepareUpload,syncReferences,sync:()=>syncActions?.()};
 })();
 
 // A single read-only navigator for a task, an approved computer location and
@@ -837,8 +860,8 @@ function fileBrowser({session,project,back,choose}={}){
     delete state.visit;
     function item(entry){
       const path=(folder?folder+"/":"")+entry.name;
-      const detail=[!entry.directory&&entry.size!=null?messageFiles.size(entry.size):"",clockLabel(entry.modified,true)].filter(Boolean).join(" · ");
-      const file={path,project,fileSession:session,root:location?.id,name:entry.name};
+      const detail=[!entry.directory&&entry.size!=null?messageFiles.listedSize(entry.size):"",clockLabel(entry.modified,true)].filter(Boolean).join(" · ");
+      const file={path,project,fileSession:session,root:location?.id,name:entry.name,size:entry.size};
       const open=row(entry.name,detail,entry.directory,()=>{
         if(!live()||$("choicePanel").open)return;
         if(!entry.directory)return messageFiles.open(file);
