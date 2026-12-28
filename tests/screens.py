@@ -3883,6 +3883,32 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator("#sessionFacts")).to_have_count(0)
         await expect(app.locator("#policy")).to_have_attribute("title","Approve for me")
         await expect(app.locator("#modelPicker")).to_have_attribute("title",re.compile(".*5\\.5.*High",re.I))
+        # The center of the model heading becomes the penultimate option,
+        # which in turn reveals the native range beneath that same location.
+        model=await app.evaluate_handle("""()=>{
+          const rows=["first","second","last"].map(id=>({id,efforts:["low","medium","high"],default_effort:"medium"}));
+          const m=el("select"),e=el("select");
+          m.append(new Option("",""),...rows.map(r=>new Option(r.id,r.id)));
+          pickers.models($("modelPicker"),rows,m,e,{model:"first",effort:"medium"},()=>{},()=>true);
+          return {m,e};
+        }""")
+        try:
+            rect=await app.locator(".pickerModel").bounding_box()
+            x,y=rect["x"]+rect["width"]/2,rect["y"]+rect["height"]/2
+            await app.touchscreen.tap(x,y)
+            assert await app.evaluate("([x,y])=>document.elementFromPoint(x,y).closest('button')?.dataset.model==='second'",[x,y])
+            await app.touchscreen.tap(x,y)
+            assert await model.evaluate("({m})=>!m.value")
+            x+=80
+            await app.touchscreen.tap(x,y)
+            assert await app.evaluate("([x,y])=>document.elementFromPoint(x,y)===$('effortRange')",[x,y])
+            await app.touchscreen.tap(x,y)
+            assert await model.evaluate("({m,e})=>m.value==='second'&&!e.value")
+            await app.locator("#effortRange").press("End")
+            assert await model.evaluate("({e})=>e.value==='high'")
+        finally:
+            await app.evaluate("pickers.close()")
+            await model.dispose()
         await check_composer(app)
         await app.emulate_media(color_scheme="dark")
         await app.locator("#modelPicker").click()

@@ -11,7 +11,8 @@ body,h1,h2,h3,p{margin:0}body{height:100vh;height:100dvh;overflow:hidden}button,
 button{justify-content:center;padding:9px 15px;border:none;border-radius:10px;background:none;font-weight:500;white-space:nowrap}
 button:disabled{opacity:.45;cursor:default}button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 i{font-style:normal;justify-content:center;flex:none}svg{display:block;flex:none}
-[hidden]{display:none!important}.primary{background:var(--accent);color:white;box-shadow:0 2px 4px #4b42ae22}.primary:hover:enabled{background:#4639cf}.border{border:1px solid #dcdeea;background:white;box-shadow:0 1px 3px #292b4d08}.quiet{color:var(--muted);padding:7px}.quiet:hover:enabled,.border:hover:enabled,.sideButton:hover,.entry:hover{background:#eeeff6;color:var(--ink)}
+[hidden]{display:none!important}.primary{background:var(--accent);color:white;box-shadow:0 2px 4px #4b42ae22}.border{border:1px solid #dcdeea;background:white;box-shadow:0 1px 3px #292b4d08}.quiet{color:var(--muted);padding:7px}
+@media(hover:hover){.primary:hover:enabled{background:#4639cf}.quiet:hover:enabled,.border:hover:enabled,.sideButton:hover,.entry:hover{background:#eeeff6;color:var(--ink)}}
 #shell{display:grid;height:100%;grid-template-columns:var(--rail,clamp(245px,22vw,315px)) minmax(0,1fr)}
 aside,main,#welcome,#empty,.intro{display:flex;flex-direction:column;min-height:0;min-width:0}aside{background:var(--bg);border-right:1px solid var(--line);padding:0 15px 5px}
 .brand{gap:11px;letter-spacing:-.6px;font-size:19px;font-weight:700;padding:23px 8px 26px}.status:before{content:"";background:#30b794;width:7px;height:7px;border-radius:50%;display:inline-block;flex:none}
@@ -152,7 +153,7 @@ summary{cursor:pointer;color:var(--accent);overflow-wrap:anywhere}
 .decision small{display:block;margin:4px 0 10px}
 .decision pre{background:#fff;max-height:19vh}
 .choice{white-space:normal;text-align:left;justify-content:flex-start;background:#fff;width:100%}
-.choice:hover{border-color:var(--accent)}
+@media(hover:hover){.choice:hover{border-color:var(--accent)}}
 /* Both native hosts already measure the page inside the system bars. */
 body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas);position:relative;overflow:hidden}
 .mobile #switcher{display:flex}
@@ -239,7 +240,7 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
 .mobile dialog::backdrop{background:#0005}
 .mobile .decision{border-color:#dedede;background:#fafafa}
 .mobile .primary{background:#171717}
-.mobile .primary:hover{background:#303030}
+@media(hover:hover){.mobile .primary:hover{background:#303030}}
 
 .mobile .heading small{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .mobile .cut.partial{display:flex}
@@ -343,8 +344,6 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
 }
 .mobile .pickRow{width:100%;text-align:left;justify-content:space-between;padding:14px 2px;white-space:normal}
 .pickRow b,.pickRow small{display:block}.pickRow small{font-size:13px;color:var(--muted);margin-top:3px}
-/* The opening tap must not paint over the new sheet. */
-.mobile :is(.activity,.agentRow,.agentToggle,#commands){-webkit-tap-highlight-color:transparent}
 .mobile :is(.activity,.agentRow,#commands):enabled:active{background:var(--hot)}
 .mobile .activityLog{padding:0 0 12px}
 .mobile .activity{color:var(--muted);text-align:left;font-size:14px;line-height:1.5;max-width:100%;justify-content:flex-start;gap:6px;padding:7px 0;width:100%}
@@ -382,7 +381,8 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
   .mobile{color-scheme:dark;--ink:#f4f4f4;--line:#424242;--bg:#292929;--accent:#ededed;--muted:#c4c4c4;--pale:#303030;color:var(--ink)}
   .mobile :is(#shell,main,header,#footer,#scroll,#welcome){background:var(--canvas);color:var(--ink)}
   .mobile :is(.me .bubble,#composer,.decision,.record[open],#attach,#policy,.taskOptions){background:#292929;color:var(--ink);border-color:var(--line)}
-  .mobile .entry:is(.selected,:hover),.mobile :is(.quiet,.border):enabled:hover{background:var(--hot);color:var(--ink)}
+  .mobile .entry.selected{background:var(--hot);color:var(--ink)}
+  @media(hover:hover){.mobile .entry:hover,.mobile :is(.quiet,.border):enabled:hover{background:var(--hot);color:var(--ink)}}
   .mobile .entry .badge{background:var(--hot);color:var(--ink)}
   .mobile :is(.record[open] pre,.snippet>div){background:var(--hot)}
   .mobile .record .tool,.mobile .record .tool .done,.mobile .bubble blockquote{color:var(--muted)}
@@ -394,7 +394,7 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
   .mobile :is(.primary,#send,#stop){color:#151515;background:#f5f5f5}
   .mobile .status.busy,.mobile .status.off{background:#353535;color:#eee}
   .mobile .steps>summary,.mobile .delta b,.mobile #receipt,.mobile .copyAnswer{color:var(--muted)}
-  .mobile .primary:hover:enabled{background:#cecece}
+  @media(hover:hover){.mobile .primary:hover:enabled{background:#cecece}}
   .mobile #policy.auto{color:#7becbf;background:#1f4137}
   .mobile .callBox em{color:#ee99ba}.mobile .callBox strong{color:#e6cd8c}
   .mobile dialog::backdrop{background:#000a}
@@ -458,7 +458,8 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
 #modelPicker span,.taskPicker span,.pickerModel span{white-space:nowrap;text-overflow:ellipsis;overflow:hidden;min-width:0}
 #modelPicker small,.taskPicker small,.pickerModel small{font-size:inherit;color:var(--muted);font-weight:400;white-space:nowrap}
 #modelPicker small:empty,.taskPicker small:empty,.mobile #policy span{display:none}
-#policy:hover,#modelPicker:hover,.taskPicker:hover,#modelPicker[aria-expanded=true],#policy[aria-expanded=true],.taskPicker:is(:hover,[aria-expanded=true]){background:var(--chip-hover)}
+#modelPicker[aria-expanded=true],#policy[aria-expanded=true],.taskPicker[aria-expanded=true]{background:var(--chip-hover)}
+@media(hover:hover){#policy:hover,#modelPicker:hover,.taskPicker:hover{background:var(--chip-hover)}}
 .taskPicker{max-width:66%}
 .mobile #modelPicker{font-size:13px;flex-shrink:1;min-width:0;max-width:none;padding:5px 8px}
 #choicePanel{scroll-padding-block:6px;--range:#1185fc;position:fixed;inset:auto;margin:0;width:min(310px,100vw - 24px);max-width:calc(var(--menu-width,100vw) - 24px);box-sizing:border-box;padding:6px;border-radius:20px;color:var(--ink);background:var(--surface);border:1px solid var(--stroke);box-shadow:0 10px 35px #10122522;overflow:auto;overscroll-behavior:contain}
@@ -468,7 +469,8 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
 #choicePanel .pickerHeading,#choicePanel p,#choicePanel .rangeHint{display:block;font-size:14px;color:var(--secondary);margin:0;padding:6px 10px 8px;line-height:1.45}
 #choicePanel p{font-size:13px}
 #choicePanel button{border-radius:14px;padding:8px 10px;width:100%;color:inherit;background:transparent;text-align:left;line-height:1.35;font-weight:400;font-size:16px;justify-content:space-between;white-space:normal}
-#choicePanel button:hover:enabled,#choicePanel button:focus-visible{background:var(--hot)}
+#choicePanel button:active:enabled,#choicePanel button:focus-visible{background:var(--hot)}
+@media(hover:hover){#choicePanel button:hover:enabled{background:var(--hot)}}
 #choicePanel .choiceRow.fullAccess,#choicePanel .choiceRow.fullAccess small,body #policy.fullAccess{color:var(--warning)}
 #choicePanel .choiceRow>span{display:block;overflow-wrap:anywhere}
 #choicePanel .choiceRow small{display:block;color:var(--secondary);font-size:14px;margin-top:2px}
@@ -493,7 +495,7 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
 .dragging{-webkit-user-select:none;user-select:none;cursor:col-resize}
 #settings{flex:1;margin:4px 0;min-width:0}
 .settingsItem{width:100%;justify-content:flex-start;gap:12px;padding:12px}
-#settings:hover,.settingsItem:hover{background:var(--bg)}
+@media(hover:hover){#settings:hover,.settingsItem:hover{background:var(--bg)}}
 #taskProject,#pairScope{min-width:0;max-width:74%;text-overflow:ellipsis}
 #pairScope{width:0;flex:1;overflow:hidden}
 .grantRange,.connectionGrant{white-space:break-spaces}
@@ -536,7 +538,8 @@ header .readStop{margin-left:auto}
 #commands{min-width:0;flex-direction:column;align-items:flex-start;gap:0;text-align:left;border-radius:14px}
 #commands>span{display:flex;align-items:center;gap:6px;max-width:100%}
 #commands i{flex:none}
-#commands:hover,#commands[aria-expanded=true]{background:var(--bg)}
+#commands[aria-expanded=true]{background:var(--bg)}
+@media(hover:hover){#commands:hover{background:var(--bg)}}
 #sessionTitle{font-weight:600;line-height:1.55}
 #choicePanel:has(.actionRow){width:min(286px,100vw - 24px);padding:8px}
 #choicePanel .actionRow{justify-content:flex-start;gap:12px;padding:10px 12px;font-size:15px;border-radius:10px}
@@ -585,7 +588,8 @@ header .readStop{margin-left:auto}
 .agentToggle:has(.taskSpinner){color:var(--accent);background:var(--pale)}
 .agentToggle:has(.taskSpinner) [data-icon]{display:none}
 .agentToggle .taskSpinner{color:inherit;order:-1;margin:0 3px}
-.agentToggle:hover,.agentToggle[aria-expanded=true]{background:var(--hot)}
+.agentToggle[aria-expanded=true]{background:var(--hot)}
+@media(hover:hover){.agentToggle:hover{background:var(--hot)}}
 #agents[open]{display:flex;flex-direction:column;overflow:hidden;padding:0}
 body:not(.mobile) #agents[open]{
   position:fixed;inset:0 0 0 auto;margin:0;width:min(380px,94vw);height:100dvh;max-height:100dvh;
@@ -619,7 +623,7 @@ body:not(.mobile) #agents[open]{
 }
 @media(prefers-reduced-motion:reduce){.mobile #live.working:before{animation:none}}
 .agentRow{display:flex;width:100%;text-align:left;justify-content:flex-start;gap:10px;padding:12px 10px;border-radius:14px;min-height:48px}
-.agentRow:hover{background:var(--bg)}
+@media(hover:hover){.agentRow:hover{background:var(--bg)}}
 .agentRow span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .agentRow time,.agentRow small{flex:none;font-size:12px;color:var(--muted)}
 .agentRow svg{flex:none;color:var(--muted)}
@@ -827,7 +831,8 @@ body:not(.mobile) #agents[open]{
 .mobile #modal .settingsRows :is(.settingsItem,.computers){
   border-radius:0;color:var(--ink);background:transparent;min-width:0
 }
-.mobile #modal .settingsRows :is(.settingsItem,.computers):is(:hover,:active){background:var(--chip-hover)}
+.mobile #modal .settingsRows :is(.settingsItem,.computers):active{background:var(--chip-hover)}
+@media(hover:hover){.mobile #modal .settingsRows :is(.settingsItem,.computers):hover{background:var(--chip-hover)}}
 .mobile .settingsRows :is(button,.systemPermission)>span:first-of-type{flex:1;min-width:0;overflow-wrap:anywhere}
 .mobile .settingsRows :is(b,small){display:block;font-weight:500;line-height:1.45}
 .mobile .settingsRows small{color:var(--muted);font-weight:400;font-size:13px;margin-top:3px}
@@ -849,7 +854,7 @@ body:not(.mobile) #agents[open]{
 .mobile .settingsPage #dialogBody .noticeHelp p{margin:0 18px 4px 53px;font-size:13px}
 .mobile .noticeHelp{padding-bottom:10px}
 .mobile .wide{min-height:48px;border-radius:24px}
-.mobile .quiet:active,.mobile .entry:active{background:var(--hot)}
+.mobile .quiet:active,.mobile .entry:active,.mobile .drawerFiles:active{background:var(--hot)}
 @media(prefers-reduced-motion:reduce){#modal.navDrawer[open],#modal.navDrawer .drawerHint,.taskLoading{animation:none}}
 .mobile #modal .dialogTop{gap:6px}
 .mobile #dialogBack{margin-left:-12px}
@@ -860,7 +865,6 @@ body:not(.mobile) #agents[open]{
 .mobile #modal .connectionInfo .phoneLabel{display:block;min-height:1.45em}
 .mobile #modal .connectionGrant{min-height:6.2em}
 .mobile #modal .taskDefaults{min-height:18rem}
-.mobile #startTask{-webkit-tap-highlight-color:transparent}
 .mobile #startTask:enabled:active{opacity:.75}
 .mobile #modal #dialogBody .connectionInfo p{margin:4px 0;color:var(--ink)}
 .mobile .settingsPage #dialogBody p{font-size:14px;line-height:1.55}
@@ -879,7 +883,10 @@ body:not(.mobile) #agents[open]{
 .mobile .taskPicker small{max-width:100%;white-space:normal;overflow-wrap:anywhere}
 .mobile :is(.primary,.border){box-shadow:none}
 .mobile .border{border-color:var(--line)}
-.mobile button{transition:background-color 130ms ease-out}
+/* Keep press feedback on the original button. A native highlight may linger
+   above the sheet or row revealed by that tap. */
+.mobile button{-webkit-tap-highlight-color:transparent;transition:background-color 130ms ease-out}
+.mobile button.touching:enabled{opacity:.72}
 @media(prefers-color-scheme:dark){.mobile #modal .danger{color:#ffb4ab}}
 @media(prefers-reduced-motion:reduce){.mobile button{transition:none}}
 
@@ -888,7 +895,8 @@ body:not(.mobile) #agents[open]{
   position:relative;width:48px;height:48px;padding:0;flex:none;border-radius:50%;
   --meter:var(--ink);color:var(--meter)
 }
-.quotaRing:hover,.quotaRing:active{background:var(--chip-hover)}
+.quotaRing:active{background:var(--chip-hover)}
+@media(hover:hover){.quotaRing:hover{background:var(--chip-hover)}}
 .quotaRing.low{--meter:var(--warning)}
 .quotaRing:before{
   content:"";width:25px;height:25px;border-radius:50%;
@@ -1019,7 +1027,7 @@ body:not(.mobile) .quotaList section{padding-top:9px}
 #writerNotice p{color:var(--secondary);font-size:13px}
 .writerActions{display:flex;gap:4px;border-left:1px solid var(--line);padding-left:14px;margin-left:auto}
 .writerActions button{min-height:40px;padding:6px 12px}
-.writerActions button:hover:enabled{background:var(--hot)}
+@media(hover:hover){.writerActions button:hover:enabled{background:var(--hot)}}
 @container (max-width:550px){
   #writerNotice{display:grid;grid-template-columns:auto 1fr;align-items:start;gap:3px 10px;padding:12px 14px 5px}
   #writerNotice i{margin-top:3px}
@@ -1060,7 +1068,7 @@ body:not(.mobile) .quotaList section{padding-top:9px}
 .relaySummary{gap:5px;padding:8px 0}
 .relaySummary progress{display:block;width:100%;height:7px;accent-color:var(--accent)}
 .relayMember{padding:12px;border-radius:14px;gap:0;white-space:normal;overflow-wrap:anywhere;background:var(--bg)}
-.relayMember:hover{background:var(--hot)}
+@media(hover:hover){.relayMember:hover{background:var(--hot)}}
 .relayMember .relaySummary{padding:0;font-size:13px}
 
 /* Installation evidence is secondary to the task. Long paths stay inside the dialog. */
@@ -1143,7 +1151,8 @@ body:not(.mobile) #modal:has(.messageEdit,.sharePreview){width:min(620px,96vw)}
 .mobile .fileCard button:not(.fileOpen){width:48px}
 .mobile .fileCard button{min-height:48px}
 .fileCard button{background:transparent;color:inherit;padding:6px;display:flex;align-items:center;min-height:42px;justify-content:center;border-radius:12px}
-.fileCard button:is(:hover,:focus-visible){background:var(--hot)}
+.fileCard button:focus-visible{background:var(--hot)}
+@media(hover:hover){.fileCard button:hover{background:var(--hot)}}
 .fileCard .fileOpen{flex:1;justify-content:flex-start;min-width:0;text-align:left;gap:10px}
 .fileCard .fileOpen>span{display:block}
 .fileCard .fileLabel{flex:1;min-width:0}
@@ -1241,7 +1250,8 @@ body:not(.mobile) #modal:has(.messageEdit,.sharePreview){width:min(620px,96vw)}
 .archiveRow+.archiveRow{border-top:1px solid var(--line)}
 .archiveRow svg{flex:none;color:var(--secondary)}
 .archiveRow svg:last-child{transform:rotate(-90deg)}
-.archiveRow:is(:hover,:active){background:var(--hot)}
+.archiveRow:active{background:var(--hot)}
+@media(hover:hover){.archiveRow:hover{background:var(--hot)}}
 .archiveRow[aria-busy=true]{cursor:progress;opacity:.6}
 /* Only the outer reader needs a minimum. Nested code blocks size to their contents. */
 #fileBody :is(pre.filePreview,.fileMarkdown,.fileTable,.fileCanvas){min-height:clamp(44px,var(--reader-height) * .4 - 70px,130px)}
@@ -1321,13 +1331,10 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 /* Project and computer locations share the same file list and preview. */
 #taskFolder,#computerFiles{flex:none;border-radius:50%;width:40px;height:40px;padding:0}
 .mobile #taskFolder{width:48px;height:48px;color:var(--ink)}
-/* Native tap overlays can linger above a sheet opened by the same tap.
-   Use the pressed state on the original row or link instead. */
-.mobile :is(.fileEntry,.fileLink,.fileOpen){-webkit-tap-highlight-color:transparent}
 .mobile :is(.fileLink,.fileOpen):enabled:active{background:var(--hot)}
 #taskFolder svg,.drawerFiles svg,#computerFiles svg{width:21px;height:21px}
-#sessionMeta.folderLink:hover{text-decoration:underline}
-#taskFolder:hover,#computerFiles:hover,.fileEntry:hover,.fileTrail button:hover,.drawerFiles:hover{background:var(--bg)}
+@media(hover:hover){#sessionMeta.folderLink:hover{text-decoration:underline}}
+@media(hover:hover){#taskFolder:hover,#computerFiles:hover,.fileEntry:hover,.fileTrail button:hover,.drawerFiles:hover{background:var(--bg)}}
 #modal .drawerFiles{width:100%;gap:12px;min-height:48px;margin-bottom:6px;padding-inline:12px}
 #modal.fileBrowser{width:min(690px,94vw);height:min(740px,90dvh)}
 #modal.fileBrowser #dialogBody{display:flex;flex:1;overflow:hidden}

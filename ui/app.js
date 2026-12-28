@@ -387,7 +387,7 @@ document.addEventListener("click",event=>{
   const back=control?.id==="dialogBack";
   // Desktop forms often replace a button with the next step at identical
   // coordinates. Confirmations have their own guard, even for mouse input.
-  const navigate=layer==="modal"&&pressed?.mouse||back&&last?.back||control?.matches(".cancel");
+  const navigate=(layer==="modal"||layer==="choicePanel")&&pressed?.mouse||back&&last?.back||control?.matches(".cancel");
   // "Add computer" can occupy the same spot as the read-only way back.
   // Reopening the list cannot select a device or begin pairing.
   const reopen=last?.adding&&control?.id==="savedDevices";

@@ -80,7 +80,7 @@ const pickers=(()=>{
     const box=panel();back=previous;
     box.setAttribute("aria-label",title);
     box.replaceChildren(...items);
-    if(!box.open)presentDialog(box);
+    if(!box.open)presentDialog(box);else ++sheetPage;
     position();box.scrollTop=0;
     // A current permission may be visible but unavailable on this device.
     // Scroll to the button that can actually receive keyboard focus.
@@ -213,6 +213,12 @@ const pickers=(()=>{
       // Some WebViews emit neither click nor input when the thumb is tapped
       // at its initial position. Only an unmoved touch on that thumb counts.
       let start;
+      // The native slider can emit input before click, or never click.
+      range.addEventListener("touchstart",e=>{
+        if(lastSurfaceTap?.held&&lastSurfaceTap.page!==sheetPage&&!tour.active()){
+          start=null;e.preventDefault();
+        }
+      },{passive:false});
       range.onpointerdown=e=>{
         start=e.isPrimary&&e.pointerType==="touch"&&!note.hidden&&
           e.clientX-range.getBoundingClientRect().left<=34?e:null;

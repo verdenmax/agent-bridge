@@ -252,6 +252,17 @@ const phone=(()=>{
       SPEECH_UNAVAILABLE:"系统语音识别服务不可用，可使用内置中文离线识别。",
       NO_SPEECH:"没有听清。请检查系统麦克风总开关后再试。"
     });
+    // Some WebViews apply :active only after touchend. Keep the press
+    // on the original button and release it even if its contents change.
+    let touching;
+    for(const kind of ["pointerdown","pointerup","pointercancel"]){
+      document.addEventListener(kind,event=>{
+        if(!event.isTrusted||!event.isPrimary||event.pointerType!=="touch")return;
+        touching?.classList.remove("touching");
+        touching=kind==="pointerdown"?event.target.closest?.("button:enabled"):null;
+        touching?.classList.add("touching");
+      },true);
+    }
     $("disconnect").onclick=()=>settings();
     // Inside one drawer visit, return to the same settings row on short screens.
     $("dialogBody").addEventListener("click",event=>{
