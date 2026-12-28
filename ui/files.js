@@ -574,6 +574,8 @@ const messageFiles=(()=>{
     const available=()=>live()&&row.isConnected;
     messageActions.bindHold(row,at=>{
       if(!available())return;
+      // A touch hold opens the menu before the file receives a native click.
+      row.focus({preventScroll:true});
       const limited=overLimit(f.size);
       const items=[["document",limited?"文件信息":"预览",()=>open(f)],["copy","复制路径",async()=>{
         await copyText(f.path,row);
