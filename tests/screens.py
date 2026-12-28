@@ -18,6 +18,14 @@ from phone_ui import Device, agent_contract, touch_targets
 from file_preview import preview_contract
 
 
+async def hold_key(page,key):
+    await page.keyboard.down(key)
+    try:
+        await page.keyboard.down(key)
+    finally:
+        await page.keyboard.up(key)
+
+
 async def visibility(page,hidden):
     await page.evaluate("""hidden=>{
         if(hidden)Object.defineProperty(document,"hidden",{configurable:true,value:true});
@@ -582,7 +590,7 @@ async def screens(b, link):
         pc, app = await view(1250,820), await view(390,844)
         folder=b.project/".codex"/"sessions"/"2026"/"01"/"01"
         folder.mkdir(parents=True)
-        other_project="/example/second/"+b.project.name
+        other_project="/example/two  spaces/second/"+b.project.name
         for index,cwd in enumerate([str(b.project),other_project]):
             (folder/f"rollout-{index}.jsonl").write_text("\n".join(map(json.dumps,[
                 {"type":"session_meta","payload":{"cwd":cwd,"id":f"00000000-0000-4000-8000-00000000000{index}"}},
@@ -669,6 +677,14 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         x=int(await bar.get_attribute("aria-valuenow"))
         await bar.press("ArrowRight")
         await expect(bar).to_have_attribute("aria-valuenow",str(x+16))
+        # The task list and QR can both be ready before the project catalog.
+        projects_ready=asyncio.Event()
+        async def slow_projects(route):
+            if route.request.post_data_json["op"]!="catalog":return await route.continue_()
+            response=await route.fetch()
+            await asyncio.wait_for(projects_ready.wait(),15)
+            await route.fulfill(response=response)
+        await pc.route("**/rpc",slow_projects)
         await pc.reload()
         await expect(bar).to_have_attribute("aria-valuenow",str(x+16))
         await bar.dblclick()
@@ -688,6 +704,15 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         confirm=pc.get_by_text("确认连接",exact=True)
         await expect(confirm).to_be_disabled()
         await pc.locator("#workspace").check()
+        try:
+            await expect(pc.locator("#pairScope")).to_have_value("")
+            await expect(confirm).to_be_disabled()
+        finally:
+            projects_ready.set()
+        await expect(pc.locator("#pairScope")).to_have_value(str(b.project.resolve()))
+        await pc.unroute("**/rpc",slow_projects)
+        await pc.locator("#pairScope").select_option(other_project)
+        assert other_project in await pc.locator(".digits + p").inner_text()
         await pc.locator("#pairScope").select_option("*")
         # Closing a pending confirmation and starting a second pairing must
         # isolate the tickets, even when the first grant already succeeded.
@@ -779,6 +804,18 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(pc.locator("#text")).to_be_enabled()
         finally:
             release_log.set()
+        # The command opens a second list over the desktop sidebar.
+        await pc.locator("#text").fill("/history")
+        await pc.keyboard.press("Enter")
+        await pc.keyboard.press("/")
+        history_search=pc.locator("#modal input[type=search]")
+        await expect(history_search).to_be_focused()
+        await history_search.fill("Start 0")
+        await expect(pc.locator("#modal .entry")).to_have_count(1)
+        await pc.keyboard.press("ArrowDown")
+        await expect(pc.locator("#modal .entry")).to_be_focused()
+        await pc.keyboard.press("Enter")
+        await expect(pc.locator("#text")).to_be_focused()
         await pc.locator("#text").fill("继续原会话")
         assert not await b.call("list")
         await expect(pc.locator("#reviewer option").first).to_have_text("Approve for me · 按需请求")
@@ -897,7 +934,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await check_spawn_return(pc)
         await pc.set_viewport_size({"width":1250,"height":820})
         await expect(pc.locator("#text")).to_have_value("继续原会话")
-        await pc.locator("#commands").click()
+        # Holding Enter to open the menu must not activate its first action.
+        await pc.locator("#commands").focus()
+        await hold_key(pc,"Enter")
         await expect(pc.locator("#choicePanel")).to_contain_text("新建分支")
         await check_surface(pc,"#choicePanel")
         await capture(pc,"title-menu")
@@ -1010,6 +1049,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await links.first.press("Enter")
         await expect(pc.locator("#text")).to_have_value("继续原会话")
         await expect(pc.locator("#text")).to_be_focused()
+        # System colors remove the usual border color and focus shadow.
+        await pc.emulate_media(forced_colors="active")
+        for field in ("#filter","#text"):
+            await pc.locator(field).focus()
+            assert await pc.locator(field).evaluate("e=>parseFloat(getComputedStyle(e).outlineWidth)>0"),field
+        await pc.emulate_media(forced_colors="none")
         assert not await b.call("list")
         # Leaving a log while resume is pending must not strand its progress text.
         release_denial=asyncio.Event()
@@ -1163,6 +1208,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 await expect(pc.locator("#prompt")).to_have_value("新任务草稿")
                 await pc.locator("#close").click()
                 await pc.get_by_role("button",name="放弃修改并退出").click()
+                await expect(pc.locator("#modal")).to_be_hidden()
             await expect(pc.locator("#text")).to_have_value(latest)
             await expect(pc.locator("#send")).to_be_enabled()
             # An old resume receipt must not send later drafts back to the closed binding.
@@ -1261,8 +1307,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#new").click()
         await expect(pc.locator("#dialogBody")).to_contain_text("retired")
         await expect(pc.locator("#startTask")).to_be_disabled()
+        retry_models=pc.get_by_role("button",name="重新检测",exact=True)
+        await expect(retry_models).to_be_visible()
         await pc.get_by_role("button",name="使用引擎默认值",exact=True).click()
         await expect(pc.locator("#startTask")).to_be_enabled()
+        await expect(retry_models).not_to_be_visible()
         await pc.locator("#close").click()
         # The model still exists but its old effort no longer does. Reselect
         # that same model without switching away or dropping the model itself.
@@ -1317,26 +1366,31 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         missing=True
         async def refreshed(route):
             request=route.request.post_data_json
+            if request["op"]=="create":
+                return await route.fulfill(json={"ok":True,"data":{"state":"rejected","detail":"BAD_EFFORT"}})
             if request["op"]!="catalog" or request.get("scope_only"):
                 return await route.continue_()
             result=await route.fetch()
             body=await result.json()
+            # Installation is confirmed before the probe can list any models.
+            body["data"]["installations"]={"codex":dict(status="found",selected="npm",sources=["npm"])}
             if missing:
                 body["data"]["harnesses"]["codex"]=[]
-                body["data"]["installations"]={"codex":dict(status="not_found",selected=None,sources=[])}
-            else:
-                body["data"]["installations"]={"codex":dict(status="found",selected="npm",sources=["npm"])}
             await route.fulfill(response=result,json=body)
         await pc.route("**/rpc",refreshed)
-        await pc.get_by_text("重新检测",exact=True).click()
+        await retry_models.click()
         await expect(pc.locator(".defaultWarning")).to_contain_text("gpt-5.5")
         await expect(pc.locator("#startTask")).to_be_disabled()
         missing=False
-        await pc.get_by_text("重新检测",exact=True).click()
+        await retry_models.click()
         await expect(pc.locator(".installHint")).to_contain_text("npm")
         await expect(pc.locator("#taskModel")).to_have_value("gpt-5.5")
         await expect(pc.locator("#taskEffort")).to_have_value("xhigh")
         await expect(pc.locator("#startTask")).to_be_enabled()
+        await expect(retry_models).not_to_be_visible()
+        await pc.locator("#startTask").click()
+        await expect(pc.locator("#dialogError")).to_contain_text("不支持此推理强度")
+        await expect(retry_models).to_be_enabled()
         await expect(pc.locator("#prompt")).to_have_value("保留草稿")
         await pc.unroute("**/rpc",refreshed)
         await pc.locator("#close").click()
@@ -1658,9 +1712,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
           getSelection().setBaseAndExtent(reply,0,reply,5);
           demoView.events.at(-1).status="done";draw(demoView);
           if($("flow").querySelector('[data-tool="cmd7"]'))return false;
-          renderFlow([{id:"new",role:"command",text:"another-command"},
-                      {id:"reply",role:"assistant",text:"reply-in-progress…"}]);
-          return reply.isConnected&&getSelection().toString()==="reply";
+          // The next stream frame can still contain the completed command.
+          const original=snapshot,changes=new MutationObserver(()=>{});
+          changes.observe($("flow"),{childList:true});
+          try{
+            snapshot=demoView;
+            renderFlow([{id:"cmd7",role:"patch",text:"patch-before-watch"},
+                        {id:"new",role:"command",text:"another-command"},
+                        {id:"reply",role:"assistant",text:"reply-in-progress…"}]);
+            return !changes.takeRecords().length&&reply.isConnected&&getSelection().toString()==="reply";
+          }finally{snapshot=original;changes.disconnect();}
         }""")
         await expect(pc.locator("#flow pre")).to_have_text(["another-command","reply-in-progress…"])
         await expect(pc.locator("#messages .note")).to_have_count(1)
@@ -2299,6 +2360,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await capture(pc,"desktop-file-access")
         await pc.get_by_text("保存权限",exact=True).click()
         await expect(pc.locator("#dialogTitle")).to_have_text("已配对设备")
+        await expect(pc.locator("#dialogBody")).to_contain_text("自定义目录 · 仅预览")
+        await expect(pc.locator("#dialogBody")).to_contain_text("审批和回答问题")
         await pc.locator("#close").click()
         await app.locator("#switcher").click()
         await app.get_by_text("电脑文件",exact=True).click()
@@ -2848,6 +2911,20 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.get_by_role("button",name="放弃修改并退出").click()
         await capture(app,"decision")
         await touch_targets(app,"#decisions button:visible")
+        # Closing the drawer restores focus, without approving the request.
+        approval=app.get_by_text("允许本次",exact=True)
+        await approval.focus()
+        await app.keyboard.press("/")
+        await expect(app.get_by_role("searchbox")).to_be_focused()
+        await app.locator("#close").focus()
+        await hold_key(app,"Enter")
+        await expect(approval).to_be_focused()
+        # Selecting the same pending task lands on its reader instead.
+        await app.keyboard.press("/")
+        await app.locator("#modal .entry.selected").focus()
+        await hold_key(app,"Enter")
+        await expect(app.locator("#scroll")).to_be_focused()
+        await expect(approval).to_be_enabled()
         await pc.set_viewport_size({"width":667,"height":375})
         await expect(pc.locator("#decisions")).to_be_visible()
         for selector in ("#scroll","#decisions","#text","#stop"):
@@ -3469,7 +3546,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#count")).to_contain_text("仅查看")
         await expect(pc.locator("#count")).to_contain_text("可操作")
         await expect(active.get_by_role("img",name="正在执行")).to_be_visible()
+        # An activity poll can finish between pressing and releasing this row.
+        await active.evaluate("""row=>row.addEventListener("pointerdown",()=>{
+            sidebar.redraw();renderList();
+        },{once:true})""")
         await active.click()
+        assert await pc.evaluate("current.session")==origin["session"]
         await expect(pc.locator("#draftError")).to_be_hidden()
         await expect(pc.locator("#hint")).to_have_text("执行中")
         await expect(pc.locator("#text")).to_be_enabled()
@@ -3564,7 +3646,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         with first_page_task.open("a") as f:
             f.write(event("event_msg",type="task_complete",turn_id="page-one"))
         await b.call("create","--resume","log-missing","--id","page-stopped")
-        await more.press("Enter")
+        await more.evaluate("""b=>b.addEventListener("pointerdown",()=>{
+            sidebar.redraw();renderList();
+        },{once:true})""")
+        await more.click()
         await expect(links).to_have_count(62)
         await expect(links.locator(".taskSpinner")).to_have_count(0)
         await search.fill("分页任务 62")
@@ -3599,10 +3684,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         next_row=links.filter(has=pc.get_by_text("分页任务 61",exact=True))
         await expect(next_row).to_be_focused()
         await expect(next_row).to_be_in_viewport()
-        await pc.evaluate("sidebar.redraw();renderList()")
+        assert await next_row.evaluate("""row=>{
+            const entries=[...$("sessionPane").querySelectorAll(".entry")];
+            sidebar.redraw();renderList();
+            return entries.every(n=>n.isConnected)&&row===document.activeElement;
+        }""")
         await expect(next_row).to_be_focused()
         await expect(next_row).to_be_in_viewport()
         await links.last.click()
+        # Returning to a row must remain possible during an outstanding read.
+        assert await links.last.evaluate("row=>{row.click();return !row.disabled;}")
         await expect(pc.locator("#sessionTitle")).to_have_text("分页任务 62")
         # A second client pins a row while this filtered, two-page result is
         # scrolled to the bottom. The activity read must keep both pages.
@@ -3675,7 +3766,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             release_page.set()
             await pc.unroute("**/rpc",late_page)
         await expect(pc.locator("#dialogBack")).to_be_visible()
-        await pc.keyboard.press("Escape")
+        await hold_key(pc,"Escape")
         await expect(pc.locator("#modal #disconnect")).to_be_focused()
         await expect(pc.locator("#dialogBody .log")).to_have_count(63)
         await expect(pc.locator("#dialogBody .entry.selected")).to_be_in_viewport(ratio=1)

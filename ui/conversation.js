@@ -29,7 +29,7 @@ function replaceTaskRows(list,nodes){
   const top=pane?focused.getBoundingClientRect().top:0;
   const key=n=>n.dataset.thread||n.dataset.session;
   const seen=more?new Set([...list.querySelectorAll("[data-session]")].map(key)):null;
-  list.replaceChildren(...nodes);
+  updateRows(list,nodes);
   if(!owned)return;
   if(more){
     // Only carry keyboard focus forward if it stayed on the load button.
@@ -516,21 +516,51 @@ function connectionSource(r){
   if(r.managed===false)return r.engine==="codex"?"共享 CLI":"原终端";
   return "";
 }
-function taskEntry(r,project=folderName(r.project)){
-  const b=el("button",null,"entry"+(current&&threadKey(r)===threadKey(current)?" selected":""));
-  const d=el("div"),title=taskTitle(r),desc=[r.readonly_reason==="WRITER_BUSY"?"其他应用占用":r.desktop_running?"运行中 · 仅查看":r.state==="offline"?"离线":r.pending_count?"待处理":r.state!=="history"&&!actionable(r)?"仅查看":"",connectionSource(r),project||names[r.engine],clockLabel(taskTime(r))].filter(Boolean);
-  d.append(el("b",title),el("small",desc.join(" · ")));
-  b.append(badge(r.engine),d);
-  if(r.pinned){
-    const mark=el("i",null,"pinMark");
-    mark.setAttribute("aria-label","已置顶");mark.append(icon("pin"));b.append(mark);
-  }
-  taskActivity(b,r);
-  b.title=[title,names[r.engine],connectionSource(r),r.project,clockLabel(taskTime(r),true)].filter(Boolean).join(" · ");
+// A poll can land between pointerdown and click. Reuse a button only for the
+// same binding in this list. Actions always use the most recent authorized row.
+function taskButton(r,log){
+  // A slow first read must not disable returning to this task after a switch.
+  // openTask coalesces same-session selections and readHistory checks version.
+  const b=el("button",null,log?"entry log":"entry");
+  b.onclick=()=>openTask(b.task);
   b.dataset.session=r.session;b.dataset.thread=threadKey(r);
-  if(b.classList.contains("selected"))b.setAttribute("aria-current","true");
-  b.onclick=()=>openTask(r);
+  const body=el("div");
+  body.append(el("b"),el("small"));
+  b.append(badge(r.engine),body);
   return b;
+}
+function highlightTask(b,selected){
+  if(b.classList.contains("selected")===selected)return;
+  b.classList.toggle("selected",selected);
+  if(selected)b.setAttribute("aria-current","true");else b.removeAttribute("aria-current");
+}
+function taskEntries(list){
+  const previous=new Map(Array.from(list.children,b=>[b.dataset.session,b]));
+  return (r,project=folderName(r.project),logSource)=>{
+    const key=threadKey(r),log=!!logSource;
+    let b=previous.get(r.session);
+    if(!b||b.dataset.thread!==key||b.task.engine!==r.engine||b.classList.contains("log")!==log)
+      b=taskButton(r,log);
+    b.task=r;
+    const title=log?r.title:taskTitle(r),time=log?r.updated:taskTime(r);
+    const state=log?"":r.readonly_reason==="WRITER_BUSY"?"其他应用占用":r.desktop_running?"运行中 · 仅查看":r.state==="offline"?"离线":r.pending_count?"待处理":r.state!=="history"&&!actionable(r)?"仅查看":"";
+    const source=log?"":connectionSource(r),pinned=!log&&r.pinned;
+    const label=json([title,state,source,r.project,project,time,displayedDay,displayedZone,pinned]);
+    if(b.taskLabel!==label){
+      b.taskLabel=label;
+      b.querySelector("b").textContent=title;
+      b.querySelector("small").textContent=[state,source,project||(!log&&names[r.engine]),clockLabel(time)].filter(Boolean).join(" · ");
+      b.title=log?title+" · "+r.project:[title,names[r.engine],source,r.project,clockLabel(time,true)].filter(Boolean).join(" · ");
+      const mark=b.querySelector(".pinMark");
+      if(pinned&&!mark){
+        const pin=el("i",null,"pinMark");
+        pin.setAttribute("aria-label","已置顶");pin.append(icon("pin"));b.querySelector("div").after(pin);
+      }else if(!pinned)mark?.remove();
+    }
+    taskActivity(b,logSource||r);
+    if(!log)highlightTask(b,!!current&&key===threadKey(current));
+    return b;
+  };
 }
 // Group running tasks in one place. Observed rows never enter the control roster.
 function topTasks(panel){
@@ -555,24 +585,26 @@ function liveLabel(rows){
 }
 function renderList(){
   if(drawer){
-    const rows=topTasks(drawer.panel);
+    const rows=topTasks(drawer.panel),entry=taskEntries(drawer.list);
     drawer.count.textContent=liveLabel(rows);
-    replaceTaskRows(drawer.list,rows.map(r=>taskEntry(r,drawer.panel?.folder(r.project))));
+    replaceTaskRows(drawer.list,rows.map(r=>entry(r,drawer.panel?.folder(r.project))));
   }
   if(!sidebar)return;
   sidebar.highlight();
-  const rows=topTasks(sidebar);
+  const rows=topTasks(sidebar),entry=taskEntries($("roster"));
   $("count").textContent=liveLabel(rows);$("count").hidden=!$("count").textContent;
-  replaceTaskRows($("roster"),rows.map(r=>taskEntry(r,sidebar.folder(r.project))));
+  replaceTaskRows($("roster"),rows.map(r=>entry(r,sidebar.folder(r.project))));
 }
 function header(){
   $("commands").hidden=!current;$("homeTitle").hidden=!!current;
   const meta=$("sessionMeta");
   if(!current){meta.textContent=$("sessionTitle").textContent=meta.title=$("commands").title="";return;}
   const title=snapshot?.name||taskTitle(current);
-  $("sessionTitle").textContent=title;$("commands").title=title;
-  meta.textContent=[names[current.engine],current.project].filter(Boolean).join("  ·  ");
-  meta.title=[meta.textContent,clockLabel(taskTime(current),true)].filter(Boolean).join(" · ");
+  syncPlainText($("sessionTitle"),title);
+  if($("commands").title!==title)$("commands").title=title;
+  syncPlainText(meta,[names[current.engine],current.project].filter(Boolean).join("  ·  "));
+  const details=[meta.textContent,clockLabel(taskTime(current),true)].filter(Boolean).join(" · ");
+  if(meta.title!==details)meta.title=details;
 }
 
 // A deliberately small block renderer. Tool and model content never become HTML.

@@ -452,6 +452,13 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
 .settingsItem{width:100%;justify-content:flex-start;gap:12px;padding:12px}
 #settings:hover,.settingsItem:hover{background:var(--bg)}
 #taskProject,#pairScope{min-width:0;max-width:74%;text-overflow:ellipsis}
+#pairScope{width:0;flex:1;overflow:hidden}
+.grantRange,.connectionGrant{white-space:break-spaces}
+@media(max-width:410px){
+  .grantRow{flex-wrap:wrap}
+  .grantRow>div{width:100%}
+  .grantRow button{flex:1}
+}
 .fixedProject{overflow-wrap:anywhere}
 #count{padding:15px 5px 6px;font-weight:500;font-size:12px;color:var(--muted)}
 #roster .entry{padding:10px 8px;gap:9px}
@@ -460,7 +467,10 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
   margin-inline:6px;flex:none;width:8px;height:8px;border-radius:50%;background:#087ff5;
 }
 @media(prefers-color-scheme:dark){.mobile .taskUnread{background:#2496ff}}
-@media(forced-colors:active){.taskUnread{background:Highlight;forced-color-adjust:none}}
+@media(forced-colors:active){
+  .taskUnread{background:Highlight;forced-color-adjust:none}
+  .search input:focus-visible,#text:focus-visible{outline:2px solid Highlight;outline-offset:2px}
+}
 .taskSpinner{
   margin-inline:3px;flex:none;width:14px;height:14px;border-radius:50%;
   border:2px solid currentColor;border-top-color:transparent;color:var(--muted);

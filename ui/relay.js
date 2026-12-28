@@ -68,6 +68,18 @@ const relayUI=(()=>{
     rpc("relay_usage").then(m=>row.append(summary(m))).catch(e=>row.append(el("p",e.message==="DENIED"?"中继资格无效，请联系管理员。":failure(e))));
   }
   function page(title,back,...nodes){modal(title,...nodes);parentPage(back);}
+  function loading(text){
+    const note=el("p",text);
+    note.setAttribute("role","status");
+    return note;
+  }
+  // Only offer a direct retry for reads. A changed owner needs a fresh scope.
+  function readError(panel,error,retry){
+    if(!active(panel))return;
+    const changed=error.message==="STALE_ADMIN";
+    panel.replaceChildren(el("p",failure(error),"problem"),
+      button(changed?"查看当前连接":"重试","border wide",changed?settings:retry));
+  }
   function confirm(title,message,run,back,danger=false){
     const yes=button(title,danger?"border danger wide":"primary wide",async()=>{
       try{
@@ -86,10 +98,12 @@ const relayUI=(()=>{
   async function settings(){
     memberPages=[];selectedMember=null;
     const panel=el("div",null,"relayPanel");
+    panel.append(loading("正在读取中继连接…"));
     page("网络与中继",()=>$("settings").click(),panel);
     try{
       const info=await rpc("relay_info");
       if(!active(panel))return;
+      panel.replaceChildren();
       adminRevision=info.admin_revision;
       if(info.owner)panel.append(button("中继管理","primary wide",()=>members()));
       if(info.joined){
@@ -128,7 +142,7 @@ const relayUI=(()=>{
             },settings);
           }));
       }
-    }catch(e){if(active(panel))panel.textContent=failure(e);}
+    }catch(e){readError(panel,e,settings);}
   }
   async function members(pages=memberPages){
     if(pages!==memberPages)selectedMember=null;
@@ -142,10 +156,11 @@ const relayUI=(()=>{
         await pendingChange.catch(()=>{});
         if(!active(list))return;
       }
-      list.replaceChildren(button("创建邀请","primary wide",()=>form()));
+      list.replaceChildren(loading("正在读取成员…"));
       const data=await manage("overview",{after});
       if(!active(list))return;
       if(!data.members.length&&after)return members(pages.slice(0,-1));
+      list.replaceChildren(button("创建邀请","primary wide",()=>form()));
       list.append(el("p","服务器已计入及预留 "+amount(data.held)+" / "+amount(data.max)));
       if(!data.members.length)list.append(el("p","暂无成员。邀请只允许朋友使用中继，不能访问你的电脑。"));
       for(const m of data.members){
@@ -156,7 +171,7 @@ const relayUI=(()=>{
       if(after)list.append(button("上一页","quiet wide",()=>members(pages.slice(0,-1))));
       if(data.next)list.append(button("下一页","quiet wide",()=>members([...pages,data.next])));
       if(pages.length>1)list.append(button("回到首页","quiet wide",()=>members([])));
-    }catch(e){if(active(list))list.textContent=failure(e);}
+    }catch(e){readError(list,e,()=>members(pages));}
   }
   function showCode(result){
     const code=el("textarea");
@@ -188,6 +203,11 @@ const relayUI=(()=>{
         if(key==="label"&&!f.value.trim()){f.focus();throw Error("请填写邀请备注");}
         data[key]=key==="label"?f.value.trim():Math.round(Number(f.value)*(key==="bytes"?GiB:key==="bps"?1e6:1));
       }
+      for(const f of Object.values(inputs))f.readOnly=true;
+      try{await apply(data);}
+      finally{for(const f of Object.values(inputs))f.readOnly=false;}
+    });
+    async function apply(data){
       if(op==="limits"){
         if(m.compare)data.if_limits={bps:m.bps,phones:m.phones};
         else{
@@ -201,9 +221,15 @@ const relayUI=(()=>{
       }
       const done=await change(op,data,box);
       if(active(box))return done?.();
-    });
+    }
+    if(op==="limits"){
+      box.oninput=()=>{
+        save.disabled=Number(inputs.phones.value)===m.phones&&Number(inputs.bps.value)===m.bps/1e6;
+      };
+      box.oninput();
+    }else guardRepeat(save);
     if(m)box.prepend(el("p",title+reference(m)));
-    page(m?m.label:title,m?()=>detail(m):()=>members(),box,guardRepeat(save));
+    page(m?m.label:title,m?()=>detail(m):()=>members(),box,save);
   }
   function memberTarget(m){
     return {id:m.id,if_binding_revision:m.binding_revision};

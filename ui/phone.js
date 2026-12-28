@@ -653,13 +653,10 @@ const phone=(()=>{
   }
   function showGrant(scope,data){
     const range=data.machine?"整台电脑":data.workspace?data.project||"工作区":"仅当前任务";
-    const extra=[];
-    if(data.write&&data.decide)extra.push("审批和回答问题");
-    if(data.sandbox)extra.push("切换 Codex 沙箱");
-    const files=data.files?({machine:"整台电脑",custom:"自定义目录"}[data.file_policy?.mode]||"任务目录"):"未授权";
+    const {files,extra}=grantSummary(data);
     scope.replaceChildren("会话范围 · "+range,el("br"),"任务权限 · "+(data.write?"可发送消息":"仅查看"),
-      el("br"),"文件范围 · "+files+(data.files&&data.file_policy?.preview_only?" · 仅预览":""));
-    if(extra.length)scope.append(el("br"),"附加权限 · "+extra.join("、"));
+      el("br"),"文件范围 · "+files);
+    if(extra)scope.append(el("br"),"附加权限 · "+extra);
   }
   function syncConnection(data){
     $("dialogBody").querySelector(".connectionPath")?.dispatchEvent(new CustomEvent("connectionchange",{detail:data}));

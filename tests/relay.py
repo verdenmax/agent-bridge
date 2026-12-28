@@ -161,9 +161,22 @@ async def screens(admin, guest):
         await expect(member).to_contain_text("有效")
         await member.click()
         await expect(pc.locator("#dialogBody")).to_contain_text("已达到单个成员的流量上限")
+        limits=pc.get_by_role("button",name="调整限制")
+        await limits.click()
+        phones=pc.locator("input[name=phones]")
+        prior=await phones.input_value()
+        await phones.fill("4")
+        await expect(limits).to_be_enabled()
+        await phones.fill(prior)
+        await expect(limits).to_be_disabled()
+        await pc.locator("#dialogBack").click()
         async def lose_extension(route):
-            if route.request.post_data_json.get("request", {}).get("op") != "extend":
+            op=route.request.post_data_json.get("request", {}).get("op")
+            if op=="overview":
+                return await route.abort()
+            if op!="extend":
                 return await route.continue_()
+            await expect(pc.locator("input[name=days]")).not_to_be_editable()
             assert (await (await route.fetch()).json())["ok"]
             await route.abort()
         await pc.route("**/rpc", lose_extension)
@@ -172,8 +185,12 @@ async def screens(admin, guest):
         await extend.click()
         await expect(pc.locator("#dialogTitle")).to_have_text("请核对操作结果")
         await expect(extend).to_have_count(0)
-        await pc.unroute("**/rpc", lose_extension)
         await pc.get_by_role("button", name="查看最新成员").click()
+        # A failed read can be retried. An uncertain extension cannot.
+        retry=pc.locator(".relayPanel").get_by_role("button",name="重试")
+        await expect(retry).to_be_visible()
+        await pc.unroute("**/rpc", lose_extension)
+        await retry.click()
         await member.click()
         await other.locator("#dialogBody").get_by_text("配对手机", exact=True).click()
         qr = await other.locator("canvas").screenshot()
