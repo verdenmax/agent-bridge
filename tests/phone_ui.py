@@ -602,7 +602,8 @@ class Device:
           [current,snapshot]=testTurn;delete window.testTurn;
           refreshing=false;controls();observeSession(current);
         }""")
-        await page.locator("#finishVoice").click()
+        # A fast final transcript can put Send under the second tap.
+        await page.locator("#finishVoice").dblclick(delay=40)
         await expect(box).to_have_value("草稿请核对手机端。")
         await box.evaluate("el=>el.select()")
         await page.locator("#mic").click()

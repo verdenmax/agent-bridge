@@ -1744,23 +1744,23 @@ async function submit(op,reply){
     }else{r.message=checkReason(e);r.check=true;}
   }finally{finish();if(r.generation===cycle)refresh();}
 }
-// Stop can move under the finger that just tapped Send. A quick rejection
-// can also restore the draft before the second tap. Remember no message data.
+// Finishing dictation can uncover Send or Stop at the same point. A quick
+// rejection can also restore the draft before the second tap.
 let lastComposerTap;
 document.addEventListener("pointerdown",event=>{
   if(!lastComposerTap)return;
-  if(event.target.closest("#send,#stop"))lastComposerTap.held=repeatTap(lastComposerTap,event);
+  if(event.target.closest("#send,#stop,#finishVoice"))lastComposerTap.held=repeatTap(lastComposerTap,event);
   else lastComposerTap=null;
 },true);
-function composerAction(event,op){
+function composerAction(event,run){
   if(event.detail){
     if(lastComposerTap?.held||repeatTap(lastComposerTap,event))return;
     lastComposerTap={x:event.clientX,y:event.clientY,time:event.timeStamp};
   }
-  return submit(op);
+  return run();
 }
-$("send").onclick=e=>composerAction(e,snapshot?.active_turn&&has("steer")?"steer":"send");
-$("stop").onclick=e=>composerAction(e,"interrupt");
+$("send").onclick=e=>composerAction(e,()=>submit(snapshot?.active_turn&&has("steer")?"steer":"send"));
+$("stop").onclick=e=>composerAction(e,()=>submit("interrupt"));
 $("redirect").onclick=()=>{
   if(localCommand($("text").value))return;
   const turn=snapshot.active_turn,session=current.session;

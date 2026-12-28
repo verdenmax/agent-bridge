@@ -214,7 +214,7 @@ const phone=(()=>{
     });
     $("disconnect").onclick=()=>settings();
     $("mic").onclick=()=>record();
-    $("finishVoice").onclick=finish;$("cancelVoice").onclick=cancel;
+    $("finishVoice").onclick=e=>composerAction(e,finish);$("cancelVoice").onclick=cancel;
     $("welcomeSettings").hidden=false;$("welcomeSettings").onclick=()=>updates();
     window.voicePreview=preview;
     window.voiceLevel=volume;
