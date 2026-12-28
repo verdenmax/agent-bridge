@@ -3732,8 +3732,6 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
               return row.querySelector(".bubble").textContent.endsWith("对比 原图 和 更新后。")&&
                 row.querySelectorAll(".fileOpen").length===2;
             }""")
-        print("PASS UI26")
-
         long_name="w"*70+"  文件.md"
         (b.project/long_name).touch()
         await app.locator("#attach").click()
@@ -3758,6 +3756,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator("#text")).to_have_value("@plan.md ")
         await app.locator("#text").fill("")
         await preview_contract(pc,app,device_ui,capture)
+        print("PASS UI26")
         # The same project can be reopened under a different binding.
         await app.locator("#attach").click()
         await app.get_by_text("浏览项目文件",exact=True).click()

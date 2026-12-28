@@ -112,7 +112,7 @@ Codex 和受管 Antigravity 的 stream.parts 中，助手文字可携带 turn �
 
 watch 校验 since 为 64 位十六进制串。运行实例对完整授权视图计算摘要，包括模型、工具和停止原因，轮询预算约三秒。log 使用 transcript.observation 比较文件状态。下次请求传返回的 cursor，别传嵌套 snapshot.revision。断线重新获取，无持久化事件回放。受管 ACP 另提供 current_model。
 
-文件读取的能力标志随 `catalog` 和 `scope_only` 一同返回。`attachment_ranges` 表示可以对已签发的消息附件按范围读取，独立于项目文件的 `file_policy.ranges`。两者都允许用 `offset=0, length=0` 向主机校验权限、版本和长度。能力标志本身不赋予读取权限。缺少相应标志时客户端保留原有的完整读取流程。
+文件读取的能力标志随 `catalog` 和 `scope_only` 一同返回。项目文件按 `file_policy.ranges` 判断。已签发的消息附件可单独用 `attachment_ranges` 声明范围读取，也兼容较早主机用 `file_policy.ranges` 同时声明两种能力。支持范围读取时可用 `offset=0, length=0` 向主机校验权限、版本和长度。能力标志本身不赋予读取权限。没有声明范围能力时，客户端打开文件仍按原有流程完整读取。
 
 ## 发言与按轮中断的结果
 
