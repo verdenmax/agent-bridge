@@ -570,7 +570,7 @@ const filePreview=(()=>{
         if(text)copy("复制全文",()=>text);
       }
     }else if(mime.startsWith("image/")){
-      const frame=picture(openHint),img=frame.querySelector("img");
+      const frame=picture(openHint,signal),img=frame.querySelector("img");
       img.addEventListener("load",()=>{
         if(live())copy("复制图片",()=>raster(img),true);
       },{once:true});

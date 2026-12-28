@@ -259,6 +259,19 @@ async def preview_contract(pc,app,device,capture):
           c.toBlob(local=>messageFiles.open({name:'例子.jpg',local}),'image/jpeg');
         }""")
         await image("复制图片")
+        frame=popup.locator(".fileCanvas")
+        await frame.press("Enter")
+        viewport=page.viewport_size
+        rotated={"width":820,"height":360} if page is app else {"width":390,"height":760}
+        for target in (rotated,viewport):
+            await page.set_viewport_size(target)
+            await page.wait_for_function("""width=>{
+              const f=document.querySelector(".fileCanvas");
+              return innerWidth===width&&f.scrollWidth>f.clientWidth&&
+                Math.abs(2*f.scrollLeft+f.clientWidth-f.scrollWidth)<3&&
+                Math.abs(2*f.scrollTop+f.clientHeight-f.scrollHeight)<3;
+            }""",arg=target["width"])
+        await frame.press("Space")
         await close.click()
         if page is app:
             # The system picker may return a PDF. Do not add it to an existing draft.

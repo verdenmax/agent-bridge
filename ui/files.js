@@ -409,7 +409,7 @@ const messageFiles=(()=>{
     }
     return pre;
   }
-  function picture(blob,mime,openHint){
+  function picture(blob,mime,openHint,signal){
     const frame=el("div",null,"fileCanvas"),img=el("img",null,"filePreview");
     img.alt="图片预览";img.draggable=false;
     activeURL=URL.createObjectURL(blob.slice(0,blob.size,mime));
@@ -421,17 +421,43 @@ const messageFiles=(()=>{
       frame.setAttribute("aria-label",zoom>1?"还原图片":"放大图片");
       img.style.cursor=zoom>1?"zoom-out":"zoom-in";
     };
-    function anchor(x,y){
-      return {x:(frame.scrollLeft+x)/img.clientWidth,y:(frame.scrollTop+y)/img.clientHeight};
+    // The image box includes letterboxing. Track a point on the actual
+    // picture so changing the frame's aspect ratio doesn't move it away.
+    function content(){
+      const fit=Math.min(img.clientWidth/img.naturalWidth,img.clientHeight/img.naturalHeight);
+      return {w:img.naturalWidth*fit||img.clientWidth,h:img.naturalHeight*fit||img.clientHeight};
     }
+    // A centered scroll offset can be rounded by half a CSS pixel.
+    const fraction=(delta,length)=>Math.abs(delta)<=.5?0:delta/length;
+    function anchor(x,y){
+      const {w,h}=content();
+      return {x:fraction(frame.scrollLeft+x-img.clientWidth/2,w),
+        y:fraction(frame.scrollTop+y-img.clientHeight/2,h)};
+    }
+    function place(origin,x=frame.clientWidth/2,y=frame.clientHeight/2){
+      const {w,h}=content();
+      frame.scrollLeft=img.clientWidth/2+origin.x*w-x;
+      frame.scrollTop=img.clientHeight/2+origin.y*h-y;
+    }
+    let width,height,center;
+    const resized=()=>frame.clientWidth!==width||frame.clientHeight!==height;
+    function remember(){
+      width=frame.clientWidth;height=frame.clientHeight;
+      center=zoom>1?anchor(width/2,height/2):null;
+    }
+    frame.onscroll=()=>{if(!resized())remember();};
+    const observer=new ResizeObserver(()=>{
+      if(!frame.clientWidth||!frame.clientHeight)return;
+      if(center&&resized())place(center);
+      remember();
+    });
+    observer.observe(frame);
+    signal.addEventListener("abort",()=>observer.disconnect(),{once:true});
     // Preserve the point under the fingers, including after panning an enlarged image.
-    function scale(z,x,y,origin=x==null?{x:.5,y:.5}:anchor(x,y)){
+    function scale(z,x,y,origin=x==null?{x:0,y:0}:anchor(x,y)){
       zoom=Math.max(1,Math.min(5,z));
       img.style.width=zoom*100+"%";img.style.height=zoom*100+"%";
-      // Non-overlay scrollbars can change both dimensions during this resize.
-      frame.scrollLeft=origin.x*img.clientWidth-(x??frame.clientWidth/2);
-      frame.scrollTop=origin.y*img.clientHeight-(y??frame.clientHeight/2);
-      updateLabel();
+      place(origin,x,y);remember();updateLabel();
     }
     function gesture([a,b]){
       const rect=frame.getBoundingClientRect();
@@ -597,7 +623,7 @@ const messageFiles=(()=>{
       const view=el("div",null,"documentView"),result=el("div",null,"problem");
       body.append(view);
       preview=filePreview.mount({view,blob,text,mime,archive,canExport,name:f.name,line:f.line,live,report,
-        source:()=>textPreview(text,f.line,detail),picture:openHint=>picture(blob,mime,openHint),
+        source:()=>textPreview(text,f.line,detail),picture:(openHint,signal)=>picture(blob,mime,openHint,signal),
         sendImage:(image,signal)=>{
           if(!image.size||image.size>32*MiB)throw Error("IMAGE_SIZE");
           return save(image,"preview.png",live,()=>{},"copyImagePart",signal);
