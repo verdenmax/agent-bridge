@@ -1374,8 +1374,7 @@ function focusOpenedTask(){
     $("text").focus({preventScroll:true});
 }
 function navigateTasks(e){
-  if(!["ArrowDown","ArrowUp","Enter"].includes(e.key)||e.defaultPrevented||e.isComposing||
-    e.shiftKey||e.ctrlKey||e.metaKey||e.altKey||!(e.target instanceof HTMLElement))return;
+  if(!["ArrowDown","ArrowUp","Enter"].includes(e.key)||e.shiftKey||e.ctrlKey||e.metaKey||e.altKey)return;
   const search=(drawer?.panel||sidebar)?.search;
   const list=drawer?.panel?.root||$("sessionPane");
   const selector=".entry[data-session]:enabled,.results .more:enabled";
@@ -1384,7 +1383,6 @@ function navigateTasks(e){
   if(e.key==="Enter"){
     if(!row||mobile||!e.target.dataset.session)return;
     e.preventDefault();
-    if(e.repeat)return;
     e.target.click();
     if(current&&e.target.dataset.thread===threadKey(current)){
       $("scroll").focus({preventScroll:true});
@@ -1398,9 +1396,14 @@ function navigateTasks(e){
   const next=i<0?search:rows[i];
   if(next){e.preventDefault();next.focus();}
 }
-document.addEventListener("keydown",navigateTasks);
 document.onkeydown=e=>{
-  if(e.key!=="/"||e.ctrlKey||e.metaKey||e.altKey||e.isComposing||$("shell").hidden||
+  if(e.defaultPrevented||e.isComposing||!(e.target instanceof HTMLElement))return;
+  // A held key can follow focus into a new menu, or back to an approval
+  // button when a dialog closes. Only a fresh press can activate it.
+  if(e.repeat&&(e.key==="Enter"&&e.target instanceof HTMLButtonElement||
+    e.key==="Escape"&&e.target.closest("dialog[open]")))return e.preventDefault();
+  if(e.key!=="/")return navigateTasks(e);
+  if(e.ctrlKey||e.metaKey||e.altKey||$("shell").hidden||
      $("choicePanel").open||$("agents").open||$("agentDialog").open||$("fileViewer").open||/TEXTAREA|INPUT|SELECT/.test(e.target.tagName))return;
   if($("modal").open&&!drawer?.panel)return;
   e.preventDefault();

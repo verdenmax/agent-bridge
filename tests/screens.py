@@ -18,6 +18,14 @@ from phone_ui import Device, agent_contract, touch_targets
 from file_preview import preview_contract
 
 
+async def hold_key(page,key):
+    await page.keyboard.down(key)
+    try:
+        await page.keyboard.down(key)
+    finally:
+        await page.keyboard.up(key)
+
+
 async def visibility(page,hidden):
     await page.evaluate("""hidden=>{
         if(hidden)Object.defineProperty(document,"hidden",{configurable:true,value:true});
@@ -808,7 +816,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.evaluate("$('sampleSpawn')?.remove()")
         await pc.set_viewport_size({"width":1250,"height":820})
         await expect(pc.locator("#text")).to_have_value("继续原会话")
-        await pc.locator("#commands").click()
+        # Holding Enter to open the menu must not activate its first action.
+        await pc.locator("#commands").focus()
+        await hold_key(pc,"Enter")
         await expect(pc.locator("#choicePanel")).to_contain_text("新建分支")
         await check_surface(pc,"#choicePanel")
         await capture(pc,"title-menu")
@@ -2573,6 +2583,14 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#close").click()
         await capture(app,"decision")
         await touch_targets(app,"#decisions button:visible")
+        # Closing the drawer restores focus, without approving the request.
+        approval=app.get_by_text("允许本次",exact=True)
+        await approval.focus()
+        await app.keyboard.press("/")
+        await expect(app.get_by_role("searchbox")).to_be_focused()
+        await app.locator("#close").focus()
+        await hold_key(app,"Enter")
+        await expect(approval).to_be_focused()
         await pc.set_viewport_size({"width":667,"height":375})
         await expect(pc.locator("#decisions")).to_be_visible()
         for selector in ("#scroll","#decisions","#text","#stop"):
@@ -3343,7 +3361,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # Escape goes back a level on a narrow desktop, preserving paged results.
         await pc.locator("#disconnect").click()
         await expect(pc.locator("#dialogBack")).to_be_visible()
-        await pc.keyboard.press("Escape")
+        await hold_key(pc,"Escape")
         await expect(pc.locator("#modal #disconnect")).to_be_focused()
         await expect(pc.locator("#dialogBody .entry.selected")).to_be_in_viewport(ratio=1)
         # Only a focused search should follow the user into the other layout.
