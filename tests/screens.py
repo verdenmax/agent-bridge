@@ -1858,7 +1858,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.get_by_text("plan.md",exact=True).click(button="right")
         await expect(app.locator("#fileViewer")).to_be_hidden()
         await app.locator("#choicePanel").get_by_text("分享文件",exact=True).click()
-        await expect(app.get_by_text("分享文件",exact=True)).to_be_enabled()
+        await expect(app.locator("#fileViewer").get_by_role("button",name="分享文件",exact=True)).to_be_enabled()
         assert device_ui.shared_file==("plan.md",(b.project/"plan.md").read_bytes())
         await app.locator("#fileClose").click()
         await app.locator("#close").click()
@@ -1878,7 +1878,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator(".filePane").get_by_text("分页",exact=True).click()
         await expect(pc.locator(".fileStatus")).to_have_text("没有可进入的子文件夹")
         await expect(pc.locator(".fileTrail [aria-current]")).to_be_in_viewport()
-        await pc.get_by_label("文件排序").select_option("size")
+        await expect(pc.get_by_label("文件排序").locator("option")).to_have_text(["名称","最近修改"])
+        await pc.get_by_label("文件排序").select_option("modified")
         await pc.locator("#dialogBack").click()
         await pc.set_viewport_size(size)
         await pc.get_by_text("选择此文件夹",exact=True).click()
@@ -1893,6 +1894,18 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await manual.fill(str(extra_root))
         await pc.get_by_text("添加",exact=True).click()
         assert await pc.locator(".fileGrantOptions span").last.inner_text()==str(extra_root)
+        # Equivalent paths are one grant. A rejected folder must not discard the others.
+        await manual.fill(str(extra_root)+"/")
+        await manual.press("Enter")
+        await expect(pc.locator(".fileGrantOptions span")).to_have_count(2)
+        await manual.fill(str(b.project/"missing-folder"))
+        await manual.press("Enter")
+        await save_scope.click()
+        await expect(pc.locator("#dialogError")).to_contain_text("未保存")
+        await expect(manual).to_be_focused()
+        await expect(pc.locator("#fileExport")).not_to_be_checked()
+        await pc.get_by_text("移除",exact=True).last.click()
+        await expect(pc.locator(".fileGrantOptions .row").filter(has_text=str(extra_root))).to_be_focused()
         await capture(pc,"desktop-file-access")
         await pc.get_by_text("保存权限",exact=True).click()
         await expect(pc.locator("#dialogTitle")).to_have_text("已配对设备")
@@ -1904,7 +1917,17 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         assert await locations.last.locator("small").evaluate("s=>s.innerText===s.textContent&&s.scrollWidth<=s.clientWidth+1")
         await capture(app,"phone-file-access")
         await locations.last.click()
-        await expect(app.locator(".fileTrail [aria-current]")).to_have_text(extra_root.name)
+        crumb=app.locator(".fileTrail [aria-current]")
+        await expect(crumb).to_have_text(extra_root.name)
+        deep=extra_root/("子目录"*15)
+        deep.mkdir()
+        await crumb.click()
+        await app.locator(".fileEntry").get_by_text(deep.name,exact=True).click()
+        portrait=app.viewport_size
+        for viewport in [{"width":850,"height":390},portrait]:
+            await app.set_viewport_size(viewport)
+            await expect(crumb).to_be_in_viewport(ratio=0.98)
+        await app.locator("#dialogBack").click()
         await app.locator("#dialogBack").click()
         await expect(locations.last).to_be_focused()
         await locations.first.click()
@@ -1918,6 +1941,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator("#modal")).to_be_hidden()
         await expect(app.locator("#text")).to_have_value("目录浏览不应丢失草稿")
         await app.locator("#text").fill("")
+        async def custom_grant(decide):
+            roots=[str(b.project),str(extra_root)]
+            await pc.evaluate("g=>rpc('scope',g)",dict(peer=device["peer"],workspace=True,files=True,
+                file_mode="custom",file_roots=roots if decide else roots[::-1],decide=decide))
+            await app.evaluate("queryScope()")
+        await custom_grant(True)
         # Withhold the upload receipt while the project file grant is revoked
         # and restored. Never send a file that has left the draft.
         before_upload=len(phone_sends)
@@ -1933,6 +1962,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(rows).to_have_count(501)
         await expect(rows.last).to_contain_text("文件 500.md")
         await expect(rows.last).to_be_focused()
+        await app.keyboard.press("Shift+Tab")
+        await app.set_viewport_size({"width":844,"height":390})
+        await expect(rows.nth(499)).to_be_in_viewport(ratio=0.95)
+        await app.set_viewport_size(portrait)
         await app.get_by_label("搜索当前目录").fill("500.MD")
         await expect(rows).to_have_count(1)
         await expect(rows).to_contain_text("文件 500.md")
@@ -1946,8 +1979,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.get_by_text("作为附件添加",exact=True).click()
         # Changing decision authority alone leaves a valid project draft intact.
         for enabled in (False,True):
-            await change_scope(enabled)
-            await app.evaluate("queryScope()")
+            await custom_grant(enabled)
             await expect(app.locator("#attachments .chip b")).to_have_text(["plan.md"])
         local_note=b.project/"本机.txt"
         local_note.write_text("原始内容")
@@ -2075,6 +2107,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await page.keyboard.press("Escape")
         assert len(phone_sends)==before_upload+1
         await expect(app.locator("#receipt")).not_to_contain_text("项目文件权限")
+        # A cached response must track new grants without disabling its embedded attachments.
+        await change_scope(True,files=False)
+        await app.evaluate("readScope()")
+        await expect(app.locator("#messages .fileLink")).to_be_disabled()
+        await expect(app.get_by_label("预览 test.png")).to_be_disabled()
+        await expect(app.get_by_label("预览 图.png")).to_be_enabled()
+        await change_scope(True)
+        await app.evaluate("readScope()")
+        await expect(app.locator("#messages .fileLink")).to_be_enabled()
+        await expect(app.get_by_label("预览 test.png")).to_be_enabled()
         # Sharing a message must never include its uploaded files or the
         # contents of the local preview. Reuse the existing OS boundary.
         attached=app.locator("#messages .me").filter(has_text="预览附件").last
