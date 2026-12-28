@@ -1211,6 +1211,10 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 /* Project and computer locations share the same file list and preview. */
 #taskFolder,#computerFiles{flex:none;border-radius:50%;width:40px;height:40px;padding:0}
 .mobile #taskFolder{width:48px;height:48px;color:var(--ink)}
+/* Native tap overlays can linger above a sheet opened by the same tap.
+   Use the pressed state on the original row or link instead. */
+.mobile :is(.fileEntry,.fileLink,.fileOpen){-webkit-tap-highlight-color:transparent}
+.mobile :is(.fileLink,.fileOpen):enabled:active{background:var(--hot)}
 #taskFolder svg,.drawerFiles svg,#computerFiles svg{width:21px;height:21px}
 #sessionMeta.folderLink:hover{text-decoration:underline}
 #taskFolder:hover,#computerFiles:hover,.fileEntry:hover,.fileTrail button:hover,.drawerFiles:hover{background:var(--bg)}

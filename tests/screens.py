@@ -302,6 +302,27 @@ async def check_composer(page):
         if(echoKeys([empty,{...empty,attachments:[{},{}]}],blank).length||
            echoKeys([{...empty,attachments:[{}]}],blank).length!==1)
           throw Error("whitespace-only attachment echo");
+        // The file menu and the preview can start a new draft directly
+        // from a reply. Reject the preceding message before any file bytes arrive.
+        const grant=catalog;
+        catalog={...catalog,files:true,machine:true,file_policy:{mode:"project"}};
+        snapshot.events=[{role:"assistant",text:"[链接](plan.md) ![文件](plan.md)"}];draw(snapshot);
+        for(const menu of [false,true]){
+          const text=menu?"before menu":"before preview";
+          write(text);response={state:"rejected",detail:"BUSY"};
+          const sending=submit("steer");
+          const trigger=$("messages").querySelector(menu?".fileOpen":".fileLink");
+          if(menu)trigger.dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true}));
+          else{
+            response={version:"plan",offset:0,size:1,data:"eA==",next:null};
+            trigger.click();
+          }
+          await sending;
+          if(!$(menu?"choicePanel":"fileViewer").open||$("text").value||attempts.get("card").unsent?.at(-1)!==text)
+            throw Error("previous instruction mixed into a new file reference");
+          pickers.close();messageFiles.close();attempts.delete("card");
+        }
+        catalog=grant;
         calls.length=0;
         const event={kind:"text",role:"assistant",text:"Choose",followup:{id:"test-live",questions:[
           {question:"Choose",options:[{label:"First"},{label:"Second"},{label:"Third"}]}]}};
@@ -934,12 +955,17 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         assert await reader.evaluate("d=>d.clientWidth>=document.querySelector('#scroll').clientWidth-48")
         await reader.locator(".steps>summary").click()
         await reader.locator(".record>summary").first.click()
-        await reader.get_by_text("查看工具记录",exact=True).first.click()
+        record=reader.get_by_text("查看工具记录",exact=True).first
+        await record.press("Enter")
         await pc.locator("#modal").get_by_role("button",name="重试").click()
         await expect(pc.locator("#modal .source")).to_contain_text("child-only")
         await expect(pc.locator("#dialogError")).to_be_empty()
+        await pc.set_viewport_size({"width":704,"height":260})
         await pc.keyboard.press("Escape")
         await expect(reader).to_be_visible()
+        await expect(record).to_be_focused()
+        await expect(record).to_be_in_viewport(ratio=0.95)
+        await pc.set_viewport_size(size)
         await capture(pc,"child-agent")
         nested,top=await nested_row(pc)
         await nested.press("Enter")
@@ -957,6 +983,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(reader).to_be_hidden()
         await expect(pc.locator("#agents")).to_be_hidden()
         await expect(pc.locator("#text")).to_have_value("继续原会话 @worker.md ")
+        await expect(pc.locator("#text")).to_be_focused()
         await pc.locator("#text").fill("继续原会话")
         await pc.locator("#agentToggle").click()
         await pc.get_by_text("test_runner",exact=True).click()
@@ -2569,6 +2596,14 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(rows.nth(499)).to_contain_text("0 B")
         await expect(rows.last).to_contain_text("文件 500.md")
         await expect(rows.last).to_be_focused()
+        # The directory can shrink under a preview while its focus is elsewhere.
+        await app.keyboard.press("Enter")
+        await expect(viewer).to_be_visible()
+        await app.set_viewport_size({"width":844,"height":390})
+        await app.keyboard.press("Escape")
+        await expect(rows.last).to_be_focused()
+        await expect(rows.last).to_be_in_viewport(ratio=0.95)
+        await app.set_viewport_size(portrait)
         await app.keyboard.press("Shift+Tab")
         await app.set_viewport_size({"width":844,"height":390})
         await expect(rows.nth(499)).to_be_in_viewport(ratio=0.95)
@@ -2655,6 +2690,18 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator("#text")).to_have_value("草稿中的项目文件")
         await expect(app.locator("#attachments .chip b")).to_have_text(["本机.txt"])
         await app.get_by_label("移除 本机.txt").click()
+        # Changing tasks preserves the text only. Warn as the files leave the draft.
+        await app.locator("#taskFolder").click()
+        await app.locator('.fileEntry[title="plan.md"]').click()
+        await app.get_by_text("作为附件添加",exact=True).click()
+        await app.locator("#switcher").click()
+        await app.locator("#dialogBody .log").first.click()
+        await expect(app.locator("#shell>.toast")).to_have_text("返回时请重选附件")
+        await expect(app.locator("#attachments .chip")).to_have_count(0)
+        await app.locator("#switcher").click()
+        await app.locator(f'#dialogBody .entry[data-session="{key}"]').click()
+        await expect(app.locator("#text")).to_have_value("草稿中的项目文件")
+        await expect(app.locator("#attachments .chip")).to_have_count(0)
         await app.locator("#text").fill("")
         # Send through the phone bridge, then reopen from the owner's independently
         # projected timeline. Preview and export are the same actions for both sources.

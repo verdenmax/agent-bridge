@@ -414,7 +414,7 @@ const phoneAccess=(()=>{
     const pathRow=el("div",null,"row");pathRow.append(path,insert);
     const locations=el("div");locations.append(folders,add,pathRow);
     options.append(field("文件范围",mode),locations,warning,field("显示隐藏项",hidden),
-      field("允许保存和分享",exports),el("p","隐藏项仍会排除常见凭据。关闭保存和分享只隐藏 App 的导出入口，预览仍会传输文件内容。"));
+      field("允许保存、分享和引用文件",exports),el("p","关闭后仅可预览和复制，不能将项目文件添加为附件。预览仍会传输文件内容。显示隐藏项时仍会排除常见凭据。"));
     function config(){
       if(!files.checked)return {files:false};
       return {files:true,file_mode:mode.value,file_roots:mode.value==="custom"?roots:[],
