@@ -434,8 +434,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             side=260 if color==0 else 2
             Image.new("RGB",(side,side),(color*40,110,180)).save(data,"PNG",compress_level=0)
             photos.append({"type":"input_image","image_url":"data:image/png;base64,"+base64.b64encode(data.getvalue()).decode()})
+        worker_id="00000000-0000-4000-8000-000000000002"
         (folder/"worker.jsonl").write_text("\n".join(map(json.dumps,[
-            {"type":"session_meta","payload":{"id":"00000000-0000-4000-8000-000000000002","cwd":str(b.project),"thread_source":"subagent","agent_path":"/root/test_runner","parent_thread_id":parent,"forked_from_id":parent,"subagent_history_start_ordinal":2}},
+            {"type":"session_meta","payload":{"id":worker_id,"cwd":str(b.project),"thread_source":"subagent","agent_path":"/root/test_runner","parent_thread_id":parent,"forked_from_id":parent,"subagent_history_start_ordinal":2}},
             {"type":"session_meta","payload":{"id":parent,"cwd":str(b.project)}},
             {"type":"event_msg","payload":{"type":"task_started","turn_id":"running-child"}},
             {"type":"response_item","payload":{"type":"message","role":"user","content":photos}},
@@ -444,6 +445,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             {"type":"response_item","payload":{"type":"function_call","call_id":"two","name":"read","arguments":"second"}},
             {"type":"response_item","payload":{"type":"function_call_output","call_id":"two","output":"child second"}},
             {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"text":"Verified by worker [结果](worker.md#L1)"}]}}
+        ]))+"\n")
+        (folder/"reporter.jsonl").write_text("\n".join(map(json.dumps,[
+            {"type":"session_meta","payload":{"id":"00000000-0000-4000-8000-000000000003","cwd":str(b.project),
+              "thread_source":"subagent","agent_path":"/root/test_runner/reporter","parent_thread_id":worker_id}},
+            {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"text":"Nested result"}]}}
         ]))+"\n")
         # Desktop stays light even if the OS requests dark surfaces.
         await pc.emulate_media(color_scheme="dark")
@@ -615,6 +621,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.keyboard.press("Escape")
         await expect(reader).to_be_visible()
         await capture(pc,"child-agent")
+        await reader.locator("#agentBranch").click()
+        nested=pc.locator("#dialogBody .agentRow")
+        await expect(nested).to_contain_text("reporter")
+        await nested.press("Enter")
+        await expect(reader.get_by_text("Nested result",exact=True)).to_be_visible()
+        await expect(reader.locator(".fileLink")).to_be_hidden()
+        await pc.keyboard.press("Escape")
+        await expect(nested).to_be_focused()
+        await pc.keyboard.press("Escape")
+        await expect(reader.locator(".steps[open] .record[open]")).to_be_visible()
         await reader.locator(".fileLink").click()
         await pc.locator("#fileViewer").get_by_role("button",name="重试").click()
         await pc.unroute("**/rpc",lose_first_read)
@@ -2396,6 +2412,14 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         reader=app.locator("#agentDialog")
         await expect(reader.locator(".fileCard img")).to_have_count(len(photos))
         await device_ui.check_sheet("#agentDialog")
+        await expect(reader.locator("#agentBranch")).to_be_visible()
+        await touch_targets(app,"#agentBranch")
+        await reader.locator("#agentBranch").click()
+        await app.locator("#dialogBody .agentRow").click()
+        await expect(reader.get_by_text("Nested result",exact=True)).to_be_visible()
+        await touch_targets(app,"#agentBack,#agentClose")
+        assert await app.evaluate("bridgeBack() && bridgeBack()")
+        await expect(reader.locator(".fileOpen").first).to_be_visible()
         await change_scope(True,files=False)
         await app.evaluate("queryScope()")
         delay_image=True

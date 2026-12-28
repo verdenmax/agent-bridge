@@ -222,6 +222,7 @@ function button(label,cls,fn,{keepFocus=false,anchor}={}){
       try{await result;}finally{if(keepFocus)b.removeAttribute("aria-disabled");else b.disabled=false;}
     }catch(e){
       if(owner!==cycle||dialog&&(!source.isConnected||!dialog.open)||e.message==="STALE_BINDING"&&!source.isConnected)return;
+      if(child&&source.closest("[hidden]"))return;
       if(child)$("agentError").textContent=failure(e);
       else if(message&&!dialog){
         if(source.isConnected)banner(failure(e));
@@ -331,7 +332,7 @@ window.bridgeBack=()=>{
   if($("fileViewer").open){messageFiles.close();return true;}
   if($("choicePanel").open){pickers.cancel();return true;}
   if($("modal").open){back();return true;}
-  if($("agentDialog").open){closeChild();return true;}
+  if($("agentDialog").open){backChild();return true;}
   if($("agents").open){closeAgents();return true;}
   return false;
 };
@@ -342,7 +343,14 @@ $("agents").onclick=e=>{
   if(!mobile&&e.target===$("agents")&&e.clientX<e.target.getBoundingClientRect().left)closeAgents();
 };
 $("agentClose").onclick=closeChild;
-$("agentDialog").oncancel=e=>{e.preventDefault();closeChild();};
+$("agentBranch").onclick=()=>childList();
+$("agentBack").onclick=backChild;
+$("agentDialog").onkeydown=e=>{
+  if(e.key!=="Escape"||e.defaultPrevented||e.isComposing||!childReading?.up)return;
+  e.preventDefault();
+  if(!e.repeat)backChild();
+};
+$("agentDialog").oncancel=e=>{e.preventDefault();backChild();};
 $("close").onclick=dismiss;
 // Repeated Escapes on the same native dialog can produce a non-cancelable
 // close. Handle navigation first, after editors and popovers get the key.

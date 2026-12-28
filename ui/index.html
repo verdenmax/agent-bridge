@@ -91,7 +91,7 @@
     </button>
     <button id="taskFolder" class="quiet" aria-label="查看任务文件" title="查看任务文件" data-icon="folder" hidden></button>
     <span id="homeTitle">全部任务</span>
-    <button class="quiet" id="agentToggle" aria-haspopup="dialog" aria-controls="agents" aria-expanded="false" hidden>
+    <button class="quiet agentToggle" id="agentToggle" aria-haspopup="dialog" aria-controls="agents" aria-expanded="false" hidden>
      <i data-icon="layers"></i><span>子 Agent</span><b></b>
     </button>
    </div>
@@ -161,7 +161,12 @@
  <div id="agentsError" class="problem" role="alert"></div>
 </dialog>
 <dialog id="agentDialog" aria-labelledby="agentTitle">
- <div class="dialogTop"><h2 id="agentTitle"></h2><button class="quiet" id="agentClose" data-icon="x" aria-label="关闭子 Agent"></button></div>
+ <div class="dialogTop">
+  <button class="quiet" id="agentBack" aria-label="返回上一级子 Agent" data-icon="back" hidden></button>
+  <h2 id="agentTitle"></h2>
+  <button class="quiet agentToggle" id="agentBranch" aria-haspopup="dialog" aria-controls="modal" hidden><i data-icon="layers"></i><b></b></button>
+  <button class="quiet" id="agentClose" data-icon="x" aria-label="关闭子 Agent"></button>
+ </div>
  <article id="agentMessages" class="agentWork"></article>
  <div id="agentError" class="problem" role="alert"></div>
 </dialog>

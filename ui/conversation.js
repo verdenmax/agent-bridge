@@ -80,12 +80,14 @@ function clearChildren(){
     closeChild();
   }
   closeAgents();
-  $("agentToggle").hidden=true;$("agentRows").replaceChildren();$("agentsError").textContent="";
+  agentSummary($("agentToggle"));
+  $("agentsTitle").textContent="子 Agent";
+  $("agentRows").replaceChildren();$("agentsError").textContent="";
   syncChildLinks();
 }
 async function subagents(extend=false){
   const ref=current?.thread_ref,id=version,panel=$("agents"),previous=childPage;
-  if(!ref||!catalog?.workspace||current.engine!=="codex"||current.subagent)return;
+  if(!ref||!catalog?.workspace||current.engine!=="codex")return;
   if(extend?previous?.next==null:childPoll>Date.now())return;
   childPoll=Date.now()+16000;
   const active=()=>id===version&&current?.thread_ref===ref&&catalog?.workspace&&childPage===previous;
@@ -99,25 +101,9 @@ async function subagents(extend=false){
       clearChildren();childPoll=Date.now()+16000;return;
     }
     childPage=page;
-    const trigger=$("agentToggle"),running=page.agent_running||0;
-    trigger.hidden=false;
-    trigger.querySelector("b").textContent=page.total;
-    trigger.title=page.total+" 个子 Agent"+(running?"，"+running+" 个正在执行":"");
-    trigger.setAttribute("aria-label",trigger.title);
-    taskActivity(trigger,{state:running?"active":"idle"});
+    agentSummary($("agentToggle"),page);
     $("agentsTitle").textContent="子 Agent · "+page.total;
-    const nodes=page.items.map(r=>{
-      const open=button("","agentRow",()=>childView(r));
-      open.dataset.session=r.session;
-      const state=({running:"运行中",completed:"已完成",stopped:"已停止"})[r.agent_status];
-      if(r.agent_status==="running")taskActivity(open,{state:"active"});
-      else open.append(icon(r.agent_status==="completed"?"check":"fork"));
-      open.append(el("span",r.title.replace(/^子 Agent · /,"")),state?el("small",state):exactTime(r.updated),icon("chevron"));
-      open.title=clockLabel(r.updated,true);
-      return open;
-    });
-    if(page.next!=null)nodes.push(button("查看更多","more quiet",()=>subagents(true),{keepFocus:true}));
-    replaceTaskRows($("agentRows"),nodes);
+    agentRows($("agentRows"),page,childView,()=>subagents(true));
     syncChildLinks();
   }catch(err){
     if(!active())return;
@@ -125,60 +111,176 @@ async function subagents(extend=false){
     else if(panel.open)$("agentsError").textContent=failure(err);
   }
 }
+function agentSummary(trigger,page){
+  trigger.hidden=!page?.total;
+  if(trigger.hidden){
+    trigger.removeAttribute("title");trigger.removeAttribute("aria-label");
+    trigger.querySelector("b").textContent="";
+    trigger.querySelector(".taskSpinner")?.remove();
+    return;
+  }
+  const running=page.agent_running||0;
+  trigger.querySelector("b").textContent=page.total;
+  trigger.title=page.total+" 个子 Agent"+(running?"，"+running+" 个正在执行":"");
+  trigger.setAttribute("aria-label",trigger.title);
+  taskActivity(trigger,{state:running?"active":"idle"});
+}
+const agentName=row=>row.title.replace(/^子 Agent · /,"");
+// Malformed ancestry can point back to a live binding through its log row.
+function alreadyReading(row,reader){
+  const same=r=>r&&(r.session===row.session||r.thread_ref&&r.thread_ref===row.thread_ref);
+  for(let level=reader;level;level=level.up)if(same(level.row))return true;
+  return !!same(current);
+}
+function agentRows(list,page,choose,more){
+  const nodes=page.items.map(r=>{
+    const open=button("","agentRow",()=>choose(r));
+    open.dataset.session=r.session;
+    if(alreadyReading(r,list===$("agentRows")?null:childReading)){
+      open.disabled=true;
+      open.append(el("span",agentName(r)),el("small","上级记录"));
+      return open;
+    }
+    const state=({running:"运行中",completed:"已完成",stopped:"已停止"})[r.agent_status];
+    if(r.agent_status==="running")taskActivity(open,{state:"active"});
+    else open.append(icon(r.agent_status==="completed"?"check":"fork"));
+    open.append(el("span",agentName(r)),state?el("small",state):exactTime(r.updated),icon("chevron"));
+    open.title=[r.title,clockLabel(r.updated,true)].filter(Boolean).join(" · ");
+    return open;
+  });
+  if(page.next!=null)nodes.push(button("查看更多","more quiet",more,{keepFocus:true}));
+  replaceTaskRows(list,nodes);
+}
 // The tool only hints at an opaque reference. Resolve it against the currently
 // authorized direct children, never a guessed title, native ID or tool text.
-function linkedChild(ref){
-  if(!catalog?.workspace||!ref)return;
-  const rows=childPage?.items.filter(r=>r.thread_ref===ref);
-  if(rows?.length===1)return rows[0];
+function linkedChild(ref,session){
+  if(!catalog?.workspace||!ref||!session)return;
+  const page=session===current?.session?childPage:session===childReading?.row.session?childReading.page:null;
+  const rows=page?.items.filter(r=>r.thread_ref===ref);
+  if(rows?.length===1&&!alreadyReading(rows[0],page===childPage?null:childReading))return rows[0];
 }
 function childLink(event,thread){
-  if(!event.agent_ref||!catalog?.workspace||thread.session!==current?.session)return;
+  if(!event.agent_ref||!catalog?.workspace)return;
   const link=button("查看子 Agent","quiet",()=>{
-    const row=linkedChild(event.agent_ref);
-    if(!row||thread.session!==current?.session||!link.isConnected)return;
+    const row=linkedChild(event.agent_ref,thread.session);
+    if(!row||!link.isConnected||thread.session!==(childReading?.row.session||current?.session))return;
     if($("modal").open)dismiss();
     childView(row);
   });
   link.dataset.agentRef=event.agent_ref;
-  link.hidden=!linkedChild(event.agent_ref);
+  link.dataset.parentSession=thread.session;
+  link.hidden=!linkedChild(event.agent_ref,thread.session);
   return link;
 }
 function syncChildLinks(){
   for(const link of document.querySelectorAll("[data-agent-ref]"))
-    link.hidden=!linkedChild(link.dataset.agentRef);
+    link.hidden=!linkedChild(link.dataset.agentRef,link.dataset.parentSession);
 }
-// The child owns only its reader and cursor. Tool details use the normal
-// modal above this dialog, so dismissing a record never loses the thread.
+// A reader never changes the main session. Its parent stays mounted so that
+// the original tool disclosures, pagination and image observers survive Back.
+function childHeader(reader){
+  for(const tip of $("agentDialog").querySelectorAll(".toast"))tip.remove();
+  $("agentDialog").dataset.session=reader.row.session;
+  $("agentTitle").title=reader.row.title;
+  $("agentTitle").textContent=agentName(reader.row);
+  $("agentBack").hidden=!reader.up;
+  $("agentError").textContent="";
+  agentSummary($("agentBranch"),reader.page);
+  syncChildLinks();
+}
+// Only the opened reader asks for its own first page. Fetch the next page
+// on demand, and expire that request with the list which initiated it.
+async function readBranch(reader,list){
+  const active=()=>reader===childReading&&catalog?.workspace&&(!list||inDialog(list));
+  try{
+    const page=await libraryRange({parent:reader.row.thread_ref},active,0,list?reader.page:null);
+    if(!page||!active())return;
+    reader.page=page;
+    agentSummary($("agentBranch"),page);
+    syncChildLinks();
+    return page;
+  }catch(e){
+    if(!active())return;
+    if(e.message==="DENIED"){clearChildren();if(mobile)await recheckGrant();}
+    else if(list)throw e;
+  }
+}
+function childList(selected){
+  const reader=childReading,list=el("div");
+  if(!reader?.page?.total||!catalog?.workspace)return;
+  sessionModal("子 Agent · "+reader.page.total,list);
+  const choose=row=>{dismiss();childView(row,true);};
+  agentRows(list,reader.page,choose,more);
+  if(selected){
+    const source=[...list.children].find(n=>n.dataset.session===selected);
+    source?.focus({preventScroll:true});
+    source?.scrollIntoView({block:"nearest"});
+  }
+  async function more(){
+    const page=await readBranch(reader,list);
+    if(!page||!inDialog(list))return;
+    if(!page.total){dismiss();return;}
+    $("dialogTitle").textContent="子 Agent · "+page.total;
+    $("dialogError").textContent="";
+    agentRows(list,page,choose,more);
+  }
+}
+function backChild(){
+  const child=childReading,parent=child?.up;
+  if(!parent)return closeChild();
+  messageActions.stop();
+  const scroll=$("agentMessages");
+  child.frame.remove();
+  childReading=parent;
+  parent.frame.hidden=false;
+  childHeader(parent);
+  scroll.onscroll=parent.onscroll;
+  scroll.scrollTop=parent.top;
+  reflowReader(scroll,parent);
+  parent.focus?.focus({preventScroll:true});
+  if(parent.pending)parent.load();
+  if(child.fromList)childList(child.row.session);
+}
 function closeChild(){
   messageActions.stop();
   const dialog=$("agentDialog");
   dialog.close();
   $("agentError").textContent="";
+  $("agentTitle").textContent=$("agentTitle").title="";
+  agentSummary($("agentBranch"));
+  let origin=childReading;
+  while(origin?.up)origin=origin.up;
   childReading=null;
   $("agentMessages").onscroll=null;
   $("agentMessages").replaceChildren();
   // The list may have been refreshed or resized while the child was open.
   if(childPage&&$("agents").open){
-    const source=[...$("agents").querySelectorAll(".agentRow")].find(n=>n.dataset.session===dialog.dataset.session);
+    const source=[...$("agents").querySelectorAll(".agentRow")].find(n=>n.dataset.session===origin?.row.session);
     source?.focus({preventScroll:true});
     source?.scrollIntoView({block:"nearest"});
   }
   delete dialog.dataset.session;
 }
-function childView(row){
+function childView(row,fromList=false){
+  if(alreadyReading(row,childReading))return;
   messageActions.stop();
   const dialog=$("agentDialog"),scroll=$("agentMessages"),id=version;
   const body=el("div"),older=el("div"),more=button("加载中…","quiet earlier",load,{keepFocus:true});
-  const active=()=>id===version&&dialog.open&&body.isConnected;
+  const up=childReading,frame=el("div");
+  if(up){
+    up.focus=document.activeElement;
+    rememberReading(scroll,up,atTail(scroll));
+    up.frame.hidden=true;
+  }
+  const position=childReading={row,frame,up,fromList,load,top:0,following:true};
+  const active=()=>id===version&&dialog.open&&childReading===position&&catalog?.workspace;
   let cursor,loading=false,failed=false;
-  const position=childReading={top:0,following:true};
-  dialog.dataset.session=row.session;
-  $("agentTitle").textContent=row.title;
+  childHeader(position);
   dialog.style.setProperty("--reader-width",Math.max(280,$("scroll").clientWidth-32)+"px");
-  scroll.replaceChildren(more,older,body);
-  presentDialog(dialog);
-  scroll.onscroll=()=>{
+  frame.append(more,older,body);scroll.append(frame);
+  if(!dialog.open)presentDialog(dialog);
+  else $("agentBack").focus({preventScroll:true});
+  scroll.onscroll=position.onscroll=()=>{
     if(reflowing(scroll,position))return;
     const up=scroll.scrollTop<position.top;
     rememberReading(scroll,position,atTail(scroll));
@@ -188,8 +290,13 @@ function childView(row){
     if(loading||!active())return;
     loading=true;more.setAttribute("aria-disabled","true");failed=false;
     try{
-      const page=await rpc("transcript",{session:row.session,before:cursor});
-      if(!active())return;
+      const page=position.pending??await rpc("transcript",{session:row.session,before:cursor});
+      position.pending=null;
+      if(!active()){
+        // Measure the prepended page only when its reader owns the viewport.
+        if(id===version&&frame.isConnected&&catalog?.workspace)position.pending=page;
+        return;
+      }
       if(cursor!=null&&page.before===cursor)throw Error("BAD_CURSOR");
       const height=scroll.scrollHeight,y=scroll.scrollTop;
       const rows=messageNodes(page.events.map(e=>({...e,pageEnd:cursor})),page,{thread:row,container:body});
@@ -203,9 +310,10 @@ function childView(row){
       scroll.scrollTop=first?scroll.scrollHeight:y+scroll.scrollHeight-height;
       if(keyboard)focusRecord(rows.at(-1));
       rememberReading(scroll,position,first||atTail(scroll));
+      if(first&&row.thread_ref)readBranch(position);
     }catch(e){
-      if(!active())return;
-      if(e.message==="DENIED"){closeChild();if(mobile)await recheckGrant();return;}
+      if(id!==version||!frame.isConnected)return;
+      if(e.message==="DENIED"){clearChildren();if(mobile)await recheckGrant();return;}
       failed=true;more.textContent=failure(e)+" · 重试";
     }finally{loading=false;more.removeAttribute("aria-disabled");}
   }
