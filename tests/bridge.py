@@ -184,6 +184,21 @@ async def file_chunks(call,project):
         last=end["items"][-1]["name"]
         assert (await call("read-file",folder.name+"/"+last))["text"]==last
         await call(*args,"--after","not-a-cursor",error="BAD_CURSOR")
+    # A directory probe reads no contents. The same handle version bounds
+    # exact, non-sequential reads at the 64 MiB limit on every platform.
+    path=project/"字节范围.zip"
+    limit=64*1024*1024
+    with path.open("wb") as stream:
+        stream.seek(limit-8)
+        stream.write(b"END.zip!")
+    meta=await call("file-chunk",path.name,"--length","0")
+    assert meta["size"]==limit and not meta["data"] and meta["next"]==0
+    args=("file-chunk",path.name,"--version",meta["version"],"--offset",str(limit-8))
+    part=await call(*args,"--length","3")
+    assert base64.b64decode(part["data"])==b"END" and part["next"]==limit-5
+    with path.open("ab") as stream:stream.write(b"!")
+    await call("file-chunk",path.name,"--length","0",error="FILE_TOO_LARGE")
+    path.unlink()
     name="分块 测试.bin"
     path=project/name
     data=bytes(range(256))*1000

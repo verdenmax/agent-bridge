@@ -397,10 +397,13 @@ pub fn browse(root: &Path, op: &Op, policy: &FilePolicy) -> Result<Value> {
     let file = crate::platform::browse(root, path, is_file, &mut listing).context("DENIED")?;
     if let Some(f) = file {
         if let Op::FileChunk {
-            offset, version, ..
+            offset,
+            version,
+            length,
+            ..
         } = op
         {
-            return project_chunk(f, *offset, version.as_deref());
+            return project_chunk(f, *offset, version.as_deref(), *length);
         }
         ensure!(f.metadata()?.len() <= PREVIEW as u64, "DENIED");
         let mut data = vec![];
@@ -501,14 +504,24 @@ use std::{
     sync::{LazyLock, Mutex as Lock},
 };
 const CHUNK: usize = 192 * 1024;
-const DOWNLOAD: usize = 32 * 1024 * 1024;
+const DOWNLOAD: usize = 64 * 1024 * 1024;
+
+// Older callers omit length and keep the original full-chunk behavior.
+fn chunk_limit(length: Option<usize>) -> usize {
+    length.unwrap_or(CHUNK).min(CHUNK)
+}
 
 fn chunk(data: &[u8], offset: usize, size: usize, version: &str) -> Value {
     let end = offset + data.len();
     json!({"offset":offset,"size":size,"next":(end<size).then_some(end),
            "version":version,"data":STANDARD.encode(data)})
 }
-fn project_chunk(mut file: std::fs::File, offset: usize, version: Option<&str>) -> Result<Value> {
+fn project_chunk(
+    mut file: std::fs::File,
+    offset: usize,
+    version: Option<&str>,
+    length: Option<usize>,
+) -> Result<Value> {
     use std::io::Seek;
     let stamp = crate::platform::file_stamp(&file)?;
     ensure!(stamp.len <= DOWNLOAD as u64, "FILE_TOO_LARGE");
@@ -519,7 +532,7 @@ fn project_chunk(mut file: std::fs::File, offset: usize, version: Option<&str>) 
     ));
     ensure!(version.map_or(offset == 0, |v| v == key), "FILE_CHANGED");
     ensure!(offset == 0 || offset < size, "BAD_CURSOR");
-    let mut bytes = vec![0; CHUNK.min(size - offset)];
+    let mut bytes = vec![0; chunk_limit(length).min(size - offset)];
     file.seek(std::io::SeekFrom::Start(offset as u64))?;
     file.read_exact(&mut bytes).context("FILE_CHANGED")?;
     ensure!(crate::platform::file_stamp(&file)? == stamp, "FILE_CHANGED");
@@ -549,11 +562,11 @@ impl Blobs {
         self.entries.push_back(hit);
         Some(data)
     }
-    fn read(&mut self, key: (String, String), offset: usize) -> Result<Arc<Vec<u8>>> {
+    fn read(&mut self, key: (String, String), offset: usize, limit: usize) -> Result<Arc<Vec<u8>>> {
         let bytes = self.get(&key.1).context("FILE_EXPIRED")?;
         ensure!(offset < bytes.len(), "BAD_CURSOR");
         self.transfers.retain(|(k, _)| k != &key);
-        if offset + CHUNK < bytes.len() {
+        if offset + limit < bytes.len() {
             self.transfers.push_back((key, Instant::now()));
             if self.transfers.len() > ACTIVE_READS {
                 self.transfers.pop_front();
@@ -605,9 +618,9 @@ fn polling_full_pages_cannot_interrupt_a_partial_read() {
     let key = |peer: &str| (peer.to_owned(), "older".to_owned());
     let data = Arc::new(vec![5; CHUNK + 1]);
     pool.insert("older".into(), data.clone());
-    pool.read(key("phone"), 0).unwrap();
-    pool.read(key("web"), 0).unwrap();
-    pool.read(key("web"), CHUNK).unwrap();
+    pool.read(key("phone"), 0, CHUNK).unwrap();
+    pool.read(key("web"), 0, CHUNK).unwrap();
+    pool.read(key("web"), CHUNK, CHUNK).unwrap();
     let fill = |pool: &mut Blobs, page| {
         for i in 0..CACHE_ITEMS {
             pool.insert(format!("{page}-{i}"), Arc::new(vec![1]));
@@ -615,11 +628,14 @@ fn polling_full_pages_cannot_interrupt_a_partial_read() {
     };
     fill(&mut pool, 1);
     assert!(pool.get("1-0").is_some());
-    assert!(Arc::ptr_eq(&data, &pool.read(key("phone"), CHUNK).unwrap()));
+    assert!(Arc::ptr_eq(
+        &data,
+        &pool.read(key("phone"), CHUNK, CHUNK).unwrap()
+    ));
     fill(&mut pool, 2);
     assert!(pool.get("older").is_none());
     pool.insert("older".into(), data);
-    pool.read(key("phone"), 0).unwrap();
+    pool.read(key("phone"), 0, CHUNK).unwrap();
     pool.trim(Instant::now() + READ_IDLE);
     fill(&mut pool, 3);
     assert!(pool.get("older").is_none());
@@ -628,7 +644,8 @@ fn polling_full_pages_cannot_interrupt_a_partial_read() {
     let block = Arc::new(vec![0; MAX]);
     for i in 0..=CACHE_BYTES / MAX {
         pool.insert(i.to_string(), block.clone());
-        pool.read(("phone".into(), i.to_string()), 0).unwrap();
+        pool.read(("phone".into(), i.to_string()), 0, CHUNK)
+            .unwrap();
     }
     assert_eq!(pool.transfers.len(), ACTIVE_READS);
     assert_eq!(pool.bytes, CACHE_BYTES);
@@ -683,7 +700,14 @@ impl Issued {
             }
         }
     }
-    pub fn read(&self, a: &Access, session: &str, id: &str, offset: usize) -> Result<Value> {
+    pub fn read(
+        &self,
+        a: &Access,
+        session: &str,
+        id: &str,
+        offset: usize,
+        length: Option<usize>,
+    ) -> Result<Value> {
         let key = (Self::scope(a, session), id.to_owned());
         {
             let mut issued = self.0.lock().unwrap();
@@ -691,9 +715,10 @@ impl Issued {
             let hit = issued.remove(i).unwrap();
             issued.push_back(hit);
         }
-        let bytes = CONTENT.lock().unwrap().read(key, offset)?;
+        let limit = chunk_limit(length);
+        let bytes = CONTENT.lock().unwrap().read(key, offset, limit)?;
         Ok(chunk(
-            &bytes[offset..bytes.len().min(offset + CHUNK)],
+            &bytes[offset..bytes.len().min(offset + limit)],
             offset,
             bytes.len(),
             id,

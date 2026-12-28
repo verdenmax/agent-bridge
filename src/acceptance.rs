@@ -819,14 +819,20 @@ async fn uploads_require_same_session_peer_and_grant_and_cannot_inject_native_in
     let view = project_view(snapshot(rows, None, false), false, false);
     let id = view["events"][0]["attachments"][0]["id"].as_str().unwrap();
     assert!(!view.to_string().contains("base64"));
-    assert!(issued.read(&owner, "codex-s", id, 0).is_err());
+    assert!(issued.read(&owner, "codex-s", id, 0, None).is_err());
     issued.show(&owner, "codex-s", &view);
     assert_eq!(
-        issued.read(&owner, "codex-s", id, 0).unwrap()["data"],
+        issued.read(&owner, "codex-s", id, 0, None).unwrap()["data"],
         "iVBORw0KGgo="
     );
-    assert!(issued.read(&owner, "codex-t", id, 0).is_err());
-    assert!(issued.read(&owner, "codex-s", id, usize::MAX).is_err());
+    let prefix = issued.read(&owner, "codex-s", id, 0, Some(1)).unwrap();
+    assert_eq!(prefix["next"], 1);
+    assert!(issued.read(&owner, "codex-t", id, 0, None).is_err());
+    assert!(
+        issued
+            .read(&owner, "codex-s", id, usize::MAX, None)
+            .is_err()
+    );
     for other in [
         Access {
             peer: "phone".into(),
@@ -838,7 +844,7 @@ async fn uploads_require_same_session_peer_and_grant_and_cannot_inject_native_in
         },
     ] {
         assert!(files.prepare(&other, &op).await.is_err());
-        assert!(issued.read(&other, "codex-s", id, 0).is_err());
+        assert!(issued.read(&other, "codex-s", id, 0, None).is_err());
     }
     data["session"] = json!("codex-t");
     assert!(

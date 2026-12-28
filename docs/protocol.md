@@ -54,8 +54,8 @@ Windows 允许新建任务的完整 catalog 增加 installations，复用 engine
 | `upload` | session、name、data，可选 token、offset、finish | 写权限。按偏移追加 Base64 块，完成后取得[临时附件引用](components/files.md)。已发送的引用在空间紧张时会被回收，上传空间不足返回 UPLOAD_FULL |
 | `file-roots` | 无 | JSON 名 file_roots。电脑机主或明确获 custom、machine 文件权限的设备。返回 roots 数组，每个位置有 id、name、path、volume。仅使用 id 请求目录 |
 | `files` | session、root、project 最多选一个。可选 folder、after、sort、query | 默认兼容旧版项目列表。sort 取 name、modified、size 时附带 modified 毫秒和文件 size 字节。query 在本层按名称过滤。每页至多 500 项，保持其他参数不变，将 next 原样传给 after |
-| `attachment` | session、id，可选 offset | 在同一授权下先读消息，使用 attachments 中的内容 ID 读取分块。授权设备和会话不匹配会拒绝 |
-| `file-chunk` | path，可选 session、root 或 project，以及 offset、version | 同 files，JSON 名 file_chunk，续读必须带首块 version。两个接口均返回 offset、size、version、Base64 data 和 next，结束时 next 为 null |
+| `attachment` | session、id，可选 offset、length | 在同一授权下先读消息，使用 attachments 中的内容 ID 读取分块。授权设备和会话不匹配会拒绝 |
+| `file-chunk` | path，可选 session、root 或 project，以及 offset、version、length | 同 files，JSON 名 file_chunk，续读必须带首块 version。两个接口均返回 offset、size、version、Base64 data 和 next，结束时 next 为 null。两个接口都支持按字节指定 length，省略或超过 192 KiB 按 192 KiB 读取。length=0 只取大小和版本，非空文件的 next 保持原偏移。项目文件上限 64 MiB，ZIP 可按同一 version 跳读尾部、目录及指定成员 |
 | `read-file` | path，可选 session、root 或 project | 同 files，JSON 名 read_file，返回受限的文本或图片预览 |
 | `watch` | session，可选 --since 和 --settled（排除另行订阅的临时文本） | 运行实例沿用 history 权限，log 需工作区授权。首次或有变化时返回 cursor 与 snapshot，未变化只返回 cursor |
 | `send` | session，text，id，可选 model、effort、reviewer、permission、attachments | 受支持的写设备。Codex 新轮或 Claude 协作消息，ACP 使用受管会话 |

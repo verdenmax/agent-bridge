@@ -87,6 +87,10 @@ pub enum Op {
         #[arg(long, default_value_t = 0)]
         #[serde(default)]
         offset: usize,
+        /// Maximum bytes to return. Zero requests metadata only.
+        #[arg(long)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        length: Option<usize>,
     },
     /// Download one version-checked chunk of a project file.
     FileChunk {
@@ -104,6 +108,10 @@ pub enum Op {
         offset: usize,
         #[arg(long)]
         version: Option<String>,
+        /// Maximum bytes to return. Zero requests metadata only.
+        #[arg(long)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        length: Option<usize>,
     },
     /// Subscribe to a compact view of in-progress Codex items.
     Stream {

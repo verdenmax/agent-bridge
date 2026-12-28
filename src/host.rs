@@ -641,7 +641,8 @@ impl Host {
                 session,
                 id,
                 offset,
-            } => self.issued.read(&a, session, id, *offset)?,
+                length,
+            } => self.issued.read(&a, session, id, *offset, *length)?,
             Op::Pin { session, pinned } => {
                 let key = if session.starts_with("log-") {
                     self.library
