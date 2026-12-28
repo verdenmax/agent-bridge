@@ -14,6 +14,8 @@ async def touch_targets(page,selector):
 
 
 class Device:
+    duplicate_name = "工作电脑"*8
+
     def __init__(self, page):
         self.page = page
         self.voice = {}
@@ -363,14 +365,14 @@ class Device:
         # A stale preference must neither choose a host nor hide valid entries.
         # Explicitly choosing the last active computer repairs the default too.
         for entry in store["target"]["entries"]:
-            entry["name"]="工作电脑"
+            entry["name"]=self.duplicate_name
         store["target"]["preferred"]="removed"
         await page.reload()
         await page.locator("#savedDevices").click()
         await expect(page.locator("#shell")).to_be_hidden()
         await expect(page.locator(".deviceSelect")).to_have_count(2)
         labels=await page.locator(".deviceSelect b").all_inner_texts()
-        assert len(set(labels))==2 and all(x.startswith("工作电脑 · ") for x in labels)
+        assert len(set(labels))==2 and all(x.startswith(self.duplicate_name+" · ") for x in labels)
         await expect(page.locator(".deviceSelect").last).to_contain_text("设为默认并连接")
         await page.locator(".deviceSelect").last.click()
         await page.locator("#switcher").wait_for()
@@ -384,10 +386,17 @@ class Device:
         await self.device_menu()
         name=await page.locator(".deviceSelect b").last.inner_text()
         await page.get_by_role("button",name="管理 "+name,exact=True).click()
-        await expect(page.get_by_label("电脑名称")).to_have_value("工作电脑")
+        await expect(page.get_by_label("电脑名称")).to_have_value(self.duplicate_name)
         await page.get_by_text("忘记这台电脑",exact=True).click()
-        await expect(page.locator("#dialogTitle")).to_contain_text(name)
-        await page.get_by_text("确认忘记",exact=True).click()
+        # A full-length duplicate name must leave space for an entire touch target.
+        viewport=page.viewport_size
+        await page.set_viewport_size({"width":320,"height":235})
+        await expect(page.locator("#dialogBody")).to_contain_text(name)
+        confirm=page.get_by_text("确认忘记",exact=True)
+        await confirm.scroll_into_view_if_needed()
+        await expect(confirm).to_be_in_viewport(ratio=1)
+        await confirm.click()
+        await page.set_viewport_size(viewport)
         await expect(page.locator("#modal")).to_be_hidden()
         assert len(store["target"]["entries"])==1
         assert store["target"]["active"]==store["target"]["preferred"]

@@ -201,8 +201,10 @@ const computers=(()=>{
         back.disabled=true;
         try{await forget(entry,confirm);}finally{back.disabled=false;}
       });
-      editorModal(()=>true,"忘记「"+label(entry)+"」？",el("p","只从本机移除这台电脑。若要撤销授权，请在电脑上打开「已配对设备」。"),
-        guardRepeat(confirm),back);
+      // A long name (including its distinguishing ID) must scroll with the body.
+      const detail=el("p","仅从本机移除「"+label(entry)+"」。若要撤销授权，请在电脑上打开「已配对设备」。");
+      detail.id="forgetDetails";confirm.setAttribute("aria-describedby",detail.id);
+      editorModal(()=>true,"忘记这台电脑？",detail,guardRepeat(confirm),back);
       parentPage(cancel);
     }));
     const detail=label(entry);
