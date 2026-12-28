@@ -97,7 +97,10 @@ const tour=(()=>{
       ticket.pending=false;
       if(ticket!==offer)return;
     }
-    if(!ticket.claimed||ticket.cycle!==cycle||ticket.task!==current?.session||noticeSession||hasDecision()){
+    // The list can already need attention before watch returns, including
+    // a request in another task. Only suppress the automatic offer.
+    if(!ticket.claimed||ticket.cycle!==cycle||ticket.task!==current?.session||
+       noticeSession||hasDecision()||roster.some(row=>row.pending_count>0)){
       offer=null;return;
     }
     if(!online||document.hidden||!pages.chat())return;

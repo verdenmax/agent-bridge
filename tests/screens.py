@@ -2466,11 +2466,22 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await app.evaluate("queryScope()")
         finally:
             release_approval.set()
+        async def check_pending_tour():
+            await app.wait_for_function("()=>!refreshing")
+            device_ui.tour_offers=0
+            await app.evaluate("async()=>{document.activeElement.blur();tour.paired();await tour.ready()}")
+            assert device_ui.tour_offers==1
+            await expect(app.locator("#tour")).to_have_count(0)
         try:
             await asyncio.wait_for(next_watch.wait(),10)
             assert not await app.locator("#decisions .primary").count()
             await change_scope(True)
             await app.evaluate("queryScope()")
+            # The authorized list knows about this approval before watch
+            # delivers its card. Do not hide the menu, but allow a replay.
+            await app.evaluate("refresh()")
+            await app.wait_for_function("()=>roster.some(row=>row.pending_count>0)",timeout=8000)
+            await check_pending_tour()
             await app.locator("#switcher").click()
             await app.locator("#disconnect").click()
             await app.locator("#replayTour").click()
@@ -2481,14 +2492,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.get_by_text("Read project",exact=True).wait_for()
         await expect(app.locator("#tour,dialog[open]")).to_have_count(0)
         await app.locator("#decisions .primary").first.click(trial=True)
+        # A first-run offer arriving after watch must yield to the existing decision.
+        await check_pending_tour()
         # A notification requires a fresh list, even on the selected task.
         # Keep its pending form in place when an earlier list finishes late.
-        await app.wait_for_function("()=>!refreshing")
-        # A first-run offer arriving after watch must yield to the existing decision.
-        device_ui.tour_offers=0
-        await app.evaluate("async()=>{document.activeElement.blur();tour.paired();await tour.ready()}")
-        assert device_ui.tour_offers==1
-        await expect(app.locator("#tour")).to_have_count(0)
         await app.evaluate('window.noticeCard=$("decisions").querySelector(".primary")')
         delay_inbox=True
         earlier=asyncio.create_task(app.evaluate("refresh()"))
