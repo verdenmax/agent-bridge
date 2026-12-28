@@ -45,7 +45,17 @@ dialog{background:var(--surface);width:min(390px,92vw);color:inherit;max-height:
 
 #hint{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 body:not(.mobile) #modal.taskEditor{width:min(680px,94vw);padding:26px 30px 28px}
-#modal.taskEditor #prompt{height:clamp(165px,30dvh,300px);max-height:46dvh;line-height:1.6;font-size:16px}
+#modal.taskEditor :is(#prompt,.msg.me){
+  height:clamp(165px,30dvh,300px);max-height:46dvh;min-height:90px;margin:13px 0 0
+}
+#modal.taskEditor #prompt{line-height:1.6;font-size:16px}
+#modal.taskEditor .msg.me{overflow:auto}
+/* Reserve the collapsed project and model controls, or the expanded defaults.
+   Long paths, unavailable models and extra warnings can still grow normally. */
+:is(.taskSetup,.taskDefaults){display:flow-root;min-height:11rem}
+.taskDefaults{min-height:14rem}
+.taskLoading,.taskSetup>.fixedProject:first-child{margin-top:16px}
+.taskLoading{animation:drawer-hint 90ms 180ms backwards}
 #modal.taskEditor #prompt:focus{border-color:var(--accent)}
 #modal.taskEditor #taskProject{max-width:84%}
 /* Keep close and error feedback visible even in short windows. */
@@ -62,15 +72,15 @@ body:not(.mobile) #modal.taskEditor{width:min(680px,94vw);padding:26px 30px 28px
   padding-inline:4px;margin-inline:-4px
 }
 #dialogError{flex:none;max-height:25dvh;overflow:auto;overflow-wrap:anywhere}
-/* Keep pairing and name editors usable even with the landscape keyboard open. */
-.mobile #modal:has(#pairInput,.rename,#forgetDetails){
+/* Keep editors usable even with the landscape keyboard open. */
+.mobile #modal:is(.taskEditor,:has(#pairInput,.rename,#forgetDetails)){
   --extra:calc(var(--visible-height,100dvh) - 240px);
   padding-block:clamp(12px,var(--extra),18px) clamp(6px,var(--extra),18px)
 }
-.mobile #modal:has(#pairInput,.rename,#forgetDetails) .dialogTop{
+.mobile #modal:is(.taskEditor,:has(#pairInput,.rename,#forgetDetails)) .dialogTop{
   padding-top:clamp(0px,var(--extra),9px);margin-bottom:clamp(0px,var(--extra),13px)
 }
-.mobile #modal:has(#pairInput,.rename,#forgetDetails) #dialogError:not(:empty){
+.mobile #modal:is(.taskEditor,:has(#pairInput,.rename,#forgetDetails)) #dialogError:not(:empty){
   margin-top:clamp(4px,var(--extra),12px);max-height:calc(var(--visible-height,100dvh) / 4)
 }
 .mobile #modal:has(.rename,#forgetDetails) #dialogTitle{line-height:1.25}
@@ -92,7 +102,10 @@ body:not(.mobile) #modal.taskEditor{width:min(680px,94vw);padding:26px 30px 28px
   #modal #dialogBody:has(>canvas){display:flex;flex-direction:column;gap:6px}
   #dialogBody>canvas{order:-1;position:static;flex:none;max-width:calc(90dvh - 72px)}
 }
-.mobile #modal.taskEditor #prompt{min-height:88px;height:clamp(96px,26dvh,220px)}
+.mobile #modal.taskEditor :is(#prompt,.msg.me){
+  min-height:56px;height:clamp(96px,26dvh,220px);
+  max-height:min(46dvh,var(--visible-height,100dvh) - 134px)
+}
 .dialogFields{min-width:0;border:0;margin:0;padding:0}
 .taskOptions{background:var(--bg);padding:13px;border-radius:12px;margin-top:14px}
 summary{cursor:pointer;color:var(--accent);overflow-wrap:anywhere}
@@ -161,7 +174,6 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
 #messages:is(:empty,:has(.welcomePrompt)):has(+#outgoing:not([hidden])){display:none}
 #messages:has(+#outgoing:not([hidden])){padding-bottom:0}
 #messages:not(:empty,:has(.welcomePrompt))+#outgoing{padding-top:0}
-.taskEditor .msg.me{max-height:45dvh;overflow:auto}
 .delta{margin:0 0 12px;border-left:2px solid #8279dc;padding-left:12px}
 .delta b{color:#5749ba;font-size:12px}
 .delta pre{margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.65}
@@ -811,7 +823,7 @@ body:not(.mobile) #agents[open]{
 .mobile .noticeHelp{padding-bottom:10px}
 .mobile .wide{min-height:48px;border-radius:24px}
 .mobile .quiet:active,.mobile .entry:active{background:var(--hot)}
-@media(prefers-reduced-motion:reduce){#modal.navDrawer[open],#modal.navDrawer .drawerHint{animation:none}}
+@media(prefers-reduced-motion:reduce){#modal.navDrawer[open],#modal.navDrawer .drawerHint,.taskLoading{animation:none}}
 .mobile #modal .dialogTop{gap:6px}
 .mobile #dialogBack{margin-left:-12px}
 .mobile #modal .settingsItem{font-size:16px;min-height:56px;gap:16px;padding:12px 16px;text-align:left;white-space:normal}
@@ -820,8 +832,9 @@ body:not(.mobile) #agents[open]{
 .mobile #modal .connectionInfo{padding:12px 16px;overflow-wrap:anywhere}
 .mobile #modal .connectionInfo .phoneLabel{display:block;min-height:1.45em}
 .mobile #modal .connectionGrant{min-height:6.2em}
-.mobile #modal .taskDefaults{display:flex;flex-direction:column;min-height:23rem}
-.mobile #modal .taskDefaults>div{margin-top:auto}
+.mobile #modal .taskDefaults{min-height:18rem}
+.mobile #startTask{-webkit-tap-highlight-color:transparent}
+.mobile #startTask:enabled:active{opacity:.75}
 .mobile #modal #dialogBody .connectionInfo p{margin:4px 0;color:var(--ink)}
 .mobile .settingsPage #dialogBody p{font-size:14px;line-height:1.55}
 .mobile .settingsPage .settingsItem+p{margin:0 16px 6px 53px;font-size:13px;line-height:1.55}

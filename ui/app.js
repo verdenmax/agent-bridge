@@ -3080,7 +3080,10 @@ function projectField(data,preferred,manual=false){
 // previously selected task. The fresh catalog still decides the allowed scope.
 async function taskDialog(settings=false,initialText="",origin=null,recovery=null,
   projectHint=recovery?.creation.project||(drawer?.panel?.project()??sidebar?.project())||current?.project||null){
-  const top=el("p"),projectSlot=el("div"),settingsSlot=el("div"),prompt=el("textarea");
+  const top=el("p"),prompt=el("textarea");
+  const fields=el("div",null,settings?"taskDefaults":"taskSetup");
+  const loading=el("p",null,"taskLoading");
+  loading.setAttribute("role","status");
   const form=el("fieldset",null,"dialogFields");
   // This is the copy still available outside the editor. A catalog retry
   // must not turn unsaved typing into a new baseline.
@@ -3090,27 +3093,52 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
   prompt.oninput=()=>{if($("dialogError").textContent===pasteWarning)$("dialogError").textContent="";};
   prompt.setAttribute("aria-label","任务内容");
   const pending=el("button",settings?"保存默认设置":"创建任务","primary wide");
-  if(mobile&&settings)form.classList.add("taskDefaults");
-  pending.disabled=true;settingsSlot.append(pending);
-  const open=()=>top.isConnected&&$("modal").open;
-  form.append(top,...(settings?[]:[projectSlot,prompt]),settingsSlot);
+  pending.disabled=true;
+  const open=()=>form.isConnected&&$("modal").open;
+  // A long project path arriving above a focused prompt could push it
+  // behind the keyboard. Keep discovery and retries below the same editor.
+  if(!settings)form.append(prompt);
+  form.append(fields,pending);
   editorModal(scope=>scope.workspace&&scope.write,settings?"默认设置":"新建任务",form);
   if(settings)parentPage(mobile?phone.settings:desktopSettings);
   else{
     drawerParent(".drawerTools button");
     $("modal").classList.add("taskEditor");
+    // A keyboard that is already open may not trigger another viewport
+    // resize. Reveal the newly focused field inside the sheet on WebKit.
+    if(mobile)form.addEventListener("focusin",({target})=>{
+      if(target===prompt||target.id==="projectPath")target.scrollIntoView({block:"nearest"});
+    });
     prompt.focus();
   }
-  try{
-    if(defaultsWrite?.generation===cycle){
-      top.textContent="正在保存默认设置…";
-      // The prompt remains editable. An uncertain write forces a fresh read.
-      await defaultsWrite.promise.catch(()=>{});
+  return readOptions();
+  async function readOptions(){
+    fields.replaceChildren(loading);
+    try{
+      if(defaultsWrite?.generation===cycle){
+        loading.textContent="正在保存默认设置…";
+        // The prompt remains editable. An uncertain write forces a fresh read.
+        await defaultsWrite.promise.catch(()=>{});
+        if(!open())return;
+      }
+      loading.textContent="正在读取任务选项…";
+      const data=await taskCatalog();
+      if(open())populate(data);
+    }catch(err){
       if(!open())return;
-      top.textContent="";
+      const error=el("div",failure(err),"problem");
+      error.setAttribute("role","alert");
+      fields.replaceChildren(error,button("重新读取任务选项","border wide",()=>{
+        // A repeat tap must not activate a newly available control.
+        ++sheetPage;
+        const focus=settings?$("dialogTitle"):prompt;
+        focus.focus({preventScroll:true});
+        focus.scrollIntoView({block:"nearest"});
+        return readOptions();
+      }));
     }
-    const data=await taskCatalog();
-    if(!open())return;
+  }
+  function populate(data){
     if(!data.workspace||!data.write)throw Error("DENIED");
     let options=data.harnesses,installed=data.installations;
     const defaults=recovery?.creation.spec||data.defaults;
@@ -3127,6 +3155,8 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       pickers.label(trigger,options[h.value]||[],m,e);
       title.textContent=section.open?"引擎与模型":names[h.value]+"  ·  "+trigger.title;
     };
+    // A summary is not disabled by its enclosing fieldset.
+    title.onclick=event=>{if(form.disabled)event.preventDefault();};
     section.ontoggle=summary;
     const missing=el("div",null,"defaultWarning");
     missing.setAttribute("role","alert");
@@ -3222,6 +3252,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       if(recovery){releaseCreation(recovery);prompt.defaultValue="";}
       unconfirmed.add(attempt);
       const preview=text&&messageRow({role:"user",text},null,"正在创建任务…");
+      const promptTop=prompt.scrollTop;
       if(preview)prompt.replaceWith(preview);
       let row;
       try{
@@ -3246,7 +3277,10 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
         updateTaskChecks();return;
       }finally{
         if(!attempt.check&&!attempt.failed)unconfirmed.delete(attempt);
-        if(preview)preview.replaceWith(prompt);
+        if(preview){
+          preview.replaceWith(prompt);
+          if(promptTop)prompt.scrollTop=promptTop;
+        }
       }
       consumeNewCommand(origin);
       if(!open()){
@@ -3274,18 +3308,10 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       finally{form.disabled=go.hidden;go.textContent=pending.textContent;}
     });
     go.id="startTask";
-    if(project)projectSlot.replaceChildren(...project.nodes);
-    settingsSlot.replaceChildren(section,missing,installHint,go);
-    form.after(report);
     setModels();
-  }catch(err){
-    if(open()){
-      $("dialogError").textContent=failure(err);
-      pending.replaceWith(button("重新读取任务选项","border wide",()=>{
-        const draft=prompt.value;
-        taskDialog(settings,draft,origin,recovery,projectHint);
-      }));
-    }
+    fields.replaceChildren(...(project?.nodes||[]),top,section,missing,installHint);
+    pending.replaceWith(go);
+    form.after(report);
   }
 }
 function needsScope(list){

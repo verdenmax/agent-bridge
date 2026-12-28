@@ -1691,10 +1691,14 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#taskEffort")).to_have_value("xhigh")
         await expect(pc.locator("#startTask")).to_be_enabled()
         await expect(retry_models).not_to_be_visible()
+        long_draft="保留草稿\n"*45
+        await pc.locator("#prompt").fill(long_draft)
+        await pc.locator("#prompt").evaluate("e=>{e.setSelectionRange(25,29);e.scrollTop=112}")
         await pc.locator("#startTask").click()
         await expect(pc.locator("#dialogError")).to_contain_text("不支持此推理强度")
         await expect(retry_models).to_be_enabled()
-        await expect(pc.locator("#prompt")).to_have_value("保留草稿")
+        await expect(pc.locator("#prompt")).to_have_value(long_draft)
+        assert await pc.locator("#prompt").evaluate("e=>e.scrollTop===112&&e.selectionStart===25&&e.selectionEnd===29")
         await pc.unroute("**/rpc",refreshed)
         await pc.locator("#close").click()
         await pc.get_by_role("button",name="放弃修改并退出").click()
@@ -1750,11 +1754,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         try:
             await pc.locator("#prompt").fill("先写任务")
             await expect(pc.locator("#startTask")).to_have_count(0)
+            before_catalog=await pc.locator("#prompt").bounding_box()
         finally:
             release.set()
         await expect(pc.locator("#harness")).to_have_value("codex")
         await expect(pc.locator("#prompt")).to_have_value("先写任务")
         await expect(pc.locator("#prompt")).to_be_focused()
+        assert await pc.locator("#prompt").bounding_box()==before_catalog
         await pc.keyboard.press("Escape")
         await expect(pc.get_by_role("button",name="继续编辑")).to_be_focused()
         await pc.keyboard.press("Escape")
@@ -1829,8 +1835,14 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await route.continue_()
         await pc.route("**/rpc",delay_history)
         try:
+            editor=await pc.locator("#prompt").bounding_box()
             await pc.locator("#startTask").click()
             await expect(pc.locator("#modal .me .bubble")).to_have_text(prompt)
+            assert await pc.locator("#modal .me").bounding_box()==editor
+            # A fieldset does not disable a native summary by itself.
+            assert await pc.locator(".taskOptions").evaluate("""section=>{
+                section.querySelector("summary").click();return section.open;
+            }""")
             await expect(pc.locator("#harness")).to_be_disabled()
             await expect(pc.locator("#taskProject")).to_be_disabled()
             created.set()
@@ -3966,14 +3978,31 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         store["fail_discovery"]=True
         await app.locator(".drawerTools button").click()
         await app.locator("#prompt").fill("保留项目和内容")
+        await app.locator("#prompt").evaluate("e=>e.setSelectionRange(2,4)")
         await app.get_by_role("button",name="重新读取任务选项").click()
         await expect(app.locator("#taskProject")).to_have_value(other_project)
+        assert await app.locator("#prompt").evaluate("e=>e.selectionStart===2&&e.selectionEnd===4")
         await expect(app.locator("#taskProject option:checked")).to_have_text(other_label)
         await expect(app.locator("#selectedProject")).to_have_text(other_project)
         await expect(app.locator("#prompt")).to_have_value("保留项目和内容")
         await app.locator("#taskProject").select_option("")
         await expect(app.locator("#selectedProject")).to_be_hidden()
         await touch_targets(app,"#projectPath")
+        # A keyboard can shrink only the visual viewport after focus.
+        assert await app.locator("#projectPath").evaluate("""async path=>{
+            const view=visualViewport;
+            const settle=async()=>{
+                view.dispatchEvent(new Event("resize"));
+                await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+            };
+            try{
+                path.focus();
+                Object.defineProperty(view,"height",{value:198,configurable:true});
+                await settle();
+                const box=$("dialogBody").getBoundingClientRect(),r=path.getBoundingClientRect();
+                return document.activeElement===path&&r.top>=box.top-1&&r.bottom<=box.bottom+1;
+            }finally{delete view.height;await settle();}
+        }""")
         # Swiping away a sheet must protect the same draft as Back.
         await app.locator("#modal .dialogTop").evaluate("""bar=>{
             for(const [type,key,y] of [["touchstart","touches",40],["touchend","changedTouches",150]]){

@@ -187,18 +187,24 @@ const phone=(()=>{
     const viewport=window.visualViewport;
     if(!viewport)return;
     const style=document.body.style;
-    let frame;
+    let frame,lastHeight;
     function update(){
       frame=null;
       const clipped=viewport.scale===1&&viewport.height>0&&viewport.height<innerHeight-1;
       const h=clipped?Math.floor(viewport.height)+"px":"";
       const top=clipped?Math.round(viewport.offsetTop)+"px":"";
-      if(style.height===h&&style.top===top)return;
-      const follow=current&&nearEnd();
-      style.height=h;style.top=top;
-      style.setProperty("--visible-height",h);
-      style.setProperty("--visible-top",top);
-      if(follow)end();
+      if(style.height!==h||style.top!==top){
+        const follow=current&&nearEnd();
+        style.height=h;style.top=top;
+        style.setProperty("--visible-height",h);
+        style.setProperty("--visible-top",top);
+        if(follow)end();
+      }
+      // The keyboard can shrink either viewport after "Other directory"
+      // received focus. Never pull it back while the user is just panning.
+      if(viewport.scale===1&&viewport.height<lastHeight&&document.activeElement?.id==="projectPath")
+        document.activeElement.scrollIntoView({block:"nearest"});
+      lastHeight=viewport.height;
     }
     const schedule=()=>{frame??=requestAnimationFrame(update);};
     viewport.addEventListener("resize",schedule);
