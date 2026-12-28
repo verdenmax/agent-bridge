@@ -566,7 +566,7 @@ class Device:
         await expect(page.locator("#text")).to_have_value(draft)
         await page.locator("#text").fill("")
 
-    async def settings_grants(self,change_scope,visibility):
+    async def settings_grants(self,change_scope,visibility,phone_tag):
         page=self.page
         # These pages use local state. A narrower project grant shouldn't
         # dismiss them or redirect navigation back to the top of settings.
@@ -580,6 +580,7 @@ class Device:
             await page.locator("#dialogBack").click()
         await page.get_by_text("连接详情",exact=True).click()
         details=page.locator(".connectionInfo")
+        await expect(details.locator(".phoneLabel")).to_have_text(phone_tag)
         await expect(details).to_contain_text("可发送消息")
         await expect(details).to_contain_text("审批和回答问题")
         await expect(details).to_contain_text("文件范围 · 任务目录")

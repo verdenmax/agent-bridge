@@ -2126,9 +2126,10 @@ async function connect(data){
     const code=reply?.code;
     if(typeof code!=="string"||!/^\d{6}$/.test(code))return withdrawPairing(true);
     $("welcomeTitle").textContent="在电脑上确认";
-    $("welcomeText").textContent="请核对两边的数字，并在电脑上选择权限。";
+    const help="请核对两边的数字，并在电脑上选择权限。",prompt=el("span",help),label=localPhoneLabel();
+    $("welcomeText").replaceChildren(prompt,label);
     $("digits").textContent=code;$("digits").hidden=false;
-    const deadline=Date.now()+125000,help=$("welcomeText").textContent;
+    const deadline=Date.now()+125000;
     let wait=900;
     while(seq===pairGeneration){
       await delay(wait);
@@ -2140,18 +2141,19 @@ async function connect(data){
       catch(e){
         if(seq!==pairGeneration)return;
         if(!["OFFLINE","RELAY_OFFLINE","DIRECT_FAILED"].includes(e.message))throw e;
-        $("welcomeText").textContent="连接中断，正在重新查询配对结果…";
+        prompt.textContent="连接中断，正在重新查询配对结果…";
         wait=Math.min(wait*2,3600);
         continue;
       }
       if(seq!==pairGeneration)return;
-      wait=900;$("welcomeText").textContent=help;
+      wait=900;prompt.textContent=help;
       if(result.approved){
         $("paste").disabled=true;
         const first=!computers.hasEntries();
         try{await computers.remember(target);}
         catch(e){
-          if(seq===pairGeneration)await leaveForPairing(failure(e)+" 电脑已授权，手机未能确认保存。若不再连接，请在电脑的「已配对设备」中撤销授权。");
+          const device=label.textContent?"「"+label.textContent+"」":"";
+          if(seq===pairGeneration)await leaveForPairing(failure(e)+" 电脑已授权"+device+"，手机未能确认保存。若不再连接，请在电脑的「已配对设备」中撤销授权。");
           return;
         }
         if(seq===pairGeneration){

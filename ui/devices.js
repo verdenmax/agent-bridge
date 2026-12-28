@@ -1,5 +1,15 @@
 //! Guide: docs/components/clients.md
 "use strict";
+// The public prefix identifies a row for the owner. Keep the six-digit
+// pairing check and full grant identity independent of this display label.
+const phoneLabel=peer=>"手机 · "+peer.slice(0,8);
+function localPhoneLabel(){
+  const label=el("small",null,"phoneLabel");
+  native({action:"identity"}).then(peer=>{
+    if(typeof peer==="string"&&peer.length>=8)label.textContent=phoneLabel(peer);
+  }).catch(()=>{});
+  return label;
+}
 // The address book belongs to this installation. Only one route enters a transport request.
 const computers=(()=>{
   // Until storage returns successfully an unknown book must never become an empty one.
@@ -407,7 +417,7 @@ const phoneAccess=(()=>{
     }
     for(const input of [files,decide,sandbox,mode,hidden,exports])input.onchange=changed;
     function show(){
-      modal("设备权限",el("p","手机 · "+r.peer.slice(0,8)),
+      modal("设备权限",el("p",phoneLabel(r.peer)),
         el("p","会话范围 · "+(r.machine?"整台电脑":r.project||(!r.workspace?"仅此任务":"旧版工作区"))),
         field("允许浏览电脑文件",files),options,
         el("p","修改项目或任务范围需要重新配对。"),
@@ -435,7 +445,7 @@ const phoneAccess=(()=>{
       if(!inDialog(loading))return;
       const lines=list.map(r=>{
         const row=el("div",null,"row");
-        const info=el("div");info.append(el("b","手机 · "+r.peer.slice(0,8)),el("p",(r.session?"#"+short(r.session):r.machine?"整台电脑":r.project||"旧版工作区")+" · "+(r.interrupt?"读写及中断":r.write?"可读写":"只读")),el("p",r.persistent?"持续授权 · 直到撤销":new Date(r.expires*1000).toLocaleString()+" 到期"));
+        const info=el("div");info.append(el("b",phoneLabel(r.peer)),el("p",(r.session?"#"+short(r.session):r.machine?"整台电脑":r.project||"旧版工作区")+" · "+(r.interrupt?"读写及中断":r.write?"可读写":"只读")),el("p",r.persistent?"持续授权 · 直到撤销":new Date(r.expires*1000).toLocaleString()+" 到期"));
         if(r.files)info.append(el("p","文件 · "+({machine:"整台电脑",custom:"自定义目录"}[r.file_policy?.mode]||"仅任务目录")));
         const revoke=button("撤销","border danger",()=>{
           const cancel=button("取消","quiet wide",devices);
@@ -461,7 +471,7 @@ const phoneAccess=(()=>{
   const pairInterrupted=e=>networkFailure(e)||e instanceof SyntaxError||e.message==="OFFLINE";
   function checkPairedDevice(peer){
     ticket=null;
-    modal("请核对配对结果",el("p","手机 · "+peer.slice(0,8)+" 的授权可能已生效。请先在「已配对设备」核对权限，必要时撤销。"),
+    modal("请核对配对结果",el("p",phoneLabel(peer)+" 的授权可能已生效。请先在「已配对设备」核对权限，必要时撤销。"),
       button("查看设备","primary wide",devices));
   }
   function pairingError(error,machine){
@@ -487,7 +497,7 @@ const phoneAccess=(()=>{
     const targetLabel=el("p");
     function showScope(){
       choose.hidden=!workspace.checked;
-      targetLabel.textContent=workspace.checked?scope.selectedOptions[0].textContent:q.label;
+      targetLabel.replaceChildren(phoneLabel(peer),el("br"),workspace.checked?scope.selectedOptions[0].textContent:q.label);
     }
     workspace.addEventListener("change",showScope);scope.onchange=showScope;showScope();
     const form=el("fieldset",null,"dialogFields");
@@ -515,8 +525,10 @@ const phoneAccess=(()=>{
       }finally{q.confirming=form.disabled=false;}
       if(ticket!==q||!inDialog(form))return;
       ticket=null;
-      if(grant?.relay_synced===false){modal("电脑已授权，中继待同步",el("p","若手机不能直连，请在「已配对设备」中撤销后重新扫码。"),button("查看设备","quiet wide",devices));return;}
-      modal("手机已连接",el("p",workspace.checked?(machine?"已授权整台电脑。":"已授权项目 · "+project):"此设备只能访问 "+q.label+"。你可以在「已配对设备」随时撤销。"),button("完成","primary wide",dismiss));
+      // The phone still has to poll this receipt and save its connection.
+      const manage=button("查看设备","quiet wide",devices);
+      if(grant?.relay_synced===false){modal("电脑已授权，中继待同步",targetLabel,el("p","若手机不能直连，请在「已配对设备」中撤销后重新扫码。"),manage);return;}
+      modal("电脑已授权",targetLabel,el("p","请在手机上确认连接结果。"),button("完成","primary wide",dismiss),manage);
     });
     if(workspaceOnly&&!q.machine){
       confirm.disabled=true;

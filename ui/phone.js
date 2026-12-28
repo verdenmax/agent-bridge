@@ -681,7 +681,7 @@ const phone=(()=>{
     const routeChoice=el("div",null,"routeChoice");
     if(connection){
       const details=el("div",null,"connectionInfo");
-      details.append(scope,el("p","连接策略 · "+policy),route,probe);
+      details.append(localPhoneLabel(),scope,el("p","连接策略 · "+policy),route,probe);
       if(old.v===3)relayUI.usage(details);
       settingsModal("连接详情",group(el("span",computers.title(),"computerName"),details),routeChoice);
       parentPage(settings);

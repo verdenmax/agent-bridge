@@ -1810,6 +1810,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#scan").click()
         await pc.locator(".digits").wait_for()
         await expect(app.locator("#digits")).to_have_text(await pc.locator(".digits").inner_text())
+        label=app.locator("#welcomeText .phoneLabel")
+        await expect(label).to_be_visible()
+        phone_tag=await label.inner_text()
+        await expect(pc.locator(".digits + p")).to_contain_text(phone_tag)
         await capture(pc,"desktop-confirm")
         await pc.locator("#write").check()
         await pc.locator("#canInterrupt").check()
@@ -1840,6 +1844,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#dialogBody")).to_contain_text("重新查询")
         await expect(pc.locator("#duration")).to_have_value("persistent")
         await pc.get_by_text("确认连接", exact=True).click()
+        # A receipt proves a grant even while polling and phone storage are pending.
+        await expect(pc.locator("#dialogTitle")).to_have_text("电脑已授权")
+        await expect(pc.locator("#dialogBody")).to_contain_text(phone_tag)
+        await expect(pc.get_by_text("查看设备",exact=True)).to_be_visible()
         await pc.get_by_text("完成",exact=True).click()
         await pc.unroute("**/rpc",pair_loss)
         assert confirms==[True]
@@ -1879,12 +1887,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.get_by_text("used a",exact=True).wait_for()
         await device_ui.interrupted_grant()
         device,=await pc.evaluate("rpc('devices')")
+        assert phone_tag=="手机 · "+device["peer"][:8]
         async def change_scope(enabled,files=True,**options):
             await pc.evaluate("grant=>rpc('scope',grant)",dict(peer=device["peer"],workspace=True,files=files,decide=enabled,**options))
         assert device["persistent"] and device["expires"] is None
         await app.locator("#switcher").click()
         await app.locator("#disconnect").click()
-        await device_ui.settings_grants(change_scope,visibility)
+        await device_ui.settings_grants(change_scope,visibility,phone_tag)
         notices=app.get_by_role("switch",name="后台审批提醒")
         await expect(notices).to_have_attribute("aria-checked","false")
         started,release_notice=store["notice_gate"]=asyncio.Event(),asyncio.Event()
