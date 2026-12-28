@@ -604,10 +604,13 @@ $("agentDialog").oncancel=e=>{e.preventDefault();backChild();};
 function closeSheet(){leaveDialog(dismiss,$("close"));}
 $("close").onclick=closeSheet;
 $("modal").oncancel=e=>{e.preventDefault();if(e.cancelable)back();else dismiss();};
-function status(label,cls=""){
-  const live=$("live"),style="status "+cls+(label==="处理中"?" working":"");
+function status(label,cls="",compact=label){
+  const live=$("live"),style="status "+cls;
+  const text=mobile?compact:label;
+  if(text===label)live.removeAttribute("aria-label");
+  else if(live.getAttribute("aria-label")!==label)live.setAttribute("aria-label",label);
   live.toggleAttribute("hidden",!label);
-  syncPlainText(live,label);
+  syncPlainText(live,text);
   if(live.className!==style)live.className=style;
 }
 let sidebar,drawer,openingSearch,openingRoster;
@@ -1231,6 +1234,11 @@ function controls(){
   const count=!$("attachments").hidden&&selected.length;
   attach.setAttribute("aria-label",attach.title+(count?"，已选 "+count+" 个附件":""));
   const sendable=!waiting&&(history?!issue:liveSendable());
+  const canStop=active&&has("interrupt");
+  // The roster and the turn snapshot arrive independently. Between them keep
+  // the disabled send target in place. Neither read alone authorizes a write.
+  const syncingTurn=mobile&&ready&&!history&&!issue&&!sendable&&!canStop&&
+    active!==executing(current)&&(has("send")||has("steer")||has("interrupt"));
   if(activeReply?.isConnected){
     const q=snapshot&&latestFollowup(snapshot.events||[]);
     const reason=followupBlock(q,sendable);
@@ -1238,7 +1246,7 @@ function controls(){
   }
   // Completion can reach the transcript before the list restores send.
   // Keep typing uninterrupted while either source still reports a turn.
-  const draftOnly=(active||executing(current))&&!sendable&&catalog?.write&&(current.managed||canBranch(current));
+  const draftOnly=syncingTurn||(active||executing(current))&&!sendable&&catalog?.write&&(current.managed||canBranch(current));
   const blocked=errors[current.readonly_reason]||(active||executing(current)?"当前轮次正在运行":"此会话为只读");
   // Never briefly disable a focused draft while reconciling a read-only turn.
   const localDraft=typingOffline===version&&snapshot&&!taskOffline()&&(!mobile||catalog?.write);
@@ -1249,7 +1257,9 @@ function controls(){
     $("text").placeholder=!snapshot?"正在检查原会话…":blockedIssue?"":lock?"正在连接原会话…":"继续对话…";
     message=blockedIssue||attempts.get(current.session)?.problem||"";
   }else{
-    $("text").placeholder=taskOffline()?"会话已离线":!ready?"等待连接…":draftOnly?"写下草稿，本轮结束后可发送…":!sendable?blocked:active&&has("steer")?"追加到当前轮次…":has("send_peer")?"发送协作消息…":"发送消息…";
+    $("text").placeholder=taskOffline()?"会话已离线":!ready?"等待连接…":syncingTurn?"发送消息…":
+      draftOnly?"写下草稿，本轮结束后可发送…":!sendable?blocked:
+      active&&has("steer")?"追加到当前轮次…":has("send_peer")?"发送协作消息…":"发送消息…";
     if(ready&&mobile&&catalog?.write===false&&!sendable&&$("text").value)
       message="当前设备仅可查看，草稿已保留。请在电脑上授予发送权限。";
   }
@@ -1265,9 +1275,8 @@ function controls(){
   $("draftError").toggleAttribute("hidden",!snapshot||!message);
   $("send").disabled=!ready||lock||!!fileCheck||!sendable||reviewModel||(!selected.length&&!$("text").value.trim());
   $("redirect").hidden=!(active&&has("redirect"));$("redirect").disabled=$("send").disabled;
-  const canStop=active&&has("interrupt");
   const hasInput=!!($("text").value.trim()||selected.length);
-  $("send").hidden=(!sendable&&ready&&!waiting)||(canStop&&!hasInput);
+  $("send").hidden=(!sendable&&ready&&!waiting&&!syncingTurn)||(canStop&&!hasInput);
   const action=active&&has("steer")?"追加指令":"发送";
   $("send").title=action;$("send").setAttribute("aria-label",action);
   $("stop").hidden=!canStop;$("stop").disabled=lock||!ready;
@@ -1275,9 +1284,11 @@ function controls(){
   if(isConnecting())status("同步中","off");
   else if(!online||taskOffline())status("离线","off");
   else if(ready&&snapshot.pending?.length)status(snapshot.pending.length>1?snapshot.pending.length+" 项待处理":"待处理","busy");
-  else if(ready&&(has("detach")||has("receiving")))status(active?"处理中 · 已订阅":"已订阅","busy");
+  else if(ready&&(has("detach")||has("receiving")))
+    status(active?"处理中 · 已订阅":"已订阅",active?"busy subscribed working":"busy subscribed","已订阅");
   else if(history||issue)status(watchError?"同步中":!snapshot?"检查中":"",!ready||issue?"off":"");
-  else status(!ready?"同步中":active?"处理中":"",!ready?"off":active?"busy":"");
+  else if(!ready)status("同步中",pages.resuming&&!watchError?"off resuming":"off");
+  else status(active?"处理中":"",active?"busy working":"");
   const running=waiting&&!occupied;
   $("hint").classList.toggle("executionHint",running);
   $("hint").title=running?"Codex 正在执行，本轮结束后可发送。":"";

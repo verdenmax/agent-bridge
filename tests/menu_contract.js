@@ -142,6 +142,36 @@
         }
       }finally{roster=savedRoster;namesByThread.delete(threadKey(old));renderList();}
     }
+    // The roster and watch can each arrive first. A running turn must not
+    // move the phone header or briefly leave an empty action slot.
+    if(mobile){
+      const field=$("text"),saved=[field.value,watchError],live=$("live");
+      try{
+        watchError="";field.value="";
+        catalog={workspace:true,machine:true,files:true,write:true};
+        current={engine:"codex",session:"turn-layout",project:"/projects/notes",
+          title:"A long title that fills the available space on a phone",managed:false};
+        for(const subscription of [[],["receiving"]]){
+          const render=(running,turn)=>{
+            current.state=running?"active":"idle";
+            current.actions=[...subscription,...(running?["interrupt","steer"]:["send"])];
+            snapshot={events:[],active_turn:turn?"t":null};
+            header();controls();
+            const folder=$("taskFolder").getBoundingClientRect();
+            if(!folder.width||field.disabled)throw Error("missing phone controls");
+            return [trigger.offsetWidth,folder.left,folder.top,trigger.closest("header").offsetHeight].join();
+          };
+          const idle=render(false,false);
+          for(const [running,turn] of [[true,false],[true,true],[false,true],[false,false]]){
+            if(render(running,turn)!==idle)throw Error("turn status moved the header");
+            if(live.classList.contains("working")!==turn)throw Error("incorrect running indicator");
+            if(running!==turn&&($("send").hidden||!$("send").disabled||!$("stop").hidden))
+              throw Error("unsafe intermediate turn controls");
+            if(running&&turn&&($("stop").hidden||$("stop").disabled))throw Error("missing stop");
+          }
+        }
+      }finally{[field.value,watchError]=saved;}
+    }
     // Failure of the preceding turn does not disable a fresh message. A
     // pending permission override is distinct from the live engine reading.
     const field=$("text"),mode=$("reviewer");
