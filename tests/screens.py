@@ -4564,6 +4564,27 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         idle_row=pc.locator(f'#roster [data-session="{idle["session"]}"]')
         await idle_row.click()
         await pc.locator("#text").fill("最初的草稿")
+        # A roster that read pins before this write must not undo the receipt.
+        # A newer change of the same thread from another client must still win.
+        assert await pc.evaluate("""async session=>{
+          while(refreshing)await new Promise(requestAnimationFrame);
+          if(current?.session!==session||current.pinned||!current.can_pin)return false;
+          const call=rpc,previous=roster.map(row=>({...row})),next=nextActivity;
+          nextActivity=Date.now()+16000;
+          let release;
+          const held=new Promise(resolve=>{release=resolve});
+          rpc=(op,args)=>op==="list"?held:call(op,args);
+          const pending=refresh();
+          try{
+            await setPin(current,true);
+            release(previous);await pending;
+            return current?.session===session&&current.pinned&&roster.find(row=>row.session===session)?.pinned;
+          }finally{release(previous);rpc=call;nextActivity=next;}
+        }""",idle["session"])
+        await expect(idle_row.locator(".pinMark")).to_have_count(1)
+        await b.call("pin",origin["session"],"--pinned","false")
+        await pc.evaluate("sidebar.load()")
+        await expect(idle_row.locator(".pinMark")).to_have_count(0)
         # The filtered page predates a reply from another app. The activity
         # poll must update the read target without clearing the search.
         await pc.locator("#filter").fill("分析输入记录")

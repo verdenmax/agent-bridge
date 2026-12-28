@@ -1769,7 +1769,7 @@ function reconcileReviewer(row){
 async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={}){
   if(document.hidden||(!writerCheck&&refreshing?.client===agentClient)||(mobile&&!target))return;
   const today=refreshCalendar();
-  const c=cycle,id=version,client=agentClient,request={client};
+  const c=cycle,id=version,client=agentClient,request={client,read:++activityRead};
   const resumed=current?.state==="history"&&attempts.get(current.session);
   const draftTarget=resumed?.draftSource&&resumed.session;
   refreshing=request;
@@ -1808,6 +1808,10 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
       delete resumed.draftSource;
     const reconnect=!online||verifyScope;
     openingRoster=null;
+    // The list may have read pins before a newer index or pin receipt.
+    // Retain the new pin alone. State, actions and grants belong to this list.
+    rosterRead=request.read;
+    if(request.pins)applyRosterPins(list,request.pins);
     online=true;recovered("list");roster=trackRunning(list,roster);subagents();
     if(reconnect)quota.reconnect();
     if(mobile&&!computers.sealed())$("pendingRoster")?.dispatchEvent(new CustomEvent("verified",{detail:grant}));
@@ -3619,6 +3623,33 @@ async function fillDrawer(top,focusSearch,range,visit,grant){
     top.after(button("重试","quiet readRetry",()=>workspaceMenu(focusSearch,range,visit)));
   }
 }
+// A live binding wins over its log, but they share an explicit pin within
+// the same project. A missing reference cannot link two different sessions.
+let rosterRead=0;
+const pinBinding=row=>json([row.project,row.engine,row.thread_ref||null,row.thread_ref?null:row.session]);
+function applyRosterPins(list,pins){
+  let changed=false;
+  for(const row of list){
+    const value=pins.get(pinBinding(row));
+    if(typeof value!=="boolean"||row.pinned===value)continue;
+    row.pinned=value;changed=true;
+  }
+  return changed;
+}
+function syncRosterPins(items,read){
+  if(read<rosterRead||read<appliedActivity)return;
+  const pins=new Map();
+  for(const row of items){
+    if(typeof row.pinned!=="boolean")continue;
+    const key=pinBinding(row);
+    pins.set(key,row.pinned);
+    // Only overlay a read already in flight. Later lists can unpin again.
+    if(refreshing?.read<read)(refreshing.pins??=new Map()).set(key,row.pinned);
+  }
+  if(applyRosterPins(roster,pins)){
+    lastList="";pickers.check();renderList();
+  }
+}
 function selectedHistoryPin(pinned){
   if(current?.state!=="history"||typeof pinned!=="boolean")return;
   current.pinned=pinned;
@@ -3852,7 +3883,10 @@ function historyPanel(search,filtersState,initial=filtersState){
       // Rebuilding an overlapping page can change projects without changing total.
       projects=page.projects;
       const selected=page.items.find(row=>row.session===current?.session);
-      if(selected)selectedHistoryPin(selected.pinned);
+      // Existing pages retained by Load more are not fresh observations.
+      const fetched=offset&&page.items[0]===rows[0]?page.items.slice(rows.length):page.items;
+      syncRosterPins(fetched,read);
+      if(selected&&read>=appliedActivity&&fetched.includes(selected))selectedHistoryPin(selected.pinned);
       rows=page.items;next=page.next;total=page.total;
       syncActivity(page);rememberLogs(rows);
       if(filtersState&&(!mobile||!filter.query&&!filter.project&&filter.sort==="recent"))filtersState.depth=rows.length;
@@ -4093,6 +4127,7 @@ async function refreshDesktop(){
       if(stale()||!online||!page.desktop_active)return;
       const tasks=trackDesktop(page,read);
       if(tasks){
+        syncRosterPins(page.items,read);
         const pins=recentPins(page,read);
         if(row?.state==="history")selectedHistoryPin(pins.value(row.session));
         sidebar?.activity(page,tasks,pins);drawer?.panel?.activity(page,tasks,pins);
@@ -4215,13 +4250,14 @@ async function setPin(row,pinned){
     if(generation!==cycle)return;
     if(result.pinned!==pinned)throw Error("STALE_BINDING");
     // Do not apply a pending activity poll from before this acknowledged write.
-    if(row.state==="history")appliedActivity=++activityRead;
-    if(current?.session===session){
+    appliedActivity=++activityRead;
+    syncRosterPins([{...row,pinned}],appliedActivity);
+    if(current?.session===session&&pinBinding(current)===pinBinding(row)){
       current.pinned=pinned;
       recovered("pin:"+pinned);
     }
     await Promise.all([refresh(),sidebar?.load(),drawer?.panel?.load()]);
-    if(generation===cycle&&current?.session===session){
+    if(generation===cycle&&current?.session===session&&pinBinding(current)===pinBinding(row)){
       if(pinned&&sidebar)$("sessionPane").scrollTop=0;
       flash(pinned?"已置顶":"已取消置顶");
     }
