@@ -3380,6 +3380,20 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # Editing in the newer history reader replaces the original draft.
         # The same row opens the idle binding after the reply has been read.
         await pc.locator("#text").fill("等本轮结束后再发")
+        # A late rejection belongs to the receipt immediately, even if the
+        # reader clears or submits this newer draft before leaving the page.
+        recovered=await pc.evaluate("""session=>{
+            const prior=attempts.get(session);
+            const r={session,generation:cycle,outgoing:{text:"上次发言",dispatched:true}};
+            attempts.set(session,r);
+            try{
+                finishOutgoing(r,true);
+                return r.unsent;
+            }finally{
+                if(prior)attempts.set(session,prior);else attempts.delete(session);
+            }
+        }""",idle["session"])
+        assert recovered==["上次发言"]
         await pc.locator("#filter").fill("")
         await pc.get_by_text("检查项目 1 的测试结果",exact=True).click()
         await expect(pc.locator("#text")).to_have_value("")

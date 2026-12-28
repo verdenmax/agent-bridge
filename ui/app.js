@@ -1715,6 +1715,9 @@ function finishOutgoing(r,late=false){
         keepUnsent(attempts.get(r.session)||r,draft.text);
     }else if(here&&!editing){
       $("text").value=draft.text;resize();
+    }else if(!here&&editing&&historyDraftBinding(current)?.session===r.session){
+      // The history editor owns this thread's draft even before leaving it.
+      keepUnsentForSession(r.session,draft.text);
     }else if(!here&&attempts.get(r.session)===r&&!drafts.get(r.session))drafts.set(r.session,draft.text);
     else if(draft.text){
       // A late status result can belong to a receipt that is no longer shown.
