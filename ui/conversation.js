@@ -709,7 +709,7 @@ function header(){
 function renderResponse(node,text,thread,cwd,refs,quoted=false){
   const inline=(element,value)=>messageFiles.inline(element,value,thread,cwd,refs);
   const fenceStart=/^[ \t]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)?(~{3,}|`{3,})(.*)$/;
-  const lines=text.split("\n"),cells=line=>line.trim().replace(/^\||\|$/g,"").split("|").map(s=>s.trim());
+  const lines=text.split(/\r\n?|\n/),cells=line=>line.trim().replace(/^\||\|$/g,"").split("|").map(s=>s.trim());
   for(let i=0;i<lines.length;i++){
     const line=lines[i],heading=line.match(/^(#{1,5})\s+(.+)/);
     const fence=line.match(fenceStart);

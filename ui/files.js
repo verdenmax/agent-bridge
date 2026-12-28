@@ -157,6 +157,9 @@ const messageFiles=(()=>{
   // Inline code may contain an entire command or a glob. Offer ambiguous
   // paths with spaces through explicit ./ paths or Markdown destinations.
   function codePath(raw){
+    // Common prose in coding conversations. An explicit ./ path, a line
+    // locator or a Markdown link can still name a file with this spelling.
+    if(/^(?:console\.log|(?:node|next|nuxt|vue|react|express)\.js)$/i.test(raw))return false;
     const path=raw.replace(lineSuffix,"");
     if(!/^(?:[a-z]:)?[^\n<>:*?{}|]+\.[a-z][\w-]{0,11}$/i.test(path))return false;
     if(/[\\/]/.test(path))return !/^[a-z][\w.+-]*\s+/i.test(path);
@@ -322,23 +325,30 @@ const messageFiles=(()=>{
     const start=async()=>{
       if(!live()||!box.isConnected)return;
       if(f.local){const reader=new FileReader();reader.onload=()=>show(reader.result);reader.readAsDataURL(f.local);return;}
-      if(thumbs.has(f.id))return show(thumbs.get(f.id));
-      let job=pendingThumbs.get(f.id);
-      if(!job){
-        job=byteSource(f).read(0,undefined,live).then(blob=>new Promise((ok,fail)=>{
+      const key=json([f.session,f.id]);
+      if(thumbs.has(key))return show(thumbs.get(key));
+      let job=pendingThumbs.get(key);
+      if(job?.needed())job.boxes.add(box);
+      else{
+        // Keep a shared thumbnail only while at least one consumer remains
+        // in the timeline. A detached row must not stall an explicit open.
+        const boxes=new Set([box]);
+        const needed=()=>live()&&Array.from(boxes).some(b=>b.isConnected);
+        const result=byteSource(f).read(0,undefined,needed).then(blob=>new Promise((ok,fail)=>{
           const r=new FileReader();r.onload=()=>ok(r.result);r.onerror=fail;r.readAsDataURL(blob.slice(0,blob.size,f.mime));
         }));
-        pendingThumbs.set(f.id,job);
+        job={boxes,needed,result};
+        pendingThumbs.set(key,job);
       }
       try{
-        const src=await job;
-        if(live()&&pendingThumbs.get(f.id)===job){
-          thumbs.set(f.id,src);
+        const src=await job.result;
+        if(job.needed()&&pendingThumbs.get(key)===job){
+          thumbs.set(key,src);
           if(thumbs.size>12)thumbs.delete(thumbs.keys().next().value);
         }
         show(src);
       }catch{/* The card stays usable for an explicit retry. */}
-      finally{if(pendingThumbs.get(f.id)===job)pendingThumbs.delete(f.id);}
+      finally{if(pendingThumbs.get(key)===job)pendingThumbs.delete(key);}
     };
     schedule(box,start);
   }

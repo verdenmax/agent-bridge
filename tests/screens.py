@@ -3707,10 +3707,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
               const thread={engine:"codex",project:"/work"};
               const text="- 生成结果\n  - 先看日志\n    ```sh\n    cat docs/log.txt\n    ```\n"+
                 "> ```md\n> [example](docs/a.md)\n> ```\n\n    ![](x.png)\n\n"+
-                "`cat docs/a.md` `data/*.csv` `订单.xlsx` [表格](订单.xlsx) `trace.log` [目录](data/)";
+                "```md\r\n[示例](docs/example.md)\r\n```\r\n"+
+                "`cat docs/a.md` `data/*.csv` `订单.xlsx` [表格](订单.xlsx) `trace.log` [目录](data/)"+
+                " `Next.js` `console.log` `./node.js` `Node.js`";
               const row=messageRow({role:"assistant",text},thread);
               return [...row.querySelectorAll(".replyFiles .fileOpen")].map(b=>b.title);
-            }""")==["订单.xlsx","trace.log"]
+            }""")==["订单.xlsx","trace.log","node.js"]
         print("PASS UI26")
 
         long_name="w"*70+"  文件.md"
