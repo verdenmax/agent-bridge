@@ -1024,7 +1024,7 @@ function select(row,initialText="",createdAtRevision){
     const draft=firstDraft||$("text").value;
     drafts.set(current.session,draft);
     const linked=current.state==="history"&&attempts.get(current.session);
-    if(linked?.session&&linked.session!==current.session)moveHistoryDraft(current.session,linked);
+    if(linked?.draftSource===current.session&&linked.session!==closing)moveHistoryDraft(linked);
     else if(row&&row.session!==current.session&&threadKey(row)===threadKey(current)&&draft&&!drafts.get(row.session)){
       drafts.set(row.session,draft);
     }
@@ -1442,17 +1442,29 @@ function linkResume(r,session){
   const source=r.session;
   r.session=session;
   if(!attempts.has(session))attempts.set(session,r);
-  if(current?.session!==source&&attempts.get(source)===r)moveHistoryDraft(source,r);
+  if(attempts.get(source)!==r)return;
+  // The receipt survives a disconnect. Its draft transfer is for this resume only.
+  r.draftSource=source;
+  if(current?.session!==source)moveHistoryDraft(r);
 }
-function moveHistoryDraft(source,r){
+function moveHistoryDraft(r){
+  const source=r.draftSource;
+  delete r.draftSource;
+  moveDraft(source,r.session,r);
+}
+function moveDraft(source,session,owner){
   const text=drafts.get(source);
-  if(!text||source===r.session)return;
+  if(!text||source===session)return;
   drafts.delete(source);
-  const here=current?.session===r.session,latest=attempts.get(r.session)||r;
-  if(text===(here?$("text").value:drafts.get(r.session)))return;
-  if(latest!==r||(here?editingDraft():drafts.get(r.session)))keepUnsent(latest,text);
-  else if(here){$("text").value=text;resize();controls();}
-  else drafts.set(r.session,text);
+  const here=current?.session===session,latest=attempts.get(session);
+  if(text===(here?$("text").value:drafts.get(session)))return;
+  if((owner&&latest!==owner)||busy.has(session)||(here?editingDraft():drafts.get(session))){
+    const record=latest||{};
+    keepUnsent(record,text);
+    if(!latest)attempts.set(session,record);
+    if(here)receipt();
+  }else if(here){$("text").value=text;resize();}
+  else drafts.set(session,text);
 }
 function finishOutgoing(r,late=false){
   const draft=r.outgoing;
@@ -2969,18 +2981,26 @@ function confirmDisconnect(row,valid){
   modal("断开 Bridge 连接",el("p",note+extra+warning),confirmation("确认断开","border wide",async()=>{
     if(!valid()||disconnectTarget(current)?.session!==session)throw Error("STALE_BINDING");
     if(closing)throw Error("BUSY");
-    const source=current.session;
+    const source=current.session,linked=attempts.get(source),generation=cycle;
     closing=session;busy.add(source);controls();
     try{
       const result=await rpc("close",{session});
       if(!result.closed)throw Error("STALE_BINDING");
-      if(!valid())return;
+      if(generation!==cycle)return;
+      if(linked?.session===session)delete linked.draftSource;
+      const history=result.history;
+      const matched=history&&threadKey(history)===threadKey(row);
+      if(!valid()){
+        // The user left while Close was in flight. Keep the draft reachable
+        // through the matching log without taking them away from their new task.
+        if(source===session&&matched)moveDraft(session,history.session);
+        return;
+      }
       dismiss();
       roster=roster.filter(r=>r.session!==session);
       lastList="";
-      const history=result.history;
       if(source===session){
-        if(history&&threadKey(history)===threadKey(row)){
+        if(matched){
           drafts.set(history.session,$("text").value);
           await openTask(history);
         }else select(null);

@@ -832,6 +832,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(pc.locator("#recent .log.selected")).to_contain_text("Start 0")
             await expect(pc.locator("#text")).to_have_value("继续原会话")
             await expect(pc.locator("#send")).to_be_enabled()
+            # An old resume receipt must not send later drafts back to the closed binding.
+            await pc.locator("#text").fill("断开后继续编辑")
+            await links.filter(has_text="Start 1").click()
+            await expect(pc.locator("#draftError")).to_contain_text("目录")
+            await links.filter(has_text="Start 0").click()
+            await expect(pc.locator("#text")).to_have_value("断开后继续编辑")
+            await pc.locator("#text").fill("继续原会话")
             assert not await b.call("list")
         await disconnect(False)
         # The binding hides the log before create returns. Switching tasks
