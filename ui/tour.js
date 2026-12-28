@@ -18,6 +18,7 @@ const tour=(()=>{
     const dialog=$("modal");
     return dialog.open&&dialog.classList.contains(name)&&dialog;
   }
+  const taskFolder=()=>!!current&&projectFiles();
   // Paired panels have a second, explanatory step on the real close/back
   // control. The title menu has no close button, so use its own dismiss API.
   const topics=[
@@ -25,7 +26,7 @@ const tour=(()=>{
       ["chat","commands","轻点任务标题","打开操作菜单，查看这条对话有哪些可用操作。","查看操作"],
       ["actions","choicePanel","任务操作","在这里复制会话信息或查看详情。可用操作取决于引擎和电脑授权。","下一步",()=>pickers.close()]
     ]},
-    {id:"files",when:()=>!!current&&projectFiles(),steps:[
+    {id:"files",when:taskFolder,steps:[
       ["chat","taskFolder","浏览项目文件","轻点标题旁的文件夹，打开当前任务的项目目录。","打开目录"],
       ["files","close","项目目录","可进入子目录或预览文件。轻点关闭，返回对话。","返回对话"]
     ]},
@@ -36,7 +37,7 @@ const tour=(()=>{
     {id:"menu",steps:[
       ["chat","switcher","打开任务菜单",menuHint,"打开菜单"]
     ]},
-    {id:"locations",when:()=>!current&&(computerFiles()||projectFiles()),steps:[
+    {id:"locations",when:()=>!taskFolder()&&(computerFiles()||projectFiles()),steps:[
       ["drawer","drawerFiles","浏览已授权的文件","从左侧菜单进入电脑允许访问的位置。","查看文件"],
       ["files","dialogBack","已授权的目录","在这里查找目录、预览文件。轻点返回继续。","返回菜单"]
     ]},
@@ -50,7 +51,7 @@ const tour=(()=>{
     ]}
   ];
   function menuHint(){
-    if(!catalog?.workspace)return "从左侧菜单查看已配对的任务和手机设置。";
+    if(!catalog?.workspace)return "从左侧菜单查看已配对的任务"+(computerFiles()?"、「电脑文件」":"")+"和手机设置。";
     if(!current)return "在这里选择任务。打开对话后，点标题查看操作，有子 Agent 时标题旁会出现列表入口。";
     if(computerFiles())return "在这里查找任务，或从「电脑文件」浏览已授权的目录。";
     return "在这里查找和切换任务。"+(shown($("agentToggle"))?"":"有子 Agent 时，标题旁会出现列表入口。");
@@ -153,17 +154,18 @@ const tour=(()=>{
     const host=pages[page]();
     if(!host)return void stop();
     if(topic.when&&!topic.when())return skipTopic();
-    // The empty workspace has no folder shortcut on its header. While the
-    // drawer verifies its grant, let the person choose whether to wait.
+    // The drawer may be the only file entry, even with a task open.
     const waiting=id==="drawerFiles"&&!drawer&&!!scopeRequest;
     const anchor=waiting?$("dialogBody").firstElementChild:$(id);
     if(!shown(anchor)||!host.contains(anchor))return skipTopic();
-    const total=session.completed+session.queue.filter(t=>!t.when||t.when()).length;
     session.dispose=coach(host,anchor,{
       topic:topic.id,title,waiting,custom,
-      text:waiting?"权限确认后，这里会标出电脑允许访问的文件入口。":typeof text==="function"?text():text,
+      text:waiting?"权限确认后，这里会标出电脑允许访问的文件入口。":text,
       action:waiting?"先看下一项":action,
-      progress:(session.completed+1)+" / "+total,
+      progress:()=>{
+        const total=session.completed+session.queue.filter(t=>!t.when||t.when()).length;
+        return (session.completed+1)+" / "+total;
+      },
       opening:()=>{
         session.page=(topic.steps[index+1]||session.queue[1]?.steps[0])?.[0];
         if(session.page==="actions")session.menu=commandMenuState();
@@ -176,14 +178,14 @@ const tour=(()=>{
   function coach(host,anchor,step){
     const layer=el("div",null,"tourLayer"),ring=el("div",null,"tourRing");
     const card=el("div",null,"tourCard"),body=el("div",null,"tourContent");
-    const heading=el("strong",step.title),description=el("div",step.text);
+    const heading=el("strong",step.title),description=el("div"),counter=el("span");
     layer.id="tour";layer.dataset.topic=step.topic;
     card.setAttribute("role","dialog");card.tabIndex=-1;
     card.setAttribute("aria-modal","true");
     heading.id="tourTitle";description.id="tourText";
     card.setAttribute("aria-labelledby",heading.id);card.setAttribute("aria-describedby",description.id);
     const meta=el("div",null,"tourMeta"),label=el("span","使用教程 · "+computers.title(true));
-    meta.append(label,el("span",step.progress));
+    meta.append(label,counter);
     const buttons=el("div",null,"tourButtons"),skip=el("button","跳过","quiet"),next=el("button",step.action,"primary");
     if(step.topic!=="settings"||!step.custom)buttons.append(skip);
     buttons.append(next);body.append(meta,heading,description);card.append(body,buttons);layer.append(ring,card);
@@ -201,6 +203,9 @@ const tour=(()=>{
         if(!step.valid())return step.refresh();
         return step.skipTopic();
       }
+      const text=typeof step.text==="function"?step.text():step.text,progress=step.progress();
+      if(description.textContent!==text)description.textContent=text;
+      if(counter.textContent!==progress)counter.textContent=progress;
       if(anchor.id==="drawerFiles"||anchor.id==="computerPicker")anchor.scrollIntoView({block:"end"});
       position(layer,anchor);
       // A sliding drawer moves the target without resizing it.
@@ -272,6 +277,9 @@ const tour=(()=>{
     for(const dialog of document.querySelectorAll("dialog"))
       changes.observe(dialog,{attributes:true,attributeFilter:["open","class"]});
     changes.observe(anchor,{attributes:true,attributeFilter:["hidden","disabled"]});
+    // A foreground grant check can change the drawer hint without resizing the menu button.
+    if(step.topic==="menu")for(const id of ["computerFiles","taskFolder"])
+      changes.observe($(id),{attributes:true,attributeFilter:["hidden"]});
     const listeners=[
       [document,"click",click],[document,"keydown",keys],[document,"pointerdown",pointer],[document,"focusin",focus],
       // A secondary click can dispatch contextmenu even after pointerdown

@@ -135,12 +135,12 @@ const messageFiles=(()=>{
     b.title=f.path+(f.line?" · 第 "+f.line+" 行":"");b.prepend(icon("document"));
     return b;
   }
-  // A spaced absolute path must stay together so its tail cannot become
-  // an unrelated relative path. Stop at the first complete filename.
+  // Keep absolute and explicitly relative paths together across spaces:
+  // the tail of "./初稿 A/file.txt" could name another file. Stop at the first filename.
   const word=String.raw`\p{L}\p{M}\p{N}\p{So}_+%`;
-  const absolute=String.raw`(?:[a-z]:[\\/]|/)[${word}./\\ -]+?`;
-  const relative=String.raw`(?:\.|[${word}-]+)[\\/][${word}./\\-]+`;
-  const standalone=String.raw`(?:${absolute}|${relative})\.[\w-]{1,12}(?:${locator.source})?`;
+  const prefixed=String.raw`(?:(?:[a-z]:|\.)[\\/]|/)[${word}./\\ -]+?`;
+  const relative=String.raw`[${word}-]+[\\/][${word}./\\-]+`;
+  const standalone=String.raw`(?:${prefixed}|${relative})\.[\w-]{1,12}(?:${locator.source})?`;
   const paths=new RegExp(String.raw`\b[a-z][\w+.-]*://\S+|(?:^|[\s,，。；：、(（“‘「])(${standalone})(?=$|[\s,，。；：、)）”’」]|\.(?:$|\s))`,"giu");
   const codePath=/^(?:[a-z]:)?[^\n<>:]+\.[a-z][\w-]{0,11}$/i;
   const basename=/^[\p{L}\p{M}\p{N}\p{So}_+%.-]+\.(md|mdown|markdown|mkd|py|rs|toml|tsx?|jsx?|json|go|java|cpp|c|h|css|html?|zip|yaml|yml|sh|txt|[ct]sv|pdf|png|jpe?g|gif|webp)$/iu;
@@ -313,13 +313,22 @@ const messageFiles=(()=>{
     jobs.set(box,start);
     if(visible)visible.observe(box);else{queued.add(box);queueMicrotask(pump);}
   }
+  // An empty relative folder is a project copy at the root. An absent
+  // folder belongs to a local file, even if the name and size are identical.
+  function copyLabel(file){
+    const path=fromProject.get(file);
+    if(path===undefined)return;
+    const folder=path||"项目根目录";
+    return {folder,title:path?path+file.name:file.name+"（"+folder+"）"};
+  }
   function card(f,draft=false){
     const box=el("span",null,draft?"fileCard chip":"fileCard"),mark=el("span",null,"fileMark");
     mark.append(icon("document"));thumbnail(mark,f);
     const b=button("","fileOpen",()=>{if(!$("choicePanel").open)open(f);}),label=el("span",null,"fileLabel");
     // The adjacent save button can bypass preview. Identify its source on touch screens too.
-    const folder=draft?fromProject.get(f.local):f.path?.slice(0,-f.name.length);
-    const target=(folder||"")+f.name;
+    const copy=copyLabel(f.local);
+    const folder=copy?.folder||f.path?.slice(0,-f.name.length);
+    const target=copy?.title||(folder||"")+f.name;
     const metadata=info(f);
     label.append(el("b",f.name));
     if(folder){
@@ -655,7 +664,8 @@ const messageFiles=(()=>{
       archiveBack=()=>{parent.restore();return true;};
     }
     const guard=generation,id=version,viewer=$("fileViewer"),body=$("fileBody");
-    const origin=f.rootLabel&&"来自 "+f.rootLabel;
+    const source=f.rootLabel||!f.path&&copyLabel(f.local)?.folder;
+    const origin=source&&"来自 "+source;
     const live=()=>guard===generation&&id===version&&viewer.open;
     const status=el("p","正在读取…","fileInfo"),actions=el("div",null,"fileActions");
     // Keep focus for retry without exporting another copy on key repeat.

@@ -2812,10 +2812,38 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator("#text")).to_have_value("草稿中的项目文件")
         await expect(app.locator("#attachments .chip b")).to_have_text(["本机.txt"])
         await app.get_by_label("移除 本机.txt").click()
-        # Changing tasks preserves the text only. Warn as the files leave the draft.
+        # A root copy and a local namesake must remain distinguishable even at equal size.
         await app.locator("#taskFolder").click()
         await app.locator('.fileEntry[title="plan.md"]').click()
         await app.get_by_text("作为附件添加",exact=True).click()
+        await app.locator("#attach").click()
+        async with app.expect_file_chooser() as local_plan:
+            await app.get_by_text("添加图片或文件",exact=True).click()
+        await (await local_plan.value).set_files({"name":"plan.md","mimeType":"text/plain",
+            "buffer":b"x"*(b.project/"plan.md").stat().st_size})
+        await expect(drafts.locator(".fileFolder")).to_have_text("项目根目录")
+        await expect(drafts.get_by_label("移除 plan.md（项目根目录）",exact=True)).to_be_visible()
+        await expect(drafts.get_by_label("移除 plan.md",exact=True)).to_be_visible()
+        await device_ui.device_menu()
+        await expect(app.get_by_text("返回时请重选草稿附件",exact=False)).to_be_visible()
+        await app.locator("#close").click()
+        # Revocation during a held press must not submit a different set of files.
+        uploads=len(phone_uploads)
+        await app.locator("#send").focus()
+        await app.keyboard.down("Space")
+        try:
+            await change_scope(True,files=False)
+            await app.evaluate("queryScope()")
+        finally:
+            await app.keyboard.up("Space")
+        await expect(app.locator("#draftError")).to_contain_text("项目附件已移除")
+        await change_scope(True)
+        await app.evaluate("queryScope()")
+        await expect(drafts.locator(".fileOpen")).to_have_count(1)
+        await expect(drafts.get_by_label("预览 plan.md",exact=True)).to_be_visible()
+        await expect(app.locator("#text")).to_have_value("草稿中的项目文件")
+        assert len(phone_sends)==before_upload and len(phone_uploads)==uploads
+        # Changing tasks preserves the text only. Warn as the files leave the draft.
         await app.locator("#switcher").click()
         await app.locator("#dialogBody .log").first.click()
         await expect(app.locator("#shell>.toast")).to_have_text("返回时请重选附件")
@@ -3037,6 +3065,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             !messageFiles.tool({...event,cwd:{}},thread);
         }""")
         for page in (pc,app):
+            # A partial link to A/复核说明.txt would open a different project file.
+            assert await page.evaluate(r"""()=>{
+              const text=String.raw`见：./初稿  A/复核说明.txt#L2，./交付 1.txt src/main.rs。另见 .\目录 B\复核 2.txt。`+
+                " `cat README.md` `交付 1.txt` https://example.org/(./a.txt) ./../外部 A/说明.txt\n"+
+                "~~~sh\ncat ./初稿 A/复核说明.txt\n~~~";
+              const row=messageRow({role:"assistant",cwd:"/work/docs",text},{engine:"codex",project:"/work"});
+              return [...row.querySelectorAll(".fileLink")].map(b=>[b.textContent,b.title]);
+            }""")==[["./初稿  A/复核说明.txt#L2","docs/初稿  A/复核说明.txt · 第 2 行"],
+                    ["./交付 1.txt","docs/交付 1.txt"],["src/main.rs","docs/src/main.rs"],
+                    [r".\目录 B\复核 2.txt","docs/目录 B/复核 2.txt"]]
             # Adjacent project cards may save different files with the same basename.
             assert await page.evaluate("""()=>{
               const thread={engine:"codex",project:"/work"},paths=["初稿  A/说明.txt","终稿 B/说明.txt"];
@@ -3609,7 +3647,6 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator("#tour")).to_have_count(0)
         await change_scope(True)
         await app.evaluate("queryScope()")
-        print("PASS UI27")
         await touch_targets(app,"#agentToggle,#agentsClose,#agents .agentRow")
         await device_ui.check_sheet("#agents")
         await capture(app,"phone-children")
@@ -3902,6 +3939,29 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         store["empty_roster"]=True
         await reopen_computer()
         await expect(app.locator("#text")).to_have_value("仅此任务")
+        # UI27: grant a separate folder while the single-task menu tip is open.
+        await app.locator("#switcher").click()
+        await app.locator("#disconnect").click()
+        await app.locator("#replayTour").click()
+        await app.locator("#tour .primary").click()
+        await app.locator("#tour").get_by_text("下一步",exact=True).click()
+        await expect(app.locator("#tour")).to_have_attribute("data-topic","menu")
+        await expect(app.locator("#tourText")).not_to_contain_text("电脑文件")
+        await pc.evaluate("grant=>rpc('scope',grant)",dict(peer=device["peer"],workspace=False,
+            files=True,file_mode="custom",file_roots=[str(extra_root)]))
+        await app.evaluate("queryScope()")
+        await expect(app.locator("#taskFolder")).to_be_hidden()
+        await expect(app.locator("#tourText")).to_contain_text("电脑文件")
+        await app.locator("#switcher").click()
+        await expect(app.locator("#tour .primary")).to_have_text("查看文件")
+        await app.locator("#drawerFiles").click()
+        await expect(app.locator("#modal.fileBrowser #tour")).to_be_visible()
+        await app.locator("#dialogBack").click()
+        await expect(app.locator("#tour")).to_have_attribute("data-topic","settings")
+        await app.locator("#tour .quiet").click()
+        await app.locator("#close").click()
+        await expect(app.locator("#text")).to_have_value("仅此任务")
+        print("PASS UI27")
         await b.call("grant",device["peer"],key,"--write")
         await pc.evaluate("""peer=>rpc("scope",{peer,workspace:false,files:true,file_mode:"project"})""",device["peer"])
         await app.wait_for_function("key=>roster[0]?.session===key",arg=key)

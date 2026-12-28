@@ -297,9 +297,18 @@ function recovered(source){
 // Avoid retaining detached approval forms while the contact is pending.
 let sheetPage=0,lastSurfaceTap,pressedSurface,spaceCommand;
 const pressedButtons=new WeakMap();
+// A file can disappear or be replaced by a namesake during a press.
+// Keep only its identity here so the press cannot retain revoked copies.
+const attachmentIds=new WeakMap();
+let nextAttachmentId=0;
+function attachmentId(file){
+  if(!attachmentIds.has(file))attachmentIds.set(file,++nextAttachmentId);
+  return attachmentIds.get(file);
+}
 function composerCommand(button){
   if(button?.matches("#send,#stop,#redirect"))
-    return json([version,snapshot?.active_turn,button.id,button.id==="send"?sendAction():null]);
+    return json([version,snapshot?.active_turn,button.id,button.id==="send"?sendAction():null,
+      button.id==="stop"?null:selected.map(attachmentId)]);
 }
 document.addEventListener("input",()=>{lastSurfaceTap=null;},true);
 document.addEventListener("keydown",e=>{
@@ -1043,6 +1052,7 @@ function controls(){
   }
   const reviewModel=!active&&modelNeedsReview()&&!commandLine($("text").value);
   if(ready&&sendable&&reviewModel)message="所选模型或推理强度暂不可用，请重新选择或使用默认设置。";
+  if(projectFilesRemoved)message+=(message?" ":"")+"文件权限已变更，草稿中的项目附件已移除。";
   // Replacing an unchanged alert on each keystroke also clears a text selection.
   syncPlainText($("draftError"),message);
   $("draftError").toggleAttribute("hidden",!snapshot||!message);
@@ -1633,7 +1643,7 @@ $("model").onchange=()=>{
 function resize(){
   const box=$("text");box.style.height="auto";box.style.height=Math.min(140,box.scrollHeight)+"px";controls();
 }
-$("text").oninput=()=>{recovered("action");recovered("voice");resize();};
+$("text").oninput=()=>{projectFilesRemoved=false;recovered("action");recovered("voice");resize();};
 $("text").onkeydown=e=>{
   if(!mobile&&e.key==="Enter"&&!e.shiftKey&&!e.isComposing){
     e.preventDefault();
@@ -1696,16 +1706,18 @@ document.onkeydown=e=>{
   else workspaceMenu(true);
 };
 // Drafts keep local File handles only while this session is selected. Upload on send.
-let selected=[],fileCheck;
+let selected=[],fileCheck,projectFilesRemoved=false;
 // Membership marks a restricted copy even for files at the root. The relative
 // folder is only a draft label, never part of the File name or upload.
 const fromProject=new WeakMap();
 function resetFiles(){
+  projectFilesRemoved=false;
   selected=[];fileCheck=null;clearPicker();$("attachments").replaceChildren();$("attachments").hidden=true;
 }
 function renderFiles(){
   const tray=$("attachments"),session=current?.session;
   tray.hidden=!selected.length||busy.has(session)&&!!attempts.get(session)?.outgoing?.files;
+  if($("deviceDraftHint"))$("deviceDraftHint").hidden=tray.hidden;
   tray.replaceChildren();
   $("attach").dataset.count=selected.length;
   for(const file of selected){
@@ -1714,6 +1726,7 @@ function renderFiles(){
     remove.onclick=event=>{
       if(busy.has(current.session))return;
       const index=selected.indexOf(file);
+      projectFilesRemoved=false;
       selected=selected.filter(f=>f!==file);renderFiles();
       // Keyboard and accessibility activations have no pointer click count.
       if(!event.detail){
@@ -1721,7 +1734,7 @@ function renderFiles(){
         (neighbor?.querySelector(".fileOpen")||$("text")).focus();
       }
     };
-    remove.setAttribute("aria-label","移除 "+(fromProject.get(file)||"")+file.name);remove.append(icon("x"));
+    remove.setAttribute("aria-label","移除 "+chip.querySelector(".fileOpen").title);remove.append(icon("x"));
     chip.append(remove);tray.append(chip);
   }
   controls();
@@ -1738,7 +1751,7 @@ function checkedSelection(files){
   return next;
 }
 function addFiles(files){
-  selected=checkedSelection(files);renderFiles();
+  selected=checkedSelection(files);projectFilesRemoved=false;renderFiles();
 }
 // Copy the transient FileList synchronously. Validate bytes locally before any
 // upload, and recheck the current queue after the user may have removed a file.
@@ -2061,7 +2074,7 @@ async function submit(op,reply){
     const caption=files.length?"["+files.length+" 个附件] "+text:text;
     r.outgoing={text,caption,files:files.length,local:files};
     r.outgoing.before=new Set(echoKeys(snapshot.events,r.outgoing));
-    if(!reply){drafts.delete(session);$("text").value="";$("attachments").hidden=true;}
+    if(!reply){projectFilesRemoved=false;drafts.delete(session);$("text").value="";$("attachments").hidden=true;}
     syncOutgoing();resize();end();
   }else{syncOutgoing();controls();}
   function finish(){
@@ -2749,7 +2762,12 @@ function applyScope(data,full=false,request=++scopeRead){
         const draft=attempt.outgoing;
         if(draft?.local)draft.local=draft.local.filter(file=>!fromProject.has(file));
       }
-      selected=selected.filter(file=>!fromProject.has(file));renderFiles();syncOutgoing();
+      if(selected.some(file=>fromProject.has(file))){
+        // A hidden tray belongs to an in-flight message with its own receipt.
+        projectFilesRemoved=!$("attachments").hidden;
+        selected=selected.filter(file=>!fromProject.has(file));renderFiles();
+      }
+      syncOutgoing();
     }
     if(lostWrite||lostSandbox||lostDecide)$("reviewer").value="";
     // Remove privileged requests without discarding an ordinary message

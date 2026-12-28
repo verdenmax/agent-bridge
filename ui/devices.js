@@ -313,7 +313,9 @@ const computers=(()=>{
       leave();return leaveForPairing();
     });
     add.prepend(icon("plus"));
-    settingsModal(chooseDefault?"选择默认电脑":"我的电脑",list,add,el("p",chooseDefault?
+    const reminder=el("p","切换或添加电脑后，返回时请重选草稿附件。");
+    reminder.id="deviceDraftHint";reminder.hidden=$("attachments").hidden;
+    settingsModal(chooseDefault?"选择默认电脑":"我的电脑",reminder,list,add,el("p",chooseDefault?
       "选择或添加的电脑将在启动时自动连接。":"启动时自动连接默认电脑。点右侧菜单可更改默认电脑或名称。"));
     if(!$("shell").hidden)parentPage(phone.settings);
   }
