@@ -1273,8 +1273,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#new").click()
         await expect(pc.locator("#dialogBody")).to_contain_text("retired")
         await expect(pc.locator("#startTask")).to_be_disabled()
+        retry_models=pc.get_by_role("button",name="重新检测",exact=True)
+        await expect(retry_models).to_be_visible()
         await pc.get_by_role("button",name="使用引擎默认值",exact=True).click()
         await expect(pc.locator("#startTask")).to_be_enabled()
+        await expect(retry_models).not_to_be_visible()
         await pc.locator("#close").click()
         # The model still exists but its old effort no longer does. Reselect
         # that same model without switching away or dropping the model itself.
@@ -1329,26 +1332,31 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         missing=True
         async def refreshed(route):
             request=route.request.post_data_json
+            if request["op"]=="create":
+                return await route.fulfill(json={"ok":True,"data":{"state":"rejected","detail":"BAD_EFFORT"}})
             if request["op"]!="catalog" or request.get("scope_only"):
                 return await route.continue_()
             result=await route.fetch()
             body=await result.json()
+            # Installation is confirmed before the probe can list any models.
+            body["data"]["installations"]={"codex":dict(status="found",selected="npm",sources=["npm"])}
             if missing:
                 body["data"]["harnesses"]["codex"]=[]
-                body["data"]["installations"]={"codex":dict(status="not_found",selected=None,sources=[])}
-            else:
-                body["data"]["installations"]={"codex":dict(status="found",selected="npm",sources=["npm"])}
             await route.fulfill(response=result,json=body)
         await pc.route("**/rpc",refreshed)
-        await pc.get_by_text("重新检测",exact=True).click()
+        await retry_models.click()
         await expect(pc.locator(".defaultWarning")).to_contain_text("gpt-5.5")
         await expect(pc.locator("#startTask")).to_be_disabled()
         missing=False
-        await pc.get_by_text("重新检测",exact=True).click()
+        await retry_models.click()
         await expect(pc.locator(".installHint")).to_contain_text("npm")
         await expect(pc.locator("#taskModel")).to_have_value("gpt-5.5")
         await expect(pc.locator("#taskEffort")).to_have_value("xhigh")
         await expect(pc.locator("#startTask")).to_be_enabled()
+        await expect(retry_models).not_to_be_visible()
+        await pc.locator("#startTask").click()
+        await expect(pc.locator("#dialogError")).to_contain_text("不支持此推理强度")
+        await expect(retry_models).to_be_enabled()
         await expect(pc.locator("#prompt")).to_have_value("保留草稿")
         await pc.unroute("**/rpc",refreshed)
         await pc.locator("#close").click()

@@ -2626,19 +2626,23 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     // Remember explicit choices only inside this form, including a return
     // to engine defaults. setModels rechecks them against the latest catalog.
     const choices=new Map();
-    const chosen=()=>{choices.set(h.value,selection());unavailable=null;updateAction();summary();};
+    const chosen=()=>{choices.set(h.value,selection());unavailable=null;showAvailability();summary();};
     trigger.onclick=()=>{
       const key=h.value;
       pickers.models(trigger,options[key],m,e,null,chosen,()=>h.value===key&&open()&&section.open&&!form.disabled);
     };
     const installHint=el("div",null,"installHint");
-    const showInstall=()=>{
+    const showAvailability=(rejected=false)=>{
       const info=installed?.[h.value];
-      installHint.replaceChildren();installHint.hidden=!info;
+      // Discovery can succeed with an empty Codex list. An empty ACP
+      // catalog before the first connection is normal.
+      const empty=h.value==="codex"&&m.disabled;
+      const retry=empty||unavailable||rejected||info&&!info.selected;
+      installHint.replaceChildren();installHint.hidden=!info&&!retry;
       updateAction();
-      if(!info)return;
-      installHint.append(el("span",installationText(h.value,info)));
-      if(!info.selected){
+      if(info)installHint.append(el("span",installationText(h.value,info)));
+      else if(empty&&!unavailable)installHint.append(el("span","未读到 Codex 模型列表，可使用引擎默认值。"));
+      if(retry){
         installHint.append(button("重新检测","quiet",async()=>{
           $("dialogError").textContent="";
           form.disabled=true;
@@ -2668,7 +2672,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
           button("使用引擎默认值","quiet",()=>{m.value="";m.onchange();}));
       }
       top.textContent=settings?(data.machine?"应用于这台电脑上新建的任务。":"仅应用于已授权的项目。"):h.value==="antigravity"&&!rows.length?"首次连接后可从会话中选择模型。":"";
-      top.hidden=!top.textContent;trigger.parentElement?.toggleAttribute("hidden",!rows.length);showInstall();
+      top.hidden=!top.textContent;trigger.parentElement?.toggleAttribute("hidden",!rows.length);showAvailability();
     };
     h.onchange=()=>setModels(choices.get(h.value));
     m.onchange=()=>{efforts(e,options[h.value],m.value);chosen();};e.onchange=chosen;
@@ -2745,7 +2749,14 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       go.textContent=settings?"正在保存…":"正在创建任务…";
       $("dialogError").textContent="";
       try{await commit();}
-      catch(e){if(open())throw e;}
+      catch(e){
+        if(!open())return;
+        if(["BAD_MODEL","BAD_EFFORT","CODEX_MODELS_FAILED","CODEX_MODELS_TIMEOUT"].includes(e.message)){
+          section.open=true;
+          showAvailability(true);
+        }
+        throw e;
+      }
       finally{form.disabled=go.hidden;go.textContent=pending.textContent;}
     });
     go.id="startTask";
