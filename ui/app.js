@@ -3097,8 +3097,8 @@ function resumeIssue(row,page,ignoreActivity=false){
   if(live&&!live.actions.some(a=>["send","send_peer","steer"].includes(a)))return "当前终端仅支持读取。";
   return "";
 }
-async function openTask(row){
-  if($("modal").open)dismiss();
+async function openTask(row,{keepDialog=false}={}){
+  if(!keepDialog&&$("modal").open)dismiss();
   row=taskReplies.source(row);
   const live=row.state==="history"?connected(row):row;
   const next=terminal(live)?live:row;
@@ -3191,7 +3191,8 @@ function confirmDisconnect(row,valid){
     "仅移除 Bridge 的续聊入口。已有历史会保留，原终端不受影响。";
   const extra=row.pinned?"这条会话已置顶，断开后仍会置顶。":"";
   const warning=selected.length||$("text").value.trim()?"请先保存未发送的草稿和附件。":"";
-  sessionModal("断开 Bridge 连接",el("p",note+extra+warning),confirmation("确认断开","border wide",async()=>{
+  const notice=el("p",note+extra+warning);
+  sessionModal("断开 Bridge 连接",notice,confirmation("确认断开","border wide",async()=>{
     if(!valid()||disconnectTarget(current)?.session!==session)throw Error("STALE_BINDING");
     if(closing)throw Error("BUSY");
     const source=current.session,linked=attempts.get(source),generation=cycle;
@@ -3203,24 +3204,20 @@ function confirmDisconnect(row,valid){
       if(linked?.session===session)delete linked.draftSource;
       const history=result.history;
       const matched=history&&threadKey(history)===threadKey(row);
-      if(!valid()){
-        // The user left while Close was in flight. Keep the draft reachable
-        // through the matching log without taking them away from their new task.
-        if(source===session&&matched)moveDraft(session,history.session);
-        return;
-      }
-      dismiss();
+      // A different editor may have replaced the confirmation while we waited.
+      if(inDialog(notice)){dismiss();flash("已断开 Bridge 连接");}
       roster=roster.filter(r=>r.session!==session);
       lastList="";
-      if(source===session){
+      // After leaving and reopening the closed binding, the input is newer
+      // than its saved draft. Never switch away from an unrelated task.
+      if(current?.session===session){
         if(matched){
           drafts.set(history.session,$("text").value);
-          await openTask(history);
+          await openTask(history,{keepDialog:true});
         }else select(null);
-      }
+      }else if(source===session&&matched)moveDraft(session,history.session);
       sidebar?.redraw();
       sidebar?.load();
-      flash("已断开 Bridge 连接");
     }finally{
       closing=null;busy.delete(source);controls();refresh();
     }

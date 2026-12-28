@@ -965,6 +965,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         assert len(sent)==3 and queried[-1]==sent[2]["id"]
         await pc.unroute("**/rpc",observe_send)
         await pc.locator("#text").fill("继续原会话")
+        release_close=asyncio.Event()
         async def disconnect(select_binding):
             await expect(pc.locator("#roster .entry")).to_contain_text("Bridge")
             if select_binding:
@@ -977,10 +978,27 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await pc.locator("#commands").click()
             await pc.locator("#choicePanel").get_by_text("断开 Bridge 连接",exact=True).click()
             await pc.get_by_role("button",name="确认断开").click()
+            latest="继续原会话"
+            if select_binding:
+                # While Close waits, return to the same binding, update its draft
+                # and start an unrelated task form. Both edits must survive.
+                try:
+                    await pc.locator("#close").click()
+                    await links.filter(has_text="Start 1").click()
+                    await pc.locator("#roster .entry").click()
+                    latest="返回后修改的草稿"
+                    await pc.locator("#text").fill(latest)
+                    await pc.locator("#new").click()
+                    await pc.locator("#prompt").fill("新任务草稿")
+                finally:
+                    release_close.set()
             await expect(pc.locator("#roster .entry")).to_have_count(0)
             await expect(pc.locator("#count")).to_be_hidden()
             await expect(pc.locator("#recent .log.selected")).to_contain_text("Start 0")
-            await expect(pc.locator("#text")).to_have_value("继续原会话")
+            if select_binding:
+                await expect(pc.locator("#prompt")).to_have_value("新任务草稿")
+                await pc.locator("#close").click()
+            await expect(pc.locator("#text")).to_have_value(latest)
             await expect(pc.locator("#send")).to_be_enabled()
             # An old resume receipt must not send later drafts back to the closed binding.
             await pc.locator("#text").fill("断开后继续编辑")
@@ -998,6 +1016,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         async def delay_binding(route):
             req=route.request.post_data_json
             if req["op"]=="send":resumed_ops.append(req["id"])
+            if req["op"]=="close":await release_close.wait()
             if req["op"]!="create":return await route.continue_()
             await route.fetch()
             bound.set()
