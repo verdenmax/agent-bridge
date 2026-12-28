@@ -413,7 +413,7 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
 #policy:hover,#modelPicker:hover,.taskPicker:hover,#modelPicker[aria-expanded=true],#policy[aria-expanded=true],.taskPicker:is(:hover,[aria-expanded=true]){background:var(--chip-hover)}
 .taskPicker{max-width:66%}
 .mobile #modelPicker{font-size:13px;flex-shrink:1;min-width:0;max-width:none;padding:5px 8px}
-#choicePanel{--range:#1185fc;position:fixed;inset:auto;margin:0;width:min(310px,100vw - 24px);max-width:calc(var(--menu-width,100vw) - 24px);box-sizing:border-box;padding:6px;border-radius:20px;color:var(--ink);background:var(--surface);border:1px solid var(--stroke);box-shadow:0 10px 35px #10122522;overflow:auto;overscroll-behavior:contain}
+#choicePanel{scroll-padding-block:6px;--range:#1185fc;position:fixed;inset:auto;margin:0;width:min(310px,100vw - 24px);max-width:calc(var(--menu-width,100vw) - 24px);box-sizing:border-box;padding:6px;border-radius:20px;color:var(--ink);background:var(--surface);border:1px solid var(--stroke);box-shadow:0 10px 35px #10122522;overflow:auto;overscroll-behavior:contain}
 .mobile #choicePanel{max-width:calc(var(--menu-width,100vw) - var(--gutter) * 2)}
 #choicePanel[aria-label="审批方式"]{width:min(418px,100vw - 24px)}
 #choicePanel::backdrop{background:transparent;backdrop-filter:none}
@@ -435,12 +435,14 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
 #choicePanel #effortRange{position:absolute;inset:-2px 0;width:100%;height:34px;margin:0;padding:0;cursor:pointer;appearance:none;outline-offset:2px;border:none;background:transparent;border-radius:30px}
 #effortRange::-webkit-slider-thumb{appearance:none;width:34px;height:34px;border-radius:50%;background:white;box-shadow:0 2px 7px #0003}
 #effortRange::-moz-range-thumb{width:32px;height:32px;border-radius:50%;border:none;background:white;box-shadow:0 2px 7px #0003}
-@media(max-width:600px){#policy span{display:none}#choicePanel button{min-height:44px}}
+/* A wide task list can leave only a narrow composer on a desktop. */
+@container(max-width:600px){#policy span{display:none}}
+@media(max-width:600px){#choicePanel button{min-height:44px}}
 
 /* The rail can shrink without forcing the conversation wider than its viewport. */
 #splitter{position:absolute;z-index:2;top:0;bottom:0;left:var(--rail);width:10px;transform:translateX(-50%);cursor:col-resize;touch-action:none}
 #splitter:focus-visible,#splitter:hover,.dragging #splitter{background:linear-gradient(90deg,transparent 40%,var(--accent) 40% 60%,transparent 60%)}
-.dragging{user-select:none;cursor:col-resize}
+.dragging{-webkit-user-select:none;user-select:none;cursor:col-resize}
 #settings{flex:1;margin:4px 0;min-width:0}
 .settingsItem{width:100%;justify-content:flex-start;gap:12px;padding:12px}
 #settings:hover,.settingsItem:hover{background:var(--bg)}

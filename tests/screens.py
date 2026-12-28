@@ -180,6 +180,12 @@ async def check_default_save(pc):
     await expect(pc.locator("#modal")).to_be_hidden()
 
 
+async def check_model_labels(page):
+    labels=page.locator("#modelPicker :is(span,small)")
+    await expect(labels).to_have_text(["GPT-5.5","High"])
+    assert await labels.evaluate_all("nodes=>nodes.every(n=>n.clientWidth>0&&n.scrollWidth<=n.clientWidth+1)")
+
+
 async def check_composer(page):
     """Run the shared menu, question cards and composer in both browser contexts."""
     assert await page.evaluate(Path(__file__).with_name("menu_contract.js").read_text(encoding="utf-8"))
@@ -699,7 +705,14 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         }""")
         await pc.locator("#policy").click()
         await expect(pc.locator('#choicePanel [role="radio"]')).to_have_count(3)
-        await pc.locator("#choicePanel .fullAccess").click()
+        # Shrinking an open menu must keep its keyboard target in sight.
+        await pc.keyboard.press("End")
+        await pc.set_viewport_size({"width":704,"height":260})
+        choice=pc.locator("#choicePanel .fullAccess")
+        await expect(choice).to_be_focused()
+        await expect(choice).to_be_in_viewport(ratio=1)
+        await pc.set_viewport_size(size)
+        await pc.keyboard.press("Enter")
         await expect(pc.locator("#dialogBody")).to_contain_text("不再请求批准")
         await pc.locator("#close").click()
         await expect(pc.locator("#reviewer")).to_have_value("")
@@ -801,11 +814,14 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await check_composer(pc)
         await capture(pc,"history-draft")
         # A compact transition must leave real hit targets, not just visible styles.
+        await bar.press("End")
         for width,height in [(900,341),(900,240),(1250,820)]:
             await pc.set_viewport_size({"width":width,"height":height})
             await expect(pc.locator("aside")).to_be_visible(visible=height>340)
             for selector in ("#attach","#policy","#modelPicker","#send"):
                 await expect(pc.locator(selector)).to_be_in_viewport(ratio=1)
+            await check_model_labels(pc)
+        await bar.press("Enter")
         await expect(pc.locator("#text")).to_have_value("继续原会话")
         # A selected log has a separate watch from both the roster and the
         # history index. Its own read must recover before resuming a draft.
@@ -3198,10 +3214,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # with the status, attachment and permission controls all visible.
         size=pc.viewport_size
         await pc.set_viewport_size({"width":320,"height":653})
-        await expect(pc.locator("#modelPicker span")).to_have_text("GPT-5.5")
-        await expect(pc.locator("#modelPicker small")).to_have_text("High")
-        assert await pc.locator("#modelPicker :is(span,small)").evaluate_all(
-            "labels=>labels.every(n=>n.clientWidth>0&&n.scrollWidth<=n.clientWidth+1)")
+        await check_model_labels(pc)
         await pc.set_viewport_size(size)
         async def push_line(text):
             lines=text if isinstance(text,list) else [text]

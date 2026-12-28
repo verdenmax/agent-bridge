@@ -34,6 +34,12 @@ const pickers=(()=>{
     box.style.left=Math.max(x+edge,Math.min(x+width-edge-box.offsetWidth,left))+"px";
     box.style.top=Math.max(top+edge,Math.min(bottom-edge-box.offsetHeight,up?r.top-box.offsetHeight-8:r.bottom+8))+"px";
   }
+  function resize(){
+    position();
+    // Keep the focused action visible on rotation, without pulling it back
+    // into view when the user deliberately pans the zoomed page.
+    panel().querySelector(":focus")?.scrollIntoView({block:"nearest"});
+  }
   function init(){
     const box=panel();
     box.onclose=()=>{if(!box.open)close();};
@@ -53,8 +59,8 @@ const pickers=(()=>{
       const next=e.key==="Home"?0:e.key==="End"?choices.length-1:(i+(e.key==="ArrowDown"?1:-1)+choices.length)%choices.length;
       choices[next]?.focus();e.preventDefault();
     };
-    window.addEventListener("resize",position);
-    window.visualViewport?.addEventListener("resize",position);
+    window.addEventListener("resize",resize);
+    window.visualViewport?.addEventListener("resize",resize);
     window.visualViewport?.addEventListener("scroll",position);
     document.addEventListener("visibilitychange",()=>{if(document.hidden)close();});
   }
