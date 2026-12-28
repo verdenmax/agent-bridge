@@ -376,6 +376,7 @@ window.bridgeBack=()=>{
   if($("agentDialog").open){backChild();return true;}
   if($("agents").open){closeAgents();return true;}
   if(mobile&&phone.recording()){phone.cancel();return true;}
+  if(pairingRequest){withdrawPairing();return true;}
   return false;
 };
 $("agentToggle").onclick=()=>openAgents();
@@ -1981,6 +1982,9 @@ function clearWorkspaceMemory(){
   attempts.clear();unconfirmed.clear();desktopEnds.clear();desktopRefs.clear();
 }
 let pairingRequest;
+if(mobile)document.addEventListener("keydown",e=>{
+  if(pairingRequest&&!document.querySelector("dialog[open]"))navigateEscape(e,withdrawPairing);
+});
 function pairingControls(disconnecting){
   $("welcomeTitle").textContent=disconnecting?"正在断开旧连接…":"连接你的电脑";
   $("scan").disabled=$("paste").disabled=$("savedDevices").disabled=disconnecting;
@@ -2071,18 +2075,14 @@ async function connect(data){
     $("savedDevices").hidden=true;
     $("paste").querySelector("span").textContent="取消配对";
     $("welcomeText").textContent="正在向电脑请求配对，请保持电脑在线。";
-    const claim=rpc("pair_claim",{token,...(v===3?{entry:data.entry}:{})});
-    pairingRequest={token,claim};
-    let reply;
-    try{reply=await claim;}
-    catch(e){
-      if(seq!==pairGeneration)return;
-      // Only a lost response is ambiguous. A rejected claim must not touch
-      // another pending request, even if both clients saw the same QR.
-      if(networkFailure(e)||["OFFLINE","RELAY_OFFLINE","DIRECT_FAILED"].includes(e.message))
-        return withdrawPairing(true);
+    // A lost reply is ambiguous. A definitive rejection must never trigger
+    // withdrawal, even if the user cancelled while waiting for the code.
+    const claim=rpc("pair_claim",{token,...(v===3?{entry:data.entry}:{})}).catch(e=>{
+      if(networkFailure(e)||["OFFLINE","RELAY_OFFLINE","DIRECT_FAILED"].includes(e.message))return null;
       throw e;
-    }
+    });
+    pairingRequest={token,claim};
+    const reply=await claim;
     if(seq!==pairGeneration)return;
     const code=reply?.code;
     if(typeof code!=="string"||!/^\d{6}$/.test(code))return withdrawPairing(true);
@@ -2158,13 +2158,17 @@ $("scan").onclick=async()=>{
   }
 };
 async function withdrawPairing(missingCode=false){
+  // Back and Escape also arrive while withdrawing or saving an approved grant.
+  if(!pairingRequest||$("paste").disabled)return;
   const request=pairingRequest,seq=++pairGeneration;
-  if(!request)return leaveForPairing();
   $("paste").disabled=true;$("digits").hidden=true;
   $("welcomeTitle").textContent=missingCode?"未收到核对码，正在取消配对…":"正在取消配对…";
   $("welcomeText").textContent="请勿在电脑上确认。";
-  // A lost claim response doesn't mean the host never saw the request.
-  await request.claim.catch(()=>{});
+  try{await request.claim;}
+  catch(e){
+    if(seq===pairGeneration)await leaveForPairing(failure(e));
+    return;
+  }
   if(seq!==pairGeneration)return;
   let result;
   try{result=await rpc("pair_withdraw",{token:request.token});}
@@ -2176,7 +2180,7 @@ async function withdrawPairing(missingCode=false){
     "未收到电脑的取消确认。请关闭电脑配对窗口并检查「已配对设备」。");
 }
 $("paste").onclick=()=>{
-  if($("scan").hidden){withdrawPairing();return;}
+  if(pairingRequest){withdrawPairing();return;}
   $("welcomeError").textContent="";
   const area=el("textarea");area.placeholder="粘贴电脑端复制的配对信息";area.setAttribute("aria-label","配对信息");area.spellcheck=false;area.autocomplete="off";
   area.id="pairInput";area.setAttribute("aria-describedby","dialogError");

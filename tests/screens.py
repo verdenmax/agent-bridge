@@ -1534,6 +1534,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                     ("CAMERA_DENIED","CAMERA_PERMISSION","CAMERA_PREVIEW","CANCELLED")]
         scan_exits.append({"ok":True,"data":{"manual":True}})
         resetting,release_reset=asyncio.Event(),asyncio.Event()
+        rejected,release_rejection=asyncio.Event(),asyncio.Event()
         hold_approval,release_approval=asyncio.Event(),asyncio.Event()
         first_watch=asyncio.Event()
         next_watch,resume_watch=asyncio.Event(),asyncio.Event()
@@ -1624,6 +1625,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 if claims==2:
                     assert result["ok"]
                     return {"ok":False,"error":"OFFLINE"}
+                if claims==3:
+                    assert result.get("error")=="EXPIRED"
+                    rejected.set()
+                    await release_rejection.wait()
             if op=="pair_poll" and result.get("ok") and result["data"]["approved"]:
                 approved+=1
                 if approved==1: return {"ok":False,"error":"OFFLINE"}
@@ -1686,7 +1691,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#digits").wait_for()
         await expect(field).to_have_count(0)
         await pc.locator(".digits").wait_for()
-        await app.get_by_text("取消配对",exact=True).click()
+        assert await app.evaluate("bridgeBack() && bridgeBack()")
         try:
             await asyncio.wait_for(resetting.wait(),5)
             await expect(app.locator("#scan")).to_be_disabled()
@@ -1703,6 +1708,29 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         barcode=zxingcpp.read_barcode(Image.open(io.BytesIO(await pc.locator("canvas").screenshot())))
         await app.locator("#scan").click()
         await expect(app.locator("#welcomeError")).to_contain_text("电脑已取消本次配对")
+        await expect(pc.locator("#dialogBody")).to_contain_text("手机已取消")
+        assert "target" not in store
+        await pc.get_by_text("重新生成",exact=True).click()
+        await pc.locator("canvas").wait_for()
+        # The phone still sees the old QR. Cancelling before the rejection
+        # arrives must not withdraw another request or hide the real error.
+        await app.locator("#scan").click()
+        try:
+            await asyncio.wait_for(rejected.wait(),5)
+            await app.get_by_text("取消配对",exact=True).click()
+            await expect(app.locator("#paste")).to_be_disabled()
+        finally:
+            release_rejection.set()
+        await expect(app.locator("#welcomeError")).to_contain_text("二维码已失效")
+        await expect(app.locator("#scan")).to_be_enabled()
+        cancelled=["pair_claim","pair_withdraw","disconnect"]
+        assert pairing_steps==cancelled*2+["pair_claim","disconnect"],pairing_steps
+        pairing_steps.clear()
+
+        barcode=zxingcpp.read_barcode(Image.open(io.BytesIO(await pc.locator("canvas").screenshot())))
+        await app.locator("#scan").click()
+        await app.locator("#digits").wait_for()
+        await app.keyboard.press("Escape")
         await expect(pc.locator("#dialogBody")).to_contain_text("手机已取消")
         assert "target" not in store
         await pc.get_by_text("重新生成",exact=True).click()
@@ -1755,7 +1783,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator("#choicePanel #tour")).to_be_visible()
         await app.locator("#tour .primary").click()
         await device_ui.tour(capture,store)
-        assert (claims,approved)==(3,2)
+        assert (claims,approved)==(5,2)
         assert '"token"' not in json.dumps(store["target"])
         # Reopen an older single-route installation before adding a second real host.
         store["target"]=store["target"]["entries"][0]["target"]
@@ -1776,8 +1804,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await other.close()
 
         await main(second_host)
-        cancelled=["pair_claim","pair_withdraw","disconnect"]
-        assert pairing_steps[:9]==cancelled*2+["pair_claim","disconnect","pair_claim"],pairing_steps
+        assert pairing_steps[:6]==cancelled+["pair_claim","disconnect","pair_claim"],pairing_steps
         await device_ui.offline_switch(store)
         await app.get_by_text("used a",exact=True).wait_for()
         await device_ui.interrupted_grant()
