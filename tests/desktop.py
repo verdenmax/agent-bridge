@@ -34,7 +34,8 @@ if sys.stdin.readline():
         receipt=await b.call(*op)
         assert (receipt["state"],receipt["detail"])==("rejected",reason),receipt
         assert await b.call(*op)==receipt and not (root/"unexpected-turn").exists()
-    assert not (await b.call("history",key))["events"]
+    history=await b.call("history",key)
+    assert not history["events"] and history["model_revision"]
     models=await b.call("models",key)
     assert models["options"]==[dict(id="sonnet",efforts=["low"]),dict(id="future",efforts=[])]
     assert "private" not in str(models)
@@ -515,6 +516,7 @@ async def acp_options(b,remote,root):
     models=await remote("models",key)
     assert models["models"]==["a","b"] and models["current"]=="a"
     assert all(not m["efforts"] for m in models["options"])
+    initial=(await remote("history",key))["model_revision"]
     mode=("control",key,"mode","--argument","plan","--id","plan")
     await remote(*mode,error="DENIED")
     assert (await b.call(*mode))["state"]=="accepted"
@@ -522,6 +524,7 @@ async def acp_options(b,remote,root):
     assert result["state"]=="submitted",result
     result=await b.until(key,lambda s:not s["active_turn"])
     assert result["events"][-1]["text"]=="try b high plan"
+    assert result["model_revision"]!=initial
     plan,=[e for e in result["events"] if e["kind"]=="tool"]
     assert plan["name"]=="执行计划" and plan["status"]=="done" and "Read" in plan["output"]
     assert result["engine_settings"]==dict(model="b",effort="high",permission_mode="plan")

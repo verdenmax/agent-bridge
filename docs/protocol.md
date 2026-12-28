@@ -165,6 +165,8 @@ resolve 只接受当前设备有权处理的原始请求。存在 pending[].deci
 
 Codex 的 send 可选 `permission`，与仅切换审批人的 `reviewer` 互斥。user 与 auto_review 请求工作区写入、按需审批及相应审批人。Windows 沙箱未配置或需要更新时，改用 readOnly，保留按需审批。full_access 请求完全访问、不发起审批。仅在 actions 含 permission 时提供预设。远程还需整机、写入、决策和单独的 sandbox 授权。catalog、scope_only 和 devices 的 sandbox 是设备授权，engine_settings.sandbox 是引擎观察值。两者不相互推导。Codex 返回 CODEX_PERMISSION_UNCONFIRMED 表示无法核实沙箱可用性或引擎未确认请求的权限，消息尚未发送。
 
+受管 Claude 和 ACP 的 history 与 watch 快照可带 `model_revision`。这是当前模型选项的变化标记。标记发生改变时重新读取 `models`，丢弃此前尚在途的旧目录。缺少该字段的主机仍可按原有方式读取。模型标记不代表授权。
+
 list 中的 state 和 actions 分别表达运行状态与可用操作。协议协商以当前连接为准。缺少可选能力时移除相关操作。共享 Codex 的服务方法缺失可能在第一次调用后才可确认。客户端仍必须依据 actions 和授权决定可用操作。
 
 `list` 和 `library` 的执行中摘要可带 `turn_started_at`，表示本轮开始的 Unix 毫秒时间。受管会话记录本轮派发时间，原生会话可提供 Codex 日志的开始事件时间或 Claude Code 的 `promptedAt`。未知或结束时省略。工具和流式输出可以推进 `updated`，不改变本轮开始时间。此字段只用于展示，不能代替 `active_turn`。

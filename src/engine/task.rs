@@ -212,7 +212,8 @@ struct TurnOptions {
     preset: Option<codex::Preset>,
 }
 struct State {
-    claude_models: Option<Vec<Value>>,
+    claude_models: Option<Arc<[Value]>>,
+    model_revision: Option<String>,
     turn_commands: Option<mpsc::Sender<TurnRequest>>,
     name: Option<String>,
     settings: Value,
@@ -277,6 +278,7 @@ impl Task {
             state: Arc::new(Mutex::new(State {
                 settings,
                 claude_models: None,
+                model_revision: None,
                 turn_commands: None,
                 name: None,
                 native: None,
@@ -341,6 +343,9 @@ impl Task {
             ("idle", vec!["history", "send", "models", "send_with_model"])
         };
         let mut readonly_reason = None;
+        if s.claude_models.as_deref().is_some_and(<[_]>::is_empty) {
+            actions.retain(|a| !matches!(*a, "models" | "send_with_model"));
+        }
         // A branch reads published history, independently of the parent's writer.
         if s.native.is_some() {
             actions.push("fork");
@@ -448,9 +453,11 @@ impl Task {
             )
             .await
             .context("CLAUDE_INIT_TIMEOUT")??;
-            self.state.lock().await.claude_models = choices.clone();
+            let mut s = self.state.lock().await;
+            s.model_revision = choices.as_deref().map(compat::model_revision);
+            s.claude_models = choices.map(Arc::from);
             let model = options.settings["model"].as_str().unwrap_or_default();
-            if let Some(list) = choices.as_deref().filter(|_| !model.is_empty()) {
+            if let Some(list) = s.claude_models.as_deref().filter(|_| !model.is_empty()) {
                 validate_model(
                     list,
                     model,
@@ -597,7 +604,7 @@ impl Task {
         if matches!(op, Op::Models { .. }) {
             let choices = self.state.lock().await.claude_models.clone();
             let list = match choices {
-                Some(list) => list,
+                Some(list) => list.to_vec(),
                 None => models(&self.cfg, self.engine, &[]).await?,
             };
             let s = self.state.lock().await;
@@ -626,6 +633,9 @@ impl Task {
                 v["engine_settings"] = self.live.observed().unwrap_or_else(|| s.observed.clone());
                 v["settings"] = s.settings.clone();
                 v["current_model"] = s.settings["model"].clone();
+                if let Some(revision) = &s.model_revision {
+                    v["model_revision"] = json!(revision);
+                }
                 v["stop_reason"] = json!(s.stopped);
                 v["usage"] = s.usage.clone();
                 Ok(v)
@@ -807,6 +817,7 @@ impl Task {
                                 "WRITER_BUSY" => {
                                     "Codex App 或其他客户端正在占用此对话。请在原客户端关闭对话后重试，或新建分支。"
                                 }
+                                "UNSUPPORTED" => "当前引擎未提供这项操作，请检查可用功能。",
                                 "NATIVE_REJECTED" => {
                                     "引擎未能完成这一轮，请在原客户端查看错误详情。"
                                 }

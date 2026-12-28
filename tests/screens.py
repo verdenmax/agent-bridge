@@ -973,6 +973,19 @@ async def check_composer(page):
         if(writes.length!==2||first.model!==observed.model||first.permission!==observed.reviewer||
           first.effort!=="high"||next.text!=="two"||["model","effort","reviewer","permission"].some(k=>k in next))
           throw Error("repeated a previous choice");
+        // A capability update can arrive before the cold catalog request finishes.
+        current={...idle,engine:"claude",actions:["history","models","send","send_with_model"]};
+        let reads=0;
+        snapshot={events:[]};
+        rpc=op=>{
+          if(op==="watch")return Promise.resolve({snapshot:{events:[],model_revision:"next"}});
+          if(op!=="models")throw Error(op);
+          return ++reads===1?new Promise(resolve=>{release=resolve;}):Promise.resolve({models:["future"]});
+        };
+        const cold=models(id,version);
+        watching=true;watch(id,()=>watching);await Promise.resolve();watching=false;
+        release({models:["stale"]});await cold;await Promise.resolve();
+        if(reads!==2||modelOptions[0]?.id!=="future")throw Error("stale negotiated models");
       }finally{
         watching=false;attempts.delete(id);
         [current,snapshot,liveSettings,catalog,rpc,refresh,modelOptions,selected,online,streamReady,watchError,$("text").value]=saved;

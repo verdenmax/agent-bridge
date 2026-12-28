@@ -5,6 +5,7 @@ use super::*;
 #[derive(Default, Clone)]
 pub(super) struct Options {
     pub models: Vec<Value>,
+    pub revision: String,
     pub current: Option<String>,
     pub effort: Option<String>,
     pub mode: Option<String>,
@@ -87,6 +88,7 @@ impl Options {
             .take(4)
             .collect();
         Self {
+            revision: compat::model_revision(&models),
             models,
             current,
             effort,

@@ -112,6 +112,12 @@ impl Methods {
     }
 }
 
+// Hash on negotiation, not on each history poll. The watch response needs
+// only this change signal, never a copy of the full model catalog.
+pub(super) fn model_revision(rows: &[Value]) -> String {
+    digest(serde_json::to_vec(rows).expect("JSON model options"))
+}
+
 /// Match only the one pending SDK request. Never retain account, MCP or other
 /// private initialization fields. An absent catalog leaves the cold aliases.
 pub(super) fn claude(reply: &Value, id: &str) -> Result<Option<Vec<Value>>> {
@@ -139,6 +145,12 @@ pub(super) fn claude(reply: &Value, id: &str) -> Result<Option<Vec<Value>>> {
         }) else {
             continue;
         };
+        if options.len() >= 256 {
+            break;
+        }
+        if options.iter().any(|m: &Value| m["id"] == id) {
+            continue;
+        }
         let efforts: Vec<_> = row["supportedEffortLevels"]
             .as_array()
             .into_iter()
@@ -148,6 +160,7 @@ pub(super) fn claude(reply: &Value, id: &str) -> Result<Option<Vec<Value>>> {
                 row["supportsEffort"] != false
                     && matches!(*e, "low" | "medium" | "high" | "xhigh" | "max")
             })
+            .take(5)
             .collect();
         options.push(json!({"id":id,"efforts":efforts}));
     }

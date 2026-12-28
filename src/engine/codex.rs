@@ -128,7 +128,11 @@ impl Client {
         while let Some(frame) = self.ws.next().await {
             let Message::Text(s) = frame? else { continue };
             let mut v: Value = serde_json::from_str(&s)?;
-            if v.get("method").is_some() || v["id"] != self.seq {
+            if v.get("method").is_some() {
+                continue;
+            }
+            if v["id"] != self.seq {
+                ensure!(method != "initialize", "INVALID_RESPONSE");
                 continue;
             }
             if let Some(e) = v.get("error") {
@@ -315,12 +319,17 @@ impl Client {
         bail!("CODEX_PREFLIGHT_FAILED")
     }
     async fn loaded(&mut self) -> Result<Vec<String>> {
-        Ok(self
-            .pages("thread/loaded/list", json!({}))
+        // Unknown row shapes cannot prove a session has no live owner.
+        self.pages("thread/loaded/list", json!({}))
             .await?
             .into_iter()
-            .filter_map(|v| v.as_str().map(String::from))
-            .collect())
+            .map(|v| {
+                v.as_str()
+                    .filter(|id| !id.trim().is_empty())
+                    .map(str::to_owned)
+                    .context("CODEX_PREFLIGHT_FAILED")
+            })
+            .collect()
     }
     async fn models(&mut self, provider: &Value) -> Result<Vec<Value>> {
         Ok(model_options(

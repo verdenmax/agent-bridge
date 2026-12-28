@@ -214,6 +214,7 @@ impl View {
         out["stop_reason"] = json!(self.stop);
         out["offline"] = json!(self.dead);
         out["current_model"] = json!(self.options.current);
+        out["model_revision"] = json!(self.options.revision);
         out["engine_settings"] = self.options.settings();
         if !self.options.modes.is_empty() {
             out["modes"] = json!(self.options.modes);

@@ -1708,14 +1708,20 @@ let loadingModelsFor;
 async function models(session,id){
   if(!has("models")||loadingModelsFor===id)return;
   loadingModelsFor=id;
+  const requested=snapshot?.model_revision;
   try{
     const list=await rpc("models",{session});
-    if(id!==version||!has("models"))return;
+    if(id!==version||!has("models")||requested!==snapshot?.model_revision)return;
     catalogModel=list.current||"";
     installModels(list.models.map(id=>list.options?.find(m=>m.id===id)||{id,efforts:[]}));
     controls();
   }catch{/* The engine may not expose a catalog while busy. */}
-  finally{if(loadingModelsFor===id)loadingModelsFor=undefined;}
+  finally{
+    if(loadingModelsFor===id){
+      loadingModelsFor=undefined;
+      if(id===version&&requested!==snapshot?.model_revision)models(session,id);
+    }
+  }
 }
 async function watch(session,active,initialText=""){
   let since,backoff=900,permission=decisionRevision;
@@ -1760,8 +1766,9 @@ async function watch(session,active,initialText=""){
         if(current.managed&&current.engine==="codex"&&priorSettings===liveSettings&&observed?.model&&
           !sameReading(observed,liveSettings||snapshot?.engine_settings))
           liveSettings={...observed};
-        const changedOptions=current.engine==="antigravity"&&observed?.model&&
-          (observed.model!==snapshot?.engine_settings?.model||observed.effort!==snapshot?.engine_settings?.effort);
+        const changedOptions=data.snapshot.model_revision!==snapshot?.model_revision||
+          current.engine==="antigravity"&&observed?.model&&
+            (observed.model!==snapshot?.engine_settings?.model||observed.effort!==snapshot?.engine_settings?.effort);
         snapshot=data.snapshot;since=data.cursor;awaitingResume=false;
         if(changedOptions)models(session,version);
         if(mobile&&catalog?.decide===false)delete snapshot.pending;
@@ -4355,16 +4362,17 @@ async function readHistory(){
 }
 function historyOptions(row,page){
   const caps=["transcript"];
-  if(!resumeIssue(row,page,true)&&(["codex","claude"].includes(row.engine)||row.engine==="antigravity"&&page.can_upload)&&
-    (row.engine==="codex"||!connected(row)||connected(row).actions.includes("upload")))caps.push("upload");
-  if(!resumeIssue(row,page,true)&&row.engine==="codex"){
-    if(!mobile||catalog?.decide)caps.push("reviewer");
-    if(!mobile||catalog?.sandbox)caps.push("permission");
+  const matching=connected(row), available=!resumeIssue(row,page,true);
+  const permits=action=>!matching||matching.actions.includes(action);
+  if(available&&permits("upload")&&(["codex","claude"].includes(row.engine)||row.engine==="antigravity"&&page.can_upload))
+    caps.push("upload");
+  if(available&&row.engine==="codex"){
+    if(permits("reviewer")&&(!mobile||catalog?.decide))caps.push("reviewer");
+    if(permits("permission")&&(!mobile||catalog?.sandbox))caps.push("permission");
   }
   current.actions=caps;
   const opts=page.model_options??catalog?.harnesses?.[row.engine]??[];
-  const matching=connected(row);
-  if(!resumeIssue(row,page,true)&&(!matching||matching.actions.includes("send_with_model"))){
+  if(available&&permits("send_with_model")){
     if(opts.length)current.actions.push("send_with_model");
     installModels(opts);
   }

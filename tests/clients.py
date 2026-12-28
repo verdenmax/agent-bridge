@@ -498,7 +498,7 @@ async def codex_receipts(b, _link):
                 await ws.send_json({"id":req["id"],"error":{"code":-32601,"message":"Method not found"}})
                 continue
             elif method == "thread/loaded/list":
-                result = {"data":[thread["id"]]}
+                result = {"data":[{} if stop=="unknown-row" else thread["id"]]}
             elif method == "model/list":
                 result = {"data":[{"id":"other","hidden":stop=="hidden-models"}]}
             elif method in ("thread/read","thread/resume"):
@@ -569,6 +569,10 @@ async def codex_receipts(b, _link):
         r=await b.call("send",row["session"],"sample","--id","broken-init")
         assert r["state"]=="rejected" and not writes,r
         version="99.42.0"
+        stop="unknown-row"
+        r=await b.call("send",row["session"],"sample","--id","unknown-owner")
+        assert r["state"]=="rejected" and not writes,r
+        stop="never"
         for i in range(2):
             r=await b.call("control",row["session"],"compact","--id",f"compact-{i}")
             assert (r["state"],r["detail"])==("rejected","UNSUPPORTED"),r
