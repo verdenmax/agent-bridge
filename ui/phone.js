@@ -243,6 +243,12 @@ const phone=(()=>{
       NO_SPEECH:"没有听清。请检查系统麦克风总开关后再试。"
     });
     $("disconnect").onclick=()=>settings();
+    // Inside one drawer visit, return to the same settings row on short screens.
+    $("dialogBody").addEventListener("click",event=>{
+      if(!drawerVisit||!$("computerPicker"))return;
+      const item=event.target.closest("button");
+      if(item)drawerVisit.settings={top:$("dialogBody").scrollTop,key:item.id||item.dataset.setting};
+    },true);
     // Inline and deferred answers share these controls. A new question
     // alone must not interrupt dictation. Wait for the user to edit it.
     $("shell").addEventListener("focusin",e=>{
@@ -619,10 +625,16 @@ const phone=(()=>{
   }
   function setting(text,symbol,action,subtitle){
     const b=button("","settingsItem",action),label=el("span");
+    b.dataset.setting=symbol;
     label.append(el("b",text));
     if(subtitle)label.append(subtitle);
     b.append(icon(symbol),label,icon("chevron"));
     return b;
+  }
+  function settingStatus(symbol,text){
+    const row=el("div",null,"settingsAccess");
+    row.append(icon(symbol),el("p",text));
+    return row;
   }
   function group(title,...children){
     const section=el("section",null,"settingsGroup"),rows=el("div",null,"settingsRows");
@@ -636,27 +648,31 @@ const phone=(()=>{
     const open=launchButton("打开应用设置","border wide",{action:"systemSettings"});
     settingsModal("系统权限",group("此设备",rows),help,open);
     parentPage(settings);
+    const items=[["相机","扫码配对","camera"],["麦克风","语音输入","microphone"]];
+    if(ios)items.push(["语音识别","将语音转为草稿","recognition"]);
+    const fields=items.map(([name,use,key])=>{
+      const row=el("div",null,"systemPermission"),label=el("span"),value=el("span","正在读取…");
+      label.append(el("b",name),el("small",use));
+      row.append(label,value);rows.append(row);
+      return {key,value};
+    });
+    const tip=help.textContent;
     let revision=0;
     async function read(){
       const attempt=++revision;
       try{
         const status=await native({action:"permissionStatus"});
         if(!inDialog(rows)||attempt!==revision)return;
-        const items=[["相机","扫码配对",status.camera],["麦克风","语音输入",status.microphone]];
-        if(ios)items.push(["语音识别","将语音转为草稿",status.recognition]);
-        rows.replaceChildren();
-        for(const [name,use,allowed] of items){
-          const row=el("div",null,"systemPermission"),label=el("span");
-          label.append(el("b",name),el("small",use));
-          row.append(label,el("span",allowed?"已允许":"未允许"));
-          rows.append(row);
-        }
+        for(const {key,value} of fields)value.textContent=typeof status[key]!=="boolean"?"未确认":status[key]?"已允许":"未允许";
+        help.textContent=tip;
       }catch(e){
-        if(inDialog(rows)&&attempt===revision)rows.textContent="暂时无法读取权限，请在系统设置中查看。";
+        if(!inDialog(rows)||attempt!==revision)return;
+        for(const {value} of fields)value.textContent="未确认";
+        help.textContent="暂时无法读取权限，请在系统设置中查看。";
       }
     }
     rows.addEventListener("resume",read);
-    rows.textContent="正在读取权限…";read();
+    read();
   }
   function showGrant(scope,data){
     const range=data.machine?"整台电脑":data.workspace?data.project||"工作区":"仅当前任务";
@@ -672,8 +688,8 @@ const phone=(()=>{
     // Preserve the selected subpage, including any route test or update in progress.
     const scope=$("dialogBody").querySelector(".connectionGrant");
     if(scope&&online)showGrant(scope,data);
-    else if($("dialogBody").querySelector(".connectionOptions")&&
-            (!!previous.decide!==!!data.decide||!!previous.write!==!!data.write))settings(data);
+    else if(!!previous.decide!==!!data.decide||!!previous.write!==!!data.write)
+      $("dialogBody").querySelector(".connectionOptions")?.dispatchEvent(new CustomEvent("grantchange",{detail:data}));
   }
   let routeWrite;
   async function settings(grant,connection=false){
@@ -688,6 +704,8 @@ const phone=(()=>{
     // Forgetting a computer is local, even when the network is unavailable.
     const old=target,id=cycle,scope=el("p","正在读取权限…","connectionGrant"),options=el("div",null,"connectionOptions");
     const route=el(connection?"p":"small","正在检查连接…","connectionPath");
+    const access=settingStatus("layers","正在核对电脑权限…");
+    access.tabIndex=-1;
     const active=()=>id===cycle&&target===old&&inDialog(route);
     const automatic=old.v===2&&old.fallback==="forward";
     const policy=old.v===3?"自建中继 · P2P 优先":automatic?"P2P 优先 · 自动回切":old.v===2?"仅 P2P 直连":old.relay?"允许中继":"使用配对时的入口";
@@ -706,7 +724,7 @@ const phone=(()=>{
         if(!switching)offerRoute(offered);
       }
       routeCurrent=!!data;
-      const label=({lan:"局域网直连",ipv6:"IPv6 直连",p2p:"公网 P2P 直连",forward:automatic?"自有服务器转发 · 后台尝试直连":"自有服务器转发",relay:"中继"})[data?.connection_path];
+      const label=({lan:"局域网直连",ipv6:"IPv6 直连",p2p:"公网 P2P 直连",forward:connection&&automatic?"自有服务器转发 · 后台尝试直连":"自有服务器转发",relay:"中继"})[data?.connection_path];
       const reason=({coordinator:"未收到协调服务回复",candidate:"未收到电脑的公网候选地址",peer:"未收到电脑的直连确认",route:"候选地址不可用",handshake:"直连握手未完成",validation:"直连授权检查未通过",network:"当前网络无法建立直连"})[data?.direct_probe];
       probe.hidden=!automatic||data?.connection_path!=="forward"||!reason;
       probe.textContent=probe.hidden?"":"上次直连尝试 · "+reason;
@@ -720,7 +738,8 @@ const phone=(()=>{
       settingsModal("连接详情",group(el("span",computers.title(),"computerName"),details),routeChoice);
       parentPage(settings);
     }else{
-      const versionLabel=el("small");
+      const versionLabel=el("small","正在读取版本…");
+      options.append(access);
       const guide=setting("使用教程","info",tour.replay);
       guide.id="replayTour";
       settingsModal("设置",
@@ -732,16 +751,16 @@ const phone=(()=>{
       drawerParent("#disconnect");
       // Local version only. Opening settings does not fetch releases.
       native({action:"appInfo"}).then(app=>{
-        if(!active()||!app?.version)return;
+        if(!active())return;
         function showVersion(){
           if(!active())return;
           const pending=updateDownload;
-          versionLabel.textContent=pending?(pending.pause?"正在暂停 ":"正在下载 ")+pending.tag:app.version;
+          versionLabel.textContent=pending?(pending.pause?"正在暂停 ":"正在下载 ")+pending.tag:app?.version||"版本未知";
         }
         showVersion();
         updateDownload?.pause?.catch(showVersion);
         updateDownload?.done.then(showVersion,showVersion);
-      }).catch(()=>{});
+      }).catch(()=>{versionLabel.textContent="版本未知";});
     }
     if(routeError)$("dialogError").textContent=routeError;
     // Refresh the displayed route from the actual shared stream, even if settings stay open.
@@ -753,7 +772,10 @@ const phone=(()=>{
     });
     function updatePath(latest){
       if(!active())return;
-      if(!data&&latest&&online&&!switching)return settings(latest,connection);
+      if(!data&&latest&&online&&!switching){
+        data=latest;
+        showOptions(data);
+      }
       showPath(latest);
     }
     async function inspectRoute(){
@@ -812,39 +834,75 @@ const phone=(()=>{
     if(connection&&old.v===2)offerRoute(old);
     // Stopping the local service must not wait for an unreachable computer.
     const allowAlerts=!connection&&window.BridgeNative&&!ios?noticeSettings(options,old,active):null;
-    try{data=grant||await (!catalog&&catalogRequest?.generation===cycle?catalogRequest.promise:readScope());}
+    if(!connection&&drawerVisit?.settings){
+      const restore=drawerVisit.settings,body=$("dialogBody");
+      delete drawerVisit.settings;
+      body.scrollTop=restore.top;
+      const item=restore.key==="layers"?access:Array.from(body.querySelectorAll("button")).find(b=>(b.id||b.dataset.setting)===restore.key);
+      item?.focus({preventScroll:true});
+      item?.scrollIntoView({block:"nearest"});
+    }
+    // Replace only the affected row. Keep the scroll, local status and other controls intact.
+    function showOptions(value){
+      if(connection)return;
+      if(value?.workspace&&value.write){
+        if(access.isConnected){
+          const defaults=setting("新任务默认设置","layers",()=>taskDialog(true));
+          const focused=document.activeElement===access;
+          access.replaceWith(defaults);
+          if(focused)defaults.focus({preventScroll:true});
+        }
+      }else{
+        access.lastChild.textContent=value?"当前授权不包含新任务设置。":"暂时无法核对电脑权限。";
+        if(!access.isConnected){
+          const focused=document.activeElement===options.firstElementChild;
+          options.firstElementChild.replaceWith(access);
+          if(focused)access.focus({preventScroll:true});
+        }
+      }
+      allowAlerts?.(!!(value?.write&&value.decide));
+    }
+    options.addEventListener("grantchange",event=>{
+      data=event.detail;showOptions(data);showPath(data);
+    });
+    let result;
+    try{result=grant||await (!catalog&&catalogRequest?.generation===cycle?catalogRequest.promise:readScope());}
     catch(e){readError=failure(e);}
     if(!active())return;
-    if(!connection&&data?.workspace&&data.write)options.prepend(setting("新任务默认设置","layers",()=>taskDialog(true)));
-    if(data?.write&&data.decide)allowAlerts?.();
-    showPath(data);
+    if(!data){
+      data=result;
+      showOptions(data);
+      showPath(data);
+    }
     scheduleRoute();
   }
   let noticeWrite;
   function noticeSettings(options,old,active){
-    const state=el("p","正在检查后台提醒…"),panel=el("div");
-    const help=el("p","已有 Codex 终端还需开启「接收审批与提问」。");
+    const state=settingStatus("bell","正在检查后台提醒…"),panel=el("div");
+    const off=settingStatus("bell","后台审批提醒已关闭。"),help=el("div",null,"noticeHelp");
+    const note="切换电脑后需重新开启。",hint=el("p",note);
+    help.append(hint,el("p","已有 Codex 终端还需开启「接收审批与提问」。"));
     let enabled,revision=0,changing=false,allowed=false;
     const unconfirmed="暂时无法确认本机提醒状态，请重新打开设置核对。";
     function show(value){
       if(typeof value!=="boolean")throw Error("暂时无法读取后台提醒状态。");
       enabled=value;
+      hint.textContent=note;
       if($("dialogError").textContent===unconfirmed)$("dialogError").textContent="";
-      if(!enabled&&!allowed){panel.remove();return;}
-      if(!panel.isConnected)options.append(panel);
-      toggle.hidden=help.hidden=false;
+      if(!enabled&&!allowed){panel.replaceWith(off);return;}
+      if(!panel.isConnected)off.replaceWith(panel);
+      toggle.hidden=false;
       toggle.replaceChildren(icon("bell"),el("span","后台审批提醒"),el("i",null,"noticeSwitch"));
       toggle.setAttribute("role","switch");
       toggle.setAttribute("aria-checked",String(enabled));
-      state.hidden=!enabled;
-      state.textContent=enabled?"仅提醒当前电脑，切换电脑后需重新开启。":"";
+      state.hidden=true;
     }
     // The persistent notification can stop alerts outside this page. Only
     // refresh the mounted panel, never race the system permission prompt.
     async function read(){
       if(!active()||changing)return;
       const id=++revision;
-      toggle.disabled=true;
+      toggle.setAttribute("aria-disabled","true");
       try{
         // Reopening settings can overlap an Android permission result. Wait only
         // for this connection, then ask the OS for its current service state.
@@ -856,11 +914,11 @@ const phone=(()=>{
         if(!active()||id!==revision)return;
         enabled=undefined;
         toggle.hidden=e.message==="APP_UNSUPPORTED";
-        state.hidden=false;toggle.removeAttribute("role");toggle.removeAttribute("aria-checked");
+        state.hidden=!toggle.hidden;toggle.removeAttribute("role");toggle.removeAttribute("aria-checked");
         toggle.replaceChildren(icon("bell"),"重试读取后台提醒");
-        help.hidden=true;
-        state.textContent=toggle.hidden?"当前手机应用不支持后台提醒，请先更新应用。":"暂时无法读取后台提醒状态。";
-      }finally{if(id===revision)toggle.disabled=false;}
+        if(toggle.hidden)state.lastChild.textContent="请更新应用以使用后台提醒。";
+        else hint.textContent="暂时无法读取后台提醒状态。";
+      }finally{if(id===revision)toggle.removeAttribute("aria-disabled");}
     }
     async function change(){
       if(enabled===undefined)return read();
@@ -873,7 +931,7 @@ const phone=(()=>{
             throw e;
           }
         }
-        if(!active())return;
+        if(!active()||!enabled&&!allowed)return;
         const promise=native({action:"notifications",enabled:!enabled,peer:old.to.id});
         noticeWrite={target:old,promise};
         try{
@@ -887,14 +945,18 @@ const phone=(()=>{
     }
     const toggle=button("重试读取后台提醒","settingsItem",change,{keepFocus:true});
     toggle.prepend(icon("bell"));
-    toggle.hidden=help.hidden=true;
-    state.setAttribute("role","status");
+    toggle.hidden=true;
+    hint.setAttribute("role","status");
     panel.className="noticeSettings";
     panel.addEventListener("resume",read);
-    panel.append(toggle,state,help);
-    options.append(panel);
+    panel.append(toggle,state);
+    options.append(panel,help);
     read();
-    return ()=>{allowed=true;if(enabled===false)show(false);};
+    return value=>{
+      if(allowed===value)return;
+      allowed=value;
+      if(enabled===false)show(false);
+    };
   }
   return {init,settings,syncSettings,syncConnection,cameraProblem,controls:sync,tool,describe,syncApprovalSheet,syncToolSheet,updates,cancel,coverComposer,afterDictation,recording:()=>!!dictation,nextTag};
 })();

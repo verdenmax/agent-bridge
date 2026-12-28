@@ -74,6 +74,7 @@ const computers=(()=>{
         leave();
         // Stop presenting the old host before cancelling its pending dials and watches.
         landing();$("welcome").hidden=true;
+        $("deviceStatus").textContent=next.entries.length?"正在切换电脑…":"正在断开连接…";
         await native({action:"disconnect"}).catch(()=>{});
       }
       book=next;
@@ -237,12 +238,14 @@ const computers=(()=>{
     else if(changed)open();
     else if(inDialog(origin))manage();
   }
-  function edit(entry,draft=name(entry)){
+  function edit(entry,draft=name(entry),visit){
     if(saving||!find(idOf(entry)))return manage();
+    const body=$("dialogBody"),id=idOf(entry);
+    visit??={id,top:body.scrollTop,height:body.clientHeight};
     const field=el("input",null,"rename");
     field.type="text";field.maxLength=32;field.value=draft;
     field.setAttribute("aria-label","电脑名称");field.autocomplete="off";
-    const id=idOf(entry);
+    const done=()=>manage(visit);
     async function apply(preferred){
       const value=field.value.trim();
       if(!value)throw Error("请填写电脑名称");
@@ -250,7 +253,7 @@ const computers=(()=>{
       field.readOnly=true;
       try{await persist(entries,book.active,preferred);}
       finally{field.readOnly=false;}
-      if(inDialog(field))manage();
+      if(inDialog(field))done();
     }
     const save=button("保存","primary wide",()=>apply(book.preferred));
     const prefer=button("设为默认电脑","border wide",()=>apply(id));
@@ -264,8 +267,8 @@ const computers=(()=>{
     field.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing)save.click();};
     const options=id===book.preferred?[]:[prefer];
     options.push(button("忘记这台电脑","quiet danger wide",()=>{
-      if(saving)return manage();
-      const cancel=()=>edit(entry,field.value);
+      if(saving)return done();
+      const cancel=()=>edit(entry,field.value,visit);
       const back=button("取消","quiet wide cancel",cancel);
       const confirm=button("确认忘记","border danger wide",async()=>{
         back.disabled=true;
@@ -279,21 +282,27 @@ const computers=(()=>{
     }));
     const detail=label(entry);
     editorModal(()=>true,"管理电脑",el("p",detail===name(entry)?"电脑名称仅在本机显示":detail),field,save,...options);
-    parentPage(manage);
+    parentPage(done);
   }
-  async function manage(){
+  async function manage(visit){
     // Returning from a native save must not expose editors for the old book.
     if(saving){
       const waiting=el("p","正在保存电脑列表…");
       waiting.setAttribute("role","status");
+      // Reserve the list's height without rendering stale device actions.
+      if(visit?.height){
+        waiting.style.marginBlock="0";
+        waiting.style.minHeight=visit.height+"px";
+      }
       settingsModal("我的电脑",waiting);
       if(!$("shell").hidden)parentPage(phone.settings);
       const error=await saving.then(()=>"",failure);
       if(!inDialog(waiting))return;
-      manage();$("dialogError").textContent=error;
+      manage(visit);$("dialogError").textContent=error;
       return;
     }
     const list=el("div",null,"deviceList"),chooseDefault=!book.preferred;
+    let restore;
     for(const entry of book.entries){
       const id=idOf(entry),here=!$("shell").hidden&&id===book.active;
       const row=el("div",null,"deviceRow"),copy=el("span");
@@ -304,6 +313,7 @@ const computers=(()=>{
       action.append(icon(here?"check":"devices"),copy);
       action.setAttribute("aria-current",String(here));
       const more=button("","quiet deviceEdit",()=>edit(entry));
+      if(visit?.id===id)restore=more;
       more.setAttribute("aria-label","管理 "+display);more.append(icon("more"));
       row.append(action);if(!chooseDefault)row.append(more);list.append(row);
     }
@@ -318,6 +328,11 @@ const computers=(()=>{
     settingsModal(chooseDefault?"选择默认电脑":"我的电脑",reminder,list,add,el("p",chooseDefault?
       "选择或添加的电脑将在启动时自动连接。":"启动时自动连接默认电脑。点右侧菜单可更改默认电脑或名称。"));
     if(!$("shell").hidden)parentPage(phone.settings);
+    if(restore){
+      $("dialogBody").scrollTop=visit.top;
+      restore.focus({preventScroll:true});
+      restore.scrollIntoView({block:"nearest"});
+    }
   }
   function shortcut(){
     const action=button("","quiet computers",manage),label=el("span");

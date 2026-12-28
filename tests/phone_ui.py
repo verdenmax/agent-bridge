@@ -34,6 +34,7 @@ class Device:
         self.camera_granted = False
         self.settings_failure = False
         self.save_gate = None
+        self.disconnect_gate = None
         self.scope_gate = None
         self.scope_offline = False
         self.list_offline = False
@@ -60,6 +61,8 @@ class Device:
             return {"ok":True,"data":{"state":"rejected","detail":"BUSY"}}
         if action=="save" and self.save_gate:
             await self.save_gate.wait()
+        if action=="disconnect" and self.disconnect_gate:
+            await asyncio.wait_for(self.disconnect_gate.wait(),15)
         if action in ("savePart","copyImagePart","shareFilePart"):
             import base64
             token=req["token"]
@@ -413,9 +416,13 @@ class Device:
         await page.wait_for_function("()=>!scopeRequest&&!catalogRequest")
         store["enabled"]=True
         self.scope_gate=asyncio.Event()
+        async def settings_positions():
+            return await page.locator("#computerPicker,.settingsItem:has-text('系统权限')").evaluate_all(
+                "items=>items.map(n=>Math.round(n.getBoundingClientRect().top+$('dialogBody').scrollTop))")
         try:
             await page.locator("#switcher").click()
             await page.locator("#disconnect").click()
+            positions=await settings_positions()
             await page.get_by_role("switch",name="后台审批提醒",checked=True).click()
             await expect(page.locator(".noticeSettings")).to_have_count(0)
             assert not store["enabled"]
@@ -423,6 +430,7 @@ class Device:
             self.scope_gate.set()
             self.scope_gate=None
         await page.get_by_text("新任务默认设置",exact=True).wait_for()
+        assert len(positions)==2 and positions==await settings_positions()
         await capture(page,"phone-settings")
         await touch_targets(page,".settingsRows button:visible")
         # Returning to settings keeps the transfer alive. This same row must
@@ -530,12 +538,18 @@ class Device:
         await expect(page.locator(".deviceRow").last).to_contain_text("默认电脑")
         await capture(page,"phone-computers")
         self.save_gate=asyncio.Event()
+        self.disconnect_gate=asyncio.Event()
         try:
             await page.locator(".deviceSelect").first.click()
             await page.locator("#close").click()
             await expect(page.locator("#shell")).to_have_js_property("inert",True)
+            self.save_gate.set()
+            await expect(page.locator("#deviceStatus")).to_be_visible()
+            await expect(page.locator("#shell:visible,#welcome:visible")).to_have_count(0)
         finally:
             self.save_gate.set()
+            self.disconnect_gate.set()
+            self.disconnect_gate=None
         await expect(page.locator("#shell")).to_have_js_property("inert",False)
         await page.emulate_media(color_scheme="light")
         await expect(page.locator("#text")).to_have_value("留在第一台的草稿")

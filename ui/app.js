@@ -2940,6 +2940,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
   prompt.oninput=()=>{if($("dialogError").textContent===pasteWarning)$("dialogError").textContent="";};
   prompt.setAttribute("aria-label","任务内容");
   const pending=el("button",settings?"保存默认设置":"创建任务","primary wide");
+  if(mobile&&settings)form.classList.add("taskDefaults");
   pending.disabled=true;settingsSlot.append(pending);
   const open=()=>top.isConnected&&$("modal").open;
   form.append(top,...(settings?[]:[projectSlot,prompt]),settingsSlot);

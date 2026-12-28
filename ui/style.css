@@ -252,6 +252,11 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
 #dictation #cancelVoice{background:var(--chip);color:var(--ink)}
 .pairBar{display:flex;align-items:center;justify-content:space-between}
 .pairArt{display:none}
+/* At startup and during a device switch neither pairing nor the old shell is usable. */
+#deviceStatus{display:none}
+.mobile #welcome[hidden]~#shell[hidden]~#deviceStatus{
+  display:grid;place-content:center;height:100%;background:var(--canvas);color:var(--muted)
+}
 .mobile #welcome{
   --pair-accent:#574be5;--pair-panel:var(--canvas);--pair-wash:#eeedff;
   background:var(--pair-panel);padding:4px clamp(20px,6vw,34px) 0
@@ -749,6 +754,9 @@ body:not(.mobile) #agents[open]{
 .mobile .releaseMark svg{width:24px;height:24px}
 .mobile #dialogBody .releaseCard p{margin:6px 0 0;color:var(--muted);line-height:1.55}
 .mobile #dialogBody .releaseCard p:first-of-type:not([role]){font-weight:600;font-size:16px;color:var(--ink)}
+/* Keep room for the progress meter and the action while the version check runs. */
+.mobile #dialogBody .releaseCard{min-height:15rem;margin-bottom:0}
+.mobile #dialogBody .releaseCard+div{display:flow-root;min-height:68px}
 .mobile .downloadMeter{margin-top:16px;font-size:13px;font-variant-numeric:tabular-nums}
 .mobile .downloadMeter div{display:flex;gap:4px 12px;justify-content:space-between;flex-wrap:wrap}
 .mobile .downloadMeter progress{display:block;width:100%;height:7px;border:none;border-radius:8px;overflow:hidden;margin-bottom:8px;accent-color:var(--ink)}
@@ -757,7 +765,9 @@ body:not(.mobile) #agents[open]{
 /* Grouped preferences share the device picker surface and its hit targets. */
 .mobile .settingsGroup{margin:0 0 16px}
 .mobile .settingsGroup:last-child{margin-bottom:0}
-.mobile .settingsGroup:has(.connectionOptions:empty),.mobile .routeChoice:empty{display:none}
+.mobile .routeChoice:empty{display:none}
+.mobile .settingsAccess{display:flex;align-items:center;gap:16px;min-height:56px;padding:6px 16px;color:var(--secondary)}
+.mobile .settingsAccess svg{flex:none;width:21px;height:21px}
 .mobile .settingsGroup h3{
   margin:0 16px 6px;color:var(--muted);font-size:13px;line-height:1.5;font-weight:500;overflow-wrap:anywhere
 }
@@ -784,8 +794,8 @@ body:not(.mobile) #agents[open]{
 }
 .mobile .noticeSwitch:after{content:"";height:17px;width:17px;border-radius:50%;background:var(--surface)}
 .mobile [aria-checked=true] .noticeSwitch{background:var(--green);justify-content:flex-end}
-.mobile .settingsPage #dialogBody .noticeSettings p{margin:0 18px 4px 53px;font-size:13px}
-.mobile .noticeSettings{padding-bottom:10px}
+.mobile .settingsPage #dialogBody .noticeHelp p{margin:0 18px 4px 53px;font-size:13px}
+.mobile .noticeHelp{padding-bottom:10px}
 .mobile .wide{min-height:48px;border-radius:24px}
 .mobile .quiet:active,.mobile .entry:active{background:var(--hot)}
 @media(prefers-reduced-motion:reduce){#modal.navDrawer[open],#modal.navDrawer .drawerHint{animation:none}}
@@ -795,6 +805,10 @@ body:not(.mobile) #agents[open]{
 .mobile #modal .settingsItem svg{color:var(--secondary);width:21px;height:21px}
 .mobile #modal .settingsItem:active{background:var(--hot)}
 .mobile #modal .connectionInfo{padding:12px 16px;overflow-wrap:anywhere}
+.mobile #modal .connectionInfo .phoneLabel{display:block;min-height:1.45em}
+.mobile #modal .connectionGrant{min-height:6.2em}
+.mobile #modal .taskDefaults{display:flex;flex-direction:column;min-height:23rem}
+.mobile #modal .taskDefaults>div{margin-top:auto}
 .mobile #modal #dialogBody .connectionInfo p{margin:4px 0;color:var(--ink)}
 .mobile .settingsPage #dialogBody p{font-size:14px;line-height:1.55}
 .mobile .settingsPage .settingsItem+p{margin:0 16px 6px 53px;font-size:13px;line-height:1.55}
@@ -857,6 +871,15 @@ body:not(.mobile) #modal.quotaPage{
 }
 body:not(.mobile) #modal.quotaPage::backdrop{background:transparent;backdrop-filter:none}
 .quotaPage .dialogTop{margin-bottom:2px}
+/* Keep the grant check compact. Once authorized the three cards resolve independently. */
+.mobile #modal.quotaPage:has(.quotaList section){height:min(46rem,86dvh)}
+.mobile #modal.quotaPage:has(.quotaList section) #dialogBody{flex:1 1 auto}
+.mobile .quotaList:has(section){height:100%;display:grid;grid-template-rows:repeat(3,minmax(13rem,auto))}
+@media(min-width:660px) and (max-height:520px){
+  .mobile .quotaList:has(section){grid-template-rows:1fr;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+  .mobile .quotaList section+section{border-top:0;border-inline-start:1px solid var(--line);padding-inline-start:12px}
+  .mobile .quotaList h3{flex-wrap:wrap}
+}
 .quotaPage h2{font-size:17px}
 .quotaList section{padding:14px 0}
 .quotaList section:last-child{padding-bottom:2px}
