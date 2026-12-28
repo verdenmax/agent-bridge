@@ -157,8 +157,10 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
 .markdownTable th{background:var(--bg)}
 
 #flow{padding-top:0}
-#messages:has(.welcomePrompt):has(+#outgoing:not([hidden])){display:none}
-#messages:not(:empty)+#outgoing{padding-top:0}
+/* Joining the two articles must leave the same spacing as one transcript. */
+#messages:is(:empty,:has(.welcomePrompt)):has(+#outgoing:not([hidden])){display:none}
+#messages:has(+#outgoing:not([hidden])){padding-bottom:0}
+#messages:not(:empty,:has(.welcomePrompt))+#outgoing{padding-top:0}
 .taskEditor .msg.me{max-height:45dvh;overflow:auto}
 .delta{margin:0 0 12px;border-left:2px solid #8279dc;padding-left:12px}
 .delta b{color:#5749ba;font-size:12px}
@@ -1087,7 +1089,8 @@ body:not(.mobile) #modal:has(.messageEdit,.sharePreview){width:min(620px,96vw)}
 .fileOpen:disabled+.projectSave,.bubble .fileLink:disabled svg{display:none}
 .bubble .fileLink:disabled{background:none;opacity:1;color:inherit;cursor:text;text-decoration:none;font-size:inherit;padding:0;user-select:text}
 .fileCard.chip{width:100%;max-width:230px}
-.me .fileCards+.bubble{width:fit-content;max-width:100%;margin-left:auto}
+/* A receipt or timestamp can be wider than a short outgoing message. */
+.me .bubble{width:fit-content;max-width:100%;margin-left:auto}
 .fileCard.chip .fileOpen{gap:6px;padding:4px}
 .mobile .fileCard.chip .fileMark{width:32px;height:32px}
 .mobile .fileCard button:not(.fileOpen){width:48px}

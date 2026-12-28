@@ -1116,6 +1116,7 @@ function messageNodes(events,view,{thread=current,container=document.createDocum
       const interactive=e.followup&&e.followup===view.question&&catalog?.write!==false;
       out.push(row(e,i,e.followup?[e,interactive]:e,previous=>previous||
         messageRow(e,thread,null,interactive?replies:null)));
+      if(liveWindow&&(e.role==="user"||e.role==="peer"))echoRows.set(e,out.at(-1));
     }
   }
   if(liveWindow)pages.rows=rows;
@@ -1486,21 +1487,52 @@ function decisions(items,followup,waiting,replies){
   if(restore)restore();else panel.scrollTop=0;
 }
 
-// Local delivery feedback never enters the transcript, tool cursors or task title.
-function showOutgoing(text,status,local=[]){
-  const pane=$("outgoing");
-  pane.hidden=!text&&!local.length;
-  if(pane.hidden){pane.replaceChildren();delete pane.files;return;}
-  if(pane.files===local||!pane.files?.length&&!local.length&&pane.querySelector(".bubble")?.textContent===text){
-    pane.querySelector(".messageFooter span").textContent=status;
-  }else{
-    // WebKit clamps scrollTop while replacing the draft with its checked copies.
-    const scroll=pane.firstChild&&$("scroll"),follow=scroll&&nearEnd(),top=scroll?.scrollTop;
-    pane.files=local;
-    pane.replaceChildren(messageRow({role:"user",text,attachments:local.map(file=>({name:file.name,local:file,mime:file.type,size:file.size}))},current,status));
-    if(follow)end();
-    else if(scroll)scroll.scrollTop=top;
+// Hand off only exact text interactions, never file access or a changed copy.
+const echoRows=new WeakMap();
+function handoffInteraction(draft,event){
+  if(!event.text||event.text!==draft.text||event.truncated||event.followup)return;
+  const row=echoRows.get(event),old=[...$("outgoing").children].find(n=>n.draft===draft);
+  if(!old||!row?.isConnected)return;
+  const focus=document.activeElement;
+  if(old.contains(focus)&&focus.matches(".copyAnswer,.messageMore")){
+    const selector=focus.classList.contains("copyAnswer")?".copyAnswer":".messageMore";
+    row.querySelector(selector)?.focus({preventScroll:true});
   }
+  const selection=getSelection();
+  if(!selection||selection.isCollapsed)return;
+  const source=old.querySelector(".bubble")?.firstChild,target=row.querySelector(".bubble")?.firstChild;
+  if(source?.nodeType===Node.TEXT_NODE&&target?.nodeType===Node.TEXT_NODE&&source.data===target.data&&
+    selection.anchorNode===source&&selection.focusNode===source)
+    selection.setBaseAndExtent(target,selection.anchorOffset,target,selection.focusOffset);
+}
+
+// Local delivery feedback never enters the transcript, tool cursors or task title.
+function showOutgoing(draft,status){
+  const pane=$("outgoing"),rows=[];
+  const previous=[...pane.children];
+  function append(item,label){
+    const files=item.local;
+    const text=typeof item==="string"?item:!files?item.caption:fileOnly(item)?"":item.text;
+    if(!text&&!files?.length)return;
+    let row=previous.find(n=>n.draft===item&&n.files===files);
+    if(row)syncPlainText(row.querySelector(".messageFooter span"),label);
+    else{
+      const attachments=files?.map(file=>({name:file.name,local:file,mime:file.type,size:file.size}));
+      row=messageRow({role:"user",text,attachments},current,label);
+      row.draft=item;row.files=files;
+    }
+    rows.push(row);
+  }
+  for(const prior of pages.submitted||[])append(prior,"已提交，正在同步…");
+  if(draft)append(draft,status);
+  if(!rows.length){pane.hidden=true;pane.replaceChildren();return;}
+  if(previous.length===rows.length&&rows.every((n,i)=>n===previous[i]))return;
+  // WebKit clamps scrollTop while replacing the draft with its checked copies.
+  const scroll=pane.firstChild&&$("scroll"),follow=scroll&&nearEnd(),top=scroll?.scrollTop;
+  pane.hidden=false;
+  updateRows(pane,rows);
+  if(follow)end();
+  else if(scroll)scroll.scrollTop=top;
 }
 
 // Only this specific progress event may join tools. Errors and decisions stay separate.

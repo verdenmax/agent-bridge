@@ -322,6 +322,9 @@ async def check_composer(page):
         response=mobile?Error("RECEIPT_WITHHELD"):{state:"unknown"};
         $("stop").click();await Promise.resolve();
         if(calls[1]?.op!=="interrupt"||calls[1].turn!=="turn")throw Error("explicit stop blocked");
+        if($("outgoing").querySelector(".bubble")?.textContent!=="append")throw Error("stop erased submitted message");
+        syncOutgoing([{role:"user",text:"append",turn:"turn",position:1}]);
+        if(!$("outgoing").hidden)throw Error("append appeared twice");
         if(mobile&&!$("receipt").textContent.includes("可能已执行"))throw Error("lost withheld receipt");
         snapshot.active_turn="later";controls();
         response={state:"rejected",detail:"STALE_TURN"};
@@ -347,6 +350,24 @@ async def check_composer(page):
         if(echoKeys([empty,{...empty,attachments:[{},{}]}],blank).length||
            echoKeys([{...empty,attachments:[{}]}],blank).length!==1)
           throw Error("whitespace-only attachment echo");
+        // Two intentional submissions can both beat the first watch. Each
+        // echoed position may replace only one visible bubble.
+        const same={role:"user",position:5,text:"好",timestamp:1700000000000};
+        snapshot.events=[same];draw(snapshot);
+        const sent=$("outgoing"),bubble=()=>sent.querySelector(".bubble");
+        write("好");await submit("steer");
+        const left=bubble().getBoundingClientRect().left;
+        write("好");await submit("steer");
+        if(sent.children.length!==2)throw Error("lost repeated message");
+        snapshot.events.push({...same,position:6});draw(snapshot);draw(snapshot);
+        if(sent.children.length!==1)throw Error("one echo replaced two messages");
+        const copy=sent.querySelector(".copyAnswer");
+        copy.focus({preventScroll:true});
+        snapshot.events.push({...same,position:7});draw(snapshot);
+        const latest=$("messages").lastElementChild;
+        if(!sent.hidden||$("messages").children.length!==3||
+           Math.abs(latest.querySelector(".bubble").getBoundingClientRect().left-left)>1||
+           document.activeElement!==latest.querySelector(".copyAnswer"))throw Error("message echo displaced text or focus");
         // The file menu and the preview can start a new draft directly
         // from a reply. Reject the preceding message before any file bytes arrive.
         const grant=catalog;

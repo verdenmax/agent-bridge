@@ -1209,7 +1209,8 @@ function receipt(){
     (a.session===current.session||a.thread===threadKey(current))&&
     !(a.request&&snapshot?.pending?.some(q=>q.request===a.request))):[];
   // A watch tick must not replace a focused button, even mid-click.
-  const shown=r?.outgoing&&!r.check?null:r;
+  // A manual query can finish before watch. Show its result immediately.
+  const shown=r?.outgoing&&!r.check&&!r.accepted?null:r;
   const key=json([version,r?.id,shown?.message,shown?.failed,shown?.check,r?.unsent?.length,!!r?.firstUnsent,prior.map(a=>a.id)]);
   if(receiptKey===key)return;
   receiptKey=key;
@@ -1247,6 +1248,19 @@ function editingDraft(){
 function setAttempt(session,r){
   // Keep unread text available without adding it to the next action's payload.
   const prior=attempts.get(session);
+  // A stop or another manual send can overtake the previous echo. These
+  // confirmed bubbles belong only to this reader, never to a write queue.
+  if(current?.session===session&&prior?.accepted&&prior.outgoing&&prior.session===session){
+    const submitted=pages.submitted??=[];
+    // Keep local previews for at most one previous batch (4 files / 8 MiB).
+    // Older messages retain their captions and echo keys, never upload bytes.
+    if(prior.outgoing.local?.length){
+      for(const item of submitted)if(item.local?.length)delete item.local;
+    }
+    submitted.push(prior.outgoing);
+    if(submitted.length>12)submitted.shift();
+    delete prior.outgoing;
+  }
   if(prior?.unsent&&!prior.unsentViewed)r.unsent=prior.unsent;
   if(prior?.firstUnsent&&!prior.firstViewed)r.firstUnsent=prior.firstUnsent;
   attempts.set(session,r);
@@ -2021,35 +2035,68 @@ $("sessionMeta").onclick=e=>{
 };
 $("computerFiles").onclick=()=>fileBrowser();
 
+function fileOnly(draft){
+  return draft.files&&!/\P{White_Space}/u.test(draft.text);
+}
 // Match only a new user/peer event. Existing identical turns, tool output and
 // assistant quotations are not an echo. A visual match is never a write receipt.
 function echoKeys(events,draft){
   const keys=[];
   // Match files::outgoing and wire::clean without changing the submitted or recoverable text.
-  const onlyFiles=draft.files&&!/\P{White_Space}/u.test(draft.text);
+  const onlyFiles=fileOnly(draft);
   const projected=onlyFiles?"":draft.text.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g,"");
   for(const e of events){
     if(e.role!=="user"&&e.role!=="peer")continue;
     const sameCount=(e.attachments?.length??0)===draft.files;
-    if(e.attachments&&!sameCount)continue;
-    if(e.text!==draft.caption&&e.text!==draft.text&&!(sameCount&&e.text===projected)&&
-      !(e.truncated&&e.text&&draft.caption.startsWith(e.text))&&
-      !(onlyFiles&&(e.text==="[图片附件]"||e.text?.startsWith("附件 "))))continue;
-    keys.push(json([e.role,e.turn,e.position??e.id??[e.timestamp,keys.length]]));
+    // A plain-text reply with this caption is not a file echo. Older hosts
+    // can instead project the attachment as an explicit text placeholder.
+    if(!sameCount){
+      if(e.attachments||e.text!==draft.caption&&!(onlyFiles&&(e.text==="[图片附件]"||e.text?.startsWith("附件 "))))continue;
+    }else if(e.text!==draft.caption&&e.text!==draft.text&&e.text!==projected&&
+      !(e.truncated&&e.text&&projected.startsWith(e.text)))continue;
+    const key=json([e.role,e.turn,e.position??e.id??[e.timestamp,keys.length]]);
+    keys.push({key,event:e,stamp:json([e.role,e.turn,e.timestamp])});
   }
   return keys;
+}
+function newEcho(events,draft){
+  const matches=echoKeys(events,draft);
+  // Resume imports the same log rows under new positions. Match the old
+  // occurrences once, then track only the positions of the live binding.
+  if(draft.history&&current.state!=="history"&&matches.length){
+    const counts=new Map();
+    for(const stamp of draft.history)counts.set(stamp,(counts.get(stamp)||0)+1);
+    delete draft.history;
+    for(const {key,stamp} of matches){
+      const n=counts.get(stamp);
+      if(n){draft.before.add(key);counts.set(stamp,n-1);}
+    }
+  }
+  const match=matches.find(({key})=>!draft.before.has(key));
+  if(match)handoffInteraction(draft,match.event);
+  return match?.key;
 }
 function syncOutgoing(events){
   if(firstDraft)return showOutgoing(firstDraft,"正在连接…");
   const r=attempts.get(current?.session),draft=r?.outgoing;
-  if(!draft)return showOutgoing();
-  if(events&&draft.dispatched&&echoKeys(events,draft).some(key=>!draft.before.has(key))){
-    draft.visible=true;
-    if(r.accepted)delete r.outgoing;
+  if(events){
+    // Consume each new position once, including across identical submissions.
+    const claimed=[];
+    function matched(d){
+      if(!d.dispatched||d.visible)return false;
+      for(const key of claimed)d.before.add(key);
+      const key=newEcho(events,d);
+      if(key)claimed.push(key);
+      return !!key;
+    }
+    if(pages.submitted?.length)pages.submitted=pages.submitted.filter(d=>!matched(d));
+    if(draft&&matched(draft)){
+      draft.visible=true;
+      if(r.accepted)delete r.outgoing;
+    }
   }
-  if(draft.visible)return showOutgoing();
-  const text=draft.local?draft.text:draft.caption;
-  showOutgoing(text,r.check?"待核对":r.accepted?"已提交，正在同步…":r.message,draft.local);
+  if(!draft||draft.visible)return showOutgoing();
+  showOutgoing(draft,r.check?"待核对":r.accepted?"已提交，正在同步…":r.message);
 }
 function keepUnsent(r,text){
   if(!text)return;
@@ -2235,7 +2282,6 @@ async function submit(op,reply){
     if(files.length)r.message="正在检查附件…";
     const caption=files.length?"["+files.length+" 个附件] "+text:text;
     r.outgoing={text,caption,files:files.length,local:files};
-    r.outgoing.before=new Set(echoKeys(snapshot.events,r.outgoing));
     if(!reply){projectFilesRemoved=false;drafts.delete(session);$("text").value="";$("attachments").hidden=true;}
     syncOutgoing();resize();end();
   }else{syncOutgoing();controls();}
@@ -2350,6 +2396,10 @@ async function submit(op,reply){
     if(guard!==version)return;
     if(desktopBusy(current)){r.message="本轮正在执行，未发送，草稿已保留";return;}
     if(r.outgoing){
+      // A matching message may have arrived during upload, before this write.
+      const previous=echoKeys(snapshot.events,r.outgoing);
+      r.outgoing.before=new Set(previous.map(e=>e.key));
+      if(source.state==="history"&&source.thread_ref&&previous.length)r.outgoing.history=previous.map(e=>e.stamp);
       r.outgoing.dispatched=true;r.message="发送中…";syncOutgoing();
     }
     if(op==="send"&&(awaitingSettings||args.model||args.permission||args.reviewer)){
@@ -2943,6 +2993,7 @@ function applyScope(data,full=false,request=++scopeRead){
         const draft=attempt.outgoing;
         if(draft?.local)draft.local=draft.local.filter(file=>!fromProject.has(file));
       }
+      for(const d of pages.submitted||[])if(d.local)d.local=d.local.filter(file=>!fromProject.has(file));
       if(selected.some(file=>fromProject.has(file))){
         // A hidden tray belongs to an in-flight message with its own receipt.
         projectFilesRemoved=!$("attachments").hidden;
