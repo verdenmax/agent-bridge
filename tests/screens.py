@@ -3018,6 +3018,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         idle=await b.call("create","--resume",origin["session"],"--id","idle-copy")
         await pc.evaluate("refresh()")
         idle_row=pc.locator(f'#roster [data-session="{idle["session"]}"]')
+        await idle_row.click()
+        await pc.locator("#text").fill("最初的草稿")
         # The filtered page predates a reply from another app. The activity
         # poll must update the read target without clearing the search.
         await pc.locator("#filter").fill("分析输入记录")
@@ -3043,9 +3045,15 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#messages")).to_contain_text(history_line(0))
         await pc.locator("#text").fill("")
         await expect(pc.locator("#filter")).to_have_value("分析输入记录")
-        await pc.locator("#filter").fill("")
-        await idle_row.click()
+        # Editing in the newer history reader replaces the original draft.
+        # The same row opens the idle binding after the reply has been read.
+        await expect(pc.locator("#text")).to_have_value("最初的草稿")
         await pc.locator("#text").fill("等本轮结束后再发")
+        await pc.locator("#filter").fill("")
+        await pc.get_by_text("检查项目 1 的测试结果",exact=True).click()
+        await expect(pc.locator("#text")).to_have_value("")
+        await idle_row.click()
+        await expect(pc.locator("#text")).to_have_value("等本轮结束后再发")
         await expect(pc.locator("#send")).to_be_enabled()
         await idle_row.focus()
         # A delayed sidebar page can finish after the next activity check.

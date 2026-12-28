@@ -1136,6 +1136,13 @@ function failedWatch(err){
   watchError=failure(err);
   banner(watchError+"，正在重新读取会话…","watch");
 }
+// Reading a newer external reply swaps the idle binding for its log.
+// The next visit to that row opens the binding again, even via another task.
+function historyDraftBinding(row){
+  if(row?.state!=="history")return;
+  const live=connected(row);
+  if(live?.managed&&live.project===row.project)return live;
+}
 function select(row,initialText="",createdAtRevision){
   noticeSession=null;
   messageActions.stop();
@@ -1155,10 +1162,20 @@ function select(row,initialText="",createdAtRevision){
     drafts.set(current.session,draft);
     const linked=current.state==="history"&&attempts.get(current.session);
     if(linked?.draftSource===current.session&&linked.session!==closing)moveHistoryDraft(linked);
-    else if(row&&row.session!==current.session&&threadKey(row)===threadKey(current)&&draft&&!drafts.get(row.session)){
-      drafts.set(row.session,draft);
+    else if(draft&&!(linked?.resume&&linked.check)){
+      const next=row&&threadKey(row)===threadKey(current)?row:historyDraftBinding(current);
+      if(next&&next.project===current.project&&next.session!==current.session){
+        // A late rejection may already have restored the older text there.
+        // Keep that message in the receipt, even if another send is pending.
+        const earlier=drafts.get(next.session);
+        if(earlier&&earlier!==draft)keepUnsentForSession(next.session,earlier);
+        drafts.delete(current.session);
+        drafts.set(next.session,draft);
+      }
     }
   }
+  const live=historyDraftBinding(row);
+  if(live&&row.session!==current?.session)moveDraft(live.session,row.session);
   current=row;snapshot=null;watchError="";modelOptions=[];$("effort").replaceChildren();
   taskReplies.opened(row);
   streamReady=false;resetFiles();renderFlow([]);$("reviewer").value="";liveSettings=null;catalogModel="";
@@ -1556,6 +1573,12 @@ function keepUnsent(r,text){
   r.unsent=[...(r.unsentViewed?[]:r.unsent||[]),text];
   r.unsentViewed=false;
 }
+function keepUnsentForSession(session,text){
+  const record=attempts.get(session)||{};
+  keepUnsent(record,text);
+  attempts.set(session,record);
+  if(current?.session===session)receipt();
+}
 // A resume receipt identifies the exact binding. It never authorizes a resend.
 function linkResume(r,session){
   const source=r.session;
@@ -1578,10 +1601,7 @@ function moveDraft(source,session,owner){
   const here=current?.session===session,latest=attempts.get(session);
   if(text===(here?$("text").value:drafts.get(session)))return;
   if((owner&&latest!==owner)||busy.has(session)||(here?editingDraft():drafts.get(session))){
-    const record=latest||{};
-    keepUnsent(record,text);
-    if(!latest)attempts.set(session,record);
-    if(here)receipt();
+    keepUnsentForSession(session,text);
   }else if(here){$("text").value=text;resize();}
   else drafts.set(session,text);
 }
