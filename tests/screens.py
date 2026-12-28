@@ -2926,10 +2926,15 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # An earlier watch finishing after list failed must preserve both
         # the draft and the offline lock until list itself recovers.
         held_watch,release_watch=asyncio.Event(),asyncio.Event()
+        claimed_watch=False
         async def list_outage(route):
-            op=route.request.post_data_json["op"]
-            if op=="list":return await route.abort()
-            if op=="watch" and not held_watch.is_set():
+            nonlocal claimed_watch
+            body=route.request.post_data_json
+            if body["op"]=="list":return await route.abort()
+            # Claim one initial read before yielding. A prior long poll may
+            # still be running, and a second fetch must not share its gate.
+            if body["op"]=="watch" and not body.get("since") and not claimed_watch:
+                claimed_watch=True
                 response=await route.fetch()
                 held_watch.set()
                 await release_watch.wait()
@@ -2952,7 +2957,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(pc.locator("#dialogBody")).to_contain_text("电脑服务暂不可用")
         finally:
             release_watch.set()
-            await pc.unroute("**/rpc",list_outage)
+            # Finish each intercepted request before installing the next outage.
+            await pc.unroute_all(behavior="wait")
         # Both the roster and the conversation must refresh on resume
         # before either of the suspended requests finishes.
         held_list,held_read,release_list=asyncio.Event(),asyncio.Event(),asyncio.Event()
