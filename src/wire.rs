@@ -532,19 +532,26 @@ impl Op {
             );
         }
         if let Self::Control {
-            command, argument, ..
+            session,
+            command,
+            argument,
+            ..
         } = self
         {
             ensure!(
-                matches!(
+                (matches!(
                     command.as_str(),
                     "compact" | "rename" | "review" | "observe" | "detach"
-                ) && argument.as_ref().is_none_or(|s| !s.trim().is_empty()
-                    && s.len() <= 500
-                    && !s.chars().any(char::is_control)),
+                ) || (command == "mode" && session.starts_with("agy-")))
+                    && argument.as_ref().is_none_or(|s| !s.trim().is_empty()
+                        && s.len() <= 500
+                        && !s.chars().any(char::is_control)),
                 "BAD_INPUT"
             );
-            ensure!((command == "rename") == argument.is_some(), "BAD_INPUT");
+            ensure!(
+                matches!(command.as_str(), "rename" | "mode") == argument.is_some(),
+                "BAD_INPUT"
+            );
         }
         if let Self::Send {
             effort: Some(s),

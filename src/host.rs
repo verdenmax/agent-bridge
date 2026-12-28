@@ -292,27 +292,39 @@ impl Host {
                 !matches!(*s, "cancel" | "claude_join")
                     && (!matches!(*s, "observe" | "detach") || a.decide)
                     && (!matches!(*s, "rename" | "compact" | "review" | "fork") || a.workspace)
+                    && (*s != "mode" || a.workspace && a.decide && a.sandbox && a.machine())
                     && (!matches!(*s, "interrupt" | "redirect") || a.interrupt)
                     && (a.write || matches!(*s, "history" | "models"))
             });
         }
     }
-    async fn acp_models(&self, a: &Access) -> Vec<String> {
-        let acp = self
+    async fn acp_models(&self, a: &Access) -> Vec<Value> {
+        let sessions: Vec<_> = self
             .managed
             .lock()
             .await
             .iter()
             .filter(|(key, _)| self.in_scope(a, key))
-            .find_map(|(_, m)| match m {
-                Managed::Acp(a) => Some(a.clone()),
-                _ => None,
-            });
-        if let Some(m) = acp {
-            m.models().await
-        } else {
-            vec![]
+            .filter_map(|(_, m)| {
+                if let Managed::Acp(v) = m {
+                    Some(v.clone())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let mut options: std::collections::BTreeMap<String, Value> = Default::default();
+        for session in sessions {
+            for model in session.models().await {
+                let key = model["id"].as_str().unwrap_or_default().to_owned();
+                if !options.contains_key(&key)
+                    || model["efforts"].as_array().is_some_and(|e| !e.is_empty())
+                {
+                    options.insert(key, model);
+                }
+            }
         }
+        options.into_values().collect()
     }
     async fn settings(&self, a: &Access, cfg: &Config, op: &Op) -> Result<Value> {
         let defaults = self.db.preferences(a, None).await?;
@@ -457,9 +469,7 @@ impl Host {
                 None
             };
             let start = parent.as_ref().map_or(agy::Start::New, agy::Start::Fork);
-            let m = agy::Managed::new(&cfg, start, self.decisions.clone()).await?;
-            m.set_initial_model(spec["model"].as_str().unwrap_or_default())
-                .await?;
+            let m = agy::Managed::new(&cfg, start, self.decisions.clone(), &spec).await?;
             Managed::Acp(m)
         } else {
             let engine = spec["harness"].as_str().context("BAD_HARNESS")?;
@@ -1178,6 +1188,7 @@ impl Host {
                         .as_deref()
                         .map_or(agy::Start::New, agy::Start::Resume),
                     self.decisions.clone(),
+                    &Value::Null,
                 ),
             )
             .await
@@ -1378,7 +1389,9 @@ impl Host {
                 effort: Some(_),
                 ..
             }
-        ) && !(target.starts_with("codex-") || target.starts_with("task-"))
+        ) && !(target.starts_with("codex-")
+            || target.starts_with("task-")
+            || target.starts_with("agy-"))
         {
             bail!("BAD_EFFORT")
         }

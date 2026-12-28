@@ -76,7 +76,7 @@ Object.assign(errors,{
   CODEX_OPEN_TIMEOUT:"Codex 在 18 秒内未能建立会话，消息未发送。请检查电脑上的 Codex 能否正常启动。",
   CODEX_OUTPUT_CLOSED:"Codex 在启动时关闭了输出，消息未发送。",
   CLAUDE_INBOX_UNAVAILABLE:"无法连接 Claude Code 的消息收件箱，消息尚未发送。请检查原终端。",
-  AGY_MODEL_UNCONFIRMED:"Antigravity 未确认模型切换，消息尚未发送。请重新连接并确认模型。",
+  AGY_MODEL_UNCONFIRMED:"Antigravity 未确认配置变更。消息尚未发送，请重新连接后核对设置。",
   CODEX_PREFLIGHT_FAILED:"读取 Codex 会话状态失败，本次操作尚未发送。请稍后重试。",
   CODEX_IO_FAILED:"无法与 Codex 启动进程通信，消息未发送。",
   CODEX_HISTORY_OVERSIZE:"单条历史记录过大，无法继续向前翻页。可以在原终端查看，不影响发送新消息。",
@@ -946,6 +946,12 @@ function requestedSettings(observed){
   if(!sent.model&&!sent.reviewer)awaitingSettings=null;
   return sent;
 }
+const acpModes={
+  default:["默认模式","遵循电脑端设置，在需要授权时询问。"],
+  plan:["计划模式","先制定计划再执行任务。"],
+  "accept-edits":["接受编辑","允许在工作区内直接编辑文件。"],
+  auto:["自动模式","由 Antigravity 判断安全操作，对高风险操作请求确认。"]
+};
 function sessionSettings(){
   const saved=snapshot?.engine_settings||{}, configured=snapshot?.settings||{};
   const native=liveSettings?{...saved,...liveSettings}:saved;
@@ -964,7 +970,7 @@ function sessionSettings(){
   const policy=({"on-request":"按需请求","on-failure":"失败时询问",untrusted:"非可信操作时询问",never:"不发起审批"})[native.approval_policy];
   const sandbox=["readOnly","read-only"].includes(native.sandbox)?"只读沙箱":"";
   const reviewText=[reviewer==="full_access"?"完全访问":reviewer==="user"?"由我审批":reviewer?"Approve for me":"",policy,sandbox].filter(Boolean).join(" · ");
-  const permission=({default:"默认权限",auto:"自动模式",plan:"计划模式",acceptEdits:"接受编辑",bypassPermissions:"跳过权限检查",dontAsk:"不询问"})[native.permission_mode];
+  const permission=current?.engine==="antigravity"?acpModes[native.permission_mode]?.[0]:({default:"默认权限",auto:"自动模式",plan:"计划模式",acceptEdits:"接受编辑",bypassPermissions:"跳过权限检查",dontAsk:"不询问"})[native.permission_mode];
   return {model,modelName,effort,modelText,reviewText,reviewer,permission,strength,sandbox};
 }
 function showSettings(){
@@ -1066,6 +1072,7 @@ $("modelPicker").onclick=()=>{
 $("policy").onclick=()=>{
   const id=version,mode=$("reviewer");
   const state=()=>({edit:!mode.hidden&&!mode.disabled,presets:!!has("permission"),
+    modes:has("mode")&&!mode.disabled&&!snapshot?.active_turn?snapshot?.modes:null,activeMode:snapshot?.engine_settings?.permission_mode,
     subscribe:has("observe")?"observe":has("detach")?"detach":null,receiving:has("receiving"),
     reviewer:mode.dataset.active,detail:mode.options[0].text,pending:mode.value});
   const captured=state();
@@ -1083,7 +1090,7 @@ function syncPickers(ready,lock){
   const sent=requestedSettings(observed);
   const model=sent?.model&&(sent.sending||!$("model").value)?sent:null;
   const review=sent?.reviewer&&(sent.sending||!mode.value)?sent.reviewer:"";
-  policy.hidden=!review&&!$("hint").classList.contains("executionHint")&&!mode.dataset.detail&&!["reviewer","observe","detach","receiving"].some(has);
+  policy.hidden=!review&&!$("hint").classList.contains("executionHint")&&!mode.dataset.detail&&!["reviewer","mode","observe","detach","receiving"].some(has);
   policy.disabled=!ready||lock;
   const canSelect=!snapshot?.active_turn&&(!!$("model").value||has("send_with_model")&&modelOptions.length>0);
   trigger.hidden=!model&&!observed.model&&!observed.effort&&(!canSelect||!snapshot);
@@ -1735,7 +1742,10 @@ async function watch(session,active,initialText=""){
         if(current.managed&&current.engine==="codex"&&priorSettings===liveSettings&&observed?.model&&
           !sameReading(observed,liveSettings||snapshot?.engine_settings))
           liveSettings={...observed};
+        const changedOptions=current.engine==="antigravity"&&observed?.model&&
+          (observed.model!==snapshot?.engine_settings?.model||observed.effort!==snapshot?.engine_settings?.effort);
         snapshot=data.snapshot;since=data.cursor;awaitingResume=false;
+        if(changedOptions)models(session,version);
         if(mobile&&catalog?.decide===false)delete snapshot.pending;
         else if(resolving?.length&&snapshot.pending?.length)
           snapshot.pending=snapshot.pending.filter(q=>!resolving.some(r=>r.accepted&&r.request===q.request));
@@ -4383,9 +4393,11 @@ function commandMenu(chosen,arg="",draft=""){
   const canAct=()=>sessionReady()&&closing!==session;
   const commands={observe:["接收审批与提问","在这里回答已有 Codex 终端转来的审批与提问。电脑仍可回答，不会自动批准。停止接收、终端断开或授权失效后结束。"],
     detach:["停止接收审批","断开此终端的审批订阅，保留原会话。"],
-    compact:["压缩上下文","让 Codex 压缩当前对话上下文。"],
+    compact:["压缩上下文","让当前引擎压缩对话上下文。"],
     review:["审查本地修改","检查未提交的变更。这会发起一次模型请求。"],
     rename:["重命名会话","输入新的会话名称。"]};
+  if(chosen==="mode"&&snapshot?.modes?.includes(arg)&&Object.hasOwn(acpModes,arg))
+    commands.mode=["切换到"+acpModes[arg][0],acpModes[arg][1]+" 确认后立即对当前会话生效。"];
   if(has(chosen)&&Object.prototype.hasOwnProperty.call(commands,chosen)){
     const [name,hint]=commands[chosen], input=el("input");
     // A single-line input would silently join the lines of a pasted command.
@@ -4402,7 +4414,8 @@ function commandMenu(chosen,arg="",draft=""){
       if(!canAct())throw Error(online?"会话正在同步，请稍后再试。":"OFFLINE");
       if(!has(chosen))throw Error(snapshot?.active_turn||["active","busy"].includes(current.state)?
         "当前任务正在执行，请等本轮结束后再试。":"当前会话的可用操作已变化，请重新打开会话菜单。");
-      const argument=chosen==="rename"?input.value.trim():undefined;
+      if(chosen==="mode"&&!snapshot?.modes?.includes(arg))throw Error("STALE_BINDING");
+      const argument=chosen==="rename"?input.value.trim():chosen==="mode"?arg:undefined;
       const invalid=chosen==="rename"&&titleError(argument);
       if(invalid){input.focus();throw Error(invalid);}
       const generation=cycle;

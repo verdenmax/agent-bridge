@@ -18,7 +18,7 @@ pub async fn attached(cfg: &Config, engine: &str, id: &str) -> Result<Option<Inf
     };
     Ok(result)
 }
-pub async fn models(cfg: &Config, engine: &str, acp: &[String]) -> Result<Vec<Value>> {
+pub async fn models(cfg: &Config, engine: &str, acp: &[Value]) -> Result<Vec<Value>> {
     Ok(match engine {
         // Browsing the catalog must still work when one CLI is offline.
         "codex" => codex_models(cfg).await.unwrap_or_default(),
@@ -27,7 +27,7 @@ pub async fn models(cfg: &Config, engine: &str, acp: &[String]) -> Result<Vec<Va
             json!({"id":"sonnet","efforts":["low","medium","high"]}),
             json!({"id":"haiku","efforts":[]}),
         ],
-        "antigravity" => acp.iter().map(|id| json!({"id":id,"efforts":[]})).collect(),
+        "antigravity" => acp.to_vec(),
         _ => bail!("BAD_HARNESS"),
     })
 }
@@ -80,7 +80,7 @@ impl<'a> Selection<'a> {
             effort,
         })
     }
-    pub async fn resolve(self, cfg: &Config, acp: &[String]) -> Result<Value> {
+    pub async fn resolve(self, cfg: &Config, acp: &[Value]) -> Result<Value> {
         let Self {
             engine,
             model,

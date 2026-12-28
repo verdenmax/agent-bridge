@@ -239,7 +239,12 @@ const pickers=(()=>{
   function permissions(trigger,mode,flags,confirm,subscribe,change,allowed){
     begin(trigger,allowed);
     const items=[el("div","如何审批操作？","pickerHeading")];
-    if(flags.edit){
+    if(flags.modes?.length){
+      items.push(list(flags.modes.filter(key=>Object.hasOwn(acpModes,key)).map(key=>{
+        const [name,detail]=acpModes[key];
+        return row(name,detail,()=>{close();if(key!==flags.activeMode)subscribe("mode",key);},key===flags.activeMode);
+      }),"会话模式"));
+    }else if(flags.edit){
       const selected=mode.value||mode.dataset.active;
       const choices=[
         ["user","由我审批",flags.presets?"在工作区外写入或联网时请求你的批准。":"把需要人工审批的操作交给你。"],

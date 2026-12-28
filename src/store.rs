@@ -84,6 +84,14 @@ impl Access {
             }
             Op::Upload { .. } | Op::Stream { .. } => self.write && target,
             Op::Resolve { .. } => self.write && self.decide && target,
+            Op::Control { command, .. } if command == "mode" => {
+                self.write
+                    && target
+                    && self.decide
+                    && self.workspace
+                    && self.sandbox
+                    && self.machine()
+            }
             Op::Control { command, .. } => {
                 self.write
                     && target

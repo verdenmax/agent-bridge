@@ -107,6 +107,7 @@ async def workspace(b,root,session,other,peer,remote):
     assert (await b.call("resolve",other,q,"approve","--id","late"))["detail"]=="STALE_REQUEST"
     await b.until(other,lambda s:"allowed once" in str(s))
     await acp_question(b,remote,other)
+    await acp_options(b,remote,root)
     print("PASS DEC01 DEC02 ACT01")
 
     records=root/".codex"/"archived_sessions"
@@ -469,6 +470,35 @@ async def workspace(b,root,session,other,peer,remote):
     assert not (await activity())["desktop_running"]
     print("PASS LIB05")
 
+
+async def acp_options(b,remote,root):
+    gate=root/"acp-startup"
+    gate.write_text("options")
+    key=(await b.call("new"))["session"]
+    models=await remote("models",key)
+    assert models["models"]==["a","b"] and models["current"]=="a"
+    assert all(not m["efforts"] for m in models["options"])
+    mode=("control",key,"mode","--argument","plan","--id","plan")
+    await remote(*mode,error="DENIED")
+    assert (await b.call(*mode))["state"]=="accepted"
+    result=await remote("send",key,"try","--model","b","--effort","high","--id","level")
+    assert result["state"]=="submitted",result
+    result=await b.until(key,lambda s:not s["active_turn"])
+    assert result["events"][-1]["text"]=="try b high plan"
+    assert result["engine_settings"]==dict(model="b",effort="high",permission_mode="plan")
+    assert result["name"]=="Options task" and result["usage"]["used"]==77
+    assert (await remote("models",key))["options"][1]["efforts"]==["low","high"]
+    assert (await remote("send",key,"dont","--model","b","--effort","max","--id","bad-level"))["detail"]=="BAD_EFFORT"
+    assert "dont" not in str((await b.call("history",key))["events"])
+    second=await b.call("create","--harness","antigravity","--model","b","--effort","high","--id","new-options")
+    assert (await b.call("history",second["session"]))["engine_settings"]["effort"]=="high"
+    await b.call("close",second["session"])
+    row=next(r for r in await remote("list") if r["session"]==key)
+    assert "compact" in row["actions"] and "review" not in row["actions"] and "mode" not in row["actions"]
+    await remote("control",key,"compact","--id","compact-options")
+    await b.until(key,lambda s:not s["active_turn"] and "/compact b high plan" in str(s))
+    await b.call("close",key)
+    gate.unlink()
 
 async def acp_question(b,remote,key):
     # An acknowledgement of the second prompt cannot complete the first.

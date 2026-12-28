@@ -1,6 +1,8 @@
 //! Guide: docs/components/antigravity.md
 //! One managed ACP subprocess per conversation. No attempt to hijack a terminal's stdin.
+mod options;
 use super::*;
+use options::Options;
 use std::{process::Stdio, sync::Arc};
 use tokio::{
     io::{AsyncWriteExt, BufReader},
@@ -163,8 +165,10 @@ struct View {
     events: Timeline,
     active: Option<String>,
     cancelling: bool,
-    models: Vec<String>,
-    current: Option<String>,
+    options: Options,
+    title: Option<String>,
+    usage: Option<Value>,
+    commands: Vec<&'static str>,
     partial: bool,
     stop: Option<String>,
     dead: bool,
@@ -173,6 +177,33 @@ impl View {
     fn update(&mut self, v: &Value) {
         let kind = v["sessionUpdate"].as_str().unwrap_or_default();
         match kind {
+            "config_option_update" => self.options = Options::read(v),
+            "current_mode_update" => {
+                self.options.mode = v["currentModeId"]
+                    .as_str()
+                    .filter(|s| identifier(s))
+                    .map(String::from)
+            }
+            "session_info_update" => {
+                if let Some(title) = v["title"].as_str().filter(|s| !s.trim().is_empty()) {
+                    self.title = Some(clean(title).chars().take(110).collect());
+                }
+            }
+            "usage_update" => {
+                if let (Some(used), Some(size)) = (v["used"].as_u64(), v["size"].as_u64()) {
+                    self.usage = Some(json!({"used":used,"size":size}));
+                }
+            }
+            "available_commands_update" => {
+                self.commands = ["compact", "review", "rename"]
+                    .into_iter()
+                    .filter(|name| {
+                        v["availableCommands"]
+                            .as_array()
+                            .is_some_and(|cs| cs.iter().any(|c| c["name"] == *name))
+                    })
+                    .collect();
+            }
             "agent_message_chunk" | "user_message_chunk" => {
                 let role = if kind == "agent_message_chunk" {
                     "assistant"
@@ -273,6 +304,7 @@ impl Managed {
         cfg: &Config,
         start: Start<'_>,
         decisions: decision::Decisions,
+        selection: &Value,
     ) -> Result<Self> {
         let (mut p, init) = Pipe::start(cfg).await?;
         ensure!(managed_version(&init), "AGY_UNSUPPORTED_VERSION");
@@ -312,15 +344,17 @@ impl Managed {
             Start::New => returned.context("BAD_SESSION")?,
         }
         .to_owned();
-        let models = v["models"]["availableModels"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|x| x["modelId"].as_str().map(String::from))
-            .collect();
+        let mut options = Options::read(&v);
+        let model = selection["model"].as_str().unwrap_or_default();
+        let effort = selection["effort"].as_str().unwrap_or_default();
+        timeout(
+            Duration::from_secs(5),
+            options.apply(&mut p, &id, model, effort),
+        )
+        .await
+        .context("AGY_MODEL_UNCONFIRMED")??;
         let view = Arc::new(Mutex::new(View {
-            models,
-            current: v["models"]["currentModelId"].as_str().map(String::from),
+            options,
             partial: !matches!(start, Start::New),
             ..Default::default()
         }));
@@ -348,25 +382,12 @@ impl Managed {
             view,
         })
     }
-    pub async fn models(&self) -> Vec<String> {
-        self.view.lock().await.models.clone()
-    }
-    pub async fn set_initial_model(&self, model: &str) -> Result<()> {
-        if model.is_empty() {
-            return Ok(());
+    pub async fn models(&self) -> Vec<Value> {
+        let v = self.view.lock().await;
+        if v.dead {
+            return vec![];
         }
-        let (tx, rx) = oneshot::channel();
-        self.tx
-            .try_send((
-                Op::Models {
-                    session: self.key.clone(),
-                },
-                model.to_string(),
-                tx,
-            ))
-            .map_err(|_| anyhow::anyhow!("OFFLINE_OR_BUSY"))?;
-        rx.await??;
-        Ok(())
+        v.options.models.clone()
     }
     pub async fn info(&self) -> Info {
         let v = self.view.lock().await;
@@ -386,10 +407,14 @@ impl Managed {
             "active"
         } else {
             ops.push("send");
+            ops.extend(&v.commands);
+            if !v.options.modes.is_empty() {
+                ops.push("mode");
+            }
             if self.supports_upload() {
                 ops.push("upload")
             }
-            if !v.models.is_empty() {
+            if !v.options.models.is_empty() {
                 ops.push("send_with_model")
             }
             "idle"
@@ -397,13 +422,13 @@ impl Managed {
         if !v.dead && self.supports_fork {
             ops.push("fork");
         }
-        if !v.dead && !v.models.is_empty() {
+        if !v.dead && !v.options.models.is_empty() {
             ops.push("models");
         }
         Info {
             managed: true,
             project: None,
-            title: None,
+            title: v.title.clone(),
             reply_at: v.events.reply_at,
             turn_started_at: v.active.as_ref().map(|_| v.events.turn_started_at),
             updated: v
@@ -432,15 +457,29 @@ impl Managed {
                 let mut out = v.events.view(v.active.clone(), v.partial, "", before)?;
                 out["stop_reason"] = json!(v.stop);
                 out["offline"] = json!(v.dead);
-                out["current_model"] = json!(v.current);
+                out["current_model"] = json!(v.options.current);
+                out["engine_settings"] = v.options.settings();
+                if !v.options.modes.is_empty() {
+                    out["modes"] = json!(v.options.modes);
+                }
+                if let Some(name) = &v.title {
+                    out["name"] = json!(name);
+                }
+                if let Some(usage) = &v.usage {
+                    out["usage"] = usage.clone();
+                }
                 Ok(out)
             }
             Op::Models { .. } => {
                 let v = self.view.lock().await;
-                ensure!(!v.models.is_empty(), "UNSUPPORTED");
-                Ok(json!({"models":v.models,"current":v.current,"scope":"session"}))
+                ensure!(!v.options.models.is_empty(), "UNSUPPORTED");
+                Ok(v.options.catalog())
             }
-            Op::Send { .. } | Op::Steer { .. } | Op::Cancel { .. } | Op::Interrupt { .. } => {
+            Op::Control { .. }
+            | Op::Send { .. }
+            | Op::Steer { .. }
+            | Op::Cancel { .. }
+            | Op::Interrupt { .. } => {
                 ensure!(
                     !matches!(op, Op::Steer { .. }) || self.steering,
                     "UNSUPPORTED"
@@ -478,36 +517,48 @@ async fn drive(
                 let Some((op,marker,reply))=job else{return Ok(())};
                 if reply.is_closed(){continue}
                 match op{
-                    Op::Models{..}=>{
-                        if !view.lock().await.models.contains(&marker){let _=reply.send(Err(anyhow::anyhow!("BAD_MODEL")));continue}
-                        let r=timeout(Duration::from_secs(5),p.rpc("session/set_model",json!({"sessionId":id,"modelId":marker}))).await?;
-                        if r.is_ok(){view.lock().await.current=Some(marker);}
-                        let _=reply.send(r);
-                    }
-                    Op::Send{ref model,..}=>{
+                    Op::Send{..} | Op::Control{..}=>{
                         if prompt.is_some(){let _=reply.send(Err(anyhow::anyhow!("BUSY")));continue}
-                        if let Some(m)=model{
-                            if !view.lock().await.models.contains(m){let _=reply.send(Err(anyhow::anyhow!("BAD_MODEL")));continue}
-                            match timeout(Duration::from_secs(5),p.rpc("session/set_model",json!({"sessionId":id,"modelId":m}))).await {
-                                Ok(Ok(_)) => view.lock().await.current=Some(m.clone()),
-                                Ok(Err(e)) if matches!(e.to_string().as_str(), "AUTH_REQUIRED" | "NATIVE_REJECTED") => {
-                                    let _=reply.send(Err(e));
-                                    continue
+                        let mut options=view.lock().await.options.clone();
+                        let mut command_text=None;
+                        let change=async {
+                            match &op {
+                                Op::Send{model,effort,..}=>options.apply(&mut p,&id,model.as_deref().unwrap_or(""),effort.as_deref().unwrap_or("")).await,
+                                Op::Control{command,argument:Some(value),..} if command=="mode"=>options.set_mode(&mut p,&id,value).await,
+                                Op::Control{command,argument,..}=>{
+                                    ensure!(view.lock().await.commands.contains(&command.as_str()),"UNSUPPORTED");
+                                    let mut text=format!("/{command}");
+                                    if let Some(arg)=argument {text.push(' ');text.push_str(arg);}
+                                    command_text=Some(text);
+                                    Ok(())
                                 }
-                                _ => {
-                                    // The model may have changed, but session/prompt was never written.
-                                    view.lock().await.current=None;
-                                    let _=reply.send(Err(anyhow::anyhow!("AGY_MODEL_UNCONFIRMED")));
-                                    return Ok(())
-                                }
+                                _=>bail!("UNSUPPORTED"),
                             }
-                            if reply.is_closed() {continue}
+                        };
+                        match timeout(Duration::from_secs(5),change).await {
+                            Ok(Ok(()))=>view.lock().await.options=options,
+                            Ok(Err(e)) if matches!(e.to_string().as_str(),"AUTH_REQUIRED"|"NATIVE_REJECTED"|"BAD_EFFORT"|"BAD_MODEL"|"BAD_PERMISSION"|"UNSUPPORTED")=>{
+                                view.lock().await.options=options;
+                                let _=reply.send(Err(e));continue
+                            }
+                            _=>{
+                                view.lock().await.options=Options::default();
+                                let _=reply.send(Err(anyhow::anyhow!("AGY_MODEL_UNCONFIRMED")));
+                                return Ok(())
+                            }
                         }
-                        let n=p.request("session/prompt",json!({"sessionId":id,"prompt":files::prompt(&op,false)})).await?;
+                        if matches!(op,Op::Control{..})&&command_text.is_none(){
+                            let _=reply.send(Ok(json!({"state":"accepted","detail":"mode"})));continue
+                        }
+                        if reply.is_closed(){continue}
+                        let (blocks,event)=if let Some(text)=command_text {
+                            (vec![json!({"type":"text","text":text})],text_event("user",&text))
+                        }else{(files::prompt(&op,false),files::outgoing(&op))};
+                        let n=p.request("session/prompt",json!({"sessionId":id,"prompt":blocks})).await?;
                         prompt=Some(n);
                         let mut v=view.lock().await;v.active=Some(marker);v.stop=None;
                         v.events.turn_started_at=now_millis();
-                        v.events.append(received(files::outgoing(&op)));
+                        v.events.append(received(event));
                         let _=reply.send(Ok(json!({"state":"submitted"})));
                     }
                     Op::Steer{ref turn,..}=>{
