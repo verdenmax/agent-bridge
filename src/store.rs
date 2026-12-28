@@ -1,6 +1,7 @@
 //! Guide: docs/components/runtime.md
 //! One SQLite writer. The committed dispatch record is the revocation boundary.
 //! No DB transaction spans engine/network I/O. No user messages are persisted here.
+use crate::engine::files::FilePolicy;
 use crate::wire::*;
 use anyhow::{Result, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -35,6 +36,7 @@ pub struct Access {
     pub scope_root: String,
     pub decide: bool,
     pub files: bool,
+    pub file_policy: FilePolicy,
     pub sandbox: bool,
 }
 impl Access {
@@ -55,6 +57,7 @@ impl Access {
             scope_root: String::new(),
             decide: true,
             files: true,
+            file_policy: FilePolicy::local(),
             sandbox: true,
         }
     }
@@ -70,8 +73,14 @@ impl Access {
             Op::List | Op::Status { .. } | Op::Catalog { .. } => true,
             Op::Quota { .. } => self.workspace && self.machine(),
             Op::Alerts { .. } => self.write && self.decide,
-            Op::Files { .. } | Op::ReadFile { .. } | Op::FileChunk { .. } => {
-                self.workspace && self.files
+            Op::FileRoots => self.files && self.file_policy.global(),
+            Op::Files { session, .. }
+            | Op::ReadFile { session, .. }
+            | Op::FileChunk { session, .. } => {
+                self.files
+                    && (self.workspace
+                        || (session.is_some() && target)
+                        || self.file_policy.global())
             }
             Op::Upload { .. } | Op::Stream { .. } => self.write && target,
             Op::Resolve { .. } => self.write && self.decide && target,
@@ -122,6 +131,12 @@ impl Store {
         if !db.column_exists(None, "grants", "can_interrupt")? {
             db.execute(
                 "ALTER TABLE grants ADD COLUMN can_interrupt INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
+        }
+        if !db.column_exists(None, "grants", "file_policy")? {
+            db.execute(
+                "ALTER TABLE grants ADD COLUMN file_policy TEXT NOT NULL DEFAULT '{}'",
                 [],
             )?;
         }
@@ -290,12 +305,13 @@ impl Store {
         peer: String,
         workspace: bool,
         decide: bool,
-        files: bool,
+        policy: Option<FilePolicy>,
         sandbox: bool,
         if_revision: Option<String>,
     ) -> Result<Value> {
         ensure!(!sandbox || workspace && decide, "BAD_GRANT");
-        ensure!(!files || workspace, "BAD_GRANT");
+        let files = policy.is_some();
+        let policy = serde_json::to_string(&policy.unwrap_or_default())?;
         let scope = if workspace {
             self.1.clone()
         } else {
@@ -304,9 +320,9 @@ impl Store {
         self.db(move |db| {
             // Compare and rotate in the same statement, including across owner windows.
             let changed = db.execute(
-                    "UPDATE grants SET workspace=CASE WHEN scope_root='' THEN ? ELSE workspace END,decide=?,can_files=?,can_sandbox=?,rev=? WHERE peer=? AND until_ts>? AND (writable=1 OR ?=0) AND (?=0 OR scope_root='*')
+                    "UPDATE grants SET workspace=CASE WHEN scope_root='' THEN ? ELSE workspace END,decide=?,can_files=?,file_policy=?,can_sandbox=?,rev=? WHERE peer=? AND until_ts>? AND (writable=1 OR ?=0) AND (?=0 OR scope_root='*')
                     AND (session<>'' OR (workspace=? AND workspace<>'') OR (scope_root<>'' AND ?=1)) AND (? IS NULL OR rev=?)",
-                    params![scope,decide,files,sandbox,Uuid::new_v4().to_string(),peer,now(),decide,sandbox,scope,workspace,if_revision,if_revision]
+                    params![scope,decide,files,policy,sandbox,Uuid::new_v4().to_string(),peer,now(),decide,sandbox,scope,workspace,if_revision,if_revision]
             )?;
             if changed == 0 && let Some(expected) = if_revision {
                 let current: bool = db.query_row(
@@ -394,11 +410,11 @@ impl Store {
     pub async fn devices(&self) -> Result<Value> {
         let project = self.1.clone();
         self.db(move |db| {
-            let mut q = db.prepare("SELECT peer,NULLIF(session,''),writable,can_interrupt,until_ts,workspace,decide,can_files,scope_root,can_sandbox,rev FROM grants WHERE until_ts>? AND (session<>'' OR workspace=? OR scope_root<>'') ORDER BY until_ts DESC")?;
+            let mut q = db.prepare("SELECT peer,NULLIF(session,''),writable,can_interrupt,until_ts,workspace,decide,can_files,scope_root,can_sandbox,rev,file_policy FROM grants WHERE until_ts>? AND (session<>'' OR workspace=? OR scope_root<>'') ORDER BY until_ts DESC")?;
             let rows = q.query_map(params![now(),project], |r| { let root=r.get::<_,String>(8)?;let expiry=r.get::<_,i64>(4)?; Ok(json!({
                 "peer": r.get::<_,String>(0)?, "session": r.get::<_,Option<String>>(1)?,
                 "write": r.get::<_,bool>(2)?, "interrupt": r.get::<_,bool>(3)?,
-                "expires": (expiry!=UNTIL_REVOKED).then_some(expiry), "persistent":expiry==UNTIL_REVOKED, "machine":root=="*", "project":Path::new(&root).is_absolute().then_some(&root),"workspace": !root.is_empty()||r.get::<_,String>(5)?==project, "decide":r.get::<_,bool>(6)?, "files":r.get::<_,bool>(7)?, "sandbox":r.get::<_,bool>(9)?, "revision":r.get::<_,String>(10)?
+                "expires": (expiry!=UNTIL_REVOKED).then_some(expiry), "persistent":expiry==UNTIL_REVOKED, "machine":root=="*", "project":Path::new(&root).is_absolute().then_some(&root),"workspace": !root.is_empty()||r.get::<_,String>(5)?==project, "decide":r.get::<_,bool>(6)?, "files":r.get::<_,bool>(7)?, "sandbox":r.get::<_,bool>(9)?, "revision":r.get::<_,String>(10)?, "file_policy":serde_json::from_str::<FilePolicy>(&r.get::<_,String>(11)?).unwrap_or_default()
             }))})?.collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(Value::Array(rows))
         }).await
@@ -422,7 +438,7 @@ impl Store {
         let project = self.1.clone();
         self.db(move |db| {
             db.query_row(
-                "SELECT NULLIF(session,''),writable,rev,can_interrupt,workspace,decide,can_files,scope_root,can_sandbox FROM grants WHERE peer=? AND until_ts>? AND (session<>'' OR workspace=? OR scope_root<>'')",
+                "SELECT NULLIF(session,''),writable,rev,can_interrupt,workspace,decide,can_files,scope_root,can_sandbox,file_policy FROM grants WHERE peer=? AND until_ts>? AND (session<>'' OR workspace=? OR scope_root<>'')",
                 params![peer, now(),project],
                 |r| {
                     Ok(Access {
@@ -430,6 +446,7 @@ impl Store {
                         session: r.get(0)?,
                         write: r.get(1)?,
                         revision: r.get(2)?,decide:r.get(5)?,files:r.get(6)?,sandbox:r.get(8)?,
+                        file_policy: serde_json::from_str(&r.get::<_,String>(9)?).map_err(|_|rusqlite::Error::InvalidQuery)?,
                         interrupt: r.get(3)?,
                         scope_root:r.get(7)?,workspace: !r.get::<_,String>(7)?.is_empty()||r.get::<_,String>(4)?==project,
                     })

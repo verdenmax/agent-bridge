@@ -41,8 +41,22 @@ pub enum Op {
         #[serde(default)]
         finish: bool,
     },
-    /// Browse a directory underneath the active project.
+    /// Discover global locations approved for this device.
+    FileRoots,
+    /// Browse one authorized directory, optionally filtered and ordered.
     Files {
+        #[arg(long)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sort: Option<String>,
+        #[arg(long)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        query: Option<String>,
+        #[arg(long, conflicts_with_all=["root","project"])]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        session: Option<String>,
+        #[arg(long, conflicts_with = "project")]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        root: Option<String>,
         #[arg(long)]
         #[serde(skip_serializing_if = "Option::is_none")]
         project: Option<String>,
@@ -55,6 +69,12 @@ pub enum Op {
     },
     /// Read a bounded text or image preview from the active project.
     ReadFile {
+        #[arg(long, conflicts_with_all=["root","project"])]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        session: Option<String>,
+        #[arg(long, conflicts_with = "project")]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        root: Option<String>,
         #[arg(long)]
         #[serde(skip_serializing_if = "Option::is_none")]
         project: Option<String>,
@@ -70,6 +90,12 @@ pub enum Op {
     },
     /// Download one version-checked chunk of a project file.
     FileChunk {
+        #[arg(long, conflicts_with_all=["root","project"])]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        session: Option<String>,
+        #[arg(long, conflicts_with = "project")]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        root: Option<String>,
         path: String,
         #[arg(long)]
         project: Option<String>,
@@ -190,6 +216,17 @@ pub enum Op {
     },
     /// Explicitly enable or disable workspace access for a paired device.
     Scope {
+        #[arg(long)]
+        file_mode: Option<String>,
+        #[arg(long = "file-root")]
+        #[serde(default)]
+        file_roots: Vec<String>,
+        #[arg(long)]
+        #[serde(default)]
+        hidden_files: bool,
+        #[arg(long)]
+        #[serde(default)]
+        preview_only: bool,
         peer: String,
         /// Require the grant revision shown in this owner device snapshot.
         #[arg(long)]
@@ -355,6 +392,9 @@ impl Op {
     pub fn target(&self) -> Option<&str> {
         match self {
             Self::Create { .. } => Some("@create"),
+            Self::Files { session, .. }
+            | Self::ReadFile { session, .. }
+            | Self::FileChunk { session, .. } => session.as_deref(),
             Self::Pin { session, .. }
             | Self::Upload { session, .. }
             | Self::Attachment { session, .. }

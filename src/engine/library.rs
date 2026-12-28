@@ -727,6 +727,15 @@ impl Library {
         })
         .await?)
     }
+    pub async fn file_project(&self, cfg: &Config, key: &str, machine: bool) -> Result<PathBuf> {
+        let entries = self.entries(cfg, false).await?;
+        let row = entries
+            .values()
+            .find(|e| e.key == key)
+            .context("NO_HISTORY")?;
+        ensure!(machine || Path::new(&row.project) == cfg.project, "DENIED");
+        Ok(PathBuf::from(&row.project))
+    }
     pub async fn pin_identity(
         &self,
         cfg: &Config,
