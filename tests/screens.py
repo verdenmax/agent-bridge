@@ -3409,7 +3409,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         downloaded=await ticket.value
         assert downloaded.suggested_filename=="笔记.txt" and (await downloaded.path()).read_bytes()==b"only-in-preview"
         await app.emulate_media(color_scheme="dark")
-        await app.get_by_label("预览 图.png").click()
+        # The OS share sheet is a mock. Scroll the photo into view first:
+        # its clipped edge can coincide with the preceding Share tap.
+        await photo_button.evaluate("b=>b.scrollIntoView({block:'center'})")
+        await photo_button.click()
         await expect(app.locator(".fileCanvas img")).to_be_visible()
         await capture(app,"phone-image-dark")
         await app.get_by_text("保存到设备",exact=True).click()
