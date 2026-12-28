@@ -591,12 +591,16 @@ $("earlier").onclick=()=>loadEarlier();
 let liveAssistant=false,streamReady=false;
 // Stream and watch are independent. Whichever arrives second must remove
 // duplicate output without touching other streamed text or its selection.
+const toolPart=item=>item.id&&["command","patch"].includes(item.role);
+function toolInHistory(events,id,text){
+  // The start event can precede the first byte of command output.
+  return events?.some(e=>e.kind==="tool"&&e.id===id&&
+    (["done","failed","denied"].includes(e.status)||e.output===text));
+}
 function reconcileFlow(events){
   if(!liveAssistant||!events?.length)return;
   for(const row of $("flow").querySelectorAll("[data-tool]")){
-    // The start event can precede the first byte of command output.
-    if(events.some(e=>e.kind==="tool"&&e.id===row.dataset.tool&&
-      (["done","failed","denied"].includes(e.status)||e.output===row.lastElementChild.textContent)))row.remove();
+    if(toolInHistory(events,row.dataset.tool,row.lastElementChild.textContent))row.remove();
   }
 }
 function renderFlow(parts){
@@ -604,20 +608,22 @@ function renderFlow(parts){
   liveAssistant=parts.some(p=>p.role==="assistant"&&p.text?.trim());
   pane.hidden=!parts.length;
   if(was!==liveAssistant&&snapshot?.events.some(e=>e.streaming||e.kind==="tool"))draw(snapshot);
+  // Keep the stream's complete append baseline, but don't reinsert a command
+  // already shown in history on every new chunk of the assistant's reply.
+  const visible=liveAssistant?parts.filter(p=>!toolPart(p)||!toolInHistory(snapshot?.events,p.id,p.text)):parts;
   const prior=new Map(Array.from(pane.children,row=>[row.partKey,row]));
-  updateRows(pane,parts.map(item=>{
+  updateRows(pane,visible.map(item=>{
     const label=({assistant:"正在回复",summary:"思考摘要",command:"命令输出",patch:"文件变更",plan:"执行计划"})[item.role];
     const key=json([item.role,item.id]),row=prior.get(key)||el("section",null,"delta");
     if(!row.partKey){
       row.partKey=key;
-      if(item.id&&["command","patch"].includes(item.role))row.dataset.tool=item.id;
+      if(toolPart(item))row.dataset.tool=item.id;
       row.append(el("b"),el("pre"));
     }
     syncPlainText(row.firstElementChild,label+(item.clipped?" · 最近片段":""));
     syncPlainText(row.lastElementChild,item.text);
     return row;
   }));
-  reconcileFlow(snapshot?.events);
   if(bottom)end();
 }
 function mergeParts(prior,items){

@@ -1575,9 +1575,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
           getSelection().setBaseAndExtent(reply,0,reply,5);
           demoView.events.at(-1).status="done";draw(demoView);
           if($("flow").querySelector('[data-tool="cmd7"]'))return false;
-          renderFlow([{id:"new",role:"command",text:"another-command"},
-                      {id:"reply",role:"assistant",text:"reply-in-progress…"}]);
-          return reply.isConnected&&getSelection().toString()==="reply";
+          // The next stream frame can still contain the completed command.
+          const original=snapshot,changes=new MutationObserver(()=>{});
+          changes.observe($("flow"),{childList:true});
+          try{
+            snapshot=demoView;
+            renderFlow([{id:"cmd7",role:"patch",text:"patch-before-watch"},
+                        {id:"new",role:"command",text:"another-command"},
+                        {id:"reply",role:"assistant",text:"reply-in-progress…"}]);
+            return !changes.takeRecords().length&&reply.isConnected&&getSelection().toString()==="reply";
+          }finally{snapshot=original;changes.disconnect();}
         }""")
         await expect(pc.locator("#flow pre")).to_have_text(["another-command","reply-in-progress…"])
         await expect(pc.locator("#messages .note")).to_have_count(1)
