@@ -2094,8 +2094,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
           return create.isConnected&&!create.hidden;
         }""")
         await capture(app,"phone-drawer-landscape")
+        delayed_search=await app.evaluate_handle("()=>drawer.panel.load")
         await app.mouse.click(620,140)
         await expect(app.locator("#modal")).to_be_hidden()
+        # A debounced search can fire after dismissal while its DOM remains.
+        assert await delayed_search.evaluate("async load=>{const before=activityRead;await load();return activityRead===before}")
+        await delayed_search.dispose()
         await app.set_viewport_size({"width":390,"height":844})
         await app.locator("#switcher").click()
         await app.locator("#dialogBody .log").filter(has_text="Start 0").click()
@@ -2585,11 +2589,23 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 event("session_meta",id=f"20000000-0000-4000-8000-{i:012d}",cwd=str(b.project))+
                 event("event_msg",type="user_message",message=title or f"分页任务 {i:02d}"))
         for i in range(1,63):task(i)
+        first_page_task=folder/"page-20.jsonl"
+        with first_page_task.open("a") as f:
+            f.write(event("event_msg",type="task_started",turn_id="page-one"))
         await b.call("create","--resume","log-missing","--id","page-first")
         await pc.locator("#sideOrder").select_option("title")
         search,more=pc.locator("#filter"),pc.locator("#recent .more")
         await search.fill("分页任务")
-        await expect(links).to_have_count(60)
+        await expect(links).to_have_count(59)
+        await expect(pc.locator("#roster .taskSpinner")).to_be_visible()
+        # The second page reports a completion on the first page without
+        # resending that row. No background poll should be necessary.
+        with first_page_task.open("a") as f:
+            f.write(event("event_msg",type="task_complete",turn_id="page-one"))
+        await b.call("create","--resume","log-missing","--id","page-stopped")
+        await more.press("Enter")
+        await expect(links).to_have_count(62)
+        await expect(links.locator(".taskSpinner")).to_have_count(0)
         await search.fill("分页任务 62")
         await expect(more).to_be_hidden()
         await expect(links).to_have_count(1)

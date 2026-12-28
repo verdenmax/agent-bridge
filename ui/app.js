@@ -2572,6 +2572,7 @@ function historyPanel(search,filtersState,initial=filtersState){
   let projects=[],projectList="",labels=new Map();
   const folder=path=>labels.get(path)||folderName(path);
   const atTop=()=>compact||drawer?.panel?.root===root;
+  const mounted=()=>compact?root.isConnected:inDialog(root);
   function matches(row){
     if(project.value&&project.value!==row.project)return false;
     const term=q.value.trim().toLowerCase();
@@ -2656,15 +2657,22 @@ function historyPanel(search,filtersState,initial=filtersState){
     if(!nodes.length&&rows.length===hidden)nodes.push(el("p",loading?"正在读取历史…":q.value||project.value?"没有匹配的会话":"尚无历史会话"));
     replaceTaskRows(list,nodes);highlight();
   }
+  function syncActivity(page){
+    // The last page carries activity for the entire query, including rows
+    // retained from a previous page.
+    if(!page.desktop_active)return;
+    const latest=new Set(page.desktop_active);
+    for(const row of rows)row.desktop_running=latest.has(row.session);
+  }
   async function load(offset=0,depth=offset?0:rows.length||filtersState?.depth||0){
-    if(!root.isConnected)return;
+    if(!mounted())return;
     clearTimeout(timer);
     const generation=++seq,read=++activityRead;
+    const active=()=>seq===generation&&mounted();
     const filter={project:project.value,query:q.value.trim(),sort:sort.value};
     loading=true;loadError="";
     if(!rows.length)drawRows();
     try{
-      const active=()=>seq===generation&&(compact?root.isConnected:inDialog(root));
       const page=await libraryRange(filter,active,depth,offset?{items:rows,next:offset,total}:null);
       if(!page||!active())return;
       // Rebuilding an overlapping page can change projects without changing total.
@@ -2672,11 +2680,11 @@ function historyPanel(search,filtersState,initial=filtersState){
       const selected=page.items.find(row=>row.session===current?.session);
       if(selected)recovered("pin:"+selected.pinned);
       rows=page.items;next=page.next;total=page.total;
-      rememberLogs(rows);
+      syncActivity(page);rememberLogs(rows);
       if(filtersState&&(!mobile||!filter.query&&!filter.project&&filter.sort==="recent"))filtersState.depth=rows.length;
       activeRows=trackDesktop(page,read,!!filter.query||!!filter.project)??activeRows;
     }catch(err){
-      if(seq!==generation||!root.isConnected)return;
+      if(!active())return;
       if(!rows.length)count.textContent="";
       loadError=failure(err);
     }
@@ -2698,11 +2706,9 @@ function historyPanel(search,filtersState,initial=filtersState){
   };
   sort.onchange=project.onchange=()=>reset(false);
   function activity(page,tasks){
-    rememberLogs(page.items);
-    const latest=new Set(page.desktop_active);
+    syncActivity(page);rememberLogs(page.items);
     let redraw=!!activeRows.length;
     activeRows=tasks;
-    for(const r of rows)r.desktop_running=latest.has(r.session);
     const pane=compact?$("sessionPane"):$("dialogBody");
     if(!loading&&!pane.scrollTop&&!root.contains(document.activeElement)&&!q.value&&!project.value&&sort.value==="recent"&&rows.length<=60){
       redraw||=next!==page.next||total!==page.total||json(projects)!==json(page.projects)||json(rows)!==json(page.items);
@@ -2802,8 +2808,7 @@ function trackDesktop(page,read,filtered=false){
   // project's record may share the same thread reference.
   if(!filtered)desktopRefs.clear();
   else if(page.desktop_active){
-    const active=new Set(page.desktop_active);
-    for(const row of page.items)if(!active.has(row.session))clearActivity(row);
+    for(const row of page.items)if(!row.desktop_running)clearActivity(row);
   }
   for(const row of tasks)if(row.thread_ref&&historyRow(row).desktop_running)desktopRefs.set(row.thread_ref,row.session);
   if(idleTask(current)||current?.state==="history")controls();
