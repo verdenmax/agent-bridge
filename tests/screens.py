@@ -1477,7 +1477,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.unroute("**/rpc",pair_loss)
         assert confirms==[True]
         await app.get_by_text("used a",exact=True).wait_for()
-        await device_ui.tour(capture)
+        await device_ui.tour(capture,store)
         assert (claims,approved)==(3,2)
         assert '"token"' not in json.dumps(store["target"])
         # Reopen an older single-route installation before adding a second real host.

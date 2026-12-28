@@ -64,6 +64,7 @@ const tour=(()=>{
   }
   function paired(){offer={cycle};}
   async function ready(){
+    if(run&&(!online||run.task!==current?.session))stop();
     if(!offer||!online||!catalog||refreshing||document.hidden)return;
     const ticket=offer;
     if(ticket.cycle!==cycle||ticket.pending)return;
@@ -72,19 +73,20 @@ const tour=(()=>{
     const first=await native({action:"takeTour"}).catch(()=>false);
     if(ticket!==offer)return;
     offer=null;
-    if(first&&ticket.cycle===cycle&&online&&!document.hidden&&pages.chat()&&
-       !noticeSession&&!document.activeElement?.matches("input,textarea,button"))start();
+    const focus=document.activeElement;
+    if(first&&ticket.cycle===cycle&&online&&!document.hidden&&pages.chat()&&!noticeSession&&
+       !(shown(focus)&&focus.matches("input,textarea,button")))start();
   }
   function replay(){dismiss();start();}
   function start(){
     stop();
-    const session=run={cycle,queue:[...topics],completed:0,dispose:()=>{}};
+    const session=run={cycle,task:current?.session,queue:[...topics],completed:0,dispose:()=>{}};
     show(session);
   }
   function show(session,index=0){
     if(session!==run)return;
     session.dispose();
-    if(session.cycle!==cycle||!session.queue.length)return void stop();
+    if(session.cycle!==cycle||session.task!==current?.session||!session.queue.length)return void stop();
     const topic=session.queue[0],step=topic.steps[index];
     function advance(){
       if(session!==run)return;
@@ -114,7 +116,7 @@ const tour=(()=>{
     session.dispose=coach(host,anchor,{
       topic:topic.id,title,text:typeof text==="function"?text():text,action,custom,
       progress:(session.completed+1)+" / "+total,
-      valid:()=>session===run&&session.cycle===cycle&&pages[page]()===host&&(!topic.when||topic.when()),
+      valid:()=>session===run&&session.cycle===cycle&&session.task===current?.session&&pages[page]()===host&&(!topic.when||topic.when()),
       advance,skipTopic,refresh:()=>show(session,index)
     });
   }
@@ -174,6 +176,11 @@ const tour=(()=>{
       // A tap in the dimmed composer must not open the keyboard.
       e.preventDefault();e.stopImmediatePropagation();
     }
+    function focus(e){
+      // WebKit can focus the editor from a touch even after pointerdown was
+      // cancelled. Keep focus inside the guide unless a real panel is opening.
+      if(!changing&&!card.contains(e.target)&&!hit(e)&&alive())card.focus({preventScroll:true});
+    }
     function keys(e){
       if(e.key==="Escape"){e.preventDefault();e.stopImmediatePropagation();stop();return;}
       if(e.key==="Tab"){
@@ -191,12 +198,19 @@ const tour=(()=>{
       else anchor.click();
     };
     const resize=new ResizeObserver(schedule),changes=new MutationObserver(schedule);
-    for(const node of [anchor,card])resize.observe(node);
+    // A new question or approval takes priority over education.
+    const decisions=$("decisions");
+    const urgent=new MutationObserver(()=>{if(!decisions.hidden&&decisions.querySelector("[data-request]"))stop();});
+    urgent.observe(decisions,{childList:true});
+    // A bottom sheet moves its header when asynchronous content arrives
+    // without changing the size of the back button itself.
+    for(const node of [host,anchor,card])resize.observe(node);
+    if(host===document.body)for(const node of $("heading").children)resize.observe(node);
     for(const dialog of document.querySelectorAll("dialog"))
       changes.observe(dialog,{attributes:true,attributeFilter:["open","class"]});
     changes.observe(anchor,{attributes:true,attributeFilter:["hidden","disabled"]});
     const listeners=[
-      [document,"click",click],[document,"keydown",keys],[document,"pointerdown",pointer],
+      [document,"click",click],[document,"keydown",keys],[document,"pointerdown",pointer],[document,"focusin",focus],
       [window,"resize",schedule],[window,"scroll",schedule],[window,"animationend",schedule],
       [window.visualViewport,"resize",schedule],[window.visualViewport,"scroll",schedule],
       [card,"pointerdown",e=>e.stopPropagation()]
@@ -207,7 +221,7 @@ const tour=(()=>{
     return ()=>{
       disposed=true;
       for(const [node,name,fn] of listeners)node?.removeEventListener(name,fn,true);
-      resize.disconnect();changes.disconnect();cancelAnimationFrame(frame);layer.remove();
+      urgent.disconnect();resize.disconnect();changes.disconnect();cancelAnimationFrame(frame);layer.remove();
     };
   }
   function position(layer,anchor){

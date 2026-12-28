@@ -2204,6 +2204,7 @@ function applyScope(data,full=false,request=++scopeRead){
       dismiss();$("dialogBody").replaceChildren();
     }
     if(replaced){
+      tour.stop();
       ++cycle;busy.clear();quota.reset();refreshing=false;roster=[];lastList="";select(null);
       clearWorkspaceMemory();
     }
@@ -2519,7 +2520,9 @@ function drawerParent(trigger){
 async function workspaceMenu(focusSearch=false,range=null,visit=null){
   const top=el("p","正在读取工作区…");
   modal(mobile?computers.title(true):"会话与历史",top);
-  drawerVisit=null;
+  // The footer is interactive before the scope and task list arrive. A fast
+  // tap on usage or settings must still have a valid route back to the drawer.
+  drawerVisit=visit?.cycle===cycle?visit:{cycle,top:0};
   $("modal").classList.add("navDrawer");quota.sync();
   openingSearch=range?{top,range}:null;
   try{

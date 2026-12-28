@@ -217,7 +217,7 @@ class Device:
             }
         }""")
 
-    async def tour(self,capture):
+    async def tour(self,capture,store):
         """Operate the real paired phone, including the menus behind the tips."""
         page=self.page
         guide=page.locator("#tour")
@@ -241,10 +241,18 @@ class Device:
         await tap("files","#taskFolder")
         await expect(page.locator("#modal.fileBrowser")).to_be_visible()
         await tap("files","#close")
-        await tap("menu","#switcher")
-        await tap("usage","#drawerQuota")
-        await expect(page.locator(".quotaList")).to_be_visible()
-        await tap("usage","#dialogBack")
+        # On a slow connection the drawer footer works before its list arrives.
+        await page.wait_for_function("()=>!scopeRequest&&!catalogRequest")
+        started,release=store["grant_gate"]=asyncio.Event(),asyncio.Event()
+        try:
+            await tap("menu","#switcher")
+            await asyncio.wait_for(started.wait(),5)
+            await tap("usage","#drawerQuota")
+            await expect(page.locator(".quotaList")).to_be_visible()
+            await tap("usage","#dialogBack")
+        finally:
+            del store["grant_gate"]
+            release.set()
         await tap("settings","#disconnect")
         await expect(page.locator("#computerPicker")).to_be_visible()
         await tap("settings","#computerPicker")
