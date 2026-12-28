@@ -625,7 +625,10 @@ class Device:
             assert self.steps[-1] == action
             await expect(box).to_have_value("请核对手机端。")
             if code=="SPEECH_PERMISSION":
-                await page.locator("#close").click()
+                self.speech_error=None
+                await page.get_by_text("重新听写",exact=True).click()
+                await expect(page.locator("#hearing")).to_have_text("请核对")
+                await page.locator("#cancelVoice").click()
         await page.get_by_text("使用系统识别重试",exact=True).click()
         await expect(page.locator("#hearing")).to_have_text("请核对")
         await page.locator("#cancelVoice").click()
