@@ -536,9 +536,10 @@ function renderResponse(node,text,thread,cwd){
       const pre=el("pre",code.join("\n"));
       const copy=button("复制","quiet",async()=>{
         const source=pre.textContent;
+        copy.textContent="复制";
         await copyText(source,bar);
         if(pre.textContent===source)copy.textContent="已复制";
-      });
+      },{keepFocus:true});
       bar.append(copy);
       block.append(bar,pre);node.append(block);continue;
     }
@@ -569,7 +570,12 @@ function renderResponse(node,text,thread,cwd){
     if(i+1<lines.length)node.append("\n");
   }
 }
+const copyDenied="浏览器未允许复制，请检查剪贴板权限";
 async function copyText(text,parent){
+  // Only discard a prior clipboard error in the same reading surface.
+  const dialog=parent?.closest("dialog");
+  if(!dialog&&$("banner").textContent===copyDenied)banner("");
+  if(dialog===$("modal")&&$("dialogError").textContent===copyDenied)$("dialogError").textContent="";
   try{await navigator.clipboard.writeText(text);return;}
   catch{
     if(!parent?.isConnected||parent.closest("dialog:not([open])"))throw Error("复制已取消");
@@ -578,7 +584,7 @@ async function copyText(text,parent){
     try{field.select();if(document.execCommand?.("copy"))return;}
     catch{/* Some WebViews expose the method but forbid it. */}
     finally{field.remove();prior?.focus({preventScroll:true});}
-    throw Error("浏览器未允许复制，请检查剪贴板权限");
+    throw Error(copyDenied);
   }
 }
 function messageFooter(e,agent){
@@ -590,9 +596,10 @@ function messageFooter(e,agent){
   }
   if(e.text){
     const copy=button("","quiet copyAnswer",async()=>{
+      copy.replaceChildren(icon("copy"));
       await copyText(e.text,bar);
       copy.replaceChildren(icon("check"));setTimeout(()=>copy.replaceChildren(icon("copy")),1400);
-    });
+    },{keepFocus:true});
     copy.title=e.truncated?"复制可见部分":agent?"复制回复":"复制消息";
     copy.setAttribute("aria-label",copy.title);copy.append(icon("copy"));bar.append(copy);
   }

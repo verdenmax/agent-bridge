@@ -284,7 +284,7 @@ if(mobile){
     contact=false;
     const control=e.target.closest("button");
     if(!tap||!control){last=null;return;}
-    if(last&&last.page!==sheetPage&&control.closest("#modal,#fileViewer")&&repeatTap(last,e)){
+    if(last&&last.page!==sheetPage&&control.closest("#modal,#fileViewer,#choicePanel")&&repeatTap(last,e)){
       e.preventDefault();e.stopImmediatePropagation();return;
     }
     last={page:sheetPage,x:e.clientX,y:e.clientY,time:e.timeStamp};
@@ -1806,6 +1806,12 @@ async function submit(op,reply){
 // Stop can move under the finger that just tapped Send. A quick rejection
 // can also restore the draft before the second tap. Remember no message data.
 let lastComposerTap;
+// A dialog can disappear after Copy and expose Send or Stop at the same
+// coordinates. Capture the first click before its action closes the dialog.
+document.addEventListener("click",event=>{
+  if(event.detail&&event.target.closest?.("dialog[open]"))
+    lastComposerTap={x:event.clientX,y:event.clientY,time:event.timeStamp};
+},true);
 document.addEventListener("pointerdown",event=>{
   if(!lastComposerTap)return;
   if(event.target.closest("#send,#stop"))lastComposerTap.held=repeatTap(lastComposerTap,event);

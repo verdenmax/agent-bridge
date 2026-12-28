@@ -291,9 +291,10 @@ const phone=(()=>{
     }else code.textContent=text;
     row.append(code);
     const copy=button("","quiet copyPart",async()=>{
+      copy.replaceChildren(icon("copy"));
       await copyText(text,row);
       copy.replaceChildren(icon("check"));setTimeout(()=>copy.replaceChildren(icon("copy")),1200);
-    });
+    },{keepFocus:true});
     copy.setAttribute("aria-label","复制"+label);copy.append(icon("copy"));row.append(copy);return row;
   }
   const sheets=new WeakMap();

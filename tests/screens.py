@@ -171,6 +171,13 @@ async def check_composer(page):
         const tapAction=()=>document.elementFromPoint(clientX,clientY).closest("button")?.dispatchEvent(
           new MouseEvent("click",{detail:1,clientX,clientY}));
         response={state:"submitted"};
+        // A second tap at the same coordinates can land on the composer
+        // when the first tap closes the sheet above it.
+        modal("选择文本");
+        $("close").dispatchEvent(new MouseEvent("click",{detail:1,clientX,clientY}));
+        tapAction();await Promise.resolve();
+        if(calls.length||$("text").value!=="append")throw Error("tap through sheet");
+        write("append");
         tapAction();await Promise.resolve();tapAction();await Promise.resolve();
         if(calls.length!==1||calls[0].op!=="steer"||$("stop").disabled)throw Error("append interrupted");
         response={state:"unknown"};
