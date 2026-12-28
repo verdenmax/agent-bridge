@@ -242,6 +242,17 @@ class Device:
         await expect(page.locator("#dialogBody")).to_contain_text("系统安装")
         assert self.steps[-2:] == [("downloadUpdate","v0.1.0-beta.10"),("installUpdate","v0.1.0-beta.10")]
         await page.locator("#close").click()
+        self.update_errors["downloadUpdate"]="UPDATE_STORAGE"
+        await page.locator("#welcomeSettings").click()
+        await download.click()
+        await expect(page.locator("#dialogBody")).to_contain_text("空间")
+        await expect(page.get_by_text("确认安装",exact=True)).to_have_count(0)
+        self.update_errors.clear()
+        self.update_errors["checkAsset"]="OFFLINE"
+        await page.locator("#dialogBody").get_by_text("检查更新",exact=True).click()
+        await expect(page.locator(".releaseCard [role=status]")).to_contain_text("暂时无法连接 GitHub")
+        self.update_errors.clear()
+        await page.locator("#close").click()
         await page.evaluate("""() => {
             const feed=tag=>'<feed><entry><link rel="alternate" href="https://github.com/verdenmax/agent-bridge/releases/tag/'+tag+'"/></entry></feed>';
             if(phone.nextTag(feed('v1.0.0-beta.9'),'v1.0.0')||
