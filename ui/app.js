@@ -461,13 +461,14 @@ function modal(title,...children) {
   drawer=null;
   pickers.close();
   $("modal").classList.remove("toolSheet","taskEditor","navDrawer","settingsPage","quotaPage","fileBrowser");
-  $("modal").scrollTop=$("dialogBody").scrollTop=0;
   // A new page clears transient feedback. Live updates on this page keep it.
   $("modal").querySelectorAll(":scope > .toast").forEach(tip=>tip.remove());
   $("dialogTitle").textContent=title;$("dialogError").textContent="";
   $("dialogBody").replaceChildren(...children);
   if(!$("modal").open)presentDialog($("modal"));
   else{cancelNotice();$("dialogTitle").focus({preventScroll:true});}
+  // Closed dialogs ignore scrollTop. Reset before callers restore a saved list position.
+  $("modal").scrollTop=$("dialogBody").scrollTop=0;
 }
 // Controls which act on the current conversation must expire with that view.
 function sessionModal(title,...children){
@@ -1025,7 +1026,8 @@ function controls(){
   attach.disabled=lock||!!fileCheck||!ready;
   attach.onclick=canUpload?attachmentOptions:()=>browse();
   attach.title=canUpload?(canBrowse?"添加附件或浏览项目":"添加附件"):"浏览项目文件";
-  attach.setAttribute("aria-label",attach.title);
+  const count=!$("attachments").hidden&&selected.length;
+  attach.setAttribute("aria-label",attach.title+(count?"，已选 "+count+" 个附件":""));
   const sendable=!waiting&&(history?!issue:liveSendable());
   if(activeReply?.isConnected){
     const q=snapshot&&latestFollowup(snapshot.events||[]);
@@ -1752,6 +1754,9 @@ function checkedSelection(files){
 }
 function addFiles(files){
   selected=checkedSelection(files);projectFilesRemoved=false;renderFiles();
+  // Scroll only the tray. Showing the latest choice must not move the conversation.
+  const tray=$("attachments");
+  tray.scrollTop=tray.scrollHeight;
 }
 // Copy the transient FileList synchronously. Validate bytes locally before any
 // upload, and recheck the current queue after the user may have removed a file.
@@ -3350,14 +3355,11 @@ function historyPanel(search,filtersState,initial=filtersState){
       nodes.push(taskEntry(r,folder(r.project),r===binding?null:binding||r));
     }
     if(total!=null)count.textContent=total-hidden;
-    if(loadError)nodes.push(el("p",loadError),button("重试","more quiet",()=>{
-      ++sheetPage;
-      return load(next||0);
-    },{keepFocus:true}));
+    if(loadError)nodes.push(el("p",loadError),pageButton("重试",()=>load(next||0)));
     else if(next!=null){
       // Keep a pending press only while it still refers to the same page.
       const last=list.lastElementChild;
-      const more=last?.pageOffset===next?last:button("加载更多","more quiet wide",()=>load(next),{keepFocus:true});
+      const more=last?.pageOffset===next?last:pageButton("加载更多",()=>load(next),true);
       more.pageOffset=next;
       if(loading)more.setAttribute("aria-disabled","true");
       else more.removeAttribute("aria-disabled");

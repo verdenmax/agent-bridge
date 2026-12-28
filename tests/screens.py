@@ -715,7 +715,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             {"type":"response_item","payload":{"type":"function_call","call_id":"one","name":"read","arguments":"child-only"}},
             {"type":"response_item","payload":{"type":"function_call_output","call_id":"one","output":"child first"}},
             {"type":"response_item","payload":{"type":"function_call","call_id":"two","name":"read","arguments":"second"}},
-            {"type":"response_item","payload":{"type":"function_call_output","call_id":"two","output":"child second"}},
+            {"type":"response_item","payload":{"type":"function_call_output","call_id":"two","output":"child second\n"*100}},
             {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"text":"Verified by worker [结果](worker.md#L1)"}]}}
         ]))+"\n")
         for i in range(24):
@@ -2771,6 +2771,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             if twin!=twins[-1]:await app.locator("#taskFolder").press("Enter")
         drafts=app.locator("#attachments")
         await expect(drafts.locator(".fileFolder")).to_have_text(["东  区/报表/","西区/报表/"])
+        await expect(app.locator("#attach")).to_have_accessible_name(re.compile("已选 2 个附件"))
+        await expect(drafts.locator(".chip").last).to_be_in_viewport(ratio=0.95)
         assert await drafts.locator(".fileFolder").evaluate_all("labels=>labels.every(e=>e.clientWidth>0&&e.scrollWidth<=e.clientWidth)")
         await drafts.get_by_label("移除 东  区/报表/明细.txt").press("Enter")
         await expect(drafts.get_by_label("预览 西区/报表/明细.txt")).to_be_focused()
@@ -3663,6 +3665,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         assert await app.evaluate("bridgeBack()")
         await expect(nested).to_be_focused()
         assert await app.evaluate("$('dialogBody').scrollTop")==top
+        assert await app.evaluate("bridgeBack()")
+        # A new tool sheet must not inherit the nested list's scroll position.
+        await reader.locator(".steps>summary").click()
+        await reader.locator(".activity").last.click()
+        await expect(app.locator("#dialogBody")).to_contain_text("child second")
+        assert await app.locator("#dialogBody").evaluate("n=>n.scrollHeight>n.clientHeight&&n.scrollTop===0")
         assert await app.evaluate("bridgeBack()")
         await expect(reader.locator(".fileOpen").first).to_be_visible()
         await change_scope(True,files=False)

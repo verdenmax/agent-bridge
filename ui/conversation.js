@@ -147,6 +147,13 @@ function alreadyReading(row,reader){
   for(let level=reader;level;level=level.up)if(same(level.row))return true;
   return !!same(current);
 }
+// A completed page can put a new task under the second tap of a double tap.
+function pageButton(label,load,wide=false){
+  return button(label,wide?"more quiet wide":"more quiet",()=>{
+    ++sheetPage;
+    return load();
+  },{keepFocus:true});
+}
 function agentRows(list,page,choose,more){
   const nodes=page.items.map(r=>{
     const open=button("","agentRow",()=>choose(r));
@@ -163,7 +170,7 @@ function agentRows(list,page,choose,more){
     open.title=[r.title,clockLabel(r.updated,true)].filter(Boolean).join(" · ");
     return open;
   });
-  if(page.next!=null)nodes.push(button("查看更多","more quiet",more,{keepFocus:true}));
+  if(page.next!=null)nodes.push(pageButton("查看更多",more));
   replaceTaskRows(list,nodes);
 }
 // The tool only hints at an opaque reference. Resolve it against the currently

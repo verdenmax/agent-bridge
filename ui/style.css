@@ -912,6 +912,7 @@ body:not(.mobile) #modal.quotaPage::backdrop{background:transparent;backdrop-fil
 }
 @container phoneScreen (height>500px){
   .mobile #messages .answerField :is(textarea,.choice){scroll-margin-bottom:52px}
+  .mobile #attach[data-count="1"]:after{display:none}
 }
 @container phoneScreen (max-height:500px){
   .mobile #footer:has(.listening){min-height:108px}
@@ -920,11 +921,11 @@ body:not(.mobile) #modal.quotaPage::backdrop{background:transparent;backdrop-fil
   .mobile #scroll:has(.answerField :focus){min-height:max(52px,18cqh)}
   .mobile #messages .answerField textarea{max-height:18cqh}
   .mobile #scroll:has(.answerField :focus)+.latestAnchor{visibility:hidden}
-  .mobile #composer:has(#attachments:not([hidden])) #attach{position:relative}
-  .mobile #composer:has(#attachments:not([hidden])) #attach:after{
-    content:attr(data-count);position:absolute;right:-4px;top:-3px;width:16px;line-height:16px;
-    font-size:11px;background:var(--ink);color:var(--surface);border-radius:50%
-  }
+}
+.mobile #composer:has(#attachments:not([hidden])) #attach{position:relative}
+.mobile #composer:has(#attachments:not([hidden])) #attach:after{
+  content:attr(data-count);position:absolute;right:-4px;top:-3px;width:16px;line-height:16px;
+  font-size:11px;background:var(--ink);color:var(--surface);border-radius:50%
 }
 #writerNotice{display:flex;align-items:center;gap:14px;border:1px solid var(--stroke);border-radius:18px;padding:15px 18px;margin-bottom:10px;background:var(--surface);color:var(--ink)}
 #writerNotice b{font-weight:600}

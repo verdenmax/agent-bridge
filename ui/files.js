@@ -1,6 +1,13 @@
 "use strict";
 // One renderer and reader for drafts, immutable message parts and mutable host files.
 // A path in assistant output is a hint, never a permission or a URL to navigate to.
+// Resolve duplicate names on entry, never for every path in a long transcript.
+function distinctFileRoot(path,paths){
+  if(!path||!paths&&!catalog?.machine)return;
+  const leaf=folderName(path);
+  const peers=(paths||knownProjects(catalog,path)).filter(p=>folderName(p)===leaf);
+  if(peers.length>1)return projectLabels(peers).get(path);
+}
 const messageFiles=(()=>{
   const MiB=1024*1024, fileLimit=filePreview.fileLimit, textLimit=256*1024, imageType=/^image\/(png|jpeg|webp|gif)$/;
   const overLimit=n=>Number.isInteger(n)&&n>fileLimit;
@@ -649,7 +656,8 @@ const messageFiles=(()=>{
         items.push(["download",filePreview.saveLabel(),()=>open(f,"save")]);
         if(mobile)items.push(["share","分享文件",()=>open(f,"share")]);
       }
-      const refresh=pickers.actions(row,[items],()=>available()&&reference===quoteAllowed(f),"文件操作",null,at);
+      const valid=()=>available()&&reference===quoteAllowed(f)&&limited===overLimit(f.size);
+      const refresh=pickers.actions(row,[items],valid,"文件操作",null,at);
       if(waiting&&reference)phone.afterDictation(refresh);
     });
   }
@@ -664,8 +672,8 @@ const messageFiles=(()=>{
       archiveBack=()=>{parent.restore();return true;};
     }
     const guard=generation,id=version,viewer=$("fileViewer"),body=$("fileBody");
-    const source=f.rootLabel||!f.path&&copyLabel(f.local)?.folder;
-    const origin=source&&"来自 "+source;
+    const originLabel=f.rootLabel||(f.path?distinctFileRoot(f.project):copyLabel(f.local)?.folder);
+    const origin=originLabel&&"来自 "+originLabel;
     const live=()=>guard===generation&&id===version&&viewer.open;
     const status=el("p","正在读取…","fileInfo"),actions=el("div",null,"fileActions");
     // Keep focus for retry without exporting another copy on key repeat.
@@ -768,7 +776,7 @@ const messageFiles=(()=>{
           const restricted=projectPreview;
           // Member paths are display-only. Return to the same pinned directory.
           open({name,local:memoryFile(member,name,"")},"preview",{
-            restricted,label:[f.rootLabel,f.name,position.path].filter(Boolean).join(" / "),
+            restricted,label:[originLabel,f.name,position.path].filter(Boolean).join(" / "),
             restore:()=>open(f,"preview",null,{...position,source})
           });
         }};
@@ -874,11 +882,7 @@ const messageFiles=(()=>{
 function fileBrowser({session,project,back,choose}={}){
   const scope=catalog?.file_policy?.revision,owner=cycle,task=version;
   const global=!session&&!project;
-  function distinctLabel(path,paths){
-    const leaf=folderName(path),peers=paths.filter(p=>folderName(p)===leaf);
-    if(peers.length>1)return projectLabels(peers).get(path);
-  }
-  const taskLabel=project&&catalog.machine&&distinctLabel(project,knownProjects(catalog,project));
+  const taskLabel=distinctFileRoot(project);
   const pane=el("div",null,"filePane");
   if(global)pane.dataset.locations="";
   const valid=()=>owner===cycle&&inDialog(pane)&&(global?scope===catalog?.file_policy?.revision:task===version);
@@ -936,7 +940,7 @@ function fileBrowser({session,project,back,choose}={}){
         last=section;
         const entry=row(location.name,location.path===location.name?"":location.path,true,()=>{
           locationVisit={id:location.id,top:box.scrollTop};
-          const label=catalog.file_policy.mode==="custom"&&distinctLabel(location.path,roots.map(r=>r.path));
+          const label=catalog.file_policy.mode==="custom"&&distinctFileRoot(location.path,roots.map(r=>r.path));
           directory({location:label?{...location,label}:location});
         });
         if(location.id===locationVisit?.id)focus=entry;
@@ -1066,6 +1070,8 @@ function fileBrowser({session,project,back,choose}={}){
         for(const entry of entries){
           const prior=byName.get(entry.name),button=item(entry,prior);
           if(prior){
+            // A changed size can invalidate the menu's preview and export actions.
+            if(prior.getAttribute("aria-expanded")==="true")pickers.check();
             if(prior===document.activeElement)refocus=button;
             if(refocus===button||prior.getAttribute("aria-expanded")==="true"){
               const rect=prior.getBoundingClientRect(),bounds=scroll.getBoundingClientRect();
