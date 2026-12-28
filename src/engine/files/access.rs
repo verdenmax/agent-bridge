@@ -77,12 +77,14 @@ impl FilePolicy {
             );
             let root = PathBuf::from(path);
             check_project(&root)?;
-            check_root(&root)?;
+            check_root(&root).context("BAD_GRANT")?;
             ensure!(
                 root.parent().is_some() && !roots.contains(&root),
                 "BAD_GRANT"
             );
-            roots.push(root);
+            // Validation is against the original path. Store the component
+            // spelling used by Path::starts_with, including Windows separators.
+            roots.push(root.components().collect::<PathBuf>());
         }
         Ok(Some(Self {
             mode,
