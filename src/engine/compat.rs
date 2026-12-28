@@ -111,3 +111,45 @@ impl Methods {
         });
     }
 }
+
+/// Match only the one pending SDK request. Never retain account, MCP or other
+/// private initialization fields. An absent catalog leaves the cold aliases.
+pub(super) fn claude(reply: &Value, id: &str) -> Result<Option<Vec<Value>>> {
+    let response = &reply["response"];
+    ensure!(
+        reply["type"] == "control_response"
+            && response["request_id"] == id
+            && response["subtype"] == "success"
+            && response["response"].is_object(),
+        "CLAUDE_UNSUPPORTED_PROTOCOL"
+    );
+    let Some(models) = response["response"].get("models") else {
+        return Ok(None);
+    };
+    let mut options = Vec::new();
+    for row in models.as_array().context("CLAUDE_UNSUPPORTED_PROTOCOL")? {
+        let Some(id) = row["value"].as_str().filter(|id| {
+            !id.is_empty()
+                && id.len() <= 128
+                && !id.starts_with('-')
+                && *id != "default"
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_.:-[]/".contains(&b))
+        }) else {
+            continue;
+        };
+        let efforts: Vec<_> = row["supportedEffortLevels"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|e| {
+                row["supportsEffort"] != false
+                    && matches!(*e, "low" | "medium" | "high" | "xhigh" | "max")
+            })
+            .collect();
+        options.push(json!({"id":id,"efforts":efforts}));
+    }
+    Ok(Some(options))
+}

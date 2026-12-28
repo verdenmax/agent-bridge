@@ -10,6 +10,37 @@ import sys
 import tempfile
 
 
+async def claude_contract(b,root,key):
+    # A compatible CLI may drop one effort or add a model. Wrong ACKs and
+    # incompatible settings must never receive a user payload.
+    binary=root/"bin"/"claude"
+    binary.write_text("""#!/usr/bin/env python3
+import json,sys
+from pathlib import Path
+request=json.loads(sys.stdin.readline())
+assert request["type"]=="control_request" and request["request"]["subtype"]=="initialize"
+mode=Path("sdk-mode").read_text()
+cid="wrong" if mode=="mismatch" else request["request_id"]
+choices=[dict(value="sonnet",supportsEffort=True,supportedEffortLevels=["low"]),dict(value="future")]
+result=dict(request_id=cid,subtype="success",response=dict(models=choices,account="private"))
+print(json.dumps(dict(type="control_response",response=result)),flush=True)
+if sys.stdin.readline():
+    Path("unexpected-turn").touch()
+""")
+    binary.chmod(0o700)
+    for case,reason in [("mismatch","CLAUDE_UNSUPPORTED_PROTOCOL"),("narrow","BAD_EFFORT")]:
+        (root/"sdk-mode").write_text(case)
+        op=("send",key,"never delivered","--id","sdk-"+case)
+        receipt=await b.call(*op)
+        assert (receipt["state"],receipt["detail"])==("rejected",reason),receipt
+        assert await b.call(*op)==receipt and not (root/"unexpected-turn").exists()
+    assert not (await b.call("history",key))["events"]
+    models=await b.call("models",key)
+    assert models["options"]==[dict(id="sonnet",efforts=["low"]),dict(id="future",efforts=[])]
+    assert "private" not in str(models)
+    binary.unlink()
+
+
 async def workspace(b,root,session,other,peer,remote):
     # Exercise public owner, agent and paired phone transports using the same operations.
     actions=await b.call("actions")
@@ -228,6 +259,11 @@ async def workspace(b,root,session,other,peer,remote):
     # One empty task remains reusable. No startup failure may reach turn/start,
     # publish a user message, leak upstream text, or be replayed by a receipt read.
     task=(await b.call("create","--harness","codex","--id","boot"))["session"]
+    (root/"bad-handshake").touch()
+    invalid=await b.call("send",task,"never delivered","--id","boot-init")
+    assert (invalid["state"],invalid["detail"])==("rejected","CODEX_INVALID_RESPONSE"),invalid
+    assert not (root/"opened").exists()
+    (root/"bad-handshake").unlink()
     cases={"exit":"CODEX_EXITED","invalid":"CODEX_INVALID_RESPONSE",
            "missing":"CODEX_NO_THREAD","truncated":"CODEX_TRUNCATED","auth":"CODEX_AUTH_REQUIRED",
            "unknown-state":"CODEX_INVALID_THREAD"}
@@ -256,6 +292,7 @@ async def workspace(b,root,session,other,peer,remote):
     assert await remote("create","--id","make")==new
     assert (await b.call("history",new["session"]))["settings"]["effort"]=="high"
     assert new["managed"] and "close" not in new["actions"]
+    await claude_contract(b,root,new["session"])
     await remote("close",new["session"],error="DENIED")
     assert await b.call("close",new["session"])=={"closed":True}
     new=await remote("create","--harness","antigravity","--model","b","--id","agy")
@@ -638,7 +675,7 @@ async def main(root):
         async with Bridge(env, root, state) as b:
             p=await b.call("probe")
             assert p["protocol"]==1 and p["managed"] and p["resume"] and not p["attach_existing_tui"],p
-            assert p["version"] and p["fork"] and p["images"] and p["history"] and p["steer"],p
+            assert p["version"] and p["fork"] and p.get("images") and p["history"] and p["steer"],p
             assert (await b.call("library"))["total"]==0
             print("AGY",p)
             await b.call("new",error="AUTH_REQUIRED")
@@ -660,7 +697,7 @@ async def main(root):
     env["PATH"] = ".::" + str(tools)
     async with Bridge(env,root,state,("--network","direct")) as b:
         # Quota and the write path use independent commands. A successful
-        # usage read must neither grant nor hide support for the ACP version.
+        # usage read cannot establish ACP protocol compatibility.
         start=root/"acp-startup"
         assert (await b.call("quota","antigravity"))["status"]=="ok"
         for version in ("1.6.2","1.6.3","1.6.4","1.99.0"):

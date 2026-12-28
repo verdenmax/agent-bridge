@@ -80,7 +80,7 @@ impl<'a> Selection<'a> {
             effort,
         })
     }
-    pub async fn resolve(self, cfg: &Config, acp: Option<&[Value]>) -> Result<Value> {
+    pub async fn resolve(self, cfg: &Config, advertised: Option<&[Value]>) -> Result<Value> {
         let Self {
             engine,
             model,
@@ -89,27 +89,34 @@ impl<'a> Selection<'a> {
         ensure!(ENGINES.contains(&engine), "BAD_HARNESS");
         if model.is_empty() {
             ensure!(effort.is_empty(), "BAD_EFFORT");
-        } else if engine != "antigravity" || acp.is_some() {
+        } else if engine != "antigravity" || advertised.is_some() {
             // A failed catalog read cannot prove the chosen model is absent.
-            let models = if engine == "codex" {
+            let models = if let Some(choices) = advertised {
+                choices.to_vec()
+            } else if engine == "codex" {
                 codex_models(cfg).await?
             } else {
-                models(cfg, engine, acp.unwrap_or_default()).await?
+                models(cfg, engine, &[]).await?
             };
-            let item = models
-                .iter()
-                .find(|v| v["id"] == model)
-                .context("BAD_MODEL")?;
-            ensure!(
-                effort.is_empty()
-                    || item["efforts"]
-                        .as_array()
-                        .is_some_and(|es| es.contains(&json!(effort))),
-                "BAD_EFFORT"
-            );
+            validate_model(&models, model, effort)?;
         }
         Ok(json!({"harness":engine,"model":model,"effort":effort}))
     }
+}
+
+fn validate_model(models: &[Value], model: &str, effort: &str) -> Result<()> {
+    let chosen = models
+        .iter()
+        .find(|v| v["id"] == model)
+        .context("BAD_MODEL")?;
+    ensure!(
+        effort.is_empty()
+            || chosen["efforts"]
+                .as_array()
+                .is_some_and(|es| es.iter().any(|e| e == effort)),
+        "BAD_EFFORT"
+    );
+    Ok(())
 }
 
 #[derive(Clone)]
@@ -205,6 +212,7 @@ struct TurnOptions {
     preset: Option<codex::Preset>,
 }
 struct State {
+    claude_models: Option<Vec<Value>>,
     turn_commands: Option<mpsc::Sender<TurnRequest>>,
     name: Option<String>,
     settings: Value,
@@ -268,6 +276,7 @@ impl Task {
             thread_ready: Arc::default(),
             state: Arc::new(Mutex::new(State {
                 settings,
+                claude_models: None,
                 turn_commands: None,
                 name: None,
                 native: None,
@@ -433,6 +442,21 @@ impl Task {
                 },
             )
         } else {
+            let choices = timeout(
+                Duration::from_secs(10),
+                initialize_claude(&mut input, &mut output),
+            )
+            .await
+            .context("CLAUDE_INIT_TIMEOUT")??;
+            self.state.lock().await.claude_models = choices.clone();
+            let model = options.settings["model"].as_str().unwrap_or_default();
+            if let Some(list) = choices.as_deref().filter(|_| !model.is_empty()) {
+                validate_model(
+                    list,
+                    model,
+                    options.settings["effort"].as_str().unwrap_or_default(),
+                )?;
+            }
             None
         };
         Ok((child, input, output, thread))
@@ -571,7 +595,11 @@ impl Task {
             "UNSUPPORTED"
         );
         if matches!(op, Op::Models { .. }) {
-            let list = models(&self.cfg, self.engine, &[]).await?;
+            let choices = self.state.lock().await.claude_models.clone();
+            let list = match choices {
+                Some(list) => list,
+                None => models(&self.cfg, self.engine, &[]).await?,
+            };
             let s = self.state.lock().await;
             return Ok(
                 json!({"models":list.iter().map(|m|&m["id"]).collect::<Vec<_>>(),"options":list,"current":s.settings["model"],"scope":"session"}),
@@ -669,6 +697,7 @@ impl Task {
                 // the selected model and the original native conversation.
                 let native = s.native.clone();
                 let mut settings = s.settings.clone();
+                let choices = s.claude_models.clone();
                 drop(s);
                 if let Some(model) = model {
                     let reviewer = settings["reviewer"].clone();
@@ -677,7 +706,7 @@ impl Task {
                         model,
                         effort: effort.as_deref().unwrap_or(""),
                     }
-                    .resolve(&self.cfg, None)
+                    .resolve(&self.cfg, choices.as_deref())
                     .await?;
                     if !reviewer.is_null() {
                         settings["reviewer"] = reviewer;
@@ -1207,6 +1236,31 @@ async fn read_models(w: &mut ChildStdin, r: &mut BufReader<ChildStdout>) -> Resu
     }
     ensure!(cursor.is_null(), "CODEX_MODELS_FAILED");
     Ok(rows)
+}
+
+// SDK control traffic stays on the same subprocess as the subsequent user turn.
+// Do not write a prompt or accept callback requests before the correlated ACK.
+async fn initialize_claude(
+    w: &mut ChildStdin,
+    r: &mut BufReader<ChildStdout>,
+) -> Result<Option<Vec<Value>>> {
+    let id = Uuid::new_v4().to_string();
+    put(
+        w,
+        json!({"type":"control_request","request_id":id,"request":{"subtype":"initialize"}}),
+    )
+    .await
+    .context("CLAUDE_INIT_FAILED")?;
+    let mut buf = Vec::new();
+    loop {
+        let frame = read_frame(r, &mut buf, 16 << 20)
+            .await
+            .context("CLAUDE_INIT_FAILED")?;
+        if matches!(frame["type"].as_str(), Some("system" | "keep_alive")) {
+            continue;
+        }
+        return compat::claude(&frame, &id);
+    }
 }
 
 async fn initialize(w: &mut ChildStdin, r: &mut BufReader<ChildStdout>) -> Result<()> {

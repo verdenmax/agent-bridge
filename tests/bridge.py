@@ -40,7 +40,8 @@ for line in sys.stdin:
     if req["method"] == "initialized":
         continue
     if req["method"] == "initialize":
-        result = {"userAgent": "catalog-fixture"}
+        from pathlib import Path
+        result = {} if Path("bad-handshake").exists() else {"userAgent": "catalog-fixture"}
     elif req["method"] == "thread/start":
         from pathlib import Path
         case=Path("startup").read_text()
