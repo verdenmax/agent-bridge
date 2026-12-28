@@ -609,6 +609,11 @@ function controls(){
   attach.title=canUpload?(canBrowse?"添加附件或浏览项目":"添加附件"):"浏览项目文件";
   attach.setAttribute("aria-label",attach.title);
   const sendable=!waiting&&(history?!issue:has("send_peer")||(active?has("steer"):has("send")));
+  if(activeReply?.isConnected){
+    const q=snapshot&&latestFollowup(snapshot.events||[]);
+    const reason=followupBlock(q,sendable);
+    syncFollowup(activeReply,reason,lock||reason===awaitingAnswer);
+  }
   // Completion can reach the transcript before the list restores send.
   // Keep typing uninterrupted while either source still reports a turn.
   const draftOnly=(active||executing(current))&&!sendable&&catalog?.write&&(current.managed||canBranch(current));
@@ -778,6 +783,10 @@ async function checkReceipt(r,onSettled){
   }catch(e){if(generation!==cycle)return;r.message=failure(e);}
   finally{r.checking=null;}
   if(r.request)syncReply(r);
+  if(r.followup&&current&&r.followup===followupKey(current,latestFollowup(snapshot?.events||[]))){
+    if(r.accepted)draw(snapshot);
+    controls();
+  }
   receipt();
 }
 // Keep the original command ID even when there is no live session yet.
@@ -839,6 +848,10 @@ function record(r,res,queried=false){
   r.rejection=r.failed?res.detail:null;
   r.check=["dispatching","unknown"].includes(res.state);
   r.accepted=["accepted","recorded","submitted"].includes(res.state);
+  if(r.accepted&&r.followup&&!r.resume){
+    answeredFollowups.add(r.followup);
+    if(answeredFollowups.size>64)answeredFollowups.delete(answeredFollowups.values().next().value);
+  }
   if(r.accepted&&r.outgoing&&!queried){
     // The conversation already conveys successful delivery. No transient footer reflow.
     r.message="";return;
@@ -1081,7 +1094,7 @@ function resetFiles(){
 }
 function renderFiles(){
   const tray=$("attachments"),session=current?.session;
-  tray.hidden=!selected.length||busy.has(session)&&!!attempts.get(session)?.outgoing;
+  tray.hidden=!selected.length||busy.has(session)&&!!attempts.get(session)?.outgoing?.files;
   tray.replaceChildren();
   $("attach").dataset.count=selected.length;
   for(const file of selected){
@@ -1309,7 +1322,11 @@ function finishOutgoing(r,late=false){
     // On an immediate rejection the file and options still belong to this
     // message. After switching views or checking status they can belong to a new one.
     const editing=late?editingDraft():$("text").value;
-    if(here&&!editing){
+    if(r.followup){
+      // The form owns its answers, even after a late rejection. Never restore into the composer.
+      if(!here||!activeReply?.isConnected||r.followup!==followupKey(current,latestFollowup(snapshot?.events||[])))
+        keepUnsent(attempts.get(r.session)||r,draft.text);
+    }else if(here&&!editing){
       $("text").value=draft.text;resize();
     }else if(!here&&attempts.get(r.session)===r&&!drafts.get(r.session))drafts.set(r.session,draft.text);
     else if(draft.text){
@@ -1363,27 +1380,51 @@ function localCommand(text){
   }
   return true;
 }
-async function submit(op){
+const answeredFollowups=new Set();
+const followupKey=(row,q)=>q&&json([threadKey(row),q.id]);
+const awaitingAnswer="回答结果待核对，请先查询状态。";
+function followupBlock(q,sendable){
+  if(!q||!sessionReady()||catalog?.write===false)return "当前无法发送回答。";
+  if(snapshot.pending?.length||snapshot.waiting_on)return "请先处理当前请求。";
+  if([...unconfirmed].some(r=>r.followup===followupKey(current,q)))return awaitingAnswer;
+  if(busy.has(current.session))return "正在提交…";
+  if(!sendable||desktopBusy(current)||writerBusy(current,snapshot))return "当前无法发送，请等待会话可写。";
+  if(fileCheck||mobile&&phone.recording())return "请先结束附件选择或语音输入。";
+  if(current.state==="history"&&(selected.length||$("model").value||$("reviewer").value))
+    return "请先处理草稿中的附件或下轮设置，再接续历史。";
+  return "";
+}
+function sendFollowup(q,text){
+  if(!current||json(latestFollowup(snapshot?.events||[]))!==json(q))return;
+  const key=followupKey(current,q);
+  const active=!!snapshot.active_turn;
+  const sendable=current.state==="history"?!resumeIssue(current,snapshot):
+    has("send_peer")||(active?has("steer"):has("send"));
+  if(answeredFollowups.has(key)||followupBlock(q,sendable))return;
+  return submit(active&&has("steer")?"steer":"send",{key,text});
+}
+async function submit(op,reply){
   if(!sessionReady()||busy.has(current.session)||desktopBusy(current)||writerBusy(current,snapshot))return;
   if(op!=="interrupt"&&(fileCheck||mobile&&phone.recording()))return;
   const source=current;
   let session=source.session;
   const turn=snapshot.active_turn;
-  const text=$("text").value;
+  const text=reply?.text??$("text").value;
   if(op!=="interrupt"&&((!text.trim()&&!selected.length)||!fitsMessage(text))){
     banner("请输入消息，长度不超过 32 KiB。");return;
   }
-  if(op!=="interrupt"&&localCommand(text))return;
+  if(!reply&&op!=="interrupt"&&localCommand(text))return;
   if(source.state==="history"&&resumeIssue(source,snapshot))return;
-  const files=op!=="interrupt"?selected.slice():[];
+  const files=!reply&&op!=="interrupt"?selected.slice():[];
   const guard=version;
   const r={id:nonce(),generation:cycle,message:"正在提交…",session,thread:threadKey(source),
     label:op==="interrupt"?"停止当前轮次":text||"附件消息"};
   const args={id:r.id,session};
+  if(reply)r.followup=reply.key;
   if(op!=="send")args.turn=turn;
   if(op!=="interrupt")args.text=text;
-  if(op==="send"&&has("send_with_model")&&!snapshot?.active_turn&&$("model").value)args.model=$("model").value;
-  if(op==="send"&&!snapshot?.active_turn&&$("reviewer").value){
+  if(!reply&&op==="send"&&has("send_with_model")&&!snapshot?.active_turn&&$("model").value)args.model=$("model").value;
+  if(!reply&&op==="send"&&!snapshot?.active_turn&&$("reviewer").value){
     const key=$("reviewer").dataset.intent==="permission"?"permission":"reviewer";
     if(!has(key))return banner("设备权限已变更，请重新选择审批方式。");
     args[key]=$("reviewer").value;
@@ -1395,7 +1436,7 @@ async function submit(op){
     const caption=files.length?"["+files.length+" 个附件] "+text:text;
     r.outgoing={text,caption,files:files.length,local:files};
     r.outgoing.before=new Set(echoKeys(snapshot.events,r.outgoing));
-    drafts.delete(session);$("text").value="";$("attachments").hidden=true;
+    if(!reply){drafts.delete(session);$("text").value="";$("attachments").hidden=true;}
     syncOutgoing();resize();end();
   }else{syncOutgoing();controls();}
   function finish(){
@@ -1405,12 +1446,14 @@ async function submit(op){
     // Once dispatched, a lost acknowledgement must not replay an attachment
     // or an explicit permission on the next message. Keep definite failures editable.
     const newerDraft=!!$("text").value;
-    if(guard===version&&r.outgoing&&(newerDraft||r.outgoing.dispatched&&(r.accepted||r.check))){
+    if(!reply&&guard===version&&r.outgoing&&(newerDraft||r.outgoing.dispatched&&(r.accepted||r.check))){
       if(files.length)resetFiles();
       if(args.permission||args.reviewer)$("reviewer").value="";
       if(args.model===$("model").value){$("model").value="";efforts($("effort"),modelOptions,"");}
     }
-    finishOutgoing(r,guard!==version);controls();
+    finishOutgoing(r,guard!==version);
+    if(reply&&r.accepted&&guard===version)draw(snapshot);
+    controls();
   }
   let linked=null;
   // Validation, binding and uploading yield to other clients. A removed project
@@ -1633,7 +1676,7 @@ function clearWorkspaceMemory(){
   dispatching.clear();
   railFilter.depth=0;
   $("taskCheck").hidden=true;
-  drafts.clear();deferredQuestions.clear();previews.clear();namesByThread.clear();
+  drafts.clear();deferredQuestions.clear();answeredFollowups.clear();previews.clear();namesByThread.clear();
   attempts.clear();unconfirmed.clear();desktopEnds.clear();desktopRefs.clear();
 }
 let pairingRequest;
@@ -1993,6 +2036,7 @@ function applyScope(data,full=false,request=++scopeRead){
      $("modal").open&&$("modal").classList.contains("settingsPage"))phone.settings(data,!!$("modal").querySelector(".connectionInfo"));
   quota.sync();
   if(current?.state==="history"&&snapshot)historyOptions(current,snapshot);
+  if(snapshot&&previous&&previous.write!==data.write)draw(snapshot);
   controls();
   return data;
 }

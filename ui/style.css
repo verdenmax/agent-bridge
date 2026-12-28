@@ -581,6 +581,10 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
 }
 #modelPicker small{overflow:hidden;text-overflow:ellipsis}
 .bubble .deferReply{display:none}
+.replyCard small:empty{display:none}
+.questionRecord summary{cursor:pointer;color:var(--muted);overflow-wrap:anywhere}
+.questionRecord[open] summary{margin-bottom:6px}
+.questionRecord p{padding-left:12px;color:var(--muted)}
 
 /* On phones only the navigation drawer owns the fixed settings action. */
 #modal:not(.navDrawer) .railFooter{display:none}
