@@ -1156,3 +1156,43 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 .fileGrantOptions button{flex:none}
 .fileGrantOptions .fileWarning{color:var(--danger,#bc5421)}
 @media(max-height:400px){.fileToolbar{display:flex;align-items:center;gap:5px}.fileTrail,.fileSearch{flex:1;min-width:0;margin-bottom:0}}
+
+/* Local first-connection guide. The cutout never owns the action underneath. */
+.mobile #tour{
+  position:fixed;inset:0;width:100%;height:100%;border:0;margin:0;padding:0;overflow:visible;
+  background:transparent;color:var(--ink);pointer-events:none;z-index:50;font:400 15px/1.55 system-ui;text-align:left;
+  --tour-tint:#345cca
+}
+#tour::backdrop{background:transparent;pointer-events:none}
+#tour .tourRing{
+  position:absolute;border-radius:16px;box-shadow:0 0 0 2px var(--tour-tint),0 0 0 150vmax rgb(15 21 34 / .38)
+}
+#tour .tourCard{
+  position:absolute;display:flex;flex-direction:column;background:var(--surface);border-radius:22px;
+  box-shadow:0 8px 36px #0002,0 2px 6px #0001;pointer-events:auto;outline:none
+}
+#tour .tourCard::before{
+  content:"";position:absolute;top:-7px;left:var(--tip);width:16px;height:16px;border-radius:3px;
+  transform:translateX(-50%) rotate(45deg);background:var(--surface)
+}
+#tour .tourCard[data-side=top]::before{top:auto;bottom:-7px}
+#tour .tourCard:is([data-side=left],[data-side=right])::before{top:calc(var(--tip) - 8px);left:0}
+#tour .tourCard[data-side=left]::before{left:100%}
+#tour .tourContent{overflow:auto;padding:16px 20px 0;color:var(--muted);overscroll-behavior:contain;overflow-wrap:anywhere}
+#tour .tourMeta{display:flex;gap:12px;justify-content:space-between;font-weight:500;font-size:13px;color:var(--tour-tint)}
+#tour .tourMeta span:first-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#tour .tourMeta span:last-child{flex:none;font-variant-numeric:tabular-nums}
+#tour strong{display:block;color:var(--ink);font-size:18px;font-weight:600;margin:8px 0 4px}
+#tour .tourButtons{display:flex;justify-content:space-between;padding:12px;gap:8px;flex:none}
+#tour .tourButtons button{padding:0 15px;min-height:48px;width:auto;border-radius:24px;font:500 15px/1.4 system-ui}
+#tour .tourButtons button.primary{margin-left:auto;background:var(--ink);color:var(--surface)}
+#tour .tourButtons .quiet{color:var(--muted)}
+@media(prefers-color-scheme:dark){
+  .mobile #tour{--tour-tint:#a6c5ff}
+  #tour .tourRing{box-shadow:0 0 0 2px var(--tour-tint),0 0 0 150vmax #0008}
+}
+@media(max-height:480px){
+  #tour .tourContent{padding:10px 16px 0}
+  #tour strong{font-size:16px;margin:2px 0}
+  #tour .tourButtons{padding:6px 10px}
+}

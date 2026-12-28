@@ -253,6 +253,9 @@ public final class Probe extends Instrumentation {
             String code=js("document.getElementById('digits').textContent").replace("\"","");
             request("code "+code,read);
             until("document.getElementById('messages').innerText.includes('PCFIRST')",65);
+            until("document.querySelector('#tour .quiet')",20);
+            js("document.querySelector('#tour .quiet').click()");
+            until("!document.getElementById('tour')",5);
             if(!js("!document.getElementById('messages').innerText.includes('PCAGAIN') && !document.getElementById('messages').innerText.includes('PCDRAFT')").equals("true"))throw new AssertionError("draft");
             if(cx){
                 js("document.getElementById('switcher').click()");

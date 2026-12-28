@@ -55,6 +55,16 @@
 
 每个绑定只有一个 [请求客户端](../../ui/agent.js)。离开时保存内存文字草稿和未确认回执，切换后清除消息、附件、审批、模型目录和活动状态。切回原电脑后，投递不明的附件消息保留文字、附件数量和原命令编号，不恢复手机文件或项目文件的本地预览。所有响应包括失败都必须属于原绑定，切回同一台也创建新绑定。[通信库](../../mobile/core/src/routes.rs) 在断开时先取消排队和正在等待的拨号，再清理复用连接与后台探测。切换不会重发上一台的命令。Android 使用独立的串行队列写目录和断开，避免离线请求占满网络线程时阻塞切换。
 
+### 手机首次连接教程
+
+[使用教程](../../ui/tour.js) 由手机端共用，触发和显示分开。手机第一次配对前没有已保存的电脑，电脑确认授权且手机保存成功后，等当前连接拿到任务列表和权限信息再尝试显示。Android 的本地偏好和 iOS 的 UserDefaults 通过 `takeTour` 记录是否已提示。这个布尔值独立于配对簿、设备和发布版本。跳过、重连、忘记设备再配对都不会重置它。已保存电脑的老用户从设置首项主动重看。
+
+维护步骤时先在真实页面为入口保留唯一且稳定的 ID，再到 `topics` 声明页面、目标、文案和适用条件。页面移动时一并更新页面映射和 UI27。只存是否提示过，重看时根据当前任务和授权重建顺序，旧序号不会误指向新功能。目标缺失就跳过，页面、连接或授权失效时结束引导。提示层挂在当前对话框内，按可视区域和实际控件位置重新定位。
+
+引导只允许用户主动打开已有的查看入口。设备切换只说明位置。教程没有主机 RPC，也不提交任务、审批、权限或连接变更，界面原有的读取仍按当前设备授权执行。打开通知和离开连接会解除提示层及监听器。
+
+设计参考了 [Apple 的首次使用指南](https://developer.apple.com/design/human-interface-guidelines/onboarding)与 [TipKit 的展示规则](https://developer.apple.com/videos/play/wwdc2024/10070/)，允许跳过、重看并按场景显示。[Android 富提示](https://developer.android.com/develop/ui/compose/components/tooltip)提供锚点和操作的交互参考。稳定标识和分步导航借鉴了 [Chromium 教程](https://chromium.googlesource.com/chromium/src/%2B/refs/tags/139.0.7258.48/components/user_education/tutorials.md) 和 [Driver.js 交互式引导](https://driverjs.com/docs/interactive-tours)。两端使用随包发布的本地界面，无须在线加载脚本。
+
 ## 从自有 UDP 入口接入
 
 机主已在外部部署双向 UDP 转发时，可以在启动电脑端之前仅给该进程设置 `BRIDGE_FORWARD_ADDR`。格式为 IP 和端口组成的套接字地址，IPv6 需要方括号。使用 `--network direct serve --ui`。空地址、零端口、组播和混用 relay 会被拒绝。转发器需要将每个来源的数据报送到本次主机的 UDP 端点，并把回复送回原来源。CLI 的 address 仍返回真实本机端点，便于转发器对接。这个变量本身不建立隧道。

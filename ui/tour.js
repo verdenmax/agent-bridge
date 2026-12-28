@@ -1,0 +1,241 @@
+//! Guide: docs/components/clients.md
+"use strict";
+// A step names a live control and its page, never a screen coordinate, translated
+// label or list position. Only navigation controls can be activated by the guide.
+const tour=(()=>{
+  let offer,run;
+  const shown=n=>n&&!n.disabled&&n.getClientRects().length;
+  const pages={
+    chat:()=>!document.querySelector("dialog[open]")&&document.body,
+    actions:()=>$("choicePanel").open&&$("choicePanel"),
+    children:()=>$("agents").open&&$("agents"),
+    drawer:()=>modalPage("navDrawer"),
+    quota:()=>modalPage("quotaPage"),
+    settings:()=>modalPage("settingsPage"),
+    files:()=>modalPage("fileBrowser")
+  };
+  function modalPage(name){
+    const dialog=$("modal");
+    return dialog.open&&dialog.classList.contains(name)&&dialog;
+  }
+  // Paired panels have a second, explanatory step on the real close/back
+  // control. The title menu has no close button, so use its own dismiss API.
+  const topics=[
+    {id:"task",when:()=>!!current,steps:[
+      ["chat","commands","轻点任务标题","打开操作菜单，查看这条对话有哪些可用操作。","查看操作"],
+      ["actions","choicePanel","任务操作","在这里复制会话信息或查看详情。可用操作取决于引擎和电脑授权。","下一步",()=>pickers.close()]
+    ]},
+    {id:"files",when:()=>!!current&&projectFiles(),steps:[
+      ["chat","taskFolder","浏览项目文件","轻点文件夹或标题下的路径，打开当前任务的项目目录。","打开目录"],
+      ["files","close","项目目录","可进入子目录或预览文件。轻点关闭，返回对话。","返回对话"]
+    ]},
+    {id:"agents",when:()=>catalog?.workspace&&shown($("agentToggle")),steps:[
+      ["chat","agentToggle","跟进子 Agent","轻点这里，查看当前任务下的子 Agent 和执行进度。","查看列表"],
+      ["children","agentsClose","子 Agent 列表","每条记录都有独立的对话和工具调用详情。","返回对话"]
+    ]},
+    {id:"menu",steps:[
+      ["chat","switcher","打开任务菜单",menuHint,"打开菜单"]
+    ]},
+    {id:"locations",when:()=>!current&&(computerFiles()||projectFiles()),steps:[
+      ["drawer","drawerFiles","浏览已授权的文件","从左侧菜单进入电脑允许访问的位置。","查看文件"],
+      ["files","dialogBack","已授权的目录","在这里查找目录、预览文件。轻点返回继续。","返回菜单"]
+    ]},
+    {id:"usage",when:()=>catalog?.machine,steps:[
+      ["drawer","drawerQuota","查看账户额度","轻点设置旁的小圆环，查看这台电脑上的引擎额度。","查看额度"],
+      ["quota","dialogBack","各引擎的额度","额度按引擎分别显示，具体信息由各账户提供。","返回菜单"]
+    ]},
+    {id:"settings",steps:[
+      ["drawer","disconnect","打开设置","在这里管理电脑、连接和应用偏好，也可以重看使用教程。","打开设置"],
+      ["settings","computerPicker","切换或添加电脑","这里可以切换电脑或设为默认。本次无需切换。","完成",()=>dismiss()]
+    ]}
+  ];
+  function menuHint(){
+    if(!catalog?.workspace)return "从左侧菜单查看已配对的任务和手机设置。";
+    if(!current)return "在这里选择任务。打开对话后，点标题查看操作，有子 Agent 时标题旁会出现列表入口。";
+    if(computerFiles())return "在这里查找任务，或从「电脑文件」浏览已授权的目录。";
+    return "在这里查找和切换任务。"+(shown($("agentToggle"))?"":"有子 Agent 时，标题旁会出现列表入口。");
+  }
+
+  function stop(){
+    offer=null;
+    if(!run)return false;
+    run.dispose();run=null;
+    return true;
+  }
+  function paired(){offer={cycle};}
+  async function ready(){
+    if(!offer||!online||!catalog||refreshing||document.hidden)return;
+    const ticket=offer;
+    if(ticket.cycle!==cycle||ticket.pending)return;
+    ticket.pending=true;
+    // This local, one-shot flag is independent of the book, pairing and host.
+    const first=await native({action:"takeTour"}).catch(()=>false);
+    if(ticket!==offer)return;
+    offer=null;
+    if(first&&ticket.cycle===cycle&&online&&!document.hidden&&pages.chat()&&
+       !noticeSession&&!document.activeElement?.matches("input,textarea,button"))start();
+  }
+  function replay(){dismiss();start();}
+  function start(){
+    stop();
+    const session=run={cycle,queue:[...topics],completed:0,dispose:()=>{}};
+    show(session);
+  }
+  function show(session,index=0){
+    if(session!==run)return;
+    session.dispose();
+    if(session.cycle!==cycle||!session.queue.length)return void stop();
+    const topic=session.queue[0],step=topic.steps[index];
+    function advance(){
+      if(session!==run)return;
+      if(index+1<topic.steps.length)show(session,index+1);
+      else{session.completed++;skipTopic();}
+    }
+    function skipTopic(){
+      session.queue.shift();show(session);
+    }
+    const [page,id,title,text,action,custom]=step;
+    const host=pages[page]();
+    if(!host)return void stop();
+    const anchor=$(id);
+    if(topic.when&&!topic.when())return skipTopic();
+    // The scope check populates the drawer asynchronously. Let it finish
+    // without fetching another catalog or waiting for the entire history.
+    if(!anchor&&id==="drawerFiles"&&!drawer&&!index&&!session.waited){
+      session.waited=true;
+      const resume=()=>show(session,index),observer=new MutationObserver(resume);
+      const timeout=setTimeout(resume,1500);
+      observer.observe($("dialogBody"),{childList:true});
+      session.dispose=()=>{observer.disconnect();clearTimeout(timeout);};
+      return;
+    }
+    if(!shown(anchor)||!host.contains(anchor))return skipTopic();
+    const total=session.completed+session.queue.filter(t=>!t.when||t.when()).length;
+    session.dispose=coach(host,anchor,{
+      topic:topic.id,title,text:typeof text==="function"?text():text,action,custom,
+      progress:(session.completed+1)+" / "+total,
+      valid:()=>session===run&&session.cycle===cycle&&pages[page]()===host&&(!topic.when||topic.when()),
+      advance,skipTopic,refresh:()=>show(session,index)
+    });
+  }
+
+  function coach(host,anchor,step){
+    const layer=el("div",null,"tourLayer"),ring=el("div",null,"tourRing");
+    const card=el("div",null,"tourCard"),body=el("div",null,"tourContent");
+    const heading=el("strong",step.title),description=el("div",step.text);
+    layer.id="tour";layer.dataset.topic=step.topic;
+    card.setAttribute("role","dialog");card.tabIndex=-1;
+    heading.id="tourTitle";description.id="tourText";
+    card.setAttribute("aria-labelledby",heading.id);card.setAttribute("aria-describedby",description.id);
+    const meta=el("div",null,"tourMeta"),label=el("span","使用教程 · "+computers.title(true));
+    meta.append(label,el("span",step.progress));
+    const buttons=el("div",null,"tourButtons"),skip=el("button","跳过","quiet"),next=el("button",step.action,"primary");
+    if(step.topic!=="settings"||!step.custom)buttons.append(skip);
+    buttons.append(next);body.append(meta,heading,description);card.append(body,buttons);layer.append(ring,card);
+    // Children of a modal remain reachable in its top layer. Popover also
+    // escapes clipping during a drawer animation; older WebViews use fixed.
+    if(layer.showPopover)layer.setAttribute("popover","manual");
+    host.append(layer);layer.showPopover?.();
+    let frame,changing=false,disposed=false;
+    const alive=()=>step.valid()&&anchor.isConnected&&shown(anchor)&&host.contains(anchor);
+    function layout(){
+      frame=0;
+      if(!anchor.isConnected&&$(anchor.id))return step.refresh();
+      if(!alive()){
+        if(!step.valid())return void stop();
+        return step.skipTopic();
+      }
+      position(layer,anchor);
+    }
+    function schedule(){if(!changing&&!disposed&&!frame)frame=requestAnimationFrame(layout);}
+    function forward(){
+      changing=true;
+      cancelAnimationFrame(frame);
+      frame=requestAnimationFrame(step.advance);
+    }
+    function hit(e){
+      return !step.custom&&(anchor.contains(e.target)||
+        anchor.id==="taskFolder"&&$("sessionMeta").contains(e.target));
+    }
+    function click(e){
+      if(card.contains(e.target))return;
+      if(!changing&&hit(e)&&alive()){
+        // Touch correction can land on the nested path instead of the title.
+        // During the title lesson the entire outline opens the same menu.
+        if(anchor.id==="commands"&&$("sessionMeta").contains(e.target)){
+          e.preventDefault();e.stopImmediatePropagation();anchor.click();return;
+        }
+        forward();return; // let the actual control perform its normal navigation
+      }
+      e.preventDefault();e.stopImmediatePropagation();
+    }
+    function pointer(e){
+      if(card.contains(e.target)||hit(e))return;
+      // A tap in the dimmed composer must not open the keyboard.
+      e.preventDefault();e.stopImmediatePropagation();
+    }
+    function keys(e){
+      if(e.key==="Escape"){e.preventDefault();e.stopImmediatePropagation();stop();return;}
+      if(e.key==="Tab"){
+        e.preventDefault();
+        const items=[...buttons.children],i=items.indexOf(document.activeElement);
+        items[(i+(e.shiftKey?items.length-1:1))%items.length].focus({preventScroll:true});
+      }
+      // A shortcut in the real action menu must not run behind an explanation.
+      if(!card.contains(e.target)||!["Enter"," "].includes(e.key))e.stopImmediatePropagation();
+    }
+    skip.onclick=stop;
+    next.onclick=()=>{
+      if(changing||!alive())return schedule();
+      if(step.custom){forward();step.custom();}
+      else anchor.click();
+    };
+    const resize=new ResizeObserver(schedule),changes=new MutationObserver(schedule);
+    for(const node of [anchor,card])resize.observe(node);
+    for(const dialog of document.querySelectorAll("dialog"))
+      changes.observe(dialog,{attributes:true,attributeFilter:["open","class"]});
+    changes.observe(anchor,{attributes:true,attributeFilter:["hidden","disabled"]});
+    const listeners=[
+      [document,"click",click],[document,"keydown",keys],[document,"pointerdown",pointer],
+      [window,"resize",schedule],[window,"scroll",schedule],[window,"animationend",schedule],
+      [window.visualViewport,"resize",schedule],[window.visualViewport,"scroll",schedule],
+      [card,"pointerdown",e=>e.stopPropagation()]
+    ];
+    for(const [node,name,fn] of listeners)node?.addEventListener(name,fn,true);
+    if(anchor.id==="drawerFiles"||anchor.id==="computerPicker")anchor.scrollIntoView({block:"nearest"});
+    layout();card.focus({preventScroll:true});
+    return ()=>{
+      disposed=true;
+      for(const [node,name,fn] of listeners)node?.removeEventListener(name,fn,true);
+      resize.disconnect();changes.disconnect();cancelAnimationFrame(frame);layer.remove();
+    };
+  }
+  function position(layer,anchor){
+    const [ring,card]=layer.children,view=window.visualViewport;
+    const x=view?.offsetLeft||0,y=view?.offsetTop||0;
+    const width=view?.width||innerWidth,height=view?.height||innerHeight;
+    const box=anchor.getBoundingClientRect(),gap=16;
+    const right=x+width,bottom=y+height;
+    const cx=(box.left+box.right)/2,cy=(box.top+box.bottom)/2;
+    const above=box.top-y>bottom-box.bottom;
+    const room=above?box.top-y:bottom-box.bottom;
+    const clamp=(a,v,b)=>Math.max(a,Math.min(v,b));
+    const before=box.left-x>right-box.right;
+    const sideSpace=before?box.left-x:right-box.right;
+    const beside=room<215&&sideSpace>=260+2*gap;
+    const w=Math.min(336,(beside?sideSpace:width)-2*gap);
+    const left=beside?(before?box.left-gap-w:box.right+gap):clamp(x+gap,cx-w/2,right-gap-w);
+    const origin=layer.getBoundingClientRect();
+    Object.assign(ring.style,{left:box.left-origin.left-3+"px",top:box.top-origin.top-3+"px",
+      width:box.width+6+"px",height:box.height+6+"px"});
+    card.style.width=w+"px";
+    card.style.maxHeight=Math.min(height-gap*2,beside?height:Math.max(136,room-gap*2))+"px";
+    const h=card.offsetHeight;
+    const top=clamp(y+gap,beside?cy-h/2:above?box.top-gap-h:box.bottom+gap,bottom-gap-h);
+    card.style.left=left-origin.left+"px";
+    card.style.top=top-origin.top+"px";
+    card.dataset.side=beside?(before?"left":"right"):above?"top":"bottom";
+    card.style.setProperty("--tip",clamp(20,beside?cy-top:cx-left,(beside?h:w)-20)+"px");
+  }
+  return {paired,ready,replay,stop};
+})();

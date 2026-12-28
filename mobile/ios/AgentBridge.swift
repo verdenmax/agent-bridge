@@ -89,6 +89,10 @@ enum ComputerBook {
             } else if action=="load" {return ["ok":true,"data":NSNull()]}
         }
         switch action {
+        case "takeTour":
+            let first = !store.bool(forKey:"offeredTour")
+            if first {store.set(true,forKey:"offeredTour")}
+            return ["ok":true,"data":first]
         case "save":
             guard let target=request["target"] as? [String:Any], let id=active(target),
                   let saved=try? JSONSerialization.data(withJSONObject:target)
@@ -385,7 +389,7 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
             UIApplication.shared.open(url,options:[:]) { [weak self] ok in
                 self?.deliver(id,["ok":ok,"error":"NO_HANDLER"])
             }
-        case "load", "save", "forget":
+        case "load", "save", "forget", "takeTour":
             deliver(id,ComputerBook.perform(action,request,store:.standard))
         case "permissionStatus":
             deliver(id,["ok":true,"data":[

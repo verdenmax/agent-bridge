@@ -625,7 +625,10 @@ const phone=(()=>{
       parentPage(settings);
     }else{
       const versionLabel=el("small");
+      const guide=setting("使用教程","info",tour.replay);
+      guide.id="replayTour";
       settingsModal("设置",
+        group("入门",guide),
         group("设备与连接",computers.shortcut(),setting("连接详情","globe",()=>settings(null,true),route)),
         group("任务与提醒",options),
         group("应用",setting("系统权限","shield",permissions),

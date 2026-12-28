@@ -34,9 +34,13 @@ class Device:
         self.camera_granted = False
         self.save_gate = None
         self.lost_send = None
+        self.tour_offers = 0
 
     async def local(self, req):
         action = req["action"]
+        if action=="takeTour":
+            self.tour_offers+=1
+            return {"ok":True,"data":self.tour_offers==1}
         if action in self.unsupported:return {"ok":False,"error":"UNSUPPORTED"}
         body=req.get("body",{})
         if body.get("op")=="send" and self.lost_send=="armed":
@@ -212,6 +216,44 @@ class Device:
               throw Error('invalid feed');
             }
         }""")
+
+    async def tour(self,capture):
+        """Operate the real paired phone, including the menus behind the tips."""
+        page=self.page
+        guide=page.locator("#tour")
+        await expect(guide).to_have_attribute("data-topic","task")
+        await touch_targets(page,"#tour button")
+        await capture(page,"phone-tour")
+        await guide.get_by_text("跳过",exact=True).click()
+        await expect(guide).to_have_count(0)
+        await page.locator("#text").fill("保留草稿")
+        await page.locator("#switcher").click()
+        await page.locator("#disconnect").click()
+        await expect(page.locator(".settingsRows button").first).to_have_text("使用教程")
+        original=await page.evaluate("[target.to.id,current.session]")
+        await page.locator("#replayTour").click()
+        async def tap(topic,selector):
+            await expect(guide).to_have_attribute("data-topic",topic)
+            await page.locator(selector).click()
+        await tap("task","#commands")
+        await expect(page.locator("#choicePanel")).to_be_visible()
+        await tap("task","#tour .primary")
+        await tap("files","#taskFolder")
+        await expect(page.locator("#modal.fileBrowser")).to_be_visible()
+        await tap("files","#close")
+        await tap("menu","#switcher")
+        await tap("usage","#drawerQuota")
+        await expect(page.locator(".quotaList")).to_be_visible()
+        await tap("usage","#dialogBack")
+        await tap("settings","#disconnect")
+        await expect(page.locator("#computerPicker")).to_be_visible()
+        await tap("settings","#computerPicker")
+        await expect(page.locator("#computerPicker")).to_be_visible()
+        await tap("settings","#tour .primary")
+        await expect(guide).to_have_count(0)
+        assert original==await page.evaluate("[target.to.id,current.session]")
+        await expect(page.locator("#text")).to_have_value("保留草稿")
+        await page.locator("#text").fill("")
 
     async def device_menu(self):
         page=self.page
