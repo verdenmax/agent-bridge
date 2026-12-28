@@ -66,7 +66,7 @@ Object.assign(errors,{NOTIFICATIONS:"请在 Android 系统设置中允许 Agent 
   WSL_UNAVAILABLE:"未能列出 WSL 发行版，请在电脑上用 wsl --list --verbose 检查安装状态。",UNSUPPORTED:"该引擎当前不支持此操作",NATIVE_REJECTED:"引擎拒绝了此操作"});
 let catalog, modelOptions=[];
 Object.assign(errors,{
-  SHARE_FAILED:"无法生成或分享消息，请检查可用空间和分享应用。",
+  SHARE_FAILED:"无法分享，请检查可用空间和分享应用。",
   IMAGE_TOO_LONG:"图片过长，请选择 PDF 或分享文本。",
   DOCUMENT_TOO_LONG:"这段内容过长，请选择部分文字后复制。",
   NO_READER:"无法朗读，请检查系统语音引擎和语言包。",
@@ -141,8 +141,8 @@ function native(req,signal){
     // Permissions and system pickers wait for the user's decision. Native
     // capture still has its own limits, and the PC checks ticket expiry.
     const interactive=req.action==="scan"||req.action==="dictate"||
-      req.action==="savePart"&&req.finish===true||req.action==="notifications"&&req.enabled===true;
-    const error=req.action==="savePart"?"SAVE_FAILED":req.action==="copyImagePart"?"COPY_FAILED":"OFFLINE";
+      ["savePart","shareFilePart"].includes(req.action)&&req.finish===true||req.action==="notifications"&&req.enabled===true;
+    const error=req.action==="shareFilePart"?"SHARE_FAILED":req.action==="savePart"?"SAVE_FAILED":req.action==="copyImagePart"?"COPY_FAILED":"OFFLINE";
     const cancel=()=>window.bridgeResult(id,{ok:false,error:"CANCELLED"});
     // Stop waiting for this reply only. The caller owns cancellation of any
     // unfinished native operation and knows its independent transfer token.
@@ -284,7 +284,7 @@ function modal(title,...children) {
   parentPage(null);
   drawer=null;
   pickers.close();
-  $("modal").classList.remove("toolSheet","taskEditor","navDrawer","settingsPage","quotaPage");
+  $("modal").classList.remove("toolSheet","taskEditor","navDrawer","settingsPage","quotaPage","fileBrowser");
   $("modal").scrollTop=$("dialogBody").scrollTop=0;
   $("dialogTitle").textContent=title;$("dialogError").textContent="";
   $("dialogBody").replaceChildren(...children);
@@ -304,7 +304,8 @@ function dismiss(){
   pickers.close();
   phoneAccess.cancel();
   $("modal").close();
-  if(dialogSession!==null){
+  if(dialogSession!==null||$("modal").classList.contains("fileBrowser")){
+    parentPage(null);
     dialogSession=null;
     $("dialogBody").replaceChildren();
   }
@@ -582,8 +583,22 @@ function liveOptions(frame){
   if(json(next)===json(liveSettings))return;
   liveSettings=next;controls();
 }
+function computerFiles(){
+  return catalog?.files&&["machine","custom"].includes(catalog.file_policy?.mode);
+}
+function withinFileScope(project){
+  const policy=catalog?.file_policy;
+  // Single-task grants may intentionally omit the absolute path.
+  if(!project||policy?.mode!=="custom")return true;
+  const trim=path=>path.replace(/[\\/]+$/,"");
+  return policy.roots?.some(root=>{
+    const base=trim(root);
+    return trim(project)===base||project.startsWith(base+(/^[A-Za-z]:/.test(base)?"\\":"/"));
+  });
+}
 function projectFiles(){
-  return catalog?.files&&(catalog.machine||!current?.project||current.project===catalog.project);
+  return catalog?.files&&withinFileScope(current?.project||catalog.project)&&
+    (!current?!!catalog.workspace:catalog.machine||!current.project||current.project===catalog.project);
 }
 async function stream(session,active){
   let since,parts=[];
@@ -669,6 +684,11 @@ function sessionReady(){
 }
 function controls(){
 
+  $("taskFolder").hidden=!current||!projectFiles();
+  $("taskFolder").disabled=!online;
+  $("sessionMeta").classList.toggle("folderLink",!$("taskFolder").hidden&&online);
+  $("computerFiles").hidden=!computerFiles();
+  $("computerFiles").disabled=!online;
   const history=current?.state==="history";
   $("pair").disabled=!online||!about||about.network==="off";
   $("pair").title=!online?"电脑服务暂不可用":about?.network==="off"?"电脑服务未开启网络连接":
@@ -1320,7 +1340,7 @@ function attachmentOptions(canUpload){
     if(id!==version||!has("upload"))throw Error("STALE_BINDING");
     dismiss();chooseFiles(id);
   }),el("p","支持常用图片和 UTF-8 文本。单个文本不超过 256 KiB，最多 4 个附件，共 8 MiB。发送后内容会交给当前模型。单选 PDF 可在本机预览，不会添加到消息。"));
-  if(projectFiles())items.push(button("浏览项目文件","border wide",()=>browse({},id)));
+  if(projectFiles())items.push(button("浏览项目文件","border wide",()=>browse({fromAttach:true},id)));
   if(canUpload)composerModal("添加到对话",...items);
   else sessionModal("查看文件",...items);
 }
@@ -1337,46 +1357,17 @@ async function upload(session,file,checkDraft){
   }
   return token;
 }
-async function browse(page={},id=version){
-  if(id!==version||!projectFiles())throw Error("STALE_BINDING");
-  // Keep positions, not cached directory entries. Going back must recheck the grant.
-  const {folder="",after,parent,previous}=page;
-  const root=el("div",null,"results");
-  composerModal("项目文件",el("p",folder||"当前项目"),root);
+function browse({fromAttach=false}={},id=version){
+  if(id!==version||!projectFiles())return;
   const project=current?.project||catalog?.project;
-  const valid=node=>id===version&&node.isConnected&&$("modal").open&&projectFiles()&&project===(current?.project||catalog?.project);
-  if(parent)parentPage(()=>browse(parent,id));
-  else if(!current)parentPage(workspaceMenu);
-  else parentPage(()=>$("attach").click());
-  const status=el("p","正在读取目录…");status.setAttribute("role","status");root.append(status);
-  let result;
-  try{result=await rpc("files",{folder,project,after});}
-  catch(e){
-    if(!valid(root))return;
-    status.textContent=failure(e);
-    if(e.message!=="DENIED")root.append(button("重试","border wide",()=>browse(page,id)));
-    return;
-  }
-  if(!valid(root))return;
-  status.remove();
-  for(const entry of result.items){
-    const path=(folder?folder+"/":"")+entry.name;
-    const open=button(entry.name,"entry log",()=>{
-      if(!valid(root))return;
-      if(entry.directory)return browse({folder:path,parent:{...page,focus:entry.name}},id);
-      messageFiles.open({path,project,name:entry.name});
-    });
-    if(entry.directory)open.prepend(icon("folder"));root.append(open);
-    if(entry.name===page.focus)open.focus();
-  }
-  if(!result.items.length)root.append(el("p",previous?"本页已没有可显示的文件。":"此目录中没有可预览的文件。"));
-  if(previous||result.next){
-    const nav=el("div",null,"row");
-    if(previous)nav.append(button("上一页","border",()=>browse(previous,id)));
-    if(result.next)nav.append(button("下一页","border",()=>browse({folder,parent,previous:page,after:result.next},id)));
-    root.after(nav);
-  }else if(result.partial)root.append(el("p","仅列出前 500 项。"));
+  fileBrowser({project,session:current?.session,back:fromAttach?()=>$("attach").click():!current?workspaceMenu:null});
 }
+$("taskFolder").onclick=()=>browse();
+$("sessionMeta").onclick=e=>{
+  if(!e.currentTarget.classList.contains("folderLink"))return;
+  e.stopPropagation();browse();
+};
+$("computerFiles").onclick=()=>fileBrowser();
 
 // Match only a new user/peer event. Existing identical turns, tool output and
 // assistant quotations are not an echo. A visual match is never a write receipt.
@@ -2098,7 +2089,7 @@ function loadCatalog(){
   return promise;
 }
 function grantKey(data){
-  return json([!!data.workspace,!!data.machine,data.project,!!data.write,!!data.decide,!!data.files,!!data.sandbox]);
+  return json([!!data.workspace,!!data.machine,data.project,!!data.write,!!data.decide,!!data.files,data.file_policy,!!data.sandbox]);
 }
 function applyScope(data,full=false,request=++scopeRead){
   const previous=mobile&&catalog;
@@ -2112,9 +2103,10 @@ function applyScope(data,full=false,request=++scopeRead){
   if(previous&&!!previous.decide!==!!data.decide)++decisionRevision;
   const replaced=previous&&(previous.workspace!==data.workspace||!!previous.machine!==!!data.machine||
     (data.workspace&&previous.project!==data.project));
-  const lostFiles=previous?.files&&!data.files;
+  const lostFiles=previous?.files&&(!data.files||json(previous.file_policy)!==json(data.file_policy));
   const lostDecide=mobile&&!data.decide&&(previous?.decide||snapshot?.pending?.length);
   catalog=full||replaced?data:{...catalog,...data};
+  if(!catalog.files)delete catalog.file_policy;
   const lostSandbox=previous?.sandbox&&!data.sandbox;
   const lostWrite=previous?.write&&!data.write;
   if(lostWrite){fileCheck=null;clearPicker();}
@@ -2147,7 +2139,8 @@ function applyScope(data,full=false,request=++scopeRead){
   }
   $("create").hidden=!(data.workspace&&data.write);
   drawer?.syncAccess?.();
-  if(previous&&(!!previous.decide!==!!data.decide||!!previous.write!==!!data.write)&&
+  if(previous&&(!!previous.decide!==!!data.decide||!!previous.write!==!!data.write||
+    !!previous.files!==!!data.files||lostFiles)&&
      $("modal").open&&$("modal").classList.contains("settingsPage"))phone.settings(data,!!$("modal").querySelector(".connectionInfo"));
   quota.sync();
   if(current?.state==="history"&&snapshot)historyOptions(current,snapshot);
@@ -2387,6 +2380,7 @@ function needsScope(list){
     catalog.decide===false&&list.some(r=>r.pending_count)||
     catalog.write===false&&list.some(r=>r.actions.some(a=>!readAction(a)))||
     !!list[0].workspace!==catalog.workspace||!!list[0].files!==!!catalog.files||
+    list[0].file_revision!==catalog.file_policy?.revision||
     list.some(r=>r.actions.includes("stream")&&(r.actions.includes("reviewer")!==catalog.decide||
       r.actions.includes("permission")!==!!catalog.sandbox));
 }
@@ -2437,20 +2431,27 @@ async function workspaceMenu(focusSearch=false,range=null){
     const count=el("p"),list=el("div",null,"liveTasks"),panel=data.workspace?historyPanel(null,railFilter):null;
     openingSearch=null;drawer={count,list,panel};
     renderList();
+    const files=button("电脑文件","sideButton drawerFiles",()=>computerFiles()?fileBrowser({back:workspaceMenu}):browse());
+    files.prepend(icon("folder"));
+    drawer.syncAccess=()=>{
+      files.hidden=!computerFiles()&&(!!current||!projectFiles());
+      files.lastChild.textContent=computerFiles()?"电脑文件":"浏览项目文件";
+    };
+    drawer.syncAccess();
     if(!panel){
       top.textContent="仅限已配对的任务。需要更多项目时请在电脑端重新配对。";
-      body.append(count,list);
+      body.append(files,count,list);
       return;
     }
     const tools=el("div",null,"drawerTools");
     const create=button("新建任务","primary",()=>taskDialog());
-    const files=button("浏览项目文件","border wide",()=>browse());
+    const syncFiles=drawer.syncAccess;
     tools.append(panel.search,create);
     top.textContent=data.machine?"":data.project;top.hidden=!top.textContent;
     panel.root.prepend(tools,top,files,count,list);
     drawer.syncAccess=()=>{
       create.hidden=!catalog?.write;
-      files.hidden=!!current||!projectFiles();
+      syncFiles();
     };
     drawer.syncAccess();
     body.replaceChildren(panel.root);

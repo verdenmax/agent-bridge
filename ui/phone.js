@@ -671,7 +671,9 @@ const phone=(()=>{
     catch(e){if(active())scope.textContent=failure(e);}
     if(!active())return;
     if(data){
-      scope.textContent="授权范围 · "+(data.machine?"整台电脑":data.workspace?data.project:"仅当前任务");
+      scope.textContent="会话范围 · "+(data.machine?"整台电脑":data.workspace?data.project:"仅当前任务");
+      const files=data.files?({machine:"整台电脑",custom:"自定义目录"}[data.file_policy?.mode]||"任务目录"):"未授权";
+      scope.append(el("br"),"文件范围 · "+files+(data.file_policy?.preview_only?" · 仅预览":""));
 
       if(!connection&&data.workspace&&data.write)options.append(setting("新任务默认设置","layers",()=>taskDialog(true)));
     }

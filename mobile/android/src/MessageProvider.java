@@ -30,15 +30,22 @@ public final class MessageProvider extends ContentProvider {
         File[] files=folder(context).listFiles();
         if(files!=null)for(File f:files)if(expired(f))f.delete();
     }
-    private static File newFile(Context context,boolean pdf)throws IOException{
+    private static File newFile(Context context,String suffix)throws IOException{
         File dir=folder(context);
         // A replacement can create the cache while a cancelled render winds down.
         if(!dir.mkdir()&&!dir.isDirectory())throw new IOException();
         clean(context);
-        return new File(dir,UUID.randomUUID()+(pdf?".pdf":".png"));
+        return new File(dir,UUID.randomUUID()+suffix);
+    }
+    static File document(Context context,MainActivity.DocumentTransfer document)throws IOException{
+        File file=newFile(context,".bin");
+        try(OutputStream out=new BufferedOutputStream(new FileOutputStream(file))){
+            document.writeTo(out);
+        }catch(IOException|RuntimeException|OutOfMemoryError e){file.delete();throw e;}
+        return file;
     }
     static File clipboardImage(Context context,MainActivity.DocumentTransfer image)throws IOException{
-        File file=newFile(context,false);
+        File file=newFile(context,".png");
         try{
             try(OutputStream out=new BufferedOutputStream(new FileOutputStream(file))){image.writeTo(out);}
             BitmapFactory.Options options=new BitmapFactory.Options();
@@ -50,7 +57,7 @@ public final class MessageProvider extends ContentProvider {
         }catch(IOException|RuntimeException|OutOfMemoryError e){file.delete();throw e;}
     }
     static File render(Context context,String text,boolean pdf)throws IOException{
-        File file=newFile(context,pdf);
+        File file=newFile(context,pdf?".pdf":".png");
         try(OutputStream out=new BufferedOutputStream(new FileOutputStream(file))){
             if(pdf)drawPdf(out,text);else drawImage(out,text);
         }catch(IOException|RuntimeException|OutOfMemoryError e){
@@ -103,14 +110,26 @@ public final class MessageProvider extends ContentProvider {
     @Override public boolean onCreate(){return true;}
     private File resolve(Uri u){
         String name=u.getLastPathSegment();
-        if(name==null||!name.matches("[0-9a-f-]{36}\\.(png|pdf)")||!uri(getContext(),name).equals(u))
+        if(name==null||!name.matches("[0-9a-f-]{36}\\.(png|pdf|bin)")||!uri(getContext(),name).equals(u.buildUpon().clearQuery().build()))
             throw new SecurityException();
         File file=new File(folder(getContext()),name);
         if(!file.isFile()||expired(file))throw new SecurityException();
         return file;
     }
+    private static String displayName(Uri u,File file){
+        if(file.getName().endsWith(".bin")){
+            String label=u.getQueryParameter("name");
+            if(label==null||label.isEmpty()||label.equals(".")||label.equals("..")||label.contains("/")||label.contains("\\")||label.indexOf(0)>=0)return "File.bin";
+            return label;
+        }
+        return file.getName().endsWith(".pdf")?"Message.pdf":"Message.png";
+    }
     @Override public String getType(Uri u){
-        return resolve(u).getName().endsWith(".pdf")?"application/pdf":"image/png";
+        String label=displayName(u,resolve(u));
+        int dot=label.lastIndexOf('.');
+        String type=dot<0?null:android.webkit.MimeTypeMap.getSingleton()
+            .getMimeTypeFromExtension(label.substring(dot+1).toLowerCase(java.util.Locale.ROOT));
+        return type!=null?type:"application/octet-stream";
     }
     @Override public ParcelFileDescriptor openFile(Uri u,String mode)throws FileNotFoundException{
         if(!"r".equals(mode))throw new FileNotFoundException();
@@ -122,7 +141,7 @@ public final class MessageProvider extends ContentProvider {
         MatrixCursor result=new MatrixCursor(names);
         MatrixCursor.RowBuilder row=result.newRow();
         for(String column:names){
-            if(OpenableColumns.DISPLAY_NAME.equals(column))row.add(file.getName().endsWith(".pdf")?"Message.pdf":"Message.png");
+            if(OpenableColumns.DISPLAY_NAME.equals(column))row.add(displayName(u,file));
             else if(OpenableColumns.SIZE.equals(column))row.add(file.length());
             else row.add(null);
         }

@@ -1104,3 +1104,54 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
   .mobile .pdfBar>span{font-size:12px}
   .mobile .pdfCount{max-width:48px;white-space:normal;line-height:1.25}
 }
+
+/* Project and computer locations share the same file list and preview. */
+#taskFolder,#computerFiles{flex:none;border-radius:50%;width:40px;height:40px;padding:0}
+.mobile #taskFolder{width:48px;height:48px;color:var(--ink)}
+#taskFolder svg,.drawerFiles svg,#computerFiles svg{width:21px;height:21px}
+#sessionMeta.folderLink:hover{text-decoration:underline}
+#taskFolder:hover,#computerFiles:hover,.fileEntry:hover,.fileTrail button:hover,.drawerFiles:hover{background:var(--bg)}
+#modal .drawerFiles{width:100%;gap:12px;min-height:48px;margin-bottom:6px;padding-inline:12px}
+#modal.fileBrowser{width:min(690px,94vw);height:min(740px,90dvh)}
+#modal.fileBrowser #dialogBody{display:flex;flex:1;overflow:hidden}
+.mobile #modal.fileBrowser[open]{
+  margin:0;inset:var(--visible-top,0px) 0 auto;
+  height:var(--visible-height,100dvh);max-height:var(--visible-height,100dvh);
+  width:100%;max-width:100%;border-radius:0;padding:6px var(--gutter) 0;
+  background:var(--canvas);color:var(--ink)
+}
+.mobile #modal.fileBrowser .dialogTop{margin:0 0 4px;min-height:48px}
+.filePane{display:flex;flex:1;min-width:0;min-height:0;flex-direction:column}
+.fileScroll,.filePane>.results{min-height:0;flex:1;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+#modal .filePane .results{max-height:none;padding-block:6px 16px}
+.fileToolbar{flex:none;padding-bottom:10px;border-bottom:1px solid var(--line)}
+.fileSearch{display:flex;gap:10px;align-items:center}
+.fileSearch input,.fileSearch select,.fileGrantOptions select{min-width:0;border:0;color:var(--ink);background:var(--bg);border-radius:14px;min-height:44px;padding:0 12px}
+.fileSearch input{flex:1}
+.fileSearch select{max-width:42%}
+.mobile .fileSearch :is(input,select){min-height:48px;font-size:16px}
+.fileTrail{display:flex;gap:3px;align-items:center;overflow-x:auto;scrollbar-width:none;margin-bottom:6px}
+.fileTrail>*{flex:none;color:var(--muted)}
+.fileTrail .quiet{display:block;max-width:75%;padding:4px 9px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.fileTrail .quiet[aria-current]{color:var(--ink);font-weight:600}
+.mobile .fileTrail .quiet{min-height:48px;min-width:48px}
+.filePane .fileEntry{min-height:58px;gap:14px;padding:10px 8px;border-radius:13px;margin:0;justify-content:flex-start;text-align:left}
+.fileEntry svg{width:23px;height:23px;flex:none;color:var(--muted)}
+.fileEntry svg:nth-child(3),.fileTrail>svg{width:16px;transform:rotate(-90deg)}
+.fileEntry{-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
+.fileEntry:has(svg:nth-child(3))>svg:first-child{color:#4285ed;fill:currentColor}
+.fileEntry div{min-width:0}
+.filePane .fileEntry b{font-weight:500;font-size:15px;white-space:normal;overflow-wrap:anywhere;unicode-bidi:plaintext}
+.fileEntry small{margin-top:3px;font-weight:400;color:var(--muted)}
+#modal .filePane .locationLabel{margin:12px 8px 7px;font-size:13px;color:var(--muted)}
+.fileStatus{text-align:center;padding-bottom:12px;color:var(--muted)}
+#modal:has(.fileGrantOptions:not([hidden])){width:min(510px,94vw)}
+.fileGrantOptions{border:1px solid var(--line);border-radius:16px;padding:6px 12px;margin-block:8px}
+.fileGrantOptions .row{margin-top:9px}
+.fileGrantOptions .wide{margin-top:10px}
+.fileGrantOptions .rename{flex:1;width:auto;height:42px;margin:0;background:var(--bg)}
+.fileGrantOptions p{margin-top:6px}
+.fileGrantOptions span{overflow-wrap:anywhere;min-width:0}
+.fileGrantOptions button{flex:none}
+.fileGrantOptions .fileWarning{color:var(--danger,#bc5421)}
+@media(max-height:400px){.fileToolbar{display:flex;align-items:center;gap:5px}.fileTrail,.fileSearch{flex:1;min-width:0;margin-bottom:0}}

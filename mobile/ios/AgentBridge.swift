@@ -109,27 +109,29 @@ struct DocumentTransfer {
     private var token:String?
     private var filename=""
     private(set) var clipboard=false
+    private(set) var sharing=false
     private(set) var bytes=Data()
     mutating func cancel(_ request:[String:Any]) {
         if let key=request["token"] as? String,key==token {self=DocumentTransfer()}
     }
     mutating func background() {
-        if clipboard {self=DocumentTransfer()}
+        if clipboard || sharing {self=DocumentTransfer()}
     }
     mutating func append(_ request:[String:Any]) -> (name:String, finish:Bool)? {
         let copy=request["action"] as? String == "copyImagePart"
+        let share=request["action"] as? String == "shareFilePart"
         guard let key=request["token"] as? String,!key.isEmpty,
               let offset=request["offset"] as? Int,
               let name=request["name"] as? String, !name.isEmpty, name != ".", name != "..",
               name.utf8.count<=255, !name.contains("/"), !name.contains("\\"), !name.contains("\0"),
               let encoded=request["data"] as? String, let data=Data(base64Encoded:encoded), data.count<=32768,
               let finish=request["finish"] as? Bool,
-              offset==0 ? key != token : key==token && clipboard==copy && filename.utf8.elementsEqual(name.utf8) && offset==bytes.count,
+              offset==0 ? key != token : key==token && sharing==share && clipboard==copy && filename.utf8.elementsEqual(name.utf8) && offset==bytes.count,
               offset<=32*1024*1024-data.count else {
             cancel(request)
             return nil
         }
-        if offset==0 {bytes=Data();token=key;filename=name;clipboard=copy}
+        if offset==0 {bytes=Data();token=key;filename=name;clipboard=copy;sharing=share}
         bytes.append(data)
         return (name,finish)
     }
@@ -168,7 +170,7 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
 
     private func savePart(_ id:Int, _ request:[String:Any]) {
         guard exportCall==nil else {deliver(id,["ok":false,"error":"BUSY"]);return}
-        if request["action"] as? String == "copyImagePart",
+        if ["copyImagePart","shareFilePart"].contains(request["action"] as? String ?? ""),
            UIApplication.shared.applicationState != .active || (transfer.bytes.isEmpty && (request["offset"] as? Int ?? 0)>0) {
             transfer.cancel(request)
             deliver(id,["ok":false,"error":"CANCELLED"]);return
@@ -195,7 +197,21 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
             try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:false)
             let url=dir.appendingPathComponent(part.name,isDirectory:false)
             try transfer.bytes.write(to:url,options:.completeFileProtection)
+            let sharing=transfer.sharing
             transfer=DocumentTransfer()
+            if sharing {
+                let panel=UIActivityViewController(activityItems:[url],applicationActivities:nil)
+                if let pop=panel.popoverPresentationController {
+                    pop.sourceView=view
+                    pop.sourceRect=CGRect(x:view.bounds.midX,y:view.bounds.midY,width:1,height:1)
+                }
+                panel.completionWithItemsHandler={ [weak self] _,done,_,error in
+                    guard let self=self,self.exportCall==id else {return}
+                    self.finishSave(error != nil ? "SHARE_FAILED" : (done ? nil : "CANCELLED"))
+                }
+                present(panel,animated:true)
+                return
+            }
             let picker=UIDocumentPickerViewController(forExporting:[url],asCopy:true)
             picker.delegate=self
             present(picker,animated:true)
@@ -316,7 +332,7 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
                 deliver(id,["ok":false,"error":"BAD_INPUT"]);return
             }
             messages.share(body,format:format,on:self){ [weak self] result in self?.deliver(id,result) }
-        case "savePart", "copyImagePart":savePart(id,request)
+        case "savePart", "copyImagePart", "shareFilePart":savePart(id,request)
         case "cancelSave":
             if exportCall==nil {transfer.cancel(request)}
             deliver(id,["ok":true,"data":true])
