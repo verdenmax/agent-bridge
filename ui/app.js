@@ -140,6 +140,13 @@ const has=action=>current?.actions.includes(action)&&
   !(mobile&&catalog?.decide===false&&["reviewer","permission","observe","detach","receiving"].includes(action));
 const liveSendable=()=>has("send_peer")||has(snapshot?.active_turn?"steer":"send");
 const json = value=>JSON.stringify(value);
+// A delayed device-directory reply tells us nothing about the remote computer.
+const localTimeout={
+  load:"暂时无法读取手机上的电脑列表。",
+  save:"暂时无法确认手机是否已保存电脑列表。",
+  forget:"暂时无法确认手机是否已移除这台电脑。",
+  noticeTarget:"暂时无法确认通知来自哪台电脑，请手动选择。"
+};
 function native(req,signal){
   return new Promise((resolve,reject)=>{
     if(signal?.aborted)return reject(Error("CANCELLED"));
@@ -165,6 +172,7 @@ function native(req,signal){
       signal?.removeEventListener("abort",cancel);
       if(interactive)window.removeEventListener("pagehide",cancel);else clearTimeout(timer);
       if(result.ok){resolve(result.data);return;}
+      if(result.error==="OFFLINE"&&localTimeout[req.action])return reject(Error(localTimeout[req.action]));
       // Only an RPC comes from a harness. Earlier shells sometimes forwarded
       // unknown notification methods to the transport as an invalid frame.
       const absent=req.action!=="rpc"&&(result.error==="UNSUPPORTED"||
@@ -325,12 +333,16 @@ document.addEventListener("click",event=>{
   // Desktop forms often replace a button with the next step at identical
   // coordinates. Confirmations have their own guard, even for mouse input.
   const navigate=layer==="modal"&&pressed?.mouse||back&&last?.back||control?.matches(".cancel,.archiveRow");
-  if(last&&(last.guided||last.layer!==layer||layer&&last.page!==sheetPage&&!navigate||composer&&last.composer)&&
+  // "Add computer" can occupy the same spot as the read-only way back.
+  // Reopening the list cannot select a device or begin pairing.
+  const reopen=last?.adding&&control?.id==="savedDevices";
+  if(last&&!reopen&&(last.guided||last.layer!==layer||layer&&last.page!==sheetPage&&!navigate||composer&&last.composer)&&
      (last.held||repeatTap(last,event))){
     event.preventDefault();event.stopImmediatePropagation();return;
   }
   // Starting dictation can move Stop under the finger on narrow phones.
-  lastSurfaceTap={layer,page:sheetPage,guided,composer:composer||control?.id==="mic",back,
+  lastSurfaceTap={layer,page:sheetPage,guided,adding:control?.classList.contains("addComputer"),
+    composer:composer||control?.id==="mic",back,
     x:event.clientX,y:event.clientY,time:event.timeStamp};
 },true);
 let modalBack,editorAllowed,draftDialog=false,dialogSession=null,drawerVisit;
@@ -2384,7 +2396,8 @@ async function connect(data){
         try{await computers.remember(target);}
         catch(e){
           const device=label.textContent?"「"+label.textContent+"」":"";
-          if(seq===pairGeneration)await leaveForPairing(failure(e)+" 电脑已授权"+device+"，手机未能确认保存。若不再连接，请在电脑的「已配对设备」中撤销授权。");
+          const reason=e.message===localTimeout.save?"":failure(e)+" ";
+          if(seq===pairGeneration)await leaveForPairing(reason+"电脑已授权"+device+"，手机未能确认保存。若不再连接，请在电脑的「已配对设备」中撤销授权。");
           return;
         }
         if(seq===pairGeneration){

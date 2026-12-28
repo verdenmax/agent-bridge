@@ -87,7 +87,6 @@ const computers=(()=>{
       }
     }catch(e){
       if(welcome){
-        if(e.message==="OFFLINE")e=Error("暂时无法确认手机是否已保存电脑列表。");
         const note=$("welcomeError"),message=failure(e);
         if(!note.textContent.includes(message)){
           saveProblem=el("div",message);

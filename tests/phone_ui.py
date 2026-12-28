@@ -147,7 +147,8 @@ class Device:
             window.setTimeout=(run,ms)=>-timers.push({run,ms});
             waits=[send({action:"scan"}),send({action:"dictate"}),send({action:"savePart",finish:true}),
               send({action:"notifications",enabled:true}),send({action:"rpc"}),send({action:"savePart",finish:false}),
-              send({action:"notifications"}),send({action:"notifications",enabled:false}),send({action:"downloadUpdate"})];
+              send({action:"notifications"}),send({action:"notifications",enabled:false}),send({action:"downloadUpdate"}),
+              ...["load","save","forget","noticeTarget"].map(action=>send({action}))];
             for(const {run} of timers)run();
             for(const id of calls)bridgeResult(id,{ok:true,data:true});
             waits.push(send({action:"scan"}));
@@ -160,8 +161,10 @@ class Device:
           if(!calls.every(id=>Number.isInteger(id)&&id>0xffff&&id<=0x7fffffff))throw Error("native ID");
           return [timers.map(t=>t.ms),await Promise.all(waits)];
         }""")
-        assert deadlines==[39000,120000,39000,39000,1860000]
-        assert results==[True]*4+["OFFLINE","SAVE_FAILED"]+["OFFLINE"]*3+["CANCELLED"]*2
+        assert deadlines==[39000,120000,39000,39000,1860000]+[39000]*4
+        assert results[:9]==[True]*4+["OFFLINE","SAVE_FAILED"]+["OFFLINE"]*3
+        assert all(text in error for text,error in zip(("读取手机","保存电脑列表","移除这台电脑","通知来自"),results[9:13],strict=True))
+        assert results[13:]==["CANCELLED"]*2
 
         # Leaving a page during the first native write must retire its viewer.
         self.hold_export=True
