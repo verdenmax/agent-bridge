@@ -1878,6 +1878,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 return {"ok":False,"error":"DENIED"}
             if op=="catalog" and not v["body"].get("scope_only") and store.pop("fail_discovery",False):
                 return {"ok":False,"error":"OFFLINE"}
+            if op=="quota" and v["body"]["harness"]==store.get("offline_quota"):
+                return {"ok":False,"error":"OFFLINE"}
             if op=="catalog" and (gate:=store.get("grant_gate")):
                 started,release=gate
                 started.set()
@@ -2098,16 +2100,26 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         store["target"]=store["target"]["entries"][0]["target"]
         # UI24: a fast tap on quota can precede the first grant on cold start.
         started,release_grant=store["grant_gate"]=asyncio.Event(),asyncio.Event()
+        device_ui.list_offline=True
+        store["offline_quota"]="claude"
         try:
             await app.reload()
             await asyncio.wait_for(started.wait(),5)
             await app.locator("#switcher").click()
             await app.locator("#drawerQuota").click()
             await expect(app.locator(".quotaList")).to_have_text("正在核对权限…")
-        finally:
-            del store["grant_gate"]
             release_grant.set()
-        await expect(app.locator(".quotaList section")).to_have_count(3)
+            await expect(app.locator(".quotaList section")).to_have_count(3)
+            await expect(app.locator(".quotaList")).to_contain_text("暂时连不上电脑")
+            await expect(app.locator(".quotaList")).to_contain_text("剩余 43%")
+        finally:
+            del store["grant_gate"],store["offline_quota"]
+            device_ui.list_offline=False
+            release_grant.set()
+        await app.wait_for_function("()=>!refreshing")
+        await app.evaluate("refresh()")
+        await expect(app.locator(".quotaList")).to_contain_text("剩余 87%")
+        await expect(app.locator(".quotaList")).not_to_contain_text("暂时连不上电脑")
         await app.locator("#close").click()
         await app.get_by_text("used a",exact=True).wait_for()
         assert device_ui.tour_offers==1

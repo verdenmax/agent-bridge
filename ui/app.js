@@ -1412,6 +1412,7 @@ async function refresh({writerCheck=false,verifyScope=false}={}){
     if(mobile)computers.verified(list);
     const reconnect=!online||verifyScope;
     online=true;recovered("list");roster=list;subagents();
+    if(reconnect)quota.reconnect();
     if(reconnect&&grant)phone.syncConnection(grant);
     taskReplies.observe(list);
     const next=list.find(r=>r.session===current?.session);

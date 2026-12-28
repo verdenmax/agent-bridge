@@ -14,7 +14,8 @@ const quota=(()=>{
     const next={until:Date.now()+45000};
     next.promise=rpc("quota",{harness}).catch(e=>{
       next.until=Date.now()+5000;
-      return {status:e.message==="DENIED"?"denied":e.message==="OFFLINE"?"offline":"unavailable"};
+      const offline=networkFailure(e)||["OFFLINE","DIRECT_FAILED","RELAY_OFFLINE"].includes(e.message);
+      return {status:e.message==="DENIED"?"denied":offline?"offline":"unavailable"};
     }).then(data=>{
       next.view=data;
       if(cache.get(harness)===next&&harness===selected())paint(data);
@@ -81,17 +82,30 @@ const quota=(()=>{
     populate(list);
   }
   function populate(list){
-    const id=cycle;
     list.replaceChildren();
     if(!allowed()){list.append(el("p",messages.denied));return;}
-    for(const key of ["codex","claude","antigravity"]){
-      const node=el("section"),head=el("h3",names[key]);
-      head.prepend(badge(key));
-      node.append(head,el("p","正在读取…"));list.append(node);
-      fetchQuota(key).then(data=>{
-        if(id===cycle&&node.isConnected&&$("modal").open&&allowed())render(node,data);
-      });
-    }
+    for(const key of ["codex","claude","antigravity"])list.append(card(key));
+  }
+  function card(key){
+    const id=cycle,node=el("section"),head=el("h3",names[key]);
+    node.dataset.harness=key;
+    head.prepend(badge(key));
+    node.append(head,el("p","正在读取…"));
+    fetchQuota(key).then(data=>{
+      if(id===cycle&&inDialog(node)&&allowed())render(node,data);
+    });
+    return node;
+  }
+  function reconnect(){
+    // An old read can report a network failure after the roster reconnects.
+    // A replacement request or device change already retired its cache entry.
+    for(const [key,entry] of cache)entry.promise.then(data=>{
+      if(data.status!=="offline"||!online||cache.get(key)!==entry)return;
+      cache.delete(key);
+      const row=document.querySelector(`#modal[open].quotaPage section[data-harness="${key}"]`);
+      if(row&&allowed())row.replaceWith(card(key));
+      else if(key===selected())sync();
+    });
   }
   function init(){
     for(const b of buttons())b.onclick=open;
@@ -103,5 +117,5 @@ const quota=(()=>{
       if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)dismiss();
     });
   }
-  return {init,sync,reset:()=>{cache.clear();paint(null);}};
+  return {init,sync,reconnect,reset:()=>{cache.clear();paint(null);}};
 })();
