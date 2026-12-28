@@ -1265,7 +1265,7 @@ async function refresh(verifyGrant=false){
     if(mobile&&catalog?.decide===false)for(const row of list)delete row.pending_count;
     if(mobile)computers.verified(list);
     online=true;recovered("list");roster=list;subagents();
-    if(mobile&&$("modal").open&&$("pendingRoster"))workspaceMenu();
+    if(mobile)$("pendingRoster")?.dispatchEvent(new Event("verified"));
     taskReplies.observe(list);
     const next=list.find(r=>r.session===current?.session);
     if(next?.can_pin)recovered("pin:"+next.pinned);
@@ -2296,7 +2296,7 @@ function fileScopeKey(data){
     policy?.mode==="custom"?policy.revision:null]);
 }
 function grantKey(data){
-  return json([!!data.workspace,!!data.machine,data.project,!!data.write,!!data.decide,!!data.files,data.file_policy,!!data.sandbox]);
+  return json([data.grant_revision,!!data.workspace,!!data.machine,data.project,!!data.write,!!data.decide,!!data.files,data.file_policy,!!data.sandbox]);
 }
 function applyScope(data,full=false,request=++scopeRead){
   const previous=mobile&&catalog;
@@ -2608,6 +2608,10 @@ function needsScope(list){
   // A failed initial catalog must not permanently hide workspace actions.
   // Recheck grants without re-enumerating engines on every list refresh.
   if(!catalog)return computers.sealed()||catalogRequest?.generation!==cycle;
+  // New hosts project every row under one grant. Older ones may expose
+  // only per-action changes or the file policy revision.
+  if(catalog.grant_revision&&list[0]?.grant_revision)
+    return catalog.grant_revision!==list[0].grant_revision;
   const menu=$("reviewer");
   return !list.length||current?.state==="history"||snapshot?.pending?.length||
     menu.value&&list.some(r=>r.session===current?.session&&!r.actions.includes(menu.dataset.intent||"reviewer"))||
@@ -2682,7 +2686,10 @@ async function workspaceMenu(focusSearch=false,range=null,visit=null){
   // draft enter a workspace whose previous receipts are still locked.
   if(mobile&&computers.sealed()){
     top.id="pendingRoster";top.textContent="正在核实权限和会话列表…";
-    return;
+    // Resume this same drawer. Opening it again would cancel an incoming notice.
+    await new Promise(resolve=>top.addEventListener("verified",resolve,{once:true}));
+    if(!inDialog(top))return;
+    top.removeAttribute("id");
   }
   try{
     const data=await readScope();

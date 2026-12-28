@@ -663,6 +663,9 @@ impl Host {
                 } else {
                     Default::default()
                 };
+                // Every row in a list is projected under one grant. Give phones
+                // the same change signal even for grants without file access.
+                let revision = (a.peer != LOCAL).then(|| json!(digest(&a.revision)));
                 let mut rows = vec![];
                 for item in self.list(&a).await? {
                     let mut row = self.row(item, &a);
@@ -682,9 +685,12 @@ impl Host {
                         row["workspace"] = json!(true);
                         row["files"] = json!(a.files);
                     }
-                    if a.peer != LOCAL && a.files {
-                        row["files"] = json!(true);
-                        row["file_revision"] = json!(digest(&a.revision));
+                    if let Some(revision) = &revision {
+                        row["grant_revision"] = revision.clone();
+                        if a.files {
+                            row["files"] = json!(true);
+                            row["file_revision"] = revision.clone(); // Older phone clients.
+                        }
                     }
                     rows.push(row);
                 }
@@ -1018,6 +1024,9 @@ impl Host {
             | Op::Redirect { .. } => self.submit(a.clone(), op).await?,
             _ => bail!("UNSUPPORTED"),
         };
+        if catalog && a.peer != LOCAL {
+            v["grant_revision"] = json!(digest(&a.revision));
+        }
         if catalog && a.files {
             v["files"] = json!(true);
             v["file_policy"] = a.file_policy.descriptor(&a);
