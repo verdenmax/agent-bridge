@@ -3,7 +3,7 @@
 // A step names a live control and its page, never a screen coordinate, translated
 // label or list position. Only navigation controls can be activated by the guide.
 const tour=(()=>{
-  let offer,run;
+  let offer,run,recorded=false;
   const shown=n=>n&&!n.disabled&&n.getClientRects().length;
   const pages={
     chat:()=>!document.querySelector("dialog[open]")&&document.body,
@@ -76,6 +76,10 @@ const tour=(()=>{
     return true;
   }
   function paired(){offer={cycle};}
+  function recordOffer(){
+    recorded=true;
+    return native({action:"takeTour"}).catch(()=>{recorded=false;return false;});
+  }
   // A drawer can open before the first list, and the app can leave the
   // foreground while native storage is responding. Keep that one offer
   // only for the original task, until its chat is visible again.
@@ -95,7 +99,7 @@ const tour=(()=>{
       if(ticket.pending)return;
       ticket.pending=true;
       ticket.task=current?.session;
-      ticket.claimed=await native({action:"takeTour"}).catch(()=>false);
+      ticket.claimed=await recordOffer();
       ticket.pending=false;
       if(ticket!==offer)return;
     }
@@ -112,6 +116,9 @@ const tour=(()=>{
   }
   function replay(){
     if(!online)throw Error("连接电脑后，再点「使用教程」。");
+    // A manual visit can precede the first snapshot or follow a pending
+    // decision. It still counts if the last computer is later forgotten.
+    if(!recorded)recordOffer();
     dismiss();start();
   }
   function start(){

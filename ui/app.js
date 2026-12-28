@@ -52,7 +52,7 @@ const ios = window.webkit?.messageHandlers?.bridge;
 const mobile = Boolean(window.BridgeNative || ios);
 document.body.classList.toggle("mobile",mobile);
 let sequence = 0, target, current, snapshot, about, online=false, version=0, cycle=0;
-let roster=[], lastList="", refreshing=false, pairGeneration=0, closing=null;
+let roster=[], lastList="", refreshing=false, pairGeneration=0, closing=null, singleSession;
 const pending=new Map(), drafts=new Map(), attempts=new Map(), previews=new Map(), busy=new Set();
 const unconfirmed=new Set();
 const names = {claude:"Claude Code",codex:"Codex",antigravity:"Antigravity"};
@@ -419,7 +419,8 @@ $("agentDialog").onkeydown=e=>{
   if(!e.repeat)backChild();
 };
 $("agentDialog").oncancel=e=>{e.preventDefault();backChild();};
-$("close").onclick=()=>leaveDialog(dismiss,$("close"));
+function closeSheet(){leaveDialog(dismiss,$("close"));}
+$("close").onclick=closeSheet;
 $("modal").oncancel=e=>{e.preventDefault();if(e.cancelable)back();else dismiss();};
 function status(label,cls=""){
   const live=$("live"),style="status "+cls+(label==="处理中"?" working":"");
@@ -829,10 +830,10 @@ function controls(){
   $("showSessions").hidden=!!current||!!sidebar||!catalog?.workspace;
   if(!current){
     $("draftError").hidden=$("writerNotice").hidden=true;
-    const ended=mobile&&catalog&&!catalog.workspace;
+    const missingTask=mobile&&catalog&&!catalog.workspace;
     const readOnly=catalog&&!catalog.write;
-    $("emptyTitle").textContent=ended?"会话已结束":readOnly?"查看对话":"继续对话，或开始新任务";
-    $("emptyBody").textContent=ended?"回到电脑重新选择一个会话，生成新的配对码。":
+    $("emptyTitle").textContent=missingTask?"暂未找到已配对的任务":readOnly?"查看对话":"继续对话，或开始新任务";
+    $("emptyBody").textContent=missingTask?"正在自动重试。若任务已结束，请在电脑上重新选择会话并配对。":
       readOnly?"从任务菜单选择对话，当前设备仅可查看。":
       mobile||!sidebar?"从左上角选择任务，或新建一个任务。":"从会话列表选择历史记录，发送下一条消息时会自动连接原任务。";
     status(online?"":"离线",online?"":"off");return;
@@ -1227,6 +1228,7 @@ function select(row,initialText="",createdAtRevision){
   syncOutgoing();
   $("footer").hidden=$("scroll").hidden=!row;
   $("empty").hidden=!!row;
+  drawer?.syncAccess?.();
   banner("");header();renderList();resize();subagents();quota.sync();
   if(row&&row.state!=="history"){
     // The new-task form just read the available models. Starting a second
@@ -1359,6 +1361,13 @@ async function refresh({writerCheck=false,verifyScope=false}={}){
     if(mobile&&(verifyScope||needsScope(list))){
       grant=await readScope();
       if(stale())return;
+      if(list.length&&!!list[0].workspace!==catalog.workspace)return;
+    }
+    // A single-task catalog omits the binding. Only a nonempty roster can
+    // confirm that the owner chose a different task, even after a gap.
+    if(mobile&&list.length&&!list[0].workspace){
+      if(singleSession&&singleSession!==list[0].session)replaceWorkspace();
+      singleSession=list[0].session;
     }
     if(mobile&&catalog?.decide===false)for(const row of list)delete row.pending_count;
     if(mobile)computers.verified(list);
@@ -1639,7 +1648,8 @@ async function upload(session,file,checkDraft){
 }
 function browse({fromAttach=false}={},id=version){
   if(id!==version||!projectFiles())return;
-  const project=current?.project||catalog?.project;
+  // A single-task grant identifies files by session and omits the path.
+  const project=current?current.project:catalog?.project;
   const back=fromAttach?attachmentOptions:drawer?drawerBack(".drawerFiles"):null;
   fileBrowser({project,session:current?.session,back});
 }
@@ -1718,6 +1728,9 @@ function moveDraft(source,session,owner){
   const text=drafts.get(source);
   if(!text||source===session)return;
   drafts.delete(source);
+  restoreDraft(session,text,owner);
+}
+function restoreDraft(session,text,owner){
   const here=current?.session===session,latest=attempts.get(session);
   if(text===(here?$("text").value:drafts.get(session)))return;
   if((owner&&latest!==owner)||busy.has(session)||(here?editingDraft():drafts.get(session))){
@@ -1741,6 +1754,9 @@ function finishOutgoing(r,late=false){
         keepUnsent(attempts.get(r.session)||r,draft.text);
     }else if(here&&!editing){
       $("text").value=draft.text;resize();
+    }else if(!here&&editing&&historyDraftBinding(current)?.session===r.session){
+      // The history editor owns this thread's draft even before leaving it.
+      keepUnsentForSession(r.session,draft.text);
     }else if(!here&&attempts.get(r.session)===r&&!drafts.get(r.session))drafts.set(r.session,draft.text);
     else if(draft.text){
       // A late status result can belong to a receipt that is no longer shown.
@@ -2127,10 +2143,16 @@ if(!mobile)$("disconnect").onclick=desktopSettings;
 function clearWorkspaceMemory(){
   messageActions.stop();
   dispatching.clear();
+  singleSession=null;
   railFilter.depth=0;
   $("taskCheck").hidden=true;
   drafts.clear();deferredQuestions.clear();answeredFollowups.clear();previews.clear();namesByThread.clear();
   attempts.clear();unconfirmed.clear();desktopEnds.clear();desktopRefs.clear();
+}
+function replaceWorkspace(){
+  tour.stop();dismiss();$("dialogBody").replaceChildren();
+  ++cycle;busy.clear();quota.reset();refreshing=false;roster=[];lastList="";select(null);
+  clearWorkspaceMemory();
 }
 let pairingRequest;
 if(mobile)document.addEventListener("keydown",e=>{
@@ -2526,13 +2548,9 @@ function applyScope(data,full=false,request=++scopeRead){
     const taskFiles=dialogSession===version&&$("modal").matches("[open].fileBrowser")&&!lostFiles&&projectFiles();
     if(taskFiles&&lostWrite)pickers.close();
     const navigation=mobile&&(taskFiles||$("modal").matches("[open]:is(.navDrawer,.settingsPage)"));
-    if(replaced||!navigation&&!editorAllowed?.(data)){
+    if(replaced)replaceWorkspace();
+    else if(!navigation&&!editorAllowed?.(data)){
       dismiss();$("dialogBody").replaceChildren();
-    }
-    if(replaced){
-      tour.stop();
-      ++cycle;busy.clear();quota.reset();refreshing=false;roster=[];lastList="";select(null);
-      clearWorkspaceMemory();
     }
     if(lostFiles){
       for(const attempt of new Set([...attempts.values(),...unconfirmed])){
@@ -2817,7 +2835,8 @@ function needsScope(list){
   // Recheck grants without re-enumerating engines on every list refresh.
   if(!catalog)return computers.sealed()||catalogRequest?.generation!==cycle;
   const menu=$("reviewer");
-  return !online||!list.length||current?.state==="history"||snapshot?.pending?.length||
+  return !online||!list.length||singleSession&&singleSession!==list[0].session||
+    current?.state==="history"||snapshot?.pending?.length||
     list.some(r=>typeof r.can_pin==="boolean"&&r.can_pin!==catalog.write)||
     menu.value&&list.some(r=>r.session===current?.session&&!r.actions.includes(menu.dataset.intent||"reviewer"))||
     catalog.decide===false&&list.some(r=>r.pending_count)||
