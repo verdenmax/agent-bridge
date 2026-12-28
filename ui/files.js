@@ -13,7 +13,7 @@ const messageFiles=(()=>{
     pendingExport=null;
     if(token)native({action:"cancelSave",token}).catch(()=>{});
   }
-  let archiveBack,covered=[];
+  let archiveBack,restoreMessage,covered=[];
   function back(){
     if(!archiveBack?.())close();
   }
@@ -28,6 +28,7 @@ const messageFiles=(()=>{
     for(const lower of covered)lower.inert=false;
     covered=[];
     if(dialog.open)dialog.close();
+    restoreMessage?.();restoreMessage=null;
     dialog.querySelectorAll(".toast").forEach(tip=>tip.remove());
     $("fileBody").replaceChildren();
     $("fileTitle").textContent="";
@@ -536,6 +537,17 @@ const messageFiles=(()=>{
   // trigger that the browser restores focus to when the user presses Esc.
   function open(f,intent="preview",parent=null,folder=null){
     close();
+    // A reply can keep growing behind this dialog. Native focus restoration
+    // alone may leave the file link above the visible part of the conversation.
+    const origin=document.activeElement,scroll=$("scroll");
+    if(scroll.contains(origin)&&origin.matches(".fileLink,.fileOpen,.fileSave")){
+      const offset=origin.getBoundingClientRect().top-scroll.getBoundingClientRect().top;
+      restoreMessage=()=>{
+        if(document.activeElement!==origin||!scroll.contains(origin))return;
+        scroll.scrollTop+=origin.getBoundingClientRect().top-scroll.getBoundingClientRect().top-offset;
+        origin.scrollIntoView({block:"nearest",inline:"nearest"});
+      };
+    }
     projectPreview=!!f.path||fromProject.has(f.local)||!!parent?.restricted;
     if(parent){
       $("fileParent").hidden=false;

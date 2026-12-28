@@ -2099,14 +2099,25 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 await expect(app.locator("#latest")).to_be_hidden()
                 await expect(app.locator("#messages .me .fileCard").first).to_be_in_viewport(ratio=1)
             await capture(page,name+"-attachments")
-            await file_links.click()
+            await file_links.press("Enter")
             await expect(file_links).to_be_enabled()
             await expect(page.locator("#fileViewer mark")).to_have_text("UI preview safe <script>demo</script>")
             assert await page.locator("#fileBody pre").text_content()==(b.project/"plan.md").read_text()
             await page.keyboard.press("/")
             await expect(page.locator("#modal")).to_be_hidden()
             await capture(page,name+"-file")
-            await page.locator("#fileClose").click()
+            # The conversation may have followed a growing reply behind the file.
+            await page.evaluate("""()=>{
+              const later=el("div");
+              later.id="laterReply";later.style.height="200vh";
+              $("scroll").append(later);end();
+            }""")
+            try:
+                await page.locator("#fileClose").click()
+                await expect(file_links).to_be_focused()
+                await expect(file_links).to_be_in_viewport()
+            finally:
+                await page.evaluate('$("laterReply").remove()')
             await page.get_by_label("预览 test.png").click()
             await expect(page.locator(".fileCanvas img")).to_be_visible()
             await page.get_by_role("button",name="放大图片").press("Enter")
