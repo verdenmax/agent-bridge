@@ -651,10 +651,13 @@ const phone=(()=>{
       el("br"),"文件范围 · "+files+(data.files&&data.file_policy?.preview_only?" · 仅预览":""));
     if(extra.length)scope.append(el("br"),"附加权限 · "+extra.join("、"));
   }
+  function syncConnection(data){
+    $("dialogBody").querySelector(".connectionPath")?.dispatchEvent(new CustomEvent("connectionchange",{detail:data}));
+  }
   function syncSettings(previous,data){
     // Preserve the selected subpage, including any route test or update in progress.
     const scope=$("dialogBody").querySelector(".connectionGrant");
-    if(scope)showGrant(scope,data);
+    if(scope&&online)showGrant(scope,data);
     else if($("dialogBody").querySelector(".connectionOptions")&&
             (!!previous.decide!==!!data.decide||!!previous.write!==!!data.write))settings(data);
   }
@@ -670,22 +673,23 @@ const phone=(()=>{
     }
     // Forgetting a computer is local, even when the network is unavailable.
     const old=target,id=cycle,scope=el("p","正在读取权限…","connectionGrant"),options=el("div",null,"connectionOptions");
-    const route=el(connection?"p":"small","正在检查连接…");
+    const route=el(connection?"p":"small","正在检查连接…","connectionPath");
     const active=()=>id===cycle&&target===old&&inDialog(route);
     const automatic=old.v===2&&old.fallback==="forward";
     const policy=old.v===3?"自建中继 · P2P 优先":automatic?"P2P 优先 · 自动回切":old.v===2?"仅 P2P 直连":old.relay?"允许中继":"使用配对时的入口";
     const probe=el("p");probe.hidden=true;
-    let routeCurrent=false;
+    let routeCurrent=false,readError,offered;
     function showPath(data){
-      if(connection&&routeCurrent!==!!data){
-        if(data)showGrant(scope,data);
-        else scope.textContent="连接中断，暂时无法核对权限。";
-        // A saved v2 route can be changed offline. Other offers belong to
-        // the current connection and must be rediscovered on reconnect.
-        if(old.v!==2){
-          routeChoice.replaceChildren();
-          offerRoute(data?.direct_target);
-        }
+      // The roster can fail while an older route or grant read is in flight.
+      if(!online)data=null;
+      if(connection&&!data)scope.textContent=readError||"连接中断，暂时无法核对权限。";
+      else if(connection&&!routeCurrent)showGrant(scope,data);
+      // A saved v2 route stays editable offline. A v1 upgrade offer is
+      // valid only for the host catalog that advertised it.
+      if(connection&&old.v===1&&offered!==data?.direct_target){
+        offered=data?.direct_target;
+        routeChoice.replaceChildren();
+        offerRoute(offered);
       }
       routeCurrent=!!data;
       const label=({lan:"局域网直连",ipv6:"IPv6 直连",p2p:"公网 P2P 直连",forward:automatic?"自有服务器转发 · 后台尝试直连":"自有服务器转发",relay:"中继"})[data?.connection_path];
@@ -697,7 +701,7 @@ const phone=(()=>{
     const routeChoice=el("div",null,"routeChoice");
     if(connection){
       const details=el("div",null,"connectionInfo");
-      details.append(scope,el("p","连接策略 · "+policy),route,probe);
+      details.append(localPhoneLabel(),scope,el("p","连接策略 · "+policy),route,probe);
       if(old.v===3)relayUI.usage(details);
       settingsModal("连接详情",group(el("span",computers.title(),"computerName"),details),routeChoice);
       parentPage(settings);
@@ -727,19 +731,26 @@ const phone=(()=>{
     }
     if(routeError)$("dialogError").textContent=routeError;
     // Refresh the displayed route from the actual shared stream, even if settings stay open.
-    let switching=false,routeTimer;
+    let switching=false,routeTimer,data,routeRevision=0;
+    // A foreground or reconnect check already read the current path. Reuse
+    // it even if opening settings is still waiting on the old connection.
+    route.addEventListener("connectionchange",event=>{
+      ++routeRevision;updatePath(event.detail);
+    });
+    function updatePath(latest){
+      if(!active()||switching&&latest)return;
+      if(!data&&latest&&online)return settings(latest,connection);
+      showPath(latest);
+    }
     async function inspectRoute(){
       if(!active()||switching)return;
-      if(!document.hidden&&data&&!online){
-        // A fixed policy can also go offline. Use roster health without
-        // polling an unchanged direct or forward route over the network.
-        if(routeCurrent)showPath();
-      }else if(!document.hidden&&(automatic||old.v===3||!routeCurrent)){
-        let latest;
-        try{latest=await readScope();}catch(e){if(active()&&e.message==="DENIED")return recheckGrant();}
-        if(active()&&!switching){
-          if(!data&&latest)return settings(latest,connection);
-          showPath(latest);
+      if(!document.hidden&&online&&(automatic||old.v===3||!routeCurrent)){
+        const revision=routeRevision;
+        let latest,denied;
+        try{latest=await readScope();}catch(e){denied=e.message==="DENIED";}
+        if(revision===routeRevision&&active()&&!switching){
+          if(denied)await recheckGrant();
+          else updatePath(latest);
         }
       }
       if(active())scheduleRoute();
@@ -778,9 +789,8 @@ const phone=(()=>{
     if(connection&&old.v===2)offerRoute(old);
     // Stopping the local service must not wait for an unreachable computer.
     const allowAlerts=!connection&&window.BridgeNative&&!ios?noticeSettings(options,old,active):null;
-    let data;
     try{data=grant||await (!catalog&&catalogRequest?.generation===cycle?catalogRequest.promise:readScope());}
-    catch(e){if(active())scope.textContent=failure(e);}
+    catch(e){readError=failure(e);}
     if(!active())return;
     if(!connection&&data?.workspace&&data.write)options.prepend(setting("新任务默认设置","layers",()=>taskDialog(true)));
     if(data?.write&&data.decide)allowAlerts?.();
@@ -863,5 +873,5 @@ const phone=(()=>{
     read();
     return ()=>{allowed=true;if(enabled===false)show(false);};
   }
-  return {init,settings,syncSettings,cameraProblem,controls:sync,tool,describe,syncApprovalSheet,syncToolSheet,updates,cancel,coverComposer,recording:()=>!!dictation,nextTag};
+  return {init,settings,syncSettings,syncConnection,cameraProblem,controls:sync,tool,describe,syncApprovalSheet,syncToolSheet,updates,cancel,coverComposer,recording:()=>!!dictation,nextTag};
 })();

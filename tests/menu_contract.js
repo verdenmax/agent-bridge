@@ -28,7 +28,33 @@
         throw Error(engine + "/" + state + " menu: " + labels.join(", "));
       }
       pickers.close();
+      if(!write){
+        for(const [connected,state] of [[true,"仅可查看"],[false,"离线"]]){
+          online=connected;commandMenu("status");
+          const text=$("dialogBody").textContent;
+          if(!text.includes(state)||text.includes("/history"))throw Error("unusable command in "+state);
+          dismiss();
+        }
+        online=true;
+      }
+      if(engine==="claude"){
+        current={...current,managed:false,actions:["send_peer","fork"]};
+        commandMenu("help");
+        const text=$("dialogBody").textContent;
+        if(!text.includes("原终端处理")||!text.includes("/history"))throw Error("missing Claude command help");
+        dismiss();
+      }
       if (actions.includes("review")) {
+        // Watch can report a new turn before the idle list is replaced.
+        trigger.click();
+        snapshot.active_turn="elsewhere";controls();
+        if(panel.open)throw Error("stale idle menu");
+        trigger.click();
+        if(!panel.open||/压缩|审查|断开/.test(panel.textContent)||
+          !panel.textContent.includes("重命名")||!panel.textContent.includes("新建分支"))
+          throw Error("idle-only actions during a turn");
+        pickers.close();
+        snapshot.active_turn=null;
         const pending = {session:current.session, control:"review", check:true, message:"未收到回执"};
         unconfirmed.add(pending);
         try {
@@ -42,6 +68,17 @@
           dismiss();
           unconfirmed.delete(pending);
         }
+        // A newer message can own the footer while a fork still needs checking.
+        const fork={session:current.session,fork:true,check:true,message:"未收到回执"};
+        unconfirmed.add(fork);
+        try{
+          trigger.click();
+          const check=[...panel.querySelectorAll(".actionRow")].find(b=>b.textContent==="核对分支");
+          if(!check||panel.textContent.includes("新建分支"))throw Error("unguarded fork");
+          check.click();
+          const text=$("dialogBody").textContent;
+          if(!text.includes("查询状态")||!text.includes("仍要新建分支"))throw Error("lost fork receipt");
+        }finally{dismiss();unconfirmed.delete(fork);}
       }
     }
     trigger.click();

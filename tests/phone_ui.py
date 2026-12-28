@@ -36,6 +36,7 @@ class Device:
         self.save_gate = None
         self.scope_gate = None
         self.scope_offline = False
+        self.list_offline = False
         self.lost_send = None
         self.tour_offers = 0
 
@@ -46,7 +47,7 @@ class Device:
             return {"ok":True,"data":self.tour_offers==1}
         if action in self.unsupported:return {"ok":False,"error":"UNSUPPORTED"}
         body=req.get("body",{})
-        if body.get("scope_only") and self.scope_offline:
+        if (body.get("scope_only") and self.scope_offline) or (body.get("op")=="list" and self.list_offline):
             return {"ok":False,"error":"OFFLINE"}
         if body.get("scope_only") and self.scope_gate:
             await asyncio.wait_for(self.scope_gate.wait(),15)
@@ -308,9 +309,18 @@ class Device:
             release.set()
         await tap("settings","#disconnect")
         await expect(page.locator("#computerPicker")).to_be_visible()
+        # After rotation the ring must still point to the real row before
+        # Playwright scrolls it into view for the click.
+        size=page.viewport_size
+        await page.set_viewport_size({"width":568,"height":240})
+        await page.wait_for_function("""()=>{
+          const r=document.querySelector("#tour .tourRing")?.getBoundingClientRect();
+          return r&&$("computerPicker").contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+        }""")
         await tap("settings","#computerPicker")
         await expect(page.locator("#computerPicker")).to_be_visible()
         await tap("settings","#tour .primary")
+        await page.set_viewport_size(size)
         await expect(guide).to_have_count(0)
         assert original==await page.evaluate("[target.to.id,current.session]")
         await expect(page.locator("#text")).to_have_value("保留草稿")
@@ -570,7 +580,7 @@ class Device:
         await expect(page.locator("#text")).to_have_value(draft)
         await page.locator("#text").fill("")
 
-    async def settings_grants(self,change_scope):
+    async def settings_grants(self,change_scope,visibility,phone_tag):
         page=self.page
         # These pages use local state. A narrower project grant shouldn't
         # dismiss them or redirect navigation back to the top of settings.
@@ -584,12 +594,33 @@ class Device:
             await page.locator("#dialogBack").click()
         await page.get_by_text("连接详情",exact=True).click()
         details=page.locator(".connectionInfo")
+        await expect(details.locator(".phoneLabel")).to_have_text(phone_tag)
         await expect(details).to_contain_text("可发送消息")
         await expect(details).to_contain_text("审批和回答问题")
         await expect(details).to_contain_text("文件范围 · 任务目录")
         await change_scope(True,files=False)
         await page.evaluate("queryScope()")
         await expect(details).to_contain_text("文件范围 · 未授权")
+        await expect(details).to_contain_text("审批和回答问题")
+        # Without file revisions, an idle ACP list cannot announce a change
+        # to approval rights while this page is in the background.
+        await visibility(page,True)
+        try:await change_scope(False,files=False)
+        finally:await visibility(page,False)
+        await expect(details).not_to_contain_text("审批和回答问题")
+        self.list_offline=True
+        try:
+            await page.wait_for_function("()=>!refreshing")
+            await page.evaluate("refresh()")
+            await expect(details).to_contain_text("连接中断")
+            # A separate grant read may finish after the roster failed.
+            await change_scope(True,files=False)
+            await page.evaluate("queryScope()")
+            await expect(details).not_to_contain_text("可发送消息")
+            await expect(details).to_contain_text("暂未确认连接路径")
+        finally:
+            self.list_offline=False
+        await page.evaluate("refresh()")
         await expect(details).to_contain_text("审批和回答问题")
         await change_scope(False)
         await page.evaluate("queryScope()")
@@ -601,22 +632,16 @@ class Device:
         # Older v1 pairings can see an optional direct route. The first
         # connection advertised one but the live test host no longer does.
         await page.evaluate("""async()=>{
-          const clock=window.setTimeout,prior=online;
-          const offered=()=>!!$("dialogBody").querySelector(".routeChoice button");
-          let inspect;
-          window.setTimeout=(fn,ms,...args)=>{
-            if(ms===3000&&fn.name==="inspectRoute"){inspect=fn;return -1;}
-            return clock(fn,ms,...args);
-          };
+          const prior=online,offered=()=>!!$("dialogBody").querySelector(".routeChoice button");
           try{
             const direct_target={v:2,relay:false,to:target.to,rendezvous:"192.0.2.1:1234"};
             await phone.settings({...catalog,direct_target},true);
             if(!offered())throw Error("missing direct route");
-            online=false;await inspect();
+            online=false;phone.syncConnection();
             if(offered())throw Error("offline route retained");
-            online=true;await inspect();
+            online=true;phone.syncConnection(catalog);
             if(offered())throw Error("old route restored");
-          }finally{online=prior;window.setTimeout=clock;}
+          }finally{online=prior;}
         }""")
         await page.locator("#dialogBack").click()
 

@@ -26,6 +26,29 @@ async def visibility(page,hidden):
     }""",hidden)
 
 
+async def check_history_reply(b,pc):
+    # The original CLI can finish a turn without ever registering a live task.
+    import datetime
+    sid="31000000-0000-4000-8000-000000000001"
+    log=b.project/".claude"/"projects"/"passive"/(sid+".jsonl")
+    log.parent.mkdir(parents=True,exist_ok=True)
+    def append(role,**message):
+        with log.open("a") as f:
+            f.write(json.dumps(dict(sessionId=sid,cwd=str(b.project),type=role,message=message,
+                        timestamp=datetime.datetime.now(datetime.timezone.utc).isoformat()))+"\n")
+    append("user",content="Passive task")
+    await b.call("create","--resume","log-missing","--id","index-passive")
+    await pc.evaluate("sidebar.load()")
+    await pc.locator("#recent").get_by_text("Passive task",exact=True).click()
+    await expect(pc.locator("#messages")).to_contain_text("Passive task")
+    await pc.locator("#text").fill("保留草稿")
+    append("assistant",content="外部终端已回复",stop_reason="end_turn")
+    await b.call("create","--resume","log-missing","--id","index-result")
+    await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+    await expect(pc.locator("#messages")).to_contain_text("外部终端已回复")
+    await expect(pc.locator("#text")).to_have_value("保留草稿")
+
+
 async def check_surface(page, selector, *, dark=False):
     # Check what the user sees, including native dialog defaults and top-layer menus.
     node=page.locator(selector)
@@ -411,7 +434,17 @@ async def check_composer(page):
       if(title.maxLength===500||!$("dialogError").textContent.includes("500 字节"))throw Error("name truncated");
       title.value="题".repeat(166)+"AB";title.dispatchEvent(new Event("input"));
       if($("dialogError").textContent)throw Error("valid name rejected");
+      const confirm=$("dialogBody").querySelector(".primary");
+      let clicks=0;
+      confirm.onclick=()=>{clicks++;};
+      for(const repeat of [false,true,true])
+        title.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",repeat}));
+      if(clicks!==1)throw Error("held Enter repeated rename");
       dismiss();
+      $("text").value="/rename one\\ntwo";resize();$("send").click();
+      if($("modal").open||!$("banner").textContent.includes("换行")||$("text").value!=="/rename one\\ntwo")
+        throw Error("multiline name silently changed");
+      banner("");
       // A local command during an active turn must not steer or upload.
       $("text").value="/status";resize();$("send").click();
       if(!$("modal").open||$("dialogTitle").textContent!=="会话详情"||$("text").value)throw Error("local command escaped");
@@ -640,16 +673,29 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(links.first).to_contain_text("Start 0")
         # First-page failures should offer the same recovery as a later page.
         interrupted={"transcript","tool_detail","file_chunk"}
+        held_log,release_log=asyncio.Event(),asyncio.Event()
         async def lose_first_read(route):
             op=route.request.post_data_json["op"]
             if op in interrupted:
                 interrupted.remove(op)
                 return await route.abort()
+            if op=="transcript" and not held_log.is_set():
+                held_log.set()
+                await release_log.wait()
+                return await route.abort()
             await route.continue_()
         await pc.route("**/rpc",lose_first_read)
         await links.first.click()
-        await pc.locator("#messages").get_by_role("button",name=re.compile("重试")).click()
-        await expect(pc.locator("#text")).to_be_enabled()
+        # Resuming while the initial log page is in flight should start a
+        # fresh read, without waiting for the suspended request to fail.
+        try:
+            await pc.locator("#messages").get_by_role("button",name=re.compile("重试")).click()
+            await asyncio.wait_for(held_log.wait(),6)
+            await visibility(pc,True)
+            await visibility(pc,False)
+            await expect(pc.locator("#text")).to_be_enabled()
+        finally:
+            release_log.set()
         await pc.locator("#text").fill("继续原会话")
         assert not await b.call("list")
         await expect(pc.locator("#reviewer option").first).to_have_text("Approve for me · 按需请求")
@@ -834,6 +880,31 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 await page.locator("#retryWriter").click()
                 await expect(page.locator("#writerMessage")).to_contain_text("仍被占用")
                 await expect(page.locator("#send")).to_be_disabled()
+                if label=="desktop":
+                    # A late manual probe must not undo a newer list outage.
+                    paused,resume=asyncio.Event(),asyncio.Event()
+                    async def slow_check(route):
+                        op=route.request.post_data_json["op"]
+                        if op=="list" and paused.is_set():return await route.abort()
+                        if op=="transcript":
+                            result=await route.fetch()
+                            paused.set()
+                            await resume.wait()
+                            return await route.fulfill(response=result)
+                        await route.continue_()
+                    await page.route("**/rpc",slow_check)
+                    try:
+                        await page.locator("#retryWriter").click()
+                        await asyncio.wait_for(paused.wait(),6)
+                        await page.evaluate("refresh()")
+                        await expect(page.locator("#live")).to_have_text("离线")
+                        resume.set()
+                        await page.wait_for_function("()=>!checkingWriter")
+                        await expect(page.locator("#live")).to_have_text("离线")
+                    finally:
+                        resume.set()
+                        await page.unroute("**/rpc",slow_check)
+                    await page.evaluate("refresh()")
             # Only the lock changed. No log write, file deletion or retry click.
             await expect(page.locator("#writerNotice")).to_be_hidden(timeout=9000)
         await occupied(pc,"desktop")
@@ -842,8 +913,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         assert not await b.call("list")
         await pc.locator("#filter").fill("Start 1")
         await expect(links).to_have_count(1)
-        await links.first.click()
+        await pc.keyboard.press("ArrowDown")
+        await expect(links.first).to_be_focused()
+        await pc.keyboard.press("Enter")
         await expect(pc.locator("#draftError")).to_contain_text("目录")
+        await expect(pc.locator("#scroll")).to_be_focused()
         await expect(pc.locator("#sessionFacts")).to_have_count(0)
         await expect(pc.locator("#modelPicker")).to_have_text("other")
         await expect(pc.locator("#modelPicker")).to_be_disabled()
@@ -852,8 +926,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#pair")).to_be_enabled()
         await pc.locator("#filter").fill("")
         await expect(links).to_have_count(2)
-        await links.first.click()
+        await links.first.press("Enter")
         await expect(pc.locator("#text")).to_have_value("继续原会话")
+        await expect(pc.locator("#text")).to_be_focused()
         assert not await b.call("list")
         # Leaving a log while resume is pending must not strand its progress text.
         release_denial=asyncio.Event()
@@ -969,6 +1044,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         assert len(sent)==3 and queried[-1]==sent[2]["id"]
         await pc.unroute("**/rpc",observe_send)
         await pc.locator("#text").fill("继续原会话")
+        release_close=asyncio.Event()
         async def disconnect(select_binding):
             await expect(pc.locator("#roster .entry")).to_contain_text("Bridge")
             if select_binding:
@@ -981,10 +1057,31 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await pc.locator("#commands").click()
             await pc.locator("#choicePanel").get_by_text("断开 Bridge 连接",exact=True).click()
             await pc.get_by_role("button",name="确认断开").click()
+            latest="继续原会话"
+            if select_binding:
+                # While Close waits, return to the same binding, update its draft
+                # and start an unrelated task form. Both edits must survive.
+                try:
+                    await pc.locator("#close").click()
+                    await links.filter(has_text="Start 1").click()
+                    await pc.locator("#roster .entry").click()
+                    latest="返回后修改的草稿"
+                    await pc.locator("#text").fill(latest)
+                    await expect(pc.locator("#send")).to_be_disabled()
+                    await pc.locator("#commands").click()
+                    await expect(pc.locator("#choicePanel .actionRow span")).to_have_text(["复制","会话详情"])
+                    await pc.keyboard.press("Escape")
+                    await pc.locator("#new").click()
+                    await pc.locator("#prompt").fill("新任务草稿")
+                finally:
+                    release_close.set()
             await expect(pc.locator("#roster .entry")).to_have_count(0)
             await expect(pc.locator("#count")).to_be_hidden()
             await expect(pc.locator("#recent .log.selected")).to_contain_text("Start 0")
-            await expect(pc.locator("#text")).to_have_value("继续原会话")
+            if select_binding:
+                await expect(pc.locator("#prompt")).to_have_value("新任务草稿")
+                await pc.locator("#close").click()
+            await expect(pc.locator("#text")).to_have_value(latest)
             await expect(pc.locator("#send")).to_be_enabled()
             # An old resume receipt must not send later drafts back to the closed binding.
             await pc.locator("#text").fill("断开后继续编辑")
@@ -1002,6 +1099,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         async def delay_binding(route):
             req=route.request.post_data_json
             if req["op"]=="send":resumed_ops.append(req["id"])
+            if req["op"]=="close":await release_close.wait()
             if req["op"]!="create":return await route.continue_()
             await route.fetch()
             bound.set()
@@ -1545,6 +1643,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                     ("CAMERA_DENIED","CAMERA_PERMISSION","CAMERA_PREVIEW","CANCELLED")]
         scan_exits.append({"ok":True,"data":{"manual":True}})
         resetting,release_reset=asyncio.Event(),asyncio.Event()
+        first_watch,release_first=asyncio.Event(),asyncio.Event()
         hold_approval,release_approval=asyncio.Event(),asyncio.Event()
         next_watch,resume_watch=asyncio.Event(),asyncio.Event()
         hold_catalog,hold_scope,release_catalog=asyncio.Event(),asyncio.Event(),asyncio.Event()
@@ -1598,6 +1697,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             if op=="send":phone_sends.append(v["body"]["id"])
             if op=="upload":phone_uploads.append(v["body"]["name"])
             if op in ("pair_claim","pair_withdraw"): pairing_steps.append(op)
+            if op=="watch" and not first_watch.is_set():
+                first_watch.set()
+                await release_first.wait()
             if op=="watch" and release_approval.is_set() and not next_watch.is_set():
                 next_watch.set()
                 await resume_watch.wait()
@@ -1724,6 +1826,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#scan").click()
         await pc.locator(".digits").wait_for()
         await expect(app.locator("#digits")).to_have_text(await pc.locator(".digits").inner_text())
+        label=app.locator("#welcomeText .phoneLabel")
+        await expect(label).to_be_visible()
+        phone_tag=await label.inner_text()
+        await expect(pc.locator(".digits + p")).to_contain_text(phone_tag)
         await capture(pc,"desktop-confirm")
         await pc.locator("#write").check()
         await pc.locator("#canInterrupt").check()
@@ -1754,9 +1860,20 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#dialogBody")).to_contain_text("重新查询")
         await expect(pc.locator("#duration")).to_have_value("persistent")
         await pc.get_by_text("确认连接", exact=True).click()
+        # A receipt proves a grant even while polling and phone storage are pending.
+        await expect(pc.locator("#dialogTitle")).to_have_text("电脑已授权")
+        await expect(pc.locator("#dialogBody")).to_contain_text(phone_tag)
+        await expect(pc.get_by_text("查看设备",exact=True)).to_be_visible()
         await pc.get_by_text("完成",exact=True).click()
         await pc.unroute("**/rpc",pair_loss)
         assert confirms==[True]
+        # The initial watch can change the menu or bring a pending decision.
+        try:
+            await asyncio.wait_for(first_watch.wait(),10)
+            await app.wait_for_function("()=>online&&catalog&&!refreshing")
+            assert device_ui.tour_offers==0
+        finally:
+            release_first.set()
         await app.get_by_text("used a",exact=True).wait_for()
         await device_ui.tour(capture,store)
         assert (claims,approved)==(3,2)
@@ -1786,12 +1903,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.get_by_text("used a",exact=True).wait_for()
         await device_ui.interrupted_grant()
         device,=await pc.evaluate("rpc('devices')")
+        assert phone_tag=="手机 · "+device["peer"][:8]
         async def change_scope(enabled,files=True,**options):
             await pc.evaluate("grant=>rpc('scope',grant)",dict(peer=device["peer"],workspace=True,files=files,decide=enabled,**options))
         assert device["persistent"] and device["expires"] is None
         await app.locator("#switcher").click()
         await app.locator("#disconnect").click()
-        await device_ui.settings_grants(change_scope)
+        await device_ui.settings_grants(change_scope,visibility,phone_tag)
         notices=app.get_by_role("switch",name="后台审批提醒")
         await expect(notices).to_have_attribute("aria-checked","false")
         started,release_notice=store["notice_gate"]=asyncio.Event(),asyncio.Event()
@@ -3419,6 +3537,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.reload()
         await expect(source_task).to_be_visible()
         await expect(unread).to_have_count(0)
+        await check_history_reply(b,pc)
         assert not errors, errors
         print("PASS UI02 UI03 UI04 UI05 UI06 UI07 UI08 UI09 UI10 UI11 UI12 UI13 UI14 UI15 UI16 UI17 UI18 UI19 UI20 UI21 UI22 UI23 UI24 UI25")
         await browser.close()
