@@ -461,7 +461,10 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
   margin-inline:6px;flex:none;width:8px;height:8px;border-radius:50%;background:#087ff5;
 }
 @media(prefers-color-scheme:dark){.mobile .taskUnread{background:#2496ff}}
-@media(forced-colors:active){.taskUnread{background:Highlight;forced-color-adjust:none}}
+@media(forced-colors:active){
+  .taskUnread{background:Highlight;forced-color-adjust:none}
+  .search input:focus-visible,#text:focus-visible{outline:2px solid Highlight;outline-offset:2px}
+}
 .taskSpinner{
   margin-inline:3px;flex:none;width:14px;height:14px;border-radius:50%;
   border:2px solid currentColor;border-top-color:transparent;color:var(--muted);
