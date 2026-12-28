@@ -1,6 +1,7 @@
 //! Guide: docs/components/antigravity.md
 //! One managed ACP subprocess per conversation. No attempt to hijack a terminal's stdin.
 mod options;
+pub(crate) mod saved;
 use super::*;
 use options::Options;
 use std::{process::Stdio, sync::Arc};
@@ -99,10 +100,21 @@ impl Pipe {
         Ok(self.n)
     }
     async fn rpc(&mut self, method: &str, params: Value) -> Result<Value> {
+        self.rpc_with(method, params, |_| {}).await
+    }
+    async fn rpc_with(
+        &mut self,
+        method: &str,
+        params: Value,
+        mut update: impl FnMut(&Value),
+    ) -> Result<Value> {
         let id = self.request(method, params).await?;
         loop {
             let v = self.read().await?;
             if v.get("method").is_some() {
+                if v["method"] == "session/update" {
+                    update(&v["params"])
+                }
                 self.reject(&v).await?;
                 continue;
             }
@@ -122,6 +134,11 @@ impl Pipe {
                         || e.contains("sign in")
                     {
                         bail!("AUTH_REQUIRED")
+                    }
+                    if v["error"]["code"] == -32002
+                        && matches!(method, "session/load" | "session/resume" | "session/fork")
+                    {
+                        bail!("NO_HISTORY")
                     }
                     bail!("NATIVE_REJECTED")
                 }
@@ -164,6 +181,7 @@ pub async fn probe(cfg: &Config) -> Result<Value> {
 struct View {
     events: Timeline,
     active: Option<String>,
+    replaying: bool,
     cancelling: bool,
     options: Options,
     title: Option<String>,
@@ -174,6 +192,25 @@ struct View {
     dead: bool,
 }
 impl View {
+    fn page(&self, before: Option<u64>) -> Result<Value> {
+        let mut out = self
+            .events
+            .view(self.active.clone(), self.partial, "", before)?;
+        out["stop_reason"] = json!(self.stop);
+        out["offline"] = json!(self.dead);
+        out["current_model"] = json!(self.options.current);
+        out["engine_settings"] = self.options.settings();
+        if !self.options.modes.is_empty() {
+            out["modes"] = json!(self.options.modes);
+        }
+        if let Some(name) = &self.title {
+            out["name"] = json!(name);
+        }
+        if let Some(usage) = &self.usage {
+            out["usage"] = usage.clone();
+        }
+        Ok(out)
+    }
     fn update(&mut self, v: &Value) {
         let kind = v["sessionUpdate"].as_str().unwrap_or_default();
         match kind {
@@ -233,11 +270,18 @@ impl View {
                             .as_str()
                             .unwrap_or_default();
                         let mut next = text_event(role, &format!("{old}{t}"));
-                        next["timestamp"] = last["timestamp"].take();
-                        next["time_source"] = last["time_source"].take();
+                        if !self.replaying {
+                            next["timestamp"] = last["timestamp"].take();
+                            next["time_source"] = last["time_source"].take();
+                        }
                         *last = next;
                     } else {
-                        self.events.append(received(text_event(role, t)))
+                        let event = text_event(role, t);
+                        self.events.append(if self.replaying {
+                            event
+                        } else {
+                            received(event)
+                        })
                     }
                 }
             }
@@ -277,7 +321,8 @@ type Job = (Op, String, oneshot::Sender<Result<Value>>);
 pub enum Start<'a> {
     New,
     Resume(&'a str),
-    Fork(&'a Managed),
+    Fork(&'a str),
+    Load(&'a str),
 }
 #[derive(Clone)]
 pub struct Managed {
@@ -294,6 +339,11 @@ impl Managed {
         self.images
     }
 
+    pub fn fork_parent(&self) -> Result<&str> {
+        ensure!(self.supports_fork, "UNSUPPORTED");
+        ensure!(!self.tx.is_closed(), "STALE_BINDING");
+        Ok(&self.native)
+    }
     pub fn same_session(&self, other: &Self) -> bool {
         self.occupies(&other.native)
     }
@@ -318,16 +368,45 @@ impl Managed {
                 params["sessionId"] = json!(id);
                 "session/resume"
             }
+            Start::Load(_) => {
+                ensure!(
+                    init["agentInfo"]["version"] == "1.6.4"
+                        && (caps["load"].is_object()
+                            || init["agentCapabilities"]["loadSession"] == true),
+                    "UNSUPPORTED"
+                );
+                "session/load"
+            }
             Start::Fork(parent) => {
-                ensure!(parent.supports_fork && supports_fork, "UNSUPPORTED");
-                ensure!(!parent.tx.is_closed(), "STALE_BINDING");
-                params["sessionId"] = json!(parent.native);
+                ensure!(supports_fork, "UNSUPPORTED");
+                params["sessionId"] = json!(parent);
                 "session/fork"
             }
         };
-        let v = p.rpc(method, params).await?;
+        let mut initial = View::default();
+        // Some peers announce commands before the session/new response.
+        // Retain only bounded presentation metadata until the binding is known.
+        let mut early = Vec::new();
+        let v = if let Start::Load(id) = start {
+            initial = saved::replay(&mut p, cfg, id).await?;
+            json!({})
+        } else {
+            p.rpc_with(method, params, |event| {
+                if early.len() < 16
+                    && matches!(
+                        event["update"]["sessionUpdate"].as_str(),
+                        Some("available_commands_update" | "session_info_update" | "usage_update")
+                    )
+                    && serde_json::to_vec(event).is_ok_and(|bytes| bytes.len() <= 65536)
+                {
+                    early.push(event.clone());
+                }
+            })
+            .await?
+        };
         let returned = v["sessionId"].as_str().filter(|s| !s.is_empty());
         let id = match start {
+            Start::Load(expected) => expected,
             Start::Resume(expected) => {
                 ensure!(
                     v.get("sessionId").is_none() || returned == Some(expected),
@@ -337,14 +416,21 @@ impl Managed {
             }
             Start::Fork(parent) => {
                 // An ambiguous success must never bind a second writer to the parent.
-                returned
-                    .filter(|s| *s != parent.native)
-                    .context("VERIFY_BRANCH")?
+                returned.filter(|s| *s != parent).context("VERIFY_BRANCH")?
             }
             Start::New => returned.context("BAD_SESSION")?,
         }
         .to_owned();
-        let mut options = Options::read(&v);
+        for event in early {
+            if event["sessionId"] == id {
+                initial.update(&event["update"]);
+            }
+        }
+        let mut options = if matches!(start, Start::Load(_)) {
+            std::mem::take(&mut initial.options)
+        } else {
+            Options::read(&v)
+        };
         let model = selection["model"].as_str().unwrap_or_default();
         let effort = selection["effort"].as_str().unwrap_or_default();
         timeout(
@@ -355,8 +441,8 @@ impl Managed {
         .context("AGY_MODEL_UNCONFIRMED")??;
         let view = Arc::new(Mutex::new(View {
             options,
-            partial: !matches!(start, Start::New),
-            ..Default::default()
+            partial: !matches!(start, Start::New | Start::Load(_)),
+            ..initial
         }));
         let key = binding("agy", &Uuid::new_v4().to_string(), &id);
         let native = id.clone();
@@ -454,21 +540,7 @@ impl Managed {
                     None
                 };
                 let v = self.view.lock().await;
-                let mut out = v.events.view(v.active.clone(), v.partial, "", before)?;
-                out["stop_reason"] = json!(v.stop);
-                out["offline"] = json!(v.dead);
-                out["current_model"] = json!(v.options.current);
-                out["engine_settings"] = v.options.settings();
-                if !v.options.modes.is_empty() {
-                    out["modes"] = json!(v.options.modes);
-                }
-                if let Some(name) = &v.title {
-                    out["name"] = json!(name);
-                }
-                if let Some(usage) = &v.usage {
-                    out["usage"] = usage.clone();
-                }
-                Ok(out)
+                v.page(before)
             }
             Op::Models { .. } => {
                 let v = self.view.lock().await;

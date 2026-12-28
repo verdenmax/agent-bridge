@@ -334,12 +334,14 @@ impl Host {
         if matches!(op, Op::Create { .. }) {
             cfg.program(selection.engine).await?;
         }
-        let acp = if selection.engine == "antigravity" {
-            self.acp_models(a).await
+        // Only the new session can confirm its model and dependent effort.
+        // A cold host has no live ACP catalog, even for valid saved defaults.
+        let acp = if selection.engine == "antigravity" && matches!(op, Op::Configure { .. }) {
+            Some(self.acp_models(a).await)
         } else {
-            vec![]
+            None
         };
-        selection.resolve(cfg, &acp).await
+        selection.resolve(cfg, acp.as_deref()).await
     }
     #[cfg(windows)]
     pub async fn engine_check(&self) -> Result<Value> {
@@ -383,23 +385,47 @@ impl Host {
     async fn managed_thread(&self, reference: &str) -> Option<Info> {
         // New tasks learn their native ID on the first turn. Read the current
         // binding without holding the pool lock while waiting for task state.
-        let tasks: Vec<_> = self
-            .managed
-            .lock()
-            .await
-            .values()
-            .filter(|m| matches!(m, Managed::Cli(_)))
-            .cloned()
-            .collect();
+        let tasks: Vec<_> = self.managed.lock().await.values().cloned().collect();
         for task in tasks {
             let info = task.info().await;
-            if info.thread_ref.as_deref() == Some(reference) {
+            if !(info.engine == "antigravity" && info.state == "offline")
+                && info.thread_ref.as_deref() == Some(reference)
+            {
                 return Some(info);
             }
         }
         None
     }
     async fn attach(&self, a: &Access, key: &str) -> Result<Value> {
+        if key.starts_with("log-agy-") {
+            let base = self.base_config(a);
+            let saved = self
+                .library
+                .saved_record(&base, key, a.machine(), true)
+                .await?;
+            let cfg = saved.config(&base, a.machine())?;
+            let reference = binding("ref", "antigravity", &saved.id);
+            let session = if let Some(info) = self.managed_thread(&reference).await {
+                ensure!(
+                    self.in_scope(a, &info.session)
+                        && self.config_for(&info.session).project == cfg.project,
+                    "DENIED"
+                );
+                info.session
+            } else {
+                ensure!(self.managed.lock().await.len() < 32, "BUSY");
+                ensure!(saved.idle(&cfg).await?, "WRITER_BUSY");
+                let task = agy::Managed::new(
+                    &cfg,
+                    agy::Start::Load(&saved.id),
+                    self.decisions.clone(),
+                    &Value::Null,
+                )
+                .await?;
+                self.register(&cfg, Managed::Acp(task)).await?.session
+            };
+            return Ok(json!({"state":"accepted","detail":session}));
+        }
         let prior = self
             .library
             .conversation(&self.base_config(a), key, a.machine())
@@ -459,16 +485,21 @@ impl Host {
             );
         }
         let managed = if spec["harness"] == "antigravity" {
-            // Only an existing, in-scope handle may supply an ACP parent ID.
-            let parent = if let Some(key) = source {
-                let Some(Managed::Acp(m)) = self.managed.lock().await.get(key).cloned() else {
-                    bail!("STALE_BINDING");
-                };
-                Some(m)
-            } else {
-                None
+            let parent = match source {
+                Some(key) if key.starts_with("log-agy-") => {
+                    let saved = self.library.saved_record(&cfg, key, false, true).await?;
+                    ensure!(saved.fork, "UNSUPPORTED");
+                    Some(saved.id)
+                }
+                Some(key) => {
+                    let Some(Managed::Acp(m)) = self.managed.lock().await.get(key).cloned() else {
+                        bail!("STALE_BINDING")
+                    };
+                    Some(m.fork_parent()?.to_owned())
+                }
+                None => None,
             };
-            let start = parent.as_ref().map_or(agy::Start::New, agy::Start::Fork);
+            let start = parent.as_deref().map_or(agy::Start::New, agy::Start::Fork);
             let m = agy::Managed::new(&cfg, start, self.decisions.clone(), &spec).await?;
             Managed::Acp(m)
         } else {

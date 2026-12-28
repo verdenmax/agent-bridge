@@ -50,6 +50,21 @@ fn uuid(s: &str) -> bool {
 
 // Parse only the documented fixed columns. Never match "active" inside a title.
 pub(crate) fn active_ids(output: &str) -> Result<Vec<String>> {
+    Ok(statuses(output)?
+        .into_iter()
+        .filter_map(|(id, active)| active.then_some(id))
+        .collect())
+}
+pub(super) async fn idle(exe: &Path, id: &str) -> Result<bool> {
+    let output = read(exe, &["conversations", "list", "--limit", "0"]).await?;
+    let active = statuses(&output)?
+        .into_iter()
+        .find(|(s, _)| s == id)
+        .context("NO_HISTORY")?
+        .1;
+    Ok(!active)
+}
+fn statuses(output: &str) -> Result<Vec<(String, bool)>> {
     if output.trim() == "No saved conversations found." {
         return Ok(Vec::new());
     }
@@ -81,8 +96,8 @@ pub(crate) fn active_ids(output: &str) -> Result<Vec<String>> {
             4
         };
         match fields.get(status).copied() {
-            Some("active") => ids.push(fields[0].to_owned()),
-            Some("idle") => {}
+            Some("active") => ids.push((fields[0].to_owned(), true)),
+            Some("idle") => ids.push((fields[0].to_owned(), false)),
             _ => bail!("UNKNOWN_AGY_FORMAT"),
         }
     }

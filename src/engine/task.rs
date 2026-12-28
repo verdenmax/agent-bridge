@@ -80,7 +80,7 @@ impl<'a> Selection<'a> {
             effort,
         })
     }
-    pub async fn resolve(self, cfg: &Config, acp: &[Value]) -> Result<Value> {
+    pub async fn resolve(self, cfg: &Config, acp: Option<&[Value]>) -> Result<Value> {
         let Self {
             engine,
             model,
@@ -89,12 +89,12 @@ impl<'a> Selection<'a> {
         ensure!(ENGINES.contains(&engine), "BAD_HARNESS");
         if model.is_empty() {
             ensure!(effort.is_empty(), "BAD_EFFORT");
-        } else {
+        } else if engine != "antigravity" || acp.is_some() {
             // A failed catalog read cannot prove the chosen model is absent.
             let models = if engine == "codex" {
                 codex_models(cfg).await?
             } else {
-                models(cfg, engine, acp).await?
+                models(cfg, engine, acp.unwrap_or_default()).await?
             };
             let item = models
                 .iter()
@@ -677,7 +677,7 @@ impl Task {
                         model,
                         effort: effort.as_deref().unwrap_or(""),
                     }
-                    .resolve(&self.cfg, &[])
+                    .resolve(&self.cfg, None)
                     .await?;
                     if !reviewer.is_null() {
                         settings["reviewer"] = reviewer;

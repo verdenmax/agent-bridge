@@ -4399,7 +4399,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             draft="尚未发送的草稿"
             await page.locator("#text").fill(draft)
             if page == pc:
-                await expect(page.locator("#send")).to_be_disabled()
+                await expect(page.locator("#send")).to_be_enabled()
+                await expect(page.locator("#send")).to_have_accessible_name("追加指令")
                 await expect(page.locator("#stop")).to_be_enabled()
             await page.locator("#commands").click()
             await page.locator("#choicePanel").get_by_text("新建分支",exact=True).click()

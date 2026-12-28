@@ -70,7 +70,7 @@ Object.assign(errors,{
   IMAGE_TOO_LONG:"图片过长，请选择 PDF 或分享文本。",
   DOCUMENT_TOO_LONG:"这段内容过长，请选择部分文字后复制。",
   NO_READER:"无法朗读，请检查系统语音引擎和语言包。",
-  WRITER_BUSY:"Codex App 或其他客户端仍占用此对话，暂时无法发送。",
+  WRITER_BUSY:"其他应用仍占用此对话，暂时无法发送。",
   CODEX_START_FAILED:"无法启动 Codex 通信服务，消息未发送。",
   CODEX_EXITED:"Codex 进程提前退出，消息未发送。请在电脑终端运行 codex 检查启动提示。",
   CODEX_OPEN_TIMEOUT:"Codex 在 18 秒内未能建立会话，消息未发送。请检查电脑上的 Codex 能否正常启动。",
@@ -4012,7 +4012,7 @@ let nextActivity=0,observing,activityRead=0,appliedActivity=0;
 // newer observation for both the promoted row and its ordinary history entry.
 let rechecked=null,checkingWriter=null,branching=null;
 function writerBusy(row,page){
-  if(row?.engine!=="codex"||!page||mobile&&!catalog?.write)return false;
+  if(!["codex","antigravity"].includes(row?.engine)||!page||mobile&&!catalog?.write)return false;
   if(row.state!=="history")return row.readonly_reason==="WRITER_BUSY";
   const live=connected(row);
   // A shared interactive writer is the preferred route, even though it owns a lock.

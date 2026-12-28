@@ -22,6 +22,13 @@ if sys.argv[1:] == ["usage","--json"]:
     ]}}}))
     sys.exit(0)
 
+saved="a0000000-0000-4000-8000-000000000001"
+home=Path(os.environ["HOME"])
+if sys.argv[1:]==["conversations","list","--limit","0"]:
+    print("ID SIZE MODIFIED STATUS TITLE")
+    status="active" if (home/"held").exists() else "idle"
+    print(saved,"12.0 MB 2026-10-09 12:23",status,"sample")
+    sys.exit(0)
 assert sys.argv[1:] == ["acp", "--disable-telemetry"]
 sid = str(uuid.uuid4())
 model = "a"
@@ -49,11 +56,29 @@ for line in sys.stdin:
         caps = {"resume":{}}
         if not Path("no-fork").exists():
             caps["fork"] = {}
+        if mode=="archive":
+            caps.update(list={},load={})
         capabilities=dict(sessionCapabilities=caps)
         if mode!="images-absent":
             capabilities["promptCapabilities"]=dict(image=mode!="images-off")
         output(id=key,result=dict(protocolVersion=1,agentInfo=dict(name="fixture", version=version),
                                 agentCapabilities=capabilities))
+    elif method=="session/list":
+        assert mode=="archive"
+        if not p:
+            output(id=key,result=dict(sessions=[],nextCursor="page2"))
+            continue
+        assert p=={"cursor":"page2"}
+        row=dict(sessionId=saved,cwd=str(home),title="Archived CLI",updatedAt="2026-10-09T12:23:00Z")
+        output(id=key,result=dict(sessions=[row]*(2 if (home/"ambiguous").exists() else 1)))
+    elif method=="session/load":
+        assert p==dict(sessionId=saved,cwd=str(home),mcpServers=[]) and not (home/"held").exists()
+        event("agent_message_chunk",content=dict(type="text",text="foreign"))
+        sid=saved
+        event("user_message_chunk",content=dict(type="text",text="earlier"))
+        event("tool_call",toolCallId="call",title="Inspect",status="completed")
+        event("agent_message_chunk",content=dict(type="text",text="replayed"))
+        output(id=key,result=dict(configOptions=config()))
     elif method in ("session/new", "session/resume", "session/fork"):
         assert p["cwd"] == os.getcwd() and not p["mcpServers"]
         if mode=="lost-receipt":
@@ -67,8 +92,8 @@ for line in sys.stdin:
         elif "sessionId" in p:
             sid=p["sessionId"]
         if mode=="options":
-            output(id=key,result=dict(sessionId=sid,configOptions=config()))
             event("available_commands_update",availableCommands=[dict(name="compact"),dict(name="unrelated")])
+            output(id=key,result=dict(sessionId=sid,configOptions=config()))
             continue
         output(id=key,result=dict(sessionId=sid,models=dict(currentModelId=model,
                                 availableModels=[dict(modelId=m) for m in ("a","b")])))

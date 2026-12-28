@@ -15,19 +15,30 @@ const BLOCK: u64 = 4 * 1024 * 1024;
 const RECORD_LIMIT: u64 = 3 * BLOCK;
 #[derive(Clone)]
 struct Entry {
+    summary: Summary,
+    inherited: Option<u64>,
+    base: Option<(String, u64)>,
+    path: PathBuf,
+    version: Stamp,
+}
+impl std::ops::Deref for Entry {
+    type Target = Summary;
+    fn deref(&self) -> &Summary {
+        &self.summary
+    }
+}
+#[derive(Clone)]
+struct Summary {
     key: String,
     native: String,
     subagent: bool,
     parent: Option<String>,
-    inherited: Option<u64>,
-    base: Option<(String, u64)>,
     turn: ObservedTurn,
-    path: PathBuf,
     project: String,
     engine: &'static str,
     title: String,
     stamp: u64,
-    version: Stamp,
+    can_fork: bool,
 }
 // A Desktop transcript is an observation, never an app-server binding or a turn handle.
 fn recent(stamp: u64) -> bool {
@@ -50,7 +61,21 @@ enum ObservedTurn {
     },
     Stopped,
 }
-impl Entry {
+impl Summary {
+    fn acp(row: &agy::saved::Saved) -> Self {
+        Self {
+            key: row.key.clone(),
+            native: row.id.clone(),
+            engine: "antigravity",
+            project: row.project.to_string_lossy().into_owned(),
+            title: row.title.clone(),
+            turn: ObservedTurn::Unknown,
+            parent: None,
+            subagent: false,
+            stamp: row.stamp,
+            can_fork: row.fork,
+        }
+    }
     fn describe(&self, cfg: &Config, machine: bool, writable: bool, pinned: bool) -> Value {
         let local = Path::new(&self.project) == cfg.project;
         let valid = !self.subagent && uuid::Uuid::parse_str(&self.native).is_ok();
@@ -60,7 +85,7 @@ impl Entry {
             "thread_ref": binding("ref", self.engine, &self.native), "title": self.title,
             "desktop_running": self.desktop_running(), "subagent": self.subagent,
             "updated": self.stamp, "state": "history", "actions": ["transcript"],
-            "can_fork": writable && (self.engine == "codex" || !self.desktop_running()) && (machine || local) && can_resume,
+            "can_fork": self.can_fork && writable && (self.engine == "codex" || !self.desktop_running()) && (machine || local) && can_resume,
             "can_resume": can_resume, "same_project": local, "pinned": pinned,
             "can_pin": writable && !self.subagent && (machine || local)
         });
@@ -446,35 +471,38 @@ fn indexed(
         ObservedTurn::Unknown
     };
     Ok(Some(Entry {
-        turn,
-        key,
-        native,
-        project,
         path,
-        engine,
-        parent,
-        subagent,
         inherited,
         base,
-        title: if subagent {
-            format!(
-                "子 Agent · {}",
-                agent_name
-                    .unwrap_or(title)
-                    .chars()
-                    .take(90)
-                    .collect::<String>()
-            )
-        } else if forked {
-            format!(
-                "分支 · {}",
-                clean(&title).chars().take(90).collect::<String>()
-            )
-        } else {
-            clean(&title).chars().take(100).collect()
-        },
-        stamp,
         version: *m,
+        summary: Summary {
+            turn,
+            key,
+            native,
+            project,
+            engine,
+            parent,
+            subagent,
+            can_fork: true,
+            title: if subagent {
+                format!(
+                    "子 Agent · {}",
+                    agent_name
+                        .unwrap_or(title)
+                        .chars()
+                        .take(90)
+                        .collect::<String>()
+                )
+            } else if forked {
+                format!(
+                    "分支 · {}",
+                    clean(&title).chars().take(90).collect::<String>()
+                )
+            } else {
+                clean(&title).chars().take(100).collect()
+            },
+            stamp,
+        },
     }))
 }
 pub struct Conversation {
@@ -548,16 +576,55 @@ impl Index {
     }
 }
 type CachedIndex = Option<(Instant, Arc<Index>)>;
+type SavedIndex = Arc<Vec<agy::saved::Saved>>;
 #[derive(Clone, Default)]
-pub struct Library(Arc<Mutex<CachedIndex>>);
+pub struct Library {
+    files: Arc<Mutex<CachedIndex>>,
+    saved: Arc<Mutex<Option<(Instant, SavedIndex)>>>,
+}
 #[derive(Default)]
 pub struct Pins {
     pub identities: HashSet<String>,
     pub writable: bool,
 }
 impl Library {
+    // The ACP account directory is independent of local transcript indexing.
+    // Coalesce polls and bound discovery failure, including missing credentials.
+    async fn saved_rows(&self, cfg: &Config, refresh: bool) -> Result<SavedIndex> {
+        let mut cache = self.saved.lock().await;
+        if !refresh
+            && let Some((at, rows)) = &*cache
+            && at.elapsed() < Duration::from_secs(45)
+        {
+            return Ok(rows.clone());
+        }
+        let result = tokio::time::timeout(
+            Duration::from_secs(if refresh { 6 } else { 2 }),
+            agy::saved::directory(cfg),
+        )
+        .await
+        .context("TIMEOUT")
+        .and_then(|v| v)
+        .map(Arc::new);
+        if result.is_ok() || !refresh {
+            *cache = Some((Instant::now(), result.as_ref().cloned().unwrap_or_default()));
+        }
+        result
+    }
+    pub async fn saved_record(
+        &self,
+        cfg: &Config,
+        key: &str,
+        machine: bool,
+        refresh: bool,
+    ) -> Result<agy::saved::Saved> {
+        let rows = self.saved_rows(cfg, refresh).await?;
+        let row = rows.iter().find(|r| r.key == key).context("NO_HISTORY")?;
+        row.config(cfg, machine)?;
+        Ok(row.clone())
+    }
     async fn entries(&self, cfg: &Config, refresh: bool) -> Result<Arc<Entries>> {
-        let mut slot = self.0.lock().await;
+        let mut slot = self.files.lock().await;
         if let Some((at, data)) = &*slot
             && !refresh
             && !data.entries.is_empty()
@@ -654,8 +721,8 @@ impl Library {
                 },
                 cfg: config,
                 engine: entry.engine,
-                native: entry.native,
-                title: entry.title,
+                native: entry.summary.native,
+                title: entry.summary.title,
                 page,
             })
         })
@@ -743,6 +810,9 @@ impl Library {
         .await?)
     }
     pub async fn file_project(&self, cfg: &Config, key: &str, machine: bool) -> Result<PathBuf> {
+        if key.starts_with("log-agy-") {
+            return Ok(self.saved_record(cfg, key, machine, false).await?.project);
+        }
         let entries = self.entries(cfg, false).await?;
         let row = entries
             .values()
@@ -757,6 +827,9 @@ impl Library {
         key: &str,
         machine: bool,
     ) -> Result<PinIdentity> {
+        if key.starts_with("log-agy-") {
+            return Ok(Summary::acp(&self.saved_record(cfg, key, machine, true).await?).pin());
+        }
         let entries = self.entries(cfg, false).await?;
         let row = entries
             .values()
@@ -772,13 +845,19 @@ impl Library {
         .await?
     }
     pub async fn projects(&self, cfg: &Config) -> Result<BTreeSet<PathBuf>> {
-        Ok(self
+        let mut projects: BTreeSet<_> = self
             .entries(cfg, false)
             .await?
             .values()
             .map(|e| PathBuf::from(&e.project))
             .filter(|p| p.is_absolute())
-            .collect())
+            .collect();
+        if let Ok(cache) = self.saved.try_lock()
+            && let Some((_, rows)) = &*cache
+        {
+            projects.extend(rows.iter().map(|r| r.project.clone()));
+        }
+        Ok(projects)
     }
     pub async fn run(
         &self,
@@ -789,7 +868,7 @@ impl Library {
         pins: Pins,
     ) -> Result<Value> {
         let data = self.entries(cfg, false).await?;
-        let allowed = |e: &Entry| limit.is_none_or(|root| Path::new(&e.project) == root);
+        let allowed = |e: &Summary| limit.is_none_or(|root| Path::new(&e.project) == root);
         match op {
             Op::Library {
                 parent,
@@ -803,14 +882,23 @@ impl Library {
                     .filter(|e| allowed(e) && e.engine == "codex")
                     .map(|e| (binding("ref", e.engine, &e.native), e.project.as_str()))
                     .collect::<BTreeSet<_>>();
-                let projects = data
-                    .values()
+                let saved = if parent.is_none() {
+                    self.saved_rows(cfg, false).await.unwrap_or_default()
+                } else {
+                    Default::default()
+                };
+                let acp: Vec<_> = saved
+                    .iter()
+                    .filter(|r| limit.is_none_or(|p| p == r.project))
+                    .map(Summary::acp)
+                    .collect();
+                let all = || data.values().map(|e| &e.summary).chain(acp.iter());
+                let projects = all()
                     .filter(|e| allowed(e))
                     .map(|e| e.project.as_str())
                     .collect::<BTreeSet<_>>();
                 let q = query.as_deref().unwrap_or("").trim().to_lowercase();
-                let mut selected = data
-                    .values()
+                let mut selected = all()
                     .filter(|e| allowed(e))
                     .filter(|e| match parent {
                         Some(key) => {
@@ -848,13 +936,13 @@ impl Library {
                         .then_with(|| a.key.cmp(&b.key))
                 });
                 let pinned =
-                    |e: &Entry| !pins.identities.is_empty() && e.pin().matches(&pins.identities);
+                    |e: &Summary| !pins.identities.is_empty() && e.pin().matches(&pins.identities);
                 // Stable partition across the whole result, before pagination.
                 if !pins.identities.is_empty() {
                     selected.sort_by_cached_key(|e| !pinned(e));
                 }
                 let start = offset.unwrap_or_default().min(selected.len());
-                let describe = |e: &&Entry| e.describe(cfg, machine, pins.writable, pinned(e));
+                let describe = |e: &&Summary| e.describe(cfg, machine, pins.writable, pinned(e));
                 let page = selected
                     .iter()
                     .skip(start)
@@ -886,6 +974,43 @@ impl Library {
                     );
                 }
                 Ok(result)
+            }
+            Op::Transcript { session, .. } | Op::Watch { session, .. }
+                if session.starts_with("log-agy-") =>
+            {
+                let verify = matches!(op, Op::Transcript { before: None, .. });
+                let row = self.saved_record(cfg, session, machine, verify).await?;
+                let project = row.config(cfg, machine)?;
+                let cursor = digest(format!("{}:{}", row.key, row.stamp));
+                if let Op::Watch {
+                    since: Some(since), ..
+                } = op
+                    && *since == cursor
+                {
+                    return Ok(json!({"cursor":cursor}));
+                }
+                let before = if let Op::Transcript { before, .. } = op {
+                    *before
+                } else {
+                    None
+                };
+                let mut page = tokio::time::timeout(Duration::from_secs(10), async {
+                    // Never open another application's active thread to inspect it.
+                    if !row.idle(&project).await? {
+                        return Ok::<_, anyhow::Error>(
+                            json!({"writer_busy":true,"events":[],"partial":true}),
+                        );
+                    }
+                    agy::saved::transcript(&project, &row, before).await
+                })
+                .await
+                .context("TIMEOUT")??;
+                if page["writer_busy"] != true {
+                    page["observation"] = json!(cursor);
+                }
+                page["updated"] = json!(row.stamp);
+                page["_media_scope"] = json!(Summary::acp(&row).pin().scoped);
+                Ok(page)
             }
             Op::Transcript { session, .. } | Op::Watch { session, .. } => {
                 let entry = data

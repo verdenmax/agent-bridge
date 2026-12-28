@@ -10,7 +10,7 @@
 |---|---|---|---|
 | [Codex](../components/codex.md) | 空闲时当前提供商的模型目录 | turn/start 携带 model | 回环模型收到的本轮模型与 PC 下一轮模型都发生变化。忙时不能借 steer 改模型 |
 | [Claude Code](../components/claude.md) | peer 没有模型控制权 | Host 拒绝携带 model 的 peer 发言 | 界面不提供该动作。强行提交也应拒绝，不能把无效选项静默丢掉 |
-| [Antigravity](../components/antigravity.md) | 受管会话返回的 availableModels | 先等待 session/set_model，再发送 session/prompt | 用夹具核对实际使用的模型，错误选项不得进入 prompt。真实登录后效果尚待验证 |
+| [Antigravity](../components/antigravity.md) | 受管会话的 configOptions 或 availableModels | 先用 session/set_config_option 切换模型并复核强度，传统目录使用 session/set_model，确认后发送 session/prompt | 用夹具核对实际使用的模型，错误选项不得进入 prompt。真实登录后效果尚待验证 |
 
 模型请求的同一 ID 换一个模型属于不同意图。不要先无模型发送再补设模型。若设置后断线，先读状态和当前模型，再由用户决定下一步。
 

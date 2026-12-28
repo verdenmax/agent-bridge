@@ -573,6 +573,37 @@ async def acp_tool_pages(b):
     await b.call("close",key)
 
 
+async def acp_history(root):
+    root.mkdir()
+    env={"HOME":str(root),"PATH":str(fixture_path(root)),"TMPDIR":str(root),"LANG":"C.UTF-8","USER":"tester"}
+    (root/"acp-startup").write_text("archive")
+    async with Bridge(env,root,root/"state") as b:
+        row,=(await b.call("library","--project",str(root),"--query","Archived"))["items"]
+        key=row["session"]
+        assert row["can_resume"] and row["can_fork"] and row["engine"]=="antigravity"
+        assert (await b.call("pin",key,"--pinned","true"))["pinned"]
+        page=await b.call("transcript",key)
+        assert "timestamp" not in page["events"][0]
+        assert [e.get("role",e["kind"]) for e in page["events"]]==["user","tool","assistant"],page
+        assert page["events"][-1]["text"]=="replayed" and not await b.call("list")
+        (root/"held").touch()
+        assert (await b.call("transcript",key))["writer_busy"]
+        assert (await b.call("create","--resume",key,"--id","busy"))["detail"]=="WRITER_BUSY"
+        fork=await b.call("create","--fork",key,"--harness","antigravity","--id","child")
+        assert fork["state"]=="idle",fork
+        (root/"held").unlink()
+        (root/"ambiguous").touch()
+        assert (await b.call("create","--resume",key,"--id","collision"))["detail"]=="NO_HISTORY"
+        (root/"ambiguous").unlink()
+        live=(await b.call("create","--resume",key,"--id","continue"))["session"]
+        assert live!=fork["session"] and (await b.call("history",live))["events"][-1]["text"]=="replayed"
+        assert (await b.call("create","--resume",key,"--id","reuse"))["session"]==live
+        await b.call("configure","antigravity","--model","a")
+    async with Bridge(env,root,root/"state") as b:
+        task=await b.call("create","--id","cold")
+        assert (await b.call("history",task["session"]))["current_model"]=="a"
+
+
 async def main(root):
     env={"HOME":str(root),"PATH":os.environ["PATH"],"TMPDIR":str(root),
          "XDG_CONFIG_HOME":str(root/".config"),"XDG_DATA_HOME":str(root/".local"),
@@ -589,6 +620,7 @@ async def main(root):
             assert await b.call("list")==[]
             print("PASS AG01 AG08")
             return
+    await acp_history(root/'archive')
     tools = Path(fixture_path(root))
     # Keep the catalog CLI on PATH. Only the ACP engine needs the user fallback.
     local = root / ".local" / "bin"
