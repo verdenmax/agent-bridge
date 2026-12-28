@@ -279,17 +279,31 @@ function banner(message,source="action"){
 function recovered(source){
   if($("banner").dataset.source===source)banner("");
 }
-// A touch belongs to the original surface, enabled button and turn.
+// A press belongs to the original surface, enabled button and turn.
 // Avoid retaining detached approval forms while the contact is pending.
-let sheetPage=0,lastSurfaceTap,pressedSurface;
+let sheetPage=0,lastSurfaceTap,pressedSurface,spaceCommand;
 const pressedButtons=new WeakMap();
+function composerCommand(button){
+  if(button?.matches("#send,#stop,#redirect"))
+    return json([version,snapshot?.active_turn,button.id,button.id==="send"?sendAction():null]);
+}
 document.addEventListener("input",()=>{lastSurfaceTap=null;},true);
-document.addEventListener("keydown",e=>{if(e.key==="Escape")lastSurfaceTap=null;},true);
+document.addEventListener("keydown",e=>{
+  if(e.key==="Escape")lastSurfaceTap=null;
+  if(e.key===" "&&!e.repeat)spaceCommand=composerCommand(e.target);
+},true);
+// Native buttons activate on Space release. A watch can advance the turn
+// without moving focus or replacing the button.
+document.addEventListener("keyup",e=>{
+  if(e.key!==" ")return;
+  if(spaceCommand&&composerCommand(e.target)!==spaceCommand)e.preventDefault();
+  spaceCommand=null;
+},true);
 document.addEventListener("pointerdown",event=>{
   if(!event.isTrusted)return;
   const button=event.target.closest?.("button");
   pressedSurface={layer:event.target.closest?.("dialog")?.id,page:sheetPage,mouse:event.pointerType==="mouse",
-    touch:event.pointerType==="touch",version,turn:snapshot?.active_turn,action:button===$("send")?sendAction():null};
+    touch:event.pointerType==="touch",command:composerCommand(button)};
   if(button&&!button.matches(":disabled")&&event.isPrimary)pressedButtons.set(button,pressedSurface);
   if(lastSurfaceTap)lastSurfaceTap.held=repeatTap(lastSurfaceTap,event);
 },true);
@@ -302,12 +316,9 @@ document.addEventListener("click",event=>{
   if(!event.detail){if(event.isTrusted)lastSurfaceTap=null;return;}
   const dialog=event.target.closest?.("dialog"),layer=dialog?.id;
   const control=event.target.closest?.("button");
-  if(pressed?.touch){
-    const changed=control?.matches("#send,#stop,#redirect")&&(version!==pressed.version||
-      snapshot?.active_turn!==pressed.turn||control===$("send")&&sendAction()!==pressed.action);
-    if(changed||pressed.cancelled||control&&pressedButtons.get(control)!==pressed){
-      event.preventDefault();event.stopImmediatePropagation();return;
-    }
+  if(pressed&&(pressed.command!==composerCommand(control)||
+      pressed.touch&&(pressed.cancelled||control&&pressedButtons.get(control)!==pressed))){
+    event.preventDefault();event.stopImmediatePropagation();return;
   }
   // Opening a long-press menu or dismissing a sheet must not activate
   // another action underneath the same finger.
@@ -972,6 +983,8 @@ function controls(){
     message=blockedIssue||attempts.get(current.session)?.problem||"";
   }else{
     $("text").placeholder=!ready?"等待连接…":draftOnly?"写下草稿，本轮结束后可发送…":!sendable?blocked:active&&has("steer")?"追加到当前轮次…":has("send_peer")?"发送协作消息…":"发送消息…";
+    if(ready&&mobile&&catalog?.write===false&&!sendable&&$("text").value)
+      message="当前设备仅可查看，草稿已保留。请在电脑上授予发送权限。";
   }
   if(ready&&!active&&sendable&&(snapshot.last_turn?.status==="failed"||snapshot.stop_reason==="error")){
     message="上一轮未完成，可以继续发送。";

@@ -255,6 +255,12 @@ async def check_composer(page):
         snapshot={events:[],active_turn:"turn"};draw(snapshot);
         const write=text=>{$("text").value=text;$("text").dispatchEvent(new Event("input"));};
         write("append");
+        const stop=$("stop");
+        stop.dispatchEvent(new KeyboardEvent("keydown",{key:" ",bubbles:true}));
+        snapshot.active_turn="another";
+        if(stop.dispatchEvent(new KeyboardEvent("keyup",{key:" ",bubbles:true,cancelable:true})))
+          throw Error("Space release crossed turns");
+        snapshot.active_turn="turn";
         const {x,y,width,height}=$("send").getBoundingClientRect(),clientX=x+width/2,clientY=y+height/2;
         const tapAction=()=>document.elementFromPoint(clientX,clientY).closest("button")?.dispatchEvent(
           new MouseEvent("click",{detail:1,clientX,clientY}));
@@ -472,11 +478,17 @@ async def check_composer(page):
         current={...current,state:"history",project:"/before",same_project:true,can_resume:true,actions:["transcript","upload"]};
         const moved={...current,state:"idle",managed:false,session:"codex-moved",project:"/after",actions:["send","upload"]};
         snapshot={events:[]};draw(snapshot);calls.length=0;
-        write("old project only");response=moved;await submit("send");
-        if(calls.length!==1||calls[0].op!=="create"||$("text").value!=="old project only"||
-           selected[0]!==file||!$("draftError").textContent.includes("切换项目"))
-          throw Error("sent a history draft to a different project");
-        response={state:"unknown"};await submit("send");
+        // Keep the simulated command exchange in a single browser task.
+        // Real file I/O yields to unrelated live polls on the surrounding page.
+        const prepare=messageFiles.prepareUpload;
+        messageFiles.prepareUpload=async local=>local;
+        try{
+          write("old project only");response=moved;await submit("send");
+          if(calls.length!==1||calls[0].op!=="create"||$("text").value!=="old project only"||
+             selected[0]!==file||!$("draftError").textContent.includes("切换项目"))
+            throw Error("sent a history draft to a different project");
+          response={state:"unknown"};await submit("send");
+        }finally{messageFiles.prepareUpload=prepare;}
         const pendingResume=attempts.get("card"),priorList=roster;
         try{
           roster=[moved];response={state:"accepted",detail:moved.session};
