@@ -147,8 +147,9 @@ const archivePreview=(()=>{
       let selected;
       for(const entry of entries){
         const row=button("","quiet archiveRow",async()=>{
-          if(reading||signal.aborted)return;
+          if(signal.aborted)return;
           if(entry.children){draw(entry);return;}
+          cancelRead();
           const request=reading=new AbortController();
           clearError?.();row.setAttribute("aria-busy","true");
           try{

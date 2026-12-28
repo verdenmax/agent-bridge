@@ -105,16 +105,25 @@ async def preview_contract(pc,app,device,capture):
             await popup.get_by_label("返回压缩包").click()
             await focused_row(16)
             await page.set_viewport_size(viewport)
+        async def hold_entry(index):
+            await rows.nth(index).evaluate("""row=>{
+              const read=Blob.prototype.arrayBuffer;
+              try{
+                Blob.prototype.arrayBuffer=function(){
+                  return new Promise(resolve=>{window.resumeEntry=()=>resolve(read.call(this));});
+                };
+                row.click();
+              }finally{Blob.prototype.arrayBuffer=read;}
+            }""")
+        # Selecting a different member supersedes the pending local header read.
+        await hold_entry(9)
+        await rows.nth(10).click()
+        await page.evaluate("window.resumeEntry();delete window.resumeEntry")
+        await expect(popup.locator("pre")).to_have_text("10")
+        await popup.get_by_label("返回压缩包").click()
+        await focused_row(10)
         # A delayed local header cannot reopen a member after the reader went up.
-        await rows.nth(9).evaluate("""row=>{
-          const read=Blob.prototype.arrayBuffer;
-          try{
-            Blob.prototype.arrayBuffer=function(){
-              return new Promise(resolve=>{window.resumeEntry=()=>resolve(read.call(this));});
-            };
-            row.click();
-          }finally{Blob.prototype.arrayBuffer=read;}
-        }""")
+        await hold_entry(9)
         await popup.get_by_label("上一级目录").click()
         await page.evaluate("window.resumeEntry();delete window.resumeEntry")
         await expect(popup.locator(".archiveBar b")).to_have_text("文档")
