@@ -2878,9 +2878,15 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # A live snapshot behind the drawer doesn't count as a read either.
         await b.call("send",key,"抽屉后面的回复","--id","covered-reply")
         await expect(dot).to_be_visible(timeout=8000)
-        await app.locator("#disconnect").click()
-        await app.locator("#replayTour").click()
+        # The first offer can arrive behind a drawer. Show it once, only
+        # when Back returns to the chat, without acknowledging the reply.
+        await app.wait_for_function("()=>!refreshing")
+        device_ui.tour_offers=0
+        await app.evaluate("async()=>{tour.paired();await tour.ready()}")
+        await expect(app.locator("#tour")).to_have_count(0)
+        await app.evaluate("window.bridgeBack()")
         await app.locator("#tour").wait_for()
+        assert device_ui.tour_offers==1
         await expect(app.locator("#messages")).to_contain_text("抽屉后面的回复")
         assert await app.evaluate("()=>taskReplies.unread(threadKey(current))")
         await app.locator("#tour .quiet").click()

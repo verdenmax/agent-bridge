@@ -66,6 +66,7 @@ const tour=(()=>{
   // Only the panel visited by the current lesson may be covering a new
   // decision. Skip/Back still leave that panel open for independent browsing.
   function interrupt(){
+    offer=null;
     if(!run)return false;
     const host=pages[run.page]?.();
     stop();
@@ -75,6 +76,10 @@ const tour=(()=>{
     return true;
   }
   function paired(){offer={cycle};}
+  // A drawer can open before the first list, and the app can leave the
+  // foreground while native storage is responding. Keep that one offer
+  // only for the original task, until its chat is visible again.
+  document.addEventListener("close",()=>{if(offer)ready();},true);
   // A decision may already be visible when the guide becomes eligible.
   function hasDecision(){
     const panel=$("decisions");
@@ -84,15 +89,21 @@ const tour=(()=>{
     if(run&&(!online||run.task!==current?.session))stop();
     if(!offer||!online||!catalog||refreshing||document.hidden)return;
     const ticket=offer;
-    if(ticket.cycle!==cycle||ticket.pending)return;
-    ticket.pending=true;
-    // This local, one-shot flag is independent of the book, pairing and host.
-    const first=await native({action:"takeTour"}).catch(()=>false);
-    if(ticket!==offer)return;
+    if(!ticket.claimed){
+      if(ticket.pending)return;
+      ticket.pending=true;
+      ticket.task=current?.session;
+      ticket.claimed=await native({action:"takeTour"}).catch(()=>false);
+      ticket.pending=false;
+      if(ticket!==offer)return;
+    }
+    if(!ticket.claimed||ticket.cycle!==cycle||ticket.task!==current?.session||noticeSession||hasDecision()){
+      offer=null;return;
+    }
+    if(!online||document.hidden||!pages.chat())return;
     offer=null;
     const focus=document.activeElement;
-    if(first&&ticket.cycle===cycle&&online&&!document.hidden&&pages.chat()&&!noticeSession&&!hasDecision()&&
-       !(shown(focus)&&focus.matches("input,textarea,button")))start();
+    if(!phone.recording()&&!(shown(focus)&&focus.matches("input,textarea,button:not(#switcher)")))start();
   }
   function replay(){
     if(!online)throw Error("连接电脑后，再点「使用教程」。");
@@ -111,9 +122,10 @@ const tour=(()=>{
     function advance(){
       if(session!==run)return;
       if(index+1<topic.steps.length)show(session,index+1);
-      else{session.completed++;skipTopic();}
+      else skipTopic(true);
     }
-    function skipTopic(){
+    function skipTopic(visited=false){
+      if(visited)session.completed++;
       session.queue.shift();show(session);
     }
     const [page,id,title,text,action,custom]=step;
@@ -127,22 +139,17 @@ const tour=(()=>{
     }
     const host=pages[page]();
     if(!host)return void stop();
-    const anchor=$(id);
     if(topic.when&&!topic.when())return skipTopic();
-    // The scope check populates the drawer asynchronously. Let it finish
-    // without fetching another catalog or waiting for the entire history.
-    if(!anchor&&id==="drawerFiles"&&!drawer&&!index&&!session.waited){
-      session.waited=true;
-      const resume=()=>show(session,index),observer=new MutationObserver(resume);
-      const timeout=setTimeout(resume,1500);
-      observer.observe($("dialogBody"),{childList:true});
-      session.dispose=()=>{observer.disconnect();clearTimeout(timeout);};
-      return;
-    }
+    // The empty workspace has no folder shortcut on its header. While the
+    // drawer verifies its grant, let the person choose whether to wait.
+    const waiting=id==="drawerFiles"&&!drawer&&!!scopeRequest;
+    const anchor=waiting?$("dialogBody").firstElementChild:$(id);
     if(!shown(anchor)||!host.contains(anchor))return skipTopic();
     const total=session.completed+session.queue.filter(t=>!t.when||t.when()).length;
     session.dispose=coach(host,anchor,{
-      topic:topic.id,title,text:typeof text==="function"?text():text,action,custom,
+      topic:topic.id,title,waiting,custom,
+      text:waiting?"权限确认后，这里会标出电脑允许访问的文件入口。":typeof text==="function"?text():text,
+      action:waiting?"先看下一项":action,
       progress:(session.completed+1)+" / "+total,
       opening:()=>{
         session.page=(topic.steps[index+1]||session.queue[1]?.steps[0])?.[0];
@@ -174,6 +181,7 @@ const tour=(()=>{
     const alive=()=>step.valid()&&anchor.isConnected&&shown(anchor)&&host.contains(anchor);
     function layout(){
       frame=0;
+      if(step.waiting&&(!scopeRequest||drawer))return step.refresh();
       if(!anchor.isConnected&&$(anchor.id))return step.refresh();
       if(!alive()){
         if(!step.valid())return step.refresh();
@@ -189,7 +197,7 @@ const tour=(()=>{
       frame=requestAnimationFrame(step.advance);
     }
     function hit(e){
-      return !step.custom&&anchor.contains(e.target);
+      return !step.waiting&&!step.custom&&anchor.contains(e.target);
     }
     function click(e){
       if(card.contains(e.target))return;
@@ -226,6 +234,7 @@ const tour=(()=>{
     skip.onclick=stop;
     next.onclick=()=>{
       if(changing||!alive())return schedule();
+      if(step.waiting)return step.skipTopic(true);
       if(step.custom){forward();step.custom();}
       else anchor.click();
     };
@@ -234,6 +243,7 @@ const tour=(()=>{
     // without changing the size of the back button itself.
     for(const node of [host,anchor,card])resize.observe(node);
     if(host===document.body)for(const node of $("heading").children)resize.observe(node);
+    if(step.waiting)changes.observe($("dialogBody"),{childList:true});
     for(const dialog of document.querySelectorAll("dialog"))
       changes.observe(dialog,{attributes:true,attributeFilter:["open","class"]});
     changes.observe(anchor,{attributes:true,attributeFilter:["hidden","disabled"]});
