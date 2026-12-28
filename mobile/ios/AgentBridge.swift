@@ -335,7 +335,13 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
             guard let body=request["text"] as? String,!body.isEmpty,let format=request["format"] as? String else {
                 deliver(id,["ok":false,"error":"BAD_INPUT"]);return
             }
-            messages.share(body,format:format,on:self){ [weak self] result in self?.deliver(id,result) }
+            messages.share(body,format:format,request:id,on:self){ [weak self] result in self?.deliver(id,result) }
+        case "cancelShare":
+            guard let pending=request["request"] as? Int,pending>0 else {
+                deliver(id,["ok":false,"error":"BAD_INPUT"]);return
+            }
+            messages.cancelShare(pending)
+            deliver(id,["ok":true,"data":true])
         case "savePart", "copyImagePart", "shareFilePart":savePart(id,request)
         case "cancelSave":
             if exportCall==nil {transfer.cancel(request)}

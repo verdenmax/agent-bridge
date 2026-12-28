@@ -388,7 +388,8 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
 .historyFilters{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px;margin:0 0 9px}
 .historyFilters select,.historyPanel input{border:1px solid var(--line);border-radius:10px;padding:8px;font:13px system-ui;background:transparent;color:inherit;min-width:0;max-width:100%;text-overflow:ellipsis}
 .historyPanel input{width:100%;margin-top:12px}
-.historyPanel .period{font-size:12px;color:var(--muted);padding:12px 8px 5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.historyPanel .period{font-size:12px;color:var(--muted);padding:12px 8px 5px;overflow:hidden;text-overflow:ellipsis;white-space:pre}
+.entry[data-session] small,#sessionMeta{white-space:pre}
 .historyPanel .log{gap:9px;padding:9px 8px;margin:0;border-radius:12px;align-items:center}
 .historyPanel .log .badge{width:27px;height:27px;border-radius:9px}
 .historyPanel .log .badge svg{width:15px;height:15px}
@@ -459,7 +460,7 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
   .grantRow>div{width:100%}
   .grantRow button{flex:1}
 }
-.fixedProject{white-space:break-spaces;overflow-wrap:anywhere}
+.fixedProject,.sessionInfo{white-space:break-spaces;overflow-wrap:anywhere}
 #count{padding:15px 5px 6px;font-weight:500;font-size:12px;color:var(--muted)}
 #roster .entry{padding:10px 8px;gap:9px}
 .entry div{flex:1}
@@ -687,6 +688,7 @@ body:not(.mobile) #agents[open]{
 .mobile header{padding:4px var(--gutter) 4px calc(var(--gutter) - 8px);column-gap:5px}
 #modal.navDrawer[open]{
   --gutter:clamp(16px,5vw,24px);
+  container:taskDrawer / size;
   position:fixed;inset:var(--visible-top,0px) auto auto 0;margin:0;
   width:min(360px,90vw);max-width:none;height:100vh;height:var(--visible-height,100dvh);max-height:none;
   display:flex;flex-direction:column;overflow:hidden;border-radius:0 24px 24px 0;
@@ -826,6 +828,24 @@ body:not(.mobile) #agents[open]{
 .quotaRing:after{content:"";position:absolute;width:8px;height:8px;border-radius:2px;background:currentColor;transform:rotate(45deg)}
 .quotaRing.unknown:after{background:transparent;border:1.5px solid var(--secondary)}
 #modal.navDrawer .railFooter{padding-right:var(--gutter)}
+/* A landscape keyboard can leave no room below a sticky search bar.
+   Use the drawer's visible height even when the layout viewport stays tall. */
+@container taskDrawer (max-height:250px){
+  #modal.navDrawer .dialogTop{padding-block:0;min-height:48px}
+  #modal.navDrawer #dialogTitle{margin-right:104px}
+  #modal.navDrawer .railFooter{position:absolute;top:0;right:60px;gap:0;padding:0;border:0}
+  #modal.navDrawer #disconnect{font-size:0;min-height:48px;min-width:48px;padding:0;gap:0;justify-content:center}
+  #modal.navDrawer .drawerTools{padding-block:2px}
+  #modal.navDrawer #dialogBody:has(.drawerTools){scroll-padding-top:52px;padding-bottom:2px}
+}
+/* If only two rows fit, keep the drawer's accessible name and give its
+   visible title space to search. The other row stays free for results. */
+@container taskDrawer (max-height:163px) and (min-width:350px){
+  #modal.navDrawer:has(.drawerTools) #dialogTitle{height:1px;clip-path:inset(50%)}
+  #modal.navDrawer .drawerTools{position:absolute;inset:0 164px auto 8px;padding-block:0}
+  #modal.navDrawer .drawerTools .primary{padding-inline:6px}
+  #modal.navDrawer #dialogBody:has(.drawerTools){scroll-padding-top:0}
+}
 body:not(.mobile) #modal.quotaPage{
   position:fixed;margin:0;inset:auto auto 74px 18px;max-height:calc(100dvh - 98px);
   width:min(365px,100vw - 36px);padding:14px 20px 18px;border:1px solid var(--stroke);

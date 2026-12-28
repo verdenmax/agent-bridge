@@ -3,7 +3,7 @@
 // Device-only affordances. Capture the selected message value, never serialize
 // the row, a transcript, a thread ID or HTML from a conversation.
 const messageActions=(()=>{
-  let reading,hold,readError;
+  let reading,hold,readError,sharing;
   const live=button=>button.isConnected&&!button.closest("[hidden]")&&
     (!button.closest("dialog")||button.closest("dialog").open);
   function clearHold(){clearTimeout(hold?.timer);hold=null;}
@@ -142,7 +142,8 @@ const messageActions=(()=>{
   }
   window.messageReadEnded=ended;
   document.addEventListener("visibilitychange",()=>{if(document.hidden)stop();});
-  window.addEventListener("pagehide",stop);
+  function cancelShare(){sharing?.abort();}
+  window.addEventListener("pagehide",()=>{stop();cancelShare();});
 
   function share(text,truncated){
     const intro=el("p",truncated?"仅分享当前可见的这部分文字。":"只包含这条消息，不附带其他对话。");
@@ -156,7 +157,16 @@ const messageActions=(()=>{
         if(!inDialog(choices)||choices.hasAttribute("aria-disabled"))return;
         choices.setAttribute("aria-disabled","true");$("dialogError").textContent="";
         try{
-          if(mobile)await native(checked({action:"shareMessage",format,text}));
+          if(mobile){
+            const request=checked({action:"shareMessage",format,text});
+            const controller=sharing=new AbortController();
+            action.textContent="正在准备…";
+            try{await native(request,controller.signal);}
+            finally{
+              if(sharing===controller)sharing=null;
+              action.textContent=label;
+            }
+          }
           else if(format==="text"){
             if(navigator.share)await navigator.share({text});
             else{
@@ -167,7 +177,11 @@ const messageActions=(()=>{
           }else if(format==="image")await saveImage(text,choices);
           else printMessage(text);
           if(inDialog(choices))dismiss();
-        }catch(err){if(err.name!=="AbortError"&&err.message!=="CANCELLED")throw err;}
+        }catch(err){
+          if(mobile&&err.message==="BUSY")throw Error("正在准备另一条分享，请稍后重试。");
+          if(err.message==="SHARE_TIMEOUT")throw Error("准备分享超时，请先查看系统分享面板。");
+          if(err.name!=="AbortError"&&err.message!=="CANCELLED")throw err;
+        }
         finally{choices.removeAttribute("aria-disabled");}
       },{keepFocus:true});
       choices.append(action);
@@ -207,5 +221,5 @@ const messageActions=(()=>{
     const link=el("a");link.download="message.png";link.href=URL.createObjectURL(blob);
     link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
   }
-  return {bind,bindHold,stop};
+  return {bind,bindHold,stop,cancelShare};
 })();

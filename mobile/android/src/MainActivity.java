@@ -500,7 +500,7 @@ public final class MainActivity extends Activity {
                     case "appInfo":case "releases":case "checkAsset":case "downloadUpdate":
                     case "pauseUpdate":case "updateProgress":
                     case "installUpdate":case "openLink":updates.handle(id,req);return;
-                    case "readMessage":case "stopReading":case "shareMessage":
+                    case "readMessage":case "stopReading":case "shareMessage":case "cancelShare":
                         withPage(()->messages.perform(id,req));return;
                     case "microphoneSettings":case "recognitionSettings":
                     case "dictate":case "finishVoice":case "cancelVoice":
