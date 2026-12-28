@@ -774,6 +774,7 @@ class Device:
         await expect(page.locator("#dictation")).to_be_hidden()
         await expect(page.locator("#prompt")).to_have_value("独立任务草稿")
         await page.locator("#close").click()
+        await page.get_by_role("button",name="放弃修改并退出").click()
         await expect(box).to_have_value("请核对手机端。")
         self.voice_failure=None
         # A question arriving does not end dictation. Moving to the answer

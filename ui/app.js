@@ -299,7 +299,16 @@ function parentPage(action){
   $("dialogBack").hidden=!action;
 }
 $("dialogBack").onclick=back;
-function back(){if(modalBack)modalBack();else dismiss();}
+function back(){leaveDialog(modalBack||dismiss,modalBack?$("dialogBack"):$("close"));}
+function leaveDialog(leave,trigger){
+  // A pending creation owns its text already. Only guard a user exit
+  // from an editable draft, never a forced close on a scope change.
+  const prompt=$("prompt");
+  if(!prompt?.value.trim()||prompt.value===prompt.defaultValue||$("startTask")?.hidden)return leave();
+  pickers.actions(trigger,[[["rename","继续编辑",()=>prompt.focus()],["stop","放弃修改并退出",leave]]],
+    ()=>prompt.isConnected&&$("modal").open,"要放弃未保存的任务内容吗？");
+  guardRepeat($("choicePanel").querySelector(".danger"));
+}
 function presentDialog(dialog){
   sheetPage++;
   cancelNotice();
@@ -378,7 +387,7 @@ function navigateEscape(e,goBack){
 }
 $("fileViewer").addEventListener("keydown",e=>navigateEscape(e,messageFiles.back));
 $("modal").addEventListener("keydown",e=>{
-  if(modalBack||$("modal").classList.contains("fileBrowser"))navigateEscape(e,back);
+  if(modalBack||$("modal").matches(".fileBrowser,.taskEditor"))navigateEscape(e,back);
 });
 window.bridgeBack=()=>{
   if(tour.active())return tour.stop(true);
@@ -406,7 +415,7 @@ $("agentDialog").onkeydown=e=>{
   if(!e.repeat)backChild();
 };
 $("agentDialog").oncancel=e=>{e.preventDefault();backChild();};
-$("close").onclick=dismiss;
+$("close").onclick=()=>leaveDialog(dismiss,$("close"));
 $("modal").oncancel=e=>{e.preventDefault();if(e.cancelable)back();else dismiss();};
 function status(label,cls=""){
   $("live").hidden=!label;$("live").textContent=label;$("live").className="status "+cls;
@@ -2489,6 +2498,9 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
   projectHint=recovery?.creation.project||(drawer?.panel?.project()??railFilter.project)||current?.project||null){
   const top=el("p"),projectSlot=el("div"),settingsSlot=el("div"),prompt=el("textarea");
   const form=el("fieldset",null,"dialogFields");
+  // This is the copy still available outside the editor. A catalog retry
+  // must not turn unsaved typing into a new baseline.
+  prompt.defaultValue=recovery?.creation.text||(origin?taskText(origin.draft):"");
   prompt.value=initialText;
   prompt.placeholder="想让它完成什么？也可以稍后输入";prompt.id="prompt";prompt.onpaste=pasteMessage;
   prompt.oninput=()=>{if($("dialogError").textContent===pasteWarning)$("dialogError").textContent="";};
@@ -2617,7 +2629,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       // Keep the source draft until creation is confirmed, even if the form closes.
       const revision=observationRevision;
       const attempt={id:nonce(),op:"create",creation:{text,project:path,origin,spec}};
-      if(recovery)releaseCreation(recovery);
+      if(recovery){releaseCreation(recovery);prompt.defaultValue="";}
       unconfirmed.add(attempt);
       const preview=text&&messageRow({role:"user",text},null,"正在创建任务…");
       if(preview)prompt.replaceWith(preview);
