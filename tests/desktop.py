@@ -59,7 +59,9 @@ async def workspace(b,root,session,other,peer,remote):
     assert (await remote("read-file","manual/readme.md","--session",session))["text"]=="project preview"
     await remote("files","--project",str(root.parent),error="DENIED")
     await b.call("scope",peer,"--workspace","--files","--file-mode","custom",error="BAD_GRANT")
-    await b.call("scope",peer,"--workspace","--files","--file-mode","custom","--file-root",str(folder),
+    (folder/".ssh").mkdir()
+    await b.call("scope",peer,"--workspace","--files","--file-mode","custom","--file-root",str(folder/".ssh"),error="BAD_GRANT")
+    await b.call("scope",peer,"--workspace","--files","--file-mode","custom","--file-root",str(folder)+"//.",
                  "--hidden-files","--preview-only")
     location,=(await remote("file-roots"))["roots"]
     assert location["path"]==str(folder)
@@ -637,6 +639,15 @@ async def main(root):
         await remote("files","--session",other,error="DENIED")
         await remote("files","--project",str(root),error="DENIED")
         await remote("file-roots",error="DENIED")
+        child=root/"shared"
+        child.mkdir()
+        await b.call("scope",peer,"--files","--file-mode","custom","--file-root",str(child))
+        task,=await remote("list")
+        scope=await remote("catalog","--scope-only")
+        assert task["task_files"] is False and not task.get("project")
+        assert scope["file_policy"]["task_files"] is False and not scope.get("project")
+        await remote("files","--session",session,error="DENIED")
+        assert (await remote("file-roots"))["roots"][0]["path"]==str(child)
         await b.call("send",session,"many-chunks","--id","many-chunks")
         full=(await b.until(session,lambda s:not s["active_turn"]))["events"][-1]
         preview=(await remote("history",session))["events"][-1]
