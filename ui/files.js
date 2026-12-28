@@ -666,7 +666,18 @@ function fileBrowser({session,project,back,choose}={}){
     $("dialogBody").scrollTop=0;
     pane.replaceChildren();
     $("dialogError").textContent="";
+    $("dialogTitle").focus({preventScroll:true});
   }
+  function restore(scroll,visit,entry){
+    // A slow read must not take focus back from search or another control.
+    if(!visit||scroll.scrollTop||document.activeElement!==$("dialogTitle"))return;
+    scroll.scrollTop=visit.top;
+    if(entry){
+      entry.focus({preventScroll:true});
+      entry.scrollIntoView({block:"nearest"});
+    }
+  }
+  let locationVisit;
   async function locations(){
     start();parentPage(back);
     const box=el("div",null,"results");
@@ -675,14 +686,20 @@ function fileBrowser({session,project,back,choose}={}){
       const {roots}=await rpc("file_roots");
       if(!valid()||!box.isConnected)return;
       box.replaceChildren();
-      let last;
+      let last,focus;
       for(const location of roots){
         const section=location.volume?"存储位置":catalog.file_policy.mode==="custom"?"授权目录":"常用位置";
         if(last!==section)box.append(el("h3",section,"locationLabel"));
         last=section;
-        box.append(row(location.name,location.path===location.name?"":location.path,true,()=>directory({location})));
+        const entry=row(location.name,location.path===location.name?"":location.path,true,()=>{
+          locationVisit={id:location.id,top:box.scrollTop};
+          directory({location});
+        });
+        if(location.id===locationVisit?.id)focus=entry;
+        box.append(entry);
       }
       if(!roots.length)box.append(el("p","没有可用的文件夹，请检查电脑上的授权目录。"));
+      restore(box,locationVisit,focus);
     }catch(e){if(box.isConnected)error(box,e,locations);}
   }
   function directory(state){
@@ -722,7 +739,8 @@ function fileBrowser({session,project,back,choose}={}){
     }
     trail.scrollLeft=trail.scrollWidth;
     foot.setAttribute("role","status");
-    let seq=0,timer,loading=false,next,focus;
+    let seq=0,timer,loading=false,next,visit=state.visit;
+    delete state.visit;
     function item(entry){
       const path=(folder?folder+"/":"")+entry.name;
       const detail=[!entry.directory&&entry.size!=null?messageFiles.size(entry.size):"",clockLabel(entry.modified,true)].filter(Boolean).join(" · ");
@@ -730,14 +748,14 @@ function fileBrowser({session,project,back,choose}={}){
       const open=row(entry.name,detail,entry.directory,()=>{
         if(!live()||$("choicePanel").open)return;
         if(!entry.directory)return messageFiles.open(file);
-        state.top=scroll.scrollTop;state.focus=entry.name;state.count=list.childElementCount;
+        state.visit={top:scroll.scrollTop,name:entry.name,count:list.childElementCount};
         directory({folder:path,location,parent:state,sort:sort.value});
       });
       if(!entry.directory)messageFiles.bindMenu(open,file,live);
-      if(entry.name===state.focus)focus=open;
+      if(entry.directory&&entry.name===visit?.name)visit.focus=open;
       return open;
     }
-    async function load(after,restore=false){
+    async function load(after){
       const request=++seq;
       loading=true;next=null;foot.replaceChildren(el("p","正在读取目录…"));
       try{
@@ -749,21 +767,19 @@ function fileBrowser({session,project,back,choose}={}){
         const entries=choose?page.items.filter(entry=>entry.directory):page.items;
         list.append(...entries.map(item));
         next=entries.length===page.items.length?page.next:null;foot.replaceChildren();
-        if(next&&restore&&list.childElementCount<state.count&&!focus)return load(next,true);
+        if(next&&visit&&!visit.focus&&list.childElementCount<visit.count)return load(next);
         if(next)foot.append(button("加载更多","quiet wide",()=>load(next)));
         else if(page.partial&&!page.next)foot.append(el("p","旧版电脑端仅显示前 500 项，升级电脑端后可加载更多。"));
         else if(!list.childElementCount)foot.append(el("p",search.value?"没有匹配的项目":choose?"没有可进入的子文件夹":"此目录没有可显示的文件"));
-        if(restore){
-          scroll.scrollTop=state.top||0;
-          focus?.focus({preventScroll:true});
-        }
+        restore(scroll,visit,visit?.focus);
+        visit=null;
       }catch(e){
-        if(live()&&request===seq)error(foot,e,()=>load(after,restore));
+        if(live()&&request===seq)error(foot,e,()=>load(after));
       }finally{if(request===seq)loading=false;}
     }
     function filter(debounce){
       clearTimeout(timer);++seq;next=null;
-      state.sort=sort.value;state.query=search.value;state.top=0;state.count=0;state.focus=null;focus=null;
+      state.sort=sort.value;state.query=search.value;visit=null;
       list.replaceChildren();foot.replaceChildren();scroll.scrollTop=0;
       timer=setTimeout(()=>{if(live())load();},debounce?220:0);
     }
@@ -773,7 +789,7 @@ function fileBrowser({session,project,back,choose}={}){
       if(!live())return;
       if(next&&!loading&&scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<180)load(next);
     };
-    load(undefined,true);
+    load();
   }
   if(global)locations();else directory({});
 }
