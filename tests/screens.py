@@ -373,7 +373,17 @@ async def check_composer(page):
       if(title.maxLength===500||!$("dialogError").textContent.includes("500 字节"))throw Error("name truncated");
       title.value="题".repeat(166)+"AB";title.dispatchEvent(new Event("input"));
       if($("dialogError").textContent)throw Error("valid name rejected");
+      const confirm=$("dialogBody").querySelector(".primary");
+      let clicks=0;
+      confirm.onclick=()=>{clicks++;};
+      for(const repeat of [false,true,true])
+        title.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",repeat}));
+      if(clicks!==1)throw Error("held Enter repeated rename");
       dismiss();
+      $("text").value="/rename one\\ntwo";resize();$("send").click();
+      if($("modal").open||!$("banner").textContent.includes("换行")||$("text").value!=="/rename one\\ntwo")
+        throw Error("multiline name silently changed");
+      banner("");
       // A local command during an active turn must not steer or upload.
       $("text").value="/status";resize();$("send").click();
       if(!$("modal").open||$("dialogTitle").textContent!=="会话详情"||$("text").value)throw Error("local command escaped");

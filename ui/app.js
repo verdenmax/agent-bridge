@@ -3245,6 +3245,8 @@ function commandMenu(chosen,arg="",draft=""){
     rename:["重命名会话","输入新的会话名称。"]};
   if(has(chosen)&&Object.prototype.hasOwnProperty.call(commands,chosen)){
     const [name,hint]=commands[chosen], input=el("input");
+    // A single-line input would silently join the lines of a pasted command.
+    if(chosen==="rename"&&/[\r\n]/.test(arg))return banner("会话名称不能换行，请修改后再确认。");
     const same=r=>r.control===chosen&&(r.session===session||r.thread===threadKey(row));
     if([...dispatching.keys()].some(same))return flash(name+"正在提交，请等待结果。");
     const prior=["review","compact"].includes(chosen)&&[...unconfirmed].find(r=>r.check&&same(r));
@@ -3261,6 +3263,8 @@ function commandMenu(chosen,arg="",draft=""){
       const invalid=chosen==="rename"&&titleError(argument);
       if(invalid){input.focus();throw Error(invalid);}
       const generation=cycle;
+      $("dialogError").textContent="";
+      input.readOnly=true;
       const res=await command("control",{session,command:chosen,argument},r=>{
         if(generation!==cycle)return;
         r.commandDraft=draft;
@@ -3268,6 +3272,9 @@ function commandMenu(chosen,arg="",draft=""){
         if(!inDialog(confirm))return;
         const report=el("div",null,"problem");
         confirm.replaceWith(report);showReceipt(report,r);
+      }).finally(()=>{
+        // An uncertain result replaces Confirm with the original receipt.
+        if(inDialog(confirm))input.readOnly=false;
       });
       if(!res||generation!==cycle)return;
       if(!["accepted","submitted"].includes(res.state))throw Error(res.detail||res.state);
@@ -3291,7 +3298,11 @@ function commandMenu(chosen,arg="",draft=""){
     sessionModal(name,...body,...(chosen==="rename"?[input,confirm]:[guardRepeat(confirm)]));
     if(chosen==="rename"){
       input.oninput=()=>{$("dialogError").textContent=titleError(input.value.trim());};
-      input.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing)confirm.click();};
+      input.onkeydown=e=>{
+        if(e.key!=="Enter"||e.isComposing)return;
+        e.preventDefault();
+        if(!e.repeat&&!input.readOnly)confirm.click();
+      };
       input.focus();input.select();
     }
     return;
