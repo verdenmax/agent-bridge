@@ -974,9 +974,16 @@ function controls(){
     status(online?"":"离线",online?"":"off");return;
   }
   const active=!!snapshot?.active_turn;
+  const lock=busy.has(current.session);
+  // A log watch can see the lock from our own resume before the list or
+  // send receipt catches up. Defer attribution only for that exact write.
+  const write=attempts.get(current.session);
+  const sending=lock&&current.engine==="codex"&&write?.op==="send"&&dispatching.has(write);
   // Waiting for the desktop writer permits drafting only on writable devices.
   const external=desktopBusy(current)&&(!mobile||catalog?.write);
-  const issue=history?resumeIssue(current,snapshot):writerBusy(current,snapshot)?errors.WRITER_BUSY:external?"Codex 正在执行，请在任务列表查看本轮进度。":"";
+  const issue=sending?"":history?resumeIssue(current,snapshot):
+    writerBusy(current,snapshot)?errors.WRITER_BUSY:
+    external?"Codex 正在执行，请在任务列表查看本轮进度。":"";
   const occupied=!!snapshot&&issue===errors.WRITER_BUSY;
   const waiting=occupied||!!snapshot&&!!issue&&(history?!resumeIssue(current,snapshot,true):external);
   const blockedIssue=waiting?"":issue;
@@ -988,7 +995,6 @@ function controls(){
   // A connection lock is independent of each request's submission lock.
   for(const group of $("decisions").querySelectorAll("fieldset,.terminalWait button"))
     group.toggleAttribute("disabled",!ready);
-  const lock=busy.has(current.session);
   $("writerNotice").toggleAttribute("hidden",!occupied);
   if(occupied){
     const running=desktopBusy(current)||history&&snapshot.desktop_running;
@@ -1520,6 +1526,8 @@ async function refresh({writerCheck=false,verifyScope=false}={}){
   if(document.hidden||(!writerCheck&&refreshing?.client===agentClient)||(mobile&&!target))return;
   const today=refreshCalendar();
   const c=cycle,id=version,client=agentClient,request={client};
+  const resumed=current?.state==="history"&&attempts.get(current.session);
+  const draftTarget=resumed?.draftSource&&resumed.session;
   refreshing=request;
   const stale=()=>c!==cycle||id!==version||client!==agentClient||refreshing!==request;
   try{
@@ -1544,6 +1552,10 @@ async function refresh({writerCheck=false,verifyScope=false}={}){
     }
     if(mobile&&catalog?.decide===false)for(const row of list)delete row.pending_count;
     if(mobile)computers.verified(list);
+    // Another client can close a resumed binding after a rejected send.
+    // Do not move the restored draft to a session that no longer exists.
+    if(draftTarget&&!list.some(row=>row.session===draftTarget))
+      delete resumed.draftSource;
     const reconnect=!online||verifyScope;
     online=true;recovered("list");roster=list;subagents();
     if(reconnect)quota.reconnect();

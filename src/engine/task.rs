@@ -210,6 +210,9 @@ struct State {
     settings: Value,
     native: Option<String>,
     observed: Value,
+    // Only the resume future owns the strong reference. Dropping it on
+    // timeout, refusal or cancellation ends the opening phase automatically.
+    opening: std::sync::Weak<()>,
     active: Option<String>,
     stop: Option<oneshot::Sender<()>>,
     events: Timeline,
@@ -269,6 +272,7 @@ impl Task {
                 name: None,
                 native: None,
                 observed: Value::Null,
+                opening: Default::default(),
                 active: None,
                 stop: None,
                 events: Timeline::default(),
@@ -316,7 +320,7 @@ impl Task {
 
     async fn info(&self) -> Info {
         let s = self.state.lock().await;
-        let (state, mut actions) = if s.active.is_some() {
+        let (state, mut actions) = if s.active.is_some() || s.opening.upgrade().is_some() {
             let mut actions = vec!["history", "models"];
             if s.stop.is_some() {
                 actions.push("interrupt");
@@ -708,6 +712,15 @@ impl Task {
                 let mut options = TurnOptions {
                     settings,
                     preset: op.permission().map(codex::Preset::new),
+                };
+                // thread/resume can hold the rollout lock before replying.
+                // Keep reads nonblocking and publish no turn or stop handle yet.
+                let _opening = if self.engine == "codex" && native.is_some() {
+                    let token = Arc::new(());
+                    self.state.lock().await.opening = Arc::downgrade(&token);
+                    Some(token)
+                } else {
+                    None
                 };
                 let (mut child, mut input, mut output, opened) =
                     self.launch(native.as_deref(), &mut options).await?;

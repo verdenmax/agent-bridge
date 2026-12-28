@@ -56,8 +56,15 @@ for line in sys.stdin:
         Path("unexpected-turn").touch()
         sys.exit(1)
     elif req["method"] == "thread/resume":
-        # A different writer arrived after the host's preflight.
         assert req["params"]["excludeTurns"]
+        # The UI can inspect the real lock between preflight and the reply.
+        from pathlib import Path
+        gate=Path("hold-resume")
+        if gate.exists():
+            import time
+            Path("resume-started").touch()
+            while gate.exists():time.sleep(.01)
+        # A different writer arrived after the host's preflight.
         print(json.dumps({"id":req["id"],"error":{"code":-32600,
             "message":"thread private-native-id already has an active writer"}}),flush=True)
         continue

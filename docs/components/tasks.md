@@ -27,6 +27,8 @@ Codex 通过 thread/fork 立即取得新 ID。首轮模型和推理强度以引�
 
 一轮结束时客户端可能仍持有写入权。先寻找可复用的共享连接，独立恢复时再核对原生写入锁。任务队列在不持有会话状态锁的情况下等待原生线程确认。确认前不追加用户消息，不返回 submitted。原生冲突只拒绝本次命令，不重放、不主动释放其他客户端的锁。
 
+受管 Codex 在预检通过后、启动原生进程前标记正在接续。自己的进程可能先拿到写入锁，再返回 thread/resume 结果。此时列表报告 active，避免将自己的锁归给其他应用。接续操作持有标记，成功交给已确认的轮次，拒绝、取消或超时自动清除。等待期间不持有状态锁。
+
 [Codex 分页分支](https://github.com/openai/codex/blob/50c90d2e9294930c2a5ee77eb106498f1e2a096e/codex-rs/thread-store/src/local/rollout_lineage/walk.rs) 可能只保存 history_base 和本地新增事件。读取时沿 thread_id 在同一项目索引内寻找唯一父记录，每段只读到 end_byte_offset。校验文件身份、行边界和循环引用，最多 64 段，合并后仍按 4 MiB 窗口分页。子 Agent 保持独立的继承过滤。没有 history_base 的旧分支直接读取自身完整记录，不再叠加父级。
 
 ## Codex 首次发言与恢复

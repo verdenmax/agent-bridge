@@ -1125,6 +1125,38 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             # Only the lock changed. No log write, file deletion or retry click.
             await expect(page.locator("#writerNotice")).to_be_hidden(timeout=9000)
         await occupied(pc,"desktop")
+        # The same lock is ambiguous while our resume is in flight. A log
+        # update can beat the roster. Native refusal settles that ambiguity.
+        gate=b.project/"hold-resume"
+        gate.touch()
+        try:
+            await pc.locator("#send").click()
+            async with asyncio.timeout(8):
+                while not (b.project/"resume-started").exists():await asyncio.sleep(.02)
+            with lockfile.open("a") as lock:
+                fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                await pc.evaluate("refreshDesktop()")
+                await pc.wait_for_function("()=>snapshot.writer_busy")
+                await expect(pc.locator("#writerNotice")).to_be_hidden()
+                await pc.evaluate("refresh()")
+                opening,=await b.call("list")
+                assert opening["state"]=="active" and not opening.get("readonly_reason")
+                assert not {"send","steer","interrupt","close"}.intersection(opening["actions"])
+                assert not (await b.call("history",opening["session"]))["active_turn"]
+                await expect(pc.locator("#draftError")).to_be_hidden()
+                await expect(pc.locator("#writerNotice")).to_be_hidden()
+                gate.unlink()
+                await expect(pc.locator("#writerNotice")).to_be_visible()
+                await expect(pc.locator("#text")).to_have_value("继续原会话")
+                assert (await b.call("list"))[0]["readonly_reason"]=="WRITER_BUSY"
+                # Keep the external lock through retry. A background watch
+                # may otherwise remove the button before the click lands.
+                await b.call("close",opening["session"])
+                await pc.locator("#retryWriter").click()
+                await expect(pc.locator("#writerMessage")).to_contain_text("仍被占用")
+        finally:
+            gate.unlink(missing_ok=True)
+        await expect(pc.locator("#writerNotice")).to_be_hidden(timeout=9000)
         await expect(pc.locator("#text")).to_have_value("继续原会话")
         await expect(pc.locator("#send")).to_be_enabled()
         assert not await b.call("list")
