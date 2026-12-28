@@ -3285,7 +3285,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         with first_page_task.open("a") as f:
             f.write(event("event_msg",type="task_complete",turn_id="page-one"))
         await b.call("create","--resume","log-missing","--id","page-stopped")
-        await more.press("Enter")
+        await more.evaluate("""b=>b.addEventListener("pointerdown",()=>{
+            sidebar.redraw();renderList();
+        },{once:true})""")
+        await more.click()
         await expect(links).to_have_count(62)
         await expect(links.locator(".taskSpinner")).to_have_count(0)
         await search.fill("分页任务 62")
@@ -3328,6 +3331,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(next_row).to_be_focused()
         await expect(next_row).to_be_in_viewport()
         await links.last.click()
+        # Returning to a row must remain possible during an outstanding read.
+        assert await links.last.evaluate("row=>{row.click();return !row.disabled;}")
         await expect(pc.locator("#sessionTitle")).to_have_text("分页任务 62")
         # A second client pins a row while this filtered, two-page result is
         # scrolled to the bottom. The activity read must keep both pages.

@@ -485,8 +485,10 @@ function connectionSource(r){
 // A poll can land between pointerdown and click. Reuse a button only for the
 // same binding in this list. Actions always use the most recent authorized row.
 function taskButton(r,log){
-  const b=log?button("","entry log",()=>openTask(b.task)):el("button",null,"entry");
-  if(!log)b.onclick=()=>openTask(b.task);
+  // A slow first read must not disable returning to this task after a switch.
+  // openTask coalesces same-session selections and readHistory checks version.
+  const b=el("button",null,log?"entry log":"entry");
+  b.onclick=()=>openTask(b.task);
   b.dataset.session=r.session;b.dataset.thread=threadKey(r);
   const body=el("div");
   body.append(el("b"),el("small"));

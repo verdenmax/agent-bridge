@@ -2885,7 +2885,7 @@ function historyPanel(search,filtersState,initial=filtersState){
     }
   }
   function drawRows(){
-    const nodes=[],live=bindings(roster),entry=taskEntries(list);
+    const nodes=[],live=bindings(roster),taskEntry=taskEntries(list);
     const paths=[...new Set([...projects,...roster.map(r=>r.project).filter(Boolean),...(project.value?[project.value]:[])])].sort();
     if(projectList!==json(paths)){
       projectList=json(paths);labels=projectLabels(paths);
@@ -2921,15 +2921,17 @@ function historyPanel(search,filtersState,initial=filtersState){
         nodes.push(heading);
       }
       previous=label;
-      nodes.push(entry(r,folder(r.project),r===binding?null:binding||r));
+      nodes.push(taskEntry(r,folder(r.project),r===binding?null:binding||r));
     }
     if(total!=null)count.textContent=total-hidden;
     if(loadError)nodes.push(el("p",loadError),button("重试","more quiet",()=>load(next||0),{keepFocus:true}));
     else if(next!=null){
-      const more=button("加载更多","more quiet wide",()=>load(next),{keepFocus:true});
-      // A poll may rebuild this button while the next page is in flight.
-      // Match button(..., {keepFocus:true}) so the replacement can take focus.
+      // Keep a pending press only while it still refers to the same page.
+      const last=list.lastElementChild;
+      const more=last?.pageOffset===next?last:button("加载更多","more quiet wide",()=>load(next),{keepFocus:true});
+      more.pageOffset=next;
       if(loading)more.setAttribute("aria-disabled","true");
+      else more.removeAttribute("aria-disabled");
       nodes.push(more);
     }
     // Pinned, running and connected results already appear above the filters.
