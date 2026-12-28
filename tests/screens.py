@@ -1308,6 +1308,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 store.clear()
                 return {"ok":True}
             op=v.get("body",{}).get("op")
+            if op=="catalog" and (gate:=store.get("grant_gate")):
+                started,release=gate
+                started.set()
+                await release.wait()
             if op=="send":phone_sends.append(v["body"]["id"])
             if op=="upload":phone_uploads.append(v["body"]["name"])
             if op in ("pair_claim","pair_withdraw"): pairing_steps.append(op)
@@ -1511,6 +1515,24 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             release_notice.set()
         await expect(notices).to_have_attribute("aria-checked","true")
         assert store.get("enabled")
+        # Stopping alerts is local even while the computer has yet to reply.
+        await app.locator("#close").click()
+        await app.wait_for_function("()=>!scopeRequest&&!catalogRequest")
+        started,release_grant=store["grant_gate"]=asyncio.Event(),asyncio.Event()
+        try:
+            await app.locator("#switcher").click()
+            await app.locator("#disconnect").click()
+            await asyncio.wait_for(started.wait(),5)
+            await expect(notices).to_have_attribute("aria-checked","true")
+            await notices.click()
+            await expect(notices).to_have_count(0)
+            assert not store["enabled"]
+        finally:
+            del store["grant_gate"]
+            release_grant.set()
+        await expect(notices).to_have_attribute("aria-checked","false")
+        await notices.click()
+        await expect(notices).to_have_attribute("aria-checked","true")
         # Android also lets the user stop alerts from the ongoing notification.
         for background in (True,False):
             if background:await visibility(app,True)

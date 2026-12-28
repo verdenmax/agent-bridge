@@ -54,7 +54,7 @@ const computers=(()=>{
       // write. Update only its label, preserving navigation and scroll.
       if(keepAlerts&&book.active&&$("modal").open){
         if($("modal").classList.contains("navDrawer"))$("dialogTitle").textContent=title(true);
-        const caption=$("dialogBody").querySelector(".computers small");
+        const caption=$("dialogBody").querySelector(".computerName");
         if(caption)caption.textContent=title();
       }
     }finally{
@@ -249,7 +249,7 @@ const computers=(()=>{
   }
   function shortcut(){
     const action=button("","quiet computers",manage),label=el("span");
-    label.append(el("b","切换或添加电脑"),el("small",title()));
+    label.append(el("b","切换或添加电脑"),el("small",title(),"computerName"));
     action.append(icon("devices"),label,icon("chevron"));
     return action;
   }

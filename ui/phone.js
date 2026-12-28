@@ -537,8 +537,9 @@ const phone=(()=>{
   }
   function group(title,...children){
     const section=el("section",null,"settingsGroup"),rows=el("div",null,"settingsRows");
+    const heading=el("h3");heading.append(title);
     rows.append(...children);
-    section.append(el("h3",title),rows);
+    section.append(heading,rows);
     return section;
   }
   function permissions(){
@@ -619,7 +620,7 @@ const phone=(()=>{
       const details=el("div",null,"connectionInfo");
       details.append(scope,el("p","连接策略 · "+policy),route,probe);
       if(old.v===3)relayUI.usage(details);
-      settingsModal("连接详情",group(computers.title(),details),routeChoice);
+      settingsModal("连接详情",group(el("span",computers.title(),"computerName"),details),routeChoice);
       parentPage(settings);
     }else{
       const versionLabel=el("small");
@@ -685,25 +686,28 @@ const phone=(()=>{
       }
     }
     if(connection&&old.v===2)offerRoute(old);
+    // Stopping the local service must not wait for an unreachable computer.
+    const allowAlerts=!connection&&window.BridgeNative&&!ios?noticeSettings(options,old,active):null;
     let data;
     try{data=grant||await (!catalog&&catalogRequest?.generation===cycle?catalogRequest.promise:readScope());}
     catch(e){if(active())scope.textContent=failure(e);}
     if(!active())return;
-    if(!connection&&data?.workspace&&data.write)options.append(setting("新任务默认设置","layers",()=>taskDialog(true)));
+    if(!connection&&data?.workspace&&data.write)options.prepend(setting("新任务默认设置","layers",()=>taskDialog(true)));
+    if(data?.write&&data.decide)allowAlerts?.();
     showPath(data);
     scheduleRoute();
     if(connection&&old.v!==2)offerRoute(data?.direct_target);
-    if(!connection&&window.BridgeNative&&!ios)noticeSettings(options,old,data,active);
   }
   let noticeWrite;
-  function noticeSettings(options,old,data,active){
+  function noticeSettings(options,old,active){
     const state=el("p","正在检查后台提醒…"),panel=el("div");
     const help=el("p","已有 Codex 终端还需开启「接收审批与提问」。");
-    let enabled,revision=0,changing=false;
+    let enabled,revision=0,changing=false,allowed=false;
     function show(value){
       if(typeof value!=="boolean")throw Error("暂时无法读取后台提醒状态。");
       enabled=value;
-      if(!enabled&&!(data?.write&&data.decide)){panel.remove();return;}
+      if(!enabled&&!allowed){panel.remove();return;}
+      if(!panel.isConnected)options.append(panel);
       toggle.hidden=help.hidden=false;
       toggle.replaceChildren(icon("bell"),el("span","后台审批提醒"),el("i",null,"noticeSwitch"));
       toggle.setAttribute("role","switch");
@@ -757,6 +761,7 @@ const phone=(()=>{
     panel.append(toggle,state,help);
     options.append(panel);
     read();
+    return ()=>{allowed=true;if(enabled===false)show(false);};
   }
   return {init,settings,syncSettings,cameraProblem,controls:sync,tool,describe,syncApprovalSheet,syncToolSheet,updates,cancel,coverComposer,recording:()=>!!dictation,nextTag};
 })();
