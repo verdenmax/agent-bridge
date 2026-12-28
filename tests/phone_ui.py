@@ -26,17 +26,20 @@ class Device:
         self.hold_export = False
         self.unsupported = set()
         self.speech_error = None
-        self.fail_download = False
+        self.update_errors = {}
         self.download_gate = None
         self.partial = 0
         self.camera_granted = False
         self.save_gate = None
+        self.scope_gate = None
         self.lost_send = None
 
     async def local(self, req):
         action = req["action"]
         if action in self.unsupported:return {"ok":False,"error":"UNSUPPORTED"}
         body=req.get("body",{})
+        if body.get("scope_only") and self.scope_gate:
+            await asyncio.wait_for(self.scope_gate.wait(),15)
         if body.get("op")=="send" and self.lost_send=="armed":
             self.lost_send=body["id"]
             return {"ok":False,"error":"OFFLINE"}
@@ -82,12 +85,11 @@ class Device:
             value={"bytes":1048576,"total":4194304,"speed":524288}
         elif action=="pauseUpdate":
             self.partial=1048576
-            self.download_gate.set()
             value=True
         elif action in ("checkAsset","downloadUpdate","installUpdate"):
             self.steps.append((action,req["tag"]))
-            if action=="downloadUpdate" and self.fail_download:
-                return {"ok":False,"error":"SIGNATURE"}
+            if action in self.update_errors:
+                return {"ok":False,"error":self.update_errors[action]}
             if action=="downloadUpdate" and self.download_gate:
                 await asyncio.wait_for(self.download_gate.wait(),10)
             value = {"paused":True,"partial":self.partial} if self.partial else True
@@ -161,22 +163,35 @@ class Device:
     async def updates(self,capture):
         await self.native_waits()
         page = self.page
+        async def repeat_tap(label):
+            # Deliver a second tap as soon as the new action appears, independent
+            # of the latency of this fixture's OS response or the test driver.
+            await page.evaluate("""label=>{
+              const observer=new MutationObserver(()=>{
+                const action=[...$("dialogBody").querySelectorAll("button")].find(b=>b.textContent===label);
+                if(!action)return;
+                observer.disconnect();action.click();
+              });
+              observer.observe($("dialogBody"),{childList:true,subtree:true});
+            }""",label)
         self.unsupported.add("appInfo")
         await page.locator("#welcomeSettings").click()
         await expect(page.locator("#dialogBody")).to_contain_text("手机应用不支持")
         await expect(page.locator("#dialogBody")).not_to_contain_text("正在读取")
         await page.locator("#close").click()
         self.unsupported.clear()
+        await repeat_tap("查看 GitHub 发布页")
+        await repeat_tap("下载更新")
         await page.locator("#welcomeSettings").click()
         download = page.get_by_text("下载更新",exact=True)
         await download.wait_for()
         assert self.steps == [("checkAsset","v0.1.0-beta.10")]
         await capture(page,"phone-update")
-        self.fail_download = True
+        self.update_errors["downloadUpdate"]="SIGNATURE"
         await download.click()
         await expect(page.locator("#dialogBody")).to_contain_text("签名")
         assert not await page.get_by_text("确认安装",exact=True).count()
-        self.fail_download = False
+        self.update_errors.clear()
         self.download_gate = asyncio.Event()
         try:
             await download.dblclick()
@@ -188,7 +203,16 @@ class Device:
             await expect(page.locator(".downloadMeter")).to_contain_text("512.0 KiB/s")
             await capture(page,"phone-download")
             await page.get_by_text("暂停下载",exact=True).click()
+            # A pause can be acknowledged while a blocking native read unwinds.
+            await expect(page.locator("#dialogBody")).to_contain_text("正在暂停")
+            await page.locator("#close").click()
+            await page.locator("#welcomeSettings").click()
+            await expect(page.locator("#dialogBody")).to_contain_text("正在暂停")
+            await expect(page.get_by_text("暂停下载",exact=True)).to_be_disabled()
+            await repeat_tap("继续下载")
+            self.download_gate.set()
             await page.get_by_text("继续下载",exact=True).wait_for()
+            assert len(self.steps)==3
             await page.locator("#close").click()
             await page.locator("#welcomeSettings").click()
             await expect(page.locator("#dialogBody")).to_contain_text("已下载 1.0 MiB")
@@ -196,6 +220,14 @@ class Device:
             await page.get_by_text("继续下载",exact=True).click()
         finally:
             self.download_gate.set()
+        # The OS can evict a previously verified APK before the installation tap.
+        self.update_errors["installUpdate"]="BAD_UPDATE"
+        await page.get_by_text("确认安装",exact=True).click()
+        await expect(page.locator("#dialogBody")).to_contain_text("校验失败")
+        await expect(page.get_by_text("确认安装",exact=True)).to_have_count(0)
+        self.update_errors.clear()
+        await page.locator("#dialogBody").get_by_text("检查更新",exact=True).click()
+        await download.click()
         await page.get_by_text("确认安装",exact=True).click()
         await expect(page.locator("#dialogBody")).to_contain_text("系统安装")
         assert self.steps[-2:] == [("downloadUpdate","v0.1.0-beta.10"),("installUpdate","v0.1.0-beta.10")]
@@ -239,11 +271,35 @@ class Device:
         await page.locator("#text").fill("留在第一台的草稿")
         old_picker=await pick()
         await page.evaluate("window.prior=agentClient.session(current.session)")
-        await page.locator("#switcher").click()
-        await page.locator("#disconnect").click()
+        # A pending PC grant read must not block the local stop action.
+        await page.wait_for_function("()=>!scopeRequest&&!catalogRequest")
+        store["enabled"]=True
+        self.scope_gate=asyncio.Event()
+        try:
+            await page.locator("#switcher").click()
+            await page.locator("#disconnect").click()
+            await page.get_by_role("switch",name="后台审批提醒",checked=True).click()
+            await expect(page.locator(".noticeSettings")).to_have_count(0)
+            assert not store["enabled"]
+        finally:
+            self.scope_gate.set()
+            self.scope_gate=None
         await page.get_by_text("新任务默认设置",exact=True).wait_for()
         await capture(page,"phone-settings")
         await touch_targets(page,".settingsRows button:visible")
+        # Returning to settings keeps the transfer alive. This same row must
+        # stop reporting an active download after completion without reopening.
+        update=page.locator(".settingsItem",has_text="检查更新")
+        self.download_gate=asyncio.Event()
+        try:
+            await update.click()
+            await page.get_by_text("下载更新",exact=True).click()
+            await page.locator("#dialogBack").click()
+            await expect(update).to_contain_text("正在下载")
+        finally:
+            self.download_gate.set()
+        await expect(update).to_contain_text("v0.1.0-beta.2")
+        await expect(update).not_to_contain_text("正在下载")
         await page.get_by_text("连接详情",exact=True).click()
         await expect(page.locator(".connectionInfo")).to_contain_text("本次连接")
         await expect(page.get_by_text("切换为仅 P2P 直连",exact=True)).to_have_count(0)

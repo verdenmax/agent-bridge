@@ -423,12 +423,17 @@ const phone=(()=>{
     card.append(mark,info,status,meter.panel);
     const visit=button("查看 GitHub 发布页","quiet wide",()=>native({action:"openLink",url:releases}));
     status.setAttribute("role","status");status.tabIndex=-1;
+    function revealStatus(){
+      if(inDialog(status)&&document.activeElement!==visit)status.scrollIntoView({block:"nearest"});
+    }
     function offer(next){
       const focused=actions.contains(document.activeElement);
-      actions.replaceChildren(next);
+      // The next step can appear under the same finger, including resume after pause.
+      actions.replaceChildren(guardRepeat(next));
       if(focused)status.focus({preventScroll:true});
+      revealStatus();
     }
-    modal("应用更新",card,actions,visit);parentPage(parent);
+    editorModal(()=>true,"应用更新",card,actions,guardRepeat(visit));parentPage(parent);
     const active=()=>actions.isConnected&&$("modal").open;
     try{
       const app=await native({action:"appInfo"});
@@ -465,24 +470,39 @@ const phone=(()=>{
       function ready(tag){
         status.textContent=tag+" 已校验。安装会退出当前应用，请先保存草稿。";
         const install=button("确认安装","primary wide",async()=>{
+          if(document.activeElement===install)status.focus({preventScroll:true});
+          guardRepeat(install);
           try{
             await native({action:"installUpdate",tag});status.textContent="请在系统安装界面确认更新。";
-          }catch(e){status.textContent=failure(e);}
+          }catch(e){
+            status.textContent=failure(e);
+            // An evicted or rejected package cannot be reused by the installer.
+            if(e.message==="BAD_UPDATE"||e.message==="SIGNATURE")offer(retry);
+          }
+          revealStatus();
         },{keepFocus:true});
-        offer(guardRepeat(install));
+        offer(install);
       }
       async function follow(transfer){
         status.textContent="正在下载并校验 "+transfer.tag+"…";
         const tag=transfer.tag;
         let timer,finished=false;
-        const pause=button("暂停下载","border wide",async()=>{
-          await native({action:"pauseUpdate",tag});
-          if(!finished&&active()){
-            status.textContent="正在暂停…";
-            pause.setAttribute("aria-disabled","true");
-          }
+        const pause=button("暂停下载","border wide",()=>{
+          transfer.pause=native({action:"pauseUpdate",tag});
+          pausing();
         });
-        offer(guardRepeat(pause));
+        offer(pause);
+        if(transfer.pause)pausing();
+        function pausing(){
+          status.textContent="正在暂停…";
+          pause.setAttribute("aria-disabled","true");
+          transfer.pause.catch(()=>{
+            transfer.pause=null;
+            if(finished||!active())return;
+            status.textContent="暂时无法暂停下载，请重试。";
+            pause.removeAttribute("aria-disabled");
+          });
+        }
         async function refresh(){
           if(finished||!active())return;
           if(!document.hidden){
@@ -544,7 +564,7 @@ const phone=(()=>{
   function permissions(){
     const rows=el("div",null,"systemPermissions"),help=el("p","需要使用相应功能时，应用才会请求权限。","settingsHelp");
     const open=button("打开应用设置","border wide",()=>native({action:"systemSettings"}));
-    modal("系统权限",group("此设备",rows),help,open);
+    editorModal(()=>true,"系统权限",group("此设备",rows),help,open);
     parentPage(settings);
     let revision=0;
     async function read(){
@@ -611,7 +631,15 @@ const phone=(()=>{
       parentPage(workspaceMenu);
       // Local version only. Opening settings does not fetch releases.
       native({action:"appInfo"}).then(app=>{
-        if(active()&&app?.version)versionLabel.textContent=updateDownload?"正在下载 "+updateDownload.tag:app.version;
+        if(!active()||!app?.version)return;
+        function showVersion(){
+          if(!active())return;
+          const pending=updateDownload;
+          versionLabel.textContent=pending?(pending.pause?"正在暂停 ":"正在下载 ")+pending.tag:app.version;
+        }
+        showVersion();
+        updateDownload?.pause?.catch(showVersion);
+        updateDownload?.done.then(showVersion,showVersion);
       }).catch(()=>{});
     }
     $("modal").classList.add("settingsPage");
@@ -666,6 +694,8 @@ const phone=(()=>{
       }
     }
     if(connection&&old.v===2)offerRoute(old);
+    // Stopping an existing Android service is local, even during a slow scope read.
+    const notices=!connection&&window.BridgeNative&&!ios?noticeSettings(options,old,active):null;
     let data;
     try{data=grant||await (!catalog&&catalogRequest?.generation===cycle?catalogRequest.promise:readScope());}
     catch(e){if(active())scope.textContent=failure(e);}
@@ -673,22 +703,22 @@ const phone=(()=>{
     if(data){
       scope.textContent="授权范围 · "+(data.machine?"整台电脑":data.workspace?data.project:"仅当前任务");
 
-      if(!connection&&data.workspace&&data.write)options.append(setting("新任务默认设置","layers",()=>taskDialog(true)));
+      if(!connection&&data.workspace&&data.write)options.prepend(setting("新任务默认设置","layers",()=>taskDialog(true)));
+      notices?.(data);
     }
     showPath(data);
     scheduleRoute();
     if(connection&&old.v!==2)offerRoute(data?.direct_target);
-    if(!connection&&window.BridgeNative&&!ios)noticeSettings(options,old,data,active);
   }
   let noticeWrite;
-  function noticeSettings(options,old,data,active){
+  function noticeSettings(options,old,active){
     const state=el("p","正在检查后台提醒…"),panel=el("div");
     const help=el("p","已有 Codex 终端还需开启「接收审批与提问」。");
-    let enabled,revision=0,changing=false;
+    let enabled,revision=0,changing=false,canEnable=false;
     function show(value){
       if(typeof value!=="boolean")throw Error("暂时无法读取后台提醒状态。");
       enabled=value;
-      if(!enabled&&!(data?.write&&data.decide)){panel.remove();return;}
+      if(!enabled&&!canEnable){panel.remove();return;}
       toggle.hidden=help.hidden=false;
       toggle.replaceChildren(icon("bell"),el("span","后台审批提醒"),el("i",null,"noticeSwitch"));
       toggle.setAttribute("role","switch");
@@ -742,6 +772,10 @@ const phone=(()=>{
     panel.append(toggle,state,help);
     options.append(panel);
     read();
+    return data=>{
+      canEnable=data.write&&data.decide;
+      if(canEnable&&enabled===false){options.append(panel);show(false);}
+    };
   }
   return {init,settings,cameraProblem,controls:sync,tool,describe,syncApprovalSheet,syncToolSheet,updates,cancel,coverComposer,recording:()=>!!dictation,nextTag};
 })();
