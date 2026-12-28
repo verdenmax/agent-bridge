@@ -1143,6 +1143,43 @@ class Device:
         await page.get_by_text("分享 PDF",exact=True).click()
         await expect(page.locator("#modal")).to_be_hidden()
         assert self.steps[-1]==dict(action="shareMessage",format="pdf",text=long_text)
+        # The system has not taken the PDF yet. Closing its preview must
+        # retire just that request, even if its reply arrives during a retry.
+        await page.evaluate("""()=>{
+          const test=window.shareTest={post:BridgeNative.post,requests:[],cancelled:[]};
+          BridgeNative.post=raw=>{
+            const req=JSON.parse(raw);
+            if(req.action==="shareMessage"){test.requests.push(req.id);return;}
+            if(req.action==="cancelShare"){
+              test.cancelled.push(req.request);
+              bridgeResult(req.id,{ok:true,data:true});return;
+            }
+            return test.post(raw);
+          };
+        }""")
+        try:
+            await long_trigger.click()
+            await choose("分享")
+            await page.get_by_text("分享 PDF",exact=True).click()
+            await expect(page.locator(".shareChoices button")).to_have_text("正在准备…")
+            await page.locator("#close").click()
+            await expect(page.locator("#modal")).to_be_hidden()
+            # A second pointer click can land at the just-dismissed close
+            # button's coordinates. Explicitly activate the other message.
+            await trigger.press("Enter")
+            await choose("分享")
+            await page.get_by_text("分享文本",exact=True).click()
+            assert await page.evaluate("""()=>{
+              const {requests:[old,next],cancelled}=shareTest;
+              if(cancelled.length!==1||cancelled[0]!==old||pending.has(old)||!pending.has(next))return false;
+              bridgeResult(old,{ok:true,data:true});return true;
+            }""")
+            await expect(page.locator(".sharePreview")).to_have_text(text)
+            await page.evaluate("bridgeResult(shareTest.requests[1],{ok:true,data:true})")
+            await expect(page.locator("#modal")).to_be_hidden()
+            assert await page.evaluate("shareTest.cancelled.length===1")
+        finally:
+            await page.evaluate("BridgeNative.post=shareTest.post;delete window.shareTest")
         await page.locator("#longReply").evaluate("node=>node.remove()")
         await expect(page.locator("#text")).to_have_value("另一条草稿")
         await page.locator("#text").fill("")

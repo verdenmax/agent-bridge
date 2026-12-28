@@ -29,6 +29,12 @@ final class MessageActions {
             if(token.equals(speaking))stop();
             owner.result(id,true,true);return;
         }
+        if(op.equals("cancelShare")){
+            Object request=args.opt("request");
+            if(!(request instanceof Integer)||(Integer)request<=0){owner.result(id,false,"BAD_INPUT");return;}
+            cancelShare((Integer)request);
+            owner.result(id,true,true);return;
+        }
         String text=args.optString("text");
         if(text.isEmpty()){owner.result(id,false,"BAD_INPUT");return;}
         if(op.equals("shareMessage")){
@@ -78,6 +84,9 @@ final class MessageActions {
     private boolean finishShare(int id,File file,String text,boolean pdf){
         if(sharing!=id)return false;
         sharing=0;
+        if(!owner.hasWindowFocus()||owner.isFinishing()||owner.isDestroyed()){
+            owner.result(id,false,"CANCELLED");return false;
+        }
         try{
             Intent intent=new Intent(Intent.ACTION_SEND);
             if(file==null)intent.setType("text/plain").putExtra(Intent.EXTRA_TEXT,text);
@@ -124,8 +133,11 @@ final class MessageActions {
             reader=null;
         }
     }
-    void background(){
-        stop();
-        if(sharing!=0){owner.result(sharing,false,"CANCELLED");sharing=0;}
+    // Once finishShare hands off to the system, it no longer owns this slot.
+    private void cancelShare(int request){
+        if(request==0||sharing!=request)return;
+        sharing=0;
+        owner.result(request,false,"CANCELLED");
     }
+    void background(){stop();cancelShare(sharing);}
 }

@@ -52,15 +52,15 @@ const messageFiles=(()=>{
   const locator=/(?:#L|:)([1-9]\d{0,7})(?:(?:C|:)\d+)?(?:-L?\d+(?:[C:]\d+)?)?/i;
   const lineSuffix=new RegExp(locator.source+"$","i");
   const validHint=s=>typeof s==="string"&&s!==""&&!/[\x00-\x1f\x7f-\x9f]/.test(s)&&!s.includes("[已隐藏]");
-  function projectRef(raw,thread,cwd,kind="path"){
+  // Callers strip Markdown delimiters. Trimming the path itself can select a different file.
+  function projectRef(path,thread,cwd,kind="path"){
     const root=thread?.project;
-    if(!raw||!root||typeof raw!=="string")return;
+    if(!path||!root||typeof path!=="string")return;
     const windows=/^[A-Za-z]:[\\/]/.test(root.replace(/^\\\\\?\\/,""));
     const normalize=s=>s.replace(/^\\\\\?\\/,"").replaceAll("\\","/").replace(/\/+$/,"");
     const base=normalize(root);
     const fold=s=>windows?s.toLowerCase():s;
     const inside=s=>fold(s)===fold(base)||fold(s).startsWith(fold(base)+"/");
-    let path=kind==="path"?raw:raw.trim();
     const uri=kind!=="path"&&/^file:\/\/\//i.test(path);
     if(uri)path=path.slice(windows?8:7);
     const suffix=kind!=="path"&&path.match(lineSuffix);
@@ -633,7 +633,7 @@ const messageFiles=(()=>{
         return;
       }
       status.textContent=e.message==="DENIED"?
-        (f.path?"无法读取文件，可能已移动、删除或不在授权范围内。请返回目录刷新。":"无法读取附件，请检查会话权限。"):failure(e);
+        (f.path?"无法读取文件，可能已移动、删除或不在授权范围内。":"无法读取附件，请检查会话权限。"):failure(e);
       if(!overLimit(f.local?.size)&&!["DENIED","FILE_TOO_LARGE","FILE_EXPIRED"].includes(e.message))
         body.append(button("重试","border",()=>{if(live())open(f,intent);}));
     });
@@ -895,6 +895,7 @@ function fileBrowser({session,project,back,choose}={}){
     layout.observe(trail);layout.observe(scroll);
     foot.setAttribute("role","status");
     let seq=0,timer,loading=false,next,visit=state.visit;
+    const byName=new Map();
     delete state.visit;
     function item(entry){
       const path=(folder?folder+"/":"")+entry.name;
@@ -933,14 +934,28 @@ function fileBrowser({session,project,back,choose}={}){
           $("dialogTitle").focus({preventScroll:true});
           scroll.scrollTop=0;
         }
-        const rows=entries.map(item),advance=atTrigger();
+        // A size or time change can move a name past the cursor. Keep one
+        // row, with the latest metadata and actions in the new sort position.
+        // The next cursor still belongs to the unfiltered host page.
+        const advance=atTrigger(),rows=[];
+        let firstNew,refocus;
+        for(const entry of entries){
+          const prior=byName.get(entry.name),button=item(entry);
+          if(prior){
+            if(prior===document.activeElement)refocus=button;
+            prior.remove();
+          }else firstNew??=button;
+          byName.set(entry.name,button);
+          rows.push(button);
+        }
         list.append(...rows);
+        if(refocus)refocus.focus({preventScroll:true});
         next=entries.length===page.items.length?page.next:null;foot.replaceChildren();
         if(next&&visit&&!visit.focus&&list.childElementCount<visit.count)return load(next);
         if(next)foot.append(button("加载更多","quiet wide",()=>load(next),{keepFocus:true}));
         else if(page.partial&&!page.next)foot.append(el("p","旧版电脑端仅显示前 500 项，升级电脑端后可加载更多。"));
         else if(!list.childElementCount)foot.append(el("p",search.value?"没有匹配的项目":choose?"没有可进入的子文件夹":"此目录没有可显示的文件"));
-        if(advance)(rows[0]||list.lastElementChild)?.focus();
+        if(advance)(firstNew||foot.querySelector("button")||list.lastElementChild)?.focus();
         else restore(scroll,visit,visit?.focus);
         visit=null;
       }catch(e){
@@ -953,6 +968,7 @@ function fileBrowser({session,project,back,choose}={}){
     function filter(debounce){
       clearTimeout(timer);++seq;next=null;
       state.sort=sort.value;state.query=search.value;visit=null;
+      byName.clear();
       list.replaceChildren();foot.replaceChildren();scroll.scrollTop=0;
       timer=setTimeout(()=>{if(live())load();},debounce?220:0);
     }

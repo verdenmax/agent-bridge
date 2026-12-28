@@ -15,7 +15,7 @@ final class MessageActions: NSObject, AVSpeechSynthesizerDelegate {
     private var current:AVSpeechUtterance?
     private var key:String?
     private var finished:((String,Bool)->Void)?
-    private var exportID:UUID?
+    private var exportID:(request:Int,generation:UUID)?
     private let worker=DispatchQueue(label:"app.agentbridge.message-export",qos:.userInitiated)
 
     func read(_ text:String, token:String, end:@escaping(String,Bool)->Void) {
@@ -108,10 +108,13 @@ final class MessageActions: NSObject, AVSpeechSynthesizerDelegate {
         try data.write(to:file,options:[.atomic,.completeFileProtection])
         return file
     }
-    func share(_ text:String,format:String,on presenter:UIViewController,reply:@escaping([String:Any])->Void) {
+    func cancelShare(_ request:Int) {
+        if exportID?.request==request {exportID=nil}
+    }
+    func share(_ text:String,format:String,request:Int,on presenter:UIViewController,reply:@escaping([String:Any])->Void) {
         guard exportID==nil else {reply(["ok":false,"error":"BUSY"]);return}
         let id=UUID()
-        exportID=id
+        exportID=(request,id)
         worker.async { [weak self,weak presenter] in
             let result=Result<Any,Error> {
                 switch format {
@@ -124,10 +127,13 @@ final class MessageActions: NSObject, AVSpeechSynthesizerDelegate {
             DispatchQueue.main.async {
                 let file=(try? result.get()) as? URL
                 let cleanup={if let url=file {try? FileManager.default.removeItem(at:url)}}
-                guard let owner=self,owner.exportID==id else {
+                guard let owner=self,owner.exportID?.generation==id else {
                     cleanup();reply(["ok":false,"error":"CANCELLED"]);return
                 }
                 owner.exportID=nil
+                guard UIApplication.shared.applicationState == .active else {
+                    cleanup();reply(["ok":false,"error":"CANCELLED"]);return
+                }
                 guard let host=presenter,host.viewIfLoaded?.window != nil,host.presentedViewController==nil else {
                     cleanup();reply(["ok":false,"error":"SHARE_FAILED"]);return
                 }

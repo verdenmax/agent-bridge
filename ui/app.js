@@ -159,14 +159,20 @@ function native(req,signal){
     // capture still has its own limits, and the PC checks ticket expiry.
     const interactive=req.action==="scan"||req.action==="dictate"||
       ["savePart","shareFilePart"].includes(req.action)&&req.finish===true||req.action==="notifications"&&req.enabled===true;
-    const error=req.action==="shareFilePart"?"SHARE_FAILED":req.action==="savePart"?"SAVE_FAILED":req.action==="copyImagePart"?"COPY_FAILED":"OFFLINE";
-    const cancel=()=>window.bridgeResult(id,{ok:false,error:"CANCELLED"});
-    // Stop waiting for this reply only. The caller owns cancellation of any
-    // unfinished native operation and knows its independent transfer token.
+    const share=req.action==="shareMessage";
+    const error=share||req.action==="shareFilePart"?"SHARE_FAILED":req.action==="savePart"?"SAVE_FAILED":req.action==="copyImagePart"?"COPY_FAILED":"OFFLINE";
+    const retire=reason=>{
+      if(!pending.has(id))return;
+      window.bridgeResult(id,{ok:false,error:reason});
+      // Only single-message preparation uses this reply ID. File transfers
+      // and dictation have independent tokens owned by their callers.
+      if(share)native({action:"cancelShare",request:id}).catch(()=>{});
+    };
+    const cancel=()=>retire("CANCELLED");
     signal?.addEventListener("abort",cancel,{once:true});
     let timer;
     if(interactive)window.addEventListener("pagehide",cancel,{once:true});
-    else timer=setTimeout(()=>window.bridgeResult(id,{ok:false,error}),
+    else timer=setTimeout(()=>retire(share?"SHARE_TIMEOUT":error),
       req.action==="downloadUpdate"?1860000:req.action==="savePart"?120000:39000);
     pending.set(id,result=>{
       signal?.removeEventListener("abort",cancel);
@@ -399,6 +405,7 @@ function settingsModal(...args){
   $("modal").classList.add("settingsPage");
 }
 function modal(title,...children) {
+  messageActions.cancelShare();
   sheetPage++;
   if(drawer){
     // The footer works while a previous return is still loading its pages.
@@ -431,6 +438,7 @@ function composerModal(...args){
   sessionModal(...args);draftDialog=true;
 }
 function dismiss(){
+  messageActions.cancelShare();
   editorAllowed=null;draftDialog=false;
   drawer=null;drawerVisit=null;
   pickers.close();
@@ -2713,6 +2721,10 @@ function efforts(select,options,model,preferred=""){
 function knownProjects(data,preferred){
   return [...new Set([preferred,...(data?.projects||[]),...roster.map(r=>r.project),data?.project].filter(Boolean))];
 }
+// Native option labels collapse spaces. Keep the path value literal.
+function projectOptionLabel(label){
+  return label.replace(/^ +| {2,}| $/g,spaces=>"\u00a0".repeat(spaces.length));
+}
 function projectField(data,preferred,manual=false){
   if(!data.machine)return {nodes:[el("p",data.project,"fixedProject")],value:()=>data.project};
   const paths=knownProjects(data,!manual&&preferred||data.project),labels=projectLabels(paths);
@@ -2721,11 +2733,7 @@ function projectField(data,preferred,manual=false){
   // names and leave the exact destination visible outside the select.
   const path=el("p",null,"fixedProject");path.id="selectedProject";
   control.setAttribute("aria-describedby",path.id);
-  for(const value of paths){
-    // Native option labels collapse spaces. The value and full path stay literal.
-    const label=labels.get(value).replace(/^ +| {2,}| $/g,spaces=>"\u00a0".repeat(spaces.length));
-    control.add(new Option(label,value));
-  }
+  for(const value of paths)control.add(new Option(projectOptionLabel(labels.get(value)),value));
   const other=el("input");other.placeholder="输入电脑上的绝对路径";other.id="projectPath";other.setAttribute("aria-label","电脑上的项目绝对路径");other.hidden=true;
   control.add(new Option("其他目录…",""));
   // Keep a rejected manual path editable instead of promoting it to a project.
@@ -3144,7 +3152,7 @@ function historyPanel(search,filtersState,initial=filtersState){
   for(const [value,name] of [["recent","最近更新"],["oldest","最早更新"],["title","标题"],["project","项目"]])sort.add(new Option(name,value));
   if(initial){
     q.value=initial.query;
-    if(initial.project)project.add(new Option(initial.project,initial.project,true,true));
+    if(initial.project)project.add(new Option(projectOptionLabel(initial.project),initial.project,true,true));
     sort.value=initial.sort;
   }
   filters.append(project,sort);root.append(caption,filters,list);
@@ -3211,7 +3219,7 @@ function historyPanel(search,filtersState,initial=filtersState){
       projectList=json(paths);labels=projectLabels(paths);
       const value=project.value;
       project.replaceChildren(new Option("所有项目",""),...paths.map(path=>{
-        const option=new Option(folder(path),path);
+        const option=new Option(projectOptionLabel(folder(path)),path);
         option.title=path;
         return option;
       }));
@@ -3829,7 +3837,7 @@ function commandMenu(chosen,arg="",draft=""){
   const {modelText,reviewText,permission}=sessionSettings();
   const info=[row.project,when?"更新于 "+when:"",names[row.engine],connectionSource(row.state==="history"?connected(row)||row:row),
     has("receiving")?"正在接收审批 · 由发起端管理":"",modelText||"模型未确认",reviewText,permission,snapshot?.stop_reason].filter(Boolean);
-  sessionModal("会话详情",el("p",info.join(" · ")),...(snapshot?.usage?[el("details",null,"usage")]:[]),
+  sessionModal("会话详情",el("p",info.join(" · "),"sessionInfo"),...(snapshot?.usage?[el("details",null,"usage")]:[]),
     ...(row.engine==="claude"&&terminal(row)?[el("p","审批和提问请在 Claude Code 原终端处理。")]:[]),
     el("p",commandHelp(row,commands)));
   const usage=$("dialogBody").querySelector(".usage");

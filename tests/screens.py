@@ -630,7 +630,8 @@ async def screens(b, link):
         pc, app = await view(1250,820), await view(390,844,touch=True)
         folder=b.project/".codex"/"sessions"/"2026"/"01"/"01"
         folder.mkdir(parents=True)
-        other_project="/example/two  spaces/second/"+b.project.name
+        other_label="second  app/"+b.project.name
+        other_project="/example/"+other_label
         for index,cwd in enumerate([str(b.project),other_project]):
             (folder/f"rollout-{index}.jsonl").write_text("\n".join(map(json.dumps,[
                 {"type":"session_meta","payload":{"cwd":cwd,"id":f"00000000-0000-4000-8000-00000000000{index}"}},
@@ -711,7 +712,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # No live terminal, no implicit grant, no create on preview or typing.
         links=pc.locator("#recent .log")
         await expect(links).to_have_count(2)
-        await expect(links.filter(has_text="Start 1").locator("small")).to_contain_text("second/"+b.project.name)
+        # Names can differ only in repeated spaces. Check the rendered row
+        # and native option label without Playwright's whitespace normalization.
+        assert other_label in await links.filter(has_text="Start 1").locator("small").inner_text()
+        assert await pc.locator("#sideProject").evaluate(
+            "(s,path)=>[...s.options].find(o=>o.value===path).label",other_project)==other_label.replace(" ","\u00a0")
         await capture(pc,"empty-session")
         bar=pc.locator("#splitter")
         x=int(await bar.get_attribute("aria-valuenow"))
@@ -2518,11 +2523,19 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.get_by_text("分页",exact=True).click()
         rows=app.locator(".filePane .fileEntry")
         await expect(rows).to_have_count(500)
+        # A changed sort key can bring the same name back on page two.
+        moving=pages/"文件 499.md"
+        with moving.open("wb") as out:out.truncate(32*1024*1024+1)
+        await app.get_by_label("文件排序").select_option("size")
+        await expect(rows.first).to_contain_text("超过 32 MiB")
+        moving.write_bytes(b"")
         await app.locator(".fileScroll").evaluate("""s=>{
             s.querySelector(".fileStatus button").focus({preventScroll:true});
             s.scrollTop=s.scrollHeight;
         }""")
         await expect(rows).to_have_count(501)
+        await expect(rows.nth(499)).to_contain_text("文件 499.md")
+        await expect(rows.nth(499)).to_contain_text("0 B")
         await expect(rows.last).to_contain_text("文件 500.md")
         await expect(rows.last).to_be_focused()
         await app.keyboard.press("Shift+Tab")
@@ -2830,6 +2843,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 {engine:"codex",project:"C:/work"});
               return [...row.querySelectorAll(".fileLink,.fileOpen")].map(b=>b.title);
             }""")==["src/main.rs · 第 9 行","img/p.png","src/util.rs · 第 3 行","报告.markdown","数据.tsv","图.webp"]
+            assert await page.evaluate("""()=>{
+              const text='[原件]( 报告.txt ) [前空格]( < 报告.txt> ) [后空格](<报告.txt > "标题") ![](< 图.png >) ` 样本/设计.txt`';
+              const row=messageRow({role:"assistant",text},{engine:"codex",project:"/work"});
+              return [...row.querySelectorAll(".fileLink,.fileOpen")].map(b=>b.title);
+            }""")==["报告.txt"," 报告.txt","报告.txt "," 图.png "," 样本/设计.txt"]
         print("PASS UI26")
 
         long_name="w"*70+"  文件.md"
@@ -3460,7 +3478,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#prompt").fill("保留项目和内容")
         await app.get_by_role("button",name="重新读取任务选项").click()
         await expect(app.locator("#taskProject")).to_have_value(other_project)
-        await expect(app.locator("#taskProject option:checked")).to_have_text("second/"+b.project.name)
+        await expect(app.locator("#taskProject option:checked")).to_have_text(other_label)
         await expect(app.locator("#selectedProject")).to_have_text(other_project)
         await expect(app.locator("#prompt")).to_have_value("保留项目和内容")
         await app.locator("#taskProject").select_option("")
@@ -3483,8 +3501,24 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.evaluate("bridgeBack()")
         await app.get_by_role("button",name="放弃修改并退出").click()
         await expect(app.locator("#projectFilter")).to_have_value(other_project)
-        await app.locator(".results .log").click()
+        # With the keyboard open, sticky controls must leave the focused
+        # search result visible to both keyboard and touch users.
+        await app.set_viewport_size({"width":640,"height":160})
+        search=app.get_by_role("searchbox")
+        await search.fill("Start 1")
+        match=app.locator("#dialogBody .results .log")
+        await expect(match).to_have_count(1)
+        await search.press("ArrowDown")
+        await expect(match).to_be_focused()
+        await touch_targets(app,".drawerTools input,.drawerTools button,#close,#drawerQuota,#disconnect")
+        await match.tap()
+        await app.set_viewport_size(portrait)
         await expect(app.locator("#messages")).to_contain_text("Start 1")
+        assert other_project in await app.locator("#sessionMeta").inner_text()
+        await app.locator("#commands").click()
+        await app.get_by_text("会话详情",exact=True).click()
+        assert other_project in await app.locator("#dialogBody").inner_text()
+        await app.locator("#close").click()
         assert not await app.get_by_text("新建分支",exact=True).count()
         await expect(app.locator("#draftError")).to_be_visible()
         await expect(app.locator("#text")).to_be_disabled()
