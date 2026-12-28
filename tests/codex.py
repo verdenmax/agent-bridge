@@ -250,12 +250,14 @@ async def interrupt_managed(env,model,project,tui):
         assert result["state"]=="submitted" and result["detail"]==turn
         snap = await b.until(task,lambda s:not s["active_turn"])
         assert snap["stop_reason"]=="interrupted" and not snap.get("pending"),snap
+        assert "reply_at" not in snap
         model.release[3].set()
         assert await remote(*op)==result
         assert (await remote("interrupt",task,turn,"--id","stale-managed"))["detail"]=="STALE_TURN"
         sent = await remote("send",task,"FROMQUEUE","--id","after-stop")
         assert sent["state"]=="submitted",sent
-        await b.until(task,lambda s:not s["active_turn"] and "MOCKREPLY4" in str(s))
+        finished=await b.until(task,lambda s:not s["active_turn"] and "MOCKREPLY4" in str(s))
+        assert (await remote("list"))[0]["reply_at"]==finished["reply_at"]
         assert len(model.inputs)==4 and model.inputs[-1]==["FROMPHONE","FROMQUEUE"]
         assert tui.returncode is None
 

@@ -115,6 +115,8 @@ pub struct Info {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub updated: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply_at: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     pub session: String,
     pub managed: bool,
@@ -148,6 +150,7 @@ impl Info {
             project: None,
             title: None,
             updated: None,
+            reply_at: None,
             session: binding(engine, instance, id),
             managed: false,
             thread_ref: Some(binding("ref", engine, id)),
@@ -164,6 +167,9 @@ impl Info {
 const MEMORY_BASE: u64 = 1 << 52;
 #[derive(Default)]
 pub(crate) struct Timeline {
+    // Independent of updates to the title, streaming text and tool rows.
+    reply_at: Option<u64>,
+    replying: bool,
     tail: Vec<Value>,
     older: std::collections::VecDeque<(Value, usize)>,
     // Only live, turn-scoped tools have an index. Imported history is immutable.
@@ -173,6 +179,11 @@ pub(crate) struct Timeline {
     origin: Option<(library::Origin, u64)>,
 }
 impl Timeline {
+    fn finish_reply(&mut self, completed: bool) {
+        if std::mem::take(&mut self.replying) && completed {
+            self.reply_at = Some(now_millis());
+        }
+    }
     fn trim(&mut self) {
         while self.bytes > 4 * 1024 * 1024 || self.older.len() > 1024 {
             let position = self.first - self.older.len() as u64;
@@ -196,6 +207,9 @@ impl Timeline {
         row.get("name").filter(|s| s.is_string())
     }
     pub(crate) fn append(&mut self, event: Value) {
+        if event["role"] == "assistant" && event["text"].as_str().is_some_and(|s| !s.is_empty()) {
+            self.replying = true;
+        }
         let n = self.tail.len();
         if event["kind"] == "tool"
             && let Some(id) = event["id"].as_str()
@@ -280,6 +294,11 @@ impl Timeline {
             None
         };
         let mut view = snapshot(rows, active, partial || begin > 0 || cursor.is_some());
+        if before.is_none()
+            && let Some(at) = self.reply_at
+        {
+            view["reply_at"] = json!(at);
+        }
         view["before"] = json!(cursor);
         Ok(view)
     }

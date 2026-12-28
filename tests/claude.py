@@ -475,6 +475,7 @@ async def interrupt_managed(b):
         result=await b.until(key,lambda s:not s["active_turn"])
         expected.append("PCEND")
         assert result["stop_reason"]=="completed" and len(requests)==n+1 and requests[-1]==expected
+        assert next(r for r in await b.call("list") if r["session"]==key)["reply_at"]==result["reply_at"]
     return key
 
 

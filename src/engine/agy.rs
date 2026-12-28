@@ -384,6 +384,7 @@ impl Managed {
             managed: true,
             project: None,
             title: None,
+            reply_at: v.events.reply_at,
             updated: v
                 .events
                 .tail
@@ -523,6 +524,8 @@ async fn drive(
                     requests.clear(None).await;prompt=None;
                     let mut state=view.lock().await;
                     state.active=None;
+                    let completed=!state.cancelling && v["result"]["stopReason"]=="end_turn";
+                    state.events.finish_reply(completed);
                     state.cancelling=false;
                     state.stop=Some(v["result"]["stopReason"].as_str().unwrap_or("error").into());
                 }

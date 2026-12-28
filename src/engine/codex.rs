@@ -661,6 +661,13 @@ fn waiting_on(t: &Value) -> Option<&'static str> {
         _ => None,
     }
 }
+// Correlate the live reader with a delayed log index without publishing
+// a native turn handle on a read-only history row.
+pub(super) fn reply_ref(turn: &Value) -> Option<String> {
+    turn.as_str()
+        .filter(|id| identifier(id))
+        .map(|id| binding("reply", "codex", id))
+}
 #[derive(Default)]
 struct Recent {
     rows: Vec<Value>,
@@ -766,6 +773,11 @@ impl Recent {
         view["name"] = t["name"].clone();
         view["model_provider"] = t["modelProvider"].clone();
         if let Some(last) = self.last {
+            if last["status"] == "completed"
+                && let Some(key) = reply_ref(&last["id"])
+            {
+                view["reply_ref"] = json!(key);
+            }
             view["last_turn"] = last;
         }
         Ok(view)

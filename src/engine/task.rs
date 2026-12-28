@@ -351,6 +351,7 @@ impl Task {
             managed: true,
             project: None,
             title: s.name.clone(),
+            reply_at: s.events.reply_at,
             updated: s
                 .events
                 .tail
@@ -801,6 +802,7 @@ impl Task {
                     if let Some(message) = problem {
                         s.events.append(received(text_event("system", message)));
                     }
+                    s.events.finish_reply(outcome == "completed");
                 });
                 Ok(json!({"state":"submitted","detail":marker}))
             }

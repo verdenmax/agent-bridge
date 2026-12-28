@@ -729,12 +729,14 @@ pub fn stamped(mut event: Value, at: &Value, source: &str) -> Value {
     }
     event
 }
-pub fn received(event: Value) -> Value {
-    let at = std::time::SystemTime::now()
+pub fn now_millis() -> u64 {
+    std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
-        .as_millis() as u64;
-    stamped(event, &json!(at), "received")
+        .as_millis() as u64
+}
+pub fn received(event: Value) -> Value {
+    stamped(event, &json!(now_millis()), "received")
 }
 pub fn text_event(role: &str, s: &str) -> Value {
     let mut v =

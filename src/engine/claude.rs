@@ -435,6 +435,9 @@ fn read_history(
         page["partial"] == true,
     );
     out["before"] = page["before"].take();
+    if let Some(at) = page.get("reply_at") {
+        out["reply_at"] = at.clone();
+    }
     out["engine_settings"] = page["engine_settings"].take();
     out["last_model"] = out["engine_settings"]["model"].clone();
     Ok(out)

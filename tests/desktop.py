@@ -381,8 +381,12 @@ async def workspace(b,root,session,other,peer,remote):
         out.write(log("event_msg",type="task_complete",turn_id="first"))
     assert not (await b.call(*older))["desktop_running"]
     for terminal in ("task_complete","turn_aborted"):
-        desktop.write_text(data+started+log("event_msg",type=terminal,turn_id="first"))
-        assert not (await activity())["desktop_running"]
+        desktop.write_text(data+started+json.dumps(dict(timestamp="2026-01-01T00:00:00.123Z",
+            type="event_msg",payload=dict(type=terminal,turn_id="first")))+"\n")
+        ended=await activity()
+        assert not ended["desktop_running"]
+        assert ended.get("reply_at") == (1767225600123 if terminal=="task_complete" else None)
+        assert (await b.call("transcript",ended["session"])).get("reply_at")==ended.get("reply_at")
     # Late native refusal is a rejected write. Neither a fake user turn nor the
     # raw native error belongs in the timeline.
     binding=(await b.call("create","--resume",row["session"],"--id","late-writer"))["session"]
@@ -532,6 +536,8 @@ async def main(root):
         op=("send",other,"check","--id","3","--model","b","--attachment",photo["token"])
         await asyncio.gather(*[b.call(*op) for _ in range(8)])
         s=await b.until(other,lambda s:s["stop_reason"]=="end_turn")
+        reply=s["reply_at"]
+        assert next(r for r in await b.call("list") if r["session"]==other)["reply_at"]==reply
         file=next(e["attachments"][0] for e in s["events"] if e.get("attachments"))
         assert file["name"]=="sample.png" and (await b.call("attachment",other,file["id"]))["data"]=="iVBORw0KGgo="
         assert "used b" in str(s) and "FOREIGN" not in str(s) and "PRIVATE" not in str(s)
@@ -540,9 +546,10 @@ async def main(root):
         await b.call("send",other,"failed-turn","--id","fail-turn")
         await b.until(other,lambda s:s["stop_reason"]=="error" and not s["offline"])
         row=next(r for r in await b.call("list") if r["session"]==other)
-        assert row["state"]=="idle" and "send" in row["actions"]
+        assert row["state"]=="idle" and "send" in row["actions"] and row["reply_at"]==reply
         await b.call("send",other,"recover","--id","next-turn")
         recovered=await b.until(other,lambda s:s["stop_reason"]=="end_turn")
+        assert recovered["reply_at"]>reply
         # The ACP peer restarts its call numbering each turn.
         calls=[e for e in recovered["events"] if e["kind"]=="tool"]
         assert [e["status"] for e in calls]==["done","failed"],calls

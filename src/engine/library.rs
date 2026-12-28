@@ -38,11 +38,14 @@ fn recent(stamp: u64) -> bool {
         .checked_sub(stamp)
         .is_some_and(|age| age < 120_000)
 }
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 enum ObservedTurn {
     Unknown,
     Running,
-    Completed,
+    Completed {
+        at: Option<u64>,
+        reference: Option<String>,
+    },
     Stopped,
 }
 impl Entry {
@@ -61,13 +64,15 @@ impl Entry {
         });
         if self.subagent {
             row["agent_status"] = json!(self.agent_status());
+        } else {
+            self.reply(&mut row);
         }
         row
     }
     fn agent_status(&self) -> &'static str {
         match self.turn {
             ObservedTurn::Running if recent(self.stamp) => "running",
-            ObservedTurn::Completed => "completed",
+            ObservedTurn::Completed { .. } => "completed",
             ObservedTurn::Stopped => "stopped",
             _ => "unknown",
         }
@@ -75,6 +80,18 @@ impl Entry {
 
     fn pin(&self) -> PinIdentity {
         PinIdentity::new(&self.project, &binding("ref", self.engine, &self.native))
+    }
+    fn reply(&self, view: &mut Value) {
+        if let ObservedTurn::Completed {
+            at: Some(at),
+            reference,
+        } = &self.turn
+        {
+            view["reply_at"] = json!(at);
+            if let Some(key) = reference {
+                view["reply_ref"] = json!(key);
+            }
+        }
     }
     fn desktop_running(&self) -> bool {
         !self.subagent && self.turn == ObservedTurn::Running && recent(self.stamp)
@@ -84,6 +101,45 @@ fn event_time(v: &Value) -> Option<i64> {
     chrono::DateTime::parse_from_rfc3339(v.as_str()?)
         .ok()
         .map(|d| d.timestamp_millis())
+}
+// Metadata writes (including renames) can follow a completed turn. Only the
+// native event carries its time. Never advance a receipt from a file mtime.
+fn completed(event: &Value) -> ObservedTurn {
+    let payload = &event["payload"];
+    let silent = payload
+        .get("last_agent_message")
+        .is_some_and(|text| text.as_str().is_none_or(str::is_empty));
+    ObservedTurn::Completed {
+        at: event_time(&event["timestamp"])
+            .filter(|_| !silent)
+            .and_then(|t| t.try_into().ok()),
+        reference: codex::reply_ref(&payload["turn_id"]),
+    }
+}
+fn claude_turn(mut file: File, size: u64, native: &str) -> Result<ObservedTurn> {
+    let start = size.saturating_sub(64 * 1024);
+    file.seek(SeekFrom::Start(start))?;
+    let mut reader = BufReader::new(file.take(size - start));
+    if start > 0 {
+        reader.skip_until(b'\n')?;
+    }
+    let mut tail = Vec::new();
+    reader.read_to_end(&mut tail)?;
+    for line in tail.split_inclusive(|b| *b == b'\n').rev() {
+        if !line.ends_with(b"\n") {
+            continue;
+        }
+        let Ok(v) = serde_json::from_slice::<Value>(line) else {
+            continue;
+        };
+        if v["sessionId"] != native || v["isSidechain"] == true {
+            continue;
+        }
+        if v["type"] == "assistant" && v["message"]["stop_reason"] == "end_turn" {
+            return Ok(completed(&v));
+        }
+    }
+    Ok(ObservedTurn::Unknown)
 }
 fn observed_turn(
     mut file: File,
@@ -175,7 +231,7 @@ fn lifecycle(tail: &[u8], at_head: bool, fork_time: Option<i64>) -> Option<Obser
             {
                 ObservedTurn::Running
             }
-            Some("task_complete" | "turn_complete") => ObservedTurn::Completed,
+            Some("task_complete" | "turn_complete") => completed(&event),
             Some("turn_aborted" | "shutdown_complete" | "thread_rolled_back") => {
                 ObservedTurn::Stopped
             }
@@ -209,6 +265,7 @@ fn indexed(
     engine: &'static str,
     m: &Stamp,
     previous: Option<&Entry>,
+    check_reply: bool,
 ) -> Result<Option<Entry>> {
     let stamp = m
         .modified
@@ -361,14 +418,15 @@ fn indexed(
         .take(5)
         .find(|dir| dir.ends_with("sessions") || dir.ends_with("archived_sessions"));
     let fresh = recent(stamp);
-    let turn = if observe
-        && (fresh || subagent)
+    let turn = if let Some(old) = previous.filter(|old| old.version == *m && actual == *m) {
+        old.turn.clone()
+    } else if engine == "claude" && (fresh || check_reply) {
+        claude_turn(file, m.len, &native)?
+    } else if observe
+        && (fresh || subagent || check_reply)
         && active_root.is_some_and(|dir| dir.ends_with("sessions"))
     {
-        match previous {
-            Some(old) if old.version == *m && actual == *m => old.turn,
-            _ => observed_turn(file, m.len, fork_time, inherited, fresh)?,
-        }
+        observed_turn(file, m.len, fork_time, inherited, fresh)?
     } else {
         ObservedTurn::Unknown
     };
@@ -465,7 +523,7 @@ impl Index {
         let entry = if old.stamps.get(&path) == Some(&stamp) {
             old.entries.get(&path).cloned()
         } else {
-            indexed(path.clone(), engine, &stamp, None)?
+            indexed(path.clone(), engine, &stamp, None, !old.stamps.is_empty())?
         };
         self.stamps.insert(path.clone(), stamp);
         if let Some(e) = entry {
@@ -865,6 +923,7 @@ impl Library {
                         page["resume_error"] = json!(err.to_string());
                     }
                     if before.is_none() {
+                        fresh.reply(&mut page);
                         page["observation"] = json!(cursor);
                         page["updated"] = json!(updated);
                     }
@@ -899,6 +958,7 @@ fn verify_page(entry: &Entry, before: Option<u64>) -> Result<Entry> {
         entry.engine,
         &path_stamp(&entry.path).context("CORRUPT_HISTORY")?,
         before.map(|_| entry),
+        before.is_none(),
     )
     .and_then(|e| e.context("INTERNAL_THREAD"))
     .map_err(|_| anyhow::anyhow!("CORRUPT_HISTORY"))?;
@@ -982,7 +1042,7 @@ fn read_page(e: &Entry, before: Option<u64>, entries: &Entries) -> Result<Value>
 }
 fn claude_entry(path: PathBuf, sid: &str) -> Result<Entry> {
     let meta = path_stamp(&path)?;
-    let entry = indexed(path, "claude", &meta, None)?.context("NO_HISTORY")?;
+    let entry = indexed(path, "claude", &meta, None, false)?.context("NO_HISTORY")?;
     ensure!(entry.native == sid, "STALE_BINDING");
     Ok(entry)
 }
@@ -1021,7 +1081,11 @@ pub(super) fn claude_page(
         recorded.is_absolute() && project.is_none_or(|p| p == recorded),
         "STALE_BINDING"
     );
-    read_page(&entry, before, &Entries::new())
+    let mut page = read_page(&entry, before, &Entries::new())?;
+    if before.is_none() {
+        entry.reply(&mut page);
+    }
+    Ok(page)
 }
 // Native call IDs can recur. Walk backwards within a turn, using Claude's
 // source message when present, otherwise pairing a result at most once.
