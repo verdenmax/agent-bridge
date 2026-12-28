@@ -564,9 +564,11 @@ function header(){
   const meta=$("sessionMeta");
   if(!current){meta.textContent=$("sessionTitle").textContent=meta.title=$("commands").title="";return;}
   const title=snapshot?.name||taskTitle(current);
-  $("sessionTitle").textContent=title;$("commands").title=title;
-  meta.textContent=[names[current.engine],current.project].filter(Boolean).join("  ·  ");
-  meta.title=[meta.textContent,clockLabel(taskTime(current),true)].filter(Boolean).join(" · ");
+  syncPlainText($("sessionTitle"),title);
+  if($("commands").title!==title)$("commands").title=title;
+  syncPlainText(meta,[names[current.engine],current.project].filter(Boolean).join("  ·  "));
+  const details=[meta.textContent,clockLabel(taskTime(current),true)].filter(Boolean).join(" · ");
+  if(meta.title!==details)meta.title=details;
 }
 
 // A deliberately small block renderer. Tool and model content never become HTML.

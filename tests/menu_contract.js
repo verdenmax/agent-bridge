@@ -132,7 +132,12 @@
       controls();
       if(field.disabled||$("send").disabled||$("send").hidden||$("draftError").hidden)
         throw Error("recoverable turn blocked");
+      const warning=new MutationObserver(()=>{});
+      warning.observe($("draftError"),{subtree:true,childList:true,attributes:true,characterData:true});
       mode.dataset.intent="permission";mode.value="full_access";controls();
+      const changed=warning.takeRecords().length;
+      warning.disconnect();
+      if(changed)throw Error("unchanged turn failure was announced again");
       if(!$("policy").title.includes("下轮")||sessionSettings().reviewer==="full_access")
         throw Error("premature full access");
       mode.value="";liveOptions({sandbox:"dangerFullAccess",approval_policy:"never",reviewer:"user"});

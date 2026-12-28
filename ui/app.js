@@ -392,8 +392,10 @@ $("agentDialog").oncancel=e=>{e.preventDefault();backChild();};
 $("close").onclick=dismiss;
 $("modal").oncancel=e=>{e.preventDefault();if(e.cancelable)back();else dismiss();};
 function status(label,cls=""){
-  $("live").hidden=!label;$("live").textContent=label;$("live").className="status "+cls;
-  $("live").classList.toggle("working",label==="处理中");
+  const live=$("live"),style="status "+cls+(label==="处理中"?" working":"");
+  live.toggleAttribute("hidden",!label);
+  syncPlainText(live,label);
+  if(live.className!==style)live.className=style;
 }
 let sidebar,drawer,openingSearch;
 // Read positions are local presentation state. Never use a read to subscribe,
@@ -787,10 +789,9 @@ function controls(){
   $("pair").disabled=!online||!about||about.network==="off";
   $("pair").title=!online?"电脑服务暂不可用":about?.network==="off"?"电脑服务未开启网络连接":
     !current||history||current.state==="offline"?"配对手机，可选择整台电脑或单个项目":"配对当前会话";
-  $("draftError").hidden=true;
-  if(!current)$("writerNotice").hidden=true;
   $("showSessions").hidden=!!current||!!sidebar||!catalog?.workspace;
   if(!current){
+    $("draftError").hidden=$("writerNotice").hidden=true;
     const ended=mobile&&catalog&&!catalog.workspace;
     const readOnly=catalog&&!catalog.write;
     $("emptyTitle").textContent=ended?"会话已结束":readOnly?"查看对话":"继续对话，或开始新任务";
@@ -815,16 +816,16 @@ function controls(){
   for(const group of $("decisions").querySelectorAll("fieldset,.terminalWait button"))
     group.toggleAttribute("disabled",!ready);
   const lock=busy.has(current.session);
-  $("writerNotice").hidden=!occupied;
+  $("writerNotice").toggleAttribute("hidden",!occupied);
   if(occupied){
     const running=desktopBusy(current)||history&&snapshot.desktop_running;
-    $("writerTitle").textContent=running?"其他应用正在执行此对话":"其他应用仍占用此对话";
+    syncPlainText($("writerTitle"),running?"其他应用正在执行此对话":"其他应用仍占用此对话");
     const state=running?"":rechecked===version?"仍被占用，未检测到执行。":"未检测到执行，写入权尚未释放。";
-    $("writerMessage").textContent=state+"请在 Codex App 或其他客户端关闭此对话后重试。";
+    syncPlainText($("writerMessage"),state+"请在 Codex App 或其他客户端关闭此对话后重试。");
     $("retryWriter").disabled=lock||checkingWriter===version;
     $("forkWriter").hidden=!canBranch(current);
     $("forkWriter").disabled=!ready||branchBlocked(current);
-    $("forkWriter").textContent=branching===version?"正在创建…":pendingBranch(current)?"核对分支":"分支对话";
+    syncPlainText($("forkWriter"),branching===version?"正在创建…":pendingBranch(current)?"核对分支":"分支对话");
   }else if(!writerBusy(current,snapshot))rechecked=null;
   $("reviewer").hidden=!has("reviewer")||active;
   $("reviewer").disabled=!ready||lock||!!blockedIssue;
@@ -845,21 +846,21 @@ function controls(){
   // Keep typing uninterrupted while either source still reports a turn.
   const draftOnly=(active||executing(current))&&!sendable&&catalog?.write&&(current.managed||canBranch(current));
   const blocked=errors[current.readonly_reason]||(active||executing(current)?"当前轮次正在运行":"此会话为只读");
-  status(!ready?(online?"同步中":"离线"):active?"处理中":"",!ready?"off":active?"busy":"");
   // Never briefly disable a focused draft while reconciling a read-only turn.
   $("text").disabled=!ready||(history||issue?!!blockedIssue||lock:!sendable&&!draftOnly);
+  let message="";
   if(history||issue){
-    status(!online?"离线":watchError?"同步中":!snapshot?"检查中":"",!ready||issue?"off":"");
     $("text").placeholder=!snapshot?"正在检查原会话…":blockedIssue?"":lock?"正在连接原会话…":"继续对话…";
-    const message=blockedIssue||attempts.get(current.session)?.problem;
-    $("draftError").hidden=!snapshot||!message;$("draftError").textContent=message||"";
+    message=blockedIssue||attempts.get(current.session)?.problem||"";
   }else{
     $("text").placeholder=!ready?"等待连接…":draftOnly?"写下草稿，本轮结束后可发送…":!sendable?blocked:active&&has("steer")?"追加到当前轮次…":has("send_peer")?"发送协作消息…":"发送消息…";
   }
   if(ready&&!active&&sendable&&(snapshot.last_turn?.status==="failed"||snapshot.stop_reason==="error")){
-    $("draftError").textContent="上一轮未完成，可以继续发送。";
-    $("draftError").hidden=false;
+    message="上一轮未完成，可以继续发送。";
   }
+  // Replacing an unchanged alert on each keystroke also clears a text selection.
+  syncPlainText($("draftError"),message);
+  $("draftError").toggleAttribute("hidden",!snapshot||!message);
   $("send").disabled=!ready||lock||!!fileCheck||!sendable||(!selected.length&&!$("text").value.trim());
   $("redirect").hidden=!(active&&has("redirect"));$("redirect").disabled=$("send").disabled;
   const canStop=active&&has("interrupt");
@@ -871,10 +872,12 @@ function controls(){
 
   if(ready&&snapshot.pending?.length)status(snapshot.pending.length>1?snapshot.pending.length+" 项待处理":"待处理","busy");
   else if(ready&&(has("detach")||has("receiving")))status(active?"处理中 · 已订阅":"已订阅","busy");
+  else if(history||issue)status(!online?"离线":watchError?"同步中":!snapshot?"检查中":"",!ready||issue?"off":"");
+  else status(!ready?(online?"同步中":"离线"):active?"处理中":"",!ready?"off":active?"busy":"");
   const running=waiting&&!occupied;
   $("hint").classList.toggle("executionHint",running);
   $("hint").title=running?"Codex 正在执行，本轮结束后可发送。":"";
-  $("hint").textContent=running?"执行中":has("send_peer")?(active?"发送将排队":"协作消息"):(active&&has("steer")?"追加指令":"");
+  syncPlainText($("hint"),running?"执行中":has("send_peer")?(active?"发送将排队":"协作消息"):(active&&has("steer")?"追加指令":""));
   showSettings();syncPickers(ready,lock);
   if(mobile)phone.controls(ready,active,lock,sendable||waiting||draftOnly);
   messageFiles.sync();receipt();focusOpenedTask();
@@ -1240,7 +1243,8 @@ async function watch(session,active,initialText=""){
         if(changed)refresh();
       }
       // A delayed watch cannot clear a list outage or enable writes offline.
-      watchError="";backoff=900;recovered("watch");controls();
+      backoff=900;
+      if(data.snapshot||watchError){watchError="";recovered("watch");controls();}
       if(mobile&&data.snapshot)tour.ready();
       if(first&&!document.hidden&&data.snapshot&&!snapshot.active_turn&&has("send")&&!$("send").disabled&&
         $("text").value===first&&!selected.length)submit("send");
