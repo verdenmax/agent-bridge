@@ -2177,7 +2177,9 @@ if(mobile){
   }
 }
 window.bridgeNotice=async()=>{
-  if(!window.BridgeNative||!target)return;
+  // Pairing binds a transport before the grant exists. enter() drains the
+  // inbox once the computer approves and the phone saves that grant.
+  if(!window.BridgeNative||!target||$("shell").hidden)return;
   const intent=noticeIntent={};
   noticeSession=null;
   try{

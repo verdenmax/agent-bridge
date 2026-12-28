@@ -1907,6 +1907,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#digits").wait_for()
         await expect(field).to_have_count(0)
         await pc.locator(".digits").wait_for()
+        # A notification from an earlier grant must not disturb the handshake.
+        store["inbox"]="previous-grant"
+        await app.evaluate("bridgeNotice()")
+        assert store.pop("inbox",None)=="previous-grant"
         await expect(app.get_by_text("取消配对",exact=True)).to_be_enabled()
         assert await app.evaluate("bridgeBack() && bridgeBack()")
         try:
