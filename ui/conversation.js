@@ -813,11 +813,12 @@ function rememberReading(view,state,following){
   const bounds=view.getBoundingClientRect(),y=bounds.top+height/2;
   const x=bounds.left+width/2;
   for(const dy of [0,-24,24]){
-    const row=document.elementFromPoint(x,y+dy)?.closest("li,tr,.bubble p,.snippet,.msg,.note,.record,.activityLog");
+    const row=document.elementFromPoint(x,y+dy)?.closest("li,tr,.bubble p,.snippet,.msg,.note,.record,.activityLog,.delta pre");
     if(!row||!view.contains(row))continue;
     const rect=row.getBoundingClientRect();
     if(!rect.height)continue;
-    state.anchor={row,offset:(y-rect.top)/rect.height};
+    const point=row.closest(".delta")&&streamPoint(row.firstChild,x,y+dy);
+    state.anchor={row,offset:(y-rect.top)/rect.height,point};
     return;
   }
 }
@@ -837,8 +838,10 @@ function reflowReader(view,state){
   const anchor=state.anchor;
   if(state.following!==false)view.scrollTop=view.scrollHeight;
   else if(state.width!==view.clientWidth&&anchor&&view.contains(anchor.row)){
-    const rect=anchor.row.getBoundingClientRect();
-    view.scrollTop+=rect.top+rect.height*anchor.offset-view.getBoundingClientRect().top-view.clientHeight/2;
+    const rect=anchor.row.getBoundingClientRect(),point=anchor.point;
+    const line=point&&anchor.row.contains(point.startContainer)&&point.getBoundingClientRect();
+    const target=line?.height?line.top+line.height/2:rect.top+rect.height*anchor.offset;
+    view.scrollTop+=target-view.getBoundingClientRect().top-view.clientHeight/2;
   }
   rememberReading(view,state,state.following!==false||atTail(view));
 }
@@ -966,8 +969,8 @@ function readingAnchor(rows,viewport=$("scroll"),tasks=false){
   return restore;
 }
 function transcriptAnchor(container){
-  return readingAnchor(container.querySelectorAll(
-    ":scope > :not(.steps,.activityLog), .steps > summary, .activityLog > *"));
+  const rows=container.querySelectorAll(":scope > :not(.steps,.activityLog), .steps > summary, .activityLog > *");
+  return readingAnchor(container===$("messages")&&!$("flow").hidden?[...rows,...$("flow").children]:rows);
 }
 // Reparenting during folding or pagination can clear focus and native selection.
 // Restore only nodes that actually survived in this transcript.
@@ -1058,7 +1061,66 @@ function bridgeGap(before,container){
     }
   }
 }
-function draw(view){
+// Keep the precise character while a long stream grows or wraps. The fallback
+// below uses a relative offset on engines without caret hit testing.
+function streamPoint(text,x,y){
+  const caret=document.caretPositionFromPoint?.(x,y)||document.caretRangeFromPoint?.(x,y);
+  if(!text||(caret?.offsetNode||caret?.startContainer)!==text)return;
+  let at=caret.offset??caret.startOffset;
+  if(at&&(!text.data[at]||text.data[at]==="\n"))at--;
+  const range=document.createRange();
+  range.setStart(text,at);range.collapse(true);
+  return range;
+}
+// Only the exact event identified by settleReplies may inherit the stream's
+// reading position. Markdown can hide delimiters or insert code block labels.
+function replyHandoff(settled,following){
+  const view=$("scroll"),pane=$("flow"),bounds=view.getBoundingClientRect();
+  const x=bounds.left+bounds.width/2,y=bounds.top+bounds.height/2;
+  const selection=getSelection(),restore=[];
+  for(const row of [...pane.children]){
+    const record=settled.get(row.partKey),text=row.lastElementChild.firstChild;
+    if(!record||!text)continue;
+    const rect=text.parentElement.getBoundingClientRect();
+    const reading=!following&&rect.top<=y&&y<rect.bottom;
+    const picked=!mobile&&selection&&!selection.isCollapsed&&selection.anchorNode===text&&selection.focusNode===text;
+    if(!reading&&!picked)continue;
+    const {anchorOffset,focusOffset}=selection||{};
+    const point=reading&&streamPoint(text,x,y);
+    const index=point?.startOffset,offset=point?point.getBoundingClientRect().top-bounds.top:0;
+    restore.push(()=>{
+      const body=echoRows.get(record)?.querySelector(".bubble");
+      if(!body?.isConnected)return;
+      function locate(index,last=false){
+        if(!record.text?.startsWith(text.data))return;
+        const nodes=document.createTreeWalker(body,NodeFilter.SHOW_TEXT);
+        let from=0;
+        while(nodes.nextNode()){
+          const node=nodes.currentNode;
+          if(!node.length||node.parentElement.closest(".snippet>div"))continue;
+          const start=record.text.indexOf(node.data,from);
+          if(start<0)continue;
+          from=start+node.length;
+          if(start<=index&&(index<from||last&&index===from))return [node,index-start];
+        }
+      }
+      if(picked){
+        const a=locate(anchorOffset,anchorOffset>focusOffset),b=locate(focusOffset,focusOffset>anchorOffset);
+        if(a&&b)selection.setBaseAndExtent(...a,...b);
+      }
+      if(!reading)return;
+      const target=point&&locate(index),range=document.createRange();
+      if(target)range.setStart(...target);
+      const box=target&&range.getBoundingClientRect(),next=body.getBoundingClientRect();
+      const top=box?.height?box.top-offset:next.top+next.height*(y-rect.top)/rect.height-view.clientHeight/2;
+      view.scrollTop+=top-view.getBoundingClientRect().top;
+    });
+  }
+  for(const row of [...pane.children])if(settled.has(row.partKey))row.remove();
+  pane.hidden=!pane.childElementCount;
+  return ()=>{for(const apply of restore)apply();};
+}
+function draw(view,settled){
   if(view.reply_at)taskReplies.observe([{...current,reply_at:view.reply_at,reply_ref:view.reply_ref}]);
   const events=view.events.filter(e=>!e.streaming||!liveAssistant);
   const bottom=nearEnd(),container=$("messages"),restoreInteraction=readingInteraction(container);
@@ -1066,6 +1128,7 @@ function draw(view){
   // Grouping can temporarily detach the live stack and clamp scrollTop.
   // Measure the individual step before messageNodes moves it.
   const restore=bottom?null:pages.resuming?resumePosition(container):transcriptAnchor(container);
+  const handoff=settled&&replyHandoff(settled,bottom);
   if(pages.resuming)resetPages();
   let displaced;
   // The reader can lose a page to a burst before ever reaching the lazy loader.
@@ -1101,6 +1164,7 @@ function draw(view){
   activeReply=q?document.querySelector("#decisions .replyCard,#messages .replyCard"):null;
   if(bottom)end();
   else{restore?.();$("latest").hidden=false;}
+  handoff?.();
   // Moving an async question between the transcript and the request panel
   // detaches its controls. Keep typing in that same field, never a replacement.
   if(editing?.isConnected&&editing!==document.activeElement){
@@ -1184,8 +1248,8 @@ function messageNodes(events,view,{thread=current,container=document.createDocum
       const interactive=e.followup&&e.followup===view.question&&catalog?.write!==false;
       out.push(row(e,i,e.followup?[e,interactive]:e,previous=>previous||
         messageRow(e,thread,null,interactive?replies:null)));
-      if(liveWindow&&(e.role==="user"||e.role==="peer"))echoRows.set(e,out.at(-1));
     }
+    if(liveWindow)echoRows.set(e,out.at(-1));
   }
   if(liveWindow)pages.rows=rows;
   return out;

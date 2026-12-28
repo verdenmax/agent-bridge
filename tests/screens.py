@@ -327,6 +327,37 @@ async def check_composer(page):
           await tick(stream,{parts:[]});
           snapshot=final;draw(snapshot);
           await tick(stream,{parts:[part]});await tick(stream,Error("DENIED"));check(false);
+          // Reading mid-reply must survive the change from plain stream
+          // to Markdown, even with the same text in an earlier turn.
+          const lines=Array.from({length:96},(_,i)=>"reading-"+i),plain=lines.join("\\n");
+          const reader=$("scroll"),needle="reading-33",selection=getSelection();
+          const mark=node=>{
+            const walker=document.createTreeWalker(node,NodeFilter.SHOW_TEXT);
+            while(walker.nextNode()){
+              const item=walker.currentNode,at=item.data.indexOf(needle);
+              if(at<0)continue;
+              const range=document.createRange();
+              range.setStart(item,at);range.setEnd(item,at+needle.length);
+              return range;
+            }
+            throw Error("missing reading marker");
+          };
+          const distance=range=>range.getBoundingClientRect().top-reader.getBoundingClientRect().top-reader.clientHeight/2;
+          for(const text of [plain,"- "+lines.join("\\n- "),"~~~js\\n"+plain+"\\n~~~"]){
+            snapshot={...prior,events:[{...older,text},prior.events[1]]};draw(snapshot);end();
+            await tick(stream,{parts:[{...first,text}]});
+            const range=mark($("flow"));
+            reader.scrollTop+=distance(range);rememberReading(reader,pages,false);
+            if(!mobile){selection.removeAllRanges();selection.addRange(range);}
+            const record={...older,text,position:3,message_ref:first.message_ref};
+            await tick(watch,{snapshot:{events:[...snapshot.events,record]}});check(false);
+            const row=$("messages").lastElementChild;
+            if(Math.abs(distance(mark(row)))>36||$("latest").hidden||
+              !mobile&&(!row.contains(selection.anchorNode)||selection.toString()!==needle))
+              throw Error("lost position or selection in streamed reply");
+            selection.removeAllRanges();end();
+            await tick(stream,{parts:[]});
+          }
           // A confirmed resume leaves a non-interactive view of the last
           // transcript until the new binding publishes its own first page.
           snapshot=prior;draw(snapshot);holdHistory();snapshot=null;

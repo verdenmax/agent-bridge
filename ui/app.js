@@ -812,7 +812,7 @@ let liveAssistant=false,streamReady=false,flowHadReply=false,flowRevision=0;
 // history row. Keep the last rendered text until that handoff, or suppress
 // the item's late deltas if watch already published it.
 const streamedReplies=new Map();
-const recordedReply=(view,part)=>part.message_ref&&view?.events.some(e=>e.message_ref===part.message_ref);
+const recordedReply=(view,part)=>part.message_ref&&view?.events.find(e=>e.message_ref===part.message_ref);
 function replyParts(parts){
   const seen=new Set(),visible=[];
   for(const part of parts){
@@ -822,7 +822,7 @@ function replyParts(parts){
     let r=streamedReplies.get(id);
     const turn=part.turn||snapshot?.active_turn;
     if(!r||r.waiting||r.settled&&turn&&turn!==r.turn&&!part.append){
-      r={turn,settled:recordedReply(snapshot,part)};streamedReplies.set(id,r);
+      r={turn,settled:!!recordedReply(snapshot,part)};streamedReplies.set(id,r);
     }
     r.part=part;r.index=visible.length;
     if(!r.settled)visible.push(part);
@@ -845,7 +845,7 @@ function settleReplies(view,waiting){
     view.events.findLastIndex(e=>e.role==="user"||e.role==="peer");
   const rows=tail&&at<0||!snapshot&&view.active_turn?[]:
     view.events.slice(at+1).filter(e=>e.role==="assistant"&&!e.streaming&&e.position!=null&&e.text);
-  const pane=$("flow"),settled=new Set(),fallback=!streamReady&&view.events.some(e=>e.streaming);
+  const settled=new Map(),fallback=!streamReady&&view.events.some(e=>e.streaming);
   for(const [id,r] of streamedReplies){
     if(r.settled)continue;
     const part=r.part;
@@ -854,16 +854,16 @@ function settleReplies(view,waiting){
       !view.active_turn&&waiting.includes(r);
     const index=part.message_ref?-1:rows.findIndex(e=>(!r.turn||!e.turn||r.turn===e.turn)&&
       (e.text.startsWith(part.text)||e.truncated&&part.text.startsWith(e.text)||part.clipped&&e.text.endsWith(part.text)));
-    if(index>=0)rows.splice(index,1);
-    else if(!ended&&!fallback&&!recordedReply(view,part)){r.turn??=view.active_turn;continue;}
-    settled.add(json(["assistant",id]));
+    const record=index>=0?rows.splice(index,1)[0]:recordedReply(view,part);
+    if(!record&&!ended&&!fallback){r.turn??=view.active_turn;continue;}
+    settled.set(json(["assistant",id]),record);
     if(r.waiting)streamedReplies.delete(id);
     else r.settled=true;
   }
   if(!settled.size)return;
-  for(const row of [...pane.children])if(settled.has(row.partKey))row.remove();
-  pane.hidden=!pane.childElementCount;
   liveAssistant=[...streamedReplies.values()].some(r=>!r.settled);
+  // Keep the old layout until draw has measured the reader's position.
+  return settled;
 }
 // Stream and watch are independent. Whichever arrives second must remove
 // duplicate output without touching other streamed text or its selection.
@@ -1712,7 +1712,7 @@ async function watch(session,active,initialText=""){
       if(data.snapshot){
         const changed=!!snapshot?.active_turn!==!!data.snapshot.active_turn;
         const availability=!!snapshot?.offline!==!!data.snapshot.offline;
-        settleReplies(data.snapshot,waiting);
+        const settled=settleReplies(data.snapshot,waiting);
         // For managed Codex both channels read the same engine feed.
         // The feed can change and revert between two snapshots. Compare
         // with the latest reading unless the stream changed during this poll.
@@ -1724,7 +1724,7 @@ async function watch(session,active,initialText=""){
         if(mobile&&catalog?.decide===false)delete snapshot.pending;
         else if(resolving?.length&&snapshot.pending?.length)
           snapshot.pending=snapshot.pending.filter(q=>!resolving.some(r=>r.accepted&&r.request===q.request));
-        draw(snapshot);
+        draw(snapshot,settled);
         if(availability)renderList();
         if(changed||availability)refresh();
       }
