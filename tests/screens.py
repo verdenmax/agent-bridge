@@ -1295,6 +1295,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await device_ui.updates(capture)
         await app.locator("#scan").click()
         await app.get_by_text("重新申请",exact=True).click()
+        await app.get_by_text("打开应用设置",exact=True).wait_for()
+        await touch_targets(app,"#dialogBody button:visible")
         await app.get_by_text("打开应用设置",exact=True).click()
         await expect(app.locator("#modal button",has_text="打开应用设置")).to_be_enabled()
         assert store.pop("settings")

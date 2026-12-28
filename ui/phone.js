@@ -7,12 +7,13 @@ const phone=(()=>{
       blocked?"请在系统设置中允许此应用使用相机，返回后再点「重试扫码」。":
       code==="CAMERA_PREVIEW"?"没有收到可用画面。请检查系统相机开关，关闭其他使用相机的应用后重试。":
       "请检查系统相机开关，关闭其他使用相机的应用后重试。";
-    const retry=button(denied?"重新申请":"重试扫码","primary",()=>{dismiss();$("scan").click();});
-    const paste=button("粘贴配对信息","border",()=>{dismiss();$("paste").click();});
+    const actions=[];
+    if(blocked)actions.push(button("打开应用设置","primary wide",()=>native({action:"systemSettings"})));
+    actions.push(button(denied?"重新申请":"重试扫码",blocked?"border wide":"primary wide",()=>{
+      dismiss();$("scan").click();
+    }),button("粘贴配对信息","quiet wide",()=>{dismiss();$("paste").click();}));
     modal(denied||blocked?"扫码需要相机权限":code==="CAMERA_PREVIEW"?"相机预览未启动":"相机暂时不可用",
-      el("p",help),...[blocked?button("打开应用设置","primary",()=>native({action:"systemSettings"})):null,
-        retry,paste].filter(Boolean));
-    if(blocked)retry.className="border";
+      el("p",help),...actions);
   }
   let dictation=null;
   function sync(ready,active,lock,sendable){
