@@ -931,8 +931,22 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.goto(link.split("#")[0])
         await expect(pc.locator("#welcomeText")).to_contain_text("重新打开")
         await expect(pc.locator("#shell")).to_be_hidden()
-        await pc.goto(link)
+        # History can beat the first list. A live pin may still displace
+        # every history row. Search stays available while both settle.
+        first_list=asyncio.Event()
+        async def late_roster(route):
+            if route.request.post_data_json["op"]=="list":await first_list.wait()
+            await route.continue_()
+        await pc.route("**/rpc",late_roster)
+        try:
+            await pc.goto(link)
+            await pc.wait_for_function("()=>namesByThread.size>=2")
+            await expect(pc.locator("#filter")).to_be_editable()
+            await expect(pc.locator("#sessionPane .entry")).to_have_count(0)
+        finally:
+            first_list.set()
         await expect(pc.locator("#pair")).to_be_enabled()
+        await pc.unroute("**/rpc",late_roster)
         assert await pc.evaluate("!location.hash")
         await pc.evaluate("""() => {
             const root=document.createElement('div');

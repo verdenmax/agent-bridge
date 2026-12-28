@@ -574,8 +574,13 @@ function taskEntries(list){
     const label=json([title,state,source,r.project,project,time,displayedDay,displayedZone,pinned]);
     if(b.taskLabel!==label){
       b.taskLabel=label;
-      b.querySelector("b").textContent=title;
-      b.querySelector("small").textContent=[state,source,project||(!log&&names[r.engine]),clockLabel(time)].filter(Boolean).join(" · ");
+      // WebKit also keeps the hit-tested text node during a press.
+      const info=[state,source,project||(!log&&names[r.engine]),clockLabel(time)].filter(Boolean).join(" · ");
+      for(const [tag,text] of [["b",title],["small",info]]){
+        const field=b.querySelector(tag);
+        if(!field.firstChild)field.textContent=text;
+        else if(field.firstChild.data!==text)field.firstChild.data=text;
+      }
       b.title=log?title+" · "+r.project:[title,names[r.engine],source,r.project,clockLabel(time,true)].filter(Boolean).join(" · ");
       const mark=b.querySelector(".pinMark");
       if(pinned&&!mark){
@@ -619,7 +624,7 @@ function topTasks(panel){
     if(r.pinned)(active?pinnedRunning:pinned).push(r);
     else (active?running:idle).push(r);
   }
-  const start=r=>r.turn_started_at||runningSince.get(r)||0;
+  const start=r=>r.turn_started_at||(r.desktop_running?desktopStarts.get(r.session):runningSince.get(r))||0;
   const newest=(a,b)=>start(b)-start(a)||a.session.localeCompare(b.session);
   return pinnedRunning.sort(newest).concat(pinned,running.sort(newest),idle);
 }

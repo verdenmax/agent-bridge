@@ -724,6 +724,7 @@ const phone=(()=>{
     let routeCurrent=false,readError,offered;
     function showPath(data){
       // The roster can fail while an older route or grant read is in flight.
+      if(isConnecting())return;
       if(!online)data=null;
       if(connection&&!data)scope.textContent=readError||"连接中断，暂时无法核对权限。";
       else if(connection&&!routeCurrent)showGrant(scope,data);

@@ -479,8 +479,17 @@ class Device:
         await page.get_by_text("连接",exact=True).click()
         await page.locator("#digits").wait_for()
         await expect(other.locator(".digits")).to_have_text(await page.locator("#digits").inner_text())
-        await other.get_by_text("确认连接",exact=True).click()
-        await page.locator("#switcher").wait_for()
+        # A full catalog can arrive before the first roster's grant check.
+        self.scope_gate=asyncio.Event()
+        try:
+            await other.get_by_text("确认连接",exact=True).click()
+            await page.locator("#switcher").wait_for()
+            await page.wait_for_function("()=>catalog&&!catalogRequest")
+            await expect(page.locator("#live")).to_have_text("同步中")
+            assert not await page.evaluate("online")
+        finally:
+            self.scope_gate.set()
+            self.scope_gate=None
         second=store["target"]["active"]
         assert first!=second and store["target"]["preferred"]==first
         assert len(store["target"]["entries"])==2 and "token" not in str(store["target"])
@@ -708,6 +717,7 @@ class Device:
             await page.wait_for_function("()=>!refreshing")
             await page.evaluate("refresh()")
             await expect(details).to_contain_text("连接中断")
+            await expect(page.locator("#live")).to_have_text("离线")
             # A separate grant read may finish after the roster failed.
             await change_scope(True,files=False)
             await page.evaluate("queryScope()")

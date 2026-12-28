@@ -574,7 +574,8 @@ function status(label,cls=""){
   syncPlainText(live,label);
   if(live.className!==style)live.className=style;
 }
-let sidebar,drawer,openingSearch;
+let sidebar,drawer,openingSearch,openingRoster;
+const isConnecting=()=>openingRoster===cycle;
 // Read positions are local presentation state. Never use a read to subscribe,
 // attach to another engine or fetch the transcripts of inactive tasks.
 const taskReplies=(()=>{
@@ -1072,16 +1073,17 @@ function sessionReady(){
 function syncPairButtons(){
   const pair=$("pair"),computer=$("pairComputer");
   pair.disabled=!online||!about||about.network==="off";
-  pair.title=!online?"电脑服务暂不可用":about?.network==="off"?"电脑服务未开启网络连接":
+  pair.title=isConnecting()?"正在同步任务列表":!online?"电脑服务暂不可用":about?.network==="off"?"电脑服务未开启网络连接":
     !current||current.state==="history"||current.state==="offline"?"配对手机，可选择整台电脑或单个项目":"配对当前会话";
   if(!computer||!inDialog(computer))return;
   computer.disabled=pair.disabled;
   computer.title=pair.disabled?pair.title:"所有项目与历史，默认只读";
   const mode=$("desktopMode");
-  if(mode.dataset.online===String(online))return;
-  mode.dataset.online=String(online);
+  const state=isConnecting()?"pending":String(online);
+  if(mode.dataset.online===state)return;
+  mode.dataset.online=state;
   // Replacing the label also retires a slow read from the previous connection.
-  const label=el("span",online?"连接方式 · 正在读取…":"连接方式 · 电脑服务暂不可用");
+  const label=el("span",state==="false"?"连接方式 · 电脑服务暂不可用":"连接方式 · 正在读取…");
   mode.replaceChildren(label);
   if(online)refreshMode(label).then(syncPairButtons,()=>{label.textContent="连接方式 · 暂时无法读取";});
 }
@@ -1103,7 +1105,7 @@ function controls(){
     $("emptyBody").textContent=missingTask?"正在自动重试。若任务已结束，请在电脑上重新选择会话并配对。":
       readOnly?"从任务菜单选择对话，当前设备仅可查看。":
       mobile||!sidebar?"从左上角选择任务，或新建一个任务。":"从会话列表选择历史记录，发送下一条消息时会自动连接原任务。";
-    status(online?"":"离线",online?"":"off");return;
+    status(online?"":isConnecting()?"同步中":"离线",online?"":"off");return;
   }
   const active=!!snapshot?.active_turn;
   const lock=busy.has(current.session);
@@ -1193,7 +1195,8 @@ function controls(){
   $("send").title=action;$("send").setAttribute("aria-label",action);
   $("stop").hidden=!canStop;$("stop").disabled=lock||!ready;
 
-  if(ready&&snapshot.pending?.length)status(snapshot.pending.length>1?snapshot.pending.length+" 项待处理":"待处理","busy");
+  if(isConnecting())status("同步中","off");
+  else if(ready&&snapshot.pending?.length)status(snapshot.pending.length>1?snapshot.pending.length+" 项待处理":"待处理","busy");
   else if(ready&&(has("detach")||has("receiving")))status(active?"处理中 · 已订阅":"已订阅","busy");
   else if(history||issue)status(!online?"离线":watchError?"同步中":!snapshot?"检查中":"",!ready||issue?"off":"");
   else status(!ready?(online?"同步中":"离线"):active?"处理中":"",!ready?"off":active?"busy":"");
@@ -1734,6 +1737,7 @@ async function refresh({writerCheck=false,verifyScope=false}={}){
     if(draftTarget&&!list.some(row=>row.session===draftTarget))
       delete resumed.draftSource;
     const reconnect=!online||verifyScope;
+    openingRoster=null;
     online=true;recovered("list");roster=trackRunning(list,roster);subagents();
     if(reconnect)quota.reconnect();
     if(mobile&&!computers.sealed())$("pendingRoster")?.dispatchEvent(new Event("verified"));
@@ -1767,8 +1771,6 @@ async function refresh({writerCheck=false,verifyScope=false}={}){
       for(const r of attempts.values())if(r.resumeTarget)matchResume(r);
       renderList();sidebar?.redraw();drawer?.panel?.redraw();
     }
-    // An explicit writer check reads the selected log itself after this list.
-    if(!writerCheck)refreshDesktop();
     if(current&&!next&&(current.state==="history"||terminal(current))){
       const live=connected(current);
       if(terminal(live)&&(terminal(current)||live.project===current.project)&&
@@ -1777,6 +1779,8 @@ async function refresh({writerCheck=false,verifyScope=false}={}){
       }
     }
     if(current?.state==="history"){
+      // An explicit writer check reads the selected log itself after this list.
+      if(!writerCheck)refreshDesktop();
       if(snapshot)historyOptions(current,snapshot);
       controls();return true;
     }
@@ -1793,11 +1797,15 @@ async function refresh({writerCheck=false,verifyScope=false}={}){
       if(!next.title&&current.title)next.title=current.title;
       current=next;header();if(load)models(current.session,version);
     }else if($("empty").hidden)select(null);
+    // Start with the final selection. Selecting the first live task changes
+    // version and would immediately retire this initial activity read.
+    if(!writerCheck)refreshDesktop();
     controls();return true;
   }catch(e){
     if(stale())return;
     if(pages.resuming&&!connectionInterrupted(e))resetPages();
     if(mobile&&e.message==="DENIED"){await recheckGrant();return;}
+    openingRoster=null;
     online=false;lastList="";renderList();sidebar?.redraw();drawer?.panel?.redraw();
     if(mobile){scopeRequest=null;phone.syncConnection();}
     controls();banner(failure(e)+"，正在重试…","list");
@@ -2572,7 +2580,7 @@ function clearWorkspaceMemory(){
   railFilter.depth=0;
   $("taskCheck").hidden=true;
   drafts.clear();deferredQuestions.clear();answeredFollowups.clear();previews.clear();namesByThread.clear();
-  attempts.clear();unconfirmed.clear();desktopEnds.clear();desktopRefs.clear();
+  attempts.clear();unconfirmed.clear();desktopEnds.clear();desktopRefs.clear();desktopStarts.clear();
 }
 function replaceWorkspace(){
   tour.stop();dismiss();$("dialogBody").replaceChildren();
@@ -2665,6 +2673,10 @@ function enter(){
   if(mobile&&computers.sealed())banner("正在核实权限…","list");
   $("welcome").hidden=true;$("shell").hidden=false;
   $("create").hidden=mobile;$("disconnect").hidden=false;$("pair").hidden=mobile;
+  // The catalog may finish before the first roster. Keep actions gated
+  // without reporting a connection failure during this initial read.
+  openingRoster=cycle;
+  status("同步中","off");
   mountSidebar();
   refresh();loadCatalog().catch(()=>{});window.bridgeNotice();
 }
@@ -2886,6 +2898,9 @@ function restartObservations(){
   if(mobile)appliedScope=++scopeRead;
   if(document.hidden||$("shell").hidden)return;
   nextActivity=0;
+  // A first index held for the roster can predate a foreground or route
+  // change. Refresh its own filters before publishing the new roster.
+  if(isConnecting())(drawer?.panel||sidebar)?.load();
   // Non-Codex tasks may have no capability that reflects approval changes.
   refresh({verifyScope:true});
   if(current?.state==="history"){
@@ -3668,6 +3683,9 @@ function historyPanel(search,filtersState,initial=filtersState){
     for(const row of rows)row.desktop_running=latest.has(row.session);
   }
   function paint(keepTop){
+    // The index can arrive before the very first list, including on a
+    // computer switch. Don't show history where a live pin may still land.
+    if(opening&&isConnecting())return;
     // Moving a row between lists can briefly shrink a scrolled pane.
     // Focused rows have their own position restoration in replaceTaskRows.
     const focused=pane.contains(document.activeElement)&&document.activeElement.matches(".entry,.more");
@@ -3688,7 +3706,7 @@ function historyPanel(search,filtersState,initial=filtersState){
     const generation=++seq,read=++activityRead;
     const active=()=>seq===generation&&mounted();
     const filter={project:project.value,query:q.value.trim(),sort:sort.value};
-    firstRead=mobile&&!offset&&depth<=60&&!filter.query&&!filter.project&&filter.sort==="recent"?read:0;
+    firstRead=atTop()&&!offset&&depth<=60&&!filter.query&&!filter.project&&filter.sort==="recent"?read:0;
     loading=true;loadError="";
     if(!rows.length)drawRows();
     try{
@@ -3708,7 +3726,7 @@ function historyPanel(search,filtersState,initial=filtersState){
       syncActivity(page);rememberLogs(rows);
       if(filtersState&&(!mobile||!filter.query&&!filter.project&&filter.sort==="recent"))filtersState.depth=rows.length;
       const observed=trackDesktop(page,read,!!filter.query||!!filter.project);
-      activeRows=trackRunning(observed??tasks,activeRows);
+      activeRows=observed??tasks;
     }catch(err){
       if(!active())return;
       retry={offset,depth,keepTop};
@@ -3744,7 +3762,7 @@ function historyPanel(search,filtersState,initial=filtersState){
     return items.some(r=>!poll.active.has(r.session))||poll.tasks.some(row=>{
       if(!matches(row,false))return false;
       const before=prior.get(row.session);
-      return !before||before.updated!==row.updated||before.title!==row.title||before.project!==row.project;
+      return !before||before.turn_started_at!==row.turn_started_at||before.updated!==row.updated||before.title!==row.title||before.project!==row.project;
     });
   }
   function activity(page,tasks,latestPins=recentPins(page,appliedActivity)){
@@ -3753,7 +3771,7 @@ function historyPanel(search,filtersState,initial=filtersState){
     const recent=sort.value==="recent";
     // The poll is unfiltered and recent-first. Keep the selected history
     // order while retaining native start times across all repaints.
-    if(recent)activeRows=trackRunning(tasks,activeRows);
+    if(recent)activeRows=tasks;
     const previous=pinPoll;
     pinPoll={...latestPins,tasks,active:new Set(page.desktop_active)};
     // The activity query can replace only the same, unfiltered first page.
@@ -3770,8 +3788,10 @@ function historyPanel(search,filtersState,initial=filtersState){
     }else if(changed)return load(0,pageDepth(),true);
     if(redraw||activeRows.length)paint(true);
   }
+  // The first roster refresh also releases an index that finished first.
+  const redraw=()=>opening&&!loading?paint(false):drawRows();
   const filter=()=>({query:q.value,project:project.value,sort:sort.value,depth:pendingKeys?0:pageDepth()});
-  return {root,search:q,start,load,highlight,redraw:drawRows,activity,observed,matches:visible,pins,folder,filter,project:()=>project.value};
+  return {root,search:q,start,load,highlight,redraw,activity,observed,matches:visible,pins,folder,filter,project:()=>project.value};
 }
 // Observe a selected Desktop log without attaching to its engine. A metadata
 // cursor avoids downloading the visible window until the source changes.
@@ -3868,9 +3888,10 @@ async function branchChat(confirmed){
   }
 }
 $("forkWriter").onclick=()=>branchChat();
-const desktopEnds=new Map(),desktopRefs=new Map();
+const desktopEnds=new Map(),desktopRefs=new Map(),desktopStarts=new Map();
 const desktopBusy=row=>(row?.state==="history"||idleTask(row))&&desktopRefs.has(row.thread_ref);
 function clearActivity(row){
+  desktopStarts.delete(row.session);
   if(desktopRefs.get(row.thread_ref)===row.session)desktopRefs.delete(row.thread_ref);
 }
 function trackDesktop(page,read,filtered=false){
@@ -3891,11 +3912,20 @@ function trackDesktop(page,read,filtered=false){
   const tasks=page.desktop_tasks||page.items.filter(r=>r.desktop_running);
   // A filtered page can retire only the exact logs it rechecked. Another
   // project's record may share the same thread reference.
-  if(!filtered)desktopRefs.clear();
+  if(!filtered){
+    desktopRefs.clear();
+    const active=new Set(page.desktop_active||tasks.map(r=>r.session));
+    for(const session of desktopStarts.keys())if(!active.has(session))desktopStarts.delete(session);
+  }
   else if(page.desktop_active){
     for(const row of page.items)if(!row.desktop_running)clearActivity(row);
   }
-  for(const row of tasks)if(row.thread_ref&&historyRow(row).desktop_running)desktopRefs.set(row.thread_ref,row.session);
+  // A filter change or remount can hide a running log without ending it.
+  // Keep only its start estimate until we actually observe the end.
+  for(const row of tasks)if(historyRow(row).desktop_running){
+    if(row.thread_ref)desktopRefs.set(row.thread_ref,row.session);
+    desktopStarts.set(row.session,row.turn_started_at||desktopStarts.get(row.session)||row.updated||Date.now());
+  }
   if(idleTask(current)||current?.state==="history")controls();
   return tasks;
 }
@@ -4126,6 +4156,7 @@ function commandMenuState(){
   return json([online,sessionReady()&&closing!==current?.session,!!snapshot?.active_turn,current?.actions,!!current?.pinned]);
 }
 function commandHelp(row,commands){
+  if(isConnecting())return "正在同步会话信息。";
   if(!online||row.state==="offline")return "离线，显示上次读取的会话信息。";
   if(closing===row.session)return "正在断开 Bridge 连接。";
   if(!sessionReady())return "正在同步会话信息。";
