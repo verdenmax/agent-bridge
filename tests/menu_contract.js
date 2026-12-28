@@ -191,7 +191,7 @@
     decisions([],null,"approval");
     if(!box.querySelector(".terminalWait")||box.querySelector(".primary"))throw Error("invented approval");
     decisions([],{id:"test-async",questions:[{question:"Pick one",options:[{label:"A"},{label:"B"},{label:"C"}]}]});
-    if(box.querySelectorAll(".choice").length!==3||!box.textContent.includes("填入回复")||
+    if(box.querySelectorAll(".choice").length!==3||!box.textContent.includes("发送回答")||
       box.textContent.includes("允许本次"))throw Error("async question routing");
     return true;
   } finally {

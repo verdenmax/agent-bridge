@@ -152,10 +152,15 @@ async def check_default_save(pc):
 async def check_composer(page):
     """Run the shared menu, question cards and composer in both browser contexts."""
     assert await page.evaluate(Path(__file__).with_name("menu_contract.js").read_text(encoding="utf-8"))
-    await page.evaluate("""()=>{
-      const saved=[current,snapshot,$("text").value,catalog];
+    await page.evaluate("""async()=>{
+      const saved=[current,snapshot,$("text").value,catalog,rpc,refresh,selected,online];
       try{
         current={...current,session:"card",engine:"codex",state:"active",actions:["steer","interrupt"]};
+        online=true;current.thread_ref="card-thread";
+        const calls=[];
+        let response;
+        refresh=()=>{};
+        rpc=async(op,args)=>{calls.push({op,...args});return response;};
         catalog={...catalog,write:true};
         const event={kind:"text",role:"assistant",text:"Choose",followup:{id:"test-live",questions:[
           {question:"Choose",options:[{label:"First"},{label:"Second"},{label:"Third"}]}]}};
@@ -191,24 +196,37 @@ async def check_composer(page):
         }finally{resolveDecision=original;}
         draw({...snapshot,events:[event,{kind:"text",role:"assistant",text:"more"}]});
         if(box.querySelector("textarea").value!=="Second")throw Error("lost draft");
-        box.querySelector(".primary").click();
-        if(!box.hidden||!$("text").value.startsWith("original")||!$("text").value.endsWith("Second"))
-          throw Error("wrong reply channel");
-        const draft=$("text").value;
-        $("messages").querySelector(".replyCard .primary").click();
-        if($("text").value!==draft)throw Error("duplicated answer");
-        const code="    return answer\\n",field=$("messages").querySelector(".replyCard textarea");
+        const file=new File(["private"],"draft.txt");
+        selected=[file];renderFiles();response={state:"rejected",detail:"STALE_TURN"};
+        const send=box.querySelector(".primary");
+        send.click();send.click();await Promise.resolve();
+        if(calls.length!==1||calls[0].op!=="steer"||calls[0].turn!=="turn"||
+           calls[0].text!=="「Choose」Second"||calls[0].attachments||$("text").value!=="original"||
+           box.querySelector("textarea")?.value!=="Second")throw Error("direct steer or draft isolation");
+        box.querySelector(".deferReply").click();
+        const card=$("messages").querySelector(".replyCard"),field=card.querySelector("textarea");
+        if(!box.hidden||field.value!=="Second")throw Error("lost deferred answer");
+        current.state="idle";current.actions=["send"];snapshot.active_turn=null;controls();
+        const code="    return answer\\n";
         field.value=code;field.dispatchEvent(new Event("input"));
-        $("messages").querySelector(".replyCard .primary").click();
-        if(!$("text").value.endsWith(code))throw Error("modified reply whitespace");
-        current.state="history";snapshot.active_turn=null;draw(snapshot);
-        if($("messages").querySelector(".replyCard textarea")?.value!==code)throw Error("lost deferred reply");
-        if($("messages").querySelectorAll(".replyCard .choice").length!==3||!box.hidden)throw Error("history choices");
+        response={state:"unknown"};card.querySelector(".primary").click();await Promise.resolve();
+        draw(snapshot);controls();card.querySelector(".primary").click();
+        if(calls.length!==2||calls[1].op!=="send"||calls[1].text!=="「Choose」"+code||
+           calls[1].turn||calls[1].attachments||selected[0]!==file||$("text").value!=="original")
+          throw Error("unknown was retried or draft modified");
+        response={state:"submitted"};
+        await checkReceipt(attempts.get("card"));
+        if(calls[2].op!=="status"||calls[2].id!==calls[1].id||document.querySelector(".replyCard"))
+          throw Error("reply receipt lost");
+        draw(snapshot);
+        if(!box.hidden||!$("messages").querySelector(".questionRecord")||$("text").value!=="original")
+          throw Error("confirmed reply reopened");
         draw({events:[{kind:"text",role:"assistant",text:"Choose - First - Second"}]});
         if($("messages").querySelector(".replyCard")||!box.hidden)throw Error("forged controls");
       }finally{
-        [current,snapshot,$("text").value,catalog]=saved;
-        deferredQuestions.clear();resetPages();draw(snapshot);resize();
+        unconfirmed.delete(attempts.get("card"));attempts.delete("card");
+        [current,snapshot,$("text").value,catalog,rpc,refresh,selected,online]=saved;
+        deferredQuestions.clear();answeredFollowups.clear();renderFiles();resetPages();draw(snapshot);resize();
       }
     }""")
     # Exercise the same capability transition as an externally steered Codex turn.

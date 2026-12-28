@@ -457,6 +457,7 @@ function reflowReader(view,state){
   rememberReading(view,state,state.following!==false||atTail(view));
 }
 function resetPages(){
+  activeReply=null;
   pages={top:0};
   $("previous").replaceChildren();
   $("previous").hidden=$("earlier").hidden=true;
@@ -626,13 +627,13 @@ function draw(view){
     else if(at>0)displaced=frozenRows(pages.tail.slice(0,at),view.before,container,pages.rows);
   }
   pages.tail=events;
-  const latest=events.findLast(e=>e.followup||e.role==="user"||e.role==="peer");
-  const q=latest?.followup;
+  const latest=latestFollowup(events);
+  const q=latest&&!answeredFollowups.has(followupKey(current,latest))?latest:null;
   const prompt=q&&current.state!=="history"&&!view.pending?.length&&!view.waiting_on&&catalog?.write!==false&&
     !deferredQuestions.has(json([current.session,q.id]))?q:null;
   const replies=new Map(Array.from(document.querySelectorAll("#messages .replyCard,#decisions .replyCard"),
     node=>[node.dataset.request,node]));
-  const out=messageNodes(events,{...view,prompt},{container,replies,liveWindow:true});
+  const out=messageNodes(events,{...view,prompt,question:q},{container,replies,liveWindow:true});
   if(view.readFailed){
     const row=current;
     out.push(button("读取会话失败，点击重试","border earlier",()=>openTask(row)));
@@ -645,6 +646,7 @@ function draw(view){
   reconcileFlow(events);
   if(mobile)phone.syncToolSheet(events,current);
   syncOutgoing(events);header();decisions(view.pending||[],prompt,view.waiting_on,replies);
+  activeReply=q?document.querySelector("#decisions .replyCard,#messages .replyCard"):null;
   if(bottom)end();
   else{restore?.();$("latest").hidden=false;}
   pages.top=$("scroll").scrollTop;
@@ -709,7 +711,11 @@ function messageNodes(events,view,{thread=current,container=document.createDocum
     if(e.role==="assistant"&&e.text&&!e.followup&&!e.truncated){
       const {text,...shape}=e;
       out.push(row(e,i,shape,previous=>assistantRow(previous,shape,text,thread)));
-    }else out.push(row(e,i,e.followup?[e,catalog?.write!==false]:e,previous=>previous||messageRow(e,thread,null,replies)));
+    }else{
+      const interactive=e.followup&&e.followup===view.question&&catalog?.write!==false;
+      out.push(row(e,i,e.followup?[e,interactive]:e,previous=>previous||
+        messageRow(e,thread,null,interactive?replies:null)));
+    }
   }
   if(liveWindow)pages.rows=rows;
   return out;
@@ -782,8 +788,17 @@ function messageRow(e,thread,status,replies){
   const wrap=el("div",null,"copy");
   const label=agent?names[thread.engine]:e.role==="peer"?"协作消息":"我";
   const bubble=el("div",null,"bubble");
-  if(agent&&e.followup&&thread===current&&catalog?.write!==false){
+  if(agent&&e.followup&&replies){
     bubble.append(replies?.get(json([thread.session,e.followup.id]))||followupCard(e.followup,thread));
+  }else if(agent&&e.followup){
+    const record=el("details",null,"questionRecord"),questions=e.followup.questions;
+    record.append(el("summary",questions.length>1?questions.length+" 个提问":questions[0].question));
+    for(const item of questions){
+      if(questions.length>1)record.append(el("b",item.question));
+      for(const option of item.options||[])record.append(el("p",option.label));
+    }
+    if(record.childElementCount>1)bubble.append(record);
+    else bubble.textContent=questions[0].question;
   }else if(agent){
     renderResponse(bubble,e.text||"",thread,e.cwd);
   }else bubble.textContent=e.text||"";
@@ -800,10 +815,13 @@ function messageRow(e,thread,status,replies){
   row.append(wrap);return row;
 }
 
-let decisionKey="";
+let decisionKey="",activeReply;
 const deferredQuestions=new Set();
+function latestFollowup(events){
+  return events.findLast(e=>e.followup||e.role==="user"||e.role==="peer")?.followup;
+}
 // A blocking question belongs to its live request. A non-blocking question
-// only prepares a normal message. Never manufacture a decision from chat text.
+// sends a normal message. Never manufacture a decision from chat text.
 function questionFields(parent,questions,changed){
   const answers=[];
   for(const item of questions){
@@ -844,11 +862,9 @@ function followupCard(q,thread){
   const body=el("section",null,"decision replyCard");
   body.dataset.request=json([thread.session,q.id]);
   body.append(el("b","回复提问"));
-  const hint="选择或输入后填入草稿，确认发送才会回复。";
-  const status=el("small",hint);
+  const status=el("small","");
   status.setAttribute("role","status");
-  const answers=questionFields(body,q.questions,()=>{status.textContent=hint;});
-  let last;
+  const answers=questionFields(body,q.questions,()=>{status.textContent="";});
   const bar=el("div",null,"row");
   const defer=()=>{
     deferredQuestions.add(body.dataset.request);
@@ -856,23 +872,29 @@ function followupCard(q,thread){
     draw(snapshot);
   };
   bar.append(button("稍后回复","quiet deferReply",defer));
-  bar.append(button("填入回复","primary",()=>{
-    if(!body.isConnected||thread.session!==current?.session)return;
-    const box=$("text");
-    if(box.disabled){status.textContent="当前无法发送，请先检查会话状态和写入权限。";return;}
+  const send=el("button","发送回答","primary");
+  send.onclick=event=>{
+    if(!body.isConnected||send.disabled||thread.session!==current?.session)return;
+    if(event.detail&&repeatDecision(event))return;
     const chunks=answers.flatMap(({value},i)=>value.trim()?["「"+q.questions[i].question+"」"+value]:[]);
     if(!chunks.length){status.textContent="请先选择或输入回答。";return;}
     const answer=chunks.join("\n");
-    const draft=answer===last&&box.value.includes(answer)?box.value:
-      [box.value,answer].filter(Boolean).join("\n");
-    if(!fitsMessage(draft)){status.textContent="草稿过长，请先精简。";return;}
-    box.value=draft;last=answer;
-    status.textContent="已填入草稿，确认发送才会回复。";
-    if(body.parentElement===$("decisions"))defer();
-    resize();box.focus();
-  }));
+    if(!fitsMessage(answer)){status.textContent="回答过长，请精简到 32 KiB 以内。";return;}
+    if(event.detail)lastDecisionTap={x:event.clientX,y:event.clientY,time:event.timeStamp};
+    status.textContent="";
+    sendFollowup(q,answer);
+  };
+  bar.append(send);
   body.append(status,bar);
   return body;
+}
+function syncFollowup(card,blocked,locked){
+  const button=card.querySelector(".primary");
+  if(button.disabled!==!!blocked)button.disabled=!!blocked;
+  for(const field of card.querySelectorAll(".choice,textarea,input"))if(field.disabled!==locked)field.disabled=locked;
+  const status=card.querySelector("small[role=status]");
+  if((blocked||status.hasAttribute("data-blocked"))&&status.textContent!==blocked)status.textContent=blocked;
+  status.toggleAttribute("data-blocked",!!blocked);
 }
 // Cards can be replaced while a reply is in flight. The binding and request
 // identify the only card we may update. Do not retain its DOM or answer values.
