@@ -349,7 +349,20 @@ async def check_composer(page):
             const range=mark($("flow"));
             reader.scrollTop+=distance(range);rememberReading(reader,pages,false);
             if(!mobile){selection.removeAllRanges();selection.addRange(range);}
-            const record={...older,text,position:3,message_ref:first.message_ref};
+            if(text===plain){
+              current={...current,managed:true};
+              const before=snapshot,partial={role:"assistant",streaming:true,text:text+"\\nmore"};
+              const row=$("flow").firstElementChild;
+              await tick(stream,Error("OFFLINE"));
+              await tick(watch,{snapshot:{...before,events:[...before.events,partial]}});
+              if($("flow").firstElementChild!==row||row.lastElementChild.textContent!==partial.text)
+                throw Error("watch replaced a readable stream during reconnect");
+              await tick(stream,{parts:[{...first,text:partial.text}]});
+              if(!$("messages").lastElementChild.classList.contains("me")||Math.abs(distance(range))>2)
+                throw Error("stream restart displaced or duplicated the partial reply");
+              snapshot=before;
+            }
+            const record={...older,text:text===plain?text+"\\nmore":text,position:3,message_ref:first.message_ref};
             await tick(watch,{snapshot:{events:[...snapshot.events,record]}});check(false);
             const row=$("messages").lastElementChild;
             if(Math.abs(distance(mark(row)))>36||$("latest").hidden||

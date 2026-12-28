@@ -845,7 +845,8 @@ function settleReplies(view,waiting){
     view.events.findLastIndex(e=>e.role==="user"||e.role==="peer");
   const rows=tail&&at<0||!snapshot&&view.active_turn?[]:
     view.events.slice(at+1).filter(e=>e.role==="assistant"&&!e.streaming&&e.position!=null&&e.text);
-  const settled=new Map(),fallback=!streamReady&&view.events.some(e=>e.streaming);
+  const settled=new Map(),fallback=streamReady?[]:view.events.filter(e=>e.streaming);
+  const partial=current.managed&&streamedReplies.size===1&&fallback.length===1&&fallback[0];
   for(const [id,r] of streamedReplies){
     if(r.settled)continue;
     const part=r.part;
@@ -855,8 +856,20 @@ function settleReplies(view,waiting){
     const index=part.message_ref?-1:rows.findIndex(e=>(!r.turn||!e.turn||r.turn===e.turn)&&
       (e.text.startsWith(part.text)||e.truncated&&part.text.startsWith(e.text)||part.clipped&&e.text.endsWith(part.text)));
     const record=index>=0?rows.splice(index,1)[0]:recordedReply(view,part);
-    if(!record&&!ended&&!fallback){r.turn??=view.active_turn;continue;}
-    settled.set(json(["assistant",id]),record);
+    if(!record&&!ended&&!fallback.length){r.turn??=view.active_turn;continue;}
+    const key=json(["assistant",id]),row=$("flow").firstElementChild;
+    // A managed watch may extend one matching partial while stream reconnects.
+    // Keep the same plain-text row without treating the partial as a receipt.
+    if(!record&&partial&&r.waiting&&part.turn&&part.turn===view.active_turn&&
+       (!partial.turn||partial.turn===part.turn)&&(!partial.message_ref||partial.message_ref===part.message_ref)&&
+       partial.role==="assistant"&&partial.text?.startsWith(part.text)&&row?.partKey===key){
+      const follow=nearEnd();
+      r.part={...part,text:partial.text};
+      syncPlainText(row.lastElementChild,partial.text);
+      if(follow)end();
+      continue;
+    }
+    settled.set(key,record);
     if(r.waiting)streamedReplies.delete(id);
     else r.settled=true;
   }
