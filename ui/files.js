@@ -1018,7 +1018,11 @@ function fileBrowser({session,project,back,choose}={}){
     layout.observe(trail);layout.observe(scroll);
     foot.setAttribute("role","status");
     let seq=0,timer,loading=false,next,visit=state.visit;
-    const byName=new Map();
+    const progress="正在读取目录…";
+    let byName=new Map();
+    // On return, first-page rows must not appear under the pointer while
+    // the next page containing the original folder is still on its way.
+    list.hidden=!!visit;
     delete state.visit;
     function item(entry,prior){
       const path=(folder?folder+"/":"")+entry.name;
@@ -1044,9 +1048,17 @@ function fileBrowser({session,project,back,choose}={}){
       if(entry.directory&&entry.name===visit?.name)visit.focus=open;
       return open;
     }
+    function firstPage(rows){
+      // A selected row or the anchor of its open menu can disappear.
+      const anchor=list.querySelector(':focus,[aria-expanded="true"]');
+      updateRows(list,rows);
+      pickers.check();
+      if(anchor&&!anchor.isConnected&&document.activeElement===document.body)
+        $("dialogTitle").focus({preventScroll:true});
+    }
     const nearEnd=()=>scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<180;
     async function load(after){
-      const request=++seq,trigger=foot.querySelector("button"),progress="正在读取目录…";
+      const request=++seq,trigger=foot.querySelector("button");
       const atTrigger=()=>trigger&&document.activeElement===trigger&&nearEnd();
       loading=true;next=null;
       // Tabbing to the button also scrolls it into view and can start the read.
@@ -1072,28 +1084,38 @@ function fileBrowser({session,project,back,choose}={}){
         // A size or time change can move a name past the cursor. Keep one
         // row, with the latest metadata and actions in the new sort position.
         // The next cursor still belongs to the unfiltered host page.
-        const advance=atTrigger(),rows=[];
+        const advance=atTrigger(),rows=[],previous=byName;
+        if(!after)byName=new Map();
         let firstNew,refocus,reveal;
         for(const entry of entries){
-          const prior=byName.get(entry.name),button=item(entry,prior);
+          const prior=previous.get(entry.name),button=item(entry,prior);
           if(prior){
             // A changed size can invalidate the menu's preview and export actions.
             if(prior.getAttribute("aria-expanded")==="true")pickers.check();
             if(prior===document.activeElement)refocus=button;
-            if(refocus===button||prior.getAttribute("aria-expanded")==="true"){
+            if(prior.matches(':focus-visible,[aria-expanded="true"]')){
               const rect=prior.getBoundingClientRect(),bounds=scroll.getBoundingClientRect();
               if(rect.bottom>bounds.top&&rect.top<bounds.bottom)reveal=button;
             }
-            if(prior!==button)prior.remove();
+            if(prior!==button&&after)prior.remove();
           }else firstNew??=button;
           byName.set(entry.name,button);
           rows.push(button);
         }
-        list.append(...rows);
+        if(after)list.append(...rows);
+        else firstPage(rows);
         if(refocus)refocus.focus({preventScroll:true});
         reveal?.scrollIntoView({block:"nearest"});
         next=entries.length===page.items.length?page.next:null;foot.replaceChildren();
-        if(next&&visit&&!visit.focus&&list.childElementCount<visit.count)return load(next);
+        if(next&&visit&&!visit.focus){
+          if(list.childElementCount<visit.count)return load(next);
+          // A sort in flight can move the selected folder past the old
+          // boundary. Check one more page, stopping at the first file.
+          if(!visit.extended&&entries.at(-1)?.directory&&document.activeElement===$("dialogTitle")){
+            visit.extended=true;return load(next);
+          }
+        }
+        list.hidden=false;
         if(next)foot.append(button("加载更多","quiet wide",()=>load(next),{keepFocus:true}));
         else if(page.partial&&!page.next)foot.append(el("p","旧版电脑端仅显示前 500 项，升级电脑端后可加载更多。"));
         else if(!list.childElementCount)foot.append(el("p",search.value?"没有匹配的项目":choose?"没有可进入的子文件夹":"此目录没有可显示的文件"));
@@ -1102,6 +1124,8 @@ function fileBrowser({session,project,back,choose}={}){
         visit=null;
       }catch(e){
         if(!live()||request!==seq)return;
+        if(!after){firstPage([]);byName.clear();}
+        list.hidden=false;
         if(pick&&["DENIED","PROJECT_UNAVAILABLE"].includes(e.message))pick.disabled=true;
         const retry=atTrigger()||(visit&&document.activeElement===$("dialogTitle")&&!scroll.scrollTop);
         error(foot,e,()=>load(after));
@@ -1111,8 +1135,14 @@ function fileBrowser({session,project,back,choose}={}){
     function filter(debounce){
       clearTimeout(timer);++seq;next=null;
       state.sort=sort.value;state.query=search.value;visit=null;
-      byName.clear();
-      list.replaceChildren();foot.replaceChildren();scroll.scrollTop=0;
+      // Keep only matches from the displayed directory until its new first
+      // page arrives. Never revive a partial return or its pagination cursor.
+      const term=search.value.trim().toLowerCase();
+      for(const [name,row] of byName){
+        if(list.hidden||!name.toLowerCase().includes(term)){row.remove();byName.delete(name);}
+      }
+      list.hidden=false;
+      foot.replaceChildren(el("p",progress));scroll.scrollTop=0;
       timer=setTimeout(()=>{if(live())load();},debounce?220:0);
     }
     search.oninput=()=>filter(true);

@@ -2932,8 +2932,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(viewer.locator(".fileInfo")).to_contain_text("0 B")
         await app.keyboard.press("Escape")
         await app.set_viewport_size(portrait)
+        # The surviving row stays mounted from input through the new first page.
+        kept=await rows.last.evaluate_handle("row=>row")
         await app.get_by_label("搜索当前目录").fill("500.MD")
         await expect(rows).to_have_count(1)
+        await expect(app.locator(".fileStatus")).to_be_empty()
+        assert await kept.evaluate("row=>row.isConnected&&row.getClientRects().length>0")
+        await kept.dispose()
         await expect(rows).to_contain_text("文件 500.md")
         # A landscape keyboard can pan and shrink only the visual viewport.
         # The search controls and first match must remain tappable together.
@@ -2975,7 +2980,24 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.keyboard.press("Enter")
         await expect(rows.filter(has_text="分页")).to_be_focused()
         await rows.filter(has_text="分页").click()
-        await app.evaluate("()=>{$('dialogBack').click();document.querySelector('.fileSearch input').focus()}")
+        # Hold the page containing the original folder. Earlier rows must
+        # never become clickable before the saved position can be restored.
+        assert await app.evaluate("""async()=>{
+          const send=rpc;
+          let release,waiting=false;
+          const gate=new Promise(resolve=>release=resolve);
+          try{
+            rpc=async(op,args)=>{
+              if(op!=="files")return send(op,args);
+              if(!args.after)return {items:[{name:"首段",directory:true}],next:"rest"};
+              waiting=true;await gate;
+              return send(op,{...args,after:undefined});
+            };
+            $("dialogBack").click();document.querySelector(".fileSearch input").focus();
+            await new Promise(requestAnimationFrame);
+            return waiting&&!document.querySelector(".filePane .fileEntry")?.getClientRects().length;
+          }finally{rpc=send;release();}
+        }""")
         await expect(rows.filter(has_text="分页")).to_be_visible()
         await expect(app.get_by_label("搜索当前目录")).to_be_focused()
         # Keep the source directory in the draft only, even for two identical basenames.

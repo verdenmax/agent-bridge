@@ -425,7 +425,12 @@ function presentDialog(dialog){
            (origin?.matches(".fileScroll .fileEntry")||action&&origin.closest("#agentMessages,.toolSheet"))){
     // The covered list or reader may have shrunk while focus was in the dialog.
     // Let a retry, attachment or path insertion finish moving focus first.
+    const directory=origin.closest(".fileScroll");
     dialog.restoreMessage=()=>queueMicrotask(()=>{
+      // A fresh listing can remove the opener while the preview covers it.
+      if(directory&&inDialog(directory)&&!origin.isConnected&&!dialog.open&&
+         (document.activeElement===document.body||dialog.contains(document.activeElement)))
+        $("dialogTitle").focus({preventScroll:true});
       if(document.activeElement!==origin)return;
       origin.scrollIntoView({block:"nearest",inline:"nearest"});
       const view=origin.closest("#agentMessages");
@@ -2025,7 +2030,9 @@ function browse({fromAttach=false}={},id=version){
   // A single-task grant identifies files by session and omits the path.
   const filtered=catalog.machine&&drawer?.panel?.project();
   const project=current?current.project:filtered||catalog.project;
-  const back=fromAttach?attachmentOptions:drawer?drawerBack(".drawerFiles"):null;
+  const back=fromAttach?()=>{
+    attachmentOptions();$("browseAttachment")?.focus();
+  }:drawer?drawerBack(".drawerFiles"):null;
   fileBrowser({project,session:current?.session,back});
 }
 $("taskFolder").onclick=()=>browse();
