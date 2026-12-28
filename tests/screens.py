@@ -3172,6 +3172,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#taskProject").select_option("")
         await expect(app.locator("#selectedProject")).to_be_hidden()
         await touch_targets(app,"#projectPath")
+        # Swiping away a sheet must protect the same draft as Back.
+        await app.locator("#modal .dialogTop").evaluate("""bar=>{
+            for(const [type,key,y] of [["touchstart","touches",40],["touchend","changedTouches",150]]){
+                const event=new Event(type,{bubbles:true});
+                Object.defineProperty(event,key,{value:[{clientX:100,clientY:y}]});
+                bar.dispatchEvent(event);
+            }
+        }""")
+        await app.get_by_role("button",name="继续编辑").click()
+        await expect(app.locator("#prompt")).to_have_value("保留项目和内容")
         await app.locator("#dialogBack").click()
         await app.get_by_role("button",name="继续编辑").click()
         await expect(app.locator("#prompt")).to_have_value("保留项目和内容")

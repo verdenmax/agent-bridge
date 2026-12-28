@@ -418,7 +418,8 @@ $("agentDialog").onkeydown=e=>{
   if(!e.repeat)backChild();
 };
 $("agentDialog").oncancel=e=>{e.preventDefault();backChild();};
-$("close").onclick=()=>leaveDialog(dismiss,$("close"));
+function closeSheet(){leaveDialog(dismiss,$("close"));}
+$("close").onclick=closeSheet;
 $("modal").oncancel=e=>{e.preventDefault();if(e.cancelable)back();else dismiss();};
 function status(label,cls=""){
   const live=$("live"),style="status "+cls+(label==="处理中"?" working":"");
