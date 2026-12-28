@@ -2394,9 +2394,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
           const saved=catalog;
           try{
             applyScope({...saved,write:false});
+            $("attach").click();
             return current.state==="history"&&!has("upload")&&$("text").disabled&&
-              !$("attach").hidden&&!$("attach").disabled&&$("attach").title==="浏览项目文件";
-          }finally{applyScope(saved,true);}
+              !$("attach").hidden&&!$("attach").disabled&&$("attach").title==="浏览项目文件"&&
+              $("modal").matches("[open].fileBrowser")&&$("dialogBack").hidden;
+          }finally{dismiss();applyScope(saved,true);}
         }""")
         await occupied(app,"phone")
         await app.locator("#commands").click()

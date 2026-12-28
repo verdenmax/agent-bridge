@@ -786,7 +786,7 @@ function controls(){
   const attach=$("attach"),canBrowse=projectFiles(),canUpload=has("upload")&&!blockedIssue;
   attach.hidden=!canUpload&&!canBrowse;
   attach.disabled=lock||!!fileCheck||!ready;
-  attach.onclick=()=>attachmentOptions(canUpload);
+  attach.onclick=canUpload?attachmentOptions:()=>browse();
   attach.title=canUpload?(canBrowse?"添加附件或浏览项目":"添加附件"):"浏览项目文件";
   attach.setAttribute("aria-label",attach.title);
   const sendable=!waiting&&(history?!issue:has("send_peer")||(active?has("steer"):has("send")));
@@ -1402,16 +1402,16 @@ function pasteMessage(e){
   if(box===$("text"))banner(pasteWarning);else $("dialogError").textContent=pasteWarning;
 }
 $("text").onpaste=pasteMessage;
-function attachmentOptions(canUpload){
+function attachmentOptions(){
+  // The upload action or the connection can disappear before Back is pressed.
+  if($("attach").disabled||!has("upload"))return dismiss();
   const id=version;
-  const items=[];
-  if(canUpload)items.push(button("添加图片或文件","border wide",()=>{
+  const items=[button("添加图片或文件","border wide",()=>{
     if(id!==version||!has("upload"))throw Error("STALE_BINDING");
     dismiss();chooseFiles(id);
-  }),el("p","支持常用图片和 UTF-8 文本。单个文本不超过 256 KiB，最多 4 个附件，共 8 MiB。发送后内容会交给当前模型。单选 PDF 可在本机预览，不会添加到消息。"));
+  }),el("p","支持常用图片和 UTF-8 文本。单个文本不超过 256 KiB，最多 4 个附件，共 8 MiB。发送后内容会交给当前模型。单选 PDF 可在本机预览，不会添加到消息。")];
   if(projectFiles())items.push(button("浏览项目文件","border wide",()=>browse({fromAttach:true},id)));
-  if(canUpload)composerModal("添加到对话",...items);
-  else sessionModal("查看文件",...items);
+  composerModal("添加到对话",...items);
 }
 async function upload(session,file,checkDraft){
   let token,offset=0;
@@ -1429,7 +1429,7 @@ async function upload(session,file,checkDraft){
 function browse({fromAttach=false}={},id=version){
   if(id!==version||!projectFiles())return;
   const project=current?.project||catalog?.project;
-  const back=fromAttach?()=>$("attach").click():drawer?drawerBack(".drawerFiles"):null;
+  const back=fromAttach?attachmentOptions:drawer?drawerBack(".drawerFiles"):null;
   fileBrowser({project,session:current?.session,back});
 }
 $("taskFolder").onclick=()=>browse();
