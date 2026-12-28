@@ -71,6 +71,13 @@ async def workspace(b,root,session,other,peer,remote):
     assert {x["name"] for x in (await remote("files",*selector))["items"]}=={"readme.md",".editorconfig","more.MD"}
     page=await remote("files",*selector,"--query",".md","--sort","size")
     assert [x["name"] for x in page["items"]]==["more.MD","readme.md"] and page["items"][0]["size"]==200000
+    # A recently updated file must win over alphabetical order within a second.
+    for name,ms in [("more.MD",100),("readme.md",900)]:
+        ns=(1_700_000_000_000+ms)*1_000_000
+        os.utime(folder/name,ns=(ns,ns))
+    newest=(await remote("files",*selector,"--query",".md","--sort","modified"))["items"]
+    assert [x["name"] for x in newest]==["readme.md","more.MD"]
+    assert newest[0]["modified"]-newest[1]["modified"]==800
     for name in [".env","link","../other","alias/readme.md"]:
         await remote("file-chunk",name,*selector,error="DENIED")
     part=await remote("file-chunk","more.MD",*selector)

@@ -478,9 +478,13 @@ fn unix_browse(
                     {
                         return None;
                     }
+                    // Match Windows and the cursor's millisecond resolution even
+                    // when a single build writes many outputs within one second.
+                    let millis =
+                        i128::from(m.st_mtime) * 1000 + i128::from(m.st_mtime_nsec) / 1_000_000;
                     Some((
                         m.st_size.max(0) as u64,
-                        (m.st_mtime.max(0) as u64).saturating_mul(1000),
+                        millis.try_into().unwrap_or_default(),
                     ))
                 });
             }
