@@ -313,9 +313,12 @@ const tour=(()=>{
     const room=above?box.top-y:bottom-box.bottom;
     const clamp=(a,v,b)=>Math.max(a,Math.min(v,b));
     const beside=room<needed&&canFitSide;
+    // A full-height panel starts just below Back or Close. Keep its real
+    // contents in view, including when there are only one or two rows.
+    const preview=!above&&!beside&&anchor.matches("#close,#dialogBack,#agentsClose");
     // A short drawer can leave only one line above the buttons. In landscape
     // use the remaining width for text and keep the buttons alongside it.
-    const wide=!beside&&room<needed&&width>=440;
+    const wide=!beside&&width>=440&&room<needed+(preview?3*48:0);
     card.toggleAttribute("data-wide",wide);
     const w=Math.min(wide?560:336,(beside?sideSpace:width)-2*edge);
     const left=clamp(x+edge,beside?(before?box.left-gap-w:box.right+gap):cx-w/2,right-edge-w);
@@ -326,7 +329,8 @@ const tour=(()=>{
     // Keep a scrollable line above the buttons under extreme magnification.
     card.style.maxHeight=Math.min(height-2*edge,beside?height:Math.max(buttons+36,room-gap-edge))+"px";
     const h=card.offsetHeight;
-    const top=clamp(y+edge,beside?cy-h/2:above?box.top-gap-h:box.bottom+gap,bottom-edge-h);
+    const aligned=above?box.top-gap-h:box.bottom+gap;
+    const top=clamp(y+edge,preview?bottom-edge-h:beside?cy-h/2:aligned,bottom-edge-h);
     card.style.left=left-origin.left+"px";
     card.style.top=top-origin.top+"px";
     card.dataset.side=beside?(before?"left":"right"):above?"top":"bottom";
