@@ -23,13 +23,22 @@ const phone=(()=>{
     $("redirect").disabled||=!!dictation;
     if(dictation&&(!sendable||!ready))cancel();
   }
-  function stopUI(){
+  function stopUI(transcript){
+    const ctx=dictation;
     stopMeter();
     dictation=null;
     $("composer").classList.remove("listening");$("dictation").hidden=true;
     $("hearing").textContent="";
     $("finishVoice").disabled=false;
-    if(current)controls();
+    if(transcript){
+      // A fast reply can arrive while Chromium still holds the hidden
+      // editor's old selection. Leave selections in the conversation alone.
+      const box=$("text"),selection=document.getSelection();
+      if(selection?.anchorNode===$("composer"))selection.removeAllRanges();
+      box.setRangeText(transcript,ctx.start,ctx.end,"end");
+      resize();
+      if(ctx.end===ctx.draft.length)box.scrollTop=box.scrollHeight;
+    }else if(current)controls();
   }
   function cancel(){
     if(!dictation)return;
@@ -108,8 +117,7 @@ const phone=(()=>{
       if(box.value!==ctx.draft)throw Error("输入框已改变，未覆盖原稿");
       const value=ctx.draft.slice(0,ctx.start)+result.trim()+ctx.draft.slice(ctx.end);
       if(!fitsMessage(value))throw Error("内容太长，请分段听写");
-      box.setRangeText(result.trim(),ctx.start,ctx.end,"end");
-      resize();
+      stopUI(result.trim());
     }catch(e){
       if(dictation!==ctx)return;
       stopUI();

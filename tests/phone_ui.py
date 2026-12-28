@@ -573,6 +573,8 @@ class Device:
         await expect(page.locator("#voiceMeter")).to_be_hidden()
         # While the engine works, dictation remains independent of both
         # interrupt and steer. Finishing it is still just a draft edit.
+        draft="草稿\n"*8
+        await box.fill(draft)
         await page.evaluate("""()=>{
           // The live fixture is idle. Retire its pending reads while presenting
           // the independent steering controls, then resume normal observation.
@@ -604,7 +606,9 @@ class Device:
         }""")
         # A fast final transcript can put Send under the second tap.
         await page.locator("#finishVoice").dblclick(delay=40)
-        await expect(box).to_have_value("草稿请核对手机端。")
+        await expect(box).to_have_value(draft+"请核对手机端。")
+        assert await box.evaluate("""e=>e.selectionStart===e.value.length &&
+          e.scrollTop+e.clientHeight>=e.scrollHeight-1""")
         await box.evaluate("el=>el.select()")
         await page.locator("#mic").click()
         await page.locator("#finishVoice").click()
