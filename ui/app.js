@@ -1810,7 +1810,7 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
     openingRoster=null;
     online=true;recovered("list");roster=trackRunning(list,roster);subagents();
     if(reconnect)quota.reconnect();
-    if(mobile&&!computers.sealed())$("pendingRoster")?.dispatchEvent(new Event("verified"));
+    if(mobile&&!computers.sealed())$("pendingRoster")?.dispatchEvent(new CustomEvent("verified",{detail:grant}));
     if(reconnect&&grant)phone.syncConnection(grant);
     taskReplies.observe(list);
     const next=list.find(r=>r.session===current?.session);
@@ -3543,9 +3543,11 @@ async function workspaceMenu(focusSearch=false,range=null,visit=null){
   if(mobile&&computers.sealed()){
     top.id="pendingRoster";top.textContent=emptyRosterLabel(true);
     // Resume this same drawer. Opening it again would cancel an incoming notice.
-    await new Promise(resolve=>top.addEventListener("verified",resolve,{once:true}));
+    const verified=await new Promise(resolve=>top.addEventListener("verified",resolve,{once:true}));
     if(!inDialog(top))return;
     top.removeAttribute("id");
+    // The list already verified the grant before releasing this draft.
+    if(verified.detail)return fillDrawer(top,focusSearch,range,visit,verified.detail);
   }
   // A foreground or reconnect check already read the current grant. Only
   // the still-visible placeholder may consume it, even if the old read hangs.

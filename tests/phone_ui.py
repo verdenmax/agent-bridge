@@ -680,7 +680,24 @@ class Device:
         await page.locator("#close").click()
         await expect(note).to_have_text(warning)
         await page.locator("#savedDevices").click()
-        await page.locator(".deviceSelect").click()
+        # Only the first scope check can finish. The waiting drawer must use
+        # the same verified grant that unlocks this computer's draft.
+        self.list_offline=True
+        self.scope_gate=asyncio.Barrier(2)
+        try:
+            await page.locator(".deviceSelect").click()
+            await page.locator("#switcher").click()
+            await expect(page.locator("#dialogBody")).to_contain_text("连接中断")
+            await expect(page.locator("#text")).to_have_value("")
+            self.list_offline=False
+            await page.evaluate("void refresh()")
+            await asyncio.wait_for(self.scope_gate.wait(),5)
+            await expect(page.locator("#dialogBody .entry").first).to_be_visible()
+        finally:
+            self.list_offline=False
+            await self.scope_gate.abort()
+            self.scope_gate=None
+        await page.locator("#close").click()
         await expect(page.locator("#text")).to_have_value(draft)
         await page.locator("#text").fill("")
 
