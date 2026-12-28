@@ -2407,6 +2407,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 return {"ok":False,"error":"DENIED"}
             if op=="files" and store.pop("offline_directory",False):
                 return {"ok":False,"error":"OFFLINE"}
+            if (op=="file_chunk" and v["body"]["path"]=="plan.md" and
+                    v["body"].get("offset",0)>=32768 and store.pop("interrupt_plan",False)):
+                return {"ok":False,"error":"OFFLINE"}
             if (op=="files" and v["body"].get("query") and (gate:=store.pop("deny_search",None)) or
                     op=="transcript" and (gate:=store.pop("deny_history",None))):
                 started,release=gate
@@ -3500,9 +3503,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 try:
                     # An equal-length replacement with CR line endings must
                     # still highlight the same logical line in both views.
-                    for content in (original,original.replace("safe","edit").replace("\n","\r")):
+                    longer=original+"\n"+("1234567890"*8+"\n")*3000
+                    for content in (original,original.replace("safe","edit").replace("\n","\r"),longer):
                         if content!=original:plan.write_text(content)
+                        if content==longer:store["interrupt_plan"]=True
                         await file_links.click()
+                        if content==longer:
+                            await app.locator("#fileViewer").get_by_role("button",name="重试").click()
                         await expect(app.locator("#fileViewer mark")).to_have_text(content.splitlines()[1])
                         await app.locator("#fileClose").click()
                         # Returning focuses the link. The card can be below the fold.

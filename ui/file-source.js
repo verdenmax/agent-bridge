@@ -57,15 +57,22 @@ const fileSnapshots=(()=>{
         await waitFor(pending.get(key),live);
         if(!live())throw Error("CANCELLED");
       }
-      const transfer=fill(start,length,live,...options);
-      pending.set(key,{transfer,live});
-      try{return await transfer;}
-      finally{if(pending.get(key)?.transfer===transfer)pending.delete(key);}
+      if(!live())throw Error("CANCELLED");
+      // A reader closed mid-transfer can still be awaiting its last RPC.
+      // Save only the chunks it already verified before replacing it.
+      pending.get(key)?.checkpoint?.();
+      const owner={live};
+      owner.transfer=fill(start,length,owner,...options);
+      pending.set(key,owner);
+      try{return await owner.transfer;}
+      catch(e){
+        if(!["DENIED","FILE_EXPIRED","FILE_CHANGED","BAD_FRAME"].includes(e.message))owner.checkpoint?.();
+        throw e;
+      }finally{if(pending.get(key)===owner)pending.delete(key);}
     }
     const hasRanges=()=>!!catalog?.file_policy?.ranges||!!(f.id&&catalog?.attachment_ranges);
-    async function fill(start,length,live,progress=()=>{},detectZip=false,{cap,whole=false}={}){
-      const ranges=hasRanges();
-      if(!live())throw Error("CANCELLED");
+    async function fill(start,length,owner,progress=()=>{},detectZip=false,{cap,whole=false}={}){
+      const {live}=owner,ranges=hasRanges();
       if(f.path&&!ranges&&length!==undefined)throw Error("请更新电脑端后再按需浏览 ZIP。");
       if(!ranges&&cap&&!whole)return null;
       const recovery={};
@@ -83,6 +90,12 @@ const fileSnapshots=(()=>{
       }
       let offset=start;
       const parts=[];
+      const assemble=()=>parts.length===1&&parts[0] instanceof Blob?parts[0]:new Blob(parts);
+      // Assemble at most once, not after every chunk. Cleared grants and
+      // superseded transfers cannot repopulate the cache on late completion.
+      if(ranges)owner.checkpoint=()=>{
+        if(offset>start&&pending.get(key)===owner)remember(key,stamp,total,start,assemble());
+      };
       const cached=ranges&&entries.get(key);
       const goal=length===undefined?(ranges?cap:undefined):start+length;
       if(length===0){
@@ -128,8 +141,8 @@ const fileSnapshots=(()=>{
       }
       if(!live())throw Error("CANCELLED");
       if(start>total||length!==undefined&&goal>total)throw Error("FILE_CHANGED");
-      const blob=parts.length===1&&parts[0] instanceof Blob?parts[0]:new Blob(parts);
-      if(ranges)remember(key,stamp,total,start,blob);
+      const blob=assemble();
+      if(ranges&&pending.get(key)===owner)remember(key,stamp,total,start,blob);
       return blob;
     }
     // Give an already buffered ZIP member one checked Blob. Cold reads
