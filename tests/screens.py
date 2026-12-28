@@ -2439,6 +2439,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             project:current.project,fileSession:current.session})""",package.name)
         member=viewer.get_by_text("摘要.html",exact=True)
         await expect(member).to_be_visible()
+        save=viewer.get_by_role("button",name="保存到设备")
+        await save.click()
+        await expect(save).to_be_enabled()
+        assert device_ui.exports.pop(package.name)==packed
         with package.open("ab") as out:out.write(b"!")
         await member.click()
         await expect(viewer.locator(".problem")).to_contain_text("文件已更新")
