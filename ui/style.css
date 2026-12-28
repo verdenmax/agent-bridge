@@ -1540,12 +1540,12 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 .replyFile .fileMark>span{background:var(--type-color);color:white;padding:3px 4px;font-size:11px;font-weight:700;border-radius:4px}
 .replyFile [data-kind=pdf]>span{padding:8px 3px 5px;border-top-right-radius:8px}
 @media(prefers-color-scheme:dark){
-  .replyFile .fileOpen [data-kind=image]{--type-color:#b3a9ff}
-  .replyFile .fileOpen [data-kind=pdf]{--type-color:#ff9691}
-  .replyFile .fileOpen [data-kind=sheet]{--type-color:#5bdaaf}
-  .replyFile .fileOpen [data-kind=code]{--type-color:#ffbc65}
-  .replyFile .fileOpen [data-kind=markdown]{--type-color:#89b6ff}
-  .replyFile .fileMark>span{color:#191921}
+  .mobile .replyFile .fileOpen [data-kind=image]{--type-color:#b3a9ff}
+  .mobile .replyFile .fileOpen [data-kind=pdf]{--type-color:#ff9691}
+  .mobile .replyFile .fileOpen [data-kind=sheet]{--type-color:#5bdaaf}
+  .mobile .replyFile .fileOpen [data-kind=code]{--type-color:#ffbc65}
+  .mobile .replyFile .fileOpen [data-kind=markdown]{--type-color:#89b6ff}
+  .mobile .replyFile .fileMark>span{color:#191921}
 }
 .replyFile .fileOpen .fileExcerpt{
   grid-column:1/-1;grid-row:2;min-width:0;margin:9px 7px 3px 0;
@@ -1575,7 +1575,7 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 .excerptLine code{font:inherit;white-space:pre;overflow:hidden;text-overflow:ellipsis;tab-size:2;padding:0;background:none}
 .excerptNumber{min-width:3ch;color:var(--secondary);text-align:right;flex:none;user-select:none}
 .excerptLine.excerptHit{box-shadow:inset 3px 0 currentColor;background:var(--pale);color:var(--accent)}
-@media(prefers-color-scheme:dark){.excerptLine.excerptHit{background:#383354;color:#e0dbff}}
+@media(prefers-color-scheme:dark){.mobile .excerptLine.excerptHit{background:#383354;color:#e0dbff}}
 :is(.mobile,.narrow) .replyFiles{grid-template-columns:minmax(0,1fr)}
 .mobile .replyFiles:has(.compactFile){gap:0;border:1px solid var(--stroke);border-radius:16px;overflow:hidden}
 .mobile .replyFiles .compactFile{border:0;border-radius:0}

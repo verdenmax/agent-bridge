@@ -28,6 +28,15 @@ async def reply_cards(page,client,capture):
     await expect(cards).to_have_count(2)
     await expect(hit).to_have_text("UI preview safe <script>demo</script>")
     await expect(cards.locator(".excerptImage img")).to_be_visible()
+    if client=="desktop":
+        # The console stays light. Follow the app theme for the badge
+        # and highlighted line even if the system requests dark controls.
+        async def colors(scheme):
+            await page.emulate_media(color_scheme=scheme)
+            return await cards.locator(".fileMark,.excerptHit").evaluate_all("""nodes=>nodes.map(n=>{
+              const s=getComputedStyle(n);return [s.color,s.backgroundColor];
+            })""")
+        assert await colors("light")==await colors("dark")
     await capture(page,client+"-large-files")
     for before,after in [("large","compact"),("compact","large")]:
         if client=="phone":
