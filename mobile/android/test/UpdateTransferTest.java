@@ -68,21 +68,25 @@ public final class UpdateTransferTest {
             // A successful shorter replacement must not inherit the old tail.
             new UpdateTransfer(tag).download(part,n->reply(200,null,3,"123"));
             check(Arrays.equals("123".getBytes(),Files.readAllBytes(part.toPath())));
-            // Pause exactly between the last write and EOF. Only a known short
-            // response can skip checking whether this is already the whole APK.
-            for(long length:new long[]{6,-1,9}){
+            // The final read can pause or fail after all APK bytes reached disk.
+            // Only a known short response can skip a fresh local integrity check.
+            for(boolean pause:new boolean[]{true,false})for(long length:new long[]{6,-1,9}){
                 UpdateTransfer last=new UpdateTransfer(tag);
-                InputStream body=new ByteArrayInputStream(full){
-                    @Override public int read(byte[] b,int off,int len){
-                        if(available()==0)last.pause();
-                        return super.read(b,off,len);
+                InputStream body=new FilterInputStream(new ByteArrayInputStream(full)){
+                    @Override public int read(byte[] b,int off,int len)throws IOException{
+                        int n=super.read(b,off,len);
+                        if(n<0){
+                            if(!pause)throw new InterruptedIOException();
+                            last.pause();
+                        }
+                        return n;
                     }
                 };
                 try{
                     last.download(part,n->reply(200,null,length,body));
-                    throw new AssertionError("pause at EOF");
-                }catch(EOFException expected){}
-                check(last.paused()&&last.mayBeComplete()==(length!=9));
+                    throw new AssertionError("interruption at EOF");
+                }catch(EOFException|InterruptedIOException expected){}
+                check(last.paused()==pause&&last.mayBeComplete()==(length!=9));
                 check(Arrays.equals(full,Files.readAllBytes(part.toPath())));
             }
             UpdateTransfer stopped=new UpdateTransfer(tag);
