@@ -73,6 +73,8 @@
           project.value=path;search.value=term;panel.redraw();
           if(project.value!==path||topTasks(panel).length!==expected||panel.root.querySelector(".entry"))
             throw Error("moved "+engine+" entry failed project or title filter");
+          if(expected&&panel.root.querySelector(".results").textContent.includes("没有匹配"))
+            throw Error("a live match should not show an empty search");
         }
         for(const other of [{engine:"other"},{thread_ref:"another"},{thread_ref:null}]){
           if(connected({...old,...other}))throw Error("unrelated live binding");

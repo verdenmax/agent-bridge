@@ -2639,9 +2639,14 @@ function historyPanel(search,filtersState,initial=filtersState){
     if(projectList!==json(paths)){
       projectList=json(paths);labels=projectLabels(paths);
       const value=project.value;
-      project.replaceChildren(new Option("所有项目",""),...paths.map(path=>new Option(path,path)));
+      project.replaceChildren(new Option("所有项目",""),...paths.map(path=>{
+        const option=new Option(folder(path),path);
+        option.title=path;
+        return option;
+      }));
       project.value=paths.includes(value)?value:"";
     }
+    project.title=project.value;
     for(const row of rows){
       if(row.session===current?.session)current.pinned=!!row.pinned;
     }
@@ -2650,11 +2655,15 @@ function historyPanel(search,filtersState,initial=filtersState){
     let previous="",hidden=0;
     for(const row of rows){
       const key=threadKey(row),binding=live.get(key);
-      if(promoted.has(key))continue;
+      if(promoted.has(key)){hidden++;continue;}
       if(binding&&binding.project!==row.project&&(atTop()||!matches(binding))){hidden++;continue;}
       const r=terminal(binding)?binding:historyRow(row);
       const label=group(r);
-      if(label&&label!==previous)nodes.push(el("div",label,"period"));
+      if(label&&label!==previous){
+        const heading=el("div",sort.value==="project"?folder(label):label,"period");
+        if(sort.value==="project")heading.title=label;
+        nodes.push(heading);
+      }
       previous=label;
       if(r===binding){nodes.push(taskEntry(r,folder(r.project)));continue;}
       const open=button("","entry log",()=>openTask(r)),body=el("div");
@@ -2673,7 +2682,10 @@ function historyPanel(search,filtersState,initial=filtersState){
       if(loading)more.setAttribute("aria-disabled","true");
       nodes.push(more);
     }
-    if(!nodes.length&&rows.length===hidden)nodes.push(el("p",loading?"正在读取历史…":q.value||project.value?"没有匹配的会话":"尚无历史会话"));
+    // Pinned, running and connected results already appear above the filters.
+    // Keep the filters usable even when there is no second group to label.
+    if(!loading)caption.hidden=!nodes.length;
+    if(!nodes.length&&(loading||!promoted.size))nodes.push(el("p",loading?"正在读取历史…":q.value||project.value?"没有匹配的会话":"尚无历史会话"));
     replaceTaskRows(list,nodes);highlight();
   }
   function syncActivity(page){

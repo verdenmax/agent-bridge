@@ -2482,7 +2482,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # The filtered page predates a reply from another app. The activity
         # poll must update the read target without clearing the search.
         await pc.locator("#filter").fill("分析输入记录")
-        await expect(pc.locator("#recent .caption span")).to_have_text("1")
+        await expect(pc.locator("#recent .results")).to_be_empty()
+        await expect(pc.locator("#recent .caption")).to_be_hidden()
         with active_file.open("a") as f:
             f.write(event("response_item",type="message",role="assistant",content=[{"text":history_line(0)}]))
             f.write(json.dumps(dict(type="event_msg",timestamp=datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -2553,7 +2554,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             f.write(event("event_msg",type="turn_aborted",turn_id="first-desktop"))
         await b.call("create","--resume","log-missing","--id","index-paused")
         await pc.locator("#filter").fill(origin["session"])
-        await expect(pc.locator("#recent .caption span")).to_have_text("1")
+        await expect(pc.locator("#recent .results")).to_be_empty()
         await expect(idle_row).to_be_visible()
         await expect(pc.locator("#recent .log")).to_have_count(0)
         await expect(pc.locator("#send")).to_be_enabled()
