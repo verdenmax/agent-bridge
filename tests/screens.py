@@ -163,6 +163,24 @@ async def check_composer(page):
         refresh=()=>{};
         rpc=async(op,args)=>{calls.push({op,...args});return response;};
         catalog={...catalog,write:true};
+        // A fast acknowledgement can put Stop exactly where the user tapped Append.
+        snapshot={events:[],active_turn:"turn"};draw(snapshot);
+        const write=text=>{$("text").value=text;$("text").dispatchEvent(new Event("input"));};
+        write("append");
+        const {x,y,width,height}=$("send").getBoundingClientRect(),clientX=x+width/2,clientY=y+height/2;
+        const tapAction=()=>document.elementFromPoint(clientX,clientY).closest("button")?.dispatchEvent(
+          new MouseEvent("click",{detail:1,clientX,clientY}));
+        response={state:"submitted"};
+        tapAction();await Promise.resolve();tapAction();await Promise.resolve();
+        if(calls.length!==1||calls[0].op!=="steer"||$("stop").disabled)throw Error("append interrupted");
+        $("stop").click();await Promise.resolve();
+        if(calls[1]?.op!=="interrupt"||calls[1].turn!=="turn")throw Error("explicit stop blocked");
+        response={state:"rejected",detail:"STALE_TURN"};
+        write("revised");tapAction();await Promise.resolve();tapAction();await Promise.resolve();
+        $("text").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",repeat:true}));
+        if(calls.length!==3||calls[2].text!=="revised"||$("text").value!=="revised")
+          throw Error("repeated or lost rejected message");
+        calls.length=0;
         const event={kind:"text",role:"assistant",text:"Choose",followup:{id:"test-live",questions:[
           {question:"Choose",options:[{label:"First"},{label:"Second"},{label:"Third"}]}]}};
         snapshot={events:[event],active_turn:"turn"};draw(snapshot);controls();
@@ -684,6 +702,26 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await links.first.click()
         await expect(pc.locator("#text")).to_have_value("继续原会话")
         assert not await b.call("list")
+        # Leaving a log while resume is pending must not strand its progress text.
+        release_denial=asyncio.Event()
+        async def deny_resume(route):
+            if route.request.post_data_json["op"]!="create":return await route.continue_()
+            await release_denial.wait()
+            await route.fulfill(json={"ok":False,"error":"DENIED"})
+        await pc.route("**/rpc",deny_resume)
+        try:
+            await pc.locator("#send").click()
+            await expect(pc.locator("#outgoing .bubble")).to_have_text("继续原会话")
+            await links.filter(has_text="Start 1").click()
+        finally:
+            release_denial.set()
+        await pc.wait_for_function("()=>!busy.size")
+        await pc.unroute("**/rpc",deny_resume)
+        await expect(pc.locator("#draftError")).to_contain_text("目录")
+        await links.filter(has_text="Start 0").click()
+        await expect(pc.locator("#draftError")).to_contain_text("没有权限")
+        await expect(pc.locator("#receipt")).to_be_empty()
+        await expect(pc.locator("#text")).to_have_value("继续原会话")
         # Drop a real create receipt. A status lookup must not send the draft.
         sent,bind,queried=[],[],[]
         resume=asyncio.Event()
@@ -795,6 +833,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(pc.locator("#recent .log.selected")).to_contain_text("Start 0")
             await expect(pc.locator("#text")).to_have_value("继续原会话")
             await expect(pc.locator("#send")).to_be_enabled()
+            # An old resume receipt must not send later drafts back to the closed binding.
+            await pc.locator("#text").fill("断开后继续编辑")
+            await links.filter(has_text="Start 1").click()
+            await expect(pc.locator("#draftError")).to_contain_text("目录")
+            await links.filter(has_text="Start 0").click()
+            await expect(pc.locator("#text")).to_have_value("断开后继续编辑")
+            await pc.locator("#text").fill("继续原会话")
             assert not await b.call("list")
         await disconnect(False)
         # The binding hides the log before create returns. Switching tasks
@@ -1287,6 +1332,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 store.clear()
                 return {"ok":True}
             op=v.get("body",{}).get("op")
+            if op=="catalog" and (gate:=store.get("grant_gate")):
+                started,release=gate
+                started.set()
+                await release.wait()
             if op=="send":phone_sends.append(v["body"]["id"])
             if op=="upload":phone_uploads.append(v["body"]["name"])
             if op in ("pair_claim","pair_withdraw"): pairing_steps.append(op)
@@ -1366,13 +1415,26 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         try:
             await asyncio.wait_for(scanning.wait(),5)
             await app.locator("#paste").click()
-            await app.locator("#modal textarea").fill(barcode.text)
+            field=app.get_by_label("配对信息",exact=True)
+            submit=app.get_by_text("连接",exact=True)
+            for invalid in ["  ", "https://console.invalid/", '{"v":1}']:
+                await field.fill(invalid)
+                await expect(app.locator("#dialogError")).to_be_empty()
+                await submit.click()
+                await expect(field).to_be_focused()
+                await expect(app.locator("#dialogError")).to_contain_text("复制配对信息")
+                if invalid.startswith("https:"):
+                    await expect(field).to_have_value("")
+                    await expect(app.locator("#dialogError")).to_contain_text("控制台链接")
+            await field.fill(barcode.text)
+            await expect(app.locator("#dialogError")).to_be_empty()
         finally:
             release_scan.set()
         await app.wait_for_function("()=>!pending.size")
         assert not pairing_steps
-        await app.get_by_text("连接",exact=True).click()
+        await submit.click()
         await app.locator("#digits").wait_for()
+        await expect(field).to_have_count(0)
         await pc.locator(".digits").wait_for()
         await app.get_by_text("取消配对",exact=True).click()
         try:
@@ -1461,14 +1523,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         assert device["persistent"] and device["expires"] is None
         await app.locator("#switcher").click()
         await app.locator("#disconnect").click()
-        # Local OS settings are independent of the computer's approval grant.
-        await app.get_by_text("系统权限",exact=True).click()
-        await change_scope(False)
-        await app.evaluate("queryScope()")
-        await expect(app.locator(".systemPermissions")).to_be_visible()
-        await change_scope(True)
-        await app.evaluate("queryScope()")
-        await app.locator("#dialogBack").click()
+        await device_ui.settings_grants(change_scope)
         notices=app.get_by_role("switch",name="后台审批提醒")
         await expect(notices).to_have_attribute("aria-checked","false")
         started,release_notice=store["notice_gate"]=asyncio.Event(),asyncio.Event()
@@ -1484,6 +1539,24 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             release_notice.set()
         await expect(notices).to_have_attribute("aria-checked","true")
         assert store.get("enabled")
+        # Stopping alerts is local even while the computer has yet to reply.
+        await app.locator("#close").click()
+        await app.wait_for_function("()=>!scopeRequest&&!catalogRequest")
+        started,release_grant=store["grant_gate"]=asyncio.Event(),asyncio.Event()
+        try:
+            await app.locator("#switcher").click()
+            await app.locator("#disconnect").click()
+            await asyncio.wait_for(started.wait(),5)
+            await expect(notices).to_have_attribute("aria-checked","true")
+            await notices.click()
+            await expect(notices).to_have_count(0)
+            assert not store["enabled"]
+        finally:
+            del store["grant_gate"]
+            release_grant.set()
+        await expect(notices).to_have_attribute("aria-checked","false")
+        await notices.click()
+        await expect(notices).to_have_attribute("aria-checked","true")
         # Android also lets the user stop alerts from the ongoing notification.
         for background in (True,False):
             if background:await visibility(app,True)
@@ -2074,12 +2147,21 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator("#dialogBody .log")).to_have_count(2)
         await capture(app,"phone-list")
         for page,selector,tag in [(pc,"aside","desktop"),(app,"#modal","phone")]:
+            if page is app:
+                await app.locator("#historyOrder").select_option("title")
+                await app.get_by_role("searchbox").fill("Start 0")
+                await expect(app.locator("#dialogBody .log")).to_have_count(1)
             await page.locator(selector+" .quotaRing").click()
             await expect(page.locator(".quotaList section")).to_have_count(3)
             for value in ("剩余 43%","22,118","剩余 87%","剩余 61%","剩余 12"):
                 await expect(page.locator(".quotaList")).to_contain_text(value)
             assert "never return me" not in str(await page.evaluate("rpc('quota',{harness:'codex'})"))
             await capture(page,tag+"-quota")
+            if page is app:
+                await app.locator("#dialogBack").click()
+                await expect(app.locator("#modal .quotaRing")).to_be_focused()
+                await expect(app.get_by_role("searchbox")).to_have_value("Start 0")
+                await expect(app.locator("#historyOrder")).to_have_value("title")
             await page.locator("#close").click()
         await app.locator("#switcher").click()
         await expect(app.locator("#dialogBody .log")).to_have_count(2)
@@ -2103,8 +2185,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
           return create.isConnected&&!create.hidden;
         }""")
         await capture(app,"phone-drawer-landscape")
+        delayed_search=await app.evaluate_handle("()=>drawer.panel.load")
         await app.mouse.click(620,140)
         await expect(app.locator("#modal")).to_be_hidden()
+        # A debounced search can fire after dismissal while its DOM remains.
+        assert await delayed_search.evaluate("async load=>{const before=activityRead;await load();return activityRead===before}")
+        await delayed_search.dispose()
         await app.set_viewport_size({"width":390,"height":844})
         await app.locator("#switcher").click()
         await app.locator("#dialogBody .log").filter(has_text="Start 0").click()
@@ -2255,6 +2341,17 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator("#choicePanel [role=radio]")).to_have_count(0)
         await app.keyboard.press("Escape")
         await change_scope(True)
+        # Another edit can invalidate the recheck itself. The paired client
+        # must accept the current grant without reissuing the original action.
+        hold_recheck.clear()
+        delay_catalog=True
+        try:
+            await app.evaluate("recheckGrant()")
+            assert hold_recheck.is_set()
+            assert await app.evaluate("catalog?.files&&catalog.decide")
+            await expect(app.locator("#shell")).to_be_visible()
+        finally:
+            delay_catalog=False
         await app.locator("#switcher").click()
         await app.locator("#projectFilter").select_option(other_project)
         await expect(app.locator(".results .log")).to_have_count(1)
@@ -2408,10 +2505,29 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         origin,=(await b.call("library","--query","分析输入记录"))["items"]
         idle=await b.call("create","--resume",origin["session"],"--id","idle-copy")
         await pc.evaluate("refresh()")
-        await pc.locator(f'#roster [data-session="{idle["session"]}"]').click()
+        idle_row=pc.locator(f'#roster [data-session="{idle["session"]}"]')
+        # The filtered page predates a reply from another app. The activity
+        # poll must update the read target without clearing the search.
+        await pc.locator("#filter").fill("分析输入记录")
+        await expect(pc.locator("#recent .caption span")).to_have_text("1")
+        with active_file.open("a") as f:
+            f.write(event("response_item",type="message",role="assistant",content=[{"text":history_line(0)}]))
+            f.write(json.dumps(dict(type="event_msg",timestamp=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                                    payload=dict(type="task_complete",turn_id="first")))+"\n")
+        await b.call("create","--resume","log-missing","--id","index-reply")
+        await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop();sidebar.redraw();renderList()}")
+        idle_dot=idle_row.get_by_role("img",name="有未读回复")
+        await expect(idle_dot).to_be_visible()
+        await idle_row.click()
+        await expect(pc.locator("#messages")).to_contain_text(history_line(0))
+        assert await pc.evaluate("current.session")==origin["session"]
+        await expect(idle_dot).to_have_count(0)
+        await expect(pc.locator("#filter")).to_have_value("分析输入记录")
+        await pc.locator("#filter").fill("")
+        await idle_row.click()
         await pc.locator("#text").fill("等本轮结束后再发")
         await expect(pc.locator("#send")).to_be_enabled()
-        await pc.locator(f'#roster [data-session="{idle["session"]}"]').focus()
+        await idle_row.focus()
         # A delayed sidebar page can finish after the next activity check.
         old_page,release_page=asyncio.Event(),asyncio.Event()
         async def late_page(route):
@@ -2428,10 +2544,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await asyncio.wait_for(old_page.wait(),6)
             await visibility(pc,True)
             with active_file.open("a") as f:
-                for no in range(216):
+                for no in range(1,216):
                     f.write(event("response_item",type="message",role="assistant",content=[{"text":history_line(no)}]))
                 f.write(event("turn_context",model="gpt-5.5",effort="high"))
-                f.write(event("event_msg",type="task_started",turn_id="native"))
+                f.write(event("event_msg",type="task_started",turn_id="first-desktop"))
             await b.call("create","--resume","log-missing","--id","index-start")
             # A short absence must not leave the idle binding writable for the
             # remainder of the desktop activity polling period.
@@ -2453,9 +2569,29 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(active).to_contain_text("仅查看")
         await pc.locator("#filter").fill("分析输入记录")
         await expect(pc.locator("#sessionPane .entry").filter(has_text="分析输入记录")).to_have_count(1)
+        # A narrower query cannot clear an unrelated busy task. A later
+        # search for the original log ID sees that exact task stop, and
+        # must lead back to the reusable binding with its draft intact.
+        await pc.evaluate("nextActivity=Date.now()+16000")
+        await pc.locator("#filter").fill("检查项目")
+        await expect(pc.locator("#recent .log")).to_have_count(17)
+        await expect(pc.locator("#send")).to_be_disabled()
+        with active_file.open("a") as f:
+            f.write(event("event_msg",type="turn_aborted",turn_id="first-desktop"))
+        await b.call("create","--resume","log-missing","--id","index-paused")
+        await pc.locator("#filter").fill(origin["session"])
+        await expect(pc.locator("#recent .caption span")).to_have_text("1")
+        await expect(idle_row).to_be_visible()
+        await expect(pc.locator("#recent .log")).to_have_count(0)
+        await expect(pc.locator("#send")).to_be_enabled()
+        await expect(pc.locator("#text")).to_have_value("等本轮结束后再发")
+        with active_file.open("a") as f:
+            f.write(event("event_msg",type="task_started",turn_id="native"))
+        await b.call("create","--resume","log-missing","--id","index-restarted")
         await pc.locator("#filter").fill("")
         await expect(pc.locator("#recent .log")).to_have_count(19)
         await expect(pc.locator("#recent .log").filter(has_text="分析输入记录")).to_have_count(0)
+        await expect(pc.locator("#send")).to_be_disabled()
         await expect(pc.locator("#count")).to_contain_text("正在执行 1")
         await expect(pc.locator("#count")).to_contain_text("仅查看")
         await expect(pc.locator("#count")).to_contain_text("可操作")
@@ -2544,11 +2680,23 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 event("session_meta",id=f"20000000-0000-4000-8000-{i:012d}",cwd=str(b.project))+
                 event("event_msg",type="user_message",message=title or f"分页任务 {i:02d}"))
         for i in range(1,63):task(i)
+        first_page_task=folder/"page-20.jsonl"
+        with first_page_task.open("a") as f:
+            f.write(event("event_msg",type="task_started",turn_id="page-one"))
         await b.call("create","--resume","log-missing","--id","page-first")
         await pc.locator("#sideOrder").select_option("title")
         search,more=pc.locator("#filter"),pc.locator("#recent .more")
         await search.fill("分页任务")
-        await expect(links).to_have_count(60)
+        await expect(links).to_have_count(59)
+        await expect(pc.locator("#roster .taskSpinner")).to_be_visible()
+        # The second page reports a completion on the first page without
+        # resending that row. No background poll should be necessary.
+        with first_page_task.open("a") as f:
+            f.write(event("event_msg",type="task_complete",turn_id="page-one"))
+        await b.call("create","--resume","log-missing","--id","page-stopped")
+        await more.press("Enter")
+        await expect(links).to_have_count(62)
+        await expect(links.locator(".taskSpinner")).to_have_count(0)
         await search.fill("分页任务 62")
         await expect(more).to_be_hidden()
         await expect(links).to_have_count(1)
@@ -2560,6 +2708,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         task(59,"分页任务 61a")
         task(0)
         await b.call("create","--resume","log-missing","--id","page-insert")
+        # Rebuild the list as a roster poll would, after activation and
+        # before the next page arrives. Focus must survive both renders.
+        await more.evaluate("""b=>b.addEventListener("click",()=>{
+            sidebar.redraw();renderList();
+        },{once:true})""")
         await more.press("Enter")
         expected=sorted(["分页任务 00a","分页任务 61a"]+[f"分页任务 {i:02d}" for i in range(63) if i not in (59,60)])
         await expect(links.locator("b")).to_have_text(expected)
@@ -2608,6 +2761,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await pc.locator("#close").focus()
             await expect(pc.locator("#modal #disconnect")).to_be_in_viewport(ratio=1)
             await expect(pc.locator("#modal .quotaRing")).to_be_in_viewport(ratio=1)
+        # Escape goes back a level on a narrow desktop, preserving paged results.
+        await pc.locator("#disconnect").click()
+        await expect(pc.locator("#dialogBack")).to_be_visible()
+        await pc.keyboard.press("Escape")
+        await expect(pc.locator("#modal #disconnect")).to_be_focused()
+        await expect(pc.locator("#dialogBody .entry.selected")).to_be_in_viewport(ratio=1)
         # Only a focused search should follow the user into the other layout.
         query=pc.get_by_role("searchbox")
         await query.focus()

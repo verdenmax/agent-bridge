@@ -54,7 +54,7 @@ const computers=(()=>{
       // write. Update only its label, preserving navigation and scroll.
       if(keepAlerts&&book.active&&$("modal").open){
         if($("modal").classList.contains("navDrawer"))$("dialogTitle").textContent=title(true);
-        const caption=$("dialogBody").querySelector(".computers small");
+        const caption=$("dialogBody").querySelector(".computerName");
         if(caption)caption.textContent=title();
       }
     }finally{
@@ -201,8 +201,10 @@ const computers=(()=>{
         back.disabled=true;
         try{await forget(entry,confirm);}finally{back.disabled=false;}
       });
-      editorModal(()=>true,"忘记「"+label(entry)+"」？",el("p","只从本机移除这台电脑。若要撤销授权，请在电脑上打开「已配对设备」。"),
-        guardRepeat(confirm),back);
+      // A long name (including its distinguishing ID) must scroll with the body.
+      const detail=el("p","仅从本机移除「"+label(entry)+"」。若要撤销授权，请在电脑上打开「已配对设备」。");
+      detail.id="forgetDetails";confirm.setAttribute("aria-describedby",detail.id);
+      editorModal(()=>true,"忘记这台电脑？",detail,guardRepeat(confirm),back);
       parentPage(cancel);
     }));
     const detail=label(entry);
@@ -214,7 +216,7 @@ const computers=(()=>{
     if(saving){
       const waiting=el("p","正在保存电脑列表…");
       waiting.setAttribute("role","status");
-      modal("我的电脑",waiting);
+      settingsModal("我的电脑",waiting);
       if(!$("shell").hidden)parentPage(phone.settings);
       const error=await saving.then(()=>"",failure);
       if(!inDialog(waiting))return;
@@ -241,13 +243,13 @@ const computers=(()=>{
       leave();return leaveForPairing();
     });
     add.prepend(icon("plus"));
-    modal(chooseDefault?"选择默认电脑":"我的电脑",list,add,el("p",chooseDefault?
+    settingsModal(chooseDefault?"选择默认电脑":"我的电脑",list,add,el("p",chooseDefault?
       "选择或添加的电脑将在启动时自动连接。":"启动时自动连接默认电脑。点右侧菜单可更改默认电脑或名称。"));
     if(!$("shell").hidden)parentPage(phone.settings);
   }
   function shortcut(){
     const action=button("","quiet computers",manage),label=el("span");
-    label.append(el("b","切换或添加电脑"),el("small",title()));
+    label.append(el("b","切换或添加电脑"),el("small",title(),"computerName"));
     action.append(icon("devices"),label,icon("chevron"));
     return action;
   }

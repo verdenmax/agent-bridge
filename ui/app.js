@@ -118,6 +118,12 @@ const networkFailure=e=>/^(Failed to fetch|Load failed|NetworkError when attempt
 const failure = e => errors[e.message] || (networkFailure(e)?"连接中断，请检查网络":e.message) || "操作失败";
 // A failed send remains readable after another client has finished its turn.
 const busySend="上次发送时会话正忙，消息未发送";
+function resumeFailure(reason){
+  if(reason==="BUSY")return busySend;
+  if(reason==="WRITER_BUSY")return "上次发送时对话被其他应用占用，消息未发送";
+  if(reason==="NO_HISTORY")return "找不到原会话，请刷新列表";
+  return "接续失败 · "+(errors[reason]||reason||"消息未发送");
+}
 const checkReason=e=>e.message==="FRAME_TOO_LARGE"?"响应过大，请先核对操作状态":failure(e)+" · 请先核对";
 const unsentReason=e=>e.message==="BUSY"?busySend:failure(e)+" · 消息未发送";
 const inDialog=node=>node.isConnected&&$("modal").open;
@@ -243,6 +249,9 @@ function copyCodeButton(label,style,value,done="已复制"){
 }
 // A confirmation can appear underneath the finger that opened it in split view.
 const repeatWindow=500;
+function repeatTap(prior,{clientX:x,clientY:y,timeStamp:time}){
+  return prior&&time-prior.time<repeatWindow&&Math.hypot(x-prior.x,y-prior.y)<24;
+}
 function guardRepeat(node,tapped=performance.now()){
   const remaining=repeatWindow-(performance.now()-tapped);
   if(remaining>0){
@@ -261,7 +270,7 @@ function banner(message,source="action"){
 function recovered(source){
   if($("banner").dataset.source===source)banner("");
 }
-let modalBack,editorAllowed,draftDialog=false,dialogSession=null;
+let modalBack,editorAllowed,draftDialog=false,dialogSession=null,drawerVisit;
 function parentPage(action){
   modalBack=action;
   $("dialogBack").hidden=!action;
@@ -278,7 +287,12 @@ function editorModal(allowed,...args){
   modal(...args);
   editorAllowed=allowed;
 }
+function settingsModal(...args){
+  modal(...args);
+  $("modal").classList.add("settingsPage");
+}
 function modal(title,...children) {
+  if(drawer)drawerVisit={cycle,filter:drawer.panel?.filter(),top:$("dialogBody").scrollTop};
   editorAllowed=null;draftDialog=false;
   dialogSession=null;
   parentPage(null);
@@ -300,11 +314,11 @@ function composerModal(...args){
 }
 function dismiss(){
   editorAllowed=null;draftDialog=false;
-  drawer=null;
+  drawer=null;drawerVisit=null;
   pickers.close();
   phoneAccess.cancel();
   $("modal").close();
-  if(dialogSession!==null||$("modal").classList.contains("fileBrowser")){
+  if(dialogSession!==null||$("pairInput")||$("modal").classList.contains("fileBrowser")){
     parentPage(null);
     dialogSession=null;
     $("dialogBody").replaceChildren();
@@ -330,7 +344,14 @@ $("agents").onclick=e=>{
 $("agentClose").onclick=closeChild;
 $("agentDialog").oncancel=e=>{e.preventDefault();closeChild();};
 $("close").onclick=dismiss;
-$("modal").oncancel=e=>{e.preventDefault();back();};
+// Repeated Escapes on the same native dialog can produce a non-cancelable
+// close. Handle navigation first, after editors and popovers get the key.
+$("modal").onkeydown=e=>{
+  if(e.key!=="Escape"||e.defaultPrevented||e.isComposing||!modalBack)return;
+  e.preventDefault();
+  if(!e.repeat)back();
+};
+$("modal").oncancel=e=>{e.preventDefault();if(e.cancelable)back();else dismiss();};
 function status(label,cls=""){
   $("live").hidden=!label;$("live").textContent=label;$("live").className="status "+cls;
 }
@@ -419,8 +440,11 @@ const taskReplies=(()=>{
       if(!snapshot.events.some(e=>e.role==="assistant"&&!e.streaming))return;
       const key=threadKey(current),entry=entries.get(key),ref=snapshot.reply_ref;
       // An old view can still be on screen when the list gets ahead of watch.
-      if(entry&&!entry.read&&entry.at>Math.max(opening,snapshot.reply_at||0)&&
-        !(ref&&ref===entry.ref))return;
+      if(entry&&!entry.read){
+        // Only fall back to the time of opening when the reader has no
+        // comparable evidence. A stale first frame is not a read receipt.
+        if(ref&&entry.ref?ref!==entry.ref:entry.at>(snapshot.reply_at||opening))return;
+      }
       // In a shared CLI the completed watch often precedes the library by
       // one poll. Remember that exact turn, never a guessed completion time.
       if(!entry&&!ref||entry?.read&&(!ref||entry.ref===ref))return;
@@ -991,6 +1015,7 @@ function record(r,res,queried=false){
   }
   r.message=({accepted:"引擎已接收",submitted:"已提交，等待引擎更新",recorded:"已写入历史",dispatching:"正在派发",rejected:errors[res.detail]||"引擎拒绝了操作"})[res.state]||"请核对原终端";
   if(r.failed&&r.outgoing&&r.rejection==="BUSY")r.message=busySend;
+  if(r.failed&&r.resume)r.message=resumeFailure(r.rejection);
   if(res.state==="unknown"){
     const why=Object.hasOwn(uncertainReason,res.detail)?uncertainReason[res.detail]:uncertainReason.VERIFY_STATUS;
     r.message=(queried?"尚无新回执。":"")+why+"。操作可能已执行，请先核对，避免重复提交。";
@@ -1020,7 +1045,7 @@ function select(row,initialText="",createdAtRevision){
     const draft=firstDraft||$("text").value;
     drafts.set(current.session,draft);
     const linked=current.state==="history"&&attempts.get(current.session);
-    if(linked?.session&&linked.session!==current.session)moveHistoryDraft(current.session,linked);
+    if(linked?.draftSource===current.session&&linked.session!==closing)moveHistoryDraft(linked);
     else if(row&&row.session!==current.session&&threadKey(row)===threadKey(current)&&draft&&!drafts.get(row.session)){
       drafts.set(row.session,draft);
     }
@@ -1216,16 +1241,19 @@ $("model").onchange=()=>{
 function resize(){
   const box=$("text");box.style.height="auto";box.style.height=Math.min(140,box.scrollHeight)+"px";controls();
 }
-$("text").oninput=()=>{recovered("action");recovered("voice");resize();};
+$("text").oninput=()=>{lastComposerTap=null;recovered("action");recovered("voice");resize();};
 $("text").onkeydown=e=>{
-  if(!mobile&&e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();$("send").click();}
+  if(!mobile&&e.key==="Enter"&&!e.shiftKey&&!e.isComposing){
+    e.preventDefault();
+    if(!e.repeat)$("send").click();
+  }
 };
 document.onkeydown=e=>{
   if(e.key!=="/"||e.ctrlKey||e.metaKey||e.altKey||e.isComposing||$("shell").hidden||
      $("choicePanel").open||$("agents").open||$("agentDialog").open||$("fileViewer").open||/TEXTAREA|INPUT|SELECT/.test(e.target.tagName))return;
   if($("modal").open&&!drawer?.panel)return;
   e.preventDefault();
-  if(drawer?.panel)drawer.panel.search.focus();
+  if(drawer?.panel)focusFilter(drawer.panel.search);
   else if(sidebar)$("filter").focus();
   else workspaceMenu(true);
 };
@@ -1370,7 +1398,10 @@ async function upload(session,file,checkDraft){
 function browse({fromAttach=false}={},id=version){
   if(id!==version||!projectFiles())return;
   const project=current?.project||catalog?.project;
-  fileBrowser({project,session:current?.session,back:fromAttach?()=>{if($("attach").disabled)dismiss();else $("attach").click();}:!current?workspaceMenu:null});
+  const back=fromAttach?()=>{
+    if($("attach").disabled)dismiss();else $("attach").click();
+  }:drawer?drawerBack(".drawerFiles"):null;
+  fileBrowser({project,session:current?.session,back});
 }
 $("taskFolder").onclick=()=>browse();
 $("sessionMeta").onclick=e=>{
@@ -1415,17 +1446,29 @@ function linkResume(r,session){
   const source=r.session;
   r.session=session;
   if(!attempts.has(session))attempts.set(session,r);
-  if(current?.session!==source&&attempts.get(source)===r)moveHistoryDraft(source,r);
+  if(attempts.get(source)!==r)return;
+  // The receipt survives a disconnect. Its draft transfer is for this resume only.
+  r.draftSource=source;
+  if(current?.session!==source)moveHistoryDraft(r);
 }
-function moveHistoryDraft(source,r){
+function moveHistoryDraft(r){
+  const source=r.draftSource;
+  delete r.draftSource;
+  moveDraft(source,r.session,r);
+}
+function moveDraft(source,session,owner){
   const text=drafts.get(source);
-  if(!text||source===r.session)return;
+  if(!text||source===session)return;
   drafts.delete(source);
-  const here=current?.session===r.session,latest=attempts.get(r.session)||r;
-  if(text===(here?$("text").value:drafts.get(r.session)))return;
-  if(latest!==r||(here?editingDraft():drafts.get(r.session)))keepUnsent(latest,text);
-  else if(here){$("text").value=text;resize();controls();}
-  else drafts.set(r.session,text);
+  const here=current?.session===session,latest=attempts.get(session);
+  if(text===(here?$("text").value:drafts.get(session)))return;
+  if((owner&&latest!==owner)||busy.has(session)||(here?editingDraft():drafts.get(session))){
+    const record=latest||{};
+    keepUnsent(record,text);
+    if(!latest)attempts.set(session,record);
+    if(here)receipt();
+  }else if(here){$("text").value=text;resize();}
+  else drafts.set(session,text);
 }
 function finishOutgoing(r,late=false){
   const draft=r.outgoing;
@@ -1612,9 +1655,9 @@ async function submit(op,reply){
       if(!row||r.generation!==cycle)return;
       // The binding can replace the log in the rail before its reply arrives.
       // Associate the draft with that binding even when dispatch was cancelled.
-      if(row.session&&row.actions)linkResume(r,row.session);
+      if(!row.session||!row.actions)throw Error(row.detail||"STALE_BINDING");
+      linkResume(r,row.session);
       if(guard!==version){r.message="已切换会话，消息未发送";return;}
-      if(!row.session||!row.actions)throw Error(row.detail==="NO_HISTORY"?"找不到原会话，请刷新列表":row.detail||"STALE_BINDING");
       if(!row.actions.some(a=>a==="send"||a==="send_peer"))throw Error(row.readonly_reason||(row.state==="active"?"BUSY":"READ_ONLY"));
       if(busy.has(row.session))throw Error("BUSY");
       if(files.length&&!row.actions.includes("upload"))throw Error("原会话当前不支持上传附件");
@@ -1623,11 +1666,12 @@ async function submit(op,reply){
       session=args.session=row.session;linked=row;
       busy.add(session);setAttempt(session,r);
     }catch(e){
-      if(version===guard){
-        if(e.message==="WRITER_BUSY"){markOccupied(r);return;}
-        r.problem=unsentReason(e)+"，草稿已保留";r.message="";
-        $("draftError").textContent=r.problem;$("draftError").hidden=false;
-      }
+      if(r.generation!==cycle)return;
+      if(version===guard&&e.message==="WRITER_BUSY"){markOccupied(r);return;}
+      // Keep the outcome on the originating attempt even after the user leaves.
+      // Only controls() for that task may display it.
+      r.problem=resumeFailure(e.message);
+      r.message="";
       return;
     }finally{
       if(!linked)finish();
@@ -1673,8 +1717,23 @@ async function submit(op,reply){
     }else{r.message=checkReason(e);r.check=true;}
   }finally{finish();if(r.generation===cycle)refresh();}
 }
-$("send").onclick=()=>submit(snapshot?.active_turn&&has("steer")?"steer":"send");
-$("stop").onclick=()=>submit("interrupt");
+// Stop can move under the finger that just tapped Send. A quick rejection
+// can also restore the draft before the second tap. Remember no message data.
+let lastComposerTap;
+document.addEventListener("pointerdown",event=>{
+  if(!lastComposerTap)return;
+  if(event.target.closest("#send,#stop"))lastComposerTap.held=repeatTap(lastComposerTap,event);
+  else lastComposerTap=null;
+},true);
+function composerAction(event,op){
+  if(event.detail){
+    if(lastComposerTap?.held||repeatTap(lastComposerTap,event))return;
+    lastComposerTap={x:event.clientX,y:event.clientY,time:event.timeStamp};
+  }
+  return submit(op);
+}
+$("send").onclick=e=>composerAction(e,snapshot?.active_turn&&has("steer")?"steer":"send");
+$("stop").onclick=e=>composerAction(e,"interrupt");
 $("redirect").onclick=()=>{
   if(localCommand($("text").value))return;
   const turn=snapshot.active_turn,session=current.session;
@@ -1783,6 +1842,7 @@ function desktopSettings(){
   checks.prepend(icon("code"));checks.id="engineCheck";
   const mode=el("p","连接方式 · 正在读取…");
   modal("设置",defaults,...(about?.windows?[checks]:[]),computer,devicesButton,...(["off","relay"].includes(about?.network)?[]:[service]),refreshButton,...(sidebar?[reset]:[]),mode);
+  drawerParent("#disconnect");
   // A different console can join or leave a relay while this tab stays open.
   refreshMode(mode).catch(()=>{mode.textContent="连接方式 · 暂时无法读取";});
 }
@@ -1871,14 +1931,17 @@ function enter(){
   mountSidebar();
   refresh();loadCatalog().catch(()=>{});window.bridgeNotice();
 }
-async function connect(raw){
+function pairTicket(raw){
+  let data;try{data=JSON.parse(raw);}catch{throw Error("BAD_TICKET");}
+  if(!data?.to?.id||![1,2,3].includes(data.v)||!/^[0-9a-f]{32}$/.test(data.token)||typeof data.relay!=="boolean")throw Error("BAD_TICKET");
+  if(data.fallback!==undefined&&(data.v!==2||data.fallback!=="forward"))throw Error("BAD_TICKET");
+  if(data.v===3&&(!data.service||data.relay||!/^[0-9a-f]{64}$/.test(data.entry)))throw Error("BAD_TICKET");
+  return data;
+}
+async function connect(data){
   const seq=++pairGeneration;
   try{
-    let data;try{data=JSON.parse(raw);}catch{throw Error("BAD_TICKET");}
-    if(!data?.to?.id||![1,2,3].includes(data.v)||!/^[0-9a-f]{32}$/.test(data.token)||typeof data.relay!=="boolean")throw Error("BAD_TICKET");
     const {to,v,token,relay}=data;
-    if(data.fallback!==undefined&&(v!==2||data.fallback!=="forward"))throw Error("BAD_TICKET");
-    if(v===3&&(!data.service||relay||!/^[0-9a-f]{64}$/.test(data.entry)))throw Error("BAD_TICKET");
     bindDevice(v===3?{v,to,relay,service:data.service}:v===2?{to,v,relay,rendezvous:data.rendezvous,fallback:data.fallback}:{to,v,relay});
     $("scan").hidden=true;$("welcomeError").textContent="";$("welcomeTitle").textContent="正在连接…";
     $("savedDevices").hidden=true;
@@ -1955,7 +2018,7 @@ $("scan").onclick=async()=>{
     const value=await native({action:"scan"});
     if(seq!==pairGeneration)return;
     if(value?.manual===true)$("paste").click();
-    else await connect(value);
+    else await connect(pairTicket(value));
   }catch(e){
     if(seq!==pairGeneration||e.message==="CANCELLED")return;
     if(e.message.startsWith("CAMERA_"))phone.cameraProblem(e.message);
@@ -1985,8 +2048,23 @@ async function withdrawPairing(missingCode=false){
 }
 $("paste").onclick=()=>{
   if($("scan").hidden){withdrawPairing();return;}
+  $("welcomeError").textContent="";
   const area=el("textarea");area.placeholder="粘贴电脑端复制的配对信息";area.setAttribute("aria-label","配对信息");area.spellcheck=false;area.autocomplete="off";
-  modal("手动配对",el("p","仅使用自己电脑生成的内容，配对信息两分钟内有效。"),area,button("连接","primary wide",()=>{const text=area.value.trim();dismiss();connect(text);}));
+  area.id="pairInput";area.setAttribute("aria-describedby","dialogError");
+  area.oninput=()=>{area.removeAttribute("aria-invalid");$("dialogError").textContent="";};
+  const submit=button("连接","primary wide",()=>{
+    const raw=area.value.trim();
+    let data;
+    try{data=pairTicket(raw);}
+    catch{
+      const link=/^https?:\/\//i.test(raw);
+      if(link)area.value="";
+      area.setAttribute("aria-invalid","true");area.focus();
+      throw Error((link?"控制台链接仅供电脑使用。":raw?"配对信息无效。":"")+"请在电脑上点「复制配对信息」，再粘贴完整内容。");
+    }
+    dismiss();return connect(data);
+  });
+  modal("手动配对",el("p","仅使用自己电脑生成的内容，配对信息两分钟内有效。"),area,submit);
 };
 async function refreshMode(mode){
   const key=auth,info=await rpc("about");
@@ -2155,9 +2233,8 @@ function applyScope(data,full=false,request=++scopeRead){
   }
   $("create").hidden=!(data.workspace&&data.write);
   drawer?.syncAccess?.();
-  if(previous&&(!!previous.decide!==!!data.decide||!!previous.write!==!!data.write||
-    !!previous.files!==!!data.files||lostFiles)&&
-     $("modal").open&&$("modal").classList.contains("settingsPage"))phone.settings(data,!!$("modal").querySelector(".connectionInfo"));
+  if(previous&&$("modal").matches("[open].settingsPage")&&grantKey(previous)!==grantKey(data))
+    phone.syncSettings(previous,data);
   quota.sync();
   if(current?.state==="history"&&snapshot)historyOptions(current,snapshot);
   if(snapshot&&previous&&previous.write!==data.write)draw(snapshot);
@@ -2215,6 +2292,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
   editorModal(scope=>scope.workspace&&scope.write,settings?"默认设置":"新建任务",form);
   if(settings)parentPage(mobile?phone.settings:desktopSettings);
   else{
+    drawerParent(".drawerTools button");
     $("modal").classList.add("taskEditor");
     prompt.focus();
   }
@@ -2426,28 +2504,48 @@ async function queryScope(request=++scopeRead){
 // Updating a grant invalidates in-flight reads. A fresh request distinguishes
 // a changed scope from a revoked device without retrying the original action.
 async function recheckGrant(){
-  const id=cycle,client=agentClient,request=++scopeRead;
-  try{await queryScope(request);}
-  catch(e){
-    // Only a newer successful read can supersede this failed recheck.
-    if(request<appliedScope)return;
-    if(id===cycle&&client===agentClient)await leaveForPairing(e.message==="DENIED"?"当前授权已失效，请重新配对。":
-      "无法确认当前权限，请稍后从已配对的电脑重新连接。");
+  const id=cycle,client=agentClient;
+  for(let attempt=0;attempt<2;attempt++){
+    const request=++scopeRead;
+    try{await queryScope(request);return;}
+    catch(e){
+      if(request<appliedScope||id!==cycle||client!==agentClient)return;
+      // A second grant edit can invalidate even this read at the host's
+      // final revision check. Confirm only membership, never replay a write.
+      if(!attempt&&e.message==="DENIED")continue;
+      return leaveForPairing(e.message==="DENIED"?"当前授权已失效，请重新配对。":
+        "无法确认当前权限，请稍后从已配对的电脑重新连接。");
+    }
   }
 }
-async function workspaceMenu(focusSearch=false,range=null){
+// Returning within the same drawer visit restores the search, not an old
+// authorization or cached DOM. A fresh open on a phone starts unfiltered.
+function drawerBack(trigger){
+  return ()=>sidebar||!drawerVisit?dismiss():workspaceMenu(false,null,{...drawerVisit,trigger});
+}
+function drawerParent(trigger){
+  if(drawerVisit)parentPage(drawerBack(trigger));
+}
+async function workspaceMenu(focusSearch=false,range=null,visit=null){
   const top=el("p","正在读取工作区…");
   modal(mobile?computers.title(true):"会话与历史",top);
+  drawerVisit=null;
   $("modal").classList.add("navDrawer");quota.sync();
   openingSearch=range?{top,range}:null;
   try{
     const data=await readScope();
     if(!top.isConnected||!$("modal").open)return;
     const body=$("dialogBody");
-    const count=el("p"),list=el("div",null,"liveTasks"),panel=data.workspace?historyPanel(null,railFilter):null;
+    if(visit?.cycle!==cycle)visit=null;
+    const count=el("p"),list=el("div",null,"liveTasks"),panel=data.workspace?historyPanel(null,railFilter,visit?.filter):null;
+    function restoreTrigger(){
+      if(!visit||document.activeElement!==$("dialogTitle")||body.scrollTop)return;
+      body.scrollTop=visit.top;
+      $("modal").querySelector(visit.trigger)?.focus({preventScroll:true});
+    }
     openingSearch=null;drawer={count,list,panel};
     renderList();
-    const files=button("电脑文件","sideButton drawerFiles",()=>computerFiles()?fileBrowser({back:workspaceMenu}):browse());
+    const files=button("电脑文件","sideButton drawerFiles",()=>computerFiles()?fileBrowser({back:drawerBack(".drawerFiles")}):browse());
     files.prepend(icon("folder"));
     drawer.syncAccess=()=>{
       files.hidden=!computerFiles()&&(!!current||!projectFiles());
@@ -2457,6 +2555,7 @@ async function workspaceMenu(focusSearch=false,range=null){
     if(!panel){
       top.textContent="仅限已配对的任务。需要更多项目时请在电脑端重新配对。";
       body.append(files,count,list);
+      restoreTrigger();
       return;
     }
     const tools=el("div",null,"drawerTools");
@@ -2472,16 +2571,17 @@ async function workspaceMenu(focusSearch=false,range=null){
     drawer.syncAccess();
     body.replaceChildren(panel.root);
     if(focusSearch)focusFilter(panel.search,range);
-    await panel.load();
+    await panel.load(0,visit?.filter?.depth);
+    if(visit&&drawer?.panel===panel){restoreTrigger();return;}
     if(drawer?.panel===panel&&!focusSearch&&!body.scrollTop&&!body.contains(document.activeElement)){
       body.querySelector(".entry.selected")?.scrollIntoView({block:"nearest"});
     }
   }catch(err){
-    if(inDialog(top))top.replaceWith(el("p",failure(err)),button("重试","quiet",()=>workspaceMenu(focusSearch,range)));
+    if(inDialog(top))top.replaceWith(el("p",failure(err)),button("重试","quiet",()=>workspaceMenu(focusSearch,range,visit)));
   }
 }
 // One account index for the desktop rail and the phone drawer. Server sorts before pagination.
-function historyPanel(search,filtersState){
+function historyPanel(search,filtersState,initial=filtersState){
   const compact=!!search, root=el("section",null,"historyPanel"),filters=el("div",null,"historyFilters");
   const q=search||el("input"),project=el("select"),sort=el("select"),list=el("div",null,"results");
   const count=el("span","…"),caption=el("div","历史会话","caption");
@@ -2494,20 +2594,24 @@ function historyPanel(search,filtersState){
   project.setAttribute("aria-label","按项目筛选");sort.setAttribute("aria-label","会话排序");
   project.add(new Option("所有项目",""));
   for(const [value,name] of [["recent","最近更新"],["oldest","最早更新"],["title","标题"],["project","项目"]])sort.add(new Option(name,value));
-  if(filtersState){
-    q.value=filtersState.query;
-    if(filtersState.project)project.add(new Option(filtersState.project,filtersState.project,true,true));
-    sort.value=filtersState.sort;
+  if(initial){
+    q.value=initial.query;
+    if(initial.project)project.add(new Option(initial.project,initial.project,true,true));
+    sort.value=initial.sort;
   }
   filters.append(project,sort);root.append(caption,filters,list);
   let seq=0,timer,rows=[],next=null,activeRows=[],total,loading=false,loadError="";
   let projects=[],projectList="",labels=new Map();
   const folder=path=>labels.get(path)||folderName(path);
   const atTop=()=>compact||drawer?.panel?.root===root;
+  const mounted=()=>compact?root.isConnected:inDialog(root);
   function matches(row){
+    if(project.value&&project.value!==row.project)return false;
     const term=q.value.trim().toLowerCase();
-    return (!project.value||project.value===row.project)&&
-      (!term||[row.engine,names[row.engine],row.session,taskTitle(row),namesByThread.get(threadKey(row))?.title,row.project].some(s=>s?.toLowerCase().includes(term)));
+    if(!term)return true;
+    const log=namesByThread.get(threadKey(row));
+    return [row.engine,names[row.engine],row.session,taskTitle(row),log?.session,log?.title,row.project]
+      .some(s=>s?.toLowerCase().includes(term));
   }
   function pins(){
     if(!atTop())return [];
@@ -2531,6 +2635,17 @@ function historyPanel(search,filtersState){
     const days=(Date.UTC(now.getFullYear(),now.getMonth(),now.getDate())-Date.UTC(then.getFullYear(),then.getMonth(),then.getDate()))/86400000;
     return days<=0?"今天":days===1?"昨天":days<7?"过去 7 天":days<30?"过去 30 天":then.getFullYear()+" 年 "+(then.getMonth()+1)+" 月";
   }
+  function rememberLogs(items){
+    // Recent activity can advance a reply while search or paging keeps
+    // older rows on screen. Redrawing those rows must not undo the update.
+    for(const row of items){
+      if(!row.thread_ref)continue;
+      const key=threadKey(row),prior=namesByThread.get(key);
+      if(prior&&(prior.updated>row.updated||
+        prior.updated===row.updated&&prior.reply_at>(row.reply_at||0)))continue;
+      namesByThread.set(key,row);
+    }
+  }
   function drawRows(){
     const nodes=[],live=bindings(roster);
     const paths=[...new Set([...projects,...roster.map(r=>r.project).filter(Boolean),...(project.value?[project.value]:[])])].sort();
@@ -2542,7 +2657,6 @@ function historyPanel(search,filtersState){
     }
     for(const row of rows){
       if(row.session===current?.session)current.pinned=!!row.pinned;
-      if(row.thread_ref)namesByThread.set(threadKey(row),row);
     }
     if(compact){header();}
     const promoted=new Set(atTop()?topTasks({observed,matches,pins}).map(threadKey):[]);
@@ -2567,20 +2681,30 @@ function historyPanel(search,filtersState){
     if(loadError)nodes.push(el("p",loadError),button("重试","more quiet",()=>load(next||0),{keepFocus:true}));
     else if(next!=null){
       const more=button("加载更多","more quiet wide",()=>load(next),{keepFocus:true});
-      more.disabled=loading;nodes.push(more);
+      // A poll may rebuild this button while the next page is in flight.
+      // Match button(..., {keepFocus:true}) so the replacement can take focus.
+      if(loading)more.setAttribute("aria-disabled","true");
+      nodes.push(more);
     }
     if(!nodes.length&&rows.length===hidden)nodes.push(el("p",loading?"正在读取历史…":q.value||project.value?"没有匹配的会话":"尚无历史会话"));
     replaceTaskRows(list,nodes);highlight();
   }
+  function syncActivity(page){
+    // The last page carries activity for the entire query, including rows
+    // retained from a previous page.
+    if(!page.desktop_active)return;
+    const latest=new Set(page.desktop_active);
+    for(const row of rows)row.desktop_running=latest.has(row.session);
+  }
   async function load(offset=0,depth=offset?0:rows.length||filtersState?.depth||0){
-    if(!root.isConnected)return;
+    if(!mounted())return;
     clearTimeout(timer);
     const generation=++seq,read=++activityRead;
+    const active=()=>seq===generation&&mounted();
     const filter={project:project.value,query:q.value.trim(),sort:sort.value};
     loading=true;loadError="";
     if(!rows.length)drawRows();
     try{
-      const active=()=>seq===generation&&(compact?root.isConnected:inDialog(root));
       const page=await libraryRange(filter,active,depth,offset?{items:rows,next:offset,total}:null);
       if(!page||!active())return;
       // Rebuilding an overlapping page can change projects without changing total.
@@ -2588,10 +2712,11 @@ function historyPanel(search,filtersState){
       const selected=page.items.find(row=>row.session===current?.session);
       if(selected)recovered("pin:"+selected.pinned);
       rows=page.items;next=page.next;total=page.total;
+      syncActivity(page);rememberLogs(rows);
       if(filtersState&&(!mobile||!filter.query&&!filter.project&&filter.sort==="recent"))filtersState.depth=rows.length;
       activeRows=trackDesktop(page,read,!!filter.query||!!filter.project)??activeRows;
     }catch(err){
-      if(seq!==generation||!root.isConnected)return;
+      if(!active())return;
       if(!rows.length)count.textContent="";
       loadError=failure(err);
     }
@@ -2613,10 +2738,9 @@ function historyPanel(search,filtersState){
   };
   sort.onchange=project.onchange=()=>reset(false);
   function activity(page,tasks){
-    const latest=new Set(page.desktop_active);
+    syncActivity(page);rememberLogs(page.items);
     let redraw=!!activeRows.length;
     activeRows=tasks;
-    for(const r of rows)r.desktop_running=latest.has(r.session);
     const pane=compact?$("sessionPane"):$("dialogBody");
     if(!loading&&!pane.scrollTop&&!root.contains(document.activeElement)&&!q.value&&!project.value&&sort.value==="recent"&&rows.length<=60){
       redraw||=next!==page.next||total!==page.total||json(projects)!==json(page.projects)||json(rows)!==json(page.items);
@@ -2624,7 +2748,8 @@ function historyPanel(search,filtersState){
     }
     if(redraw||activeRows.length){drawRows();renderList();}
   }
-  return {root,search:q,load,highlight,redraw:drawRows,activity,observed,matches,pins,folder,project:()=>project.value};
+  const filter=()=>({query:q.value,project:project.value,sort:sort.value,depth:rows.length});
+  return {root,search:q,load,highlight,redraw:drawRows,activity,observed,matches,pins,folder,filter,project:()=>project.value};
 }
 // Observe a selected Desktop log without attaching to its engine. A metadata
 // cursor avoids downloading the visible window until the source changes.
@@ -2696,8 +2821,11 @@ async function branchChat(){
   }
 }
 $("forkWriter").onclick=branchChat;
-const desktopEnds=new Map(),desktopRefs=new Set();
+const desktopEnds=new Map(),desktopRefs=new Map();
 const desktopBusy=row=>(row?.state==="history"||idleTask(row))&&desktopRefs.has(row.thread_ref);
+function clearActivity(row){
+  if(desktopRefs.get(row.thread_ref)===row.session)desktopRefs.delete(row.thread_ref);
+}
 function trackDesktop(page,read,filtered=false){
   // A delayed history page still supplies the requested rows, but a newer
   // activity check may already have changed which threads are writable.
@@ -2708,9 +2836,13 @@ function trackDesktop(page,read,filtered=false){
   appliedActivity=read;
   taskReplies.observe(page.items);
   const tasks=page.desktop_tasks||page.items.filter(r=>r.desktop_running);
-  // A filtered view cannot clear activity outside the search results.
+  // A filtered page can retire only the exact logs it rechecked. Another
+  // project's record may share the same thread reference.
   if(!filtered)desktopRefs.clear();
-  for(const row of tasks)if(row.thread_ref&&historyRow(row).desktop_running)desktopRefs.add(row.thread_ref);
+  else if(page.desktop_active){
+    for(const row of page.items)if(!row.desktop_running)clearActivity(row);
+  }
+  for(const row of tasks)if(row.thread_ref&&historyRow(row).desktop_running)desktopRefs.set(row.thread_ref,row.session);
   if(idleTask(current)||current?.state==="history")controls();
   return tasks;
 }
@@ -2722,9 +2854,9 @@ function observeDesktop(row,page){
   const ended=(row.desktop_running||desktopBusy(row))&&page.desktop_running===false;
   row.desktop_running=!!page.desktop_running;
   row.updated=page.updated||row.updated;
-  if(row.desktop_running){desktopEnds.delete(row.session);if(row.thread_ref)desktopRefs.add(row.thread_ref);}
+  if(row.desktop_running){desktopEnds.delete(row.session);if(row.thread_ref)desktopRefs.set(row.thread_ref,row.session);}
   if(ended){
-    desktopRefs.delete(row.thread_ref);
+    clearActivity(row);
     desktopEnds.set(row.session,row.updated);
     sidebar?.redraw();drawer?.panel?.redraw();renderList();
   }
@@ -2869,18 +3001,26 @@ function confirmDisconnect(row,valid){
   modal("断开 Bridge 连接",el("p",note+extra+warning),confirmation("确认断开","border wide",async()=>{
     if(!valid()||disconnectTarget(current)?.session!==session)throw Error("STALE_BINDING");
     if(closing)throw Error("BUSY");
-    const source=current.session;
+    const source=current.session,linked=attempts.get(source),generation=cycle;
     closing=session;busy.add(source);controls();
     try{
       const result=await rpc("close",{session});
       if(!result.closed)throw Error("STALE_BINDING");
-      if(!valid())return;
+      if(generation!==cycle)return;
+      if(linked?.session===session)delete linked.draftSource;
+      const history=result.history;
+      const matched=history&&threadKey(history)===threadKey(row);
+      if(!valid()){
+        // The user left while Close was in flight. Keep the draft reachable
+        // through the matching log without taking them away from their new task.
+        if(source===session&&matched)moveDraft(session,history.session);
+        return;
+      }
       dismiss();
       roster=roster.filter(r=>r.session!==session);
       lastList="";
-      const history=result.history;
       if(source===session){
-        if(history&&threadKey(history)===threadKey(row)){
+        if(matched){
           drafts.set(history.session,$("text").value);
           await openTask(history);
         }else select(null);

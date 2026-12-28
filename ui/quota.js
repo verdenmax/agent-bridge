@@ -67,7 +67,7 @@ const quota=(()=>{
     list.setAttribute("aria-live","polite");
     modal("账户额度",list);
     $("modal").classList.add("quotaPage");
-    if(mobile)parentPage(workspaceMenu);
+    drawerParent(".quotaRing");
     if(!allowed()){list.append(el("p",messages.denied));return;}
     for(const key of ["codex","claude","antigravity"]){
       const node=el("section"),head=el("h3",names[key]);

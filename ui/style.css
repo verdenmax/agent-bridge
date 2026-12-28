@@ -379,6 +379,7 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
 .historyPanel .log b{font-size:14px;font-weight:500}
 .historyPanel .log small{font-size:12px;margin-top:3px}
 .historyPanel .results{overflow:visible;max-height:none}
+.historyPanel .more[aria-disabled=true]{opacity:.45;cursor:progress}
 #draftError{overflow-wrap:anywhere;color:#b33626;font-size:13px;padding:2px 4px 9px}
 #composer #draftError[role=status]{color:var(--muted)}
 #composer.blocked #text{min-height:0;height:1.6em}

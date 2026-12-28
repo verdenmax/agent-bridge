@@ -1006,10 +1006,7 @@ function syncApprovalTools(panel,items){
 // Resolving a card can move a different decision under the same finger.
 // Keep only the last pointer position, never the request or its contents.
 let lastDecisionTap;
-function repeatDecision({clientX:x,clientY:y,timeStamp:time}){
-  const prior=lastDecisionTap;
-  return prior&&time-prior.time<repeatWindow&&Math.hypot(x-prior.x,y-prior.y)<24;
-}
+const repeatDecision=event=>repeatTap(lastDecisionTap,event);
 function decisions(items,followup,waiting,replies){
   const notice=!items.length&&waiting&&({question:"回答问题",approval:"审批",both:"审批和回答问题"})[waiting];
   const subscribe=notice&&has("observe");
