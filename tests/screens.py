@@ -584,8 +584,8 @@ async def screens(b, link):
     captures = os.environ.get("CAPTURE_DIR")
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(ignore_default_args=["--hide-scrollbars"], executable_path=shutil.which("chromium") or shutil.which("google-chrome"))
-        async def view(w,h):
-            page = await browser.new_page(viewport={"width":w,"height":h})
+        async def view(w,h,*,touch=False):
+            page = await browser.new_page(viewport={"width":w,"height":h},has_touch=touch)
             page.on("pageerror",lambda e:errors.append(str(e)))
             page.set_default_timeout(14000)
             return page
@@ -595,7 +595,7 @@ async def screens(b, link):
                 await page.screenshot(path=Path(captures)/(name+".png"),animations="disabled")
             assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
-        pc, app = await view(1250,820), await view(390,844)
+        pc, app = await view(1250,820), await view(390,844,touch=True)
         folder=b.project/".codex"/"sessions"/"2026"/"01"/"01"
         folder.mkdir(parents=True)
         other_project="/example/two  spaces/second/"+b.project.name
@@ -2920,8 +2920,29 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.get_by_role("button",name="放弃修改并退出").click()
         await capture(app,"decision")
         await touch_targets(app,"#decisions button:visible")
-        # Closing the drawer restores focus, without approving the request.
         approval=app.get_by_text("允许本次",exact=True)
+        # A tap outside the title menu can land directly above Approve.
+        # Cover both a quick second tap and a menu retired during contact.
+        await approval.scroll_into_view_if_needed()
+        rect=await approval.bounding_box()
+        point=(rect["x"]+rect["width"]/2,rect["y"]+rect["height"]/2)
+        # Rebuild the card during contact, as when the pending set changes.
+        await approval.evaluate("""b=>b.addEventListener("pointerdown",()=>{
+          decisions([]);decisions(snapshot.pending);
+        },{once:true})""")
+        await app.touchscreen.tap(*point)
+        await expect(approval).to_be_enabled()
+        for retire in (False,True):
+            await app.locator("#commands").tap()
+            panel=app.locator("#choicePanel")
+            assert await panel.evaluate("(p,xy)=>document.elementFromPoint(...xy)===p",point)
+            if retire:
+                await panel.evaluate('p=>p.addEventListener("pointerdown",()=>pickers.close(),{once:true})')
+            await app.touchscreen.tap(*point)
+            if not retire:await app.touchscreen.tap(*point)
+            await expect(panel).to_be_hidden()
+            await expect(approval).to_be_enabled()
+        # Closing the drawer restores focus, without approving the request.
         await approval.focus()
         await app.keyboard.press("/")
         await expect(app.get_by_role("searchbox")).to_be_focused()

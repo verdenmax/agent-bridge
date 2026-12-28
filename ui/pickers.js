@@ -44,7 +44,14 @@ const pickers=(()=>{
     const box=panel();
     box.onclose=()=>{if(!box.open)close();};
     box.oncancel=e=>{e.preventDefault();cancel();};
-    box.onpointerdown=e=>{
+    // Closing on pointerdown lets WebViews send the same tap's click to
+    // a newly uncovered button. A long press opening this menu starts elsewhere.
+    let backdrop=false;
+    box.onpointerdown=e=>{backdrop=e.target===box;};
+    box.onpointercancel=()=>{backdrop=false;};
+    box.onclick=e=>{
+      if(!backdrop||e.target!==box)return;
+      backdrop=false;
       const r=box.getBoundingClientRect();
       if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)close();
     };

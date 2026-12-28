@@ -276,25 +276,37 @@ function banner(message,source="action"){
 function recovered(source){
   if($("banner").dataset.source===source)banner("");
 }
-// Only remember the touch coordinates and the page generation. A second
-// tap in the same spot must not activate the sheet that just opened.
+// A touch must end on the same surface. An update or a notification can
+// close a dialog between contact and the WebView's synthesized click.
 let sheetPage=0;
-if(mobile){
-  let contact=false,last;
-  document.addEventListener("touchstart",e=>{contact=e.touches.length===1;},{capture:true,passive:true});
-  document.addEventListener("touchcancel",()=>{contact=false;},{capture:true,passive:true});
+{
+  let touch,last;
+  // A new request may replace an old one under the finger. Don't keep
+  // detached buttons or their answer forms alive after a view change.
+  const pressed=new WeakMap();
+  const surface=target=>target.closest("dialog")?.id;
+  document.addEventListener("pointerdown",e=>{
+    if(!e.isTrusted)return;
+    touch=e.pointerType==="touch"&&e.isPrimary?{dialog:surface(e.target),page:sheetPage}:null;
+    const button=touch&&e.target.closest("button");
+    if(button)pressed.set(button,touch);
+  },true);
+  // WebKit may still synthesize a click after canceling a hidden target.
+  document.addEventListener("pointercancel",()=>{if(touch)touch.cancelled=true;},true);
   document.addEventListener("click",e=>{
     if(!e.isTrusted)return;
-    const tap=contact&&e.detail;
-    contact=false;
-    const control=e.target.closest("button");
-    if(!tap||!control){last=null;return;}
-    const exposed=last?.guided&&!tour.active()||
-      last&&last.page!==sheetPage&&control.closest("#modal,#fileViewer");
-    if(exposed&&repeatTap(last,e)){
+    const start=touch;touch=null;
+    if(!start||!e.detail){last=null;return;}
+    const dialog=surface(e.target),button=e.target.closest("button");
+    // A second tap in the same spot can hit an approval or Send under
+    // the close button, or an action in a newly opened sheet.
+    const changed=start.cancelled||start.dialog!==dialog||start.page!==sheetPage;
+    const exposed=last&&button&&(last.guided&&!tour.active()||last.dialog&&last.dialog!==dialog||
+      last.page!==sheetPage&&button.closest("#modal,#fileViewer"));
+    if(changed||button&&pressed.get(button)!==start||exposed&&repeatTap(last,e)){
       e.preventDefault();e.stopImmediatePropagation();return;
     }
-    last={page:sheetPage,guided:tour.active(),x:e.clientX,y:e.clientY,time:e.timeStamp};
+    last=dialog||button?{page:sheetPage,dialog,guided:tour.active(),x:e.clientX,y:e.clientY,time:e.timeStamp}:null;
   },true);
 }
 let modalBack,editorAllowed,draftDialog=false,dialogSession=null,drawerVisit;
