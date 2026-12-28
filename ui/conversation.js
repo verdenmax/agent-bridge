@@ -20,7 +20,7 @@ async function libraryRange(filter,active,depth,previous=null,rebuild=true){
   }while(cursor<depth);
   return {...page,items:[...rows.values()]};
 }
-function replaceTaskRows(list,nodes){
+function replaceTaskRows(list,nodes,priorAnchor){
   const focused=document.activeElement;
   const owned=list.contains(focused),more=owned&&focused.matches(".more");
   // Removing a focused row may empty the scroll viewport during blur.
@@ -28,19 +28,29 @@ function replaceTaskRows(list,nodes){
   const pane=owned?list.closest("#sessionPane,#dialogBody,#agentRows"):null;
   const rect=pane&&focused.getBoundingClientRect(),top=rect?.top||0;
   const viewport=pane?.getBoundingClientRect();
-  const inView=!viewport||rect.bottom>viewport.top&&top<viewport.bottom;
-  // After scrolling away from the focused task, keep the first visible
+  const tools=pane?.querySelector(".drawerTools")?.getBoundingClientRect();
+  const inView=!viewport||rect.bottom>Math.max(viewport.top,tools?.bottom||0)&&top<viewport.bottom;
+  // After scrolling away from the focused task, keep the central visible
   // row in place. At the top, allow new pins to appear normally.
-  const anchor=!inView&&!more&&pane.scrollTop>0?
-    readingAnchor(pane.querySelectorAll(".entry,.agentRow"),pane):null;
+  const anchor=!inView&&pane.scrollTop>0?
+    priorAnchor||readingAnchor(pane.querySelectorAll(".entry,.agentRow"),pane,true):null;
   const key=n=>n.dataset.thread||n.dataset.session;
   const seen=more?new Set([...list.querySelectorAll("[data-session]")].map(key)):null;
   updateRows(list,nodes);
   if(!owned)return;
+  function restorePosition(next){
+    // The other list may gain a row later in this same render.
+    if(pane)queueMicrotask(()=>{
+      if(document.activeElement!==next||!pane.contains(next))return;
+      if(!inView){anchor?.();return;}
+      const row=next.getBoundingClientRect();
+      if(pane.scrollTop||row.bottom>viewport.bottom)pane.scrollTop+=row.top-top;
+    });
+  }
   if(more){
     // An activity poll can repaint the same page after the user scrolled
     // away. Keep their reading position even if a page is still in flight.
-    if(nodes.includes(focused))return;
+    if(nodes.includes(focused))return restorePosition(focused);
     // Only carry keyboard focus forward if it stayed on the load button.
     const entries=nodes.filter(n=>n.dataset.session);
     // Follow the largest surviving group, not an isolated row that may
@@ -53,6 +63,7 @@ function replaceTaskRows(list,nodes){
     const next=entries[boundary]||list.querySelector(".more")||entries.at(-1);
     next?.focus({preventScroll:true});
     if(inView)next?.scrollIntoView({block:"nearest"});
+    else if(next)restorePosition(next);
   }else if(focused.dataset.session){
     const thread=focused.dataset.thread;
     function restore(rows){
@@ -60,20 +71,20 @@ function replaceTaskRows(list,nodes){
         thread&&rows.find(n=>n.dataset.thread===thread);
       if(!next)return;
       next.focus({preventScroll:true});
-      // The other list may gain a row later in this same render.
-      if(pane)queueMicrotask(()=>{
-        if(document.activeElement!==next||!pane.contains(next))return;
-        if(!inView){anchor?.();return;}
-        const row=next.getBoundingClientRect();
-        if(pane.scrollTop||row.bottom>viewport.bottom)pane.scrollTop+=row.top-top;
-      });
+      restorePosition(next);
       return true;
     }
     // A running thread can move between history and live tasks in one render.
     // Wait for both lists without taking focus from a newly selected control.
     if(!restore(nodes)&&thread&&pane)queueMicrotask(()=>{
-      if(document.activeElement===document.body&&pane.isConnected)
-        restore([...pane.querySelectorAll(".entry[data-session]")]);
+      if(document.activeElement!==document.body||!pane.isConnected)return;
+      if(restore([...pane.querySelectorAll(".entry[data-session]")]))return;
+      // A newly pinned task can push the focused result onto the next page.
+      const boundary=list.querySelector(".more");
+      if(boundary?.pageOffset==null)return;
+      boundary.focus({preventScroll:true});
+      if(inView)boundary.scrollIntoView({block:"nearest"});
+      else anchor?.();
     });
   }
 }
@@ -657,17 +668,17 @@ function liveLabel(rows){
   const viewOnly=live.length-offline-available;
   return [running?"正在执行 "+running:"",available?"可操作 "+available:"",viewOnly?"仅查看 "+viewOnly:"",offline?"离线 "+offline:""].filter(Boolean).join(" · ");
 }
-function renderList(){
+function renderList(priorAnchor){
   if(drawer){
     const rows=topTasks(drawer.panel),entry=taskEntries(drawer.list);
     syncPlainText(drawer.count,liveLabel(rows));
-    replaceTaskRows(drawer.list,rows.map(r=>entry(r,drawer.panel?.folder(r.project))));
+    replaceTaskRows(drawer.list,rows.map(r=>entry(r,drawer.panel?.folder(r.project))),priorAnchor);
   }
   if(!sidebar)return;
   sidebar.highlight();
   const rows=topTasks(sidebar),entry=taskEntries($("roster"));
   syncPlainText($("count"),liveLabel(rows));$("count").hidden=!$("count").textContent;
-  replaceTaskRows($("roster"),rows.map(r=>entry(r,sidebar.folder(r.project))));
+  replaceTaskRows($("roster"),rows.map(r=>entry(r,sidebar.folder(r.project))),priorAnchor);
 }
 function header(){
   $("commands").hidden=!current;$("homeTitle").hidden=!!current;
@@ -924,19 +935,20 @@ function readingRef(node){
 }
 // Measure before either page changes. Rows may leave the live window and
 // reappear in the previous page in the same update.
-function readingAnchor(rows,viewport=$("scroll")){
+function readingAnchor(rows,viewport=$("scroll"),tasks=false){
   const bounds=viewport.getBoundingClientRect();
-  const center=viewport===$("scroll")?bounds.top+bounds.height/2:bounds.top;
+  const center=tasks||viewport===$("scroll")?bounds.top+bounds.height/2:bounds.top;
   let restore;
   for(const node of rows){
     if(!viewport.contains(node)||node.closest(".steps:not([open]) .activityLog"))continue;
     const rect=node.getBoundingClientRect();
     if(rect.bottom<=bounds.top||rect.top>=bounds.bottom)continue;
     if(restore&&rect.top>center)break;
-    const offset=rect.top-bounds.top,anchor=readingRef(node);
+    // A task at the center may itself move between history and the pins.
+    const offset=rect.top-bounds.top,anchor=readingRef(node),fallback=tasks?restore:null;
     restore=()=>{
       const row=anchor();
-      if(!viewport.contains(row))return;
+      if(!viewport.contains(row))return fallback?.();
       const group=row.closest(".activityLog")?.closest(".steps");
       if(group&&!group.open)group.open=true;
       viewport.scrollTop+=row.getBoundingClientRect().top-viewport.getBoundingClientRect().top-offset;

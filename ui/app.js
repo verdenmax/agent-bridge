@@ -358,6 +358,11 @@ document.addEventListener("click",event=>{
   const control=event.target.closest?.("button");
   if(pressed&&(pressed.command!==composerCommand(control)||
       pressed.touch&&(pressed.cancelled||control&&pressedButtons.get(control)!==pressed))){
+    // A synthesized touch click can focus a different task before being
+    // cancelled. Enter must not open that task after the rejected tap.
+    if(pressed.touch&&drawer&&control===document.activeElement&&
+         control?.matches(".entry[data-session],.more")&&$("dialogBody").contains(control))
+      $("dialogTitle").focus({preventScroll:true});
     event.preventDefault();event.stopImmediatePropagation();return;
   }
   // Opening a long-press menu or dismissing a sheet must not activate
@@ -3713,7 +3718,6 @@ function historyPanel(search,filtersState,initial=filtersState){
       previous=label;
       nodes.push(taskEntry(r,folder(r.project),r===binding?null:binding||r));
     }
-    if(total!=null)syncPlainText(count,String(total-hidden));
     if(loadError)nodes.push(el("p",loadError),pageButton("重试",()=>{
       // The retry button will be removed. Keep a pending return anchored to
       // the title unless the reader deliberately focuses another control.
@@ -3736,6 +3740,7 @@ function historyPanel(search,filtersState,initial=filtersState){
     if(!nodes.length&&!promoted.size)nodes.push(loading?el("p","正在读取历史…","drawerHint"):
       el("p",q.value.trim()||project.value?"没有匹配的会话":"尚无历史会话"));
     replaceTaskRows(list,nodes);highlight();
+    if(total!=null)syncPlainText(count,String(total-hidden));
   }
   function syncActivity(page){
     // The last page carries activity for the entire query, including rows
@@ -3752,12 +3757,14 @@ function historyPanel(search,filtersState,initial=filtersState){
     // Focused rows have their own position restoration in replaceTaskRows.
     const focused=pane.contains(document.activeElement)&&document.activeElement.matches(".entry,.more");
     const top=keepTop&&!focused&&pane.scrollTop;
-    const anchor=top>0&&top+pane.clientHeight<pane.scrollHeight-1?
-      readingAnchor(pane.querySelectorAll(".entry"),pane):null;
+    // A focused pin may be demoted. Measure before history grows above the
+    // reader, even though the live list restores its focus after drawRows.
+    const liveFocus=focused&&!list.contains(document.activeElement)&&pane.scrollTop;
+    const anchor=liveFocus||top>0&&top+pane.clientHeight<pane.scrollHeight-1?
+      readingAnchor(pane.querySelectorAll(".entry"),pane,true):null;
     if(!loading){pendingKeys=null;opening=false;}
-    drawRows();if(atTop())renderList();
-    if(top)pane.scrollTop=top;
-    anchor?.();
+    drawRows();if(atTop())renderList(liveFocus?anchor:null);
+    if(top){pane.scrollTop=top;anchor?.();}
     // Restore on the winning paint, even if a poll superseded the original
     // request. A failed first read keeps this position for an explicit retry.
     if(afterFirstPage&&!loading&&!loadError){

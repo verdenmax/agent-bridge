@@ -624,7 +624,7 @@ body:not(.mobile) #agents[open]{
 .agentRow time,.agentRow small{flex:none;font-size:12px;color:var(--muted)}
 .agentRow svg{flex:none;color:var(--muted)}
 .agentRow .taskSpinner{color:var(--accent);margin-inline:2px}
-.agentRow:has(.taskSpinner) small{color:var(--accent)}
+.agentRow .taskSpinner~small{color:var(--accent)}
 .agentRow svg:last-child{transform:rotate(-90deg)}
 #agentDialog[open]{width:min(var(--reader-width),95vw);height:min(88dvh,100% - 32px);padding:0;overflow:hidden;display:flex;flex-direction:column}
 #agentError:not(:empty){flex:none;max-height:25dvh;overflow:auto;overflow-wrap:anywhere;padding:10px 16px;margin:0;border-top:1px solid var(--line)}
@@ -1051,7 +1051,6 @@ body:not(.mobile) .quotaList section{padding-top:9px}
 .entry .pinMark{color:var(--secondary);margin-left:auto}
 .pinMark svg{width:16px;height:16px}
 .pinMark+.taskSpinner{margin-left:0}
-.entry:has(.pinMark) div{flex:1}
 #count{display:block;line-height:1.65;text-wrap:balance}
 
 /* Membership and usage share the existing settings surfaces and theme tokens. */
@@ -1155,7 +1154,7 @@ body:not(.mobile) #modal:has(.messageEdit,.sharePreview){width:min(620px,96vw)}
 /* Clip long parent paths at the start. The inner bdi keeps path components in order. */
 .fileCard .fileLabel .fileFolder{display:block;direction:rtl;text-align:left}
 .fileCard.chip .fileLabel:has(.fileFolder){display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:6px}
-.fileCard.chip .fileLabel:has(.fileFolder) b{grid-column:1/-1}
+.fileCard.chip .fileLabel b{grid-column:1/-1}
 .fileCard .fileOpen .fileMark{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:10px;background:var(--chip);color:var(--ink);overflow:hidden}
 .fileMark svg{width:22px;height:22px}
 .fileCard .fileMark img{width:100%;height:100%;object-fit:cover}

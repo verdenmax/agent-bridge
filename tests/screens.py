@@ -4683,14 +4683,21 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await search.fill("分页任务")
         await expect(links).to_have_count(60)
         # The other device can pin an older match not yet in this page.
+        # When this evicts the focused row, keep keyboard navigation on
+        # the button that can bring it back. Never open the new last row.
+        await links.last.focus()
         await b.call("pin",last_log,"--pinned","true")
         await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
         await expect(pc.locator("#roster .entry:has(.pinMark)")).to_contain_text("分页任务 62")
         await expect(links).to_have_count(59)
+        await expect(more).to_be_focused()
+        await expect(more).to_be_in_viewport()
         await b.call("pin",last_log,"--pinned","false")
         await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
         await expect(pc.locator("#roster .pinMark")).to_have_count(0)
         await expect(links).to_have_count(60)
+        await expect(more).to_be_focused()
+        await expect(more).to_be_in_viewport()
         # Previously visible rows move in both directions across the boundary.
         task(60,"分页任务 00a")
         task(59,"分页任务 61a")
