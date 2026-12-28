@@ -13,7 +13,7 @@ const messageFiles=(()=>{
     pendingExport=null;
     if(token)native({action:"cancelSave",token}).catch(()=>{});
   }
-  let archiveBack,covered=[];
+  let archiveBack,restoreMessage,covered=[];
   function back(){
     if(!archiveBack?.())close();
   }
@@ -28,6 +28,8 @@ const messageFiles=(()=>{
     for(const lower of covered)lower.inert=false;
     covered=[];
     if(dialog.open)dialog.close();
+    restoreMessage?.();restoreMessage=null;
+    dialog.querySelectorAll(".toast").forEach(tip=>tip.remove());
     $("fileBody").replaceChildren();
     $("fileTitle").textContent="";
     if(activeURL)URL.revokeObjectURL(activeURL);
@@ -535,6 +537,17 @@ const messageFiles=(()=>{
   // trigger that the browser restores focus to when the user presses Esc.
   function open(f,intent="preview",parent=null,folder=null){
     close();
+    // A reply can keep growing behind this dialog. Native focus restoration
+    // alone may leave the file link above the visible part of the conversation.
+    const origin=document.activeElement,scroll=$("scroll");
+    if(scroll.contains(origin)&&origin.matches(".fileLink,.fileOpen,.fileSave")){
+      const offset=origin.getBoundingClientRect().top-scroll.getBoundingClientRect().top;
+      restoreMessage=()=>{
+        if(document.activeElement!==origin||!scroll.contains(origin))return;
+        scroll.scrollTop+=origin.getBoundingClientRect().top-scroll.getBoundingClientRect().top-offset;
+        origin.scrollIntoView({block:"nearest",inline:"nearest"});
+      };
+    }
     projectPreview=!!f.path||fromProject.has(f.local)||!!parent?.restricted;
     if(parent){
       $("fileParent").hidden=false;
@@ -596,7 +609,8 @@ const messageFiles=(()=>{
           return save(image,"preview.png",live,()=>{},"copyImagePart",signal);
         }});
       describe();
-      titleObserver=new ResizeObserver(describe);
+      // A rotation can expose the full name and resize the observed status.
+      titleObserver=new ResizeObserver(()=>requestAnimationFrame(()=>{if(live())describe();}));
       titleObserver.observe(status);
       if(path===f.name&&!parent)titleObserver.observe(title);
       result.setAttribute("role","alert");
@@ -617,7 +631,7 @@ const messageFiles=(()=>{
             "文件仍在传输，请稍后重试。":failure(e));
         }finally{downloadButton.removeAttribute("aria-busy");progress(action);}
       };
-      const downloadButton=button("","primary",exportFile);
+      const downloadButton=button("","primary",exportFile,{keepFocus:true});
       downloadButton.setAttribute("aria-label",action);
       downloadButton.append(icon("download"),label);
       const canReference=()=>live()&&canQuote(f);
@@ -646,20 +660,24 @@ const messageFiles=(()=>{
       }
       let share;
       if(f.path){
+        let clearPathError,clearShareError;
         actions.append(button("复制路径","border",async()=>{
-          try{await copyText(f.path,viewer);if(live())flash("已复制相对路径",viewer);}
-          catch(e){if(live())report(e.message);}
-        }));
+          clearPathError?.();
+          // The action row belongs to this snapshot. The dialog is reused after Close.
+          try{await copyText(f.path,actions);if(live())flash("已复制相对路径",viewer);}
+          catch(e){if(live()&&e!==staleCopy)clearPathError=report(e.message);}
+        },{keepFocus:true}));
         const webFile=!mobile&&navigator.canShare&&new File([blob],downloadName(f.name),{type:mime||"application/octet-stream"});
         if(canExport&&(mobile||webFile&&navigator.canShare({files:[webFile]}))){
           share=button("分享文件","border",async()=>{
+            clearShareError?.();
             try{
               if(mobile)await save(blob,f.name,live,()=>{},"shareFilePart");
               else await navigator.share({files:[webFile]});
             }catch(e){
-              if(live()&&e.name!=="AbortError"&&e.message!=="CANCELLED")report(failure(e));
+              if(live()&&e.name!=="AbortError"&&e.message!=="CANCELLED")clearShareError=report(failure(e));
             }
-          });
+          },{keepFocus:true});
           share.prepend(icon("share"));actions.append(share);
         }
       }
