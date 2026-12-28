@@ -27,6 +27,15 @@ public final class UpdateTransferTest {
         File part=UpdateTransfer.incoming(dir,tag,key),apk=new File(dir,key+".apk");
         byte[] full="abcdef".getBytes();
         try{
+            check(UpdateTransfer.text(n->reply(200,null,-1,"list"),4).equals("list"));
+            try{
+                UpdateTransfer.text(n->reply(200,null,8,"list"),8);
+                throw new AssertionError("truncated manifest");
+            }catch(EOFException expected){}
+            try{
+                new UpdateTransfer(tag).download(new File(dir,"missing/part"),n->reply(200,null,1,"x"));
+                throw new AssertionError("missing cache directory");
+            }catch(UpdateTransfer.StorageFailure expected){}
             try{
                 new UpdateTransfer(tag).download(part,n->reply(200,null,6,"abc"));
                 throw new AssertionError("truncated file");

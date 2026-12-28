@@ -200,8 +200,9 @@ const phone=(()=>{
     // put retry actions before the draft in the accessibility order too.
     $("composer").before($("receipt"));
     followViewport();followDraft();
-    Object.assign(errors,{APP_UNSUPPORTED:"当前手机应用不支持此操作，请先更新应用。",NO_HANDLER:"没有可用的系统应用处理此操作。",NO_SPEECH:"没有听清，请再试一次。",SPEECH_PERMISSION:"请在系统设置中允许麦克风和语音识别。",SPEECH_UNAVAILABLE:"当前设备未提供可用的系统语音识别服务。",SPEECH_FAILURE:"语音服务暂不可用，请检查网络和系统语言设置。",UPDATE_FAILED:"暂时无法连接 GitHub，请稍后重试。",BAD_UPDATE:"安装包校验失败，已停止安装。",SIGNATURE:"签名或应用标识与当前版本不同，无法覆盖安装。",INSTALL_PERMISSION:"请允许本应用安装更新，返回后再次点击安装。"});
+    Object.assign(errors,{APP_UNSUPPORTED:"当前手机应用不支持此操作，请先更新应用。",NO_HANDLER:"没有可用的系统应用处理此操作。",NO_SPEECH:"没有听清，请再试一次。",SPEECH_PERMISSION:"请在系统设置中允许麦克风和语音识别。",SPEECH_UNAVAILABLE:"当前设备未提供可用的系统语音识别服务。",SPEECH_FAILURE:"语音服务暂不可用，请检查网络和系统语言设置。",UPDATE_FAILED:"暂时无法连接 GitHub，请稍后重试。",BAD_UPDATE:"安装包校验失败，已停止安装。",SIGNATURE:"签名或应用标识与当前版本不同，无法覆盖安装。",INSTALL_PERMISSION:"如系统提示，请允许本应用安装更新，返回后再次点击「确认安装」。"});
     if(window.BridgeNative)Object.assign(errors,{
+      UPDATE_STORAGE:"无法保存安装包。请检查手机剩余空间，清理后重新检查版本。",
       SPEECH_PERMISSION:"应用没有麦克风权限。请在应用权限中将麦克风设为「仅在使用时允许」，返回后再点麦克风。",
       SPEECH_SERVICE_PERMISSION:"应用已有麦克风权限，但系统语音服务拒绝了请求。请检查默认语音服务及其麦克风权限。",
       SPEECH_AUDIO:"无法录音。请检查系统麦克风总开关，或关闭正在占用麦克风的应用。",
@@ -455,7 +456,7 @@ const phone=(()=>{
           if(!asset){status.textContent=tag+" 暂未提供适合此安装渠道的 APK。";return;}
           if(asset==="verified")return ready(tag);
           available(tag,asset.partial);
-        }catch(e){status.textContent=failure(e);}
+        }catch(e){status.textContent=e.message==="OFFLINE"?errors.UPDATE_FAILED:failure(e);}
       },{keepFocus:true});
       function available(tag,partial,message){
         status.textContent=message||(partial>0?tag+" 已下载 "+byteSize(partial)+"，可以继续。":
@@ -473,7 +474,7 @@ const phone=(()=>{
           if(document.activeElement===install)status.focus({preventScroll:true});
           guardRepeat(install);
           try{
-            await native({action:"installUpdate",tag});status.textContent="请在系统安装界面确认更新。";
+            await native({action:"installUpdate",tag});status.textContent="已打开系统安装界面。若已取消，可再次点击「确认安装」。";
           }catch(e){
             status.textContent=failure(e);
             // An evicted or rejected package cannot be reused by the installer.
@@ -511,7 +512,9 @@ const phone=(()=>{
               if(finished||!active())return;
               if(Number.isFinite(sample?.bytes)){
                 meter.show(sample);
-                pause.hidden=sample.verifying===true;
+                const verifying=sample.verifying===true;
+                if(verifying&&!pause.hidden)status.textContent="正在校验 "+tag+"…";
+                pause.hidden=verifying;
               }
             }catch{} // The transfer result is authoritative, even if a sample was lost.
           }
@@ -527,7 +530,8 @@ const phone=(()=>{
           if(!active())return;
           if(e.message==="SIGNATURE"||e.message==="BAD_UPDATE")available(tag,0,failure(e));
           else{
-            status.textContent="下载中断。请重新检查版本，以恢复可用的下载进度。";
+            status.textContent=e.message==="UPDATE_STORAGE"?failure(e):
+              "下载中断。请检查网络和手机剩余空间，然后重新检查版本。";
             offer(retry);
           }
         }finally{
