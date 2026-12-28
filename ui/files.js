@@ -721,7 +721,7 @@ function fileBrowser({session,project,back,choose}={}){
   if(global)pane.dataset.locations="";
   const valid=()=>owner===cycle&&inDialog(pane)&&(global?scope===catalog?.file_policy?.revision:task===version);
   const title=choose?"选择授权文件夹":global?"电脑文件":"任务文件";
-  if(global)modal(title,pane);else sessionModal(title,pane);
+  if(global)modal(title,pane);else composerModal(title,pane);
   $("modal").classList.add("fileBrowser");
   function row(name,detail,folder,action){
     const b=button("","entry fileEntry",action),label=el("div");

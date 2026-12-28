@@ -494,6 +494,10 @@ const taskReplies=(()=>{
   function source(row){
     if(!row.managed||row.state!=="idle"||!row.thread_ref)return row;
     const key=threadKey(row),entry=entries.get(key),log=namesByThread.get(key);
+    // Reading the reply clears the dot, not the draft. Reselecting the
+    // highlighted task must not swap in an older idle binding mid-edit.
+    if(!row.pending_count&&current?.state==="history"&&current.project===row.project&&
+      threadKey(current)===key&&editingDraft())return current;
     // An external client can finish a newer turn while the managed timeline
     // is idle. Only a click can open the newer authorized history reader.
     return entry&&!entry.read&&entry.at>(row.reply_at||0)&&log?.reply_at===entry.at&&
@@ -938,10 +942,15 @@ function receipt(){
     }));
   }));
 }
+// An open composer dialog can already be picking a file for the next message.
+// Attachments and options still in the tray belong to the in-flight one.
+function startedNextDraft(){
+  return !!$("text").value||draftDialog&&$("modal").open;
+}
 function editingDraft(){
   // A picker can already belong to the next message before it returns a value.
-  return firstDraft||$("text").value||selected.length||$("model").value||$("reviewer").value||
-    fileCheck||$("picker").onchange||$("fileViewer").open||$("choicePanel").open||draftDialog&&$("modal").open||
+  return firstDraft||startedNextDraft()||selected.length||$("model").value||$("reviewer").value||
+    fileCheck||$("picker").onchange||$("fileViewer").open||$("choicePanel").open||
     mobile&&phone.recording();
 }
 function setAttempt(session,r){
@@ -1547,12 +1556,16 @@ $("computerFiles").onclick=()=>fileBrowser();
 // assistant quotations are not an echo. A visual match is never a write receipt.
 function echoKeys(events,draft){
   const keys=[];
+  // Match files::outgoing and wire::clean without changing the submitted or recoverable text.
+  const onlyFiles=draft.files&&!/\P{White_Space}/u.test(draft.text);
+  const projected=onlyFiles?"":draft.text.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g,"");
   for(const e of events){
     if(e.role!=="user"&&e.role!=="peer")continue;
-    if(e.attachments&&e.attachments.length!==draft.files)continue;
-    if(e.text!==draft.caption&&e.text!==draft.text&&
+    const sameCount=(e.attachments?.length??0)===draft.files;
+    if(e.attachments&&!sameCount)continue;
+    if(e.text!==draft.caption&&e.text!==draft.text&&!(sameCount&&e.text===projected)&&
       !(e.truncated&&e.text&&draft.caption.startsWith(e.text))&&
-      !(draft.files&&!draft.text.trim()&&(e.text==="[图片附件]"||e.text?.startsWith("附件 "))))continue;
+      !(onlyFiles&&(e.text==="[图片附件]"||e.text?.startsWith("附件 "))))continue;
     keys.push(json([e.role,e.turn,e.position??e.id??[e.timestamp,keys.length]]));
   }
   return keys;
@@ -1612,7 +1625,7 @@ function finishOutgoing(r,late=false){
     delete r.outgoing;
     // On an immediate rejection the file and options still belong to this
     // message. After switching views or checking status they can belong to a new one.
-    const editing=late?editingDraft():$("text").value;
+    const editing=late?editingDraft():startedNextDraft();
     if(r.followup){
       // The form owns its answers, even after a late rejection. Never restore into the composer.
       if(!here||!currentFollowup(r)||!activeReply?.isConnected||activeReply.answerText()!==draft.text)
@@ -1737,7 +1750,7 @@ async function submit(op,reply){
     if(r.check)unconfirmed.add(r);
     // Once dispatched, a lost acknowledgement must not replay an attachment
     // or an explicit permission on the next message. Keep definite failures editable.
-    const newerDraft=!!$("text").value;
+    const newerDraft=startedNextDraft();
     if(!reply&&guard===version&&r.outgoing&&(newerDraft||r.outgoing.dispatched&&(r.accepted||r.check))){
       if(files.length)resetFiles();
       if(args.permission||args.reviewer)$("reviewer").value="";
@@ -2780,6 +2793,20 @@ async function workspaceMenu(focusSearch=false,range=null,visit=null){
     if(inDialog(top))top.replaceWith(el("p",failure(err)),button("重试","quiet",()=>workspaceMenu(focusSearch,range,visit)));
   }
 }
+function selectedHistoryPin(pinned){
+  if(current?.state!=="history"||typeof pinned!=="boolean")return;
+  current.pinned=pinned;
+  recovered("pin:"+pinned);
+  pickers.check();
+}
+// A recent, unfiltered page starts with all pins unless the pins themselves
+// fill the page. An unpinned old conversation can fall outside this page.
+function recentPins(page,read){
+  const values=new Map(page.items.map(row=>[row.session,row.pinned]));
+  const complete=page.next===null||page.items.some(row=>row.pinned===false);
+  const value=session=>values.has(session)?values.get(session):complete?false:undefined;
+  return {read,value,pinned:page.items.filter(row=>row.pinned)};
+}
 // One account index for the desktop rail and the phone drawer. Server sorts before pagination.
 function historyPanel(search,filtersState,initial=filtersState){
   const compact=!!search, root=el("section",null,"historyPanel"),filters=el("div",null,"historyFilters");
@@ -2801,17 +2828,31 @@ function historyPanel(search,filtersState,initial=filtersState){
   }
   filters.append(project,sort);root.append(caption,filters,list);
   let seq=0,timer,rows=[],next=null,activeRows=[],total,loading=false,loadError="";
-  let projects=[],projectList="",labels=new Map();
+  let projects=[],projectList="",labels=new Map(),pinPoll;
+  const pane=compact?$("sessionPane"):$("dialogBody");
   const folder=path=>labels.get(path)||folderName(path);
   const atTop=()=>compact||drawer?.panel?.root===root;
   const mounted=()=>compact?root.isConnected:inDialog(root);
-  function matches(row){
+  function matches(row,aliases=true){
     if(project.value&&project.value!==row.project)return false;
     const term=q.value.trim().toLowerCase();
     if(!term)return true;
-    const log=namesByThread.get(threadKey(row));
-    return [row.engine,names[row.engine],row.session,taskTitle(row),log?.session,log?.title,row.project]
+    const log=aliases?namesByThread.get(threadKey(row)):null;
+    return [row.engine,names[row.engine],row.session,aliases?taskTitle(row):row.title,log?.session,log?.title,row.project]
       .some(s=>s?.toLowerCase().includes(term));
+  }
+  function changedPins(items,previous){
+    if(!pinPoll)return false;
+    const loaded=new Set();
+    for(const row of items){
+      const pinned=pinPoll.value(row.session);
+      if(typeof pinned==="boolean"&&pinned!==!!row.pinned)return true;
+      loaded.add(row.session);
+    }
+    // A new pin may be beyond the loaded pages. A log must match the host
+    // query itself, not a title or session alias from a different binding.
+    return (!items.length||items.some(row=>!row.pinned))&&
+      pinPoll.pinned.some(row=>!loaded.has(row.session)&&!previous?.value(row.session)&&matches(row,false));
   }
   function pins(){
     if(!atTop())return [];
@@ -2860,11 +2901,16 @@ function historyPanel(search,filtersState,initial=filtersState){
       project.value=paths.includes(value)?value:"";
     }
     project.title=project.value;
-    for(const row of rows){
-      if(row.session===current?.session)current.pinned=!!row.pinned;
-    }
     if(compact){header();}
     const promoted=new Set(atTop()?topTasks({observed,matches,pins}).map(threadKey):[]);
+    // Opening an old search result can put the current task beyond page one.
+    // Show it once while the unfiltered drawer hasn't reached its normal row.
+    if(!compact&&next!=null&&!q.value&&!project.value&&sort.value==="recent"&&
+      current?.state==="history"&&snapshot&&!snapshot.readFailed){
+      const key=threadKey(current);
+      if(!promoted.has(key)&&!rows.some(row=>threadKey(row)===key))
+        nodes.push(taskEntry(current,folder(current.project)));
+    }
     let previous="",hidden=0;
     for(const row of rows){
       const key=threadKey(row),binding=live.get(key);
@@ -2908,7 +2954,15 @@ function historyPanel(search,filtersState,initial=filtersState){
     const latest=new Set(page.desktop_active);
     for(const row of rows)row.desktop_running=latest.has(row.session);
   }
-  async function load(offset=0,depth=offset?0:rows.length||filtersState?.depth||0){
+  function paint(keepTop){
+    // Moving a row between lists can briefly shrink a scrolled pane.
+    // Focused rows have their own position restoration in replaceTaskRows.
+    const focused=pane.contains(document.activeElement)&&document.activeElement.matches(".entry,.more");
+    const top=keepTop&&!focused&&pane.scrollTop;
+    drawRows();if(atTop())renderList();
+    if(top)pane.scrollTop=top;
+  }
+  async function load(offset=0,depth=offset?0:rows.length||filtersState?.depth||0,keepTop=false){
     if(!mounted())return;
     clearTimeout(timer);
     const generation=++seq,read=++activityRead;
@@ -2919,10 +2973,12 @@ function historyPanel(search,filtersState,initial=filtersState){
     try{
       const page=await libraryRange(filter,active,depth,offset?{items:rows,next:offset,total}:null);
       if(!page||!active())return;
+      // The rows can predate a poll that already observed a pin on another device.
+      if(pinPoll?.read>read&&changedPins(page.items))return load(0,page.items.length,true);
       // Rebuilding an overlapping page can change projects without changing total.
       projects=page.projects;
       const selected=page.items.find(row=>row.session===current?.session);
-      if(selected)recovered("pin:"+selected.pinned);
+      if(selected)selectedHistoryPin(selected.pinned);
       rows=page.items;next=page.next;total=page.total;
       syncActivity(page);rememberLogs(rows);
       if(filtersState&&(!mobile||!filter.query&&!filter.project&&filter.sort==="recent"))filtersState.depth=rows.length;
@@ -2932,7 +2988,7 @@ function historyPanel(search,filtersState,initial=filtersState){
       if(!rows.length)count.textContent="";
       loadError=failure(err);
     }
-    loading=false;drawRows();if(atTop())renderList();
+    loading=false;paint(keepTop);
   }
   function reset(debounce){
     if(filtersState&&!mobile)Object.assign(filtersState,{query:q.value,project:project.value,sort:sort.value,depth:0,top:0});
@@ -2949,16 +3005,19 @@ function historyPanel(search,filtersState,initial=filtersState){
     e.preventDefault();q.value="";reset(false);
   };
   sort.onchange=project.onchange=()=>reset(false);
-  function activity(page,tasks){
+  function activity(page,tasks,latestPins){
     syncActivity(page);rememberLogs(page.items);
     let redraw=!!activeRows.length;
     activeRows=tasks;
-    const pane=compact?$("sessionPane"):$("dialogBody");
-    if(!loading&&!pane.scrollTop&&!root.contains(document.activeElement)&&!q.value&&!project.value&&sort.value==="recent"&&rows.length<=60){
+    const previous=pinPoll;
+    pinPoll=latestPins;
+    const changed=!loading&&changedPins(rows,previous);
+    if(!loading&&(changed||!pane.scrollTop&&!root.contains(document.activeElement))&&
+      !q.value&&!project.value&&sort.value==="recent"&&rows.length<=60){
       redraw||=next!==page.next||total!==page.total||json(projects)!==json(page.projects)||json(rows)!==json(page.items);
       rows=page.items;next=page.next;total=page.total;projects=page.projects;loadError="";
-    }
-    if(redraw||activeRows.length){drawRows();renderList();}
+    }else if(changed)return load(0,rows.length,true);
+    if(redraw||activeRows.length)paint(true);
   }
   const filter=()=>({query:q.value,project:project.value,sort:sort.value,depth:rows.length});
   return {root,search:q,load,highlight,redraw:drawRows,activity,observed,matches,pins,folder,filter,project:()=>project.value};
@@ -3086,7 +3145,11 @@ async function refreshDesktop(){
       page=await rpc("library",{sort:"recent",offset:0});
       if(stale()||!online||!page.desktop_active)return;
       const tasks=trackDesktop(page,read);
-      if(tasks){sidebar?.activity(page,tasks);drawer?.panel?.activity(page,tasks);}
+      if(tasks){
+        const pins=recentPins(page,read);
+        if(row?.state==="history")selectedHistoryPin(pins.value(row.session));
+        sidebar?.activity(page,tasks,pins);drawer?.panel?.activity(page,tasks,pins);
+      }
     }
     if(id!==version||row?.state!=="history"||!snapshot||snapshot.readFailed||observing===id||
       !(row.engine==="codex"||snapshot.desktop_running||page?.desktop_active?.includes(row.session)))return;
@@ -3184,6 +3247,8 @@ async function setPin(row,pinned){
     const result=await rpc("pin",{session,pinned});
     if(generation!==cycle)return;
     if(result.pinned!==pinned)throw Error("STALE_BINDING");
+    // Do not apply a pending activity poll from before this acknowledged write.
+    if(row.state==="history")appliedActivity=++activityRead;
     if(current?.session===session){
       current.pinned=pinned;
       recovered("pin:"+pinned);

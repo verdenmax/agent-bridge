@@ -93,8 +93,16 @@ async function subagents(extend=false){
   const active=()=>id===version&&current?.thread_ref===ref&&catalog?.workspace&&childPage===previous;
   try{
     const depth=panel.open?previous?.items.length:0;
-    const page=await libraryRange({parent:ref},active,depth,extend?previous:null);
+    let page=await libraryRange({parent:ref},active,depth,extend?previous:null);
     if(!page||!active())return;
+    // A newly updated child can push the selected row past the page boundary.
+    // Look one page further only if this refresh displaced a known row.
+    const selected=panel.open&&(rootReader()?.row.session||$("agentRows").querySelector(".agentRow:focus")?.dataset.session);
+    if(selected&&page.next!=null&&previous?.items.some(r=>r.session===selected)&&
+       !page.items.some(r=>r.session===selected)){
+      page=await libraryRange({parent:ref},active,0,page);
+      if(!page||!active())return;
+    }
     $("agentsError").textContent="";
     if(json(page)===json(previous))return;
     if(!page.total){
@@ -159,10 +167,10 @@ function linkedChild(ref,session){
   const rows=page?.items.filter(r=>r.thread_ref===ref);
   if(rows?.length===1&&!alreadyReading(rows[0],page===childPage?null:childReading))return rows[0];
 }
-function childLink(event,thread,previous){
+function childLink(event,thread,parent){
   if(!event.agent_ref||!catalog?.workspace)return;
-  // A changed tool output should not detach the focus target of an open reader.
-  const prior=previous?.querySelector("[data-agent-ref]");
+  // Refresh the tool in place while its child reader has the focus.
+  const prior=parent?.querySelector(":scope > [data-agent-ref]");
   if(prior?.dataset.agentRef===event.agent_ref&&prior.dataset.parentSession===thread.session)return prior;
   const link=button("查看子 Agent","quiet",()=>{
     const row=linkedChild(event.agent_ref,thread.session);
@@ -216,7 +224,7 @@ async function readBranch(reader,list){
     }
   }
 }
-function childList(selected){
+function childList(selected,top){
   const reader=childReading,list=el("div");
   if(reader?.retryBranch){
     reader.retryBranch=false;
@@ -225,9 +233,13 @@ function childList(selected){
   }
   if(!reader?.page?.total||!catalog?.workspace)return;
   sessionModal("子 Agent · "+reader.page.total,list);
-  const choose=row=>{dismiss();childView(row,true);};
+  const choose=row=>{
+    const top=$("dialogBody").scrollTop;
+    dismiss();childView(row,top);
+  };
   agentRows(list,reader.page,choose,more);
   if(selected){
+    $("dialogBody").scrollTop=top;
     const source=[...list.children].find(n=>n.dataset.session===selected);
     source?.focus({preventScroll:true});
     source?.scrollIntoView({block:"nearest"});
@@ -255,7 +267,12 @@ function backChild(){
   reflowReader(scroll,parent);
   parent.focus?.focus({preventScroll:true});
   if(parent.pending)parent.load();
-  if(child.fromList)childList(child.row.session);
+  if(child.listTop!=null)childList(child.row.session,child.listTop);
+}
+function rootReader(){
+  let origin=childReading;
+  while(origin?.up)origin=origin.up;
+  return origin;
 }
 function closeChild(){
   messageActions.stop();
@@ -264,20 +281,21 @@ function closeChild(){
   $("agentError").textContent="";
   $("agentTitle").textContent=$("agentTitle").title="";
   agentSummary($("agentBranch"));
-  let origin=childReading;
-  while(origin?.up)origin=origin.up;
+  const origin=rootReader();
   childReading=null;
   $("agentMessages").onscroll=null;
   $("agentMessages").replaceChildren();
   // The list may have been refreshed or resized while the child was open.
   if(childPage&&$("agents").open){
-    const source=[...$("agents").querySelectorAll(".agentRow")].find(n=>n.dataset.session===origin?.row.session);
-    source?.focus({preventScroll:true});
-    source?.scrollIntoView({block:"nearest"});
+    const list=$("agentRows");
+    const source=[...list.children].find(n=>n.dataset.session===origin?.row.session)||
+      list.querySelector(".more")||$("agentsClose");
+    source.focus({preventScroll:true});
+    source.scrollIntoView({block:"nearest"});
   }
   delete dialog.dataset.session;
 }
-function childView(row,fromList=false){
+function childView(row,listTop){
   if(alreadyReading(row,childReading))return;
   messageActions.stop();
   const dialog=$("agentDialog"),scroll=$("agentMessages"),id=version;
@@ -288,7 +306,7 @@ function childView(row,fromList=false){
     rememberReading(scroll,up,atTail(scroll));
     up.frame.hidden=true;
   }
-  const position=childReading={row,frame,up,fromList,load,top:0,following:true};
+  const position=childReading={row,frame,up,listTop,load,top:0,following:true};
   const active=()=>id===version&&dialog.open&&childReading===position&&catalog?.workspace;
   let cursor,loading=false,failed=false;
   childHeader(position);
@@ -1175,14 +1193,10 @@ function syncApprovalTools(panel,items){
     const prior=approvalTools.get(card),key=json(tool);
     if(prior?.key===key)continue;
     if(!tool){prior?.node.remove();approvalTools.delete(card);continue;}
-    const node=toolCard(tool,prior?.node.open??true);
-    if(prior){
-      const focus=document.activeElement;
-      prior.node.replaceWith(node);
-      if(focus===prior.node)node.focus({preventScroll:true});
-      else if(focus?.parentElement===prior.node&&focus.tagName==="SUMMARY")
-        node.querySelector("summary")?.focus({preventScroll:true});
-    }else card.querySelector("fieldset").before(node);
+    // The request owns this tool row. Replacing it resets the output's own
+    // scroll position and breaks focus restoration when a phone sheet closes.
+    const node=toolCard(tool,true,current,prior?.node);
+    if(!prior)card.querySelector("fieldset").before(node);
     approvalTools.set(card,{key,node,event:tool});
   }
   if(mobile)phone.syncApprovalSheet(approvalTools);
@@ -1373,6 +1387,13 @@ function toolGroup(group,expanded,live,thread,settled,previous,step=(_e,_i,_key,
   }
   return list;
 }
+function recordButton(parent,session,event){
+  const link=parent?.querySelector(":scope > .toolRecord")||
+    button("查看工具记录",mobile?"toolRecord border wide":"toolRecord quiet",()=>toolRecord(...link.recordArgs));
+  // Pagination can move a retained call into an earlier page.
+  link.recordArgs=[session,event.pageEnd,event.id,false];
+  return link;
+}
 function toolCard(event,open,thread=current,previous){
   const session=thread.session;
   if(mobile)return phone.tool(event,session,thread,previous);
@@ -1383,7 +1404,7 @@ function toolCard(event,open,thread=current,previous){
   const parts=[bar];
   const files=messageFiles.tool(event,thread);
   if(files)parts.push(files);
-  const child=childLink(event,thread,previous);
+  const child=childLink(event,thread,box);
   if(child)parts.push(child);
   for(const [key,label] of [["input","输入"],["output","输出"],["meta","执行信息"]]){
     if(!event[key])continue;
@@ -1392,10 +1413,8 @@ function toolCard(event,open,thread=current,previous){
     parts.push(el("small",label),block);
   }
   if(event.truncated)parts.push(el("small","预览已截断。"));
-  if(event.record){
-    const before=event.pageEnd;
-    parts.push(button("查看工具记录","quiet",()=>toolRecord(session,before,event.id,false)));
-  }else if(!event.input&&!event.output&&!event.meta)parts.push(el("small","当前授权或引擎未提供详情。"));
+  if(event.record)parts.push(recordButton(box,session,event));
+  else if(!event.input&&!event.output&&!event.meta)parts.push(el("small","当前授权或引擎未提供详情。"));
   updateRows(box,parts);
   return box;
 }
