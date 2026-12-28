@@ -101,6 +101,81 @@ impl Host {
         check_project(&cfg.project)?;
         Ok(cfg)
     }
+    // A task selector cannot be combined with a different project or global root.
+    // Never substitute the startup project for an unknown binding.
+    async fn browse_files(&self, a: &Access, op: Op) -> Result<Value> {
+        let (session, root, project) = match &op {
+            Op::Files {
+                session,
+                root,
+                project,
+                ..
+            }
+            | Op::ReadFile {
+                session,
+                root,
+                project,
+                ..
+            }
+            | Op::FileChunk {
+                session,
+                root,
+                project,
+                ..
+            } => (session, root, project),
+            _ => bail!("UNSUPPORTED"),
+        };
+        ensure!(
+            [session, root, project]
+                .iter()
+                .filter(|s| s.is_some())
+                .count()
+                <= 1,
+            "DENIED"
+        );
+        let base = self.base_config(a);
+        let path = if let Some(key) = session {
+            if key.starts_with("log-") {
+                ensure!(a.workspace, "DENIED");
+                self.library.file_project(&base, key, a.machine()).await?
+            } else {
+                self.routes
+                    .read()
+                    .unwrap()
+                    .get(key)
+                    .context("STALE_BINDING")?
+                    .cfg
+                    .project
+                    .clone()
+            }
+        } else if let Some(id) = root {
+            files::location(a, id)?
+        } else {
+            ensure!(a.workspace, "DENIED");
+            // Compatibility for old project-only clients. Machine-wide task
+            // discovery alone must not make arbitrary paths into file roots.
+            let path = project
+                .as_ref()
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| base.project.clone());
+            if path != base.project && a.peer != LOCAL {
+                ensure!(a.machine(), "DENIED");
+                let known = self
+                    .routes
+                    .read()
+                    .unwrap()
+                    .values()
+                    .any(|r| r.cfg.project == path);
+                ensure!(
+                    known || self.library.projects(&base).await?.contains(&path),
+                    "DENIED"
+                );
+            }
+            path
+        };
+        let policy = a.file_policy.clone();
+        tokio::task::spawn_blocking(move || files::browse(&path, &op, &policy)).await?
+    }
     fn in_scope(&self, a: &Access, key: &str) -> bool {
         a.machine()
             || a.session.as_deref() == Some(key)
@@ -527,6 +602,7 @@ impl Host {
         op.validate()?;
         let a = self.db.access(peer).await?;
         ensure!(a.permits(&op), "DENIED");
+        let catalog = matches!(&op, Op::Catalog { .. });
         let grant_changed = matches!(&op, Op::Scope { .. } | Op::Grant { .. } | Op::Revoke { .. });
         if let Some(key) = op.target() {
             ensure!(self.in_scope(&a, key), "DENIED");
@@ -555,7 +631,7 @@ impl Host {
             | Op::Transcript { session, .. } => Some(session.clone()),
             _ => None,
         };
-        let v = match &op {
+        let mut v = match &op {
             Op::Attachment {
                 session,
                 id,
@@ -606,6 +682,10 @@ impl Host {
                         row["workspace"] = json!(true);
                         row["files"] = json!(a.files);
                     }
+                    if a.peer != LOCAL && a.files {
+                        row["files"] = json!(true);
+                        row["file_revision"] = json!(digest(&a.revision));
+                    }
                     rows.push(row);
                 }
                 Value::Array(rows)
@@ -647,11 +727,12 @@ impl Host {
                 }
                 result => result?,
             },
-            Op::Files { project, .. }
-            | Op::ReadFile { project, .. }
-            | Op::FileChunk { project, .. } => {
-                let project = self.select_project(&a, project.as_deref())?.project;
-                tokio::task::spawn_blocking(move || files::browse(&project, &op)).await??
+            Op::FileRoots => {
+                let access = a.clone();
+                tokio::task::spawn_blocking(move || files::roots(&access)).await??
+            }
+            Op::Files { .. } | Op::ReadFile { .. } | Op::FileChunk { .. } => {
+                self.browse_files(&a, op.clone()).await?
             }
             Op::Quota { harness } => self.quotas.read(&self.cfg, &self.library, harness).await?,
             Op::Catalog { scope_only: true } => {
@@ -669,6 +750,10 @@ impl Host {
                 self.db.preferences(&a, Some(settings)).await?
             }
             Op::Scope {
+                file_mode,
+                file_roots,
+                hidden_files,
+                preview_only,
                 if_revision,
                 sandbox,
                 peer,
@@ -676,12 +761,20 @@ impl Host {
                 decide,
                 files,
             } => {
+                ensure!(!*files || *workspace || file_mode.is_some(), "BAD_GRANT");
+                let policy = files::FilePolicy::from_scope(
+                    *files,
+                    file_mode.as_deref(),
+                    file_roots,
+                    *hidden_files,
+                    *preview_only,
+                )?;
                 self.db
                     .scope(
                         peer.clone(),
                         *workspace,
                         *decide,
-                        *files,
+                        policy,
                         *sandbox,
                         if_revision.clone(),
                     )
@@ -921,6 +1014,10 @@ impl Host {
             | Op::Redirect { .. } => self.submit(a.clone(), op).await?,
             _ => bail!("UNSUPPORTED"),
         };
+        if catalog && a.files {
+            v["files"] = json!(true);
+            v["file_policy"] = a.file_policy.descriptor(&a);
+        }
         if grant_changed {
             self.uploads.reclaim_retired(&self.db).await;
         }

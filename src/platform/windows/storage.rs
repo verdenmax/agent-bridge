@@ -16,6 +16,19 @@ use windows_sys::Win32::{
     Storage::FileSystem::*,
 };
 
+pub fn local_drives() -> Vec<PathBuf> {
+    let drives = unsafe { GetLogicalDrives() };
+    (b'A'..=b'Z')
+        .filter(|c| drives & (1 << (c - b'A')) != 0)
+        .filter_map(|c| {
+            let p = [c as u16, 58, 92, 0];
+            // DRIVE_REMOVABLE and DRIVE_FIXED. A mapped network share is not a local root.
+            matches!(unsafe { GetDriveTypeW(p.as_ptr()) }, 2 | 3)
+                .then(|| PathBuf::from(format!("{}:\\", c as char)))
+        })
+        .collect()
+}
+
 pub fn native_path(s: &str) -> &str {
     s.strip_prefix(r"\\?\")
         .filter(|p| drive_path(p))
@@ -243,10 +256,15 @@ pub fn browse(
         let Ok(m) = item.metadata() else { continue };
         if m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0 && (m.is_file() || m.is_dir()) {
             listing.consider(m.is_file(), &name, || {
-                m.is_dir()
-                    || checked(&item.path())
-                        .and_then(|handle| info(&handle))
-                        .is_ok_and(|v| v.nNumberOfLinks == 1)
+                if m.is_file() && info(&checked(&item.path()).ok()?).ok()?.nNumberOfLinks != 1 {
+                    return None;
+                }
+                let modified = m
+                    .modified()
+                    .ok()?
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default();
+                Some((m.len(), modified.as_millis() as u64))
             });
         }
     }

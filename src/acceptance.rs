@@ -967,7 +967,7 @@ async fn persistent_device_requires_explicit_opt_in_and_can_be_revoked() {
     }
     assert!(
         store
-            .scope("p".into(), false, true, false, true, None)
+            .scope("p".into(), false, true, None, true, None)
             .await
             .is_err()
     );
@@ -989,7 +989,7 @@ async fn persistent_device_requires_explicit_opt_in_and_can_be_revoked() {
         .unwrap();
     assert!(!store.access("whole").await.unwrap().permits(&preset));
     store
-        .scope("whole".into(), true, true, false, true, None)
+        .scope("whole".into(), true, true, None, true, None)
         .await
         .unwrap();
     let allowed = store.access("whole").await.unwrap();
@@ -999,7 +999,7 @@ async fn persistent_device_requires_explicit_opt_in_and_can_be_revoked() {
             "whole".into(),
             true,
             true,
-            false,
+            None,
             false,
             Some(allowed.revision.clone()),
         )
@@ -1011,7 +1011,7 @@ async fn persistent_device_requires_explicit_opt_in_and_can_be_revoked() {
             "whole".into(),
             true,
             true,
-            true,
+            Some(Default::default()),
             true,
             Some(allowed.revision.clone()),
         )
@@ -1051,7 +1051,7 @@ async fn workspace_pairing_has_no_implicit_session_or_cross_project_fallback() {
     let a = db.access("p").await.unwrap();
     assert!(a.workspace && a.session.is_none() && !a.permits(&send("s", "m", "test")));
     assert!(
-        db.scope("p".into(), false, false, false, false, None)
+        db.scope("p".into(), false, false, None, false, None)
             .await
             .is_err()
     );
@@ -1061,7 +1061,7 @@ async fn workspace_pairing_has_no_implicit_session_or_cross_project_fallback() {
     assert!(other.access("p").await.is_err());
     assert!(
         other
-            .scope("p".into(), true, false, false, false, None)
+            .scope("p".into(), true, false, None, false, None)
             .await
             .is_err()
     );

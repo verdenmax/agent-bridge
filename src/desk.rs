@@ -208,14 +208,14 @@ fn manifest() -> Value {
     let mut actions = json!({
         "actions":"","about":"","devices":"","pair_start":"session | workspace=true","pair_check":"token","pair_cancel":"token",
         "pair_confirm":"token peer write interrupt seconds [session workspace project machine decide files persistent]",
-        "scope":"peer workspace [decide files sandbox if_revision]","revoke":"peer [if_revision]","list":"","catalog":"[scope_only]","quota":"harness","pin":"session pinned",
+        "scope":"peer workspace [decide files file_mode file_roots hidden_files preview_only sandbox if_revision]","revoke":"peer [if_revision]","list":"","catalog":"[scope_only]","quota":"harness","pin":"session pinned",
         "configure":"harness [model effort]","create":"id [project harness model effort fork] | id resume",
         "new":"[resume]","close":"session","cancel":"session","library":"[project query sort offset parent]","transcript":"session [before]",
         "tool_detail":"session call [offset before raw]","watch":"session [since settled]","history":"session",
         "models":"session","status":"id","send":"id session text [model effort reviewer permission attachments]","steer":"id session turn text [attachments]",
         "interrupt":"id session turn","redirect":"id session turn text",
-        "upload":"session name data [offset token finish]","files":"[project folder after]","read_file":"path [project]",
-        "file_chunk":"path [project offset version]","attachment":"session id [offset]",
+        "upload":"session name data [offset token finish]","file_roots":"","files":"[session root project folder after sort query]","read_file":"path [session root project]",
+        "file_chunk":"path [session root project offset version]","attachment":"session id [offset]",
         "alerts":"[since]","stream":"session [since]","control":"id session command [argument]","resolve":"id session request decision [answers]"
     });
     #[cfg(windows)]

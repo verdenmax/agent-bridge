@@ -251,6 +251,7 @@ pub(super) async fn request(
                 | "tool_detail"
                 | "models"
                 | "status"
+                | "file_roots"
                 | "files"
                 | "read_file"
                 | "file_chunk"
