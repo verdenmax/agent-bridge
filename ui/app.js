@@ -317,7 +317,12 @@ function settingsModal(...args){
 }
 function modal(title,...children) {
   sheetPage++;
-  if(drawer)drawerVisit={cycle,filter:drawer.panel?.filter(),top:$("dialogBody").scrollTop};
+  if(drawer){
+    // The footer works while a previous return is still loading its pages.
+    // Empty rows and a zero scroll offset are not a new reading position.
+    const pending=drawer.restoring;
+    drawerVisit={cycle,filter:pending?.filter||drawer.panel?.filter(),top:$("dialogBody").scrollTop||pending?.top||0};
+  }
   editorAllowed=null;draftDialog=false;
   dialogSession=null;
   parentPage(null);
@@ -2699,7 +2704,7 @@ async function workspaceMenu(focusSearch=false,range=null,visit=null){
       body.scrollTop=visit.top;
       $("modal").querySelector(visit.trigger)?.focus({preventScroll:true});
     }
-    openingSearch=null;drawer={count,list,panel};
+    openingSearch=null;drawer={count,list,panel,restoring:panel&&visit};
     renderList();
     const files=button("电脑文件","sideButton drawerFiles",()=>computerFiles()?fileBrowser({back:drawerBack(".drawerFiles")}):browse());
     files.id="drawerFiles";
@@ -2729,7 +2734,11 @@ async function workspaceMenu(focusSearch=false,range=null,visit=null){
     body.replaceChildren(panel.root);
     if(focusSearch)focusFilter(panel.search,range);
     await panel.load(0,visit?.filter?.depth);
-    if(visit&&drawer?.panel===panel){restoreTrigger();return;}
+    if(visit&&drawer?.panel===panel){
+      if(drawer.restoring)restoreTrigger();
+      drawer.restoring=null;
+      return;
+    }
     if(drawer?.panel===panel&&!focusSearch&&!body.scrollTop&&!body.contains(document.activeElement)){
       body.querySelector(".entry.selected")?.scrollIntoView({block:"nearest"});
     }
@@ -2935,6 +2944,7 @@ function historyPanel(search,filtersState,initial=filtersState){
     loading=false;paint(keepTop);
   }
   function reset(debounce){
+    if(drawer?.panel?.root===root)drawer.restoring=null;
     if(filtersState&&!mobile)Object.assign(filtersState,{query:q.value,project:project.value,sort:sort.value,depth:0,top:0});
     ++seq;clearTimeout(timer);
     rows=[];next=null;total=null;loading=true;loadError="";count.textContent="…";

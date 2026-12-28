@@ -2988,7 +2988,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # A delayed sidebar page can finish after the next activity check.
         old_page,release_page=asyncio.Event(),asyncio.Event()
         async def late_page(route):
-            if route.request.post_data_json["op"]!="library" or old_page.is_set():
+            request=route.request.post_data_json
+            if request["op"]!="library" or "query" not in request or old_page.is_set():
                 return await route.continue_()
             response=await route.fetch()
             old_page.set()
@@ -3246,11 +3247,21 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await pc.locator("#close").focus()
             await expect(pc.locator("#modal #disconnect")).to_be_in_viewport(ratio=1)
             await expect(pc.locator("#modal .quotaRing")).to_be_in_viewport(ratio=1)
-        # Escape goes back a level on a narrow desktop, preserving paged results.
-        await pc.locator("#disconnect").click()
+        # Jump from quota to settings before the drawer has reloaded its pages.
+        await pc.locator("#drawerQuota").click()
+        old_page.clear();release_page.clear()
+        await pc.route("**/rpc",late_page)
+        try:
+            await pc.keyboard.press("Escape")
+            await asyncio.wait_for(old_page.wait(),6)
+            await pc.locator("#disconnect").click()
+        finally:
+            release_page.set()
+            await pc.unroute("**/rpc",late_page)
         await expect(pc.locator("#dialogBack")).to_be_visible()
         await pc.keyboard.press("Escape")
         await expect(pc.locator("#modal #disconnect")).to_be_focused()
+        await expect(pc.locator("#dialogBody .log")).to_have_count(63)
         await expect(pc.locator("#dialogBody .entry.selected")).to_be_in_viewport(ratio=1)
         # Only a focused search should follow the user into the other layout.
         query=pc.get_by_role("searchbox")
