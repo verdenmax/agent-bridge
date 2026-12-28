@@ -758,6 +758,39 @@ class Device:
         await page.locator("#close").click()
         await expect(box).to_have_value("请核对手机端。")
         self.voice_failure=None
+        # A question arriving does not end dictation. Moving to the answer
+        # does, and a late transcription error must not take the keyboard.
+        await page.evaluate("()=>{++observationRevision;refreshing={client:agentClient};}")
+        try:
+            await box.fill("待替换的草稿")
+            await box.evaluate("el=>el.select()")
+            await page.locator("#mic").click()
+            await expect(page.locator("#hearing")).to_have_text("请核对")
+            await page.evaluate("""()=>decisions([{kind:"question",request:"during-voice",
+              title:"补充说明",questions:[{question:"文件名",options:[{label:"初稿"}]}]}])""")
+            await expect(page.locator("#finishVoice")).to_be_enabled()
+            answer=page.locator("#decisions textarea")
+            await page.locator("#decisions .choice").click()
+            await expect(box).to_have_value("请核对手机端。")
+            await expect(answer).to_have_value("初稿")
+            self.voice_failure=asyncio.Event()
+            await page.locator("#mic").click()
+            await expect(page.locator("#hearing")).to_have_text("请核对")
+            await answer.fill("项目说明")
+            await answer.evaluate("e=>e.setSelectionRange(0,2)")
+            await expect(page.locator("#voiceState")).to_have_text("正在转写…")
+            self.voice_failure.set()
+            await expect(page.locator("#banner")).to_contain_text("语音服务")
+            await expect(answer).to_be_focused()
+            await page.keyboard.insert_text("接口")
+            await expect(answer).to_have_value("接口说明")
+            await expect(box).to_have_value("请核对手机端。")
+        finally:
+            if self.voice_failure:self.voice_failure.set()
+            self.voice_failure=None
+            await page.evaluate("""()=>{
+              phone.cancel();draw(snapshot);controls();refreshing=false;observeSession(current);
+            }""")
         # An idle binding can share a thread with a running desktop task.
         await page.locator("#mic").click()
         await expect(page.locator("#hearing")).to_have_text("请核对")
