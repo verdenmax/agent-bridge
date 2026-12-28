@@ -91,6 +91,14 @@ trust_level = "trusted"
         assert "桌面记录" in str(await b.call("transcript",log["session"]))
         assert (await b.call("action",stdin=json.dumps({"op":"pin","session":log["session"],"pinned":True}).encode()))["pinned"]
         assert (await b.call("read-file","notes.txt"))["text"]=="中文预览"
+        volume=next(v for v in (await b.call("file-roots"))["roots"]
+                    if v["volume"] and Path(v["path"])==Path(project.anchor))
+        relative=(project/"notes.txt").relative_to(project.anchor).as_posix()
+        assert (await b.call("read-file",relative,"--root",volume["id"]))["text"]=="中文预览"
+        (project/"hidden.txt").write_text("private")
+        subprocess.run(["attrib","+H",str(project/"hidden.txt")],check=True)
+        assert "hidden.txt" not in {v["name"] for v in (await b.call("files"))["items"]}
+        await b.call("read-file","hidden.txt",error="DENIED")
         from bridge import file_chunks
         await file_chunks(b.call,project)
         extended="\\\\?\\"+str(project)
@@ -210,5 +218,6 @@ async def main(root):
 
 
 if __name__=="__main__":
-    with tempfile.TemporaryDirectory() as tmp:
+    # The system temp folder may itself be under protected AppData.
+    with tempfile.TemporaryDirectory(dir=Path.cwd()) as tmp:
         asyncio.run(main(Path(tmp).resolve()))

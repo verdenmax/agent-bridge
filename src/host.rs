@@ -762,13 +762,17 @@ impl Host {
                 files,
             } => {
                 ensure!(!*files || *workspace || file_mode.is_some(), "BAD_GRANT");
-                let policy = files::FilePolicy::from_scope(
+                let (enabled, mode, roots, hidden, preview) = (
                     *files,
-                    file_mode.as_deref(),
-                    file_roots,
+                    file_mode.clone(),
+                    file_roots.clone(),
                     *hidden_files,
                     *preview_only,
-                )?;
+                );
+                let policy = tokio::task::spawn_blocking(move || {
+                    files::FilePolicy::from_scope(enabled, mode.as_deref(), &roots, hidden, preview)
+                })
+                .await??;
                 self.db
                     .scope(
                         peer.clone(),

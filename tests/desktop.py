@@ -148,7 +148,8 @@ async def workspace(b,root,session,other,peer,remote):
     assert outside["session"] not in str(await remote("list"))
     await remote("history",outside["session"],error="DENIED")
     await remote("send",outside["session"],"blocked","--id","other-project",error="DENIED")
-    await b.call("grant",peer,"--project",str(elsewhere),"--write")
+    await b.call("grant",peer,"--project",str(elsewhere),"--write","--files")
+    await remote("files","--session",local["session"],error="DENIED")
     await remote("transcript",local["session"],error="DENIED")
     await remote("watch",local["session"],error="DENIED")
     owner_tool=(await b.call("transcript",local["session"]))["events"][0]["id"]
@@ -257,6 +258,10 @@ async def workspace(b,root,session,other,peer,remote):
     # Scope grants must apply even to direct RPCs using keys obtained before a re-pair.
     await b.call("grant",peer,"--machine","--write","--files")
     assert (await remote("catalog"))["machine"]
+    await remote("file-roots",error="DENIED")
+    (elsewhere/"history.txt").write_text("other project")
+    assert (await remote("read-file","history.txt","--session",foreign["session"]))["text"]=="other project"
+    await remote("files","--project",str(root.parent),error="DENIED")
     await remote("configure","claude","--model","sonnet","--effort","high")
     new=await remote("create","--id","else","--project",str(elsewhere))
     assert new["project"]==str(elsewhere)
@@ -619,6 +624,12 @@ async def main(root):
         await b.call("grant",peer,session)
         rows=await remote("list")
         assert len(rows)==1 and rows[0]["session"]==session and "send" not in rows[0]["actions"]
+        await b.call("scope",peer,"--files","--file-mode","project")
+        (root/"task-note.txt").write_text("one task")
+        assert (await remote("read-file","task-note.txt","--session",session))["text"]=="one task"
+        await remote("files","--session",other,error="DENIED")
+        await remote("files","--project",str(root),error="DENIED")
+        await remote("file-roots",error="DENIED")
         await b.call("send",session,"many-chunks","--id","many-chunks")
         full=(await b.until(session,lambda s:not s["active_turn"]))["events"][-1]
         preview=(await remote("history",session))["events"][-1]
