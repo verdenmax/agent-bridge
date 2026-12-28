@@ -964,13 +964,21 @@ class Device:
         }""")
         buttons = page.locator("#sample .activity")
         await buttons.first.click()
+        command=page.get_by_label("复制命令",exact=True)
+        await command.focus()
+        await page.evaluate("""()=>{
+          phone.syncToolSheet([{...sampleCommand,output:"# Guide"}],current);
+        }""")
+        await expect(command).to_be_focused()
         meta=page.locator(".callMeta summary")
         await meta.press("Enter")
         await page.evaluate("""()=>{
+          getSelection().selectAllChildren(document.querySelector(".callBox .part:last-child pre"));
           phone.syncToolSheet([{...sampleCommand,status:"done",meta:"exitCode: 0",
             output:"# Guide\\nPlease review the changes.\\n<img src=x>"}],current);
           delete window.sampleCommand;
         }""")
+        assert await page.evaluate("getSelection().toString()")=="# Guide"
         await expect(meta).to_be_focused()
         await expect(page.locator(".callMeta[open]")).to_contain_text("exitCode: 0")
         await meta.press("Enter")
