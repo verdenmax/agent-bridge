@@ -1729,7 +1729,7 @@ async function refresh({writerCheck=false,verifyScope=false}={}){
     if(draftTarget&&!list.some(row=>row.session===draftTarget))
       delete resumed.draftSource;
     const reconnect=!online||verifyScope;
-    online=true;recovered("list");roster=list;subagents();
+    online=true;recovered("list");roster=trackRunning(list,roster);subagents();
     if(reconnect)quota.reconnect();
     if(mobile&&!computers.sealed())$("pendingRoster")?.dispatchEvent(new Event("verified"));
     if(reconnect&&grant)phone.syncConnection(grant);
@@ -3700,7 +3700,8 @@ function historyPanel(search,filtersState,initial=filtersState){
       rows=page.items;next=page.next;total=page.total;
       syncActivity(page);rememberLogs(rows);
       if(filtersState&&(!mobile||!filter.query&&!filter.project&&filter.sort==="recent"))filtersState.depth=rows.length;
-      activeRows=trackDesktop(page,read,!!filter.query||!!filter.project)??tasks;
+      const observed=trackDesktop(page,read,!!filter.query||!!filter.project);
+      activeRows=trackRunning(observed??tasks,activeRows);
     }catch(err){
       if(!active())return;
       retry={offset,depth,keepTop};
@@ -3743,9 +3744,9 @@ function historyPanel(search,filtersState,initial=filtersState){
     syncActivity(page);rememberLogs(page.items);
     let redraw=!!activeRows.length;
     const recent=sort.value==="recent";
-    // The background index is always recent-first. A differently ordered
-    // view keeps its host order and re-queries only for relevant changes.
-    if(recent)activeRows=tasks;
+    // The poll is unfiltered and recent-first. Keep the selected history
+    // order while retaining native start times across all repaints.
+    if(recent)activeRows=trackRunning(tasks,activeRows);
     const previous=pinPoll;
     pinPoll={...latestPins,tasks,active:new Set(page.desktop_active)};
     // The activity query can replace only the same, unfiltered first page.

@@ -385,6 +385,7 @@ impl Managed {
             project: None,
             title: None,
             reply_at: v.events.reply_at,
+            turn_started_at: v.active.as_ref().map(|_| v.events.turn_started_at),
             updated: v
                 .events
                 .tail
@@ -478,6 +479,7 @@ async fn drive(
                         let n=p.request("session/prompt",json!({"sessionId":id,"prompt":files::prompt(&op,false)})).await?;
                         prompt=Some(n);
                         let mut v=view.lock().await;v.active=Some(marker);v.stop=None;
+                        v.events.turn_started_at=now_millis();
                         v.events.append(received(files::outgoing(&op)));
                         let _=reply.send(Ok(json!({"state":"submitted"})));
                     }

@@ -124,6 +124,34 @@ def history_line(index):
     return f"History line {index}"+suffix
 
 
+async def check_running_order(page):
+    """Exercise both task lists with conflicting start and last-update times."""
+    order=await page.evaluate("""()=>{
+      const previous=roster,panel=mobile?drawer.panel:sidebar,list=mobile?drawer.list:$("roster");
+      const {pins,observed,matches}=panel;
+      const row=(session,at,updated)=>({session,title:session,engine:"codex",actions:[],
+        state:"active",turn_started_at:at,updated,project:"/sample"});
+      const old=row("old",10,90),cli={...row("cli",null,80),thread_ref:"cli"};
+      const legacy={...row("legacy",null,30),state:"busy",engine:"claude"};
+      const draw=(...batch)=>{
+        roster=trackRunning(batch,roster);renderList();
+        return [...list.children].map(n=>n.dataset.session).join(" ");
+      };
+      try{
+        panel.matches=()=>true;
+        panel.pins=()=>[{...row("pin",null,1),pinned:true,state:"history"}];
+        panel.observed=()=>[{...row("log",20,100),state:"history",desktop_running:true,thread_ref:"cli"}];
+        const first=draw(old,cli,legacy);
+        panel.observed=()=>[];
+        const stream=draw({...legacy,updated:200},{...old,updated:300},{...cli,updated:400});
+        const restart=draw(cli,{...old,turn_started_at:40},legacy);
+        return [first,stream,restart];
+      }finally{
+        Object.assign(panel,{pins,observed,matches});roster=previous;renderList();
+      }
+    }""")
+    assert order==["pin legacy cli old","pin legacy cli old","pin old legacy cli"],order
+
 async def check_live_pages(pc,append):
     """Keep reading in place both before and after crossing a page boundary."""
     reading=pc.get_by_text("History line 165",exact=True)
@@ -4050,6 +4078,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.get_by_text("used b",exact=True).wait_for()
         await app.locator("#switcher").click()
         await expect(app.locator("#dialogBody .entry:not(.log)").first).to_be_visible()
+        for page in (pc,app):
+            await check_running_order(page)
         running=pc.locator("#roster").get_by_role("img",name="正在执行")
         await expect(running).to_have_count(0)
         await pc.locator("#text").fill("wait")
