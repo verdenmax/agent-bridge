@@ -3731,11 +3731,19 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 await app.locator("#historyOrder").select_option("title")
                 await app.get_by_role("searchbox").fill("Start 0")
                 await expect(app.locator("#dialogBody .log")).to_have_count(1)
+            else:
+                # Snapshot the close target in the opening click, before any
+                # of the three independent quota reads can grow the panel.
+                await pc.evaluate("""()=>document.querySelector("aside .quotaRing").addEventListener("click",()=>{
+                  window.quotaClose=$("close").getBoundingClientRect().top;
+                },{once:true})""")
             await page.locator(selector+" .quotaRing").click()
             await expect(page.locator(".quotaList section")).to_have_count(3)
             for value in ("剩余 43%","22,118","剩余 87%","剩余 61%","剩余 12"):
                 await expect(page.locator(".quotaList")).to_contain_text(value)
             assert "never return me" not in str(await page.evaluate("rpc('quota',{harness:'codex'})"))
+            if page is pc:
+                assert await pc.evaluate("Math.abs($('close').getBoundingClientRect().top-quotaClose)<1")
             await capture(page,tag+"-quota")
             if page is app:
                 # Restoring a drawer must use the reconnected grant without
