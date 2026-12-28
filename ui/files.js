@@ -669,7 +669,7 @@ const messageFiles=(()=>{
       // Preserve the root snapshot and its scope across navigation.
       let archive;
       if(!parent&&(mime==="application/zip"||/\.zip$/i.test(f.name))){
-        archive={...folder,size,show(name,member,position){
+        archive={...folder,size:listedSize,show(name,member,position){
           if(!live())return;
           const restricted=projectPreview;
           const root={...f,local:memoryFile(blob,f.name,mime)};

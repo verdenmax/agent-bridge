@@ -212,6 +212,8 @@ async def preview_contract(pc,app,device,capture):
             changed[start+offset:start+offset+len(value)]=value
             await show("limited.zip",changed)
             await popup.get_by_text("文档",exact=True).click()
+            if offset==24:
+                await expect(popup.locator(".archiveRow").filter(has_text="摘要.html")).to_contain_text("超过 32 MiB")
             await popup.get_by_text("摘要.html",exact=True).click()
             await expect(popup.locator(".problem")).to_contain_text(reason)
             await close.click()
