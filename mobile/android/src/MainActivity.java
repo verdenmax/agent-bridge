@@ -565,8 +565,6 @@ public final class MainActivity extends Activity {
         if(stopped){result(id,false,"CANCELLED");return;}
         if(scanRequest!=0){result(id,false,"CAMERA_UNAVAILABLE");return;}
         scanRequest=id;
-        // Keep Android request codes in 16 bits and away from the other permissions.
-        scanCode=scanCode==65535?256:scanCode+1;
         openScanner();
     }
     @Override public void onRequestPermissionsResult(int code,String[] p,int[] grants){
@@ -596,6 +594,8 @@ public final class MainActivity extends Activity {
     }
     private void finishScan(boolean ok,Object value){
         int id=scanRequest;scanRequest=0;waitingPermission=false;
+        // Retire both permission and back callbacks. Low codes belong to other prompts.
+        scanCode=scanCode==65535?256:scanCode+1;
         if("CAMERA_PERMISSION".equals(value)&&checkSelfPermission(Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED)
             value="CAMERA_UNAVAILABLE";
         if(camera!=null){camera.close();camera=null;}
@@ -643,10 +643,10 @@ public final class MainActivity extends Activity {
         if(web==null){super.onBackPressed();return;}
         int before=scanCode;
         web.evaluateJavascript("window.bridgeBack?.()===true", handled->{
-            if("true".equals(handled)||web==null||isFinishing()||stopped)return;
+            if("true".equals(handled)||web==null||isFinishing()||stopped||before!=scanCode)return;
             // The scan tap can reach the UI thread before this asynchronous reply.
             if(scanRequest!=0)finishScan(false,"CANCELLED");
-            else if(before==scanCode)super.onBackPressed();
+            else super.onBackPressed();
         });
     }
     @Override protected void onPause(){resumed=false;if(camera!=null)camera.pause();super.onPause();}
