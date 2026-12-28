@@ -29,6 +29,16 @@
       }
       pickers.close();
       if (actions.includes("review")) {
+        // Watch can report a new turn before the idle list is replaced.
+        trigger.click();
+        snapshot.active_turn="elsewhere";controls();
+        if(panel.open)throw Error("stale idle menu");
+        trigger.click();
+        if(!panel.open||/压缩|审查|断开/.test(panel.textContent)||
+          !panel.textContent.includes("重命名")||!panel.textContent.includes("新建分支"))
+          throw Error("idle-only actions during a turn");
+        pickers.close();
+        snapshot.active_turn=null;
         const pending = {session:current.session, control:"review", check:true, message:"未收到回执"};
         unconfirmed.add(pending);
         try {

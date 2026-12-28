@@ -131,6 +131,8 @@ const delay = ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const short = s=>s.slice(s.indexOf("-")+1,s.indexOf("-")+9);
 const readAction=action=>["history","transcript","models"].includes(action);
 const has=action=>current?.actions.includes(action)&&
+  // Watch can see another client's new turn before list retires idle commands.
+  !(snapshot?.active_turn&&["compact","review"].includes(action))&&
   (!desktopBusy(current)||["history","transcript","models","stream","upload","send_with_model","reviewer","permission"].includes(action))&&
   !(mobile&&catalog?.write===false&&!readAction(action))&&
   !(mobile&&action==="permission"&&!catalog?.sandbox)&&
@@ -3165,7 +3167,7 @@ function confirmDisconnect(row,valid){
     "仅移除 Bridge 的续聊入口。已有历史会保留，原终端不受影响。";
   const extra=row.pinned?"这条会话已置顶，断开后仍会置顶。":"";
   const warning=selected.length||$("text").value.trim()?"请先保存未发送的草稿和附件。":"";
-  modal("断开 Bridge 连接",el("p",note+extra+warning),confirmation("确认断开","border wide",async()=>{
+  sessionModal("断开 Bridge 连接",el("p",note+extra+warning),confirmation("确认断开","border wide",async()=>{
     if(!valid()||disconnectTarget(current)?.session!==session)throw Error("STALE_BINDING");
     if(closing)throw Error("BUSY");
     const source=current.session,linked=attempts.get(source),generation=cycle;
@@ -3296,8 +3298,9 @@ function commandMenu(chosen,arg="",draft=""){
     const close=[];
     const handle=disconnectTarget(row);
     if(handle)close.push(["unlink","断开 Bridge 连接",()=>confirmDisconnect(handle,valid)]);
-    const caps=json(row.actions),wasOnline=online;
+    const caps=json(row.actions),wasOnline=online,active=!!snapshot?.active_turn;
     pickers.actions(anchor,[first,actions,close],()=>valid()&&wasOnline===online&&ready===sessionReady()&&
+      active===!!snapshot?.active_turn&&handle?.session===disconnectTarget(current)?.session&&
       json(current.actions)===caps&&pinned===!!current.pinned);
     return;
   }
