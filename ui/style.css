@@ -909,9 +909,16 @@ body:not(.mobile) #modal.quotaPage::backdrop{background:transparent;backdrop-fil
   .mobile #composer #text{max-height:32px}
   .mobile #footer{max-height:78cqh}
 }
+@container phoneScreen (height>500px){
+  .mobile #messages .answerField :is(textarea,.choice){scroll-margin-bottom:52px}
+}
 @container phoneScreen (max-height:500px){
   .mobile #footer:has(.listening){min-height:108px}
   .mobile #footer:has(#text:focus){min-height:calc(clamp(32px,15cqh,68px) + 60px)}
+  /* Keep an inline answer visible alongside the approval and draft. */
+  .mobile #scroll:has(.answerField :focus){min-height:max(52px,18cqh)}
+  .mobile #messages .answerField textarea{max-height:18cqh}
+  .mobile #scroll:has(.answerField :focus)+.latestAnchor{visibility:hidden}
   .mobile #composer:has(#attachments:not([hidden])) #attach{position:relative}
   .mobile #composer:has(#attachments:not([hidden])) #attach:after{
     content:attr(data-count);position:absolute;right:-4px;top:-3px;width:16px;line-height:16px;

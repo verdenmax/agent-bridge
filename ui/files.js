@@ -643,6 +643,7 @@ const messageFiles=(()=>{
       archiveBack=()=>{parent.restore();return true;};
     }
     const guard=generation,id=version,viewer=$("fileViewer"),body=$("fileBody");
+    const origin=f.rootLabel&&"来自 "+f.rootLabel;
     const live=()=>guard===generation&&id===version&&viewer.open;
     const status=el("p","正在读取…","fileInfo"),actions=el("div",null,"fileActions");
     // Keep focus for retry without exporting another copy on key repeat.
@@ -668,7 +669,7 @@ const messageFiles=(()=>{
     render().catch(e=>{
       if(!live())return;
       if(f.path&&e.message==="FILE_TOO_LARGE"){
-        status.textContent=failure(e)+" · "+f.path;
+        status.textContent=[failure(e),origin,f.path].filter(Boolean).join(" · ");
         pathActions();
         body.append(actions,result);
         observeInfo();
@@ -742,7 +743,7 @@ const messageFiles=(()=>{
           const restricted=projectPreview;
           // Member paths are display-only. Return to the same pinned directory.
           open({name,local:memoryFile(member,name,"")},"preview",{
-            restricted,label:[f.name,position.path].filter(Boolean).join(" / "),
+            restricted,label:[f.rootLabel,f.name,position.path].filter(Boolean).join(" / "),
             restore:()=>open(f,"preview",null,{...position,source})
           });
         }};
@@ -753,6 +754,7 @@ const messageFiles=(()=>{
       const title=$("fileTitle"),path=f.path||f.name,detail=info({...f,line,size:source.size});
       const canExport=!(projectPreview&&catalog?.file_policy?.preview_only);
       if(!canExport)detail.push("仅预览");
+      if(origin)detail.push(origin);
       if(parent)detail.push("来自 "+parent.label);
       if(f.previewOnly)detail.push("仅在本机预览，未添加到消息");
       const describe=()=>{
@@ -894,7 +896,9 @@ function fileBrowser({session,project,back,choose}={}){
         last=section;
         const entry=row(location.name,location.path===location.name?"":location.path,true,()=>{
           locationVisit={id:location.id,top:box.scrollTop};
-          directory({location});
+          const peers=roots.filter(r=>r.name===location.name);
+          const label=catalog.file_policy.mode==="custom"&&peers.length>1&&projectLabels(peers.map(r=>r.path)).get(location.path);
+          directory({location:label?{...location,label}:location});
         });
         if(location.id===locationVisit?.id)focus=entry;
         box.append(entry);
@@ -918,8 +922,10 @@ function fileBrowser({session,project,back,choose}={}){
     for(let p=state;p;p=p.parent)lineage.unshift(p);
     for(const p of lineage){
       if(trail.childNodes.length)trail.append(icon("chevron"));
-      const name=p.folder?p.folder.split("/").at(-1):location?.name||folderName(project)||"当前任务";
+      const name=p.folder?p.folder.split("/").at(-1):location?.label||location?.name||folderName(project)||"当前任务";
       const crumb=button(name,"quiet",()=>directory(p));
+      // Allow a swipe to reveal the distinguishing part of a long root label.
+      if(!p.folder&&location?.label)crumb.style.maxWidth="none";
       if(p===state)crumb.setAttribute("aria-current","page");
       crumb.title=p.folder||location?.path||project||name;
       trail.append(crumb);
@@ -942,7 +948,8 @@ function fileBrowser({session,project,back,choose}={}){
     }
     function revealCrumb(anchor){
       const bounds=trail.getBoundingClientRect(),rect=anchor.getBoundingClientRect();
-      if(rect.right>bounds.right)trail.scrollLeft+=Math.ceil(rect.right-bounds.right);
+      if(rect.width>bounds.width)trail.scrollLeft=0;
+      else if(rect.right>bounds.right)trail.scrollLeft+=Math.ceil(rect.right-bounds.right);
       else if(rect.left<bounds.left)trail.scrollLeft-=Math.ceil(bounds.left-rect.left);
     }
     // Reposition for keyboard navigation and rotation, never for horizontal swipes.
@@ -961,16 +968,26 @@ function fileBrowser({session,project,back,choose}={}){
     let seq=0,timer,loading=false,next,visit=state.visit;
     const byName=new Map();
     delete state.visit;
-    function item(entry){
+    function item(entry,prior){
       const path=(folder?folder+"/":"")+entry.name;
       const detail=[!entry.directory&&entry.size!=null?messageFiles.listedSize(entry.size):"",clockLabel(entry.modified,true)].filter(Boolean).join(" · ");
-      const file={path,project,fileSession:session,root:location?.id,name:entry.name,size:entry.size};
+      // Preserve the menu anchor and the preview's return target on a reorder.
+      if(prior&&prior.fileItem.directory===entry.directory){
+        prior.fileItem.size=entry.size;
+        const label=prior.querySelector("small");
+        if(label)label.textContent=detail;
+        else if(detail)prior.querySelector("div").append(el("small",detail));
+        return prior;
+      }
+      const file={path,project,fileSession:session,root:location?.id,rootLabel:location?.label,
+        name:entry.name,size:entry.size,directory:entry.directory};
       const open=row(entry.name,detail,entry.directory,()=>{
         if(!live()||$("choicePanel").open)return;
         if(!entry.directory)return messageFiles.open(file);
         state.visit={top:scroll.scrollTop,name:entry.name,count:list.childElementCount};
         directory({folder:path,location,parent:state,sort:sort.value});
       });
+      open.fileItem=file;
       if(!entry.directory)messageFiles.bindMenu(open,file,live);
       if(entry.directory&&entry.name===visit?.name)visit.focus=open;
       return open;
@@ -1002,18 +1019,23 @@ function fileBrowser({session,project,back,choose}={}){
         // row, with the latest metadata and actions in the new sort position.
         // The next cursor still belongs to the unfiltered host page.
         const advance=atTrigger(),rows=[];
-        let firstNew,refocus;
+        let firstNew,refocus,reveal;
         for(const entry of entries){
-          const prior=byName.get(entry.name),button=item(entry);
+          const prior=byName.get(entry.name),button=item(entry,prior);
           if(prior){
             if(prior===document.activeElement)refocus=button;
-            prior.remove();
+            if(refocus===button||prior.getAttribute("aria-expanded")==="true"){
+              const rect=prior.getBoundingClientRect(),bounds=scroll.getBoundingClientRect();
+              if(rect.bottom>bounds.top&&rect.top<bounds.bottom)reveal=button;
+            }
+            if(prior!==button)prior.remove();
           }else firstNew??=button;
           byName.set(entry.name,button);
           rows.push(button);
         }
         list.append(...rows);
         if(refocus)refocus.focus({preventScroll:true});
+        reveal?.scrollIntoView({block:"nearest"});
         next=entries.length===page.items.length?page.next:null;foot.replaceChildren();
         if(next&&visit&&!visit.focus&&list.childElementCount<visit.count)return load(next);
         if(next)foot.append(button("加载更多","quiet wide",()=>load(next),{keepFocus:true}));

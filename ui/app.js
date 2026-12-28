@@ -408,6 +408,15 @@ function presentDialog(dialog){
       const view=origin.closest("#agentMessages");
       if(view&&childReading)rememberReading(view,childReading,atTail(view));
     });
+  }else if(!mobile&&dialog===$("modal")&&origin?.matches("aside button,#switcher")){
+    // A resize can hide the opener before the browser restores focus.
+    dialog.restoreMessage=()=>{
+      const active=document.activeElement;
+      if(active!==document.body&&!dialog.contains(active))return;
+      if(!sidebar&&origin!==$("switcher"))$("switcher").focus({preventScroll:true});
+      else if(sidebar&&origin===$("switcher")&&dialog.querySelector(".filePane[data-locations]"))
+        $("computerFiles").focus({preventScroll:true});
+    };
   }
   sheetPage++;
   cancelNotice();

@@ -782,6 +782,35 @@ class Device:
             await page.wait_for_function("()=>document.querySelector('#footer').getBoundingClientRect().bottom>=innerHeight-2")
             await expect(box).to_have_value(draft)
         await box.fill("")
+        # An approval can move an unfinished reply above the composer while
+        # the keyboard is still opening. Keep the field clear of the jump button.
+        assert await page.evaluate("""async()=>{
+          const view=visualViewport;
+          const resize=()=>{
+            view.dispatchEvent(new Event("resize"));
+            return new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+          };
+          ++observationRevision;refreshing={client:agentClient};
+          try{
+            const followup={id:"edit",questions:[{question:"目录"},{question:"文件名"}]};
+            const page={...snapshot,events:[...snapshot.events,{role:"assistant",kind:"text",followup}]};
+            draw(page);
+            const field=$("decisions").querySelector("textarea");
+            field.value="开发环境";field.focus();field.setSelectionRange(0,2);
+            draw({...page,pending:[{request:"read",kind:"approval",title:"允许读取？"}]});
+            await resize();
+            Object.defineProperty(view,"height",{configurable:true,value:310});
+            Object.defineProperty(view,"offsetTop",{configurable:true,value:24});
+            await resize();
+            const r=field.getBoundingClientRect(),s=$("scroll").getBoundingClientRect();
+            return $("messages").contains(field)&&field===document.activeElement&&field.selectionEnd===2&&
+              r.top>=s.top-1&&r.bottom<=s.bottom+1&&s.bottom<=view.height+view.offsetTop&&
+              field===document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+          }finally{
+            delete view.height;delete view.offsetTop;await resize();
+            draw(snapshot);controls();refreshing=false;observeSession(current);
+          }
+        }""")
 
     async def speech(self,capture):
         page = self.page
