@@ -29,6 +29,7 @@ class Device:
         self.fail_download = False
         self.download_gate = None
         self.partial = 0
+        self.camera_granted = False
         self.save_gate = None
         self.lost_send = None
 
@@ -67,6 +68,8 @@ class Device:
             self.transfers.pop(req["token"])
             self.export_cancelled.set()
             value=True
+        elif action=="permissionStatus":
+            value={"camera":self.camera_granted,"microphone":True}
         elif action == "appInfo":
             value = {"name":"Agent Bridge Preview","version":"v0.1.0-beta.2"}
         elif action == "releases":
@@ -240,6 +243,22 @@ class Device:
         await page.locator("#disconnect").click()
         await page.get_by_text("新任务默认设置",exact=True).wait_for()
         await capture(page,"phone-settings")
+        await touch_targets(page,".settingsRows button:visible")
+        await page.get_by_text("连接详情",exact=True).click()
+        await expect(page.locator(".connectionInfo")).to_contain_text("本次连接")
+        await page.locator("#dialogBack").click()
+        await page.emulate_media(color_scheme="dark")
+        await page.get_by_text("系统权限",exact=True).click()
+        camera=page.locator(".systemPermission").filter(has_text="相机")
+        await expect(camera).to_contain_text("未允许")
+        await capture(page,"phone-system-permissions")
+        self.camera_granted=True
+        await page.evaluate("window.dispatchEvent(new Event('blur'));window.dispatchEvent(new Event('focus'))")
+        await expect(camera).to_contain_text("已允许")
+        await page.locator("#dialogBack").click()
+        await page.get_by_text("新任务默认设置",exact=True).wait_for()
+        await capture(page,"phone-settings-dark")
+        await page.emulate_media(color_scheme="light")
         await page.locator("#dialogBack").click()
         await expect(page.locator("#modal.navDrawer #disconnect")).to_be_visible()
         await page.locator("#disconnect").click()

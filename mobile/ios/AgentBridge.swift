@@ -1,6 +1,7 @@
 import UIKit
 import WebKit
 import AVFoundation
+import Speech
 import Security
 
 @main
@@ -370,9 +371,13 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
             }
         case "load", "save", "forget":
             deliver(id,ComputerBook.perform(action,request,store:.standard))
-        case "cameraStatus":
-            deliver(id,["ok":true,"data":AVCaptureDevice.authorizationStatus(for:.video) == .authorized])
-        case "cameraSettings":
+        case "permissionStatus":
+            deliver(id,["ok":true,"data":[
+                "camera":AVCaptureDevice.authorizationStatus(for:.video) == .authorized,
+                "microphone":AVCaptureDevice.authorizationStatus(for:.audio) == .authorized,
+                "recognition":SFSpeechRecognizer.authorizationStatus() == .authorized
+            ]])
+        case "systemSettings":
             guard let url=URL(string:UIApplication.openSettingsURLString) else {
                 deliver(id,["ok":false,"error":"NO_HANDLER"]);return
             }

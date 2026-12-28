@@ -211,6 +211,12 @@ public final class Probe extends Instrumentation {
             String engine=request("engine",read);
             boolean cx=engine.equals("codex");
             if(cx){
+                js("native({action:'permissionStatus'}).then(s=>window.canScan=s.camera&&s.microphone)");
+                until("window.canScan",15);
+                js("document.getElementById('scan').click()");
+                ScanPanelProbe.expectPreview(this,app);
+                runOnMainSync(app::onBackPressed);
+                until("!document.getElementById('scan').disabled&&document.getElementById('welcomeError').textContent===''",15);
                 checkPartialExports();
                 checkChoosers();
                 // Empty emulator, no speech service required. Use the real microphone lifecycle,
@@ -252,9 +258,10 @@ public final class Probe extends Instrumentation {
                 js("document.getElementById('switcher').click()");
                 until("document.getElementById('disconnect').offsetHeight>0",10);
                 js("document.getElementById('disconnect').click()");
-                until("document.querySelector('dialog[open]')?.innerText.includes('开启后台审批提醒')",20);
-                js("Array.from(document.querySelectorAll('#modal button')).find(b=>b.innerText==='开启后台审批提醒').click()");
-                until("document.querySelector('#modal[open]')?.innerText.includes('停止后台提醒')",25);
+                String alerts="document.querySelector('#modal[open] .noticeSettings [role=switch]')";
+                until(alerts+"?.getAttribute('aria-checked')==='false'",20);
+                js(alerts+".click()");
+                until(alerts+"?.getAttribute('aria-checked')==='true'",25);
                 js("document.getElementById('close').click()");
                 until("!document.querySelector('dialog[open]')",5);
                 until("(native({action:'notifications'}).then(v=>window.listening=v),window.listening)",20);

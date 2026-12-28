@@ -1,7 +1,12 @@
 //! Guide: docs/testing.md
 package app.agentbridge;
 
+import android.app.Activity;
+import android.app.Instrumentation;
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.view.ViewGroup;
+import java.util.concurrent.atomic.AtomicBoolean;
 import android.content.res.Configuration;
 import android.graphics.Rect;
 import android.view.View;
@@ -9,8 +14,31 @@ import android.widget.Button;
 import android.widget.TextView;
 import java.util.ArrayList;
 
-/** Lay out the real view offscreen. No camera or global font change. */
+/** Disposable emulator only. Layout probes never change global display settings. */
 public final class ScanPanelProbe {
+    // An open panel alone does not prove the camera delivered a visible frame.
+    public static void expectPreview(Instrumentation owner,Activity app)throws Exception{
+        AtomicBoolean visible=new AtomicBoolean();
+        for(int attempt=0;attempt<60;attempt++){
+            owner.runOnMainSync(()->{
+                ViewGroup root=app.findViewById(android.R.id.content);
+                View top=root.getChildAt(root.getChildCount()-1);
+                if(!(top instanceof ScanPanel))return;
+                ScanPanel panel=(ScanPanel)top;
+                if(panel.side<=0||!panel.preview.isAvailable())return;
+                Bitmap frame=panel.preview.getBitmap(16,16);
+                if(frame==null)return;
+                try{
+                    for(int y=0;y<16;y++)for(int x=0;x<16;x++)
+                        if((frame.getPixel(x,y)&0xffffff)>0x202020){visible.set(true);return;}
+                }finally{frame.recycle();}
+            });
+            if(visible.get())return;
+            Thread.sleep(250);
+        }
+        throw new AssertionError("no camera frame");
+    }
+
     public static void check(Context host){
         for(float scale:new float[]{1,2}){
             Configuration config=new Configuration();

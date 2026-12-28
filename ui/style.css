@@ -652,8 +652,38 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
 .mobile .downloadMeter progress{display:block;width:100%;height:7px;border:none;border-radius:8px;overflow:hidden;margin-bottom:8px;accent-color:var(--ink)}
 .mobile .downloadMeter progress::-webkit-progress-bar{background:var(--line)}
 .mobile .downloadMeter progress::-webkit-progress-value{background:var(--ink);border-radius:8px}
-.mobile .connectionInfo{margin:16px 8px 0}
-.mobile .connectionOptions p{margin:6px 6px 0}
+/* Grouped preferences share the device picker surface and its hit targets. */
+.mobile .settingsGroup{margin:0 0 16px}
+.mobile .settingsGroup:last-child{margin-bottom:0}
+.mobile .settingsGroup:has(.connectionOptions:empty),.mobile .routeChoice:empty{display:none}
+.mobile .settingsGroup h3{
+  margin:0 16px 6px;color:var(--muted);font-size:13px;line-height:1.5;font-weight:500;overflow-wrap:anywhere
+}
+.mobile .settingsRows{border-radius:20px;background:var(--chip);overflow:hidden}
+.mobile #modal .settingsRows :is(.settingsItem,.computers){
+  border-radius:0;color:var(--ink);background:transparent;min-width:0
+}
+.mobile #modal .settingsRows :is(.settingsItem,.computers):is(:hover,:active){background:var(--chip-hover)}
+.mobile .settingsRows :is(button,.systemPermission)>span:first-of-type{flex:1;min-width:0;overflow-wrap:anywhere}
+.mobile .settingsRows :is(b,small){display:block;font-weight:500;line-height:1.45}
+.mobile .settingsRows small{color:var(--muted);font-weight:400;font-size:13px;margin-top:3px}
+.mobile .settingsRows small:empty{display:none}
+.mobile .settingsRows .settingsItem>svg:last-child{transform:rotate(-90deg)}
+.mobile .settingsRows :is(button,.systemPermission){position:relative}
+.mobile .settingsRows :is(button+button,.noticeSettings:not(:first-child)>button,.systemPermission+.systemPermission)::before{
+  content:"";position:absolute;top:0;left:53px;right:12px;border-top:1px solid var(--stroke)
+}
+.mobile #modal .settingsRows .systemPermission::before{left:16px}
+.mobile .systemPermission{display:flex;align-items:center;gap:12px;padding:14px 16px;font-size:16px}
+.mobile .systemPermission>span:last-child{font-size:14px;color:var(--muted)}
+.mobile #modal #dialogBody .settingsHelp{font-size:14px;margin:6px 12px 16px}
+.mobile .noticeSwitch{
+  flex:none;width:38px;height:23px;padding:3px;border-radius:18px;background:var(--secondary);display:flex;justify-content:flex-start
+}
+.mobile .noticeSwitch:after{content:"";height:17px;width:17px;border-radius:50%;background:var(--surface)}
+.mobile [aria-checked=true] .noticeSwitch{background:var(--green);justify-content:flex-end}
+.mobile .settingsPage #dialogBody .noticeSettings p{margin:0 18px 4px 53px;font-size:13px}
+.mobile .noticeSettings{padding-bottom:10px}
 .mobile .wide{min-height:48px;border-radius:24px}
 .mobile .quiet:active,.mobile .entry:active{background:var(--hot)}
 @media(prefers-reduced-motion:reduce){#modal.navDrawer[open]{animation:none}}
@@ -662,7 +692,8 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
 .mobile #modal .settingsItem{font-size:16px;min-height:56px;gap:16px;padding:12px 16px;text-align:left;white-space:normal}
 .mobile #modal .settingsItem svg{color:var(--secondary);width:21px;height:21px}
 .mobile #modal .settingsItem:active{background:var(--hot)}
-.mobile #modal .connectionInfo{padding:12px 16px;margin:0 0 4px;border-bottom:1px solid var(--line)}
+.mobile #modal .connectionInfo{padding:12px 16px;overflow-wrap:anywhere}
+.mobile #modal #dialogBody .connectionInfo p{margin:4px 0;color:var(--ink)}
 .mobile .settingsPage #dialogBody p{font-size:14px;line-height:1.55}
 .mobile .settingsPage .settingsItem+p{margin:0 16px 6px 53px;font-size:13px;line-height:1.55}
 .mobile #modal :is(.deviceSelect,.deviceEdit,.addComputer,.computers){color:var(--ink)}

@@ -1990,7 +1990,7 @@ function applyScope(data,full=false,request=++scopeRead){
   $("create").hidden=!(data.workspace&&data.write);
   drawer?.syncAccess?.();
   if(previous&&(!!previous.decide!==!!data.decide||!!previous.write!==!!data.write)&&
-     $("modal").open&&$("modal").classList.contains("settingsPage"))phone.settings(data);
+     $("modal").open&&$("modal").classList.contains("settingsPage"))phone.settings(data,!!$("modal").querySelector(".connectionInfo"));
   quota.sync();
   if(current?.state==="history"&&snapshot)historyOptions(current,snapshot);
   controls();

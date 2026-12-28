@@ -462,15 +462,18 @@ public final class MainActivity extends Activity {
                         boolean same=noticePeer!=null&&noticePeer.equals(req.optString("peer"));
                         result(id,true,same&&notice!=null?notice:JSONObject.NULL);notice=noticePeer=null;
                     });return;
-                    case "cameraSettings":withPage(()->{
+                    case "systemSettings":withPage(()->{
                         try{
                             startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                                 android.net.Uri.fromParts("package",getPackageName(),null)));
                             result(id,true,true);
                         }catch(RuntimeException e){result(id,false,"NO_HANDLER");}
                     });return;
-                    case "cameraStatus":
-                        result(id,true,checkSelfPermission(Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED);return;
+                    case "permissionStatus":
+                        result(id,true,new JSONObject()
+                            .put("camera",checkSelfPermission(Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED)
+                            .put("microphone",checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED));
+                        return;
                     case "scan":withPage(()->scan(id));return;
                     case "disconnect":
                         routeEpoch=new Object();

@@ -1203,7 +1203,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                         await release.wait()
                     store["enabled"]=v["enabled"]
                 return {"ok":True,"data":store.get("enabled",False)}
-            if action == "cameraSettings":
+            if action == "systemSettings":
                 store["settings"]=True
                 return {"ok":True,"data":True}
             if action == "scan":
@@ -1394,11 +1394,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         assert device["persistent"] and device["expires"] is None
         await app.locator("#switcher").click()
         await app.locator("#disconnect").click()
-        await app.get_by_text("开启后台审批提醒",exact=True).wait_for()
+        notices=app.get_by_role("switch",name="后台审批提醒")
+        await expect(notices).to_have_attribute("aria-checked","false")
         await expect(app.get_by_text("切换为仅 P2P 直连",exact=True)).to_have_count(0)
         started,release_notice=store["notice_gate"]=asyncio.Event(),asyncio.Event()
         try:
-            await app.get_by_text("开启后台审批提醒",exact=True).click()
+            await app.get_by_role("switch",name="后台审批提醒",checked=False).click()
             await asyncio.wait_for(started.wait(),5)
             await app.locator("#close").click()
             await app.locator("#switcher").click()
@@ -1407,7 +1408,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         finally:
             del store["notice_gate"]
             release_notice.set()
-        await expect(app.get_by_text("停止后台提醒",exact=True)).to_be_visible()
+        await expect(notices).to_have_attribute("aria-checked","true")
         assert store.get("enabled")
         # Android also lets the user stop alerts from the ongoing notification.
         for background in (True,False):
@@ -1416,8 +1417,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             store["enabled"]=False
             if background:await visibility(app,False)
             else:await app.evaluate("window.dispatchEvent(new Event('focus'))")
-            await app.get_by_text("开启后台审批提醒",exact=True).click()
-            await expect(app.get_by_text("停止后台提醒",exact=True)).to_be_visible()
+            await app.get_by_role("switch",name="后台审批提醒",checked=False).click()
+            await expect(notices).to_have_attribute("aria-checked","true")
             assert store.get("enabled")
         await app.locator("#close").click()
         await device_ui.speech(capture)
