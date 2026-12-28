@@ -71,7 +71,7 @@
 
 引导只允许用户主动打开已有的查看入口。设备切换只说明位置。教程没有主机 RPC，也不提交任务、审批、权限或连接变更，界面原有的读取仍按当前设备授权执行。首次会话内容到达或其他设备开始执行任务时，若标题菜单的操作发生变化，只在仍讲解同一任务菜单时按最新能力重建。教程挡住对话时不确认已读，退出后重新检查可见性。
 
-已授权的任务列表中有待处理请求，或对话中已有审批或提问时，不自动弹出教程。用户仍能从设置主动重看。新审批、提问或任务通知会结束引导并关闭当前步骤打开的面板，让用户直接处理请求。跳过和系统返回只收起引导，保留面板。沿用触摸防连点保护，避免下一次触摸误操作刚露出的按钮。断线期间重看教程会保留设置页，重连后可重试。
+任务列表或当前对话有待处理请求时不自动弹出教程，仍可从设置主动重看。新审批、提问和确认仍有效的任务通知会结束引导并关闭当前步骤打开的面板。过期通知不改变教程进度。跳过和系统返回只收起引导，保留面板。沿用触摸防连点保护，避免误操作刚露出的按钮。断线期间重看教程会保留设置页，重连后可重试。
 
 设计参考了 [Apple 的首次使用指南](https://developer.apple.com/design/human-interface-guidelines/onboarding)与 [TipKit 的展示规则](https://developer.apple.com/videos/play/wwdc2024/10070/)，允许跳过、重看并按场景显示。[Android 富提示](https://developer.android.com/develop/ui/compose/components/tooltip)提供锚点和操作的交互参考。稳定标识和分步导航借鉴了 [Chromium 教程](https://chromium.googlesource.com/chromium/src/%2B/refs/tags/139.0.7258.48/components/user_education/tutorials.md) 和 [Driver.js 交互式引导](https://driverjs.com/docs/interactive-tours)。两端使用随包发布的本地界面，无须在线加载脚本。
 

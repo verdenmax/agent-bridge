@@ -2484,6 +2484,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await app.evaluate("queryScope()")
         finally:
             release_approval.set()
+        async def notify_task(session):
+            store["inbox"]=session
+            await app.evaluate("window.bridgeNotice()")
+            await app.wait_for_function("()=>!refreshing&&!noticeSession",timeout=6000)
         async def check_pending_tour():
             await app.wait_for_function("()=>!refreshing")
             device_ui.tour_offers=0
@@ -2505,6 +2509,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await app.locator("#replayTour").click()
             await app.locator("#commands").click()
             await app.locator("#choicePanel #tour").wait_for()
+            await notify_task("expired")
+            await expect(app.locator("#choicePanel #tour")).to_be_visible()
         finally:
             resume_watch.set()
         await app.get_by_text("Read project",exact=True).wait_for()
@@ -2531,10 +2537,6 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator("#choicePanel")).to_be_hidden()
         # A confirmed notification uncovers this same task, including a nested
         # preview. A stale notification cannot close it or discard a local edit.
-        async def notify_task(session):
-            store["inbox"]=session
-            await app.evaluate("window.bridgeNotice()")
-            await app.wait_for_function("()=>!refreshing&&!noticeSession",timeout=6000)
         await app.locator("#taskFolder").click()
         await app.locator('.fileEntry[title="plan.md"]').click()
         await expect(viewer).to_be_visible()

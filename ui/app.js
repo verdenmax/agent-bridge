@@ -1329,9 +1329,11 @@ async function refresh(){
     if(noticeSession){
       const row=list.find(r=>r.session===noticeSession&&r.pending_count);
       noticeSession=null;
-      if(row){
+      if(row&&row.session!==current?.session&&hasAnswerDraft()){
+        flash("当前回答尚未提交，可从任务菜单查看其他待办。");
+      }else if(row){
+        tour.interrupt();
         if(row.session===current?.session)revealConversation();
-        else if(hasAnswerDraft())flash("当前回答尚未提交，可从任务菜单查看其他待办。");
         else{
           if($("modal").open)dismiss();
           select(row);return;
@@ -2090,7 +2092,7 @@ window.bridgeNotice=async()=>{
     if(id!==cycle||intent!==noticeIntent||!session||version>latestChoice)return;
     if(editorAllowed&&$("modal").open)return;
     // Only a list requested after the tap can confirm this task is pending.
-    tour.interrupt();noticeSession=session;refreshing=false;refresh();
+    noticeSession=session;refreshing=false;refresh();
   }catch{/* Older shells do not have a notice inbox. */}
 };
 function enter(){
