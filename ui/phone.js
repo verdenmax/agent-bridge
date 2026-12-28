@@ -208,9 +208,10 @@ const phone=(()=>{
     // put retry actions before the draft in the accessibility order too.
     $("composer").before($("receipt"));
     followViewport();followDraft();
-    Object.assign(errors,{APP_UNSUPPORTED:"当前手机应用不支持此操作，请先更新应用。",NO_HANDLER:"没有可用的系统应用处理此操作。",NO_SPEECH:"没有听清，请再试一次。",SPEECH_PERMISSION:"请在系统设置中允许麦克风和语音识别。",SPEECH_UNAVAILABLE:"当前设备未提供可用的系统语音识别服务。",SPEECH_FAILURE:"语音服务暂不可用，请检查网络和系统语言设置。",UPDATE_FAILED:"暂时无法连接 GitHub，请稍后重试。",BAD_UPDATE:"安装包校验失败，已停止安装。",SIGNATURE:"签名或应用标识与当前版本不同，无法覆盖安装。",INSTALL_PERMISSION:"请允许本应用安装更新，返回后再次点击安装。"});
+    Object.assign(errors,{APP_UNSUPPORTED:"当前手机应用不支持此操作，请先更新应用。",NO_HANDLER:"没有可用的系统应用处理此操作。",NO_SPEECH:"没有听清，请再试一次。",SPEECH_PERMISSION:"请在系统设置中允许麦克风和语音识别。",SPEECH_UNAVAILABLE:"当前设备未提供可用的系统语音识别服务。",SPEECH_FAILURE:"语音服务暂不可用，请检查网络和系统语言设置。",UPDATE_FAILED:"暂时无法连接 GitHub，请稍后重试。",BAD_UPDATE:"安装包校验失败，已停止安装。",SIGNATURE:"签名或应用标识与当前版本不同，无法覆盖安装。",INSTALL_PERMISSION:"如系统提示，请允许本应用安装更新，返回后再次点击「确认安装」。"});
     errors.SPEECH_BUSY="语音输入正忙，请稍后再试。";
     if(window.BridgeNative)Object.assign(errors,{
+      UPDATE_STORAGE:"无法保存安装包。请检查手机剩余空间，清理后重新检查版本。",
       SPEECH_PERMISSION:"应用没有麦克风权限。请在应用权限中将麦克风设为「仅在使用时允许」，返回后点「重新听写」。",
       SPEECH_SERVICE_PERMISSION:"应用已有麦克风权限，但系统语音服务拒绝了请求。请检查默认语音服务及其麦克风权限。",
       SPEECH_AUDIO:"无法录音。请检查系统麦克风总开关，或关闭正在占用麦克风的应用。",
@@ -447,12 +448,17 @@ const phone=(()=>{
     card.append(mark,info,status,meter.panel);
     const visit=button("查看 GitHub 发布页","quiet wide",()=>native({action:"openLink",url:releases}));
     status.setAttribute("role","status");status.tabIndex=-1;
+    function revealStatus(){
+      if(inDialog(status)&&document.activeElement!==visit)status.scrollIntoView({block:"nearest"});
+    }
     function offer(next){
       const focused=actions.contains(document.activeElement);
-      actions.replaceChildren(next);
+      // The next step can appear under the same finger, including resume after pause.
+      actions.replaceChildren(guardRepeat(next));
       if(focused)status.focus({preventScroll:true});
+      revealStatus();
     }
-    settingsModal("应用更新",card,actions,visit);parentPage(parent);
+    settingsModal("应用更新",card,actions,guardRepeat(visit));parentPage(parent);
     const active=()=>actions.isConnected&&$("modal").open;
     try{
       const app=await native({action:"appInfo"});
@@ -474,7 +480,7 @@ const phone=(()=>{
           if(!asset){status.textContent=tag+" 暂未提供适合此安装渠道的 APK。";return;}
           if(asset==="verified")return ready(tag);
           available(tag,asset.partial);
-        }catch(e){status.textContent=failure(e);}
+        }catch(e){status.textContent=e.message==="OFFLINE"?errors.UPDATE_FAILED:failure(e);}
       },{keepFocus:true});
       function available(tag,partial,message){
         status.textContent=message||(partial>0?tag+" 已下载 "+byteSize(partial)+"，可以继续。":
@@ -489,24 +495,39 @@ const phone=(()=>{
       function ready(tag){
         status.textContent=tag+" 已校验。安装会退出当前应用，请先保存草稿。";
         const install=button("确认安装","primary wide",async()=>{
+          if(document.activeElement===install)status.focus({preventScroll:true});
+          guardRepeat(install);
           try{
-            await native({action:"installUpdate",tag});status.textContent="请在系统安装界面确认更新。";
-          }catch(e){status.textContent=failure(e);}
+            await native({action:"installUpdate",tag});status.textContent="已打开系统安装界面。若已取消，可再次点击「确认安装」。";
+          }catch(e){
+            status.textContent=failure(e);
+            // An evicted or rejected package cannot be reused by the installer.
+            if(e.message==="BAD_UPDATE"||e.message==="SIGNATURE")offer(retry);
+          }
+          revealStatus();
         },{keepFocus:true});
-        offer(guardRepeat(install));
+        offer(install);
       }
       async function follow(transfer){
         status.textContent="正在下载并校验 "+transfer.tag+"…";
         const tag=transfer.tag;
         let timer,finished=false;
-        const pause=button("暂停下载","border wide",async()=>{
-          await native({action:"pauseUpdate",tag});
-          if(!finished&&active()){
-            status.textContent="正在暂停…";
-            pause.setAttribute("aria-disabled","true");
-          }
+        const pause=button("暂停下载","border wide",()=>{
+          transfer.pause=native({action:"pauseUpdate",tag});
+          pausing();
         });
-        offer(guardRepeat(pause));
+        offer(pause);
+        if(transfer.pause)pausing();
+        function pausing(){
+          status.textContent="正在暂停…";
+          pause.setAttribute("aria-disabled","true");
+          transfer.pause.catch(()=>{
+            transfer.pause=null;
+            if(finished||!active())return;
+            status.textContent="暂时无法暂停下载，请重试。";
+            pause.removeAttribute("aria-disabled");
+          });
+        }
         async function refresh(){
           if(finished||!active())return;
           if(!document.hidden){
@@ -515,7 +536,9 @@ const phone=(()=>{
               if(finished||!active())return;
               if(Number.isFinite(sample?.bytes)){
                 meter.show(sample);
-                pause.hidden=sample.verifying===true;
+                const verifying=sample.verifying===true;
+                if(verifying&&!pause.hidden)status.textContent="正在校验 "+tag+"…";
+                pause.hidden=verifying;
               }
             }catch{} // The transfer result is authoritative, even if a sample was lost.
           }
@@ -531,7 +554,8 @@ const phone=(()=>{
           if(!active())return;
           if(e.message==="SIGNATURE"||e.message==="BAD_UPDATE")available(tag,0,failure(e));
           else{
-            status.textContent="下载中断。请重新检查版本，以恢复可用的下载进度。";
+            status.textContent=e.message==="UPDATE_STORAGE"?failure(e):
+              "下载中断。请检查网络和手机剩余空间，然后重新检查版本。";
             offer(retry);
           }
         }finally{
@@ -660,7 +684,15 @@ const phone=(()=>{
       drawerParent("#disconnect");
       // Local version only. Opening settings does not fetch releases.
       native({action:"appInfo"}).then(app=>{
-        if(active()&&app?.version)versionLabel.textContent=updateDownload?"正在下载 "+updateDownload.tag:app.version;
+        if(!active()||!app?.version)return;
+        function showVersion(){
+          if(!active())return;
+          const pending=updateDownload;
+          versionLabel.textContent=pending?(pending.pause?"正在暂停 ":"正在下载 ")+pending.tag:app.version;
+        }
+        showVersion();
+        updateDownload?.pause?.catch(showVersion);
+        updateDownload?.done.then(showVersion,showVersion);
       }).catch(()=>{});
     }
     if(routeError)$("dialogError").textContent=routeError;

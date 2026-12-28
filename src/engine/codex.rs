@@ -1064,6 +1064,7 @@ pub async fn run(
         Op::Send { model, effort, .. } => {
             if let Some(m) = model {
                 let models = c.models(&t["modelProvider"]).await?;
+                ensure!(!models.is_empty(), "CODEX_MODELS_FAILED");
                 let chosen = models.iter().find(|v| v["id"] == *m).context("BAD_MODEL")?;
                 if let Some(e) = effort {
                     ensure!(

@@ -103,10 +103,14 @@ const pickers=(()=>{
     return "GPT-"+gpt[1]+(gpt[2]?" "+gpt[2].split("-").map(s=>s[0].toUpperCase()+s.slice(1)).join(" "):"");
   }
   function selection(rows,model,effort,observed){
-    const id=model.value||observed?.model||rows.find(r=>r.is_default)?.id;
+    // A project can override the model catalog's default. Only a choice or
+    // the session itself identifies the model and effort for this turn.
+    const id=model.value||observed?.model;
     const option=rows.find(r=>r.id===id);
     const level=model.value?effort.value:observed?.effort;
-    return {id,option,name:displayName(id,option?.name||(id&&observed?.model===id?observed.modelName:null)),level:level||option?.default_effort||""};
+    const name=id?displayName(id,option?.name||(observed?.model===id?observed.modelName:null)):
+      observed?"模型未确认":"引擎默认";
+    return {id,option,name,level:level||""};
   }
   function label(trigger,rows,model,effort,observed){
     const s=selection(rows,model,effort,observed);
@@ -133,7 +137,8 @@ const pickers=(()=>{
     function menu(){
       const header=el("div","选择模型","pickerHeading");
       const fallback=selection(rows,{value:""},null,observed);
-      const description=fallback.id?[fallback.name,strength(fallback.level)].filter(Boolean).join(" · "):"使用引擎推荐的配置";
+      const description=fallback.id?[fallback.name,strength(fallback.level)].filter(Boolean).join(" · "):
+        observed?"沿用当前会话的设置":"由引擎根据项目设置决定";
       const choices=[row("默认",description,()=>{choose("");close();},!model.value)];
       for(const m of rows){
         const option=row(displayName(m.id,m.name),null,()=>{
@@ -149,7 +154,8 @@ const pickers=(()=>{
     function overview(){
       const {id,option,name,level}=current(),levels=option?.efforts||[];
       if(!levels.length)return menuOnly();
-      const heading=el("button",null,"pickerModel"),value=el("small",strength(level)||"默认强度");
+      const heading=el("button",null,"pickerModel"),value=el("small",strength(level)||(model.value?"未指定":"未确认"));
+      const hint=option.default_effort?"模型默认强度 · "+strength(option.default_effort):null;
       heading.append(icon("bolt"),el("span",name));
       if(levels.length>1)heading.append(value);
       heading.append(icon("chevron"));
@@ -159,7 +165,7 @@ const pickers=(()=>{
         // leaving the setting to the engine. A slider cannot express both.
         const only=levels[0];
         return draw("模型与推理强度",[heading,list([
-          row("默认强度",null,()=>{choose(model.value);close();},!effort.value),
+          row("默认强度",hint,()=>{choose(model.value);close();},!effort.value),
           row(strength(only),null,()=>{choose(id,only);close();},effort.value===only)
         ],"推理强度")]);
       }
@@ -167,7 +173,7 @@ const pickers=(()=>{
       range.type="range";range.id="effortRange";range.min=0;range.max=levels.length-1;range.step=1;
       range.value=Math.max(0,levels.indexOf(level));
       range.setAttribute("aria-label","推理强度");
-      const dots=el("div",null,"effortDots"),note=el("small","选择档位后生效","rangeHint");
+      const dots=el("div",null,"effortDots"),note=el("small",hint||"选择档位后生效","rangeHint");
       for(const x of levels)dots.append(el("i"));
       function reflect(text){
         const x=Number(range.value)/Number(range.max);

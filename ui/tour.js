@@ -26,7 +26,7 @@ const tour=(()=>{
       ["actions","choicePanel","任务操作","在这里复制会话信息或查看详情。可用操作取决于引擎和电脑授权。","下一步",()=>pickers.close()]
     ]},
     {id:"files",when:()=>!!current&&projectFiles(),steps:[
-      ["chat","taskFolder","浏览项目文件","轻点文件夹或标题下的路径，打开当前任务的项目目录。","打开目录"],
+      ["chat","taskFolder","浏览项目文件","轻点标题旁的文件夹，打开当前任务的项目目录。","打开目录"],
       ["files","close","项目目录","可进入子目录或预览文件。轻点关闭，返回对话。","返回对话"]
     ]},
     {id:"agents",when:()=>catalog?.workspace&&shown($("agentToggle")),steps:[
@@ -63,6 +63,11 @@ const tour=(()=>{
     return true;
   }
   function paired(){offer={cycle};}
+  // A decision may have arrived before the first coach starts observing.
+  function hasDecision(){
+    const panel=$("decisions");
+    return !panel.hidden&&!!panel.querySelector("[data-request]");
+  }
   async function ready(){
     if(run&&(!online||run.task!==current?.session))stop();
     if(!offer||!online||!catalog||refreshing||document.hidden)return;
@@ -74,10 +79,13 @@ const tour=(()=>{
     if(ticket!==offer)return;
     offer=null;
     const focus=document.activeElement;
-    if(first&&ticket.cycle===cycle&&online&&!document.hidden&&pages.chat()&&!noticeSession&&
+    if(first&&ticket.cycle===cycle&&online&&!document.hidden&&pages.chat()&&!noticeSession&&!hasDecision()&&
        !(shown(focus)&&focus.matches("input,textarea,button")))start();
   }
-  function replay(){dismiss();start();}
+  function replay(){
+    if(!online)throw Error("连接电脑后，再点「使用教程」。");
+    dismiss();start();
+  }
   function start(){
     stop();
     const session=run={cycle,task:current?.session,queue:[...topics],completed:0,dispose:()=>{}};
@@ -156,8 +164,7 @@ const tour=(()=>{
       frame=requestAnimationFrame(step.advance);
     }
     function hit(e){
-      return !step.custom&&(anchor.contains(e.target)||
-        anchor.id==="taskFolder"&&$("sessionMeta").contains(e.target));
+      return !step.custom&&anchor.contains(e.target);
     }
     function click(e){
       if(card.contains(e.target))return;
@@ -200,7 +207,7 @@ const tour=(()=>{
     const resize=new ResizeObserver(schedule),changes=new MutationObserver(schedule);
     // A new question or approval takes priority over education.
     const decisions=$("decisions");
-    const urgent=new MutationObserver(()=>{if(!decisions.hidden&&decisions.querySelector("[data-request]"))stop();});
+    const urgent=new MutationObserver(()=>{if(hasDecision())stop();});
     urgent.observe(decisions,{childList:true});
     // A bottom sheet moves its header when asynchronous content arrives
     // without changing the size of the back button itself.
@@ -236,7 +243,9 @@ const tour=(()=>{
     const clamp=(a,v,b)=>Math.max(a,Math.min(v,b));
     const before=box.left-x>right-box.right;
     const sideSpace=before?box.left-x:right-box.right;
-    const beside=room<215&&sideSpace>=260+2*gap;
+    // On short screens a tall task menu needs a narrower tip on its side.
+    const sideWidth=anchor.id==="choicePanel"?184:260;
+    const beside=room<215&&sideSpace>=sideWidth+2*gap;
     const w=Math.min(336,(beside?sideSpace:width)-2*gap);
     const left=beside?(before?box.left-gap-w:box.right+gap):clamp(x+gap,cx-w/2,right-gap-w);
     const origin=layer.getBoundingClientRect();

@@ -179,7 +179,7 @@ const filePreview=(()=>{
     return png(canvas);
   }
 
-  async function pdf(view,blob,signal,copy){
+  async function pdf(view,blob,signal,copy,openHint){
     const frame=el("div",null,"pdfPage"),bar=el("div",null,"pdfBar");
     const note=el("div","正在打开 PDF…","previewNote");
     frame.tabIndex=0;frame.setAttribute("role","region");frame.setAttribute("aria-label","PDF 页面");
@@ -203,7 +203,7 @@ const filePreview=(()=>{
       const issue=reason?.name==="PasswordException"?"此 PDF 需要密码。":
         reason?.message==="UNAVAILABLE"?"PDF 预览资源加载失败，可重新打开文件再试。":
         "无法预览此 PDF。";
-      note.textContent=issue+"点「"+saveLabel()+"」后用系统应用打开。";
+      note.textContent=issue+openHint;
       frame.removeAttribute("aria-busy");frame.replaceChildren(note);
     }
     function limit(){
@@ -382,9 +382,10 @@ const filePreview=(()=>{
     }catch(e){failure(e);}
   }
 
-  function mount({view,blob,name,line,text,mime,source,picture,sendImage,live,report}){
+  function mount({view,blob,name,line,text,mime,archive,canExport,source,picture,sendImage,live,report}){
     const controller=new AbortController(),signal=controller.signal;
     const tools=$("previewTools"),viewer=$("fileViewer");
+    const openHint=canExport?"点「"+saveLabel()+"」后用系统应用打开"+(archive?"压缩包":"原件")+"。":"请在电脑上查看原件。";
     let read,isImage,attempt,toast,timer,clearError;
     // Native image decoding can still be in flight after the last part.
     const cancel=()=>attempt?.abort();
@@ -444,7 +445,8 @@ const filePreview=(()=>{
           copyButton.replaceChildren(icon("copy"));
           clearError=report(!valid()||e.message==="CANCELLED"?"复制已取消。":
             e.message==="BUSY"?"请等待上一次传输完成后再复制。":
-            e.message==="IMAGE_SIZE"?"图片过大，点「"+saveLabel()+"」保留原件。":"复制失败，请检查剪贴板权限或保存原件。");
+            e.message==="IMAGE_SIZE"?"图片过大，无法复制。"+openHint:
+            canExport?"复制失败，请检查剪贴板权限或保存原件。":"复制失败，请检查剪贴板权限。");
         }
       }finally{
         clearTimeout(progress);
@@ -456,13 +458,19 @@ const filePreview=(()=>{
     function copy(label,get,image=false){
       reset();read=get;isImage=image;
       if(!get&&document.activeElement===copyButton)$("fileClose").focus({preventScroll:true});
-      copyButton.hidden=!get;
+      // Leave a disabled icon in place when an empty view can switch to a
+      // copyable one. A second tap on the toggle must not copy source code.
+      copyButton.hidden=!label;
+      copyButton.disabled=!get;
       copyButton.title=label||"";
       copyButton.setAttribute("aria-label",label||"复制");
     }
     copy();tools.append(copyButton);
     // A shorter viewport can also shrink every code block without rewrapping text.
     function followParagraph(reader){
+      // The document hit test sees only the host of an HTML preview.
+      const root=reader.shadowRoot||document,content=reader.shadowRoot||reader;
+      const blocks="p,h1,h2,h3,h4,h5,h6,pre,li,tr,blockquote"+(reader.shadowRoot?",div,section,article,dd,dt":"");
       let width,height,anchor;
       const resized=()=>reader.clientWidth!==width||reader.clientHeight!==height;
       function remember(){
@@ -473,8 +481,8 @@ const filePreview=(()=>{
         const box=reader.getBoundingClientRect(),x=box.left+box.width/2;
         // Try the adjoining lines if the first point falls in a block margin.
         for(const y of [36,12,60]){
-          const row=document.elementFromPoint(x,box.top+y)?.closest("p,h1,h2,h3,h4,h5,h6,pre,li,tr,blockquote");
-          if(!row||!reader.contains(row))continue;
+          const row=root.elementFromPoint?.(x,box.top+y)?.closest(blocks);
+          if(!row||!content.contains(row))continue;
           const rect=row.getBoundingClientRect();
           if(!rect.height)continue;
           anchor={row,y,ratio:(box.top+y-rect.top)/rect.height};return;
@@ -496,16 +504,18 @@ const filePreview=(()=>{
       observer.observe(reader);
       signal.addEventListener("abort",()=>observer.disconnect(),{once:true});
     }
-    if(mime==="application/pdf"){
+    if(archive){
+      archivePreview.mount({blob,view,signal,copy,report,archive,openHint});
+    }else if(mime==="application/pdf"){
       view.classList.add("pdfView");
-      pdf(view,blob,signal,copy);
+      pdf(view,blob,signal,copy,openHint);
     }else if(text!==undefined){
-      const md=/\.(md|mdown|markdown|mkd)$/i.test(name),sheet=/\.[ct]sv$/i.test(name);
+      const html=/\.html?$/i.test(name),md=/\.(md|mdown|markdown|mkd)$/i.test(name),sheet=/\.[ct]sv$/i.test(name);
       const raw=source();
       if(text){
         raw.tabIndex=0;raw.setAttribute("role","region");raw.setAttribute("aria-label","文件原文");
       }
-      if(text&&(md||sheet)){
+      if(text&&(md||sheet||html)){
         const toggle=button("","quiet previewToggle",()=>switchMode(!rendered),{keepFocus:true});
         toggle.setAttribute("aria-controls","fileBody");tools.prepend(toggle);
         // Detaching a scroller resets its offsets in both WebKit and Chromium.
@@ -515,12 +525,12 @@ const filePreview=(()=>{
           if(preview&&!formatted){
             toggle.setAttribute("aria-disabled","true");
             try{
-              formatted=md?await markdown(text,signal):tableView(text,/\.tsv$/i.test(name)?"\t":",");
+              formatted=html?htmlPreview.render(text):md?await markdown(text,signal):tableView(text,/\.tsv$/i.test(name)?"\t":",");
               if(!live())return;
-              if(md)followParagraph(formatted);
+              if(md||html)followParagraph(formatted);
               formatted.tabIndex=0;
               if(sheet)formatted.setAttribute("role","region");
-              formatted.setAttribute("aria-label",sheet?"表格预览":"Markdown 预览");
+              formatted.setAttribute("aria-label",html?"HTML 静态预览":sheet?"表格预览":"Markdown 预览");
             }catch{
               if(!live())return;
               if(document.activeElement===toggle)raw.focus({preventScroll:true});
@@ -534,8 +544,19 @@ const filePreview=(()=>{
           rendered=preview;
           view.replaceChildren(next);
           toggle.textContent=preview?"源码":"预览";
-          if(preview&&md&&formatted.textContent.trim())copy("复制正文",()=>formatted.innerText);
-          else copy("复制原文",()=>text);
+          if(preview&&(md||html)){
+            const article=html?formatted.shadowRoot.firstElementChild:formatted;
+            // innerText on a hidden body can return its entire textContent.
+            const visibleText=()=>article.getClientRects().length?article.innerText:"";
+            if(visibleText().trim())copy("复制正文",visibleText);
+            else{
+              copy("复制正文");
+              if(!article.offsetHeight||!article.childElementCount)formatted.hidden=true;
+              const hint=el("p",html?"没有可预览的静态正文。这里不运行脚本，可点「源码」查看原文。":
+                "没有可复制的正文，可点「源码」查看原文。","previewHint");
+              hint.setAttribute("role","status");view.append(hint);
+            }
+          }else copy("复制原文",()=>text);
           if(positions.has(next))next.scrollTo(positions.get(next));
         }
         switchMode(false);
@@ -545,12 +566,12 @@ const filePreview=(()=>{
         if(text)copy("复制全文",()=>text);
       }
     }else if(mime.startsWith("image/")){
-      const frame=picture(),img=frame.querySelector("img");
+      const frame=picture(openHint),img=frame.querySelector("img");
       img.addEventListener("load",()=>{
         if(live())copy("复制图片",()=>raster(img),true);
       },{once:true});
       view.append(frame);
-    }else view.append(el("p","点「"+saveLabel()+"」后用系统应用打开此文件。","unavailable"));
+    }else view.append(el("p","此文件无法预览。"+openHint,"unavailable"));
     return ()=>{
       controller.abort();reset();tools.replaceChildren();
     };

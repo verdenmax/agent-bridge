@@ -61,32 +61,60 @@ const computers=(()=>{
       if(switching)$("shell").inert=false;
     }
   }
-  function leave(){
+  // A single-task grant does not expose a project in its catalog.
+  const boundary=list=>json([!!catalog.workspace,!!catalog.machine,catalog.project,
+    catalog.workspace?null:list.map(row=>row.session).sort()]);
+  // A live roster can precede the first full catalog. Its session IDs,
+  // native thread IDs, project names and workspace mode must still match.
+  const firstList=list=>json(list.map(row=>[row.session,row.thread_ref,row.project,!!row.workspace]).sort());
+  const sealed=()=>!!scratch.get(target?.to.id)?.scope;
+  function leave(scope){
+    // Reopening an offline computer and then switching away must not
+    // replace its still-sealed drafts with the empty loading screen.
+    if(sealed())return;
     if(target&&target.to.id===book.active&&!$("shell").hidden){
       const text=new Map(drafts);
       if(current)text.set(current.session,firstDraft||$("text").value);
       // Keep the receipt ID and caption. Release device files and project
       // data cached under the previous grant.
-      for(const r of new Set([...attempts.values(),...unconfirmed])){
-        if(r.outgoing)delete r.outgoing.local;
+      const frozen=new Map();
+      function freeze(r){
+        if(!frozen.has(r)){
+          const outgoing=r.outgoing&&{...r.outgoing};
+          if(outgoing)delete outgoing.local;
+          frozen.set(r,{...r,outgoing,checking:false});
+        }
+        return frozen.get(r);
       }
-      scratch.set(book.active,{drafts:text,attempts:new Map(attempts),pending:[...unconfirmed]});
+      const latest=new Map([...attempts].map(([k,v])=>[k,freeze(v)]));
+      scratch.set(book.active,{scope,drafts:text,attempts:latest,pending:[...unconfirmed].map(freeze)});
     }
+  }
+  function suspended(interrupted){
+    if(!interrupted)scratch.delete(target?.to.id);
+    else if(!sealed()&&(catalog||current&&snapshot&&roster.length)){
+      interruptDelivery();
+      leave(catalog?{grant:boundary(roster)}:{roster:firstList(roster)});
+    }
+  }
+  function verified(list){
+    if(!catalog||!sealed())return;
+    const previous=scratch.get(target.to.id);
+    scratch.delete(target.to.id);
+    const same=previous.scope.roster
+      ?previous.scope.roster===firstList(list)&&list.every(row=>!!row.workspace===catalog.workspace)
+      :previous.scope.grant===boundary(list);
+    if(same)restore(previous);
   }
   function restore(previous){
     for(const [k,v] of previous.drafts)drafts.set(k,v);
-    // Preserve aliases between the latest send and the receipt list, but never
-    // reconnect a callback from a former binding to the current one.
-    const copies=new Map();
-    function copy(r){
-      if(!copies.has(r))copies.set(r,{...r,generation:cycle,checking:false,
-        outgoing:r.outgoing&&{...r.outgoing}});
-      return copies.get(r);
+    for(const [k,v] of previous.attempts){
+      v.generation=cycle;
+      attempts.set(k,v);
     }
-    for(const [k,v] of previous.attempts)attempts.set(k,copy(v));
-    for(const r of previous.pending){
-      if(!r.check&&!r.creation)continue;
-      const saved=copy(r);
+    for(const saved of previous.pending){
+      if(!saved.check&&!saved.creation)continue;
+      saved.generation=cycle;
       // A device switch can detach the editor before its first receipt.
       if(saved.creation&&!saved.failed&&!saved.check){
         saved.check=true;saved.message="请核对新任务的创建结果。";
@@ -102,7 +130,7 @@ const computers=(()=>{
     // A → B → A still creates a fresh binding. Queued replies cannot cross the switch.
     bindDevice({...entry.target});
     const previous=scratch.get(book.active);
-    if(previous){
+    if(previous&&!previous.scope){
       restore(previous);
       scratch.delete(book.active);
     }
@@ -254,7 +282,7 @@ const computers=(()=>{
     action.append(icon("devices"),label,icon("chevron"));
     return action;
   }
-  return {boot,remember,updateRoute,title,shortcut,loaded:()=>!!book,hasEntries:()=>!!book?.entries.length};
+  return {boot,remember,updateRoute,title,shortcut,sealed,suspended,verified,loaded:()=>!!book,hasEntries:()=>!!book?.entries.length};
 })();
 
 // Owner only. The one-time ticket belongs to the current pairing dialog.

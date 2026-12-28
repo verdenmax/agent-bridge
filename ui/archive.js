@@ -1,0 +1,176 @@
+//! Guide: docs/components/files.md
+"use strict";
+// The directory and entry offsets refer to one immutable Blob. Paths are labels only.
+const archivePreview=(()=>{
+  const maxSize=32*1024*1024,maxEntries=2048;
+  const invalid=()=>Error("ZIP 目录或文件数据损坏，无法预览。");
+  const bytes=(blob,start,length)=>blob.slice(start,start+length).arrayBuffer().then(buffer=>new DataView(buffer));
+  const u16=(view,at)=>view.getUint16(at,true),u32=(view,at)=>view.getUint32(at,true);
+  const utf8=new TextDecoder("utf-8",{fatal:true});
+  function filename(raw,flags){
+    try{return utf8.decode(raw);}
+    catch{
+      if(flags&0x800)return "";
+      try{return new TextDecoder("gb18030",{fatal:true}).decode(raw);}catch{return "";}
+    }
+  }
+  async function directory(blob){
+    const tail=await bytes(blob,Math.max(0,blob.size-65557),65557);
+    let end=tail.byteLength-22;
+    while(end>=0&&(u32(tail,end)!==0x06054b50||end+22+u16(tail,end+20)!==tail.byteLength))end--;
+    if(end<0)throw invalid();
+    const count=u16(tail,end+10),length=u32(tail,end+12),at=u32(tail,end+16);
+    if(u32(tail,end+4)||count!==u16(tail,end+8)||count===65535||at===0xffffffff||length===0xffffffff)
+      throw Error("暂不支持分卷或 ZIP64 格式。");
+    if(count>maxEntries||length>2*1024*1024)throw Error("压缩包目录太大，最多预览 2048 项。");
+    if(at+length!==blob.size-tail.byteLength+end)throw invalid();
+    const index=await bytes(blob,at,length);
+    const root={name:"",children:new Map()};
+    let cursor=0,skipped=0,nodes=0;
+    for(let i=0;i<count;i++){
+      const row=cursor;
+      if(row+46>length||u32(index,row)!==0x02014b50||u16(index,row+34))throw invalid();
+      const n=u16(index,row+28),flags=u16(index,row+8),mode=u16(index,row+40)&0xf000;
+      cursor+=46+n+u16(index,row+30)+u16(index,row+32);
+      if(cursor>length)throw invalid();
+      if(n>1024||mode&&mode!==0x4000&&mode!==0x8000){skipped++;continue;}
+      const raw=new Uint8Array(index.buffer,row+46,n);
+      const path=filename(raw,flags).replaceAll("\\","/");
+      const folder=path.endsWith("/")||mode===0x4000;
+      const parts=path.replace(/\/$/,"").split("/");
+      if(parts.length>24||parts.some(s=>!s||s==="."||s===".."||/[:\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(s))){
+        skipped++;continue;
+      }
+      let parent=root;
+      for(const [j,name] of parts.entries()){
+        const dir=j<parts.length-1||folder;
+        let child=parent.children.get(name);
+        if(child&&(!dir||!child.children)){skipped++;break;}
+        if(!child){
+          if(++nodes>4096)throw Error("压缩包目录层级过多。");
+          child=dir?{name,parent,children:new Map()}:{name,raw,flags,limit:at,
+            crc:u32(index,row+16),packed:u32(index,row+20),size:u32(index,row+24),
+            method:u16(index,row+10),offset:u32(index,row+42)};
+          parent.children.set(name,child);
+        }
+        parent=child;
+      }
+    }
+    if(cursor!==length)throw invalid();
+    return {root,skipped};
+  }
+
+  const crcTable=Uint32Array.from({length:256},(_,x)=>{
+    for(let i=0;i<8;i++)x=(x>>>1)^(x&1?0xedb88320:0);
+    return x;
+  });
+  async function extract(blob,file,signal){
+    const {offset,limit,flags,method,raw,size,packed,crc}=file;
+    if(flags&0x41||method===99)throw Error("无法预览加密文件。");
+    if(method!==0&&method!==8)throw Error("暂不支持这个文件的压缩方式。");
+    if(size>maxSize)throw Error("单个文件解压后不能超过 32 MiB。");
+    if(offset+30>limit)throw invalid();
+    const header=await bytes(blob,offset,30+raw.length);
+    const start=offset+30+raw.length+u16(header,28);
+    if(start+packed>limit||u32(header,0)!==0x04034b50||u16(header,6)!==flags||
+       u16(header,8)!==method||u16(header,26)!==raw.length||raw.some((b,i)=>header.getUint8(30+i)!==b))throw invalid();
+    if(!method&&packed!==size)throw invalid();
+    if(signal.aborted)throw Error("CANCELLED");
+    let source=blob.slice(start,start+packed).stream();
+    if(method===8){
+      let decoder;
+      try{decoder=new DecompressionStream("deflate-raw");}
+      catch{throw Error("此设备不支持解压 DEFLATE 文件。");}
+      source=source.pipeThrough(decoder);
+    }
+    const reader=source.getReader(),parts=[];
+    const stop=()=>reader.cancel().catch(()=>{});
+    signal.addEventListener("abort",stop,{once:true});
+    let actual=0,sum=-1;
+    try{
+      for(;;){
+        const {done,value}=await reader.read();
+        if(done)break;
+        if((actual+=value.length)>size)throw invalid();
+        for(let i=0;i<value.length;i++)sum=crcTable[(sum^value[i])&255]^(sum>>>8);
+        parts.push(value);
+      }
+      if(actual!==size||(~sum>>>0)!==crc)throw invalid();
+      return new Blob(parts);
+    }catch{stop();throw invalid();}
+    finally{signal.removeEventListener("abort",stop);}
+  }
+
+  async function mount({blob,view,signal,copy,report,archive,openHint}){
+    const list=el("section",null,"archiveList"),hint=el("p","正在读取目录…","archiveHint");
+    view.append(list);list.append(hint);
+    let index=archive.index;
+    try{index??=await directory(blob);}
+    catch(e){if(!signal.aborted)hint.textContent=e.message+openHint;return;}
+    if(signal.aborted)return;
+    const {root,skipped}=index;
+    const order=new Intl.Collator("zh",{numeric:true});
+    let current=archive.folder||root,busy=false,clearError;
+    function draw(folder,focus){
+      clearError?.();current=folder;list.replaceChildren();
+      const entries=Array.from(folder.children.values()).sort((a,b)=>
+        Number(!!b.children)-Number(!!a.children)||order.compare(a.name,b.name));
+      const label=entry=>entry.name+(entry.children?"/":"");
+      copy("复制目录",entries.length?()=>entries.map(label).join("\n"):null);
+      const paths=[];
+      for(let p=folder;p.parent;p=p.parent)paths.unshift(p.name);
+      const bar=el("div",null,"archiveBar");
+      if(folder.parent){
+        const up=button("","quiet",()=>{if(!busy)draw(folder.parent,folder);});
+        up.setAttribute("aria-label","上一级目录");up.append(icon("back"));bar.append(up);
+      }
+      const path=el("b");
+      path.title=paths.join(" / ")||"压缩包目录";
+      path.append(el("bdi",path.title));
+      bar.append(path,el("small",entries.length+" 项"));
+      list.append(bar);
+      if(skipped)list.append(el("p","已略过 "+skipped+" 个不安全、重复或无法识别的条目。","archiveHint"));
+      if(!entries.length)list.append(el("p","此目录为空","archiveHint"));
+      const rows=el("div",null,"archiveRows");list.append(rows);
+      let selected;
+      for(const entry of entries){
+        const row=button("","quiet archiveRow",async()=>{
+          if(busy||signal.aborted)return;
+          if(entry.children){draw(entry);return;}
+          busy=true;clearError?.();row.setAttribute("aria-busy","true");
+          try{
+            const member=await extract(blob,entry,signal);
+            if(!signal.aborted)archive.show(entry.name,member,{
+              index,folder:current,focus:entry,top:list.scrollTop,path:[...paths,entry.name].join("/")
+            });
+          }catch(e){
+            if(!signal.aborted)clearError=report(e.message+openHint);
+          }finally{busy=false;row.removeAttribute("aria-busy");}
+        },{keepFocus:true});
+        row.append(icon(entry.children?"folder":"document"),el("span",entry.name),
+          entry.children?icon("chevron"):el("small",archive.size(entry.size)));
+        rows.append(row);
+        if(entry===focus)selected=row;
+      }
+      list.scrollTop=0;
+      if(selected&&focus===archive.focus){
+        // A cached index renders before the footer is attached. Restore once
+        // the list has its final height, accounting for rotation and reflow.
+        queueMicrotask(()=>{
+          if(!selected.isConnected)return;
+          list.scrollTop=archive.top||0;
+          selected.focus({preventScroll:true});
+          selected.scrollIntoView({block:"nearest"});
+        });
+      }else if(selected)selected.focus();
+      else if(focus||folder!==root)bar.querySelector("button")?.focus({preventScroll:true});
+    }
+    archive.up=()=>{
+      if(!current.parent)return false;
+      if(!busy)draw(current.parent,current);
+      return true;
+    };
+    draw(current,archive.focus);
+  }
+  return {mount};
+})();

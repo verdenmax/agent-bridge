@@ -272,6 +272,25 @@ function banner(message,source="action"){
 function recovered(source){
   if($("banner").dataset.source===source)banner("");
 }
+// Only remember the touch coordinates and the page generation. A second
+// tap in the same spot must not activate the sheet that just opened.
+let sheetPage=0;
+if(mobile){
+  let contact=false,last;
+  document.addEventListener("touchstart",e=>{contact=e.touches.length===1;},{capture:true,passive:true});
+  document.addEventListener("touchcancel",()=>{contact=false;},{capture:true,passive:true});
+  document.addEventListener("click",e=>{
+    if(!e.isTrusted)return;
+    const tap=contact&&e.detail;
+    contact=false;
+    const control=e.target.closest("button");
+    if(!tap||!control){last=null;return;}
+    if(last&&last.page!==sheetPage&&control.closest("#modal,#fileViewer")&&repeatTap(last,e)){
+      e.preventDefault();e.stopImmediatePropagation();return;
+    }
+    last={page:sheetPage,x:e.clientX,y:e.clientY,time:e.timeStamp};
+  },true);
+}
 let modalBack,editorAllowed,draftDialog=false,dialogSession=null,drawerVisit;
 function parentPage(action){
   modalBack=action;
@@ -280,6 +299,7 @@ function parentPage(action){
 $("dialogBack").onclick=back;
 function back(){if(modalBack)modalBack();else dismiss();}
 function presentDialog(dialog){
+  sheetPage++;
   cancelNotice();
   if(mobile)phone.coverComposer();
   dialog.showModal();
@@ -294,6 +314,7 @@ function settingsModal(...args){
   $("modal").classList.add("settingsPage");
 }
 function modal(title,...children) {
+  sheetPage++;
   if(drawer)drawerVisit={cycle,filter:drawer.panel?.filter(),top:$("dialogBody").scrollTop};
   editorAllowed=null;draftDialog=false;
   dialogSession=null;
@@ -327,10 +348,22 @@ function dismiss(){
   }
 }
 $("fileClose").onclick=messageFiles.close;
-$("fileViewer").oncancel=e=>{e.preventDefault();messageFiles.close();};
+$("fileParent").onclick=messageFiles.back;
+$("fileViewer").oncancel=e=>{e.preventDefault();messageFiles.back();};
+// Chromium can mark consecutive native cancel events non-cancelable.
+// Let nested editors handle Escape before navigating up one level.
+function navigateEscape(e,goBack){
+  if(e.key!=="Escape"||e.defaultPrevented||e.isComposing)return;
+  e.preventDefault();
+  if(!e.repeat)goBack();
+}
+$("fileViewer").addEventListener("keydown",e=>navigateEscape(e,messageFiles.back));
+$("modal").addEventListener("keydown",e=>{
+  if(modalBack||$("modal").classList.contains("fileBrowser"))navigateEscape(e,back);
+});
 window.bridgeBack=()=>{
   if(tour.stop())return true;
-  if($("fileViewer").open){messageFiles.close();return true;}
+  if($("fileViewer").open){messageFiles.back();return true;}
   if($("choicePanel").open){pickers.cancel();return true;}
   if($("modal").open){back();return true;}
   if($("agentDialog").open){backChild();return true;}
@@ -354,16 +387,10 @@ $("agentDialog").onkeydown=e=>{
 };
 $("agentDialog").oncancel=e=>{e.preventDefault();backChild();};
 $("close").onclick=dismiss;
-// Repeated Escapes on the same native dialog can produce a non-cancelable
-// close. Handle navigation first, after editors and popovers get the key.
-$("modal").onkeydown=e=>{
-  if(e.key!=="Escape"||e.defaultPrevented||e.isComposing||!modalBack)return;
-  e.preventDefault();
-  if(!e.repeat)back();
-};
 $("modal").oncancel=e=>{e.preventDefault();if(e.cancelable)back();else dismiss();};
 function status(label,cls=""){
   $("live").hidden=!label;$("live").textContent=label;$("live").className="status "+cls;
+  $("live").classList.toggle("working",label==="处理中");
 }
 let sidebar,drawer,openingSearch;
 // Read positions are local presentation state. Never use a read to subscribe,
@@ -604,7 +631,7 @@ function sessionSettings(){
   const entry=modelOptions.find(m=>m.id===model);
   const modelName=entry?.name||catalog?.harnesses?.[current?.engine]?.find(m=>m.id===model)?.name;
   const fallback=entry?.default_effort;
-  const strength=effort||(fallback?"默认 "+fallback:"");
+  const strength=effort||(fallback?"模型默认强度 "+pickers.strength(fallback):"");
   const modelText=[model,strength].filter(Boolean).join(" · ");
   const who=native.reviewer||configured.reviewer;
   const full=["danger-full-access","dangerFullAccess"].includes(native.sandbox)&&native.approval_policy==="never";
@@ -699,7 +726,7 @@ function syncPickers(ready,lock){
   policy.hidden=!$("hint").classList.contains("executionHint")&&!mode.dataset.detail&&!["reviewer","observe","detach","receiving"].some(has);
   policy.disabled=!ready||lock;
   const canSelect=has("send_with_model")&&!snapshot?.active_turn&&$("model").options.length>1;
-  trigger.hidden=!observed.model&&(!canSelect||!snapshot);
+  trigger.hidden=!observed.model&&!observed.effort&&(!canSelect||!snapshot);
   trigger.disabled=!ready||lock||!canSelect;
   // An override is for our next message. Another device can start a different turn first.
   const pending=!mode.hidden&&mode.value;
@@ -738,7 +765,7 @@ function controls(){
 
   $("taskFolder").hidden=!current||!projectFiles();
   $("taskFolder").disabled=!online;
-  $("sessionMeta").classList.toggle("folderLink",!$("taskFolder").hidden&&online);
+  $("sessionMeta").classList.toggle("folderLink",!mobile&&!$("taskFolder").hidden&&online);
   $("computerFiles").hidden=!computerFiles();
   $("computerFiles").disabled=!online;
   const history=current?.state==="history";
@@ -981,11 +1008,24 @@ async function checkReceipt(r,onSettled){
   receipt();
 }
 // Keep the original command ID even when there is no live session yet.
-const dispatching=new Set();
+const dispatching=new Map();
+// Preserve only IDs of in-flight writes and their manual status actions.
+// A detached editor must not be able to send its unfinished upload later.
+function interruptDelivery(){
+  const message=checkReason(Error("OFFLINE"));
+  for(const [r,uncertain] of dispatching)uncertain({...r,check:true,message});
+  for(const r of new Set(attempts.values())){
+    if(!r.outgoing||r.outgoing.dispatched)continue;
+    // History resume can be uncertain even though its message never left.
+    if(r.check)unconfirmed.add(r);
+    else r.message="消息未发送，草稿已保留。";
+    finishOutgoing(r);
+  }
+}
 async function command(op,args,uncertain,id=nonce()){
   const r={id,op};
   if(op==="control")Object.assign(r,{session:args.session,control:args.command});
-  dispatching.add(r);
+  dispatching.set(r,uncertain);
   try{
     const result=await rpc(op,{...args,id:r.id});
     if(!["dispatching","unknown"].includes(result.state))return result;
@@ -1122,6 +1162,9 @@ function observeSession(row,initialText=""){
   watch(row.session,active,initialText);
   if(row.engine==="codex"&&!document.hidden)stream(row.session,active);
 }
+function clearModelChoice(){
+  $("model").value="";efforts($("effort"),modelOptions,"");
+}
 function installModels(rows){
   if(modelOptions===rows||json(modelOptions)===json(rows))return;
   const menu=$("model"),choice=menu.value,level=$("effort").value;
@@ -1130,15 +1173,23 @@ function installModels(rows){
   if(choice&&rows.some(m=>m.id===choice))menu.value=choice;
   efforts($("effort"),rows,menu.value,level);
 }
+// A cold catalog probe can start a CLI. Retry only on an explicit user action.
+function retryMissingModels(){
+  if(has("models")&&current.state!=="history"&&!modelOptions.length&&!firstDraft)
+    return models(current.session,version);
+}
+let loadingModelsFor;
 async function models(session,id){
-  if(!has("models"))return;
+  if(!has("models")||loadingModelsFor===id)return;
+  loadingModelsFor=id;
   try{
     const list=await rpc("models",{session});
-    if(id!==version)return;
+    if(id!==version||!has("models"))return;
     catalogModel=list.current||"";
     installModels(list.models.map(id=>list.options?.find(m=>m.id===id)||{id,efforts:[]}));
     controls();
   }catch{/* The engine may not expose a catalog while busy. */}
+  finally{if(loadingModelsFor===id)loadingModelsFor=undefined;}
 }
 async function watch(session,active,initialText=""){
   let since,backoff=900,permission=decisionRevision;
@@ -1213,6 +1264,7 @@ async function refresh(){
       if(stale())return;
     }
     if(mobile&&catalog?.decide===false)for(const row of list)delete row.pending_count;
+    if(mobile)computers.verified(list);
     online=true;recovered("list");roster=list;subagents();
     taskReplies.observe(list);
     const next=list.find(r=>r.session===current?.session);
@@ -1346,12 +1398,13 @@ async function addLocalFiles(files){
     if($("modal").open||$("fileViewer").open)banner(reason);
     else sessionModal("无法添加附件",el("p",reason));
   }
-  // The picker and paste expose the same File objects. A local PDF must
-  // never join the upload queue, including while other files are being checked.
-  const pdf=batch.find(f=>/\.pdf$/i.test(f.name)||f.type==="application/pdf");
-  if(pdf){
-    if(batch.length>1)return report(Error("PDF 仅支持预览，请单独选择。此次未添加任何附件。"));
-    messageFiles.open({name:pdf.name,local:pdf,size:pdf.size,previewOnly:true});
+  // Preview-only documents must never silently enter a message or split a batch.
+  const documentFile=batch.find(f=>/\.(pdf|zip)$/i.test(f.name)||/^application\/(pdf|zip|x-zip-compressed)$/.test(f.type)||
+    /\.html?$/i.test(f.name)&&f.size>256*1024);
+  if(documentFile){
+    const kind=/\.pdf$/i.test(documentFile.name)||documentFile.type==="application/pdf"?"PDF":"此文件";
+    if(batch.length>1)return report(Error(kind+" 仅支持预览，请单独选择。此次未添加任何附件。"));
+    messageFiles.open({name:documentFile.name,local:documentFile,size:documentFile.size,previewOnly:true});
     return;
   }
   // Consecutive pastes share the same four-file budget and retain their order.
@@ -1413,7 +1466,7 @@ function attachmentOptions(){
   const items=[button("添加图片或文件","border wide",()=>{
     if(id!==version||!has("upload"))throw Error("STALE_BINDING");
     dismiss();chooseFiles(id);
-  }),el("p","支持常用图片和 UTF-8 文本。单个文本不超过 256 KiB，最多 4 个附件，共 8 MiB。发送后内容会交给当前模型。单选 PDF 可在本机预览，不会添加到消息。")];
+  }),el("p","支持常用图片和 UTF-8 文本。单个文本不超过 256 KiB，最多 4 个附件，共 8 MiB。发送后内容会交给当前模型。单选 PDF 或 ZIP 可在本机预览，不会添加到消息。")];
   if(projectFiles())items.push(button("浏览项目文件","border wide",()=>browse({fromAttach:true},id)));
   composerModal("添加到对话",...items);
 }
@@ -1641,7 +1694,7 @@ async function submit(op,reply){
     if(!reply&&guard===version&&r.outgoing&&(newerDraft||r.outgoing.dispatched&&(r.accepted||r.check))){
       if(files.length)resetFiles();
       if(args.permission||args.reviewer)$("reviewer").value="";
-      if(args.model===$("model").value){$("model").value="";efforts($("effort"),modelOptions,"");}
+      if(args.model===$("model").value)clearModelChoice();
     }
     finishOutgoing(r,guard!==version);
     if(r.accepted&&currentFollowup(r))draw(snapshot);
@@ -1658,7 +1711,8 @@ async function submit(op,reply){
       const issue=resumeIssue(current,snapshot);
       if(issue)throw Error(issue);
     }else if(op==="send"&&!linked&&!has("send_peer")&&(snapshot.active_turn||!has("send")))throw Error("BUSY");
-    if(args.model&&!has("send_with_model"))throw Error("BAD_MODEL");
+    if(args.model&&(!has("send_with_model")||$("model").value!==args.model||$("effort").value!==(args.effort||"")))
+      throw Error("上次发送时模型选项已变更");
     const permission=args.permission||args.reviewer;
     if(permission&&(!has(args.permission?"permission":"reviewer")||$("reviewer").value!==permission))
       throw Error("上次发送时审批选项已变更");
@@ -1731,6 +1785,7 @@ async function submit(op,reply){
     if(r.outgoing){
       r.outgoing.dispatched=true;r.message="发送中…";syncOutgoing();
     }
+    dispatching.set(r,saved=>{Object.assign(r,saved);unconfirmed.add(r);});
     const res=await rpc(op,args);
     if(r.generation!==cycle)return;
     record(r,res);
@@ -1746,7 +1801,7 @@ async function submit(op,reply){
     if(["DENIED","BAD_INPUT","BAD_FIELD","BAD_ATTACHMENT","ID_CONFLICT","READ_ONLY","BUSY"].includes(e.message)){
       r.message=r.outgoing&&e.message==="BUSY"?busySend:failure(e);r.failed=true;
     }else{r.message=checkReason(e);r.check=true;}
-  }finally{finish();if(r.generation===cycle)refresh();}
+  }finally{dispatching.delete(r);finish();if(r.generation===cycle)refresh();}
 }
 // Finishing dictation can uncover Send or Stop at the same point. A quick
 // rejection can also restore the draft before the second tap.
@@ -1866,7 +1921,12 @@ function desktopSettings(){
   const computer=button("全局配对手机","settingsItem",()=>phoneAccess.start(true));
   computer.id="pairComputer";computer.disabled=$("pair").disabled;computer.title=$("pair").disabled?$("pair").title:"所有项目与历史，默认只读";
   const devicesButton=button("已配对设备","settingsItem",phoneAccess.devices);devicesButton.id="devices";
-  const refreshButton=button("刷新任务列表","settingsItem",async()=>{await Promise.all([refresh(),sidebar?.load(),loadCatalog()]);if(refreshButton.isConnected)dismiss();});refreshButton.id="refresh";
+  const refreshButton=button("刷新任务列表","settingsItem",async()=>{
+    const id=version;
+    await Promise.all([refresh(),sidebar?.load(),loadCatalog()]);
+    if(id===version)retryMissingModels();
+    if(refreshButton.isConnected)dismiss();
+  });refreshButton.id="refresh";
   const reset=button("恢复默认侧栏宽度","settingsItem",()=>{resetLayout();dismiss();});
   for(const [b,symbol] of [[defaults,"layers"],[computer,"scan"],[devicesButton,"devices"],[refreshButton,"refresh"],[reset,"menu"]])b.prepend(icon(symbol));
   const service=button("网络与中继","settingsItem",relayUI.settings);
@@ -1960,6 +2020,8 @@ window.bridgeNotice=async()=>{
 function enter(){
   pairingRequest=null;
   taskReplies.start();
+  $("taskFolder").hidden=$("computerFiles").hidden=true;
+  if(mobile&&computers.sealed())banner("正在核实权限…","list");
   $("welcome").hidden=true;$("shell").hidden=false;
   $("create").hidden=mobile;$("disconnect").hidden=false;$("pair").hidden=mobile;
   mountSidebar();
@@ -2220,6 +2282,14 @@ function loadCatalog(){
   catalogRequest={generation,promise,revision:defaultsRevision};
   return promise;
 }
+// Approval changes rotate the whole grant, even when project file access
+// is unchanged. Custom roots are opaque and must be rebound on every revision.
+function fileScopeKey(data){
+  if(!data?.files)return "";
+  const policy=data.file_policy;
+  return json([policy?.mode||"project",!!policy?.hidden,!!policy?.preview_only,
+    policy?.mode==="custom"?policy.revision:null]);
+}
 function grantKey(data){
   return json([!!data.workspace,!!data.machine,data.project,!!data.write,!!data.decide,!!data.files,data.file_policy,!!data.sandbox]);
 }
@@ -2235,17 +2305,20 @@ function applyScope(data,full=false,request=++scopeRead){
   if(previous&&!!previous.decide!==!!data.decide)++decisionRevision;
   const replaced=previous&&(previous.workspace!==data.workspace||!!previous.machine!==!!data.machine||
     (data.workspace&&previous.project!==data.project));
-  const lostFiles=previous?.files&&(!data.files||json(previous.file_policy)!==json(data.file_policy));
+  const lostFiles=previous?.files&&fileScopeKey(previous)!==fileScopeKey(data);
+  const staleRoots=previous?.files&&previous.file_policy?.revision!==data.file_policy?.revision&&
+    $("modal").open&&!!$("modal").querySelector(".filePane[data-locations]");
   const lostDecide=mobile&&!data.decide&&(previous?.decide||snapshot?.pending?.length);
   catalog=full||replaced?data:{...catalog,...data};
   if(!catalog.files)delete catalog.file_policy;
+  document.body.classList.toggle("noFileExport",!data.files||!!data.file_policy?.preview_only);
   const lostSandbox=previous?.sandbox&&!data.sandbox;
   const lostWrite=previous?.write&&!data.write;
-  if(lostWrite){fileCheck=null;clearPicker();}
+  if(lostWrite){fileCheck=null;clearPicker();clearModelChoice();}
   // Losing access to project paths must not detach lazy thumbnails from
   // an otherwise readable conversation. select() resets them on replacement.
-  if(lostFiles)messageFiles.closeProject();
-  if(replaced||lostWrite||lostFiles||lostDecide||lostSandbox){
+  if(lostFiles||staleRoots)messageFiles.closeProject();
+  if(replaced||lostWrite||lostFiles||staleRoots||lostDecide||lostSandbox){
     // Navigation stays useful when a capability disappears. Its actions
     // follow the grant; an actual change of workspace still clears the view.
     const navigation=mobile&&$("modal").matches("[open]:is(.navDrawer,.settingsPage)");
@@ -2367,10 +2440,9 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     const trigger=el("button",null,"taskPicker");trigger.type="button";trigger.id="taskPicker";
     m.hidden=e.hidden=true;
     const summary=()=>{
-      const name=options[h.value]?.find(x=>x.id===(m.value||defaults.model))?.name;
-      title.textContent=section.open?"引擎与模型":[names[h.value],m.value?pickers.displayName(m.value,name):"默认模型",pickers.strength(e.value)].filter(Boolean).join("  ·  ");
       trigger.disabled=m.disabled;
       pickers.label(trigger,options[h.value]||[],m,e);
+      title.textContent=section.open?"引擎与模型":names[h.value]+"  ·  "+trigger.title;
     };
     section.ontoggle=summary;
     const missing=el("div",null,"defaultWarning");
@@ -2521,7 +2593,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
 function needsScope(list){
   // A failed initial catalog must not permanently hide workspace actions.
   // Recheck grants without re-enumerating engines on every list refresh.
-  if(!catalog)return catalogRequest?.generation!==cycle;
+  if(!catalog)return computers.sealed()||catalogRequest?.generation!==cycle;
   const menu=$("reviewer");
   return !list.length||current?.state==="history"||snapshot?.pending?.length||
     menu.value&&list.some(r=>r.session===current?.session&&!r.actions.includes(menu.dataset.intent||"reviewer"))||
@@ -2567,8 +2639,10 @@ async function recheckGrant(){
       // A second grant edit can invalidate even this read at the host's
       // final revision check. Confirm only membership, never replay a write.
       if(!attempt&&e.message==="DENIED")continue;
-      return leaveForPairing(e.message==="DENIED"?"当前授权已失效，请重新配对。":
-        "无法确认当前权限，请稍后从已配对的电脑重新连接。");
+      const offline=networkFailure(e)||["OFFLINE","DIRECT_FAILED","RELAY_OFFLINE"].includes(e.message);
+      try{computers.suspended(offline);}
+      finally{await leaveForPairing(e.message==="DENIED"?"当前授权已失效，请重新配对。":
+        "无法确认当前权限，请稍后从已配对的电脑重新连接。");}
     }
   }
 }
@@ -2988,11 +3062,11 @@ async function openTask(row){
   row=taskReplies.source(row);
   const live=row.state==="history"?connected(row):row;
   const next=terminal(live)?live:row;
-  // Only identical bindings are a no-op. A log and its original CLI can
+  // Keep the draft and pending answers. A log and its original CLI can
   // share a thread key while supporting different actions.
   if(next.session===current?.session&&!snapshot?.readFailed){
     if(taskReplies.unread(threadKey(next)))end();
-    return;
+    return retryMissingModels();
   }
   if(!mobile&&compactWindow.matches)railFilter.reveal=next.session;
   if(next.state!=="history")return select(next);
@@ -3123,7 +3197,7 @@ function commandMenu(chosen,arg="",draft=""){
   if(has(chosen)&&Object.prototype.hasOwnProperty.call(commands,chosen)){
     const [name,hint]=commands[chosen], input=el("input");
     const same=r=>r.control===chosen&&(r.session===session||r.thread===threadKey(row));
-    if([...dispatching].some(same))return flash(name+"正在提交，请等待结果。");
+    if([...dispatching.keys()].some(same))return flash(name+"正在提交，请等待结果。");
     const prior=["review","compact"].includes(chosen)&&[...unconfirmed].find(r=>r.check&&same(r));
     input.value=arg||$("sessionTitle").textContent;input.className="rename";
     input.setAttribute("aria-label","会话名称");

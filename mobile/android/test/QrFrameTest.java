@@ -7,7 +7,41 @@ import com.google.zxing.qrcode.QRCodeWriter;
 import java.util.Arrays;
 
 public final class QrFrameTest {
+    private static void progress(){
+        ScanCamera.Progress frames=new ScanCamera.Progress();
+        frames.reset(0);
+        if(frames.received(100))throw new AssertionError("decoded before preview");
+        frames.displayed(200);
+        if(!frames.received(300)||frames.remaining(5000)!=200)
+            throw new AssertionError("healthy streams");
+        if(!frames.received(5199)||frames.received(5200))
+            throw new AssertionError("frozen preview accepted a QR");
+        frames.displayed(5300);
+        if(frames.remaining(5300)>0)throw new AssertionError("late display revived stalled preview");
+
+        frames.reset(6000);
+        if(frames.received(6100))throw new AssertionError("reused display after restart");
+        frames.displayed(6200);
+        frames.displayed(11000);
+        if(frames.remaining(11100)>0||frames.received(11101))
+            throw new AssertionError("display hid stalled decoder");
+        // Hardware warm-up and the first frame took most of the initial
+        // budget. Give decoding time without reviving a stalled display.
+        frames.reset(7200);
+        frames.displayed(8000);
+        frames.decoding(11000);
+        frames.displayed(12100);
+        if(!frames.received(14500))throw new AssertionError("cold decoder");
+        frames.decoding(18000);
+        if(frames.received(18001))throw new AssertionError("late frame");
+        frames.reset(12000);
+        for(int now=16000;now<120000;now+=4000){
+            frames.displayed(now);
+            if(!frames.received(now))throw new AssertionError("slow camera timed out");
+        }
+    }
     public static void main(String[] args)throws Exception{
+        progress();
         int w=1920,h=1080,side=600;
         byte[] frame=new byte[w*h*3/2];
         if(!QrFrame.dark(frame,w*h))throw new AssertionError("black preview");
@@ -25,6 +59,6 @@ public final class QrFrameTest {
             String value=QrFrame.read(frame,w,h,side);
             if(left==0?value!=null:!ticket.equals(value))throw new AssertionError("wrong scan region");
         }
-        System.out.println("PASS QR guide and dense rotated code");
+        System.out.println("PASS QR guide, dense rotated code and preview timeouts");
     }
 }

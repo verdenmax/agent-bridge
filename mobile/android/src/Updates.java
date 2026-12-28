@@ -68,6 +68,7 @@ final class Updates {
                 if(result!=null)host.result(id,true,result);
             }catch(SecurityException e){host.result(id,false,"SIGNATURE");}
             catch(IllegalArgumentException e){host.result(id,false,"BAD_UPDATE");}
+            catch(UpdateTransfer.StorageFailure e){host.result(id,false,"UPDATE_STORAGE");}
             catch(Exception e){host.result(id,false,"UPDATE_FAILED");}
         });}catch(RejectedExecutionException e){host.result(id,false,"CANCELLED");}
     }
@@ -104,10 +105,8 @@ final class Updates {
         if(lookup){
             checked=expected=verified=null;
             expected=ReleasePolicy.checksum(UpdateTransfer.text(root+"SHA256SUMS.txt",65536),asset);
-            if(expected==null){
-                UpdateTransfer.retain(cache,null,null);
-                return false;
-            }
+            // An incomplete manifest or a missing channel says nothing about existing progress.
+            if(expected==null)return false;
             checked=tag;
         }
         if(!tag.equals(checked)||expected==null)throw new IllegalArgumentException();

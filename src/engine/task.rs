@@ -456,7 +456,11 @@ impl Task {
         if let Some(source) = &self.fork {
             prior.title = format!("分支 · {}", source.title().trim_start_matches("分支 · "));
         }
-        let task = Self::resume(prior, self.decisions).await?;
+        // The copied log can end in the parent's turn_context. This unpublished
+        // child's feed contains only the validated thread/fork settings.
+        prior.page["engine_settings"] = Value::Null;
+        let mut task = Self::resume(prior, self.decisions).await?;
+        task.live = self.live;
         task.state.lock().await.settings = options.settings;
         Ok(task)
     }
