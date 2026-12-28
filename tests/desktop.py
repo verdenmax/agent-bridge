@@ -394,7 +394,9 @@ async def workspace(b,root,session,other,peer,remote):
              source="vscode",originator="Codex Desktop",thread_source="user")
     data+=log("event_msg",type="user_message",message="desktop-active")
     started=log("event_msg",type="task_started",turn_id="first")
-    desktop.write_text(data+started+log("response_item",type="message",text="task_complete"))
+    dated=json.dumps(dict(timestamp="2026-01-01T00:00:00.123Z",type="event_msg",
+                          payload=dict(type="task_started",turn_id="first")))+"\n"
+    desktop.write_text(data+dated+log("response_item",type="message",text="task_complete"))
     async def activity():
         # Refresh the index without waiting for the cache TTL.
         await b.call("create","--resume","log-absent","--id","refresh-"+str(desktop.stat().st_mtime_ns))
@@ -408,6 +410,7 @@ async def workspace(b,root,session,other,peer,remote):
         out.write(log("response_item",type="message",role="assistant",text="x"*65536)*68)
     row=await activity()
     assert row["desktop_running"] and row["state"]=="history" and row["actions"]==["transcript"]
+    assert row["turn_started_at"]==1767225600123
     view=await b.call("transcript",row["session"])
     assert view["desktop_running"]
     older=("transcript",row["session"],"--before",str(view["before"]))
@@ -423,6 +426,7 @@ async def workspace(b,root,session,other,peer,remote):
     with desktop.open("a") as out:
         out.write(log("event_msg",type="task_complete",turn_id="first"))
     assert not (await b.call(*older))["desktop_running"]
+    assert "turn_started_at" not in await activity()
     for terminal in ("task_complete","turn_aborted"):
         desktop.write_text(data+started+json.dumps(dict(timestamp="2026-01-01T00:00:00.123Z",
             type="event_msg",payload=dict(type=terminal,turn_id="first")))+"\n")
@@ -584,13 +588,17 @@ async def main(root):
         assert not (root/"calls").exists()
         assert (await b.call("send",session,"wait","--id","1"))["state"]=="submitted"
         assert (await b.call("send",session,"no","--id","2"))["detail"]=="BUSY"
-        assert "upload" in next(r for r in await b.call("list") if r["session"]==other)["actions"]
+        rows={r["session"]:r for r in await b.call("list")}
+        started=rows[session]["turn_started_at"]
+        assert started>0 and "upload" in rows[other]["actions"]
         photo=await b.call("upload",other,"sample.png","iVBORw0KGgo=","--finish")
         op=("send",other,"check","--id","3","--model","b","--attachment",photo["token"])
         await asyncio.gather(*[b.call(*op) for _ in range(8)])
         s=await b.until(other,lambda s:s["stop_reason"]=="end_turn")
         reply=s["reply_at"]
-        assert next(r for r in await b.call("list") if r["session"]==other)["reply_at"]==reply
+        rows={r["session"]:r for r in await b.call("list")}
+        assert rows[session]["turn_started_at"]==started and "turn_started_at" not in rows[other]
+        assert rows[other]["reply_at"]==reply
         file=next(e["attachments"][0] for e in s["events"] if e.get("attachments"))
         assert file["name"]=="sample.png" and (await b.call("attachment",other,file["id"]))["data"]=="iVBORw0KGgo="
         assert "used b" in str(s) and "FOREIGN" not in str(s) and "PRIVATE" not in str(s)

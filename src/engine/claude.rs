@@ -148,6 +148,9 @@ fn session(registration: Registration) -> Result<Session> {
         info.readonly_reason = Some("READ_ONLY");
     }
     info.project = Some(project);
+    if info.state == "busy" {
+        info.turn_started_at = v["promptedAt"].as_u64();
+    }
     info.updated = v["promptedAt"]
         .as_u64()
         .or_else(|| v["statusUpdatedAt"].as_u64());

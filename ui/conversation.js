@@ -569,17 +569,40 @@ function taskEntries(list){
     return b;
   };
 }
+// Older hosts and some native terminals expose only the last update. Freeze
+// that estimate for one observed busy interval, never across an idle row.
+const runningSince=new WeakMap();
+function trackRunning(rows,previous){
+  const prior=new Map(previous.map(r=>[r.session,r]));
+  for(const r of rows){
+    if(!executing(r)&&!r.desktop_running)continue;
+    const start=r.turn_started_at||runningSince.get(prior.get(r.session))||r.updated||Date.now();
+    runningSince.set(r,start);
+  }
+  return rows;
+}
 // Group running tasks in one place. Observed rows never enter the control roster.
 function topTasks(panel){
   const observed=panel?.observed()||[],pins=panel?.pins()||[];
   const rows=bindings([...roster,...observed,...pins]);
-  const pinned=[],running=[],idle=[];
+  // Borrow a native start time for a shared CLI without switching its binding.
+  // Keep it for this busy interval even when search filters the log out.
+  for(const log of observed){
+    const live=rows.get(threadKey(log));
+    if(log.turn_started_at&&executing(live)&&!live.turn_started_at)
+      runningSince.set(live,log.turn_started_at);
+  }
+  const pinnedRunning=[],pinned=[],running=[],idle=[];
   // Pick the binding before filtering so an old cwd cannot bring the log back.
   for(const r of rows.values()){
     if(panel&&!panel.matches(r))continue;
-    (r.pinned?pinned:executing(r)||r.desktop_running?running:idle).push(r);
+    const active=executing(r)||r.desktop_running;
+    if(r.pinned)(active?pinnedRunning:pinned).push(r);
+    else (active?running:idle).push(r);
   }
-  return pinned.concat(running,idle);
+  const start=r=>r.turn_started_at||runningSince.get(r)||0;
+  const newest=(a,b)=>start(b)-start(a)||a.session.localeCompare(b.session);
+  return pinnedRunning.sort(newest).concat(pinned,running.sort(newest),idle);
 }
 function liveLabel(rows){
   if(!online)return rows.length?"连接中断":"";

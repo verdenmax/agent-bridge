@@ -1574,7 +1574,7 @@ async function refresh({writerCheck=false,verifyScope=false}={}){
     if(draftTarget&&!list.some(row=>row.session===draftTarget))
       delete resumed.draftSource;
     const reconnect=!online||verifyScope;
-    online=true;recovered("list");roster=list;subagents();
+    online=true;recovered("list");roster=trackRunning(list,roster);subagents();
     if(reconnect)quota.reconnect();
     if(mobile&&!computers.sealed())$("pendingRoster")?.dispatchEvent(new Event("verified"));
     if(reconnect&&grant)phone.syncConnection(grant);
@@ -3428,7 +3428,8 @@ function historyPanel(search,filtersState,initial=filtersState){
       rows=page.items;next=page.next;total=page.total;
       syncActivity(page);rememberLogs(rows);
       if(filtersState&&(!mobile||!filter.query&&!filter.project&&filter.sort==="recent"))filtersState.depth=rows.length;
-      activeRows=trackDesktop(page,read,!!filter.query||!!filter.project)??activeRows;
+      const tasks=trackDesktop(page,read,!!filter.query||!!filter.project);
+      if(tasks)activeRows=trackRunning(tasks,activeRows);
     }catch(err){
       if(!active())return;
       if(!rows.length)count.textContent="";
@@ -3456,7 +3457,7 @@ function historyPanel(search,filtersState,initial=filtersState){
   function activity(page,tasks,latestPins){
     syncActivity(page);rememberLogs(page.items);
     let redraw=!!activeRows.length;
-    activeRows=tasks;
+    activeRows=trackRunning(tasks,activeRows);
     const previous=pinPoll;
     pinPoll=latestPins;
     // The activity query can replace only the same, unfiltered first page.

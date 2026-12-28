@@ -41,7 +41,9 @@ fn recent(stamp: u64) -> bool {
 #[derive(Clone, PartialEq)]
 enum ObservedTurn {
     Unknown,
-    Running,
+    Running {
+        at: Option<u64>,
+    },
     Completed {
         at: Option<u64>,
         reference: Option<String>,
@@ -62,6 +64,11 @@ impl Entry {
             "can_resume": can_resume, "same_project": local, "pinned": pinned,
             "can_pin": writable && !self.subagent && (machine || local)
         });
+        if let Some(at) = self.turn_start()
+            && self.desktop_running()
+        {
+            row["turn_started_at"] = json!(at);
+        }
         if self.subagent {
             row["agent_status"] = json!(self.agent_status());
         } else {
@@ -71,7 +78,7 @@ impl Entry {
     }
     fn agent_status(&self) -> &'static str {
         match self.turn {
-            ObservedTurn::Running if recent(self.stamp) => "running",
+            ObservedTurn::Running { .. } if recent(self.stamp) => "running",
             ObservedTurn::Completed { .. } => "completed",
             ObservedTurn::Stopped => "stopped",
             _ => "unknown",
@@ -93,8 +100,14 @@ impl Entry {
             }
         }
     }
+    fn turn_start(&self) -> Option<u64> {
+        match self.turn {
+            ObservedTurn::Running { at } => at,
+            _ => None,
+        }
+    }
     fn desktop_running(&self) -> bool {
-        !self.subagent && self.turn == ObservedTurn::Running && recent(self.stamp)
+        !self.subagent && matches!(self.turn, ObservedTurn::Running { .. }) && recent(self.stamp)
     }
 }
 fn event_time(v: &Value) -> Option<i64> {
@@ -229,7 +242,9 @@ fn lifecycle(tail: &[u8], at_head: bool, fork_time: Option<i64>) -> Option<Obser
             Some("task_started" | "turn_started")
                 if p["turn_id"].as_str().is_some_and(identifier) =>
             {
-                ObservedTurn::Running
+                ObservedTurn::Running {
+                    at: event_time(&event["timestamp"]).and_then(|t| t.try_into().ok()),
+                }
             }
             Some("task_complete" | "turn_complete") => completed(&event),
             Some("turn_aborted" | "shutdown_complete" | "thread_rolled_back") => {
@@ -848,17 +863,18 @@ impl Library {
                     .collect::<Vec<_>>();
                 // Promote activity even when the requested history page is sorted by title.
                 // The source stays a log binding and inherits the same filters as the page.
-                let desktop_tasks = selected
+                let mut active: Vec<_> = selected
                     .iter()
+                    .copied()
                     .filter(|e| e.desktop_running())
-                    .take(60)
-                    .map(describe)
-                    .collect::<Vec<_>>();
-                let desktop_active: Vec<_> = selected
-                    .iter()
-                    .filter(|e| e.desktop_running())
-                    .map(|e| &e.key)
                     .collect();
+                // Select the newest turns before the activity cap. Neither a
+                // history sort nor another tool write should displace a turn.
+                active.sort_by_cached_key(|e| {
+                    (!pinned(e), std::cmp::Reverse(e.turn_start()), &e.key)
+                });
+                let desktop_tasks = active.iter().take(60).map(describe).collect::<Vec<_>>();
+                let desktop_active: Vec<_> = active.iter().map(|e| &e.key).collect();
                 let next = start + page.len();
                 let mut result = json!({"items":page,"desktop_active":desktop_active,"desktop_tasks":desktop_tasks,"projects":projects,"total":selected.len(),"next":(next<selected.len()).then_some(next)});
                 if parent.is_some() {

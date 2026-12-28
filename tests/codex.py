@@ -481,11 +481,16 @@ async def exercise(env, model, project, master, screen, tui):
         await b.call("send",task,"PCAGAIN","--id","managed-turn")
         await asyncio.wait_for(model.started[14].wait(),8)
         token=(await b.call("history",task))["active_turn"]
+        async def turn_start():
+            return next(r for r in await b.call("list") if r["session"]==task).get("turn_started_at")
+        started=await turn_start()
         assert (await b.call("steer",task,"old","STEERPHONE","--id","wrong-turn"))["detail"]=="STALE_TURN"
         result=await b.call("steer",task,token,"STEERPHONE","--id","steer-managed")
         assert result["state"]=="accepted",result
+        assert started and await turn_start()==started
         model.release[14].set()
         await b.until(task,lambda s:not s["active_turn"] and "MOCKREPLY15" in str(s))
+        assert await turn_start() is None
         assert model.inputs[-1][-1]=="STEERPHONE"
         logs=await b.call("library","--project",str(project))
         assert logs["total"]>=2,logs

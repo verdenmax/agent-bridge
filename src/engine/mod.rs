@@ -127,6 +127,8 @@ pub struct Info {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub updated: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn_started_at: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub reply_at: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
@@ -162,6 +164,7 @@ impl Info {
             project: None,
             title: None,
             updated: None,
+            turn_started_at: None,
             reply_at: None,
             session: binding(engine, instance, id),
             managed: false,
@@ -179,6 +182,8 @@ impl Info {
 const MEMORY_BASE: u64 = 1 << 52;
 #[derive(Default)]
 pub(crate) struct Timeline {
+    // Written once at dispatch, never inferred from the evictable message tail.
+    turn_started_at: u64,
     // Independent of updates to the title, streaming text and tool rows.
     reply_at: Option<u64>,
     replying: bool,

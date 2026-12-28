@@ -356,6 +356,7 @@ impl Task {
             project: None,
             title: s.name.clone(),
             reply_at: s.events.reply_at,
+            turn_started_at: (state == "active").then_some(s.events.turn_started_at),
             updated: s
                 .events
                 .tail
@@ -662,6 +663,8 @@ impl Task {
                 };
                 ensure!(s.active.is_none(), "BUSY");
                 ensure!(s.stopped.is_none() || s.native.is_some(), "STALE_BINDING");
+                // Includes resume/opening. Steer and streaming never enter this branch.
+                s.events.turn_started_at = now_millis();
                 // The session queue owns startup. Let history readers through while checking
                 // the selected model and the original native conversation.
                 let native = s.native.clone();

@@ -160,9 +160,11 @@ Codex 的 send 可选 `permission`，与仅切换审批人的 `reviewer` 互斥�
 
 list 中的 state 和 actions 分别表达运行状态与可用操作。未通过共享服务版本准入的 Codex 记录可另带 readonly_reason=UNSUPPORTED_VERSION，展示时说明原因。客户端仍必须依据 actions 和授权决定可用操作。
 
+`list` 和 `library` 的执行中摘要可带 `turn_started_at`，表示本轮开始的 Unix 毫秒时间。受管会话记录本轮派发时间，原生会话可提供 Codex 日志的开始事件时间或 Claude Code 的 `promptedAt`。未知或结束时省略。工具和流式输出可以推进 `updated`，不改变本轮开始时间。此字段只用于展示，不能代替 `active_turn`。
+
 可选字段 `reply_at` 为最近可确认的回复完成时间，单位为 Unix 毫秒。受管任务在 list 和最新快照提供，独立终端可从同线程的 library 摘要或最新记录观察。Codex 的 `reply_ref` 用于比对共享终端快照和稍后刷新的历史摘要，只能按同一线程比较，不能用来派发命令。缺少字段时保留既有阅读状态。阅读状态由各客户端维护，无需额外查询其他任务正文。
 
-library 的单项与 transcript 可带 desktop_running。library 的 desktop_active 是当前授权及筛选范围内、分页前具有活动线索的历史 session 键，便于刷新已加载的其他页。desktop_tasks 提供其中最多 60 条摘要。状态仍为 history，不提供 active_turn，也不代表可以发送、追加或中断。缺少这些可选字段时沿用旧版行为。
+library 的单项与 transcript 可带 desktop_running。library 的 desktop_active 是当前授权及筛选范围内、分页前具有活动线索的历史 session 键，便于刷新已加载的其他页。desktop_tasks 按置顶优先、轮次开始时间倒序取其中最多 60 条摘要，独立于历史页排序。状态仍为 history，不提供 active_turn，也不代表可以发送、追加或中断。缺少这些可选字段时沿用旧版行为。
 
 工作区可以对获准的 log 使用 watch。首次查询可传 transcript.observation 作为 since，未变化只返回 cursor，变更后再返回经权限过滤的 snapshot。游标只用来比较日志版本。
 
