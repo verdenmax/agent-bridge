@@ -589,13 +589,15 @@ function updateRows(container,rows){
 }
 // Measure before either page changes. Rows may leave the live window and
 // reappear in the previous page in the same update.
-function readingAnchor(rows){
-  const viewport=$("scroll"),bounds=viewport.getBoundingClientRect();
+function readingAnchor(rows,viewport=$("scroll")){
+  const bounds=viewport.getBoundingClientRect();
   for(const node of rows){
-    if(!node.isConnected)continue;
+    if(!viewport.contains(node))continue;
     const rect=node.getBoundingClientRect();
-    if(rect.bottom>bounds.top&&rect.top<bounds.bottom)
-      return ()=>{viewport.scrollTop+=node.getBoundingClientRect().top-rect.top;};
+    if(rect.bottom>bounds.top&&rect.top<bounds.bottom){
+      const offset=rect.top-bounds.top;
+      return ()=>{viewport.scrollTop+=node.getBoundingClientRect().top-viewport.getBoundingClientRect().top-offset;};
+    }
   }
 }
 // Reparenting during folding or pagination can clear focus and native selection.
@@ -683,6 +685,7 @@ function draw(view){
   if(view.reply_at)taskReplies.observe([{...current,reply_at:view.reply_at,reply_ref:view.reply_ref}]);
   const events=view.events.filter(e=>!e.streaming||!liveAssistant);
   const bottom=nearEnd(),container=$("messages"),restoreInteraction=readingInteraction(container);
+  const editing=document.activeElement?.closest(".replyCard .answerField :is(textarea,.choice)");
   let displaced;
   // Retain the rows displaced from the current window when a new turn arrives.
   if(!pages.paging)pages.cursor=view.before;
@@ -715,6 +718,17 @@ function draw(view){
   activeReply=q?document.querySelector("#decisions .replyCard,#messages .replyCard"):null;
   if(bottom)end();
   else{restore?.();$("latest").hidden=false;}
+  // Moving an async question between the transcript and the request panel
+  // detaches its controls. Keep typing in that same field, never a replacement.
+  if(editing?.isConnected&&editing!==document.activeElement){
+    editing.focus({preventScroll:true});
+    editing.scrollIntoView({block:"center"});
+    if(container.contains(editing)){
+      const reader=$("scroll");
+      rememberReading(reader,pages,atTail(reader));
+      $("latest").hidden=pages.following;
+    }
+  }
   pages.top=$("scroll").scrollTop;
 }
 function messageNodes(events,view,{thread=current,container=document.createDocumentFragment(),liveWindow=false,prior=liveWindow?pages.rows:null,replies}={}){
@@ -954,12 +968,16 @@ function followupCard(q,thread){
   // The controller can compare a late rejection to the answer still on
   // screen without holding a reference to the form after a session switch.
   body.answerText=()=>answers.flatMap(({value},i)=>value.trim()?["「"+q.questions[i].question+"」"+value]:[]).join("\n");
+  function warn(message){
+    status.textContent=message;
+    status.scrollIntoView({block:"center"});
+  }
   send.onclick=event=>{
     if(!body.isConnected||send.disabled||thread.session!==current?.session)return;
     if(event.detail&&repeatDecision(event))return;
     const answer=body.answerText();
-    if(!answer){status.textContent="请先选择或输入回答。";return;}
-    if(!fitsMessage(answer)){status.textContent="回答过长，请精简到 32 KiB 以内。";return;}
+    if(!answer)return warn("请先选择或输入回答。");
+    if(!fitsMessage(answer))return warn("回答过长，请精简到 32 KiB 以内。");
     if(event.detail)lastDecisionTap={x:event.clientX,y:event.clientY,time:event.timeStamp};
     status.textContent="";
     sendFollowup(q,answer);
@@ -1084,7 +1102,7 @@ function decisions(items,followup,waiting,replies){
           // Array answers use a hidden input. Bring the choices into view
           // without transferring focus to an invisible field.
           if(invalid.type!=="hidden")invalid.focus({preventScroll:true});
-          invalid.parentElement.querySelector(".answerError").scrollIntoView({block:"center"});
+          invalid.parentElement.querySelector(".answerError").scrollIntoView({block:"end"});
           return;
         }
       }
@@ -1119,9 +1137,14 @@ function decisions(items,followup,waiting,replies){
     }
     body.append(bar,alert);rows.push(body);
   }
+  // Keep a surviving request in place as earlier cards disappear. A new
+  // set starts at its title instead of inheriting the previous actions' offset.
+  const restore=readingAnchor(rows,panel);
   updateRows(panel,rows);
   syncApprovalTools(panel,items);
-  for(const r of unconfirmed)if(r.request)syncReply(r);
+  // An unrelated request must not replace a focused status query.
+  for(const r of unconfirmed)if(r.request&&!existing.has(r.request))syncReply(r);
+  if(restore)restore();else panel.scrollTop=0;
 }
 
 // Local delivery feedback never enters the transcript, tool cursors or task title.

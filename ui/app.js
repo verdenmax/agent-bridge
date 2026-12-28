@@ -521,6 +521,16 @@ new ResizeObserver(()=>{
   if(pages.following)taskReplies.visible();
 }).observe($("scroll"));
 new ResizeObserver(()=>reflowReader($("agentMessages"),childReading)).observe($("agentMessages"));
+// Native tabbing can stop underneath the sticky reply actions. The keyboard
+// can also shrink the panel after focus was already placed.
+function revealDecisionField(){
+  const field=document.activeElement;
+  if(field?.closest("#decisions .answerField"))field.scrollIntoView({block:"nearest"});
+}
+$("decisions").addEventListener("focusin",e=>{
+  if(e.target.matches(":focus-visible"))requestAnimationFrame(revealDecisionField);
+});
+new ResizeObserver(revealDecisionField).observe($("decisions"));
 $("scroll").onscroll=()=>{
   const view=$("scroll");
   if(reflowing(view,pages))return;

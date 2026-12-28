@@ -196,8 +196,12 @@ async def check_composer(page):
         $("text").value="original";box.querySelector(".primary").click();
         choose.click();
         if(box.textContent.includes("请先选择"))throw Error("stale answer warning");
-        draw({...snapshot,pending:[{kind:"approval",request:"check-1",title:"Read file"}]});
-        if($("messages").querySelector(".replyCard textarea")?.value!=="Second")throw Error("answer lost during approval");
+        const editing=box.querySelector("textarea");
+        editing.focus();editing.setSelectionRange(1,4);
+        const request={kind:"approval",title:"Read file",reason:"Check a file. ".repeat(250)};
+        draw({...snapshot,pending:[{...request,request:"check-1"}]});
+        if(!$("messages").contains(editing)||document.activeElement!==editing||editing.value!=="Second"||
+           editing.selectionStart!==1||editing.selectionEnd!==4)throw Error("answer interrupted by approval");
         // An adjacent decision can move into the first one's coordinates.
         const original=resolveDecision,acted=[];
         try{
@@ -205,7 +209,9 @@ async def check_composer(page):
           const tap=(x=80)=>box.querySelector(".decision:not(.replyCard) .primary").dispatchEvent(
             new MouseEvent("click",{detail:1,clientX:x,clientY:140}));
           tap();
-          draw({...snapshot,pending:[{kind:"approval",request:"check-2",title:"Write file"}]});
+          box.scrollTop=box.scrollHeight;
+          draw({...snapshot,pending:[{...request,request:"check-2",title:"Write file"}]});
+          if(box.scrollTop)throw Error("new request opened at old approval buttons");
           tap();
           if(acted.join()!=="check-1")throw Error("repeat activated a second approval");
           box.querySelector(".decision:not(.replyCard) .primary").click();
@@ -225,8 +231,9 @@ async def check_composer(page):
           tap(180);tap(180);
           if(acted.join()!=="check-1,check-2,fix,fix")throw Error("answer correction not isolated");
         }finally{resolveDecision=original;}
+        editing.focus();
         draw({...snapshot,events:[event,{kind:"text",role:"assistant",text:"more"}]});
-        if(box.querySelector("textarea").value!=="Second")throw Error("lost draft");
+        if(document.activeElement!==editing||!box.contains(editing)||editing.value!=="Second")throw Error("lost draft");
         const file=new File(["private"],"draft.txt");
         selected=[file];renderFiles();response={state:"rejected",detail:"STALE_TURN"};
         const send=box.querySelector(".primary");

@@ -163,6 +163,15 @@
     if(answer.value!=='["A"]')throw Error("array answer");
     option.click();
     if(answer.value||option.getAttribute("aria-pressed")!=="false")throw Error("optional answer was not cleared");
+    const checking={session:current.session,request:question.request,check:true,message:"未收到回执"};
+    unconfirmed.add(checking);
+    try{
+      decisions([question]);
+      const query=box.querySelector(".replyStatus button");
+      query.focus();
+      decisions([question,{request:"next",kind:"approval",title:"Check file"}]);
+      if(document.activeElement!==query||!query.isConnected)throw Error("approval interrupted receipt check");
+    }finally{unconfirmed.delete(checking);}
     decisions([{request:"restricted",kind:"approval",title:"Check command",decisions:["cancel"]}]);
     if(box.querySelectorAll("button").length!==1||!box.textContent.includes("取消本轮"))
       throw Error("unavailable command decision");
