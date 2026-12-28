@@ -2992,7 +2992,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#send")).to_be_enabled()
         await idle_row.focus()
         # A delayed sidebar page can finish after the next activity check.
-        old_page,release_page=asyncio.Event(),asyncio.Event()
+        old_page,release_page,page_delivered=asyncio.Event(),asyncio.Event(),asyncio.Event()
         async def late_page(route):
             request=route.request.post_data_json
             if request["op"]!="library" or "query" not in request or old_page.is_set():
@@ -3001,6 +3001,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             old_page.set()
             await release_page.wait()
             await route.fulfill(response=response)
+            page_delivered.set()
         await pc.evaluate("nextActivity=Date.now()+16000")
         await pc.route("**/rpc",late_page)
         earlier=asyncio.create_task(pc.evaluate("sidebar.load()"))
@@ -3255,12 +3256,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(pc.locator("#modal .quotaRing")).to_be_in_viewport(ratio=1)
         # Jump from quota to settings before the drawer has reloaded its pages.
         await pc.locator("#drawerQuota").click()
-        old_page.clear();release_page.clear()
+        old_page.clear();release_page.clear();page_delivered.clear()
         await pc.route("**/rpc",late_page)
         try:
             await pc.keyboard.press("Escape")
             await asyncio.wait_for(old_page.wait(),6)
             await pc.locator("#disconnect").click()
+            # Wait for delivery before removing the last interceptor. The
+            # drawer that made this request is no longer mounted.
+            release_page.set()
+            await asyncio.wait_for(page_delivered.wait(),6)
         finally:
             release_page.set()
             await pc.unroute("**/rpc",late_page)
