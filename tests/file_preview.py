@@ -478,6 +478,8 @@ async def preview_contract(pc,app,device,capture):
         await show("库存.xlsx",workbook.getvalue())
         table=popup.locator(".workbookTable")
         await expect(table.locator("tr")).to_have_text(["库存","21"])
+        await copy("复制表格")
+        assert await copied()=="库存\n21"
         await popup.get_by_role("button",name="压缩目录",exact=True).click()
         await expect(popup.get_by_text("xl",exact=True)).to_be_visible()
         await popup.get_by_role("button",name="工作表",exact=True).click()

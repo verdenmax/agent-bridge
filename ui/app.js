@@ -3211,8 +3211,8 @@ function applyScope(data,full=false,request=++scopeRead){
   // Both clients keep file previews. Re-reading unchanged engine options
   // must not discard cached bytes or schedule all visible cards again.
   const filesChanged=!catalog||fileScopeKey(catalog)!==fileScopeKey(data);
-  const lostFiles=previous?.files&&filesChanged;
-  const staleRoots=previous?.files&&previous.file_policy?.revision!==data.file_policy?.revision&&
+  const lostFiles=catalog?.files&&filesChanged;
+  const staleRoots=catalog?.files&&catalog.file_policy?.revision!==data.file_policy?.revision&&
     $("modal").open&&!!$("modal").querySelector(".filePane[data-locations]");
   const lostDecide=mobile&&!data.decide&&(previous?.decide||snapshot?.pending?.length);
   catalog=full||replaced?data:{...catalog,...data};

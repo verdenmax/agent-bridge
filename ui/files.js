@@ -52,7 +52,7 @@ const messageFiles=(()=>{
     close();
     displays.reset();
     if(!keepFiles)fileSnapshots.clear();
-    cacheVersion++;thumbs.clear();pendingThumbs.clear();readsByPage.clear();queued.clear();
+    cacheVersion++;thumbs.clear();pendingThumbs.clear();readsByPage.clear();queued.clear();active.clear();
     visible?.disconnect();
   }
   function closeProject(){
@@ -277,18 +277,23 @@ const messageFiles=(()=>{
     return {read,size:total};
   }
   // Four concurrent reads. Keep later cards eligible while they are visible.
-  const jobs=new WeakMap(),queued=new Set();
-  let loading=0;
+  const jobs=new WeakMap(),queued=new Set(),active=new Map();
   function pump(){
-    while(loading<4&&queued.size){
+    // Only live projections own slots. A cancelled RPC can complete much
+    // later, including after a new job has taken ownership of the same row.
+    for(const box of active.keys())if(!box.isConnected)active.delete(box);
+    while(active.size<4&&queued.size){
       const box=queued.values().next().value;
       queued.delete(box);
       visible?.unobserve(box);
       const start=jobs.get(box);
       if(!box.isConnected||!start)continue;
       jobs.delete(box);
-      loading++;
-      start().finally(()=>{loading--;pump();});
+      active.set(box,start);
+      start().finally(()=>{
+        if(active.get(box)===start)active.delete(box);
+        pump();
+      });
     }
   }
   const visible=typeof IntersectionObserver==="undefined"?null:new IntersectionObserver(entries=>{
@@ -336,6 +341,7 @@ const messageFiles=(()=>{
   }
   function unschedule(box){
     visible?.unobserve(box);jobs.delete(box);queued.delete(box);
+    if(active.delete(box)&&queued.size)queueMicrotask(pump);
   }
   const displays=createFileCards({source:byteSource,inspect,schedule,unschedule,size:listedSize,type});
   // An empty relative folder is a project copy at the root. An absent
@@ -823,12 +829,18 @@ const messageFiles=(()=>{
     async function render(){
       if(f.path&&overLimit(f.size))throw Error("FILE_TOO_LARGE");
       const source=folder?.source||byteSource(f);
+      const workbook=/\.xlsx$/i.test(f.name);
       const isZip=!parent&&(/\.zip$/i.test(f.name)||/^application\/(zip|x-zip-compressed)$/.test(f.local?.type||f.mime));
       const fullExport=f.path&&intent!=="preview"&&!catalog?.file_policy?.preview_only;
       const progress=(n,total)=>{status.textContent="正在读取 "+size(n)+" / "+size(total);};
       let blob,kind;
       if(parent){
         blob=f.local;kind=parent.kind;
+      }else if(!folder&&workbook&&!fullExport&&source.smallFile){
+        // Size, permission and cached version are checked in a single RPC.
+        // Oversized workbooks stay on the archive's on-demand path.
+        blob=await source.smallFile(filePreview.cardLimit,live,progress);
+        kind={mime:"application/zip"};
       }else if(folder||isZip&&!fullExport){
         // No speculative file payload. Resolve the exact size and version even
         // when a listing supplied an earlier size for this path.
@@ -838,10 +850,8 @@ const messageFiles=(()=>{
         blob=await source.read(0,undefined,live,progress,!parent&&!f.id&&intent==="preview");
         kind=blob?await inspect(blob):{mime:"application/zip"};
       }
-      // A workbook may carry a ZIP MIME type or only the signature. Keep
-      // large ones on the archive's on-demand path in both cases.
-      if(!folder&&!blob&&/\.xlsx$/i.test(f.name)&&source.size<=filePreview.cardLimit)
-        blob=await source.read(0,undefined,live,progress);
+      if(!folder&&!blob&&workbook&&f.local&&source.size<=filePreview.cardLimit)
+        blob=f.local;
       if(!live())return;
       if(f.path&&!folder)displays.refresh(f,{blob,size:source.size,version:source.version});
       const {mime,text}=kind;

@@ -245,7 +245,7 @@ const archivePreview=(()=>{
     return {name,index,clipped,rows:rows.map(row=>Array.from({length:width},(_,i)=>row[i]??""))};
   }
 
-  async function mount({view,signal,copy,report,archive,openHint}){
+  async function mount({view,signal,copy,report,archive,openHint,intro}){
     const list=el("section",null,"archiveList"),hint=el("p","正在读取目录…","archiveHint");
     view.append(list);list.append(hint);
     let index=archive.index;
@@ -258,6 +258,7 @@ const archivePreview=(()=>{
       return;
     }
     if(signal.aborted)return;
+    if(intro)view.insertBefore(intro,list);
     const {root,skipped}=index;
     const order=new Intl.Collator("zh",{numeric:true});
     let current=archive.folder||root,reading,clearError;

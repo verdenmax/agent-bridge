@@ -62,8 +62,9 @@ const fileSnapshots=(()=>{
       try{return await transfer;}
       finally{if(pending.get(key)?.transfer===transfer)pending.delete(key);}
     }
-    async function fill(start,length,live,progress=()=>{},detectZip=false,cap){
-      const ranges=!!catalog?.file_policy?.ranges||!!(f.id&&catalog?.attachment_ranges);
+    const hasRanges=()=>!!catalog?.file_policy?.ranges||!!(f.id&&catalog?.attachment_ranges);
+    async function fill(start,length,live,progress=()=>{},detectZip=false,{cap,whole=false}={}){
+      const ranges=hasRanges();
       if(!live())throw Error("CANCELLED");
       if(f.path&&!ranges&&length!==undefined)throw Error("请更新电脑端后再按需浏览 ZIP。");
       if(!ranges&&cap)return null;
@@ -93,7 +94,8 @@ const fileSnapshots=(()=>{
       const spans=cached?[...cached.ranges]
         .filter(([pos,part])=>pos+part.size>start&&(goal===undefined||pos<goal))
         .sort(([a],[b])=>a-b):[];
-      if(spans.length&&spans[0][0]<=offset)await get(0,0);
+      if(whole||spans.length&&spans[0][0]<=offset)await get(0,0);
+      if(whole&&total>cap)return null;
       const end=()=>total===undefined?goal:Math.min(goal??total,total);
       let sniff=detectZip&&ranges&&!start;
       while(total===undefined||offset<end()){
@@ -136,7 +138,8 @@ const fileSnapshots=(()=>{
       if(length&&entry&&stamp===entry.stamp&&[...entry.ranges].some(([pos,b])=>
         pos<=start&&pos+b.size>=start+length))return read(start,length,live);
     }
-    return {read,cachedRange,prefix:(cap,live)=>read(0,undefined,live,undefined,false,cap),
+    return {read,cachedRange,prefix:(cap,live)=>read(0,undefined,live,undefined,false,{cap}),
+      smallFile:hasRanges()?(cap,live,progress)=>read(0,undefined,live,progress,false,{cap,whole:true}):null,
       get size(){return total;},get version(){return stamp;}};
   }
   return {source,clear};

@@ -71,10 +71,11 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
       operation=null;
       unschedule(box);
     }
-    let version;
+    let version,sampled=false;
     function sync(snapshot){
       cancel();
       version=undefined;
+      sampled=!!snapshot;
       box.hidden=false;
       open.querySelector(".fileExcerpt")?.remove();
       delete box.dataset.preview;
@@ -96,6 +97,7 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
       const limit=binary?filePreview.cardLimit:32768;
       if(binary&&f.size>limit)return;
       schedule(box,async()=>{
+        sampled=true;
         const task=operation=new AbortController(),signal=task.signal;
         pending.add(task);
         const live=()=>!signal.aborted&&box.isConnected&&!open.disabled&&!fileDisplay.compact();
@@ -135,32 +137,47 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
       });
     }
     box.syncFile=sync;
-    if(f.path)box.refreshFile=(ref,snapshot)=>{
-      if(ref.path!==f.path||ref.project!==f.project||ref.fileSession!==f.fileSession||
-        ref.root!==f.root||fileDisplay.compact()||version&&version===snapshot.version)return;
+    if(f.path)box.planRefresh=(ref,snapshot)=>{
+      if(!sampled||ref.path!==f.path||ref.project!==f.project||ref.fileSession!==f.fileSession||
+        ref.root!==f.root||version&&version===snapshot.version)return;
       const rect=box.getBoundingClientRect();
       const shown=rect.width&&rect.bottom>0&&rect.top<innerHeight;
-      update(box,()=>sync(shown||snapshot.unavailable?snapshot:null));
+      return ()=>sync(shown||snapshot.unavailable?snapshot:null);
     };
     sync();
   }
   function refresh(f,snapshot){
     // The full viewer has already authorized and fetched this version. Do
     // not transfer it again, or keep the full file pinned to a hidden row.
-    if(!f.path)return;
+    if(!f.path||fileDisplay.compact())return;
     const {blob,size}=snapshot;
     if(blob&&size>32768)snapshot.blob=blob.slice(0,documents.test(f.name)||images.test(f.name)?
       (size<=filePreview.cardLimit?size:32768):32768);
-    for(const box of document.querySelectorAll(".replyFile"))box.refreshFile?.(f,snapshot);
+    const changes=[];
+    for(const box of document.querySelectorAll(".replyFile")){
+      const change=box.planRefresh?.(f,snapshot);
+      if(change)changes.push(change);
+    }
+    if(changes.length)batch(()=>{for(const change of changes)change();});
+  }
+  function batch(change){
+    // Measure each reader once. Interleaving height reads with card writes
+    // would force layout after every message in a long conversation.
+    const restore=[];
+    for(const view of document.querySelectorAll("#scroll,#agentMessages")){
+      if(!view.clientHeight)continue;
+      restore.push(atTail(view)?()=>{view.scrollTop=view.scrollHeight;}:
+        readingAnchor(view.querySelectorAll(".bubble,.replyFile,.steps>summary,.record,.note"),view));
+    }
+    change();
+    for(const apply of restore)apply?.();
   }
   function syncDisplay(onlyPaths=false){
-    for(const list of document.querySelectorAll(".fileCards")){
-      update(list,()=>{
-        for(const card of list.children){
-          if(!onlyPaths||card.querySelector(".projectSave"))card.syncFile?.();
-        }
-      });
-    }
+    batch(()=>{
+      for(const card of document.querySelectorAll(".replyFile")){
+        if(!onlyPaths||card.querySelector(".projectSave"))card.syncFile();
+      }
+    });
   }
   function reset(){
     for(const task of pending)task.abort();

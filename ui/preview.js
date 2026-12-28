@@ -171,6 +171,17 @@ const filePreview=(()=>{
   function tableExcerpt(rows,detail){
     return rows.length?{kind:"table",node:tableRows(rows,true),detail}:null;
   }
+  // Explicit multi-line headers already scroll with the table. Wrapping
+  // or a shorter viewport can also make a sticky first row hide the data.
+  function fitTableHeader(table,signal){
+    const first=table.querySelector("tr");
+    if(!first||table.classList.contains("multilineHeader"))return;
+    const resize=new ResizeObserver(()=>{
+      if(table.clientHeight)table.classList.toggle("multilineHeader",first.offsetHeight*2>table.clientHeight);
+    });
+    resize.observe(table);resize.observe(first);
+    signal.addEventListener("abort",()=>resize.disconnect(),{once:true});
+  }
   async function markdownExcerpt(text,signal){
     // Skip complete front matter only in the card. A leading horizontal
     // rule or an unfinished block is not enough to discard the first section.
@@ -579,6 +590,9 @@ const filePreview=(()=>{
     const {view,signal,archive,copy}=options;
     const returning=!!archive.index;
     if(!/\.xlsx$/i.test(name)||returning&&!archive.worksheet)return archivePreview.mount(options);
+    if(archive.source.size===0){
+      view.append(el("p","工作簿内容为空。","unavailable"));return;
+    }
     // Keep member Back on the exact folder and entry. The saved worksheet
     // contains only bounded display data from the same pinned ZIP snapshot.
     let sheet=archive.worksheet;
@@ -594,8 +608,9 @@ const filePreview=(()=>{
     if(!sheet?.rows.length){
       const reason=(blob?.size??archive.source.size)>cardLimit?"工作簿超过 2 MiB":
         sheet?"工作表预览范围内没有已保存的值":"无法预览此工作表";
-      view.append(el("small",reason+"，请浏览内部文件。","workbookHint"));
-      return archivePreview.mount(options);
+      // Only offer internal files after the archive has a readable directory.
+      const intro=el("small",reason+"，已显示内部文件。","workbookHint");
+      return archivePreview.mount({...options,intro});
     }
     archive.worksheet=sheet;
     const header=el("div",null,"workbookHeader"),title=sheet.name||"工作表";
@@ -619,11 +634,17 @@ const filePreview=(()=>{
         table=tableRows(sheet.rows,false);
         table.classList.add("workbookTable");
         table.tabIndex=0;table.setAttribute("role","region");table.setAttribute("aria-label",title+" 表格预览");
+        fitTableHeader(table,signal);
       }
       toggle.textContent="压缩目录";
       view.replaceChildren(header,table);
       if(position)table.scrollTo(position);
-      copy("复制表格",()=>table.innerText);
+      // innerText can add a trailing record in WebKit and cannot distinguish
+      // a line break inside a cell from the start of another row.
+      copy("复制表格",()=>{
+        const field=s=>/[\t\r\n"]/.test(s)?'"'+s.replaceAll('"','""')+'"':s;
+        return sheet.rows.map(row=>row.map(field).join("\t")).join("\n");
+      });
     }
     signal.addEventListener("abort",()=>directory?.abort(),{once:true});
     if(returning)showDirectory();else showSheet();
@@ -632,7 +653,8 @@ const filePreview=(()=>{
   function mount({view,blob,name,line,text,mime,archive,canExport,source,picture,sendImage,live,report}){
     const controller=new AbortController(),signal=controller.signal;
     const tools=$("previewTools"),viewer=$("fileViewer");
-    const openHint=canExport?"点「"+saveLabel()+"」后用系统应用打开"+(archive?"压缩包":"原件")+"。":"请在电脑上查看原件。";
+    const original=archive&&!/\.xlsx$/i.test(name)?"压缩包":"原件";
+    const openHint=canExport?"点「"+saveLabel()+"」后用系统应用打开"+original+"。":"请在电脑上查看原件。";
     let read,isImage,attempt,timer,clearError;
     // Native image decoding can still be in flight after the last part.
     const cancel=()=>attempt?.abort();
@@ -822,7 +844,7 @@ const filePreview=(()=>{
                 },{capture:true,signal});
               }
               formatted.tabIndex=0;
-              if(sheet)formatted.setAttribute("role","region");
+              if(sheet){formatted.setAttribute("role","region");fitTableHeader(formatted,signal);}
               formatted.setAttribute("aria-label",html?"HTML 静态预览":sheet?"表格预览":"Markdown 预览");
             }catch{
               if(!live())return;
