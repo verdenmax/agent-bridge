@@ -570,7 +570,16 @@ class Device:
         labels=await page.locator(".deviceSelect b").all_inner_texts()
         assert len(set(labels))==2 and all(x.startswith(self.duplicate_name+" · ") for x in labels)
         await expect(page.locator(".deviceSelect").last).to_contain_text("设为默认并连接")
-        await page.locator(".deviceSelect").last.click()
+        self.save_gate=asyncio.Event()
+        try:
+            await page.locator(".deviceSelect").last.click()
+            await page.locator("#close").click()
+            await expect(page.locator("#welcomeTitle")).to_contain_text("正在保存")
+            await expect(page.locator("#scan")).to_be_disabled()
+            await expect(page.locator("#paste")).to_be_disabled()
+            await expect(page.locator("#welcomeSettings")).to_be_enabled()
+        finally:
+            self.save_gate.set()
         await page.locator("#switcher").wait_for()
         assert store["target"]["active"]==store["target"]["preferred"]==second
         await page.locator("#switcher").click()

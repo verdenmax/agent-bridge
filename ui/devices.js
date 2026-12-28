@@ -57,6 +57,13 @@ const computers=(()=>{
     // dispatch against the outgoing computer while the route is changing.
     const switching=changed&&!paired&&!!book.active;
     if(switching)$("shell").inert=true;
+    // The saved-device list also opens over the pairing screen. Closing it
+    // during a write must not start a claim that the completed switch drops.
+    const welcome=!paired&&!$("welcome").hidden;
+    if(welcome){
+      $("scan").disabled=$("paste").disabled=true;
+      $("welcomeTitle").textContent="正在保存电脑列表…";
+    }
     try{
       if(next.entries.length)await native({action:"save",target:next,routeOnly:keepAlerts});
       else await native({action:"forget"});
@@ -75,7 +82,11 @@ const computers=(()=>{
         const caption=$("dialogBody").querySelector(".computerName");
         if(caption)caption.textContent=title();
       }
+    }catch(e){
+      if(welcome)$("welcomeError").textContent=failure(e);
+      throw e;
     }finally{
+      if(welcome&&!$("welcome").hidden)pairingControls(false);
       if(switching)$("shell").inert=false;
     }
   }
