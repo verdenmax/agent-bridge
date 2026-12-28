@@ -3332,7 +3332,8 @@ function commandMenu(chosen,arg="",draft=""){
     const valid=()=>current?.session===session&&id===version;
     const copy=(label,read)=>["copy",label,async()=>{
       try{await copyText(read(),document.body);}
-      catch(err){if(valid())banner(failure(err));return;}
+      // The shared button handler ignores superseded clipboard attempts.
+      catch(err){if(valid())throw err;return;}
       if(valid())flash("已复制"+label,document.body);
     }];
     const copies=[copy("会话标题",()=>$("sessionTitle").textContent)];
