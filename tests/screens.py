@@ -3327,6 +3327,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
               $("effort").value===level&&$("text").value==="继续原会话";
           }finally{pickers.close();$("text").value=text;applyScope(saved,true);}
         }""")
+        # Reopening a creation receipt must survive an unrelated file downgrade.
+        assert await app.evaluate("""()=>{
+          const saved=catalog,r={creation:{project:"demo",text:"draft"},check:true};
+          try{
+            unconfirmed.add(r);taskChecks();
+            const query=$("dialogBody").querySelector("button");
+            applyScope({...saved,files:false});
+            return saved.files&&query&&inDialog(query);
+          }finally{unconfirmed.delete(r);dismiss();applyScope(saved,true);}
+        }""")
         # A project grant also applies while the current archive is read-only.
         assert await app.evaluate("""()=>{
           const saved=catalog;

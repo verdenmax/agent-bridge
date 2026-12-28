@@ -1108,7 +1108,10 @@ function taskChecks(){
     entries.push(el("b",project,"fixedProject"),el("p",text),report);
     showReceipt(report,r);
   }
-  if(entries.length)modal("核对新任务",...entries);else dismiss();
+  // Rechecking access before opening a confirmed task can also report
+  // unrelated file or approval changes. Keep the original receipt visible.
+  if(entries.length)editorModal(scope=>scope.workspace&&scope.write,"核对新任务",...entries);
+  else dismiss();
 }
 $("taskCheck").onclick=taskChecks;
 function recoverCreation(r,out){
