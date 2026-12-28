@@ -1175,6 +1175,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             if select_binding:
                 await expect(pc.locator("#prompt")).to_have_value("新任务草稿")
                 await pc.locator("#close").click()
+                await pc.get_by_role("button",name="放弃修改并退出").click()
+                await expect(pc.locator("#modal")).to_be_hidden()
             await expect(pc.locator("#text")).to_have_value(latest)
             await expect(pc.locator("#send")).to_be_enabled()
             # An old resume receipt must not send later drafts back to the closed binding.
