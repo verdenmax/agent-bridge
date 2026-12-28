@@ -832,6 +832,22 @@ function confirmReviewer(choice,presets){
 function sessionReady(){
   return !!(current&&online&&!watchError&&snapshot&&current.state!=="offline");
 }
+function syncPairButtons(){
+  const pair=$("pair"),computer=$("pairComputer");
+  pair.disabled=!online||!about||about.network==="off";
+  pair.title=!online?"电脑服务暂不可用":about?.network==="off"?"电脑服务未开启网络连接":
+    !current||current.state==="history"||current.state==="offline"?"配对手机，可选择整台电脑或单个项目":"配对当前会话";
+  if(!computer||!inDialog(computer))return;
+  computer.disabled=pair.disabled;
+  computer.title=pair.disabled?pair.title:"所有项目与历史，默认只读";
+  const mode=$("desktopMode");
+  if(mode.dataset.online===String(online))return;
+  mode.dataset.online=String(online);
+  // Replacing the label also retires a slow read from the previous connection.
+  const label=el("span",online?"连接方式 · 正在读取…":"连接方式 · 电脑服务暂不可用");
+  mode.replaceChildren(label);
+  if(online)refreshMode(label).then(syncPairButtons,()=>{label.textContent="连接方式 · 暂时无法读取";});
+}
 function controls(){
 
   $("taskFolder").hidden=!current||!projectFiles();
@@ -840,9 +856,7 @@ function controls(){
   $("computerFiles").hidden=!computerFiles();
   $("computerFiles").disabled=!online;
   const history=current?.state==="history";
-  $("pair").disabled=!online||!about||about.network==="off";
-  $("pair").title=!online?"电脑服务暂不可用":about?.network==="off"?"电脑服务未开启网络连接":
-    !current||history||current.state==="offline"?"配对手机，可选择整台电脑或单个项目":"配对当前会话";
+  syncPairButtons();
   $("showSessions").hidden=!!current||!!sidebar||!catalog?.workspace;
   if(!current){
     $("draftError").hidden=$("writerNotice").hidden=true;
@@ -2158,7 +2172,7 @@ const resetLayout=mobile?null:layout();
 function desktopSettings(){
   const defaults=button("新任务默认设置","settingsItem",()=>taskDialog(true));defaults.id="defaults";
   const computer=button("全局配对手机","settingsItem",()=>phoneAccess.start(true));
-  computer.id="pairComputer";computer.disabled=$("pair").disabled;computer.title=$("pair").disabled?$("pair").title:"所有项目与历史，默认只读";
+  computer.id="pairComputer";
   const devicesButton=button("已配对设备","settingsItem",phoneAccess.devices);devicesButton.id="devices";
   const refreshButton=button("刷新任务列表","settingsItem",async()=>{
     const id=version;
@@ -2172,11 +2186,11 @@ function desktopSettings(){
   service.prepend(icon("globe"));
   const checks=button("引擎检测","settingsItem",engineSettings);
   checks.prepend(icon("code"));checks.id="engineCheck";
-  const mode=el("p","连接方式 · 正在读取…");
+  const mode=el("p");mode.id="desktopMode";
   modal("设置",defaults,...(about?.windows?[checks]:[]),computer,devicesButton,...(["off","relay"].includes(about?.network)?[]:[service]),refreshButton,...(sidebar?[reset]:[]),mode);
   drawerParent("#disconnect");
   // A different console can join or leave a relay while this tab stays open.
-  refreshMode(mode).catch(()=>{mode.textContent="连接方式 · 暂时无法读取";});
+  syncPairButtons();
 }
 $("settings").onclick=desktopSettings;
 $("pair").onclick=()=>phoneAccess.start(false);
@@ -2428,7 +2442,7 @@ $("paste").onclick=()=>{
 };
 async function refreshMode(mode){
   const key=auth,info=await rpc("about");
-  if(auth!==key||mode&&!mode.isConnected)return;
+  if(auth!==key||mode&&!inDialog(mode))return;
   about=info;
   if(mode)mode.textContent="连接方式 · "+({member:"自建中继 · P2P 优先",auto:"P2P 优先 · 自动转发及恢复",p2p:"P2P 直连 · 公网仅协助建连",direct:"局域网直连",forward:"自有服务器转发",relay:"跨网模式 · 允许中继",off:"仅本机"})[about.network];
 }

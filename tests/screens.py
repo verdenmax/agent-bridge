@@ -2816,6 +2816,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             assert not await pc.evaluate("online")
             await expect(pc.locator("#send")).to_be_disabled()
             await expect(pc.locator("#text")).to_have_value("ask")
+            await pc.locator("#settings").click()
+            await expect(pc.locator("#pairComputer")).to_be_disabled()
+            await expect(pc.locator("#dialogBody")).to_contain_text("电脑服务暂不可用")
         finally:
             release_watch.set()
             await pc.unroute("**/rpc",list_outage)
@@ -2847,6 +2850,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             # A periodic refresh may already own the request. Wait for both aborts.
             await pc.unroute_all(behavior="wait")
         assert await pc.evaluate("online&&!watchError")
+        await expect(pc.locator("#pairComputer")).to_be_enabled()
+        await expect(pc.locator("#dialogBody")).to_contain_text("局域网直连")
+        await pc.locator("#close").click()
         await expect(pc.locator("#text")).to_have_value("ask")
         await pc.locator("#send").click()
         # This real watch left the host before the decision grant changed.
