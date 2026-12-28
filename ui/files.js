@@ -557,8 +557,9 @@ const messageFiles=(()=>{
       if(pendingExport===token)cancelExport();
     }
   }
-  const canQuote=f=>!catalog?.file_policy?.preview_only&&!f.root&&current&&f.path&&f.project===current.project&&projectFiles()&&
-    !$("text").disabled&&!(mobile&&phone.recording());
+  const quoteAllowed=f=>!catalog?.file_policy?.preview_only&&!f.root&&current&&f.path&&f.project===current.project&&projectFiles()&&
+    !$("text").disabled;
+  const canQuote=f=>quoteAllowed(f)&&!(mobile&&phone.recording());
   function returnToChat(){
     revealConversation();
     resize();$("text").focus();
@@ -578,12 +579,14 @@ const messageFiles=(()=>{
         await copyText(f.path,row);
         if(available())flash("已复制相对路径");
       }]];
-      if(canQuote(f))items.push(["paste","引用路径",()=>quote(f)]);
+      const reference=quoteAllowed(f),waiting=mobile&&phone.recording();
+      if(reference)items.push(()=>canQuote(f)?["paste","引用路径",()=>quote(f)]:["paste","引用路径（转写中）",null]);
       if(!limited&&!catalog.file_policy?.preview_only){
         items.push(["download",filePreview.saveLabel(),()=>open(f,"save")]);
         if(mobile)items.push(["share","分享文件",()=>open(f,"share")]);
       }
-      pickers.actions(row,[items],available,"文件操作",null,at);
+      const refresh=pickers.actions(row,[items],()=>available()&&reference===quoteAllowed(f),"文件操作",null,at);
+      if(waiting&&reference)phone.afterDictation(refresh);
     });
   }
   // Opening the modal is synchronous. Its read must never disable the
@@ -780,10 +783,12 @@ function fileBrowser({session,project,back,choose}={}){
     if(e.message==="DENIED")message="此位置可能已移动、删除或不在授权范围内，请返回上一级查看。";
     else if(global&&e.message==="PROJECT_UNAVAILABLE")message="此位置已移动或暂时不可用，请返回查看可用位置。";
     target.replaceChildren(el("p",message));
-    if(e.message!=="DENIED")target.append(button("重试","quiet",retry,{keepFocus:true}));
+    if(e.message!=="DENIED")target.append(button("重试","quiet readRetry",retry,{keepFocus:true}));
     else if(mobile)recheckGrant();
   }
   function start(){
+    // A second tap on a folder or location retry can land on its first file.
+    ++sheetPage;
     $("dialogBody").scrollTop=0;
     pane.replaceChildren();
     $("dialogError").textContent="";
@@ -901,6 +906,7 @@ function fileBrowser({session,project,back,choose}={}){
       loading=true;next=null;
       // Tabbing to the button also scrolls it into view and can start the read.
       if(trigger){
+        ++sheetPage;
         trigger.setAttribute("aria-disabled","true");trigger.textContent=progress;
       }else foot.replaceChildren(el("p",progress));
       try{

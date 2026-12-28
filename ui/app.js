@@ -277,7 +277,16 @@ function recovered(source){
 }
 // A repeated click can hit a new sheet or a just uncovered action. Keep
 // only surface IDs and pointer geometry. Keyboard activation stays explicit.
-let sheetPage=0,lastSurfaceTap,pressedSurface;
+let sheetPage=0,lastSurfaceTap,pressedSurface,contact;
+if(mobile){
+  document.addEventListener("touchstart",e=>{
+    const button=e.target.closest("button");
+    contact=e.touches.length===1?{button,disabled:button?.disabled,version,
+      turn:snapshot?.active_turn,action:button===$("send")?sendAction():null}:null;
+  },{capture:true,passive:true});
+  document.addEventListener("touchcancel",()=>{contact=null;},{capture:true,passive:true});
+  document.addEventListener("pointerdown",e=>{if(e.pointerType!=="touch")contact=null;},true);
+}
 document.addEventListener("input",()=>{lastSurfaceTap=null;},true);
 document.addEventListener("keydown",e=>{if(e.key==="Escape")lastSurfaceTap=null;},true);
 document.addEventListener("pointerdown",event=>{
@@ -285,10 +294,21 @@ document.addEventListener("pointerdown",event=>{
   if(lastSurfaceTap)lastSurfaceTap.held=repeatTap(lastSurfaceTap,event);
 },true);
 document.addEventListener("click",event=>{
+  const tap=event.isTrusted&&contact;
+  if(event.isTrusted)contact=null;
   // Keyboard activation and programmatic .click() have no tap coordinates.
   if(!event.detail){if(event.isTrusted)lastSurfaceTap=null;return;}
   const dialog=event.target.closest?.("dialog"),layer=dialog?.id;
   const control=event.target.closest?.("button");
+  if(tap&&control){
+    // Steer and Send share a button. Recheck the intended turn even if
+    // the node itself survived. Keyboard and accessibility clicks have no tap.
+    const changed=control.matches("#send,#stop,#redirect")&&
+      (version!==tap.version||snapshot?.active_turn!==tap.turn||control===$("send")&&sendAction()!==tap.action);
+    if(changed||(control!==tap.button||tap.disabled)&&control.closest("#composer,#choicePanel")){
+      event.preventDefault();event.stopImmediatePropagation();return;
+    }
+  }
   // A long press can open a menu beneath the finger. Tapping its backdrop
   // may also close it on pointerdown before a WebView dispatches click.
   const pressed=event.isTrusted&&pressedSurface;
@@ -1044,7 +1064,7 @@ function taskChecks(){
     if(!r.creation||!(r.check||r.failed))continue;
     const report=el("div",null,"problem");
     const {project,text}=r.creation;
-    entries.push(el("b",project),el("p",text),report);
+    entries.push(el("b",project,"fixedProject"),el("p",text),report);
     showReceipt(report,r);
   }
   if(entries.length)modal("核对新任务",...entries);else dismiss();
@@ -1061,6 +1081,25 @@ function recoverCreation(r,out){
 function showReceipt(out,r,onSettled){
   const inCard=out.classList.contains("replyStatus"),refocus=inCard&&out.contains(document.activeElement);
   out.classList.toggle("receiptIssue",!!r?.message&&(r.failed||r.check));
+  if(r?.createdSession){
+    // The visible rail may be filtered to a different project. Only the
+    // confirmed binding can hold this draft, never another row with its title.
+    const generation=cycle,active=()=>generation===cycle&&inDialog(open);
+    const open=button("打开新任务","primary wide",async()=>{
+      if(mobile)await readScope();
+      if(!active())return;
+      const row=(await rpc("list")).find(item=>item.session===r.createdSession);
+      if(!active())return;
+      if(!row)throw Error("STALE_BINDING");
+      if(mobile&&!row.workspace)throw Error("STALE_GRANT");
+      dismiss();
+      // Do not reset an existing draft or dispatch the recovered first turn.
+      if(current?.session!==row.session)select(row);
+    });
+    out.classList.remove("problem");
+    out.replaceChildren(el("p","任务已创建，消息尚未发送。"),open);
+    return;
+  }
   // Interrupt has no outgoing bubble. Name the request even after changing turns.
   const prefix=out===$("receipt")&&r?.op==="interrupt"?r.label+" · ":"";
   out.replaceChildren(r?.message?prefix+r.message:"");
@@ -1100,6 +1139,7 @@ async function checkReceipt(r,onSettled){
       if(r.creation){
         if(r.accepted){
           consumeNewCommand(r.creation.origin);
+          r.createdSession=result.detail;
           keepFirstDraft(result.detail,r.creation.text);
         }else if(r.failed&&!onSettled?.(r))unconfirmed.add(r);
         updateTaskChecks();
@@ -1230,7 +1270,9 @@ function historyDraftBinding(row){
 function select(row,initialText="",createdAtRevision){
   noticeSession=null;
   messageActions.stop();
-  pickers.close();clearChildren();
+  // A first background selection does not own the new-task model menu.
+  if(!$("modal").querySelector('#taskPicker[aria-expanded="true"]'))pickers.close();
+  clearChildren();
   if(dialogSession===version)dismiss();
   if(mobile){
     phone.cancel();
@@ -1410,7 +1452,7 @@ async function refresh({writerCheck=false,verifyScope=false}={}){
     if(mobile)computers.verified(list);
     const reconnect=!online||verifyScope;
     online=true;recovered("list");roster=list;subagents();
-    if(mobile)$("pendingRoster")?.dispatchEvent(new Event("verified"));
+    if(mobile&&!computers.sealed())$("pendingRoster")?.dispatchEvent(new Event("verified"));
     if(reconnect&&grant)phone.syncConnection(grant);
     taskReplies.observe(list);
     const next=list.find(r=>r.session===current?.session);
@@ -1685,7 +1727,8 @@ async function upload(session,file,checkDraft){
 function browse({fromAttach=false}={},id=version){
   if(id!==version||!projectFiles())return;
   // A single-task grant identifies files by session and omits the path.
-  const project=current?current.project:catalog?.project;
+  const filtered=catalog.machine&&drawer?.panel?.project();
+  const project=current?current.project:filtered||catalog.project;
   const back=fromAttach?attachmentOptions:drawer?drawerBack(".drawerFiles"):null;
   fileBrowser({project,session:current?.session,back});
 }
@@ -2017,7 +2060,8 @@ async function submit(op,reply){
     }else{r.message=checkReason(e);r.check=true;}
   }finally{dispatching.delete(r);finish();if(r.generation===cycle)refresh();}
 }
-$("send").onclick=()=>submit(snapshot?.active_turn&&has("steer")?"steer":"send");
+function sendAction(){return snapshot?.active_turn&&has("steer")?"steer":"send";}
+$("send").onclick=()=>submit(sendAction());
 $("stop").onclick=()=>submit("interrupt");
 $("redirect").onclick=()=>{
   if(localCommand($("text").value))return;
@@ -2623,17 +2667,23 @@ function efforts(select,options,model,preferred=""){
 function knownProjects(data,preferred){
   return [...new Set([preferred,...(data?.projects||[]),...roster.map(r=>r.project),data?.project].filter(Boolean))];
 }
-function projectField(data,preferred){
+function projectField(data,preferred,manual=false){
   if(!data.machine)return {nodes:[el("p",data.project,"fixedProject")],value:()=>data.project};
-  const paths=knownProjects(data,preferred||data.project),labels=projectLabels(paths);
+  const paths=knownProjects(data,!manual&&preferred||data.project),labels=projectLabels(paths);
   const control=el("select");control.id="taskProject";
   // Native selects clip long common prefixes. Use the rail's distinguishing
   // names and leave the exact destination visible outside the select.
   const path=el("p",null,"fixedProject");path.id="selectedProject";
   control.setAttribute("aria-describedby",path.id);
-  paths.forEach(value=>control.add(new Option(labels.get(value),value)));
+  for(const value of paths){
+    // Native option labels collapse spaces. The value and full path stay literal.
+    const label=labels.get(value).replace(/^ +| {2,}| $/g,spaces=>"\u00a0".repeat(spaces.length));
+    control.add(new Option(label,value));
+  }
   const other=el("input");other.placeholder="输入电脑上的绝对路径";other.id="projectPath";other.setAttribute("aria-label","电脑上的项目绝对路径");other.hidden=true;
   control.add(new Option("其他目录…",""));
+  // Keep a rejected manual path editable instead of promoting it to a project.
+  if(manual){control.value="";other.value=preferred;}
   control.onchange=()=>{
     path.textContent=control.value;
     path.hidden=!control.value||control.value===labels.get(control.value);
@@ -2641,12 +2691,12 @@ function projectField(data,preferred){
     if(!other.hidden)other.focus();
   };
   control.onchange();
-  return {nodes:[field("项目",control),path,other],value:()=>control.value||other.value};
+  return {nodes:[field("项目",control),path,other],value:()=>control.value||other.value,manual:()=>!control.value};
 }
 // Resolve the destination once. A retry may outlive both the drawer and the
 // previously selected task. The fresh catalog still decides the allowed scope.
 async function taskDialog(settings=false,initialText="",origin=null,recovery=null,
-  projectHint=recovery?.creation.project||(drawer?.panel?.project()??railFilter.project)||current?.project||null){
+  projectHint=recovery?.creation.project||(drawer?.panel?.project()??sidebar?.project())||current?.project||null){
   const top=el("p"),projectSlot=el("div"),settingsSlot=el("div"),prompt=el("textarea");
   const form=el("fieldset",null,"dialogFields");
   // This is the copy still available outside the editor. A catalog retry
@@ -2679,7 +2729,8 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     if(!open())return;
     if(!data.workspace||!data.write)throw Error("DENIED");
     let options=data.harnesses,installed=data.installations;
-    const defaults=recovery?.creation.spec||data.defaults,project=settings?null:projectField(data,projectHint);
+    const defaults=recovery?.creation.spec||data.defaults;
+    const project=settings?null:projectField(data,projectHint,recovery?.creation.manual);
     const h=el("select"),m=el("select"),e=el("select"),section=el("details",null,"taskOptions"),title=el("summary");
     h.id="harness";m.id="taskModel";e.id="taskEffort";section.open=settings;
     for(const key of Object.keys(names))if(options[key])h.add(new Option(names[key],key));
@@ -2783,7 +2834,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       if(validation)throw Error(validation);
       // Keep the source draft until creation is confirmed, even if the form closes.
       const revision=observationRevision;
-      const attempt={id:nonce(),op:"create",creation:{text,project:path,origin,spec}};
+      const attempt={id:nonce(),op:"create",creation:{text,project:path,manual:project.manual?.(),origin,spec}};
       if(recovery){releaseCreation(recovery);prompt.defaultValue="";}
       unconfirmed.add(attempt);
       const preview=text&&messageRow({role:"user",text},null,"正在创建任务…");
@@ -2904,6 +2955,7 @@ async function queryScope(request=++scopeRead,share=false){
   if(revision!==defaultsRevision)delete data.defaults;
   return applyScope(data,false,request);
 }
+const connectionInterrupted=e=>networkFailure(e)||["OFFLINE","DIRECT_FAILED","RELAY_OFFLINE"].includes(e.message);
 // Updating a grant invalidates in-flight reads. A fresh request distinguishes
 // a changed scope from a revoked device without retrying the original action.
 async function recheckGrant(){
@@ -2916,8 +2968,7 @@ async function recheckGrant(){
       // A second grant edit can invalidate even this read at the host's
       // final revision check. Confirm only membership, never replay a write.
       if(!attempt&&e.message==="DENIED")continue;
-      const offline=networkFailure(e)||["OFFLINE","DIRECT_FAILED","RELAY_OFFLINE"].includes(e.message);
-      try{computers.suspended(offline);}
+      try{computers.suspended(connectionInterrupted(e));}
       finally{await leaveForPairing(e.message==="DENIED"?"当前授权已失效，请重新配对。":
         "无法确认当前权限，请稍后从已配对的电脑重新连接。");}
     }
@@ -2948,10 +2999,23 @@ async function workspaceMenu(focusSearch=false,range=null,visit=null){
     if(!inDialog(top))return;
     top.removeAttribute("id");
   }
+  // A foreground or reconnect check already read the current grant. Only
+  // the still-visible placeholder may consume it, even if the old read hangs.
+  if(mobile){
+    top.classList.add("connectionPath");
+    top.addEventListener("connectionchange",e=>{
+      if(e.detail&&inDialog(top))fillDrawer(top,focusSearch,range,visit,e.detail);
+    });
+  }
+  return fillDrawer(top,focusSearch,range,visit);
+}
+async function fillDrawer(top,focusSearch,range,visit,grant){
   try{
-    const data=await readScope();
-    if(!top.isConnected||!$("modal").open)return;
+    const data=await (grant||readScope());
+    if(!inDialog(top)||drawer)return;
+    top.classList.remove("connectionPath");
     const body=$("dialogBody");
+    if(body.contains(document.activeElement))$("dialogTitle").focus({preventScroll:true});
     if(visit?.cycle!==cycle)visit=null;
     const count=el("p"),list=el("div",null,"liveTasks"),panel=data.workspace?historyPanel(null,railFilter,visit?.filter):null;
     function restoreTrigger(){
@@ -2971,7 +3035,7 @@ async function workspaceMenu(focusSearch=false,range=null,visit=null){
     drawer.syncAccess();
     if(!panel){
       top.textContent="仅限已配对的任务。需要更多项目时请在电脑端重新配对。";
-      body.append(files,count,list);
+      body.replaceChildren(top,files,count,list);
       restoreTrigger();
       return;
     }
@@ -2987,7 +3051,7 @@ async function workspaceMenu(focusSearch=false,range=null,visit=null){
     };
     drawer.syncAccess();
     body.replaceChildren(panel.root);
-    if(focusSearch)focusFilter(panel.search,range);
+    if(focusSearch&&(!grant||document.activeElement===$("dialogTitle")))focusFilter(panel.search,range);
     await panel.load(0,visit?.filter?.depth);
     if(visit&&drawer?.panel===panel){
       if(drawer.restoring)restoreTrigger();
@@ -2998,7 +3062,10 @@ async function workspaceMenu(focusSearch=false,range=null,visit=null){
       body.querySelector(".entry.selected")?.scrollIntoView({block:"nearest"});
     }
   }catch(err){
-    if(inDialog(top))top.replaceWith(el("p",failure(err)),button("重试","quiet",()=>workspaceMenu(focusSearch,range,visit)));
+    if(!inDialog(top)||drawer)return;
+    if(!connectionInterrupted(err))top.classList.remove("connectionPath");
+    top.textContent=failure(err);
+    top.after(button("重试","quiet readRetry",()=>workspaceMenu(focusSearch,range,visit)));
   }
 }
 function selectedHistoryPin(pinned){
@@ -3035,7 +3102,7 @@ function historyPanel(search,filtersState,initial=filtersState){
     sort.value=initial.sort;
   }
   filters.append(project,sort);root.append(caption,filters,list);
-  let seq=0,timer,rows=[],next=null,activeRows=[],total,loading=false,loadError="";
+  let seq=0,timer,rows=[],next=null,activeRows=[],total,loading=false,loadError="",firstRead=0;
   let projects=[],projectList="",labels=new Map(),pinPoll;
   const pane=compact?$("sessionPane"):$("dialogBody");
   const folder=path=>labels.get(path)||folderName(path);
@@ -3131,7 +3198,10 @@ function historyPanel(search,filtersState,initial=filtersState){
       nodes.push(taskEntry(r,folder(r.project),r===binding?null:binding||r));
     }
     if(total!=null)count.textContent=total-hidden;
-    if(loadError)nodes.push(el("p",loadError),button("重试","more quiet",()=>load(next||0),{keepFocus:true}));
+    if(loadError)nodes.push(el("p",loadError),button("重试","more quiet",()=>{
+      ++sheetPage;
+      return load(next||0);
+    },{keepFocus:true}));
     else if(next!=null){
       // Keep a pending press only while it still refers to the same page.
       const last=list.lastElementChild;
@@ -3168,6 +3238,7 @@ function historyPanel(search,filtersState,initial=filtersState){
     const generation=++seq,read=++activityRead;
     const active=()=>seq===generation&&mounted();
     const filter={project:project.value,query:q.value.trim(),sort:sort.value};
+    firstRead=mobile&&!rows.length&&depth<=60&&!filter.query&&!filter.project&&filter.sort==="recent"?read:0;
     loading=true;loadError="";
     if(!rows.length)drawRows();
     try{
@@ -3175,6 +3246,7 @@ function historyPanel(search,filtersState,initial=filtersState){
       if(!page||!active())return;
       // The rows can predate a poll that already observed a pin on another device.
       if(pinPoll?.read>read&&changedPins(page.items))return load(0,page.items.length,true);
+      firstRead=0;
       // Rebuilding an overlapping page can change projects without changing total.
       projects=page.projects;
       const selected=page.items.find(row=>row.session===current?.session);
@@ -3186,6 +3258,7 @@ function historyPanel(search,filtersState,initial=filtersState){
     }catch(err){
       if(!active())return;
       if(!rows.length)count.textContent="";
+      if(!connectionInterrupted(err))firstRead=0;
       loadError=failure(err);
     }
     loading=false;paint(keepTop);
@@ -3194,7 +3267,7 @@ function historyPanel(search,filtersState,initial=filtersState){
     if(drawer?.panel?.root===root)drawer.restoring=null;
     if(filtersState&&!mobile)Object.assign(filtersState,{query:q.value,project:project.value,sort:sort.value,depth:0,top:0});
     ++seq;clearTimeout(timer);
-    rows=[];next=null;total=null;loading=true;loadError="";count.textContent="…";
+    rows=[];next=null;total=null;loading=true;loadError="";firstRead=0;count.textContent="…";
     if(atTop())renderList();
     // A new search starts on page one even when the original drawer was deep.
     if(debounce){drawRows();timer=setTimeout(()=>load(0,0),220);}
@@ -3212,8 +3285,12 @@ function historyPanel(search,filtersState,initial=filtersState){
     activeRows=tasks;
     const previous=pinPoll;
     pinPoll=latestPins;
+    // The activity query can replace only the same, unfiltered first page.
+    // Retire a slower request so its failure cannot cover the newer rows.
+    const restored=firstRead&&latestPins.read>firstRead;
+    if(restored){++seq;firstRead=0;loading=false;redraw=true;}
     const changed=!loading&&changedPins(rows,previous);
-    if(!loading&&(changed||!pane.scrollTop&&!root.contains(document.activeElement))&&
+    if(!loading&&(restored||changed||!pane.scrollTop&&!root.contains(document.activeElement))&&
       !q.value&&!project.value&&sort.value==="recent"&&rows.length<=60){
       redraw||=next!==page.next||total!==page.total||json(projects)!==json(page.projects)||json(rows)!==json(page.items);
       rows=page.items;next=page.next;total=page.total;projects=page.projects;loadError="";

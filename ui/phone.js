@@ -51,6 +51,7 @@ const phone=(()=>{
       resize();
       if(ctx.end===ctx.draft.length)box.scrollTop=box.scrollHeight;
     }else if(current)controls();
+    ctx.refreshMenu?.();
   }
   function cancel(){
     if(!dictation)return;
@@ -77,6 +78,12 @@ const phone=(()=>{
     dictation.covered=true;
     if(dictation.finishing)return;
     if(dictation.timer)finish();else cancel();
+  }
+  // Showing a menu can synchronously cancel a microphone that wasn't ready.
+  // Otherwise update only the menu opened during this transcription.
+  function afterDictation(refresh){
+    if(dictation)dictation.refreshMenu=refresh;
+    else refresh();
   }
   function voiceError(code,ctx){
     if(code==="CANCELLED")return;
@@ -889,5 +896,5 @@ const phone=(()=>{
     read();
     return ()=>{allowed=true;if(enabled===false)show(false);};
   }
-  return {init,settings,syncSettings,syncConnection,cameraProblem,controls:sync,tool,describe,syncApprovalSheet,syncToolSheet,updates,cancel,coverComposer,recording:()=>!!dictation,nextTag};
+  return {init,settings,syncSettings,syncConnection,cameraProblem,controls:sync,tool,describe,syncApprovalSheet,syncToolSheet,updates,cancel,coverComposer,afterDictation,recording:()=>!!dictation,nextTag};
 })();

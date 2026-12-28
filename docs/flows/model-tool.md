@@ -18,7 +18,7 @@
 
 ## 会话设置如何显示
 
-- Codex 从最新 turn_context 同时提取 model、effort、approvals_reviewer 和 approval_policy。连接后优先使用 thread/resume 及 thread/settings/updated 的已知字段。审批人 user 或 auto_review 与何时询问是两个独立值。只有模型目录返回该型号默认强度时才标为默认。
+- Codex 从最新 turn_context 同时提取 model、effort、approvals_reviewer 和 approval_policy。连接后优先使用 thread/resume 及 thread/settings/updated 的已知字段。审批人 user 或 auto_review 与何时询问是两个独立值。只有模型目录返回该型号默认强度时才标为默认。「恢复默认强度」只清除显式的 effort，保留所选模型，由引擎决定实际强度。
 - Claude 按原生会话 ID 取非侧链的真实 assistant 模型与 perTurnEffort 或 effort，独立读取 user.permissionMode。过滤合成回复。权限模式不对应 Codex 审批人。
 - 打开旧页仍以最新窗口为准。只取不超过 4 MiB 的完整记录，缺失值不从其他轮次、其他会话或标题猜测。用户切换会话清空旧的实时状态。读取这些字段不会触发接入，也不会向引擎发送模型与审批变更。原生配置可能在预览后变化。
 - RES02 将预览与真实 CLI 恢复后的请求、引擎回读进行对照。UI16 保证展示明确值、切换不串值且不隐式覆写。

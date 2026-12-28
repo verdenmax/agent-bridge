@@ -576,8 +576,8 @@ async def screens(b, link):
     captures = os.environ.get("CAPTURE_DIR")
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(ignore_default_args=["--hide-scrollbars"], executable_path=shutil.which("chromium") or shutil.which("google-chrome"))
-        async def view(w,h):
-            page = await browser.new_page(viewport={"width":w,"height":h})
+        async def view(w,h,*,touch=False):
+            page = await browser.new_page(viewport={"width":w,"height":h},has_touch=touch)
             page.on("pageerror",lambda e:errors.append(str(e)))
             page.set_default_timeout(14000)
             return page
@@ -587,7 +587,7 @@ async def screens(b, link):
                 await page.screenshot(path=Path(captures)/(name+".png"),animations="disabled")
             assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
-        pc, app = await view(1250,820), await view(390,844)
+        pc, app = await view(1250,820), await view(390,844,touch=True)
         folder=b.project/".codex"/"sessions"/"2026"/"01"/"01"
         folder.mkdir(parents=True)
         other_project="/example/two  spaces/second/"+b.project.name
@@ -1353,6 +1353,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#taskPicker")).to_have_attribute("title","GPT-5.5")
         await expect(pc.locator("#taskEffort")).to_have_value("")
         await expect(pc.locator(".rangeHint")).to_contain_text("模型默认强度 · Medium")
+        await pc.locator("#effortRange").press("End")
+        await pc.get_by_role("button",name="恢复默认强度 · Medium").click()
+        await expect(pc.locator("#taskPicker")).to_have_attribute("title","GPT-5.5")
+        await expect(pc.locator("#taskEffort")).to_have_value("")
+        await pc.locator("#taskPicker").click()
         await pc.locator(".pickerModel").click()
         await pc.locator('[data-model="single"]').click()
         await expect(pc.locator("#taskEffort")).to_have_value("")
@@ -1621,8 +1626,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         for control in ("#close","#dialogError"):
             await expect(pc.locator(control)).to_be_in_viewport(ratio=1)
         await pc.set_viewport_size(size)
-        # A trailing space can distinguish two real project directories.
-        path=str(b.project/"no-such-project ")
+        # Repeated and trailing spaces can distinguish real project directories.
+        path=str(b.project/"no  such project ")
         await pc.locator("#projectPath").fill(path)
         await expect(pc.locator("#dialogError")).to_be_empty()
         await pc.locator("#prompt").fill("/review")
@@ -1649,10 +1654,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         finally:
             release.set()
         await pc.locator("#taskCheck").click()
+        assert await pc.locator("#dialogBody .fixedProject").inner_text()==path
         await pc.get_by_role("button",name="重新编辑").click()
         await expect(pc.locator("#prompt")).to_have_value(full)
         await expect(pc.locator("#harness")).to_have_value("antigravity")
-        await expect(pc.locator("#taskProject")).to_have_value(path)
+        await expect(pc.locator("#taskProject")).to_have_value("")
+        await expect(pc.locator("#projectPath")).to_be_editable()
+        await expect(pc.locator("#projectPath")).to_have_value(path)
         await pc.keyboard.press("Escape")
         await pc.locator("#taskCheck").click()
         await pc.get_by_role("button",name="丢弃草稿").click()
@@ -1847,6 +1855,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 store.clear()
                 return {"ok":True}
             op=v.get("body",{}).get("op")
+            if op=="files" and store.pop("offline_directory",False):
+                return {"ok":False,"error":"OFFLINE"}
             if op=="transcript" and (gate:=store.pop("deny_history",None)):
                 started,release=gate
                 started.set()
@@ -2304,8 +2314,14 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # Same browser and preview for a task and a computer location. Editing
         # another grant must not leave the previous location or its bytes open.
         await app.locator("#text").fill("目录浏览不应丢失草稿")
+        store["offline_directory"]=True
         await app.locator("#taskFolder").click()
+        retry=app.locator(".fileStatus").get_by_text("重试",exact=True)
+        await expect(retry).to_be_visible()
+        await touch_targets(app,".fileStatus button")
+        await retry.press("Enter")
         await expect(app.locator(".filePane")).to_contain_text("plan.md")
+        await expect(app.locator(".fileEntry").first).to_be_focused()
         await expect(app.locator("#dialogBack")).to_be_hidden()
         await capture(app,"phone-task-files")
         row=app.locator('.fileEntry[title="超限.bin"]')
@@ -3063,13 +3079,38 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             assert "never return me" not in str(await page.evaluate("rpc('quota',{harness:'codex'})"))
             await capture(page,tag+"-quota")
             if page is app:
-                await app.locator("#dialogBack").click()
+                # Restoring a drawer must use the reconnected grant without
+                # another tap, preserving the original filter and return focus.
+                await app.wait_for_function("()=>!scopeRequest&&!refreshing")
+                device_ui.scope_offline=device_ui.list_offline=True
+                try:
+                    await app.locator("#dialogBack").click()
+                    await expect(app.locator("#dialogBody")).to_contain_text("暂时连不上电脑")
+                    await touch_targets(app,"#dialogBody button:visible")
+                    await app.evaluate("refresh()")
+                    await app.wait_for_function("()=>!online&&!refreshing")
+                finally:
+                    device_ui.scope_offline=device_ui.list_offline=False
+                await app.evaluate("refresh()")
                 await expect(app.locator("#modal .quotaRing")).to_be_focused()
                 await expect(app.get_by_role("searchbox")).to_have_value("Start 0")
                 await expect(app.locator("#historyOrder")).to_have_value("title")
             await page.locator("#close").click()
-        await app.locator("#switcher").click()
-        await expect(app.locator("#dialogBody .log")).to_have_count(2)
+        # The foreground grant supersedes an unfinished drawer read.
+        await app.wait_for_function("()=>!scopeRequest&&!refreshing")
+        started,release=store["grant_gate"]=asyncio.Event(),asyncio.Event()
+        try:
+            await app.locator("#switcher").click()
+            await asyncio.wait_for(started.wait(),5)
+            del store["grant_gate"]
+            await app.locator("#disconnect").focus()
+            await visibility(app,True)
+            await visibility(app,False)
+            await expect(app.locator("#dialogBody .log")).to_have_count(2)
+            await expect(app.locator("#disconnect")).to_be_focused()
+        finally:
+            store.pop("grant_gate",None)
+            release.set()
         await app.set_viewport_size({"width":640,"height":310})
         await app.locator("#modal").evaluate("d=>Promise.all(d.getAnimations().map(a=>a.finished))")
         assert await app.evaluate("""()=>{
@@ -3321,10 +3362,20 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(app.locator("#shell")).to_be_visible()
         finally:
             delay_catalog=False
-        await app.locator("#switcher").click()
-        await app.locator("#projectFilter").select_option(other_project)
-        await expect(app.locator(".results .log")).to_have_count(1)
-        await expect(app.locator(".liveTasks .entry")).to_have_count(0)
+        # Simulate the empty workspace before a live session is selected.
+        # The file browser and the new task must use the same project filter.
+        await app.evaluate("()=>{refreshing={client:agentClient};select(null)}")
+        try:
+            await app.locator("#switcher").click()
+            await app.locator("#projectFilter").select_option(other_project)
+            await expect(app.locator(".results .log")).to_have_count(1)
+            await expect(app.locator(".liveTasks .entry")).to_have_count(0)
+            await app.locator("#drawerFiles").click()
+            await expect(app.locator(".fileTrail [aria-current]")).to_have_attribute("title",other_project)
+            await app.locator("#dialogBack").click()
+            await expect(app.locator("#projectFilter")).to_have_value(other_project)
+        finally:
+            await app.evaluate("refreshing=false")
         # A retry still belongs to the project picked in this drawer, even
         # though the drawer has already been replaced by the task editor.
         await app.evaluate("delete catalog.harnesses")
@@ -3909,12 +3960,17 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#dialogBody").get_by_text("新建任务",exact=True).click()
         await expect(pc.locator("#taskProject")).to_have_value(other_project)
         await pc.locator("#close").click()
+        # The narrow drawer remembers its filter without silently applying it
+        # to /new when the user is back in the current conversation.
+        await pc.locator("#text").fill("/new 当前项目")
+        await pc.locator("#text").press("Enter")
+        await expect(pc.locator("#taskProject")).to_have_value(str(b.project))
+        await pc.locator("#close").click()
         await pc.set_viewport_size({"width":1250,"height":820})
         await expect(pc.locator("#sideProject")).to_have_value(other_project)
         # An uncertain create outlives the editor. Status identifies the new
         # binding, but only the user may dispatch the first message.
         await pc.locator("#sideProject").select_option(str(b.project))
-        await search.fill("")
         created_ids,checked_ids,dispatched=[],[],[]
         checking,release_check=asyncio.Event(),asyncio.Event()
         created,resume_create=asyncio.Event(),asyncio.Event()
@@ -3957,11 +4013,14 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         finally:
             release_check.set()
         await expect(pc.locator("#dialogBody")).to_contain_text("消息尚未发送")
-        await pc.locator("#close").click()
         await expect(pc.locator("#text")).to_have_value("")
         (identifier,session),=created_ids
-        await pc.locator(f'#roster [data-session="{session}"]').click()
+        await pc.get_by_role("button",name="打开新任务").click()
         await expect(pc.locator("#text")).to_have_value("仅保留为新任务草稿")
+        assert await pc.evaluate("current.session")==session
+        await expect(search).to_have_value("分页任务")
+        await expect(pc.locator(f'#roster [data-session="{session}"]')).to_have_count(0)
+        await search.fill("")
         assert checked_ids==[identifier] and not dispatched
         # The new task may already be visible while create is unresolved.
         # A model-only draft must stay separate from the recovered message.
@@ -3980,7 +4039,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#taskCheck").click()
         await pc.locator("#dialogBody").get_by_text("查询状态").click()
         await expect(pc.locator("#dialogBody")).to_contain_text("消息尚未发送")
-        await pc.locator("#close").click()
+        await pc.get_by_role("button",name="打开新任务").click()
+        await expect(pc.locator("#modal")).to_be_hidden()
         await expect(pc.locator("#text")).to_have_value("")
         await expect(pc.locator("#model")).to_have_value("b")
         assert checked_ids==[identifier,other_id] and not dispatched
