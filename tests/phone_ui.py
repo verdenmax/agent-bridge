@@ -318,6 +318,8 @@ class Device:
             const row=document.querySelector("#modal .fileEntry"),tip=document.querySelector("#modal .tourCard");
             return row&&tip&&row.getBoundingClientRect().bottom<tip.getBoundingClientRect().top;
         }""")
+        await page.locator("#modal .fileEntry").first.click(button="right")
+        await expect(page.locator("#choicePanel")).to_be_hidden()
         await tap("files","#close")
         # On a slow connection the drawer footer works before its list arrives.
         await page.wait_for_function("()=>!scopeRequest&&!catalogRequest")

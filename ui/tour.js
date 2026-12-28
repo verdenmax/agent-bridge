@@ -134,9 +134,10 @@ const tour=(()=>{
     const [page,id,title,text,action,custom]=step;
     session.page=page;
     // The first watch or a turn on another device can invalidate the menu.
-    // Rebuild only for a new set of actions on the same task.
+    // Rebuild only for changed actions on this task. A replay can start with
+    // an existing request. A new request interrupts the guide in decisions().
     if(page==="actions"&&sessionReady()&&pages.chat()&&!document.hidden&&
-       !hasDecision()&&shown($("commands"))&&session.menu!==commandMenuState()){
+       shown($("commands"))&&session.menu!==commandMenuState()){
       session.menu=commandMenuState();
       commandMenu();
     }
@@ -262,6 +263,9 @@ const tour=(()=>{
     changes.observe(anchor,{attributes:true,attributeFilter:["hidden","disabled"]});
     const listeners=[
       [document,"click",click],[document,"keydown",keys],[document,"pointerdown",pointer],[document,"focusin",focus],
+      // A secondary click can dispatch contextmenu even after pointerdown
+      // was cancelled. Do not let a file or message menu cover the guide.
+      [document,"contextmenu",e=>{e.preventDefault();e.stopImmediatePropagation();}],
       // Measuring a narrow card at full width can reset its own scroll offset.
       [window,"scroll",e=>{if(e.target!==body)schedule();}],
       [window,"resize",schedule],[window,"animationend",schedule],
