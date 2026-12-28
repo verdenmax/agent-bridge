@@ -39,11 +39,11 @@ async def preview_contract(pc,app,device,capture):
         await page.bring_to_front()
         popup=page.locator("#fileViewer")
         close=page.locator("#fileClose")
-        async def show(name,data):
-            await page.evaluate("""([name,data])=>{
+        async def show(name,data,project=False):
+            await page.evaluate("""([name,data,project])=>{
               const local=new File([Uint8Array.from(atob(data),c=>c.charCodeAt(0))],name);
-              messageFiles.open({name,local});
-            }""",[name,base64.b64encode(data).decode()])
+              messageFiles.open({name,local,path:project?name:undefined});
+            }""",[name,base64.b64encode(data).decode(),project])
         async def copy(label):
             target=popup.get_by_role("button",name=label,exact=True)
             await target.click()
@@ -241,10 +241,30 @@ async def preview_contract(pc,app,device,capture):
         await popup.get_by_text("预览",exact=True).click()
         await expect(popup.get_by_role("button",name="复制正文")).to_be_disabled()
         await close.click()
-        await show("demo.py","print('原样复制')".encode())
+        await show("demo.py","print('原样复制')".encode(),project=True)
         await copy("复制全文")
         assert await copied()=="print('原样复制')"
+        if page is pc:
+            # A delayed denial cannot trigger fallback copying in the next document.
+            await page.evaluate("""()=>{
+              navigator.clipboard.writeText=()=>new Promise((_,reject)=>window.denyCopy=reject);
+            }""")
+            await popup.get_by_role("button",name="复制路径").click()
+            await close.click()
+            await show("other.txt",b"other")
+            await page.evaluate("()=>{delete navigator.clipboard.writeText;denyCopy(Error());delete window.denyCopy;}")
+            assert await copied()=="print('原样复制')"
+        else:
+            device.export_started.clear()
+            device.export_cancelled.clear()
+            device.hold_export=True
+            share=popup.get_by_role("button",name="分享文件")
+            await share.click()
+            await asyncio.wait_for(device.export_started.wait(),5)
+            await expect(share).to_have_text("等待系统")
+            await expect(popup.get_by_role("button",name="保存到设备")).to_be_disabled()
         await close.click()
+        if page is app:await asyncio.wait_for(device.export_cancelled.wait(),5)
         md="# 工作计划\n\n**检查** `a    b\tc`\n\n|编号|状态|\n|---|---|\n|26|通过|\n\n<script>window.unsafe=true</script>\n\n![图](https://example.invalid/test.jpg)"
         await show("计划.md",md.encode())
         await expect(popup.locator("article h1")).to_have_text("工作计划")
@@ -299,6 +319,12 @@ async def preview_contract(pc,app,device,capture):
         await expect(canvas).to_have_attribute("aria-label","PDF 第 1 页")
         await capture(page,kind+"-pdf")
         if page is app:await device.check_sheet("#fileViewer")
+        await popup.get_by_role("button",name="跳转页码").click()
+        await popup.get_by_role("textbox",name="页码").fill("2")
+        if page is app:assert await page.evaluate("window.bridgeBack()")
+        else:await page.keyboard.press("Escape")
+        await expect(popup.get_by_role("button",name="跳转页码")).to_be_focused()
+        await expect(canvas).to_have_attribute("aria-label","PDF 第 1 页")
         await copy("复制本页文字")
         assert "Document 26" in await copied()
         await popup.get_by_role("button",name="放大",exact=True).click()
