@@ -195,26 +195,33 @@ const messageFiles=(()=>{
       }
       if(pos<s.length)node.append(s.slice(pos));
     }
-    const parts=/!?\[|``[^\n]*?``|`[^`\n]+`|\*\*[^*\n]+\*\*/g;
+    const parts=/!?\[|``[^\n]*?``|`[^`\n]+`|`+|\*\*[^*\n]+\*\*/g;
     let pos=0,match;
     while((match=parts.exec(text))){
       const [token]=match;
       if(token.endsWith("[")){
         const end=closing(text,parts.lastIndex-1);
-        if(end<0||text[end+1]!=="(")continue;
+        // During append, a label may still acquire an external destination.
+        // Leave it literal until the next character resolves the ambiguity.
+        if(end<0||end===text.length-1){
+          plain(text.slice(pos,match.index));node.append(text.slice(match.index));return;
+        }
+        if(text[end+1]!=="(")continue;
         const through=closing(text,end+1);
         plain(text.slice(pos,match.index));
         if(through<0){node.append(text.slice(match.index));return;}
         const f=text[match.index-1]!=="\\"&&ref(destination(text.slice(end+2,through)),"link");
         const label=text.slice(parts.lastIndex,end).replace(/^(`|\*\*)(.+)\1$/,"$2");
         if(!f)node.append(text.slice(match.index,through+1));
-        else if(token!=="![")node.append(link(record(f),label));
+        else if(token!=="!["||label.trim()&&(match.index||through+1<text.length||node.matches?.("li,td,th")))
+          node.append(link(record(f),label));
         else if(refs)record(f);
         else node.append(card(f));
         parts.lastIndex=through+1;
       }else{
         plain(text.slice(pos,match.index));
         if(token.startsWith("`")){
+          if(/^`+$/.test(token)){node.append(text.slice(match.index));return;}
           const code=el("code"),ticks=token.startsWith("``")?2:1,raw=token.slice(ticks,-ticks);
           const f=ticks===1&&codePath(raw)&&ref(raw);
           code.append(f?link(record(f,true),raw):raw);

@@ -3446,7 +3446,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#send").click()
         for page,name in [(app,"phone"),(pc,"desktop")]:
             file_links=page.locator("#messages .fileLink")
-            await expect(file_links).to_have_count(1)
+            await expect(file_links).to_have_text(["查看计划","示例"])
+            plan_link=file_links.first
             await expect(page.locator("#messages .me .fileCard")).to_have_count(2)
             await expect(page.locator("#messages .me .fileCard img")).to_have_count(1)
             await expect(page.locator("#messages")).not_to_contain_text("only-in-preview")
@@ -3464,20 +3465,20 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await capture(page,name+"-attachments")
             # The link owns the hold even inside a message with its own menu.
             if page is app:
-                await file_links.dispatch_event("pointerdown",{"pointerType":"touch","isPrimary":True})
+                await plan_link.dispatch_event("pointerdown",{"pointerType":"touch","isPrimary":True})
             else:
-                await file_links.click(button="right")
+                await plan_link.click(button="right")
             await expect(page.locator("#choicePanel")).to_contain_text("复制路径")
             await expect(page.locator("#fileViewer")).to_be_hidden()
             await page.keyboard.press("Escape")
-            await expect(file_links).to_be_focused()
+            await expect(plan_link).to_be_focused()
             if page is pc:
                 await page.keyboard.press("Shift+F10")
                 await expect(page.locator("#choicePanel")).to_contain_text("复制路径")
                 await page.keyboard.press("Escape")
-                await expect(file_links).to_be_focused()
+                await expect(plan_link).to_be_focused()
             await page.keyboard.press("Enter")
-            await expect(file_links).to_be_enabled()
+            await expect(plan_link).to_be_enabled()
             await expect(page.locator("#fileViewer mark")).to_have_text("UI preview safe <script>demo</script>")
             assert await page.locator("#fileBody pre").text_content()==(b.project/"plan.md").read_text()
             await page.keyboard.press("/")
@@ -3491,8 +3492,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             }""")
             try:
                 await page.locator("#fileClose").click()
-                await expect(file_links).to_be_focused()
-                await expect(file_links).to_be_in_viewport()
+                await expect(plan_link).to_be_focused()
+                await expect(plan_link).to_be_in_viewport()
             finally:
                 await page.evaluate('$("laterReply").remove()')
             if page is app:
@@ -3507,7 +3508,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                     for content in (original,original.replace("safe","edit").replace("\n","\r"),longer):
                         if content!=original:plan.write_text(content)
                         if content==longer:store["interrupt_plan"]=True
-                        await file_links.click()
+                        await plan_link.click()
                         if content==longer:
                             await app.locator("#fileViewer").get_by_role("button",name="重试").click()
                         await expect(app.locator("#fileViewer mark")).to_have_text(content.splitlines()[1])
@@ -3552,7 +3553,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await change_scope(True,files=False)
         await app.evaluate("readScope()")
         await expect(app.locator("#fileViewer")).to_be_hidden()
-        await expect(app.locator("#messages .fileLink")).to_be_disabled()
+        await expect(app.locator("#messages .fileLink:disabled")).to_have_count(2)
         await expect(project_card).to_be_disabled()
         await expect(project_card).to_have_attribute("aria-description","未获文件权限")
         await expect(app.locator(".fileCard").filter(has=project_card)).to_be_focused()
@@ -3575,7 +3576,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         finally:
             release.set()
         await app.locator("#fileClose").click()
-        await expect(app.locator("#messages .fileLink")).to_be_enabled()
+        await expect(app.locator("#messages .fileLink:enabled")).to_have_count(2)
         await expect(app.get_by_label("预览 test.png")).to_be_enabled()
         # Sharing a message must never include its uploaded files or the
         # contents of the local preview. Reuse the existing OS boundary.
@@ -3714,6 +3715,20 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
               const row=messageRow({role:"assistant",text},thread);
               return [...row.querySelectorAll(".replyFiles .fileOpen")].map(b=>b.title);
             }""")==["订单.xlsx","trace.log","node.js"]
+            # Never fetch an example while its code span or destination is
+            # incomplete. A later image still needs its label in the sentence.
+            assert await page.evaluate(r"""()=>{
+              const thread={engine:"codex",project:"/work"},shape={role:"assistant"};
+              let row;
+              for(const text of ["运行 `node tools/example.js","运行 `node tools/example.js`，参考 [`manual.md`]",
+                  "运行 `node tools/example.js`，参考 [`manual.md`](https://example.invalid/)。"]){
+                row=assistantRow(row,shape,text,thread);
+                if(row.querySelector(".fileOpen"))return false;
+              }
+              row=assistantRow(row,shape,row.message.text+"对比 ![原图](a.png) 和 ![更新后](b.png)。",thread);
+              return row.querySelector(".bubble").textContent.endsWith("对比 原图 和 更新后。")&&
+                row.querySelectorAll(".fileOpen").length===2;
+            }""")
         print("PASS UI26")
 
         long_name="w"*70+"  文件.md"
