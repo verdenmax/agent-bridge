@@ -217,6 +217,11 @@ async def preview_contract(pc,app,device,capture):
             await popup.get_by_text("摘要.html",exact=True).click()
             await expect(popup.locator(".problem")).to_contain_text(reason)
             await close.click()
+        # A long path remains keyboard-readable even without a preview.
+        await page.evaluate("""()=>messageFiles.open({name:"报告.zip",
+            path:"资料/进度/".repeat(90)+"报告.zip",size:32*1024*1024+1})""")
+        await expect(popup.locator(".fileInfo")).to_have_attribute("tabindex","0")
+        await close.click()
         # Retrying the same File cannot change its declared size.
         await page.evaluate("""()=>{
             const block=new Blob([new Uint8Array(1024*1024)]);
@@ -270,10 +275,13 @@ async def preview_contract(pc,app,device,capture):
                 await close.click()
         # The page color and markup must keep revisions and list labels legible.
         await show("计划.html",("""<style>html{background:#15354c}body{color:white}
-        .废弃{display:none!important}.草稿{visibility:hidden}.未发布{opacity:0}</style>
+        .废弃{display:none!important}.草稿{visibility:hidden}.未发布{opacity:0}
+        a.old,section img{display:none}span{visibility:hidden}</style>
         <del>周五</del><ins>周四</ins><ol type="A" start="2"><li>交接</li></ol>
         <p class="废弃" style="display:block">旧版</p><p class="草稿">草稿</p>
-        <img class="废弃" alt="插图"><p class="未发布">未发布</p>""").encode())
+        <img class="废弃" alt="插图"><p class="未发布">未发布</p>
+        <a class="old">过期链接</a><section><img alt="过期图例"></section>
+        <span>旧说明</span><a>新链接</a><img alt="新图例">""").encode())
         article=popup.locator(".fileHtml")
         await expect(article).to_have_css("background-color","rgb(21, 53, 76)")
         await expect(article.locator("del")).to_have_css("text-decoration-line","line-through")
@@ -281,7 +289,8 @@ async def preview_contract(pc,app,device,capture):
         await expect(article.locator("ol")).to_have_attribute("type","A")
         await copy("复制正文")
         visible=await copied()
-        assert "交接" in visible and not any(s in visible for s in ("旧版","草稿","插图","未发布"))
+        assert all(s in visible for s in ("交接","新链接","新图例"))
+        assert not any(s in visible for s in ("旧版","草稿","插图","未发布","过期链接","过期图例","旧说明"))
         await close.click()
         # The adopted stylesheet must already apply when copy first checks the body.
         await show("未发布.html",b"<style>.draft{display:none}</style><p class=draft>draft</p>")

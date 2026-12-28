@@ -612,12 +612,24 @@ const messageFiles=(()=>{
     // WebKit's keyboard navigation can still reach a dialog beneath a modal.
     covered=[...document.querySelectorAll("dialog[open]:not([inert]):not(#fileViewer)")];
     for(const lower of covered)lower.inert=true;
+    // File information may also overflow when only the path can be shown.
+    function observeInfo(describe){
+      const update=()=>{
+        if(!live())return;
+        describe?.();
+        status.tabIndex=status.scrollHeight>status.clientHeight?0:-1;
+      };
+      update();
+      titleObserver=new ResizeObserver(()=>requestAnimationFrame(update));
+      titleObserver.observe(status);
+    }
     render().catch(e=>{
       if(!live())return;
       if(f.path&&e.message==="FILE_TOO_LARGE"){
         status.textContent=failure(e)+" · "+f.path;
         pathActions();
         body.append(actions,result);
+        observeInfo();
         return;
       }
       status.textContent=e.message==="DENIED"?
@@ -696,7 +708,6 @@ const messageFiles=(()=>{
         const full=!parent&&(path!==f.name||title.scrollWidth>title.clientWidth);
         const summary=(full?[...detail,path]:detail).join(" · ");
         if(status.textContent!==summary)status.textContent=summary;
-        status.tabIndex=status.scrollHeight>status.clientHeight?0:-1;
       };
       const view=el("div",null,"documentView");
       body.append(view);
@@ -706,10 +717,8 @@ const messageFiles=(()=>{
           if(!image.size||image.size>fileLimit)throw Error("IMAGE_SIZE");
           return save(image,"preview.png",live,()=>{},"copyImagePart",signal);
         }});
-      describe();
+      observeInfo(describe);
       // A rotation can expose the full name and resize the observed status.
-      titleObserver=new ResizeObserver(()=>requestAnimationFrame(()=>{if(live())describe();}));
-      titleObserver.observe(status);
       if(path===f.name&&!parent)titleObserver.observe(title);
       // Both actions use the same native transfer slot, including the OS picker.
       const exports=[];
