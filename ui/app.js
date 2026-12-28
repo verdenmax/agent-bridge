@@ -398,6 +398,12 @@ window.bridgeBack=()=>{
   if($("agentDialog").open){backChild();return true;}
   if($("agents").open){closeAgents();return true;}
   if(mobile&&phone.recording()){phone.cancel();return true;}
+  // Android Back has the same effect as the visible Cancel button. During
+  // withdrawal or an approved save, wait for that single operation.
+  if(pairingRequest){
+    if(!$("paste").disabled)withdrawPairing();
+    return true;
+  }
   return false;
 };
 $("agentToggle").onclick=()=>openAgents();
@@ -2058,9 +2064,13 @@ function enter(){
 }
 function pairTicket(raw){
   let data;try{data=JSON.parse(raw);}catch{throw Error("BAD_TICKET");}
-  if(!data?.to?.id||![1,2,3].includes(data.v)||!/^[0-9a-f]{32}$/.test(data.token)||typeof data.relay!=="boolean")throw Error("BAD_TICKET");
+  const present=s=>typeof s==="string"&&s.trim();
+  if(!present(data?.to?.id)||!Array.isArray(data.to.addrs)||![1,2,3].includes(data.v)||
+     typeof data.token!=="string"||!/^[0-9a-f]{32}$/.test(data.token)||typeof data.relay!=="boolean")throw Error("BAD_TICKET");
+  if(data.v===2&&(data.relay||!present(data.rendezvous)))throw Error("BAD_TICKET");
   if(data.fallback!==undefined&&(data.v!==2||data.fallback!=="forward"))throw Error("BAD_TICKET");
-  if(data.v===3&&(!data.service||data.relay||!/^[0-9a-f]{64}$/.test(data.entry)))throw Error("BAD_TICKET");
+  if(data.v===3&&(!present(data.service?.addr)||!present(data.service.ca)||data.relay||
+     typeof data.entry!=="string"||!/^[0-9a-f]{64}$/.test(data.entry)))throw Error("BAD_TICKET");
   return data;
 }
 async function connect(data){
@@ -2109,7 +2119,9 @@ async function connect(data){
       if(seq!==pairGeneration)return;
       wait=900;$("welcomeText").textContent=help;
       if(result.approved){
-        $("paste").disabled=true;
+        $("paste").disabled=true;$("digits").hidden=true;
+        $("welcomeTitle").textContent="电脑已确认";
+        $("welcomeText").textContent="正在保存配对信息…";
         const first=!computers.hasEntries();
         try{await computers.remember(target);}
         catch(e){

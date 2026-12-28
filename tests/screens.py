@@ -1585,7 +1585,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await app.locator("#paste").click()
             field=app.get_by_label("配对信息",exact=True)
             submit=app.get_by_text("连接",exact=True)
-            for invalid in ["  ", "https://console.invalid/", '{"v":1}']:
+            ticket=json.loads(barcode.text)
+            for invalid in ["  ", "https://console.invalid/", '{"v":1}',
+                            json.dumps(dict(ticket,v=2,relay=False,rendezvous="")),
+                            json.dumps(dict(ticket,token=[ticket["token"]])),
+                            json.dumps(dict(ticket,v=3,service={},entry="0"*64))]:
                 await field.fill(invalid)
                 await expect(app.locator("#dialogError")).to_be_empty()
                 await submit.click()
@@ -1604,7 +1608,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#digits").wait_for()
         await expect(field).to_have_count(0)
         await pc.locator(".digits").wait_for()
-        await app.get_by_text("取消配对",exact=True).click()
+        await expect(app.get_by_text("取消配对",exact=True)).to_be_enabled()
+        assert await app.evaluate("bridgeBack() && bridgeBack()")
         try:
             await asyncio.wait_for(resetting.wait(),5)
             await expect(app.locator("#scan")).to_be_disabled()
