@@ -283,6 +283,20 @@ class Device:
             await page.locator(selector).click()
         await tap("task","#commands")
         await expect(page.locator("#choicePanel")).to_be_visible()
+        # Rotate with the real action menu open. The narrow landscape case
+        # has no room beside the menu, even when it has only three actions.
+        viewport=page.viewport_size
+        for width,height in [(320,480),(480,320),(568,320)]:
+            await page.set_viewport_size(dict(width=width,height=height))
+            await page.wait_for_function("""()=>{
+                const card=document.querySelector("#choicePanel .tourCard");
+                if(!card)return false;
+                const a=card.getBoundingClientRect(),b=$("choicePanel").getBoundingClientRect();
+                const text=card.querySelector(".tourContent");
+                return a.top>=0&&a.left>=0&&a.right<=innerWidth&&a.bottom<=innerHeight&&
+                    (a.top>b.bottom||a.left>b.right)&&text.scrollHeight<=text.clientHeight+1;
+            }""")
+        await page.set_viewport_size(viewport)
         await tap("task","#tour .primary")
         await tap("files","#taskFolder")
         await expect(page.locator("#modal.fileBrowser")).to_be_visible()

@@ -187,6 +187,7 @@ const tour=(()=>{
         if(!step.valid())return step.refresh();
         return step.skipTopic();
       }
+      if(anchor.id==="drawerFiles"||anchor.id==="computerPicker")anchor.scrollIntoView({block:"nearest"});
       position(layer,anchor);
     }
     function schedule(){if(!changing&&!disposed&&!frame)frame=requestAnimationFrame(layout);}
@@ -249,43 +250,67 @@ const tour=(()=>{
     changes.observe(anchor,{attributes:true,attributeFilter:["hidden","disabled"]});
     const listeners=[
       [document,"click",click],[document,"keydown",keys],[document,"pointerdown",pointer],[document,"focusin",focus],
-      [window,"resize",schedule],[window,"scroll",schedule],[window,"animationend",schedule],
+      // Measuring a narrow card at full width can reset its own scroll offset.
+      [window,"scroll",e=>{if(e.target!==body)schedule();}],
+      [window,"resize",schedule],[window,"animationend",schedule],
       [window.visualViewport,"resize",schedule],[window.visualViewport,"scroll",schedule],
       [card,"pointerdown",e=>e.stopPropagation()]
     ];
     for(const [node,name,fn] of listeners)node?.addEventListener(name,fn,true);
-    if(anchor.id==="drawerFiles"||anchor.id==="computerPicker")anchor.scrollIntoView({block:"nearest"});
     layout();card.focus({preventScroll:true});
     return ()=>{
       disposed=true;
       for(const [node,name,fn] of listeners)node?.removeEventListener(name,fn,true);
       resize.disconnect();changes.disconnect();cancelAnimationFrame(frame);layer.remove();
+      if(anchor.id==="choicePanel"){anchor.style.height="";anchor.style.marginTop="";}
     };
   }
   function position(layer,anchor){
     const [ring,card]=layer.children,view=window.visualViewport;
     const x=view?.offsetLeft||0,y=view?.offsetTop||0;
     const width=view?.width||innerWidth,height=view?.height||innerHeight;
-    const box=anchor.getBoundingClientRect(),gap=16;
+    const gap=16,menu=anchor.id==="choicePanel";
+    // Pinch zoom changes the visual viewport without changing media queries.
+    const narrow=width<220,edge=narrow?Math.max(2,Math.min(8,(width-102)/2)):gap;
+    card.toggleAttribute("data-narrow",narrow);
+    // A magnified title can otherwise use most of the height above the menu.
+    if(menu)anchor.style.marginTop=narrow?y+edge-parseFloat(anchor.style.top)+"px":"";
+    let box=anchor.getBoundingClientRect();
     const right=x+width,bottom=y+height;
+    const before=box.left-x>right-box.right;
+    const sideSpace=Math.min(width,before?box.left-x:right-box.right);
+    const canFitSide=sideSpace>=(menu?184:260)+2*gap;
+    // Reserve the measured text and buttons before fitting the scrollable
+    // action menu. Its picker still owns the normal maximum height.
+    card.removeAttribute("data-wide");
+    card.style.width=Math.min(336,width-2*edge)+"px";
+    const buttons=card.lastElementChild.offsetHeight;
+    const needed=card.firstElementChild.scrollHeight+buttons+gap+edge;
+    if(menu){
+      const natural=anchor.scrollHeight+anchor.offsetHeight-anchor.clientHeight;
+      const limit=Math.max(66,bottom-box.top-needed); // keep at least one action
+      anchor.style.height=canFitSide||natural<=limit?"":limit+"px";
+      box=anchor.getBoundingClientRect();
+    }
     const cx=(box.left+box.right)/2,cy=(box.top+box.bottom)/2;
     const above=box.top-y>bottom-box.bottom;
     const room=above?box.top-y:bottom-box.bottom;
     const clamp=(a,v,b)=>Math.max(a,Math.min(v,b));
-    const before=box.left-x>right-box.right;
-    const sideSpace=before?box.left-x:right-box.right;
-    // On short screens a tall task menu needs a narrower tip on its side.
-    const sideWidth=anchor.id==="choicePanel"?184:260;
-    const beside=room<215&&sideSpace>=sideWidth+2*gap;
-    const w=Math.min(336,(beside?sideSpace:width)-2*gap);
-    const left=beside?(before?box.left-gap-w:box.right+gap):clamp(x+gap,cx-w/2,right-gap-w);
+    const beside=room<needed&&canFitSide;
+    // A short drawer can leave only one line above the buttons. In landscape
+    // use the remaining width for text and keep the buttons alongside it.
+    const wide=!beside&&room<needed&&width>=440;
+    card.toggleAttribute("data-wide",wide);
+    const w=Math.min(wide?560:336,(beside?sideSpace:width)-2*edge);
+    const left=clamp(x+edge,beside?(before?box.left-gap-w:box.right+gap):cx-w/2,right-edge-w);
     const origin=layer.getBoundingClientRect();
     Object.assign(ring.style,{left:box.left-origin.left-3+"px",top:box.top-origin.top-3+"px",
       width:box.width+6+"px",height:box.height+6+"px"});
     card.style.width=w+"px";
-    card.style.maxHeight=Math.min(height-gap*2,beside?height:Math.max(136,room-gap*2))+"px";
+    // Keep a scrollable line above the buttons under extreme magnification.
+    card.style.maxHeight=Math.min(height-2*edge,beside?height:Math.max(buttons+36,room-gap-edge))+"px";
     const h=card.offsetHeight;
-    const top=clamp(y+gap,beside?cy-h/2:above?box.top-gap-h:box.bottom+gap,bottom-gap-h);
+    const top=clamp(y+edge,beside?cy-h/2:above?box.top-gap-h:box.bottom+gap,bottom-edge-h);
     card.style.left=left-origin.left+"px";
     card.style.top=top-origin.top+"px";
     card.dataset.side=beside?(before?"left":"right"):above?"top":"bottom";
