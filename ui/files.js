@@ -212,7 +212,14 @@ const messageFiles=(()=>{
       const recoverable=e.message==="FILE_EXPIRED"&&/^(log|codex|claude)-/.test(session);
       if(!live()||!session||!id||e.message!=="DENIED"&&!recoverable)throw e;
       if(offset)recovery.resumed=true;
-      const page=await (batch.page??=rpc("transcript",{session,before}));
+      // Bind recovery to the grant at the time of the page read. An old
+      // thumbnail can fail after a newer preview has started its recovery.
+      const revision=catalog?.grant_revision;
+      if(!batch.page||batch.revision!==revision){
+        batch.revision=revision;
+        batch.page=rpc("transcript",{session,before});
+      }
+      const page=await batch.page;
       if(!live())throw Error("CANCELLED");
       if(!page.events.some(e=>e.attachments?.some(p=>p.id===id&&p.size===f.size)))throw Error("FILE_EXPIRED");
       return get();

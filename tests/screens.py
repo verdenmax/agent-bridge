@@ -2257,6 +2257,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 store.clear()
                 return {"ok":True}
             op=v.get("body",{}).get("op")
+            if op=="attachment" and store.pop("expired_attachment",False):
+                return {"ok":False,"error":"DENIED"}
             if op=="files" and store.pop("offline_directory",False):
                 return {"ok":False,"error":"OFFLINE"}
             if (op=="files" and v["body"].get("query") and (gate:=store.pop("deny_search",None)) or
@@ -3334,9 +3336,24 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.evaluate("readScope()")
         await expect(app.locator("#messages .fileLink")).to_be_disabled()
         await expect(app.get_by_label("预览 test.png")).to_be_disabled()
-        await expect(app.get_by_label("预览 图.png")).to_be_enabled()
-        await change_scope(True)
-        await app.evaluate("readScope()")
+        photo_button=app.get_by_label("预览 图.png")
+        await expect(photo_button).to_be_enabled()
+        # Hold a stale recovery. Reopening under the new grant must get
+        # its own transcript even before the previous read finishes.
+        started,release=store["deny_history"]=asyncio.Event(),asyncio.Event()
+        try:
+            store["expired_attachment"]=True
+            await photo_button.click()
+            await asyncio.wait_for(started.wait(),6)
+            await app.locator("#fileClose").click()
+            await change_scope(True)
+            await app.evaluate("queryScope()")
+            store["expired_attachment"]=True
+            await photo_button.click()
+            await expect(app.locator(".fileCanvas img")).to_be_visible()
+        finally:
+            release.set()
+        await app.locator("#fileClose").click()
         await expect(app.locator("#messages .fileLink")).to_be_enabled()
         await expect(app.get_by_label("预览 test.png")).to_be_enabled()
         # Sharing a message must never include its uploaded files or the
