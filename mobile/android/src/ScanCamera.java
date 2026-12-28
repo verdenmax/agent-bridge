@@ -6,6 +6,7 @@ import android.graphics.SurfaceTexture;
 import android.hardware.Camera;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.SystemClock;
 import android.view.TextureView;
 import java.util.List;
 
@@ -19,9 +20,30 @@ final class ScanCamera implements TextureView.SurfaceTextureListener {
     private final Handler driver;
     private Camera camera; // driver only
     private volatile int epoch;
-    private boolean resumed,compatible,displayed,received;
+    private boolean resumed,compatible;
+    private SurfaceTexture activeSurface;
     private int width,height,rotation,darkFrames;
-    private final Runnable timeout=()->retry("CAMERA_PREVIEW");
+    private final Progress progress=new Progress();
+    private final Runnable timeout=this::checkProgress;
+
+    // Either stream can freeze after a good first frame. One timer follows
+    // the older of the two, without posting or cancelling work on every frame.
+    static final class Progress {
+        static final long LIMIT=5000;
+        private long display,decode;
+        private boolean visible;
+        void reset(long now){display=decode=now;visible=false;}
+        long remaining(long now){return LIMIT-(now-Math.min(display,decode));}
+        void displayed(long now){
+            if(remaining(now)<=0)return;
+            display=now;visible=true;
+        }
+        boolean received(long now){
+            if(remaining(now)<=0)return false;
+            decode=now;
+            return visible;
+        }
+    }
 
     ScanCamera(ScanPanel panel,Result callback){
         this.panel=panel;this.callback=callback;
@@ -46,8 +68,19 @@ final class ScanCamera implements TextureView.SurfaceTextureListener {
     }
     private void retire(){
         epoch++;
+        activeSurface=null;
         panel.removeCallbacks(timeout);
         driver.post(this::release);
+    }
+    private void watch(){
+        progress.reset(SystemClock.uptimeMillis());
+        panel.postDelayed(timeout,Progress.LIMIT);
+    }
+    private void checkProgress(){
+        if(!resumed)return;
+        long left=progress.remaining(SystemClock.uptimeMillis());
+        if(left>0)panel.postDelayed(timeout,left);
+        else retry("CAMERA_PREVIEW");
     }
     private void release(){
         Camera old=camera;camera=null;
@@ -63,8 +96,8 @@ final class ScanCamera implements TextureView.SurfaceTextureListener {
     private void start(boolean fallback){
         retire();
         if(!resumed)return;
-        compatible=fallback;displayed=received=false;darkFrames=0;
-        panel.postDelayed(timeout,5000);
+        compatible=fallback;darkFrames=0;
+        watch();
         TextureView view=panel.preview;
         SurfaceTexture texture=view.getSurfaceTexture();
         if(texture==null||view.getDisplay()==null)return; // Surface callback will start it.
@@ -118,6 +151,7 @@ final class ScanCamera implements TextureView.SurfaceTextureListener {
             camera.startPreview();
             panel.post(()->{
                 if(id!=epoch)return;
+                activeSurface=texture;
                 width=size.width;height=size.height;rotation=angle;
                 position();
                 frame(id);
@@ -146,9 +180,8 @@ final class ScanCamera implements TextureView.SurfaceTextureListener {
                         if(id!=epoch)return;
                         darkFrames=dark?darkFrames+1:0;
                         panel.lighting(darkFrames>=12);
-                        received=true;
-                        if(displayed)panel.removeCallbacks(timeout);
-                        if(displayed&&text!=null&&side==panel.side)callback.finish(true,text);
+                        boolean visible=progress.received(SystemClock.uptimeMillis());
+                        if(visible&&text!=null&&side==panel.side)callback.finish(true,text);
                         else frame(id);
                     });
                 });
@@ -158,16 +191,13 @@ final class ScanCamera implements TextureView.SurfaceTextureListener {
     @Override public void onSurfaceTextureAvailable(SurfaceTexture s,int w,int h){if(resumed)start(false);}
     @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture s){
         retire();
-        if(resumed)panel.postDelayed(timeout,5000);
+        if(resumed)watch();
         return true;
     }
     @Override public void onSurfaceTextureSizeChanged(SurfaceTexture s,int w,int h){
         if(resumed)start(false);
     }
     @Override public void onSurfaceTextureUpdated(SurfaceTexture s){
-        if(!displayed){
-            displayed=true;
-            if(received)panel.removeCallbacks(timeout);
-        }
+        if(s==activeSurface)progress.displayed(SystemClock.uptimeMillis());
     }
 }

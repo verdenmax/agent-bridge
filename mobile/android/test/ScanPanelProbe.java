@@ -46,7 +46,9 @@ public final class ScanPanelProbe {
             Context context=host.createConfigurationContext(config);
             float density=context.getResources().getDisplayMetrics().density;
             ScanPanel panel=new ScanPanel(context,v->{},v->{});
-            for(int[] size:new int[][]{{320,568},{568,290},{393,852}}){
+            for(int[] size:new int[][]{{320,568},{568,290},{393,852}})
+            for(boolean dark:new boolean[]{false,true,false}){
+                panel.lighting(dark);
                 int w=Math.round(size[0]*density),h=Math.round(size[1]*density);
                 panel.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),
                               View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.EXACTLY));
@@ -57,10 +59,12 @@ public final class ScanPanelProbe {
                 if(side<90*density)throw new AssertionError("scan region collapsed");
                 ArrayList<Rect> used=new ArrayList<>();
                 used.add(new Rect((w-side)/2,(h-side)/2,(w+side)/2,(h+side)/2));
+                boolean heading=false;
                 for(int i=0;i<panel.getChildCount();i++){
                     View child=panel.getChildAt(i);
                     if(!(child instanceof TextView)||child.getVisibility()!=View.VISIBLE)continue;
                     TextView label=(TextView)child;
+                    if((dark?"检查相机开关":"扫码配对").contentEquals(label.getText()))heading=true;
                     Rect r=new Rect();
                     label.getHitRect(r);
                     if(!new Rect(0,0,w,h).contains(r)||label.getLayout().getHeight()>r.height())
@@ -71,6 +75,7 @@ public final class ScanPanelProbe {
                         throw new AssertionError("scanner overlap "+label.getText());
                     used.add(r);
                 }
+                if(!heading)throw new AssertionError("missing scan or lighting guidance");
             }
         }
     }
