@@ -625,7 +625,7 @@ const messageFiles=(()=>{
     }
   }
   const taskPath=f=>!catalog?.file_policy?.preview_only&&!f.root&&current&&f.path&&f.project===current.project&&projectFiles();
-  const quoteAllowed=f=>taskPath(f)&&!$("text").disabled;
+  const quoteAllowed=f=>taskPath(f)&&sessionReady()&&!$("text").disabled;
   const canQuote=f=>quoteAllowed(f)&&!(mobile&&phone.recording());
   // A project attachment copy has no path. Only a task file can add a new
   // reference, even while the first chunk is still being read.

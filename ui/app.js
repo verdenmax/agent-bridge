@@ -1123,6 +1123,13 @@ function syncPairButtons(){
   mode.replaceChildren(label);
   if(online)refreshMode(label).then(syncPairButtons,()=>{label.textContent="连接方式 · 暂时无法读取";});
 }
+// A transport interruption must not blur a draft the user is typing.
+// Keep editing local to this view. Commands still require sessionReady().
+let typingOffline;
+function interruptedDraft(error){
+  const box=$("text");
+  typingOffline=box===document.activeElement&&!box.disabled&&connectionInterrupted(error)?version:null;
+}
 function controls(){
 
   $("taskFolder").hidden=!current||!projectFiles();
@@ -1203,7 +1210,9 @@ function controls(){
   const draftOnly=(active||executing(current))&&!sendable&&catalog?.write&&(current.managed||canBranch(current));
   const blocked=errors[current.readonly_reason]||(active||executing(current)?"当前轮次正在运行":"此会话为只读");
   // Never briefly disable a focused draft while reconciling a read-only turn.
-  $("text").disabled=!ready||(history||issue?!!blockedIssue||lock:!sendable&&!draftOnly);
+  const localDraft=typingOffline===version&&snapshot&&!taskOffline()&&(!mobile||catalog?.write);
+  $("text").disabled=!ready&&!localDraft||(history||issue?!!blockedIssue||lock:!sendable&&!draftOnly);
+  if(ready||$("text").disabled)typingOffline=null;
   let message="";
   if(history||issue){
     $("text").placeholder=!snapshot?"正在检查原会话…":blockedIssue?"":lock?"正在连接原会话…":"继续对话…";
@@ -1213,6 +1222,7 @@ function controls(){
     if(ready&&mobile&&catalog?.write===false&&!sendable&&$("text").value)
       message="当前设备仅可查看，草稿已保留。请在电脑上授予发送权限。";
   }
+  if(typingOffline===version)$("text").placeholder="正在重连，可继续写草稿…";
   if(ready&&!active&&sendable&&(snapshot.last_turn?.status==="failed"||snapshot.stop_reason==="error")){
     message="上一轮未完成，可以继续发送。";
   }
@@ -1536,6 +1546,7 @@ function record(r,res,queried=false){
 }
 let firstDraft="",watchError="",awaitingResume=false;
 function failedWatch(err){
+  interruptedDraft(err);
   watchError=failure(err);
   banner(watchError.replace(/。$/,"")+"，正在重新读取会话…","watch");
 }
@@ -1861,6 +1872,7 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
     // It does not establish a network failure.
     const pending=e.message==="STALE_GRANT";
     openingRoster=pending?cycle:null;
+    interruptedDraft(e);
     online=false;lastList="";renderList();sidebar?.redraw();drawer?.panel?.redraw();
     if(mobile){scopeRequest=null;phone.syncConnection();}
     controls();banner(pending?"正在核对新的设备权限…":failure(e).replace(/。$/,"")+"，正在重试…","list");
@@ -1909,7 +1921,7 @@ $("text").oninput=()=>{projectFilesRemoved=false;recovered("action");recovered("
 $("text").onkeydown=e=>{
   if(!mobile&&e.key==="Enter"&&!e.shiftKey&&!e.isComposing){
     e.preventDefault();
-    if(!e.repeat)$("send").click();
+    if(!e.repeat&&sessionReady())$("send").click();
   }
 };
 // The reader is a stable focus target while a keyboard selection loads.
@@ -2082,6 +2094,7 @@ function pasteMessage(e){
   if(!data)return;
   if(box===$("text")&&data.files.length&&has("upload")){
     e.preventDefault();
+    if(!sessionReady())return;
     addLocalFiles(data.files);
     return;
   }

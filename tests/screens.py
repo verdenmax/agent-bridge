@@ -533,7 +533,23 @@ async def check_composer(page):
         draw({...snapshot,events:[event,{kind:"text",role:"assistant",text:"more"}]});
         if(document.activeElement!==editing||!box.contains(editing)||editing.value!=="Second")throw Error("lost draft");
         const file=new File(["private"],"draft.txt");
-        selected=[file];renderFiles();response={state:"rejected",detail:"STALE_TURN"};
+        selected=[file];renderFiles();
+        // A transient transport error pauses commands without blurring
+        // the active draft. Restoring watch must not replay Enter.
+        {
+          const draft=$("text");
+          draft.focus();draft.setSelectionRange(1,3);
+          await tick(watch,Error("OFFLINE"));
+          if(document.activeElement!==draft||draft.disabled||!$("send").disabled||!$("stop").disabled)
+            throw Error("network interruption dropped focus or allowed actions");
+          draft.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}));
+          await tick(watch,{snapshot});
+          if(document.activeElement!==draft||draft.selectionStart!==1||draft.selectionEnd!==3||
+             $("send").disabled||draft.value!=="original"||selected[0]!==file||calls.some(c=>c.op!=="watch"))
+            throw Error("reconnect altered or submitted the draft");
+          calls.length=0;
+        }
+        response={state:"rejected",detail:"STALE_TURN"};
         const send=box.querySelector(".primary");
         // The same follow-up can survive a turn change while Space is held.
         send.dispatchEvent(new KeyboardEvent("keydown",{key:" ",bubbles:true}));
