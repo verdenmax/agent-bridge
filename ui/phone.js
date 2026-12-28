@@ -696,10 +696,10 @@ const phone=(()=>{
       else if(connection&&!routeCurrent)showGrant(scope,data);
       // A saved v2 route stays editable offline. A v1 upgrade offer is
       // valid only for the host catalog that advertised it.
-      if(connection&&old.v===1&&offered!==data?.direct_target){
+      if(connection&&old.v===1&&json(offered)!==json(data?.direct_target)){
         offered=data?.direct_target;
         routeChoice.replaceChildren();
-        offerRoute(offered);
+        if(!switching)offerRoute(offered);
       }
       routeCurrent=!!data;
       const label=({lan:"局域网直连",ipv6:"IPv6 直连",p2p:"公网 P2P 直连",forward:automatic?"自有服务器转发 · 后台尝试直连":"自有服务器转发",relay:"中继"})[data?.connection_path];
@@ -748,8 +748,8 @@ const phone=(()=>{
       ++routeRevision;updatePath(event.detail);
     });
     function updatePath(latest){
-      if(!active()||switching&&latest)return;
-      if(!data&&latest&&online)return settings(latest,connection);
+      if(!active())return;
+      if(!data&&latest&&online&&!switching)return settings(latest,connection);
       showPath(latest);
     }
     async function inspectRoute(){
@@ -782,6 +782,12 @@ const phone=(()=>{
             const rows=await native({action:"rpc",target:next,body:{op:"list"}});
             if(!Array.isArray(rows))throw Error("OFFLINE");
             if(!active())return;
+            // A foreground check can retire a temporary v1 offer while
+            // its probe is still in flight. Never persist the old endpoint.
+            if(old.v===1&&json(offered)!==json(direct)){
+              $("dialogError").textContent="电脑的直连入口已变化，本次未切换。";
+              return;
+            }
             routeWrite=computers.updateRoute(next);
             try{await routeWrite;}finally{routeWrite=null;}
             if(target===old&&id===cycle){
@@ -791,7 +797,10 @@ const phone=(()=>{
           }finally{
             switching=false;
             // A slow probe may have consumed the offline recovery timer.
-            if(active())scheduleRoute();
+            if(active()){
+              if(old.v===1&&!routeChoice.querySelector("button"))offerRoute(offered);
+              scheduleRoute();
+            }
           }
         }),el("p",automatic?"仅直连模式在打洞失败时将无法连接。":"直连不可用时经自有服务器转发，直连恢复后自动切回。验证成功才保存。"));
       }

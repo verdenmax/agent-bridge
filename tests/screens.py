@@ -1832,6 +1832,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                     hold_recheck.set()
                     await release_catalog.wait()
                     return {"ok":False,"error":"DENIED"}
+                elif gate is hold_scope and not release_catalog.is_set():
+                    # A legacy host rejects scope_only. The foreground fallback
+                    # must not join the full catalog held before suspension.
+                    return {"ok":False,"error":"BAD_FRAME"}
             if action=="disconnect": pairing_steps.append(action)
             if op=="pair_claim":
                 claims+=1

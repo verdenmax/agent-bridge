@@ -2462,13 +2462,14 @@ async function taskCatalog(){
   }
   return catalog;
 }
-function loadCatalog(){
-  if(catalogRequest?.generation===cycle&&catalogRequest.revision===defaultsRevision)return catalogRequest.promise;
+function loadCatalog(share=true){
+  if(share&&catalogRequest?.generation===cycle&&catalogRequest.revision===defaultsRevision&&
+    catalogRequest.observation===observationRevision)return catalogRequest.promise;
   const generation=cycle;
   const promise=readCatalog().finally(()=>{
     if(catalogRequest?.promise===promise)catalogRequest=null;
   });
-  catalogRequest={generation,promise,revision:defaultsRevision};
+  catalogRequest={generation,promise,revision:defaultsRevision,observation:observationRevision};
   return promise;
 }
 // Approval changes rotate location IDs, but do not invalidate a task draft
@@ -2828,19 +2829,25 @@ function needsScope(list){
 let scopeRequest;
 function readScope(){
   if(scopeRequest?.client===agentClient&&scopeRequest.generation===cycle)return scopeRequest.promise;
-  const promise=queryScope().finally(()=>{
+  const promise=queryScope(++scopeRead,true).finally(()=>{
     if(scopeRequest?.promise===promise)scopeRequest=null;
   });
   scopeRequest={client:agentClient,generation:cycle,promise};
   return promise;
 }
-async function queryScope(request=++scopeRead){
+async function queryScope(request=++scopeRead,share=false){
   const id=cycle,revision=defaultsRevision;
   let data;
   try{data=await rpc("catalog",{scope_only:true});}
   catch(e){
     if(id!==cycle||!["BAD_FRAME","BAD_INPUT","UNSUPPORTED"].includes(e.message))throw e;
-    return loadCatalog();
+    // A legacy host may need a full catalog. Preserve the original call's
+    // freshness requirement when restoring drafts or rechecking a denial.
+    if(request<appliedScope){
+      if(!catalog)throw Error("CANCELLED");
+      return catalog;
+    }
+    return loadCatalog(share);
   }
   if(id!==cycle)throw Error("DENIED");
   if(revision!==defaultsRevision)delete data.defaults;
