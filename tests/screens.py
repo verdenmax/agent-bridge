@@ -701,6 +701,61 @@ async def check_composer(page):
     idle,busy,typing=positions
     assert idle[:6]==busy[:6]==typing[:6] and not idle[4] and idle[2]>0,positions
     assert busy[6:]==[False,True] and typing[6:]==[False,False],positions
+    # The accepted setting is display-only until the native reading catches up.
+    await page.evaluate("""async()=>{
+      const saved=[current,snapshot,liveSettings,catalog,rpc,refresh,modelOptions,selected,online,streamReady,watchError,$("text").value];
+      const model=$("model"),level=$("effort"),mode=$("reviewer"),picker=$("modelPicker"),policy=$("policy");
+      const disabled=level.disabled,options=[...model.children],levels=[...level.children],values=[model.value,level.value,mode.value,mode.dataset.intent];
+      const id="choice-probe",writes=[];
+      let watching=true,release;
+      try{
+        const previous={model:"gpt-5.5",effort:"medium",reviewer:"user",sandbox:"workspaceWrite",approval_policy:"on-request"};
+        const observed={...previous,model:"gpt-5.4",effort:"high",reviewer:"auto_review"};
+        current={session:id,engine:"codex",managed:true,state:"idle",
+          actions:["history","send","upload","stream","send_with_model","reviewer","permission"]};
+        const idle=current;
+        catalog={...catalog,write:true,decide:true,sandbox:true,files:false};
+        selected=[];online=true;watchError="";refresh=()=>{};
+        snapshot={events:[],engine_settings:previous};liveSettings=previous;
+        installModels([{id:observed.model,efforts:["high"]}]);
+        model.value=observed.model;model.onchange();level.value="high";
+        mode.dataset.intent="permission";mode.value="auto_review";
+        $("text").value="one";controls();
+        rpc=(op,args)=>{
+          if(op==="stream")return new Promise(resolve=>{release=resolve;});
+          if(op==="watch")return Promise.resolve({snapshot:{events:[],active_turn:"turn",engine_settings:observed}});
+          writes.push({op,...args});return Promise.resolve({state:"submitted",detail:"turn"});
+        };
+        stream(id,()=>watching);
+        const name=picker.firstChild;
+        await submit("send");
+        if(model.value||level.value||mode.value||picker.firstChild!==name||!picker.title.includes("待确认")||
+          !policy.title.includes("待确认")||sessionSettings().model!==previous.model||mode.dataset.active!=="user")
+          throw Error("receipt replayed or confirmed an override");
+        current={...idle,state:"active",actions:["history","stream","upload","steer","interrupt"]};
+        watch(id,()=>watching);await Promise.resolve();
+        release({...previous,parts:[]});await Promise.resolve();watching=false;
+        if(picker.firstChild!==name||picker.title!=="GPT-5.4 · High"||policy.title!=="Approve for me")
+          throw Error("late stream overwrote the native reading");
+        const targets=()=>[policy,picker,$("mic")].map(b=>b.getBoundingClientRect().x);
+        const running=targets();
+        current={...idle,state:"active",actions:["history","models"]};controls();
+        if(json(targets())!==json(running)||!$("attach").hidden||!$("send").disabled||!$("stop").hidden)
+          throw Error("composer moved or enabled during interrupt");
+        current=idle;snapshot.active_turn=null;$("text").value="two";controls();await submit("send");
+        const [first,next]=writes;
+        if(writes.length!==2||first.model!==observed.model||first.permission!==observed.reviewer||
+          first.effort!=="high"||next.text!=="two"||["model","effort","reviewer","permission"].some(k=>k in next))
+          throw Error("repeated a previous choice");
+      }finally{
+        watching=false;attempts.delete(id);
+        [current,snapshot,liveSettings,catalog,rpc,refresh,modelOptions,selected,online,streamReady,watchError,$("text").value]=saved;
+        model.replaceChildren(...options);level.replaceChildren(...levels);level.disabled=disabled;
+        [model.value,level.value,mode.value]=values;
+        if(values[3]===undefined)delete mode.dataset.intent;else mode.dataset.intent=values[3];
+        draw(snapshot);resize();
+      }
+    }""")
 
 
 async def screens(b, link):
@@ -2406,6 +2461,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#send").click()
         await pc.get_by_text("used b",exact=True).wait_for()
         await app.get_by_text("used b",exact=True).wait_for()
+        # The final text can precede the idle roster. While stopping the
+        # same plus button may open the project directly without upload.
+        await expect(app.locator("#attach")).to_have_accessible_name("添加附件或浏览项目",timeout=12000)
         await pc.context.grant_permissions(["clipboard-write","clipboard-read"])
         await pc.bring_to_front()
         # UTF-8 byte limit applies to the whole paste, including the selection.

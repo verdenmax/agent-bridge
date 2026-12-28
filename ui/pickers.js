@@ -125,13 +125,14 @@ const pickers=(()=>{
       observed?"模型未确认":"引擎默认";
     return {id,option,name,level:level||""};
   }
-  function label(trigger,rows,model,effort,observed){
+  function label(trigger,rows,model,effort,observed,awaiting=false){
     const s=selection(rows,model,effort,observed);
-    const title=[s.name,strength(s.level)].filter(Boolean).join(" · ");
+    const title=[awaiting&&"待确认",s.name,strength(s.level)].filter(Boolean).join(" · ");
     if(trigger.title!==title){
       trigger.title=title;
       trigger.setAttribute("aria-label","选择模型和推理强度 · "+title);
-      trigger.replaceChildren(el("span",s.name),el("small",strength(s.level)));
+      if(trigger.firstElementChild?.textContent!==s.name||trigger.lastElementChild?.textContent!==strength(s.level))
+        trigger.replaceChildren(el("span",s.name),el("small",strength(s.level)));
     }
     if(!trigger.hasAttribute("aria-haspopup"))trigger.setAttribute("aria-haspopup","dialog");
   }

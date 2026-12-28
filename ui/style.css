@@ -623,6 +623,17 @@ body:not(.mobile) #agents[open]{
 .mobile #composer{padding-bottom:4px}
 .mobile .toolbar{position:relative;margin-inline:-6px;gap:0;padding-top:3px}
 .mobile .composerActions{position:relative;flex-basis:96px;gap:0;height:48px}
+/* Keep the two independent action slots stable while capabilities change. */
+#composer:not(.listening) .toolbar:has(#attach.reserveSlot)::before{content:"";flex:0 0 34px}
+.mobile #composer:not(.listening) .toolbar:has(#attach.reserveSlot)::before{flex-basis:48px}
+.mobile .composerActions #mic{margin-right:auto}
+/* Leave the request distinct from confirmed settings, even on icon-only controls. */
+:is(#policy,#modelPicker).awaitingSettings{position:relative}
+:is(#policy,#modelPicker).awaitingSettings::after{
+  content:"待确认";position:absolute;right:0;bottom:calc(100% - 5px);border-radius:5px;
+  color:var(--muted);background:var(--surface);font-size:10px;line-height:1.2;padding:1px 2px
+}
+@container(min-width:601px){body:not(.mobile) #policy.awaitingSettings::after{display:none}}
 .mobile .toolbar :is(#attach,#policy,#modelPicker,#mic,#send,#stop,#redirect){
   height:48px;min-width:48px;border:6px solid transparent;background-clip:padding-box;
 }

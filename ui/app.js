@@ -860,6 +860,21 @@ function mergeParts(prior,items){
 }
 // Native observations describe the session. Only a deliberate selection becomes a write option.
 let liveSettings=null, catalogModel="";
+// A turn receipt acknowledges a request, not its settings. Keep this hint
+// outside the form and the engine observations. A fresh read retires it.
+let awaitingSettings=null;
+function requestedSettings(observed){
+  const sent=awaitingSettings,turn=snapshot?.active_turn;
+  if(!sent)return;
+  if(!online||watchError||current.state==="offline"||sent.turn&&turn&&sent.turn!==turn){
+    awaitingSettings=null;return;
+  }
+  const before=sent.before;
+  if(before.model!==observed.model||before.effort!==observed.effort)sent.model="";
+  if(before.reviewText!==observed.reviewText)sent.reviewer="";
+  if(!sent.model&&!sent.reviewer)awaitingSettings=null;
+  return sent;
+}
 function sessionSettings(){
   const saved=snapshot?.engine_settings||{}, configured=snapshot?.settings||{};
   const native=liveSettings?{...saved,...liveSettings}:saved;
@@ -897,7 +912,11 @@ function liveOptions(frame){
   if(!frame?.model&&!frame?.reviewer&&!frame?.effort&&!frame?.approval_policy&&!frame?.sandbox)return;
   const next={...liveSettings};
   if(frame.model&&frame.model!==next.model)delete next.effort;
-  for(const k of ["model","reviewer","effort","approval_policy","sandbox"])if(frame[k])next[k]=frame[k];
+  for(const k of ["model","reviewer","effort"])if(frame[k])next[k]=frame[k];
+  // Two partial readings must not combine into evidence of full access.
+  if(frame.sandbox||frame.approval_policy){
+    next.sandbox=frame.sandbox||null;next.approval_policy=frame.approval_policy||null;
+  }
   if(json(next)===json(liveSettings))return;
   liveSettings=next;controls();
 }
@@ -937,15 +956,20 @@ async function stream(session,active){
     }
     if(document.hidden||!has("stream")){await delay(900);continue;}
     try{
+      const priorSettings=liveSettings;
       const frame=await rpc("stream",{session,since});
       if(!active())return;
       if(!has("stream")||revision!==flowRevision)continue;
+      const superseded=priorSettings!==liveSettings;
       if(frame.parts){
         streamReady=true;
-        liveOptions(frame);
+        // A managed watch can receive the same feed's new settings first.
+        // A delayed frame with the old values still owns its text deltas.
+        if(!superseded)liveOptions(frame);
         parts=mergeParts(parts,frame.parts);renderFlow(parts,true);
       }
-      since=frame.cursor;
+      // Re-read the feed once if a concurrent watch superseded its settings.
+      since=superseded?undefined:frame.cursor;
       await delay(45);
     }catch(err){
       if(!active())return;
@@ -977,26 +1001,38 @@ $("policy").onclick=()=>{
 };
 function syncPickers(ready,lock){
   const policy=$("policy"),mode=$("reviewer"),trigger=$("modelPicker");
+  // A verified handoff keeps the read-only labels with the retained history.
+  // The new binding already has empty options and cannot submit until watch.
+  if(pages.resuming&&!snapshot){
+    policy.disabled=trigger.disabled=true;return;
+  }
   const observed=sessionSettings();
-  policy.hidden=!$("hint").classList.contains("executionHint")&&!mode.dataset.detail&&!["reviewer","observe","detach","receiving"].some(has);
+  const sent=requestedSettings(observed);
+  const model=sent?.model&&(sent.sending||!$("model").value)?sent:null;
+  const review=sent?.reviewer&&(sent.sending||!mode.value)?sent.reviewer:"";
+  policy.hidden=!review&&!$("hint").classList.contains("executionHint")&&!mode.dataset.detail&&!["reviewer","observe","detach","receiving"].some(has);
   policy.disabled=!ready||lock;
   const canSelect=!snapshot?.active_turn&&(!!$("model").value||has("send_with_model")&&modelOptions.length>0);
-  trigger.hidden=!observed.model&&!observed.effort&&(!canSelect||!snapshot);
+  trigger.hidden=!model&&!observed.model&&!observed.effort&&(!canSelect||!snapshot);
   trigger.disabled=!ready||lock||!canSelect;
   // An override is for our next message. Another device can start a different turn first.
   const pending=!mode.hidden&&mode.value;
-  const who=pending||mode.dataset.active;
+  const who=review||pending||mode.dataset.active;
   const title=who==="full_access"?"完全访问":who==="user"?"由我审批":who==="auto_review"?"Approve for me":"审批方式";
-  const label=observed.permission||(pending?"下轮 · "+title:[title,observed.sandbox].filter(Boolean).join(" · "));
+  const label=observed.permission||(review?"待确认 · "+title:pending?"下轮 · "+title:[title,observed.sandbox].filter(Boolean).join(" · "));
   if(policy.title!==label){
     policy.title=label;policy.setAttribute("aria-label","权限管理 · "+label);
     policy.classList.toggle("auto",who==="auto_review");
     policy.classList.toggle("fullAccess",who==="full_access");
-    policy.replaceChildren(icon("shield"),el("span",label));
+    const text=policy.querySelector("span");
+    if(text)syncPlainText(text,label);else policy.append(el("span",label));
   }
 
-  pickers.label(trigger,modelOptions,canSelect?$("model"):{value:""},$("effort"),observed);
-  const description=(canSelect?"选择模型和推理强度":"当前模型")+" · "+trigger.title;
+  policy.classList.toggle("awaitingSettings",!!review);
+  trigger.classList.toggle("awaitingSettings",!!model);
+  pickers.label(trigger,modelOptions,model?{value:model.model}:canSelect?$("model"):{value:""},
+    model?{value:model.effort}:$("effort"),observed,!!model);
+  const description=(model?"已请求模型":canSelect?"选择模型和推理强度":"当前模型")+" · "+trigger.title;
   if(trigger.getAttribute("aria-label")!==description)trigger.setAttribute("aria-label",description);
   pickers.check();
 }
@@ -1092,7 +1128,11 @@ function controls(){
   const projectChoice=$("browseAttachment");
   if(projectChoice)projectChoice.hidden=!canBrowse;
   attach.hidden=!canUpload&&!canBrowse;
-  attach.disabled=lock||!!fileCheck||!ready;
+  // A turn can lose upload while opening or stopping. Keep the
+  // adjacent policy target in place without keeping a file action alive.
+  attach.classList.toggle("reserveSlot",attach.hidden&&(!mobile||catalog?.write)&&executing(current)&&
+    (current.engine==="codex"||current.managed&&current.engine==="claude"));
+  attach.disabled=attach.hidden||lock||!!fileCheck||!ready;
   attach.onclick=canUpload?attachmentOptions:()=>browse();
   attach.title=canUpload?(canBrowse?"添加附件或浏览项目":"添加附件"):"浏览项目文件";
   const count=!$("attachments").hidden&&selected.length;
@@ -1472,6 +1512,7 @@ function select(row,{initialText="",createdAtRevision,resuming=false}={}){
   }
   const live=historyDraftBinding(row);
   if(live&&row.session!==current?.session)moveDraft(live.session,row.session);
+  awaitingSettings=null;
   current=row;snapshot=null;watchError="";modelOptions=[];$("effort").replaceChildren();
   taskReplies.opened(row);
   streamReady=false;resetFiles();renderFlow([]);$("reviewer").value="";liveSettings=null;catalogModel="";
@@ -1563,15 +1604,27 @@ async function watch(session,active,initialText=""){
       // A short turn may start and end between watches. The first read
       // started after the empty frame can confirm there is no active turn.
       const waiting=snapshot?.active_turn?[]:[...streamedReplies.values()].filter(r=>r.waiting);
+      const checking=awaitingSettings&&!awaitingSettings.sending?awaitingSettings:null;
+      const priorSettings=liveSettings;
       const data=await rpc("watch",{session,since:waiting.length?undefined:since,settled:streamReady||undefined});
       if(!active())return;
       releaseDraft();
       // Re-read the authorized snapshot even when a grant was removed and
       // restored between two watches and the pending request ID is unchanged.
       if(permission!==decisionRevision||history&&history!==pages)continue;
+      // Only a poll started after acceptance can confirm unchanged settings.
+      if(checking&&checking===awaitingSettings)awaitingSettings=null;
       if(data.snapshot){
         const changed=!!snapshot?.active_turn!==!!data.snapshot.active_turn;
         settleReplies(data.snapshot,waiting);
+        // For managed Codex both channels read the same engine feed.
+        // Drop the previous stream overlay only on a changed native reading
+        // when no newer live settings arrived during this watch.
+        const observed=data.snapshot.engine_settings;
+        if(current.managed&&current.engine==="codex"&&priorSettings===liveSettings&&snapshot&&observed?.model&&
+          ["model","effort","reviewer","approval_policy","sandbox"].some(k=>
+            observed[k]&&observed[k]!==snapshot.engine_settings?.[k]&&observed[k]!==liveSettings?.[k]))
+          liveSettings={...observed};
         snapshot=data.snapshot;since=data.cursor;
         if(mobile&&catalog?.decide===false)delete snapshot.pending;
         draw(snapshot);
@@ -1579,7 +1632,7 @@ async function watch(session,active,initialText=""){
       }
       // A delayed watch cannot clear a list outage or enable writes offline.
       backoff=900;
-      if(data.snapshot||watchError){watchError="";recovered("watch");controls();}
+      if(data.snapshot||watchError||checking){watchError="";recovered("watch");controls();}
       if(mobile&&data.snapshot)tour.ready();
       if(first&&initialWrite===writeRevision&&!document.hidden&&data.snapshot&&!snapshot.active_turn&&
         has("send")&&!$("send").disabled&&$("text").value===first&&!selected.length)submit("send");
@@ -2180,6 +2233,7 @@ async function submit(op,reply){
     if(r.check)unconfirmed.add(r);
     // Once dispatched, a lost acknowledgement must not replay an attachment
     // or an explicit permission on the next message. Keep definite failures editable.
+    if(op==="send"&&guard===version&&!r.accepted)awaitingSettings=null;
     const newerDraft=startedNextDraft();
     if(!reply&&guard===version&&r.outgoing&&(newerDraft||r.outgoing.dispatched&&(r.accepted||r.check))){
       if(files.length)resetFiles();
@@ -2286,10 +2340,19 @@ async function submit(op,reply){
     if(r.outgoing){
       r.outgoing.dispatched=true;r.message="发送中…";syncOutgoing();
     }
+    if(op==="send"&&(awaitingSettings||args.model||args.permission||args.reviewer)){
+      awaitingSettings=args.model||args.permission||args.reviewer?
+        {model:args.model,effort:args.effort,reviewer:args.permission||args.reviewer,
+          before:sessionSettings(),sending:true}:null;
+      syncPickers(sessionReady(),true);
+    }
     dispatching.set(r,saved=>{Object.assign(r,saved);unconfirmed.add(r);});
     const res=await rpc(op,args);
     if(r.generation!==cycle)return;
     record(r,res);
+    if(op==="send"&&guard===version&&awaitingSettings&&r.accepted){
+      awaitingSettings.sending=false;awaitingSettings.turn=res.detail;
+    }
     if(res.state==="rejected"&&res.detail==="WRITER_BUSY"&&guard===version){markOccupied(r);return;}
     if(linked&&res.state==="rejected")r.message+=" · 草稿已保留";
     if(linked&&r.accepted){
@@ -2460,7 +2523,7 @@ function landing(error=""){
   pairingRequest=null;
   if(mobile)phone.cancel();
   messageFiles.reset();++version;++cycle;++pairGeneration;busy.clear();quota.reset();
-  refreshing=false;liveSettings=null;catalogModel="";modelOptions=[];catalogAt=0;
+  refreshing=false;awaitingSettings=null;liveSettings=null;catalogModel="";modelOptions=[];catalogAt=0;
   $("switcher").classList.remove("waiting");
   $("footer").hidden=$("scroll").hidden=$("empty").hidden=true;
   $("reviewer").value="";$("receipt").replaceChildren();
@@ -2875,7 +2938,9 @@ function applyScope(data,full=false,request=++scopeRead){
       }
       syncOutgoing();
     }
-    if(lostWrite||lostSandbox||lostDecide)$("reviewer").value="";
+    if(lostWrite||lostSandbox||lostDecide){
+      $("reviewer").value="";awaitingSettings=null;
+    }
     // Remove privileged requests without discarding an ordinary message
     // answer that is still writable under the new grant.
     if(lostDecide){
