@@ -1804,7 +1804,19 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         assert '"token"' not in json.dumps(store["target"])
         # Reopen an older single-route installation before adding a second real host.
         store["target"]=store["target"]["entries"][0]["target"]
-        await app.reload()
+        # UI24: a fast tap on quota can precede the first grant on cold start.
+        started,release_grant=store["grant_gate"]=asyncio.Event(),asyncio.Event()
+        try:
+            await app.reload()
+            await asyncio.wait_for(started.wait(),5)
+            await app.locator("#switcher").click()
+            await app.locator("#drawerQuota").click()
+            await expect(app.locator(".quotaList")).to_have_text("正在核对权限…")
+        finally:
+            del store["grant_gate"]
+            release_grant.set()
+        await expect(app.locator(".quotaList section")).to_have_count(3)
+        await app.locator("#close").click()
         await app.get_by_text("used a",exact=True).wait_for()
         assert device_ui.tour_offers==1
         await expect(app.locator("#tour")).to_have_count(0)
