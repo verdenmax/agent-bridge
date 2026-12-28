@@ -369,6 +369,10 @@ async def check_composer(page):
         throw Error("lost editing focus or enabled sending before the list caught up");
       reconcileReviewer({...current,state:"idle",actions:["history","send"]});
       if($("reviewer").value)throw Error("an unavailable reviewer remained selected");
+      // A read-only list can be the only indication of a grant change.
+      if(mobile&&!needsScope([{session:current.session,actions:["history","models"],
+        workspace:catalog.workspace,files:catalog.files,file_revision:catalog.file_policy?.revision}]))
+        throw Error("pending model did not recheck write access");
       pending.remove();
       if(prior)attempts.set(current.session,prior);else attempts.delete(current.session);
       [current,snapshot,liveSettings,$("text").value,$("model").value,$("reviewer").value]=original;

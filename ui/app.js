@@ -2588,6 +2588,7 @@ function needsScope(list){
   const menu=$("reviewer");
   return !list.length||current?.state==="history"||snapshot?.pending?.length||
     menu.value&&list.some(r=>r.session===current?.session&&!r.actions.includes(menu.dataset.intent||"reviewer"))||
+    $("model").value&&list.some(r=>r.session===current?.session&&!r.actions.includes("send_with_model"))||
     catalog.decide===false&&list.some(r=>r.pending_count)||
     catalog.write===false&&list.some(r=>r.actions.some(a=>!readAction(a)))||
     !!list[0].workspace!==catalog.workspace||!!list[0].files!==!!catalog.files||
