@@ -1140,7 +1140,7 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 .mobile .fileSearch :is(input,select){min-height:48px;font-size:16px}
 .fileTrail{display:flex;gap:3px;align-items:center;overflow-x:auto;scrollbar-width:none;margin-bottom:6px}
 .fileTrail>*{flex:none;color:var(--muted)}
-.fileTrail .quiet{display:block;max-width:75%;padding:4px 9px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.fileTrail .quiet{display:block;max-width:75%;padding:4px 9px;overflow:hidden;white-space:pre;text-overflow:ellipsis}
 .fileTrail .quiet[aria-current]{color:var(--ink);font-weight:600}
 .mobile .fileTrail .quiet{min-height:48px;min-width:48px}
 .filePane .fileEntry{min-height:58px;gap:14px;padding:10px 8px;border-radius:13px;margin:0;justify-content:flex-start;text-align:left}
@@ -1149,7 +1149,10 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 .fileEntry{-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
 .fileEntry:has(svg:nth-child(3))>svg:first-child{color:#4285ed;fill:currentColor}
 .fileEntry div{min-width:0}
-.filePane .fileEntry b{font-weight:500;font-size:15px;white-space:normal;overflow-wrap:anywhere;unicode-bidi:plaintext}
+.filePane .fileEntry b,.filePane>.results .fileEntry small,.fileGrantOptions span{
+  white-space:break-spaces;overflow-wrap:anywhere;unicode-bidi:plaintext
+}
+.filePane .fileEntry b{font-weight:500;font-size:15px}
 .fileEntry small{margin-top:3px;font-weight:400;color:var(--muted)}
 #modal .filePane .locationLabel{margin:12px 8px 7px;font-size:13px;color:var(--muted)}
 .fileStatus{text-align:center;padding-bottom:12px;color:var(--muted)}
@@ -1159,7 +1162,7 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 .fileGrantOptions .wide{margin-top:10px}
 .fileGrantOptions .rename{flex:1;width:auto;height:42px;margin:0;background:var(--bg)}
 .fileGrantOptions p{margin-top:6px}
-.fileGrantOptions span{overflow-wrap:anywhere;min-width:0}
+.fileGrantOptions span{min-width:0}
 .fileGrantOptions button{flex:none}
 .fileGrantOptions .fileWarning{color:var(--danger,#bc5421)}
 @media(max-height:400px){.fileToolbar{display:flex;align-items:center;gap:5px}.fileTrail,.fileSearch{flex:1;min-width:0;margin-bottom:0}}
