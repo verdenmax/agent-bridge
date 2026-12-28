@@ -466,6 +466,46 @@ async def check_composer(page):
         if(document.activeElement!==trigger||!trigger.closest(".steps")?.open||
            !trigger.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2)))
           throw Error("returned to a hidden or offscreen tool");
+        // The original terminal moved after the user selected the log.
+        // Even a writable binding cannot inherit this text or attachment.
+        current={...current,state:"history",project:"/before",same_project:true,can_resume:true,actions:["transcript","upload"]};
+        const moved={...current,state:"idle",managed:false,session:"codex-moved",project:"/after",actions:["send","upload"]};
+        snapshot={events:[]};draw(snapshot);calls.length=0;
+        write("old project only");response=moved;await submit("send");
+        if(calls.length!==1||calls[0].op!=="create"||$("text").value!=="old project only"||
+           selected[0]!==file||!$("draftError").textContent.includes("切换项目"))
+          throw Error("sent a history draft to a different project");
+        response={state:"unknown"};await submit("send");
+        const pendingResume=attempts.get("card"),priorList=roster;
+        try{
+          roster=[moved];response={state:"accepted",detail:moved.session};
+          await checkReceipt(pendingResume);controls();
+          if(calls.length!==3||calls[2].op!=="status"||calls[2].id!==calls[1].id||
+             attempts.has(moved.session)||!$("send").disabled||$("text").value!=="old project only")
+            throw Error("moved project inherited a draft from a status lookup");
+        }finally{roster=priorList;}
+        if(mobile){
+          // Same project and identical grants at completion. Observe the
+          // temporary read-only interval before each pending read returns.
+          const revoke=()=>{
+            const granted=catalog;
+            applyScope({...granted,write:false});applyScope(granted,true);
+          };
+          selected=[];renderFiles();calls.length=0;
+          response={...moved,project:current.project};
+          const resumed=submit("send");
+          revoke();await resumed;
+          if(calls.length!==1||calls[0].op!=="create"||$("text").value!=="old project only"||
+             !$("receipt").textContent.includes("写入权限已变更"))throw Error("revived an earlier resume");
+          attempts.delete(moved.session);
+          current=response;response={snapshot:{events:[]}};calls.length=0;
+          write("");firstDraft="new task";
+          const reading=watch(current.session,()=>!!firstDraft,firstDraft);
+          revoke();await reading;
+          const taskCalls=calls.filter(call=>call.session===current.session);
+          if(taskCalls.length!==1||taskCalls[0].op!=="watch"||$("text").value!=="new task")
+            throw Error("revived an earlier first send");
+        }
       }finally{
         unconfirmed.delete(attempts.get("card"));attempts.delete("card");
         [current,snapshot,$("text").value,catalog,rpc,refresh,selected,online]=saved;
@@ -2995,8 +3035,29 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.get_by_role("button",name="放弃修改并退出").click()
         await capture(app,"decision")
         await touch_targets(app,"#decisions button:visible")
-        # Closing the drawer restores focus, without approving the request.
         approval=app.get_by_text("允许本次",exact=True)
+        # A tap outside the title menu can land directly above Approve.
+        # Cover both a quick second tap and a menu retired during contact.
+        await approval.scroll_into_view_if_needed()
+        rect=await approval.bounding_box()
+        point=(rect["x"]+rect["width"]/2,rect["y"]+rect["height"]/2)
+        # Rebuild the card during contact, as when the pending set changes.
+        await approval.evaluate("""b=>b.addEventListener("pointerdown",()=>{
+          decisions([]);decisions(snapshot.pending);
+        },{once:true})""")
+        await app.touchscreen.tap(*point)
+        await expect(approval).to_be_enabled()
+        for retire in (False,True):
+            await app.locator("#commands").tap()
+            panel=app.locator("#choicePanel")
+            assert await panel.evaluate("(p,xy)=>document.elementFromPoint(...xy)===p",point)
+            if retire:
+                await panel.evaluate('p=>p.addEventListener("pointerdown",()=>pickers.close(),{once:true})')
+            await app.touchscreen.tap(*point)
+            if not retire:await app.touchscreen.tap(*point)
+            await expect(panel).to_be_hidden()
+            await expect(approval).to_be_enabled()
+        # Closing the drawer restores focus, without approving the request.
         await approval.focus()
         await app.keyboard.press("/")
         await expect(app.get_by_role("searchbox")).to_be_focused()
@@ -3214,6 +3275,20 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.keyboard.press("Escape")
         await expect(app.locator("#reviewer")).to_have_value("")
         await capture(app,"phone-history")
+        # A failed discovery must not silently send the draft with session defaults.
+        assert await app.evaluate("""()=>{
+          const saved=catalog,text=$("text").value,level=$("effort").value;
+          try{
+            $("text").value="继续原会话";
+            applyScope({...saved,harnesses:{...saved.harnesses,codex:[]}},true);
+            if(!$("send").disabled||!$("draftError").textContent.includes("重新选择"))return false;
+            $("modelPicker").click();
+            if(!$("choicePanel").open||$("choicePanel").querySelector("[data-model]"))return false;
+            applyScope(saved,true);
+            return !$("choicePanel").open&&!$("send").disabled&&$("model").value==="gpt-5.5"&&
+              $("effort").value===level&&$("text").value==="继续原会话";
+          }finally{pickers.close();$("text").value=text;applyScope(saved,true);}
+        }""")
         # A project grant also applies while the current archive is read-only.
         assert await app.evaluate("""()=>{
           const saved=catalog;
@@ -3617,6 +3692,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop();sidebar.redraw();renderList()}")
         idle_dot=idle_row.get_by_role("img",name="有未读回复")
         await expect(idle_dot).to_be_visible()
+        # An approval still belongs to the live binding, even with a newer unread log.
+        assert await idle_row.evaluate("row=>taskReplies.source({...row.task,pending_count:1}).session===row.dataset.session")
         await idle_row.click()
         await expect(pc.locator("#messages")).to_contain_text(history_line(0))
         assert await pc.evaluate("current.session")==origin["session"]

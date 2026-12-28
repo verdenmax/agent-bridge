@@ -118,6 +118,7 @@ const networkFailure=e=>/^(Failed to fetch|Load failed|NetworkError when attempt
 const failure = e => errors[e.message] || (networkFailure(e)?"连接中断，请检查网络":e.message) || "操作失败";
 // A failed send remains readable after another client has finished its turn.
 const busySend="上次发送时会话正忙，消息未发送";
+const movedProject="原终端已切换项目，请在任务列表中重新选择并核对。";
 function resumeFailure(reason){
   if(reason==="BUSY")return busySend;
   if(reason==="WRITER_BUSY")return "上次发送时对话被其他应用占用，消息未发送";
@@ -275,45 +276,39 @@ function banner(message,source="action"){
 function recovered(source){
   if($("banner").dataset.source===source)banner("");
 }
-// A repeated click can hit a new sheet or a just uncovered action. Keep
-// only surface IDs and pointer geometry. Keyboard activation stays explicit.
-let sheetPage=0,lastSurfaceTap,pressedSurface,contact;
-if(mobile){
-  document.addEventListener("touchstart",e=>{
-    const button=e.target.closest("button");
-    contact=e.touches.length===1?{button,disabled:button?.disabled,version,
-      turn:snapshot?.active_turn,action:button===$("send")?sendAction():null}:null;
-  },{capture:true,passive:true});
-  document.addEventListener("touchcancel",()=>{contact=null;},{capture:true,passive:true});
-  document.addEventListener("pointerdown",e=>{if(e.pointerType!=="touch")contact=null;},true);
-}
+// A touch belongs to the original surface, enabled button and turn.
+// Avoid retaining detached approval forms while the contact is pending.
+let sheetPage=0,lastSurfaceTap,pressedSurface;
+const pressedButtons=new WeakMap();
 document.addEventListener("input",()=>{lastSurfaceTap=null;},true);
 document.addEventListener("keydown",e=>{if(e.key==="Escape")lastSurfaceTap=null;},true);
 document.addEventListener("pointerdown",event=>{
-  pressedSurface={layer:event.target.closest?.("dialog")?.id,page:sheetPage,mouse:event.pointerType==="mouse"};
+  if(!event.isTrusted)return;
+  const button=event.target.closest?.("button");
+  pressedSurface={layer:event.target.closest?.("dialog")?.id,page:sheetPage,mouse:event.pointerType==="mouse",
+    touch:event.pointerType==="touch",version,turn:snapshot?.active_turn,action:button===$("send")?sendAction():null};
+  if(button&&!button.matches(":disabled")&&event.isPrimary)pressedButtons.set(button,pressedSurface);
   if(lastSurfaceTap)lastSurfaceTap.held=repeatTap(lastSurfaceTap,event);
 },true);
+// WebKit may synthesize a click after canceling a hidden target.
+document.addEventListener("pointercancel",()=>{if(pressedSurface)pressedSurface.cancelled=true;},true);
 document.addEventListener("click",event=>{
-  const tap=event.isTrusted&&contact;
-  if(event.isTrusted)contact=null;
+  const pressed=event.isTrusted&&pressedSurface;
+  if(event.isTrusted)pressedSurface=null;
   // Keyboard activation and programmatic .click() have no tap coordinates.
   if(!event.detail){if(event.isTrusted)lastSurfaceTap=null;return;}
   const dialog=event.target.closest?.("dialog"),layer=dialog?.id;
   const control=event.target.closest?.("button");
-  if(tap&&control){
-    // Steer and Send share a button. Recheck the intended turn even if
-    // the node itself survived. Keyboard and accessibility clicks have no tap.
-    const changed=control.matches("#send,#stop,#redirect")&&
-      (version!==tap.version||snapshot?.active_turn!==tap.turn||control===$("send")&&sendAction()!==tap.action);
-    if(changed||(control!==tap.button||tap.disabled)&&control.closest("#composer,#choicePanel")){
+  if(pressed?.touch){
+    const changed=control?.matches("#send,#stop,#redirect")&&(version!==pressed.version||
+      snapshot?.active_turn!==pressed.turn||control===$("send")&&sendAction()!==pressed.action);
+    if(changed||pressed.cancelled||control&&pressedButtons.get(control)!==pressed){
       event.preventDefault();event.stopImmediatePropagation();return;
     }
   }
-  // A long press can open a menu beneath the finger. Tapping its backdrop
-  // may also close it on pointerdown before a WebView dispatches click.
-  const pressed=event.isTrusted&&pressedSurface;
-  if(event.isTrusted)pressedSurface=null;
-  if(pressed&&(pressed.layer!==layer||layer&&pressed.page!==sheetPage)){
+  // Opening a long-press menu or dismissing a sheet must not activate
+  // another action underneath the same finger.
+  if(pressed&&(pressed.layer!==layer||(pressed.touch||layer)&&pressed.page!==sheetPage)){
     if(pressed.page===sheetPage)
       lastSurfaceTap={...pressed,x:event.clientX,y:event.clientY,time:event.timeStamp};
     event.preventDefault();event.stopImmediatePropagation();return;
@@ -563,11 +558,11 @@ const taskReplies=(()=>{
     opening=row&&entries.get(threadKey(row))?.at||0;
   }
   function source(row){
-    if(!row.managed||row.state!=="idle"||!row.thread_ref)return row;
+    if(!row.managed||row.state!=="idle"||!row.thread_ref||row.pending_count)return row;
     const key=threadKey(row),entry=entries.get(key),log=namesByThread.get(key);
     // Reading the reply clears the dot, not the draft. Reselecting the
     // highlighted task must not swap in an older idle binding mid-edit.
-    if(!row.pending_count&&current?.state==="history"&&current.project===row.project&&
+    if(current?.state==="history"&&current.project===row.project&&
       threadKey(current)===key&&editingDraft())return current;
     // An external client can finish a newer turn while the managed timeline
     // is idle. Only a click can open the newer authorized history reader.
@@ -825,13 +820,14 @@ async function stream(session,active){
   }
 }
 $("modelPicker").onclick=()=>{
-  const id=version,rows=modelOptions,seen=sessionSettings();
-  pickers.models($("modelPicker"),rows,$("model"),$("effort"),seen,controls,()=>{
+  const id=version,rows=modelOptions,seen=sessionSettings(),allowed=has("send_with_model");
+  // If the capability disappeared, offer only the action that clears the override.
+  pickers.models($("modelPicker"),allowed?rows:[],$("model"),$("effort"),seen,controls,()=>{
     // A different client can change the default without changing the catalog.
     const latest=sessionSettings();
-    return version===id&&rows===modelOptions&&has("send_with_model")&&!$("modelPicker").hidden&&
+    return version===id&&rows===modelOptions&&allowed===has("send_with_model")&&!$("modelPicker").hidden&&
       !$("modelPicker").disabled&&seen.model===latest.model&&seen.effort===latest.effort;
-  });
+  },modelNeedsReview());
 };
 $("policy").onclick=()=>{
   const id=version,mode=$("reviewer");
@@ -847,7 +843,7 @@ function syncPickers(ready,lock){
   const observed=sessionSettings();
   policy.hidden=!$("hint").classList.contains("executionHint")&&!mode.dataset.detail&&!["reviewer","observe","detach","receiving"].some(has);
   policy.disabled=!ready||lock;
-  const canSelect=has("send_with_model")&&!snapshot?.active_turn&&$("model").options.length>1;
+  const canSelect=!snapshot?.active_turn&&(!!$("model").value||has("send_with_model")&&modelOptions.length>0);
   trigger.hidden=!observed.model&&!observed.effort&&(!canSelect||!snapshot);
   trigger.disabled=!ready||lock||!canSelect;
   // An override is for our next message. Another device can start a different turn first.
@@ -963,10 +959,12 @@ function controls(){
   if(ready&&!active&&sendable&&(snapshot.last_turn?.status==="failed"||snapshot.stop_reason==="error")){
     message="上一轮未完成，可以继续发送。";
   }
+  const reviewModel=!active&&modelNeedsReview()&&!commandLine($("text").value);
+  if(ready&&sendable&&reviewModel)message="所选模型或推理强度暂不可用，请重新选择或使用默认设置。";
   // Replacing an unchanged alert on each keystroke also clears a text selection.
   syncPlainText($("draftError"),message);
   $("draftError").toggleAttribute("hidden",!snapshot||!message);
-  $("send").disabled=!ready||lock||!!fileCheck||!sendable||(!selected.length&&!$("text").value.trim());
+  $("send").disabled=!ready||lock||!!fileCheck||!sendable||reviewModel||(!selected.length&&!$("text").value.trim());
   $("redirect").hidden=!(active&&has("redirect"));$("redirect").disabled=$("send").disabled;
   const canStop=active&&has("interrupt");
   const hasInput=!!($("text").value.trim()||selected.length);
@@ -1135,7 +1133,10 @@ async function checkReceipt(r,onSettled){
     if(!r.check){
       unconfirmed.delete(r);
       if(r.accepted&&r.commandDraft)consumeCommandDraft(r.session,r.commandDraft);
-      if(r.accepted&&r.resume&&result.detail)linkResume(r,result.detail);
+      if(r.accepted&&r.resume&&result.detail){
+        r.resumeTarget=result.detail;
+        matchResume(r);
+      }
       if(r.creation){
         if(r.accepted){
           consumeNewCommand(r.creation.origin);
@@ -1288,7 +1289,7 @@ function select(row,initialText="",createdAtRevision){
     drafts.set(current.session,draft);
     const linked=current.state==="history"&&attempts.get(current.session);
     if(linked?.draftSource===current.session&&linked.session!==closing)moveHistoryDraft(linked);
-    else if(draft&&!(linked?.resume&&linked.check)){
+    else if(draft&&!(linked?.resume&&(linked.check||linked.resumeTarget))){
       const next=row&&threadKey(row)===threadKey(current)?row:historyDraftBinding(current);
       if(next&&next.project===current.project&&next.session!==current.session){
         // A late rejection may already have restored the older text there.
@@ -1334,13 +1335,23 @@ function observeSession(row,initialText=""){
 function clearModelChoice(){
   $("model").value="";efforts($("effort"),modelOptions,"");
 }
+function modelNeedsReview(){
+  const id=$("model").value,level=$("effort").value;
+  if(!id)return false;
+  const row=modelOptions.find(m=>m.id===id);
+  return !has("send_with_model")||!row||!!level&&!row.efforts?.includes(level);
+}
 function installModels(rows){
   if(modelOptions===rows||json(modelOptions)===json(rows))return;
   const menu=$("model"),choice=menu.value,level=$("effort").value;
   modelOptions=rows;
   menu.replaceChildren(new Option("",""),...rows.map(m=>new Option(m.id,m.id)));
-  if(choice&&rows.some(m=>m.id===choice))menu.value=choice;
+  // Keep draft intent in the hidden fields, even across a partial discovery.
+  // Only the current rows are offered for selection or eligible for dispatch.
+  if(choice&&!rows.some(m=>m.id===choice))menu.add(new Option(choice,choice));
+  menu.value=choice;
   efforts($("effort"),rows,menu.value,level);
+  if(level&&!$("effort").value)$("effort").add(new Option(level,level,false,true));
 }
 // A cold catalog probe can start a CLI. Retry only on an explicit user action.
 function retryMissingModels(){
@@ -1362,6 +1373,7 @@ async function models(session,id){
 }
 async function watch(session,active,initialText=""){
   let since,backoff=900,permission=decisionRevision;
+  const initialWrite=writeRevision;
   function releaseDraft(){
     if(!firstDraft||!active())return;
     if(!$("text").value)$("text").value=firstDraft;
@@ -1391,8 +1403,8 @@ async function watch(session,active,initialText=""){
       backoff=900;
       if(data.snapshot||watchError){watchError="";recovered("watch");controls();}
       if(mobile&&data.snapshot)tour.ready();
-      if(first&&!document.hidden&&data.snapshot&&!snapshot.active_turn&&has("send")&&!$("send").disabled&&
-        $("text").value===first&&!selected.length)submit("send");
+      if(first&&initialWrite===writeRevision&&!document.hidden&&data.snapshot&&!snapshot.active_turn&&
+        has("send")&&!$("send").disabled&&$("text").value===first&&!selected.length)submit("send");
       await delay(data.snapshot?280:100);
     }catch(e){
       if(!active())return;
@@ -1477,13 +1489,15 @@ async function refresh({writerCheck=false,verifyScope=false}={}){
     const key=today+json(list);
     if(lastList!==key){
       lastList=key;
+      for(const r of attempts.values())if(r.resumeTarget)matchResume(r);
       renderList();sidebar?.redraw();drawer?.panel?.redraw();
     }
     // An explicit writer check reads the selected log itself after this list.
     if(!writerCheck)refreshDesktop();
     if(current&&!next&&(current.state==="history"||terminal(current))){
       const live=connected(current);
-      if(terminal(live)&&!busy.has(current.session)&&!attempts.get(current.session)?.check&&!selected.length){
+      if(terminal(live)&&(terminal(current)||live.project===current.project)&&
+        !busy.has(current.session)&&!attempts.get(current.session)?.check&&!selected.length){
         select(live);return;
       }
     }
@@ -1780,6 +1794,14 @@ function keepUnsentForSession(session,text){
   attempts.set(session,record);
   if(current?.session===session)receipt();
 }
+// Status gives only the binding ID. Wait for the authorized project before
+// transferring a draft, even when the receipt beats the first matching list.
+function matchResume(r){
+  const row=roster.find(item=>item.session===r.resumeTarget);
+  if(!row)return;
+  delete r.resumeTarget;
+  if(row.project===r.resumeProject)linkResume(r,row.session);
+}
 // A resume receipt identifies the exact binding. It never authorizes a resend.
 function linkResume(r,session){
   const source=r.session;
@@ -1848,8 +1870,11 @@ function taskText(raw){
   const text=raw.replace(/^\s*\/new(?:\s|$)/i,"");
   return text.trim()?text:"";
 }
+function commandLine(text){
+  return text.trim().match(/^\/([a-z][a-z0-9_-]*)(?:\s+([\s\S]*))?$/i);
+}
 function localCommand(text){
-  const match=text.trim().match(/^\/([a-z][a-z0-9_-]*)(?:\s+([\s\S]*))?$/i);
+  const match=commandLine(text);
   if(!match)return false;
   let [,name,arg=""]=match;
   name=name.toLowerCase();
@@ -1915,6 +1940,7 @@ async function submit(op,reply){
     banner("请输入消息，长度不超过 32 KiB。");return;
   }
   if(!reply&&op!=="interrupt"&&localCommand(text))return;
+  if(!reply&&op==="send"&&!turn&&modelNeedsReview())return;
   if(source.state==="history"&&resumeIssue(source,snapshot))return;
   const files=!reply&&op!=="interrupt"?selected.slice():[];
   const guard=version,writeAtStart=writeRevision;
@@ -1968,7 +1994,7 @@ async function submit(op,reply){
       const issue=resumeIssue(current,snapshot);
       if(issue)throw Error(issue);
     }else if(op==="send"&&!linked&&!has("send_peer")&&(snapshot.active_turn||!has("send")))throw Error("BUSY");
-    if(args.model&&(!has("send_with_model")||$("model").value!==args.model||$("effort").value!==(args.effort||"")))
+    if(args.model&&(modelNeedsReview()||$("model").value!==args.model||$("effort").value!==(args.effort||"")))
       throw Error("上次发送时模型选项已变更");
     const permission=args.permission||args.reviewer;
     if(permission&&(!has(args.permission?"permission":"reviewer")||$("reviewer").value!==permission))
@@ -1996,11 +2022,18 @@ async function submit(op,reply){
   if(source.state==="history"){
     r.message="正在确认原会话…";syncOutgoing();
     try{
-      const row=await command("create",{resume:source.session},pending=>Object.assign(r,pending,{resume:true}));
+      const row=await command("create",{resume:source.session},pending=>
+        Object.assign(r,pending,{resume:true,resumeProject:source.project}));
       if(!row||r.generation!==cycle)return;
       // The binding can replace the log in the rail before its reply arrives.
       // Associate the draft with that binding even when dispatch was cancelled.
       if(!row.session||!row.actions)throw Error(row.detail||"STALE_BINDING");
+      // A machine grant can legitimately resolve a moved terminal. The user
+      // composed for the original directory, before seeing this new target.
+      if(row.project!==source.project){
+        r.problem=movedProject;r.message="消息未发送，草稿已保留。";r.failed=true;
+        refresh();return;
+      }
       linkResume(r,row.session);
       if(guard!==version){r.message="已切换会话，消息未发送";return;}
       if(!row.actions.some(a=>a==="send"||a==="send_peer"))throw Error(row.readonly_reason||(row.state==="active"?"BUSY":"READ_ONLY"));
@@ -2583,8 +2616,6 @@ function applyScope(data,full=false,request=++scopeRead){
   }
   appliedScope=Math.max(appliedScope,request);
   if(previous&&!!previous.decide!==!!data.decide)++decisionRevision;
-  // A later re-grant cannot authorize a previously initiated upload.
-  if(mobile&&data.write===false&&previous?.write!==false)++writeRevision;
   const replaced=previous&&(previous.workspace!==data.workspace||!!previous.machine!==!!data.machine||
     (data.workspace&&previous.project!==data.project));
   const lostFiles=previous?.files&&fileScopeKey(previous)!==fileScopeKey(data);
@@ -2597,7 +2628,8 @@ function applyScope(data,full=false,request=++scopeRead){
   if(!previous||fileScopeKey(previous)!==fileScopeKey(data))messageFiles.syncReferences();
   const lostSandbox=previous?.sandbox&&!data.sandbox;
   const lostWrite=previous?.write&&!data.write;
-  if(lostWrite){fileCheck=null;clearPicker();clearModelChoice();}
+  // A later grant cannot revive an earlier first send, resume or upload.
+  if(lostWrite){++writeRevision;fileCheck=null;clearPicker();clearModelChoice();}
   // Losing access to project paths must not detach lazy thumbnails from
   // an otherwise readable conversation. select() resets them on replacement.
   if(lostFiles||staleRoots)messageFiles.closeProject();
@@ -2812,7 +2844,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     // not clear errors returned by the host or an interrupted request.
     let validation="";
     function validate(text,path){
-      if(/^\s*\/[a-z][a-z0-9_-]*(?:\s|$)/i.test(text))return "请在会话中使用命令。也可以清空内容，先创建空任务。";
+      if(commandLine(text))return "请在会话中使用命令。也可以清空内容，先创建空任务。";
       if(!fitsMessage(text))return "任务内容超过 32 KiB，请分段发送。";
       return path.trim()?"":"请选择项目目录";
     }
@@ -3491,6 +3523,7 @@ function resumeIssue(row,page,ignoreActivity=false){
   if(!ignoreActivity&&writerBusy(row,page))return errors.WRITER_BUSY;
   if(!ignoreActivity&&(page.desktop_running||desktopBusy(row)))return "Codex 正在执行，本轮结束后可继续对话。";
   const live=connected(row);
+  if(live&&live.project!==row.project)return movedProject;
   if(ignoreActivity&&live?.readonly_reason==="WRITER_BUSY")return "";
   if(live?.readonly_reason)return errors[live.readonly_reason]||"当前终端仅支持读取。";
   if(live?.state==="active"&&!live.actions.includes("send_peer"))return live.actions.includes("steer")?
@@ -3555,8 +3588,8 @@ function historyOptions(row,page){
   current.actions=caps;
   const opts=catalog?.harnesses?.[row.engine]||[];
   const matching=connected(row);
-  if(!resumeIssue(row,page,true)&&opts.length&&(!matching||matching.actions.includes("send_with_model"))){
-    current.actions.push("send_with_model");
+  if(!resumeIssue(row,page,true)&&(!matching||matching.actions.includes("send_with_model"))){
+    if(opts.length)current.actions.push("send_with_model");
     installModels(opts);
   }
 }

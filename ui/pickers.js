@@ -44,8 +44,14 @@ const pickers=(()=>{
     const box=panel();
     box.onclose=()=>{if(!box.open)close();};
     box.oncancel=e=>{e.preventDefault();cancel();};
+    // Closing on pointerdown lets WebViews send the same tap's click to
+    // a newly uncovered button. A long press opening this menu starts elsewhere.
+    let backdrop=false;
+    box.onpointerdown=e=>{backdrop=e.target===box;};
+    box.onpointercancel=()=>{backdrop=false;};
     box.onclick=e=>{
-      if(e.target!==box)return;
+      if(!backdrop||e.target!==box)return;
+      backdrop=false;
       const r=box.getBoundingClientRect();
       if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)close();
     };
@@ -129,14 +135,15 @@ const pickers=(()=>{
     }
     if(!trigger.hasAttribute("aria-haspopup"))trigger.setAttribute("aria-haspopup","dialog");
   }
-  function models(trigger,rows,model,effort,observed,change,allowed){
+  function models(trigger,rows,model,effort,observed,change,allowed,reselect=false){
     begin(trigger,allowed);
     const current=()=>selection(rows,model,effort,observed);
     function choose(id,level=""){
       if(!check())return;
-      if(model.value!==id||effort.value!==level){
+      if(reselect||model.value!==id||effort.value!==level){
         model.value=id;
         efforts(effort,rows,id,level);
+        reselect=false;
       }
       // Reselecting the same model can resolve an unavailable saved effort.
       change();
@@ -220,7 +227,7 @@ const pickers=(()=>{
       draw("模型与推理强度",[heading,track,note,reset]);
     }
     function menuOnly(){menu();back=null;}
-    overview();
+    if(reselect)menuOnly();else overview();
   }
   function permissions(trigger,mode,flags,confirm,subscribe,change,allowed){
     begin(trigger,allowed);
