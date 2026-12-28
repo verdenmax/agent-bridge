@@ -99,19 +99,29 @@ final class Scanner: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
         guard preview==nil, finish != nil else {return}
         guard let device = AVCaptureDevice.default(for:.video),
               let input = try? AVCaptureDeviceInput(device:device), session.canAddInput(input)
-        else {done(["ok":false,"error":"CAMERA"]);return}
+        else {done(["ok":false,"error":"CAMERA_UNAVAILABLE"]);return}
         session.addInput(input)
-        guard session.canAddOutput(output) else {done(["ok":false,"error":"CAMERA"]);return}
+        guard session.canAddOutput(output) else {done(["ok":false,"error":"CAMERA_UNAVAILABLE"]);return}
         session.addOutput(output)
         output.setMetadataObjectsDelegate(self,queue:.main)
-        guard output.availableMetadataObjectTypes.contains(.qr) else {done(["ok":false,"error":"CAMERA"]);return}
+        guard output.availableMetadataObjectTypes.contains(.qr) else {done(["ok":false,"error":"CAMERA_UNAVAILABLE"]);return}
         output.metadataObjectTypes = [.qr]
         let layer = AVCaptureVideoPreviewLayer(session:session)
         layer.videoGravity = .resizeAspectFill
         view.layer.insertSublayer(layer,at:0)
         preview=layer
         layoutScanner()
-        queue.async { [session] in session.startRunning() }
+        NotificationCenter.default.addObserver(self,selector:#selector(cameraFailed),
+            name:AVCaptureSession.runtimeErrorNotification,object:session)
+        queue.async { [weak self, session] in
+            session.startRunning()
+            if !session.isRunning { self?.cameraFailed() }
+        }
+    }
+    @objc private func cameraFailed() {
+        DispatchQueue.main.async { [weak self] in
+            self?.done(["ok":false,"error":"CAMERA_UNAVAILABLE"])
+        }
     }
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()

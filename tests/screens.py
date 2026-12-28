@@ -1174,7 +1174,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         claims=approved=0
         pairing_steps=[]
         scanning,release_scan=asyncio.Event(),asyncio.Event()
-        scan_exits=[{"ok":False,"error":"CANCELLED"},{"ok":True,"data":{"manual":True}}]
+        scan_exits=[{"ok":False,"error":code} for code in
+                    ("CAMERA_DENIED","CAMERA_PERMISSION","CAMERA_PREVIEW","CANCELLED")]
+        scan_exits.append({"ok":True,"data":{"manual":True}})
         resetting,release_reset=asyncio.Event(),asyncio.Event()
         hold_approval,release_approval=asyncio.Event(),asyncio.Event()
         next_watch,resume_watch=asyncio.Event(),asyncio.Event()
@@ -1201,6 +1203,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                         await release.wait()
                     store["enabled"]=v["enabled"]
                 return {"ok":True,"data":store.get("enabled",False)}
+            if action == "cameraSettings":
+                store["settings"]=True
+                return {"ok":True,"data":True}
             if action == "scan":
                 if scan_exits:return scan_exits.pop(0)
                 ticket=barcode.text
@@ -1270,6 +1275,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await capture(app,"phone-scan")
         await agent_contract(app)
         await device_ui.updates(capture)
+        await app.locator("#scan").click()
+        await app.get_by_text("重新申请",exact=True).click()
+        await app.get_by_text("打开应用设置",exact=True).click()
+        await expect(app.locator("#modal button",has_text="打开应用设置")).to_be_enabled()
+        assert store.pop("settings")
+        await app.get_by_text("重试扫码",exact=True).click()
+        await expect(app.locator("#dialogTitle")).to_have_text("相机预览未启动")
+        await app.locator("#modal button",has_text="粘贴配对信息").click()
+        await expect(app.get_by_label("配对信息",exact=True)).to_have_value("")
+        await app.locator("#close").click()
         # Exiting the camera never submits a code or reads the clipboard.
         await app.locator("#scan").click()
         await expect(app.locator("#scan")).to_be_enabled()

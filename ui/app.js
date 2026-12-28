@@ -1793,7 +1793,9 @@ $("scan").onclick=async()=>{
     if(value?.manual===true)$("paste").click();
     else await connect(value);
   }catch(e){
-    if(seq===pairGeneration&&e.message!=="CANCELLED")$("welcomeError").textContent=failure(e);
+    if(seq!==pairGeneration||e.message==="CANCELLED")return;
+    if(e.message.startsWith("CAMERA_"))phone.cameraProblem(e.message);
+    else $("welcomeError").textContent=failure(e);
   }finally{
     if(scanning===seq)scanning=null;
     if(seq===pairGeneration)$("scan").disabled=false;
