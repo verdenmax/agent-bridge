@@ -277,6 +277,7 @@ const messageFiles=(()=>{
     if(!draft){
       const save=button("","fileSave",()=>open(f,true));
       save.title=filePreview.saveLabel()+" "+f.name;save.setAttribute("aria-label",save.title);
+      if(f.path)save.classList.add("projectSave");
       save.append(icon("download"));box.append(save);
     }
     return box;
@@ -531,13 +532,15 @@ const messageFiles=(()=>{
           const root={...f,local:memoryFile(blob,f.name,mime)};
           if(restricted)fromProject.add(root.local);
           open({name,local:memoryFile(member,name,"")},false,{
-            restricted,label:f.name,restore:()=>open(root,false,null,position)
+            restricted,label:[f.name,position.path].filter(Boolean).join(" / "),restore:()=>open(root,false,null,position)
           });
         }};
         archiveBack=()=>archive.up?.();
       }
       if(!live())return;
       const title=$("fileTitle"),path=f.path||f.name,detail=info({...f,size:blob.size});
+      const readOnly=projectPreview&&catalog?.file_policy?.preview_only;
+      if(readOnly)detail.push("仅预览");
       if(parent)detail.push("来自 "+parent.label);
       if(f.previewOnly)detail.push("仅在本机预览，未添加到消息");
       const describe=()=>{
@@ -563,6 +566,9 @@ const messageFiles=(()=>{
         result.textContent=message;
         body.scrollTop=body.scrollHeight;
         return ()=>{if(live()&&result.textContent===message)result.textContent="";};
+      }
+      if(readOnly){
+        body.append(result);return;
       }
       const action=filePreview.saveLabel(),label=el("span",action);
       const progress=text=>{if(label.textContent!==text)label.textContent=text;};

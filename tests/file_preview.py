@@ -20,8 +20,10 @@ async def preview_contract(pc,app,device,capture):
     finally:
         await printer.close()
     html="""<!doctype html><html><head><title>Title</title>
-<style>body{color:#247152}.banner{font-size:22px}#fileViewer{display:none}</style></head>
-<body><h1 class="banner">项目摘要</h1><p style="font-weight:bold">数据已更新</p>
+<style>body{color:#247152}.report .banner{font-size:22px}#fileViewer{display:none}</style></head>
+<body class="report" style="background-color:#f2f8fa">
+<h1 class="banner">项目摘要</h1><p style="font-weight:bold">数据已更新</p>
+<span hidden>旧数据</span><ol start="4"><li>交付</li></ol>
 <a href="https://invalid.example/link">详情</a><img src="https://invalid.example/image" alt="截图">
 <iframe src="https://invalid.example/frame"></iframe><script>window.badPreview=true</script>
 <form><input autofocus><button>提交</button></form></body></html>"""
@@ -29,6 +31,7 @@ async def preview_contract(pc,app,device,capture):
     with zipfile.ZipFile(archive,"w") as out:
         out.writestr("文档/摘要.html",html,zipfile.ZIP_DEFLATED)
         out.writestr("文档/说明.md","# 本地说明")
+        for i in range(24):out.writestr(f"文档/清单/记录{i}.txt",str(i))
         out.writestr("../skip.txt","outside")
         out.writestr("corrupt.txt","BAD-CHECKSUM")
     packed=archive.getvalue().replace(b"BAD-CHECKSUM",b"BAD-CHECKSU!")
@@ -76,18 +79,47 @@ async def preview_contract(pc,app,device,capture):
         await expect(popup.locator(".problem")).to_contain_text("损坏")
         await popup.get_by_text("文档",exact=True).click()
         await capture(page,kind+"-archive")
+        # Move back one row when its entire hit area is behind the sticky path.
+        await popup.get_by_text("清单",exact=True).click()
+        rows=popup.locator(".archiveRow")
+        async def focused_row(index):
+            await expect(rows.nth(index)).to_be_focused()
+            assert await rows.nth(index).evaluate("""row=>{
+              const r=row.getBoundingClientRect();
+              return row.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+            }""")
+        await rows.nth(10).evaluate("""row=>{
+          row.focus({preventScroll:true});
+          const list=row.closest(".archiveList"),bar=list.querySelector(".archiveBar");
+          list.scrollTop+=row.getBoundingClientRect().top-bar.getBoundingClientRect().bottom;
+        }""")
+        await page.keyboard.press("Shift+Tab")
+        await focused_row(9)
+        if page is app:
+            viewport=page.viewport_size
+            await rows.nth(16).click()
+            await expect(popup.locator("pre")).to_have_text("16")
+            await page.set_viewport_size({"width":820,"height":360})
+            await popup.get_by_label("返回压缩包").click()
+            await focused_row(16)
+            await page.set_viewport_size(viewport)
+        await popup.get_by_label("上一级目录").click()
         await popup.get_by_text("说明.md",exact=True).click()
         await expect(popup.locator("article h1")).to_have_text("本地说明")
         await popup.get_by_label("返回压缩包").click()
         await popup.get_by_text("摘要.html",exact=True).click()
+        await expect(popup.locator(".fileInfo")).to_contain_text("文档/摘要.html")
         await expect(popup.locator(".fileHtml h1")).to_have_text("项目摘要")
+        await expect(popup.locator(".fileHtml body")).to_have_css("background-color","rgb(242, 248, 250)")
+        await expect(popup.locator(".fileHtml ol")).to_have_attribute("start","4")
         await expect(popup.locator(".fileHtml h1")).to_have_css("color","rgb(36, 113, 82)")
         await expect(popup.locator(".fileHtml h1")).to_have_css("font-size","22px")
         await expect(popup.locator(".fileHtml p")).to_have_css("font-weight","700")
         assert not await popup.locator(".fileHtml :is(script,iframe,img,a,input,button,form)").count()
         await capture(page,kind+"-html")
         await copy("复制正文")
-        assert "项目摘要" in await copied() and "badPreview" not in await copied()
+        body=await copied()
+        assert "项目摘要" in body and "badPreview" not in body and "旧数据" not in body
         await popup.get_by_text("源码",exact=True).click()
         await copy("复制原文")
         assert await copied()==html
@@ -132,6 +164,16 @@ async def preview_contract(pc,app,device,capture):
         await close.click()
         await show("report.htm",html.encode())
         await expect(popup.locator(".fileHtml h1")).to_have_text("项目摘要")
+        await close.click()
+        empty=b'<div id="app"></div><script>window.badPreview=true</script>'
+        await show("blank.html",empty)
+        await expect(popup.locator(".previewHint")).to_contain_text("静态正文")
+        await expect(popup.get_by_role("button",name="复制正文")).to_be_disabled()
+        await popup.get_by_text("源码",exact=True).click()
+        await copy("复制原文")
+        assert await copied()==empty.decode() and not await page.evaluate("!!window.badPreview")
+        await popup.get_by_text("预览",exact=True).click()
+        await expect(popup.get_by_role("button",name="复制正文")).to_be_disabled()
         await close.click()
         await show("demo.py","print('原样复制')".encode())
         await copy("复制全文")

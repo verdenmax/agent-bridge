@@ -124,7 +124,10 @@ const archivePreview=(()=>{
         const up=button("","quiet",()=>{if(!busy)draw(folder.parent,folder);});
         up.setAttribute("aria-label","上一级目录");up.append(icon("back"));bar.append(up);
       }
-      bar.append(el("b",paths.join(" / ")||"压缩包目录"),el("small",entries.length+" 项"));
+      const path=el("b");
+      path.title=paths.join(" / ")||"压缩包目录";
+      path.append(el("bdi",path.title));
+      bar.append(path,el("small",entries.length+" 项"));
       list.append(bar);
       if(skipped)list.append(el("p","已略过 "+skipped+" 个不安全、重复或无法识别的条目。","archiveHint"));
       if(!entries.length)list.append(el("p","此目录为空","archiveHint"));
@@ -137,7 +140,9 @@ const archivePreview=(()=>{
           busy=true;clearError?.();row.setAttribute("aria-busy","true");
           try{
             const member=await extract(blob,entry,signal);
-            if(!signal.aborted)archive.show(entry.name,member,{index,folder:current,focus:entry,top:list.scrollTop});
+            if(!signal.aborted)archive.show(entry.name,member,{
+              index,folder:current,focus:entry,top:list.scrollTop,path:[...paths,entry.name].join("/")
+            });
           }catch(e){
             if(!signal.aborted)clearError=report(e.message);
           }finally{busy=false;row.removeAttribute("aria-busy");}
@@ -147,8 +152,17 @@ const archivePreview=(()=>{
         rows.append(row);
         if(entry===focus)selected=row;
       }
-      list.scrollTop=focus===archive.focus?archive.top||0:0;
-      if(selected)selected.focus({preventScroll:focus===archive.focus});
+      list.scrollTop=0;
+      if(selected&&focus===archive.focus){
+        // A cached index renders before the footer is attached. Restore once
+        // the list has its final height, accounting for rotation and reflow.
+        queueMicrotask(()=>{
+          if(!selected.isConnected)return;
+          list.scrollTop=archive.top||0;
+          selected.focus({preventScroll:true});
+          selected.scrollIntoView({block:"nearest"});
+        });
+      }else if(selected)selected.focus();
       else if(focus||folder!==root)bar.querySelector("button")?.focus({preventScroll:true});
     }
     archive.up=()=>{

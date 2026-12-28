@@ -456,7 +456,10 @@ const filePreview=(()=>{
     function copy(label,get,image=false){
       reset();read=get;isImage=image;
       if(!get&&document.activeElement===copyButton)$("fileClose").focus({preventScroll:true});
-      copyButton.hidden=!get;
+      // Leave a disabled icon in place when an empty view can switch to a
+      // copyable one. A second tap on the toggle must not copy source code.
+      copyButton.hidden=!label;
+      copyButton.disabled=!get;
       copyButton.title=label||"";
       copyButton.setAttribute("aria-label",label||"复制");
     }
@@ -536,9 +539,19 @@ const filePreview=(()=>{
           rendered=preview;
           view.replaceChildren(next);
           toggle.textContent=preview?"源码":"预览";
-          const article=html?formatted?.shadowRoot.firstElementChild:formatted;
-          if(preview&&(md||html)&&article.innerText.trim())copy("复制正文",()=>article.innerText);
-          else copy("复制原文",()=>text);
+          if(preview&&(md||html)){
+            const article=html?formatted.shadowRoot.firstElementChild:formatted;
+            // innerText on a hidden body can return its entire textContent.
+            const visibleText=()=>article.getClientRects().length?article.innerText:"";
+            if(visibleText().trim())copy("复制正文",visibleText);
+            else{
+              copy("复制正文");
+              if(!article.offsetHeight||!article.childElementCount)formatted.hidden=true;
+              const hint=el("p",html?"没有可预览的静态正文。这里不运行脚本，可点「源码」查看原文。":
+                "没有可复制的正文，可点「源码」查看原文。","previewHint");
+              hint.setAttribute("role","status");view.append(hint);
+            }
+          }else copy("复制原文",()=>text);
           if(positions.has(next))next.scrollTo(positions.get(next));
         }
         switchMode(false);

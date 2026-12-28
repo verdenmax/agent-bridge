@@ -288,14 +288,19 @@ const phoneAccess=(()=>{
     if(inDialog(source))await devices(note);
   }
   function editScope(r){
-    const files=check("fileGrant",r.workspace&&r.files),decide=check("scopeDecide",r.decide);
+    // A change to approvals must not replace a custom location grant with
+    // unrestricted project reads or discard its preview-only flag.
+    const policy=r.files&&r.file_policy;
+    const files=check("fileGrant",r.files),decide=check("scopeDecide",r.decide);
     decide.disabled=!r.write;
     const sandbox=check("scopeSandbox",r.sandbox);
     const save=button("保存权限","primary wide",async()=>{
       if(!r.revision)throw Error("STALE_GRANT");
       files.disabled=decide.disabled=sandbox.disabled=true;
       await change("scope",{peer:r.peer,if_revision:r.revision,workspace:r.workspace,
-        files:files.checked,decide:decide.checked,sandbox:sandbox.checked},save);
+        files:files.checked,decide:decide.checked,sandbox:sandbox.checked,
+        ...(files.checked&&policy?{file_mode:policy.mode,file_roots:policy.roots,
+          hidden_files:policy.hidden,preview_only:policy.preview_only}:{})},save);
     });
     function changed(){
       sandbox.disabled=!decide.checked;
@@ -305,12 +310,12 @@ const phoneAccess=(()=>{
     files.onchange=decide.onchange=sandbox.onchange=changed;
     changed();
     modal("设备权限",el("p","手机 · "+r.peer.slice(0,8)),
-      el("p",r.machine?"整台电脑":r.project||(!r.workspace?"仅此任务":"旧版工作区")),...(r.workspace?[field("允许浏览项目文件",files)]:[]),
+      el("p",r.machine?"整台电脑":r.project||(!r.workspace?"仅此任务":"旧版工作区")),...(r.workspace||r.files?[field(policy&&policy.mode!=="project"?"允许浏览已授权目录":"允许浏览项目文件",files)]:[]),
       el("p","修改项目或任务范围需要重新配对。"),
       field("允许审批和回答问题",decide),el("p",r.write?"仅能处理授权范围内仍在等待的请求。":"只读设备无法审批。重新配对可授予写权限。"),
       ...(r.machine&&r.write?[field("允许切换 Codex 沙箱",sandbox),
         el("p","包括完全访问，允许不经审批联网、读写任意文件。可能影响电脑上的后续轮次。")]:[]),
-      ...(r.workspace||r.write?[save]:[]));
+      ...(r.workspace||r.files||r.write?[save]:[]));
     parentPage(devices);
   }
   async function devices(note=""){

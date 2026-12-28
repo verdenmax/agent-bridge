@@ -2099,8 +2099,15 @@ function loadCatalog(){
   catalogRequest={generation,promise,revision:defaultsRevision};
   return promise;
 }
+// Only custom root lists are opaque. For those grants the revision is the
+// only way to tell that the owner replaced one set of directories with another.
+function fileGrantKey(data){
+  const policy=data.file_policy;
+  return !data.files?"":json([policy?.mode||"project",!!policy?.hidden,!!policy?.preview_only,
+    policy?.mode==="custom"?policy.revision:null]);
+}
 function grantKey(data){
-  return json([!!data.workspace,!!data.machine,data.project,!!data.write,!!data.decide,!!data.files,!!data.sandbox]);
+  return json([!!data.workspace,!!data.machine,data.project,!!data.write,!!data.decide,fileGrantKey(data),data.file_policy?.revision,!!data.sandbox]);
 }
 function applyScope(data,full=false,request=++scopeRead){
   const previous=mobile&&catalog;
@@ -2114,9 +2121,10 @@ function applyScope(data,full=false,request=++scopeRead){
   if(previous&&!!previous.decide!==!!data.decide)++decisionRevision;
   const replaced=previous&&(previous.workspace!==data.workspace||!!previous.machine!==!!data.machine||
     (data.workspace&&previous.project!==data.project));
-  const lostFiles=previous?.files&&!data.files;
+  const lostFiles=previous?.files&&fileGrantKey(previous)!==fileGrantKey(data);
   const lostDecide=mobile&&!data.decide&&(previous?.decide||snapshot?.pending?.length);
-  catalog=full||replaced?data:{...catalog,...data};
+  catalog=full||replaced?data:{...catalog,...data,file_policy:data.file_policy};
+  document.body.classList.toggle("noFileExport",!data.files||!!data.file_policy?.preview_only);
   const lostSandbox=previous?.sandbox&&!data.sandbox;
   const lostWrite=previous?.write&&!data.write;
   if(lostWrite){fileCheck=null;clearPicker();}

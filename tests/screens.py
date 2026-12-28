@@ -3,6 +3,7 @@ import asyncio
 import base64
 import fcntl
 import io
+import zipfile
 import json
 import os
 from pathlib import Path
@@ -1439,11 +1440,19 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await device_ui.offline_switch(store)
         await app.get_by_text("used a",exact=True).wait_for()
         device,=await pc.evaluate("rpc('devices')")
-        async def change_scope(enabled,files=True):
-            await pc.evaluate("grant=>rpc('scope',grant)",dict(peer=device["peer"],workspace=True,files=files,decide=enabled))
+        async def change_scope(enabled,files=True,**options):
+            await pc.evaluate("grant=>rpc('scope',grant)",dict(peer=device["peer"],workspace=True,files=files,decide=enabled,**options))
         assert device["persistent"] and device["expires"] is None
         await app.locator("#switcher").click()
         await app.locator("#disconnect").click()
+        # Local OS settings are independent of the computer's approval grant.
+        await app.get_by_text("系统权限",exact=True).click()
+        await change_scope(False)
+        await app.evaluate("queryScope()")
+        await expect(app.locator(".systemPermissions")).to_be_visible()
+        await change_scope(True)
+        await app.evaluate("queryScope()")
+        await app.locator("#dialogBack").click()
         notices=app.get_by_role("switch",name="后台审批提醒")
         await expect(notices).to_have_attribute("aria-checked","false")
         started,release_notice=store["notice_gate"]=asyncio.Event(),asyncio.Event()
@@ -1542,6 +1551,22 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             return menu.top>=0&&menu.top<=8&&menu.height>=48&&gap>=4&&gap<=12;
         }""")
         (b.project/"plan.md").write_text("概要\nUI preview safe <script>demo</script>")
+        # A member inherits its archive's read policy. Rotating the policy
+        # must close the open member even if files stays enabled.
+        with zipfile.ZipFile(b.project/"预览.zip","w") as archive:
+            archive.writestr("摘要.html","<h1>项目摘要</h1>")
+        await change_scope(True,preview_only=True)
+        await app.evaluate("queryScope()")
+        await app.locator("#attach").click()
+        await app.get_by_text("浏览项目文件",exact=True).click()
+        await app.get_by_text("预览.zip",exact=True).click()
+        viewer=app.locator("#fileViewer")
+        await viewer.get_by_text("摘要.html",exact=True).click()
+        await expect(viewer.locator(".fileHtml h1")).to_have_text("项目摘要")
+        await expect(viewer.get_by_role("button",name="保存到设备")).to_have_count(0)
+        await change_scope(True)
+        await app.evaluate("queryScope()")
+        await expect(viewer).to_be_hidden()
         # Withhold the upload receipt while the project file grant is revoked
         # and restored. Never send a file that has left the draft.
         before_upload=len(phone_sends)

@@ -50,12 +50,30 @@ const htmlPreview=(()=>{
     root.adoptedStyleSheets=[output];
   }
   function render(text){
-    const template=document.createElement("template");
-    template.innerHTML=text;
+    // A template fragment discards the opening body tag. Parse in an HTML
+    // context in the template's inert owner document to retain its attributes.
+    const inert=document.createElement("template").content.ownerDocument;
+    if(inert.defaultView)throw Error("UNAVAILABLE");
+    const source=inert.createElement("html");
+    source.innerHTML=text;
+    const original=source.querySelector(":scope > body");
+    if(!original)throw Error("EMPTY");
     const reader=el("section",null,"fileHtml"),root=reader.attachShadow({mode:"open"});
     const body=document.createElement("body"),styles=[];
     let nodes=0,styleSize=0;
     const scratch=document.createElement("div").style;
+    function attributes(node,clean){
+      for(const key of ["class","id","dir","lang"]){
+        const value=node.getAttribute(key);
+        if(value&&value.length<=256)clean.setAttribute(key,value);
+      }
+      if(node.hasAttribute("style")){
+        // A strict host policy can leave a parsed style attribute empty.
+        // Parse on an unattached declaration, then copy only allowed values.
+        scratch.cssText=node.getAttribute("style");
+        declarations(scratch,clean.style);
+      }
+    }
     function append(parent,children,depth){
       if(depth>64)throw Error("LIMIT");
       for(const node of children){
@@ -63,7 +81,7 @@ const htmlPreview=(()=>{
         if(node.nodeType===Node.TEXT_NODE){parent.append(node.data);continue;}
         if(node.nodeType!==Node.ELEMENT_NODE||node.namespaceURI!=="http://www.w3.org/1999/xhtml")continue;
         const tag=node.localName;
-        if(skip.has(tag))continue;
+        if(skip.has(tag)||node.hasAttribute("hidden"))continue;
         if(tag==="style"){
           if((styleSize+=node.textContent.length)<=65536)styles.push(node.textContent);
           continue;
@@ -73,27 +91,25 @@ const htmlPreview=(()=>{
           continue;
         }
         const clean=document.createElement(tags.has(tag)?tag:"span");
-        for(const key of ["class","id","dir","lang"]){
-          const value=node.getAttribute(key);
-          if(value&&value.length<=256)clean.setAttribute(key,value);
-        }
         if(tag==="td"||tag==="th")for(const key of ["colspan","rowspan"]){
           const count=Number(node.getAttribute(key));
           if(Number.isInteger(count)&&count>1&&count<=32)clean.setAttribute(key,String(count));
         }
+        if(tag==="ol"){
+          if(node.hasAttribute("start"))clean.start=node.start;
+          clean.reversed=node.reversed;
+        }
+        if(tag==="li"&&node.hasAttribute("value"))clean.value=node.value;
         if(tag==="details"&&node.hasAttribute("open"))clean.open=true;
         if(tag==="a")clean.style.textDecoration="underline";
-        if(node.hasAttribute("style")){
-          // A strict host policy can leave a parsed style attribute empty.
-          // Parse on an unattached declaration, then copy only allowed values.
-          scratch.cssText=node.getAttribute("style");
-          declarations(scratch,clean.style);
-        }
+        attributes(node,clean);
         append(clean,node.childNodes,depth+1);parent.append(clean);
       }
     }
-    append(body,template.content.childNodes,0);
-    if(nodes===0)throw Error("EMPTY");
+    const head=source.querySelector(":scope > head");
+    if(head)append(body,head.childNodes,0);
+    attributes(original,body);
+    if(!original.hasAttribute("hidden"))append(body,original.childNodes,0);
     root.append(body);
     stylesheet(root,styles);
     reader.setAttribute("role","region");
