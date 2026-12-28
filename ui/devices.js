@@ -339,12 +339,6 @@ const phoneAccess=(()=>{
   function check(id, enabled=false){
     const node=el("input");node.type="checkbox";node.id=id;node.checked=enabled;return node;
   }
-  function fileGrant(space,enabled=false){
-    const files=check("fileGrant",space.checked&&enabled);
-    files.disabled=!space.checked;
-    space.onchange=()=>{files.disabled=!space.checked;if(!space.checked)files.checked=false;};
-    return files;
-  }
   // Leaving a confirmation does not cancel a write. Any reopened device list
   // must wait for that write before it can offer another permission edit.
   let changing;
@@ -520,7 +514,9 @@ const phoneAccess=(()=>{
     modal("配对手机",el("p",failure(error),"problem"),button("重新生成","border wide",()=>start(machine)));
   }
   function confirmDevice(q,peer,code){
-    const workspace=check("workspace",q.machine),files=fileGrant(workspace);
+    const workspace=check("workspace",q.machine),files=check("fileGrant");
+    const fileChoice=field("允许浏览授权项目文件",files);
+    const fileHint=el("p","配对后点「查看设备」→「权限」开放任务文件。","row");
     const write=check("write"),interrupt=check("canInterrupt"),decide=check("decide");
     decide.disabled=interrupt.disabled=true;
     write.onchange=()=>{decide.disabled=interrupt.disabled=!write.checked;if(!write.checked)decide.checked=interrupt.checked=false;};
@@ -535,6 +531,10 @@ const phoneAccess=(()=>{
     const missingRange=()=>workspace.checked?!scope.value:workspaceOnly;
     function showScope(){
       choose.hidden=!workspace.checked;
+      files.disabled=!workspace.checked;
+      if(files.disabled)files.checked=false;
+      fileChoice.hidden=!workspaceOnly&&!workspace.checked;
+      fileHint.hidden=!fileChoice.hidden;
       confirm.disabled=missingRange();
       const range=scope.value&&scope.value!=="*"?"项目 · "+scope.value:scope.selectedOptions[0]?.textContent;
       const initial=workspaceOnly?"请选择项目或整台电脑。":q.label;
@@ -582,14 +582,16 @@ const phoneAccess=(()=>{
     // A fast scan can beat engine discovery. Never default a normal pairing
     // to the whole computer just because its project list is still pending.
     const pending=!catalog&&catalogRequest?.promise;
-    workspace.addEventListener("change",showScope);scope.onchange=showScope;
+    workspace.onchange=scope.onchange=showScope;
     projects(catalog,!!pending);
     if(pending)pending.catch(()=>null).then(data=>{
       if(ticket===q&&!q.confirming&&inDialog(form))projects(data);
     });
     form.append(el("p","核对手机上的六位数字。仅当两端一致时确认。"),
       el("div",code,"digits"),targetLabel,
-      field("允许发送消息",write),field("允许停止或改方向",interrupt),...(q.machine?[]:[field(workspaceOnly?"授权项目或整台电脑（必选）":"扩大到项目或整台电脑",workspace)]),choose,field("允许浏览授权项目文件",files),field("允许审批和回答问题",decide),field("授权时长",ttl),warning,
+      field("允许发送消息",write),field("允许停止或改方向",interrupt),
+      ...(q.machine?[]:[field(workspaceOnly?"授权项目或整台电脑（必选）":"扩大到项目或整台电脑",workspace)]),
+      choose,fileChoice,fileHint,field("允许审批和回答问题",decide),field("授权时长",ttl),warning,
       el("p","默认只读。项目及整机授权包含范围内的历史与原始工具记录。允许发送后可调用电脑工具，工具可访问范围取决于引擎沙箱。"),
       confirm);
     q.connection=el("p");

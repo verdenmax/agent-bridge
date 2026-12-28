@@ -1685,7 +1685,9 @@ document.onkeydown=e=>{
 };
 // Drafts keep local File handles only while this session is selected. Upload on send.
 let selected=[],fileCheck;
-const fromProject=new WeakSet();
+// Membership marks a restricted copy even for files at the root. The relative
+// folder is only a draft label, never part of the File name or upload.
+const fromProject=new WeakMap();
 function resetFiles(){
   selected=[];fileCheck=null;clearPicker();$("attachments").replaceChildren();$("attachments").hidden=true;
 }
@@ -1707,7 +1709,7 @@ function renderFiles(){
         (neighbor?.querySelector(".fileOpen")||$("text")).focus();
       }
     };
-    remove.setAttribute("aria-label","移除 "+file.name);remove.append(icon("x"));
+    remove.setAttribute("aria-label","移除 "+(fromProject.get(file)||"")+file.name);remove.append(icon("x"));
     chip.append(remove);tray.append(chip);
   }
   controls();
@@ -2094,7 +2096,7 @@ async function submit(op,reply){
       for(const file of files){
         const copy=await messageFiles.prepareUpload(file);
         checkDraft();
-        if(fromProject.has(file))fromProject.add(copy);
+        if(fromProject.has(file))fromProject.set(copy,fromProject.get(file));
         uploads.push(copy);
       }
       r.outgoing.local=uploads;

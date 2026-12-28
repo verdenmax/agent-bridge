@@ -2146,11 +2146,21 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await capture(pc,"desktop-confirm")
         await pc.locator("#write").check()
         await pc.locator("#canInterrupt").check()
-        await expect(pc.locator("#fileGrant")).to_be_disabled()
+        file_hint=pc.get_by_text("「查看设备」→「权限」")
+        file_grant=pc.locator("#fileGrant")
+        await expect(file_hint).to_be_visible()
+        await expect(file_grant).to_be_hidden()
+        await expect(file_grant).to_be_disabled()
+        await pc.locator("#workspace").check()
+        await expect(file_hint).to_be_hidden()
+        await file_grant.check()
+        await pc.locator("#workspace").uncheck()
+        await expect(file_hint).to_be_visible()
+        await expect(file_grant).not_to_be_checked()
         await pc.locator("#workspace").check()
         await pc.locator("#pairScope").select_option("*")
         await expect(pc.locator(".digits + p")).to_contain_text("整台电脑")
-        await pc.locator("#fileGrant").check()
+        await file_grant.check()
         await pc.locator("#decide").check()
         await expect(pc.locator("#duration")).to_have_value("3600")
         await pc.locator("#duration").select_option("persistent")
@@ -2514,10 +2524,21 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator(".fileStatus")).to_have_text("没有可进入的子文件夹")
         await expect(pc.locator(".fileTrail [aria-current]")).to_be_in_viewport()
         await expect(pc.get_by_label("文件排序").locator("option")).to_have_text(["名称","最近修改"])
-        await pc.get_by_label("文件排序").select_option("modified")
+        pick_folder=pc.get_by_text("选择此文件夹",exact=True)
+        await expect(pick_folder).to_be_enabled()
+        moved_pages=pages.with_name("暂移分页目录")
+        pages.rename(moved_pages)
+        try:
+            await pc.get_by_label("文件排序").select_option("modified")
+            await expect(pc.locator(".fileStatus")).to_contain_text("已移动")
+            await expect(pick_folder).to_be_disabled()
+        finally:
+            moved_pages.rename(pages)
+        await pc.get_by_label("文件排序").select_option("name")
+        await expect(pick_folder).to_be_enabled()
         await pc.locator("#dialogBack").click()
         await pc.set_viewport_size(size)
-        await pc.get_by_text("选择此文件夹",exact=True).click()
+        await pick_folder.click()
         await pc.locator("#fileExport").uncheck()
         manual=pc.get_by_label("授权目录路径")
         await manual.fill(str(b.project/"bin"))
@@ -2709,12 +2730,25 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.evaluate("()=>{$('dialogBack').click();document.querySelector('.fileSearch input').focus()}")
         await expect(rows.filter(has_text="分页")).to_be_visible()
         await expect(app.get_by_label("搜索当前目录")).to_be_focused()
+        # Keep the source directory in the draft only, even for two identical basenames.
+        for twin in twins:
+            await app.locator(f'.fileEntry[title="{twin.parent.name}"]').press("Enter")
+            await app.locator('.fileEntry[title="报表"]').press("Enter")
+            await app.locator('.fileEntry[title="明细.txt"]').press("Enter")
+            await app.get_by_text("作为附件添加",exact=True).press("Enter")
+            if twin!=twins[-1]:await app.locator("#taskFolder").press("Enter")
+        drafts=app.locator("#attachments")
+        await expect(drafts.locator(".fileFolder")).to_have_text(["东  区/报表/","西区/报表/"])
+        assert await drafts.locator(".fileFolder").evaluate_all("labels=>labels.every(e=>e.clientWidth>0&&e.scrollWidth<=e.clientWidth)")
+        await drafts.get_by_label("移除 东  区/报表/明细.txt").press("Enter")
+        await expect(drafts.get_by_label("预览 西区/报表/明细.txt")).to_be_focused()
+        await app.locator("#taskFolder").press("Enter")
         await app.get_by_text("plan.md",exact=True).click()
         await app.get_by_text("作为附件添加",exact=True).click()
         # Changing decision authority alone leaves a valid project draft intact.
         for enabled in (False,True):
             await custom_grant(enabled)
-            await expect(app.locator("#attachments .chip b")).to_have_text(["plan.md"])
+            await expect(app.locator("#attachments .chip b")).to_have_text(["明细.txt","plan.md"])
         local_note=b.project/"本机.txt"
         local_note.write_text("原始内容")
         await app.locator("#attach").click()
@@ -2725,7 +2759,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#send").click()
         try:
             await asyncio.wait_for(held_upload.wait(),8)
-            await expect(app.locator("#outgoing .fileCard")).to_have_count(2)
+            assert phone_uploads[-2:]==["明细.txt","plan.md"]
+            await expect(app.locator("#outgoing .fileCard")).to_have_count(3)
             # An editor can replace a later input while an earlier file uploads.
             local_note.write_text("本机已更新")
             await app.locator("#outgoing").get_by_label("预览 本机.txt").click()
@@ -2970,6 +3005,21 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             !messageFiles.tool({...event,cwd:{}},thread);
         }""")
         for page in (pc,app):
+            # Adjacent project cards may save different files with the same basename.
+            assert await page.evaluate("""()=>{
+              const thread={engine:"codex",project:"/work"},paths=["初稿  A/说明.txt","终稿 B/说明.txt"];
+              const tool=messageFiles.tool({name:"fileChange",input:JSON.stringify({changes:paths.map(path=>({path}))})},thread);
+              const reply=messageRow({role:"assistant",text:paths.map(path=>"![](<"+path+">)").join(" ")},thread);
+              return [tool,reply].every(row=>{
+                const cards=row.querySelectorAll(".fileCard");
+                return cards.length===2&&paths.every((path,i)=>{
+                  const card=cards[i],save=card.querySelector(".fileSave");
+                  return card.querySelector(".fileLabel").textContent.includes(path.split("/")[0])&&
+                    card.querySelector(".fileOpen").getAttribute("aria-label")==="预览 "+path&&
+                    save.title===(mobile?"保存到设备 ":"下载 ")+path&&save.getAttribute("aria-label")===save.title;
+                });
+              });
+            }""")
             assert await page.evaluate("""()=>{
               const row=messageRow({role:"assistant",cwd:"C:/WORK",text:
                 "[`main.rs`](src/main.rs:9:4) [`web.rs`](https://example.com/file) ![](img/p.png) `src/util.rs:3:1` `报告.markdown` `数据.tsv` `图.webp`"},
@@ -3621,6 +3671,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(app.locator(".liveTasks .entry")).to_have_count(0)
             await app.locator("#drawerFiles").click()
             await expect(app.locator(".fileTrail [aria-current]")).to_have_attribute("title",other_project)
+            assert await app.locator(".fileTrail [aria-current]").inner_text()==other_label
             await app.locator("#dialogBack").click()
             await expect(app.locator("#projectFilter")).to_have_value(other_project)
         finally:

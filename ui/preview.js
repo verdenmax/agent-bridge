@@ -389,19 +389,23 @@ const filePreview=(()=>{
     const controller=new AbortController(),signal=controller.signal;
     const tools=$("previewTools"),viewer=$("fileViewer");
     const openHint=canExport?"点「"+saveLabel()+"」后用系统应用打开"+(archive?"压缩包":"原件")+"。":"请在电脑上查看原件。";
-    let read,isImage,attempt,toast,timer,clearError;
+    let read,isImage,attempt,timer,clearError;
     // Native image decoding can still be in flight after the last part.
     const cancel=()=>attempt?.abort();
     document.addEventListener("visibilitychange",()=>{if(document.hidden)cancel();},{signal});
     window.addEventListener("pagehide",cancel,{signal});
-    function reset(){
-      cancel();attempt=null;clearTimeout(timer);toast?.remove();clearError?.();clearError=null;
+    function clearCopy(){
+      cancel();attempt=null;clearTimeout(timer);
+      viewer.querySelector(".toast")?.remove();
       copyButton.removeAttribute("aria-busy");
       copyButton.replaceChildren(icon("copy"));
     }
+    function reset(){clearCopy();clearError?.();clearError=null;}
     const copyButton=button("","quiet",async()=>{
       if(!read||!live()||document.hidden)return;
       reset();
+      // Images bypass copyText. Retire a pending path fallback before conversion.
+      if(isImage)beginCopy();
       attempt=new AbortController();
       const original=read,attemptSignal=attempt.signal;
       const active=()=>live()&&attempt?.signal===attemptSignal;
@@ -442,7 +446,7 @@ const filePreview=(()=>{
         }
         if(!valid())throw Error("CANCELLED");
         copyButton.replaceChildren(icon("check"));
-        toast=flash("已复制",viewer);
+        flash("已复制",viewer);
         timer=setTimeout(()=>copyButton.replaceChildren(icon("copy")),1400);
       }catch(e){
         if(active()){
@@ -509,7 +513,7 @@ const filePreview=(()=>{
       observer.observe(reader);
       signal.addEventListener("abort",()=>observer.disconnect(),{once:true});
     }
-    const preview={dispose(){controller.abort();reset();tools.replaceChildren();}};
+    const preview={clearCopy,dispose(){controller.abort();reset();tools.replaceChildren();}};
     if(archive){
       archivePreview.mount({view,signal,copy,report,archive,openHint});
     }else if(mime==="application/pdf"){

@@ -317,14 +317,26 @@ const messageFiles=(()=>{
     const box=el("span",null,draft?"fileCard chip":"fileCard"),mark=el("span",null,"fileMark");
     mark.append(icon("document"));thumbnail(mark,f);
     const b=button("","fileOpen",()=>{if(!$("choicePanel").open)open(f);}),label=el("span",null,"fileLabel");
-    const detail=el("small");
-    info(f).forEach((part,i,all)=>detail.append(el("span",part+(i+1<all.length?" · ":""))));
-    label.append(el("b",f.name),detail);
-    b.title=f.path||f.name;b.setAttribute("aria-label","预览 "+f.name);b.append(mark,label);box.append(b);
+    // The adjacent save button can bypass preview. Identify its source on touch screens too.
+    const folder=draft?fromProject.get(f.local):f.path?.slice(0,-f.name.length);
+    const target=(folder||"")+f.name;
+    const metadata=info(f);
+    label.append(el("b",f.name));
+    if(folder){
+      const origin=el("small",null,"fileFolder"),path=el("bdi",folder);
+      path.dir="ltr";origin.append(path);label.append(origin);
+      metadata.shift(); // Use the type's space for the folder. Keep sizes and line numbers.
+    }
+    if(metadata.length){
+      const detail=el("small");
+      metadata.forEach((part,i,all)=>detail.append(el("span",part+(i+1<all.length?" · ":""))));
+      label.append(detail);
+    }
+    b.title=target;b.setAttribute("aria-label","预览 "+target);b.append(mark,label);box.append(b);
     if(f.path)syncReference(b,f);
     if(!draft){
       const save=button("","fileSave",()=>open(f,"save"));
-      save.title=filePreview.saveLabel()+" "+f.name;save.setAttribute("aria-label",save.title);
+      save.title=filePreview.saveLabel()+" "+target;save.setAttribute("aria-label",save.title);
       if(f.path)save.classList.add("projectSave");
       save.append(icon("download"));box.append(save);
     }
@@ -699,7 +711,7 @@ const messageFiles=(()=>{
         add=button("作为附件添加","border",()=>{
           if(!canAdd())return report("当前无法添加附件。");
           const file=memoryFile(blob,boundedName(f.name),mime);
-          fromProject.add(file);
+          fromProject.set(file,f.path.slice(0,-f.name.length));
           try{addFiles([file]);returnToChat();}catch(e){report(failure(e));}
         });
         actions.append(add);
@@ -713,6 +725,9 @@ const messageFiles=(()=>{
       syncActions();
       let clearPathError;
       actions.append(button("复制路径","border",async()=>{
+        if(!live()||document.hidden)return;
+        // A new path copy supersedes even the last PNG part still being decoded.
+        preview?.clearCopy();
         clearPathError?.();
         try{await copyText(f.path,actions);if(live())flash("已复制相对路径",viewer);}
         catch(e){if(live()&&e!==staleCopy)clearPathError=report(e.message);}
@@ -805,6 +820,16 @@ const messageFiles=(()=>{
       }
       const downloadButton=exportButton("save",filePreview.saveLabel(),async progress=>
         save(await original(progress),f.name,live,progress));
+      if(!mobile){
+        // Browser downloads return before the second click of a double click.
+        // Keep this guard local to the file and leave keyboard activation alone.
+        let last;
+        downloadButton.addEventListener("click",event=>{
+          if(!event.detail){last=null;return;}
+          if(repeatTap(last,event)){event.stopImmediatePropagation();return;}
+          last={x:event.clientX,y:event.clientY,time:event.timeStamp};
+        },true);
+      }
       let share;
       if(f.path){
         const image=view.querySelector(".fileCanvas img");
@@ -839,6 +864,11 @@ const messageFiles=(()=>{
 function fileBrowser({session,project,back,choose}={}){
   const scope=catalog?.file_policy?.revision,owner=cycle,task=version;
   const global=!session&&!project;
+  function distinctLabel(path,paths){
+    const leaf=folderName(path),peers=paths.filter(p=>folderName(p)===leaf);
+    if(peers.length>1)return projectLabels(peers).get(path);
+  }
+  const taskLabel=project&&catalog.machine&&distinctLabel(project,knownProjects(catalog,project));
   const pane=el("div",null,"filePane");
   if(global)pane.dataset.locations="";
   const valid=()=>owner===cycle&&inDialog(pane)&&(global?scope===catalog?.file_policy?.revision:task===version);
@@ -896,8 +926,7 @@ function fileBrowser({session,project,back,choose}={}){
         last=section;
         const entry=row(location.name,location.path===location.name?"":location.path,true,()=>{
           locationVisit={id:location.id,top:box.scrollTop};
-          const peers=roots.filter(r=>r.name===location.name);
-          const label=catalog.file_policy.mode==="custom"&&peers.length>1&&projectLabels(peers.map(r=>r.path)).get(location.path);
+          const label=catalog.file_policy.mode==="custom"&&distinctLabel(location.path,roots.map(r=>r.path));
           directory({location:label?{...location,label}:location});
         });
         if(location.id===locationVisit?.id)focus=entry;
@@ -911,6 +940,7 @@ function fileBrowser({session,project,back,choose}={}){
     if(!valid())return;
     start();
     const {location,folder="",parent}=state;
+    const rootLabel=location?.label||taskLabel;
     const selector=location?{root:location.id}:session&&catalog.file_policy?{session}:{project};
     const top=el("div",null,"fileToolbar"),trail=el("nav",null,"fileTrail"),tools=el("div",null,"fileSearch");
     const list=el("div",null,"results"),foot=el("div",null,"fileStatus");
@@ -922,10 +952,10 @@ function fileBrowser({session,project,back,choose}={}){
     for(let p=state;p;p=p.parent)lineage.unshift(p);
     for(const p of lineage){
       if(trail.childNodes.length)trail.append(icon("chevron"));
-      const name=p.folder?p.folder.split("/").at(-1):location?.label||location?.name||folderName(project)||"当前任务";
+      const name=p.folder?p.folder.split("/").at(-1):rootLabel||location?.name||folderName(project)||"当前任务";
       const crumb=button(name,"quiet",()=>directory(p));
       // Allow a swipe to reveal the distinguishing part of a long root label.
-      if(!p.folder&&location?.label)crumb.style.maxWidth="none";
+      if(!p.folder&&rootLabel)crumb.style.maxWidth="none";
       if(p===state)crumb.setAttribute("aria-current","page");
       crumb.title=p.folder||location?.path||project||name;
       trail.append(crumb);
@@ -939,11 +969,12 @@ function fileBrowser({session,project,back,choose}={}){
     sort.value=state.sort||"name";
     if(!catalog.file_policy){search.hidden=sort.hidden=true;}
     tools.append(search,sort);top.append(trail,tools);scroll.append(list,foot);pane.append(top,scroll);
+    let pick;
     if(choose){
       const sep=location.path.includes("\\")?"\\":"/";
       const absolute=folder?location.path.replace(/[\\/]+$/,"")+sep+folder.split("/").join(sep):location.path;
-      const pick=button("选择此文件夹","primary wide",()=>choose(absolute));
-      pick.disabled=!folder&&location.volume;pick.title=absolute;
+      pick=button("选择此文件夹","primary wide",()=>choose(absolute));
+      pick.disabled=true;pick.title=absolute;
       top.append(pick);
     }
     function revealCrumb(anchor){
@@ -979,7 +1010,7 @@ function fileBrowser({session,project,back,choose}={}){
         else if(detail)prior.querySelector("div").append(el("small",detail));
         return prior;
       }
-      const file={path,project,fileSession:session,root:location?.id,rootLabel:location?.label,
+      const file={path,project,fileSession:session,root:location?.id,rootLabel,
         name:entry.name,size:entry.size,directory:entry.directory};
       const open=row(entry.name,detail,entry.directory,()=>{
         if(!live()||$("choicePanel").open)return;
@@ -1007,6 +1038,8 @@ function fileBrowser({session,project,back,choose}={}){
         const page=await rpc("files",{...selector,folder,after,...filters});
         if(!live()||request!==seq)return;
         if(page.next&&page.next===after)throw Error("BAD_CURSOR");
+        // A parent listing can be stale. Only a successful read confirms this folder.
+        if(pick)pick.disabled=!folder&&location.volume;
         // Directories always sort first. Once we see a file the folder picker is done.
         const entries=choose?page.items.filter(entry=>entry.directory):page.items;
         // A retry may have scrolled past earlier pages. Resume the saved
@@ -1046,6 +1079,7 @@ function fileBrowser({session,project,back,choose}={}){
         visit=null;
       }catch(e){
         if(!live()||request!==seq)return;
+        if(pick&&["DENIED","PROJECT_UNAVAILABLE"].includes(e.message))pick.disabled=true;
         const retry=atTrigger()||(visit&&document.activeElement===$("dialogTitle")&&!scroll.scrollTop);
         error(foot,e,()=>load(after));
         if(retry)foot.querySelector("button")?.focus();
