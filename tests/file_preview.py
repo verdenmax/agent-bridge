@@ -1,6 +1,8 @@
 """UI26: the same snapshot and toolbar on desktop and the paired WebView."""
 import asyncio
 import base64
+import io
+import zipfile
 from playwright.async_api import expect
 
 
@@ -17,6 +19,19 @@ async def preview_contract(pc,app,device,capture):
         pdf=await printer.pdf(prefer_css_page_size=True,print_background=True)
     finally:
         await printer.close()
+    html="""<!doctype html><html><head><title>Title</title>
+<style>body{color:#247152}.banner{font-size:22px}#fileViewer{display:none}</style></head>
+<body><h1 class="banner">项目摘要</h1><p style="font-weight:bold">数据已更新</p>
+<a href="https://invalid.example/link">详情</a><img src="https://invalid.example/image" alt="截图">
+<iframe src="https://invalid.example/frame"></iframe><script>window.badPreview=true</script>
+<form><input autofocus><button>提交</button></form></body></html>"""
+    archive=io.BytesIO()
+    with zipfile.ZipFile(archive,"w") as out:
+        out.writestr("文档/摘要.html",html,zipfile.ZIP_DEFLATED)
+        out.writestr("文档/说明.md","# 本地说明")
+        out.writestr("../skip.txt","outside")
+        out.writestr("corrupt.txt","BAD-CHECKSUM")
+    packed=archive.getvalue().replace(b"BAD-CHECKSUM",b"BAD-CHECKSU!")
     for page,kind in [(pc,"desktop"),(app,"phone")]:
         await page.bring_to_front()
         popup=page.locator("#fileViewer")
@@ -44,6 +59,80 @@ async def preview_contract(pc,app,device,capture):
                   return item.types.includes("image/png")&&(await item.getType("image/png")).size>0;
                 }""")
         await page.context.grant_permissions(["clipboard-write","clipboard-read"])
+        requested=[]
+        def observe(request):
+            if "invalid.example" in request.url:requested.append(request.url)
+        page.on("request",observe)
+        await page.evaluate("""data=>{
+          const local=new File([Uint8Array.from(atob(data),c=>c.charCodeAt(0))],"说明.zip",{type:"application/zip"});
+          return addLocalFiles([local]);
+        }""",base64.b64encode(packed).decode())
+        await expect(popup).to_contain_text("未添加到消息")
+        await expect(popup.locator(".archiveRow")).to_have_count(2)
+        await expect(popup).to_contain_text("已略过 1")
+        await copy("复制目录")
+        assert "文档/" in await copied() and "skip.txt" not in await copied()
+        await popup.get_by_text("corrupt.txt",exact=True).click()
+        await expect(popup.locator(".problem")).to_contain_text("损坏")
+        await popup.get_by_text("文档",exact=True).click()
+        await capture(page,kind+"-archive")
+        await popup.get_by_text("说明.md",exact=True).click()
+        await expect(popup.locator("article h1")).to_have_text("本地说明")
+        await popup.get_by_label("返回压缩包").click()
+        await popup.get_by_text("摘要.html",exact=True).click()
+        await expect(popup.locator(".fileHtml h1")).to_have_text("项目摘要")
+        await expect(popup.locator(".fileHtml h1")).to_have_css("color","rgb(36, 113, 82)")
+        await expect(popup.locator(".fileHtml h1")).to_have_css("font-size","22px")
+        await expect(popup.locator(".fileHtml p")).to_have_css("font-weight","700")
+        assert not await popup.locator(".fileHtml :is(script,iframe,img,a,input,button,form)").count()
+        await capture(page,kind+"-html")
+        await copy("复制正文")
+        assert "项目摘要" in await copied() and "badPreview" not in await copied()
+        await popup.get_by_text("源码",exact=True).click()
+        await copy("复制原文")
+        assert await copied()==html
+        await popup.get_by_text("预览",exact=True).click()
+        if page is app:
+            await popup.get_by_role("button",name="保存到设备",exact=True).click()
+            await expect(popup.get_by_role("button",name="保存到设备",exact=True)).to_be_enabled()
+            assert device.exports.pop("摘要.html")==html.encode()
+        else:
+            async with page.expect_download() as pending:
+                await popup.get_by_role("button",name="下载",exact=True).click()
+            download=await pending.value
+            assert download.suggested_filename=="摘要.html" and (await download.path()).read_bytes()==html.encode()
+        await page.evaluate("bridgeBack()")
+        await popup.get_by_label("上一级目录").click()
+        await expect(popup.locator(".archiveRow")).to_have_count(2)
+        assert not requested and not await page.evaluate("!!window.badPreview")
+        page.remove_listener("request",observe)
+        await close.click()
+        await page.evaluate("""data=>{
+          const local=new File([Uint8Array.from(atob(data),c=>c.charCodeAt(0))],"project.zip");
+          fromProject.add(local);
+          messageFiles.open({name:local.name,local});
+        }""",base64.b64encode(packed).decode())
+        await popup.get_by_text("文档",exact=True).click()
+        await popup.get_by_text("说明.md",exact=True).click()
+        await expect(popup.locator("article h1")).to_have_text("本地说明")
+        await page.evaluate("messageFiles.closeProject()")
+        await expect(popup).to_be_hidden()
+        # Refuse unsupported and oversized members before allocating their output.
+        start=packed.index(b"PK\x01\x02")
+        for offset,value,reason in [(8,b"\x01","加密"),(24,(32*1024*1024+1).to_bytes(4,"little"),"32 MiB")]:
+            changed=bytearray(packed)
+            changed[start+offset:start+offset+len(value)]=value
+            await show("limited.zip",changed)
+            await popup.get_by_text("文档",exact=True).click()
+            await popup.get_by_text("摘要.html",exact=True).click()
+            await expect(popup.locator(".problem")).to_contain_text(reason)
+            await close.click()
+        await show("bad.zip",b"PK\x03\x04invalid")
+        await expect(popup.locator(".archiveHint")).to_contain_text("损坏")
+        await close.click()
+        await show("report.htm",html.encode())
+        await expect(popup.locator(".fileHtml h1")).to_have_text("项目摘要")
+        await close.click()
         await show("demo.py","print('原样复制')".encode())
         await copy("复制全文")
         assert await copied()=="print('原样复制')"

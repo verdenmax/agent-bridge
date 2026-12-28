@@ -310,9 +310,10 @@ function dismiss(){
   }
 }
 $("fileClose").onclick=messageFiles.close;
-$("fileViewer").oncancel=e=>{e.preventDefault();messageFiles.close();};
+$("fileParent").onclick=messageFiles.back;
+$("fileViewer").oncancel=e=>{e.preventDefault();messageFiles.back();};
 window.bridgeBack=()=>{
-  if($("fileViewer").open){messageFiles.close();return true;}
+  if($("fileViewer").open){messageFiles.back();return true;}
   if($("choicePanel").open){pickers.cancel();return true;}
   if($("modal").open){back();return true;}
   if($("agentDialog").open){closeChild();return true;}
@@ -1253,12 +1254,13 @@ async function addLocalFiles(files){
     if($("modal").open||$("fileViewer").open)banner(reason);
     else sessionModal("无法添加附件",el("p",reason));
   }
-  // The picker and paste expose the same File objects. A local PDF must
-  // never join the upload queue, including while other files are being checked.
-  const pdf=batch.find(f=>/\.pdf$/i.test(f.name)||f.type==="application/pdf");
-  if(pdf){
-    if(batch.length>1)return report(Error("PDF 仅支持预览，请单独选择。此次未添加任何附件。"));
-    messageFiles.open({name:pdf.name,local:pdf,size:pdf.size,previewOnly:true});
+  // Preview-only documents must never silently enter a message or split a batch.
+  const documentFile=batch.find(f=>/\.(pdf|zip)$/i.test(f.name)||/^application\/(pdf|zip|x-zip-compressed)$/.test(f.type)||
+    /\.html?$/i.test(f.name)&&f.size>256*1024);
+  if(documentFile){
+    const kind=/\.pdf$/i.test(documentFile.name)||documentFile.type==="application/pdf"?"PDF":"此文件";
+    if(batch.length>1)return report(Error(kind+" 仅支持预览，请单独选择。此次未添加任何附件。"));
+    messageFiles.open({name:documentFile.name,local:documentFile,size:documentFile.size,previewOnly:true});
     return;
   }
   // Consecutive pastes share the same four-file budget and retain their order.
@@ -1319,7 +1321,7 @@ function attachmentOptions(canUpload){
   if(canUpload)items.push(button("添加图片或文件","border wide",()=>{
     if(id!==version||!has("upload"))throw Error("STALE_BINDING");
     dismiss();chooseFiles(id);
-  }),el("p","支持常用图片和 UTF-8 文本。单个文本不超过 256 KiB，最多 4 个附件，共 8 MiB。发送后内容会交给当前模型。单选 PDF 可在本机预览，不会添加到消息。"));
+  }),el("p","支持常用图片和 UTF-8 文本。单个文本不超过 256 KiB，最多 4 个附件，共 8 MiB。发送后内容会交给当前模型。单选 PDF 或 ZIP 可在本机预览，不会添加到消息。"));
   if(projectFiles())items.push(button("浏览项目文件","border wide",()=>browse({},id)));
   if(canUpload)composerModal("添加到对话",...items);
   else sessionModal("查看文件",...items);
