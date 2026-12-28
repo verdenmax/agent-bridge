@@ -343,7 +343,7 @@ const phone=(()=>{
     const parts=[],blocks=[],box=body?.querySelector(".callBox")||el("div",null,"callBox");
     const files=messageFiles.tool(e,thread);
     if(files)parts.push(files);
-    const child=childLink(e,thread,body);
+    const child=childLink(e,thread,body,source);
     if(child)parts.push(child);
     if(view.queries?.length){
       for(const q of view.queries){

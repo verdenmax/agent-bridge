@@ -38,6 +38,35 @@ async def check_surface(page, selector, *, dark=False):
     }""",dark), (selector,dark)
 
 
+async def check_spawn_return(page):
+    # The parent completes while the child owns focus. Back must still reveal
+    # the original tool even though its group has just been folded.
+    mobile=await page.evaluate("""()=>{
+      const sample={kind:"tool",name:"spawn_agent",status:"done",id:"spawn",agent_ref:"unknown"};
+      const unknown=mobile?childLink(sample,current):toolCard(sample,true).querySelector("[data-agent-ref]");
+      if(!unknown.hidden)throw Error("unrelated child linked");
+      sample.agent_ref=childPage.items[0].thread_ref;
+      window.sampleSteps=[sample,{kind:"tool",name:"read",id:"next",status:"running"}];
+      draw({events:sampleSteps,active_turn:"turn"});
+      return mobile;
+    }""")
+    source=page.locator("#messages .activity" if mobile else "#messages .record>summary").first
+    await source.press("Enter")
+    link=page.locator("#dialogBody [data-agent-ref]" if mobile else "#messages [data-agent-ref]")
+    await link.press("Enter")
+    await expect(page.locator("#agentDialog")).to_contain_text("Verified by worker")
+    await page.evaluate("""()=>{
+      sampleSteps[0].output="worker";sampleSteps[1].status="done";
+      draw({events:[...sampleSteps,{role:"assistant",text:"Done"}]});
+      delete window.sampleSteps;
+    }""")
+    if mobile:assert await page.evaluate("bridgeBack()")
+    else:await page.locator("#agentClose").click()
+    await expect(source if mobile else link).to_be_focused()
+    await expect(source if mobile else link).to_be_in_viewport(ratio=1)
+    await page.evaluate("draw(snapshot)")
+
+
 def history_line(index):
     # Some rows must rewrap when the reader narrows.
     suffix=" 重新排版后仍能找到上一段文字。" * 8 if index<160 and index%4==1 else ""
@@ -747,19 +776,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#agents .agentRow")).to_be_in_viewport(ratio=1)
         await pc.keyboard.press("Escape")
         await expect(pc.locator("#agentToggle")).to_be_focused()
-        # A spawn tool must use a visible child of this parent, not the first matching title.
-        await pc.evaluate("""()=>{
-          const sample={kind:"tool",name:"spawn_agent",status:"done",id:"spawn",agent_ref:"unknown"};
-          const row=toolCard(sample,true);
-          if(!row.querySelector("[data-agent-ref]").hidden)throw Error("unrelated child linked");
-          sample.agent_ref=childPage.items[0].thread_ref;
-          const linked=toolCard(sample,true);
-          linked.id="sampleSpawn";$("messages").append(linked);
-        }""")
-        await pc.locator("#sampleSpawn").get_by_text("查看子 Agent").click()
-        await expect(reader).to_contain_text("Verified by worker")
-        await pc.locator("#agentClose").click()
-        await pc.evaluate("$('sampleSpawn')?.remove()")
+        await check_spawn_return(pc)
         await pc.set_viewport_size({"width":1250,"height":820})
         await expect(pc.locator("#text")).to_have_value("继续原会话")
         await pc.locator("#commands").click()
@@ -2771,6 +2788,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#agentClose").click()
         assert await app.evaluate("bridgeBack()")
         await expect(app.locator("#agents")).to_be_hidden()
+        await check_spawn_return(app)
         # The history view has no live capabilities of its own. Reconcile
         # independent file and approval revocation while the preview is open.
         await app.locator("#attach").click()

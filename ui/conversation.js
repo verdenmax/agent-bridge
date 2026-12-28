@@ -167,7 +167,7 @@ function linkedChild(ref,session){
   const rows=page?.items.filter(r=>r.thread_ref===ref);
   if(rows?.length===1&&!alreadyReading(rows[0],page===childPage?null:childReading))return rows[0];
 }
-function childLink(event,thread,parent){
+function childLink(event,thread,parent,source){
   if(!event.agent_ref||!catalog?.workspace)return;
   const prior=parent?.querySelector(":scope > [data-agent-ref]");
   if(prior?.dataset.agentRef===event.agent_ref&&prior.dataset.parentSession===thread.session)return prior;
@@ -175,7 +175,7 @@ function childLink(event,thread,parent){
     const row=linkedChild(event.agent_ref,thread.session);
     if(!row||!link.isConnected||thread.session!==(childReading?.row.session||current?.session))return;
     if($("modal").open)dismiss();
-    childView(row);
+    childView(row,undefined,source||link);
   });
   link.dataset.agentRef=event.agent_ref;
   link.dataset.parentSession=thread.session;
@@ -278,21 +278,32 @@ function closeChild(){
       list.querySelector(".more")||$("agentsClose");
     source.focus({preventScroll:true});
     source.scrollIntoView({block:"nearest"});
+  }else if(childPage&&origin?.source?.isConnected&&!origin.source.hidden&&
+           (origin.source.toolEvent?.agent_ref||origin.source.dataset.agentRef)===origin.row.thread_ref){
+    // A live tool can be grouped while the reader owns focus. The browser
+    // cannot restore a button inside a closed disclosure on dialog.close().
+    const source=origin.source,group=source.closest(".steps");
+    if(group)group.open=true;
+    source.focus({preventScroll:true});
+    source.scrollIntoView({block:"nearest"});
+    const view=$("scroll");
+    rememberReading(view,pages,atTail(view));
+    $("latest").hidden=pages.following;
   }
   delete dialog.dataset.session;
 }
-function childView(row,listTop){
+function childView(row,listTop,source){
   if(alreadyReading(row,childReading))return;
   messageActions.stop();
   const dialog=$("agentDialog"),scroll=$("agentMessages"),id=version;
   const body=el("div"),older=el("div"),more=button("加载中…","quiet earlier",load,{keepFocus:true});
   const up=childReading,frame=el("div");
   if(up){
-    up.focus=document.activeElement;
+    up.focus=source||document.activeElement;
     rememberReading(scroll,up,atTail(scroll));
     up.frame.hidden=true;
   }
-  const position=childReading={row,frame,up,listTop,load,top:0,following:true};
+  const position=childReading={row,frame,up,listTop,source,load,top:0,following:true};
   const active=()=>id===version&&dialog.open&&childReading===position&&catalog?.workspace;
   let cursor,loading=false,failed=false;
   childHeader(position);
