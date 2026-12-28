@@ -1023,6 +1023,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.keyboard.press("Escape")
         await expect(pc.locator("#agentToggle")).to_be_focused()
         await check_spawn_return(pc)
+        # Closing computer files after a resize must leave a visible keyboard target.
+        await pc.locator("#computerFiles").press("Enter")
+        await pc.set_viewport_size({"width":704,"height":260})
+        await expect(pc.locator("#switcher")).to_be_visible()
+        await pc.keyboard.press("Escape")
+        await expect(pc.locator("#switcher")).to_be_focused()
         await pc.set_viewport_size({"width":1250,"height":820})
         await expect(pc.locator("#text")).to_have_value("继续原会话")
         # Holding Enter to open the menu must not activate its first action.
@@ -2567,12 +2573,31 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator("#modal")).to_be_hidden()
         await expect(app.locator("#text")).to_have_value("目录浏览不应丢失草稿")
         await app.locator("#text").fill("")
+        twins=[b.project/name/"报表" for name in ("东  区","西区")]
+        for twin in twins:
+            twin.mkdir(parents=True)
+            (twin/"明细.txt").write_text(twin.parent.name)
         async def custom_grant(decide):
-            roots=[str(b.project),str(extra_root)]
+            roots=[str(b.project),str(extra_root),*map(str,twins)]
             await pc.evaluate("g=>rpc('scope',g)",dict(peer=device["peer"],workspace=True,files=True,
                 file_mode="custom",file_roots=roots if decide else roots[::-1],decide=decide))
             await app.evaluate("queryScope()")
         await custom_grant(True)
+        # Identical leaves and filenames still identify the selected location.
+        await app.locator("#switcher").click()
+        await app.get_by_text("电脑文件",exact=True).click()
+        for twin in twins:
+            root_label=str(twin.relative_to(b.project))
+            location=locations.filter(has_text=str(twin))
+            await location.click()
+            await expect(crumb).to_have_text(root_label)
+            await app.locator('.fileEntry[title="明细.txt"]').press("Enter")
+            await expect(viewer.locator(".filePreview")).to_have_text(twin.parent.name)
+            assert root_label in await viewer.locator(".fileInfo").inner_text()
+            await app.locator("#fileClose").click()
+            await app.locator("#dialogBack").click()
+            await expect(location).to_be_focused()
+        await app.locator("#close").click()
         # Withhold the upload receipt while the project file grant is revoked
         # and restored. Never send a file that has left the draft.
         before_upload=len(phone_sends)
@@ -2607,6 +2632,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.keyboard.press("Shift+Tab")
         await app.set_viewport_size({"width":844,"height":390})
         await expect(rows.nth(499)).to_be_in_viewport(ratio=0.95)
+        await app.keyboard.press("Enter")
+        await expect(viewer.locator(".fileInfo")).to_contain_text("0 B")
+        await app.keyboard.press("Escape")
         await app.set_viewport_size(portrait)
         await app.get_by_label("搜索当前目录").fill("500.MD")
         await expect(rows).to_have_count(1)

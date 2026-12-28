@@ -729,6 +729,17 @@ function rememberReading(view,state,following){
 }
 function reflowReader(view,state){
   if(!state||!view.clientWidth)return;
+  // An approval can move the editor into the transcript before the keyboard
+  // opens. Keep the answer in view even if the reader was following the tail.
+  const field=document.activeElement;
+  if(mobile&&view.contains(field)&&field.closest(".answerField")){
+    // A user may have scrolled away without dismissing the keyboard.
+    const top=view.getBoundingClientRect().top,r=field.getBoundingClientRect();
+    if(state.following||r.bottom>top&&r.top<top+state.height){
+      field.scrollIntoView({block:"nearest"});
+      return rememberReading(view,state,atTail(view));
+    }
+  }
   const anchor=state.anchor;
   if(state.following!==false)view.scrollTop=view.scrollHeight;
   else if(state.width!==view.clientWidth&&anchor&&view.contains(anchor.row)){
