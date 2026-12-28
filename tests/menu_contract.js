@@ -44,6 +44,25 @@
         if(!text.includes("原终端处理")||!text.includes("/history"))throw Error("missing Claude command help");
         dismiss();
       }
+      if(engine==="antigravity"&&state==="idle"){
+        // The first watch and the device roster can disagree briefly. Keep
+        // this same details sheet open while the phone loses only this task.
+        const text=$("text"),draft=text.value;
+        try{
+          current.actions=["history","send"];text.value="draft";
+          snapshot=null;controls();commandMenu("status");
+          const info=$("dialogBody");
+          if(!info.textContent.includes("同步"))throw Error("first watch not pending");
+          snapshot={events:[],offline:false};controls();
+          if(!info.textContent.includes("/status")||$("send").disabled)throw Error("details did not settle");
+          snapshot.offline=true;controls();
+          if(!online||!text.disabled||!$("send").disabled||$("live").textContent!=="离线"||
+            !info.textContent.includes("离线")||info.textContent.includes("/status")||text.value!=="draft")
+            throw Error("engine outage treated as an available task");
+          delete snapshot.offline;current.state="offline";current.actions=["history"];controls();
+          if($("live").textContent!=="离线"||!text.disabled)throw Error("offline roster still syncing");
+        }finally{dismiss();text.value=draft;}
+      }
       if (actions.includes("review")) {
         // Watch can report a new turn before the idle list is replaced.
         trigger.click();

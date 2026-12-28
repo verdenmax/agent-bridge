@@ -1100,8 +1100,11 @@ function confirmReviewer(choice,presets){
       menu.dataset.intent=presets?"permission":"reviewer";menu.value=choice;controls();dismiss();
     }));
 }
+// A managed engine can go offline before the roster catches up.
+const taskOffline=(row=current)=>row?.state==="offline"||
+  snapshot?.offline===true&&row?.session===current?.session;
 function sessionReady(){
-  return !!(current&&online&&!watchError&&snapshot&&current.state!=="offline");
+  return !!(current&&online&&!watchError&&snapshot&&!taskOffline());
 }
 function syncPairButtons(){
   const pair=$("pair"),computer=$("pairComputer");
@@ -1206,7 +1209,7 @@ function controls(){
     $("text").placeholder=!snapshot?"正在检查原会话…":blockedIssue?"":lock?"正在连接原会话…":"继续对话…";
     message=blockedIssue||attempts.get(current.session)?.problem||"";
   }else{
-    $("text").placeholder=!ready?"等待连接…":draftOnly?"写下草稿，本轮结束后可发送…":!sendable?blocked:active&&has("steer")?"追加到当前轮次…":has("send_peer")?"发送协作消息…":"发送消息…";
+    $("text").placeholder=taskOffline()?"会话已离线":!ready?"等待连接…":draftOnly?"写下草稿，本轮结束后可发送…":!sendable?blocked:active&&has("steer")?"追加到当前轮次…":has("send_peer")?"发送协作消息…":"发送消息…";
     if(ready&&mobile&&catalog?.write===false&&!sendable&&$("text").value)
       message="当前设备仅可查看，草稿已保留。请在电脑上授予发送权限。";
   }
@@ -1229,15 +1232,17 @@ function controls(){
   $("stop").hidden=!canStop;$("stop").disabled=lock||!ready;
 
   if(isConnecting())status("同步中","off");
+  else if(!online||taskOffline())status("离线","off");
   else if(ready&&snapshot.pending?.length)status(snapshot.pending.length>1?snapshot.pending.length+" 项待处理":"待处理","busy");
   else if(ready&&(has("detach")||has("receiving")))status(active?"处理中 · 已订阅":"已订阅","busy");
-  else if(history||issue)status(!online?"离线":watchError?"同步中":!snapshot?"检查中":"",!ready||issue?"off":"");
-  else status(!ready?(online?"同步中":"离线"):active?"处理中":"",!ready?"off":active?"busy":"");
+  else if(history||issue)status(watchError?"同步中":!snapshot?"检查中":"",!ready||issue?"off":"");
+  else status(!ready?"同步中":active?"处理中":"",!ready?"off":active?"busy":"");
   const running=waiting&&!occupied;
   $("hint").classList.toggle("executionHint",running);
   $("hint").title=running?"Codex 正在执行，本轮结束后可发送。":"";
   syncPlainText($("hint"),running?"执行中":has("send_peer")?(active?"发送将排队":"协作消息"):(active&&has("steer")?"追加指令":""));
   showSettings();syncPickers(ready,lock);
+  if(dialogSession===version)$("dialogBody").querySelector(".sessionInfo")?.sync();
   if(mobile)phone.controls(ready,active,lock,sendable||waiting||draftOnly);
   messageFiles.sync();receipt();focusOpenedTask();
 }
@@ -1532,7 +1537,7 @@ function record(r,res,queried=false){
 let firstDraft="",watchError="",awaitingResume=false;
 function failedWatch(err){
   watchError=failure(err);
-  banner(watchError+"，正在重新读取会话…","watch");
+  banner(watchError.replace(/。$/,"")+"，正在重新读取会话…","watch");
 }
 // Reading a newer external reply swaps the idle binding for its log.
 // The next visit to that row opens the binding again, even via another task.
@@ -1688,6 +1693,7 @@ async function watch(session,active,initialText=""){
       if(checking&&checking===awaitingSettings)awaitingSettings=null;
       if(data.snapshot){
         const changed=!!snapshot?.active_turn!==!!data.snapshot.active_turn;
+        const availability=!!snapshot?.offline!==!!data.snapshot.offline;
         settleReplies(data.snapshot,waiting);
         // For managed Codex both channels read the same engine feed.
         // The feed can change and revert between two snapshots. Compare
@@ -1701,7 +1707,8 @@ async function watch(session,active,initialText=""){
         else if(resolving?.length&&snapshot.pending?.length)
           snapshot.pending=snapshot.pending.filter(q=>!resolving.some(r=>r.accepted&&r.request===q.request));
         draw(snapshot);
-        if(changed)refresh();
+        if(availability)renderList();
+        if(changed||availability)refresh();
       }
       // A delayed watch cannot clear a list outage or enable writes offline.
       backoff=900;
@@ -1741,7 +1748,7 @@ function reconcileReviewer(row){
   if(paused&&!row.actions.some(a=>["stream","reviewer","send"].includes(a)))return;
   menu.value="";
 }
-async function refresh({writerCheck=false,verifyScope=false}={}){
+async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={}){
   if(document.hidden||(!writerCheck&&refreshing?.client===agentClient)||(mobile&&!target))return;
   const today=refreshCalendar();
   const c=cycle,id=version,client=agentClient,request={client};
@@ -1760,7 +1767,13 @@ async function refresh({writerCheck=false,verifyScope=false}={}){
       const fresh=computers.sealed()||revision&&revision!==catalog?.grant_revision;
       grant=await (fresh?queryScope():readScope());
       if(stale())return;
-      if(revision&&catalog?.grant_revision&&revision!==catalog.grant_revision)throw Error("STALE_GRANT");
+      if(revision&&catalog?.grant_revision&&revision!==catalog.grant_revision){
+        // A grant change can overtake an already authorized list. Re-read
+        // just the roster once before reporting an interrupted connection.
+        if(!retryGrant)throw Error("STALE_GRANT");
+        refreshing=false;
+        return refresh({writerCheck,verifyScope,retryGrant:false});
+      }
       if(list.length&&!!list[0].workspace!==catalog.workspace)return;
     }
     // A single-task catalog omits the binding. Only a nonempty roster can
@@ -1844,10 +1857,13 @@ async function refresh({writerCheck=false,verifyScope=false}={}){
     if(stale())return;
     if(pages.resuming&&!connectionInterrupted(e))resetPages();
     if(mobile&&e.message==="DENIED"){await recheckGrant();return;}
-    openingRoster=null;
+    // A second scope change waits for the next poll with writes paused.
+    // It does not establish a network failure.
+    const pending=e.message==="STALE_GRANT";
+    openingRoster=pending?cycle:null;
     online=false;lastList="";renderList();sidebar?.redraw();drawer?.panel?.redraw();
     if(mobile){scopeRequest=null;phone.syncConnection();}
-    controls();banner(failure(e)+"，正在重试…","list");
+    controls();banner(pending?"正在核对新的设备权限…":failure(e).replace(/。$/,"")+"，正在重试…","list");
   }finally{if(refreshing===request){refreshing=false;tour.ready();}}
 }
 
@@ -3073,8 +3089,13 @@ function applyScope(data,full=false,request=++scopeRead){
     const taskFiles=dialogSession===version&&$("modal").matches("[open].fileBrowser")&&!lostFiles&&projectFiles();
     if(taskFiles&&lostWrite)pickers.close();
     const navigation=mobile&&(taskFiles||$("modal").matches("[open]:is(.navDrawer,.settingsPage)"));
-    if(replaced)replaceWorkspace();
-    else if(!navigation&&!editorAllowed?.(data)){
+    if(replaced){
+      replaceWorkspace();
+      // Replacing the workspace retires its in-flight list as well.
+      $("switcher").classList.remove("waiting");document.title="Agent Bridge";
+      $("empty").hidden=true;openingRoster=cycle;online=false;
+      refresh();
+    }else if(!navigation&&!editorAllowed?.(data)){
       dismiss();$("dialogBody").replaceChildren();
     }
     if(lostFiles){
@@ -3100,8 +3121,11 @@ function applyScope(data,full=false,request=++scopeRead){
       for(const row of roster)delete row.pending_count;
       if(current)delete current.pending_count;
       $("switcher").classList.remove("waiting");document.title="Agent Bridge";
-      lastList="";renderList();drawer?.panel?.redraw();
+      lastList="";
     }
+  }
+  if(lostDecide||previous&&previous.write!==data.write){
+    renderList();drawer?.panel?.redraw();
   }
   $("create").hidden=!(data.workspace&&data.write);
   drawer?.syncAccess?.();
@@ -3497,7 +3521,7 @@ async function workspaceMenu(focusSearch=false,range=null,visit=null){
   // Keep device settings available, but don't let a new task or history
   // draft enter a workspace whose previous receipts are still locked.
   if(mobile&&computers.sealed()){
-    top.id="pendingRoster";top.textContent="正在核实权限和会话列表…";
+    top.id="pendingRoster";top.textContent=emptyRosterLabel(true);
     // Resume this same drawer. Opening it again would cancel an incoming notice.
     await new Promise(resolve=>top.addEventListener("verified",resolve,{once:true}));
     if(!inDialog(top))return;
@@ -4246,7 +4270,7 @@ function commandMenuState(){
 }
 function commandHelp(row,commands){
   if(isConnecting())return "正在同步会话信息。";
-  if(!online||row.state==="offline")return "离线，显示上次读取的会话信息。";
+  if(!online||taskOffline())return "离线，显示上次读取的会话信息。";
   if(closing===row.session)return "正在断开 Bridge 连接。";
   if(!sessionReady())return "正在同步会话信息。";
   if(catalog?.write===false)return "当前设备仅可查看。";
@@ -4372,15 +4396,23 @@ function commandMenu(chosen,arg="",draft=""){
       fork===branchLabel()&&handle?.session===disconnectTarget(current)?.session);
     return;
   }
-  const when=clockLabel(taskTime(row),true);
-  const {modelText,reviewText,permission}=sessionSettings();
-  const info=[row.project,when?"更新于 "+when:"",names[row.engine],connectionSource(row.state==="history"?connected(row)||row:row),
-    has("receiving")?"正在接收审批 · 由发起端管理":"",modelText||"模型未确认",reviewText,permission,snapshot?.stop_reason].filter(Boolean);
-  sessionModal("会话详情",el("p",info.join(" · "),"sessionInfo"),...(snapshot?.usage?[el("details",null,"usage")]:[]),
-    ...(row.engine==="claude"&&terminal(row)?[el("p","审批和提问请在 Claude Code 原终端处理。")]:[]),
-    el("p",commandHelp(row,commands)));
-  const usage=$("dialogBody").querySelector(".usage");
-  if(usage)usage.append(el("summary","用量"),el("pre",JSON.stringify(snapshot.usage,null,2)));
+  const info=el("p",null,"sessionInfo"),help=el("p"),usage=el("details",null,"usage");
+  usage.append(el("summary","用量"),el("pre"));
+  // A first snapshot, model read or reconnect can arrive with details open.
+  // Update this sheet in place without replacing the disclosure or focus.
+  info.sync=()=>{
+    const row=current,when=clockLabel(taskTime(row),true);
+    const {modelText,reviewText,permission}=sessionSettings();
+    const labels=[row.project,when?"更新于 "+when:"",names[row.engine],connectionSource(row.state==="history"?connected(row)||row:row),
+      has("receiving")?"正在接收审批 · 由发起端管理":"",modelText||"模型未确认",reviewText,permission,snapshot?.stop_reason].filter(Boolean);
+    syncPlainText(info,labels.join(" · "));
+    syncPlainText(help,commandHelp(row,commands));
+    usage.toggleAttribute("hidden",!snapshot?.usage);
+    if(snapshot?.usage)syncPlainText(usage.lastChild,JSON.stringify(snapshot.usage,null,2));
+  };
+  info.sync();
+  sessionModal("会话详情",info,usage,
+    ...(row.engine==="claude"&&terminal(row)?[el("p","审批和提问请在 Claude Code 原终端处理。")]:[]),help);
 }
 pickers.init();
 quota.init();

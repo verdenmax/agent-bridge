@@ -3870,12 +3870,33 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
           return rect.left===0&&rect.width<innerWidth&&body.scrollTop>0&&
             top===settings.getBoundingClientRect().top&&settings.getBoundingClientRect().bottom<=innerHeight;
         }""")
+        await app.wait_for_function("()=>online&&!refreshing&&!!catalog?.grant_revision")
+        assert await app.evaluate("""async()=>{
+          while(refreshing)await new Promise(requestAnimationFrame);
+          const call=rpc;
+          let lists=0,stale=1;
+          // An already-issued roster can arrive after a newer grant read.
+          // No write or session change is involved in reconciling them.
+          rpc=async(op,args)=>{
+            const data=await call(op,args);
+            if(op==="list"&&++lists<=stale)return data.map(row=>({...row,grant_revision:"previous"}));
+            return data;
+          };
+          try{
+            await refresh();
+            if(lists!==2||!online||roster[0]?.grant_revision!==catalog.grant_revision)return false;
+            lists=0;stale=2;await refresh();
+            if(lists!==2||!isConnecting()||online||drawer.count.textContent.includes("中断"))return false;
+            await refresh();
+            return online&&!isConnecting();
+          }finally{rpc=call;}
+        }""")
         # Losing access to one action should not close the whole drawer.
         assert await app.evaluate("""()=>{
           const saved=catalog,create=document.querySelector(".drawerTools .primary");
           try{
-            applyScope({...saved,write:false,files:false});
-            if(!create.hidden||!$("modal").open)return false;
+            applyScope({...saved,write:false,decide:false,files:false});
+            if(!create.hidden||!$("modal").open||drawer.count.textContent.includes("可操作"))return false;
           }finally{applyScope(saved,true);}
           return create.isConnected&&!create.hidden;
         }""")

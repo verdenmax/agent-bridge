@@ -431,7 +431,7 @@ function childView(row,listTop,source){
   load();
 }
 
-const executing=r=>["active","busy"].includes(r.state);
+const executing=r=>["active","busy"].includes(r.state)&&!taskOffline(r);
 // An idle managed binding holds a reusable thread ID, not a running engine.
 const idleTask=r=>r?.state==="idle"&&r.engine==="codex"&&r.session.startsWith("task-")&&!!r.thread_ref;
 function taskDot(button,key){
@@ -566,8 +566,8 @@ function connected(row){
   }
   return best;
 }
-const actionable=r=>r.state!=="offline"&&(r.pending_count||
-  r.actions.some(a=>["send","send_peer","steer","interrupt","redirect","cancel"].includes(a)));
+const actionable=r=>!taskOffline(r)&&(r.pending_count||
+  (!mobile||catalog?.write!==false)&&r.actions.some(a=>["send","send_peer","steer","interrupt","redirect","cancel"].includes(a)));
 function connectionSource(r){
   if(r.managed)return "Bridge";
   if(r.managed===false)return r.engine==="codex"?"共享 CLI":"原终端";
@@ -600,7 +600,7 @@ function taskEntries(list){
       b=taskButton(r,log);
     b.task=r;
     const title=log?r.title:taskTitle(r),time=log?r.updated:taskTime(r);
-    const state=log?"":r.readonly_reason==="WRITER_BUSY"?"其他应用占用":r.desktop_running?"运行中 · 仅查看":r.state==="offline"?"离线":r.pending_count?"待处理":r.state!=="history"&&!actionable(r)?"仅查看":"";
+    const state=log?"":r.readonly_reason==="WRITER_BUSY"?"其他应用占用":r.desktop_running?"运行中 · 仅查看":taskOffline(r)?"离线":r.pending_count?"待处理":r.state!=="history"&&!actionable(r)?"仅查看":"";
     const source=log?"":connectionSource(r),pinned=!log&&r.pinned;
     const label=json([title,state,source,r.project,project,time,displayedDay,displayedZone,pinned]);
     if(b.taskLabel!==label){
@@ -660,18 +660,26 @@ function topTasks(panel){
   return pinnedRunning.sort(newest).concat(pinned,running.sort(newest),idle);
 }
 function liveLabel(rows){
-  if(!online)return rows.length?"连接中断":"";
+  if(!online)return !rows.length?"":isConnecting()?"正在同步任务…":"连接中断";
   const live=rows.filter(r=>r.state!=="history"||r.desktop_running);
   const running=live.filter(r=>executing(r)||r.desktop_running).length;
-  const offline=live.filter(r=>r.state==="offline").length;
+  const offline=live.filter(taskOffline).length;
   const available=live.filter(actionable).length;
   const viewOnly=live.length-offline-available;
   return [running?"正在执行 "+running:"",available?"可操作 "+available:"",viewOnly?"仅查看 "+viewOnly:"",offline?"离线 "+offline:""].filter(Boolean).join(" · ");
 }
+function emptyRosterLabel(verifying=false){
+  if(isConnecting())return verifying?"正在核实权限和会话列表…":"正在读取任务…";
+  return online?"暂未找到已配对的任务，正在自动重试…":"连接中断，正在重试…";
+}
 function renderList(priorAnchor){
+  // A drawer with unverified drafts has no task rows yet, even after an outage.
+  const pending=mobile&&!drawer&&$("pendingRoster");
+  if(pending&&inDialog(pending)&&computers.sealed())syncPlainText(pending,emptyRosterLabel(true));
   if(drawer){
     const rows=topTasks(drawer.panel),entry=taskEntries(drawer.list);
-    syncPlainText(drawer.count,liveLabel(rows));
+    const missing=!drawer.panel&&!rows.length;
+    syncPlainText(drawer.count,missing?emptyRosterLabel():liveLabel(rows));
     replaceTaskRows(drawer.list,rows.map(r=>entry(r,drawer.panel?.folder(r.project))),priorAnchor);
   }
   if(!sidebar)return;
