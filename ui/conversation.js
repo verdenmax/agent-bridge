@@ -775,7 +775,34 @@ function reflowReader(view,state){
   }
   rememberReading(view,state,state.following!==false||atTail(view));
 }
+// A confirmed resume can keep the log visible until the first live snapshot.
+// Retire all old cursors, file controls and request handlers immediately.
+function holdHistory(){
+  const {top,width,height,following}=pages;
+  activeReply=null;
+  pages={resuming:true,top,width,height,following};
+  $("earlier").inert=$("messages").inert=$("previous").inert=true;
+  for(const action of document.querySelectorAll("#messages button,#previous button"))action.onclick=null;
+}
+// The live timeline may have a different start and position namespace.
+// An identical visible row can anchor the viewport, never identify a binding.
+function resumePosition(container){
+  const view=$("scroll"),top=view.getBoundingClientRect().top;
+  const row=Array.from(container.children).find(node=>node.getBoundingClientRect().bottom>top);
+  if(!row)return;
+  const offset=row.offsetTop-view.scrollTop,start=container.firstElementChild.offsetTop-view.scrollTop;
+  return ()=>{
+    const matches=Array.from(container.children).filter(node=>node.isEqualNode(row));
+    if(matches.length===1)view.scrollTop=matches[0].offsetTop-offset;
+    else if(container.firstElementChild)view.scrollTop=container.firstElementChild.offsetTop-start;
+  };
+}
 function resetPages(){
+  if(pages.resuming){
+    $("messages").replaceChildren();
+    $("latest").hidden=true;
+    $("earlier").inert=$("messages").inert=$("previous").inert=false;
+  }
   activeReply=null;
   pages={top:0};
   $("previous").replaceChildren();
@@ -970,7 +997,8 @@ function draw(view){
   const editing=document.activeElement?.closest(".replyCard .answerField :is(textarea,.choice)");
   // Grouping can temporarily detach the live stack and clamp scrollTop.
   // Measure the individual step before messageNodes moves it.
-  const restore=bottom?null:transcriptAnchor(container);
+  const restore=bottom?null:pages.resuming?resumePosition(container):transcriptAnchor(container);
+  if(pages.resuming)resetPages();
   let displaced;
   // The reader can lose a page to a burst before ever reaching the lazy loader.
   if(!bottom&&view.before!=null&&pages.tail?.[0]?.position!=null&&

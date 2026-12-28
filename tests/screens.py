@@ -287,6 +287,14 @@ async def check_composer(page):
             await tick(stream,{parts:[]});check(false);
           }
           await tick(stream,{parts:[part]});await tick(stream,Error("DENIED"));check(false);
+          // A confirmed resume leaves a non-interactive view of the last
+          // transcript until the new binding publishes its own first page.
+          snapshot=prior;draw(snapshot);holdHistory();snapshot=null;
+          const messages=$("messages");
+          if(!messages.inert||!messages.textContent.includes("repeat"))throw Error("lost resume preview");
+          await tick(watch,{snapshot:final});
+          if(messages.inert||messages.querySelectorAll(".bubble").length!==3)
+            throw Error("duplicated or locked resumed history");
         }finally{streamReady=originalReady;renderFlow([]);current=savedCard;calls.length=0;response=undefined;}
         // A fast acknowledgement can put Stop exactly where the user tapped Append.
         snapshot={events:[],active_turn:"turn"};draw(snapshot);

@@ -1434,7 +1434,7 @@ function historyDraftBinding(row){
   const live=connected(row);
   if(live?.managed&&live.project===row.project)return live;
 }
-function select(row,initialText="",createdAtRevision){
+function select(row,{initialText="",createdAtRevision,resuming=false}={}){
   noticeSession=null;
   messageActions.stop();
   // A first background selection does not own the new-task model menu.
@@ -1475,10 +1475,14 @@ function select(row,initialText="",createdAtRevision){
   current=row;snapshot=null;watchError="";modelOptions=[];$("effort").replaceChildren();
   taskReplies.opened(row);
   streamReady=false;resetFiles();renderFlow([]);$("reviewer").value="";liveSettings=null;catalogModel="";
-  decisions([]);resetPages();
+  decisions([]);
+  if(resuming)holdHistory();
+  else{
+    resetPages();$("messages").replaceChildren();$("latest").hidden=true;
+  }
   firstDraft=initialText;
   $("text").value=firstDraft?"":drafts.get(row?.session)||"";
-  $("messages").replaceChildren();$("latest").hidden=true;$("model").replaceChildren(new Option("默认模型",""));
+  $("model").replaceChildren(new Option("默认模型",""));
   syncOutgoing();
   $("footer").hidden=$("scroll").hidden=!row;
   $("empty").hidden=!!row;
@@ -1542,7 +1546,7 @@ async function models(session,id){
 }
 async function watch(session,active,initialText=""){
   let since,backoff=900,permission=decisionRevision;
-  const initialWrite=writeRevision;
+  const initialWrite=writeRevision,resuming=pages.resuming;
   function releaseDraft(){
     if(!firstDraft||!active())return;
     if(!$("text").value)$("text").value=firstDraft;
@@ -1550,6 +1554,7 @@ async function watch(session,active,initialText=""){
   }
   while(active()){
     if(document.hidden){releaseDraft();return;}
+    const history=pages.resuming&&pages;
     // Only the very first read may release the prompt confirmed in the create dialog.
     // A retry, intervening edit, or session switch leaves a draft for manual review.
     const first=initialText,client=agentClient;initialText="";
@@ -1563,7 +1568,7 @@ async function watch(session,active,initialText=""){
       releaseDraft();
       // Re-read the authorized snapshot even when a grant was removed and
       // restored between two watches and the pending request ID is unchanged.
-      if(permission!==decisionRevision)continue;
+      if(permission!==decisionRevision||history&&history!==pages)continue;
       if(data.snapshot){
         const changed=!!snapshot?.active_turn!==!!data.snapshot.active_turn;
         settleReplies(data.snapshot,waiting);
@@ -1582,6 +1587,8 @@ async function watch(session,active,initialText=""){
     }catch(e){
       if(!active())return;
       releaseDraft();
+      if(history&&history!==pages)continue;
+      if(history&&!connectionInterrupted(e))resetPages();
       if(client!==agentClient){since=undefined;continue;}
       if(["DENIED","NO_HISTORY","STALE_BINDING"].includes(e.message)){streamReady=false;renderFlow([]);}
       if(mobile&&e.message==="DENIED"){
@@ -1591,7 +1598,7 @@ async function watch(session,active,initialText=""){
       }
       // A single engine read cannot describe the connection to the whole host.
       since=undefined;
-      if(e.message==="NO_HISTORY"){watchError="";snapshot={events:[]};draw(snapshot);recovered("watch");}
+      if(e.message==="NO_HISTORY"&&(!resuming||snapshot)){watchError="";snapshot={events:[]};draw(snapshot);recovered("watch");}
       else failedWatch(e);
       controls();
       if(mobile&&e.message==="NO_HISTORY")tour.ready();
@@ -1649,6 +1656,9 @@ async function refresh({writerCheck=false,verifyScope=false}={}){
     if(reconnect&&grant)phone.syncConnection(grant);
     taskReplies.observe(list);
     const next=list.find(r=>r.session===current?.session);
+    if(pages.resuming&&next&&(!next.actions.includes("history")||next.project!==current.project||threadKey(next)!==threadKey(current))){
+      select(null);return;
+    }
     if(next?.can_pin)recovered("pin:"+next.pinned);
     const waiting=list.reduce((n,row)=>n+(row.pending_count||0),0);
     $("switcher").classList.toggle("waiting",!!waiting);
@@ -1702,6 +1712,7 @@ async function refresh({writerCheck=false,verifyScope=false}={}){
     controls();return true;
   }catch(e){
     if(stale())return;
+    if(pages.resuming&&!connectionInterrupted(e))resetPages();
     if(mobile&&e.message==="DENIED"){await recheckGrant();return;}
     online=false;lastList="";renderList();sidebar?.redraw();drawer?.panel?.redraw();
     if(mobile){scopeRequest=null;phone.syncConnection();}
@@ -2136,6 +2147,7 @@ async function submit(op,reply){
   if(source.state==="history"&&resumeIssue(source,snapshot))return;
   const files=!reply&&op!=="interrupt"?selected.slice():[];
   const guard=version,writeAtStart=writeRevision;
+  const resumeGrant=source.state==="history"&&mobile&&grantKey(catalog);
   const r={id:nonce(),op,generation:cycle,message:"正在提交…",session,thread:threadKey(source),
     label:op==="interrupt"?"停止请求":text||"附件消息"};
   const args={id:r.id,session};
@@ -2149,6 +2161,10 @@ async function submit(op,reply){
     args[key]=$("reviewer").value;
   }
   if(args.model&&$("effort").value)args.effort=$("effort").value;
+  // Desktop Enter temporarily disables this editor. Keep keyboard focus on
+  // the reader unless the user moves elsewhere before the watch or rejection.
+  const returnToDraft=!mobile&&source.state==="history"&&document.activeElement===$("text");
+  if(returnToDraft)$("scroll").focus({preventScroll:true});
   busy.add(session);setAttempt(session,r);
   if(op!=="interrupt"){
     if(files.length)r.message="正在检查附件…";
@@ -2172,6 +2188,7 @@ async function submit(op,reply){
     }
     finishOutgoing(r,guard!==version);
     if(r.accepted&&currentFollowup(r))draw(snapshot);
+    if(returnToDraft&&guard===version)keyboardTask=version;
     controls();
   }
   let linked=null;
@@ -2180,6 +2197,7 @@ async function submit(op,reply){
   function checkDraft(){
     if(version!==guard)throw Error("会话已切换");
     if(writeAtStart!==writeRevision||mobile&&catalog?.write===false)throw Error("上次发送时写入权限已变更");
+    if(resumeGrant&&resumeGrant!==grantKey(catalog))throw Error("STALE_GRANT");
     if(!sessionReady())throw Error(online?"会话正在同步":"OFFLINE");
     if(op!=="send"&&(snapshot.active_turn!==turn||!has(op)))throw Error("STALE_TURN");
     if(source.state==="history"&&!linked){
@@ -2226,6 +2244,7 @@ async function submit(op,reply){
         r.problem=movedProject;r.message="消息未发送，草稿已保留。";r.failed=true;
         refresh();return;
       }
+      if(row.engine!==source.engine||source.thread_ref&&row.thread_ref!==source.thread_ref)throw Error("STALE_BINDING");
       linkResume(r,row.session);
       if(guard!==version){r.message="已切换会话，消息未发送";return;}
       if(!row.actions.some(a=>a==="send"||a==="send_peer"))throw Error(row.readonly_reason||(row.state==="active"?"BUSY":"READ_ONLY"));
@@ -2274,8 +2293,10 @@ async function submit(op,reply){
     if(res.state==="rejected"&&res.detail==="WRITER_BUSY"&&guard===version){markOccupied(r);return;}
     if(linked&&res.state==="rejected")r.message+=" · 草稿已保留";
     if(linked&&r.accepted){
-      if(guard===version){
-        select({...linked,title:linked.title||source.title});resize();
+      if(guard===version&&writeAtStart===writeRevision&&(!resumeGrant||resumeGrant===grantKey(catalog))){
+        const resuming=!!source.thread_ref&&linked.actions.includes("history")&&!!snapshot?.events.length;
+        select({...linked,title:linked.title||source.title},{resuming});
+        if(returnToDraft)keyboardTask=version;
       }
       sidebar?.load();
     }
@@ -2808,6 +2829,7 @@ function applyScope(data,full=false,request=++scopeRead){
     if(catalog.defaults)data.defaults=catalog.defaults;
   }
   appliedScope=Math.max(appliedScope,request);
+  if(pages.resuming&&previous&&grantKey(previous)!==grantKey(data))resetPages();
   if(previous&&!!previous.decide!==!!data.decide)++decisionRevision;
   const replaced=previous&&(previous.workspace!==data.workspace||!!previous.machine!==!!data.machine||
     (data.workspace&&previous.project!==data.project));
@@ -3104,7 +3126,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
         keepFirstDraft(row.session,text);
         await refresh();return;
       }
-      dismiss();select(row,text,revision);
+      dismiss();select(row,{initialText:text,createdAtRevision:revision});
       await refresh();
     }
     const go=button(pending.textContent,"primary wide",async()=>{
