@@ -2539,7 +2539,10 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       missing.hidden=!unavailable;
       go.disabled=!missing.hidden||(!settings&&!!info&&!info.selected);
     };
-    const chosen=()=>{unavailable=null;updateAction();summary();};
+    // Remember explicit choices only inside this form, including a return
+    // to engine defaults. setModels rechecks them against the latest catalog.
+    const choices=new Map();
+    const chosen=()=>{choices.set(h.value,selection());unavailable=null;updateAction();summary();};
     trigger.onclick=()=>{
       const key=h.value;
       pickers.models(trigger,options[key],m,e,null,chosen,()=>h.value===key&&open()&&section.open&&!form.disabled);
@@ -2583,7 +2586,8 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       top.textContent=settings?(data.machine?"应用于这台电脑上新建的任务。":"仅应用于已授权的项目。"):h.value==="antigravity"&&!rows.length?"首次连接后可从会话中选择模型。":"";
       top.hidden=!top.textContent;trigger.parentElement?.toggleAttribute("hidden",!rows.length);showInstall();
     };
-    h.onchange=()=>setModels();m.onchange=()=>{efforts(e,options[h.value],m.value);chosen();};e.onchange=chosen;
+    h.onchange=()=>setModels(choices.get(h.value));
+    m.onchange=()=>{efforts(e,options[h.value],m.value);chosen();};e.onchange=chosen;
     section.append(title,field("引擎",h),field("模型与强度",trigger),m,e);trigger.parentElement.hidden=m.disabled;
     const report=el("div",null,"problem");
     // Revalidate only feedback that originated in this form. Edits must
