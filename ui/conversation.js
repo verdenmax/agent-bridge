@@ -881,14 +881,14 @@ function messageRow(e,thread,status,replies){
   row.append(wrap);return row;
 }
 
-let decisionKey="",activeReply;
+let decisionKey="",activeReply,answerErrorId=0;
 const deferredQuestions=new Set();
 function latestFollowup(events){
   return events.findLast(e=>e.followup||e.role==="user"||e.role==="peer")?.followup;
 }
 // A blocking question belongs to its live request. A non-blocking question
 // sends a normal message. Never manufacture a decision from chat text.
-function questionFields(parent,questions,changed){
+function questionFields(parent,questions,changed,{blocking=false}={}){
   const answers=[];
   for(const item of questions){
     const body=el("div",null,"answerField");
@@ -900,9 +900,15 @@ function questionFields(parent,questions,changed){
       if(!item.optional)input.value="[]";
     }else{
       input.rows=1;input.placeholder=item.optional?"可选":"输入回答";
+      input.required=blocking&&!item.optional;
     }
     input.setAttribute("aria-label",item.question);
-    body.append(el("p",item.question));
+    const title=item.multiSelect?item.question+(item.optional?"（选填，可多选）":"（可多选）"):item.question;
+    if(item.options?.length){
+      body.setAttribute("role","group");
+      body.setAttribute("aria-label",title);
+    }
+    body.append(el("p",title));
     if(item.description)body.append(el("small",item.description));
     const picked=new Set(),choices=[];
     function sync(){for(const b of choices)b.setAttribute("aria-pressed",String(picked.has(b.dataset.value)));}
@@ -1032,20 +1038,29 @@ function decisions(items,followup,waiting,replies){
     const session=current.session,body=el("section",null,"decision");
     body.dataset.request=q.request;
     body.append(el("b",q.title));
+    if(q.reason)body.append(el("p",q.reason));
     const question=q.kind==="question";
     const alert=el("div","","problem replyStatus");
+    alert.setAttribute("role","status");
     function checkAnswer(input,index){
       const field=input.parentElement,prior=field.querySelector(".answerError");
-      const invalid=!fitsBytes(input.value,4096);
-      if(invalid&&!prior){
-        const warning=el("div","第 "+(index+1)+" 项回答超过 4 KiB，请精简后再提交。","problem answerError");
-        warning.setAttribute("role","alert");
-        field.append(warning);
-        input.setAttribute("aria-invalid","true");
-      }else if(!invalid&&prior){
-        prior.remove();input.removeAttribute("aria-invalid");
+      const target=input.type==="hidden"?field:input;
+      const issue=input.required&&!input.value.trim()?"请填写第 "+(index+1)+" 项回答。":
+        !fitsBytes(input.value,4096)?"第 "+(index+1)+" 项回答超过 4 KiB，请精简后再提交。":"";
+      if(issue){
+        const warning=prior||el("div","","problem answerError");
+        if(!prior){
+          warning.id="answerError"+(++answerErrorId);
+          warning.setAttribute("role","alert");
+          field.append(warning);
+          target.setAttribute("aria-invalid","true");
+          target.setAttribute("aria-describedby",warning.id);
+        }
+        if(warning.textContent!==issue)warning.textContent=issue;
+      }else if(prior){
+        prior.remove();target.removeAttribute("aria-invalid");target.removeAttribute("aria-describedby");
       }
-      return invalid;
+      return !!issue;
     }
     let submittedTap,correctedTap;
     const answers=question?questionFields(body,q.questions,input=>{
@@ -1053,12 +1068,9 @@ function decisions(items,followup,waiting,replies){
         body.removeAttribute("data-correctable");
         correctedTap=submittedTap;alert.textContent="";
       }
-      if(input.hasAttribute("aria-invalid"))checkAnswer(input,answers.indexOf(input));
-    }):[];
-    if(question){
-      if(q.reason)body.prepend(el("p",q.reason));
-    }else{
-      if(q.reason)body.append(el("p",q.reason));
+      if(input.parentElement.querySelector(".answerError"))checkAnswer(input,answers.indexOf(input));
+    },{blocking:true}):[];
+    if(!question){
       const details=Object.fromEntries(Object.entries(q).filter(([key,val])=>
         !["request","kind","title","reason","questions","decisions","item"].includes(key)&&val!=null));
       if(Object.keys(details).length)body.append(el("pre",JSON.stringify(details,null,2)));

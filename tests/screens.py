@@ -210,10 +210,17 @@ async def check_composer(page):
           if(acted.join()!=="check-1")throw Error("repeat activated a second approval");
           box.querySelector(".decision:not(.replyCard) .primary").click();
           if(acted.join()!=="check-1,check-2")throw Error("explicit activation blocked");
-          draw({...snapshot,pending:[{kind:"question",request:"fix",title:"Color",questions:[{question:"Color"}]}]});
+          draw({...snapshot,pending:[{kind:"question",request:"fix",title:"Color",questions:[
+            {question:"Color"},{question:"Notes",optional:true}]}]});
+          const field=box.querySelector(".decision:not(.replyCard) textarea");
+          field.value="  ";tap(180);
+          if(acted.length!==2||document.activeElement!==field||box.querySelectorAll(".answerError").length!==1||
+             !$(field.getAttribute("aria-describedby"))?.textContent.includes("第 1 项"))
+            throw Error("missing answer sent or optional answer required");
+          field.value="red";field.dispatchEvent(new Event("input"));
+          if(field.hasAttribute("aria-invalid")||box.querySelector(".answerError"))throw Error("stale answer error");
           tap(180);
           syncReply({session:current.session,request:"fix",rejection:"BAD_DECISION",message:"请检查答案"});
-          const field=box.querySelector(".decision:not(.replyCard) textarea");
           field.value="blue";field.dispatchEvent(new Event("input"));
           tap(180);tap(180);
           if(acted.join()!=="check-1,check-2,fix,fix")throw Error("answer correction not isolated");
