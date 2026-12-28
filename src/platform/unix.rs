@@ -6,6 +6,37 @@ use tokio::net::{UnixListener, UnixStream};
 pub fn home() -> OsString {
     std::env::var_os("HOME").expect("HOME")
 }
+// Desktop launchers and user services need not inherit a login shell.
+// Keep absolute PATH entries first. Empty and relative entries must not
+// cause tools from the selected project to run. Build this per launch.
+pub fn engine_path() -> OsString {
+    let inherited = std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into());
+    let mut dirs: Vec<_> = std::env::split_paths(&inherited)
+        .filter(|p| p.is_absolute())
+        .collect();
+    let home = PathBuf::from(home());
+    if home.is_absolute() && std::env::join_paths([&home]).is_ok() {
+        for suffix in [
+            ".local/bin",
+            ".codex/bin",
+            ".antigravity/bin",
+            ".npm-global/bin",
+            ".volta/bin",
+            ".local/share/pnpm",
+        ] {
+            let dir = home.join(suffix);
+            if !dirs.contains(&dir) {
+                dirs.push(dir);
+            }
+        }
+    }
+    // An empty Unix PATH searches the current directory.
+    if dirs.is_empty() {
+        return "/usr/bin:/bin".into();
+    }
+    std::env::join_paths(dirs).expect("absolute PATH components")
+}
+
 pub fn default_state() -> PathBuf {
     crate::dir("XDG_STATE_HOME", ".local/state").join("agent-bridge")
 }

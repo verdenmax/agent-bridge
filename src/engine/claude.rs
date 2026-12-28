@@ -231,7 +231,7 @@ pub async fn join(cfg: &Config, session: &str) -> Result<()> {
 
     async fn probe(cfg: &Config, args: &[&str]) -> Result<Vec<u8>> {
         timeout(Duration::from_secs(8), async {
-            let mut child = tokio::process::Command::new("claude")
+            let mut child = engine_command("claude")
                 .args(args)
                 .current_dir(&cfg.project)
                 .stdin(Stdio::null())
@@ -273,7 +273,8 @@ pub async fn join(cfg: &Config, session: &str) -> Result<()> {
     );
     // Native attach can restart a stopped job. Recheck as late as possible.
     target(cfg, session).await?;
-    Err(std::process::Command::new("claude")
+    Err(engine_command("claude")
+        .into_std()
         .current_dir(&cfg.project)
         .args(["attach", &job])
         .exec()

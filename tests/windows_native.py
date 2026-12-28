@@ -170,10 +170,15 @@ trust_level = "trusted"
         saved=(await b.call("close",session))["history"]
         assert "MOCKREPLY1" in str(await b.call("transcript",saved["session"]))
         print("PASS Windows native Codex turn, remote scope and revocation",flush=True)
-    env["PATH"]=str(cli.parent)+os.pathsep+env["PATH"]
+    # Simulate a GUI restart after a per-user install, without refreshing PATH.
+    local=profile/".local"/"bin"
+    local.parent.mkdir(exist_ok=True)
+    subprocess.run(["cmd.exe","/d","/c","mklink","/J",str(local),str(cli.parent)],check=True)
+    assert shutil.which("codex.exe",path=env["PATH"]) is None
     async with Bridge(env,project,state,("--network","direct")) as b:
         native=await inspect(b)
         assert native["selected"]=="native" and "npm" in native["sources"],native
+        assert Path(native["path"]).samefile(cli)
         assert await b.call("identity")==host_identity
         assert (await b.call("library"))["items"][0]["pinned"]
         reopened=await b.call("create","--resume",saved["session"],"--id","resume")

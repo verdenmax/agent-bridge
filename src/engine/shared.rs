@@ -4,7 +4,6 @@ use super::*;
 use std::{collections::HashSet, io::IsTerminal, process::Stdio};
 use tokio::{
     io::AsyncReadExt,
-    process::Command,
     time::{Duration, timeout},
 };
 use uuid::Uuid;
@@ -22,7 +21,7 @@ async fn program() -> Result<PathBuf> {
 
 async fn read(exe: &Path, args: &[&str]) -> Result<String> {
     timeout(Duration::from_secs(12), async {
-        let mut child = Command::new(exe)
+        let mut child = engine_command(exe)
             .args(args)
             .env("NO_COLOR", "1")
             .env("LANG", "C.UTF-8")
@@ -124,7 +123,7 @@ pub async fn join(id: Option<&str>) -> Result<()> {
         "TERMINAL_REQUIRED"
     );
     let exe = program().await?;
-    let mut client = std::process::Command::new(&exe);
+    let mut client = engine_command(&exe).into_std();
     // This flag makes an absent daemon fatal instead of starting a second runtime.
     client.arg("--server");
     if let Some(id) = id {

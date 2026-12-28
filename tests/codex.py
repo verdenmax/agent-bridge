@@ -1,4 +1,4 @@
-from bridge import Bridge, stop_child
+from bridge import Bridge, stop_child, user_install
 import asyncio
 from contextlib import asynccontextmanager
 import ctypes
@@ -379,6 +379,9 @@ async def exercise(env, model, project, master, screen, tui):
     assert model.inputs==[["PCFIRST"],["PCFIRST","STEERPHONE"],
         ["PCFIRST","STEERPHONE","FROMPHONE"],["PCFIRST","STEERPHONE","FROMPHONE","PCAGAIN"]], model.inputs
     assert model.models==[BASE,BASE,TARGET,TARGET], model.models
+    # Other daemon versions exercise the original PATH-based launch.
+    if SERVER is None:
+        env = user_install(env, "codex", shutil.which("codex"))
     async with Bridge(env, project, project.parent / "state",("--network","direct")) as b:
         key=await b.find("codex")
         phone=project.parent/"mobile"

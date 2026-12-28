@@ -3,6 +3,7 @@ import asyncio
 from contextlib import suppress
 import json
 import os
+import shutil
 from pathlib import Path
 import sys
 
@@ -10,6 +11,17 @@ if not __debug__:
     raise SystemExit("Assertions must be enabled")
 
 BIN = str(Path(os.environ.get("BRIDGE_BIN", "target/debug/agent-bridge")).resolve())
+
+
+def user_install(env, name, binary):
+    """Desktop services have a HOME, but may start without the interactive PATH."""
+    local = Path(env["HOME"]) / ".local" / "bin"
+    local.mkdir(parents=True, exist_ok=True)
+    (local / name).symlink_to(Path(binary).resolve(strict=True))
+    search = os.pathsep.join(d for d in env["PATH"].split(os.pathsep)
+                             if d and not (Path(d) / name).is_file())
+    assert not shutil.which(name, path=search)
+    return {**env, "PATH": search}
 
 
 def fixture_path(root):

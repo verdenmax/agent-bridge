@@ -527,7 +527,17 @@ async def main(root):
             assert await b.call("list")==[]
             print("PASS AG01 AG08")
             return
-    env["PATH"]=fixture_path(root)
+    tools = Path(fixture_path(root))
+    # Keep the catalog CLI on PATH. Only the ACP engine needs the user fallback.
+    local = root / ".local" / "bin"
+    local.mkdir(parents=True, exist_ok=True)
+    (tools / "agy").rename(local / "agy")
+    # A project-local command must not win via "." or an empty PATH entry.
+    # A working explicit CLI must still win over a stale user installation.
+    for trap in (root / "agy", local / "codex"):
+        trap.write_text("#!/bin/sh\nexit 87\n")
+        trap.chmod(0o700)
+    env["PATH"] = ".::" + str(tools)
     async with Bridge(env,root,state,("--network","direct")) as b:
         # Only the handshake can prove that session/new has not run.
         start=root/"acp-startup"

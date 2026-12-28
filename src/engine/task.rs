@@ -371,7 +371,7 @@ impl Task {
         }
     }
     async fn command(&self, native: Option<&str>, settings: &Value) -> Result<Command> {
-        let mut c = Command::new(self.cfg.program(self.engine).await?);
+        let mut c = engine_command(self.cfg.program(self.engine).await?);
         if self.engine == "codex" {
             c.args(["app-server", "--listen", "stdio://"]);
         } else {
@@ -1153,7 +1153,7 @@ async fn codex_models(cfg: &Config) -> Result<Vec<Value>> {
 // A missing shared daemon does not imply a missing CLI. This probe opens no thread.
 async fn standalone_models(cfg: &Config) -> Result<Vec<Value>> {
     check_project(&cfg.project)?;
-    let mut child = Command::new(cfg.program("codex").await?)
+    let mut child = engine_command(cfg.program("codex").await?)
         .args(["app-server", "--listen", "stdio://"])
         .current_dir(&cfg.project)
         .env_remove("BRIDGE_FORWARD_ADDR")

@@ -1,4 +1,5 @@
 """Exercise the Linux binaries and the Linux half of the WSL launcher."""
+from bridge import fixture_path
 import json
 import os
 from pathlib import Path
@@ -16,6 +17,10 @@ def check(root, binary, mode, fallback=False):
     folder.mkdir()
     home = root / "user"
     home.mkdir()
+    # Both packaged launchers must discover the same CLI without a login shell.
+    local = home / ".local" / "bin"
+    local.parent.mkdir()
+    Path(fixture_path(root)).rename(local)
     if mode == "linux":
         shutil.copy2(binary, folder / "agent-bridge")
         shutil.copy2("packaging/linux/start.sh", folder)
@@ -39,6 +44,10 @@ def check(root, binary, mode, fallback=False):
             about = json.load(response)
         assert about["ok"] and about["data"]["project"] == project.name
         assert about["data"]["network"] == "direct"
+        query = urllib.request.Request(url + "rpc", headers=headers, data=b'{"op":"catalog"}')
+        with urllib.request.urlopen(query, timeout=12) as response:
+            models = json.load(response)["data"]["harnesses"]["codex"]
+        assert [m["id"] for m in models] == ["gpt-5.5"], (mode, models)
         assert json.loads(subprocess.check_output([binary, "shutdown"], env=env, timeout=8))["ok"]
         assert service.wait(8) == 0
         print("PASS", mode, "launch, project path, network, loopback UI and shutdown")

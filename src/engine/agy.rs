@@ -4,7 +4,7 @@ use super::*;
 use std::{process::Stdio, sync::Arc};
 use tokio::{
     io::{AsyncWriteExt, BufReader},
-    process::{Child, ChildStdin, ChildStdout, Command},
+    process::{Child, ChildStdin, ChildStdout},
     sync::{Mutex, mpsc, oneshot},
     time::{Duration, timeout},
 };
@@ -42,7 +42,7 @@ impl Pipe {
             })
     }
     async fn start(cfg: &Config) -> Result<(Self, Value)> {
-        let mut child = Command::new(cfg.program("antigravity").await?)
+        let mut child = engine_command(cfg.program("antigravity").await?)
             .args(["acp", "--disable-telemetry"])
             .env_remove("BRIDGE_FORWARD_ADDR")
             .env_remove("UPLINK_HOST")

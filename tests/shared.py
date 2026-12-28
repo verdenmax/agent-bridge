@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from bridge import BIN
+from bridge import BIN, user_install
 
 ACTIVE = "9b2a4c11-e081-4f3d-a516-2e8c4b7d1a93"
 IDLE = "0f6f107f-c720-4c9a-8e12-7d4b1f9a2c08"
@@ -62,7 +62,8 @@ else:
     with open("calls","a") as f: print(json.dumps(a),file=f)
 """)
     stub.chmod(0o700)
-    env.update(PATH=d+":"+env["PATH"], ACTIVE=ACTIVE, IDLE=IDLE)
+    env = user_install(env, "agy", stub)
+    env.update(ACTIVE=ACTIVE, IDLE=IDLE)
     data=json.loads(run(BIN,"agy-active"))["data"]
     assert data=={"scope":"local_account","shared_server":"running","active_ids":[ACTIVE]}
     assert "BAD_SESSION" in run(BIN,"agy-join","short",terminal=True,success=False)

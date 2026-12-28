@@ -50,6 +50,18 @@ impl Config {
         }
     }
 }
+// All CLI launches, including catalog probes and local joins, get the same
+// child environment. Never modify the environment of the running host.
+fn engine_command(program: impl AsRef<std::ffi::OsStr>) -> tokio::process::Command {
+    #[cfg(unix)]
+    {
+        let mut command = tokio::process::Command::new(program);
+        command.env("PATH", crate::platform::engine_path());
+        command
+    }
+    #[cfg(windows)]
+    tokio::process::Command::new(program)
+}
 fn spawn_error(e: std::io::Error) -> anyhow::Error {
     use std::io::ErrorKind;
     anyhow::anyhow!(match e.kind() {

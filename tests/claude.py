@@ -1,4 +1,4 @@
-from bridge import Bridge
+from bridge import Bridge, user_install
 import asyncio
 import fcntl
 import json
@@ -349,7 +349,7 @@ async def exercise(tui):
     assert await until(lambda:"MODELREPLY6" in plain(),8)
     assert requests[-1]==["PCFIRST","MOBILEONE","PCDRAFT","MAINGATE","MOBILEBUSY","PCEND"]
     live_context = requests[-1]
-    async with Bridge({**env,"PATH":str(cc.parent)+":"+env["PATH"]},wd,run/"managed") as b:
+    async with Bridge(user_install(env, "claude", cc), wd, run/"managed") as b:
         created=await b.call("create","--id","make","--harness","claude","--model","sonnet","--effort","medium")
         key=created["session"]
         ask_next.set()
