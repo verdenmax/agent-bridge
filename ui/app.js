@@ -2522,9 +2522,12 @@ function historyPanel(search,filtersState,initial=filtersState){
   const folder=path=>labels.get(path)||folderName(path);
   const atTop=()=>compact||drawer?.panel?.root===root;
   function matches(row){
+    if(project.value&&project.value!==row.project)return false;
     const term=q.value.trim().toLowerCase();
-    return (!project.value||project.value===row.project)&&
-      (!term||[row.engine,names[row.engine],row.session,taskTitle(row),namesByThread.get(threadKey(row))?.title,row.project].some(s=>s?.toLowerCase().includes(term)));
+    if(!term)return true;
+    const log=namesByThread.get(threadKey(row));
+    return [row.engine,names[row.engine],row.session,taskTitle(row),log?.session,log?.title,row.project]
+      .some(s=>s?.toLowerCase().includes(term));
   }
   function pins(){
     if(!atTop())return [];
@@ -2729,8 +2732,11 @@ async function branchChat(){
   }
 }
 $("forkWriter").onclick=branchChat;
-const desktopEnds=new Map(),desktopRefs=new Set();
+const desktopEnds=new Map(),desktopRefs=new Map();
 const desktopBusy=row=>(row?.state==="history"||idleTask(row))&&desktopRefs.has(row.thread_ref);
+function clearActivity(row){
+  if(desktopRefs.get(row.thread_ref)===row.session)desktopRefs.delete(row.thread_ref);
+}
 function trackDesktop(page,read,filtered=false){
   // A delayed history page still supplies the requested rows, but a newer
   // activity check may already have changed which threads are writable.
@@ -2741,9 +2747,14 @@ function trackDesktop(page,read,filtered=false){
   appliedActivity=read;
   taskReplies.observe(page.items);
   const tasks=page.desktop_tasks||page.items.filter(r=>r.desktop_running);
-  // A filtered view cannot clear activity outside the search results.
+  // A filtered page can retire only the exact logs it rechecked. Another
+  // project's record may share the same thread reference.
   if(!filtered)desktopRefs.clear();
-  for(const row of tasks)if(row.thread_ref&&historyRow(row).desktop_running)desktopRefs.add(row.thread_ref);
+  else if(page.desktop_active){
+    const active=new Set(page.desktop_active);
+    for(const row of page.items)if(!active.has(row.session))clearActivity(row);
+  }
+  for(const row of tasks)if(row.thread_ref&&historyRow(row).desktop_running)desktopRefs.set(row.thread_ref,row.session);
   if(idleTask(current)||current?.state==="history")controls();
   return tasks;
 }
@@ -2755,9 +2766,9 @@ function observeDesktop(row,page){
   const ended=(row.desktop_running||desktopBusy(row))&&page.desktop_running===false;
   row.desktop_running=!!page.desktop_running;
   row.updated=page.updated||row.updated;
-  if(row.desktop_running){desktopEnds.delete(row.session);if(row.thread_ref)desktopRefs.add(row.thread_ref);}
+  if(row.desktop_running){desktopEnds.delete(row.session);if(row.thread_ref)desktopRefs.set(row.thread_ref,row.session);}
   if(ended){
-    desktopRefs.delete(row.thread_ref);
+    clearActivity(row);
     desktopEnds.set(row.session,row.updated);
     sidebar?.redraw();drawer?.panel?.redraw();renderList();
   }

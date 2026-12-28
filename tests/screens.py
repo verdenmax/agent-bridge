@@ -2378,7 +2378,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 for no in range(1,216):
                     f.write(event("response_item",type="message",role="assistant",content=[{"text":history_line(no)}]))
                 f.write(event("turn_context",model="gpt-5.5",effort="high"))
-                f.write(event("event_msg",type="task_started",turn_id="native"))
+                f.write(event("event_msg",type="task_started",turn_id="first-desktop"))
             await b.call("create","--resume","log-missing","--id","index-start")
             # A short absence must not leave the idle binding writable for the
             # remainder of the desktop activity polling period.
@@ -2400,9 +2400,29 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(active).to_contain_text("仅查看")
         await pc.locator("#filter").fill("分析输入记录")
         await expect(pc.locator("#sessionPane .entry").filter(has_text="分析输入记录")).to_have_count(1)
+        # A narrower query cannot clear an unrelated busy task. A later
+        # search for the original log ID sees that exact task stop, and
+        # must lead back to the reusable binding with its draft intact.
+        await pc.evaluate("nextActivity=Date.now()+16000")
+        await pc.locator("#filter").fill("检查项目")
+        await expect(pc.locator("#recent .log")).to_have_count(17)
+        await expect(pc.locator("#send")).to_be_disabled()
+        with active_file.open("a") as f:
+            f.write(event("event_msg",type="turn_aborted",turn_id="first-desktop"))
+        await b.call("create","--resume","log-missing","--id","index-paused")
+        await pc.locator("#filter").fill(origin["session"])
+        await expect(pc.locator("#recent .caption span")).to_have_text("1")
+        await expect(idle_row).to_be_visible()
+        await expect(pc.locator("#recent .log")).to_have_count(0)
+        await expect(pc.locator("#send")).to_be_enabled()
+        await expect(pc.locator("#text")).to_have_value("等本轮结束后再发")
+        with active_file.open("a") as f:
+            f.write(event("event_msg",type="task_started",turn_id="native"))
+        await b.call("create","--resume","log-missing","--id","index-restarted")
         await pc.locator("#filter").fill("")
         await expect(pc.locator("#recent .log")).to_have_count(19)
         await expect(pc.locator("#recent .log").filter(has_text="分析输入记录")).to_have_count(0)
+        await expect(pc.locator("#send")).to_be_disabled()
         await expect(pc.locator("#count")).to_contain_text("正在执行 1")
         await expect(pc.locator("#count")).to_contain_text("仅查看")
         await expect(pc.locator("#count")).to_contain_text("可操作")

@@ -68,7 +68,8 @@
           taskTitle(rows[0])!==live.title||connected(old)!==live||writerBusy(old,{writer_busy:true}))
           throw Error("moved "+engine+" entry lost its live binding");
         const project=panel.root.querySelector("select");
-        for(const [path,term,expected] of [[old.project,"",0],[live.project,"",1],["","Original title",1]]){
+        for(const [path,term,expected] of [[old.project,"",0],[live.project,"",1],["","Original title",1],
+          ["",old.session,1],[old.project,old.session,0]]){
           project.value=path;search.value=term;panel.redraw();
           if(project.value!==path||topTasks(panel).length!==expected||panel.root.querySelector(".entry"))
             throw Error("moved "+engine+" entry failed project or title filter");
