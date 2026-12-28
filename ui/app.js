@@ -970,11 +970,24 @@ async function checkReceipt(r,onSettled){
   receipt();
 }
 // Keep the original command ID even when there is no live session yet.
-const dispatching=new Set();
+const dispatching=new Map();
+// Preserve only IDs of in-flight writes and their manual status actions.
+// A detached editor must not be able to send its unfinished upload later.
+function interruptDelivery(){
+  const message=checkReason(Error("OFFLINE"));
+  for(const [r,uncertain] of dispatching)uncertain({...r,check:true,message});
+  for(const r of new Set(attempts.values())){
+    if(!r.outgoing||r.outgoing.dispatched)continue;
+    // History resume can be uncertain even though its message never left.
+    if(r.check)unconfirmed.add(r);
+    else r.message="消息未发送，草稿已保留。";
+    finishOutgoing(r);
+  }
+}
 async function command(op,args,uncertain,id=nonce()){
   const r={id,op};
   if(op==="control")Object.assign(r,{session:args.session,control:args.command});
-  dispatching.add(r);
+  dispatching.set(r,uncertain);
   try{
     const result=await rpc(op,{...args,id:r.id});
     if(!["dispatching","unknown"].includes(result.state))return result;
@@ -1204,6 +1217,7 @@ async function refresh(){
       if(stale())return;
     }
     if(mobile&&catalog?.decide===false)for(const row of list)delete row.pending_count;
+    if(mobile)computers.verified(list);
     online=true;recovered("list");roster=list;subagents();
     taskReplies.observe(list);
     const next=list.find(r=>r.session===current?.session);
@@ -1724,6 +1738,7 @@ async function submit(op,reply){
     if(r.outgoing){
       r.outgoing.dispatched=true;r.message="发送中…";syncOutgoing();
     }
+    dispatching.set(r,saved=>{Object.assign(r,saved);unconfirmed.add(r);});
     const res=await rpc(op,args);
     if(r.generation!==cycle)return;
     record(r,res);
@@ -1742,7 +1757,7 @@ async function submit(op,reply){
     if(["DENIED","BAD_INPUT","BAD_FIELD","BAD_ATTACHMENT","ID_CONFLICT","READ_ONLY","BUSY"].includes(e.message)){
       r.message=r.outgoing&&e.message==="BUSY"?busySend:failure(e);r.failed=true;
     }else{r.message=checkReason(e);r.check=true;}
-  }finally{finish();if(r.generation===cycle)refresh();}
+  }finally{dispatching.delete(r);finish();if(r.generation===cycle)refresh();}
 }
 // Stop can move under the finger that just tapped Send. A quick rejection
 // can also restore the draft before the second tap. Remember no message data.
@@ -1954,6 +1969,8 @@ window.bridgeNotice=async()=>{
 function enter(){
   pairingRequest=null;
   taskReplies.start();
+  $("taskFolder").hidden=$("computerFiles").hidden=true;
+  if(mobile&&computers.sealed())banner("正在核实权限…","list");
   $("welcome").hidden=true;$("shell").hidden=false;
   $("create").hidden=mobile;$("disconnect").hidden=false;$("pair").hidden=mobile;
   mountSidebar();
@@ -2512,7 +2529,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
 function needsScope(list){
   // A failed initial catalog must not permanently hide workspace actions.
   // Recheck grants without re-enumerating engines on every list refresh.
-  if(!catalog)return catalogRequest?.generation!==cycle;
+  if(!catalog)return computers.sealed()||catalogRequest?.generation!==cycle;
   const menu=$("reviewer");
   return !list.length||current?.state==="history"||snapshot?.pending?.length||
     menu.value&&list.some(r=>r.session===current?.session&&!r.actions.includes(menu.dataset.intent||"reviewer"))||
@@ -2558,8 +2575,10 @@ async function recheckGrant(){
       // A second grant edit can invalidate even this read at the host's
       // final revision check. Confirm only membership, never replay a write.
       if(!attempt&&e.message==="DENIED")continue;
-      return leaveForPairing(e.message==="DENIED"?"当前授权已失效，请重新配对。":
-        "无法确认当前权限，请稍后从已配对的电脑重新连接。");
+      const offline=networkFailure(e)||["OFFLINE","DIRECT_FAILED","RELAY_OFFLINE"].includes(e.message);
+      try{computers.suspended(offline);}
+      finally{await leaveForPairing(e.message==="DENIED"?"当前授权已失效，请重新配对。":
+        "无法确认当前权限，请稍后从已配对的电脑重新连接。");}
     }
   }
 }
@@ -3102,7 +3121,7 @@ function commandMenu(chosen,arg="",draft=""){
   if(has(chosen)&&Object.prototype.hasOwnProperty.call(commands,chosen)){
     const [name,hint]=commands[chosen], input=el("input");
     const same=r=>r.control===chosen&&(r.session===session||r.thread===threadKey(row));
-    if([...dispatching].some(same))return flash(name+"正在提交，请等待结果。");
+    if([...dispatching.keys()].some(same))return flash(name+"正在提交，请等待结果。");
     const prior=["review","compact"].includes(chosen)&&[...unconfirmed].find(r=>r.check&&same(r));
     input.value=arg||$("sessionTitle").textContent;input.className="rename";
     input.setAttribute("aria-label","会话名称");

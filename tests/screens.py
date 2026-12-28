@@ -1520,6 +1520,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         assert pairing_steps[:9]==cancelled*2+["pair_claim","disconnect","pair_claim"],pairing_steps
         await device_ui.offline_switch(store)
         await app.get_by_text("used a",exact=True).wait_for()
+        await device_ui.interrupted_grant()
         device,=await pc.evaluate("rpc('devices')")
         async def change_scope(enabled,files=True,**options):
             await pc.evaluate("grant=>rpc('scope',grant)",dict(peer=device["peer"],workspace=True,files=files,decide=enabled,**options))

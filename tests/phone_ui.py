@@ -34,6 +34,7 @@ class Device:
         self.camera_granted = False
         self.save_gate = None
         self.scope_gate = None
+        self.scope_offline = False
         self.lost_send = None
         self.tour_offers = 0
 
@@ -44,6 +45,8 @@ class Device:
             return {"ok":True,"data":self.tour_offers==1}
         if action in self.unsupported:return {"ok":False,"error":"UNSUPPORTED"}
         body=req.get("body",{})
+        if body.get("scope_only") and self.scope_offline:
+            return {"ok":False,"error":"OFFLINE"}
         if body.get("scope_only") and self.scope_gate:
             await asyncio.wait_for(self.scope_gate.wait(),15)
         if body.get("op")=="send" and self.lost_send=="armed":
@@ -524,6 +527,23 @@ class Device:
         await expect(page.locator("#modal")).to_be_hidden()
         assert len(store["target"]["entries"])==1
         assert store["target"]["active"]==store["target"]["preferred"]
+
+    async def interrupted_grant(self):
+        page=self.page
+        draft="网络恢复后核对"
+        await page.locator("#text").fill(draft)
+        await page.wait_for_function("()=>!scopeRequest&&!catalogRequest")
+        self.scope_offline=True
+        try:
+            await page.evaluate("recheckGrant()")
+            await expect(page.locator("#shell")).to_be_hidden()
+            await expect(page.locator("#text")).to_have_value("")
+        finally:
+            self.scope_offline=False
+        await page.locator("#savedDevices").click()
+        await page.locator(".deviceSelect").click()
+        await expect(page.locator("#text")).to_have_value(draft)
+        await page.locator("#text").fill("")
 
     async def settings_grants(self,change_scope):
         page=self.page
