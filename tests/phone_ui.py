@@ -281,7 +281,13 @@ class Device:
         await expect(page.locator("#messages")).to_be_empty()
         await expect(page.locator("#receipt")).to_be_empty()
         await expect(page.locator("#outgoing")).to_be_hidden()
-        await self.device_menu()
+        await page.locator("#switcher").click()
+        await page.locator("#disconnect").click()
+        await page.get_by_text("连接详情",exact=True).click()
+        await expect(page.locator(".connectionInfo")).to_contain_text("仅查看")
+        await expect(page.locator(".connectionInfo")).not_to_contain_text("审批和回答问题")
+        await page.locator("#dialogBack").click()
+        await page.locator(".computers").click()
         await page.locator(".deviceEdit").last.click()
         await page.emulate_media(color_scheme="dark")
         await page.get_by_label("电脑名称").fill("工作电脑")
@@ -400,6 +406,36 @@ class Device:
         await expect(page.locator("#modal")).to_be_hidden()
         assert len(store["target"]["entries"])==1
         assert store["target"]["active"]==store["target"]["preferred"]
+
+    async def settings_grants(self,change_scope):
+        page=self.page
+        # These pages use local state. A narrower project grant shouldn't
+        # dismiss them or redirect navigation back to the top of settings.
+        for item,title in [("系统权限","系统权限"),("切换或添加电脑","我的电脑"),("检查更新","应用更新")]:
+            await page.locator("#dialogBody").get_by_text(item,exact=True).click()
+            await change_scope(False,files=False)
+            await page.evaluate("queryScope()")
+            await expect(page.locator("#modal[open] #dialogTitle")).to_have_text(title)
+            await change_scope(True)
+            await page.evaluate("queryScope()")
+            await page.locator("#dialogBack").click()
+        await page.get_by_text("连接详情",exact=True).click()
+        details=page.locator(".connectionInfo")
+        await expect(details).to_contain_text("可发送消息")
+        await expect(details).to_contain_text("审批和回答问题")
+        await expect(details).to_contain_text("浏览项目文件")
+        await change_scope(True,files=False)
+        await page.evaluate("queryScope()")
+        await expect(details).not_to_contain_text("浏览项目文件")
+        await expect(details).to_contain_text("审批和回答问题")
+        await change_scope(False)
+        await page.evaluate("queryScope()")
+        await expect(details).not_to_contain_text("审批和回答问题")
+        await expect(details).to_contain_text("浏览项目文件")
+        await change_scope(True)
+        await page.evaluate("queryScope()")
+        await expect(details).to_contain_text("审批和回答问题")
+        await page.locator("#dialogBack").click()
 
     async def check_sheet(self,selector):
         # WKWebView may still be panned while a keyboard is dismissing.

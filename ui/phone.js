@@ -428,7 +428,7 @@ const phone=(()=>{
       actions.replaceChildren(next);
       if(focused)status.focus({preventScroll:true});
     }
-    modal("应用更新",card,actions,visit);parentPage(parent);
+    settingsModal("应用更新",card,actions,visit);parentPage(parent);
     const active=()=>actions.isConnected&&$("modal").open;
     try{
       const app=await native({action:"appInfo"});
@@ -544,7 +544,7 @@ const phone=(()=>{
   function permissions(){
     const rows=el("div",null,"systemPermissions"),help=el("p","需要使用相应功能时，应用才会请求权限。","settingsHelp");
     const open=button("打开应用设置","border wide",()=>native({action:"systemSettings"}));
-    modal("系统权限",group("此设备",rows),help,open);
+    settingsModal("系统权限",group("此设备",rows),help,open);
     parentPage(settings);
     let revision=0;
     async function read(){
@@ -568,18 +568,34 @@ const phone=(()=>{
     rows.addEventListener("resume",read);
     rows.textContent="正在读取权限…";read();
   }
+  function showGrant(scope,data){
+    const range=data.machine?"整台电脑":data.workspace?data.project||"工作区":"仅当前任务";
+    const extra=[];
+    if(data.write&&data.decide)extra.push("审批和回答问题");
+    if(data.workspace&&data.files)extra.push("浏览项目文件");
+    if(data.sandbox)extra.push("切换 Codex 沙箱");
+    scope.replaceChildren("授权范围 · "+range,el("br"),"任务权限 · "+(data.write?"可发送消息":"仅查看"));
+    if(extra.length)scope.append(el("br"),"附加权限 · "+extra.join("、"));
+  }
+  function syncSettings(previous,data){
+    // Preserve the selected subpage, including any route test or update in progress.
+    const scope=$("dialogBody").querySelector(".connectionGrant");
+    if(scope)showGrant(scope,data);
+    else if($("dialogBody").querySelector(".connectionOptions")&&
+            (!!previous.decide!==!!data.decide||!!previous.write!==!!data.write))settings(data);
+  }
   let routeWrite;
   async function settings(grant,connection=false){
     let routeError;
     if(routeWrite){
       const original=target,wait=el("p","正在保存连接策略…");
-      modal("设置",wait);drawerParent("#disconnect");
+      settingsModal("设置",wait);drawerParent("#disconnect");
       try{await routeWrite;}catch(e){if(target===original)routeError=failure(e);}
       if(!inDialog(wait))return;
       grant=null;
     }
     // Forgetting a computer is local, even when the network is unavailable.
-    const old=target,id=cycle,scope=el("p","正在读取权限…"),options=el("div",null,"connectionOptions");
+    const old=target,id=cycle,scope=el("p","正在读取权限…","connectionGrant"),options=el("div",null,"connectionOptions");
     const route=el(connection?"p":"small","正在检查连接…");
     const active=()=>id===cycle&&target===old&&inDialog(route);
     const automatic=old.v===2&&old.fallback==="forward";
@@ -587,6 +603,10 @@ const phone=(()=>{
     const probe=el("p");probe.hidden=true;
     let routeCurrent=false;
     function showPath(data){
+      if(connection&&routeCurrent!==!!data){
+        if(data)showGrant(scope,data);
+        else scope.textContent="连接中断，暂时无法核对权限。";
+      }
       routeCurrent=!!data;
       const label=({lan:"局域网直连",ipv6:"IPv6 直连",p2p:"公网 P2P 直连",forward:automatic?"自有服务器转发 · 后台尝试直连":"自有服务器转发",relay:"中继"})[data?.connection_path];
       const reason=({coordinator:"未收到协调服务回复",candidate:"未收到电脑的公网候选地址",peer:"未收到电脑的直连确认",route:"候选地址不可用",handshake:"直连握手未完成",validation:"直连授权检查未通过",network:"当前网络无法建立直连"})[data?.direct_probe];
@@ -599,11 +619,11 @@ const phone=(()=>{
       const details=el("div",null,"connectionInfo");
       details.append(scope,el("p","连接策略 · "+policy),route,probe);
       if(old.v===3)relayUI.usage(details);
-      modal("连接详情",group(computers.title(),details),routeChoice);
+      settingsModal("连接详情",group(computers.title(),details),routeChoice);
       parentPage(settings);
     }else{
       const versionLabel=el("small");
-      modal("设置",
+      settingsModal("设置",
         group("设备与连接",computers.shortcut(),setting("连接详情","globe",()=>settings(null,true),route)),
         group("任务与提醒",options),
         group("应用",setting("系统权限","shield",permissions),
@@ -614,7 +634,6 @@ const phone=(()=>{
         if(active()&&app?.version)versionLabel.textContent=updateDownload?"正在下载 "+updateDownload.tag:app.version;
       }).catch(()=>{});
     }
-    $("modal").classList.add("settingsPage");
     if(routeError)$("dialogError").textContent=routeError;
     // Refresh the displayed route from the actual shared stream, even if settings stay open.
     let switching=false,routeTimer;
@@ -670,11 +689,7 @@ const phone=(()=>{
     try{data=grant||await (!catalog&&catalogRequest?.generation===cycle?catalogRequest.promise:readScope());}
     catch(e){if(active())scope.textContent=failure(e);}
     if(!active())return;
-    if(data){
-      scope.textContent="授权范围 · "+(data.machine?"整台电脑":data.workspace?data.project:"仅当前任务");
-
-      if(!connection&&data.workspace&&data.write)options.append(setting("新任务默认设置","layers",()=>taskDialog(true)));
-    }
+    if(!connection&&data?.workspace&&data.write)options.append(setting("新任务默认设置","layers",()=>taskDialog(true)));
     showPath(data);
     scheduleRoute();
     if(connection&&old.v!==2)offerRoute(data?.direct_target);
@@ -743,5 +758,5 @@ const phone=(()=>{
     options.append(panel);
     read();
   }
-  return {init,settings,cameraProblem,controls:sync,tool,describe,syncApprovalSheet,syncToolSheet,updates,cancel,coverComposer,recording:()=>!!dictation,nextTag};
+  return {init,settings,syncSettings,cameraProblem,controls:sync,tool,describe,syncApprovalSheet,syncToolSheet,updates,cancel,coverComposer,recording:()=>!!dictation,nextTag};
 })();

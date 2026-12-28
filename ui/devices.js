@@ -216,7 +216,7 @@ const computers=(()=>{
     if(saving){
       const waiting=el("p","正在保存电脑列表…");
       waiting.setAttribute("role","status");
-      modal("我的电脑",waiting);
+      settingsModal("我的电脑",waiting);
       if(!$("shell").hidden)parentPage(phone.settings);
       const error=await saving.then(()=>"",failure);
       if(!inDialog(waiting))return;
@@ -243,7 +243,7 @@ const computers=(()=>{
       leave();return leaveForPairing();
     });
     add.prepend(icon("plus"));
-    modal(chooseDefault?"选择默认电脑":"我的电脑",list,add,el("p",chooseDefault?
+    settingsModal(chooseDefault?"选择默认电脑":"我的电脑",list,add,el("p",chooseDefault?
       "选择或添加的电脑将在启动时自动连接。":"启动时自动连接默认电脑。点右侧菜单可更改默认电脑或名称。"));
     if(!$("shell").hidden)parentPage(phone.settings);
   }

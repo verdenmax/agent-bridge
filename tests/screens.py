@@ -1495,6 +1495,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         assert device["persistent"] and device["expires"] is None
         await app.locator("#switcher").click()
         await app.locator("#disconnect").click()
+        await device_ui.settings_grants(change_scope)
         notices=app.get_by_role("switch",name="后台审批提醒")
         await expect(notices).to_have_attribute("aria-checked","false")
         started,release_notice=store["notice_gate"]=asyncio.Event(),asyncio.Event()

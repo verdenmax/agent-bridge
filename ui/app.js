@@ -287,6 +287,10 @@ function editorModal(allowed,...args){
   modal(...args);
   editorAllowed=allowed;
 }
+function settingsModal(...args){
+  modal(...args);
+  $("modal").classList.add("settingsPage");
+}
 function modal(title,...children) {
   if(drawer)drawerVisit={cycle,filter:drawer.panel?.filter(),top:$("dialogBody").scrollTop};
   editorAllowed=null;draftDialog=false;
@@ -2206,8 +2210,8 @@ function applyScope(data,full=false,request=++scopeRead){
   }
   $("create").hidden=!(data.workspace&&data.write);
   drawer?.syncAccess?.();
-  if(previous&&(!!previous.decide!==!!data.decide||!!previous.write!==!!data.write)&&
-     $("modal").open&&$("modal").classList.contains("settingsPage"))phone.settings(data,!!$("modal").querySelector(".connectionInfo"));
+  if(previous&&$("modal").matches("[open].settingsPage")&&grantKey(previous)!==grantKey(data))
+    phone.syncSettings(previous,data);
   quota.sync();
   if(current?.state==="history"&&snapshot)historyOptions(current,snapshot);
   if(snapshot&&previous&&previous.write!==data.write)draw(snapshot);
