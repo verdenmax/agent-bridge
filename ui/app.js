@@ -2341,11 +2341,14 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     section.ontoggle=summary;
     const missing=el("div",null,"defaultWarning");
     missing.setAttribute("role","alert");
+    const selection=()=>({harness:h.value,model:m.value,effort:e.value});
+    let unavailable;
     const updateAction=()=>{
       const info=installed?.[h.value];
+      missing.hidden=!unavailable;
       go.disabled=!missing.hidden||(!settings&&!!info&&!info.selected);
     };
-    const chosen=()=>{missing.hidden=true;updateAction();summary();};
+    const chosen=()=>{unavailable=null;updateAction();summary();};
     trigger.onclick=()=>{
       const key=h.value;
       pickers.models(trigger,options[key],m,e,null,chosen,()=>h.value===key&&open()&&section.open&&!form.disabled);
@@ -2365,7 +2368,9 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
             const latest=await loadCatalog();
             if(!open()||!latest.workspace||!latest.write)return;
             options=latest.harnesses;installed=latest.installations;
-            setModels(missing.hidden?{model:m.value,effort:e.value}:defaults);
+            // A temporary empty catalog must not replace this choice with the
+            // saved defaults, which may even belong to a different engine.
+            setModels(unavailable||selection());
           }catch(e){if(open())throw e;}
           finally{form.disabled=false;}
         }));
@@ -2377,12 +2382,11 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       m.disabled=!rows.length;
       if(rows.some(x=>x.id===saved.model))m.value=saved.model;
       efforts(e,rows,m.value,saved.effort);summary();
-      const unavailable=(saved.model&&!m.value)||(saved.effort&&!e.value);
-      missing.hidden=!unavailable;
+      unavailable=(saved.model&&!m.value)||(saved.effort&&!e.value)?saved:null;
       if(unavailable){
         section.open=true;
         const old=[saved.model,pickers.strength(saved.effort)].filter(Boolean).join(" · ");
-        missing.replaceChildren(el("span","已保存的 "+old+" 暂不可用，请重新选择。"),
+        missing.replaceChildren(el("span",old+" 暂不可用，请重新选择。"),
           button("使用引擎默认值","quiet",()=>{m.value="";m.onchange();}));
       }
       top.textContent=settings?(data.machine?"应用于这台电脑上新建的任务。":"仅应用于已授权的项目。"):h.value==="antigravity"&&!rows.length?"首次连接后可从会话中选择模型。":"";
@@ -2406,7 +2410,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       }
     };
     async function commit(){
-      const generation=cycle,spec={harness:h.value,model:m.value,effort:e.value};
+      const generation=cycle,spec=selection();
       if(settings){
         await saveDefaults(spec);
         if(generation===cycle&&open())dismiss();

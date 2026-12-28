@@ -120,10 +120,11 @@ const pickers=(()=>{
     const current=()=>selection(rows,model,effort,observed);
     function choose(id,level=""){
       if(!check())return;
-      const candidate=rows.find(m=>m.id===id);
-      if((id&&!candidate)||(level&&!candidate?.efforts.includes(level)))return close();
-      model.value=id;
-      efforts(effort,rows,id,level);
+      if(model.value!==id||effort.value!==level){
+        model.value=id;
+        efforts(effort,rows,id,level);
+      }
+      // Reselecting the same model can resolve an unavailable saved effort.
       change();
     }
     function menu(){
@@ -133,7 +134,9 @@ const pickers=(()=>{
       const choices=[row("默认",description,()=>{choose("");close();},!model.value)];
       for(const m of rows){
         const option=row(displayName(m.id,m.name),null,()=>{
-          if(model.value!==m.id)choose(m.id);
+          // Keep only an explicit, supported level. An observed default is
+          // presentation only and must not become an override on another model.
+          choose(m.id,effort.value);
           if(m.efforts?.length>1)overview();else close();
         },model.value===m.id);
         option.dataset.model=m.id;option.title=m.id;choices.push(option);

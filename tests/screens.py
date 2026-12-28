@@ -932,18 +932,31 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#roster .entry")).to_have_count(0)
         # Same catalog contract as a Windows machine. Missing tools should never
         # discard the prompt or prevent selecting another installed harness.
+        saved_default=dict(harness="codex",model="retired",effort="high")
         async def retired(route):
             if not route.request.post_data_json.get("scope_only"):
                 return await route.continue_()
             payload=await (await route.fetch()).json()
-            payload["data"]["defaults"]=dict(harness="codex",model="retired",effort="high")
+            payload["data"]["defaults"]=saved_default
             await route.fulfill(json=payload)
         await pc.route("**/rpc",retired)
         await pc.locator("#new").click()
         await expect(pc.locator("#dialogBody")).to_contain_text("retired")
-        await pc.unroute("**/rpc",retired)
         await expect(pc.locator("#startTask")).to_be_disabled()
         await pc.get_by_role("button",name="使用引擎默认值",exact=True).click()
+        await expect(pc.locator("#startTask")).to_be_enabled()
+        await pc.locator("#close").click()
+        # The model still exists but its old effort no longer does. Reselect
+        # that same model without switching away or dropping the model itself.
+        saved_default.update(harness="claude",model="haiku")
+        await pc.locator("#settings").click()
+        await pc.locator("#defaults").click()
+        await expect(pc.locator("#startTask")).to_be_disabled()
+        await pc.unroute("**/rpc",retired)
+        await pc.locator("#taskPicker").click()
+        await pc.locator('[data-model="haiku"]').click()
+        await expect(pc.locator("#taskModel")).to_have_value("haiku")
+        await expect(pc.locator("#taskEffort")).to_have_value("")
         await expect(pc.locator("#startTask")).to_be_enabled()
         await pc.locator("#close").click()
         await pc.evaluate("""()=>{
@@ -963,16 +976,32 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#startTask")).to_be_enabled()
         await expect(pc.locator("#prompt")).to_have_value("保留草稿")
         await pc.locator("#harness").select_option("codex")
+        await pc.locator("#taskPicker").click()
+        await pc.locator('[data-model="gpt-5.5"]').click()
+        await pc.locator("#effortRange").press("End")
+        await pc.keyboard.press("Escape")
+        missing=True
         async def refreshed(route):
-            if route.request.post_data_json["op"]!="catalog":
+            request=route.request.post_data_json
+            if request["op"]!="catalog" or request.get("scope_only"):
                 return await route.continue_()
             result=await route.fetch()
             body=await result.json()
-            body["data"]["installations"]={"codex":dict(status="found",selected="npm",sources=["npm"])}
+            if missing:
+                body["data"]["harnesses"]["codex"]=[]
+                body["data"]["installations"]={"codex":dict(status="not_found",selected=None,sources=[])}
+            else:
+                body["data"]["installations"]={"codex":dict(status="found",selected="npm",sources=["npm"])}
             await route.fulfill(response=result,json=body)
         await pc.route("**/rpc",refreshed)
         await pc.get_by_text("重新检测",exact=True).click()
+        await expect(pc.locator(".defaultWarning")).to_contain_text("gpt-5.5")
+        await expect(pc.locator("#startTask")).to_be_disabled()
+        missing=False
+        await pc.get_by_text("重新检测",exact=True).click()
         await expect(pc.locator(".installHint")).to_contain_text("npm")
+        await expect(pc.locator("#taskModel")).to_have_value("gpt-5.5")
+        await expect(pc.locator("#taskEffort")).to_have_value("xhigh")
         await expect(pc.locator("#startTask")).to_be_enabled()
         await expect(pc.locator("#prompt")).to_have_value("保留草稿")
         await pc.unroute("**/rpc",refreshed)
@@ -1059,6 +1088,14 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await check_surface(pc,"#choicePanel")
         await pc.locator("#effortRange").press("End")
         await expect(pc.locator("#taskEffort")).to_have_value("high")
+        await pc.locator(".pickerModel").click()
+        await pc.locator('[data-model="opus"]').click()
+        await expect(pc.locator("#taskEffort")).to_have_value("high")
+        await pc.locator("#effortRange").press("End")
+        await expect(pc.locator("#taskEffort")).to_have_value("max")
+        await pc.locator(".pickerModel").click()
+        await pc.locator('[data-model="sonnet"]').click()
+        await expect(pc.locator("#taskEffort")).to_have_value("")
         await pc.keyboard.press("Escape")
         await expect(pc.locator("#modal")).to_be_visible()
         await pc.locator("#harness").select_option("antigravity")
