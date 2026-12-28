@@ -359,6 +359,11 @@ const phone=(()=>{
       details(row.toolEvent,session,thread,row.closest("#decisions .decision"),row);
     });
     row.toolEvent=e;
+    // The open sheet is outside the transcript. Its record must follow
+    // this same call when pagination moves the source to an earlier page.
+    const sheet=previous&&e.pageEnd!=null&&activeSheet();
+    if(e.record&&sheet?.source===row&&sheet.session===session&&!sheet.approval)
+      recordButton($("dialogBody"),session,e);
     row.replaceChildren(icon(view.icon),el("span",view.label));
     row.className="activity "+(e.status||"unknown");
     row.title=view.label;

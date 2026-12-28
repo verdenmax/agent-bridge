@@ -160,11 +160,21 @@ function pageButton(label,load,wide=false){
   },{keepFocus:true});
 }
 function agentRows(list,page,choose,more){
+  // A sibling's progress may arrive between pointerdown and pointerup.
+  const prior=new Map(Array.from(list.querySelectorAll(".agentRow"),n=>[n.dataset.session,n]));
   const nodes=page.items.map(r=>{
-    const open=button("","agentRow",()=>choose(r));
+    const old=prior.get(r.session);
+    const open=old&&old.task.thread_ref===r.thread_ref&&old.task.engine===r.engine?
+      old:button("","agentRow",()=>choose(open.task));
     open.dataset.session=r.session;
-    if(alreadyReading(r,list===$("agentRows")?null:childReading)){
-      open.disabled=true;
+    open.task=r;
+    const disabled=!!alreadyReading(r,list===$("agentRows")?null:childReading);
+    const label=json([r.title,r.agent_status,r.updated,disabled,online,displayedDay,displayedZone]);
+    if(open.taskLabel===label)return open;
+    open.taskLabel=label;
+    open.replaceChildren();
+    open.disabled=disabled;
+    if(disabled){
       open.append(el("span",agentName(r)),el("small","上级记录"));
       return open;
     }
@@ -332,7 +342,7 @@ function childView(row,listTop,source){
   messageActions.stop();
   const dialog=$("agentDialog"),scroll=$("agentMessages"),id=version;
   const body=el("div"),older=el("div"),more=button("加载中…","quiet earlier",load,{keepFocus:true});
-  const up=childReading,frame=el("div");
+  const up=childReading,frame=el("div"),keyboard=document.activeElement.matches(":focus-visible");
   if(up){
     up.focus=source||document.activeElement;
     rememberReading(scroll,up,atTail(scroll));
@@ -346,6 +356,10 @@ function childView(row,listTop,source){
   frame.append(more,older,body);scroll.append(frame);
   if(!dialog.open)presentDialog(dialog);
   else $("agentBack").focus({preventScroll:true});
+  if(keyboard){
+    scroll.tabIndex=-1;
+    scroll.focus({preventScroll:true});
+  }
   scroll.onscroll=position.onscroll=()=>{
     if(reflowing(scroll,position))return;
     const up=scroll.scrollTop<position.top;
@@ -827,18 +841,38 @@ function updateRows(container,rows){
     else container.insertBefore(node,next);
   }
 }
+// A one-step fragment has no group header. If the leading step moves
+// to an older page, the remaining group's header follows the last step.
+function readingRef(node){
+  const last=node.matches(".steps>summary")?node.nextElementSibling.lastElementChild:null;
+  return ()=>node.isConnected?node:last?.closest(".steps")?.firstElementChild;
+}
 // Measure before either page changes. Rows may leave the live window and
 // reappear in the previous page in the same update.
 function readingAnchor(rows,viewport=$("scroll")){
   const bounds=viewport.getBoundingClientRect();
+  const center=viewport===$("scroll")?bounds.top+bounds.height/2:bounds.top;
+  let restore;
   for(const node of rows){
-    if(!viewport.contains(node))continue;
+    if(!viewport.contains(node)||node.closest(".steps:not([open]) .activityLog"))continue;
     const rect=node.getBoundingClientRect();
-    if(rect.bottom>bounds.top&&rect.top<bounds.bottom){
-      const offset=rect.top-bounds.top;
-      return ()=>{viewport.scrollTop+=node.getBoundingClientRect().top-viewport.getBoundingClientRect().top-offset;};
-    }
+    if(rect.bottom<=bounds.top||rect.top>=bounds.bottom)continue;
+    if(restore&&rect.top>center)break;
+    const offset=rect.top-bounds.top,anchor=readingRef(node);
+    restore=()=>{
+      const row=anchor();
+      if(!viewport.contains(row))return;
+      const group=row.closest(".activityLog")?.closest(".steps");
+      if(group&&!group.open)group.open=true;
+      viewport.scrollTop+=row.getBoundingClientRect().top-viewport.getBoundingClientRect().top-offset;
+    };
+    if(rect.bottom>=center)break;
   }
+  return restore;
+}
+function transcriptAnchor(container){
+  return readingAnchor(container.querySelectorAll(
+    ":scope > :not(.steps,.activityLog), .steps > summary, .activityLog > *"));
 }
 // Reparenting during folding or pagination can clear focus and native selection.
 // Restore only nodes that actually survived in this transcript.
@@ -846,15 +880,18 @@ function readingInteraction(container){
   const focused=document.activeElement,selection=window.getSelection();
   const {anchorNode,anchorOffset,focusNode,focusOffset}=selection||{};
   const picked=selection&&!selection.isCollapsed&&(container.contains(anchorNode)||container.contains(focusNode));
-  const refocus=container.contains(focused);
-  if(!picked&&!refocus)return;
+  const refocus=container.contains(focused)?readingRef(focused):null;
+  const expanded=container.querySelectorAll(".steps[open] > .activityLog > :last-child");
+  if(!picked&&!refocus&&!expanded.length)return;
   function reveal(node){
     const group=node.parentElement?.closest(".activityLog")?.closest(".steps");
-    if(group)group.open=true;
+    if(group&&!group.open)group.open=true;
   }
   return ()=>{
-    if(refocus&&focused.isConnected&&focused!==document.activeElement){
-      reveal(focused);focused.focus({preventScroll:true});
+    for(const last of expanded)if(last.isConnected)reveal(last);
+    const target=refocus?.();
+    if(target?.isConnected&&target!==document.activeElement){
+      reveal(target);target.focus({preventScroll:true});
     }
     if(picked&&anchorNode.isConnected&&focusNode.isConnected&&
       (anchorNode!==selection.anchorNode||focusNode!==selection.focusNode)){
@@ -898,8 +935,13 @@ function bridgeGap(before,container){
       const below=top<scroll.getBoundingClientRect().top,height=scroll.scrollHeight;
       const first=page.events[0],at=first?tail.findIndex(e=>e.position===first.position):-1;
       if(at>=0&&continuesPage(tail,at,page.events)){
+        // Filling a gap can split the tool group the user is still reading.
+        const restore=following||below?null:transcriptAnchor(frozen);
+        const interaction=readingInteraction(frozen);
         updateRows(frozen,[...frozenRows(tail.slice(0,at),page.before,frozen,prior),
           ...frozenRows(page.events,before,frozen,prior)]);
+        interaction?.();
+        restore?.();
         if(more.matches(":focus-visible"))focusRecord(frozen.children[tail.length]||frozen.lastElementChild);
         more.remove();
       }else if(page.before!=null&&at<0){
@@ -926,7 +968,13 @@ function draw(view){
   const events=view.events.filter(e=>!e.streaming||!liveAssistant);
   const bottom=nearEnd(),container=$("messages"),restoreInteraction=readingInteraction(container);
   const editing=document.activeElement?.closest(".replyCard .answerField :is(textarea,.choice)");
+  // Grouping can temporarily detach the live stack and clamp scrollTop.
+  // Measure the individual step before messageNodes moves it.
+  const restore=bottom?null:transcriptAnchor(container);
   let displaced;
+  // The reader can lose a page to a burst before ever reaching the lazy loader.
+  if(!bottom&&view.before!=null&&pages.tail?.[0]?.position!=null&&
+     events[0]?.position!=null&&events[0].position!==pages.tail[0].position)pages.paging=true;
   // Retain the rows displaced from the current window when a new turn arrives.
   if(!pages.paging)pages.cursor=view.before;
   else if(pages.tail?.length&&events.length&&events[0].position!=null){
@@ -947,7 +995,6 @@ function draw(view){
     const row=current;
     out.push(button("读取会话失败，点击重试","border earlier",()=>openTask(row)));
   }else if(!events.length&&!snapshot?.active_turn&&view.before==null&&!pages.paging)out.push(el("p",current.state==="history"?"没有可显示的消息":"想让 "+names[current.engine]+" 做什么？","center welcomePrompt"));
-  const restore=bottom?null:readingAnchor(out);
   pageControl();
   if(displaced){$("previous").hidden=false;$("previous").append(...displaced);}
   updateRows(container,out);

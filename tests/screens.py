@@ -136,7 +136,11 @@ async def check_live_pages(pc,append):
 
     scroll,earlier=pc.locator("#scroll"),pc.locator("#earlier")
     await expect(pc.locator("#previous .msg")).to_have_count(0)
+    # Reading above the tail protects the whole visible page, even before
+    # the first lazy load has moved a message into the older region.
+    first=await pc.locator("#messages .bubble").first.text_content()
     await read_during_append("History line 216")
+    await expect(scroll.locator(".bubble").first).to_have_text(first)
 
     # The live window advances both during the failed request and before retry.
     requested,release=asyncio.Event(),asyncio.Event()
@@ -503,7 +507,15 @@ async def check_composer(page):
           if(document.activeElement!==file)throw Error("lost file while tool output grew");
           const record=view.querySelector(".toolRecord");
           record.focus({preventScroll:true});
-          update({...next,status:"done",pageEnd:52});
+          if(mobile&&!approval){
+            // The completed tool has left the live window while its sheet
+            // remains open. The next detail read must use the older page.
+            const tail={kind:"text",role:"assistant",text:"done",position:52};
+            draw({events:[{...next,status:"done"},tail]});
+            pages.paging=true;
+            draw({events:[tail],before:52});
+            if(!$("previous").contains(source))throw Error("tool did not move to older history");
+          }else update({...next,status:"done",pageEnd:52});
           if(document.activeElement!==record)throw Error("lost tool record focus");
           response={text:"details"};record.click();
           const call=calls.at(-1);
@@ -511,6 +523,7 @@ async def check_composer(page):
             throw Error("stale tool cursor");
           dismiss();
           if(mobile&&document.activeElement!==source)throw Error("lost tool row on return");
+          if(mobile&&!approval)resetPages();
         }
         // The tool can fold and move offscreen behind its record.
         const run={kind:"tool",status:"running",turn:"run",name:"Read",record:true};
@@ -979,7 +992,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#agents")).to_contain_text("运行中")
         await pc.wait_for_function("()=>$('agents').getBoundingClientRect().right===innerWidth && $('agents').clientHeight===innerHeight")
         await capture(pc,"child-sidebar")
-        await pc.get_by_text("test_runner",exact=True).click()
+        # A sibling update while pressing the child must not swallow the click.
+        worker=pc.locator("#agentRows .agentRow").filter(has_text="test_runner")
+        await worker.evaluate("""row=>row.addEventListener("pointerdown",()=>{
+          agentRows($("agentRows"),childPage,childView,()=>subagents(true));
+        },{once:true})""")
+        await worker.click()
         await expect(pc.locator(".agentWork")).to_contain_text("Verified by worker")
         reader=pc.locator("#agentDialog")
         await expect(reader.locator(".fileCard img")).to_have_count(len(photos))
@@ -1019,7 +1037,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#text")).to_be_focused()
         await pc.locator("#text").fill("继续原会话")
         await pc.locator("#agentToggle").click()
-        await pc.get_by_text("test_runner",exact=True).click()
+        await worker.press("Enter")
+        await expect(pc.locator("#agentMessages")).to_be_focused()
         # A menu item is detached before copying. Its failure belongs to the
         # originating child, even when another reader has since opened.
         await pc.evaluate("""()=>{
@@ -4234,6 +4253,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.set_viewport_size({"width":320,"height":653})
         await check_model_labels(pc)
         await pc.set_viewport_size(size)
+        # Let the rotation restore its scroll intent before manually
+        # moving to the middle of the transcript in check_live_pages.
+        await pc.wait_for_function("()=>!reflowing($('scroll'),pages)")
         async def push_line(text):
             lines=text if isinstance(text,list) else [text]
             with active_file.open("a") as f:
