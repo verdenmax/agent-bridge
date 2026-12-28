@@ -20,7 +20,8 @@ final class Updates {
     private final Executor local;
     // A recreated Activity must wait until the previous writer closes its file.
     private static final ExecutorService worker=new ThreadPoolExecutor(1,1,0,TimeUnit.SECONDS,new ArrayBlockingQueue<Runnable>(2));
-    private String checked,expected,verified,verifiedDigest;
+    private String checked,expected,verified;
+    private volatile String verifiedDigest;
     private boolean recheckPart;
     Updates(MainActivity host,Executor local){this.host=host;this.local=local;}
     private volatile boolean closed;
@@ -39,11 +40,15 @@ final class Updates {
                 .put("speed",current.speed()).put("verifying",current.verifying));
         }catch(Exception e){host.result(id,false,"UPDATE_FAILED");}
     }
-    private void launch(int id,Intent intent,boolean settings){
+    private void launch(int id,Intent intent,boolean settings,File apk){
+        String digest=verifiedDigest;
         host.runOnUiThread(()->{
-            if(host.isFinishing()||host.isDestroyed()||!host.hasWindowFocus()){
+            if(closed||host.isFinishing()||host.isDestroyed()||!host.hasWindowFocus()||
+               apk!=null&&!digest.equals(verifiedDigest)){
                 host.result(id,false,"CANCELLED");return;
             }
+            // The OS can evict a cache entry between verification and UI dispatch.
+            if(apk!=null&&!apk.isFile()){host.result(id,false,"BAD_UPDATE");return;}
             try{
                 host.startActivity(intent);
                 host.result(id,!settings,settings?"INSTALL_PERMISSION":true);
@@ -84,7 +89,7 @@ final class Updates {
             URI uri=new URI(req.getString("url"));
             if(uri.getHost()==null||uri.getUserInfo()!=null||
               !("https".equals(uri.getScheme())||"http".equals(uri.getScheme())))throw new IllegalArgumentException();
-            launch(id,new Intent(Intent.ACTION_VIEW,Uri.parse(uri.toASCIIString())).addCategory(Intent.CATEGORY_BROWSABLE),false);
+            launch(id,new Intent(Intent.ACTION_VIEW,Uri.parse(uri.toASCIIString())).addCategory(Intent.CATEGORY_BROWSABLE),false,null);
             return null;
         }
         boolean lookup=op.equals("checkAsset");
@@ -132,7 +137,7 @@ final class Updates {
             if(lookup)return new JSONObject().put("partial",part.length());
         }
         if(download){
-            verified=null;
+            verified=verifiedDigest=null;
             UpdateTransfer active=new UpdateTransfer(tag);
             transfer=active;
             try{
@@ -153,10 +158,10 @@ final class Updates {
             throw new IllegalArgumentException();
         verify(apk,app,flags,tag,UpdateTransfer.digest(apk));
         if(!pm.canRequestPackageInstalls()){
-            launch(id,new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+pkg)),true);
+            launch(id,new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+pkg)),true,apk);
         }else{
             launch(id,new Intent(Intent.ACTION_VIEW).setDataAndType(UpdateProvider.uri(host,expected),UpdateProvider.MIME)
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),false);
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),false,apk);
         }
         return null;
     }
