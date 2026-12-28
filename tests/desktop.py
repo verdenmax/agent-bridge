@@ -59,7 +59,9 @@ async def workspace(b,root,session,other,peer,remote):
     assert (await remote("read-file","manual/readme.md","--session",session))["text"]=="project preview"
     await remote("files","--project",str(root.parent),error="DENIED")
     await b.call("scope",peer,"--workspace","--files","--file-mode","custom",error="BAD_GRANT")
-    await b.call("scope",peer,"--workspace","--files","--file-mode","custom","--file-root",str(folder),
+    (folder/".ssh").mkdir()
+    await b.call("scope",peer,"--workspace","--files","--file-mode","custom","--file-root",str(folder/".ssh"),error="BAD_GRANT")
+    await b.call("scope",peer,"--workspace","--files","--file-mode","custom","--file-root",str(folder)+"//.",
                  "--hidden-files","--preview-only")
     location,=(await remote("file-roots"))["roots"]
     assert location["path"]==str(folder)
@@ -71,6 +73,13 @@ async def workspace(b,root,session,other,peer,remote):
     assert {x["name"] for x in (await remote("files",*selector))["items"]}=={"readme.md",".editorconfig","more.MD"}
     page=await remote("files",*selector,"--query",".md","--sort","size")
     assert [x["name"] for x in page["items"]]==["more.MD","readme.md"] and page["items"][0]["size"]==200000
+    # A recently updated file must win over alphabetical order within a second.
+    for name,ms in [("more.MD",100),("readme.md",900)]:
+        ns=(1_700_000_000_000+ms)*1_000_000
+        os.utime(folder/name,ns=(ns,ns))
+    newest=(await remote("files",*selector,"--query",".md","--sort","modified"))["items"]
+    assert [x["name"] for x in newest]==["readme.md","more.MD"]
+    assert newest[0]["modified"]-newest[1]["modified"]==800
     for name in [".env","link","../other","alias/readme.md"]:
         await remote("file-chunk",name,*selector,error="DENIED")
     part=await remote("file-chunk","more.MD",*selector)
@@ -630,6 +639,15 @@ async def main(root):
         await remote("files","--session",other,error="DENIED")
         await remote("files","--project",str(root),error="DENIED")
         await remote("file-roots",error="DENIED")
+        child=root/"shared"
+        child.mkdir()
+        await b.call("scope",peer,"--files","--file-mode","custom","--file-root",str(child))
+        task,=await remote("list")
+        scope=await remote("catalog","--scope-only")
+        assert task["task_files"] is False and not task.get("project")
+        assert scope["file_policy"]["task_files"] is False and not scope.get("project")
+        await remote("files","--session",session,error="DENIED")
+        assert (await remote("file-roots"))["roots"][0]["path"]==str(child)
         await b.call("send",session,"many-chunks","--id","many-chunks")
         full=(await b.until(session,lambda s:not s["active_turn"]))["events"][-1]
         preview=(await remote("history",session))["events"][-1]

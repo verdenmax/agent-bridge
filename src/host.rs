@@ -211,6 +211,10 @@ impl Host {
         let cfg = self.config_for(&item.session);
         item.project = a.workspace.then_some(cfg.project.clone());
         let mut row = json!(item);
+        if !a.workspace && a.files {
+            // A task-only phone cannot infer folder access from a redacted path.
+            row["task_files"] = json!(a.file_policy.describes(&cfg.project));
+        }
         if a.workspace && row["thread_ref"].is_string() {
             row["can_pin"] = json!(a.write);
         }
@@ -1030,6 +1034,12 @@ impl Host {
         if catalog && a.files {
             v["files"] = json!(true);
             v["file_policy"] = a.file_policy.descriptor(&a);
+            if !a.workspace
+                && let Some(session) = &a.session
+                && let Some(route) = self.routes.read().unwrap().get(session)
+            {
+                v["file_policy"]["task_files"] = json!(a.file_policy.describes(&route.cfg.project));
+            }
         }
         if grant_changed {
             self.uploads.reclaim_retired(&self.db).await;
