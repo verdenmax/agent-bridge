@@ -62,6 +62,17 @@ body:not(.mobile) #modal.taskEditor{width:min(680px,94vw);padding:26px 30px 28px
   padding-inline:4px;margin-inline:-4px
 }
 #dialogError{flex:none;max-height:25dvh;overflow:auto;overflow-wrap:anywhere}
+/* Preserve space to correct a paste when a landscape keyboard is open. */
+.mobile #modal:has(#pairInput){
+  --extra:calc(var(--visible-height,100dvh) - 240px);
+  padding-block:clamp(12px,var(--extra),18px) clamp(6px,var(--extra),18px)
+}
+.mobile #modal:has(#pairInput) .dialogTop{
+  padding-top:clamp(0px,var(--extra),9px);margin-bottom:clamp(0px,var(--extra),13px)
+}
+.mobile #modal:has(#pairInput) #dialogError:not(:empty){
+  margin-top:clamp(4px,var(--extra),12px);max-height:calc(var(--visible-height,100dvh) / 4)
+}
 /* A QR code must fit in one view, including its white margin. */
 @media(max-height:600px){
   #modal:has(#dialogBody>canvas){padding:12px 18px;width:min(650px,94vw)}
@@ -1205,6 +1216,7 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
   background:transparent;color:var(--ink);pointer-events:none;z-index:50;font:400 15px/1.55 system-ui;text-align:left;
   --tour-tint:#345cca
 }
+.mobile #modal:has(#tour) #dialogBody{touch-action:pinch-zoom}
 #tour::backdrop{background:transparent;pointer-events:none}
 #tour .tourRing{
   position:absolute;border-radius:16px;box-shadow:0 0 0 2px var(--tour-tint),0 0 0 150vmax rgb(15 21 34 / .38)
@@ -1237,4 +1249,5 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
   #tour .tourContent{padding:10px 16px 0}
   #tour strong{font-size:16px;margin:2px 0}
   #tour .tourButtons{padding:6px 10px}
+  #tour .tourCard:is([data-side=left],[data-side=right]) .tourButtons button{padding-inline:8px;min-width:48px}
 }

@@ -2218,6 +2218,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # A notification requires a fresh list, even on the selected task.
         # Keep its pending form in place when an earlier list finishes late.
         await app.wait_for_function("()=>!refreshing")
+        # A first-run offer arriving after watch must yield to the existing decision.
+        device_ui.tour_offers=0
+        await app.evaluate("async()=>{document.activeElement.blur();tour.paired();await tour.ready()}")
+        assert device_ui.tour_offers==1
+        await expect(app.locator("#tour")).to_have_count(0)
         await app.evaluate('window.noticeCard=$("decisions").querySelector(".primary")')
         delay_inbox=True
         earlier=asyncio.create_task(app.evaluate("refresh()"))

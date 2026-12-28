@@ -65,7 +65,7 @@
 
 维护步骤时先在真实页面为入口保留唯一且稳定的 ID，再到 `topics` 声明页面、目标、文案和适用条件。页面移动时一并更新页面映射和 UI27。只存是否提示过，重看时根据当前任务和授权重建顺序，旧序号不会误指向新功能。目标缺失就跳过，页面、连接或授权失效时结束引导。提示层挂在当前对话框内，同时观察控件和弹层大小。横屏、旋转或内容分批到达时，按可视区域和控件位置重新定位。
 
-引导只允许用户主动打开已有的查看入口。设备切换只说明位置。教程没有主机 RPC，也不提交任务、审批、权限或连接变更，界面原有的读取仍按当前设备授权执行。收到新的审批或提问、打开任务通知和离开连接时会解除提示层及监听器。
+引导只允许用户主动打开已有的查看入口。设备切换只说明位置。教程没有主机 RPC，也不提交任务、审批、权限或连接变更，界面原有的读取仍按当前设备授权执行。已有审批或提问时不自动弹出教程。收到新的审批或提问、打开任务通知和离开连接时会解除提示层及监听器。断线期间重看教程会保留设置页，重连后可重试。
 
 设计参考了 [Apple 的首次使用指南](https://developer.apple.com/design/human-interface-guidelines/onboarding)与 [TipKit 的展示规则](https://developer.apple.com/videos/play/wwdc2024/10070/)，允许跳过、重看并按场景显示。[Android 富提示](https://developer.android.com/develop/ui/compose/components/tooltip)提供锚点和操作的交互参考。稳定标识和分步导航借鉴了 [Chromium 教程](https://chromium.googlesource.com/chromium/src/%2B/refs/tags/139.0.7258.48/components/user_education/tutorials.md) 和 [Driver.js 交互式引导](https://driverjs.com/docs/interactive-tours)。两端使用随包发布的本地界面，无须在线加载脚本。
 
