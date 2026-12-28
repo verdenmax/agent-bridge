@@ -445,6 +445,30 @@ async def check_composer(page):
         }
         catalog=grant;
         calls.length=0;
+        // Reopen the task while a decision is travelling. The first watch
+        // can carry a stale card alongside an unrelated new request.
+        {
+          const savedGrant=catalog,first={kind:"approval",title:"Read",request:"first"};
+          catalog={...catalog,decide:true};
+          for(const queried of [false,true]){
+            snapshot={events:[],active_turn:"turn",pending:[first]};draw(snapshot);
+            response={state:queried?"unknown":"submitted"};
+            let result=resolveDecision(current.session,first,"approve",[]);
+            decisions([]);
+            if(queried){
+              await result;
+              response={state:"submitted"};
+              result=checkReceipt([...unconfirmed].find(r=>r.session===current.session&&r.request===first.request));
+            }else await Promise.resolve(); // command received its result, resolveDecision resumes next
+            await tick(watch,{snapshot:{...snapshot,pending:[first,{...first,request:"other"}]}});
+            await result;
+            const panel=$("decisions");
+            if(panel.querySelector('[data-request="first"] .primary:enabled')||
+               !panel.querySelector('[data-request="other"] .primary:enabled'))
+              throw Error("stale watch reopened a submitted decision or hid another request");
+          }
+          catalog=savedGrant;calls.length=0;
+        }
         const event={kind:"text",role:"assistant",text:"Choose",followup:{id:"test-live",questions:[
           {question:"Choose",options:[{label:"First"},{label:"Second"},{label:"Third"}]}]}};
         snapshot={events:[event],active_turn:"turn"};draw(snapshot);controls();

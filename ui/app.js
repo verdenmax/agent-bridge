@@ -1472,7 +1472,7 @@ async function resolveDecision(session,{request,kind},decision,answers){
     const result=await command("resolve",{session,request,decision,answers},receipt=>Object.assign(r,receipt));
     if(result){
       if(result.state!=="submitted")throw Error(result.detail||result.state);
-      r.message="已提交，等待引擎确认";
+      r.accepted=true;r.message="已提交，等待引擎确认";
     }
   }catch(err){
     r.message=failure(err);r.rejection=err.message;
@@ -1675,6 +1675,9 @@ async function watch(session,active,initialText=""){
       const waiting=snapshot?.active_turn?[]:[...streamedReplies.values()].filter(r=>r.waiting);
       const checking=awaitingSettings&&!awaitingSettings.sending?awaitingSettings:null;
       const priorSettings=liveSettings;
+      // Returning to a task can start a read before resolve or status
+      // confirms submission. Do not recreate an actionable card from that read.
+      const resolving=unconfirmed.size?[...unconfirmed].filter(r=>r.session===session&&r.request):null;
       const data=await rpc("watch",{session,since:waiting.length?undefined:since,settled:streamReady||undefined});
       if(!active())return;
       releaseDraft();
@@ -1695,6 +1698,8 @@ async function watch(session,active,initialText=""){
           liveSettings={...observed};
         snapshot=data.snapshot;since=data.cursor;awaitingResume=false;
         if(mobile&&catalog?.decide===false)delete snapshot.pending;
+        else if(resolving?.length&&snapshot.pending?.length)
+          snapshot.pending=snapshot.pending.filter(q=>!resolving.some(r=>r.accepted&&r.request===q.request));
         draw(snapshot);
         if(changed)refresh();
       }
