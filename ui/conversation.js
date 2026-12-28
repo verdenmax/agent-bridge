@@ -591,7 +591,7 @@ function liveLabel(rows){
   return [running?"正在执行 "+running:"",available?"可操作 "+available:"",viewOnly?"仅查看 "+viewOnly:"",offline?"离线 "+offline:""].filter(Boolean).join(" · ");
 }
 function renderList(){
-  if(drawer){
+  if(drawer&&!drawer.pendingIndex){
     const rows=topTasks(drawer.panel),entry=taskEntries(drawer.list);
     drawer.count.textContent=liveLabel(rows);
     replaceTaskRows(drawer.list,rows.map(r=>entry(r,drawer.panel?.folder(r.project))));

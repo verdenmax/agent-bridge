@@ -697,6 +697,9 @@ body:not(.mobile) #agents[open]{
   animation:drawer-in 230ms cubic-bezier(.2,0,0,1)
 }
 @keyframes drawer-in{from{transform:translateX(-100%)}to{transform:translateX(0)}}
+/* Suppress transient loading text during the slide. Results have no delay. */
+@keyframes drawer-hint{from{opacity:0}}
+#modal.navDrawer .drawerHint{animation:drawer-hint 90ms 180ms backwards;color:var(--muted)}
 #modal.navDrawer .dialogTop{flex:none;margin:0;padding:6px 8px 6px calc(var(--gutter) + 10px);touch-action:pan-y pinch-zoom}
 #modal.navDrawer .dialogTop:before{display:none}
 #dialogTitle{flex:1;min-width:0;overflow-wrap:anywhere}
@@ -785,7 +788,7 @@ body:not(.mobile) #agents[open]{
 .mobile .noticeSettings{padding-bottom:10px}
 .mobile .wide{min-height:48px;border-radius:24px}
 .mobile .quiet:active,.mobile .entry:active{background:var(--hot)}
-@media(prefers-reduced-motion:reduce){#modal.navDrawer[open]{animation:none}}
+@media(prefers-reduced-motion:reduce){#modal.navDrawer[open],#modal.navDrawer .drawerHint{animation:none}}
 .mobile #modal .dialogTop{gap:6px}
 .mobile #dialogBack{margin-left:-12px}
 .mobile #modal .settingsItem{font-size:16px;min-height:56px;gap:16px;padding:12px 16px;text-align:left;white-space:normal}

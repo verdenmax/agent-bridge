@@ -1995,6 +1995,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 return {"ok":False,"error":"OFFLINE"}
             if op=="quota" and v["body"]["harness"]==store.get("offline_quota"):
                 return {"ok":False,"error":"OFFLINE"}
+            if op=="library" and (gate:=store.get("drawer_gate")):
+                started,release=gate
+                started.set()
+                await release.wait()
             if op=="catalog" and (gate:=store.get("grant_gate")):
                 started,release=gate
                 started.set()
@@ -3619,7 +3623,20 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#commands").click()
         await app.locator("#choicePanel").get_by_text("置顶",exact=True).click()
         await expect(app.locator(".toast").last).to_have_text("已置顶")
-        await app.locator("#switcher").click()
+        # Hold the index across a roster repaint. A live task must never be
+        # offered at the position the pinned history row will occupy.
+        started,release=store["drawer_gate"]=asyncio.Event(),asyncio.Event()
+        try:
+            await app.locator("#switcher").click()
+            await asyncio.wait_for(started.wait(),5)
+            await expect(app.get_by_role("searchbox")).to_be_visible()
+            await expect(app.locator("#disconnect")).to_be_enabled()
+            assert await app.evaluate("()=>{renderList();return roster.some(row=>!row.pinned)}")
+            visible=await app.locator("#dialogBody .entry:visible").all_text_contents()
+            assert not visible or "Start 0" in visible[0],visible
+        finally:
+            del store["drawer_gate"]
+            release.set()
         await expect(app.locator(".liveTasks .entry").first).to_contain_text("Start 0")
         await expect(app.locator(".liveTasks .pinMark")).to_have_count(1)
         await capture(app,"phone-pinned")

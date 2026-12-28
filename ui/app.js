@@ -3147,7 +3147,7 @@ function drawerParent(trigger){
   if(drawerVisit)parentPage(drawerBack(trigger));
 }
 async function workspaceMenu(focusSearch=false,range=null,visit=null){
-  const top=el("p","正在读取工作区…");
+  const top=el("p","正在读取工作区…","drawerHint");
   modal(mobile?computers.title(true):"会话与历史",top);
   // The footer is interactive before the scope and task list arrive. A fast
   // tap on usage or settings must still have a valid route back to the drawer.
@@ -3177,7 +3177,7 @@ async function fillDrawer(top,focusSearch,range,visit,grant){
   try{
     const data=await (grant||readScope());
     if(!inDialog(top)||drawer)return;
-    top.classList.remove("connectionPath");
+    top.classList.remove("connectionPath","drawerHint");
     const body=$("dialogBody");
     if(body.contains(document.activeElement))$("dialogTitle").focus({preventScroll:true});
     if(visit?.cycle!==cycle)visit=null;
@@ -3187,8 +3187,9 @@ async function fillDrawer(top,focusSearch,range,visit,grant){
       body.scrollTop=visit.top;
       $("modal").querySelector(visit.trigger)?.focus({preventScroll:true});
     }
-    openingSearch=null;drawer={count,list,panel,restoring:panel&&visit};
-    renderList();
+    // Only the history index knows which archived tasks belong above the
+    // live roster. Publish them together, including during a roster refresh.
+    openingSearch=null;drawer={count,list,panel,pendingIndex:!!panel,restoring:panel&&visit};
     const files=button("电脑文件","sideButton drawerFiles",()=>computerFiles()?fileBrowser({back:drawerBack(".drawerFiles")}):browse());
     files.id="drawerFiles";
     files.prepend(icon("folder"));
@@ -3198,6 +3199,7 @@ async function fillDrawer(top,focusSearch,range,visit,grant){
     };
     drawer.syncAccess();
     if(!panel){
+      renderList();
       top.textContent="仅限已配对的任务。需要更多项目时请在电脑端重新配对。";
       body.replaceChildren(top,files,count,list);
       restoreTrigger();
@@ -3227,6 +3229,7 @@ async function fillDrawer(top,focusSearch,range,visit,grant){
     }
   }catch(err){
     if(!inDialog(top)||drawer)return;
+    top.classList.remove("drawerHint");
     if(!connectionInterrupted(err))top.classList.remove("connectionPath");
     top.textContent=failure(err);
     top.after(button("重试","quiet readRetry",()=>workspaceMenu(focusSearch,range,visit)));
@@ -3323,6 +3326,16 @@ function historyPanel(search,filtersState,initial=filtersState){
     }
   }
   function drawRows(){
+    if(drawer?.pendingIndex&&drawer.panel.root===root){
+      if(loading){
+        caption.hidden=filters.hidden=true;
+        if(!list.firstChild)list.append(el("p","正在读取任务…","drawerHint"));
+        return;
+      }
+      // Empty results, errors and a newer activity page also settle the first paint.
+      drawer.pendingIndex=false;
+      filters.hidden=false;
+    }
     const nodes=[],live=bindings(roster),taskEntry=taskEntries(list);
     const paths=[...new Set([...projects,...roster.map(r=>r.project).filter(Boolean),...(project.value?[project.value]:[])])].sort();
     if(projectList!==json(paths)){
