@@ -1061,15 +1061,23 @@ function installModels(rows){
   if(choice&&rows.some(m=>m.id===choice))menu.value=choice;
   efforts($("effort"),rows,menu.value,level);
 }
+// A cold catalog probe can start a CLI. Retry only on an explicit user action.
+function retryMissingModels(){
+  if(has("models")&&current.state!=="history"&&!modelOptions.length&&!firstDraft)
+    return models(current.session,version);
+}
+let loadingModelsFor;
 async function models(session,id){
-  if(!has("models"))return;
+  if(!has("models")||loadingModelsFor===id)return;
+  loadingModelsFor=id;
   try{
     const list=await rpc("models",{session});
-    if(id!==version)return;
+    if(id!==version||!has("models"))return;
     catalogModel=list.current||"";
     installModels(list.models.map(id=>list.options?.find(m=>m.id===id)||{id,efforts:[]}));
     controls();
   }catch{/* The engine may not expose a catalog while busy. */}
+  finally{if(loadingModelsFor===id)loadingModelsFor=undefined;}
 }
 async function watch(session,active,initialText=""){
   let since,backoff=900,permission=decisionRevision;
@@ -1761,7 +1769,12 @@ function desktopSettings(){
   const computer=button("全局配对手机","settingsItem",()=>phoneAccess.start(true));
   computer.id="pairComputer";computer.disabled=$("pair").disabled;computer.title=$("pair").disabled?$("pair").title:"所有项目与历史，默认只读";
   const devicesButton=button("已配对设备","settingsItem",phoneAccess.devices);devicesButton.id="devices";
-  const refreshButton=button("刷新任务列表","settingsItem",async()=>{await Promise.all([refresh(),sidebar?.load(),loadCatalog()]);if(refreshButton.isConnected)dismiss();});refreshButton.id="refresh";
+  const refreshButton=button("刷新任务列表","settingsItem",async()=>{
+    const id=version;
+    await Promise.all([refresh(),sidebar?.load(),loadCatalog()]);
+    if(id===version)retryMissingModels();
+    if(refreshButton.isConnected)dismiss();
+  });refreshButton.id="refresh";
   const reset=button("恢复默认侧栏宽度","settingsItem",()=>{resetLayout();dismiss();});
   for(const [b,symbol] of [[defaults,"layers"],[computer,"scan"],[devicesButton,"devices"],[refreshButton,"refresh"],[reset,"menu"]])b.prepend(icon(symbol));
   const service=button("网络与中继","settingsItem",relayUI.settings);
@@ -2774,11 +2787,11 @@ async function openTask(row){
   row=taskReplies.source(row);
   const live=row.state==="history"?connected(row):row;
   const next=terminal(live)?live:row;
-  // Only identical bindings are a no-op. A log and its original CLI can
+  // Keep the draft and pending answers. A log and its original CLI can
   // share a thread key while supporting different actions.
   if(next.session===current?.session&&!snapshot?.readFailed){
     if(taskReplies.unread(threadKey(next)))end();
-    return;
+    return retryMissingModels();
   }
   if(!mobile&&compactWindow.matches)railFilter.reveal=next.session;
   if(next.state!=="history")return select(next);
