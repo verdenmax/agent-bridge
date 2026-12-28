@@ -22,7 +22,7 @@ Codex 可能添加环境和项目提示。若末尾正文恰好使用同样的�
 
 ## 轮次失败与权限回读
 
-驻留服务的 systemError 表示前一轮出错。已核实身份且版本已准入的线程可以请求新一轮，发送前再次核对当前状态和最新一轮，只允许最新轮次为 failed、completed 或 interrupted 的请求。最新轮次缺失、状态未知或仍在执行时不发新消息。active 只接受符合当前轮次的操作，notLoaded 不进入列表，未知状态保留只读。禁止由失败回执或历史记录推断主机离线。
+驻留服务的 systemError 表示前一轮出错。已核实身份且共享服务完成协议握手的线程可以请求新一轮，发送前再次核对当前状态和最新一轮，只允许最新轮次为 failed、completed 或 interrupted 的请求。最新轮次缺失、状态未知或仍在执行时不发新消息。active 只接受符合当前轮次的操作，notLoaded 不进入列表，未知状态保留只读。禁止由失败回执或历史记录推断主机离线。
 
 共享终端用 turn/start 请求权限，重新读取已加载线程的实际设置。受管进程每轮重启，显式选择必须同时传给 thread/start 或 thread/resume 的 sandbox 和 turn/start 的 sandboxPolicy。先核对打开结果的沙箱和审批策略，拒绝不符的回读，再发消息。不得从本地选择伪造确认，也不得把临时的完全访问选项复制到新任务。见[设备授权边界](../security.md)。
 
@@ -40,7 +40,7 @@ Windows 只有在显式选择「由我审批」或「Approve for me」时调用 
 
 | 阶段 | 源码入口 | 判断和副作用 |
 |---|---|---|
-| 建连 | Client::open | Unix 核对 UID。Windows 沿用 Codex 的 AF_UNIX，用 SIO_AF_UNIX_GETPEERPID 核验进程身份和提升状态。WebSocket 初始化后识别已验证版本。其他版本只提供历史路径 |
+| 建连 | Client::open | Unix 核对 UID。Windows 沿用 Codex 的 AF_UNIX，用 SIO_AF_UNIX_GETPEERPID 核验进程身份和提升状态。WebSocket 与受管 stdio 共用初始化响应校验。握手失败不向连接派发操作 |
 | 发现 | list、user_thread | 只读驻留 ID 的 thread/read 元数据，跳过空闲且无名称和预览的预载线程。保留 cli 来源，或同时满足 vscode 来源和 codex-tui 发起者的记录 |
 | 读取 | run、history | 按绑定重查驻留实例、thread/read 返回的身份和工作目录，再转换消息与工具 |
 | 加入 | run | 写前再次查驻留，thread/resume 后复核原线程 ID、目录与活动轮次。上游状态仍可能在检查后改变 |
@@ -50,7 +50,7 @@ Windows 只有在显式选择「由我审批」或「Approve for me」时调用 
 
 ## 独立升级的后台服务
 
-终端和共享服务可以独立升级。能力判断依据共享服务初始化返回的版本。实测组合为 CLI 0.177.4 加 App Server 0.177.4、0.179.0 或 0.180.0。其他服务版本只提供历史。排查时使用 `codex app-server daemon version` 对比 cliVersion 和 appServerVersion。保持用户原服务运行，在临时 HOME 中验证新组合。
+终端和共享服务可以独立升级。[App Server](https://learn.chatgpt.com/docs/app-server) 的初始化响应需含非空 userAgent。实测组合为 CLI 0.177.4 加 App Server 0.177.4、0.179.0 或 0.180.0。兼容的其他版本也可以连接。0.177.4 的审查结束状态修正仅在原有回执、轮次和状态都吻合时生效。排查时使用 `codex app-server daemon version` 对比 cliVersion 和 appServerVersion。保持用户原服务运行，在临时 HOME 中验证新组合。
 
 ## 中断一轮
 
@@ -78,7 +78,9 @@ Windows 只有在显式选择「由我审批」或「Approve for me」时调用 
 
 ### 桌面窗口和共享终端
 
-thread/loaded/list 只回答被查询的服务器加载了哪些线程。独立 Codex Desktop 窗口可能写同一账户的历史，却没有在这个服务器注册。查看[历史活动识别](tasks.md)了解如何展示这类任务。不能因为来源同为 vscode 就放开任意线程的加入或写入。共享服务版本未准入时保留读取并返回 UNSUPPORTED_VERSION 提示，不能改用另一个进程绕过。
+thread/loaded/list 只回答被查询的服务器加载了哪些线程。独立 Codex Desktop 窗口可能写同一账户的历史，却没有在这个服务器注册。查看[历史活动识别](tasks.md)了解如何展示这类任务。不能因为来源同为 vscode 就放开任意线程的加入或写入。遇到无法解析的共享服务握手不得改用另一个进程绕过。
+
+共享连接没有完整的服务端方法清单。收到与当前请求匹配的 JSON-RPC `-32601` 后，按宿主进程身份记录缺失方法，后续列表收窄对应动作。例如缺少压缩时仍可发送，缺少模型列表时仍可使用引擎默认值。缺少分页历史方法可继续使用已有只读回退。拒绝授权、忙碌和断线均不能用来推断方法缺失。
 
 读取在线历史先核对 thread/read 的元数据。paginated 线程用 thread/turns/list 只取最新一轮状态，再用 thread/items/list 按时间倒序每批最多 64 个条目。旧历史格式按完整轮次每批最多四轮。每次请求最多查 64 批，交付最多 128 条可见事件。图片按编码长度、文本附件按正文长度估算，下一条会让本页附件超过 24 MiB 时提前翻页。该上限为五路分片传输各预留最多 8 MiB，不随当前下载数量改变。首条可读记录单独超过预算时仍返回该条。查找边界和预判下一页时不解码图片，避免把本页附件挤出缓存。边界由轮次 ID、条目 ID（旧格式用轮内位置）及分段位置生成。主机仅按进程会话绑定和位置保存最近 256 个原生游标提示，不缓存正文。翻页要再次找到精确边界，缺失返回 BAD_CURSOR。
 

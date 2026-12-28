@@ -137,7 +137,8 @@ watch 校验 since 为 64 位十六进制串。运行实例对完整授权视图
 | rejected | CODEX_INVALID_RESPONSE、CODEX_TRUNCATED、CODEX_OVERSIZE、CODEX_NO_THREAD、CODEX_INVALID_THREAD | 启动响应格式、完整性、大小或线程信息不符合协议 |
 | rejected | CODEX_INIT_REFUSED、CODEX_THREAD_REFUSED、CODEX_AUTH_REQUIRED、CODEX_MODEL_UNAVAILABLE、WRITER_BUSY | 引擎明确拒绝初始化、打开会话、身份、模型或写入 |
 | rejected | CODEX_MODELS_TIMEOUT、CODEX_MODELS_FAILED、BAD_MODEL | 模型目录读取超时、没有有效目录、所选模型不在目录内 |
-| rejected | AGY_INIT_TIMEOUT、AGY_INIT_FAILED、AGY_INVALID_RESPONSE、AGY_UNSUPPORTED_PROTOCOL、AGY_UNSUPPORTED_VERSION | Antigravity 初始化超时、通信失败、无效响应、协议或程序版本不兼容。此阶段尚未请求会话 |
+| rejected | AGY_INIT_TIMEOUT、AGY_INIT_FAILED、AGY_INVALID_RESPONSE、AGY_UNSUPPORTED_PROTOCOL | Antigravity 初始化超时、通信失败、无效响应或协议不兼容。此阶段尚未请求会话 |
+| rejected | CLAUDE_INIT_TIMEOUT、CLAUDE_INIT_FAILED、CLAUDE_UNSUPPORTED_PROTOCOL | 受管 Claude 控制握手超时、中断或未确认。用户消息尚未写入 |
 | unknown | DISPATCH_RESTARTED、TIMEOUT、DISCONNECTED、INVALID_RESPONSE、VERIFY_BRANCH、PEER_UNCONFIRMED | 重启、等待超时、断连、回执无效、分支或协作消息尚未确认。保留原 ID 核对 |
 
 同设备同 ID 同意图返回旧结果。目标、文本、模型或轮次变化会返回 ID_CONFLICT。未知结果并不禁止用户显式发起其他命令。没有跨设备的全局顺序承诺。命令摘要保留在本机 SQLite，当前没有自动过期清理。
@@ -154,7 +155,7 @@ resolve 只接受当前设备有权处理的原始请求。存在 pending[].deci
 
 ## 展示与操作
 
-`actions` 是当前可显示动作。`claude_join` 只在本机列表标记后台候选项，加入时检查客户端版本和实时任务。普通前台返回 NOT_BACKGROUND，失效返回 STALE_BINDING。无对应网络 op。`send_peer` 使用 send 操作且不能指定 model。`send_with_model` 需要在 send 中带 model。`models` 仅表示可以读取目录。`steer` 和 `interrupt` 使用 history.active_turn。后者仅表示停止本轮，不关闭进程。Codex 请求受理后核对 last_turn.id 与 last_turn.status=interrupted。ACP 提交后看 stop_reason。较新的轮次可能覆盖最新状态，不能把后续轮次的结束当作旧轮次的证据。最终决定以派发时权限和目标状态为准。
+`actions` 是当前可显示动作。`claude_join` 只在本机列表标记后台候选项，加入时检查客户端命令与实时任务。普通前台返回 NOT_BACKGROUND，失效返回 STALE_BINDING。无对应网络 op。`send_peer` 使用 send 操作且不能指定 model。`send_with_model` 需要在 send 中带 model。`models` 仅表示可以读取目录。`steer` 和 `interrupt` 使用 history.active_turn。后者仅表示停止本轮，不关闭进程。Codex 请求受理后核对 last_turn.id 与 last_turn.status=interrupted。ACP 提交后看 stop_reason。较新的轮次可能覆盖最新状态，不能把后续轮次的结束当作旧轮次的证据。最终决定以派发时权限和目标状态为准。
 
 历史事件的 kind 为 text 或 tool。单会话授权只含工具摘要。有 workspace 时可用 tool_detail 读取完整工具对象。决策由独立的 pending、resolve 和 decide 权限控制。列表的 pending_count 仅向有权决策的一端展示。Claude 的 peer 事件含用于对账的 marker。当前 revision 只反映 events、active_turn 和 partial，Codex 另查 last_turn，Claude 另查 last_model 和 active_turn，读取 ACP 时还要比较 stop_reason、offline。不要用 revision 充当授权凭据或连续游标。
 
@@ -164,7 +165,7 @@ resolve 只接受当前设备有权处理的原始请求。存在 pending[].deci
 
 Codex 的 send 可选 `permission`，与仅切换审批人的 `reviewer` 互斥。user 与 auto_review 请求工作区写入、按需审批及相应审批人。Windows 沙箱未配置或需要更新时，改用 readOnly，保留按需审批。full_access 请求完全访问、不发起审批。仅在 actions 含 permission 时提供预设。远程还需整机、写入、决策和单独的 sandbox 授权。catalog、scope_only 和 devices 的 sandbox 是设备授权，engine_settings.sandbox 是引擎观察值。两者不相互推导。Codex 返回 CODEX_PERMISSION_UNCONFIRMED 表示无法核实沙箱可用性或引擎未确认请求的权限，消息尚未发送。
 
-list 中的 state 和 actions 分别表达运行状态与可用操作。未通过共享服务版本准入的 Codex 记录可另带 readonly_reason=UNSUPPORTED_VERSION，展示时说明原因。客户端仍必须依据 actions 和授权决定可用操作。
+list 中的 state 和 actions 分别表达运行状态与可用操作。协议协商以当前连接为准。缺少可选能力时移除相关操作。共享 Codex 的服务方法缺失可能在第一次调用后才可确认。客户端仍必须依据 actions 和授权决定可用操作。
 
 `list` 和 `library` 的执行中摘要可带 `turn_started_at`，表示本轮开始的 Unix 毫秒时间。受管会话记录本轮派发时间，原生会话可提供 Codex 日志的开始事件时间或 Claude Code 的 `promptedAt`。未知或结束时省略。工具和流式输出可以推进 `updated`，不改变本轮开始时间。此字段只用于展示，不能代替 `active_turn`。
 

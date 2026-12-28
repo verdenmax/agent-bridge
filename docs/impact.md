@@ -32,7 +32,7 @@
 | `src/wire.rs` | `src/main.rs` `src/net.rs` `src/store.rs` `src/engine/mod.rs` | 反序列化、旧客户端兼容、意图摘要、操作权限、历史显示与工具归并 | acceptance::wire_valid_round_trip acceptance::wire_unknown_writes_and_extra_fields_are_rejected acceptance::tool_reverse_order_and_duplicate PAIR07 acceptance::workspace_pairing_has_no_implicit_session_or_cross_project_fallback LIB03 RES02/codex |
 | `src/host.rs` | `tests/moved.py` `tests/clients.py` `src/store.rs` `src/engine/mod.rs` `src/net.rs` `tests/desktop.py` `tests/claude_background.py` | 本机能力过滤、并发入队、旧结果查询、操作前后授权、退出期间的在途副作用 | LIVE01 LIVE02 BG02/claude BG05/claude SEND11 SEND12 POL05 acceptance::policy_revocation_at_commit PAIR07 acceptance::workspace_pairing_has_no_implicit_session_or_cross_project_fallback LIB03 LIB04 LIB05 SCOPE01 RES01/codex RES01/claude RES03/codex RES03/claude POL08/codex |
 | `src/store.rs` | `src/host.rs` `src/wire.rs` `src/main.rs` `src/acceptance.rs` | 幂等键、重启恢复和撤销分界点，迁移时不能丢失未知命令 | acceptance::send_restart_never_replays_uncertain acceptance::send_same_id_different_model_or_target_conflicts acceptance::policy_device_scoped_ids acceptance::interrupt_migration_and_revocation PAIR07 acceptance::workspace_pairing_has_no_implicit_session_or_cross_project_fallback |
-| `src/engine/compat.rs` | `src/engine/agy.rs` `src/engine/claude.rs` `src/engine/codex.rs` `src/engine/task.rs` `tests/desktop.py` `tests/clients.py` | 当前连接的协议握手和可选能力，产品版本只用于诊断 | AG01 AG02 AG08 |
+| `src/engine/compat.rs` | `src/engine/agy.rs` `src/engine/claude.rs` `src/engine/codex.rs` `src/engine/task.rs` `tests/desktop.py` `tests/clients.py` | 当前连接的协议握手和可选能力，产品版本只用于诊断 | AG01 AG02 AG08 AG11 TASK02 SEND13/codex CC04 |
 | `src/engine/mod.rs` | `src/platform/unix.rs` `src/engine/task.rs` `src/engine/quota.rs` `tests/moved.py` `src/host.rs` `src/engine/codex.rs` `src/engine/claude.rs` `src/engine/agy.rs` `src/engine/shared.rs` | 会话标识和能力名称必须与实际可执行动作一致，新引擎不能默认全开 | ENG01/codex ENG01/claude AG02 MOD05 RES01/claude RES01/codex RES02/claude RES02/codex RES03/claude RES03/codex |
 | `src/engine/quota.rs` | `src/engine/codex.rs` `src/engine/library.rs` `src/host.rs` `src/store.rs` `ui/app.js` `ui/quota.js` `tests/screens.py` | 各引擎独立的只读额度和整机授权，过滤敏感字段 | UI24 PAIR05 SCOPE01 |
 | `src/engine/codex.rs` | `tests/windows_native.py` `tests/clients.py` `src/host.rs` `src/wire.rs` `tests/codex.py` `tests/echo_mcp.py` `ci/bootstrap.sh` | 交互线程识别、当前轮次、模型作用域、工具命名空间及草稿 | INT01/codex INT02/codex INT03/codex CX01 CX02 MOD02 MOD03 ENG02/codex TOOL09/codex CX01@0.179.0 INT01/codex@0.179.0 TOOL09/codex@0.179.0 RES01/codex RES01/codex@0.179.0 RES02/codex RES02/codex@0.179.0 CX01@0.180.0 INT01/codex@0.180.0 TOOL09/codex@0.180.0 RES01/codex@0.180.0 RES02/codex@0.180.0 RES03/codex REC01/codex POL08/codex |
@@ -58,7 +58,7 @@
 
 ### 更换原生引擎版本
 
-同时检查安装工件摘要、握手身份、会话发现、读写和权限请求。对旧版保留一个明确的退化用例。读取真实请求或实际效果，不能只改版本白名单。当前 CI 未覆盖的版本只在经过真实探针后登记。
+同时检查安装工件摘要、握手身份、会话发现、读写和权限请求。对旧版保留一个明确的退化用例。读取真实请求或实际效果，保留未知版本满足契约、已知版本协议损坏及单项能力缺失的对照。版本号只登记测试证据，禁止充当运行时准入依据。
 
 ### 改工具、历史或实时订阅
 

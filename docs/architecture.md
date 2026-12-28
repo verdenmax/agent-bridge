@@ -63,13 +63,24 @@ flowchart TD
 
 ## 适配器边界
 
+[握手与能力判定](../src/engine/compat.rs)遵循同一顺序。引擎版本用于复现。主机按当前连接确认协议，再将可用能力和会话状态、绑定身份、设备授权取交集，生成网页、手机和自动化共用的 `actions`。派发前仍需重新验证。额度接口、历史可读、CLI 已安装均不能证明可以发送。
+
+| 接入点 | 必要证据 | 如何缩小可用范围 |
+|---|---|---|
+| Codex 共享服务与受管 stdio | 匹配请求的 initialize、有效 userAgent、对应的原生线程信息 | 共享服务没有完整的方法目录。只在明确返回方法不存在时按服务进程记忆缺项，重连新实例重新判断 |
+| Claude 现有终端 | 有效进程登记，写入还需要 peer v1 与同属主的套接字 | 协议未知时保留历史。后台加入单独检查 attach 命令、任务及进程 |
+| Claude 受管进程 | 同一子进程返回匹配请求的 SDK initialize 成功响应 | 发送前重新核对其模型目录和强度。无有效握手不写用户消息 |
+| Antigravity 受管进程 | ACP 1 和 agentCapabilities 对象 | 逐项检查会话、图片、扩展和模型选项。共享终端的本机命令另行验证 |
+
+新增引擎时按原生协议提供证据，避免为了探测而实际启动任务或试发消息。只有命令明确被拒绝才能按拒绝处理。可能已投递且回执不明时保留未知状态，禁止自动重放或另起写入者。CI 中固定的工件版本和摘要用于复现实验。
+
 ### [Codex](components/codex.md)
 
 已有终端只连接 `$CODEX_HOME/app-server-control/app-server-control.sock`。先检查套接字对端用户，再用进程身份与原生 thread ID 形成绑定。Linux 和 WSL2 将系统启动 ID、PID 和进程启动计数组合，macOS 使用 PID 和微秒级进程启动时间，Windows 向 Winsock 查询对端 PID 并结合进程创建时间。分页读取驻留 ID，按 ID 读取轻量元数据，排除非交互线程和没有标题及预览的空闲预加载线程。实测原版 TUI 的 source 可能是 vscode，需结合 originator=codex-tui。历史先用 thread/read 核对身份，再用 thread/turns/list 分页。旧服务不提供完整页时回退到含轮次的 thread/read。发言前再次验证驻留和 thread/resume 返回的身份。忙时追加带 expectedTurnId。新消息选模型前读取目标提供商的目录。普通操作使用短连接，手动订阅审批使用限时连接，关闭本客户端不会调用 daemon stop。存在原生状态在校验后变化的竞态。
 
 ### [Claude Code](components/claude.md)
 
-读取指定配置目录的 sessions 登记，核对前台交互或后台类型、工作目录、启动时刻、UUID 和收件箱进程。Windows 上已登记终端仅允许读取历史。Linux、WSL2 和 macOS 都要求可核实的进程身份、受支持的 CLI 版本和 peer v1 收件箱才开放设备写入。后台另有仅限机主本地的原生 join 路径，共享输入框，不进入设备协议。历史恢复或 /bg 迁移不能沿用原授权。用随机消息 ID 与会话内 origin.msg_id 关联。peer 消息可能有 isMeta 标记，因此先识别 peer，再过滤其他内部记录。明确拒收不会切换到备用路径。普通投递 next 和忙时改方向 now 由不同的操作选择，详见[协作、证据与官方控制](components/claude.md)。
+读取指定配置目录的 sessions 登记，核对前台交互或后台类型、工作目录、启动时刻、UUID 和收件箱进程。Windows 上已登记终端仅允许读取历史。Linux、WSL2 和 macOS 都要求可核实的进程身份和 peer v1 收件箱才开放设备写入。后台另有仅限机主本地的原生 join 路径，共享输入框，不进入设备协议。历史恢复或 /bg 迁移不能沿用原授权。用随机消息 ID 与会话内 origin.msg_id 关联。peer 消息可能有 isMeta 标记，因此先识别 peer，再过滤其他内部记录。明确拒收不会切换到备用路径。普通投递 next 和忙时改方向 now 由不同的操作选择，详见[协作、证据与官方控制](components/claude.md)。
 
 历史按 UUID 在 projects 下寻找唯一记录。常规页读取 4 MiB，只有末条记录跨越整页时才扩到最多 12 MiB。只解析完整行，使用 before 向前翻页。半行和解析缺口用 partial 提示。每次按需重读，不持续追踪旧文件描述符。早期消息可能超出最近一页的对账窗口。
 

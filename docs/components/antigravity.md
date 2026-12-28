@@ -4,7 +4,7 @@
 
 ## 既有会话的本机交互入口
 
-[shared.rs](../../src/engine/shared.rs) 独立于受管子进程。本机进程只调用官方 CLI，允许 agy 1.6.2、1.6.3 和 1.6.4，沿用调用者当前目录。Windows 复用原生安装检测，Unix 使用 PATH。单次调用只解析一次程序位置，版本检查、状态、目录与最终加入都使用它。
+[shared.rs](../../src/engine/shared.rs) 独立于受管子进程。本机进程只调用官方 CLI，通过状态和目录格式确认可读取，加入前核对帮助中声明的 --server 及目标入口，沿用调用者当前目录。Windows 复用原生安装检测，Unix 使用 PATH。单次调用只解析一次程序位置，帮助检查、状态、目录与最终加入都使用它。
 
 1. `agy-active` 读取 server status 和 conversations list --limit 0。后者是账户级目录，[官方状态说明](https://antigravity.google/docs/cli/conversations/) 中的 active 包括另一 CLI 或 App 已打开的对话。仅输出完整 UUID 和服务器状态。未知表格、重复 ID 变化必须拒绝，不通过标题猜测。
 2. `agy-join` 需要真实终端，通过 exec 将这次本机命令替换为 `agy --server agentview`，机主在新终端自行确认目标。[共享服务器](https://antigravity.google/docs/cli/agent-view/) 的 --server 选项要求已有服务。传入完整 UUID 时，先复查 active，再交给 --server --conversation。状态复查和客户端打开之间有竞态，不能保证任意已开会话属于同一个共享服务。有疑问用选择器核对。
@@ -16,7 +16,7 @@
 
 ## 已保存的 CLI 对话
 
-[目录适配器](../../src/engine/agy/saved.rs) 在 1.6.4 声明 list 和 load 时读取 `session/list`。只接收具有唯一 UUID 和绝对项目路径的记录。与其他引擎共用项目筛选、分页、置顶和原生线程去重。列表合并在主机上完成。非整机授权只能查获准项目。目录快照缓存 45 秒，初次扫描最多等 2 秒。缺少认证或协议异常时，其余引擎仍可用。
+[目录适配器](../../src/engine/agy/saved.rs) 在声明 list 和 load 或 list 和 loadSession 时读取 `session/list`。只接收具有唯一 UUID 和绝对项目路径的记录。与其他引擎共用项目筛选、分页、置顶和原生线程去重。列表合并在主机上完成。非整机授权只能查获准项目。目录快照缓存 45 秒，初次扫描最多等 2 秒。缺少认证或协议异常时，其余引擎仍可用。
 
 - 打开首屏、继续、创建分支和修改置顶时，重新核对项目和原生标识。对话迁移、记录冲突时原键失效。活动状态取自 CLI 状态列，只有 idle 可以加载。其他客户端占用时显示重试和可用的分支操作，禁止抢写。
 - 查阅时用独立的 `session/load` 回放对应会话的文本和工具。忽略其他会话，拒绝交互请求，不发送提示词，不注册写入绑定。回放时间不能充当消息时间，也不能生成新回复提醒。加载会短暂打开上游会话，检查状态与加载之间仍有竞态。Google 说明旧版扩展记录可能在加载时由 CLI 自动导入，因此这里只保证 Bridge 不发言、不授权工具。
@@ -24,7 +24,7 @@
 
 ## 受管 ACP 进程和绑定
 
-受管 ACP 兼容 1.5.30、1.6.2、1.6.3 和 1.6.4。`probe` 和创建共用同一版本检查。未知版本仍返回握手中的版本号，但不声明受管、恢复或分支可用。额度由独立的 `agy usage --json` 读取，不参与此判断。三个引擎共用有长度上限的逐行 JSON 读取器，容许空白行、CRLF 和 UTF-8 BOM。ACP 每条上限 8 MiB，其他两个引擎为 16 MiB。初始化阶段最多等 8 秒，失败时尚未请求新建或恢复会话。发送 session/new 后断线则保留待核对回执。
+受管 ACP 遵循[初始化协议](https://agentclientprotocol.com/protocol/initialization)。`probe` 和创建共用同一握手。匹配 JSON-RPC 2.0 回执、协议号 1 和能力对象是最低条件。版本字段可缺省。空能力对象仍可尝试普通新建和文本提示，不能推断支持历史、恢复、分支或图片。额度由独立的 `agy usage --json` 读取，不参与此判断。三个引擎共用有长度上限的逐行 JSON 读取器，容许空白行、CRLF 和 UTF-8 BOM。ACP 每条上限 8 MiB，其他两个引擎为 16 MiB。初始化阶段最多等 8 秒，失败时尚未请求新建或恢复会话。发送 session/new 后断线则保留待核对回执。
 
 受管会话仅在代理声明 `promptCapabilities.image` 时提供[上传](files.md)。未声明或为 false 时，首片即返回 `UNSUPPORTED`，不分配临时引用。后续分片无需逐片查询引擎，发送前再核对一次。图片和文本按输入顺序发送，纯图片不追加空白文本块。[ACP 夹具](../../tests/acp_stub.py)校验传入块，REC01/antigravity 还核对恢复后再次发图的消息回显。该检查不涉及云端图像识别。
 
@@ -33,13 +33,13 @@
 | 阶段 | 代码位置 | 转换条件 |
 |---|---|---|
 | 握手 | Pipe::start、probe | 校验 ACP 版本。probe 完成后丢弃临时进程，认证需要另验 |
-| 创建和恢复 | Managed::new | 校验支持的版本，恢复还要验证 resume 能力与返回 ID。仅在成功后加入 Host 持有的会话集合 |
+| 创建和恢复 | Managed::new | 校验同一连接的握手，恢复还要验证 resume 能力与返回 ID。仅在成功后加入 Host 持有的会话集合 |
 | 空闲到活动 | drive | 可选模型先核对目录并等待设置结果，再写入 session/prompt。记录请求号与活动 marker |
 | 活动中 | Pipe::read、View::update | 异步消费同一 session 的更新。并发 prompt 返回 BUSY。取消请求独立到达。interrupt 在读循环中比对活动 marker 后才可调用 session/cancel，旧版 cancel 只接受本机调用 |
 | 结束 | drive | 只使用匹配请求号的回复清空活动标记并记录 stop_reason。进程异常退出时保留已有视图，未完轮次标 unknown |
 | 关闭 | Host::handle | 仅本机可关闭非活动绑定。发送端全部释放后读循环结束，子进程随 Pipe 释放 |
 
-[官方 ACP](https://antigravity.google/docs/ide/extensions/acp/) 在 1.6.4 支持运行中追加。只有声明 `steer` 的受管绑定接受携带当前轮次的追加。普通 `send` 仍在忙时拒绝。第二次 `session/prompt` 的回执不得清空原轮次、审批和提问，也不重置排序时间。
+[官方 ACP](https://antigravity.google/docs/ide/extensions/acp/) 说明了运行中再次发送提示的追加语义。ACP 1 没有通用的追加位，Bridge 仅识别 Antigravity ACP Server 和 _meta.antigravity 对象同时存在的实现，并尊重显式关闭。其他实现保持普通单轮发送。只有声明 `steer` 的受管绑定接受携带当前轮次的追加。普通 `send` 仍在忙时拒绝。第二次 `session/prompt` 的回执不得清空原轮次、审批和提问，也不重置排序时间。
 
 客户端仅声明表单提问。当前会话的 `elicitation/create` 与其他引擎共用字段校验、设备授权和一次性答复。敏感字段、URL 和不支持的结构不转发。撤销时表单返回 `action=cancel`，许可请求返回 `outcome=cancelled`。
 
@@ -51,7 +51,7 @@
 
 ### 已连接会话的分支
 
-[ACP session/fork](https://agentclientprotocol.com/rfds/session-fork) 需要服务端明确声明能力。可从在线受管 ACP 绑定或已经重新核对的 1.6.4 历史创建。客户端传 Bridge 绑定或历史键，主机核对项目与工作区写权限，在新进程再次确认能力后携带原生父 ID 请求分支。返回 ID 必须非空且独立。拒绝、超时或无效 ID 均不可回退到新建或恢复父会话。原生回复未带继承消息，视图标记为部分记录。父任务继续工作，子任务有独立的输入和取消通道。
+[ACP session/fork](https://agentclientprotocol.com/rfds/session-fork) 需要服务端明确声明能力。可从在线受管 ACP 绑定或已经重新核对且声明相应能力的历史创建。客户端传 Bridge 绑定或历史键，主机核对项目与工作区写权限，在新进程再次确认能力后携带原生父 ID 请求分支。返回 ID 必须非空且独立。拒绝、超时或无效 ID 均不可回退到新建或恢复父会话。原生回复未带继承消息，视图标记为部分记录。父任务继续工作，子任务有独立的输入和取消通道。
 
 真实 1.6.2、1.6.3、1.6.4 在未登录的临时环境中均声明 fork，分支请求返回认证要求。FORK01/antigravity 用独立协议进程覆盖成功、重复、能力缺失和错误 ID。真实云端继承效果仍需已登录环境。
 

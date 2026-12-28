@@ -14,14 +14,14 @@ Windows 原生版验证登记文件归属、PID、用户与进程创建时间。
 
 读取与发送使用不同路径，发言身份为 Agent Bridge 协作方。历史可见不保证能发言。当前 peer 通道不提供模型切换、无后续消息的纯停止或工具审批。
 
-1. `scan → parse` 收集含绝对工作目录的前台交互进程与已验证版本的 CLI 后台进程。登记文件名中的 PID、记录内 PID、进程启动时间、会话 UUID 都需要对应。已验证版本和 peerProtocol、socket 类型与归属决定是否展示 send_peer。
+1. `scan → parse` 收集含绝对工作目录的前台交互进程与入口为 cli 的后台进程。登记文件名中的 PID、记录内 PID、进程启动时间、会话 UUID 都需要对应。peerProtocol 必须为数字 1，socket 类型、名称与属主必须匹配，写入前再次检查 send_peer。
 2. `target → send` 每次重新定位运行绑定，再核对收件箱目录权限、已连接对端 UID 和 PID。send 使用 next，redirect 使用 now。临时回执 socket 随本次操作释放。
 3. `read_history → record` 在 projects 下按 UUID 寻找唯一文件，复核日志头部记录的项目与当前注册会话一致，逐行校验会话 ID，只解析带完整换行的记录。刚切到 /bg 的日志可能只有模式记录，尚无项目证据时仅返回注册表的忙闲状态，正文为空。项目与注册目录冲突时拒绝读取。先读 origin.kind=peer，再过滤其他 isMeta 行。若倒置顺序，会把真正的远端发言隐藏。
 4. `seen → Host::lookup` 将本次 marker 与历史中的 origin.msg_id 关联。回执与历史都没有足够证据时保留 unknown。原生历史晚到可在 status 查询时修正。
 
 ## 忙时改方向
 
-接收端版本 2.1.355 处于 busy 且存在 statusUpdatedAt 和 promptedAt 时，才将这两个时间与 UUID 合成为本次 busy 区间的 active_turn。redirect 独立授权，仍走 [命令账本](runtime.md)。连接前后比对忙碌区间，过期返回 STALE_TURN。实际投递与状态查询没有原子保证，最后一次查询后原终端仍可能先完成。消息可能进入下一轮。原生回执只证明投递，不能证明任意后台工具已经停止。
+peer v1 接收端处于 busy 且存在 statusUpdatedAt 和 promptedAt 时，才将这两个时间与 UUID 合成为本次 busy 区间的 active_turn。redirect 独立授权，仍走 [命令账本](runtime.md)。连接前后比对忙碌区间，过期返回 STALE_TURN。实际投递与状态查询没有原子保证，最后一次查询后原终端仍可能先完成。消息可能进入下一轮。原生回执只证明投递，不能证明任意后台工具已经停止。
 
 真实终端测试观察到未释放的模型连接关闭、下一请求包含新指令、电脑草稿仍能提交。不得把输入为空的 redirect 实现成纯停止。普通 send 保留 next 行为，不能自动改走 now。
 
@@ -36,7 +36,7 @@ Windows 原生版验证登记文件归属、PID、用户与进程创建时间。
 在 [Agent view](https://code.claude.com/docs/en/agent-view) 管理的后台会话上，机主可以从另一个终端加入。在真实终端的 [BG01 至 BG06](../../tests/claude_background.py) 中，第二端切到 Sonnet 后，第一端的下一轮实际发给 Sonnet。第二端按 Esc 关闭了进行中的模型请求，未发送新消息。随后第二端 Ctrl+Z 断开，第一端仍可提交未发送的草稿，后台进程与 UUID 保持不变。**两端实时共享草稿**，不能将全终端加入当作受限写入。
 
 1. 本机 `list` 显示 `claude_join` 候选，运行绑定额外包含原生 jobId。前台与后台共享 history、send_peer 和忙时 redirect 的校验。远端没有终端入口。
-2. 在新终端调用 `claude-join SESSION --project PATH`，使用相同的 CLAUDE_CONFIG_DIR。先重新解析目标，核对 PATH 上的客户端版本和 `claude agents --json` 活动清单。只接受唯一的八位小写十六进制任务号并比对 PID、目录、UUID 和类型。再次核对运行绑定后用 `claude attach` 替换本机客户端，禁止按名字模糊寻找。
+2. 在新终端调用 `claude-join SESSION --project PATH`，使用相同的 CLAUDE_CONFIG_DIR。先重新解析目标，核对 客户端 `attach --help` 提供的命令和 `claude agents --json` 活动清单。只接受唯一的八位小写十六进制任务号并比对 PID、目录、UUID 和类型。再次核对运行绑定后用 `claude attach` 替换本机客户端，禁止按名字模糊寻找。
 3. 官方 attach 可能重新启动已停止的后台任务。已知过期的绑定直接拒绝。最后一次查询与原生加入无法原子完成，原生监督进程也可能恢复无响应的任务。此入口无法承诺任何竞态下都保留进程，因此仅供机主明确调用。进程变更后要重新发现和授权。
 4. 普通前台即使出现在 agents 列表，实测用其 UUID 直接 attach 也失败。由用户主动输入 `/bg` 后原终端进程退出，测试版本新建了后台 PID 与 UUID，下一轮保留原对话上下文。旧授权看不到新实例。不要自动执行迁移，原生迁移可能打断运行中的工具。
 
@@ -52,7 +52,7 @@ Windows 原生版验证登记文件归属、PID、用户与进程创建时间。
 
 | 现象 | 优先检查 | 禁止采取的捷径 |
 |---|---|---|
-| 能读不能发 | 认证版本、peerProtocol、socket 归属和设备权限 | 通过终端注入或另起一个会话写入 |
+| 能读不能发 | 进程身份、peerProtocol、socket 归属和设备权限 | 通过终端注入或另起一个会话写入 |
 | 返回 PEER_REFUSED | 原终端的接收策略，denied 或 expired 的原生回执 | 更换通道绕过拒收 |
 | 发送后缺少本人消息 | 角色应为 peer。检查 marker、半行、最近窗口和 partial | 按文字相等猜测已经送达 |
 | 旧会话突然不可用 | PID、启动时间、UUID 和 socket 是否变化 | 只按路径复用旧授权 |
@@ -64,6 +64,8 @@ Windows 原生版验证登记文件归属、PID、用户与进程创建时间。
 Linux 和 WSL2 读取 /proc 的所有者、启动计数、boot ID，Claude 登记里的 procStart 必须匹配。macOS 使用同用户的 proc_pidinfo 读取 PID 和微秒级进程出生时间，登记文件必须在当前进程启动后创建。没有可靠创建时间的记录跳过。连接后再次校验绑定，两端仍核对套接字所有者和对端 PID。Windows 启动器只负责选择 WSL 项目和网络模式，权限判断始终由同一发行版内的服务执行。
 
 ## 新建任务
+
+受管 Claude 在每次启动后先通过同一个 stdio 发送 `control_request/initialize`。请求 ID、成功状态和对象结构都要匹配。冷启动提供常用模型别名，握手后按该任务最新的 models 和 supportedEffortLevels 更新选择，发送前再次核对。仅保留模型标识和有效强度，不缓存或转发账号、命令等初始化信息。该握手不影响用户已经打开的终端。
 
 [独立受管任务](tasks.md)使用双向 stream-json 与 stdio 权限请求，支持明确选择模型、强度和回答 AskUserQuestion。该通道仅属于新任务，不会改变已启动终端的 peer 能力。切勿用 --resume 在原会话旁创建第二个写入者来模拟原地审批。
 
