@@ -28,6 +28,22 @@
         throw Error(engine + "/" + state + " menu: " + labels.join(", "));
       }
       pickers.close();
+      if(!write){
+        for(const [connected,state] of [[true,"仅可查看"],[false,"离线"]]){
+          online=connected;commandMenu("status");
+          const text=$("dialogBody").textContent;
+          if(!text.includes(state)||text.includes("/history"))throw Error("unusable command in "+state);
+          dismiss();
+        }
+        online=true;
+      }
+      if(engine==="claude"){
+        current={...current,managed:false,actions:["send_peer","fork"]};
+        commandMenu("help");
+        const text=$("dialogBody").textContent;
+        if(!text.includes("原终端处理")||!text.includes("/history"))throw Error("missing Claude command help");
+        dismiss();
+      }
       if (actions.includes("review")) {
         // Watch can report a new turn before the idle list is replaced.
         trigger.click();

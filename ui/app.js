@@ -137,6 +137,7 @@ const has=action=>current?.actions.includes(action)&&
   !(mobile&&catalog?.write===false&&!readAction(action))&&
   !(mobile&&action==="permission"&&!catalog?.sandbox)&&
   !(mobile&&catalog?.decide===false&&["reviewer","permission","observe","detach","receiving"].includes(action));
+const liveSendable=()=>has("send_peer")||has(snapshot?.active_turn?"steer":"send");
 const json = value=>JSON.stringify(value);
 function native(req,signal){
   return new Promise((resolve,reject)=>{
@@ -822,7 +823,7 @@ function controls(){
   attach.onclick=canUpload?attachmentOptions:()=>browse();
   attach.title=canUpload?(canBrowse?"添加附件或浏览项目":"添加附件"):"浏览项目文件";
   attach.setAttribute("aria-label",attach.title);
-  const sendable=!waiting&&(history?!issue:has("send_peer")||(active?has("steer"):has("send")));
+  const sendable=!waiting&&(history?!issue:liveSendable());
   if(activeReply?.isConnected){
     const q=snapshot&&latestFollowup(snapshot.events||[]);
     const reason=followupBlock(q,sendable);
@@ -1602,6 +1603,7 @@ function localCommand(text){
   const match=text.trim().match(/^\/([a-z][a-z0-9_-]*)(?:\s+([\s\S]*))?$/i);
   if(!match)return false;
   let [,name,arg=""]=match;
+  name=name.toLowerCase();
   if(name==="resume")name="history";
   const clear=()=>{$("text").value="";resize();};
   if(arg&&name!=="new"&&name!=="rename"){
@@ -1649,8 +1651,7 @@ function sendFollowup(q,text){
   if(!current||json(latestFollowup(snapshot?.events||[]))!==json(q))return;
   const key=followupKey(current,q);
   const active=!!snapshot.active_turn;
-  const sendable=current.state==="history"?!resumeIssue(current,snapshot):
-    has("send_peer")||(active?has("steer"):has("send"));
+  const sendable=current.state==="history"?!resumeIssue(current,snapshot):liveSendable();
   if(answeredFollowups.has(key)||followupBlock(q,sendable))return;
   return submit(active&&has("steer")?"steer":"send",{key,text});
 }
@@ -3236,6 +3237,22 @@ function titleError(value){
   if(/[\x00-\x1f\x7f-\x9f]/.test(value))return "会话名称不能包含控制字符";
   return "";
 }
+function commandHelp(row,commands){
+  if(!online||row.state==="offline")return "离线，显示上次读取的会话信息。";
+  if(!sessionReady())return "正在同步会话信息。";
+  if(catalog?.write===false)return "当前设备仅可查看。";
+  if(row.state==="history"){
+    const issue=resumeIssue(row,snapshot);
+    if(issue)return issue;
+  }else if(!liveSendable()){
+    return errors[row.readonly_reason]||(snapshot.active_turn||executing(row)||desktopBusy(row)?
+      "本轮暂时无法使用输入框命令。":"当前会话仅可查看。");
+  }
+  const available=["status",...Object.keys(commands).filter(has)];
+  if(catalog?.workspace){if(catalog.write)available.push("new");available.push("history");}
+  if(!$("modelPicker").hidden&&!$("modelPicker").disabled)available.push("model");
+  return available.map(k=>"/"+k).join("  ");
+}
 function commandMenu(chosen,arg="",draft=""){
   const row=current, session=row.session,ready=sessionReady();
   const commands={observe:["接收审批与提问","在这里回答已有 Codex 终端转来的审批与提问。电脑仍可回答，不会自动批准。停止接收、终端断开或授权失效后结束。"],
@@ -3307,14 +3324,17 @@ function commandMenu(chosen,arg="",draft=""){
     }
     return;
   }
-  const status=[names[row.engine],connectionSource(row.state==="history"?connected(row)||row:row),has("receiving")?"正在接收审批 · 由发起端管理":"",sessionSettings().modelText||"模型未确认",sessionSettings().reviewText,sessionSettings().permission,snapshot?.stop_reason].filter(Boolean);
   if(!["status","help"].includes(chosen)){
     const anchor=$("commands"),id=version;
     const valid=()=>current?.session===session&&id===version;
-    const copy=(label,value)=>["copy",label,async()=>{await copyText(value,document.body);flash("已复制"+label);}];
-    const copies=[copy("会话标题",$("sessionTitle").textContent)];
-    if(row.project)copies.push(copy("项目路径",row.project));
-    copies.push(copy("会话 ID",session));
+    const copy=(label,read)=>["copy",label,async()=>{
+      try{await copyText(read(),document.body);}
+      catch(err){if(valid())banner(failure(err));return;}
+      if(valid())flash("已复制"+label,document.body);
+    }];
+    const copies=[copy("会话标题",()=>$("sessionTitle").textContent)];
+    if(row.project)copies.push(copy("项目路径",()=>row.project));
+    copies.push(copy("会话 ID",()=>session));
     const back=()=>commandMenu();
     const first=[];
     const pinned=!!row.pinned;
@@ -3342,12 +3362,12 @@ function commandMenu(chosen,arg="",draft=""){
     return;
   }
   const when=clockLabel(taskTime(row),true);
-  const info=[row.project,when?"更新于 "+when:"",...status].filter(Boolean);
-  const available=["status",...(ready?Object.keys(commands).filter(has):[])];
-  if(catalog?.workspace){if(catalog.write)available.push("new");available.push("history");}
-  if(!$("modelPicker").hidden&&!$("modelPicker").disabled)available.push("model");
+  const {modelText,reviewText,permission}=sessionSettings();
+  const info=[row.project,when?"更新于 "+when:"",names[row.engine],connectionSource(row.state==="history"?connected(row)||row:row),
+    has("receiving")?"正在接收审批 · 由发起端管理":"",modelText||"模型未确认",reviewText,permission,snapshot?.stop_reason].filter(Boolean);
   sessionModal("会话详情",el("p",info.join(" · ")),...(snapshot?.usage?[el("details",null,"usage")]:[]),
-    el("p",row.engine==="claude"&&session.startsWith("claude-")?"审批和提问请在 Claude Code 原终端处理。":available.map(k=>"/"+k).join("  ")));
+    ...(row.engine==="claude"&&terminal(row)?[el("p","审批和提问请在 Claude Code 原终端处理。")]:[]),
+    el("p",commandHelp(row,commands)));
   const usage=$("dialogBody").querySelector(".usage");
   if(usage)usage.append(el("summary","用量"),el("pre",JSON.stringify(snapshot.usage,null,2)));
 }
