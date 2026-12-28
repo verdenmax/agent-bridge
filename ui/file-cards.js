@@ -55,14 +55,12 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
     const ext=type(f),mark=box.querySelector(".fileMark");
     symbol(mark,f);
     box.classList.add("replyFile");
-    const title=el("b"),base=ext==="文件"?f.name:f.name.slice(0,-ext.length-1);
-    title.append(el("bdi",base),f.name.slice(base.length));
     const origin=el("small"),dir=el("bdi",folder||"","fileDirectory");
     dir.dir="ltr";
     const extra=el("span");
     if(folder)origin.append(dir);
     origin.append(extra);
-    label.replaceChildren(title,origin);
+    label.append(origin);
     function info(detail,bytes,warning=false){
       const tail=[!folder&&ext,!warning&&f.line?"第 "+f.line+" 行":detail,bytes!=null&&!f.line?size(bytes):null].filter(Boolean);
       extra.textContent=(folder&&tail.length?" · ":"")+tail.join(" · ");
@@ -77,11 +75,12 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
     function sync(snapshot){
       cancel();
       version=undefined;
+      box.hidden=false;
       open.querySelector(".fileExcerpt")?.remove();
       delete box.dataset.preview;
       const compact=fileDisplay.compact();
       box.classList.toggle("compactFile",compact);
-      info(null,f.size);
+      info(null,snapshot?.size??f.size);
       if(open.disabled){
         info("未获文件权限",null,true);
         return;
@@ -90,11 +89,11 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
         info(snapshot.unavailable,null,true);
         return;
       }
-      if(compact||f.local)return;
+      if(compact||f.local||snapshot&&!snapshot.blob)return;
       const photo=images.test(f.name)||f.mime?.startsWith("image/");
       const binary=photo||documents.test(f.name);
       if(!binary&&!text.test(f.name)&&!code.test(f.name)&&!f.line&&f.mime!=="text/plain")return;
-      const limit=binary?2*1024*1024:32768;
+      const limit=binary?filePreview.cardLimit:32768;
       if(binary&&f.size>limit)return;
       schedule(box,async()=>{
         const task=operation=new AbortController(),signal=task.signal;
@@ -123,7 +122,14 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
             }
           });
         }catch(e){
-          if(live()&&e.message==="FILE_TOO_LARGE")info("超出预览上限",null,true);
+          if(!live())return;
+          if(e.message==="FILE_TOO_LARGE")info("超出预览上限",null,true);
+          if(e.message==="DENIED")update(box,()=>{
+            // A path in prose may be an example or a file yet to be created.
+            // Its original link remains the retry target.
+            if(f.implicit)box.hidden=true;
+            else info("暂时无法读取",null,true);
+          });
           // A hint can precede a write or outlive the file. Keep an explicit retry.
         }finally{pending.delete(task);}
       });
@@ -144,7 +150,7 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
     if(!f.path)return;
     const {blob,size}=snapshot;
     if(blob&&size>32768)snapshot.blob=blob.slice(0,documents.test(f.name)||images.test(f.name)?
-      (size<=2*1024*1024?size:32768):32768);
+      (size<=filePreview.cardLimit?size:32768):32768);
     for(const box of document.querySelectorAll(".replyFile"))box.refreshFile?.(f,snapshot);
   }
   function syncDisplay(onlyPaths=false){

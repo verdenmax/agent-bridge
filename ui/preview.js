@@ -1,7 +1,7 @@
 "use strict";
 // An opened snapshot owns all UI and workers. Renderers never read paths or call the host.
 const filePreview=(()=>{
-  const fileLimit=64*1024*1024,textLimit=16*1024*1024;
+  const fileLimit=64*1024*1024,textLimit=16*1024*1024,cardLimit=2*1024*1024;
   const saveLabel=()=>mobile?"保存到设备":"下载";
   const scripts=new Map(),retries=new Map();
   function load(name,signal){
@@ -86,7 +86,8 @@ const filePreview=(()=>{
         switch(item.type){
           case "space":case "def":break;
           case "paragraph":nest("p");break;
-          case "blockquote":case "em":case "strong":case "del":case "br":case "hr":
+          case "br":parent.append(brief?" ":el("br"));break;
+          case "blockquote":case "em":case "strong":case "del":case "hr":
             nest(item.type);break;
           case "heading":nest("h"+item.depth);break;
           case "code":{
@@ -109,9 +110,9 @@ const filePreview=(()=>{
           }
           case "table":{
             const wrap=el("div",null,"markdownTable"),table=el("table");
-            for(const [i,row] of [item.header,...item.rows].entries()){
+            for(const [i,row] of [item.header,...(brief?item.rows.slice(0,2):item.rows)].entries()){
               const tr=table.insertRow();
-              for(const cell of row){
+              for(const cell of brief?row.slice(0,3):row){
                 if(--remaining<0)throw Error("COMPLEX");
                 const td=el(i?"td":"th");
                 if(cell.align)td.style.textAlign=cell.align;
@@ -121,6 +122,7 @@ const filePreview=(()=>{
             wrap.append(table);parent.append(wrap);break;
           }
           case "link":case "image":{
+            if(brief&&item.type==="image")break;
             const label=nest("span");
             if(item.type==="image")label.prepend("▧ ");
             if(!brief&&label.textContent!==item.href)label.append(el("small"," ("+item.href+")"));
@@ -131,7 +133,7 @@ const filePreview=(()=>{
             else if(loose)nest("p");
             else render(parent,item.tokens,depth+1);
             break;
-          default:parent.append(item.text??item.raw??"");
+          default:if(!brief||item.type!=="html")parent.append(item.text??item.raw??"");
         }
       }
     }
@@ -168,6 +170,23 @@ const filePreview=(()=>{
   }
   function tableExcerpt(rows,detail){
     return rows.length?{kind:"table",node:tableRows(rows,true),detail}:null;
+  }
+  async function markdownExcerpt(text,signal){
+    // Skip complete front matter only in the card. A leading horizontal
+    // rule or an unfinished block is not enough to discard the first section.
+    const front=text.match(/^---[ \t]*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/);
+    if(front&&/^[^\s#:-][^:\r\n]*:(?:[ \t]|$)/m.test(front[1]))text=text.slice(front[0].length);
+    const doc=await markdown(text,signal,true);
+    if(signal.aborted)return null;
+    const labels=Array.from(doc.querySelectorAll("h1,h2,h3,h4,h5,h6"),h=>h.textContent.trim()).filter(Boolean);
+    const [title,...sections]=labels;
+    const body=Array.from(doc.querySelectorAll("p,li,pre")).find(p=>p.textContent.trim());
+    const table=doc.querySelector("table");
+    if(!body&&table){
+      const rows=Array.from(table.rows,row=>Array.from(row.cells,cell=>cell.textContent));
+      return tableExcerpt(rows,title&&truncate(title,32));
+    }
+    return paragraph("markdown",title,body?.textContent||sections.join(" · "));
   }
   // Delimited values stay literal, including formula-like cells. Cap DOM size and
   // keep the complete source available even when a table is too large or malformed.
@@ -532,7 +551,7 @@ const filePreview=(()=>{
   const codeNames=/\.(?:[cm]?[jt]sx?|py|rs|go|java|kts?|swift|c|cpp|cc|cxx|h|hpp|cs|jsonl?|css|scss|vue|sql|rb|php|sh|ps1|toml|ya?ml|xml|svg|ini)$/i;
   async function excerpt({blob,name,line,partial,signal}){
     try{
-      if(signal.aborted||!blob?.size||blob.size>2*1024*1024)return null;
+      if(signal.aborted||!blob?.size||blob.size>cardLimit)return null;
       if(/\.xlsx$/i.test(name)){
         if(partial)return null;
         const sheet=await archivePreview.worksheet(blob,signal);
@@ -549,19 +568,65 @@ const filePreview=(()=>{
       if(line)return linesExcerpt(text,line,partial);
       if(/\.[ct]sv$/i.test(name))return tableView(text,/\.tsv$/i.test(name)?"\t":",",true,partial);
       if(/\.html?$/i.test(name))return htmlExcerpt(text);
-      if(/\.(md|mdown|markdown|mkd)$/i.test(name)){
-        const doc=await markdown(text,signal,true);
-        if(signal.aborted)return null;
-        const heading=doc.querySelector("h1,h2,h3,h4,h5,h6");
-        const body=doc.querySelector("p,li,pre")||doc;
-        const title=heading?.textContent;
-        if(body===doc)heading?.remove();
-        return paragraph("markdown",title,body.textContent);
-      }
+      if(/\.(md|mdown|markdown|mkd)$/i.test(name))return await markdownExcerpt(text,signal);
       if(codeNames.test(name))
         return linesExcerpt(text,null,partial);
       return paragraph("text","",text);
     }catch{return null;}
+  }
+
+  async function archiveView(options,blob,name,tools){
+    const {view,signal,archive,copy}=options;
+    const returning=!!archive.index;
+    if(!/\.xlsx$/i.test(name)||returning&&!archive.worksheet)return archivePreview.mount(options);
+    // Keep member Back on the exact folder and entry. The saved worksheet
+    // contains only bounded display data from the same pinned ZIP snapshot.
+    let sheet=archive.worksheet;
+    if(!returning&&blob&&blob.size<=cardLimit){
+      const wait=el("p","正在读取工作表…","previewWait");
+      wait.setAttribute("role","status");view.append(wait);
+      try{sheet=await archivePreview.worksheet(blob,signal,false);}
+      catch{/* Unsupported workbooks can still be browsed as archives. */}
+      wait.remove();
+      if(signal.aborted)return;
+    }
+    if(sheet)archive.index=sheet.index;
+    if(!sheet?.rows.length){
+      const reason=(blob?.size??archive.source.size)>cardLimit?"工作簿超过 2 MiB":
+        sheet?"工作表预览范围内没有已保存的值":"无法预览此工作表";
+      view.append(el("small",reason+"，请浏览内部文件。","workbookHint"));
+      return archivePreview.mount(options);
+    }
+    archive.worksheet=sheet;
+    const header=el("div",null,"workbookHeader"),title=sheet.name||"工作表";
+    const {rows,columns,chars}=archivePreview.sheetLimit;
+    const hint="首张可见表的原始值，不计算公式。"+
+      (sheet.clipped?"最多 "+rows+" 行、"+columns+" 列，每格 "+chars+" 字。":"");
+    header.append(el("b",title,"workbookTitle"),el("small",hint,"workbookHint"));
+    let directory,table,position;
+    const toggle=button("","quiet previewToggle",()=>directory?showSheet():showDirectory(),{keepFocus:true});
+    toggle.setAttribute("aria-controls","fileBody");tools.prepend(toggle);
+    function showDirectory(){
+      if(table)position={top:table.scrollTop,left:table.scrollLeft};
+      toggle.textContent="工作表";
+      directory=new AbortController();
+      view.replaceChildren();
+      archivePreview.mount({...options,signal:directory.signal});
+    }
+    function showSheet(){
+      directory?.abort();directory=null;
+      if(!table){
+        table=tableRows(sheet.rows,false);
+        table.classList.add("workbookTable");
+        table.tabIndex=0;table.setAttribute("role","region");table.setAttribute("aria-label",title+" 表格预览");
+      }
+      toggle.textContent="压缩目录";
+      view.replaceChildren(header,table);
+      if(position)table.scrollTo(position);
+      copy("复制表格",()=>table.innerText);
+    }
+    signal.addEventListener("abort",()=>directory?.abort(),{once:true});
+    if(returning)showDirectory();else showSheet();
   }
 
   function mount({view,blob,name,line,text,mime,archive,canExport,source,picture,sendImage,live,report}){
@@ -694,7 +759,7 @@ const filePreview=(()=>{
     }
     const preview={clearCopy,dispose(){controller.abort();reset();tools.replaceChildren();}};
     if(archive){
-      archivePreview.mount({view,signal,copy,report,archive,openHint});
+      archiveView({view,signal,copy,report,archive,openHint},blob,name,tools);
     }else if(mime==="application/pdf"){
       view.classList.add("pdfView");
       pdf(view,blob,signal,copy,openHint,preview);
@@ -818,5 +883,5 @@ const filePreview=(()=>{
     }
     return preview;
   }
-  return {mount,excerpt,codeNames,saveLabel,fileLimit,textLimit};
+  return {mount,excerpt,codeNames,saveLabel,fileLimit,textLimit,cardLimit};
 })();

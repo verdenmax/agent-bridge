@@ -2056,10 +2056,12 @@ function renderFiles(){
   if($("deviceDraftHint"))$("deviceDraftHint").hidden=tray.hidden;
   tray.replaceChildren();
   $("attach").dataset.count=selected.length;
+  const folderFor=messageFiles.folderHints(selected.filter(f=>fromProject.has(f)).map(f=>fromProject.get(f)+f.name));
   for(const file of selected){
     const namesakes=selected.filter(other=>!fromProject.has(other)&&other.name===file.name);
     const localNumber=namesakes.length>1?namesakes.indexOf(file)+1:0;
-    const chip=messageFiles.card({local:file,name:file.name,size:file.size,mime:file.type,localNumber},true);
+    const folder=fromProject.has(file)?folderFor(fromProject.get(file)+file.name):null;
+    const chip=messageFiles.card({local:file,name:file.name,size:file.size,mime:file.type,localNumber},true,false,folder);
     const remove=el("button",null,"quiet");
     remove.onclick=event=>{
       if(busy.has(current.session))return;

@@ -80,6 +80,7 @@ const messageFiles=(()=>{
       if(/[?#]/.test(path))return;
       try{path=decodeURIComponent(path);}catch{return;}
     }
+    if(/[\\/]$/.test(path))return;
     path=normalize(path);
     if(windows&&kind==="link"&&/^\/[a-z]:\//i.test(path))path=path.slice(1);
     if(!path||path.startsWith("//")||uri&&windows&&!/^[a-z]:\//i.test(path))return;
@@ -153,11 +154,22 @@ const messageFiles=(()=>{
   const relative=String.raw`[${word}-]+[\\/][${word}./\\-]+`;
   const standalone=String.raw`(?:${prefixed}|${relative})\.[\w-]{1,12}(?:${locator.source})?`;
   const paths=new RegExp(String.raw`\b[a-z][\w+.-]*://\S+|(?:^|[\s,，。；：、(（“‘「])(${standalone})(?=$|[\s,，。；：、)）”’」]|\.(?:$|\s))`,"giu");
-  const codePath=/^(?:[a-z]:)?[^\n<>:]+\.[a-z][\w-]{0,11}$/i;
-  const basename=/^[\p{L}\p{M}\p{N}\p{So}_+%.-]+\.(md|mdown|markdown|mkd|py|rs|toml|tsx?|jsx?|json|go|java|cpp|c|h|css|html?|zip|yaml|yml|sh|txt|[ct]sv|pdf|png|jpe?g|gif|webp)$/iu;
+  // Inline code may contain an entire command or a glob. Offer ambiguous
+  // paths with spaces through explicit ./ paths or Markdown destinations.
+  function codePath(raw){
+    const path=raw.replace(lineSuffix,"");
+    if(!/^(?:[a-z]:)?[^\n<>:*?{}|]+\.[a-z][\w-]{0,11}$/i.test(path))return false;
+    if(/[\\/]/.test(path))return !/^[a-z][\w.+-]*\s+/i.test(path);
+    return !/\s/.test(path)&&(filePreview.codeNames.test(path)||
+      /\.(?:md|mdown|markdown|mkd|html?|zip|txt|log|[ct]sv|xlsx?|ods|pdf|png|jpe?g|gif|webp)$/i.test(path));
+  }
   function inline(node,text,thread,cwd,refs){
-    function record(f){
-      if(refs&&f&&(!refs.has(f.path)||f.line&&!refs.get(f.path).line))refs.set(f.path,f);
+    function record(f,implicit=false){
+      const old=refs?.get(f.path);
+      if(refs&&(!old||f.line&&!old.line)){
+        if(implicit&&(!old||old.implicit))f.implicit=true;
+        refs.set(f.path,f);
+      }else if(old&&!implicit)delete old.implicit;
       return f;
     }
     const ref=(raw,kind="reference")=>projectRef(raw,thread,cwd,kind);
@@ -167,12 +179,12 @@ const messageFiles=(()=>{
         if(!match[1])continue; // Do not reinterpret part of a URL.
         const raw=match[1],f=ref(raw);
         if(!f)continue;
-        node.append(s.slice(pos,match.index+match[0].length-raw.length),link(record(f),raw));
+        node.append(s.slice(pos,match.index+match[0].length-raw.length),link(record(f,true),raw));
         pos=match.index+match[0].length;
       }
       if(pos<s.length)node.append(s.slice(pos));
     }
-    const parts=/!?\[|`[^`\n]+`|\*\*[^*\n]+\*\*/g;
+    const parts=/!?\[|``[^\n]*?``|`[^`\n]+`|\*\*[^*\n]+\*\*/g;
     let pos=0,match;
     while((match=parts.exec(text))){
       const [token]=match;
@@ -182,7 +194,7 @@ const messageFiles=(()=>{
         const through=closing(text,end+1);
         plain(text.slice(pos,match.index));
         if(through<0){node.append(text.slice(match.index));return;}
-        const f=ref(destination(text.slice(end+2,through)),"link");
+        const f=text[match.index-1]!=="\\"&&ref(destination(text.slice(end+2,through)),"link");
         const label=text.slice(parts.lastIndex,end).replace(/^(`|\*\*)(.+)\1$/,"$2");
         if(!f)node.append(text.slice(match.index,through+1));
         else if(token!=="![")node.append(link(record(f),label));
@@ -192,9 +204,9 @@ const messageFiles=(()=>{
       }else{
         plain(text.slice(pos,match.index));
         if(token.startsWith("`")){
-          const code=el("code"),raw=token.slice(1,-1);
-          const f=codePath.test(raw.replace(lineSuffix,""))&&ref(raw);
-          code.append(f&&(/[\\/]/.test(raw)||basename.test(f.name))?link(record(f),raw):raw);
+          const code=el("code"),ticks=token.startsWith("``")?2:1,raw=token.slice(ticks,-ticks);
+          const f=ticks===1&&codePath(raw)&&ref(raw);
+          code.append(f?link(record(f,true),raw):raw);
           node.append(code);
         }else{
           const strong=el("strong");
@@ -334,6 +346,25 @@ const messageFiles=(()=>{
     const folder=localNumber?"本机 "+localNumber:path||"项目根目录";
     return {folder,title:path?path+file.name:file.name+"（"+folder+"）"};
   }
+  function folderHints(paths){
+    const labels=projectLabels(paths);
+    return path=>{
+      const suffix=labels.get(path);
+      if(suffix?.includes("/")&&suffix!==path)return "…/"+suffix.slice(0,suffix.lastIndexOf("/")+1);
+    };
+  }
+  function fileName(f){
+    const title=el("b"),ext=type(f),name=f.name;
+    const stem=Array.from(ext==="文件"?name:name.slice(0,-ext.length-1));
+    // The end often carries a revision or a region. Keep it together with
+    // the extension instead of truncating all similar names to one prefix.
+    if(stem.length>10){
+      const start=stem.slice(0,-4).join("");
+      title.className="splitName";
+      title.append(el("bdi",start),el("bdi",name.slice(start.length)));
+    }else title.textContent=name;
+    return title;
+  }
   function card(f,draft=false,preview=false,shortFolder){
     const box=el("span",null,draft?"fileCard chip":"fileCard"),mark=el("span",null,"fileMark");
     if(!preview){mark.append(icon("document"));thumbnail(mark,f);}
@@ -342,10 +373,11 @@ const messageFiles=(()=>{
     const copy=copyLabel(f);
     const folder=copy?.folder||f.path?.slice(0,-f.name.length);
     const target=copy?.title||(folder||"")+f.name;
-    const metadata=info(f);
-    label.append(el("b",f.name));
-    if(folder){
-      const origin=el("small",null,"fileFolder"),path=el("bdi",folder);
+    const metadata=preview?[]:info(f);
+    label.append(fileName(f));
+    if(folder&&!preview){
+      const origin=el("small",null,"fileFolder"),path=el("bdi",shortFolder||folder);
+      if(shortFolder)origin.classList.add("shortFolder");
       path.dir="ltr";origin.append(path);label.append(origin);
       metadata.shift(); // Use the type's space for the folder. Keep sizes and line numbers.
     }
@@ -381,19 +413,19 @@ const messageFiles=(()=>{
       if(f?.path){
         if(seen.has(f.path))continue;
         seen.add(f.path);f=refs?.get(f.path)||f;
+        delete f.implicit;
       }
       files.push(f||path||"附件不可用");
     }
     for(const [path,f] of refs||[])if(!seen.has(path))files.push(f);
     // Keep the distinguishing segment visible when basenames collide.
     // Full paths remain on the open and save targets.
-    const labels=preview?projectLabels(files.filter(f=>f.path).map(f=>f.path)):null;
+    const folderFor=preview&&files.length>1?folderHints(files.filter(f=>f.path).map(f=>f.path)):null;
     // Streaming Markdown is reparsed, but stable cards keep their preview,
     // menu target and pending reads. A changed destination owns a new card.
     let i=0;
     for(const f of files){
-      const suffix=labels?.get(f.path),folder=suffix?.includes("/")&&suffix!==f.path?
-        "…/"+suffix.slice(0,-f.name.length):null;
+      const folder=folderFor?.(f.path);
       const key=json([f,folder]),old=list.children[i++];
       if(old?.cardKey===key&&!f.local)continue;
       const node=typeof f==="string"?el("small",f):card(f,false,preview,folder);
@@ -414,7 +446,8 @@ const messageFiles=(()=>{
       if(part?.unavailable||part?.id||part?.local)files.push(part);
       else paths.add(part?.path);
     }
-    if(cwd==null||validHint(cwd)){
+    // A rejected invocation isn't evidence that it opened or produced a file.
+    if(e.status!=="denied"&&(cwd==null||validHint(cwd))){
       if(e.name==="fileChange"&&Array.isArray(input?.changes)){
         for(const change of input.changes.slice(0,12))paths.add(change?.path);
       }
@@ -792,22 +825,25 @@ const messageFiles=(()=>{
       const source=folder?.source||byteSource(f);
       const isZip=!parent&&(/\.zip$/i.test(f.name)||/^application\/(zip|x-zip-compressed)$/.test(f.local?.type||f.mime));
       const fullExport=f.path&&intent!=="preview"&&!catalog?.file_policy?.preview_only;
+      const progress=(n,total)=>{status.textContent="正在读取 "+size(n)+" / "+size(total);};
       let blob,kind;
       if(parent){
         blob=f.local;kind=parent.kind;
-      }else if(isZip&&!fullExport||folder){
+      }else if(folder||isZip&&!fullExport){
         // No speculative file payload. Resolve the exact size and version even
         // when a listing supplied an earlier size for this path.
         if(!folder)await source.read(0,0,live);
         kind={mime:"application/zip"};
       }else{
-        const progress=(n,total)=>{status.textContent="正在读取 "+size(n)+" / "+size(total);};
         blob=await source.read(0,undefined,live,progress,!parent&&!f.id&&intent==="preview");
-        if(!live())return;
-        if(blob&&f.path)displays.refresh(f,{blob,size:source.size,version:source.version});
         kind=blob?await inspect(blob):{mime:"application/zip"};
       }
+      // A workbook may carry a ZIP MIME type or only the signature. Keep
+      // large ones on the archive's on-demand path in both cases.
+      if(!folder&&!blob&&/\.xlsx$/i.test(f.name)&&source.size<=filePreview.cardLimit)
+        blob=await source.read(0,undefined,live,progress);
       if(!live())return;
+      if(f.path&&!folder)displays.refresh(f,{blob,size:source.size,version:source.version});
       const {mime,text}=kind;
       let archive;
       if(!parent&&mime==="application/zip"){
@@ -915,7 +951,7 @@ const messageFiles=(()=>{
       if(intent==="share"&&mobile)share?.click();
     }
   }
-  return {listedSize,card,cards,open,bindMenu,back,close,closeProject,reset,inline,tool,checkUpload,prepareUpload,syncReferences,syncDisplay:displays.syncDisplay,choosingPath,sync:()=>syncActions?.()};
+  return {listedSize,card,cards,folderHints,open,bindMenu,back,close,closeProject,reset,inline,tool,checkUpload,prepareUpload,syncReferences,syncDisplay:displays.syncDisplay,choosingPath,sync:()=>syncActions?.()};
 })();
 
 // A single read-only navigator for a task, an approved computer location and

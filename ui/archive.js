@@ -157,16 +157,17 @@ const archivePreview=(()=>{
     finally{signal.removeEventListener("abort",stop);}
   }
 
-  // An XLSX card reads a small, complete local snapshot. Resolve the first
+  // Cards and the worksheet reader use the same complete snapshot. Resolve the first
   // visible sheet through its relationship, never a URL or another host path.
-  async function worksheet(blob,signal){
-    if(signal.aborted||blob.size>2*1024*1024)throw invalid();
+  const sheetLimit={rows:100,columns:24,chars:512};
+  async function worksheet(blob,signal,brief=true){
+    if(signal.aborted||blob.size>filePreview.cardLimit)throw invalid();
     const input={size:blob.size,read:(at,n)=>blob.slice(at,at+n)};
-    const {root,skipped}=await directory(input,signal);
-    if(skipped)throw invalid();
+    const index=await directory(input,signal);
+    if(index.skipped)throw invalid();
     let budget=1024*1024;
     async function xml(path,tag){
-      const member=path.split("/").reduce((part,key)=>part?.children?.get(key),root);
+      const member=path.split("/").reduce((part,key)=>part?.children?.get(key),index.root);
       if(!member?.size||member.size>512*1024||(budget-=member.size)<0)throw invalid();
       const data=await extract(input,member,signal),text=utf8.decode(await data.arrayBuffer());
       // No DTD, entity declarations or stylesheet instructions. Keep the
@@ -179,52 +180,69 @@ const archivePreview=(()=>{
     }
     const all=(node,tag)=>node.getElementsByTagNameNS("*",tag);
     const book=await xml("xl/workbook.xml","workbook");
-    const sheet=Array.from(all(book,"sheet")).find(s=>!s.hasAttribute("state")||s.getAttribute("state")==="visible");
-    if(!sheet)return null;
-    const id=Array.from(sheet.attributes).find(a=>a.localName==="id")?.value;
     const rels=await xml("xl/_rels/workbook.xml.rels","Relationships");
-    const rel=Array.from(all(rels,"Relationship")).find(r=>r.getAttribute("Id")===id);
-    const target=rel?.getAttribute("Target")?.replace(/^\/xl\//,"");
-    if(!id||!/^worksheets\/[\w.-]+\.xml$/.test(target)||
-       (rel.getAttribute("TargetMode")||"Internal")!=="Internal")throw invalid();
+    const links=new Map(Array.from(all(rels,"Relationship"),r=>[r.getAttribute("Id"),r]));
+    let target,name;
+    for(const sheet of all(book,"sheet")){
+      if((sheet.getAttribute("state")||"visible")!=="visible")continue;
+      const id=Array.from(sheet.attributes).find(a=>a.localName==="id")?.value;
+      const rel=id&&links.get(id);
+      if(!rel)throw invalid();
+      if(rel.getAttribute("Type")?.endsWith("/chartsheet"))continue;
+      if((rel.getAttribute("TargetMode")||"Internal")!=="Internal")throw invalid();
+      target=rel.getAttribute("Target")?.replace(/^\/xl\//,"");
+      if(!/^worksheets\/[\w.-]+\.xml$/.test(target))throw invalid();
+      name=sheet.getAttribute("name")?.slice(0,64);
+      break;
+    }
+    if(!target)return null;
     const sheetData=await xml("xl/"+target,"worksheet");
     const hidden=node=>["1","true"].includes(node.getAttribute("hidden"));
     const omit=new Uint8Array(16385),columns=[];
     for(const col of all(sheetData,"col")){
       if(hidden(col))omit.fill(1,Number(col.getAttribute("min")),Number(col.getAttribute("max"))+1);
     }
-    for(let i=1;i<omit.length&&columns.length<3;i++)if(!omit[i])columns.push(i);
-    const strings=node=>Array.from(all(node,"t")).filter(t=>t.parentNode.localName!=="rPh")
-      .map(t=>t.textContent).join("");
-    let shared;
+    const limit=brief?{rows:3,columns:3,chars:80}:sheetLimit;
+    for(let i=1;i<omit.length&&columns.length<limit.columns;i++)if(!omit[i])columns.push(i);
+    // Only direct text and formatted runs count. Decode reused strings once,
+    // and cap each displayed value before it can be repeated across the grid.
+    const child=(node,tag)=>Array.from(node.children).find(e=>e.localName===tag);
+    const strings=node=>Array.from(node?.children||[],e=>
+      e.localName==="t"?e.textContent:e.localName==="r"?child(e,"t")?.textContent:"").join("");
+    let shared,clipped=false;
     const rows=[];
     for(const row of all(sheetData,"row")){
       if(hidden(row)||row.parentNode.localName!=="sheetData")continue;
       const values=[];
-      let index=0;
+      let column=0;
       for(const cell of row.children){
         if(cell.localName!=="c")continue;
         const ref=cell.getAttribute("r")?.match(/^([A-Z]{1,3})\d+$/);
         if(!ref&&cell.hasAttribute("r"))throw invalid();
-        index=ref?Array.from(ref[1]).reduce((n,c)=>26*n+c.charCodeAt(0)-64,0):index+1;
-        const position=columns.indexOf(index);
-        if(position<0)continue;
+        column=ref?Array.from(ref[1]).reduce((n,c)=>26*n+c.charCodeAt(0)-64,0):column+1;
+        if(omit[column])continue;
+        const position=columns.indexOf(column);
+        if(position<0){clipped=true;continue;}
         // Use only literal or previously cached values. Never evaluate formulas.
         const type=cell.getAttribute("t");
-        let value=all(cell,"v")[0]?.textContent||"";
-        if(type==="inlineStr")value=strings(cell);
+        let value=type==="inlineStr"?strings(child(cell,"is")):child(cell,"v")?.textContent||"";
         if(type==="s"&&value){
-          shared??=all(await xml("xl/sharedStrings.xml","sst"),"si");
-          if(!/^\d+$/.test(value)||!shared[Number(value)])throw invalid();
-          value=strings(shared[Number(value)]);
+          shared??=Array.from(all(await xml("xl/sharedStrings.xml","sst"),"si"),strings);
+          if(!/^\d+$/.test(value)||Number(value)>=shared.length)throw invalid();
+          value=shared[Number(value)];
         }
-        values[position]=value;
+        if(value.length>limit.chars){
+          clipped=true;
+          value=value.slice(0,limit.chars).replace(/[\ud800-\udbff]$/,"")+"…";
+        }
+        if(value)values[position]=value;
       }
-      if(values.some(Boolean))rows.push(values);
-      if(rows.length===3)break;
+      if(values.length)rows.push(values);
+      if(brief&&rows.length===limit.rows)break;
+      if(rows.length>limit.rows){clipped=true;rows.pop();break;}
     }
     const width=Math.max(0,...rows.map(row=>row.length));
-    return {name:sheet.getAttribute("name"),rows:rows.map(row=>Array.from({length:width},(_,i)=>row[i]??""))};
+    return {name,index,clipped,rows:rows.map(row=>Array.from({length:width},(_,i)=>row[i]??""))};
   }
 
   async function mount({view,signal,copy,report,archive,openHint}){
@@ -244,7 +262,11 @@ const archivePreview=(()=>{
     const order=new Intl.Collator("zh",{numeric:true});
     let current=archive.folder||root,reading,clearError;
     const cancelRead=()=>{reading?.abort();reading=null;};
-    signal.addEventListener("abort",cancelRead,{once:true});
+    signal.addEventListener("abort",()=>{
+      cancelRead();clearError?.();
+      // A workbook can switch back to this directory without reopening the file.
+      archive.folder=current;archive.top=list.scrollTop;archive.focus=null;archive.up=null;
+    },{once:true});
     // Keep a visible selection reachable on rotation. A deliberate scroll
     // away from the focused file must not drag the reader back to it.
     let width,height,pin;
@@ -309,7 +331,7 @@ const archivePreview=(()=>{
             }
             const ready=await Promise.race([prepare(),cancelled]);
             if(!request.signal.aborted)archive.show(entry.name,ready.member,ready.kind,{
-              index,folder:current,focus:entry,top:list.scrollTop,path:[...paths,entry.name].join("/")
+              index,worksheet:archive.worksheet,folder:current,focus:entry,top:list.scrollTop,path:[...paths,entry.name].join("/")
             });
           }catch(e){
             if(!request.signal.aborted)clearError=report(failure(e)+(e.message==="FILE_CHANGED"?"":openHint));
@@ -341,6 +363,7 @@ const archivePreview=(()=>{
       return true;
     };
     draw(current,archive.focus);
+    if(!archive.focus&&archive.top)list.scrollTop=archive.top;
   }
-  return {mount,worksheet};
+  return {mount,worksheet,sheetLimit};
 })();

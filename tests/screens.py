@@ -3645,6 +3645,15 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
               const row=messageRow({role:"assistant",text},{engine:"codex",project:"/work"});
               return [...row.querySelectorAll(".replyFiles .fileOpen")].map(b=>b.title);
             }""")==["报告.txt"," 报告.txt","报告.txt "," 图.png "," 样本/设计.txt"]
+            # Examples in code are not instructions to fetch project files.
+            # Keep one card per real path even when it occurs more than once.
+            assert await page.evaluate(r"""()=>{
+              const thread={engine:"codex",project:"/work"};
+              const text="> ```md\n> [example](docs/a.md)\n> ```\n\n    ![](x.png)\n\n"+
+                "`cat docs/a.md` `data/*.csv` `订单.xlsx` [表格](订单.xlsx) `trace.log` [目录](data/)";
+              const row=messageRow({role:"assistant",text},thread);
+              return [...row.querySelectorAll(".replyFiles .fileOpen")].map(b=>b.title);
+            }""")==["订单.xlsx","trace.log"]
         print("PASS UI26")
 
         long_name="w"*70+"  文件.md"

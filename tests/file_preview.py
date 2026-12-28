@@ -69,6 +69,16 @@ async def preview_contract(pc,app,device,capture):
         out.writestr("../skip.txt","outside")
         out.writestr("corrupt.txt","BAD-CHECKSUM")
     packed=archive.getvalue().replace(b"BAD-CHECKSUM",b"BAD-CHECKSU!")
+    workbook=io.BytesIO()
+    with zipfile.ZipFile(workbook,"w") as out:
+        out.writestr("xl/workbook.xml",'<workbook xmlns:r="urn:relations"><sheets>'
+                     '<sheet name="汇总" r:id="one"/></sheets></workbook>')
+        out.writestr("xl/_rels/workbook.xml.rels",'<Relationships>'
+                     '<Relationship Id="one" Target="worksheets/sheet1.xml"/></Relationships>')
+        out.writestr("xl/worksheets/sheet1.xml",'<worksheet><sheetData>'
+                     '<row><c t="inlineStr"><is><t>库存</t></is></c></row>'
+                     '<row hidden="1"><c><v>999</v></c></row>'
+                     '<row><c><f>3*7</f><v>21</v></c></row></sheetData></worksheet>')
     for page,kind in [(pc,"desktop"),(app,"phone")]:
         await page.bring_to_front()
         popup=page.locator("#fileViewer")
@@ -463,6 +473,15 @@ async def preview_contract(pc,app,device,capture):
         await expect(code).to_have_js_property("scrollTop",180)
         await expect(code).to_have_js_property("scrollLeft",120)
         await expect(grid).to_have_js_property("scrollLeft",90)
+        await close.click()
+        # Workbook cards and the reader must agree on saved values.
+        await show("库存.xlsx",workbook.getvalue())
+        table=popup.locator(".workbookTable")
+        await expect(table.locator("tr")).to_have_text(["库存","21"])
+        await popup.get_by_role("button",name="压缩目录",exact=True).click()
+        await expect(popup.get_by_text("xl",exact=True)).to_be_visible()
+        await popup.get_by_role("button",name="工作表",exact=True).click()
+        await expect(table).to_be_visible()
         await close.click()
         csv='标题,内容\n"含,逗号","双""引号"\n记录,"第一行\n第二行"\n""'
         await show("数据.csv",csv.encode())

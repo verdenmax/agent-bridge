@@ -701,16 +701,23 @@ function header(){
 }
 
 // A deliberately small block renderer. Tool and model content never become HTML.
-function renderResponse(node,text,thread,cwd,refs){
+function renderResponse(node,text,thread,cwd,refs,quoted=false){
   const inline=(element,value)=>messageFiles.inline(element,value,thread,cwd,refs);
   const lines=text.split("\n"),cells=line=>line.trim().replace(/^\||\|$/g,"").split("|").map(s=>s.trim());
   for(let i=0;i<lines.length;i++){
     const line=lines[i],heading=line.match(/^(#{1,5})\s+(.+)/);
     const fence=line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
-    if(fence){
-      const language=fence[2].trim(),code=[];
-      const end=new RegExp("^ {0,3}"+fence[1][0]+"{"+fence[1].length+",}[ \\t]*$");
-      while(++i<lines.length&&!end.test(lines[i]))code.push(lines[i]);
+    // Treat examples inside quotations and indented code as inert source,
+    // including paths that would normally generate a preview.
+    const indent=/^(?: {4}|\t)/;
+    if(fence||indent.test(line)&&(!i||!lines[i-1].trim())){
+      const language=fence?.[2].trim(),code=[];
+      if(!fence){
+        do{code.push(lines[i].replace(indent,""));}while(indent.test(lines[i+1])&&++i);
+      }else{
+        const end=new RegExp("^ {0,3}"+fence[1][0]+"{"+fence[1].length+",}[ \\t]*$");
+        while(++i<lines.length&&!end.test(lines[i]))code.push(lines[i]);
+      }
       const block=el("div",null,"snippet"),bar=el("div",language||"代码");
       const pre=el("pre",code.join("\n"));
       const copy=button("复制","quiet",async()=>{
@@ -742,8 +749,11 @@ function renderResponse(node,text,thread,cwd,refs){
       while(/^\s*[-*] /.test(lines[i+1])&&++i);
       node.append(list);continue;
     }
-    if(line.startsWith("> ")){
-      const quote=el("blockquote");inline(quote,line.slice(2));node.append(quote);continue;
+    if(!quoted&&/^ {0,3}>/.test(line)){
+      const quote=el("blockquote"),body=[];
+      do{body.push(lines[i].replace(/^(?: {0,3}> ?)+/,""));}while(/^ {0,3}>/.test(lines[i+1])&&++i);
+      renderResponse(quote,body.join("\n"),thread,cwd,refs,true);
+      node.append(quote);continue;
     }
     inline(node,line);
     if(i+1<lines.length)node.append("\n");
