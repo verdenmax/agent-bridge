@@ -40,7 +40,8 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
   // commit this reader's layout changes together after native activation.
   let press;
   function release(){
-    const changes=press?.changes,follow=press?.timer&&press.follow;
+    const changes=press?.changes;
+    const follow=press?.timer&&press.top===press.view.scrollTop&&press.follow;
     clearTimeout(press?.timer);
     press=null;
     if(changes?.length)batch(()=>{for(const apply of changes)apply();});
@@ -49,8 +50,12 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
   function pressedAnchor(follow){
     if(!press?.file||press.view!==$("scroll"))return;
     const restore=readingAnchor([press.file],press.view);
-    if(restore&&follow)press.follow=follow;
-    return restore;
+    if(!restore)return;
+    const held=press;
+    // A wheel or PageUp can move the reader without cancelling the pointer.
+    if(held.top!==undefined&&held.top!==held.view.scrollTop)held.follow=false;
+    else if(follow&&held.follow!==false)held.follow=follow;
+    return ()=>{restore();held.top=held.view.scrollTop;};
   }
   document.addEventListener("pointerdown",e=>{
     if(!e.isPrimary)return;

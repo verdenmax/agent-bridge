@@ -3659,9 +3659,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
               const thread={engine:"codex",project:"/work"},shape={role:"assistant"};
               const first="[表格](交付/本月渠道销售明细-上海-最终修订.xlsx)";
               const row=assistantRow(null,shape,first,thread),opener=row.querySelector(".fileOpen");
+              const link=row.querySelector(".fileLink");
+              link.classList.add("touching");
+              link.setAttribute("aria-expanded","true");
               assistantRow(row,shape,first+" 和 "+first.replace("上海","广州"),thread);
               const buttons=row.querySelectorAll(".fileOpen");
-              return buttons.length===2&&buttons[0]===opener&&buttons[1].title.includes("广州");
+              return link.isSameNode(row.querySelector(".fileLink"))&&buttons.length===2&&
+                buttons[0]===opener&&buttons[1].title.includes("广州");
             }""")
             # Keep one card per real path even when it occurs more than once.
             assert await page.evaluate(r"""()=>{

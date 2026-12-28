@@ -360,49 +360,34 @@ const messageFiles=(()=>{
     const folder=localNumber?"本机 "+localNumber:path||"项目根目录";
     return {folder,title:path?path+file.name:file.name+"（"+folder+"）"};
   }
-  // Neighbours in sorted order share the longest prefixes. Keep the first
-  // differing characters on screen even when both ends look the same.
-  function splitPoints(values){
-    const points=new Map();
-    let prior="",previous=[];
-    for(const value of [...new Set(values)].sort()){
-      const chars=Array.from(value);
-      let i=0;
-      while(i<chars.length&&chars[i]===previous[i])i++;
-      if(i>=5){
-        points.set(prior,Math.max(points.get(prior)||0,i));
-        points.set(value,i);
-      }
-      prior=value;previous=chars;
+  // Ellipses can hide more than one difference, e.g. both the region
+  // and the quarter. Let only similar names use an extra line if needed.
+  function similarNames(files){
+    const prefixes=new Map(),similar=new Set();
+    for(const {name} of files){
+      if(!name)continue;
+      const key=Array.from(name).slice(0,4).join("");
+      const prior=prefixes.get(key);
+      if(prior){similar.add(name);similar.add(prior);}
+      else prefixes.set(key,name);
     }
-    return points;
+    return similar;
   }
   function folderHints(paths){
-    const hints=new Map();
-    for(const [path,suffix] of projectLabels(paths)){
-      if(!suffix.includes("/"))continue;
-      hints.set(path,(suffix===path?"":"…/")+suffix.slice(0,suffix.lastIndexOf("/")+1));
-    }
-    const points=splitPoints(hints.values());
+    const labels=projectLabels(paths);
     return path=>{
-      const label=hints.get(path),at=points.get(label);
-      return at>=9?"…"+Array.from(label).slice(at-3).join(""):label;
+      const suffix=labels.get(path);
+      if(suffix?.includes("/"))return (suffix===path?"":"…/")+suffix.slice(0,suffix.lastIndexOf("/")+1);
     };
   }
-  function fileName(f,split){
+  function fileName(f,similar){
+    if(similar)return el("b",f.name,"similarName");
     const title=el("b"),ext=type(f),name=f.name;
     const stem=Array.from(ext==="文件"?name:name.slice(0,-ext.length-1));
-    // The end often carries a revision or a region. Keep it together with
-    // the extension instead of truncating all similar names to one prefix.
     if(stem.length>10){
-      const start=stem.slice(0,Math.min(split??Infinity,stem.length-4)).join("");
+      const start=stem.slice(0,-4).join("");
       title.className="splitName";
-      const tail=name.slice(start.length);
-      title.append(el("bdi",start));
-      if(split&&ext!=="文件"&&split<stem.length-4){
-        title.append(el("bdi",tail.slice(0,-ext.length-1),"fileDifference"),
-          el("bdi",tail.slice(-ext.length-1)));
-      }else title.append(el("bdi",tail));
+      title.append(el("bdi",start),el("bdi",name.slice(start.length)));
     }else title.textContent=name;
     return title;
   }
@@ -417,7 +402,7 @@ const messageFiles=(()=>{
       last={x:event.clientX,y:event.clientY,time:event.timeStamp};
     },true);
   }
-  function card(f,draft=false,preview=false,shortFolder,split){
+  function card(f,draft=false,preview=false,shortFolder,similar){
     const box=el("span",null,draft?"fileCard chip":"fileCard"),mark=el("span",null,"fileMark");
     if(!preview){mark.append(icon("document"));thumbnail(mark,f);}
     const b=button("","fileOpen",()=>{if(!$("choicePanel").open)open(f);}),label=el("span",null,"fileLabel");
@@ -426,7 +411,7 @@ const messageFiles=(()=>{
     const folder=copy?.folder||f.path?.slice(0,-f.name.length);
     const target=copy?.title||(folder||"")+f.name;
     const metadata=preview?[]:info(f);
-    label.append(fileName(f,split));
+    label.append(fileName(f,similar));
     if(folder&&!preview){
       const origin=el("small",null,"fileFolder"),path=el("bdi",shortFolder||folder);
       if(shortFolder)origin.classList.add("shortFolder");
@@ -474,23 +459,24 @@ const messageFiles=(()=>{
     // Keep the distinguishing segment visible when basenames collide.
     // Full paths remain on the open and save targets.
     const folderFor=preview&&files.length>1?folderHints(files.filter(f=>f.path).map(f=>f.path)):null;
-    const splits=files.length>1?splitPoints(files.map(f=>f.name).filter(Boolean)):null;
+    const names=files.length>1?similarNames(files):null;
     // Streaming Markdown is reparsed, but stable cards keep their preview,
     // menu target and pending reads. A changed destination owns a new card.
     let i=0;
     for(const f of files){
-      const folder=folderFor?.(f.path),split=splits?.get(f.name);
+      const folder=folderFor?.(f.path),similar=!!folder||!!names?.has(f.name);
       const key=json(f),old=list.children[i++];
       const reuse=old?.cardKey===key&&!f.local;
-      const node=reuse?old:typeof f==="string"?el("small",f):card(f,false,preview,folder,split);
+      const node=reuse?old:typeof f==="string"?el("small",f):card(f,false,preview,folder,similar);
       if(reuse){
         // A second similar filename can arrive while this one's menu is
         // open. Only its label changes, never the action or loaded preview.
-        if(node.nameSplit!==split)node.querySelector(".fileLabel b").replaceWith(fileName(f,split));
+        if(node.similar!==similar)node.querySelector(".fileLabel b").replaceWith(fileName(f,similar));
         if(node.folderHint!==folder)
           node.querySelector(".fileDirectory").textContent=folder||f.path.slice(0,-f.name.length);
       }else if(old)old.replaceWith(node);else list.append(node);
-      node.cardKey=key;node.nameSplit=split;node.folderHint=folder;
+      if(node.folderHint!==folder)node.classList.toggle("sameName",!!folder);
+      node.cardKey=key;node.similar=similar;node.folderHint=folder;
     }
     while(list.childElementCount>i)list.lastChild.remove();
     if(!i){list.remove();return null;}

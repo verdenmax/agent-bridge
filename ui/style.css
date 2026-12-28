@@ -1175,8 +1175,7 @@ body:not(.mobile) #modal:has(.messageEdit,.sharePreview){width:min(620px,96vw)}
 .fileCard .fileLabel b.splitName{display:flex;align-items:baseline;min-width:0}
 .splitName bdi{white-space:pre;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .splitName bdi:last-child{flex:none;max-width:65%}
-.splitName bdi.fileDifference{flex:none;max-width:44%}
-.splitName .fileDifference+bdi{max-width:36%}
+.fileCard .fileLabel b.similarName{white-space:pre-wrap;overflow-wrap:anywhere}
 .fileCard.chip .fileLabel:has(.fileFolder){display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:6px}
 .fileCard.chip .fileLabel b{grid-column:1/-1}
 .fileCard .fileOpen .fileMark{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:10px;background:var(--chip);color:var(--ink);overflow:hidden}
@@ -1527,9 +1526,12 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 .replyFile .fileLabel .fileDirectory+span{flex:0 1 auto;max-width:55%}
 .replyFile .fileLabel .fileDirectory{flex:0 0 auto;max-width:75%}
 .replyFile .fileOpen:disabled .fileLabel{grid-column:2/-1}
+.replyFile.sameName .fileLabel small{display:block;height:auto;white-space:normal}
+.replyFile.sameName .fileLabel .fileDirectory{white-space:pre-wrap;overflow-wrap:anywhere;max-width:none}
+.replyFile.sameName .fileDirectory+span{display:inline-block;max-width:100%;white-space:normal;vertical-align:top}
 .replyFile .fileWarning .fileDirectory{flex-shrink:1}
 .replyFile .fileWarning .fileDirectory+span{flex:none;max-width:100%}
-.replyFile .fileOpen .fileMark{--type-color:var(--secondary);color:var(--type-color);background:color-mix(in srgb,var(--type-color) 11%,var(--surface))}
+.replyFile .fileOpen .fileMark{align-self:start;--type-color:var(--secondary);color:var(--type-color);background:color-mix(in srgb,var(--type-color) 11%,var(--surface))}
 .replyFile .fileOpen [data-kind=image]{--type-color:#594bd9}
 .replyFile .fileOpen [data-kind=pdf]{--type-color:#ca3837}
 .replyFile .fileOpen [data-kind=sheet]{--type-color:#097f5b}
@@ -1555,6 +1557,7 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 .replyFile .fileOpen .excerptImage{grid-row:1;overflow:hidden;margin:-9px -5px 9px -12px;background:var(--chip)}
 .replyFile .excerptImage img{width:100%;height:auto;max-height:clamp(132px,29dvh,310px);object-fit:contain;display:block}
 .replyFile[data-preview=image] .fileSave{top:auto;bottom:6px}
+.replyFile[data-preview=image] .fileMark{align-self:end}
 .replyFile[data-preview=pdf] .fileOpen{grid-template-columns:58px minmax(0,1fr) 44px;min-height:94px}
 .replyFile[data-preview=pdf] .fileMark{display:none}
 .replyFile[data-preview=pdf] .fileLabel{grid-column:2;align-self:end}

@@ -353,10 +353,11 @@ $("composer").addEventListener("mousedown",event=>{
 // WebKit may synthesize a click after canceling a hidden target.
 document.addEventListener("pointercancel",()=>{if(pressedSurface)pressedSurface.cancelled=true;},true);
 document.addEventListener("click",event=>{
+  // Keyboard activation and programmatic .click() have no tap coordinates.
+  // They must not consume a touch still held in a different task.
+  if(!event.detail){if(event.isTrusted)lastSurfaceTap=null;return;}
   const pressed=event.isTrusted&&pressedSurface;
   if(event.isTrusted)pressedSurface=null;
-  // Keyboard activation and programmatic .click() have no tap coordinates.
-  if(!event.detail){if(event.isTrusted)lastSurfaceTap=null;return;}
   const dialog=event.target.closest?.("dialog"),layer=dialog?.id;
   const control=event.target.closest?.("button");
   // A rejected tap or double-click can still focus the task that moved

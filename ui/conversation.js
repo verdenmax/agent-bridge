@@ -1340,15 +1340,19 @@ function extendResponse(parent,next){
       }else if(old.data.startsWith(part.data))old.deleteData(part.length,old.length-part.length);
       else break;
     }else if(!old.isEqualNode(part)){
-      if(old.nodeType!==Node.ELEMENT_NODE||old.tagName!==part.tagName||old.className!==part.className)break;
-      if(old.matches(".snippet")){
+      if(old.nodeType!==Node.ELEMENT_NODE||old.tagName!==part.tagName)break;
+      if(old.matches(".fileLink")&&part.matches(".fileLink")){
+        // Touch feedback and menu state are transient. Keep the actual button.
+        if(old.textContent!==part.textContent||json(old.fileReference)!==json(part.fileReference))break;
+      }else if(old.className!==part.className)break;
+      else if(old.matches(".snippet")){
         const pre=old.lastChild,source=part.lastChild.textContent;
         if(old.firstChild.firstChild.data!==part.firstChild.firstChild.data)break;
         if(source!==pre.textContent){
           extendResponse(pre,part.lastChild);
           old.querySelector("button").textContent="复制";
         }
-      }else if(old.matches(".markdownTable,table,tr,th,td,ul,li,h3,h4,blockquote")){
+      }else if(old.matches(".markdownTable,table,tr,th,td,ul,li,h3,h4,blockquote,code")){
         extendResponse(old,part);
       }else break;
     }
