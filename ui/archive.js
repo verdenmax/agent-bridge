@@ -66,7 +66,7 @@ const archivePreview=(()=>{
   });
   async function extract(blob,file,signal){
     const {offset,limit,flags,method,raw,size,packed,crc}=file;
-    if(flags&0x41||method===99)throw Error("加密文件请保存压缩包后在本机打开。");
+    if(flags&0x41||method===99)throw Error("无法预览加密文件。");
     if(method!==0&&method!==8)throw Error("暂不支持这个文件的压缩方式。");
     if(size>maxSize)throw Error("单个文件解压后不能超过 32 MiB。");
     if(offset+30>limit)throw invalid();
@@ -80,7 +80,7 @@ const archivePreview=(()=>{
     if(method===8){
       let decoder;
       try{decoder=new DecompressionStream("deflate-raw");}
-      catch{throw Error("此设备不支持解压 DEFLATE，请更新系统浏览器或保存原包。");}
+      catch{throw Error("此设备不支持解压 DEFLATE 文件。");}
       source=source.pipeThrough(decoder);
     }
     const reader=source.getReader(),parts=[];
@@ -101,12 +101,12 @@ const archivePreview=(()=>{
     finally{signal.removeEventListener("abort",stop);}
   }
 
-  async function mount({blob,view,signal,copy,report,archive}){
+  async function mount({blob,view,signal,copy,report,archive,openHint}){
     const list=el("section",null,"archiveList"),hint=el("p","正在读取目录…","archiveHint");
     view.append(list);list.append(hint);
     let index=archive.index;
     try{index??=await directory(blob);}
-    catch(e){if(!signal.aborted)hint.textContent=e.message;return;}
+    catch(e){if(!signal.aborted)hint.textContent=e.message+openHint;return;}
     if(signal.aborted)return;
     const {root,skipped}=index;
     const order=new Intl.Collator("zh",{numeric:true});
@@ -144,7 +144,7 @@ const archivePreview=(()=>{
               index,folder:current,focus:entry,top:list.scrollTop,path:[...paths,entry.name].join("/")
             });
           }catch(e){
-            if(!signal.aborted)clearError=report(e.message);
+            if(!signal.aborted)clearError=report(e.message+openHint);
           }finally{busy=false;row.removeAttribute("aria-busy");}
         },{keepFocus:true});
         row.append(icon(entry.children?"folder":"document"),el("span",entry.name),

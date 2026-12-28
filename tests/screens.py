@@ -1569,14 +1569,34 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         (b.project/"plan.md").write_text("概要\nUI preview safe <script>demo</script>")
         # A member inherits its archive's read policy. Rotating the policy
         # must close the open member even if files stays enabled.
-        with zipfile.ZipFile(b.project/"预览.zip","w") as archive:
+        package=b.project/"预览  文件.zip"
+        with zipfile.ZipFile(package,"w") as archive:
+            archive.writestr("加密.txt","locked")
+            archive.writestr("超长.html",b"x"*(1024*1024+1),zipfile.ZIP_DEFLATED)
+            archive.writestr("损坏.png",b"\x89PNG\r\n\x1a\ninvalid")
+            archive.writestr("损坏.pdf",b"%PDF-1.7\ninvalid")
             archive.writestr("摘要.html","<h1>项目摘要</h1>")
+        # The first entry declares encryption in the central directory.
+        packed=bytearray(package.read_bytes())
+        packed[packed.index(b"PK\x01\x02")+8]|=1
+        package.write_bytes(packed)
         await change_scope(True,preview_only=True)
         await app.evaluate("queryScope()")
         await app.locator("#attach").click()
         await app.get_by_text("浏览项目文件",exact=True).click()
-        await app.get_by_text("预览.zip",exact=True).click()
+        entry=app.locator('.fileEntry[title="预览  文件.zip"] b')
+        assert await entry.inner_text()==package.name
+        await entry.click()
         viewer=app.locator("#fileViewer")
+        await viewer.get_by_text("加密.txt",exact=True).click()
+        await expect(viewer.locator(".problem")).to_contain_text("加密")
+        await expect(viewer).not_to_contain_text("保存")
+        for name in ("超长.html","损坏.png","损坏.pdf"):
+            await viewer.get_by_text(name,exact=True).click()
+            await expect(viewer).to_contain_text("请在电脑上")
+            await expect(viewer).not_to_contain_text("保存")
+            await expect(viewer).not_to_contain_text("下载")
+            await viewer.get_by_label("返回压缩包").click()
         await viewer.get_by_text("摘要.html",exact=True).click()
         await expect(viewer.locator(".fileHtml h1")).to_have_text("项目摘要")
         await expect(viewer.get_by_role("button",name="保存到设备")).to_have_count(0)

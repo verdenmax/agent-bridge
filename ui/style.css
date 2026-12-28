@@ -1046,7 +1046,7 @@ body:not(.mobile) #modal:has(.messageEdit,.sharePreview){width:min(620px,96vw)}
 .archiveBar{position:sticky;top:0;z-index:1;background:var(--chip);padding-block:0}
 .archiveBar b,.archiveRow span{flex:1;min-width:0;overflow-wrap:anywhere;white-space:break-spaces}
 /* Clip the beginning of long paths. The isolated path retains its own text direction. */
-.archiveBar b{font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl}
+.archiveBar b{font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:pre;direction:rtl}
 .archiveBar button{width:48px;height:48px;margin-left:-12px}
 .archiveList small,.archiveHint{font-size:13px;color:var(--muted)}
 .archiveHint{margin:10px 14px}
@@ -1155,7 +1155,7 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 .mobile .fileSearch :is(input,select){min-height:48px;font-size:16px}
 .fileTrail{display:flex;gap:3px;align-items:center;overflow-x:auto;scrollbar-width:none;margin-bottom:6px}
 .fileTrail>*{flex:none;color:var(--muted)}
-.fileTrail .quiet{display:block;max-width:75%;padding:4px 9px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.fileTrail .quiet{display:block;max-width:75%;padding:4px 9px;overflow:hidden;white-space:pre;text-overflow:ellipsis}
 .fileTrail .quiet[aria-current]{color:var(--ink);font-weight:600}
 .mobile .fileTrail .quiet{min-height:48px;min-width:48px}
 .filePane .fileEntry{min-height:58px;gap:14px;padding:10px 8px;border-radius:13px;margin:0;justify-content:flex-start;text-align:left}
@@ -1164,7 +1164,7 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 .fileEntry{-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
 .fileEntry:has(svg:nth-child(3))>svg:first-child{color:#4285ed;fill:currentColor}
 .fileEntry div{min-width:0}
-.filePane .fileEntry b{font-weight:500;font-size:15px;white-space:normal;overflow-wrap:anywhere;unicode-bidi:plaintext}
+.filePane .fileEntry b{font-weight:500;font-size:15px;white-space:break-spaces;overflow-wrap:anywhere;unicode-bidi:plaintext}
 .fileEntry small{margin-top:3px;font-weight:400;color:var(--muted)}
 #modal .filePane .locationLabel{margin:12px 8px 7px;font-size:13px;color:var(--muted)}
 .fileStatus{text-align:center;padding-bottom:12px;color:var(--muted)}

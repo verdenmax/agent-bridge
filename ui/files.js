@@ -394,12 +394,12 @@ const messageFiles=(()=>{
     }
     return pre;
   }
-  function picture(blob,mime){
+  function picture(blob,mime,openHint){
     const frame=el("div",null,"fileCanvas"),img=el("img",null,"filePreview");
     img.alt="图片预览";img.draggable=false;
     activeURL=URL.createObjectURL(blob.slice(0,blob.size,mime));
     img.src=activeURL;
-    img.onerror=()=>frame.replaceWith(el("p","无法显示此图片，点「"+filePreview.saveLabel()+"」保留原件。"));
+    img.onerror=()=>frame.replaceWith(el("p","无法显示此图片。"+openHint));
     let zoom=1,pinch;
     frame.tabIndex=0;frame.setAttribute("role","button");
     const updateLabel=()=>{
@@ -571,8 +571,8 @@ const messageFiles=(()=>{
       }
       if(!live())return;
       const title=$("fileTitle"),path=f.path||f.name,detail=info({...f,size:blob.size});
-      const readOnly=projectPreview&&catalog?.file_policy?.preview_only;
-      if(readOnly)detail.push("仅预览");
+      const canExport=!(projectPreview&&catalog?.file_policy?.preview_only);
+      if(!canExport)detail.push("仅预览");
       if(parent)detail.push("来自 "+parent.label);
       if(f.previewOnly)detail.push("仅在本机预览，未添加到消息");
       const describe=()=>{
@@ -581,8 +581,8 @@ const messageFiles=(()=>{
       };
       const view=el("div",null,"documentView"),result=el("div",null,"problem");
       body.append(view);
-      disposePreview=filePreview.mount({view,blob,text,mime,archive,name:f.name,line:f.line,live,report,
-        source:()=>textPreview(text,f.line,detail),picture:()=>picture(blob,mime),
+      disposePreview=filePreview.mount({view,blob,text,mime,archive,canExport,name:f.name,line:f.line,live,report,
+        source:()=>textPreview(text,f.line,detail),picture:openHint=>picture(blob,mime,openHint),
         sendImage:(image,signal)=>{
           if(!image.size||image.size>32*MiB)throw Error("IMAGE_SIZE");
           return save(image,"preview.png",live,()=>{},"copyImagePart",signal);
@@ -637,7 +637,6 @@ const messageFiles=(()=>{
         };
         syncActions();
       }
-      const canExport=!readOnly;
       let share;
       if(f.path){
         actions.append(button("复制路径","border",async()=>{
