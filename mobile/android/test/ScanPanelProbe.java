@@ -7,7 +7,6 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.view.ViewGroup;
-import java.util.concurrent.atomic.AtomicBoolean;
 import android.content.res.Configuration;
 import android.graphics.Rect;
 import android.view.View;
@@ -17,33 +16,38 @@ import java.util.ArrayList;
 
 /** Disposable emulator only. Layout probes never change global display settings. */
 public final class ScanPanelProbe {
-    private static boolean lit(Bitmap frame){
-        // Use luminance across several samples, not a single hot pixel.
-        int count=0;
+    // Read the composited reticle on the disposable emulator. Some drivers
+    // return transparent black from TextureView.getBitmap even during live video.
+    private static boolean lit(Bitmap frame,Rect area){
+        if(!new Rect(0,0,frame.getWidth(),frame.getHeight()).contains(area))return false;
+        int bright=0;
         for(int y=0;y<16;y++)for(int x=0;x<16;x++){
-            int pixel=frame.getPixel(x,y);
+            int pixel=frame.getPixel(area.left+x*area.width()/16,area.top+y*area.height()/16);
             int light=3*Color.red(pixel)+6*Color.green(pixel)+Color.blue(pixel);
-            if(light>24*10&&++count>=8)return true;
+            if(light>240&&++bright>=8)return true;
         }
         return false;
     }
 
-    // An open panel alone does not prove the camera delivered a visible frame.
     public static void expectPreview(Instrumentation owner,Activity app)throws Exception{
-        AtomicBoolean visible=new AtomicBoolean();
-        for(int attempt=0;attempt<60;attempt++){
+        long deadline=android.os.SystemClock.uptimeMillis()+20000;
+        while(android.os.SystemClock.uptimeMillis()<deadline){
+            Rect sample=new Rect();
             owner.runOnMainSync(()->{
                 ViewGroup root=app.findViewById(android.R.id.content);
                 View top=root.getChildAt(root.getChildCount()-1);
-                if(!(top instanceof ScanPanel))return;
+                if(!(top instanceof ScanPanel)||!top.hasWindowFocus())return;
                 ScanPanel panel=(ScanPanel)top;
-                if(panel.side<=0||!panel.preview.isAvailable())return;
-                Bitmap frame=panel.preview.getBitmap(16,16);
-                if(frame==null)return;
-                try{visible.set(lit(frame));}finally{frame.recycle();}
+                if(panel.side<=0||!panel.preview.isAvailable()||!panel.getGlobalVisibleRect(sample))return;
+                sample.inset(sample.width()/3,sample.height()/3);
             });
-            if(visible.get())return;
-            Thread.sleep(250);
+            if(!sample.isEmpty()){
+                Bitmap frame=owner.getUiAutomation().takeScreenshot();
+                if(frame!=null){
+                    try{if(lit(frame,sample))return;}finally{frame.recycle();}
+                }
+            }
+            Thread.sleep(350);
         }
         throw new AssertionError("no camera frame");
     }

@@ -168,6 +168,27 @@ async def preview_contract(pc,app,device,capture):
         await show("report.htm",html.encode())
         await expect(popup.locator(".fileHtml h1")).to_have_text("项目摘要")
         await close.click()
+        if page is app:
+            # A wide screen reflows the text. Keep the paragraph in view in
+            # both the isolated HTML document and the ordinary Markdown tree.
+            viewport=page.viewport_size
+            paragraphs=[f"第 {i} 段 " + "调整方向后仍能接着阅读。"*6 for i in range(80)]
+            for name,body,selector in [
+                ("report.html","".join(f"<p>{s}</p>" for s in paragraphs),".fileHtml p"),
+                ("report.md","\n\n".join(paragraphs),".fileMarkdown p"),
+            ]:
+                await show(name,body.encode())
+                row=popup.locator(selector).nth(36)
+                await row.evaluate("""async row=>{
+                    row.scrollIntoView({block:"start"});
+                    await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+                }""")
+                await expect(row).to_be_in_viewport()
+                await page.set_viewport_size({"width":820,"height":360})
+                await expect(row).to_be_in_viewport()
+                await page.set_viewport_size(viewport)
+                await expect(row).to_be_in_viewport()
+                await close.click()
         empty=b'<div id="app"></div><script>window.badPreview=true</script>'
         await show("blank.html",empty)
         await expect(popup.locator(".previewHint")).to_contain_text("静态正文")
