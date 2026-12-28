@@ -1387,13 +1387,26 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         try:
             await asyncio.wait_for(scanning.wait(),5)
             await app.locator("#paste").click()
-            await app.locator("#modal textarea").fill(barcode.text)
+            field=app.get_by_label("配对信息",exact=True)
+            submit=app.get_by_text("连接",exact=True)
+            for invalid in ["  ", "https://console.invalid/", '{"v":1}']:
+                await field.fill(invalid)
+                await expect(app.locator("#dialogError")).to_be_empty()
+                await submit.click()
+                await expect(field).to_be_focused()
+                await expect(app.locator("#dialogError")).to_contain_text("复制配对信息")
+                if invalid.startswith("https:"):
+                    await expect(field).to_have_value("")
+                    await expect(app.locator("#dialogError")).to_contain_text("控制台链接")
+            await field.fill(barcode.text)
+            await expect(app.locator("#dialogError")).to_be_empty()
         finally:
             release_scan.set()
         await app.wait_for_function("()=>!pending.size")
         assert not pairing_steps
-        await app.get_by_text("连接",exact=True).click()
+        await submit.click()
         await app.locator("#digits").wait_for()
+        await expect(field).to_have_count(0)
         await pc.locator(".digits").wait_for()
         await app.get_by_text("取消配对",exact=True).click()
         try:

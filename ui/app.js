@@ -314,7 +314,7 @@ function dismiss(){
   pickers.close();
   phoneAccess.cancel();
   $("modal").close();
-  if(dialogSession!==null){
+  if(dialogSession!==null||$("pairInput")){
     dialogSession=null;
     $("dialogBody").replaceChildren();
   }
@@ -1906,14 +1906,17 @@ function enter(){
   mountSidebar();
   refresh();loadCatalog().catch(()=>{});window.bridgeNotice();
 }
-async function connect(raw){
+function pairTicket(raw){
+  let data;try{data=JSON.parse(raw);}catch{throw Error("BAD_TICKET");}
+  if(!data?.to?.id||![1,2,3].includes(data.v)||!/^[0-9a-f]{32}$/.test(data.token)||typeof data.relay!=="boolean")throw Error("BAD_TICKET");
+  if(data.fallback!==undefined&&(data.v!==2||data.fallback!=="forward"))throw Error("BAD_TICKET");
+  if(data.v===3&&(!data.service||data.relay||!/^[0-9a-f]{64}$/.test(data.entry)))throw Error("BAD_TICKET");
+  return data;
+}
+async function connect(data){
   const seq=++pairGeneration;
   try{
-    let data;try{data=JSON.parse(raw);}catch{throw Error("BAD_TICKET");}
-    if(!data?.to?.id||![1,2,3].includes(data.v)||!/^[0-9a-f]{32}$/.test(data.token)||typeof data.relay!=="boolean")throw Error("BAD_TICKET");
     const {to,v,token,relay}=data;
-    if(data.fallback!==undefined&&(v!==2||data.fallback!=="forward"))throw Error("BAD_TICKET");
-    if(v===3&&(!data.service||relay||!/^[0-9a-f]{64}$/.test(data.entry)))throw Error("BAD_TICKET");
     bindDevice(v===3?{v,to,relay,service:data.service}:v===2?{to,v,relay,rendezvous:data.rendezvous,fallback:data.fallback}:{to,v,relay});
     $("scan").hidden=true;$("welcomeError").textContent="";$("welcomeTitle").textContent="正在连接…";
     $("savedDevices").hidden=true;
@@ -1990,7 +1993,7 @@ $("scan").onclick=async()=>{
     const value=await native({action:"scan"});
     if(seq!==pairGeneration)return;
     if(value?.manual===true)$("paste").click();
-    else await connect(value);
+    else await connect(pairTicket(value));
   }catch(e){
     if(seq!==pairGeneration||e.message==="CANCELLED")return;
     if(e.message.startsWith("CAMERA_"))phone.cameraProblem(e.message);
@@ -2020,8 +2023,23 @@ async function withdrawPairing(missingCode=false){
 }
 $("paste").onclick=()=>{
   if($("scan").hidden){withdrawPairing();return;}
+  $("welcomeError").textContent="";
   const area=el("textarea");area.placeholder="粘贴电脑端复制的配对信息";area.setAttribute("aria-label","配对信息");area.spellcheck=false;area.autocomplete="off";
-  modal("手动配对",el("p","仅使用自己电脑生成的内容，配对信息两分钟内有效。"),area,button("连接","primary wide",()=>{const text=area.value.trim();dismiss();connect(text);}));
+  area.id="pairInput";area.setAttribute("aria-describedby","dialogError");
+  area.oninput=()=>{area.removeAttribute("aria-invalid");$("dialogError").textContent="";};
+  const submit=button("连接","primary wide",()=>{
+    const raw=area.value.trim();
+    let data;
+    try{data=pairTicket(raw);}
+    catch{
+      const link=/^https?:\/\//i.test(raw);
+      if(link)area.value="";
+      area.setAttribute("aria-invalid","true");area.focus();
+      throw Error((link?"控制台链接仅供电脑使用。":raw?"配对信息无效。":"")+"请在电脑上点「复制配对信息」，再粘贴完整内容。");
+    }
+    dismiss();return connect(data);
+  });
+  modal("手动配对",el("p","仅使用自己电脑生成的内容，配对信息两分钟内有效。"),area,submit);
 };
 async function refreshMode(mode){
   const key=auth,info=await rpc("about");
