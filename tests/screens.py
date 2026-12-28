@@ -286,10 +286,10 @@ async def check_composer(page):
         // Watch and stream can finish in either order. Exercise one response
         // per loop in this browser task without yielding to unrelated live polls.
         const originalReady=streamReady,savedCard=current;
-        const tick=async(loop,data)=>{
+        const tick=async(loop,data,initial="")=>{
           response=data;
           let active=true;
-          loop(current.session,()=>active);
+          loop(current.session,()=>active,initial);
           await Promise.resolve();
           active=false;
         };
@@ -675,9 +675,11 @@ async def check_composer(page):
           if(calls.length!==1||calls[0].op!=="create"||$("text").value!=="old project only"||
              !$("receipt").textContent.includes("写入权限已变更"))throw Error("revived an earlier resume");
           attempts.delete(moved.session);
-          current=response;response={snapshot:{events:[]}};calls.length=0;
+          current=response;calls.length=0;
           write("");firstDraft="new task";
-          const reading=watch(current.session,()=>!!firstDraft,firstDraft);
+          // Stop after the one synthetic read. Waiting for the loop's next
+          // timer would expose this temporary session to real background polls.
+          const reading=tick(watch,{snapshot:{events:[]}},firstDraft);
           // Neither a new task nor a single-task grant has can_pin. A
           // list-only refresh must still notice the disappearing actions.
           const row={session:current.session,workspace:catalog.workspace,files:catalog.files,
@@ -686,7 +688,7 @@ async def check_composer(page):
           if(!needsScope([{...row,actions:["history","models"]}]))throw Error("missed possible write withdrawal");
           revoke();await reading;
           const taskCalls=calls.filter(call=>call.session===current.session);
-          if(taskCalls.length!==1||taskCalls[0].op!=="watch"||$("text").value!=="new task")
+          if(firstDraft||taskCalls.length!==1||taskCalls[0].op!=="watch"||$("text").value!=="new task")
             throw Error("revived an earlier first send");
         }
       }finally{
