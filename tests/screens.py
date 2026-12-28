@@ -2356,6 +2356,17 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 if invalid.startswith("https:"):
                     await expect(field).to_have_value("")
                     await expect(app.locator("#dialogError")).to_contain_text("控制台链接")
+            # A landscape keyboard can leave one editable line above the error.
+            viewport=app.viewport_size
+            await app.set_viewport_size({"width":844,"height":161})
+            try:
+                await field.fill('{"v":1}')
+                await submit.click()
+                await expect(field).to_be_focused()
+                await expect(field).to_be_in_viewport(ratio=.98)
+                await expect(app.locator("#dialogError")).to_contain_text("复制配对信息")
+            finally:
+                await app.set_viewport_size(viewport)
             await field.fill(barcode.text)
             await expect(app.locator("#dialogError")).to_be_empty()
         finally:
@@ -4100,6 +4111,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             }finally{delete view.height;await settle();}
         }""")
         # Swiping away a sheet must protect the same draft as Back.
+        manual_path=app.locator("#projectPath")
+        await manual_path.fill("/tmp/example")
+        await manual_path.evaluate("n=>n.setSelectionRange(5,12)")
         await app.locator("#modal .dialogTop").evaluate("""bar=>{
             for(const [type,key,y] of [["touchstart","touches",40],["touchend","changedTouches",150]]){
                 const event=new Event(type,{bubbles:true});
@@ -4109,8 +4123,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         }""")
         await app.get_by_role("button",name="继续编辑").click()
         await expect(app.locator("#prompt")).to_have_value("保留项目和内容")
+        await expect(manual_path).to_be_focused()
+        await app.keyboard.insert_text("updated")
+        await expect(manual_path).to_have_value("/tmp/updated")
         await app.locator("#dialogBack").click()
         await app.get_by_role("button",name="继续编辑").click()
+        await expect(manual_path).to_be_focused()
         await expect(app.locator("#prompt")).to_have_value("保留项目和内容")
         await expect(app.locator("#projectPath")).to_be_visible()
         await app.evaluate("bridgeBack()")

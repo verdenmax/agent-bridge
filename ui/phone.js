@@ -200,10 +200,12 @@ const phone=(()=>{
         style.setProperty("--visible-top",top);
         if(follow)end();
       }
-      // The keyboard can shrink either viewport after "Other directory"
-      // received focus. Never pull it back while the user is just panning.
-      if(viewport.scale===1&&viewport.height<lastHeight&&document.activeElement?.id==="projectPath")
-        document.activeElement.scrollIntoView({block:"nearest"});
+      // A keyboard can shrink either viewport after the editor received
+      // focus. Never pull it back while the user is just panning.
+      const field=document.activeElement;
+      if(viewport.scale===1&&viewport.height<lastHeight&&
+         (field?.matches("#modal textarea")||field?.matches("#modal input")&&field.type==="text"))
+        field.scrollIntoView({block:"nearest"});
       lastHeight=viewport.height;
     }
     const schedule=()=>{frame??=requestAnimationFrame(update);};

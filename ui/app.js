@@ -250,10 +250,12 @@ function button(label,cls,fn,{keepFocus=false,anchor}={}){
         if(source.isConnected)banner(failure(e),"message");
       }else if($("modal").open)$("dialogError").textContent=failure(e);else banner(failure(e));
     }finally{
-      // Showing the error footer can shrink the scrollable body. Leave a
-      // focused retry reachable without taking focus back from another control.
-      if(keepFocus&&dialog===$("modal")&&document.activeElement===b&&$("dialogError").textContent)
-        b.scrollIntoView({block:"nearest"});
+      // Showing the error footer can shrink the scrollable body. Keep
+      // a focused retry or invalid field reachable without moving focus.
+      const active=document.activeElement;
+      if(dialog===$("modal")&&$("dialogError").textContent&&
+         (keepFocus&&active===b||active?.matches('#dialogBody [aria-invalid="true"]')))
+        active.scrollIntoView({block:"nearest"});
     }
   };
   return b;
@@ -401,7 +403,15 @@ function leaveDialog(leave,trigger){
   // from an editable draft, never a forced close on a scope change.
   const prompt=$("prompt");
   if(!prompt?.value.trim()||prompt.value===prompt.defaultValue||$("startTask")?.hidden)return leave();
-  pickers.actions(trigger,[[["rename","继续编辑",()=>prompt.focus()],["stop","放弃修改并退出",leave]]],
+  // Tapping Back may move focus to the button before this handler runs.
+  // Keep subsequent typing in the last text field, including a manual path.
+  const field=prompt.lastEditor?.isConnected&&!prompt.lastEditor.hidden?prompt.lastEditor:prompt;
+  const {selectionStart,selectionEnd,selectionDirection}=field;
+  const resume=()=>{
+    field.focus();
+    field.setSelectionRange(selectionStart,selectionEnd,selectionDirection);
+  };
+  pickers.actions(trigger,[[["rename","继续编辑",resume],["stop","放弃修改并退出",leave]]],
     ()=>prompt.isConnected&&$("modal").open,"要放弃未保存的任务内容吗？");
   guardRepeat($("choicePanel").querySelector(".danger"));
 }
@@ -3135,8 +3145,10 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     $("modal").classList.add("taskEditor");
     // A keyboard that is already open may not trigger another viewport
     // resize. Reveal the newly focused field inside the sheet on WebKit.
-    if(mobile)form.addEventListener("focusin",({target})=>{
-      if(target===prompt||target.id==="projectPath")target.scrollIntoView({block:"nearest"});
+    form.addEventListener("focusin",({target})=>{
+      if(target!==prompt&&target.id!=="projectPath")return;
+      prompt.lastEditor=target;
+      if(mobile)target.scrollIntoView({block:"nearest"});
     });
     prompt.focus();
   }

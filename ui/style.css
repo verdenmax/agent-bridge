@@ -84,9 +84,10 @@ body:not(.mobile) #modal.taskEditor{width:min(680px,94vw);padding:26px 30px 28px
   margin-top:clamp(4px,var(--extra),12px);max-height:calc(var(--visible-height,100dvh) / 4)
 }
 .mobile #modal:has(.rename,#forgetDetails) #dialogTitle{line-height:1.25}
-.mobile #modal:has(.rename,#forgetDetails) #dialogBody{min-height:48px}
-.mobile #modal:has(.rename,#forgetDetails) #dialogError:not(:empty){flex-shrink:1;line-height:1.25;min-height:1.25em}
-.mobile #modal[open]:has(.rename,#forgetDetails){overflow-y:auto}
+.mobile #modal:has(#pairInput,.rename,#forgetDetails) #dialogBody{min-height:48px}
+.mobile #modal:has(#pairInput,.rename,#forgetDetails) #dialogError:not(:empty){flex-shrink:1;line-height:1.25;min-height:1.25em}
+.mobile #modal[open]:has(#pairInput,.rename,#forgetDetails){overflow-y:auto}
+.mobile #pairInput{min-height:48px;height:clamp(48px,var(--visible-height,100dvh) - 104px,90px)}
 /* A QR code must fit in one view, including its white margin. */
 @media(max-height:600px){
   #modal:has(#dialogBody>canvas){padding:12px 18px;width:min(650px,94vw)}
