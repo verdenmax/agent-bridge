@@ -754,6 +754,9 @@ function controls(){
   const blockedIssue=waiting?"":issue;
   $("composer").classList.toggle("blocked",!!blockedIssue&&!!snapshot);
   const ready=sessionReady();
+  // A subscription changes the action list even when the terminal is
+  // waiting on exactly the same question and watch has no new snapshot.
+  if(snapshot?.waiting_on&&!snapshot.pending?.length)decisions([],null,snapshot.waiting_on);
   // A connection lock is independent of each request's submission lock.
   for(const group of $("decisions").querySelectorAll("fieldset,.terminalWait button"))
     group.toggleAttribute("disabled",!ready);
@@ -812,7 +815,7 @@ function controls(){
   $("send").title=action;$("send").setAttribute("aria-label",action);
   $("stop").hidden=!canStop;$("stop").disabled=lock||!ready;
 
-  if(ready&&snapshot.pending?.length)status("待处理","busy");
+  if(ready&&snapshot.pending?.length)status(snapshot.pending.length>1?snapshot.pending.length+" 项待处理":"待处理","busy");
   else if(ready&&(has("detach")||has("receiving")))status(active?"处理中 · 已订阅":"已订阅","busy");
   const running=waiting&&!occupied;
   $("hint").classList.toggle("executionHint",running);
@@ -2238,11 +2241,10 @@ function applyScope(data,full=false,request=++scopeRead){
       }
       selected=selected.filter(file=>!fromProject.has(file));renderFiles();syncOutgoing();
     }
-    if(lostWrite||lostSandbox)$("reviewer").value="";
-    if(lostDecide){
-      $("reviewer").value="";decisions([]);
-      if(snapshot)delete snapshot.pending;
-    }
+    if(lostWrite||lostSandbox||lostDecide)$("reviewer").value="";
+    // Remove privileged requests without discarding an ordinary message
+    // answer that is still writable under the new grant.
+    if(lostDecide&&snapshot)delete snapshot.pending;
   }
   $("create").hidden=!(data.workspace&&data.write);
   drawer?.syncAccess?.();
@@ -2250,7 +2252,7 @@ function applyScope(data,full=false,request=++scopeRead){
     phone.syncSettings(previous,data);
   quota.sync();
   if(current?.state==="history"&&snapshot)historyOptions(current,snapshot);
-  if(snapshot&&previous&&previous.write!==data.write)draw(snapshot);
+  if(snapshot&&(lostDecide||previous&&previous.write!==data.write))draw(snapshot);
   controls();
   tour.ready();
   return data;

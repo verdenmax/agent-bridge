@@ -130,8 +130,9 @@
     decisions([question]);
     const box=$("decisions"),choices=box.querySelectorAll(".choice");
     choices[0].click();choices[1].click();
-    decisions([question,{request:"test-two",kind:"approval",title:"Check command"}]);
-    if(box.querySelector("textarea").value!=="A, B"||!box.textContent.includes("允许本次")||
+    snapshot.pending=[question,{request:"test-two",kind:"approval",title:"Check command"}];
+    decisions(snapshot.pending);controls();delete snapshot.pending;
+    if(!$("live").textContent.includes("2")||box.querySelector("textarea").value!=="A, B"||!box.textContent.includes("允许本次")||
       !box.textContent.includes("拒绝"))throw Error("parallel decisions");
     const typing=box.querySelector("textarea");
     typing.focus();typing.setSelectionRange(1,1);
@@ -204,6 +205,12 @@
     if(!box.hidden||box.children.length)throw Error("stale decision");
     decisions([],null,"approval");
     if(!box.querySelector(".terminalWait")||box.querySelector(".primary"))throw Error("invented approval");
+    snapshot.waiting_on="approval";
+    current.actions=["observe"];controls();
+    if(!box.querySelector(".terminalWait button"))throw Error("missing terminal subscription");
+    current.actions=["detach"];controls();
+    if(!box.querySelector(".terminalWait")||box.querySelector("button"))throw Error("stale terminal subscription");
+    delete snapshot.waiting_on;
     decisions([],{id:"test-async",questions:[{question:"Pick one",options:[{label:"A"},{label:"B"},{label:"C"}]}]});
     if(box.querySelectorAll(".choice").length!==3||!box.textContent.includes("发送回答")||
       box.textContent.includes("允许本次"))throw Error("async question routing");

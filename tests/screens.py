@@ -198,6 +198,14 @@ async def check_composer(page):
         if(box.textContent.includes("请先选择"))throw Error("stale answer warning");
         const editing=box.querySelector("textarea");
         editing.focus();editing.setSelectionRange(1,4);
+        if(mobile){
+          const saved=catalog;
+          try{
+            applyScope({...saved,decide:true});
+            applyScope({...saved,decide:false});
+            if(!box.contains(editing)||editing.value!=="Second")throw Error("decision grant removed ordinary answer");
+          }finally{applyScope(saved,true);}
+        }
         const request={kind:"approval",title:"Read file",reason:"Check a file. ".repeat(250)};
         draw({...snapshot,pending:[{...request,request:"check-1"}]});
         if(!$("messages").contains(editing)||document.activeElement!==editing||editing.value!=="Second"||
