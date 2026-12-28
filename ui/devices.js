@@ -21,7 +21,7 @@ function grantSummary(data){
 // The address book belongs to this installation. Only one route enters a transport request.
 const computers=(()=>{
   // Until storage returns successfully an unknown book must never become an empty one.
-  let book,saving;
+  let book,saving,saveProblem;
   const scratch=new Map();
   const idOf=entry=>entry.target.to.id;
   const find=id=>book.entries.find(e=>idOf(e)===id);
@@ -57,6 +57,16 @@ const computers=(()=>{
     // dispatch against the outgoing computer while the route is changing.
     const switching=changed&&!paired&&!!book.active;
     if(switching)$("shell").inert=true;
+    // The saved-device list also opens over the pairing screen. Closing it
+    // during a write must not start a claim that the completed switch drops.
+    const welcome=!paired&&!$("welcome").hidden;
+    if(welcome){
+      // A retry supersedes only this write's error. The owner may still
+      // need to check a different computer's unconfirmed pairing.
+      saveProblem?.remove();
+      $("scan").disabled=$("paste").disabled=true;
+      $("welcomeTitle").textContent="正在保存电脑列表…";
+    }
     try{
       if(next.entries.length)await native({action:"save",target:next,routeOnly:keepAlerts});
       else await native({action:"forget"});
@@ -75,7 +85,18 @@ const computers=(()=>{
         const caption=$("dialogBody").querySelector(".computerName");
         if(caption)caption.textContent=title();
       }
+    }catch(e){
+      if(welcome){
+        if(e.message==="OFFLINE")e=Error("暂时无法确认手机是否已保存电脑列表。");
+        const note=$("welcomeError"),message=failure(e);
+        if(!note.textContent.includes(message)){
+          saveProblem=el("div",message);
+          note.append(saveProblem);
+        }
+      }
+      throw e;
     }finally{
+      if(welcome&&!$("welcome").hidden)pairingControls(false);
       if(switching)$("shell").inert=false;
     }
   }
@@ -114,7 +135,7 @@ const computers=(()=>{
   }
   function suspended(interrupted){
     if(!interrupted)scratch.delete(target?.to.id);
-    else if(!sealed()&&(catalog||current&&snapshot&&roster.length)){
+    else if(!sealed()&&(catalog||roster.length)){
       interruptDelivery();
       leave();
     }
@@ -246,7 +267,7 @@ const computers=(()=>{
     options.push(button("忘记这台电脑","quiet danger wide",()=>{
       if(saving)return manage();
       const cancel=()=>edit(entry,field.value);
-      const back=button("取消","quiet wide",cancel);
+      const back=button("取消","quiet wide cancel",cancel);
       const confirm=button("确认忘记","border danger wide",async()=>{
         back.disabled=true;
         try{await forget(entry,confirm);}finally{back.disabled=false;}
@@ -467,7 +488,7 @@ const phoneAccess=(()=>{
         if(r.files)info.append(el("p","文件 · "+files));
         if(extra)info.append(el("p",extra));
         const revoke=button("撤销","border danger",()=>{
-          const cancel=button("取消","quiet wide",devices);
+          const cancel=button("取消","quiet wide cancel",devices);
           const confirm=button("确认撤销","border danger wide",async()=>{
             if(!r.revision)throw Error("STALE_GRANT");
             cancel.disabled=true;

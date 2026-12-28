@@ -32,6 +32,7 @@ class Device:
         self.download_gate = None
         self.partial = 0
         self.camera_granted = False
+        self.settings_failure = False
         self.save_gate = None
         self.scope_gate = None
         self.scope_offline = False
@@ -124,6 +125,9 @@ class Device:
         elif action in ("cancelVoice","finishVoice"):
             self.voice[req["token"]].set()
             value = True
+        elif action == "systemSettings" and self.settings_failure:
+            self.settings_failure=False
+            return {"ok":False,"error":"NO_HANDLER"}
         elif action == "openLink":
             self.steps.append((action,req["url"]))
             value = True
@@ -231,6 +235,9 @@ class Device:
             await page.get_by_text("继续下载",exact=True).click()
         finally:
             self.download_gate.set()
+        self.update_errors["installUpdate"]="OFFLINE"
+        await page.get_by_text("确认安装",exact=True).click()
+        await expect(page.locator(".releaseCard [role=status]")).to_contain_text("未能确认系统安装界面")
         # The OS can evict a previously verified APK before the installation tap.
         self.update_errors["installUpdate"]="BAD_UPDATE"
         await page.get_by_text("确认安装",exact=True).click()
@@ -420,6 +427,13 @@ class Device:
         camera=page.locator(".systemPermission").filter(has_text="相机")
         await expect(camera).to_contain_text("未允许")
         await capture(page,"phone-system-permissions")
+        self.settings_failure=True
+        launch=page.get_by_role("button",name="打开应用设置",exact=True)
+        await launch.press("Enter")
+        await expect(page.locator("#dialogError")).to_contain_text("没有可用的系统应用")
+        await expect(launch).to_be_focused()
+        await page.keyboard.press("Enter")
+        await expect(page.locator("#dialogError")).to_be_empty()
         self.camera_granted=True
         await page.evaluate("window.dispatchEvent(new Event('blur'));window.dispatchEvent(new Event('focus'))")
         await expect(camera).to_contain_text("已允许")
@@ -556,7 +570,16 @@ class Device:
         labels=await page.locator(".deviceSelect b").all_inner_texts()
         assert len(set(labels))==2 and all(x.startswith(self.duplicate_name+" · ") for x in labels)
         await expect(page.locator(".deviceSelect").last).to_contain_text("设为默认并连接")
-        await page.locator(".deviceSelect").last.click()
+        self.save_gate=asyncio.Event()
+        try:
+            await page.locator(".deviceSelect").last.click()
+            await page.locator("#close").click()
+            await expect(page.locator("#welcomeTitle")).to_contain_text("正在保存")
+            await expect(page.locator("#scan")).to_be_disabled()
+            await expect(page.locator("#paste")).to_be_disabled()
+            await expect(page.locator("#welcomeSettings")).to_be_enabled()
+        finally:
+            self.save_gate.set()
         await page.locator("#switcher").wait_for()
         assert store["target"]["active"]==store["target"]["preferred"]==second
         await page.locator("#switcher").click()
@@ -595,6 +618,24 @@ class Device:
             await expect(page.locator("#text")).to_have_value("")
         finally:
             self.scope_offline=False
+        # Retrying a local change must not replace the outstanding grant warning.
+        note=page.locator("#welcomeError")
+        await expect(note).to_contain_text("无法确认当前权限")
+        warning=await note.inner_text()
+        await page.locator("#savedDevices").click()
+        await page.locator(".deviceEdit").click()
+        await page.get_by_label("电脑名称").fill("工作电脑")
+        save=page.get_by_text("保存",exact=True)
+        self.unsupported.add("save")
+        try:
+            await save.click()
+            await expect(page.locator("#dialogError")).to_contain_text("不支持")
+        finally:
+            self.unsupported.remove("save")
+        await save.click()
+        await expect(page.locator(".deviceSelect b")).to_have_text("工作电脑")
+        await page.locator("#close").click()
+        await expect(note).to_have_text(warning)
         await page.locator("#savedDevices").click()
         await page.locator(".deviceSelect").click()
         await expect(page.locator("#text")).to_have_value(draft)
@@ -649,6 +690,20 @@ class Device:
         await change_scope(True)
         await page.evaluate("queryScope()")
         await expect(details).to_contain_text("审批和回答问题")
+        # Older v1 pairings can see an optional direct route. The first
+        # connection advertised one but the live test host no longer does.
+        await page.evaluate("""async()=>{
+          const prior=online,offered=()=>!!$("dialogBody").querySelector(".routeChoice button");
+          try{
+            const direct_target={v:2,relay:false,to:target.to,rendezvous:"192.0.2.1:1234"};
+            await phone.settings({...catalog,direct_target},true);
+            if(!offered())throw Error("missing direct route");
+            online=false;phone.syncConnection();
+            if(offered())throw Error("offline route retained");
+            online=true;phone.syncConnection(catalog);
+            if(offered())throw Error("old route restored");
+          }finally{online=prior;}
+        }""")
         await page.locator("#dialogBack").click()
 
     async def check_sheet(self,selector):
@@ -745,7 +800,16 @@ class Device:
               buttons[i].contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)) &&
               boxes.every((o,j)=>i===j || r.right<=o.left || o.right<=r.left || r.bottom<=o.top || o.bottom<=r.top));
         }""")
-        await page.locator("#mic").click()
+        # On a narrow phone starting dictation can move Stop to the old mic position.
+        assert await page.evaluate("""()=>{
+          const mic=$("mic"),stop=$("stop"),before=stop.onclick;
+          const {x,y,height}=mic.getBoundingClientRect();
+          const tap=button=>button.dispatchEvent(new MouseEvent("click",{detail:1,clientX:x+8,clientY:y+height/2}));
+          let interrupted=false;
+          stop.onclick=()=>{interrupted=true;};
+          try{tap(mic);tap(stop);return !interrupted;}
+          finally{stop.onclick=before;}
+        }""")
         await expect(page.locator("#hearing")).to_have_text("请核对")
         viewport=page.viewport_size
         await page.set_viewport_size({"width":568,"height":260})

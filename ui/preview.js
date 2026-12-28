@@ -405,15 +405,16 @@ const filePreview=(()=>{
       const original=read,attemptSignal=attempt.signal;
       const active=()=>live()&&attempt?.signal===attemptSignal;
       const valid=()=>active()&&!attemptSignal.aborted&&!document.hidden;
-      const image=async()=>{
-        // toBlob cannot be stopped. Allow another copy before its callback arrives.
+      const cancellable=async task=>{
+        // Conversion and clipboard callbacks may outlive the selected view.
+        // Release the button immediately when that copy is abandoned.
         let stop;
         const cancelled=new Promise((_,reject)=>{
           stop=()=>reject(Error("CANCELLED"));
           attemptSignal.addEventListener("abort",stop,{once:true});
         });
         try{
-          const data=await Promise.race([original(),cancelled]);
+          const data=await Promise.race([task(),cancelled]);
           if(!valid())throw Error("CANCELLED");
           return data;
         }finally{attemptSignal.removeEventListener("abort",stop);}
@@ -427,16 +428,16 @@ const filePreview=(()=>{
           // A delayed fallback must not create a selection in a reopened toolbar.
           const host=el("span");host.style.display="contents";tools.append(host);
           attemptSignal.addEventListener("abort",()=>host.remove(),{once:true});
-          try{await copyText(original(),host);}finally{host.remove();}
-        }else if(mobile)await sendImage(await image(),attemptSignal);
+          try{await cancellable(()=>copyText(original(),host));}finally{host.remove();}
+        }else if(mobile)await sendImage(await cancellable(original),attemptSignal);
         else{
           // WebKit requires starting write() in the original click, before conversion.
           if(!navigator.clipboard?.write||!window.ClipboardItem)throw Error("COPY_FAILED");
-          const data=image();
+          const data=cancellable(original);
           data.catch(()=>{}); // A denied write may never consume the conversion promise.
           // WebKit can turn the conversion error into a generic permission failure.
           const write=navigator.clipboard.write([new ClipboardItem({"image/png":data})]);
-          await Promise.all([data,write]);
+          await cancellable(()=>Promise.all([data,write]));
         }
         if(!valid())throw Error("CANCELLED");
         copyButton.replaceChildren(icon("check"));
@@ -524,14 +525,40 @@ const filePreview=(()=>{
         toggle.setAttribute("aria-controls","fileBody");tools.prepend(toggle);
         // Detaching a scroller resets its offsets in both WebKit and Chromium.
         const positions=new Map();
-        let formatted,rendered=false;
+        let formatted,attached,rendered=false;
+        function bodyCopy(changed=false){
+          const article=html?formatted.shadowRoot.firstElementChild:formatted;
+          // innerText on a hidden body can return its entire textContent.
+          const visibleText=()=>article.getClientRects().length?article.innerText:"";
+          const available=!!visibleText().trim();
+          if(changed&&available===!!read)return;
+          view.querySelector(".previewHint")?.remove();
+          copy("复制正文",available?visibleText:null);
+          if(available)return;
+          if(!article.offsetHeight||!article.childElementCount)formatted.hidden=true;
+          const folded=html&&article.querySelector("details:not([open])")?.offsetHeight;
+          const hint=el("p",folded?"展开详情后可复制正文。":
+            html?"没有可预览的静态正文。这里不运行脚本，可点「源码」查看原文。":
+            "没有可复制的正文，可点「源码」查看原文。","previewHint");
+          hint.setAttribute("role","status");view.append(hint);
+        }
         async function switchMode(preview){
           if(preview&&!formatted){
             toggle.setAttribute("aria-disabled","true");
             try{
-              formatted=html?htmlPreview.render(text):md?await markdown(text,signal):tableView(text,/\.tsv$/i.test(name)?"\t":",");
+              if(html)({reader:formatted,attached}=htmlPreview.render(text));
+              else formatted=md?await markdown(text,signal):tableView(text,/\.tsv$/i.test(name)?"\t":",");
               if(!live())return;
               if(md||html)followParagraph(formatted);
+              if(html){
+                // Opening several details at once should measure the text once.
+                let pending=false;
+                formatted.shadowRoot.addEventListener("toggle",()=>{
+                  if(pending)return;
+                  pending=true;
+                  requestAnimationFrame(()=>{pending=false;if(rendered&&live())bodyCopy(true);});
+                },{capture:true,signal});
+              }
               formatted.tabIndex=0;
               if(sheet)formatted.setAttribute("role","region");
               formatted.setAttribute("aria-label",html?"HTML 静态预览":sheet?"表格预览":"Markdown 预览");
@@ -544,26 +571,32 @@ const filePreview=(()=>{
           }
           const previous=view.firstElementChild,next=preview?formatted:raw;
           if(previous===next)return;
-          if(previous)positions.set(previous,{top:previous.scrollTop,left:previous.scrollLeft});
+          if(previous){
+            const remember=node=>{
+              const {scrollTop:top,scrollLeft:left}=node;
+              if(top||left)positions.set(node,{top,left});
+              else positions.delete(node);
+            };
+            remember(previous);
+            if(md&&previous===formatted)previous.querySelectorAll("pre,.markdownTable").forEach(remember);
+          }
           rendered=preview;
           view.replaceChildren(next);
+          if(preview&&attached){
+            try{attached();}
+            catch{
+              toggle.hidden=true;
+              report("此文件无法排版，已显示原文。");
+              return switchMode(false);
+            }finally{attached=null;}
+          }
           toggle.textContent=preview?"源码":"预览";
-          if(preview&&(md||html)){
-            const article=html?formatted.shadowRoot.firstElementChild:formatted;
-            // innerText on a hidden body can return its entire textContent.
-            const visibleText=()=>article.getClientRects().length?article.innerText:"";
-            if(visibleText().trim())copy("复制正文",visibleText);
-            else{
-              copy("复制正文");
-              if(!article.offsetHeight||!article.childElementCount)formatted.hidden=true;
-              const hint=el("p",html?"没有可预览的静态正文。这里不运行脚本，可点「源码」查看原文。":
-                "没有可复制的正文，可点「源码」查看原文。","previewHint");
-              hint.setAttribute("role","status");view.append(hint);
-            }
-          }else copy("复制原文",()=>text);
-          if(positions.has(next))next.scrollTo(positions.get(next));
+          if(preview&&(md||html))bodyCopy();
+          else copy("复制原文",()=>text);
+          for(const [node,position] of positions)if(node.isConnected)node.scrollTo(position);
         }
-        switchMode(false);
+        // HTML renders synchronously. Avoid laying out up to 1 MiB of source twice.
+        if(!html||line)switchMode(false);
         if(!line)switchMode(true);
       }else{
         view.append(raw);

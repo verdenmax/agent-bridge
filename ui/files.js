@@ -19,7 +19,7 @@ const messageFiles=(()=>{
     pendingExport=null;
     if(token)native({action:"cancelSave",token}).catch(()=>{});
   }
-  let archiveBack;
+  let archiveBack,covered=[];
   function back(){
     if(preview?.cancelEdit)return preview.cancelEdit();
     if(!archiveBack?.())close();
@@ -32,7 +32,10 @@ const messageFiles=(()=>{
     lineObserver?.disconnect();lineObserver=null;
     titleObserver?.disconnect();titleObserver=null;
     const dialog=$("fileViewer");
-    if(dialog.open)dialog.close();
+    for(const lower of covered)lower.inert=false;
+    covered=[];
+    if(dialog.open)closeReaderDialog(dialog);
+    dialog.querySelectorAll(".toast").forEach(tip=>tip.remove());
     $("fileBody").replaceChildren();
     $("fileTitle").textContent="";
     if(activeURL)URL.revokeObjectURL(activeURL);
@@ -321,7 +324,7 @@ const messageFiles=(()=>{
     }
     return list.childElementCount?list:null;
   }
-  function tool(e,thread){
+  function tool(e,thread,parent){
     let input;
     try{input=JSON.parse(e.input);}catch{}
     // A clipped input may carry separate path hints. Invalid work directories
@@ -342,7 +345,15 @@ const messageFiles=(()=>{
       if(["Read","Write","Edit","MultiEdit"].includes(e.name))paths.add(input?.file_path);
       for(const path of paths)if(validHint(path))files.push({path});
     }
-    return cards({attachments:files,pageEnd:e.pageEnd,cwd},thread);
+    if(!files.length)return null;
+    // Output can grow while a preview covers this tool. Restore focus to the
+    // same button only while its file, binding and history cursor still match.
+    const key=!files.some(f=>f?.local)&&json([thread.session,thread.project,e.pageEnd,cwd,files]);
+    const prior=parent?.querySelector(":scope > .fileCards");
+    if(key&&prior?.toolFiles===key)return prior;
+    const list=cards({attachments:files,pageEnd:e.pageEnd,cwd},thread);
+    list.toolFiles=key;
+    return list;
   }
 
   // Detect content from bytes. Never give a file URL, HTML, SVG or PDF an
@@ -590,10 +601,15 @@ const messageFiles=(()=>{
     const guard=generation,id=version,viewer=$("fileViewer"),body=$("fileBody");
     const live=()=>guard===generation&&id===version&&viewer.open;
     const status=el("p","正在读取…","fileInfo"),actions=el("div",null,"fileActions");
+    // Keep focus for retry without exporting another copy on key repeat.
+    actions.onkeydown=e=>{if(e.key==="Enter"&&e.repeat)e.preventDefault();};
     const result=el("div",null,"problem");
     result.setAttribute("role","alert");
     status.setAttribute("role","status");
     $("fileTitle").textContent=f.name;body.append(status);presentDialog(viewer);
+    // WebKit's keyboard navigation can still reach a dialog beneath a modal.
+    covered=[...document.querySelectorAll("dialog[open]:not([inert]):not(#fileViewer)")];
+    for(const lower of covered)lower.inert=true;
     render().catch(e=>{
       if(!live())return;
       if(f.path&&e.message==="FILE_TOO_LARGE"){
@@ -604,7 +620,7 @@ const messageFiles=(()=>{
       }
       status.textContent=e.message==="DENIED"?
         (f.path?"无法读取文件，可能已移动、删除或不在授权范围内。请返回目录刷新。":"无法读取附件，请检查会话权限。"):failure(e);
-      if(!["DENIED","FILE_TOO_LARGE","FILE_EXPIRED"].includes(e.message))
+      if(!overLimit(f.local?.size)&&!["DENIED","FILE_TOO_LARGE","FILE_EXPIRED"].includes(e.message))
         body.append(button("重试","border",()=>{if(live())open(f,intent);}));
     });
     function report(message){
@@ -638,22 +654,25 @@ const messageFiles=(()=>{
         if(add)add.hidden=!canAdd();
       };
       syncActions();
+      let clearPathError;
       actions.append(button("复制路径","border",async()=>{
+        clearPathError?.();
         try{await copyText(f.path,actions);if(live())flash("已复制相对路径",viewer);}
-        catch(e){if(live()&&e!==staleCopy)report(e.message);}
-      }));
+        catch(e){if(live()&&e!==staleCopy)clearPathError=report(e.message);}
+      },{keepFocus:true}));
     }
     async function render(){
       if(f.path&&overLimit(f.size))throw Error("FILE_TOO_LARGE");
       const blob=await read(f,live,(n,total)=>{status.textContent="正在读取 "+size(n)+" / "+size(total);});
       if(!live())return;
-      const {mime,text}=await inspect(blob);
+      // Returning from a member reuses the immutable ZIP with its parsed index.
+      const {mime,text}=folder?{mime:"application/zip"}:await inspect(blob);
       if(!live())return;
       // A ZIP member never acquires a project path or triggers another host read.
       // Preserve the root snapshot and its scope across navigation.
       let archive;
       if(!parent&&(mime==="application/zip"||/\.zip$/i.test(f.name))){
-        archive={...folder,size,show(name,member,position){
+        archive={...folder,size:listedSize,show(name,member,position){
           if(!live())return;
           const restricted=projectPreview;
           const root={...f,local:memoryFile(blob,f.name,mime)};
@@ -672,8 +691,10 @@ const messageFiles=(()=>{
       if(parent)detail.push("来自 "+parent.label);
       if(f.previewOnly)detail.push("仅在本机预览，未添加到消息");
       const describe=()=>{
-        const full=path!==f.name||title.scrollWidth>title.clientWidth;
-        status.textContent=(full?[...detail,path]:detail).join(" · ");
+        const full=!parent&&(path!==f.name||title.scrollWidth>title.clientWidth);
+        const summary=(full?[...detail,path]:detail).join(" · ");
+        if(status.textContent!==summary)status.textContent=summary;
+        status.tabIndex=status.scrollHeight>status.clientHeight?0:-1;
       };
       const view=el("div",null,"documentView");
       body.append(view);
@@ -684,30 +705,31 @@ const messageFiles=(()=>{
           return save(image,"preview.png",live,()=>{},"copyImagePart",signal);
         }});
       describe();
-      if(path===f.name){
-        titleObserver=new ResizeObserver(describe);
-        titleObserver.observe(title);
-      }
+      // A rotation can expose the full name and resize the observed status.
+      titleObserver=new ResizeObserver(()=>requestAnimationFrame(()=>{if(live())describe();}));
+      titleObserver.observe(status);
+      if(path===f.name&&!parent)titleObserver.observe(title);
       // Both actions use the same native transfer slot, including the OS picker.
       const exports=[];
+      let clearExportError;
       function exportButton(kind,action,run){
         const label=el("span",action);
         const progress=text=>{if(label.textContent!==text)label.textContent=text;};
         const control=button("",kind==="save"?"primary":"border",async()=>{
-          result.textContent="";
-          for(const b of exports)b.disabled=true;
+          clearExportError?.();
+          for(const b of exports)if(b!==control)b.disabled=true;
           control.setAttribute("aria-busy","true");
           try{
             await run(progress);
             if(kind==="save"&&intent==="save"&&live())close();
           }catch(e){
-            if(live()&&e.name!=="AbortError"&&e.message!=="CANCELLED")report(e.message==="BUSY"?
+            if(live()&&e.name!=="AbortError"&&e.message!=="CANCELLED")clearExportError=report(e.message==="BUSY"?
               "文件仍在传输，请稍后重试。":failure(e));
           }finally{
             for(const b of exports)b.disabled=false;
             control.removeAttribute("aria-busy");progress(action);
           }
-        });
+        },{keepFocus:true});
         control.setAttribute("aria-label",action);
         control.append(icon(kind==="save"?"download":"share"),label);
         exports.push(control);return control;
@@ -894,6 +916,12 @@ function fileBrowser({session,project,back,choose}={}){
         if(page.next&&page.next===after)throw Error("BAD_CURSOR");
         // Directories always sort first. Once we see a file the folder picker is done.
         const entries=choose?page.items.filter(entry=>entry.directory):page.items;
+        // A retry may have scrolled past earlier pages. Resume the saved
+        // visit only if the reader stayed on that retry button.
+        if(visit&&atTrigger()){
+          $("dialogTitle").focus({preventScroll:true});
+          scroll.scrollTop=0;
+        }
         const rows=entries.map(item),advance=atTrigger();
         list.append(...rows);
         next=entries.length===page.items.length?page.next:null;foot.replaceChildren();
@@ -901,8 +929,7 @@ function fileBrowser({session,project,back,choose}={}){
         if(next)foot.append(button("加载更多","quiet wide",()=>load(next),{keepFocus:true}));
         else if(page.partial&&!page.next)foot.append(el("p","旧版电脑端仅显示前 500 项，升级电脑端后可加载更多。"));
         else if(!list.childElementCount)foot.append(el("p",search.value?"没有匹配的项目":choose?"没有可进入的子文件夹":"此目录没有可显示的文件"));
-        if(advance&&visit?.focus)visit.focus.focus();
-        else if(advance)(rows[0]||list.lastElementChild)?.focus();
+        if(advance)(rows[0]||list.lastElementChild)?.focus();
         else restore(scroll,visit,visit?.focus);
         visit=null;
       }catch(e){

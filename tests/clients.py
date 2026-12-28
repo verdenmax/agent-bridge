@@ -712,11 +712,16 @@ async def codex_receipts(b, _link):
         denied=await phone.call("create",resume=old["session"],id="wrong-project")
         assert denied["detail"]=="DENIED",denied
         await b.call("grant",peer,"--project",str(other),"--write")
-        assert (await phone.call("list"))[0]["session"]==live["session"]
+        remote,=await phone.call("list")
+        assert remote["session"]==live["session"]
+        scope=await phone.call("catalog",scope_only=True)
+        assert not scope["files"] and scope["grant_revision"]==remote["grant_revision"]
         assert not (await phone.call("library"))["items"]
         await phone.call("transcript",session=old["session"],error="DENIED")
         await b.call("grant",peer,"--machine","--write")
-        assert (await phone.call("list"))[0]["pinned"]
+        updated,=await phone.call("list")
+        assert updated["pinned"] and updated["grant_revision"]!=remote["grant_revision"]
+        assert updated["grant_revision"]==(await phone.call("catalog"))["grant_revision"]
         await phone.call("pin",session=live["session"],pinned=False)
         assert not (await b.call("library"))["items"][0]["pinned"]
         link=await phone.call("create",resume=old["session"],id="moved")

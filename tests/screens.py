@@ -259,6 +259,13 @@ async def check_composer(page):
         const tapAction=()=>document.elementFromPoint(clientX,clientY).closest("button")?.dispatchEvent(
           new MouseEvent("click",{detail:1,clientX,clientY}));
         response={state:"submitted"};
+        // A second tap at the same coordinates can land on the composer
+        // when the first tap closes the sheet above it.
+        modal("选择文本");
+        $("close").dispatchEvent(new MouseEvent("click",{detail:1,clientX,clientY}));
+        tapAction();await Promise.resolve();
+        if(calls.length||$("text").value!=="append")throw Error("tap through sheet");
+        write("append");
         tapAction();await Promise.resolve();tapAction();await Promise.resolve();
         if(calls.length!==1||calls[0].op!=="steer"||$("stop").disabled)throw Error("append interrupted");
         response={state:"unknown"};
@@ -402,7 +409,7 @@ async def check_composer(page):
         // both in the transcript and in a request that references the tool.
         for(const approval of [false,true]){
           const tool={kind:"tool",id:"edit",position:4,turn:"t",status:"running",name:"fileChange",
-            record:true,output:"line\\n".repeat(120)};
+            record:true,output:"line\\n".repeat(120),attachments:[{id:"sample",name:"notes.txt",size:1}]};
           const pending=approval?[{kind:"approval",title:"Edit",item:tool.id,request:"edit-request"}]:[];
           const update=event=>{snapshot={events:[event],pending,active_turn:"t"};draw(snapshot);};
           update(tool);
@@ -427,6 +434,12 @@ async def check_composer(page):
             finally{copyText=original;}
             if(copied!==next.output)throw Error("copied old tool output");
           }
+          const file=view.querySelector(".fileOpen");
+          file.focus();response={version:"sample",offset:0,size:1,data:"eA==",next:null};
+          file.click();
+          update({...next,output:next.output+" more"});
+          messageFiles.close();
+          if(document.activeElement!==file)throw Error("lost file while tool output grew");
           const record=view.querySelector(".toolRecord");
           record.focus({preventScroll:true});
           update({...next,status:"done",pageEnd:52});
@@ -438,6 +451,21 @@ async def check_composer(page):
           dismiss();
           if(mobile&&document.activeElement!==source)throw Error("lost tool row on return");
         }
+        // The tool can fold and move offscreen behind its record.
+        const run={kind:"tool",status:"running",turn:"run",name:"Read",record:true};
+        const tools=[{...run,id:"one",position:1},{...run,id:"two",position:2}];
+        snapshot={active_turn:"run",events:tools};draw(snapshot);
+        const call=$("messages").querySelector(mobile?".activity":".record");
+        if(!mobile)call.open=true;
+        const trigger=mobile?call:call.querySelector(".toolRecord");
+        trigger.focus();response={text:"detail"};trigger.click();
+        if(mobile)$("dialogBody").querySelector(".toolRecord").click();
+        snapshot={events:[...tools.map(e=>({...e,status:"done"})),{role:"assistant",text:"reply\\n".repeat(100)}]};
+        draw(snapshot);dismiss();
+        const rect=trigger.getBoundingClientRect();
+        if(document.activeElement!==trigger||!trigger.closest(".steps")?.open||
+           !trigger.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2)))
+          throw Error("returned to a hidden or offscreen tool");
         // The original terminal moved after the user selected the log.
         // Even a writable binding cannot inherit this text or attachment.
         current={...current,state:"history",project:"/before",same_project:true,can_resume:true,actions:["transcript","upload"]};
@@ -468,7 +496,7 @@ async def check_composer(page):
           const resumed=submit("send");
           revoke();await resumed;
           if(calls.length!==1||calls[0].op!=="create"||$("text").value!=="old project only"||
-             !$("receipt").textContent.includes("发送权限"))throw Error("revived an earlier resume");
+             !$("receipt").textContent.includes("写入权限已变更"))throw Error("revived an earlier resume");
           attempts.delete(moved.session);
           current=response;response={snapshot:{events:[]}};calls.length=0;
           write("");firstDraft="new task";
@@ -573,6 +601,10 @@ async def check_composer(page):
         throw Error("lost editing focus or enabled sending before the list caught up");
       reconcileReviewer({...current,state:"idle",actions:["history","send"]});
       if($("reviewer").value)throw Error("an unavailable reviewer remained selected");
+      // A read-only list can be the only indication of a grant change.
+      if(mobile&&!needsScope([{session:current.session,actions:["history","models"],
+        workspace:catalog.workspace,files:catalog.files,file_revision:catalog.file_policy?.revision}]))
+        throw Error("pending model did not recheck write access");
       pending.remove();
       if(prior)attempts.set(current.session,prior);else attempts.delete(current.session);
       [current,snapshot,liveSettings,$("text").value,$("model").value,$("reviewer").value]=original;
@@ -1921,6 +1953,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                     hold_recheck.set()
                     await release_catalog.wait()
                     return {"ok":False,"error":"DENIED"}
+                elif gate is hold_scope and not release_catalog.is_set():
+                    # A legacy host rejects scope_only. The foreground fallback
+                    # must not join the full catalog held before suspension.
+                    return {"ok":False,"error":"BAD_FRAME"}
             if action=="disconnect": pairing_steps.append(action)
             if op=="pair_claim":
                 claims+=1
@@ -1974,7 +2010,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await app.locator("#paste").click()
             field=app.get_by_label("配对信息",exact=True)
             submit=app.get_by_text("连接",exact=True)
-            for invalid in ["  ", "https://console.invalid/", '{"v":1}']:
+            ticket=json.loads(barcode.text)
+            for invalid in ["  ", "https://console.invalid/", '{"v":1}',
+                            json.dumps(dict(ticket,v=2,relay=False,rendezvous="")),
+                            json.dumps(dict(ticket,token=[ticket["token"]])),
+                            json.dumps(dict(ticket,v=3,service={},entry="0"*64))]:
                 await field.fill(invalid)
                 await expect(app.locator("#dialogError")).to_be_empty()
                 await submit.click()
@@ -1993,6 +2033,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#digits").wait_for()
         await expect(field).to_have_count(0)
         await pc.locator(".digits").wait_for()
+        # A notification from an earlier grant must not disturb the handshake.
+        store["inbox"]="previous-grant"
+        await app.evaluate("bridgeNotice()")
+        assert store.pop("inbox",None)=="previous-grant"
+        await expect(app.get_by_text("取消配对",exact=True)).to_be_enabled()
         assert await app.evaluate("bridgeBack() && bridgeBack()")
         try:
             await asyncio.wait_for(resetting.wait(),5)
@@ -2449,6 +2494,28 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.get_by_text("plan.md",exact=True).click()
         await expect(app.locator(".filePreview")).to_contain_text("概要")
         await expect(app.locator(".fileActions button:visible")).to_have_text(["复制路径"])
+        # A denied path copy remains keyboard-retryable. Retry clears its error.
+        path_copy=viewer.get_by_role("button",name="复制路径",exact=True)
+        restore=await app.evaluate_handle("""()=>{
+          const saved=Object.getOwnPropertyDescriptor(navigator,"clipboard");
+          Object.defineProperty(navigator,"clipboard",{value:null,configurable:true});
+          document.execCommand=()=>false;
+          return ()=>{
+            delete navigator.clipboard;delete document.execCommand;
+            if(saved)Object.defineProperty(navigator,"clipboard",saved);
+          };
+        }""")
+        try:
+            await path_copy.press("Enter")
+            await expect(viewer.locator(".problem")).to_contain_text("剪贴板")
+            await expect(path_copy).to_be_focused()
+            await app.evaluate('document.execCommand=()=>true')
+            await app.keyboard.press("Enter")
+            await expect(viewer.locator(".toast")).to_have_text("已复制相对路径")
+            await expect(viewer.locator(".problem")).to_be_empty()
+        finally:
+            await restore.evaluate("run=>run()")
+            await restore.dispose()
         await change_scope(True)
         await app.evaluate("readScope()")
         await expect(app.locator("#fileViewer")).to_be_hidden()
@@ -2510,7 +2577,17 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             }
         }""")
         await app.set_viewport_size(portrait)
-        await app.locator("#dialogBack").click()
+        # If the parent read fails, retry should recover the row we left.
+        await app.evaluate("""()=>{
+          const send=rpc;
+          try{
+            rpc=(op,args)=>op==="files"?Promise.reject(Error("OFFLINE")):send(op,args);
+            $("dialogBack").click();
+          }finally{rpc=send;}
+        }""")
+        retry=app.locator(".fileStatus").get_by_role("button",name="重试")
+        await expect(retry).to_be_focused()
+        await app.keyboard.press("Enter")
         await expect(rows.filter(has_text="分页")).to_be_focused()
         await rows.filter(has_text="分页").click()
         await app.evaluate("()=>{$('dialogBack').click();document.querySelector('.fileSearch input').focus()}")
@@ -2572,6 +2649,17 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator("#attachments .chip")).to_have_count(2)
         # The old receipt must not tell the user to replace the new local files.
         await expect(app.locator("#receipt")).to_contain_text(re.compile("上次发送.*项目文件权限.*消息未发送"))
+        # Re-granting write access during local file preparation must not
+        # restart a Send authorized by an earlier grant.
+        await app.evaluate("""async()=>{
+          const saved=catalog,delivery=submit("send");
+          try{applyScope({...saved,write:false});}
+          finally{applyScope(saved,true);}
+          await delivery;
+        }""")
+        assert len(phone_sends)==before_upload
+        await expect(app.locator("#receipt")).to_contain_text("写入权限已变更")
+        await expect(app.locator("#attachments .chip")).to_have_count(2)
         # A rejected pick must leave the existing upload queue intact.
         await app.locator("#attach").click()
         async with app.expect_file_chooser() as choice:
@@ -2636,14 +2724,25 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(page.locator("#choicePanel")).to_contain_text("复制路径")
             await expect(page.locator("#fileViewer")).to_be_hidden()
             await page.keyboard.press("Escape")
-            await file_links.click()
+            await file_links.press("Enter")
             await expect(file_links).to_be_enabled()
             await expect(page.locator("#fileViewer mark")).to_have_text("UI preview safe <script>demo</script>")
             assert await page.locator("#fileBody pre").text_content()==(b.project/"plan.md").read_text()
             await page.keyboard.press("/")
             await expect(page.locator("#modal")).to_be_hidden()
             await capture(page,name+"-file")
-            await page.locator("#fileClose").click()
+            # The conversation may have followed a growing reply behind the file.
+            await page.evaluate("""()=>{
+              const later=el("div");
+              later.id="laterReply";later.style.height="200vh";
+              $("scroll").append(later);end();
+            }""")
+            try:
+                await page.locator("#fileClose").click()
+                await expect(file_links).to_be_focused()
+                await expect(file_links).to_be_in_viewport()
+            finally:
+                await page.evaluate('$("laterReply").remove()')
             await page.get_by_label("预览 test.png").click()
             await expect(page.locator(".fileCanvas img")).to_be_visible()
             await expect(page.get_by_role("button",name="作为附件添加")).to_be_visible()

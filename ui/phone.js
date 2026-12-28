@@ -1,6 +1,18 @@
 "use strict";
 // Device-only interactions. Session writes still go through app.js and Host.
 const phone=(()=>{
+  function launchButton(label,style,request){
+    let problem;
+    const launch=button(label,style,async()=>{
+      try{await native(request);}
+      catch(e){
+        if(e.message==="OFFLINE")e=Error("暂时无法确认是否打开系统应用，请稍后重试。");
+        problem=failure(e);throw e;
+      }
+      if(inDialog(launch)&&$("dialogError").textContent===problem)$("dialogError").textContent="";
+    },{keepFocus:true});
+    return launch;
+  }
   function cameraProblem(code){
     const denied=code==="CAMERA_DENIED",blocked=code==="CAMERA_PERMISSION";
     const help=denied?"相机只用于识别电脑上的配对二维码，画面只在本机处理。":
@@ -8,7 +20,7 @@ const phone=(()=>{
       code==="CAMERA_PREVIEW"?"没有收到可用画面。请检查系统相机开关，关闭其他使用相机的应用后重试。":
       "请检查系统相机开关，关闭其他使用相机的应用后重试。";
     const actions=[];
-    if(blocked)actions.push(button("打开应用设置","primary wide",()=>native({action:"systemSettings"})));
+    if(blocked)actions.push(launchButton("打开应用设置","primary wide",{action:"systemSettings"}));
     actions.push(button(denied?"重新申请":"重试扫码",blocked?"border wide":"primary wide",()=>{
       dismiss();$("scan").click();
     }),button("粘贴配对信息","quiet wide",()=>{dismiss();$("paste").click();}));
@@ -88,7 +100,7 @@ const phone=(()=>{
       $("text").setSelectionRange(ctx.start,ctx.end);record(system,offline);
     });
     if(code==="SPEECH_PERMISSION"){
-      items.push(button("打开应用权限设置","border wide",()=>native({action:ios?"systemSettings":"microphoneSettings"})));
+      items.push(launchButton("打开应用权限设置","border wide",{action:ios?"systemSettings":"microphoneSettings"}));
     }
     if(["SPEECH_PERMISSION","SPEECH_AUDIO","SPEECH_MODEL","SPEECH_BUSY","NO_SPEECH"].includes(code)||ios&&code==="SPEECH_FAILURE"){
       items.push(retry("重新听写",ctx.system,ctx.offline));
@@ -98,7 +110,7 @@ const phone=(()=>{
       if(!ctx.offline&&(service||["SPEECH_BUSY","NO_SPEECH","SPEECH_UNAVAILABLE"].includes(code)))
         items.push(retry("用内置中文离线识别重试",false,true));
       if(["SPEECH_SERVICE_PERMISSION","SPEECH_LANGUAGE"].includes(code))
-        items.push(button("打开系统语音设置","border wide",()=>native({action:"recognitionSettings"})));
+        items.push(launchButton("打开系统语音设置","border wide",{action:"recognitionSettings"}));
       if(!ctx.system&&service){
         items.push(el("p","也可以重新说一次，使用系统默认服务。该服务可能联网处理语音。"),
           retry("使用系统识别重试",true,false));
@@ -240,7 +252,7 @@ const phone=(()=>{
       if(e.target.closest(".answerField .choice"))coverComposer();
     });
     $("mic").onclick=()=>record();
-    $("finishVoice").onclick=e=>composerAction(e,finish);$("cancelVoice").onclick=cancel;
+    $("finishVoice").onclick=finish;$("cancelVoice").onclick=cancel;
     document.addEventListener("keydown",e=>{
       if(e.key!=="Escape"||!dictation||e.isComposing||e.defaultPrevented||document.querySelector("dialog[open]"))return;
       e.preventDefault();cancel();
@@ -327,6 +339,7 @@ const phone=(()=>{
     row.dataset.part=key;
     row.append(code);
     const copy=button("","quiet copyPart",async()=>{
+      copy.replaceChildren(icon("copy"));
       const source=code.textContent;
       await copyText(source,row);
       if(source!==code.textContent)return flash("已复制点击时的内容");
@@ -348,7 +361,7 @@ const phone=(()=>{
   function details(e,session,thread,approval,source,body){
     const view=describe(e);
     const parts=[],blocks=[],box=body?.querySelector(".callBox")||el("div",null,"callBox");
-    const files=messageFiles.tool(e,thread);
+    const files=messageFiles.tool(e,thread,body);
     if(files)parts.push(files);
     const child=childLink(e,thread,body,source);
     if(child)parts.push(child);
@@ -474,7 +487,7 @@ const phone=(()=>{
     const actions=el("div"),meter=downloadMeter(),card=el("section",null,"releaseCard");
     const mark=el("span",null,"releaseMark");mark.append(icon("download"));
     card.append(mark,info,status,meter.panel);
-    const visit=button("查看 GitHub 发布页","quiet wide",()=>native({action:"openLink",url:releases}));
+    const visit=launchButton("查看 GitHub 发布页","quiet wide",{action:"openLink",url:releases});
     status.setAttribute("role","status");status.tabIndex=-1;
     function revealStatus(){
       if(inDialog(status)&&document.activeElement!==visit)status.scrollIntoView({block:"nearest"});
@@ -528,7 +541,7 @@ const phone=(()=>{
           try{
             await native({action:"installUpdate",tag});status.textContent="已打开系统安装界面。若已取消，可再次点击「确认安装」。";
           }catch(e){
-            status.textContent=failure(e);
+            status.textContent=e.message==="OFFLINE"?"未能确认系统安装界面是否已打开，请先查看手机上的安装提示。":failure(e);
             // An evicted or rejected package cannot be reused by the installer.
             if(e.message==="BAD_UPDATE"||e.message==="SIGNATURE")offer(retry);
           }
@@ -576,7 +589,7 @@ const phone=(()=>{
         try{
           const result=await transfer.done;
           if(!active())return;
-          if(result?.paused)available(tag,result.partial);
+          if(result?.paused)available(tag,result.partial,result.partial?null:tag+" 下载已暂停，尚未收到数据。");
           else ready(tag);
         }catch(e){
           if(!active())return;
@@ -620,7 +633,7 @@ const phone=(()=>{
   }
   function permissions(){
     const rows=el("div",null,"systemPermissions"),help=el("p","需要使用相应功能时，应用才会请求权限。","settingsHelp");
-    const open=button("打开应用设置","border wide",()=>native({action:"systemSettings"}));
+    const open=launchButton("打开应用设置","border wide",{action:"systemSettings"});
     settingsModal("系统权限",group("此设备",rows),help,open);
     parentPage(settings);
     let revision=0;
@@ -679,12 +692,19 @@ const phone=(()=>{
     const automatic=old.v===2&&old.fallback==="forward";
     const policy=old.v===3?"自建中继 · P2P 优先":automatic?"P2P 优先 · 自动回切":old.v===2?"仅 P2P 直连":old.relay?"允许中继":"使用配对时的入口";
     const probe=el("p");probe.hidden=true;
-    let routeCurrent=false,readError;
+    let routeCurrent=false,readError,offered;
     function showPath(data){
       // The roster can fail while an older route or grant read is in flight.
       if(!online)data=null;
       if(connection&&!data)scope.textContent=readError||"连接中断，暂时无法核对权限。";
       else if(connection&&!routeCurrent)showGrant(scope,data);
+      // A saved v2 route stays editable offline. A v1 upgrade offer is
+      // valid only for the host catalog that advertised it.
+      if(connection&&old.v===1&&json(offered)!==json(data?.direct_target)){
+        offered=data?.direct_target;
+        routeChoice.replaceChildren();
+        if(!switching)offerRoute(offered);
+      }
       routeCurrent=!!data;
       const label=({lan:"局域网直连",ipv6:"IPv6 直连",p2p:"公网 P2P 直连",forward:automatic?"自有服务器转发 · 后台尝试直连":"自有服务器转发",relay:"中继"})[data?.connection_path];
       const reason=({coordinator:"未收到协调服务回复",candidate:"未收到电脑的公网候选地址",peer:"未收到电脑的直连确认",route:"候选地址不可用",handshake:"直连握手未完成",validation:"直连授权检查未通过",network:"当前网络无法建立直连"})[data?.direct_probe];
@@ -732,8 +752,8 @@ const phone=(()=>{
       ++routeRevision;updatePath(event.detail);
     });
     function updatePath(latest){
-      if(!active()||switching&&latest)return;
-      if(!data&&latest&&online)return settings(latest,connection);
+      if(!active())return;
+      if(!data&&latest&&online&&!switching)return settings(latest,connection);
       showPath(latest);
     }
     async function inspectRoute(){
@@ -766,6 +786,12 @@ const phone=(()=>{
             const rows=await native({action:"rpc",target:next,body:{op:"list"}});
             if(!Array.isArray(rows))throw Error("OFFLINE");
             if(!active())return;
+            // A foreground check can retire a temporary v1 offer while
+            // its probe is still in flight. Never persist the old endpoint.
+            if(old.v===1&&json(offered)!==json(direct)){
+              $("dialogError").textContent="电脑的直连入口已变化，本次未切换。";
+              return;
+            }
             routeWrite=computers.updateRoute(next);
             try{await routeWrite;}finally{routeWrite=null;}
             if(target===old&&id===cycle){
@@ -775,7 +801,10 @@ const phone=(()=>{
           }finally{
             switching=false;
             // A slow probe may have consumed the offline recovery timer.
-            if(active())scheduleRoute();
+            if(active()){
+              if(old.v===1&&!routeChoice.querySelector("button"))offerRoute(offered);
+              scheduleRoute();
+            }
           }
         }),el("p",automatic?"仅直连模式在打洞失败时将无法连接。":"直连不可用时经自有服务器转发，直连恢复后自动切回。验证成功才保存。"));
       }
@@ -790,16 +819,17 @@ const phone=(()=>{
     if(data?.write&&data.decide)allowAlerts?.();
     showPath(data);
     scheduleRoute();
-    if(connection&&old.v!==2)offerRoute(data?.direct_target);
   }
   let noticeWrite;
   function noticeSettings(options,old,active){
     const state=el("p","正在检查后台提醒…"),panel=el("div");
     const help=el("p","已有 Codex 终端还需开启「接收审批与提问」。");
     let enabled,revision=0,changing=false,allowed=false;
+    const unconfirmed="暂时无法确认本机提醒状态，请重新打开设置核对。";
     function show(value){
       if(typeof value!=="boolean")throw Error("暂时无法读取后台提醒状态。");
       enabled=value;
+      if($("dialogError").textContent===unconfirmed)$("dialogError").textContent="";
       if(!enabled&&!allowed){panel.remove();return;}
       if(!panel.isConnected)options.append(panel);
       toggle.hidden=help.hidden=false;
@@ -836,13 +866,22 @@ const phone=(()=>{
       if(enabled===undefined)return read();
       changing=true;
       try{
-        if(!enabled)await rpc("alerts");
+        if(!enabled){
+          try{await rpc("alerts");}
+          catch(e){
+            if(active()&&e.message==="DENIED")await recheckGrant();
+            throw e;
+          }
+        }
         if(!active())return;
         const promise=native({action:"notifications",enabled:!enabled,peer:old.to.id});
         noticeWrite={target:old,promise};
         try{
           const value=await promise;
           if(active()){show(value);$("dialogError").textContent="";}
+        }catch(e){
+          if(e.message==="OFFLINE")throw Error(unconfirmed);
+          throw e;
         }finally{if(noticeWrite?.promise===promise)noticeWrite=null;}
       }finally{changing=false;}
     }

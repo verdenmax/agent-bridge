@@ -35,7 +35,10 @@ const archivePreview=(()=>{
       if(cursor>length)throw invalid();
       if(n>1024||mode&&mode!==0x4000&&mode!==0x8000){skipped++;continue;}
       const raw=new Uint8Array(index.buffer,row+46,n);
-      const path=filename(raw,flags).replaceAll("\\","/");
+      // bsdtar includes "./" for the root. Keep raw names for local header checks.
+      const decoded=filename(raw,flags).replaceAll("\\","/");
+      const path=decoded.replace(/^(?:\.\/)+/,"");
+      if(decoded&&!path)continue;
       const folder=path.endsWith("/")||mode===0x4000;
       const parts=path.replace(/\/$/,"").split("/");
       if(parts.length>24||parts.some(s=>!s||s==="."||s===".."||/[:\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(s))){
@@ -86,7 +89,7 @@ const archivePreview=(()=>{
     const reader=source.getReader(),parts=[];
     const stop=()=>reader.cancel().catch(()=>{});
     signal.addEventListener("abort",stop,{once:true});
-    let actual=0,sum=-1;
+    let actual=0,sum=-1,yieldAt=1024*1024;
     try{
       for(;;){
         const {done,value}=await reader.read();
@@ -94,6 +97,13 @@ const archivePreview=(()=>{
         if((actual+=value.length)>size)throw invalid();
         for(let i=0;i<value.length;i++)sum=crcTable[(sum^value[i])&255]^(sum>>>8);
         parts.push(value);
+        // Buffered reads can resolve back to back. Let a pending Back or
+        // Close run between blocks of a large file even on a slow device.
+        if(actual>=yieldAt&&actual<size){
+          await new Promise(resolve=>setTimeout(resolve,0));
+          if(signal.aborted)throw Error("CANCELLED");
+          yieldAt=actual+1024*1024;
+        }
       }
       if(actual!==size||(~sum>>>0)!==crc)throw invalid();
       return new Blob(parts);
@@ -111,13 +121,15 @@ const archivePreview=(()=>{
     const {root,skipped}=index;
     const order=new Intl.Collator("zh",{numeric:true});
     let current=archive.folder||root,reading,clearError;
-    // Leaving a folder must also retire the member being unpacked there.
-    function cancelRead(){reading?.abort();reading=null;}
+    const cancelRead=()=>{reading?.abort();reading=null;};
     signal.addEventListener("abort",cancelRead,{once:true});
     function draw(folder,focus){
       cancelRead();clearError?.();current=folder;list.replaceChildren();
+      // Keep macOS sidecars available after the ordinary files and folders.
+      const auxiliary=entry=>entry.children?folder===root&&entry.name==="__MACOSX":
+        entry.name===".DS_Store"||entry.name.startsWith("._")&&folder.children.has(entry.name.slice(2));
       const entries=Array.from(folder.children.values()).sort((a,b)=>
-        Number(!!b.children)-Number(!!a.children)||order.compare(a.name,b.name));
+        Number(auxiliary(a))-Number(auxiliary(b))||Number(!!b.children)-Number(!!a.children)||order.compare(a.name,b.name));
       const label=entry=>entry.name+(entry.children?"/":"");
       copy("复制目录",entries.length?()=>entries.map(label).join("\n"):null);
       const paths=[];
@@ -132,14 +144,15 @@ const archivePreview=(()=>{
       path.append(el("bdi",path.title));
       bar.append(path,el("small",entries.length+" 项"));
       list.append(bar);
-      if(skipped)list.append(el("p","已略过 "+skipped+" 个不安全、重复或无法识别的条目。","archiveHint"));
+      if(folder===root&&skipped)list.append(el("p","已略过 "+skipped+" 个不安全、重复或无法识别的条目。","archiveHint"));
       if(!entries.length)list.append(el("p","此目录为空","archiveHint"));
       const rows=el("div",null,"archiveRows");list.append(rows);
       let selected;
       for(const entry of entries){
         const row=button("","quiet archiveRow",async()=>{
-          if(reading||signal.aborted)return;
-          if(entry.children){draw(entry);return;}
+          if(signal.aborted)return;
+          if(entry.children){folder.top=list.scrollTop;draw(entry);return;}
+          cancelRead();
           const request=reading=new AbortController();
           clearError?.();row.setAttribute("aria-busy","true");
           try{
@@ -160,17 +173,16 @@ const archivePreview=(()=>{
         if(entry===focus)selected=row;
       }
       list.scrollTop=0;
-      if(selected&&focus===archive.focus){
+      if(selected){
         // A cached index renders before the footer is attached. Restore once
         // the list has its final height, accounting for rotation and reflow.
         queueMicrotask(()=>{
           if(!selected.isConnected)return;
-          list.scrollTop=archive.top||0;
+          list.scrollTop=(focus===archive.focus?archive.top:folder.top)||0;
           selected.focus({preventScroll:true});
           selected.scrollIntoView({block:"nearest"});
         });
-      }else if(selected)selected.focus();
-      else if(focus||folder!==root)bar.querySelector("button")?.focus({preventScroll:true});
+      }else if(focus||folder!==root)bar.querySelector("button")?.focus({preventScroll:true});
     }
     archive.up=()=>{
       if(!current.parent)return false;

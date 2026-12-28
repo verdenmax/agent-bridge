@@ -20,7 +20,9 @@ final class Updates {
     private final Executor local;
     // A recreated Activity must wait until the previous writer closes its file.
     private static final ExecutorService worker=new ThreadPoolExecutor(1,1,0,TimeUnit.SECONDS,new ArrayBlockingQueue<Runnable>(2));
-    private String checked,expected,verified,verifiedDigest;
+    private String checked,expected,verified;
+    private volatile String verifiedDigest;
+    private boolean recheckPart;
     Updates(MainActivity host,Executor local){this.host=host;this.local=local;}
     private volatile boolean closed;
     private volatile UpdateTransfer transfer;
@@ -38,11 +40,15 @@ final class Updates {
                 .put("speed",current.speed()).put("verifying",current.verifying));
         }catch(Exception e){host.result(id,false,"UPDATE_FAILED");}
     }
-    private void launch(int id,Intent intent,boolean settings){
+    private void launch(int id,Intent intent,boolean settings,File apk){
+        String digest=verifiedDigest;
         host.runOnUiThread(()->{
-            if(host.isFinishing()||host.isDestroyed()||!host.hasWindowFocus()){
+            if(closed||host.isFinishing()||host.isDestroyed()||!host.hasWindowFocus()||
+               apk!=null&&!digest.equals(verifiedDigest)){
                 host.result(id,false,"CANCELLED");return;
             }
+            // The OS can evict a cache entry between verification and UI dispatch.
+            if(apk!=null&&!apk.isFile()){host.result(id,false,"BAD_UPDATE");return;}
             try{
                 host.startActivity(intent);
                 host.result(id,!settings,settings?"INSTALL_PERMISSION":true);
@@ -83,9 +89,12 @@ final class Updates {
             URI uri=new URI(req.getString("url"));
             if(uri.getHost()==null||uri.getUserInfo()!=null||
               !("https".equals(uri.getScheme())||"http".equals(uri.getScheme())))throw new IllegalArgumentException();
-            launch(id,new Intent(Intent.ACTION_VIEW,Uri.parse(uri.toASCIIString())).addCategory(Intent.CATEGORY_BROWSABLE),false);
+            launch(id,new Intent(Intent.ACTION_VIEW,Uri.parse(uri.toASCIIString())).addCategory(Intent.CATEGORY_BROWSABLE),false,null);
             return null;
         }
+        boolean lookup=op.equals("checkAsset");
+        // A fresh lookup supersedes the last offer even if the feed or manifest fails.
+        if(lookup||op.equals("releases"))checked=expected=verified=verifiedDigest=null;
         if(op.equals("releases"))return UpdateTransfer.text(ReleasePolicy.ROOT+".atom",1024*1024);
         PackageManager pm=host.getPackageManager();
         String pkg=host.getPackageName();
@@ -94,16 +103,13 @@ final class Updates {
         if(op.equals("appInfo"))return new JSONObject().put("name",pm.getApplicationLabel(host.getApplicationInfo()).toString()).put("version","v"+app.versionName);
         String tag=req.getString("tag");
         File cache=host.getCacheDir();
-        if(op.equals("checkAsset")&&tag.equals("v"+app.versionName)){
-            checked=expected=verified=null;
+        if(lookup&&tag.equals("v"+app.versionName)){
             UpdateTransfer.retain(cache,null,null);
             return false;
         }
         if(!ReleasePolicy.newer(tag,"v"+app.versionName))throw new IllegalArgumentException();
         String root=ReleasePolicy.ROOT+"/download/"+tag+"/", asset=ReleasePolicy.asset(pkg);
-        boolean lookup=op.equals("checkAsset");
         if(lookup){
-            checked=expected=verified=null;
             expected=ReleasePolicy.checksum(UpdateTransfer.text(root+"SHA256SUMS.txt",65536),asset);
             // An incomplete manifest or a missing channel says nothing about existing progress.
             if(expected==null)return false;
@@ -111,24 +117,27 @@ final class Updates {
         }
         if(!tag.equals(checked)||expected==null)throw new IllegalArgumentException();
         File apk=UpdateProvider.file(host,expected),part=UpdateTransfer.incoming(cache,tag,expected);
-        if(lookup){
-            UpdateTransfer.retain(cache,part,apk);
-            // A process may have stopped between the last write and atomic rename.
+        boolean download=op.equals("downloadUpdate");
+        if(lookup||download&&recheckPart){
+            recheckPart=false;
+            if(lookup)UpdateTransfer.retain(cache,part,apk);
+            // A process stop or pause can fall between the final write and EOF.
+            // Resume can arrive directly, without a second release lookup.
             if(apk.isFile()||part.isFile()){
                 File candidate=apk.isFile()?apk:part;
                 if(candidate.length()<=UpdateTransfer.LIMIT&&expected.equals(UpdateTransfer.digest(candidate))){
                     verify(candidate,app,flags,tag,expected);
                     publish(candidate,apk,tag);
                     if(!candidate.equals(part))Files.deleteIfExists(part.toPath());
-                    return "verified";
+                    return lookup?"verified":Boolean.TRUE;
                 }
                 if(candidate.equals(apk)||candidate.length()>=UpdateTransfer.LIMIT)
                     Files.deleteIfExists(candidate.toPath());
             }
-            return new JSONObject().put("partial",part.length());
+            if(lookup)return new JSONObject().put("partial",part.length());
         }
-        if(op.equals("downloadUpdate")){
-            verified=null;
+        if(download){
+            verified=verifiedDigest=null;
             UpdateTransfer active=new UpdateTransfer(tag);
             transfer=active;
             try{
@@ -138,6 +147,7 @@ final class Updates {
                 publish(part,apk,tag);
                 return true;
             }catch(IOException e){
+                recheckPart=active.mayBeComplete();
                 if(!active.paused())throw e;
                 return new JSONObject().put("paused",true).put("partial",part.length());
             }catch(IllegalArgumentException e){
@@ -148,10 +158,10 @@ final class Updates {
             throw new IllegalArgumentException();
         verify(apk,app,flags,tag,UpdateTransfer.digest(apk));
         if(!pm.canRequestPackageInstalls()){
-            launch(id,new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+pkg)),true);
+            launch(id,new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+pkg)),true,apk);
         }else{
             launch(id,new Intent(Intent.ACTION_VIEW).setDataAndType(UpdateProvider.uri(host,expected),UpdateProvider.MIME)
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),false);
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),false,apk);
         }
         return null;
     }

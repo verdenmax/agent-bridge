@@ -176,6 +176,7 @@ function linkedChild(ref,session){
 }
 function childLink(event,thread,parent,source){
   if(!event.agent_ref||!catalog?.workspace)return;
+  // Refresh the tool in place while its child reader has the focus.
   const prior=parent?.querySelector(":scope > [data-agent-ref]");
   if(prior?.dataset.agentRef===event.agent_ref&&prior.dataset.parentSession===thread.session)return prior;
   const link=button("查看子 Agent","quiet",()=>{
@@ -220,10 +221,23 @@ async function readBranch(reader,list){
     if(!active())return;
     if(e.message==="DENIED"){clearChildren();if(mobile)await recheckGrant();}
     else if(list)throw e;
+    else{
+      const trigger=$("agentBranch");
+      reader.retryBranch=true;
+      trigger.hidden=false;
+      trigger.title="子 Agent 列表读取失败，点击重试";
+      trigger.setAttribute("aria-label",trigger.title);
+      trigger.querySelector("b").textContent="重试";
+    }
   }
 }
 function childList(selected,top){
   const reader=childReading,list=el("div");
+  if(reader?.retryBranch){
+    reader.retryBranch=false;
+    $("agentBranch").querySelector("b").textContent="读取中";
+    readBranch(reader);return;
+  }
   if(!reader?.page?.total||!catalog?.workspace)return;
   sessionModal("子 Agent · "+reader.page.total,list);
   const choose=row=>{
@@ -270,7 +284,7 @@ function rootReader(){
 function closeChild(){
   messageActions.stop();
   const dialog=$("agentDialog");
-  dialog.close();
+  closeReaderDialog(dialog);
   $("agentError").textContent="";
   $("agentTitle").textContent=$("agentTitle").title="";
   agentSummary($("agentBranch"));
@@ -608,6 +622,7 @@ function renderResponse(node,text,thread,cwd){
       const pre=el("pre",code.join("\n"));
       const copy=button("复制","quiet",async()=>{
         const source=pre.textContent;
+        copy.textContent="复制";
         await copyText(source,bar);
         if(pre.textContent===source)copy.textContent="已复制";
       },{keepFocus:true});
@@ -641,11 +656,16 @@ function renderResponse(node,text,thread,cwd){
     if(i+1<lines.length)node.append("\n");
   }
 }
+const copyDenied="浏览器未允许复制，请检查剪贴板权限";
 // A delayed permission denial must not copy a newer selection or overwrite
 // a later copy through the synchronous fallback.
 let copyAttempt=0;
 const staleCopy=Error("复制已取消");
 async function copyText(text,parent){
+  // Only discard a prior clipboard error in the same reading surface.
+  const dialog=parent?.closest("dialog");
+  if(!dialog&&$("banner").textContent===copyDenied)banner("");
+  if(dialog===$("modal")&&$("dialogError").textContent===copyDenied)$("dialogError").textContent="";
   const attempt=++copyAttempt;
   function check(){
     const dialog=document.activeElement?.closest("dialog");
@@ -662,7 +682,7 @@ async function copyText(text,parent){
       if(document.activeElement===field&&document.execCommand?.("copy"))return;
     }catch{/* Some WebViews expose the method but forbid it. */}
     finally{field.remove();prior?.focus({preventScroll:true});}
-    throw Error("浏览器未允许复制，请检查剪贴板权限");
+    throw Error(copyDenied);
   }
   check();
 }
@@ -675,6 +695,7 @@ function messageFooter(e,agent){
   }
   if(e.text){
     const copy=button("","quiet copyAnswer",async()=>{
+      copy.replaceChildren(icon("copy"));
       const text=e.text;
       await copyText(text,bar);
       if(e.text!==text)return flash("已复制点击时的内容",bar);
@@ -1438,7 +1459,7 @@ function toolCard(event,open,thread=current,previous){
   const description=phone.describe(event);bar.title=description.label;
   bar.replaceChildren(icon(description.icon),el("span",description.label),el("small",({running:"执行中",done:"已完成",failed:"失败",denied:"已拒绝"})[event.status]||"未知",event.status));
   const parts=[bar];
-  const files=messageFiles.tool(event,thread);
+  const files=messageFiles.tool(event,thread,box);
   if(files)parts.push(files);
   const child=childLink(event,thread,box);
   if(child)parts.push(child);

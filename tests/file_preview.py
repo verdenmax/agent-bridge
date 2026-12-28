@@ -29,9 +29,17 @@ async def preview_contract(pc,app,device,capture):
 <form><input autofocus><button>提交</button></form></body></html>"""
     archive=io.BytesIO()
     with zipfile.ZipFile(archive,"w") as out:
-        out.writestr("文档/摘要.html",html,zipfile.ZIP_DEFLATED)
+        # bsdtar -acf archive.zip . stores a root record and prefixes member names.
+        out.writestr("./文档/摘要.html",html,zipfile.ZIP_DEFLATED)
+        out.writestr("./","")
         out.writestr("文档/说明.md","# 本地说明")
-        for i in range(24):out.writestr(f"文档/清单/记录{i}.txt",str(i))
+        out.writestr("__MACOSX/文档/._说明.md",b"\0")
+        out.writestr(".DS_Store",b"\0")
+        out.writestr("文档/._说明.md",b"\0")
+        out.writestr("文档/._资料.txt","独立文件")
+        for i in range(24):
+            out.writestr(f"文档/清单/记录{i}.txt",str(i))
+            out.writestr(f"文档/分组/第{i}期/","")
         out.writestr("../skip.txt","outside")
         out.writestr("corrupt.txt","BAD-CHECKSUM")
     packed=archive.getvalue().replace(b"BAD-CHECKSUM",b"BAD-CHECKSU!")
@@ -71,14 +79,23 @@ async def preview_contract(pc,app,device,capture):
           return addLocalFiles([local]);
         }""",base64.b64encode(packed).decode())
         await expect(popup).to_contain_text("未添加到消息")
-        await expect(popup.locator(".archiveRow")).to_have_count(2)
         await expect(popup).to_contain_text("已略过 1")
-        await copy("复制目录")
-        assert "文档/" in await copied() and "skip.txt" not in await copied()
+        # Check the two groups without relying on locale-specific name ordering.
+        async def listing(ordinary,extra):
+            await copy("复制目录")
+            names=(await copied()).splitlines()
+            assert (ordinary|extra)<=set(names),names
+            assert all(names.index(file)<names.index(meta) for file in ordinary for meta in extra)
+            return names
+        root=await listing({"文档/","corrupt.txt"},{"__MACOSX/",".DS_Store"})
+        assert "skip.txt" not in root
+        await expect(popup.locator(".archiveRow")).to_have_count(len(root))
         await popup.get_by_text("corrupt.txt",exact=True).click()
         await expect(popup.locator(".problem")).to_contain_text("损坏")
         await popup.get_by_text("文档",exact=True).click()
+        await expect(popup.locator(".archiveHint")).to_have_count(0)
         await capture(page,kind+"-archive")
+        await listing({"说明.md","._资料.txt"},{"._说明.md"})
         # Move back one row when its entire hit area is behind the sticky path.
         await popup.get_by_text("清单",exact=True).click()
         rows=popup.locator(".archiveRow")
@@ -103,16 +120,43 @@ async def preview_contract(pc,app,device,capture):
             await popup.get_by_label("返回压缩包").click()
             await focused_row(16)
             await page.set_viewport_size(viewport)
-        await popup.get_by_label("上一级目录").click()
-        await popup.get_by_text("清单",exact=True).click()
-        # Go up before the first asynchronous member read can complete.
-        await rows.nth(9).evaluate("""row=>{
-          row.click();
-          if(!row.hasAttribute("aria-busy"))throw Error("member read not started");
-          if(mobile)window.bridgeBack();
-          else row.closest(".archiveList").querySelector(".archiveBar button").click();
-        }""")
+        async def hold_entry(index):
+            await rows.nth(index).evaluate("""row=>{
+              const read=Blob.prototype.arrayBuffer;
+              try{
+                Blob.prototype.arrayBuffer=function(){
+                  return new Promise(resolve=>{window.resumeEntry=()=>resolve(read.call(this));});
+                };
+                row.click();
+              }finally{Blob.prototype.arrayBuffer=read;}
+            }""")
+        # Selecting a different member supersedes the pending local header read.
+        await hold_entry(9)
+        await rows.nth(10).click()
+        await page.evaluate("window.resumeEntry();delete window.resumeEntry")
+        await expect(popup.locator("pre")).to_have_text("10")
+        await popup.get_by_label("返回压缩包").click()
+        await focused_row(10)
+        # A delayed local header cannot reopen a member after the reader went up.
+        await hold_entry(9)
+        if page is app:assert await page.evaluate("bridgeBack()")
+        else:await popup.get_by_label("上一级目录").click()
         await expect(rows.filter(has_text="清单")).to_be_focused()
+        await page.evaluate("window.resumeEntry();delete window.resumeEntry")
+        await expect(popup.locator(".archiveBar b")).to_have_text("文档")
+        # Returning from a folder preserves the reader's place in a long parent list.
+        await popup.get_by_text("分组",exact=True).click()
+        top=await rows.nth(12).evaluate("""row=>{
+          const list=row.closest(".archiveList"),bar=list.querySelector(".archiveBar");
+          list.scrollTop+=row.getBoundingClientRect().top-bar.getBoundingClientRect().bottom-60;
+          return list.scrollTop;
+        }""")
+        await rows.nth(12).click()
+        await expect(popup).to_contain_text("此目录为空")
+        await popup.get_by_label("上一级目录").click()
+        await focused_row(12)
+        assert await popup.locator(".archiveList").evaluate("l=>l.scrollTop")==top
+        await popup.get_by_label("上一级目录").click()
         await popup.get_by_text("说明.md",exact=True).click()
         await expect(popup.locator("article h1")).to_have_text("本地说明")
         await popup.get_by_label("返回压缩包").click()
@@ -147,7 +191,7 @@ async def preview_contract(pc,app,device,capture):
         await expect(popup.get_by_label("上一级目录")).to_be_visible()
         await page.keyboard.press("Escape")
         await expect(popup).to_be_visible()
-        await expect(popup.locator(".archiveRow")).to_have_count(2)
+        await expect(popup.locator(".archiveRow")).to_have_count(len(root))
         assert not requested and not await page.evaluate("!!window.badPreview")
         page.remove_listener("request",observe)
         await close.click()
@@ -168,14 +212,40 @@ async def preview_contract(pc,app,device,capture):
             changed[start+offset:start+offset+len(value)]=value
             await show("limited.zip",changed)
             await popup.get_by_text("文档",exact=True).click()
+            if offset==24:
+                await expect(popup.locator(".archiveRow").filter(has_text="摘要.html")).to_contain_text("超过 32 MiB")
             await popup.get_by_text("摘要.html",exact=True).click()
             await expect(popup.locator(".problem")).to_contain_text(reason)
             await close.click()
+        # Retrying the same File cannot change its declared size.
+        await page.evaluate("""()=>{
+            const block=new Blob([new Uint8Array(1024*1024)]);
+            return addLocalFiles([new File([...Array(32).fill(block),"!"],"超限.zip")]);
+        }""")
+        await expect(popup).to_contain_text("超过 32 MiB")
+        await expect(popup.get_by_role("button",name="重试")).to_have_count(0)
+        await close.click()
         await show("bad.zip",b"PK\x03\x04invalid")
         await expect(popup.locator(".archiveHint")).to_contain_text("损坏")
         await close.click()
         await show("report.htm",html.encode())
         await expect(popup.locator(".fileHtml h1")).to_have_text("项目摘要")
+        # An unacknowledged clipboard request must not lock the new mode.
+        release=await page.evaluate_handle("""()=>{
+          const saved=navigator.clipboard.writeText;
+          let reject;
+          navigator.clipboard.writeText=()=>new Promise((_,fail)=>{reject=fail;});
+          return ()=>{navigator.clipboard.writeText=saved;reject?.(Error());};
+        }""")
+        try:
+            await popup.get_by_role("button",name="复制正文").click()
+            await popup.get_by_text("源码",exact=True).click()
+            await expect(popup.get_by_role("button",name="复制原文")).to_be_enabled()
+        finally:
+            await release.evaluate("finish=>finish()")
+            await release.dispose()
+        await copy("复制原文")
+        assert await copied()==html
         await close.click()
         if page is app:
             # A wide screen reflows the text. Keep the paragraph in view in
@@ -198,6 +268,36 @@ async def preview_contract(pc,app,device,capture):
                 await page.set_viewport_size(viewport)
                 await expect(row).to_be_in_viewport()
                 await close.click()
+        # The page color and markup must keep revisions and list labels legible.
+        await show("计划.html",("""<style>html{background:#15354c}body{color:white}
+        .废弃{display:none!important}.草稿{visibility:hidden}.未发布{opacity:0}</style>
+        <del>周五</del><ins>周四</ins><ol type="A" start="2"><li>交接</li></ol>
+        <p class="废弃" style="display:block">旧版</p><p class="草稿">草稿</p>
+        <img class="废弃" alt="插图"><p class="未发布">未发布</p>""").encode())
+        article=popup.locator(".fileHtml")
+        await expect(article).to_have_css("background-color","rgb(21, 53, 76)")
+        await expect(article.locator("del")).to_have_css("text-decoration-line","line-through")
+        await expect(article.locator("ins")).to_have_css("text-decoration-line","underline")
+        await expect(article.locator("ol")).to_have_attribute("type","A")
+        await copy("复制正文")
+        visible=await copied()
+        assert "交接" in visible and not any(s in visible for s in ("旧版","草稿","插图","未发布"))
+        await close.click()
+        # The adopted stylesheet must already apply when copy first checks the body.
+        await show("未发布.html",b"<style>.draft{display:none}</style><p class=draft>draft</p>")
+        await expect(popup.get_by_role("button",name="复制正文")).to_be_disabled()
+        await expect(popup.locator(".previewHint")).to_contain_text("静态正文")
+        await close.click()
+        # Closing the last section cannot leave a copy action that writes empty text.
+        await show("详情.html",b"<details><summary></summary><p>Details</p></details>")
+        summary=popup.locator(".fileHtml summary")
+        await expect(popup.get_by_role("button",name="复制正文")).to_be_disabled()
+        await summary.click()
+        await copy("复制正文")
+        assert "Details" in await copied()
+        await summary.click()
+        await expect(popup.get_by_role("button",name="复制正文")).to_be_disabled()
+        await close.click()
         empty=b'<div id="app"></div><script>window.badPreview=true</script>'
         await show("blank.html",empty)
         await expect(popup.locator(".previewHint")).to_contain_text("静态正文")
@@ -246,6 +346,19 @@ async def preview_contract(pc,app,device,capture):
         await popup.get_by_text("源码",exact=True).click()
         await copy("复制原文")
         assert await copied()==md
+        await close.click()
+        # Switching to source preserves the scroll offsets inside Markdown too.
+        table="|栏目"*18+"|\n"+"|---"*18+"|\n"+"|数据"*18+"|"
+        await show("代码.md",("```\n"+("x"*240+"\n")*96+"```\n\n"+table).encode())
+        code=popup.locator(".fileMarkdown pre")
+        grid=popup.locator(".fileMarkdown .markdownTable")
+        await code.evaluate("e=>e.scrollTo(120,180)")
+        await grid.evaluate("e=>e.scrollTo(90,0)")
+        await popup.get_by_text("源码",exact=True).click()
+        await popup.get_by_text("预览",exact=True).click()
+        await expect(code).to_have_js_property("scrollTop",180)
+        await expect(code).to_have_js_property("scrollLeft",120)
+        await expect(grid).to_have_js_property("scrollLeft",90)
         await close.click()
         csv='标题,内容\n"含,逗号","双""引号"\n记录,"第一行\n第二行"\n""'
         await show("数据.csv",csv.encode())

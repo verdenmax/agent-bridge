@@ -62,17 +62,21 @@ body:not(.mobile) #modal.taskEditor{width:min(680px,94vw);padding:26px 30px 28px
   padding-inline:4px;margin-inline:-4px
 }
 #dialogError{flex:none;max-height:25dvh;overflow:auto;overflow-wrap:anywhere}
-/* Preserve space to correct a paste when a landscape keyboard is open. */
-.mobile #modal:has(#pairInput){
+/* Keep pairing and name editors usable even with the landscape keyboard open. */
+.mobile #modal:has(#pairInput,.rename,#forgetDetails){
   --extra:calc(var(--visible-height,100dvh) - 240px);
   padding-block:clamp(12px,var(--extra),18px) clamp(6px,var(--extra),18px)
 }
-.mobile #modal:has(#pairInput) .dialogTop{
+.mobile #modal:has(#pairInput,.rename,#forgetDetails) .dialogTop{
   padding-top:clamp(0px,var(--extra),9px);margin-bottom:clamp(0px,var(--extra),13px)
 }
-.mobile #modal:has(#pairInput) #dialogError:not(:empty){
+.mobile #modal:has(#pairInput,.rename,#forgetDetails) #dialogError:not(:empty){
   margin-top:clamp(4px,var(--extra),12px);max-height:calc(var(--visible-height,100dvh) / 4)
 }
+.mobile #modal:has(.rename,#forgetDetails) #dialogTitle{line-height:1.25}
+.mobile #modal:has(.rename,#forgetDetails) #dialogBody{min-height:48px}
+.mobile #modal:has(.rename,#forgetDetails) #dialogError:not(:empty){flex-shrink:1;line-height:1.25;min-height:1.25em}
+.mobile #modal[open]:has(.rename,#forgetDetails){overflow-y:auto}
 /* A QR code must fit in one view, including its white margin. */
 @media(max-height:600px){
   #modal:has(#dialogBody>canvas){padding:12px 18px;width:min(650px,94vw)}
@@ -592,8 +596,10 @@ body:not(.mobile) #agents[open]{
 @media(max-width:440px){
   #agentDialog .dialogTop{gap:4px;padding-inline:8px}
   #agentTitle{font-size:17px}
-  :is(#agentDialog,header) .readStop{flex:none;width:48px;padding:4px 8px;white-space:normal;line-height:1.25}
-  :is(#agentDialog,header) .readStop svg{display:none}
+  #agentDialog .readStop,.mobile header .readStop{
+    flex:none;width:max(48px,2.1em);padding:0;white-space:normal;line-height:1.25
+  }
+  #agentDialog .readStop svg,.mobile header .readStop svg{display:none}
 }
 #hint.executionHint{display:block;min-width:0;flex:0 0 auto;color:var(--muted);font-size:12px;white-space:nowrap}
 #hint.executionHint:before{content:"";display:inline-block;width:6px;height:6px;margin-right:5px;vertical-align:2px;background:currentColor;border-radius:50%}
