@@ -1224,7 +1224,7 @@ document.onkeydown=e=>{
      $("choicePanel").open||$("agents").open||$("agentDialog").open||$("fileViewer").open||/TEXTAREA|INPUT|SELECT/.test(e.target.tagName))return;
   if($("modal").open&&!drawer?.panel)return;
   e.preventDefault();
-  if(drawer?.panel)drawer.panel.search.focus();
+  if(drawer?.panel)focusFilter(drawer.panel.search);
   else if(sidebar)$("filter").focus();
   else workspaceMenu(true);
 };
