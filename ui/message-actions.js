@@ -7,6 +7,10 @@ const messageActions=(()=>{
   const live=button=>button.isConnected&&!button.closest("[hidden]")&&
     (!button.closest("dialog")||button.closest("dialog").open);
   function clearHold(){clearTimeout(hold?.timer);hold=null;}
+  // Following new output can scroll the reader under a stationary finger.
+  document.addEventListener("scroll",event=>{
+    if(hold&&event.target.contains(hold.target))clearHold();
+  },true);
   function bind(bubble,footer,readText,truncated){
     const more=button("","quiet messageMore",()=>menu());
     more.title="消息操作";more.setAttribute("aria-label",more.title);
@@ -41,7 +45,7 @@ const messageActions=(()=>{
       clearHold();
       if(event.pointerType==="mouse"||!event.isPrimary||interactive(event))return;
       const at=point(event);
-      hold={id:event.pointerId,type:event.pointerType,at,timer:setTimeout(()=>invoke(at),480)};
+      hold={id:event.pointerId,type:event.pointerType,target:event.target,at,timer:setTimeout(()=>invoke(at),480)};
     };
     // A WebView can emit a compatibility mouse move during a touch hold.
     const ownsHold=event=>hold&&event.pointerId===hold.id&&event.pointerType===hold.type;

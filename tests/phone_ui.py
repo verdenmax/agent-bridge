@@ -680,7 +680,13 @@ class Device:
         panel=page.locator("#choicePanel")
         await page.locator("#text").fill("另一条草稿")
         bubble=row.locator(".bubble")
-        await bubble.dispatch_event("pointerdown",dict(pointerType="touch",isPrimary=True,pointerId=1,clientX=180,clientY=300))
+        touch=dict(pointerType="touch",isPrimary=True,pointerId=1,clientX=180,clientY=300)
+        # Following a streamed reply can scroll without moving the finger.
+        await bubble.dispatch_event("pointerdown",touch)
+        await page.locator("#scroll").dispatch_event("scroll")
+        await page.wait_for_timeout(550)
+        await expect(panel).to_be_hidden()
+        await bubble.dispatch_event("pointerdown",touch)
         # A compatibility mouse event may reuse the touch ID in a WebView.
         await bubble.dispatch_event("pointermove",dict(pointerType="mouse",isPrimary=True,pointerId=1,clientX=10,clientY=50))
         await expect(panel.locator(".actionRow")).to_have_text(["复制","选择文本","朗读","分享"])
