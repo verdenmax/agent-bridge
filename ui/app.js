@@ -339,6 +339,9 @@ function modal(title,...children) {
 function sessionModal(title,...children){
   modal(title,...children);dialogSession=version;
 }
+function sessionEditor(allowed,...args){
+  editorModal(allowed,...args);dialogSession=version;
+}
 function composerModal(...args){
   sessionModal(...args);draftDialog=true;
 }
@@ -353,6 +356,15 @@ function dismiss(){
     dialogSession=null;
     $("dialogBody").replaceChildren();
   }
+}
+// A preview may cover a tool sheet inside a child reader. Unwind the stack
+// without selecting the same task again and rebuilding its answer fields.
+function revealConversation(){
+  pickers.close();
+  if($("fileViewer").open)messageFiles.close();
+  if($("modal").open)dismiss();
+  if($("agentDialog").open)closeChild();
+  if($("agents").open)closeAgents();
 }
 $("fileClose").onclick=messageFiles.close;
 $("fileParent").onclick=messageFiles.back;
@@ -1318,9 +1330,12 @@ async function refresh(){
       const row=list.find(r=>r.session===noticeSession&&r.pending_count);
       noticeSession=null;
       if(row){
-        if($("modal").open)dismiss();
-        // Reopening the current task would discard in-progress answers.
-        if(row.session!==current?.session){select(row);return;}
+        if(row.session===current?.session)revealConversation();
+        else if(hasAnswerDraft())flash("当前回答尚未提交，可从任务菜单查看其他待办。");
+        else{
+          if($("modal").open)dismiss();
+          select(row);return;
+        }
       }
     }
     const key=today+json(list);
@@ -2042,6 +2057,15 @@ async function leaveForPairing(error){
   if(seq===pairGeneration)pairingControls(false);
 }
 let noticeSession,noticeIntent;
+// Both live requests and deferred questions can hold unsent answers. An
+// untouched array has a hidden value of "[]", so check the visible choices.
+function hasAnswerDraft(){
+  // An unrelated send temporarily disables the editable follow-up too.
+  const sending=busy.has(current?.session)&&!attempts.get(current.session)?.followup;
+  const fields=$("shell").querySelectorAll('.answerField textarea,.answerField .choice[aria-pressed="true"]');
+  return [...fields].some(field=>(field.value||field.matches(".choice"))&&
+    (!field.disabled||sending&&activeReply?.contains(field)));
+}
 function cancelNotice(){
   noticeIntent=null;noticeSession=null;
 }
@@ -3359,12 +3383,12 @@ function commandMenu(chosen,arg="",draft=""){
       body.push(el("p","上次操作可能已执行。请先查询状态，避免重复执行。","problem"),report);
       showReceipt(report,prior,resolved);
     }
-    sessionModal(name,...body,...(chosen==="rename"?[input,confirm]:[guardRepeat(confirm)]));
     if(chosen==="rename"){
+      sessionEditor(scope=>scope.write,name,...body,input,confirm);
       input.oninput=()=>{$("dialogError").textContent=titleError(input.value.trim());};
       input.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing)confirm.click();};
       input.focus();input.select();
-    }
+    }else sessionModal(name,...body,guardRepeat(confirm));
     return;
   }
   const status=[names[row.engine],connectionSource(row.state==="history"?connected(row)||row:row),has("receiving")?"正在接收审批 · 由发起端管理":"",sessionSettings().modelText||"模型未确认",sessionSettings().reviewText,sessionSettings().permission,snapshot?.stop_reason].filter(Boolean);

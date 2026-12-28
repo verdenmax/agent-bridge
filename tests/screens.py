@@ -296,12 +296,18 @@ async def check_composer(page):
            box.querySelector("textarea")?.value!=="Second")throw Error("direct steer or draft isolation");
         box.querySelector(".deferReply").click();
         const card=$("messages").querySelector(".replyCard"),field=card.querySelector("textarea");
-        if(!box.hidden||field.value!=="Second")throw Error("lost deferred answer");
+        if(!box.hidden||field.value!=="Second"||!hasAnswerDraft())throw Error("lost deferred answer");
         current.state="idle";current.actions=["send"];snapshot.active_turn=null;controls();
         const code="    return answer\\n";
         field.value=code;field.dispatchEvent(new Event("input"));
+        busy.add(current.session);
+        try{
+          attempts.set(current.session,{op:"send"});controls();
+          if(!field.disabled||!hasAnswerDraft())throw Error("unrelated send hid a pending answer");
+        }finally{busy.delete(current.session);controls();}
         response={state:"unknown"};card.querySelector(".primary").click();await Promise.resolve();
         draw(snapshot);controls();card.querySelector(".primary").click();
+        if(hasAnswerDraft())throw Error("a locked answer blocked notification navigation");
         if(calls.length!==2||calls[1].op!=="send"||calls[1].text!=="「Choose」"+code||
            calls[1].turn||calls[1].attachments||selected[0]!==file||$("text").value!=="original")
           throw Error("unknown was retried or draft modified");
@@ -2509,6 +2515,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # A notification requires a fresh list, even on the selected task.
         # Keep its pending form in place when an earlier list finishes late.
         await app.evaluate('window.noticeCard=$("decisions").querySelector(".primary")')
+        await app.locator("#commands").click()
+        await expect(app.locator("#choicePanel")).to_be_visible()
         delay_inbox=True
         earlier=asyncio.create_task(app.evaluate("refresh()"))
         try:
@@ -2520,6 +2528,27 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             delay_inbox=False
             release_inbox.set()
             await earlier
+        await expect(app.locator("#choicePanel")).to_be_hidden()
+        # A confirmed notification uncovers this same task, including a nested
+        # preview. A stale notification cannot close it or discard a local edit.
+        async def notify_task(session):
+            store["inbox"]=session
+            await app.evaluate("window.bridgeNotice()")
+            await app.wait_for_function("()=>!refreshing&&!noticeSession",timeout=6000)
+        await app.locator("#taskFolder").click()
+        await app.locator('.fileEntry[title="plan.md"]').click()
+        await expect(viewer).to_be_visible()
+        await notify_task("expired")
+        await expect(viewer).to_be_visible()
+        await notify_task(key)
+        await expect(app.locator("dialog[open]")).to_have_count(0)
+        await app.locator("#messages .messageMore").first.click()
+        await app.locator("#choicePanel").get_by_text("选择文本",exact=True).click()
+        editor=app.locator(".messageEdit")
+        await editor.fill("副本仍在编辑")
+        await notify_task(key)
+        await expect(editor).to_have_value("副本仍在编辑")
+        await app.locator("#close").click()
         assert await app.evaluate('window.noticeCard===$("decisions").querySelector(".primary")')
         # Newer input and navigation both win over a delayed notification.
         for open_editor in (False,True):
