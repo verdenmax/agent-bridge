@@ -1260,9 +1260,14 @@ async function refresh(verifyGrant=false){
   try{
     const list=await rpc("list");
     if(stale())return;
-    if(mobile&&(verifyGrant||needsScope(list))){
-      await readScope();
+    if(mobile&&(verifyGrant||computers.sealed()||needsScope(list))){
+      // A drawer may still be waiting on an older grant. Verify independently
+      // before restoring saved receipts, including on hosts without revisions.
+      const revision=list[0]?.grant_revision;
+      if(computers.sealed()||revision&&revision!==catalog?.grant_revision)await queryScope();
+      else await readScope();
       if(stale())return;
+      if(revision&&catalog?.grant_revision&&revision!==catalog.grant_revision)throw Error("STALE_GRANT");
     }
     if(mobile&&catalog?.decide===false)for(const row of list)delete row.pending_count;
     if(mobile)computers.verified(list);
