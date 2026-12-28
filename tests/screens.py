@@ -210,6 +210,20 @@ async def check_composer(page):
         $("text").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",repeat:true}));
         if(calls.length!==4||calls[3].text!=="revised"||$("text").value!=="revised")
           throw Error("repeated or lost rejected message");
+        // Compare only the host's display projection. Keep indentation, the
+        // original request and an older, visually identical turn distinct.
+        const raw="  A\\fB\\t\\n",old={role:"user",position:1,text:"  AB\\t\\n"};
+        snapshot.events=[old];write(raw);response={state:"submitted"};
+        await submit("steer");
+        syncOutgoing([old,{...old,position:2,text:"AB"},{...old,position:3,role:"assistant"}]);
+        if(calls[4].text!==raw||$("outgoing").hidden)throw Error("misidentified earlier message");
+        syncOutgoing([old,{...old,position:4}]);
+        if(!$("outgoing").hidden)throw Error("duplicate cleaned message");
+        const blank={text:" \\n",files:1,caption:"[1 个附件]  \\n"};
+        const empty={role:"user",text:""};
+        if(echoKeys([empty,{...empty,attachments:[{},{}]}],blank).length||
+           echoKeys([{...empty,attachments:[{}]}],blank).length!==1)
+          throw Error("whitespace-only attachment echo");
         calls.length=0;
         const event={kind:"text",role:"assistant",text:"Choose",followup:{id:"test-live",questions:[
           {question:"Choose",options:[{label:"First"},{label:"Second"},{label:"Third"}]}]}};
@@ -314,6 +328,46 @@ async def check_composer(page):
            $("text").value!=="original")throw Error("lost rejected answer after reopening");
         draw({events:[{kind:"text",role:"assistant",text:"Choose - First - Second"}]});
         if($("messages").querySelector(".replyCard")||!box.hidden)throw Error("forged controls");
+        // Keep the same selection, scroll and keyboard target as output grows,
+        // both in the transcript and in a request that references the tool.
+        for(const approval of [false,true]){
+          const tool={kind:"tool",id:"edit",position:4,turn:"t",status:"running",name:"fileChange",
+            record:true,output:"line\\n".repeat(120)};
+          const pending=approval?[{kind:"approval",title:"Edit",item:tool.id,request:"edit-request"}]:[];
+          const update=event=>{snapshot={events:[event],pending,active_turn:"t"};draw(snapshot);};
+          update(tool);
+          const source=(approval?box:$("messages")).querySelector(mobile?".activity":".record");
+          if(mobile){source.focus();source.click();}else source.open=true;
+          const view=mobile?$("dialogBody"):source,output=view.querySelector("pre");
+          const action=view.querySelector(mobile?".copyPart":".toolRecord");
+          action.focus({preventScroll:true});
+          const scroller=mobile?view:output;
+          scroller.scrollTop=200;
+          const sel=getSelection();
+          sel.setBaseAndExtent(output.firstChild,50,output.firstChild,54);
+          const next={...tool,output:tool.output+"latest"};
+          update(next);
+          if(sel.toString()!=="line"||document.activeElement!==action||scroller.scrollTop!==200)
+            throw Error("tool update interrupted reading");
+          sel.removeAllRanges();
+          if(mobile){
+            const original=copyText;
+            let copied;
+            try{copyText=async text=>{copied=text;};await action.onclick();}
+            finally{copyText=original;}
+            if(copied!==next.output)throw Error("copied old tool output");
+          }
+          const record=view.querySelector(".toolRecord");
+          record.focus({preventScroll:true});
+          update({...next,status:"done",pageEnd:52});
+          if(document.activeElement!==record)throw Error("lost tool record focus");
+          response={text:"details"};record.click();
+          const call=calls.at(-1);
+          if(call.op!=="tool_detail"||call.before!==52||call.call!==tool.id||call.session!==current.session)
+            throw Error("stale tool cursor");
+          dismiss();
+          if(mobile&&document.activeElement!==source)throw Error("lost tool row on return");
+        }
       }finally{
         unconfirmed.delete(attempts.get("card"));attempts.delete("card");
         [current,snapshot,$("text").value,catalog,rpc,refresh,selected,online]=saved;
@@ -481,11 +535,22 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             {"type":"response_item","payload":{"type":"function_call_output","call_id":"two","output":"child second"}},
             {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"text":"Verified by worker [结果](worker.md#L1)"}]}}
         ]))+"\n")
-        (folder/"reporter.jsonl").write_text("\n".join(map(json.dumps,[
-            {"type":"session_meta","payload":{"id":"00000000-0000-4000-8000-000000000003","cwd":str(b.project),
-              "thread_source":"subagent","agent_path":"/root/test_runner/reporter","parent_thread_id":worker_id}},
-            {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"text":"Nested result"}]}}
-        ]))+"\n")
+        for i in range(24):
+            (folder/f"reporter-{i}.jsonl").write_text("\n".join(map(json.dumps,[
+                {"type":"session_meta","payload":{"id":f"31000000-0000-4000-8000-{i:012d}","cwd":str(b.project),
+                  "thread_source":"subagent","agent_path":f"/root/test_runner/reporter_{i}","parent_thread_id":worker_id}},
+                {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"text":"Nested result"}]}}
+            ]))+"\n")
+        async def nested_row(page):
+            await page.locator("#agentBranch").click()
+            row=page.locator("#dialogBody .agentRow").nth(12)
+            await expect(row).to_contain_text("reporter")
+            top=await row.evaluate("""n=>{
+              n.scrollIntoView({block:"center"});
+              return $("dialogBody").scrollTop;
+            }""")
+            assert top>0
+            return row,top
         # Desktop stays light even if the OS requests dark surfaces.
         await pc.emulate_media(color_scheme="dark")
         # Pasting the complete link in the same tab is a fragment change.
@@ -674,14 +739,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.keyboard.press("Escape")
         await expect(reader).to_be_visible()
         await capture(pc,"child-agent")
-        await reader.locator("#agentBranch").click()
-        nested=pc.locator("#dialogBody .agentRow")
-        await expect(nested).to_contain_text("reporter")
+        nested,top=await nested_row(pc)
         await nested.press("Enter")
         await expect(reader.get_by_text("Nested result",exact=True)).to_be_visible()
         await expect(reader.locator(".fileLink")).to_be_hidden()
         await pc.keyboard.press("Escape")
         await expect(nested).to_be_focused()
+        assert await pc.evaluate("$('dialogBody').scrollTop")==top
         await pc.keyboard.press("Escape")
         await expect(reader.locator(".steps[open] .record[open]")).to_be_visible()
         await reader.locator(".fileLink").click()
@@ -1323,8 +1387,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#send")).to_be_enabled()
         # A repeat must survive stale redraws. A later edit must survive rejection.
         release=asyncio.Event()
+        reject_op="send"
         async def reject(route):
-            if route.request.post_data_json["op"]!="send": return await route.continue_()
+            op=route.request.post_data_json["op"]
+            if op=="send" and reject_op=="status":return await route.abort()
+            if op!=reject_op:return await route.continue_()
             await release.wait()
             await route.fulfill(json={"ok":True,"data":{"state":"rejected","detail":"BUSY"}})
         await pc.route("**/rpc",reject)
@@ -1352,6 +1419,30 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#send").click()
         await expect(pc.locator("#text")).to_have_value(draft)
         await expect(recover).to_have_count(0)
+        # The next draft starts in the task folder, before a file is chosen.
+        # A direct rejection and a late status must both keep the old text apart.
+        worker=pc.locator('.fileEntry[title="worker.md"]')
+        for reject_op,previous in (("send","原来的指令"),("status","待核对的指令")):
+            release.clear()
+            try:
+                await pc.locator("#text").fill(previous)
+                await pc.locator("#send").click()
+                if reject_op=="status":
+                    await pc.locator("#receipt").get_by_text("查询状态").click()
+                    await pc.locator("#attach").click()
+                    await pc.get_by_text("浏览项目文件",exact=True).click()
+                else:
+                    await pc.locator("#taskFolder").click()
+                await expect(worker).to_be_visible()
+            finally:
+                release.set()
+            await expect(recover).to_have_count(1)
+            await worker.click()
+            await pc.locator("#fileViewer").get_by_text("引用路径",exact=True).click()
+            await expect(pc.locator("#text")).to_have_value("@worker.md ")
+            await recover.click()
+            await expect(pc.locator("#modal .bubble")).to_have_text(previous)
+            await pc.locator("#close").click()
         await pc.unroute("**/rpc",reject)
         command="/new 写给新任务的内容"
         await pc.locator("#text").fill(command)
@@ -2657,6 +2748,19 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await capture(app,"phone-pinned")
         await app.locator(".liveTasks .entry").first.click()
         await expect(app.locator("#text")).to_be_enabled()
+        # An open history reader has no drawer. It must still pick up a pin
+        # changed on the computer, and dismiss a menu offering the old action.
+        phone_log=await app.evaluate("current.session")
+        await app.locator("#commands").click()
+        await expect(app.locator("#choicePanel .actionRow").first).to_contain_text("取消置顶")
+        await b.call("pin",phone_log,"--pinned","false")
+        await app.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+        await expect(app.locator("#choicePanel")).to_be_hidden()
+        await app.locator("#commands").click()
+        await expect(app.locator("#choicePanel .actionRow").first).to_have_text("置顶")
+        await app.keyboard.press("Escape")
+        await b.call("pin",phone_log,"--pinned","true")
+        await app.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
         await app.locator("#commands").click()
         await app.locator("#choicePanel").get_by_text("取消置顶",exact=True).click()
         await expect(app.locator(".toast").last).to_have_text("已取消置顶")
@@ -2693,11 +2797,14 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await device_ui.check_sheet("#agentDialog")
         await expect(reader.locator("#agentBranch")).to_be_visible()
         await touch_targets(app,"#agentBranch")
-        await reader.locator("#agentBranch").click()
-        await app.locator("#dialogBody .agentRow").click()
+        nested,top=await nested_row(app)
+        await nested.click()
         await expect(reader.get_by_text("Nested result",exact=True)).to_be_visible()
         await touch_targets(app,"#agentBack,#agentClose")
-        assert await app.evaluate("bridgeBack() && bridgeBack()")
+        assert await app.evaluate("bridgeBack()")
+        await expect(nested).to_be_focused()
+        assert await app.evaluate("$('dialogBody').scrollTop")==top
+        assert await app.evaluate("bridgeBack()")
         await expect(reader.locator(".fileOpen").first).to_be_visible()
         await change_scope(True,files=False)
         await app.evaluate("queryScope()")
@@ -2950,6 +3057,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#messages")).to_contain_text(history_line(0))
         assert await pc.evaluate("current.session")==origin["session"]
         await expect(idle_dot).to_have_count(0)
+        # Reading clears the dot. Reselecting the highlighted idle binding
+        # while editing must not load an older timeline or discard the draft.
+        await pc.locator("#text").fill("先核对新回复")
+        await idle_row.click()
+        await expect(pc.locator("#text")).to_have_value("先核对新回复")
+        await expect(pc.locator("#messages")).to_contain_text(history_line(0))
+        await pc.locator("#text").fill("")
         await expect(pc.locator("#filter")).to_have_value("分析输入记录")
         await pc.locator("#filter").fill("")
         await idle_row.click()
@@ -3129,7 +3243,17 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(more).to_be_hidden()
         await expect(links).to_have_count(1)
         await expect(links).to_contain_text("分页任务 62")
+        last_log=await links.get_attribute("data-session")
         await search.fill("分页任务")
+        await expect(links).to_have_count(60)
+        # The other device can pin an older match not yet in this page.
+        await b.call("pin",last_log,"--pinned","true")
+        await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+        await expect(pc.locator("#roster .entry:has(.pinMark)")).to_contain_text("分页任务 62")
+        await expect(links).to_have_count(59)
+        await b.call("pin",last_log,"--pinned","false")
+        await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+        await expect(pc.locator("#roster .pinMark")).to_have_count(0)
         await expect(links).to_have_count(60)
         # Previously visible rows move in both directions across the boundary.
         task(60,"分页任务 00a")
@@ -3152,6 +3276,24 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(next_row).to_be_in_viewport()
         await links.last.click()
         await expect(pc.locator("#sessionTitle")).to_have_text("分页任务 62")
+        # A second client pins a row while this filtered, two-page result is
+        # scrolled to the bottom. The activity read must keep both pages.
+        await pc.locator("#text").focus()
+        top=await pane.evaluate("p=>p.scrollTop")
+        assert top>0
+        await b.call("pin",last_log,"--pinned","true")
+        await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+        await expect(pc.locator("#roster .selected .pinMark")).to_have_count(1)
+        await expect(links).to_have_count(62)
+        await expect(search).to_have_value("分页任务")
+        assert await pane.evaluate("p=>p.scrollTop")==top
+        await pc.locator("#commands").click()
+        await expect(pc.locator("#choicePanel .actionRow").first).to_contain_text("取消置顶")
+        await pc.keyboard.press("Escape")
+        await b.call("pin",last_log,"--pinned","false")
+        await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+        await expect(links).to_have_count(63)
+        await expect(links.last).to_have_class(re.compile("selected"))
         # The write reaches the host. Only the acknowledgement is lost.
         async def lose_pin(route):
             if route.request.post_data_json["op"]!="pin":return await route.continue_()

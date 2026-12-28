@@ -293,19 +293,28 @@ const phone=(()=>{
     }
     return {title:name,icon:"tool",label:status+"调用 "+name};
   }
-  function block(value,label,syntax=false){
-    const row=el("div",null,"part"),code=el("pre");
+  function block(box,key,value,label,syntax=false){
+    const prior=box.querySelector('[data-part="'+key+'"]');
+    const row=prior||el("div",null,"part"),code=row.firstElementChild||el("pre");
     const text=typeof value==="string"?value:JSON.stringify(value,null,2);
+    if(prior&&code.textContent===text)return prior;
     if(syntax){
       const tokens=text.match(/^(\s*\S+)(\s+-\S+)?([\s\S]*)$/);
-      if(tokens)code.append(el("em",tokens[1]),el("strong",tokens[2]||""),tokens[3]);
+      if(tokens)code.replaceChildren(el("em",tokens[1]),el("strong",tokens[2]||""),tokens[3]);
       else code.textContent=text;
-    }else code.textContent=text;
+    }else syncPlainText(code,text);
+    if(prior){
+      prior.lastElementChild.replaceChildren(icon("copy"));
+      return prior;
+    }
+    row.dataset.part=key;
     row.append(code);
     const copy=button("","quiet copyPart",async()=>{
-      await copyText(text,row);
+      const source=code.textContent;
+      await copyText(source,row);
+      if(source!==code.textContent)return flash("已复制点击时的内容");
       copy.replaceChildren(icon("check"));setTimeout(()=>copy.replaceChildren(icon("copy")),1200);
-    });
+    },{keepFocus:true});
     copy.setAttribute("aria-label","复制"+label);copy.append(icon("copy"));row.append(copy);return row;
   }
   const sheets=new WeakMap();
@@ -321,10 +330,10 @@ const phone=(()=>{
   }
   function details(e,session,thread,approval,source,body){
     const view=describe(e);
-    const parts=[],box=el("div",null,"callBox");
+    const parts=[],blocks=[],box=body?.querySelector(".callBox")||el("div",null,"callBox");
     const files=messageFiles.tool(e,thread);
     if(files)parts.push(files);
-    const child=childLink(e,thread);
+    const child=childLink(e,thread,body);
     if(child)parts.push(child);
     if(view.queries?.length){
       for(const q of view.queries){
@@ -334,26 +343,28 @@ const phone=(()=>{
         if(url&&["https:","http:"].includes(url.protocol)&&!url.username&&!url.password){
           const link=button(q,"queryLink",()=>native({action:"openLink",url:url.href}));label.append(link);
         }else label.append(el("span",q));
-        parts.push(label);box.append(block(q,"查询"));
+        parts.push(label);blocks.push(block(box,"query"+blocks.length,q,"查询"));
       }
-    }else if(view.command)box.append(block(view.command,"命令",true));
-    else if(e.input)box.append(block(e.input,"输入"));
-    if(e.output)box.append(block(e.output,"输出"));
-    if(box.childElementCount)parts.push(box);
+    }else if(view.command)blocks.push(block(box,"command",view.command,"命令",true));
+    else if(e.input)blocks.push(block(box,"input",e.input,"输入"));
+    if(e.output)blocks.push(block(box,"output",e.output,"输出"));
+    updateRows(box,blocks);
+    if(blocks.length)parts.push(box);
     const extraInput=!!(view.command||view.queries?.length)&&e.input;
     if(e.meta||extraInput){
       const meta=body?.querySelector(".callMeta")||el("details",null,"callMeta");
       const lines=[meta.firstElementChild||el("summary","执行信息")];
-      if(e.meta)lines.push(el("pre",e.meta));
-      if(extraInput)lines.push(el("pre",extraInput));
+      for(const [key,text] of [["meta",e.meta],["input",extraInput]])if(text){
+        const line=meta.querySelector("pre."+key)||el("pre",null,key);
+        syncPlainText(line,text);
+        lines.push(line);
+      }
       updateRows(meta,lines);
       parts.push(meta);
     }
     if(e.truncated)parts.push(el("p","预览已截断。"));
-    if(e.record){
-      const before=e.pageEnd;
-      parts.push(button("查看工具记录","border wide",()=>toolRecord(session,before,e.id,false)));
-    }else if(!box.childElementCount)parts.push(el("p","没有可查看的详情。请检查电脑端工作区权限。"));
+    if(e.record)parts.push(recordButton(body,session,e));
+    else if(!blocks.length)parts.push(el("p","没有可查看的详情。请检查电脑端工作区权限。"));
     if(body){
       $("dialogTitle").textContent=view.title;
       updateRows(body,parts);
