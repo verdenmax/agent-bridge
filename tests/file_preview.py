@@ -104,6 +104,15 @@ async def preview_contract(pc,app,device,capture):
             await focused_row(16)
             await page.set_viewport_size(viewport)
         await popup.get_by_label("上一级目录").click()
+        await popup.get_by_text("清单",exact=True).click()
+        # Go up before the first asynchronous member read can complete.
+        await rows.nth(9).evaluate("""row=>{
+          row.click();
+          if(!row.hasAttribute("aria-busy"))throw Error("member read not started");
+          if(mobile)window.bridgeBack();
+          else row.closest(".archiveList").querySelector(".archiveBar button").click();
+        }""")
+        await expect(rows.filter(has_text="清单")).to_be_focused()
         await popup.get_by_text("说明.md",exact=True).click()
         await expect(popup.locator("article h1")).to_have_text("本地说明")
         await popup.get_by_label("返回压缩包").click()
