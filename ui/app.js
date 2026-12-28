@@ -2356,7 +2356,11 @@ function applyScope(data,full=false,request=++scopeRead){
   if(replaced||lostWrite||lostFiles||staleRoots||lostDecide||lostSandbox){
     // Navigation stays useful when a capability disappears. Its actions
     // follow the grant; an actual change of workspace still clears the view.
-    const navigation=mobile&&$("modal").matches("[open]:is(.navDrawer,.settingsPage)");
+    // A task directory is still readable after an unrelated grant change.
+    // Computer locations use revision-bound root IDs and must be reopened.
+    const taskFiles=dialogSession===version&&$("modal").matches("[open].fileBrowser")&&!lostFiles&&projectFiles();
+    if(taskFiles&&lostWrite)pickers.close();
+    const navigation=mobile&&(taskFiles||$("modal").matches("[open]:is(.navDrawer,.settingsPage)"));
     if(replaced||!navigation&&!editorAllowed?.(data)){
       dismiss();$("dialogBody").replaceChildren();
     }
