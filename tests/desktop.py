@@ -259,7 +259,15 @@ async def workspace(b,root,session,other,peer,remote):
     for role in ("review","compact","memory_consolidation"):
         (records/(role+".jsonl")).write_text(log("session_meta",id=parent,cwd=str(root),source={"subagent":role})+original)
     (records/"guardian.jsonl").write_text(log("session_meta",id="10000000-0000-4000-8000-000000000005",cwd=str(root),thread_source="guardian_review",source={"subagent":{"other":"guardian_review"}},parent_thread_id=parent))
-    (records/"agent.jsonl").write_text(header+original+log("response_item",type="message",role="assistant",content=[{"text":"Analysis finished"}]))
+    worker=root/".codex"/"sessions"/"agent.jsonl"
+    worker.parent.mkdir(exist_ok=True)
+    worker.write_text(header+log("session_meta",id=parent,cwd=str(root))+
+        log("event_msg",type="task_started",turn_id="inherited")+
+        log("response_item",type="message",role="assistant",content=[{"text":"Analysis finished"}]))
+    with (records/"parent.jsonl").open("a") as f:
+        for name in ("spawn_agent","other"):
+            f.write(log("response_item",type="function_call",name=name,call_id=name,arguments="{}"))
+            f.write(log("response_item",type="function_call_output",call_id=name,output=json.dumps({"agent_id":agent})))
     (records/"child.jsonl").write_text(log("session_meta",id=child,cwd=str(elsewhere),forked_from_id=parent)+original)
     # A resume attempt explicitly refreshes the index.
     await b.call("create","--resume","log-absent","--id","invalidate")
@@ -271,6 +279,15 @@ async def workspace(b,root,session,other,peer,remote):
     main=next(r for r in rows if r["project"]==str(root))
     child,=(await b.call("library","--parent",main["thread_ref"]))["items"]
     assert child["subagent"] and not child["can_resume"] and "audit" in child["title"]
+    assert child["agent_status"]=="unknown"
+    tools=[e for e in (await b.call("transcript",main["session"]))["events"] if e["kind"]=="tool"]
+    assert [(e["name"],e["agent_ref"]) for e in tools if "agent_ref" in e]==[("spawn_agent",child["thread_ref"])]
+    for event,state in (("task_started","running"),("task_complete","completed")):
+        with worker.open("a") as f:f.write(log("event_msg",type=event,turn_id="own"))
+        await b.call("create","--resume","log-absent","--id","refresh-"+state)
+        page=await b.call("library","--parent",main["thread_ref"])
+        assert page["agent_running"]==int(state=="running") and not page["desktop_active"]
+        assert page["items"][0]["agent_status"]==state
     assert "Analysis finished" in str(await b.call("transcript",child["session"]))
     assert (await b.call("create","--resume",child["session"],"--id","child-write"))["detail"]=="READ_ONLY"
     assert not (await remote("library","--parent",main["thread_ref"]))["items"]

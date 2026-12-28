@@ -87,6 +87,8 @@ create 先通过命令账本，再分配绑定。普通 Codex 与 Claude 任务�
 
 JSONL 的第一条 session_meta 定义此文件身份。后续可能重放祖先头，禁止覆盖 UUID 和工作目录。普通 fork 保留独立条目。有 thread_spawn 或 thread_source=subagent 标记时按父引用和项目归组，排除内部 guardian_review，缺失可见父项则仍可检索。library 的 parent 参数只接收不透明 thread_ref。子线程仅供查看，不能绕过主线程恢复或分支。子线程分页按 subagent_history_start_ordinal 减去外置 history_base 已覆盖的行数，确定本文件继承前缀的字节边界。向前翻页也不能越界。真正同引擎同 UUID 的多个来源仍返回 AMBIGUOUS_HISTORY。
 
+子 Agent 独立显示最近一轮的状态，不能推高主任务的运行数。和主任务共用完整事件检查，优先从子线程自己的记录边界开始。如果只有创建时间，排除早于创建的事件。缺少可靠边界、没有有效开始或结束事件、开始后长时间未更新时，只显示更新时间。已完成和已停止分别需要对应的结束证据。
+
 ## Codex 原生会话的活动线索
 
 按 [Codex 协议的来源与线程角色](https://github.com/openai/codex/blob/main/codex-rs/protocol/src/protocol.rs#L3346-L3446) 区分用户执行和内部工作。观察所有可见、未归档的根任务，包括命令行、编辑器、Exec、MCP、自定义或缺失客户端标识。排除子任务、审批、记忆整理、内部和后台子进程。分支只认可带时间戳且发生在本分支创建后的开始事件。创建记录的客户端不一定是当前执行者。活动日志用于观察，若同一线程有可控的运行实例，列表优先显示真实实例。只检查最近两分钟有写入的记录，从尾部以 4 MiB 为块最多读八块，在完整事件中逆向寻找 task_started 或 turn_started，遇 task_complete、turn_complete、turn_aborted、shutdown_complete 或 thread_rolled_back 即停止。开始事件须有合法的 turn_id，工具内容、更新时间本身和未写完的行都不能证明正在执行。没有新日志、超出窗口、系统时间异常或桌面进程异常退出时，标记可能缺失或短暂滞后。

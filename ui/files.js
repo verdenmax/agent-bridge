@@ -558,6 +558,7 @@ const messageFiles=(()=>{
         close();
         if($("modal").open)dismiss();
         if($("agentDialog").open)closeChild();
+        if($("agents").open)closeAgents();
         resize();$("text").focus();
       };
       if(f.path){

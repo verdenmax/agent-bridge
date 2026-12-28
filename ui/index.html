@@ -89,6 +89,9 @@
      <small id="sessionMeta"></small>
     </button>
     <span id="homeTitle">全部任务</span>
+    <button class="quiet" id="agentToggle" aria-haspopup="dialog" aria-controls="agents" aria-expanded="false" hidden>
+     <i data-icon="layers"></i><span>子 Agent</span><b></b>
+    </button>
    </div>
    <span id="live" class="status">同步中</span>
    <button class="border" id="pair" data-icon="scan" disabled>配对手机</button>
@@ -100,7 +103,6 @@
    <button id="showSessions" class="quiet" data-icon="menu" hidden>查看会话</button></div>
   <div id="scroll" hidden><button class="quiet earlier" id="earlier" hidden>加载更早的消息</button><article id="previous" hidden></article><article id="messages" role="log" aria-live="polite"></article><article id="outgoing" role="status" hidden></article><article id="flow" hidden></article></div>
   <div class="latestAnchor"><button id="latest" class="border" aria-label="回到最新" data-icon="down" hidden>回到最新</button></div>
-  <details id="agents" hidden><summary></summary><div></div></details>
   <div id="decisions" hidden></div>
   <div id="footer" hidden>
    <section id="writerNotice" aria-label="对话被占用" hidden>
@@ -150,6 +152,11 @@
 <dialog id="fileViewer" aria-labelledby="fileTitle">
  <div class="dialogTop"><h2 id="fileTitle"></h2><div id="previewTools"></div><button class="quiet" id="fileClose" data-icon="x" aria-label="关闭预览"></button></div>
  <div id="fileBody"></div>
+</dialog>
+<dialog id="agents" aria-labelledby="agentsTitle">
+ <div class="dialogTop"><h2 id="agentsTitle">子 Agent</h2><button class="quiet" id="agentsClose" data-icon="x" aria-label="关闭子 Agent 列表"></button></div>
+ <div id="agentRows"></div>
+ <div id="agentsError" class="problem" role="alert"></div>
 </dialog>
 <dialog id="agentDialog" aria-labelledby="agentTitle">
  <div class="dialogTop"><h2 id="agentTitle"></h2><button class="quiet" id="agentClose" data-icon="x" aria-label="关闭子 Agent"></button></div>

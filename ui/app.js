@@ -316,7 +316,14 @@ window.bridgeBack=()=>{
   if($("choicePanel").open){pickers.cancel();return true;}
   if($("modal").open){back();return true;}
   if($("agentDialog").open){closeChild();return true;}
+  if($("agents").open){closeAgents();return true;}
   return false;
+};
+$("agentToggle").onclick=()=>openAgents();
+$("agentsClose").onclick=closeAgents;
+$("agents").oncancel=e=>{e.preventDefault();closeAgents();};
+$("agents").onclick=e=>{
+  if(!mobile&&e.target===$("agents")&&e.clientX<e.target.getBoundingClientRect().left)closeAgents();
 };
 $("agentClose").onclick=closeChild;
 $("agentDialog").oncancel=e=>{e.preventDefault();closeChild();};
@@ -1079,7 +1086,7 @@ $("text").onkeydown=e=>{
 };
 document.onkeydown=e=>{
   if(e.key!=="/"||e.ctrlKey||e.metaKey||e.altKey||e.isComposing||$("shell").hidden||
-     $("choicePanel").open||$("agentDialog").open||$("fileViewer").open||/TEXTAREA|INPUT|SELECT/.test(e.target.tagName))return;
+     $("choicePanel").open||$("agents").open||$("agentDialog").open||$("fileViewer").open||/TEXTAREA|INPUT|SELECT/.test(e.target.tagName))return;
   if($("modal").open&&!drawer?.panel)return;
   e.preventDefault();
   if(drawer?.panel)drawer.panel.search.focus();
@@ -1690,7 +1697,7 @@ function landing(error=""){
   messageFiles.reset();++version;++cycle;++pairGeneration;busy.clear();quota.reset();
   refreshing=false;liveSettings=null;catalogModel="";modelOptions=[];catalogAt=0;
   $("switcher").classList.remove("waiting");
-  $("footer").hidden=$("scroll").hidden=$("empty").hidden=$("agents").hidden=true;
+  $("footer").hidden=$("scroll").hidden=$("empty").hidden=true;
   $("reviewer").value="";$("receipt").replaceChildren();
   banner("");status("");
   if($("modal").open)dismiss();

@@ -221,6 +221,14 @@ async def check_composer(page):
         draw(snapshot);
         if(!box.hidden||!$("messages").querySelector(".questionRecord")||$("text").value!=="original")
           throw Error("confirmed reply reopened");
+        const next={...event,followup:{id:"another",questions:[{question:"Next"},{question:"Notes"}]}};
+        snapshot.events=[event,{role:"user",text:"Second"},next];draw(snapshot);controls();
+        const note=box.querySelectorAll("textarea")[1];
+        note.value="keep";note.dispatchEvent(new Event("input"));
+        if(!box.textContent.includes("1/2"))throw Error("missing progress");
+        box.querySelector(".primary").click();await Promise.resolve();
+        if(calls.length!==4||calls[3].text!=="「Notes」keep"||!box.hidden||
+           $("text").value!=="original"||selected[0]!==file)throw Error("answer did not submit directly");
         draw({events:[{kind:"text",role:"assistant",text:"Choose - First - Second"}]});
         if($("messages").querySelector(".replyCard")||!box.hidden)throw Error("forged controls");
       }finally{
@@ -356,8 +364,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             Image.new("RGB",(side,side),(color*40,110,180)).save(data,"PNG",compress_level=0)
             photos.append({"type":"input_image","image_url":"data:image/png;base64,"+base64.b64encode(data.getvalue()).decode()})
         (folder/"worker.jsonl").write_text("\n".join(map(json.dumps,[
-            {"type":"session_meta","payload":{"id":"00000000-0000-4000-8000-000000000002","cwd":str(b.project),"thread_source":"subagent","agent_path":"/root/test_runner","parent_thread_id":parent,"forked_from_id":parent}},
+            {"type":"session_meta","payload":{"id":"00000000-0000-4000-8000-000000000002","cwd":str(b.project),"thread_source":"subagent","agent_path":"/root/test_runner","parent_thread_id":parent,"forked_from_id":parent,"subagent_history_start_ordinal":2}},
             {"type":"session_meta","payload":{"id":parent,"cwd":str(b.project)}},
+            {"type":"event_msg","payload":{"type":"task_started","turn_id":"running-child"}},
             {"type":"response_item","payload":{"type":"message","role":"user","content":photos}},
             {"type":"response_item","payload":{"type":"function_call","call_id":"one","name":"read","arguments":"child-only"}},
             {"type":"response_item","payload":{"type":"function_call_output","call_id":"one","output":"child first"}},
@@ -514,7 +523,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#sessionMeta")).to_contain_text(str(b.project))
         await expect(pc.locator("#live")).to_be_hidden()
         await expect(pc.locator("#messages time")).to_have_count(1)
-        await pc.locator("#agents summary").click()
+        await expect(pc.locator("header #agentToggle .taskSpinner")).to_be_visible()
+        await pc.locator("#agentToggle").click()
+        await expect(pc.locator("#agents")).to_contain_text("运行中")
+        await pc.wait_for_function("()=>$('agents').getBoundingClientRect().right===innerWidth && $('agents').clientHeight===innerHeight")
+        await capture(pc,"child-sidebar")
         await pc.get_by_text("test_runner",exact=True).click()
         await expect(pc.locator(".agentWork")).to_contain_text("Verified by worker")
         reader=pc.locator("#agentDialog")
@@ -536,8 +549,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.unroute("**/rpc",lose_first_read)
         await pc.locator("#fileViewer").get_by_text("引用路径",exact=True).click()
         await expect(reader).to_be_hidden()
+        await expect(pc.locator("#agents")).to_be_hidden()
         await expect(pc.locator("#text")).to_have_value("继续原会话 @worker.md ")
         await pc.locator("#text").fill("继续原会话")
+        await pc.locator("#agentToggle").click()
         await pc.get_by_text("test_runner",exact=True).click()
         # A menu item is detached before copying. Its failure belongs to the
         # originating child, even when another reader has since opened.
@@ -569,6 +584,21 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(reader).to_be_hidden()
         await expect(pc.locator("#agents .agentRow")).to_be_focused()
         await expect(pc.locator("#agents .agentRow")).to_be_in_viewport(ratio=1)
+        await pc.keyboard.press("Escape")
+        await expect(pc.locator("#agentToggle")).to_be_focused()
+        # A spawn tool must use a visible child of this parent, not the first matching title.
+        await pc.evaluate("""()=>{
+          const sample={kind:"tool",name:"spawn_agent",status:"done",id:"spawn",agent_ref:"unknown"};
+          const row=toolCard(sample,true);
+          if(!row.querySelector("[data-agent-ref]").hidden)throw Error("unrelated child linked");
+          sample.agent_ref=childPage.items[0].thread_ref;
+          const linked=toolCard(sample,true);
+          linked.id="sampleSpawn";$("messages").append(linked);
+        }""")
+        await pc.locator("#sampleSpawn").get_by_text("查看子 Agent").click()
+        await expect(reader).to_contain_text("Verified by worker")
+        await pc.locator("#agentClose").click()
+        await pc.evaluate("$('sampleSpawn')?.remove()")
         await pc.set_viewport_size({"width":1250,"height":820})
         await expect(pc.locator("#text")).to_have_value("继续原会话")
         await pc.locator("#commands").click()
@@ -2054,7 +2084,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.keyboard.press("Escape")
         await app.emulate_media(color_scheme="light")
         # The child transcript remains readable after losing project file access.
-        await app.locator("#agents summary").click()
+        await app.locator("header #agentToggle").click()
+        await expect(app.locator("#agents")).to_be_visible()
+        await touch_targets(app,"#agentToggle,#agentsClose,#agents .agentRow")
+        await device_ui.check_sheet("#agents")
+        await capture(app,"phone-children")
         await app.get_by_text("test_runner",exact=True).click()
         reader=app.locator("#agentDialog")
         await expect(reader.locator(".fileCard img")).to_have_count(len(photos))
@@ -2073,6 +2107,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator("#fileViewer .fileCanvas img")).to_be_visible()
         await app.locator("#fileClose").click()
         await app.locator("#agentClose").click()
+        assert await app.evaluate("bridgeBack()")
+        await expect(app.locator("#agents")).to_be_hidden()
         # The history view has no live capabilities of its own. Reconcile
         # independent file and approval revocation while the preview is open.
         await app.locator("#attach").click()

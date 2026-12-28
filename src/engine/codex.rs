@@ -461,6 +461,13 @@ fn user_thread(t: &Value) -> bool {
         )
         && (t["source"] == "cli" || (t["source"] == "vscode" && t["originator"] == "codex-tui"))
 }
+// A spawn result is only a hint. The reader still needs an authorized, unique
+// direct child from library(parent). Never infer identity from an agent name.
+fn child_reference(event: &mut Value, id: &Value) {
+    if let Some(id) = id.as_str().filter(|s| uuid::Uuid::parse_str(s).is_ok()) {
+        event["_agent_ref"] = json!(binding("ref", "codex", id));
+    }
+}
 fn native_tool(i: &Value, id: &Value, label: &Value, status: &str) -> Value {
     let mut fields = json!({});
     for k in [
@@ -597,6 +604,11 @@ pub(super) fn item(rows: &mut Vec<Value>, i: &Value) {
                 json!(name)
             };
             let mut event = native_tool(i, &i["id"], &label, status);
+            if name == "collabAgentToolCall"
+                && let Some([receiver]) = i["receiverThreadIds"].as_array().map(Vec::as_slice)
+            {
+                child_reference(&mut event, receiver);
+            }
             if name == "imageGeneration"
                 && let Some(file) = i["result"].as_str().and_then(files::photo)
             {
@@ -1269,21 +1281,23 @@ fn decode_record(v: &Value, rows: &mut Vec<Value>) {
             let output = &p["output"];
             let failed =
                 output["exit_code"].as_i64().is_some_and(|v| v != 0) || output["is_error"] == true;
-            push(
-                rows,
-                native(
-                    detail(
-                        tool(
-                            &p["call_id"],
-                            &Value::Null,
-                            if failed { "failed" } else { "done" },
-                        ),
-                        "output",
-                        output,
-                    ),
-                    p,
-                ),
-            )
+            let result = tool(
+                &p["call_id"],
+                &Value::Null,
+                if failed { "failed" } else { "done" },
+            );
+            let mut event = detail(result, "output", output);
+            // Archives pair the call and result later, in either order.
+            if let Some(s) = output
+                .as_str()
+                .filter(|s| s.len() <= 8192 && s.contains("\"agent_id\""))
+                && let Ok(value) = serde_json::from_str::<Value>(s)
+            {
+                child_reference(&mut event, &value["agent_id"]);
+            } else {
+                child_reference(&mut event, &output["agent_id"]);
+            }
+            push(rows, native(event, p))
         }
         "web_search_call" => push(
             rows,

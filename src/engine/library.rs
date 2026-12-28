@@ -21,7 +21,7 @@ struct Entry {
     parent: Option<String>,
     inherited: Option<u64>,
     base: Option<(String, u64)>,
-    desktop_started: bool,
+    turn: ObservedTurn,
     path: PathBuf,
     project: String,
     engine: &'static str,
@@ -38,12 +38,19 @@ fn recent(stamp: u64) -> bool {
         .checked_sub(stamp)
         .is_some_and(|age| age < 120_000)
 }
+#[derive(Clone, Copy, PartialEq)]
+enum ObservedTurn {
+    Unknown,
+    Running,
+    Completed,
+    Stopped,
+}
 impl Entry {
     fn describe(&self, cfg: &Config, machine: bool, writable: bool, pinned: bool) -> Value {
         let local = Path::new(&self.project) == cfg.project;
         let valid = !self.subagent && uuid::Uuid::parse_str(&self.native).is_ok();
         let can_resume = valid && Path::new(&self.project).is_absolute();
-        json!({
+        let mut row = json!({
             "engine": self.engine, "project": self.project, "session": self.key,
             "thread_ref": binding("ref", self.engine, &self.native), "title": self.title,
             "desktop_running": self.desktop_running(), "subagent": self.subagent,
@@ -51,14 +58,26 @@ impl Entry {
             "can_fork": writable && (self.engine == "codex" || !self.desktop_running()) && (machine || local) && can_resume,
             "can_resume": can_resume, "same_project": local, "pinned": pinned,
             "can_pin": writable && !self.subagent && (machine || local)
-        })
+        });
+        if self.subagent {
+            row["agent_status"] = json!(self.agent_status());
+        }
+        row
+    }
+    fn agent_status(&self) -> &'static str {
+        match self.turn {
+            ObservedTurn::Running if recent(self.stamp) => "running",
+            ObservedTurn::Completed => "completed",
+            ObservedTurn::Stopped => "stopped",
+            _ => "unknown",
+        }
     }
 
     fn pin(&self) -> PinIdentity {
         PinIdentity::new(&self.project, &binding("ref", self.engine, &self.native))
     }
     fn desktop_running(&self) -> bool {
-        self.desktop_started && recent(self.stamp)
+        !self.subagent && self.turn == ObservedTurn::Running && recent(self.stamp)
     }
 }
 fn event_time(v: &Value) -> Option<i64> {
@@ -66,19 +85,42 @@ fn event_time(v: &Value) -> Option<i64> {
         .ok()
         .map(|d| d.timestamp_millis())
 }
-fn desktop_started(mut file: File, size: u64, fork_time: Option<i64>) -> Result<bool> {
+fn observed_turn(
+    mut file: File,
+    size: u64,
+    fork_time: Option<i64>,
+    inherited: Option<u64>,
+    fresh: bool,
+) -> Result<ObservedTurn> {
+    // Never use an inherited turn as evidence of a worker's own activity.
+    // Bound indexing work even when the prefix spans a large parent log.
+    let block = if fresh { BLOCK } else { 64 * 1024 };
+    let mut floor = 0;
+    let mut since = fork_time;
+    if let Some(n) = inherited {
+        file.rewind()?;
+        floor = prefix_len(&mut file, size.min(block), n)?;
+        if floor < block || floor == size {
+            since = None;
+        } else if since.is_none() {
+            return Ok(ObservedTurn::Unknown);
+        } else {
+            // The ordinal exceeds our scan budget. Use complete timestamped lines.
+            floor = 0;
+        }
+    }
     // Tool-heavy turns can span several normal transcript pages. Scan in
     // bounded chunks and overlap only the split line at the boundary.
     let mut end = size;
     for _ in 0..8 {
-        let start = end.saturating_sub(BLOCK);
+        let start = end.saturating_sub(block).max(floor);
         file.seek(SeekFrom::Start(start))?;
         let mut tail = Vec::new();
         file.by_ref().take(end - start).read_to_end(&mut tail)?;
-        if let Some(state) = lifecycle(&tail, start == 0, fork_time) {
+        if let Some(state) = lifecycle(&tail, start == floor, since) {
             return Ok(state);
         }
-        if start == 0 {
+        if start == floor || !fresh {
             break;
         }
         let overlap = tail
@@ -87,9 +129,9 @@ fn desktop_started(mut file: File, size: u64, fork_time: Option<i64>) -> Result<
             .map_or(0, |i| (i + 1).min(8192));
         end = start + overlap as u64;
     }
-    Ok(false)
+    Ok(ObservedTurn::Unknown)
 }
-fn lifecycle(tail: &[u8], at_head: bool, fork_time: Option<i64>) -> Option<bool> {
+fn lifecycle(tail: &[u8], at_head: bool, fork_time: Option<i64>) -> Option<ObservedTurn> {
     // Ignore a partial first line and an unfinished append. Plain message/tool text is not evidence.
     let offset = if at_head {
         0
@@ -127,21 +169,24 @@ fn lifecycle(tail: &[u8], at_head: bool, fork_time: Option<i64>) -> Option<bool>
             continue;
         }
         let p = &event["payload"];
-        match p["type"].as_str() {
-            Some("task_started" | "turn_started") => {
-                // A fork may replay an unfinished ancestor turn. Require an
-                // event timestamp in the new thread's own lifetime.
-                let local = fork_time.is_none_or(|start| {
-                    event_time(&event["timestamp"]).is_some_and(|time| time >= start)
-                });
-                return Some(local && p["turn_id"].as_str().is_some_and(identifier));
+        let state = match p["type"].as_str() {
+            Some("task_started" | "turn_started")
+                if p["turn_id"].as_str().is_some_and(identifier) =>
+            {
+                ObservedTurn::Running
             }
-            Some(
-                "task_complete" | "turn_complete" | "turn_aborted" | "shutdown_complete"
-                | "thread_rolled_back",
-            ) => return Some(false),
-            _ => {}
+            Some("task_complete" | "turn_complete") => ObservedTurn::Completed,
+            Some("turn_aborted" | "shutdown_complete" | "thread_rolled_back") => {
+                ObservedTurn::Stopped
+            }
+            Some("task_started" | "turn_started") => ObservedTurn::Unknown,
+            _ => continue,
+        };
+        if fork_time.is_some_and(|start| event_time(&event["timestamp"]).is_none_or(|t| t < start))
+        {
+            return Some(ObservedTurn::Unknown);
         }
+        return Some(state);
     }
     None
 }
@@ -184,7 +229,7 @@ fn indexed(
     let mut forked = false;
     let mut fork_time = None;
     let mut subagent = false;
-    let mut desktop = false;
+    let mut observe = false;
     let mut parent = None;
     let mut inherited = None;
     let mut base = None;
@@ -212,13 +257,12 @@ fn indexed(
                 native = Some(p["id"].as_str().context("CORRUPT_HISTORY")?.to_string());
                 project = p["cwd"].as_str().map(String::from);
                 forked = p["forked_from_id"].is_string();
-                if forked {
-                    fork_time = event_time(&p["timestamp"]).or_else(|| event_time(&v["timestamp"]));
-                }
-
                 let spawn = &p["source"]["subagent"]["thread_spawn"];
                 // Internal approval reviews can also carry a parent_thread_id.
                 subagent = p["thread_source"] == "subagent" || spawn.is_object();
+                if forked || subagent {
+                    fork_time = event_time(&p["timestamp"]).or_else(|| event_time(&v["timestamp"]));
+                }
                 if matches!(
                     p["thread_source"].as_str(),
                     Some("guardian_review" | "memory_consolidation")
@@ -247,6 +291,8 @@ fn indexed(
                     inherited = p["subagent_history_start_ordinal"]
                         .as_u64()
                         .map(|n| n.saturating_sub(base));
+                    // An explicit ordinal is stronger evidence than a wall clock.
+                    observe = !forked || inherited.is_some() || fork_time.is_some();
                     break;
                 }
                 // Paginated forks reference an immutable prefix of another rollout.
@@ -265,7 +311,7 @@ fn indexed(
                 }
                 // The creator may change or be absent. Observe every visible root
                 // with its own lifecycle evidence, including application-defined features.
-                desktop = !forked || fork_time.is_some();
+                observe = !forked || fork_time.is_some();
             }
             if v["type"] == "event_msg" && p["type"] == "user_message" {
                 title = files::title(&p["message"]);
@@ -314,15 +360,20 @@ fn indexed(
         .ancestors()
         .take(5)
         .find(|dir| dir.ends_with("sessions") || dir.ends_with("archived_sessions"));
+    let fresh = recent(stamp);
+    let turn = if observe
+        && (fresh || subagent)
+        && active_root.is_some_and(|dir| dir.ends_with("sessions"))
+    {
+        match previous {
+            Some(old) if old.version == *m && actual == *m => old.turn,
+            _ => observed_turn(file, m.len, fork_time, inherited, fresh)?,
+        }
+    } else {
+        ObservedTurn::Unknown
+    };
     Ok(Some(Entry {
-        desktop_started: desktop
-            && !subagent
-            && active_root.is_some_and(|dir| dir.ends_with("sessions"))
-            && recent(stamp)
-            && match previous {
-                Some(old) if old.version == *m && actual == *m => old.desktop_started,
-                _ => desktop_started(file, m.len, fork_time)?,
-            },
+        turn,
         key,
         native,
         project,
@@ -742,9 +793,16 @@ impl Library {
                     .map(|e| &e.key)
                     .collect();
                 let next = start + page.len();
-                Ok(
-                    json!({"items":page,"desktop_active":desktop_active,"desktop_tasks":desktop_tasks,"projects":projects,"total":selected.len(),"next":(next<selected.len()).then_some(next)}),
-                )
+                let mut result = json!({"items":page,"desktop_active":desktop_active,"desktop_tasks":desktop_tasks,"projects":projects,"total":selected.len(),"next":(next<selected.len()).then_some(next)});
+                if parent.is_some() {
+                    result["agent_running"] = json!(
+                        selected
+                            .iter()
+                            .filter(|e| e.agent_status() == "running")
+                            .count()
+                    );
+                }
+                Ok(result)
             }
             Op::Transcript { session, .. } | Op::Watch { session, .. } => {
                 let entry = data
@@ -1063,6 +1121,19 @@ impl ArchiveCalls {
     }
 }
 
+fn prefix_len(file: &mut File, end: u64, lines: u64) -> Result<u64> {
+    let mut floor = 0;
+    let mut input = BufReader::new(file.take(end));
+    for _ in 0..lines {
+        let len = input.skip_until(b'\n')?;
+        if len == 0 {
+            break;
+        }
+        floor += len as u64;
+    }
+    Ok(floor)
+}
+
 fn read_window(
     mut files: Vec<HistoryFile>,
     engine: &str,
@@ -1080,17 +1151,7 @@ fn read_window(
     }
     let end = before.unwrap_or(size);
     ensure!(end <= size && size < MEMORY_BASE, "BAD_CURSOR");
-    let mut floor = 0;
-    if let Some(n) = inherited {
-        let mut input = BufReader::new(files[0].file.by_ref().take(end));
-        for _ in 0..n {
-            let len = input.skip_until(b'\n')?;
-            if len == 0 {
-                break;
-            }
-            floor += len as u64;
-        }
-    }
+    let floor = prefix_len(&mut files[0].file, end, inherited.unwrap_or(0))?;
     // Images can occupy more than one normal page. Only widen the window
     // when even the final record would otherwise be lost. Leave room for
     // base64 expansion of an 8 MiB upload and the preceding line delimiter.

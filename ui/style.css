@@ -52,7 +52,7 @@ body:not(.mobile) #modal.taskEditor{width:min(680px,94vw);padding:26px 30px 28px
 #modal[open]:not(.navDrawer){display:flex;flex-direction:column;overflow:hidden}
 /* Both native hosts already inset the web view. Every bottom sheet must
    also follow the remaining visual viewport as the keyboard pans it. */
-.mobile :is(#modal,#fileViewer,#agentDialog)[open]:not(.navDrawer){
+.mobile :is(#modal,#fileViewer,#agentDialog,#agents)[open]:not(.navDrawer){
   max-height:min(var(--sheet-limit,100dvh),calc(var(--visible-height,100dvh) - 12px));
   bottom:max(0px,100% - var(--visible-height,100dvh) - var(--visible-top,0px))
 }
@@ -214,7 +214,6 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
 .mobile #text{min-height:52px;max-height:clamp(52px,26dvh,140px);font-size:16px}
 .mobile #footer{flex:none;padding-inline:var(--gutter)}
 @media(max-height:360px){
-  .mobile #agents:not([open]){padding-block:0}
   .mobile #text{min-height:32px;max-height:52px}
   .mobile #composer{padding-block:5px}
   .mobile #footer{padding-block:2px}
@@ -353,11 +352,11 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
   #sessionPane{margin-right:-9px;padding-right:3px;scrollbar-gutter:stable}
 }
 /* Keep native wheel, touch and keyboard behavior. Firefox uses the standard properties. */
-:is(#sessionPane,#scroll,dialog,.results,#agents,.record pre,.note pre,dialog pre,.markdownTable){
+:is(#sessionPane,#scroll,dialog,.results,#agentRows,.record pre,.note pre,dialog pre,.markdownTable){
   scrollbar-width:thin;scrollbar-color:var(--thumb) transparent;
 }
 @supports selector(::-webkit-scrollbar){
-  :is(#sessionPane,#scroll,dialog,.results,#agents,.record pre,.note pre,dialog pre,.markdownTable){
+  :is(#sessionPane,#scroll,dialog,.results,#agentRows,.record pre,.note pre,dialog pre,.markdownTable){
     scrollbar-width:auto;scrollbar-color:auto;
   }
   ::-webkit-scrollbar{width:9px;height:9px}
@@ -438,18 +437,18 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
 #count{padding:15px 5px 6px;font-weight:500;font-size:12px;color:var(--muted)}
 #roster .entry{padding:10px 8px;gap:9px}
 .entry div{flex:1}
-.entry .taskSpinner{
+.taskSpinner{
   margin-inline:3px;flex:none;width:14px;height:14px;border-radius:50%;
   border:2px solid currentColor;border-top-color:transparent;color:var(--muted);
   animation:task-spin .9s linear infinite;
 }
 @keyframes task-spin{to{transform:rotate(1turn)}}
-@media(prefers-reduced-motion:reduce){.entry .taskSpinner{animation:none}}
-#heading{flex:1;align-items:flex-start;gap:1px;flex-direction:column}
+@media(prefers-reduced-motion:reduce){.taskSpinner{animation:none}}
+#heading{flex:1;align-items:center;gap:6px}
 #sessionMeta{font:400 12px/1.6 system-ui;max-width:100%;unicode-bidi:plaintext}
 
 #commands{color:var(--ink);font-size:17px;max-width:100%;padding:4px 10px;gap:6px;border-radius:24px;margin-left:-10px}
-#commands{flex-direction:column;align-items:flex-start;gap:0;text-align:left;border-radius:14px}
+#commands{min-width:0;flex-direction:column;align-items:flex-start;gap:0;text-align:left;border-radius:14px}
 #commands>span{display:flex;align-items:center;gap:6px;max-width:100%}
 #commands i{flex:none}
 #commands:hover,#commands[aria-expanded=true]{background:var(--bg)}
@@ -495,12 +494,40 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
   #settings{border:0}
   #pair{padding:6px 8px}
 }
-#agents{flex:none;max-height:24dvh;overflow:auto;margin:0 clamp(20px,3vw,60px);border-top:1px solid var(--line);padding:6px 0}
-#agents summary{cursor:pointer;font-size:13px;color:var(--muted);padding:4px}
-.agentRow{display:flex;width:100%;text-align:left;justify-content:flex-start;gap:10px;padding:7px}
+/* A read-only child list never takes space from answers or the composer. */
+#agentToggle{flex:none;gap:5px;border-radius:20px;background:var(--bg);padding:7px 11px;font-size:13px;font-weight:500}
+#agentToggle b{font:inherit;font-variant-numeric:tabular-nums}
+#agentToggle:has(.taskSpinner){color:var(--accent);background:var(--pale)}
+#agentToggle:has(.taskSpinner) [data-icon]{display:none}
+#agentToggle .taskSpinner{color:inherit;order:-1;margin:0 3px}
+#agentToggle:hover,#agentToggle[aria-expanded=true]{background:var(--hot)}
+#agents[open]{display:flex;flex-direction:column;overflow:hidden;padding:0}
+body:not(.mobile) #agents[open]{
+  position:fixed;inset:0 0 0 auto;margin:0;width:min(380px,94vw);height:100dvh;max-height:100dvh;
+  border-radius:20px 0 0 20px;animation:agents-in .18s ease-out
+}
+@keyframes agents-in{from{transform:translateX(25px);opacity:.55}}
+@media(prefers-reduced-motion:reduce){body:not(.mobile) #agents[open]{animation:none}}
+#agents .dialogTop{flex:none;padding:12px 16px 12px 20px;margin:0;border-bottom:1px solid var(--line)}
+#agentsClose{flex:none;width:40px;height:40px;border-radius:50%}
+#agentRows{overflow:auto;overscroll-behavior:contain;min-height:0;padding:8px 10px 12px}
+#agentsError:not(:empty){padding:8px 16px}
+.mobile #agents[open]{--sheet-limit:78dvh;width:100%}
+.mobile #agents .dialogTop{padding:16px 10px 6px 20px}
+.mobile #agents .dialogTop:before{top:8px}
+.mobile #agentsClose,.mobile #agentToggle{height:48px;min-width:48px}
+.mobile #agentToggle{background:transparent;padding-inline:6px}
+.mobile #agentToggle:has(.taskSpinner) [data-icon]{display:flex}
+.mobile #agentToggle .taskSpinner{order:1;margin:0;width:12px;height:12px}
+.mobile #agentToggle span{display:none}
+@media(max-width:680px){#agentToggle span{display:none}}
+.agentRow{display:flex;width:100%;text-align:left;justify-content:flex-start;gap:10px;padding:12px 10px;border-radius:14px;min-height:48px}
 .agentRow:hover{background:var(--bg)}
 .agentRow span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.agentRow time{font-size:12px;color:var(--muted)}
+.agentRow time,.agentRow small{flex:none;font-size:12px;color:var(--muted)}
+.agentRow svg{flex:none;color:var(--muted)}
+.agentRow .taskSpinner{color:var(--accent);margin-inline:2px}
+.agentRow:has(.taskSpinner) small{color:var(--accent)}
 .agentRow svg:last-child{transform:rotate(-90deg)}
 #agentDialog[open]{width:min(var(--reader-width),95vw);height:min(88dvh,100% - 32px);padding:0;overflow:hidden;display:flex;flex-direction:column}
 #agentError:not(:empty){flex:none;max-height:25dvh;overflow:auto;overflow-wrap:anywhere;padding:10px 16px;margin:0;border-top:1px solid var(--line)}
@@ -560,8 +587,6 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
 .mobile .callMeta{margin-top:4px}
 .mobile .decision textarea{min-height:48px;font-size:16px}
 .mobile #latest{min-width:48px;min-height:48px;border-radius:24px;top:-52px}
-.mobile #agents{padding-block:0}
-.mobile #agents summary{min-height:48px;padding-block:13px}
 .mobile #choicePanel #effortRange{inset:-9px 0;height:48px}
 .mobile .writerActions button,.mobile .readStop{min-height:48px}
 @container(max-width:315px){
@@ -582,6 +607,11 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
 #modelPicker small{overflow:hidden;text-overflow:ellipsis}
 .bubble .deferReply{display:none}
 .replyCard small:empty{display:none}
+@media(min-height:520px){
+  #decisions .replyCard .row{position:sticky;bottom:0;background:var(--bg);padding-top:6px;margin-top:6px}
+  #decisions .replyCard :is(textarea,.choice){scroll-margin-bottom:60px}
+}
+@container phoneScreen (height<460px){.mobile #decisions .replyCard .row{position:static}}
 .questionRecord summary{cursor:pointer;color:var(--muted);overflow-wrap:anywhere}
 .questionRecord[open] summary{margin-bottom:6px}
 .questionRecord p{padding-left:12px;color:var(--muted)}
@@ -718,7 +748,7 @@ body:not(.mobile) #modal.quotaPage::backdrop{background:transparent;backdrop-fil
 @media(max-width:760px),(max-height:600px){
   #scroll{min-height:14dvh}
   #banner{max-height:12dvh;overflow:auto}
-  #agents,#decisions{min-height:0;flex-shrink:1}
+  #decisions{min-height:0;flex-shrink:1}
   #footer,.mobile #footer{min-height:0;max-height:62dvh;flex:0 1 auto;overflow:auto}
   #receipt{min-height:24px;padding-top:3px}
   #composer #text{max-height:clamp(36px,14dvh,122px)}
@@ -729,7 +759,6 @@ body:not(.mobile) #modal.quotaPage::backdrop{background:transparent;backdrop-fil
   #composer,.mobile #composer{padding-block:5px}
   #composer #text{min-height:32px;max-height:10dvh}
   #decisions{max-height:26dvh;margin-block:2px}
-  #agents{padding-block:1px}
   .toolbar{padding-top:3px}
 }
 /* Some WebViews leave dvh and media queries unchanged under the IME.
@@ -741,13 +770,11 @@ body:not(.mobile) #modal.quotaPage::backdrop{background:transparent;backdrop-fil
   .mobile #composer{padding-block:5px}
   .mobile #composer #text{min-height:32px;max-height:clamp(32px,15cqh,68px)}
   .mobile #decisions{max-height:26cqh;margin-block:2px}
-  .mobile #agents{max-height:max(49px,22cqh)}
   .mobile #banner{max-height:12cqh}
 }
 @container phoneScreen (max-height:280px){
   .mobile header{padding-block:0}
   .mobile #scroll{min-height:26px}
-  .mobile #agents summary{padding-block:12px;line-height:1.5}
   .mobile #hearing{max-height:1.5em;margin-block:0 3px}
   .mobile #attachments{max-height:62px}
   .mobile #decisions{margin-block:0}

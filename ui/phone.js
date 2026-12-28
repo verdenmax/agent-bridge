@@ -220,6 +220,7 @@ const phone=(()=>{
     bindSheet($("modal"),dismiss);
     bindSheet($("fileViewer"),messageFiles.close);
     bindSheet($("agentDialog"),closeChild);
+    bindSheet($("agents"),closeAgents);
   }
   function bindSheet(dialog,close){
     dialog.addEventListener("click",e=>{
@@ -291,6 +292,8 @@ const phone=(()=>{
     const parts=[],box=el("div",null,"callBox");
     const files=messageFiles.tool(e,thread);
     if(files)parts.push(files);
+    const child=childLink(e,thread);
+    if(child)parts.push(child);
     if(view.queries?.length){
       for(const q of view.queries){
         const label=el("div",null,"queryText");label.append(el("b","查询"));

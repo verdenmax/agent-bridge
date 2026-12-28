@@ -950,6 +950,16 @@ pub fn project_view(mut view: Value, details: bool, files: bool) -> Value {
         }
         for e in events.iter_mut().filter(|e| e["kind"] == "tool") {
             if let Some(obj) = e.as_object_mut() {
+                if let Some(reference) = obj.remove("_agent_ref")
+                    && details
+                    && matches!(
+                        obj.get("name").and_then(Value::as_str),
+                        Some("spawn_agent" | "spawnAgent")
+                    )
+                    && obj.get("status").is_some_and(|v| v == "done")
+                {
+                    obj.insert("agent_ref".into(), reference);
+                }
                 if let Some(raw) = obj.remove("_native")
                     && details
                 {
@@ -1039,7 +1049,14 @@ pub fn merge_tool(old: &mut Value, event: &Value) {
             old.as_object_mut().unwrap().remove("_tool_paths");
         }
     }
-    for key in ["input", "output", "meta", "truncated", "attachments"] {
+    for key in [
+        "input",
+        "output",
+        "meta",
+        "truncated",
+        "attachments",
+        "_agent_ref",
+    ] {
         if !event[key].is_null() {
             old[key] = event[key].clone();
         }

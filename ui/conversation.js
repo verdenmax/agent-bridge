@@ -25,7 +25,7 @@ function replaceTaskRows(list,nodes){
   const owned=list.contains(focused),more=owned&&focused.matches(".more");
   // Removing a focused row may empty the scroll viewport during blur.
   // Record its visual offset before replacement, never after focus is lost.
-  const pane=owned&&!more?list.closest("#sessionPane,#dialogBody,#agents"):null;
+  const pane=owned&&!more?list.closest("#sessionPane,#dialogBody,#agentRows"):null;
   const top=pane?focused.getBoundingClientRect().top:0;
   const key=n=>n.dataset.thread||n.dataset.session;
   const seen=more?new Set([...list.querySelectorAll("[data-session]")].map(key)):null;
@@ -63,13 +63,25 @@ function replaceTaskRows(list,nodes){
   }
 }
 let childPoll=0,childPage;
+function openAgents(){
+  if(!childPage?.total||!catalog?.workspace||$("agents").open)return;
+  $("agentToggle").setAttribute("aria-expanded","true");
+  presentDialog($("agents"));
+  subagents();
+}
+function closeAgents(){
+  $("agents").close();
+  $("agentToggle").setAttribute("aria-expanded","false");
+}
 function clearChildren(){
   childPoll=0;childPage=null;
   if($("agentDialog").open){
     if($("modal").open)dismiss();
     closeChild();
   }
-  const panel=$("agents");panel.hidden=true;panel.open=false;panel.lastElementChild.replaceChildren();
+  closeAgents();
+  $("agentToggle").hidden=true;$("agentRows").replaceChildren();$("agentsError").textContent="";
+  syncChildLinks();
 }
 async function subagents(extend=false){
   const ref=current?.thread_ref,id=version,panel=$("agents"),previous=childPage;
@@ -80,22 +92,61 @@ async function subagents(extend=false){
   try{
     const depth=panel.open?previous?.items.length:0;
     const page=await libraryRange({parent:ref},active,depth,extend?previous:null);
-    if(!page||!active()||json(page)===json(previous))return;
-    childPage=page;panel.hidden=!page.total;
-    panel.firstElementChild.textContent="子 Agent · "+page.total;
+    if(!page||!active())return;
+    $("agentsError").textContent="";
+    if(json(page)===json(previous))return;
+    if(!page.total){
+      clearChildren();childPoll=Date.now()+16000;return;
+    }
+    childPage=page;
+    const trigger=$("agentToggle"),running=page.agent_running||0;
+    trigger.hidden=false;
+    trigger.querySelector("b").textContent=page.total;
+    trigger.title=page.total+" 个子 Agent"+(running?"，"+running+" 个正在执行":"");
+    trigger.setAttribute("aria-label",trigger.title);
+    taskActivity(trigger,{state:running?"active":"idle"});
+    $("agentsTitle").textContent="子 Agent · "+page.total;
     const nodes=page.items.map(r=>{
       const open=button("","agentRow",()=>childView(r));
       open.dataset.session=r.session;
-      open.append(icon("fork"),el("span",r.title.replace(/^子 Agent · /,"")),exactTime(r.updated),icon("chevron"));
+      const state=({running:"运行中",completed:"已完成",stopped:"已停止"})[r.agent_status];
+      if(r.agent_status==="running")taskActivity(open,{state:"active"});
+      else open.append(icon(r.agent_status==="completed"?"check":"fork"));
+      open.append(el("span",r.title.replace(/^子 Agent · /,"")),state?el("small",state):exactTime(r.updated),icon("chevron"));
+      open.title=clockLabel(r.updated,true);
       return open;
     });
     if(page.next!=null)nodes.push(button("查看更多","more quiet",()=>subagents(true),{keepFocus:true}));
-    replaceTaskRows(panel.lastElementChild,nodes);
+    replaceTaskRows($("agentRows"),nodes);
+    syncChildLinks();
   }catch(err){
     if(!active())return;
     if(err.message==="DENIED")clearChildren();
-    else if(extend)throw err;
+    else if(panel.open)$("agentsError").textContent=failure(err);
   }
+}
+// The tool only hints at an opaque reference. Resolve it against the currently
+// authorized direct children, never a guessed title, native ID or tool text.
+function linkedChild(ref){
+  if(!catalog?.workspace||!ref)return;
+  const rows=childPage?.items.filter(r=>r.thread_ref===ref);
+  if(rows?.length===1)return rows[0];
+}
+function childLink(event,thread){
+  if(!event.agent_ref||!catalog?.workspace||thread.session!==current?.session)return;
+  const link=button("查看子 Agent","quiet",()=>{
+    const row=linkedChild(event.agent_ref);
+    if(!row||thread.session!==current?.session||!link.isConnected)return;
+    if($("modal").open)dismiss();
+    childView(row);
+  });
+  link.dataset.agentRef=event.agent_ref;
+  link.hidden=!linkedChild(event.agent_ref);
+  return link;
+}
+function syncChildLinks(){
+  for(const link of document.querySelectorAll("[data-agent-ref]"))
+    link.hidden=!linkedChild(link.dataset.agentRef);
 }
 // The child owns only its reader and cursor. Tool details use the normal
 // modal above this dialog, so dismissing a record never loses the thread.
@@ -861,10 +912,16 @@ function questionFields(parent,questions,changed){
 function followupCard(q,thread){
   const body=el("section",null,"decision replyCard");
   body.dataset.request=json([thread.session,q.id]);
-  body.append(el("b","回复提问"));
+  const title=el("b","回复提问");
+  body.append(title);
   const status=el("small","");
   status.setAttribute("role","status");
-  const answers=questionFields(body,q.questions,()=>{status.textContent="";});
+  const answers=questionFields(body,q.questions,changed);
+  function changed(){
+    if(!status.hasAttribute("data-blocked"))status.textContent="";
+    if(answers.length>1)title.textContent="回复提问 · 已答 "+answers.filter(a=>a.value.trim()).length+"/"+answers.length;
+  }
+  changed();
   const bar=el("div",null,"row");
   const defer=()=>{
     deferredQuestions.add(body.dataset.request);
@@ -1112,6 +1169,8 @@ function toolCard(event,open,thread=current){
   box.append(bar);
   const files=messageFiles.tool(event,thread);
   if(files)box.append(files);
+  const child=childLink(event,thread);
+  if(child)box.append(child);
   for(const [key,label] of [["input","输入"],["output","输出"],["meta","执行信息"]]){
     if(event[key])box.append(el("small",label),el("pre",event[key]));
   }

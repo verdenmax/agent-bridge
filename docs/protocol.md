@@ -131,6 +131,10 @@ watch 校验 since 为 64 位十六进制串。运行实例对完整授权视图
 
 同设备同 ID 同意图返回旧结果。目标、文本、模型或轮次变化会返回 ID_CONFLICT。未知结果并不禁止用户显式发起其他命令。没有跨设备的全局顺序承诺。命令摘要保留在本机 SQLite，当前没有自动过期清理。
 
+## 子任务阅读
+
+`library(parent=thread_ref)` 只在授权项目内返回直属子任务。`agent_running` 为所有匹配行中的运行数量，`items[].agent_status` 为 running、completed、stopped 或 unknown。旧主机缺少这些字段时仅显示数量和更新时间。子任务仍是只读历史行。成功创建子任务的工具事件可带不透明的 `agent_ref`。客户端只在当前父任务已授权的结果中匹配对应的 `thread_ref`，再用那一行的 session 调用 transcript。不可用工具文本、名称或引用本身读取会话。
+
 ## 交互输入
 
 history、watch 和 transcript 的事件可以包含 `followup.id` 和 `followup.questions`。每题提供 question 和 options，选项提供 label。该 ID 只定位原消息，不能交给 resolve。人和自动化客户端都通过原有会话写入能力回复，历史需先恢复。waiting_on 为 question、approval 或 both 时表示 Codex 报告等待。实际可回答的请求以 pending 为准。
