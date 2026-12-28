@@ -295,7 +295,8 @@ document.addEventListener("pointerdown",event=>{
   const button=event.target.closest?.("button");
   pressedSurface={layer:event.target.closest?.("dialog")?.id,page:sheetPage,mouse:event.pointerType==="mouse",
     touch:event.pointerType==="touch",version,turn:snapshot?.active_turn,action:button===$("send")?sendAction():null};
-  if(button&&!button.matches(":disabled")&&event.isPrimary)pressedButtons.set(button,pressedSurface);
+  if(event.isPrimary&&button&&!button.matches(':disabled,[aria-disabled="true"]'))
+    pressedButtons.set(button,pressedSurface);
   if(lastSurfaceTap)lastSurfaceTap.held=repeatTap(lastSurfaceTap,event);
 },true);
 // WebKit may synthesize a click after canceling a hidden target.
