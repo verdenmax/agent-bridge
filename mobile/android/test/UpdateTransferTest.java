@@ -1,0 +1,70 @@
+//! Guide: docs/testing.md
+package app.agentbridge;
+
+import java.io.*;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.file.Files;
+import java.util.Arrays;
+import java.util.Collections;
+
+public final class UpdateTransferTest {
+    private static void check(boolean ok){if(!ok)throw new AssertionError();}
+    private static HttpURLConnection reply(int status,String range,long length,String data)throws IOException{
+        return new HttpURLConnection(new URL(ReleasePolicy.ROOT)){
+            public void disconnect(){}
+            public void connect(){}
+            public boolean usingProxy(){return false;}
+            public int getResponseCode(){return status;}
+            public String getHeaderField(String name){return range;}
+            public long getContentLengthLong(){return length;}
+            public InputStream getInputStream(){return new ByteArrayInputStream(data.getBytes());}
+        };
+    }
+    public static void main(String[] args)throws Exception{
+        String tag="v0.1.0-beta.10",key=String.join("",Collections.nCopies(64,"f"));
+        File dir=Files.createTempDirectory("update-test").toFile();
+        File part=UpdateTransfer.incoming(dir,tag,key),apk=new File(dir,key+".apk");
+        byte[] full="abcdef".getBytes();
+        try{
+            try{
+                new UpdateTransfer(tag).download(part,n->reply(200,null,6,"abc"));
+                throw new AssertionError("truncated file");
+            }catch(EOFException expected){}
+            check(part.length()==3);
+            UpdateTransfer resumed=new UpdateTransfer(tag);
+            resumed.download(part,n->{check(n==3);return reply(206,"bytes 3-5/6",3,"def");});
+            check(resumed.bytes==6&&resumed.total==6&&resumed.verifying);
+            check(Arrays.equals(full,Files.readAllBytes(part.toPath())));
+            check(UpdateTransfer.digest(part).equals("bef57ec7f53a6d40beb640a780a639c83bc29ac8a9816f1fc6c5c6dcd93c4721"));
+            for(int status:new int[]{200,206,416}){
+                int[] calls={0};
+                new UpdateTransfer(tag).download(part,n->{
+                    check(n==(calls[0]++==0?6:0));
+                    if(n!=0&&status!=200)return reply(status,"bytes 1-4/5",4,"oops");
+                    return reply(200,null,-1,"abcdef");
+                });
+                check(Arrays.equals(full,Files.readAllBytes(part.toPath())));
+            }
+            UpdateTransfer stopped=new UpdateTransfer(tag);
+            try{
+                stopped.download(part,n->{stopped.pause();return reply(200,null,1,"x");});
+                throw new AssertionError("paused");
+            }catch(InterruptedIOException expected){}
+            try{
+                new UpdateTransfer(tag).download(part,n->reply(200,null,UpdateTransfer.LIMIT+1,"x"));
+                throw new AssertionError("oversized");
+            }catch(IOException expected){}
+            File unrelated=new File(dir,"export.apk"),legacy=new File(dir,"incoming-123.apk");
+            check(apk.createNewFile()&&unrelated.createNewFile()&&legacy.createNewFile());
+            UpdateTransfer.retain(dir,part,apk);
+            check(part.length()==6&&apk.exists()&&!legacy.exists());
+            UpdateTransfer.retain(dir,UpdateTransfer.incoming(dir,"v1.0.0",key),null);
+            check(!part.exists()&&!apk.exists()&&unrelated.exists());
+        }finally{
+            for(File f:dir.listFiles())Files.delete(f.toPath());
+            Files.delete(dir.toPath());
+        }
+        System.out.println("PASS update transfer: resume, Range fallback, pause, size and cache ownership");
+    }
+}

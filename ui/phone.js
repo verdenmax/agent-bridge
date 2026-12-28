@@ -389,10 +389,33 @@ const phone=(()=>{
   }
   // The OS update belongs to the application, not to a settings page or computer.
   let updateDownload;
+  function byteSize(bytes){
+    if(bytes>=1048576)return (bytes/1048576).toFixed(1)+" MiB";
+    if(bytes>=1024)return (bytes/1024).toFixed(1)+" KiB";
+    return bytes+" B";
+  }
+  function downloadMeter(){
+    const panel=el("div",null,"downloadMeter"),bar=el("progress");
+    const count=el("span"),speed=el("span"),stats=el("div");
+    bar.setAttribute("aria-label","安装包下载进度");
+    stats.append(count,speed);panel.append(bar,stats);panel.hidden=true;
+    return {panel,show({bytes=0,total=0,speed:rate=0,verifying=false}){
+      panel.hidden=false;
+      if(total>0){
+        bar.max=total;bar.value=bytes;
+        count.textContent=Math.min(100,Math.floor(bytes*100/total))+"% · "+byteSize(bytes)+" / "+byteSize(total);
+      }else{
+        bar.removeAttribute("value");count.textContent=byteSize(bytes);
+      }
+      speed.textContent=verifying?"校验中":byteSize(rate)+"/s";
+    }};
+  }
   async function updates(parent){
     const pending=updateDownload;
     const info=el("p","正在读取版本…"),status=el("p","仅在你点检查时访问本项目的 GitHub Releases。");
-    const actions=el("div");
+    const actions=el("div"),meter=downloadMeter(),card=el("section",null,"releaseCard");
+    const mark=el("span",null,"releaseMark");mark.append(icon("download"));
+    card.append(mark,info,status,meter.panel);
     const visit=button("查看 GitHub 发布页","quiet wide",()=>native({action:"openLink",url:releases}));
     status.setAttribute("role","status");status.tabIndex=-1;
     function offer(next){
@@ -400,7 +423,7 @@ const phone=(()=>{
       actions.replaceChildren(next);
       if(focused)status.focus({preventScroll:true});
     }
-    modal("应用更新",info,status,actions,visit);parentPage(parent);
+    modal("应用更新",card,actions,visit);parentPage(parent);
     const active=()=>actions.isConnected&&$("modal").open;
     try{
       const app=await native({action:"appInfo"});
@@ -412,20 +435,28 @@ const phone=(()=>{
         try{
           const tag=nextTag(await native({action:"releases"}),app.version);
           if(!active())return;
-          if(!tag){status.textContent="没有发现更新的版本。";return;}
+          if(!tag){
+            if(!ios)await native({action:"checkAsset",tag:app.version});
+            status.textContent="没有发现更新的版本。";return;
+          }
           if(ios){status.textContent="发现 "+tag+"。iPhone 需通过原签名分发渠道安装，请查看发布说明。";return;}
           const asset=await native({action:"checkAsset",tag});
           if(!active())return;
           if(!asset){status.textContent=tag+" 暂未提供适合此安装渠道的 APK。";return;}
-          status.textContent="发现 "+tag+"，下载后将校验安装包和签名。";
           if(asset==="verified")return ready(tag);
-          const download=button("下载更新","primary wide",()=>{
-            updateDownload={tag,done:native({action:"downloadUpdate",tag})};
-            return follow(updateDownload);
-          },{keepFocus:true});
-          offer(download);
+          available(tag,asset.partial);
         }catch(e){status.textContent=failure(e);}
       },{keepFocus:true});
+      function available(tag,partial,message){
+        status.textContent=message||(partial>0?tag+" 已下载 "+byteSize(partial)+"，可以继续。":
+          "发现 "+tag+"，下载后将校验安装包和签名。");
+        offer(button(partial>0?"继续下载":"下载更新","primary wide",()=>{
+          if(updateDownload)return;
+          const transfer={tag,done:native({action:"downloadUpdate",tag})};
+          updateDownload=transfer;
+          return follow(transfer);
+        },{keepFocus:true}));
+      }
       function ready(tag){
         status.textContent=tag+" 已校验。安装会退出当前应用，请先保存草稿。";
         const install=button("确认安装","primary wide",async()=>{
@@ -437,14 +468,45 @@ const phone=(()=>{
       }
       async function follow(transfer){
         status.textContent="正在下载并校验 "+transfer.tag+"…";
+        const tag=transfer.tag;
+        let timer,finished=false;
+        const pause=button("暂停下载","border wide",async()=>{
+          await native({action:"pauseUpdate",tag});
+          if(!finished&&active()){
+            status.textContent="正在暂停…";
+            pause.setAttribute("aria-disabled","true");
+          }
+        });
+        offer(guardRepeat(pause));
+        async function refresh(){
+          if(finished||!active())return;
+          if(!document.hidden){
+            try{
+              const sample=await native({action:"updateProgress",tag});
+              if(finished||!active())return;
+              if(Number.isFinite(sample?.bytes)){
+                meter.show(sample);
+                pause.hidden=sample.verifying===true;
+              }
+            }catch{} // The transfer result is authoritative, even if a sample was lost.
+          }
+          if(!finished&&active())timer=setTimeout(refresh,500);
+        }
+        refresh();
         try{
-          await transfer.done;
-          if(active())ready(transfer.tag);
+          const result=await transfer.done;
+          if(!active())return;
+          if(result?.paused)available(tag,result.partial);
+          else ready(tag);
         }catch(e){
           if(!active())return;
-          status.textContent=failure(e);
-          if(!actions.childElementCount)offer(retry);
+          if(e.message==="SIGNATURE"||e.message==="BAD_UPDATE")available(tag,0,failure(e));
+          else{
+            status.textContent="下载中断。请重新检查版本，以恢复可用的下载进度。";
+            offer(retry);
+          }
         }finally{
+          finished=true;clearTimeout(timer);meter.panel.hidden=true;
           if(updateDownload===transfer)updateDownload=null;
         }
       }

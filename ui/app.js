@@ -150,7 +150,7 @@ function native(req,signal){
     let timer;
     if(interactive)window.addEventListener("pagehide",cancel,{once:true});
     else timer=setTimeout(()=>window.bridgeResult(id,{ok:false,error}),
-      req.action==="downloadUpdate"?240000:req.action==="savePart"?120000:39000);
+      req.action==="downloadUpdate"?1860000:req.action==="savePart"?120000:39000);
     pending.set(id,result=>{
       signal?.removeEventListener("abort",cancel);
       if(interactive)window.removeEventListener("pagehide",cancel);else clearTimeout(timer);

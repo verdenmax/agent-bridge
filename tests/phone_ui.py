@@ -28,6 +28,7 @@ class Device:
         self.speech_error = None
         self.fail_download = False
         self.download_gate = None
+        self.partial = 0
         self.save_gate = None
         self.lost_send = None
 
@@ -74,13 +75,19 @@ class Device:
             <link rel="alternate" href="https://github.com/verdenmax/agent-bridge/releases/tag/v0.1.0-beta.10"/>
             <link rel="alternate" href="https://github.com/verdenmax/agent-bridge/releases/tag/v0.1.0-beta.3"/>
             </entry></feed>"""
+        elif action=="updateProgress":
+            value={"bytes":1048576,"total":4194304,"speed":524288}
+        elif action=="pauseUpdate":
+            self.partial=1048576
+            self.download_gate.set()
+            value=True
         elif action in ("checkAsset","downloadUpdate","installUpdate"):
             self.steps.append((action,req["tag"]))
             if action=="downloadUpdate" and self.fail_download:
                 return {"ok":False,"error":"SIGNATURE"}
             if action=="downloadUpdate" and self.download_gate:
                 await asyncio.wait_for(self.download_gate.wait(),10)
-            value = True
+            value = {"paused":True,"partial":self.partial} if self.partial else True
         elif action in ("microphoneSettings","recognitionSettings"):
             self.steps.append(action)
             value = True
@@ -133,7 +140,7 @@ class Device:
           if(!calls.every(id=>Number.isInteger(id)&&id>0xffff&&id<=0x7fffffff))throw Error("native ID");
           return [timers.map(t=>t.ms),await Promise.all(waits)];
         }""")
-        assert deadlines==[39000,120000,39000,39000,240000]
+        assert deadlines==[39000,120000,39000,39000,1860000]
         assert results==[True]*4+["OFFLINE","SAVE_FAILED"]+["OFFLINE"]*3+["CANCELLED"]*2
 
         # Leaving a page during the first native write must retire its viewer.
@@ -174,6 +181,16 @@ class Device:
             await page.locator("#welcomeSettings").click()
             await expect(page.locator("#dialogBody")).to_contain_text("正在下载并校验")
             assert [action for action,_ in self.steps]==["checkAsset","downloadUpdate","downloadUpdate"]
+            await expect(page.locator(".downloadMeter")).to_contain_text("25%")
+            await expect(page.locator(".downloadMeter")).to_contain_text("512.0 KiB/s")
+            await capture(page,"phone-download")
+            await page.get_by_text("暂停下载",exact=True).click()
+            await page.get_by_text("继续下载",exact=True).wait_for()
+            await page.locator("#close").click()
+            await page.locator("#welcomeSettings").click()
+            await expect(page.locator("#dialogBody")).to_contain_text("已下载 1.0 MiB")
+            self.partial=0
+            await page.get_by_text("继续下载",exact=True).click()
         finally:
             self.download_gate.set()
         await page.get_by_text("确认安装",exact=True).click()
