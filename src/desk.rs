@@ -451,6 +451,14 @@ impl Console {
                 "text/javascript; charset=utf-8",
                 Bytes::from_static(include_bytes!("../ui/agent.js")),
             ),
+            (&Method::GET, "/archive.js") => (
+                "text/javascript; charset=utf-8",
+                Bytes::from_static(include_bytes!("../ui/archive.js")),
+            ),
+            (&Method::GET, "/html-preview.js") => (
+                "text/javascript; charset=utf-8",
+                Bytes::from_static(include_bytes!("../ui/html-preview.js")),
+            ),
             (&Method::GET, "/preview.js") => (
                 "text/javascript; charset=utf-8",
                 Bytes::from_static(include_bytes!("../ui/preview.js")),

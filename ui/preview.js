@@ -382,7 +382,7 @@ const filePreview=(()=>{
     }catch(e){failure(e);}
   }
 
-  function mount({view,blob,name,line,text,mime,source,picture,sendImage,live,report}){
+  function mount({view,blob,name,line,text,mime,archive,source,picture,sendImage,live,report}){
     const controller=new AbortController(),signal=controller.signal;
     const tools=$("previewTools"),viewer=$("fileViewer");
     let read,isImage,attempt,toast,timer,clearError;
@@ -496,16 +496,18 @@ const filePreview=(()=>{
       observer.observe(reader);
       signal.addEventListener("abort",()=>observer.disconnect(),{once:true});
     }
-    if(mime==="application/pdf"){
+    if(archive){
+      archivePreview.mount({blob,view,signal,copy,report,archive});
+    }else if(mime==="application/pdf"){
       view.classList.add("pdfView");
       pdf(view,blob,signal,copy);
     }else if(text!==undefined){
-      const md=/\.(md|mdown|markdown|mkd)$/i.test(name),sheet=/\.[ct]sv$/i.test(name);
+      const html=/\.html?$/i.test(name),md=/\.(md|mdown|markdown|mkd)$/i.test(name),sheet=/\.[ct]sv$/i.test(name);
       const raw=source();
       if(text){
         raw.tabIndex=0;raw.setAttribute("role","region");raw.setAttribute("aria-label","文件原文");
       }
-      if(text&&(md||sheet)){
+      if(text&&(md||sheet||html)){
         const toggle=button("","quiet previewToggle",()=>switchMode(!rendered),{keepFocus:true});
         toggle.setAttribute("aria-controls","fileBody");tools.prepend(toggle);
         // Detaching a scroller resets its offsets in both WebKit and Chromium.
@@ -515,12 +517,12 @@ const filePreview=(()=>{
           if(preview&&!formatted){
             toggle.setAttribute("aria-disabled","true");
             try{
-              formatted=md?await markdown(text,signal):tableView(text,/\.tsv$/i.test(name)?"\t":",");
+              formatted=html?htmlPreview.render(text):md?await markdown(text,signal):tableView(text,/\.tsv$/i.test(name)?"\t":",");
               if(!live())return;
               if(md)followParagraph(formatted);
               formatted.tabIndex=0;
               if(sheet)formatted.setAttribute("role","region");
-              formatted.setAttribute("aria-label",sheet?"表格预览":"Markdown 预览");
+              formatted.setAttribute("aria-label",html?"HTML 静态预览":sheet?"表格预览":"Markdown 预览");
             }catch{
               if(!live())return;
               if(document.activeElement===toggle)raw.focus({preventScroll:true});
@@ -534,7 +536,8 @@ const filePreview=(()=>{
           rendered=preview;
           view.replaceChildren(next);
           toggle.textContent=preview?"源码":"预览";
-          if(preview&&md&&formatted.textContent.trim())copy("复制正文",()=>formatted.innerText);
+          const article=html?formatted?.shadowRoot.firstElementChild:formatted;
+          if(preview&&(md||html)&&article.innerText.trim())copy("复制正文",()=>article.innerText);
           else copy("复制原文",()=>text);
           if(positions.has(next))next.scrollTo(positions.get(next));
         }

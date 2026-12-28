@@ -13,7 +13,12 @@ const messageFiles=(()=>{
     pendingExport=null;
     if(token)native({action:"cancelSave",token}).catch(()=>{});
   }
+  let archiveBack;
+  function back(){
+    if(!archiveBack?.())close();
+  }
   function close(){
+    archiveBack=null;$("fileParent").hidden=true;
     generation++;syncActions=null;projectPreview=false;
     cancelExport();
     disposePreview?.();disposePreview=null;
@@ -114,7 +119,7 @@ const messageFiles=(()=>{
   const standalone=String.raw`(?:${absolute}|${relative})\.[\w-]{1,12}(?:${locator.source})?`;
   const paths=new RegExp(String.raw`\b[a-z][\w+.-]*://\S+|(?:^|[\s,，。；：、(（“‘「])(${standalone})(?=$|[\s,，。；：、)）”’」]|\.(?:$|\s))`,"giu");
   const codePath=/^(?:[a-z]:)?[^\n<>:]+\.[a-z][\w-]{0,11}$/i;
-  const basename=/^[\p{L}\p{M}\p{N}\p{So}_+%.-]+\.(md|mdown|markdown|mkd|py|rs|toml|tsx?|jsx?|json|go|java|cpp|c|h|css|html|yaml|yml|sh|txt|[ct]sv|pdf|png|jpe?g|gif|webp)$/iu;
+  const basename=/^[\p{L}\p{M}\p{N}\p{So}_+%.-]+\.(md|mdown|markdown|mkd|py|rs|toml|tsx?|jsx?|json|go|java|cpp|c|h|css|html?|zip|yaml|yml|sh|txt|[ct]sv|pdf|png|jpe?g|gif|webp)$/iu;
   function inline(node,text,thread,cwd){
     const ref=(raw,kind="reference")=>projectRef(raw,thread,cwd,kind);
     function plain(s){
@@ -326,6 +331,7 @@ const messageFiles=(()=>{
     if(starts(71,73,70,56,55,97)||starts(71,73,70,56,57,97))return {mime:"image/gif"};
     if(starts(82,73,70,70)&&String.fromCharCode(...head.slice(8))==="WEBP")return {mime:"image/webp"};
     if(starts(37,80,68,70,45))return {mime:"application/pdf"};
+    if(starts(80,75,3,4)||starts(80,75,5,6))return {mime:"application/zip"};
     if(blob.size<=(upload?textLimit:MiB)){
       const bytes=await blob.arrayBuffer();
       try{
@@ -492,9 +498,13 @@ const messageFiles=(()=>{
   }
   // Opening the modal is synchronous. Its read must never disable the
   // trigger that the browser restores focus to when the user presses Esc.
-  function open(f,download=false){
+  function open(f,download=false,parent=null,folder=null){
     close();
-    projectPreview=!!f.path||fromProject.has(f.local);
+    projectPreview=!!f.path||fromProject.has(f.local)||!!parent?.restricted;
+    if(parent){
+      $("fileParent").hidden=false;
+      archiveBack=()=>{parent.restore();return true;};
+    }
     const guard=generation,id=version,viewer=$("fileViewer"),body=$("fileBody");
     const live=()=>guard===generation&&id===version&&viewer.open;
     const status=el("p","正在读取…","fileInfo"),actions=el("div",null,"fileActions");
@@ -511,8 +521,24 @@ const messageFiles=(()=>{
       const blob=await read(f,live,(n,total)=>{status.textContent="正在读取 "+size(n)+" / "+size(total);});
       if(!live())return;
       const {mime,text}=await inspect(blob);
+      // A ZIP member never acquires a project path or triggers another host read.
+      // Preserve the root snapshot and its scope across navigation.
+      let archive;
+      if(!parent&&(mime==="application/zip"||/\.zip$/i.test(f.name))){
+        archive={...folder,size,show(name,member,position){
+          if(!live())return;
+          const restricted=projectPreview;
+          const root={...f,local:memoryFile(blob,f.name,mime)};
+          if(restricted)fromProject.add(root.local);
+          open({name,local:memoryFile(member,name,"")},false,{
+            restricted,label:f.name,restore:()=>open(root,false,null,position)
+          });
+        }};
+        archiveBack=()=>archive.up?.();
+      }
       if(!live())return;
       const title=$("fileTitle"),path=f.path||f.name,detail=info({...f,size:blob.size});
+      if(parent)detail.push("来自 "+parent.label);
       if(f.previewOnly)detail.push("仅在本机预览，未添加到消息");
       const describe=()=>{
         const full=path!==f.name||title.scrollWidth>title.clientWidth;
@@ -520,7 +546,7 @@ const messageFiles=(()=>{
       };
       const view=el("div",null,"documentView"),result=el("div",null,"problem");
       body.append(view);
-      disposePreview=filePreview.mount({view,blob,text,mime,name:f.name,line:f.line,live,report,
+      disposePreview=filePreview.mount({view,blob,text,mime,archive,name:f.name,line:f.line,live,report,
         source:()=>textPreview(text,f.line,detail),picture:()=>picture(blob,mime),
         sendImage:(image,signal)=>{
           if(!image.size||image.size>32*MiB)throw Error("IMAGE_SIZE");
@@ -570,7 +596,7 @@ const messageFiles=(()=>{
         });
         actions.append(reference);
         let add;
-        if(blob.size&&blob.size<=8*MiB&&(imageType.test(mime)||text!==undefined&&blob.size<=textLimit)){
+        if(!archive&&blob.size&&blob.size<=8*MiB&&(imageType.test(mime)||text!==undefined&&blob.size<=textLimit)){
           add=button("作为附件添加","border",()=>{
             if(!canReference()||!has("upload"))return report("当前无法添加附件。");
             const file=memoryFile(blob,boundedName(f.name),mime);
@@ -590,5 +616,5 @@ const messageFiles=(()=>{
       if(download)downloadButton.click();
     }
   }
-  return {card,cards,open,close,closeProject,reset,inline,tool,checkUpload,prepareUpload,sync:()=>syncActions?.()};
+  return {card,cards,open,back,close,closeProject,reset,inline,tool,checkUpload,prepareUpload,sync:()=>syncActions?.()};
 })();
