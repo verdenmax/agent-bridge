@@ -155,6 +155,76 @@ const archivePreview=(()=>{
     finally{signal.removeEventListener("abort",stop);}
   }
 
+  // An XLSX card reads a small, complete local snapshot. Resolve the first
+  // visible sheet through its relationship, never a URL or another host path.
+  async function worksheet(blob,signal){
+    if(signal.aborted||blob.size>2*1024*1024)throw invalid();
+    const input={size:blob.size,read:(at,n)=>blob.slice(at,at+n)};
+    const {root,skipped}=await directory(input,signal);
+    if(skipped)throw invalid();
+    let budget=1024*1024;
+    async function xml(path,tag){
+      const member=path.split("/").reduce((part,key)=>part?.children?.get(key),root);
+      if(!member?.size||member.size>512*1024||(budget-=member.size)<0)throw invalid();
+      const data=await extract(input,member,signal),text=utf8.decode(await data.arrayBuffer());
+      // No DTD, entity declarations or stylesheet instructions. Keep the
+      // parsed tree bounded even for archives with many tiny, empty cells.
+      if(signal.aborted||!text.trimEnd().endsWith(">")||/<\?|<!(?:DOCTYPE|ENTITY)/i.test(text.replace(/^<\?xml\s[^?]*\?>/,""))||
+         (text.match(/</g)||[]).length>16000)throw invalid();
+      const doc=new DOMParser().parseFromString(text,"application/xml");
+      if(doc.documentElement.localName!==tag||doc.querySelector("parsererror"))throw invalid();
+      return doc;
+    }
+    const all=(node,tag)=>node.getElementsByTagNameNS("*",tag);
+    const book=await xml("xl/workbook.xml","workbook");
+    const sheet=Array.from(all(book,"sheet")).find(s=>!s.hasAttribute("state")||s.getAttribute("state")==="visible");
+    if(!sheet)return null;
+    const id=Array.from(sheet.attributes).find(a=>a.localName==="id")?.value;
+    const rels=await xml("xl/_rels/workbook.xml.rels","Relationships");
+    const rel=Array.from(all(rels,"Relationship")).find(r=>r.getAttribute("Id")===id);
+    const target=rel?.getAttribute("Target")?.replace(/^\/xl\//,"");
+    if(!id||!/^worksheets\/[\w.-]+\.xml$/.test(target)||
+       (rel.getAttribute("TargetMode")||"Internal")!=="Internal")throw invalid();
+    const sheetData=await xml("xl/"+target,"worksheet");
+    const hidden=node=>["1","true"].includes(node.getAttribute("hidden"));
+    const omit=new Uint8Array(16385),columns=[];
+    for(const col of all(sheetData,"col")){
+      if(hidden(col))omit.fill(1,Number(col.getAttribute("min")),Number(col.getAttribute("max"))+1);
+    }
+    for(let i=1;i<omit.length&&columns.length<3;i++)if(!omit[i])columns.push(i);
+    const strings=node=>Array.from(all(node,"t")).filter(t=>t.parentNode.localName!=="rPh")
+      .map(t=>t.textContent).join("");
+    let shared;
+    const rows=[];
+    for(const row of all(sheetData,"row")){
+      if(hidden(row)||row.parentNode.localName!=="sheetData")continue;
+      const values=[];
+      let index=0;
+      for(const cell of row.children){
+        if(cell.localName!=="c")continue;
+        const ref=cell.getAttribute("r")?.match(/^([A-Z]{1,3})\d+$/);
+        if(!ref&&cell.hasAttribute("r"))throw invalid();
+        index=ref?Array.from(ref[1]).reduce((n,c)=>26*n+c.charCodeAt(0)-64,0):index+1;
+        const position=columns.indexOf(index);
+        if(position<0)continue;
+        // Use only literal or previously cached values. Never evaluate formulas.
+        const type=cell.getAttribute("t");
+        let value=all(cell,"v")[0]?.textContent||"";
+        if(type==="inlineStr")value=strings(cell);
+        if(type==="s"&&value){
+          shared??=all(await xml("xl/sharedStrings.xml","sst"),"si");
+          if(!/^\d+$/.test(value)||!shared[Number(value)])throw invalid();
+          value=strings(shared[Number(value)]);
+        }
+        values[position]=value;
+      }
+      if(values.some(Boolean))rows.push(values);
+      if(rows.length===3)break;
+    }
+    const width=Math.max(0,...rows.map(row=>row.length));
+    return {name:sheet.getAttribute("name"),rows:rows.map(row=>Array.from({length:width},(_,i)=>row[i]??""))};
+  }
+
   async function mount({view,signal,copy,report,archive,openHint}){
     const list=el("section",null,"archiveList"),hint=el("p","正在读取目录…","archiveHint");
     view.append(list);list.append(hint);
@@ -270,5 +340,5 @@ const archivePreview=(()=>{
     };
     draw(current,archive.focus);
   }
-  return {mount};
+  return {mount,worksheet};
 })();

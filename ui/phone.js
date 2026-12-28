@@ -775,6 +775,7 @@ const phone=(()=>{
         group("入门",guide),
         group("设备与连接",computers.shortcut(),setting("连接详情","globe",()=>settings(null,true),route)),
         group("任务与提醒",options),
+        fileDisplay.options(),
         group("应用",setting("系统权限","shield",permissions),
           setting("检查更新","refresh",()=>updates(settings),versionLabel)));
       drawerParent("#disconnect");

@@ -48,9 +48,10 @@ const messageFiles=(()=>{
     if(activeURL)URL.revokeObjectURL(activeURL);
     activeURL=null;
   }
-  function reset(){
+  function reset({keepFiles=false}={}){
     close();
-    fileSnapshots.clear();
+    displays.reset();
+    if(!keepFiles)fileSnapshots.clear();
     cacheVersion++;thumbs.clear();pendingThumbs.clear();readsByPage.clear();queued.clear();
     visible?.disconnect();
   }
@@ -137,6 +138,7 @@ const messageFiles=(()=>{
     for(const control of document.querySelectorAll(".fileLink,.fileOpen")){
       if(control.fileReference)syncReference(control);
     }
+    displays.syncDisplay(true);
   }
   function link(f,label){
     const b=button(label||f.name,"fileLink",()=>{if(!$("choicePanel").open)open(f);});
@@ -153,7 +155,11 @@ const messageFiles=(()=>{
   const paths=new RegExp(String.raw`\b[a-z][\w+.-]*://\S+|(?:^|[\s,，。；：、(（“‘「])(${standalone})(?=$|[\s,，。；：、)）”’」]|\.(?:$|\s))`,"giu");
   const codePath=/^(?:[a-z]:)?[^\n<>:]+\.[a-z][\w-]{0,11}$/i;
   const basename=/^[\p{L}\p{M}\p{N}\p{So}_+%.-]+\.(md|mdown|markdown|mkd|py|rs|toml|tsx?|jsx?|json|go|java|cpp|c|h|css|html?|zip|yaml|yml|sh|txt|[ct]sv|pdf|png|jpe?g|gif|webp)$/iu;
-  function inline(node,text,thread,cwd){
+  function inline(node,text,thread,cwd,refs){
+    function record(f){
+      if(refs&&f&&(!refs.has(f.path)||f.line&&!refs.get(f.path).line))refs.set(f.path,f);
+      return f;
+    }
     const ref=(raw,kind="reference")=>projectRef(raw,thread,cwd,kind);
     function plain(s){
       let pos=0;
@@ -161,7 +167,7 @@ const messageFiles=(()=>{
         if(!match[1])continue; // Do not reinterpret part of a URL.
         const raw=match[1],f=ref(raw);
         if(!f)continue;
-        node.append(s.slice(pos,match.index+match[0].length-raw.length),link(f,raw));
+        node.append(s.slice(pos,match.index+match[0].length-raw.length),link(record(f),raw));
         pos=match.index+match[0].length;
       }
       if(pos<s.length)node.append(s.slice(pos));
@@ -178,18 +184,21 @@ const messageFiles=(()=>{
         if(through<0){node.append(text.slice(match.index));return;}
         const f=ref(destination(text.slice(end+2,through)),"link");
         const label=text.slice(parts.lastIndex,end).replace(/^(`|\*\*)(.+)\1$/,"$2");
-        node.append(!f?text.slice(match.index,through+1):token==="!["?card(f):link(f,label));
+        if(!f)node.append(text.slice(match.index,through+1));
+        else if(token!=="![")node.append(link(record(f),label));
+        else if(refs)record(f);
+        else node.append(card(f));
         parts.lastIndex=through+1;
       }else{
         plain(text.slice(pos,match.index));
         if(token.startsWith("`")){
           const code=el("code"),raw=token.slice(1,-1);
           const f=codePath.test(raw.replace(lineSuffix,""))&&ref(raw);
-          code.append(f&&(/[\\/]/.test(raw)||basename.test(f.name))?link(f,raw):raw);
+          code.append(f&&(/[\\/]/.test(raw)||basename.test(f.name))?link(record(f),raw):raw);
           node.append(code);
         }else{
           const strong=el("strong");
-          inline(strong,token.slice(2,-2),thread,cwd);node.append(strong);
+          inline(strong,token.slice(2,-2),thread,cwd,refs);node.append(strong);
         }
       }
       pos=parts.lastIndex;
@@ -307,9 +316,16 @@ const messageFiles=(()=>{
       }catch{/* The card stays usable for an explicit retry. */}
       finally{if(pendingThumbs.get(f.id)===job)pendingThumbs.delete(f.id);}
     };
+    schedule(box,start);
+  }
+  function schedule(box,start){
     jobs.set(box,start);
     if(visible)visible.observe(box);else{queued.add(box);queueMicrotask(pump);}
   }
+  function unschedule(box){
+    visible?.unobserve(box);jobs.delete(box);queued.delete(box);
+  }
+  const displays=createFileCards({source:byteSource,inspect,schedule,unschedule,size:listedSize,type});
   // An empty relative folder is a project copy at the root. An absent
   // folder belongs to a local file, even if the name and size are identical.
   function copyLabel({local:file,localNumber}){
@@ -318,9 +334,9 @@ const messageFiles=(()=>{
     const folder=localNumber?"本机 "+localNumber:path||"项目根目录";
     return {folder,title:path?path+file.name:file.name+"（"+folder+"）"};
   }
-  function card(f,draft=false){
+  function card(f,draft=false,preview=false,shortFolder){
     const box=el("span",null,draft?"fileCard chip":"fileCard"),mark=el("span",null,"fileMark");
-    mark.append(icon("document"));thumbnail(mark,f);
+    if(!preview){mark.append(icon("document"));thumbnail(mark,f);}
     const b=button("","fileOpen",()=>{if(!$("choicePanel").open)open(f);}),label=el("span",null,"fileLabel");
     // The adjacent save button can bypass preview. Identify its source on touch screens too.
     const copy=copyLabel(f);
@@ -338,18 +354,21 @@ const messageFiles=(()=>{
       metadata.forEach((part,i,all)=>detail.append(el("span",part+(i+1<all.length?" · ":""))));
       label.append(detail);
     }
-    b.title=target;b.setAttribute("aria-label","预览 "+target);b.append(mark,label);box.append(b);
+    b.title=target+(f.line?" · 第 "+f.line+" 行":"");b.setAttribute("aria-label","预览 "+target);b.append(mark,label);box.append(b);
     if(f.path)syncReference(b,f);
     if(!draft){
       const save=button("","fileSave",()=>open(f,"save"));
       save.title=filePreview.saveLabel()+" "+target;save.setAttribute("aria-label",save.title);
       if(f.path)save.classList.add("projectSave");
       save.append(icon("download"));box.append(save);
+      if(preview)displays.attach(box,f,shortFolder||folder);
     }
     return box;
   }
-  function cards(e,thread){
-    const list=el("div",null,"fileCards");
+  function cards(e,thread,refs,prior){
+    const preview=!!refs;
+    const list=prior||el("div",null,preview?"fileCards replyFiles":"fileCards");
+    const files=[],seen=new Set();
     for(const part of e.attachments||[]){
       // Older hosts can send an empty image path next to a usable attachment.
       const path=typeof part?.path==="string"?part.path:"";
@@ -359,10 +378,31 @@ const messageFiles=(()=>{
         else if((part?.local||part?.id)&&typeof part.name==="string"&&part.name)
           f={...part,session:thread?.session,before:e.pageEnd};
       }
-      if(f)list.append(card(f));
-      else list.append(el("small",path||"附件不可用"));
+      if(f?.path){
+        if(seen.has(f.path))continue;
+        seen.add(f.path);f=refs?.get(f.path)||f;
+      }
+      files.push(f||path||"附件不可用");
     }
-    return list.childElementCount?list:null;
+    for(const [path,f] of refs||[])if(!seen.has(path))files.push(f);
+    // Keep the distinguishing segment visible when basenames collide.
+    // Full paths remain on the open and save targets.
+    const labels=preview?projectLabels(files.filter(f=>f.path).map(f=>f.path)):null;
+    // Streaming Markdown is reparsed, but stable cards keep their preview,
+    // menu target and pending reads. A changed destination owns a new card.
+    let i=0;
+    for(const f of files){
+      const suffix=labels?.get(f.path),folder=suffix?.includes("/")&&suffix!==f.path?
+        "…/"+suffix.slice(0,-f.name.length):null;
+      const key=json([f,folder]),old=list.children[i++];
+      if(old?.cardKey===key&&!f.local)continue;
+      const node=typeof f==="string"?el("small",f):card(f,false,preview,folder);
+      node.cardKey=key;
+      if(old)old.replaceWith(node);else list.append(node);
+    }
+    while(list.childElementCount>i)list.lastChild.remove();
+    if(!i){list.remove();return null;}
+    return list;
   }
   function tool(e,thread,parent){
     let input;
@@ -391,7 +431,7 @@ const messageFiles=(()=>{
     const key=!files.some(f=>f?.local)&&json([thread.session,thread.project,e.pageEnd,cwd,files]);
     const prior=parent?.querySelector(":scope > .fileCards");
     if(key&&prior?.toolFiles===key)return prior;
-    const list=cards({attachments:files,pageEnd:e.pageEnd,cwd},thread);
+    const list=cards({attachments:files,pageEnd:e.pageEnd,cwd},thread,new Map());
     list.toolFiles=key;
     return list;
   }
@@ -688,6 +728,7 @@ const messageFiles=(()=>{
     }
     render().catch(e=>{
       if(!live())return;
+      if(f.path)displays.refresh(f,{unavailable:e.message==="FILE_TOO_LARGE"?"超出预览上限":"暂时无法预览"});
       if(f.path&&e.message==="FILE_TOO_LARGE"){
         status.textContent=[failure(e),origin,f.path].filter(Boolean).join(" · ");
         pathActions();
@@ -762,6 +803,7 @@ const messageFiles=(()=>{
         const progress=(n,total)=>{status.textContent="正在读取 "+size(n)+" / "+size(total);};
         blob=await source.read(0,undefined,live,progress,!parent&&!f.id&&intent==="preview");
         if(!live())return;
+        if(blob&&f.path)displays.refresh(f,{blob,size:source.size,version:source.version});
         kind=blob?await inspect(blob):{mime:"application/zip"};
       }
       if(!live())return;
@@ -871,7 +913,7 @@ const messageFiles=(()=>{
       if(intent==="share"&&mobile)share?.click();
     }
   }
-  return {listedSize,card,cards,open,bindMenu,back,close,closeProject,reset,inline,tool,checkUpload,prepareUpload,syncReferences,choosingPath,sync:()=>syncActions?.()};
+  return {listedSize,card,cards,open,bindMenu,back,close,closeProject,reset,inline,tool,checkUpload,prepareUpload,syncReferences,syncDisplay:displays.syncDisplay,choosingPath,sync:()=>syncActions?.()};
 })();
 
 // A single read-only navigator for a task, an approved computer location and

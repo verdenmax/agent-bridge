@@ -7,6 +7,8 @@ function el(tag, text, cls) {
   return node;
 }
 const paths = {
+  picture:"M3 7q0-3 3-3h12q3 0 3 3v10q0 3-3 3H6q-3 0-3-3ZM4 17l5-6 4 4 3-3 5 5M15 8h.5",
+  grid:"M4 4h16v16H4zM4 9h16M4 14h16M10 9v11",
   document:"M5 3h9l5 5v13H5zM14 3v6h5M9 13h6M9 17h4",
   download:"M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4",
   bolt:"M13 2 4 14h7l-1 8 10-12h-8z",check:"M4 12l5 5L20 6",mic:"M9 6a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zM5 11a7 7 0 0 0 14 0M12 18v3",
@@ -1613,7 +1615,9 @@ function select(row,{initialText="",createdAtRevision,resuming=false}={}){
       $("dialogBody").replaceChildren();
     }
   }
-  messageFiles.reset();
+  // The next visit to the same task may reuse its version-checked bytes.
+  // Landing, a workspace replacement and a changed file grant purge them.
+  messageFiles.reset({keepFiles:!!row});
   const id=++version;
   if(current){
     const draft=firstDraft||$("text").value;
@@ -2691,6 +2695,74 @@ function engineSettings(){
   retry.click();
 }
 const resetLayout=mobile?null:layout();
+// Presentation belongs to this viewer, even when switching computers.
+// WKWebView uses a nonpersistent store. Its host seeds this bit before first paint.
+const fileDisplay=(()=>{
+  const key=mobile?"phone.fileDisplay":"console.fileDisplay";
+  let compact=ios?window.bridgeCompactFiles===true:stored(),temporary=false,revision=0;
+  function stored(){
+    try{return localStorage.getItem(key)==="compact";}catch{return false;}
+  }
+  function reflect(panel=$("dialogBody").querySelector(".fileDisplayOptions")){
+    if(!panel)return;
+    for(const b of panel.querySelectorAll("button"))
+      b.setAttribute("aria-pressed",String(compact===(b.dataset.fileMode==="compact")));
+    const detail=compact?"显示文件类型和名称，点击可预览。":"图片、表格和代码片段直接显示在消息里。";
+    const hint=temporary?"无法保存偏好，仅在当前页面生效。":"默认使用大图预览，仅在本机生效。";
+    syncPlainText(panel.querySelector("small"),detail+"\n"+hint);
+  }
+  function apply(value){
+    const changed=value!==compact;
+    compact=value;temporary=false;reflect();
+    if(changed)messageFiles.syncDisplay();
+  }
+  function select(value){
+    if(value===compact&&!temporary)return;
+    const id=++revision;
+    apply(value);
+    function failed(){
+      if(revision===id){temporary=true;reflect();}
+    }
+    if(ios)native({action:"fileDisplay",compact}).catch(failed);
+    else try{localStorage.setItem(key,compact?"compact":"large");}catch{failed();}
+  }
+  if(!ios)window.addEventListener("storage",e=>{
+    if(e.key===key||e.key===null)apply(stored());
+  });
+  function sample(list){
+    const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+    svg.setAttribute("viewBox","0 0 108 60");svg.setAttribute("aria-hidden","true");
+    function stroke(d,color,width){
+      const path=document.createElementNS(svg.namespaceURI,"path");
+      path.setAttribute("d",d);path.setAttribute("fill","none");path.setAttribute("stroke",color);
+      path.setAttribute("stroke-width",width);path.setAttribute("stroke-linecap","round");
+      svg.append(path);
+    }
+    if(!list)stroke("M7 20 25 11 46 15 68 6 87 10 101 4","var(--file-choice)",2.5);
+    const colors=["var(--file-choice)","#e45a56","#189876"];
+    for(const [i,y] of (list?[10,30,50]:[33,51]).entries()){
+      stroke("M11 "+y+"h1",colors[i],10);
+      stroke("M23 "+(y-2)+"h45","var(--secondary)",3);
+      stroke("M23 "+(y+3)+"h27","var(--stroke)",2);
+      stroke("M97 "+(y-4)+"v6m-3-3 3 3 3-3m-6 6h6","var(--secondary)",1.4);
+    }
+    return svg;
+  }
+  function options(){
+    const panel=el("section",null,"settingsGroup fileDisplayOptions"),heading=el("h3","会话文件预览");
+    const choices=el("div"),help=el("small");
+    choices.setAttribute("role","group");choices.setAttribute("aria-label",heading.textContent);
+    help.setAttribute("role","status");
+    for(const list of [false,true]){
+      const b=button("","",()=>select(list));
+      const label=el("span",list?"紧凑列表":"大图预览");
+      b.dataset.fileMode=list?"compact":"large";
+      label.append(icon("check"));b.append(sample(list),label);choices.append(b);
+    }
+    panel.append(heading,choices,help);reflect(panel);return panel;
+  }
+  return {compact:()=>compact,options};
+})();
 function desktopSettings(){
   const defaults=button("新任务默认设置","settingsItem",()=>taskDialog(true));defaults.id="defaults";
   const computer=button("全局配对手机","settingsItem",()=>phoneAccess.start(true));
@@ -2709,7 +2781,7 @@ function desktopSettings(){
   const checks=button("引擎检测","settingsItem",engineSettings);
   checks.prepend(icon("code"));checks.id="engineCheck";
   const mode=el("p");mode.id="desktopMode";
-  modal("设置",defaults,...(about?.windows?[checks]:[]),computer,devicesButton,...(["off","relay"].includes(about?.network)?[]:[service]),refreshButton,...(sidebar?[reset]:[]),mode);
+  modal("设置",defaults,...(about?.windows?[checks]:[]),computer,devicesButton,...(["off","relay"].includes(about?.network)?[]:[service]),refreshButton,...(sidebar?[reset]:[]),fileDisplay.options(),mode);
   drawerParent("#disconnect");
   // A different console can join or leave a relay while this tab stays open.
   syncPairButtons();
@@ -3126,14 +3198,17 @@ function applyScope(data,full=false,request=++scopeRead){
   if(previous&&!!previous.decide!==!!data.decide)++decisionRevision;
   const replaced=previous&&(previous.workspace!==data.workspace||!!previous.machine!==!!data.machine||
     (data.workspace&&previous.project!==data.project));
-  const lostFiles=previous?.files&&fileScopeKey(previous)!==fileScopeKey(data);
+  // Both clients keep file previews. Re-reading unchanged engine options
+  // must not discard cached bytes or schedule all visible cards again.
+  const filesChanged=!catalog||fileScopeKey(catalog)!==fileScopeKey(data);
+  const lostFiles=previous?.files&&filesChanged;
   const staleRoots=previous?.files&&previous.file_policy?.revision!==data.file_policy?.revision&&
     $("modal").open&&!!$("modal").querySelector(".filePane[data-locations]");
   const lostDecide=mobile&&!data.decide&&(previous?.decide||snapshot?.pending?.length);
   catalog=full||replaced?data:{...catalog,...data};
   if(!catalog.files)delete catalog.file_policy;
   document.body.classList.toggle("noFileExport",!data.files||!!data.file_policy?.preview_only);
-  if(!previous||fileScopeKey(previous)!==fileScopeKey(data))messageFiles.syncReferences();
+  if(filesChanged)messageFiles.syncReferences();
   const lostSandbox=previous?.sandbox&&!data.sandbox;
   const lostWrite=previous?.write&&!data.write;
   // A later grant cannot revive an earlier first send, resume or upload.

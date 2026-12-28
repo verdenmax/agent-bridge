@@ -701,8 +701,8 @@ function header(){
 }
 
 // A deliberately small block renderer. Tool and model content never become HTML.
-function renderResponse(node,text,thread,cwd){
-  const inline=(element,value)=>messageFiles.inline(element,value,thread,cwd);
+function renderResponse(node,text,thread,cwd,refs){
+  const inline=(element,value)=>messageFiles.inline(element,value,thread,cwd,refs);
   const lines=text.split("\n"),cells=line=>line.trim().replace(/^\||\|$/g,"").split("|").map(s=>s.trim());
   for(let i=0;i<lines.length;i++){
     const line=lines[i],heading=line.match(/^(#{1,5})\s+(.+)/);
@@ -1272,8 +1272,11 @@ function assistantRow(previous,shape,text,thread){
   }
   if(text===message.text)return previous;
   const bubble=previous.querySelector(".bubble"),next=document.createDocumentFragment();
-  renderResponse(next,text,thread,shape.cwd);
+  const refs=new Map(),wrap=bubble.parentNode;
+  renderResponse(next,text,thread,shape.cwd,refs);
   extendResponse(bubble,next);
+  const files=messageFiles.cards(shape,thread,refs,wrap.querySelector(":scope > .replyFiles"));
+  if(files&&!files.parentNode)bubble.after(files);
   message.text=text;
   return previous;
 }
@@ -1334,7 +1337,7 @@ function messageRow(e,thread,status,replies){
   if(agent)row.append(badge(thread.engine));
   const wrap=el("div",null,"copy");
   const label=agent?names[thread.engine]:e.role==="peer"?"协作消息":"我";
-  const bubble=el("div",null,"bubble");
+  const bubble=el("div",null,"bubble"),refs=agent?new Map():null;
   if(agent&&e.followup&&replies){
     bubble.append(replies?.get(json([thread.session,e.followup.id]))||followupCard(e.followup,thread));
   }else if(agent&&e.followup){
@@ -1347,7 +1350,7 @@ function messageRow(e,thread,status,replies){
     if(record.childElementCount>1)bubble.append(record);
     else bubble.textContent=questions[0].question;
   }else if(agent){
-    renderResponse(bubble,e.text||"",thread,e.cwd);
+    renderResponse(bubble,e.text||"",thread,e.cwd,refs);
   }else bubble.textContent=e.text||"";
   if(e.truncated)bubble.append(el("small"," … 已截断"));
   row.setAttribute("aria-label",label);
@@ -1355,9 +1358,10 @@ function messageRow(e,thread,status,replies){
   const footer=messageFooter(e,agent);
   if(thread&&e.text&&!e.followup)messageActions.bind(bubble,footer,()=>e.text,e.truncated);
   if(status)footer.prepend(el("span",status));
-  const files=messageFiles.cards(e,thread);
-  if(files)wrap.append(files);
-  if(bubble.hasChildNodes()||!files)wrap.append(bubble);
+  const files=messageFiles.cards(e,thread,refs);
+  if(files&&!agent)wrap.append(files);
+  if(agent||bubble.hasChildNodes()||!files)wrap.append(bubble);
+  if(files&&agent)wrap.append(files);
   wrap.append(footer);
   row.append(wrap);return row;
 }

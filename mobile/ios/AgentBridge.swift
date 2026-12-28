@@ -62,6 +62,7 @@ private enum Device {
 // Legacy single-computer targets and current directories share the same
 // active peer check. Route edits must never switch the selected computer.
 enum ComputerBook {
+    static let compactFilesKey="compactFiles"
     private static func peer(_ target:[String:Any]) -> String? {
         guard let to=target["to"] as? [String:Any],let id=to["id"] as? String,!id.isEmpty else {return nil}
         return id
@@ -89,6 +90,9 @@ enum ComputerBook {
             } else if action=="load" {return ["ok":true,"data":NSNull()]}
         }
         switch action {
+        case "fileDisplay":
+            guard let compact=request["compact"] as? Bool else {return ["ok":false,"error":"BAD_INPUT"]}
+            store.set(compact,forKey:compactFilesKey)
         case "takeTour":
             let first = !store.bool(forKey:"offeredTour")
             if first {store.set(true,forKey:"offeredTour")}
@@ -239,6 +243,12 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
         NotificationCenter.default.addObserver(self, selector:#selector(background), name:UIApplication.didEnterBackgroundNotification, object:nil)
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
+        // Seed the presentation choice before any cards request content.
+        // Never persist the web page or interpolate data into the script.
+        if UserDefaults.standard.bool(forKey:ComputerBook.compactFilesKey) {
+            config.userContentController.addUserScript(WKUserScript(source:"window.bridgeCompactFiles=true",
+                injectionTime:.atDocumentStart,forMainFrameOnly:true))
+        }
         config.userContentController.add(self, name:"bridge")
         web = WKWebView(frame:.zero, configuration:config)
         web.navigationDelegate = self
@@ -395,7 +405,7 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
             UIApplication.shared.open(url,options:[:]) { [weak self] ok in
                 self?.deliver(id,["ok":ok,"error":"NO_HANDLER"])
             }
-        case "load", "save", "forget", "takeTour":
+        case "load", "save", "forget", "takeTour", "fileDisplay":
             deliver(id,ComputerBook.perform(action,request,store:.standard))
         case "permissionStatus":
             deliver(id,["ok":true,"data":[

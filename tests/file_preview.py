@@ -6,6 +6,31 @@ import zipfile
 from playwright.async_api import expect
 
 
+async def reply_cards(page,client,capture):
+    """Exercise the settings a user sees against the same live reply."""
+    cards=page.locator("#messages .replyFile")
+    hit=cards.locator(".excerptHit code")
+    await expect(cards).to_have_count(2)
+    await expect(hit).to_have_text("UI preview safe <script>demo</script>")
+    await expect(cards.locator(".excerptImage img")).to_be_visible()
+    await capture(page,client+"-large-files")
+    for before,after in [("large","compact"),("compact","large")]:
+        if client=="phone":
+            await page.locator("#switcher").click()
+            await page.locator("#disconnect").click()
+        else:
+            await page.locator("#settings").click()
+        await expect(page.locator(f'[data-file-mode="{before}"]')).to_have_attribute("aria-pressed","true")
+        await page.locator(f'[data-file-mode="{after}"]').click()
+        await page.locator("#close").click()
+        if after=="compact":
+            await expect(cards.locator(".fileExcerpt")).to_have_count(0)
+            await expect(cards.locator(".fileSave")).to_have_count(2)
+            await capture(page,client+"-compact-files")
+        else:
+            await expect(hit).to_have_text("UI preview safe <script>demo</script>")
+
+
 async def preview_contract(pc,app,device,capture):
     # Print a real PDF locally. The second page deliberately has no text layer.
     printer=await pc.context.browser.new_page()

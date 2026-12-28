@@ -1460,3 +1460,109 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
   #tour .tourButtons{padding:6px 10px}
   #tour .tourCard:is([data-side=left],[data-side=right]) .tourButtons button{padding-inline:8px;min-width:48px}
 }
+
+/* Device-local choice shown inline in both settings panels. */
+.fileDisplayOptions{--file-choice:#584ade;margin:12px 0 16px}
+.fileDisplayOptions h3{margin:0 0 7px 12px;font-size:13px;line-height:1.5;font-weight:500;color:var(--muted)}
+.fileDisplayOptions>div{display:flex;gap:10px}
+.fileDisplayOptions button{
+  flex:1;min-width:0;min-height:48px;flex-direction:column;gap:7px;white-space:normal;overflow-wrap:anywhere;
+  background:var(--chip);padding:10px;border-radius:15px;border:1px solid transparent;color:var(--ink)
+}
+.fileDisplayOptions button>svg{width:100%;max-width:128px;height:62px;background:var(--surface);border-radius:7px;padding:4px}
+.fileDisplayOptions button>span{display:flex;gap:5px;align-items:center;justify-content:space-between;width:100%;font-size:14px;line-height:1.36;text-wrap:balance}
+.fileDisplayOptions span svg{width:17px;height:17px;border:1px solid var(--secondary);border-radius:50%;color:transparent}
+.fileDisplayOptions button[aria-pressed=false] span path{visibility:hidden}
+.fileDisplayOptions button[aria-pressed=true]{color:var(--file-choice);border-color:currentColor;box-shadow:inset 0 0 0 1px currentColor;background:var(--pale)}
+.fileDisplayOptions button[aria-pressed=true] span svg{color:var(--surface);background:var(--file-choice);border-color:var(--file-choice);stroke-width:3}
+.fileDisplayOptions small{display:block;color:var(--muted);font-size:12px;line-height:1.5;margin:6px 12px 0;white-space:pre-line}
+@media(prefers-color-scheme:dark){.mobile .fileDisplayOptions{--file-choice:#bdb6ff}}
+@media(max-height:460px){.fileDisplayOptions button>svg{height:40px}}
+@media(max-height:340px) and (max-width:419px){
+  .fileDisplayOptions>div{flex-direction:column}
+  .fileDisplayOptions button{flex:auto}
+}
+@media(max-height:340px){
+  .fileDisplayOptions button{flex-direction:row;padding-block:5px}
+  .fileDisplayOptions button>svg{width:36%;max-width:76px}
+  .fileDisplayOptions button>span{flex:1;min-width:0}
+}
+@media(forced-colors:active){
+  .fileDisplayOptions button{border-width:2px}
+  .fileDisplayOptions button[aria-pressed=true]{border-color:Highlight}
+}
+
+/* Reply & tool file previews. Keep the same buttons (focus, hold, save)
+   while a visible card is enriched or its display preference changes. */
+.msg:not(.me) .copy:has(>.replyFiles){flex:1}
+.replyFiles{
+  width:100%;min-width:0;display:grid;align-items:start;
+  grid-template-columns:repeat(auto-fit,minmax(min(312px,100%),1fr));gap:10px;margin:10px 0 6px
+}
+.replyFiles:has(.compactFile){grid-template-columns:repeat(auto-fit,minmax(min(254px,100%),1fr))}
+.replyFiles>small{white-space:pre-wrap;overflow-wrap:anywhere}
+.fileCard.replyFile{display:block;position:relative;width:100%;min-width:0;padding:0;white-space:normal;border-radius:16px}
+.replyFile .fileOpen{
+  display:grid;grid-template-columns:40px minmax(0,1fr) 44px;width:100%;padding:9px 5px 9px 12px;
+  gap:0 10px;min-height:60px;white-space:normal;user-select:text;position:relative
+}
+.replyFile .fileOpen:focus-visible,.replyFile .fileSave:focus-visible{outline-offset:-3px}
+.fileCard.replyFile .fileSave{position:absolute;top:6px;right:4px;height:48px;width:48px}
+.replyFile .fileOpen .fileLabel b{display:flex;align-items:baseline;font-weight:600}
+.replyFile b>bdi,.replyFile .fileDirectory{overflow:hidden;text-overflow:ellipsis;white-space:pre;min-width:0}
+.replyFile .fileDirectory{direction:ltr;unicode-bidi:isolate}
+.replyFile .fileLabel small{display:flex;flex-wrap:nowrap;white-space:pre;align-items:center;min-width:0}
+.replyFile .fileLabel small span{overflow:hidden;text-overflow:ellipsis}
+.replyFile .fileLabel .fileDirectory+span{flex:none;max-width:75%}
+.replyFile .fileOpen .fileMark{--type-color:var(--secondary);color:var(--type-color);background:color-mix(in srgb,var(--type-color) 11%,var(--surface))}
+.replyFile .fileOpen [data-kind=image]{--type-color:#594bd9}
+.replyFile .fileOpen [data-kind=pdf]{--type-color:#ca3837}
+.replyFile .fileOpen [data-kind=sheet]{--type-color:#097f5b}
+.replyFile .fileOpen [data-kind=code]{--type-color:#a25a08}
+.replyFile .fileOpen [data-kind=markdown]{--type-color:#305fc0}
+.replyFile .fileMark>span{background:var(--type-color);color:white;padding:3px 4px;font-size:11px;font-weight:700;border-radius:4px}
+.replyFile [data-kind=pdf]>span{padding:8px 3px 5px;border-top-right-radius:8px}
+@media(prefers-color-scheme:dark){
+  .replyFile .fileOpen [data-kind=image]{--type-color:#b3a9ff}
+  .replyFile .fileOpen [data-kind=pdf]{--type-color:#ff9691}
+  .replyFile .fileOpen [data-kind=sheet]{--type-color:#5bdaaf}
+  .replyFile .fileOpen [data-kind=code]{--type-color:#ffbc65}
+  .replyFile .fileOpen [data-kind=markdown]{--type-color:#89b6ff}
+  .replyFile .fileMark>span{color:#191921}
+}
+.replyFile .fileOpen .fileExcerpt{
+  grid-column:1/-1;grid-row:2;min-width:0;margin:9px 7px 3px 0;
+  text-align:left;line-height:1.5;font-weight:400;font-size:13px;
+  color:var(--secondary);white-space:normal;overflow-wrap:anywhere
+}
+.fileExcerpt>b{display:block;color:var(--ink);text-overflow:ellipsis;white-space:nowrap;overflow:hidden;margin-bottom:4px}
+.fileExcerpt>span:not(.excerptLine){display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.replyFile .fileOpen .excerptImage{grid-row:1;overflow:hidden;margin:-9px -5px 9px -12px;background:var(--chip)}
+.replyFile .excerptImage img{width:100%;height:auto;max-height:clamp(132px,29dvh,310px);object-fit:contain;display:block}
+.replyFile[data-preview=image] .fileSave{top:auto;bottom:6px}
+.replyFile[data-preview=pdf] .fileOpen{grid-template-columns:58px minmax(0,1fr) 44px;min-height:94px}
+.replyFile[data-preview=pdf] .fileMark{display:none}
+.replyFile[data-preview=pdf] .fileLabel{grid-column:2;align-self:end}
+.replyFile .fileOpen .excerptPdf{display:contents}
+.replyFile .excerptPdf img{grid-area:1 / 1 / 3 / 2;object-fit:contain;max-height:82px;max-width:100%;border-radius:3px;border:1px solid var(--stroke)}
+.replyFile .excerptPdf>span{grid-area:2/2/3/3;align-self:start;margin-top:4px}
+.replyFile[data-preview=pdf] .fileSave{top:calc(50% - 24px)}
+.replyFile .fileOpen .excerptCode,.replyFile .fileOpen .excerptTable{background:var(--chip);overflow:hidden;border-radius:9px;color:var(--ink)}
+.excerptTable table{width:100%;table-layout:fixed;font-size:12px;line-height:1.4;border-collapse:collapse}
+.excerptTable :is(td,th){padding:6px 9px;overflow:hidden;text-overflow:ellipsis;text-align:left;white-space:nowrap}
+.excerptTable td{border-top:1px solid var(--stroke)}
+.excerptTable th{color:var(--secondary);font-weight:500}
+.replyFile .fileOpen .excerptCode{padding:6px 0;font:12px/1.75 ui-monospace,Consolas,monospace}
+.excerptCode .excerptLine{display:flex;align-items:baseline;gap:10px;padding-inline:9px;min-height:1.75em}
+.excerptLine code{font:inherit;white-space:pre;overflow:hidden;text-overflow:ellipsis;tab-size:2;padding:0;background:none}
+.excerptNumber{min-width:3ch;color:var(--secondary);text-align:right;flex:none;user-select:none}
+.excerptLine.excerptHit{box-shadow:inset 3px 0 currentColor;background:var(--pale);color:var(--accent)}
+@media(prefers-color-scheme:dark){.excerptLine.excerptHit{background:#383354;color:#e0dbff}}
+:is(.mobile,.narrow) .replyFiles{grid-template-columns:minmax(0,1fr)}
+.mobile .replyFiles:has(.compactFile){gap:0;border:1px solid var(--stroke);border-radius:16px;overflow:hidden}
+.mobile .replyFiles .compactFile{border:0;border-radius:0}
+.mobile .compactFile+.compactFile:before{content:"";position:absolute;left:62px;right:12px;top:0;border-top:1px solid var(--stroke)}
+@media(max-width:400px){
+  .replyFile .fileOpen{column-gap:8px;padding-left:9px}
+  .replyFile .fileOpen .excerptImage{margin-left:-9px}
+}

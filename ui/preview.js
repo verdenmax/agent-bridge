@@ -5,27 +5,44 @@ const filePreview=(()=>{
   const saveLabel=()=>mobile?"保存到设备":"下载";
   const scripts=new Map(),retries=new Map();
   function load(name,signal){
+    // An inline card and the full viewer can wait on the same local parser.
+    // Cancelling either one must not interrupt the other.
+    if(signal.aborted)return Promise.reject(Error("CANCELLED"));
     if(!scripts.has(name)){
-      scripts.set(name,new Promise((resolve,reject)=>{
-        const script=el("script"),retry=retries.get(name)||0;
-        const fail=()=>finish(false),timer=setTimeout(fail,15000);
-        function finish(ok){
-          clearTimeout(timer);signal.removeEventListener("abort",fail);
-          script.onload=script.onerror=null;
-          script.remove();
-          if(ok)resolve();
-          else{scripts.delete(name);retries.set(name,retry+1);reject(Error("UNAVAILABLE"));}
-        }
-        // A loopback browser may otherwise join the stalled request. Native
-        // asset handlers require the exact bundled filename.
-        script.src=retry&&location.protocol==="http:"?name+"?retry="+retry:name;
-        script.onload=()=>finish(true);
-        script.onerror=fail;
-        signal.addEventListener("abort",fail,{once:true});
-        document.head.append(script);
-      }));
+      const script=el("script"),retry=retries.get(name)||0;
+      const job={waiting:new Set(),cancel:()=>finish(false)},timer=setTimeout(job.cancel,15000);
+      scripts.set(name,job);
+      function finish(ok){
+        clearTimeout(timer);
+        script.onload=script.onerror=null;
+        script.remove();
+        if(ok)job.ready=true;
+        else{scripts.delete(name);retries.set(name,retry+1);}
+        for(const done of job.waiting)done(ok);
+        job.waiting.clear();
+      }
+      // A loopback browser may otherwise join the stalled request. Native
+      // asset handlers require the exact bundled filename.
+      script.src=retry&&location.protocol==="http:"?name+"?retry="+retry:name;
+      script.onload=()=>finish(true);
+      script.onerror=job.cancel;
+      document.head.append(script);
     }
-    return scripts.get(name);
+    const job=scripts.get(name);
+    if(job.ready)return Promise.resolve();
+    return new Promise((resolve,reject)=>{
+      function abort(){
+        job.waiting.delete(done);
+        reject(Error("CANCELLED"));
+        if(!job.waiting.size)job.cancel();
+      }
+      function done(ok){
+        signal.removeEventListener("abort",abort);
+        if(ok)resolve();else reject(Error("UNAVAILABLE"));
+      }
+      job.waiting.add(done);
+      signal.addEventListener("abort",abort,{once:true});
+    });
   }
   function workerFor(source){
     const url=URL.createObjectURL(new Blob([source],{type:"text/javascript"}));
@@ -37,7 +54,7 @@ const filePreview=(()=>{
   }
 
   // Only local parser code is executable. The document itself enters as a message.
-  async function markdown(text,signal){
+  async function markdown(text,signal,brief=false){
     await load("markdown-parser.js",signal);
     if(signal.aborted)return;
     const {worker:parser,stop:shutdown}=workerFor(window.bridgeMarkdownParser+
@@ -106,7 +123,7 @@ const filePreview=(()=>{
           case "link":case "image":{
             const label=nest("span");
             if(item.type==="image")label.prepend("▧ ");
-            if(label.textContent!==item.href)label.append(el("small"," ("+item.href+")"));
+            if(!brief&&label.textContent!==item.href)label.append(el("small"," ("+item.href+")"));
             break;
           }
           case "text":
@@ -118,7 +135,8 @@ const filePreview=(()=>{
         }
       }
     }
-    render(root,tokens);
+    render(root,brief?tokens.slice(0,12):tokens);
+    if(brief)return root;
     // Let keyboard users reach nested scrollers without tabbing through every short example.
     const blocks=root.querySelectorAll("pre,.markdownTable");
     if(blocks.length){
@@ -136,13 +154,29 @@ const filePreview=(()=>{
     return root;
   }
 
+  function tableRows(rows,brief){
+    const wrap=el(brief?"span":"div",null,brief?"fileExcerpt excerptTable":"fileTable markdownTable filePreview");
+    const table=el("table");
+    for(const [i,fields] of rows.entries()){
+      const row=table.insertRow();
+      for(const field of fields){
+        if(!i&&/[\r\n]/.test(field))wrap.classList.add("multilineHeader");
+        row.append(el(i?"td":"th",brief?truncate(field,80):field));
+      }
+    }
+    wrap.append(table);return wrap;
+  }
+  function tableExcerpt(rows,detail){
+    return rows.length?{kind:"table",node:tableRows(rows,true),detail}:null;
+  }
   // Delimited values stay literal, including formula-like cells. Cap DOM size and
   // keep the complete source available even when a table is too large or malformed.
-  function tableView(text,delimiter){
-    const wrap=el("div",null,"fileTable markdownTable filePreview"),table=el("table");
-    let row,field="",quoted=false,closed=false,cells=0;
+  function tableView(text,delimiter,brief=false,partial=false){
+    const rows=[];
+    let row=[],field="",quoted=false,closed=false,cells=0,count=0;
     for(let i=0;i<=text.length;i++){
       const c=text[i];
+      if(partial&&c===undefined)break; // Do not show a truncated last record.
       if(quoted){
         if(c===undefined)throw Error("QUOTE");
         if(c==='"'){
@@ -150,21 +184,23 @@ const filePreview=(()=>{
           else{quoted=false;closed=true;}
         }else field+=c;
       }else if(c===delimiter||c==="\n"||c==="\r"||c===undefined){
-        if(c===undefined&&!row&&!field&&!closed)break;
-        if(++cells>12000)throw Error("COMPLEX");
-        row??=table.insertRow();
-        // rowIndex walks earlier rows. We only need to recognize the header.
-        const header=!row.previousSibling;
-        if(header&&/[\r\n]/.test(field))wrap.classList.add("multilineHeader");
-        row.append(el(header?"th":"td",field));
+        if(c===undefined&&!row.length&&!field&&!closed)break;
+        if(++cells>12000){
+          if(brief)return tableExcerpt(rows);
+          throw Error("COMPLEX");
+        }
+        if(!brief||row.length<3)row.push(field);
         field="";closed=false;
-        if(c!==delimiter)row=null;
+        if(c!==delimiter){
+          if(!brief||count<3)rows.push(row);
+          count++;row=[];
+        }
         if(c==="\r"&&text[i+1]==="\n")i++;
       }else if(closed)throw Error("QUOTE");
       else if(!field&&c==='"')quoted=true;
       else field+=c;
     }
-    wrap.append(table);return wrap;
+    return brief?tableExcerpt(rows,!partial&&count>1?(count-1)+" 行":undefined):tableRows(rows,false);
   }
 
   const png=canvas=>new Promise((resolve,reject)=>{
@@ -180,39 +216,14 @@ const filePreview=(()=>{
     return png(canvas);
   }
 
-  async function pdf(view,blob,signal,copy,openHint,preview){
-    const frame=el("div",null,"pdfPage"),bar=el("div",null,"pdfBar");
-    const note=el("div","正在打开 PDF…","previewNote");
-    frame.tabIndex=0;frame.setAttribute("role","region");frame.setAttribute("aria-label","PDF 页面");
-    note.setAttribute("role","status");
-    view.append(bar,frame);frame.append(note);
-    let doc,thread,worker,loading,rendering,page,resize,index=1,zoom=1,timeout,failed=false;
-    const live=()=>!signal.aborted&&!failed;
-    function dispose(){
-      signal.removeEventListener("abort",dispose);
-      preview.cancelEdit=null;
-      resize?.disconnect();frame.onscroll=frame.onkeydown=null;
-      clearTimeout(timeout);
-      rendering?.cancel();
+  // Thumbnail and reader own separate workers. Only their local parser assets are shared.
+  function pdfSource(blob,signal,live,failure,brief=false){
+    let thread,worker,loading;
+    function close(){
       const stop=()=>{worker?.destroy();thread?.stop();worker=thread=null;};
       if(!loading)return stop();
       const deadline=setTimeout(stop,1000);
       loading.destroy().catch(()=>{}).finally(()=>{clearTimeout(deadline);stop();});
-    }
-    function failure(reason){
-      if(!live())return;
-      failed=true;dispose();copy();bar.hidden=true;bar.replaceChildren();
-      const issue=reason?.name==="PasswordException"?"此 PDF 需要密码。":
-        reason?.message==="UNAVAILABLE"?"PDF 预览资源加载失败，可重新打开文件再试。":
-        "无法预览此 PDF。";
-      note.textContent=issue+openHint;
-      frame.removeAttribute("aria-busy");frame.replaceChildren(note);
-    }
-    function beginRender(){
-      // Keep the title and toolbar stable while the worker prepares each page.
-      copy("复制本页");
-      clearTimeout(timeout);
-      timeout=setTimeout(failure,30000);
     }
     // PDF.js can silently drop text when a requested local font or CMap is missing.
     class PdfAssets{
@@ -229,9 +240,7 @@ const filePreview=(()=>{
         }
       }
     }
-    signal.addEventListener("abort",dispose,{once:true});
-    beginRender();
-    try{
+    async function open(){
       await load("pdf-reader.js",signal);
       if(!live())return;
       thread=workerFor(window.bridgePdfWorker);
@@ -251,12 +260,53 @@ const filePreview=(()=>{
       // WebKit can transfer a transparent bitmap for a large scan. Where
       // worker resizing is unreliable, bound the unscaled RGBA buffer instead.
       const offscreen=typeof OffscreenCanvas!=="undefined"&&typeof ImageDecoder!=="undefined";
-      const canvasMaxAreaInBytes=33554432;
+      const canvasMaxAreaInBytes=brief?16777216:33554432;
       loading=lib.getDocument({data,worker,BinaryDataFactory:PdfAssets,useWorkerFetch:false,
         useWasm:false,enableXfa:false,disableWorkerRendering:true,stopAtErrors:true,
         isOffscreenCanvasSupported:offscreen,canvasMaxAreaInBytes,
-        maxImageSize:offscreen?24000000:canvasMaxAreaInBytes/4,verbosity:0});
-      doc=await loading.promise;
+        maxImageSize:offscreen&&!brief?24000000:canvasMaxAreaInBytes/4,verbosity:0});
+      return loading.promise;
+    }
+    return {open,close};
+  }
+
+  async function pdf(view,blob,signal,copy,openHint,preview){
+    const frame=el("div",null,"pdfPage"),bar=el("div",null,"pdfBar");
+    const note=el("div","正在打开 PDF…","previewNote");
+    frame.tabIndex=0;frame.setAttribute("role","region");frame.setAttribute("aria-label","PDF 页面");
+    note.setAttribute("role","status");
+    view.append(bar,frame);frame.append(note);
+    let doc,rendering,page,resize,index=1,zoom=1,timeout,failed=false;
+    const live=()=>!signal.aborted&&!failed;
+    const source=pdfSource(blob,signal,live,failure);
+    function dispose(){
+      signal.removeEventListener("abort",dispose);
+      preview.cancelEdit=null;
+      resize?.disconnect();frame.onscroll=frame.onkeydown=null;
+      clearTimeout(timeout);
+      rendering?.cancel();
+      source.close();
+    }
+    function failure(reason){
+      if(!live())return;
+      failed=true;dispose();copy();bar.hidden=true;bar.replaceChildren();
+      const issue=reason?.name==="PasswordException"?"此 PDF 需要密码。":
+        reason?.message==="UNAVAILABLE"?"PDF 预览资源加载失败，可重新打开文件再试。":
+        "无法预览此 PDF。";
+      note.textContent=issue+openHint;
+      frame.removeAttribute("aria-busy");frame.replaceChildren(note);
+    }
+    function beginRender(){
+      // Keep the title and toolbar stable while the worker prepares each page.
+      copy("复制本页");
+      clearTimeout(timeout);
+      timeout=setTimeout(failure,30000);
+    }
+    signal.addEventListener("abort",dispose,{once:true});
+    beginRender();
+    try{
+      doc=await source.open();
+      const lib=window.pdfjsLib;
       if(!live())return;
       const control=(label,glyph,change)=>{
         const b=button(glyph,"quiet",()=>{change();draw();});
@@ -386,6 +436,132 @@ const filePreview=(()=>{
       }
       await draw();
     }catch(e){failure(e);}
+  }
+
+  // Decode at most a visible prefix. The bytes are supplied by the caller using
+  // the same authorization and snapshot checks as an explicit file open.
+  const truncate=(text,n)=>text.length>n?text.slice(0,n).replace(/[\ud800-\udbff]$/,"")+"…":text;
+  function paragraph(kind,title,body){
+    const clean=s=>(s||"").replace(/\s+/g," ").trim();
+    const heading=clean(title),content=clean(body);
+    if(!heading&&!content)return null;
+    const node=el("span",null,"fileExcerpt excerpt"+kind[0].toUpperCase()+kind.slice(1));
+    if(heading)node.append(el("b",truncate(heading,96)));
+    if(content)node.append(el("span",truncate(content,240)));
+    return {kind,node};
+  }
+
+  function htmlExcerpt(text){
+    // Measure only our sanitized tree. A detached node's innerText would
+    // include display:none descendants and ignore the document's styles.
+    const {reader,attached}=htmlPreview.render(text);
+    reader.inert=true;
+    Object.assign(reader.style,{position:"fixed",left:"0",top:"0",width:"540px",height:"1px",
+      overflow:"hidden",opacity:"0",pointerEvents:"none",contain:"strict"});
+    document.body.append(reader);
+    try{
+      attached();
+      const body=reader.shadowRoot.querySelector("body");
+      if(!body.getClientRects().length)return null;
+      const visible=body.innerText.trim();
+      const heading=body.querySelector("h1,h2,h3")?.innerText.trim();
+      return heading&&visible.startsWith(heading)?paragraph("html",heading,visible.slice(heading.length)):
+        paragraph("html","",visible);
+    }finally{reader.remove();}
+  }
+
+  function linesExcerpt(text,line,partial){
+    const lines=text.split(/\r\n?|\n/);
+    if(partial||!lines.at(-1))lines.pop();
+    if(!lines.length||line>lines.length)return null;
+    const node=el("span",null,"fileExcerpt excerptCode");
+    const start=line?Math.max(0,Math.min(lines.length-5,line-3)):lines.findIndex(s=>s.trim());
+    if(start<0)return null;
+    for(let i=start;i<Math.min(start+5,lines.length);i++){
+      const row=el("span",null,"excerptLine"+(i+1===line?" excerptHit":""));
+      row.append(el("span",i+1,"excerptNumber"),el("code",truncate(lines[i],180)));
+      node.append(row);
+    }
+    return {kind:"code",node};
+  }
+
+  // Keep at most one passive PDF worker. Opening the full reader never waits
+  // for this queue. Aborted cards release their caller even while queued.
+  let covers=Promise.resolve();
+  function pdfExcerpt(blob,signal){
+    const controller=new AbortController(),live=()=>!controller.signal.aborted;
+    const stop=()=>controller.abort();
+    const cancelled=new Promise(resolve=>controller.signal.addEventListener("abort",()=>resolve(null),{once:true}));
+    signal.addEventListener("abort",stop,{once:true});
+    const job=covers.then(async()=>{
+      if(!live())return null;
+      const source=pdfSource(blob,controller.signal,live,stop,true);
+      let rendering;
+      async function draw(){
+        const doc=await source.open();
+        if(!live())return null;
+        const page=await doc.getPage(1);
+        if(!live())return null;
+        const base=page.getViewport({scale:1}),scale=256/Math.max(base.width,base.height);
+        if(!(scale>0)||!Number.isFinite(scale))return null;
+        const viewport=page.getViewport({scale}),canvas=el("canvas");
+        canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);
+        rendering=page.render({canvas,viewport,annotationMode:window.pdfjsLib.AnnotationMode.DISABLE});
+        await rendering.promise;
+        if(!live())return null;
+        const node=el("span",null,"fileExcerpt excerptPdf"),img=el("img");
+        img.alt="PDF 首页";img.src=canvas.toDataURL();node.append(img);
+        // At most the first chunk of the same page's text layer. A scan
+        // remains an image, and a stalled text layer must not delay the card.
+        try{
+          const reader=page.streamTextContent().getReader();
+          const first=await Promise.race([reader.read(),cancelled,new Promise(r=>setTimeout(r,150))]);
+          const text=first?.value?.items?.slice(0,80).map(t=>t.str||"").join(" ").replace(/\s+/g," ").trim();
+          if(text)node.append(el("span",truncate(text,180)));
+        }catch{/* The cover is usable without text. */}
+        return {kind:"pdf",node,detail:doc.numPages+" 页"};
+      }
+      const timeout=setTimeout(stop,6000);
+      try{return await Promise.race([draw(),cancelled]);}
+      finally{clearTimeout(timeout);rendering?.cancel();source.close();}
+    }).catch(()=>null);
+    covers=job.then(()=>{});
+    return Promise.race([job,cancelled]).finally(()=>{signal.removeEventListener("abort",stop);stop();});
+  }
+
+  const codeNames=/\.(?:[cm]?[jt]sx?|py|rs|go|java|kts?|swift|c|cpp|cc|cxx|h|hpp|cs|jsonl?|css|scss|vue|sql|rb|php|sh|ps1|toml|ya?ml|xml|svg|ini)$/i;
+  async function excerpt({blob,name,line,partial,signal}){
+    try{
+      if(signal.aborted||!blob?.size||blob.size>2*1024*1024)return null;
+      if(/\.xlsx$/i.test(name)){
+        if(partial)return null;
+        const sheet=await archivePreview.worksheet(blob,signal);
+        if(signal.aborted||!sheet)return null;
+        return tableExcerpt(sheet.rows,(sheet.name?truncate(sheet.name,32)+" · ":"")+"原始值");
+      }
+      const raw=await blob.slice(0,32768).arrayBuffer();
+      if(signal.aborted)return null;
+      if(new TextDecoder().decode(raw.slice(0,5))==="%PDF-")return partial?null:pdfExcerpt(blob,signal);
+      if(/\.pdf$/i.test(name))return null;
+      partial=!!partial||blob.size>raw.byteLength;
+      const text=new TextDecoder("utf-8",{fatal:true}).decode(raw,{stream:partial});
+      if(!text.trim()||/[\x00-\x08\x0b\x0e-\x1f\x7f-\x9f]/.test(text))return null;
+      if(line)return linesExcerpt(text,line,partial);
+      if(/\.[ct]sv$/i.test(name))return tableView(text,/\.tsv$/i.test(name)?"\t":",",true,partial);
+      if(/\.html?$/i.test(name))return htmlExcerpt(text);
+      if(/\.(md|mdown|markdown|mkd)$/i.test(name)){
+        const doc=await markdown(text,signal,true);
+        if(signal.aborted)return null;
+        const heading=doc.querySelector("h1,h2,h3,h4,h5,h6");
+        const body=doc.querySelector("p,li,pre")||doc;
+        const title=heading?.textContent;
+        if(body===doc)heading?.remove();
+        return paragraph("markdown",title,body.textContent);
+      }
+      if(codeNames.test(name))
+        return linesExcerpt(text,null,partial);
+      return paragraph("text","",text);
+    }catch{return null;}
   }
 
   function mount({view,blob,name,line,text,mime,archive,canExport,source,picture,sendImage,live,report}){
@@ -642,5 +818,5 @@ const filePreview=(()=>{
     }
     return preview;
   }
-  return {mount,saveLabel,fileLimit,textLimit};
+  return {mount,excerpt,codeNames,saveLabel,fileLimit,textLimit};
 })();

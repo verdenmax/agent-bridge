@@ -9,6 +9,12 @@ const fileSnapshots=(()=>{
     if(item){used-=item.bytes;entries.delete(key);}
   }
   function clear(){entries.clear();used=0;}
+  function decode(data){
+    if(Uint8Array.fromBase64)return Uint8Array.fromBase64(data);
+    const raw=atob(data),bytes=new Uint8Array(raw.length);
+    for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
+    return bytes;
+  }
   function remember(key,stamp,size,start,blob){
     if(!blob.size||blob.size>filePreview.fileLimit)return;
     const old=entries.get(key);
@@ -37,13 +43,13 @@ const fileSnapshots=(()=>{
       const ranges=!!catalog?.file_policy?.ranges;
       if(!live())throw Error("CANCELLED");
       if(f.path&&!ranges&&length!==undefined)throw Error("请更新电脑端后再按需浏览 ZIP。");
-      if(f.path&&!ranges&&cap)return null;
+      if(!ranges&&cap)return null;
       const recovery={};
       async function get(offset,count){
         if(!live())throw Error("CANCELLED");
         const p=await request(offset,count,stamp,live,recovery);
         if(!live())throw Error("CANCELLED");
-        const bytes=Uint8Array.from(atob(p.data),c=>c.charCodeAt(0));
+        const bytes=decode(p.data);
         stamp??=p.version;total??=p.size;
         if(!stamp||p.version!==stamp||p.offset!==offset||p.size!==total||!Number.isSafeInteger(total)||
           total<0||total>filePreview.fileLimit||offset+bytes.length>total||bytes.length>count||
@@ -53,49 +59,55 @@ const fileSnapshots=(()=>{
       }
       let offset=start;
       const parts=[];
-      // A zero-byte host response checks the file handle or the attachment's
-      // issued ID. Never fall back to cached data on denial, timeout or error.
       const cached=ranges&&entries.get(key);
-      const hit=cached&&[...cached.ranges].some(([pos,part])=>pos<=start&&start<pos+part.size);
-      if(length===0||hit){
+      const goal=length===undefined?cap:start+length;
+      if(length===0){
         await get(0,0);
-        if(length===0)return new Blob();
-        if(cached.stamp===stamp&&cached.size===total){
-          for(const [pos,blob] of cached.ranges){
-            if(pos>start||pos+blob.size<=start)continue;
-            const end=Math.min(pos+blob.size,cap??total,length===undefined?total:start+length);
-            if(end>offset){
-              parts[0]=start===pos&&end-pos===blob.size?blob:blob.slice(start-pos,end-pos);
-              offset=end;
-            }
-          }
-        }else if(entries.get(key)===cached)discard(key);
+        return new Blob();
       }
-      // Probe unlabelled ZIPs without requesting the whole archive.
-      if(detectZip&&ranges&&!start){
-        if(!offset){
-          const bytes=await get(0,4);
-          parts.push(bytes);offset=bytes.length;
-          if(zipHeader(bytes))return null;
-        }else if(zipHeader(new Uint8Array(await parts[0].slice(0,4).arrayBuffer())))return null;
-      }
-      const end=()=>length!==undefined?start+length:cap===undefined?total:Math.min(cap,total??cap);
+      // If the beginning is missing, the first gap read doubles as the
+      // permission and version check. Never use a hit after a failed request.
+      const spans=cached?[...cached.ranges]
+        .filter(([pos,part])=>pos+part.size>start&&(goal===undefined||pos<goal))
+        .sort(([a],[b])=>a-b):[];
+      if(spans.length&&spans[0][0]<=offset)await get(0,0);
+      const end=()=>total===undefined?goal:Math.min(goal??total,total);
+      let sniff=detectZip&&ranges&&!start;
       while(total===undefined||offset<end()){
-        if(total!==undefined&&end()>total)throw Error("FILE_CHANGED");
-        const count=length!==undefined||cap!==undefined?end()-offset:undefined;
-        const bytes=await get(offset,count);
-        if(end()>total||offset+bytes.length>end())throw Error("FILE_CHANGED");
-        if(detectZip&&!offset&&zipHeader(bytes))return null;
-        parts.push(bytes);offset+=bytes.length;
+        if(!live())throw Error("CANCELLED");
+        if(total!==undefined){
+          if(length!==undefined&&goal>total)throw Error("FILE_CHANGED");
+          if(spans.length&&(cached.stamp!==stamp||cached.size!==total)){
+            spans.length=0;
+            if(entries.get(key)===cached)discard(key);
+          }
+        }
+        const [pos,blob]=spans[0]||[];
+        if(pos<=offset){
+          const until=Math.min(end(),pos+blob.size);
+          parts.push(pos===offset&&pos+blob.size===until?blob:blob.slice(offset-pos,until-pos));
+          spans.shift();offset=until;
+        }else{
+          const until=Math.min(sniff?4:Infinity,pos??Infinity,goal??Infinity);
+          const bytes=await get(offset,Number.isFinite(until)?until-offset:undefined);
+          if(detectZip&&!ranges&&!offset&&zipHeader(bytes))return null;
+          parts.push(bytes);offset+=bytes.length;
+        }
+        if(sniff&&(offset>=4||offset===total)){
+          const head=new Blob(parts).slice(0,4);
+          if(zipHeader(new Uint8Array(await head.arrayBuffer())))return null;
+          sniff=false;
+        }
         progress(offset-start,end()-start);
       }
       if(!live())throw Error("CANCELLED");
-      if(end()>total)throw Error("FILE_CHANGED");
+      if(start>total||length!==undefined&&goal>total)throw Error("FILE_CHANGED");
       const blob=parts.length===1&&parts[0] instanceof Blob?parts[0]:new Blob(parts);
       if(ranges)remember(key,stamp,total,start,blob);
       return blob;
     }
-    return {read,prefix:(cap,live)=>read(0,undefined,live,undefined,false,cap),get size(){return total;}};
+    return {read,prefix:(cap,live)=>read(0,undefined,live,undefined,false,cap),
+      get size(){return total;},get version(){return stamp;}};
   }
   return {source,clear};
 })();

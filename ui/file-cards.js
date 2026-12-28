@@ -1,0 +1,164 @@
+"use strict";
+// Message-only projection. The original file actions, authority, byte source
+// and full reader stay in files.js. No model requests and no workspace writes.
+function createFileCards({source,inspect,schedule,unschedule,size,type}){
+  const images=/\.(?:png|jpe?g|webp|gif)$/i;
+  const documents=/\.(?:pdf|xlsx)$/i;
+  const code=filePreview.codeNames;
+  const text=/\.(?:txt|log|md|markdown|mdown|mkd|htm[l]?|[ct]sv)$/i;
+  const pending=new Set();
+  function symbol(mark,f){
+    const name=f.name;
+    let kind="plain",sign="document";
+    if(images.test(name)||f.mime?.startsWith("image/")){kind="image";sign="picture";}
+    else if(/\.pdf$/i.test(name)){kind="pdf";sign="PDF";}
+    else if(/\.(?:[ct]sv|xlsx?|ods)$/i.test(name)){kind="sheet";sign="grid";}
+    else if(code.test(name)||/\.html?$/i.test(name)){kind="code";sign="code";}
+    else if(/\.(?:md|markdown|mdown|mkd)$/i.test(name)){kind="markdown";sign="M↓";}
+    else if(/\.(zip|7z|tar|gz)$/i.test(name))sign="layers";
+    mark.dataset.kind=kind;
+    mark.setAttribute("aria-hidden","true");
+    mark.replaceChildren(["PDF","M↓"].includes(sign)?el("span",sign):icon(sign));
+  }
+  // Avoid assigning a project path to an image, including SVG and HTML.
+  async function picture(blob,signal){
+    const {mime}=await inspect(blob);
+    if(signal.aborted||!mime.startsWith("image/"))return;
+    const img=el("img");
+    img.alt="";
+    const url=URL.createObjectURL(blob.slice(0,blob.size,mime));
+    try{
+      img.src=url;
+      await img.decode();
+      if(signal.aborted||!img.naturalWidth)return;
+      const node=el("span",null,"fileExcerpt excerptImage");
+      node.append(img);
+      return {kind:"image",node,detail:img.naturalWidth+" × "+img.naturalHeight};
+    }finally{URL.revokeObjectURL(url);}
+  }
+  // Do not move a reader who is inspecting earlier messages. If they were
+  // following the reply, let its bottom edge follow the new card height.
+  function update(box,change){
+    const view=box.closest("#scroll,#agentMessages");
+    const follow=view&&view.clientHeight&&atTail(view);
+    // Hold the first full message below a partly clipped group. A grid
+    // can grow one row at a time while its top stays outside the view.
+    const above=view&&!follow&&(box.closest(".fileCards")||box).getBoundingClientRect().top<view.getBoundingClientRect().top&&
+      box.getBoundingClientRect().top<view.getBoundingClientRect().top+view.clientHeight/2;
+    const before=above?view.scrollHeight-view.scrollTop:0;
+    change();
+    if(follow)view.scrollTop=view.scrollHeight;
+    else if(above)view.scrollTop=view.scrollHeight-before;
+  }
+  function attach(box,f,folder){
+    const open=box.querySelector(".fileOpen"),label=box.querySelector(".fileLabel");
+    const ext=type(f),mark=box.querySelector(".fileMark");
+    symbol(mark,f);
+    box.classList.add("replyFile");
+    const title=el("b"),base=ext==="文件"?f.name:f.name.slice(0,-ext.length-1);
+    title.append(el("bdi",base),f.name.slice(base.length));
+    const origin=el("small"),dir=el("bdi",folder||"","fileDirectory");
+    dir.dir="ltr";
+    const extra=el("span");
+    if(folder)origin.append(dir);
+    origin.append(extra);
+    label.replaceChildren(title,origin);
+    function info(detail,bytes,warning=false){
+      const tail=[!folder&&ext,!warning&&f.line?"第 "+f.line+" 行":detail,bytes!=null&&!f.line?size(bytes):null].filter(Boolean);
+      extra.textContent=(folder&&tail.length?" · ":"")+tail.join(" · ");
+    }
+    let operation;
+    function cancel(){
+      operation?.abort();
+      operation=null;
+      unschedule(box);
+    }
+    let version;
+    function sync(snapshot){
+      cancel();
+      version=undefined;
+      open.querySelector(".fileExcerpt")?.remove();
+      delete box.dataset.preview;
+      const compact=fileDisplay.compact();
+      box.classList.toggle("compactFile",compact);
+      info(null,f.size);
+      if(open.disabled){
+        info("未获文件权限",null,true);
+        return;
+      }
+      if(snapshot?.unavailable){
+        info(snapshot.unavailable,null,true);
+        return;
+      }
+      if(compact||f.local)return;
+      const photo=images.test(f.name)||f.mime?.startsWith("image/");
+      const binary=photo||documents.test(f.name);
+      if(!binary&&!text.test(f.name)&&!code.test(f.name)&&!f.line&&f.mime!=="text/plain")return;
+      const limit=binary?2*1024*1024:32768;
+      if(binary&&f.size>limit)return;
+      schedule(box,async()=>{
+        const task=operation=new AbortController(),signal=task.signal;
+        pending.add(task);
+        const live=()=>!signal.aborted&&box.isConnected&&!open.disabled&&!fileDisplay.compact();
+        try{
+          if(!live())return;
+          const reader=snapshot||source(f);
+          let blob=snapshot?snapshot.blob:await reader.prefix(32768,live);
+          if(!blob||!live())return;
+          const total=reader.size;
+          if(binary&&total>blob.size&&total<=limit){
+            const tail=await reader.read(blob.size,total-blob.size,live);
+            blob=new Blob([blob,tail]);
+          }
+          if(!live())return;
+          const partial=total>blob.size;
+          const result=binary&&partial?null:photo?await picture(blob,signal):
+            await filePreview.excerpt({blob,name:f.name,line:f.line,partial,signal});
+          if(live())update(box,()=>{
+            version=reader.version;
+            info(result?.detail,total);
+            if(result){
+              box.dataset.preview=result.kind;
+              open.append(result.node);
+            }
+          });
+        }catch(e){
+          if(live()&&e.message==="FILE_TOO_LARGE")info("超出预览上限",null,true);
+          // A hint can precede a write or outlive the file. Keep an explicit retry.
+        }finally{pending.delete(task);}
+      });
+    }
+    box.syncFile=sync;
+    if(f.path)box.refreshFile=(ref,snapshot)=>{
+      if(ref.path!==f.path||ref.project!==f.project||ref.fileSession!==f.fileSession||
+        ref.root!==f.root||fileDisplay.compact()||version&&version===snapshot.version)return;
+      const rect=box.getBoundingClientRect();
+      const shown=rect.width&&rect.bottom>0&&rect.top<innerHeight;
+      update(box,()=>sync(shown||snapshot.unavailable?snapshot:null));
+    };
+    sync();
+  }
+  function refresh(f,snapshot){
+    // The full viewer has already authorized and fetched this version. Do
+    // not transfer it again, or keep the full file pinned to a hidden row.
+    if(!f.path)return;
+    const {blob,size}=snapshot;
+    if(blob&&size>32768)snapshot.blob=blob.slice(0,documents.test(f.name)||images.test(f.name)?
+      (size<=2*1024*1024?size:32768):32768);
+    for(const box of document.querySelectorAll(".replyFile"))box.refreshFile?.(f,snapshot);
+  }
+  function syncDisplay(onlyPaths=false){
+    for(const list of document.querySelectorAll(".fileCards")){
+      update(list,()=>{
+        for(const card of list.children){
+          if(!onlyPaths||card.querySelector(".projectSave"))card.syncFile?.();
+        }
+      });
+    }
+  }
+  function reset(){
+    for(const task of pending)task.abort();
+    pending.clear();
+  }
+  return {attach,syncDisplay,refresh,reset};
+}

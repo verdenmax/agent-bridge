@@ -15,7 +15,7 @@ from playwright.async_api import async_playwright, expect
 import zxingcpp
 from clients import Phone, main
 from phone_ui import Device, agent_contract, touch_targets
-from file_preview import preview_contract
+from file_preview import preview_contract,reply_cards
 
 
 async def hold_key(page,key):
@@ -1247,7 +1247,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#sideOrder").select_option("title")
         await expect(links.first).to_contain_text("Start 0")
         # First-page failures should offer the same recovery as a later page.
-        interrupted={"transcript","tool_detail","file_chunk"}
+        interrupted={"transcript","tool_detail"}
         held_log,release_log=asyncio.Event(),asyncio.Event()
         async def lose_first_read(route):
             op=route.request.post_data_json["op"]
@@ -1363,6 +1363,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         assert await pc.evaluate("$('dialogBody').scrollTop")==top
         await pc.keyboard.press("Escape")
         await expect(reader.locator(".steps[open] .record[open]")).to_be_visible()
+        # Fail the explicit open, after the optional card read has settled.
+        await expect(reader.locator(".replyFile .fileExcerpt").first).to_be_visible()
+        interrupted.add("file_chunk")
         await reader.locator(".fileLink").click()
         await pc.locator("#fileViewer").get_by_role("button",name="重试").click()
         await pc.unroute("**/rpc",lose_first_read)
@@ -3408,7 +3411,14 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(page.locator("#outgoing")).not_to_be_visible()
             if page is app:
                 await expect(app.locator("#latest")).to_be_hidden()
-                await expect(app.locator("#messages .me .fileCard").first).to_be_in_viewport(ratio=1)
+            # The expanded reply can be taller than the viewport. Follow
+            # its last file, then verify we can scroll back to our photos.
+            await reply_cards(page,name,capture)
+            if page is app:
+                await expect(app.locator("#messages .replyFile").last).to_be_in_viewport(ratio=1)
+                sent_photo=app.locator("#messages .me .fileCard").first
+                await sent_photo.scroll_into_view_if_needed()
+                await expect(sent_photo).to_be_in_viewport(ratio=1)
             await capture(page,name+"-attachments")
             # The link owns the hold even inside a message with its own menu.
             if page is app:
@@ -3449,6 +3459,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                         await file_links.click()
                         await expect(app.locator("#fileViewer mark")).to_have_text(content.splitlines()[1])
                         await app.locator("#fileClose").click()
+                        # Returning focuses the link. The card can be below the fold.
+                        await app.locator('#messages .replyFile').first.scroll_into_view_if_needed()
+                        await expect(app.locator("#messages .excerptHit code")).to_have_text(content.splitlines()[1])
                         assert reads and sum(reads)==(0 if content==original else plan.stat().st_size),reads
                         reads.clear()
                 finally:
@@ -3484,6 +3497,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.evaluate("readScope()")
         await expect(app.locator("#messages .fileLink")).to_be_disabled()
         await expect(app.get_by_label("预览 test.png")).to_be_disabled()
+        await expect(app.locator("#messages .replyFile .fileExcerpt")).to_have_count(0)
         photo_button=app.get_by_label("预览 图.png")
         await expect(photo_button).to_be_enabled()
         # Hold a stale recovery. Reopening under the new grant must get
@@ -3570,7 +3584,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
           const text=String.raw`[ok](C:\work\src\main.rs:8) [encoded](docs/a%20b.md#L4) [escape](%2e%2e/a.md) [other](C:/work2/src.rs) [bad](file://bad/demo)`;
           const node=messageRow({role:"assistant",text:text+" src/native.rs:25"},
             {engine:"codex",project:"C:/work"});
-          return [...node.querySelectorAll('.fileLink,.fileOpen')].map(b=>b.title).join('|');
+          return [...node.querySelectorAll('.replyFiles .fileOpen')].map(b=>b.title).join('|');
         }""")=="src/main.rs · 第 8 行|docs/a b.md · 第 4 行|src/native.rs · 第 25 行"
         assert await pc.evaluate("""()=>{
           const thread={project:"/work"},event={name:"fileChange",cwd:"/work/src",input:JSON.stringify({changes:[
@@ -3611,12 +3625,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
               const row=messageRow({role:"assistant",cwd:"C:/WORK",text:
                 "[`main.rs`](src/main.rs:9:4) [`web.rs`](https://example.com/file) ![](img/p.png) `src/util.rs:3:1` `报告.markdown` `数据.tsv` `图.webp`"},
                 {engine:"codex",project:"C:/work"});
-              return [...row.querySelectorAll(".fileLink,.fileOpen")].map(b=>b.title);
+              return [...row.querySelectorAll(".replyFiles .fileOpen")].map(b=>b.title);
             }""")==["src/main.rs · 第 9 行","img/p.png","src/util.rs · 第 3 行","报告.markdown","数据.tsv","图.webp"]
             assert await page.evaluate("""()=>{
               const text='[原件]( 报告.txt ) [前空格]( < 报告.txt> ) [后空格](<报告.txt > "标题") ![](< 图.png >) ` 样本/设计.txt`';
               const row=messageRow({role:"assistant",text},{engine:"codex",project:"/work"});
-              return [...row.querySelectorAll(".fileLink,.fileOpen")].map(b=>b.title);
+              return [...row.querySelectorAll(".replyFiles .fileOpen")].map(b=>b.title);
             }""")==["报告.txt"," 报告.txt","报告.txt "," 图.png "," 样本/设计.txt"]
         print("PASS UI26")
 
@@ -3628,7 +3642,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(long_item).to_be_visible()
         assert await long_item.inner_text()==long_name
         assert await app.locator("#dialogBody .results").evaluate("d=>d.scrollWidth<=d.clientWidth+1")
-        await app.get_by_text("plan.md",exact=True).click()
+        await app.locator(".filePane").get_by_text("plan.md",exact=True).click()
         await expect(app.locator(".filePreview")).to_contain_text("UI preview safe")
         assert not await app.locator(".filePreview script").count()
         # Losing chat writes hides both ways of adding to the conversation.
@@ -3647,7 +3661,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # The same project can be reopened under a different binding.
         await app.locator("#attach").click()
         await app.get_by_text("浏览项目文件",exact=True).click()
-        await app.get_by_text("plan.md",exact=True).click()
+        await app.locator(".filePane").get_by_text("plan.md",exact=True).click()
         await expect(app.locator(".filePreview")).to_be_visible()
         await app.evaluate("select(current)")
         await expect(app.locator(".filePreview")).to_have_count(0)
@@ -4286,7 +4300,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # independent file and approval revocation while the preview is open.
         await app.locator("#attach").click()
         await app.get_by_text("浏览项目文件",exact=True).click()
-        await app.get_by_text("plan.md",exact=True).click()
+        await app.locator(".filePane").get_by_text("plan.md",exact=True).click()
         await expect(app.locator(".filePreview")).to_be_visible()
         # Resuming must not wait on a pre-suspension grant read. Neither it
         # nor the full catalog may later reinstate revoked grants.
