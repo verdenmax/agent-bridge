@@ -36,7 +36,7 @@ for line in sys.stdin:
         # A redirected Windows process can write CRLF separators and a UTF-8 BOM.
         print(chr(13))
         print(chr(0xfeff),end="")
-        version=mode if mode.startswith("1.") else "1.6.3"
+        version=mode if mode.startswith("1.") else "1.6.4"
         caps = {"resume":{}}
         if not Path("no-fork").exists():
             caps["fork"] = {}

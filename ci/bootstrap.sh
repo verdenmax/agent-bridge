@@ -38,8 +38,8 @@ fi
 curl -fsSL --connect-timeout 15 --max-time 240 --retry 2 --retry-all-errors -o claude.tgz https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.355.tgz
 echo "b117921a1b74f2c6a3f97325ec3ca185cdc0180ab8d83eeba8441947632f831f  claude.tgz" | sha256sum --check -
 tar -xzf claude.tgz package/claude
-curl -fsSL --connect-timeout 15 --max-time 240 --retry 2 --retry-all-errors -o agy.tgz https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.2-5702762789470208/linux-x64/cli_linux_x64.tar.gz
-echo '97ce6d696c04f8cc871a92097c043e0f9d092298963a7ec2af8d9b5f72d83dc2b62ebb067fbf2ab8d4d06bbabb91408504dbfd24f93f557fd39d40088cdae971  agy.tgz' | sha512sum --check -
+curl -fsSL --connect-timeout 15 --max-time 240 --retry 2 --retry-all-errors -o agy.tgz https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.4-4620199824064512/linux-x64/cli_linux_x64.tar.gz
+echo 'ec5844c3130cd78b9ccdb10ec9bf6f6ec960933b4cc3efe7c23c6a80b4635591d2a4b3cc9d8e25c5afe0b60adddca3452cbea67112bade42f09240ad5e1d3272  agy.tgz' | sha512sum --check -
 tar -xzf agy.tgz antigravity
 mv antigravity bin/agy
 chmod +x bin/agy package/claude

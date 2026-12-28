@@ -96,7 +96,7 @@ Object.assign(errors,{
   AGY_INVALID_RESPONSE:"Antigravity 初始化时返回的数据格式有误，尚未创建会话。",
   AGY_INIT_FAILED:"Antigravity 初始化时通信中断或响应过大，尚未创建会话。",
   AGY_UNSUPPORTED_PROTOCOL:"Antigravity 的 ACP 协议不兼容，请检查 agy 版本。",
-  AGY_UNSUPPORTED_VERSION:"当前 Antigravity CLI 版本尚未通过验证，请检查 agy 版本。",
+  AGY_UNSUPPORTED_VERSION:"电脑端 Bridge 尚未支持这个 Antigravity CLI 版本，请更新 Bridge 或核对 agy --version。",
   PROJECT_UNAVAILABLE:"原项目目录已不存在或路径已改变，无法继续。",
   MISSING_HISTORY_BASE:"找不到此分支的原始对话，或原始对话不在当前项目。",
   CORRUPT_HISTORY:"会话记录损坏或缺少有效标识，无法继续。",

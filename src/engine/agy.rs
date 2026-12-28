@@ -11,7 +11,12 @@ use tokio::{
 use uuid::Uuid;
 
 pub(super) fn shared_version(version: &str) -> bool {
-    matches!(version, "1.6.2" | "1.6.3")
+    matches!(version, "1.6.2" | "1.6.3" | "1.6.4")
+}
+
+fn managed_version(init: &Value) -> bool {
+    let version = init["agentInfo"]["version"].as_str().unwrap_or_default();
+    version == "1.5.30" || shared_version(version)
 }
 
 struct Pipe {
@@ -136,10 +141,11 @@ impl Pipe {
 pub async fn probe(cfg: &Config) -> Result<Value> {
     let (_, v) = Pipe::start(cfg).await?;
     let caps = &v["agentCapabilities"]["sessionCapabilities"];
+    let managed = managed_version(&v);
     Ok(
         json!({"protocol":v["protocolVersion"],"name":v["agentInfo"]["name"],
-        "version":v["agentInfo"]["version"],"managed":true,"attach_existing_tui":false,
-        "resume":caps["resume"].is_object(),"fork":caps["fork"].is_object()}),
+        "version":v["agentInfo"]["version"],"managed":managed,"attach_existing_tui":false,
+        "resume":managed && caps["resume"].is_object(),"fork":managed && caps["fork"].is_object()}),
     )
 }
 #[derive(Default)]
@@ -258,11 +264,7 @@ impl Managed {
         decisions: decision::Decisions,
     ) -> Result<Self> {
         let (mut p, init) = Pipe::start(cfg).await?;
-        let version = init["agentInfo"]["version"].as_str().unwrap_or_default();
-        ensure!(
-            version == "1.5.30" || shared_version(version),
-            "AGY_UNSUPPORTED_VERSION"
-        );
+        ensure!(managed_version(&init), "AGY_UNSUPPORTED_VERSION");
         let caps = &init["agentCapabilities"]["sessionCapabilities"];
         let supports_fork = caps["fork"].is_object();
         let mut params = json!({"cwd":cfg.project,"mcpServers":[]});

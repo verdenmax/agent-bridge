@@ -524,10 +524,11 @@ async def main(root):
     if "--real" in sys.argv:
         async with Bridge(env, root, state) as b:
             p=await b.call("probe")
-            assert p["protocol"]==1 and p["resume"] and not p["attach_existing_tui"],p
-            assert p["version"] in ("1.6.2","1.6.3") and p["fork"],p
+            assert p["protocol"]==1 and p["managed"] and p["resume"] and not p["attach_existing_tui"],p
+            assert p["version"] in ("1.6.2","1.6.3","1.6.4") and p["fork"],p
             print("AGY",p)
             await b.call("new",error="AUTH_REQUIRED")
+            await b.call("new","--resume","00000000-0000-4000-8000-000000000009",error="AUTH_REQUIRED")
             assert await b.call("list")==[]
             print("PASS AG01 AG08")
             return
@@ -543,8 +544,21 @@ async def main(root):
         trap.chmod(0o700)
     env["PATH"] = ".::" + str(tools)
     async with Bridge(env,root,state,("--network","direct")) as b:
-        # Only the handshake can prove that session/new has not run.
+        # Quota and the write path use independent commands. A successful
+        # usage read must neither grant nor hide support for the ACP version.
         start=root/"acp-startup"
+        assert (await b.call("quota","antigravity"))["status"]=="ok"
+        for version in ("1.6.2","1.6.3","1.6.4"):
+            start.write_text(version)
+            probe=await b.call("probe")
+            assert probe["managed"] and probe["version"]==version
+            task=await b.call("create","--harness","antigravity","--id","create-"+version)
+            assert task["state"]=="idle",task
+            await b.call("close",task["session"])
+        start.write_text("1.99.0")
+        unknown=await b.call("probe")
+        assert not any(unknown[key] for key in ("managed","resume","fork"))
+        # Only the handshake can prove that session/new has not run.
         for case,state_name,reason in [
             ("bad-initialize","rejected","AGY_INVALID_RESPONSE"),
             ("1.99.0","rejected","AGY_UNSUPPORTED_VERSION"),
