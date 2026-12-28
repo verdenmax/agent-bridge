@@ -179,7 +179,7 @@ const filePreview=(()=>{
     return png(canvas);
   }
 
-  async function pdf(view,blob,signal,copy,openHint){
+  async function pdf(view,blob,signal,copy,openHint,preview){
     const frame=el("div",null,"pdfPage"),bar=el("div",null,"pdfBar");
     const note=el("div","正在打开 PDF…","previewNote");
     frame.tabIndex=0;frame.setAttribute("role","region");frame.setAttribute("aria-label","PDF 页面");
@@ -189,6 +189,7 @@ const filePreview=(()=>{
     const live=()=>!signal.aborted&&!failed;
     function dispose(){
       signal.removeEventListener("abort",dispose);
+      preview.cancelEdit=null;
       resize?.disconnect();frame.onscroll=frame.onkeydown=null;
       clearTimeout(timeout);
       rendering?.cancel();
@@ -277,20 +278,21 @@ const filePreview=(()=>{
         // Losing the software keyboard or tapping outside does not submit a page.
         function finish(number){
           if(!number||!live()||!editor.isConnected)return;
+          preview.cancelEdit=null;
           bar.replaceChildren(...toolbar);
           count.focus({preventScroll:true});
           if(number!==index){index=number;draw();}
         }
         const go=button("跳转","primary",()=>finish(target()));
-        const cancel=button("取消","",()=>finish(index));
+        preview.cancelEdit=()=>finish(index);
+        const cancel=button("取消","",preview.cancelEdit);
         field.oninput=()=>{
           go.disabled=!target();
           field.setAttribute("aria-invalid",go.disabled);
         };
         editor.onkeydown=e=>{
           if(e.isComposing)return;
-          if(e.key==="Escape"){e.preventDefault();cancel.click();}
-          else if(e.key==="Enter"&&e.target===field){e.preventDefault();go.click();}
+          if(e.key==="Enter"&&e.target===field){e.preventDefault();go.click();}
         };
         editor.append(field,el("span","/ "+doc.numPages),go,cancel);
         bar.replaceChildren(editor);
@@ -443,6 +445,7 @@ const filePreview=(()=>{
       }catch(e){
         if(active()){
           copyButton.replaceChildren(icon("copy"));
+          if(e===staleCopy&&valid())return;
           clearError=report(!valid()||e.message==="CANCELLED"?"复制已取消。":
             e.message==="BUSY"?"请等待上一次传输完成后再复制。":
             e.message==="IMAGE_SIZE"?"图片过大，无法复制。"+openHint:
@@ -504,11 +507,12 @@ const filePreview=(()=>{
       observer.observe(reader);
       signal.addEventListener("abort",()=>observer.disconnect(),{once:true});
     }
+    const preview={dispose(){controller.abort();reset();tools.replaceChildren();}};
     if(archive){
       archivePreview.mount({blob,view,signal,copy,report,archive,openHint});
     }else if(mime==="application/pdf"){
       view.classList.add("pdfView");
-      pdf(view,blob,signal,copy,openHint);
+      pdf(view,blob,signal,copy,openHint,preview);
     }else if(text!==undefined){
       const html=/\.html?$/i.test(name),md=/\.(md|mdown|markdown|mkd)$/i.test(name),sheet=/\.[ct]sv$/i.test(name);
       const raw=source();
@@ -572,9 +576,7 @@ const filePreview=(()=>{
       },{once:true});
       view.append(frame);
     }else view.append(el("p","此文件无法预览。"+openHint,"unavailable"));
-    return ()=>{
-      controller.abort();reset();tools.replaceChildren();
-    };
+    return preview;
   }
   return {mount,saveLabel};
 })();
