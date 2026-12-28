@@ -296,14 +296,18 @@ const phone=(()=>{
     copy.setAttribute("aria-label","复制"+label);copy.append(icon("copy"));row.append(copy);return row;
   }
   const sheets=new WeakMap();
-  function tool(e,session=current.session,thread=current){
-    const view=describe(e),row=button("","activity",()=>details(e,view,session,thread,row.closest("#decisions .decision")));
-    row.append(icon(view.icon),el("span",view.label));
-    row.classList.add(e.status||"unknown");
+  function tool(e,session=current.session,thread=current,previous){
+    const view=describe(e),row=previous||button("","activity",()=>{
+      details(row.toolEvent,session,thread,row.closest("#decisions .decision"),row);
+    });
+    row.toolEvent=e;
+    row.replaceChildren(icon(view.icon),el("span",view.label));
+    row.className="activity "+(e.status||"unknown");
     row.title=view.label;
     return row;
   }
-  function details(e,view,session,thread,approval){
+  function details(e,session,thread,approval,source,body){
+    const view=describe(e);
     const parts=[],box=el("div",null,"callBox");
     const files=messageFiles.tool(e,thread);
     if(files)parts.push(files);
@@ -325,10 +329,11 @@ const phone=(()=>{
     if(box.childElementCount)parts.push(box);
     const extraInput=!!(view.command||view.queries?.length)&&e.input;
     if(e.meta||extraInput){
-      const meta=el("details",null,"callMeta");
-      meta.append(el("summary","执行信息"));
-      if(e.meta)meta.append(el("pre",e.meta));
-      if(extraInput)meta.append(el("pre",extraInput));
+      const meta=body?.querySelector(".callMeta")||el("details",null,"callMeta");
+      const lines=[meta.firstElementChild||el("summary","执行信息")];
+      if(e.meta)lines.push(el("pre",e.meta));
+      if(extraInput)lines.push(el("pre",extraInput));
+      updateRows(meta,lines);
       parts.push(meta);
     }
     if(e.truncated)parts.push(el("p","预览已截断。"));
@@ -336,22 +341,29 @@ const phone=(()=>{
       const before=e.pageEnd;
       parts.push(button("查看工具记录","border wide",()=>toolRecord(session,before,e.id,false)));
     }else if(!box.childElementCount)parts.push(el("p","没有可查看的详情。请检查电脑端工作区权限。"));
-    sessionModal(view.title,...parts);$("modal").classList.add("toolSheet");
-    if(approval||e.status==="running"&&e.id&&e.pageEnd==null)
-      sheets.set(parts[0],{approval,event:e,session});
+    if(body){
+      $("dialogTitle").textContent=view.title;
+      updateRows(body,parts);
+    }else{
+      sessionModal(view.title,...parts);$("modal").classList.add("toolSheet");
+    }
+    sheets.set(parts[0],{approval,event:e,session,source});
   }
   function activeSheet(){
     if($("modal").open)return sheets.get($("dialogBody").firstElementChild);
   }
   function updateSheet(event,approval){
-    const top=$("dialogBody").scrollTop;
-    details(event,describe(event),current.session,current,approval);
-    $("dialogBody").scrollTop=top;
+    const body=$("dialogBody"),top=body.scrollTop;
+    details(event,current.session,current,approval,activeSheet().source,body);
+    body.scrollTop=top;
   }
   function syncToolSheet(events,thread){
     const sheet=activeSheet();
     if(!sheet||sheet.approval||sheet.session!==thread.session)return;
+    const group=sheet.source.closest(".steps");
+    if(group)group.open=true;
     const old=sheet.event;
+    if(old.status!=="running"||!old.id||old.pageEnd!=null)return;
     const next=events.find(e=>e.kind==="tool"&&e.id===old.id&&e.turn===old.turn&&e.position===old.position);
     if(next&&json(next)!==json(old))updateSheet(next);
   }

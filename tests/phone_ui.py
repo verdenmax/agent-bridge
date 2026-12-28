@@ -687,8 +687,10 @@ class Device:
         page = self.page
         await page.emulate_media(color_scheme="dark")
         await page.evaluate("""() => {
+            window.sampleCommand={kind:"tool",id:"demo",name:"commandExecution",status:"running",
+              input:JSON.stringify({command:"head -55 docs/guide.md",cwd:"/project"})};
             const log=toolGroup([
-              {name:"commandExecution",status:"done",input:JSON.stringify({command:"head -55 docs/guide.md",cwd:"/project"}),output:"# Guide\\nPlease review the changes.\\n<img src=x>",meta:"exitCode: 0"},
+              sampleCommand,
               {name:"webSearch",status:"done",input:JSON.stringify({action:{url:"https://developer.android.com/reference/android/speech/SpeechRecognizer"}})},
               {name:"web_search_call",status:"running",input:JSON.stringify({query:"javascript:alert(1)"})}
             ],new Set(),true);
@@ -696,6 +698,16 @@ class Device:
         }""")
         buttons = page.locator("#sample .activity")
         await buttons.first.click()
+        meta=page.locator(".callMeta summary")
+        await meta.press("Enter")
+        await page.evaluate("""()=>{
+          phone.syncToolSheet([{...sampleCommand,status:"done",meta:"exitCode: 0",
+            output:"# Guide\\nPlease review the changes.\\n<img src=x>"}],current);
+          delete window.sampleCommand;
+        }""")
+        await expect(meta).to_be_focused()
+        await expect(page.locator(".callMeta[open]")).to_contain_text("exitCode: 0")
+        await meta.press("Enter")
         await expect(page.locator("#dialogTitle")).to_have_text("执行一次命令")
         await expect(page.locator(".callBox .copyPart")).to_have_count(2)
         await expect(page.locator(".callBox .part").first).to_contain_text("head -55 docs/guide.md")

@@ -771,7 +771,13 @@ function messageNodes(events,view,{thread=current,container=document.createDocum
       const start=i-group.length+1;
       // A page boundary can split a group. Reuse its calls by their own
       // positions, independently of which step is first in the new group.
-      const step=(event,offset,content,build)=>row(event,start+offset,content,old=>old||build());
+      const step=(event,offset,content,build)=>row(event,start+offset,content,old=>{
+        const revision=liveWindow&&json(event);
+        if(old&&old.stepRevision===revision)return old;
+        const node=build(old);
+        node.stepRevision=revision;
+        return node;
+      });
       out.push(row(e,start,["activity",e.turn,e.id],previous=>
         toolGroup(group,expanded,live,thread,settled,previous,step)));
       continue;
@@ -1174,20 +1180,27 @@ function showOutgoing(text,status,local=[]){
 function activity(e){
   return e?.kind==="tool"||e?.role==="system"&&e.text==="已压缩上下文";
 }
+const callKey=e=>json([e.turn,e.id,e.position]);
 // Keep original records on the host. Expanded cards request pages lazily.
 function toolGroup(group,expanded,live,thread,settled,previous,step=(_e,_i,_key,build)=>build()){
   const folded=previous?.classList.contains("steps")?previous:null;
   const stack=folded?.lastElementChild||previous||el("div",null,"activityLog"),tools=[],rows=[];
+  let changed=false;
   for(let i=0;i<group.length;i++){
     const e=group[i];
     if(e.role!=="system"){
       tools.push(e);
-      rows.push(step(e,i,e,()=>toolCard(e,expanded.has(e.id),thread)));
+      const key=callKey(e);
+      rows.push(step(e,i,["tool",key],old=>{
+        changed=true;
+        return toolCard(e,expanded.has(key),thread,old);
+      }));
     }else{
       const start=i;
       while(group[i+1]?.role==="system")i++;
       const text=e.text+(i>start?" × "+(i-start+1):"");
-      rows.push(step(e,start,text,()=>{
+      rows.push(step(e,start,text,old=>{
+        if(old)return old;
         const line=el("div",null,"compaction");
         line.append(icon("compact"),el("span",text));
         return line;
@@ -1195,9 +1208,9 @@ function toolGroup(group,expanded,live,thread,settled,previous,step=(_e,_i,_key,
     }
   }
   if(rows.length!==stack.childElementCount||rows.some((n,i)=>stack.children[i]!==n))updateRows(stack,rows);
-  else if(folded)return folded;
+  else if(folded&&!changed)return folded;
   if(!tools.length||group.length===1)return stack;
-  const key="steps-"+(tools[0].id||tools[0].position||"");
+  const key="steps-"+callKey(tools[0]);
   // The transient stream can clear before the final snapshot. Keep the user's choice.
   if(live&&!settled?.has(key))return stack;
   const list=folded||el("details",null,"steps"),title=folded?.firstElementChild||el("summary");
@@ -1214,26 +1227,30 @@ function toolGroup(group,expanded,live,thread,settled,previous,step=(_e,_i,_key,
   }
   return list;
 }
-function toolCard(event,open,thread=current){
+function toolCard(event,open,thread=current,previous){
   const session=thread.session;
-  if(mobile)return phone.tool(event,session,thread);
-  const box=el("details",null,"record"),bar=el("summary",null,"tool");
-  box.dataset.id=event.id||"";box.open=open;
+  if(mobile)return phone.tool(event,session,thread,previous);
+  const box=previous||el("details",null,"record"),bar=box.firstElementChild||el("summary",null,"tool");
+  if(!previous){box.dataset.id=callKey(event);box.open=open;}
   const description=phone.describe(event);bar.title=description.label;
-  bar.append(icon(description.icon),el("span",description.label),el("small",({running:"执行中",done:"已完成",failed:"失败",denied:"已拒绝"})[event.status]||"未知",event.status));
-  box.append(bar);
+  bar.replaceChildren(icon(description.icon),el("span",description.label),el("small",({running:"执行中",done:"已完成",failed:"失败",denied:"已拒绝"})[event.status]||"未知",event.status));
+  const parts=[bar];
   const files=messageFiles.tool(event,thread);
-  if(files)box.append(files);
+  if(files)parts.push(files);
   const child=childLink(event,thread);
-  if(child)box.append(child);
+  if(child)parts.push(child);
   for(const [key,label] of [["input","输入"],["output","输出"],["meta","执行信息"]]){
-    if(event[key])box.append(el("small",label),el("pre",event[key]));
+    if(!event[key])continue;
+    const block=box.querySelector("pre."+key)||el("pre",null,key);
+    syncPlainText(block,event[key]);
+    parts.push(el("small",label),block);
   }
-  if(event.truncated)box.append(el("small","预览已截断。"));
+  if(event.truncated)parts.push(el("small","预览已截断。"));
   if(event.record){
     const before=event.pageEnd;
-    box.append(button("查看工具记录","quiet",()=>toolRecord(session,before,event.id,false)));
-  }else if(!event.input&&!event.output&&!event.meta)box.append(el("small","当前授权或引擎未提供详情。"));
+    parts.push(button("查看工具记录","quiet",()=>toolRecord(session,before,event.id,false)));
+  }else if(!event.input&&!event.output&&!event.meta)parts.push(el("small","当前授权或引擎未提供详情。"));
+  updateRows(box,parts);
   return box;
 }
 function toolRecord(session,before,call,raw){

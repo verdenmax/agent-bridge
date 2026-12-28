@@ -1213,9 +1213,14 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         assert await pc.evaluate("""()=>{
           const first=$("messages").querySelector(".record"),note=$("messages").querySelector(".note");
           first.open=true;first.querySelector("summary").focus();
+          const output=first.querySelector("pre.output");
+          getSelection().setBaseAndExtent(output.firstChild,0,output.firstChild,6);
+          demoView.events[1].output+=" continued";
           demoView.events.at(-1).output="more tool output";
           draw({...demoView,active_turn:null,desktop_running:true});
-          return note.isConnected&&first.contains(document.activeElement)&&first.open&&
+          const kept=output.textContent.endsWith(" continued")&&getSelection().toString()==="result";
+          getSelection().removeAllRanges();
+          return kept&&note.isConnected&&first.contains(document.activeElement)&&first.open&&
             !$("messages").querySelector(".steps");
         }""")
         await pc.evaluate("""()=>{
