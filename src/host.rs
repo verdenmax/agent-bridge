@@ -607,6 +607,7 @@ impl Host {
         let a = self.db.access(peer).await?;
         ensure!(a.permits(&op), "DENIED");
         let catalog = matches!(&op, Op::Catalog { .. });
+        let remote_command = a.peer != LOCAL && op.command_id().is_some();
         let grant_changed = matches!(&op, Op::Scope { .. } | Op::Grant { .. } | Op::Revoke { .. });
         if let Some(key) = op.target() {
             ensure!(self.in_scope(&a, key), "DENIED");
@@ -1052,7 +1053,14 @@ impl Host {
             };
             self.issued.show(&a, &session, page);
         }
-        self.db.check(&a).await?;
+        // An engine can already have accepted a write when its grant changes.
+        // Withhold the entire reply without presenting a pre-dispatch denial.
+        let access = self.db.check(&a).await;
+        if remote_command {
+            access.context("RECEIPT_WITHHELD")?;
+        } else {
+            access?;
+        }
         Ok(v)
     }
     async fn lookup(&self, a: &Access, id: &str, op: Option<&Op>) -> Result<Option<Value>> {

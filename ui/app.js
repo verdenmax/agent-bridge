@@ -125,7 +125,10 @@ function resumeFailure(reason){
   if(reason==="NO_HISTORY")return "找不到原会话，请刷新列表";
   return "接续失败 · "+(errors[reason]||reason||"消息未发送");
 }
-const checkReason=e=>e.message==="FRAME_TOO_LARGE"?"响应过大，请先核对操作状态":failure(e)+" · 请先核对";
+function checkReason(e){
+  if(e.message==="RECEIPT_WITHHELD")return "未能核实当前授权，操作可能已执行。请先查询状态，避免重复提交。";
+  return e.message==="FRAME_TOO_LARGE"?"响应过大，请先核对操作状态":failure(e)+" · 请先核对";
+}
 const unsentReason=e=>e.message==="BUSY"?busySend:failure(e)+" · 消息未发送";
 const inDialog=node=>node.isConnected&&$("modal").open;
 const delay = ms=>new Promise(resolve=>setTimeout(resolve,ms));

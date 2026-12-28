@@ -249,7 +249,7 @@ async def check_composer(page):
         const calls=[];
         let response;
         refresh=()=>{};
-        rpc=async(op,args)=>{calls.push({op,...args});return response;};
+        rpc=async(op,args)=>{calls.push({op,...args});if(response instanceof Error)throw response;return response;};
         catalog={...catalog,write:true};
         // A fast acknowledgement can put Stop exactly where the user tapped Append.
         snapshot={events:[],active_turn:"turn"};draw(snapshot);
@@ -268,9 +268,10 @@ async def check_composer(page):
         write("append");
         tapAction();await Promise.resolve();tapAction();await Promise.resolve();
         if(calls.length!==1||calls[0].op!=="steer"||$("stop").disabled)throw Error("append interrupted");
-        response={state:"unknown"};
+        response=mobile?Error("RECEIPT_WITHHELD"):{state:"unknown"};
         $("stop").click();await Promise.resolve();
         if(calls[1]?.op!=="interrupt"||calls[1].turn!=="turn")throw Error("explicit stop blocked");
+        if(mobile&&!$("receipt").textContent.includes("可能已执行"))throw Error("lost withheld receipt");
         snapshot.active_turn="later";controls();
         response={state:"rejected",detail:"STALE_TURN"};
         $("receipt").querySelector("button").click();await Promise.resolve();

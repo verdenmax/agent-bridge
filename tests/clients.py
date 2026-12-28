@@ -524,6 +524,10 @@ async def codex_receipts(b, _link):
                     result = {"data":page,"nextCursor":cursor if cursor != "0" else None}
             elif method == "turn/start":
                 writes.append(params["clientUserMessageId"])
+                if stop == "change-grant":
+                    # The native writer has received the message. Rotate the grant
+                    # before its acknowledgement, retaining access to this project.
+                    await b.call("grant",peer,"--machine","--write","--decide")
                 if stop == "after":
                     break
                 result = {"turn":{"id":"" if stop=="empty-turn" else "new-turn"}}
@@ -745,6 +749,11 @@ async def codex_receipts(b, _link):
         assert "send" not in unknown["actions"] and unknown["state"]!="offline"
         assert (await phone.call("send",session=live["session"],text="unsent",id="unknown"))["state"]=="rejected"
         assert len(writes)==sent_before_move+1
+        thread["status"]={"type":"idle"}
+        stop,latest="change-grant","completed"
+        await phone.call("send",session=live["session"],text="received",id="rotated",error="RECEIPT_WITHHELD")
+        assert (await phone.call("status",id="rotated"))["state"]=="accepted"
+        assert len(writes)==sent_before_move+2
         print("PASS RES03/codex")
     finally:
         await server.cleanup()
