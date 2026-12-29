@@ -1956,9 +1956,11 @@ async def check_composer(page):
       const saved=[current,snapshot,liveSettings,catalog,rpc,refresh,modelOptions,selected,online,streamReady,watchError,$("text").value];
       const model=$("model"),level=$("effort"),mode=$("reviewer"),picker=$("modelPicker"),policy=$("policy");
       const disabled=level.disabled,options=[...model.children],levels=[...level.children],values=[model.value,level.value,mode.value,mode.dataset.intent];
-      const id="choice-probe",writes=[];
+      const id="choice-probe",writes=[],reader=pages;
       let watching=true,release;
       try{
+        // This simulated task owns its submitted bubbles and its paging cursor.
+        pages={top:0};
         const previous={model:"gpt-5.5",effort:"medium",reviewer:"user",sandbox:"workspaceWrite",approval_policy:"on-request"};
         const observed={...previous,model:"gpt-5.4",effort:"high",reviewer:"auto_review"};
         current={session:id,engine:"codex",managed:true,state:"idle",
@@ -2211,7 +2213,7 @@ async def check_composer(page):
         }
       }finally{
         rejectedSelection=false;
-        watching=false;attempts.delete(id);
+        watching=false;attempts.delete(id);pages=reader;
         [current,snapshot,liveSettings,catalog,rpc,refresh,modelOptions,selected,online,streamReady,watchError,$("text").value]=saved;
         model.replaceChildren(...options);level.replaceChildren(...levels);level.disabled=disabled;
         [model.value,level.value,mode.value]=values;
