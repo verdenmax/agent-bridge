@@ -254,7 +254,7 @@ enum Opening {
     Rename,
 }
 struct State {
-    claude_models: Option<Arc<[Value]>>,
+    negotiated_models: Option<Arc<[Value]>>,
     model_revision: Option<String>,
     turn_commands: Option<mpsc::Sender<TurnRequest>>,
     name: Option<String>,
@@ -277,6 +277,10 @@ struct State {
     streaming: String,
 }
 impl State {
+    fn publish_models(&mut self, choices: Vec<Value>) {
+        self.model_revision = Some(compat::model_revision(&choices));
+        self.negotiated_models = Some(choices.into());
+    }
     fn renamed(&mut self, raw: &str) {
         self.name = codex::thread_name(raw);
         if let Some(name) = &self.name {
@@ -332,7 +336,7 @@ impl Task {
             thread_ready: Arc::default(),
             state: Arc::new(Mutex::new(State {
                 settings,
-                claude_models: None,
+                negotiated_models: None,
                 model_revision: None,
                 turn_commands: None,
                 name: None,
@@ -506,7 +510,7 @@ impl Task {
                 ("idle", vec!["history", "send", "models", "send_with_model"])
             };
         let mut readonly_reason = None;
-        if s.claude_models.as_deref().is_some_and(<[_]>::is_empty) {
+        if s.negotiated_models.as_deref().is_some_and(<[_]>::is_empty) {
             actions.retain(|a| !matches!(*a, "models" | "send_with_model"));
         }
         // A branch reads published history, independently of the parent's writer.
@@ -635,8 +639,7 @@ impl Task {
                     json!({"id":"default","name":"引擎默认","efforts":[],"reset":true}),
                 );
             }
-            s.model_revision = Some(compat::model_revision(&choices));
-            s.claude_models = Some(choices.into());
+            s.publish_models(choices);
             checked?;
             // Publish the early announcement together with the active turn,
             // never on a refused handshake or an invalid model choice.
@@ -735,7 +738,11 @@ impl Task {
                 .context("CODEX_MODELS_TIMEOUT")??;
                 let choices = codex::model_options(rows);
                 ensure!(!choices.is_empty(), "CODEX_MODELS_FAILED");
-                validate_settings(&choices, settings)?;
+                // Keep the actual writer's options even on refusal. Falling
+                // back to a different daemon would offer the same bad choice.
+                let checked = validate_settings(&choices, settings);
+                self.state.lock().await.publish_models(choices);
+                checked?;
             }
             p["model"] = settings["model"].clone()
         }
@@ -814,7 +821,7 @@ impl Task {
             "UNSUPPORTED"
         );
         if matches!(op, Op::Models { .. }) {
-            let choices = self.state.lock().await.claude_models.clone();
+            let choices = self.state.lock().await.negotiated_models.clone();
             let list = match choices {
                 Some(list) => list.to_vec(),
                 None => models(&self.cfg, self.engine, &[]).await?,
@@ -850,7 +857,7 @@ impl Task {
                 v["current_model"] = s.settings["model"].clone();
                 if let Some(revision) = &s.model_revision {
                     v["model_revision"] = json!(revision);
-                    if s.claude_models
+                    if s.negotiated_models
                         .as_deref()
                         .is_some_and(|rows| validate_settings(rows, &s.settings).is_err())
                     {
@@ -936,7 +943,7 @@ impl Task {
                 let native = s.native.clone();
                 let bound = s.origin.is_some();
                 let mut settings = s.settings.clone();
-                let choices = s.claude_models.clone();
+                let choices = s.negotiated_models.clone();
                 drop(s);
                 if let Some(model) = model {
                     let reviewer = settings["reviewer"].clone();

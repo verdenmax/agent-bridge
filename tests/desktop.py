@@ -437,12 +437,18 @@ async def workspace(b,root,session,other,peer,remote):
             assert (await b.call(*stale))["detail"]=="BAD_MODEL"
             (root/"alternate-model").unlink()
             assert (await b.call(*stale))["detail"]=="BAD_MODEL"
-            assert not (await b.call("history",check_task))["events"]
+            rejected=await b.call("history",check_task)
+            assert not rejected["events"] and rejected["model_choice_required"]
+            # The daemon has already changed back. Offer the actual writer's
+            # negotiated replacement, not the model it just refused.
+            assert (await b.call("models",check_task))["models"]==["gpt-5.7"]
         assert (await b.call("send",check_task,"deliver","--id","prompt-"+case))["state"]=="submitted"
         view=await b.until(check_task,lambda s:not s["active_turn"])
         assert view["stop_reason"]==outcome
         assert [e["text"] for e in view["events"] if e["role"]=="assistant"]==["current"]
         if case=="early-completion":
+            assert view["model_revision"]!=rejected["model_revision"] and not view.get("model_choice_required")
+            assert "gpt-5.5" in (await b.call("models",check_task))["models"]
             # A delayed rollout must match the acknowledged native turn.
             late=records/"late.jsonl"
             late.write_text(log("session_meta",id="00000000-0000-4000-8000-000000000097",cwd=str(root))+
