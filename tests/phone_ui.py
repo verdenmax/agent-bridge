@@ -803,7 +803,8 @@ class Device:
             # managed task will be in the verified list after reconnecting.
             await page.evaluate("""()=>{
                 // This turn will finish and disconnect while the phone is away.
-                roster=[...roster,{...current,session:"task-away",title:"临时任务",managed:true,state:"active"}];
+                roster=[...roster,{...current,session:"task-away",thread_ref:"thread-away",
+                  title:"临时任务",managed:true,state:"active"}];
                 saveDraft("task-away","断开前的草稿");
                 current={...current,state:"history",session:"log-external"};
                 return recheckGrant();
