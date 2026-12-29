@@ -5420,17 +5420,34 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#filter").fill("分析输入记录")
         await expect(pc.locator("#recent .results")).to_be_empty()
         await expect(pc.locator("#recent .caption")).to_be_hidden()
-        with active_file.open("a") as f:
-            f.write(event("response_item",type="message",role="assistant",content=[{"text":history_line(0)}]))
-            f.write(json.dumps(dict(type="event_msg",timestamp=datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                                    payload=dict(type="task_complete",turn_id="first")))+"\n")
-        await b.call("create","--resume","log-missing","--id","index-reply")
-        await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop();sidebar.redraw();renderList()}")
-        idle_dot=idle_row.get_by_role("img",name="有未读回复")
-        await expect(idle_dot).to_be_visible()
-        # An approval still belongs to the live binding, even with a newer unread log.
-        assert await idle_row.evaluate("row=>taskReplies.source({...row.task,pending_count:1}).session===row.dataset.session")
-        await idle_row.click()
+        # Force the activity result to win the race. If the managed watch
+        # has already shown the reply, it is correctly marked as read.
+        await pc.evaluate("""session=>{
+          const call=rpc;
+          let release;
+          const gate=new Promise(resolve=>{release=resolve});
+          window.releaseBinding=()=>{rpc=call;release();delete window.bindingWaiting;delete window.releaseBinding;};
+          rpc=async(op,args)=>{
+            if(op==="watch"&&args.session===session){window.bindingWaiting=true;await gate;}
+            else if(op==="list")await gate;
+            return call(op,args);
+          };
+        }""",idle["session"])
+        try:
+            await pc.wait_for_function("()=>window.bindingWaiting",timeout=8000)
+            with active_file.open("a") as f:
+                f.write(event("response_item",type="message",role="assistant",content=[{"text":history_line(0)}]))
+                f.write(json.dumps(dict(type="event_msg",timestamp=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                                        payload=dict(type="task_complete",turn_id="first")))+"\n")
+            await b.call("create","--resume","log-missing","--id","index-reply")
+            await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop();sidebar.redraw();renderList()}")
+            idle_dot=idle_row.get_by_role("img",name="有未读回复")
+            await expect(idle_dot).to_be_visible()
+            # An approval still belongs to the live binding, even with a newer unread log.
+            assert await idle_row.evaluate("row=>taskReplies.source({...row.task,pending_count:1}).session===row.dataset.session")
+            await idle_row.click()
+        finally:
+            await pc.evaluate("releaseBinding()")
         await expect(pc.locator("#messages")).to_contain_text(history_line(0))
         assert await pc.evaluate("current.session")==origin["session"]
         await expect(pc.locator("#text")).to_have_value("最初的草稿")
