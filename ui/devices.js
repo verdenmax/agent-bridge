@@ -608,7 +608,7 @@ const phoneAccess=(()=>{
       if(inDialog(loading))loading.replaceWith(el("p",failure(e)),button("重试","quiet",devices));
     }
   }
-  const pairInterrupted=e=>networkFailure(e)||e instanceof SyntaxError||e.message==="OFFLINE";
+  const pairInterrupted=e=>networkFailure(e)||e.name==="SyntaxError"||e.message==="OFFLINE";
   // A pairing can start directly or inside one of several settings pages.
   function pairingPage(back,...content){
     modal(...content);

@@ -3906,7 +3906,7 @@ $("paste").onclick=()=>{
   modal("手动配对",el("p","仅使用自己电脑生成的内容，配对信息两分钟内有效。"),area,submit);
 };
 async function refreshMode(mode){
-  const key=auth,info=await rpc("about");
+  const key=auth,info=await relayUI.readMode();
   if(auth!==key||mode&&!inDialog(mode))return;
   about=info;
   if(mode)mode.textContent="连接方式 · "+({member:"自建中继 · P2P 优先",auto:"P2P 优先 · 自动转发及恢复",p2p:"P2P 直连 · 公网仅协助建连",direct:"局域网直连",forward:"自有服务器转发",relay:"跨网模式 · 允许中继",off:"仅本机"})[about.network];

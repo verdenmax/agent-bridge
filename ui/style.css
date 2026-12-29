@@ -1153,6 +1153,7 @@ body:not(.mobile) .quotaList section{padding-top:9px}
 .relayPanel input{width:40%;min-width:0;padding:9px}
 .relayPanel textarea,#dialogBody textarea[readonly]{width:100%;resize:vertical;overflow-wrap:anywhere;padding:12px;border:1px solid var(--line);border-radius:14px;background:var(--bg)}
 .relaySummary{gap:5px;padding:8px 0}
+.mobile .settingsRows .relaySummary :is(b,small){display:inline}
 .relaySummary progress{display:block;width:100%;height:7px;accent-color:var(--accent)}
 .relayMember{padding:12px;border-radius:14px;gap:0;white-space:normal;overflow-wrap:anywhere;background:var(--bg)}
 @media(hover:hover){.relayMember:hover{background:var(--hot)}}

@@ -680,7 +680,7 @@ const phone=(()=>{
     const automatic=old.v===2&&old.fallback==="forward";
     const policy=old.v===3?"自建中继 · P2P 优先":automatic?"P2P 优先 · 自动回切":old.v===2?"仅 P2P 直连":old.relay?"允许中继":"使用配对时的入口";
     const probe=el("p");probe.hidden=true;
-    let routeCurrent=false,readError,offered,connectionError;
+    let routeCurrent=false,readError,offered,connectionError,relayUsage;
     // Only retire feedback from this page's failed connection check. A
     // later storage or notification error may already own the same footer.
     function reportConnection(message){
@@ -699,6 +699,7 @@ const phone=(()=>{
         if(!switching)offerRoute(offered);
       }
       routeCurrent=!!data;
+      relayUsage?.(routeCurrent);
       const label=({lan:"局域网直连",ipv6:"IPv6 直连",p2p:"公网 P2P 直连",forward:connection&&automatic?"自有服务器转发 · 后台尝试直连":"自有服务器转发",relay:"中继"})[data?.connection_path];
       const reason=({coordinator:"未收到协调服务回复",candidate:"未收到电脑的公网候选地址",peer:"未收到电脑的直连确认",route:"候选地址不可用",handshake:"直连握手未完成",validation:"直连授权检查未通过",network:"当前网络无法建立直连"})[data?.direct_probe];
       probe.hidden=!automatic||data?.connection_path!=="forward"||!reason;
@@ -709,7 +710,7 @@ const phone=(()=>{
     if(connection){
       const details=el("div",null,"connectionInfo");
       details.append(localPhoneLabel(),scope,el("p","连接策略 · "+policy),route,probe);
-      if(old.v===3)relayUI.usage(details);
+      if(old.v===3)relayUsage=relayUI.usage(details,false);
       settingsModal("连接详情",settingGroup(el("span",computers.title(),"computerName"),details),routeChoice);
       parentPage(settings);
     }else{

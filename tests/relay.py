@@ -150,8 +150,16 @@ async def screens(admin, guest):
         await other.unroute("**/rpc", edit_invite)
         await invite.fill(code)
         await preview.click()
+        # Back can reach the connection page before the relay has committed.
+        async def return_during_join(route):
+            if route.request.post_data_json.get("op") == "relay_join":
+                await other.locator("#dialogBack").click()
+            await route.continue_()
+        await other.route("**/rpc", return_during_join)
         await other.get_by_role("button", name="加入中继").click()
         await expect(other.locator("#dialogTitle")).to_have_text("网络与中继")
+        await expect(other.locator(".relayPanel")).to_contain_text("已加入")
+        await other.unroute("**/rpc", return_during_join)
         await sibling.locator("#settings").click()
         await expect(sibling.locator("#dialogBody")).to_contain_text("连接方式 · 自建中继")
         await sibling.close()

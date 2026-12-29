@@ -22,6 +22,8 @@ const relayUI=(()=>{
     }
   }
   const active=node=>node.isConnected&&$("modal").open;
+  // WebKit reports malformed JSON as a DOMException named SyntaxError.
+  const uncertain=e=>networkFailure(e)||e.name==="SyntaxError"||["RELAY_OFFLINE","OFFLINE"].includes(e.message);
   let pendingChange;
   function limitsChanged(){
     page("成员限制已变化",()=>members(),
@@ -43,7 +45,7 @@ const relayUI=(()=>{
           button("查看最新成员","primary wide",()=>members()));
         return;
       }
-      if(!networkFailure(e)&&!(e instanceof SyntaxError)&&!["RELAY_OFFLINE","OFFLINE"].includes(e.message))throw e;
+      if(!uncertain(e))throw e;
       if(active(source))page("请核对操作结果",()=>members(),
         el("p","未收到中继的确认。请先核对成员的额度、期限或邀请状态，避免重复操作。"),
         button("查看最新成员","primary wide",()=>members()));
@@ -62,10 +64,37 @@ const relayUI=(()=>{
     if(m.used>=m.bytes*.8)node.append(el("p",m.used>=m.bytes?"转发已暂停，可用的直连仍可继续。":"已使用至少 80% 的转发额度。","problem"));
     return node;
   }
-  function usage(container){
+  function usage(container,connected=true){
     const row=el("div");
+    row.hidden=true;row.tabIndex=-1;
+    row.setAttribute("aria-live","polite");
     container.append(row);
-    rpc("relay_usage").then(m=>row.append(summary(m))).catch(e=>row.append(el("p",e.message==="DENIED"?"中继资格无效，请联系管理员。":failure(e))));
+    async function read(){
+      const note=el("p","正在读取中继用量…");
+      if(row.contains(document.activeElement))row.focus({preventScroll:true});
+      row.replaceChildren(note);
+      try{
+        const result=await rpc("relay_usage");
+        if(active(note))row.replaceChildren(summary(result));
+      }catch(e){
+        if(!active(note))return;
+        const denied=e.message==="DENIED";
+        row.replaceChildren(el("p",denied?"中继资格无效，请联系管理员。":"未能读取中继用量。"+failure(e),"problem"));
+        if(!denied)row.append(button("重试读取用量","quiet wide",read));
+      }
+    }
+    // One read per verified connection, independent of the phone's path polls.
+    // Removing the loading node retires late replies from an earlier connection.
+    function update(ready){
+      const visible=!row.hidden;
+      if(ready===visible)return;
+      if(!ready&&row.contains(document.activeElement))$("dialogTitle").focus({preventScroll:true});
+      row.hidden=!ready;
+      if(ready)read();
+      else row.replaceChildren();
+    }
+    update(connected);
+    return update;
   }
   function page(title,back,...nodes){modal(title,...nodes);parentPage(back);}
   function loading(text){
@@ -93,14 +122,42 @@ const relayUI=(()=>{
     });
     page(title,back,el("p",message),guardRepeat(yes));
   }
+  // A user can navigate back through both settings pages before a join or
+  // disconnect settles. Share the next mode read, never replay the write.
+  let pendingMode;
+  const readMode=()=>pendingMode||rpc("about");
+  async function changeConnection(op,data){
+    if(pendingMode)throw Error("请等待中继连接更新完成。");
+    const write=rpc(op,data);
+    pendingMode=write.catch(()=>{}).then(()=>rpc("about"));
+    try{
+      const result=await write;
+      if(result?.owner)return ()=>{adminRevision=result.admin_revision;return members();};
+      return settings;
+    }catch(e){
+      const stale=e.message==="STALE_RELAY";
+      if(!stale&&!uncertain(e))throw e;
+      return ()=>page(stale?"中继连接已变化":"请核对操作结果",settings,
+        el("p",stale?"其他窗口已变更连接。此次未断开，请先核对当前中继。":"未收到中继的确认。请先核对当前连接，避免重复操作。"),
+        button("查看当前连接","primary wide",settings));
+    }finally{
+      // A failed status read does not undo a successful write.
+      await refreshMode().catch(()=>{});
+      pendingMode=null;
+    }
+  }
   // Keep only local navigation cursors. Returning always rereads the ledger.
   let memberPages=[],selectedMember;
   async function settings(){
     memberPages=[];selectedMember=null;
     const panel=el("div",null,"relayPanel");
-    panel.append(loading("正在读取中继连接…"));
+    panel.append(loading(pendingMode?"正在更新中继连接…":"正在读取中继连接…"));
     page("网络与中继",desktopSettings,panel);
     try{
+      if(pendingMode){
+        await pendingMode.catch(()=>{});
+        if(!active(panel))return;
+      }
       const info=await rpc("relay_info");
       if(!active(panel))return;
       panel.replaceChildren();
@@ -109,17 +166,10 @@ const relayUI=(()=>{
       if(info.joined){
         panel.append(el("p","已加入 · "+info.address));
         usage(panel);
-        panel.append(button("配对手机","quiet wide",()=>phoneAccess.start(true)),
-          button("断开自建中继","quiet danger wide",()=>confirm("断开自建中继","这台电脑将停止使用此中继。保留手机授权和原有配对，其他成员不受影响。",async()=>{
-            try{await rpc("relay_leave",{if_revision:info.revision});}
-            catch(e){
-              if(e.message!=="STALE_RELAY")throw e;
-              await refreshMode();
-              return ()=>page("中继连接已变化",settings,el("p","其他窗口已变更连接。此次未断开，请先核对当前中继。"),
-                button("查看当前连接","primary wide",settings));
-            }
-            await refreshMode();return settings;
-          },settings,true)));
+        panel.append(button("配对手机","quiet wide",()=>phoneAccess.start(true,settings)),
+          button("断开自建中继","quiet danger wide",()=>confirm("断开自建中继",
+            "这台电脑将停止使用此中继。保留手机授权和原有配对，其他成员不受影响。",
+            ()=>changeConnection("relay_leave",{if_revision:info.revision}),settings,true)));
       }else if(!info.owner||info.separate_admin){
         const code=el("textarea");
         code.placeholder="粘贴邀请码";code.setAttribute("aria-label","邀请码");code.rows=3;code.autocomplete="off";code.spellcheck=false;
@@ -134,12 +184,8 @@ const relayUI=(()=>{
             if(!current())return;
             const message="服务地址 "+m.address+"。"+(m.owner?"将以管理员身份管理此服务。":
               plan(m)+"。"+deadlines(m)+"。");
-            confirm(m.owner?"启用中继管理":"加入中继",message,async()=>{
-              const joined=await rpc("relay_join",{code:value,if_admin_revision:info.admin_revision});
-              await refreshMode();
-              if(joined.owner)return ()=>{adminRevision=joined.admin_revision;return members();};
-              return settings;
-            },settings);
+            confirm(m.owner?"启用中继管理":"加入中继",message,
+              ()=>changeConnection("relay_join",{code:value,if_admin_revision:info.admin_revision}),settings);
           }));
       }
     }catch(e){readError(panel,e,settings);}
@@ -256,5 +302,5 @@ const relayUI=(()=>{
     }
     page(m.label,()=>members(),summary(m),el("p",plan(m)),options);
   }
-  return {settings,usage};
+  return {settings,usage,readMode};
 })();
