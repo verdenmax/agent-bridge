@@ -12,7 +12,7 @@ const offlineFiles=(()=>{
     return job;
   }
   function refresh(){
-    const have=!!(currentStore?.enabled&&(currentStore.rows.length||currentStore.failed));
+    const have=!!(currentStore?.enabled&&!currentStore.clearing&&(currentStore.rows.length||currentStore.failed));
     for(const b of document.querySelectorAll(".offlineCopies"))b.hidden=!have;
     const home=$("savedFileList");
     home.hidden=!(have&&!current&&!online&&!$("shell").hidden);
@@ -67,7 +67,7 @@ const offlineFiles=(()=>{
   }
   async function erase(peer,retire=false){
     const s=currentStore?.peer===peer?currentStore:null;
-    if(s){s.epoch++;s.clearing=true;}
+    if(s){s.epoch++;s.clearing=true;refresh();}
     try{
       await serial(async()=>{
         // Forget and opt-out also invalidate the index if the OS can only
@@ -197,7 +197,7 @@ const offlineFiles=(()=>{
     // Equal bytes can be named differently, e.g. a Markdown file and its
     // plain text copy. The tapped message owns the name and viewer hint.
     messageFiles.open({name:f.name||row.name,mime:f.mime||row.mime,line:f.line,
-      rootLabel:row.rootLabel,saved:{peer,row}});
+      rootLabel:f.rootLabel||row.rootLabel,saved:{peer,row}});
   }
   function openIfSaved(f){
     const row=lookup(fileSnapshots.key(f));
@@ -205,11 +205,26 @@ const offlineFiles=(()=>{
     show(currentStore.peer,row,f);
     return true;
   }
+  // Different tasks can save different contents at the very same path.
+  // Assign labels by receipt, independent of the recently-opened order.
+  function copyLabels(rows){
+    const groups=new Map(),labels=new Map();
+    for(const row of rows){
+      const key=json([row.rootLabel||"",row.path,row.name]).normalize("NFC");
+      if(!groups.has(key))groups.set(key,[]);
+      groups.get(key).push(row);
+    }
+    for(const copies of groups.values())if(copies.length>1){
+      copies.sort((a,b)=>a.time-b.time||a.token.localeCompare(b.token));
+      copies.forEach((row,i)=>labels.set(row,"副本 "+(i+1)));
+    }
+    return labels;
+  }
   function list(s,back){
     if(!s?.enabled||!computers.offlineReading(s.peer))return;
     const device=computers.title(false,s.peer);
     const body=el("div",null,"cacheRows copyList");
-    const usage=messageFiles.size(total(s.rows));
+    const usage=messageFiles.size(total(s.rows)),labels=copyLabels(s.rows);
     if(s.failed){
       const retry=button("重新读取","border wide",async()=>{
         await restore(s);
@@ -220,25 +235,35 @@ const offlineFiles=(()=>{
     for(const row of s.rows){
       const label=el("span");
       label.append(el("b",row.name));
-      const directory=[row.rootLabel,row.path.slice(0,-row.name.length)].filter(Boolean).join(" / ");
+      const source=[labels.get(row),row.rootLabel].filter(Boolean).join(" · ");
+      const directory=[source,row.path.slice(0,-row.name.length)].filter(Boolean).join(" / ");
       if(directory)label.append(el("small",directory,"copyFolder"));
       const stamp=new Date(row.time).toLocaleString("zh-CN",{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
       label.append(el("small",[row.path?"项目文件":"消息附件",messageFiles.size(row.size),stamp].join(" · ")));
       const b=button("","settingsItem",()=>{
         const latest=s.rows.find(item=>item.key===row.key);
         if(!latest)throw Error("此副本已移除，请重新打开离线文件。");
-        show(s.peer,latest);
+        show(s.peer,latest,{rootLabel:source});
       });
       b.append(icon("document"),label,icon("chevron"));
       body.append(b);
     }
     const clear=button("清空离线文件","quiet danger wide",()=>{
       const cancel=()=>list(s,back);
+      const stop=button("取消","quiet wide",cancel);
       const ok=button("确认清空","border danger wide",async()=>{
-        await erase(s.peer);
+        // Back may leave this operation, but must not reopen a stale
+        // detached list while its computer's storage is being cleared.
+        stop.disabled=true;parentPage(back);ok.textContent="正在清空…";
+        try{await erase(s.peer);}
+        catch(e){
+          if(!inDialog(ok)){flash(failure(e));return;}
+          stop.disabled=false;parentPage(cancel);ok.textContent="确认清空";
+          throw e;
+        }
         if(inDialog(ok))back();
       });
-      settingsModal("清空离线文件？",el("p","仅移除「"+device+"」在手机上的文件副本。电脑原件和对话记录都会保留。"),ok,button("取消","quiet wide",cancel));
+      settingsModal("清空离线文件？",el("p","仅移除「"+device+"」在手机上的文件副本。电脑原件和对话记录都会保留。"),ok,stop);
       parentPage(cancel);
     });
     settingsModal("离线文件",body,...(s.rows.length||s.failed?[clear]:[]));
@@ -248,7 +273,7 @@ const offlineFiles=(()=>{
     const s=peer&&currentStore?.peer!==peer?
       {peer,rows:[],epoch:0,detached:true,enabled:computers.offlineReading(peer)}:currentStore;
     const b=button("离线文件","sideButton",()=>list(s,back));
-    b.prepend(icon("folder"));b.hidden=!s?.enabled||!(s.rows.length||s.failed);
+    b.prepend(icon("folder"));b.hidden=!s?.enabled||s.clearing||!(s.rows.length||s.failed);
     if(!peer||s===currentStore)b.classList.add("offlineCopies");
     else if(s.enabled)restore(s).then(()=>{b.hidden=!computers.offlineReading(peer)||!(s.rows.length||s.failed);});
     return b;
