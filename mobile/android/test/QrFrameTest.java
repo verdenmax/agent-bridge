@@ -2,11 +2,35 @@
 package app.agentbridge;
 
 import com.google.zxing.BarcodeFormat;
+import com.google.zxing.EncodeHintType;
 import com.google.zxing.common.BitMatrix;
 import com.google.zxing.qrcode.QRCodeWriter;
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel;
 import java.util.Arrays;
+import java.util.Collections;
 
 public final class QrFrameTest {
+    // A relay-sized code projected at a slight angle between sensor pixels.
+    // The default detector misses this sampling phase from the first edge.
+    private static void tiltedRelay()throws Exception{
+        char[] payload=new char[970];
+        Arrays.fill(payload,'a');
+        String ticket="test-"+new String(payload);
+        BitMatrix code=new QRCodeWriter().encode(ticket,BarcodeFormat.QR_CODE,1,1,
+            Collections.singletonMap(EncodeHintType.ERROR_CORRECTION,ErrorCorrectionLevel.M));
+        int side=600,n=code.getWidth();
+        byte[] frame=new byte[side*side];
+        Arrays.fill(frame,(byte)235);
+        double angle=Math.toRadians(1),c=Math.cos(angle)*n/410,s=Math.sin(angle)*n/410;
+        for(int y=0;y<side;y++)for(int x=0;x<side;x++){
+            int u=(int)(n*.5+(x-side/2)*c+(y-side/2)*s);
+            int v=(int)(n*.5+(y-side/2)*c-(x-side/2)*s);
+            if(u>=0&&v>=0&&u<n&&v<n&&code.get(u,v))frame[y*side+x]=16;
+        }
+        byte[] before=frame.clone();
+        if(!ticket.equals(QrFrame.read(frame,side,side,side)))throw new AssertionError("tilted relay QR");
+        if(!Arrays.equals(frame,before))throw new AssertionError("modified driver buffer");
+    }
     private static void progress(){
         ScanCamera.Progress frames=new ScanCamera.Progress();
         frames.reset(0);
@@ -42,6 +66,7 @@ public final class QrFrameTest {
     }
     public static void main(String[] args)throws Exception{
         progress();
+        tiltedRelay();
         int w=1920,h=1080,side=600;
         byte[] frame=new byte[w*h*3/2];
         if(!QrFrame.dark(frame,w*h))throw new AssertionError("black preview");

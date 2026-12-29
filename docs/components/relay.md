@@ -66,4 +66,4 @@ agent-bridge --state "$MAIN_STATE" --network direct serve --ui --relay-admin-sta
 
 含邀请码的输入只从私有标准输入提交，避免终端历史记录。手机仅能查询所属成员用量。
 
-本机先构建桌面、mobile/core 和 relay，再执行 cargo test --manifest-path relay/Cargo.toml --locked 与 python3 tests/relay.py。[策略测试](../../relay/src/tests.rs) 覆盖并发、时限、跨组、队列撤销和重启记账。[集成测试](../../tests/relay.py) 从网页截图解码中继配对码，检查常规窗口的整数格宽及缩小窗口后票据内容一致，再用真实手机 ABI 配对。验证旧入口共存、跨组撤销、界面和不保存临时票据。合并管理入口时还会关闭旧管理台，用主服务原配对访问，并验证成员保留、管理写入和手机拒绝管理。回环和服务器探测不能代替手机流量下的端到端实测。
+本机先构建桌面、mobile/core 和 relay，再执行 cargo test --manifest-path relay/Cargo.toml --locked 与 python3 tests/relay.py。[策略测试](../../relay/src/tests.rs) 覆盖并发、时限、跨组、队列撤销和重启记账。[集成测试](../../tests/relay.py) 从网页截图解码中继配对码，检查常规窗口的整数格宽，验证点击放大、键盘还原及缩小窗口后仍能扫描原票据，再用真实手机 ABI 配对。验证旧入口共存、跨组撤销、界面和不保存临时票据。合并管理入口时还会关闭旧管理台，用主服务原配对访问，并验证成员保留、管理写入和手机拒绝管理。回环和服务器探测不能代替手机流量下的端到端实测。

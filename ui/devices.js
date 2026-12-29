@@ -686,15 +686,26 @@ const phoneAccess=(()=>{
   }
   // Preserve four white modules on each side. Downscaling a dense code
   // to a fixed dialog width used to produce alternating 2/3 pixel cells.
-  function drawTicket(canvas,{size,bits}){
+  function drawTicket(canvas,zoom,{size,bits}){
     if(!canvas.isConnected)return;
     const n=size+8,ratio=window.devicePixelRatio||1;
+    const expanded=canvas.classList.contains("qrLarge");
+    // The usable width depends on the grid, window height and display scale.
+    // Only offer zoom if another whole pixel per module actually fits.
     canvas.style.width="100%";
-    const room=canvas.getBoundingClientRect().width;
-    const preferred=Math.round(Math.max(3,334/n)*ratio);
-    const fit=Math.floor(room*ratio/n);
-    const step=Math.max(2,Math.min(preferred,fit));
-    const edge=n*step;
+    function pitch(large){
+      canvas.classList.toggle("qrLarge",large);
+      const room=canvas.getBoundingClientRect().width;
+      const preferred=Math.round((large?Math.max(4,520/n):Math.max(3,334/n))*ratio);
+      return Math.max(2,Math.min(preferred,Math.floor(room*ratio/n)));
+    }
+    const normal=pitch(false),bigger=pitch(true);
+    zoom.hidden=bigger<=normal;
+    const large=expanded&&!zoom.hidden;
+    zoom.textContent=large?"还原大小":"放大二维码";
+    canvas.classList.toggle("qrLarge",large);
+    canvas.style.cursor=zoom.hidden?"default":large?"zoom-out":"zoom-in";
+    const step=large?bigger:normal,edge=n*step;
     canvas.style.width="min(100%,"+edge/ratio+"px)";
     if(canvas.width===edge&&canvas.height===edge)return;
     canvas.width=canvas.height=edge;
@@ -722,11 +733,18 @@ const phoneAccess=(()=>{
       ticket=q;
       const canvas=el("canvas");
       canvas.setAttribute("aria-label","手机配对二维码");
+      const hint=el("p","在手机上点「扫码配对」，让二维码连同白边占取景框约八成。","center");
+      const zoom=button("放大二维码","quiet pairZoom",()=>{
+        canvas.classList.toggle("qrLarge");
+        redraw();
+      });
+      hint.append(zoom);
+      canvas.onclick=()=>{if(!zoom.hidden)zoom.click();};
       const info=el("p",null,"center");
       const copy=copyCodeButton("复制配对信息","quiet wide",json(q.ticket),"已复制，请勿转发");
       modal("配对手机",el("p",label+" · "+(q.ticket.v===3?"自建中继 · P2P 优先":about.network==="auto"?"P2P 优先 · 失败时由自有服务器转发":about.network==="p2p"?"仅 P2P 直连 · 需要新版手机端":about.network==="forward"?"自有服务器转发 · 可跨网络":q.ticket.relay?"允许公共中继":"直连 · 请连接同一局域网")),
-        canvas,el("p","在手机上点「扫码配对」，让二维码连同白边尽量占满取景框。","center"),info,copy);
-      redraw=()=>drawTicket(canvas,q);
+        canvas,hint,info,copy);
+      redraw=()=>drawTicket(canvas,zoom,q);
       redraw();
       window.addEventListener("resize",redraw);
       const end=Date.now()+q.ttl*1000;

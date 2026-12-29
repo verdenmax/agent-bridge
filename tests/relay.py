@@ -204,8 +204,18 @@ async def screens(admin, guest):
         pixels, displayed = await canvas.evaluate("c=>[c.width,c.getBoundingClientRect().width*devicePixelRatio]")
         assert pixels % modules == 0 and pixels >= 3 * modules and abs(pixels - displayed) < 0.5
         original = other.viewport_size
+        await other.set_viewport_size({"width":1280,"height":680})
+        await canvas.click()
+        await expect(canvas).to_be_in_viewport(ratio=1)
+        enlarged = zxingcpp.read_barcode(Image.open(io.BytesIO(await canvas.screenshot())))
+        assert enlarged and enlarged.text == barcode.text
+        assert await canvas.evaluate("c=>c.width") >= pixels + modules
+        await other.get_by_role("button", name="还原大小").press("Enter")
+        assert await canvas.evaluate("c=>c.width") == pixels
+        await other.get_by_role("button", name="放大二维码").click()
         await other.set_viewport_size({"width":704,"height":318})
         await expect(canvas).to_be_in_viewport(ratio=1)
+        await expect(other.locator(".pairZoom")).to_be_hidden()
         small = zxingcpp.read_barcode(Image.open(io.BytesIO(await canvas.screenshot())))
         assert small and small.text == barcode.text
         await other.set_viewport_size(original)
