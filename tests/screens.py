@@ -991,7 +991,10 @@ async def check_composer(page):
         confirm.onclick=submit;
         await submit();
         if(!title.readOnly||confirm.isConnected)throw Error("pending rename unlocked");
-        await $("dialogBody").querySelector(".problem button").onclick();
+        const check=$("dialogBody").querySelector(".problem button");
+        if(!check.getAttribute("aria-description")?.includes(entered))
+          throw Error("cannot identify the pending rename");
+        await check.onclick();
         if(title.readOnly||title.value!==entered||!confirm.isConnected||!$("dialogError").textContent)
           throw Error("cannot correct rejected rename");
       }finally{rpc=call;dismiss();}
@@ -1050,6 +1053,18 @@ async def check_composer(page):
         const idle=current;
         catalog={...catalog,write:true,decide:true,sandbox:true,files:false};
         selected=[];online=true;watchError="";refresh=()=>{};
+        // A native rename can beat an earlier watch without retiring its messages.
+        const real=agentClient;
+        try{
+          current={...idle,title:"旧名称"};
+          agentClient=createAgentClient(()=>({snapshot:{name:"旧名称",events:[{text:"新消息"}]}}));
+          const pending=rpc("watch",{session:id});
+          current={...current,title:"原生改名",readonly_reason:"ARCHIVED",actions:["history"]};
+          snapshot=(await pending).snapshot;
+          $("text").value="未发送的草稿";controls();
+          if(snapshot.name!==current.title||snapshot.events[0].text!=="新消息"||
+            !$("draftError").textContent.includes("已归档"))throw Error("stale name or hidden archive notice");
+        }finally{agentClient=real;current=idle;}
         snapshot={events:[],engine_settings:previous};liveSettings=previous;
         installModels([{id:observed.model,efforts:["high"]}]);
         model.value=observed.model;model.onchange();level.value="high";

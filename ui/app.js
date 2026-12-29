@@ -228,12 +228,25 @@ function changeRoute(destination){
   target=destination;
   restartObservations();
 }
+function sameLiveCodex(a,b){
+  return a?.engine==="codex"&&b?.engine==="codex"&&a.state!=="history"&&b.state!=="history"&&
+    a.session===b.session&&a.project===b.project&&threadKey(a)===threadKey(b);
+}
 async function rpc(op,{session,...args}={}){
   if(!agentClient)throw Error("OFFLINE");
   const agent=session===undefined?agentClient:agentClient.session(session);
-  if(mobile&&session&&(op==="transcript"||op==="watch"))
-    return historyCache.request(op,{session,...args},({session:_,...page})=>agent.call(op,page));
-  return agent.call(op,args);
+  if(!session||op!=="watch"&&op!=="transcript")return agent.call(op,args);
+  const row=current,id=version;
+  async function read(page){
+    const data=await agent.call(op,page);
+    // Reconcile before saving. A delayed watch can still deliver new messages
+    // with the previous name after the roster has observed a rename.
+    if(op==="watch"&&id===version&&row?.session===session&&sameLiveCodex(row,current)&&
+      current.title&&current.title!==row.title&&data?.snapshot&&data.snapshot.name===row.title)
+      data.snapshot.name=current.title;
+    return data;
+  }
+  return mobile?historyCache.request(op,{session,...args},({session:_,...page})=>read(page)):read(args);
 }
 function badge(engine){
   const n=el("i",null,"badge "+engine);n.append(icon(engine));return n;
@@ -1362,8 +1375,11 @@ function controls(){
     $("text").placeholder=taskOffline()?"会话已离线":!ready?"等待连接…":syncingTurn?"发送消息…":
       draftOnly?"写下草稿，本轮结束后可发送…":!sendable?blocked:
       active&&has("steer")?"追加到当前轮次…":has("send_peer")?(active?"协作消息将排队发送…":"发送协作消息…"):"发送消息…";
-    if(ready&&mobile&&catalog?.write===false&&!sendable&&$("text").value)
-      message="当前设备仅可查看，草稿已保留。请在电脑上授予发送权限。";
+    if(ready&&!sendable&&$("text").value){
+      // A draft hides the disabled input's placeholder.
+      if(current.readonly_reason==="ARCHIVED")message=errors.ARCHIVED;
+      else if(mobile&&catalog?.write===false)message="当前设备仅可查看，草稿已保留。请在电脑上授予发送权限。";
+    }
   }
   if(typingOffline===version)$("text").placeholder="正在重连，可继续写草稿…";
   if(ready&&!active&&sendable&&(snapshot.last_turn?.status==="failed"||snapshot.stop_reason==="error")){
@@ -1540,6 +1556,7 @@ function showReceipt(out,r,onSettled){
   if(r?.creation&&r.failed&&!onSettled)recoverCreation(r,out);
   if(!r?.check)return;
   const query=button("查询状态","quiet",follow,{keepFocus:inCard});
+  if(r.control==="rename")query.setAttribute("aria-description",r.label);
   out.append(query);
   // A newly opened view joins the read. The original control stays
   // focused through a keyboard check unless the user has moved on.
@@ -1929,7 +1946,7 @@ function reconcileReviewer(row){
 }
 async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={}){
   if(document.hidden||(!writerCheck&&refreshing?.client===agentClient)||(mobile&&!target))return;
-  const today=refreshCalendar(),seenName=snapshot?.name;
+  const today=refreshCalendar(),seenName=snapshot?.name||current?.title;
   const c=cycle,id=version,client=agentClient,request={client,read:++activityRead};
   const resumed=current?.state==="history"&&attempts.get(current.session);
   const draftTarget=resumed?.draftSource&&resumed.session;
@@ -1982,8 +1999,10 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
     const next=list.find(r=>r.session===current?.session);
     // A watch can report a rename while the preceding roster is in flight.
     // Keep the title only for the same binding, never its older controls.
-    if(id===version&&next?.engine==="codex"&&snapshot?.name&&next.title===seenName&&snapshot.name!==seenName&&
-       next.project===current.project&&threadKey(next)===threadKey(current))next.title=snapshot.name;
+    if(id===version&&next?.title&&snapshot?.name&&sameLiveCodex(next,current)){
+      if(next.title===seenName&&snapshot.name!==seenName)next.title=snapshot.name;
+      else snapshot.name=next.title;
+    }
     if(mobile)historyCache.titles(list);
     if(pages.resuming&&next&&(!next.actions.includes("history")||next.project!==current.project||threadKey(next)!==threadKey(current))){
       select(null);return;
@@ -3422,6 +3441,8 @@ function applyScope(data,full=false,request=++scopeRead){
   const lostWrite=previous?.write&&!data.write;
   // A later grant cannot revive an earlier first send, resume or upload.
   if(lostWrite){
+    recovered("rename");
+    for(const action of unconfirmed)if(action.control==="rename")action.label="重命名会话";
     ++writeRevision;fileCheck=null;clearPicker();clearModelChoice();
     streamReady=false;renderFlow([]);
   }
@@ -4828,13 +4849,23 @@ function commandMenu(chosen,arg="",draft=""){
       const argument=chosen==="rename"?input.value.trim():chosen==="mode"?arg:undefined;
       const invalid=chosen==="rename"&&titleError(argument);
       if(invalid){input.focus();throw Error(invalid);}
-      const generation=cycle;
+      const generation=cycle,view=version,write=writeRevision,grant=catalog?.grant_revision;
+      const sameGrant=()=>write===writeRevision&&(!mobile||catalog?.write&&grant===catalog.grant_revision);
+      function rejected(err){
+        if(chosen!=="rename"||inDialog(confirm))throw err;
+        // Closing the editor does not cancel a native rename. Its rejection
+        // belongs only to the same authorized conversation.
+        if(generation===cycle&&view===version&&current?.session===session&&sameGrant()&&
+           canAct()&&has("rename")&&!document.querySelector("dialog[open]")&&$("banner").hidden)
+          banner("重命名失败，"+failure(err),"rename");
+      }
+      if(chosen==="rename")recovered("rename");
       $("dialogError").textContent="";
       input.readOnly=true;
       const res=await command("control",{session,command:chosen,argument},r=>{
         if(generation!==cycle)return;
         r.commandDraft=draft;
-        rememberAction(row,name,r);
+        rememberAction(row,chosen==="rename"&&sameGrant()?name+" · "+argument:name,r);
         if(!inDialog(confirm))return;
         const report=el("div",null,"problem");
         confirm.replaceWith(report);
@@ -4847,12 +4878,12 @@ function commandMenu(chosen,arg="",draft=""){
           if(chosen==="rename"){input.readOnly=false;input.focus();}
           else confirm.focus();
         });
-      }).finally(()=>{
+      }).catch(rejected).finally(()=>{
         // An uncertain result replaces Confirm with the original receipt.
         if(inDialog(confirm))input.readOnly=false;
       });
       if(!res||generation!==cycle)return;
-      if(!["accepted","submitted"].includes(res.state))throw Error(res.detail||res.state);
+      if(!["accepted","submitted"].includes(res.state))return rejected(Error(res.detail||res.state));
       consumeCommandDraft(session,draft);
       // List/watch own the title. An older acknowledgement can arrive last.
       if(!inDialog(confirm))return;
