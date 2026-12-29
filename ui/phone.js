@@ -358,6 +358,18 @@ const phone=(()=>{
     row.title=view.label;
     return row;
   }
+  // Saved pages can copy projected fields, but never navigate or fetch records.
+  function savedTool(e){
+    const view=describeTool(e),row=el("details",null,"savedTool");
+    row.append(el("summary",view.label));
+    row.ontoggle=()=>{
+      if(!row.open||row.childElementCount!==1)return;
+      const parts=toolPreview(e,view);
+      if(e.record||!parts.length)parts.push(el("p","完整记录需联网后在原会话中查看。","drawerHint"));
+      row.append(...parts);
+    };
+    return row;
+  }
   function details(e,session,thread,approval,source,body){
     const view=describeTool(e);
     const parts=[];
@@ -365,7 +377,7 @@ const phone=(()=>{
     if(files)parts.push(files);
     const child=childLink(e,thread,body,source);
     if(child)parts.push(child);
-    parts.push(...toolPreview(e,view,body));
+    parts.push(...toolPreview(e,view,body,{linkQueries:true}));
     if(e.record)parts.push(recordButton(body,session,e));
     else if(!parts.length)parts.push(el("p","没有可查看的详情。请检查电脑端工作区权限。"));
     if(body){
@@ -943,5 +955,5 @@ const phone=(()=>{
       if(enabled===false)show(false);
     };
   }
-  return {init,settings,syncSettings,syncConnection,cameraProblem,controls:sync,tool,syncApprovalSheet,syncToolSheet,updates,cancel,coverComposer,afterDictation,recording:()=>!!dictation,nextTag};
+  return {init,settings,syncSettings,syncConnection,cameraProblem,controls:sync,tool,savedTool,syncApprovalSheet,syncToolSheet,updates,cancel,coverComposer,afterDictation,recording:()=>!!dictation,nextTag};
 })();

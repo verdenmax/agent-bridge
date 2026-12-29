@@ -40,6 +40,8 @@ const offlineFiles=(()=>{
       r.size>filePreview.fileLimit||typeof r.name!=="string"||typeof r.key!=="string"||
       typeof r.path!=="string"||!Number.isFinite(r.time)))
       throw Error("DEVICE_STORAGE");
+    for(const row of rows)if(row.path&&!row.project&&!row.rootLabel)
+      row.project=fileSnapshots.projectOf(row.key);
     return rows;
   }
   function detach(){

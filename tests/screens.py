@@ -824,6 +824,11 @@ async def check_composer(page):
         $("text").value="original";box.querySelector(".primary").click();
         choose.click();
         if(box.textContent.includes("请先选择"))throw Error("stale answer warning");
+        keepAnswers();
+        const returned=followupCard(event.followup,current);
+        if(returned.querySelector("textarea").value!=="Second"||
+           returned.querySelector('[aria-pressed="true"]')?.textContent!=="Second")
+          throw Error("reopening a question lost the selected answer");
         const editing=box.querySelector("textarea");
         editing.focus();editing.setSelectionRange(1,4);
         if(mobile){
@@ -1152,7 +1157,10 @@ async def check_composer(page):
           if(!needsScope([{...row,actions:["history","models"]}]))throw Error("missed possible write withdrawal");
           revoke();await reading;
           const taskCalls=calls.filter(call=>call.session===current.session);
-          if(firstDraft||taskCalls.length!==1||taskCalls[0].op!=="watch"||$("text").value!=="new task")
+          // A changed grant retires the read and can start a fresh watch.
+          // Neither request may send the draft or assume the old cursor.
+          if(firstDraft||!taskCalls.length||taskCalls.length>2||taskCalls.some(c=>c.op!=="watch"||c.since!=null)||
+             $("text").value!=="new task")
             throw Error("revived an earlier first send");
         }
       }finally{
@@ -1556,9 +1564,16 @@ async def offline_history(b,link):
         hint=" [查看材料](offline.txt#L1)" if i==169 else ""
         return json.dumps({"type":"response_item","payload":{"type":"message",
             "role":"assistant" if i else "user","content":[{"text":f"Cached message {i}."+hint}]}})
+    def trace():
+        for i in range(170):
+            if i==169:
+                for part in [dict(type="function_call",name="exec_command",arguments='{"cmd":"pwd"}'),
+                             dict(type="function_call_output",output="local tool result")]:
+                    yield json.dumps(dict(type="response_item",payload=dict(part,call_id="local")))
+            yield message(i)
     log.write_text(json.dumps({"type":"session_meta","payload":{
         "cwd":str(b.project),"id":"00000000-0000-4000-8000-000000001111"}})+"\n"+
-        "\n".join(message(i) for i in range(170))+"\n")
+        "\n".join(trace())+"\n")
     phone=Phone()
     target=dict(v=1,to=await b.call("address"),relay=False)
     peer=phone.native(dict(action="identity"))["data"]
@@ -1574,7 +1589,7 @@ async def offline_history(b,link):
     saved=target
     offline=fail_clear=fail_index=False
     async def native(raw):
-        nonlocal saved,fail_index
+        nonlocal saved
         v=json.loads(raw)
         action=v["action"]
         if action=="load":return dict(ok=True,data=saved)
@@ -1593,7 +1608,6 @@ async def offline_history(b,link):
             assert v["peer"]==target["to"]["id"]
             slot=v.get("slot",-1)
             if fail_index and slot==-1 and v["op"]=="read":
-                fail_index=False
                 return dict(ok=False,error="DEVICE_STORAGE")
             if v["op"]=="clear":
                 if fail_clear:return dict(ok=False,error="DEVICE_STORAGE")
@@ -1685,18 +1699,24 @@ async def offline_history(b,link):
             await app.locator("#close").click()
             assert not transfers
             files.update(pages)
-            # Losing access to the index once must not require clearing the phone.
+            # Keep storage unavailable through automatic retries. A manual
+            # read after recovery must not require clearing local copies.
             fail_index=True
             await app.reload()
             await app.locator("#switcher").click()
             await app.locator("#disconnect").click()
             await app.locator("#offlineReading").click()
+            fail_index=False
             await app.get_by_role("button",name="重新读取离线历史").click()
             await expect(app.locator("#dialogBody .cachedHistory")).to_be_visible()
             await app.locator("#close").click()
             await expect(app.locator("#localHistory .settingsItem").first).to_contain_text(b.project.name)
             await app.locator("#localHistory .settingsItem").first.click()
             await expect(app.locator(".cacheReader")).to_contain_text("Cached message 169.")
+            tool=app.locator(".cacheReader .savedTool")
+            await tool.locator("summary").click()
+            await expect(tool.locator(".callBox")).to_contain_text("local tool result")
+            await expect(tool.locator(".callBox")).to_contain_text("pwd")
             await app.locator(".cacheReader").get_by_role("button",name="查看材料").click()
             await app.locator("#fileViewer").get_by_role("button",name="分享文件").click()
             async with asyncio.timeout(6):
@@ -1844,8 +1864,8 @@ async def offline_history(b,link):
                 more=app.get_by_text("加载更早的记录",exact=True)
                 latest=f"Cached message {count-1}."
                 await expect(app.locator(".cacheReader")).to_contain_text(latest)
-                for _ in range(2):
-                    if await more.is_visible():await more.click()
+                async with asyncio.timeout(6):
+                    while await more.is_visible():await more.click()
                 await expect(more).to_be_hidden()
                 reader=await app.locator(".cacheReader").inner_text()
                 ids=list(map(int,re.findall(r"message (\d+)\.",reader)))
@@ -1878,6 +1898,21 @@ async def offline_history(b,link):
             await wait_for_page()
             await cold_reader(262)
             assert requests[-1][1]["data"]["reused_events"]>0
+            await app.evaluate("loadEarlier()")
+            # A whole new window displaces the previous head. Reading across
+            # the gap must bring back the original prefix after a cold start.
+            count=262+await app.evaluate("snapshot.events.length")+1
+            with log.open("a") as out:
+                for i in range(262,count):print(message(i),file=out)
+            await app.evaluate("readHistory()")
+            await expect(app.locator("#messages")).to_contain_text(f"Cached message {count-1}.")
+            async with asyncio.timeout(6):
+                while True:
+                    rows=json.loads(files[-1])["rows"]
+                    if any(r.get("before") and "Cached message 262." in files[r["slot"]] for r in rows):
+                        break
+                    await asyncio.sleep(.05)
+            await cold_reader(count)
             # Turning storage off clears all pages and survives a cold start.
             fail_clear=True
             await toggle("关闭并清空","重试清空")
@@ -1885,13 +1920,19 @@ async def offline_history(b,link):
             # Simulate a process exit after the preference write, before
             # deletion succeeds. Old messages must not be mounted on restart.
             await app.reload()
-            await open_log("Cached message 261.")
+            await open_log(f"Cached message {count-1}.")
             assert not json.loads(files[-1]).get("rows")
             fail_clear=False
             await toggle("重试清空","开启离线阅读")
             assert not files and not stored
+            offline=True
             await app.reload()
-            await open_log("Cached message 261.")
+            await expect(app.locator("#emptyTitle")).to_have_text("离线阅读已关闭")
+            await app.evaluate("refresh()")
+            await expect(app.locator("#emptyBody")).to_contain_text(await app.evaluate("computers.title()"))
+            offline=False
+            await app.reload()
+            await open_log(f"Cached message {count-1}.")
             assert not files and "event_base" not in requests[-1][0]
             await open_file("final revision")
             assert not stored
@@ -1908,8 +1949,10 @@ async def offline_history(b,link):
             await app.locator("#savedDevices").click()
             await app.locator(".deviceEdit").first.click()
             await app.get_by_role("button",name="离线文件",exact=True).click()
+            await expect(app.locator("#copyList")).to_contain_text(computer)
             await app.locator("#dialogBody .settingsItem").filter(has_text="offline.txt").click()
             await expect(app.locator("#fileBody pre")).to_contain_text("final revision")
+            await expect(app.locator("#fileBody .fileInfo")).to_contain_text(computer)
             # Authorization removed the chat pages, not received files.
             # A cold start with only files must still show the home panel.
             offline=True
@@ -2255,6 +2298,20 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         search=pc.locator("#filter")
         await search.fill("另一端改名")
         await expect(pc.locator("#recent")).to_contain_text("没有匹配的会话")
+        # An unnamed task can enter and leave a search without a name change.
+        # Touch the empty name index to expire the host discovery cache.
+        incoming=folder/"new-search-result.jsonl"
+        incoming.write_text("\n".join(map(json.dumps,[
+            {"type":"session_meta","payload":{"cwd":other_project,"id":"10000000-0000-4000-8000-000000000001"}},
+            {"type":"response_item","payload":{"type":"message","role":"user","content":[{"text":"另一端改名计划"}]}}
+        ]))+"\n")
+        names_file.touch()
+        await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+        await expect(links.filter(has_text="另一端改名计划")).to_have_count(1)
+        incoming.unlink()
+        names_file.unlink()
+        await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+        await expect(links).to_have_count(0)
         names_file.write_text(json.dumps({"id":"00000000-0000-4000-8000-000000000001",
                                          "thread_name":"另一端改名"})+"\n")
         await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
@@ -2514,6 +2571,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             gate.unlink(missing_ok=True)
         await expect(pc.locator("#writerNotice")).to_be_hidden(timeout=9000)
         await expect(pc.locator("#text")).to_have_value("继续原会话")
+        await expect(pc.locator("#receipt")).to_contain_text("消息未发送")
         await expect(pc.locator("#send")).to_be_enabled()
         assert not await b.call("list")
         await pc.locator("#filter").fill("Start 1")
@@ -3938,6 +3996,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.evaluate("""()=>{
           Object.defineProperty(navigator,"clipboard",{value:null,configurable:true});
           const node=document.createElement('div');
+          const sample=document.createElement('div');
+          renderResponse(sample,"> ~~~sh\\n> > report.log\\n> >>> print(1)\\n> ~~~\\n\\n    a\\n\\n    b");
+          const copied=Array.from(sample.querySelectorAll("pre"),pre=>pre.textContent);
+          if(json(copied)!==json(["> report.log\\n>>> print(1)","a\\n\\nb"]))throw Error("changed code example");
           const table="键 | 值\\n-- | --\\nA | 1\\n",code="~~~js\\nlet answer";
           renderResponse(node,table);
           sessionModal("代码",node);

@@ -50,6 +50,12 @@ const fileSnapshots=(()=>{
     if(start===0&&blob.size===size)return blob;
   }
   const identity=f=>JSON.stringify(f.path?["file",f.fileSession,f.root,f.project,f.path]:["attachment",f.session,f.id]);
+  function projectOf(key){
+    try{
+      const parts=JSON.parse(key);
+      if(parts[0]==="file"&&typeof parts[3]==="string")return parts[3];
+    }catch{} // The display label is optional in earlier indexes.
+  }
   function source(f,request,zipHeader){
     // Prefix and tail belong to one reader, including across a manual clear.
     const key=identity(f),save=mobile&&offlineFiles.writer(f,key);
@@ -183,5 +189,5 @@ const fileSnapshots=(()=>{
       if((type==="file"||type==="attachment")&&typeof session==="string")return session;
     }catch{/* Older copies can still be shown without a session label. */}
   }
-  return {source,clear,key:identity,decode,copySession};
+  return {source,clear,key:identity,decode,copySession,projectOf};
 })();

@@ -252,9 +252,11 @@ const archivePreview=(()=>{
     try{index??=await directory(archive.source,signal);}
     catch(e){
       if(signal.aborted)return;
-      hint.textContent=failure(e)+openHint;
-      if(networkFailure(e)||["OFFLINE","RELAY_OFFLINE","DIRECT_FAILED"].includes(e.message))
+      hint.textContent=failure(e)+(connectionInterrupted(e)?"":openHint);
+      if(connectionInterrupted(e)){
         list.append(button("重试","border",archive.reopen));
+        archive.offerCopy?.(list);
+      }
       return;
     }
     if(signal.aborted)return;
@@ -335,7 +337,8 @@ const archivePreview=(()=>{
               index,worksheet:archive.worksheet,folder:current,focus:entry,top:list.scrollTop,path:[...paths,entry.name].join("/")
             });
           }catch(e){
-            if(!request.signal.aborted)clearError=report(failure(e)+(e.message==="FILE_CHANGED"?"":openHint));
+            if(!request.signal.aborted)
+              clearError=report(failure(e)+(connectionInterrupted(e)||e.message==="FILE_CHANGED"?"":openHint),e);
           }finally{
             if(reading===request)reading=null;
             row.removeAttribute("aria-busy");

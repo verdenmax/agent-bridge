@@ -729,7 +729,7 @@ function tableCells(line){
   return cells;
 }
 // A deliberately small block renderer. Tool and model content never become HTML.
-function renderResponse(node,text,thread,cwd,refs,quoted=false){
+function renderResponse(node,text,thread,cwd,refs,depth=0){
   const inline=(element,value,more)=>messageFiles.inline(element,value,thread,cwd,refs,more);
   const fenceStart=/^[ \t]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)?(~{3,}|`{3,})(.*)$/;
   const lines=text.split(/\r\n?|\n/);
@@ -759,7 +759,14 @@ function renderResponse(node,text,thread,cwd,refs,quoted=false){
     if(fence||indent.test(line)&&(!i||!lines[i-1].trim())){
       const language=fence?.[2].trim(),code=[];
       if(!fence){
-        do{code.push(lines[i].replace(indent,""));}while(indent.test(lines[i+1])&&++i);
+        for(;;){
+          code.push(lines[i].replace(indent,""));
+          let next=i+1;
+          while(next<lines.length&&!lines[next].trim())next++;
+          if(!indent.test(lines[next]))break;
+          while(i+1<next){i++;code.push(lines[i].replace(indent,""));}
+          i=next;
+        }
       }else{
         const end=new RegExp("^[ \t]*"+fence[1][0]+"{"+fence[1].length+",}[ \\t]*$");
         while(++i<lines.length&&!end.test(lines[i]))code.push(lines[i]);
@@ -811,10 +818,12 @@ function renderResponse(node,text,thread,cwd,refs,quoted=false){
       while(marker.test(lines[i+1])&&!fenceStart.test(lines[i+1])&&++i);
       node.append(list);continue;
     }
-    if(!quoted&&/^ {0,3}>/.test(line)){
+    if(depth<8&&/^ {0,3}>/.test(line)){
       const quote=el("blockquote"),body=[];
-      do{body.push(lines[i].replace(/^(?: {0,3}> ?)+/,""));}while(/^ {0,3}>/.test(lines[i+1])&&++i);
-      renderResponse(quote,body.join("\n"),thread,cwd,refs,true);
+      // Parse one container at a time so a '>' inside a fenced example
+      // stays part of the code and of the text copied to the clipboard.
+      do{body.push(lines[i].replace(/^ {0,3}> ?/,""));}while(/^ {0,3}>/.test(lines[i+1])&&++i);
+      renderResponse(quote,body.join("\n"),thread,cwd,refs,depth+1);
       node.append(quote);continue;
     }
     if(!display(node,line))inline(node,line,continuation);
@@ -1355,6 +1364,15 @@ function draw(view,settled){
   }
   pages.top=$("scroll").scrollTop;
 }
+function transcriptNote(e,previous){
+  const note=previous||el("details",null,"note");
+  if(!previous){
+    note.open=e.role!=="summary";
+    note.append(el("summary",({system:"系统提示",summary:"思考摘要",plan:"执行计划"})[e.role]),el("pre"));
+  }
+  syncPlainText(note.lastElementChild,e.text||"");
+  return note;
+}
 function messageNodes(events,view,{thread=current,container=document.createDocumentFragment(),liveWindow=false,prior=liveWindow?pages.rows:null,replies}={}){
   const out=[];
   // Scope reuse to one page and one binding. Use position when available.
@@ -1407,15 +1425,7 @@ function messageNodes(events,view,{thread=current,container=document.createDocum
       continue;
     }
     if(["system","summary","plan"].includes(e.role)){
-      out.push(row(e,i,[e.role,e.turn,e.position??e.id??e.timestamp],previous=>{
-        const note=previous||el("details",null,"note");
-        if(!previous){
-          note.open=e.role!=="summary";
-          note.append(el("summary",({system:"系统提示",summary:"思考摘要",plan:"执行计划"})[e.role]),el("pre"));
-        }
-        syncPlainText(note.lastElementChild,e.text||"");
-        return note;
-      }));
+      out.push(row(e,i,[e.role,e.turn,e.position??e.id??e.timestamp],previous=>transcriptNote(e,previous)));
       continue;
     }
     if(e.role==="assistant"&&e.text&&!e.followup&&!e.truncated){
@@ -1572,6 +1582,13 @@ function messageRow(e,thread,status,replies){
 
 let decisionKey="",activeReply,answerErrorId=0;
 const deferredQuestions=new Set();
+// A local visit may move the card between the transcript and the composer.
+// Store only editable answers, never approvals, buttons or submission state.
+const questionDrafts=new Map();
+function keepAnswers(){
+  for(const card of document.querySelectorAll("#decisions .decision,#messages .replyCard"))
+    card.keepAnswers?.();
+}
 function latestFollowup(events){
   return events.findLast(e=>e.followup||e.role==="user"||e.role==="peer")?.followup;
 }
@@ -1579,6 +1596,18 @@ function latestFollowup(events){
 // sends a normal message. Never manufacture a decision from chat text.
 function questionFields(parent,questions,changed,{blocking=false}={}){
   const answers=[];
+  const key=json([current?.session,current?.thread_ref,current?.project,catalog?.grant_revision,
+    blocking,parent.dataset.request,questions]);
+  const saved=questionDrafts.get(key);
+  questionDrafts.delete(key);
+  parent.keepAnswers=()=>{
+    if(blocking&&mobile&&!catalog?.decide)return;
+    if(blocking&&[...unconfirmed].some(r=>r.session===current.session&&r.request===parent.dataset.request))return;
+    const fields=answers.map(input=>input.draft());
+    if(!fields.some(f=>f.picked.length||f.text))return;
+    questionDrafts.set(key,fields);
+    if(questionDrafts.size>16)questionDrafts.delete(questionDrafts.keys().next().value);
+  };
   for(const item of questions){
     const body=el("div",null,"answerField");
     parent.append(body);
@@ -1599,7 +1628,12 @@ function questionFields(parent,questions,changed,{blocking=false}={}){
     }
     body.append(el("p",title));
     if(item.description)body.append(el("small",item.description));
-    const picked=new Set(),choices=[];
+    const previous=saved?.[answers.length],picked=new Set(previous?.picked),choices=[];
+    input.draft=()=>({picked:[...picked],text:array?"":input.value});
+    if(previous){
+      if(array&&picked.size)input.value=json([...picked]);
+      else if(!array)input.value=previous.text;
+    }
     function sync(){for(const b of choices)b.setAttribute("aria-pressed",String(picked.has(b.dataset.value)));}
     for(const opt of item.options||[]){
       const value=opt.value??opt.label;
@@ -1976,12 +2010,12 @@ function describeTool(e){
 }
 // Both shells render the same redacted fields. Keep links, selections and
 // copy buttons alive while output streams into the neighbouring rows.
-function toolBlock(box,key,value,label,syntax=false){
+function toolBlock(box,key,value,label,{syntax=false,link=false}={}){
   const text=typeof value==="string"?value:JSON.stringify(value,null,2);
   const prior=box.querySelector('[data-part="'+key+'"]');
   if(prior?.firstElementChild.textContent===text&&prior.dataset.label===label)return prior;
   let url;
-  if(mobile&&key.startsWith("query")){
+  if(link){
     try{
       const parsed=new URL(text);
       if(["https:","http:"].includes(parsed.protocol)&&!parsed.username&&!parsed.password)url=parsed.href;
@@ -2010,13 +2044,13 @@ function toolBlock(box,key,value,label,syntax=false){
   updateRows(row,[code,copy]);
   return row;
 }
-function toolPreview(e,view,owner){
+function toolPreview(e,view,owner,{linkQueries=false}={}){
   const parts=[],blocks=[],box=owner?.querySelector(":scope > .callBox")||el("div",null,"callBox");
   if(e.truncated)parts.push(owner?.querySelector(".previewLimit")||el("p","预览已截断。","previewLimit"));
   if(view.queries?.length){
-    for(const q of view.queries)blocks.push(toolBlock(box,"query"+blocks.length,q,"查询"));
+    for(const q of view.queries)blocks.push(toolBlock(box,"query"+blocks.length,q,"查询",{link:linkQueries}));
   }else if(view.command){
-    blocks.push(toolBlock(box,"command",view.command,view.argv?"参数列表":"命令",!view.argv));
+    blocks.push(toolBlock(box,"command",view.command,view.argv?"参数列表":"命令",{syntax:!view.argv}));
   }else if(e.input)blocks.push(toolBlock(box,"input",e.input,e.truncated?"可见输入":"输入"));
   if(e.output)blocks.push(toolBlock(box,"output",e.output,e.truncated?"可见输出":"输出"));
   updateRows(box,blocks);
