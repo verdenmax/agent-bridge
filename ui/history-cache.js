@@ -27,7 +27,8 @@ const historyCache=(()=>{
     const items=heads(),visible=items.length>0,home=$("localHistory");
     for(const b of document.querySelectorAll(".cachedHistory"))b.hidden=!visible;
     const status=$("cacheStatus");
-    if(status)status.textContent=state?.error?"读取或保存失败":state?.book?`已用 ${entries().length}/${slots} 页`:"未开启";
+    if(status)status.textContent=state?.error?"读取或保存失败":!state?.enabled?"已关闭":
+      state.grant===null?"电脑端暂不支持":`已用 ${entries().length}/${slots} 页`;
     const showHome=!current&&!online&&visible&&!$("shell").hidden;
     const key=showHome&&json(items.map(r=>[r.session,r.time]));
     if(key!==homeKey){
@@ -92,7 +93,8 @@ const historyCache=(()=>{
   }
   function mount(peer){
     detach();
-    const s=state={peer,hot:new Map(),epoch:0,reads:0};
+    const s=state={peer,enabled:computers.offlineReading(peer),hot:new Map(),epoch:0,reads:0};
+    if(!s.enabled)return;
     s.ready=serial(async()=>{
       const raw=await disk(peer,"read");
       if(s!==state||s.epoch||!raw)return;
@@ -108,20 +110,23 @@ const historyCache=(()=>{
   function policy(back){
     const s=state;
     if(!s)return;
-    const on=!!s.book;
+    const on=s.enabled;
     const intro=el("p",`仅限「${computers.title()}」。加密保存看过的消息和工具记录，各会话共用 ${slots} 页。每页最多 128 条，超过 ${limit/1024} KiB 的页会跳过。不下载附件和项目文件。`);
     const privacy=el("p","离线只能阅读，不能发言或审批。离线期间无法获知电脑撤权，重新连接核实后会清除失效记录。");
     const action=button(on||s.error?"关闭并清空":"开启离线阅读",on||s.error?"border danger wide":"primary wide",async()=>{
       if(state!==s)return;
       action.disabled=true;
       try{
-        if(on||s.error)await erase(s.peer);
-        else{
+        if(on||s.error){
+          await computers.setOfflineReading(s.peer,false);
+          s.enabled=false;
+          try{await erase(s.peer);}
+          catch(e){s.error=true;refresh();throw e;}
+        }else{
           if(!s.grant||!validTime(s.until))throw Error("请先连接已更新的电脑端。");
-          const book={grant:s.grant,until:s.until,rows:[]},epoch=++s.epoch;
-          await serial(()=>disk(s.peer,"write",-1,json(book)));
-          if(s!==state||epoch!==s.epoch||s.grant!==book.grant){await erase(s.peer);return;}
-          s.book=book;expire(s);
+          await computers.setOfflineReading(s.peer,true);
+          if(s!==state)return;
+          s.enabled=true;
           // Only refresh the visible page. No background transcript crawl.
           if(current&&online){
             restartObservations();
@@ -135,9 +140,9 @@ const historyCache=(()=>{
     });
     const list=shortcut(()=>policy(back));
     settingsModal("离线阅读",intro,el("p",`最多保留 ${days} 天，授权提前过期时停止显示。`),privacy,list,action);
-    if(!on&&!s.error&&!s.grant){
-      action.disabled=true;
-      action.after(el("p","请连接支持离线阅读的电脑端后再开启。"));
+    if(!s.error&&(s.grant===null||(!on&&!s.grant))){
+      action.disabled=!on;
+      action.after(el("p",s.grant===null?"当前电脑端不支持离线阅读，更新后可同步。":"请先连接电脑，再开启离线阅读。"));
     }
     parentPage(back);
   }
@@ -202,11 +207,14 @@ const historyCache=(()=>{
   // Reassemble it before exposing the response to any live consumer.
   async function request(op,args,call){
     const s=state,row=current,view=version,revision=observationRevision;
-    if(!s||!s.grant||!row||row.session!==args.session)
+    if(!s?.enabled||!s.grant||!row||row.session!==args.session)
       return call(args);
     await s.ready;
-    const book=s.book;
-    if(s!==state||!book||book.grant!==s.grant||!validTime(book.until))return call(args);
+    if(s!==state||!s.enabled||s.error||!s.grant||!validTime(s.until))return call(args);
+    // A fresh pairing needs no setup write. Save the index with the first
+    // authorized page, after the local preference and host scope are known.
+    const book=s.book??={grant:s.grant,until:s.until,rows:[]};
+    if(book.grant!==s.grant||!validTime(book.until))return call(args);
     const before=args.before??null,seq=++s.reads;
     const old=entries().find(item=>item.session===row.session&&item.before===before&&
       item.engine===row.engine&&item.thread===row.thread_ref&&item.project===row.project);
