@@ -515,6 +515,16 @@ impl View {
                 let out = v.get("rawOutput").unwrap_or(&v["content"]);
                 self.append(native(detail(e, "output", out), v))
             }
+            // Session setup, replay and explicit setters each reconcile their
+            // own acknowledgements. A later notification cannot authorize a
+            // switch on its own, even after a setter already returned an error.
+            "current_mode_update" | "config_option_update" if !self.replaying => {
+                let previous = self.meta.options.mode.clone();
+                self.meta.update(v);
+                if previous.is_some() && previous != self.meta.options.mode {
+                    self.meta.mode_changed = true;
+                }
+            }
             _ => self.meta.update(v),
         }
     }
@@ -579,8 +589,9 @@ impl Managed {
             }
         };
         let mut initial = View::default();
-        // Repeated usage notifications must not crowd out a newer catalog.
-        // Fold bounded metadata by session until the binding is known.
+        // Fold only bounded metadata by session until the binding is known.
+        // Descriptions and extensions may dwarf the projected catalog. Avoid
+        // serializing the whole frame a second time to budget a small index.
         let mut early = BTreeMap::<String, Metadata>::new();
         let v = if let Start::Load(id) = start {
             initial = saved::replay(&mut p, cfg, id).await?;
@@ -599,7 +610,8 @@ impl Managed {
                                 | "current_mode_update"
                         )
                     )
-                    && serde_json::to_vec(event).is_ok_and(|bytes| bytes.len() <= 65536)
+                    && !sid.is_empty()
+                    && sid.len() <= 4096
                 {
                     early
                         .entry(sid.to_owned())
@@ -688,7 +700,7 @@ impl Managed {
         } else if v.active.is_some() {
             if !v.cancelling {
                 ops.extend(["cancel", "interrupt"]);
-                if self.steering {
+                if self.steering && !v.meta.mode_changed {
                     ops.push("steer");
                     if self.supports_upload() {
                         ops.push("upload");
@@ -860,6 +872,9 @@ async fn drive(
                         let Some(active)=prompt.filter(|_| !state.cancelling && state.active.as_ref()==Some(turn)) else {
                             let _=reply.send(Err(anyhow::anyhow!("STALE_TURN")));continue
                         };
+                        if state.meta.mode_changed {
+                            let _=reply.send(Err(anyhow::anyhow!("AGY_MODE_CHANGED")));continue
+                        }
                         if p.steering.range(active..).count()>=MAX_STEERS {
                             let _=reply.send(Err(anyhow::anyhow!("BUSY")));continue
                         }

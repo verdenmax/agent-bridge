@@ -1388,6 +1388,16 @@ async def check_acp_history(b, link, browser):
         await page.locator("#send").click()
         await expect(page.locator("#messages")).to_contain_text("used b")
         assert (root/"calls").read_text().splitlines()==["from-history a","check permissions b"]
+        # A passive change can prevent steering but must not disable Stop.
+        (root/"acp-startup").write_text("mode-drift-live")
+        active=(await b.call("new"))["session"]
+        await page.locator(f'[data-session="{active}"]:visible').first.click(timeout=10000)
+        await page.locator("#text").fill("wait")
+        await page.locator("#send").click()
+        await expect(page.locator("#draftError")).to_contain_text("停止后重新确认")
+        await page.locator("#stop").click()
+        await expect(page.locator("#draftError")).to_contain_text("权限按钮重新确认")
+        assert (await b.call("history",active))["stop_reason"]=="cancelled"
     finally:
         await page.close()
 

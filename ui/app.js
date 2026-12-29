@@ -83,7 +83,7 @@ Object.assign(errors,{
   CLAUDE_UNSUPPORTED_PROTOCOL:"Claude Code 没有确认控制协议，消息未发送。请检查 CLI。",
   CLAUDE_INBOX_UNAVAILABLE:"无法连接 Claude Code 的消息收件箱，消息尚未发送。请检查原终端。",
   AGY_MODEL_UNCONFIRMED:"Antigravity 未确认配置变更。消息尚未发送，请重新连接后核对设置。",
-  AGY_MODE_CHANGED:"调整模型或推理强度后，Antigravity 未保持原权限模式。消息未发送，请核对权限。",
+  AGY_MODE_CHANGED:"Antigravity 的权限模式已变化或无法确认。消息未发送，请核对权限。",
   CODEX_PREFLIGHT_FAILED:"读取 Codex 会话状态失败，本次操作尚未发送。请稍后重试。",
   CODEX_IO_FAILED:"无法与 Codex 启动进程通信，消息未发送。",
   CODEX_HISTORY_OVERSIZE:"单条历史记录过大，无法继续向前翻页。可以在原终端查看，不影响发送新消息。",
@@ -1349,8 +1349,8 @@ function controls(){
       active&&has("steer")?"追加到当前轮次…":has("send_peer")?"发送协作消息…":"发送消息…";
     if(ready&&mobile&&catalog?.write===false&&!sendable&&($("text").value||count))
       message="当前设备仅可查看，草稿已保留。请在电脑上授予发送权限。";
-    else if(ready&&modeCheck())message=has("mode")?
-      "权限模式已变化，请点权限按钮重新确认后再发送。":"权限模式已变化，请在电脑上核对权限后再发送。";
+    else if(ready&&modeCheck())message=active?"权限模式已变化，请等待本轮结束或停止后重新确认。":has("mode")?
+      "权限模式已变化，请点权限按钮重新确认后再发送。":"权限模式已变化，请在电脑上核对权限。若无法切换模式，请重新连接。";
   }
   if(typingOffline===version)$("text").placeholder="正在重连，可继续写草稿…";
   if(ready&&!active&&sendable&&(snapshot.last_turn?.status==="failed"||snapshot.stop_reason==="error")){
@@ -2574,8 +2574,8 @@ function sendFollowup(q,text){
   return submit(active&&has("steer")?"steer":"send",{key,text});
 }
 async function submit(op,reply){
-  if(!sessionReady()||modeCheck()||busy.has(current.session)||desktopBusy(current)||writerBusy(current,snapshot))return;
-  if(op!=="interrupt"&&(fileCheck||mobile&&phone.recording()))return;
+  if(!sessionReady()||busy.has(current.session)||desktopBusy(current)||writerBusy(current,snapshot))return;
+  if(op!=="interrupt"&&(modeCheck()||fileCheck||mobile&&phone.recording()))return;
   const source=current;
   let session=source.session;
   const turn=snapshot.active_turn;
@@ -2762,17 +2762,19 @@ async function submit(op,reply){
     }else{r.message=checkReason(e);r.check=true;}
   }finally{
     dispatching.delete(r);
-    const rejectedModel=guard===version&&writeAtStart===writeRevision&&r.generation===cycle&&
-      ["BAD_MODEL","BAD_EFFORT"].includes(r.rejection);
+    const sameDraft=guard===version&&writeAtStart===writeRevision&&r.generation===cycle;
+    const rejectedModel=sameDraft&&["BAD_MODEL","BAD_EFFORT"].includes(r.rejection);
     // Some hosts have no model revision. Retire only the list that allowed
     // this selection. A newer negotiated catalog may already be visible.
     if(!linked&&rejectedModel&&args.model&&offered===modelOptions&&has("models")){
       installModels([]);modelReadFailed=version;
     }
     finish();
-    if(linked&&rejectedModel&&(!resumeGrant||resumeGrant===grantKey(catalog))){
-      // Resume succeeded. The verified binding now owns the authoritative
-      // model list. Follow it with the restored draft, without resubmitting.
+    // A refused ACP request may still announce a new permission mode.
+    // Only the resumed binding can show or confirm it. Never resubmit.
+    const rejectedAcp=linked?.engine==="antigravity"&&sameDraft&&r.failed&&!r.check&&
+      !["DENIED","WRITER_BUSY","STALE_BINDING"].includes(r.rejection);
+    if(linked&&(rejectedModel||rejectedAcp)&&(!resumeGrant||resumeGrant===grantKey(catalog))){
       const files=selected,choice=$("model").value,level=$("effort").value,policy=$("reviewer").value;
       selected=[];
       select({...linked,title:linked.title||source.title},{resuming:!!source.thread_ref&&!!snapshot?.events.length});

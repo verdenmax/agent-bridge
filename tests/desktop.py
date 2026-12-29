@@ -908,7 +908,7 @@ async def acp_negotiation(b,remote,root):
 
     # Model selection does not authorize switching out of plan mode. Keep the
     # new observation, block all prompts and require an explicit confirmation.
-    for field in ("model","thought_level","refused","control"):
+    for field in ("model","thought_level","refused","late","control"):
         case="mode-drift-"+field
         gate.write_text(case)
         key=(await b.call("new"))["session"]
@@ -921,11 +921,11 @@ async def acp_negotiation(b,remote,root):
             call,reason=b.call,"NATIVE_REJECTED"
         else:
             op=("send",key,"unsent",*selection,"--id",case)
-            call,reason=remote,"AGY_MODE_CHANGED"
+            call,reason=remote,"NATIVE_REJECTED" if field=="late" else "AGY_MODE_CHANGED"
         receipt=await call(*op)
         assert (receipt["state"],receipt["detail"])==("rejected",reason)
         assert receipt==await call("status",case)==await call(*op)
-        state=await remote("history",key)
+        state=await b.until(key,lambda s:s.get("mode_confirmation_required"))
         assert state["mode_confirmation_required"] and state["engine_settings"]["permission_mode"]=="auto"
         if field=="model":assert state["engine_settings"]["effort"]=="low"
         row=next(r for r in await remote("list") if r["session"]==key)
@@ -942,6 +942,19 @@ async def acp_negotiation(b,remote,root):
         if field=="model":
             failed=await b.call("create","--harness","antigravity",*selection,"--id",case+"-create")
             assert (failed["state"],failed["detail"])==("rejected","AGY_MODE_CHANGED")
+
+    # A mode update during a turn revokes steering, never the ability to stop.
+    gate.write_text("mode-drift-live")
+    key=(await b.call("new"))["session"]
+    await remote("send",key,"wait","--id","live-mode-send")
+    state=await b.until(key,lambda s:s.get("mode_confirmation_required"))
+    turn=state["active_turn"]
+    row=next(r for r in await b.call("list") if r["session"]==key)
+    assert "interrupt" in row["actions"] and "steer" not in row["actions"]
+    assert (await b.call("steer",key,turn,"blocked","--id","live-mode-add"))["detail"]=="AGY_MODE_CHANGED"
+    assert (await b.call("interrupt",key,turn,"--id","live-mode-stop"))["state"]=="submitted"
+    await b.until(key,lambda s:not s["active_turn"] and s["stop_reason"]=="cancelled")
+    await b.call("close",key)
 
     # Method-not-found retires only the failed setter for this ACP process.
     cases=["missing-config","legacy-missing-model","legacy-missing-config"]

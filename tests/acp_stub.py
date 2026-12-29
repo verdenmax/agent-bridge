@@ -123,7 +123,10 @@ for line in sys.stdin:
         if mode=="interleaved":
             for used in range(1,21):
                 event("usage_update",used=used,size=500)
-            event("config_option_update",configOptions=config())
+            # A large description must not discard the negotiated model list.
+            options=config()
+            options[0]["description"]="x"*65536
+            event("config_option_update",configOptions=options)
             output(method="session/update",params=dict(sessionId="foreign",
                 update=dict(sessionUpdate="config_option_update",configOptions=[])))
             output(id=key,result=dict(sessionId=sid))
@@ -175,6 +178,11 @@ for line in sys.stdin:
             strength=p["value"]
             if mode=="model-drift":model="a"
         if mode=="mode-drift-"+p["configId"]:access="auto"
+        if mode=="mode-drift-late" and p["configId"]=="model":
+            output(id=key,error=dict(code=-32602,message="refused"))
+            access="auto"
+            event("current_mode_update",currentModeId=access)
+            continue
         if mode=="mode-drift-refused" and p["configId"]=="model":
             event("current_mode_update",currentModeId="auto")
             output(id=key,error=dict(code=-32602,message="refused"))
@@ -270,6 +278,9 @@ for line in sys.stdin:
             output(id=prompt,error=dict(code=-32603,message="fixture failure"))
             continue
         if text == "wait":
+            if mode=="mode-drift-live":
+                access="auto"
+                event("config_option_update",configOptions=config())
             continue
         if text == "long-tools":
             event("tool_call",toolCallId="x",title="Write",status="in_progress")
