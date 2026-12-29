@@ -2695,7 +2695,7 @@ function engineSettings(){
   async function inspect(){
     const result=await rpc("engine_check");
     if(!active())return;
-    if(catalog)catalog={...catalog,harnesses:null};
+    invalidateTaskCatalog();
     list.replaceChildren();
     for(const [name,info] of Object.entries(result)){
       const item=el("section",null,"detectedEngine"),title=el("b",names[name]);
@@ -3190,6 +3190,12 @@ function restartObservations(){
 
 // Workspace actions are discovered on the host. Never infer grants from a saved device.
 let catalogRequest,catalogAt=0,defaultsRevision=0,defaultsWrite;
+function invalidateTaskCatalog(){
+  // Keep the last model list for open history drafts. A new editor must
+  // wait for discovery started after the installation check.
+  catalogAt=null;
+  if(catalogRequest)catalogRequest.expired=true;
+}
 let scopeRead=0,appliedScope=0,decisionRevision=0,writeRevision=0;
 async function saveDefaults(spec){
   if(defaultsWrite?.generation===cycle)throw Error("BUSY");
@@ -3211,27 +3217,27 @@ async function saveDefaults(spec){
 // A form owns a snapshot. Only refresh future forms in the background,
 // never replace this draft or a user-selected project while they type.
 async function taskCatalog(){
-  if(!catalog?.workspace||!catalog.write||!catalog.harnesses||!catalog.defaults)return loadCatalog();
+  if(catalogAt===null||!catalog?.workspace||!catalog.write||!catalog.harnesses||!catalog.defaults)return loadCatalog();
   // The other client can change defaults while this one is idle. Reuse
   // discovery, but take the defaults from a fresh, lightweight scope read.
   const generation=cycle;
   await readScope();
   if(generation!==cycle||!catalog?.workspace||!catalog.write)throw Error("DENIED");
-  if(!catalog.harnesses||!catalog.defaults)return loadCatalog();
+  if(catalogAt===null||!catalog.harnesses||!catalog.defaults)return loadCatalog();
   if(performance.now()-catalogAt>=30000){
     loadCatalog().catch(err=>{if(mobile&&generation===cycle&&err.message==="DENIED")recheckGrant();});
   }
   return catalog;
 }
 function loadCatalog(share=true){
-  if(share&&catalogRequest?.generation===cycle&&catalogRequest.revision===defaultsRevision&&
+  if(share&&catalogRequest?.generation===cycle&&!catalogRequest.expired&&catalogRequest.revision===defaultsRevision&&
     catalogRequest.observation===observationRevision)return catalogRequest.promise;
-  const generation=cycle;
-  const promise=readCatalog().finally(()=>{
-    if(catalogRequest?.promise===promise)catalogRequest=null;
+  const request={generation:cycle,revision:defaultsRevision,observation:observationRevision};
+  request.promise=readCatalog(request).finally(()=>{
+    if(catalogRequest===request)catalogRequest=null;
   });
-  catalogRequest={generation,promise,revision:defaultsRevision,observation:observationRevision};
-  return promise;
+  catalogRequest=request;
+  return request.promise;
 }
 // Approval changes rotate location IDs, but do not invalidate a task draft
 // when the actual set of authorized folders is unchanged.
@@ -3338,9 +3344,10 @@ function applyScope(data,full=false,request=++scopeRead){
   tour.ready();
   return data;
 }
-async function readCatalog(){
+async function readCatalog(pending){
   const id=cycle, revision=defaultsRevision, request=++scopeRead, data=await rpc("catalog");
   if(id!==cycle)throw Error("DENIED");
+  if(pending.expired)throw Error("CANCELLED");
   if(revision!==defaultsRevision&&data.workspace){
     if(!catalog?.defaults)return loadCatalog();
     data.defaults=catalog.defaults;
@@ -3477,10 +3484,11 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     missing.setAttribute("role","alert");
     const selection=()=>({harness:h.value,model:m.value,effort:e.value});
     let unavailable;
+    const installationErrors=new Map();
     const updateAction=()=>{
       const info=installed?.[h.value];
       missing.hidden=!unavailable;
-      go.disabled=!missing.hidden||(!settings&&!!info&&!info.selected);
+      go.disabled=!missing.hidden||(!settings&&(installationErrors.has(h.value)||!!info&&!info.selected));
     };
     // Remember explicit choices only inside this form, including a return
     // to engine defaults. setModels rechecks them against the latest catalog.
@@ -3492,15 +3500,22 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     };
     const installHint=el("div",null,"installHint");
     const showAvailability=(rejected=false)=>{
-      const info=installed?.[h.value];
+      const info=installed?.[h.value],issue=installationErrors.get(h.value);
       // Discovery can succeed with an empty Codex list. An empty ACP
       // catalog before the first connection is normal.
       const empty=h.value==="codex"&&m.disabled;
-      const retry=empty||unavailable||rejected||info&&!info.selected;
+      const retry=issue||empty||unavailable||rejected||info&&!info.selected;
       installHint.replaceChildren();installHint.hidden=!info&&!retry;
       updateAction();
-      if(info)installHint.append(el("span",installationText(h.value,info)));
-      else if(empty&&!unavailable)installHint.append(el("span","未读到 Codex 模型列表，可使用引擎默认值。"));
+      let text=issue||(info?installationText(h.value,info):"");
+      if(empty&&!issue&&(!info||info.selected)){
+        text+=(text?"。":"")+"未读到 Codex 模型列表"+(unavailable?"。":"，可使用引擎默认值。");
+      }
+      if(text){
+        const hint=el("span",text);
+        if(issue)hint.setAttribute("role","alert");
+        installHint.append(hint);
+      }
       if(retry){
         installHint.append(button("重新检测","quiet",async()=>{
           $("dialogError").textContent="";
@@ -3509,6 +3524,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
             const latest=await loadCatalog();
             if(!open()||!latest.workspace||!latest.write)return;
             options=latest.harnesses;installed=latest.installations;
+            installationErrors.clear();
             // A temporary empty catalog must not replace this choice with the
             // saved defaults, which may even belong to a different engine.
             setModels(unavailable||selection());
@@ -3548,6 +3564,14 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       if(!fitsMessage(text))return "任务内容超过 32 KiB，请分段发送。";
       return path.trim()?"":"请选择项目目录";
     }
+    function rejectedInstallation(code){
+      if(!code?.startsWith("HARNESS_")||!errors[code])return false;
+      invalidateTaskCatalog();
+      installationErrors.set(h.value,errors[code]);
+      section.open=true;
+      showAvailability();
+      return true;
+    }
     form.oninput=()=>{
       if(validation&&$("dialogError").textContent===validation){
         validation=validate(taskText(prompt.value),project.value());
@@ -3580,8 +3604,9 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
           updateTaskChecks();
           if(!open())return;
           go.hidden=true;
-          showReceipt(report,attempt,()=>{
+          showReceipt(report,attempt,receipt=>{
             if(!open())return false;
+            if(rejectedInstallation(receipt.rejection))receipt.message="";
             form.disabled=false;go.hidden=false;updateAction();
             return true;
           });
@@ -3617,6 +3642,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       try{await commit();}
       catch(e){
         if(!open())return;
+        if(rejectedInstallation(e.message))return;
         if(["BAD_MODEL","BAD_EFFORT","CODEX_MODELS_FAILED","CODEX_MODELS_TIMEOUT"].includes(e.message)){
           section.open=true;
           showAvailability(true);
@@ -3624,7 +3650,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
         throw e;
       }
       finally{form.disabled=go.hidden;go.textContent=pending.textContent;}
-    });
+    },{keepFocus:true});
     go.id="startTask";
     setModels();
     fields.replaceChildren(...(project?.nodes||[]),top,section,missing,installHint);

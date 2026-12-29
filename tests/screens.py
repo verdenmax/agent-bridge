@@ -1918,10 +1918,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#effortRange").press("End")
         await pc.keyboard.press("Escape")
         missing=True
+        rejection="BAD_EFFORT"
         async def refreshed(route):
             request=route.request.post_data_json
             if request["op"]=="create":
-                return await route.fulfill(json={"ok":True,"data":{"state":"rejected","detail":"BAD_EFFORT"}})
+                return await route.fulfill(json={"ok":True,"data":{"state":"rejected","detail":rejection}})
             if request["op"]!="catalog" or request.get("scope_only"):
                 return await route.continue_()
             result=await route.fetch()
@@ -1934,6 +1935,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.route("**/rpc",refreshed)
         await retry_models.click()
         await expect(pc.locator(".defaultWarning")).to_contain_text("gpt-5.5")
+        await expect(pc.locator(".installHint")).to_contain_text("未读到 Codex 模型列表")
         await expect(pc.locator("#startTask")).to_be_disabled()
         missing=False
         await retry_models.click()
@@ -1950,6 +1952,23 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(retry_models).to_be_enabled()
         await expect(pc.locator("#prompt")).to_have_value(long_draft)
         assert await pc.locator("#prompt").evaluate("e=>e.scrollTop===112&&e.selectionStart===25&&e.selectionEnd===29")
+        # The CLI disappeared after discovery. Only a fresh catalog can
+        # retire this engine's failure, even when switching away and back.
+        rejection="HARNESS_DESKTOP_ONLY"
+        await retry_models.click()
+        await expect(retry_models).not_to_be_visible()
+        await pc.locator("#startTask").click()
+        await expect(pc.locator(".installHint")).to_contain_text("没有找到可用的 Codex CLI")
+        await expect(pc.locator("#startTask")).to_be_disabled()
+        await pc.locator("#harness").select_option("claude")
+        await expect(pc.locator("#modal")).not_to_contain_text("Codex CLI")
+        await expect(pc.locator("#startTask")).to_be_enabled()
+        await pc.locator("#harness").select_option("codex")
+        await expect(pc.locator("#startTask")).to_be_disabled()
+        await retry_models.click()
+        await expect(pc.locator("#startTask")).to_be_enabled()
+        await expect(pc.locator("#prompt")).to_have_value(long_draft)
+        await expect(pc.locator("#taskEffort")).to_have_value("xhigh")
         await pc.unroute("**/rpc",refreshed)
         await pc.locator("#close").click()
         await pc.get_by_role("button",name="放弃修改并退出").click()
@@ -1972,6 +1991,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 return await route.continue_()
             await route.fulfill(json={"ok":True,"data":data})
         await pc.route("**/rpc",engine_check)
+        await links.filter(has_text="Start 0").click()
+        await pc.locator("#text").fill("检测后继续编辑")
+        await pc.locator("#modelPicker").click()
+        await pc.locator("#effortRange").press("End")
+        await pc.keyboard.press("Escape")
         await pc.locator("#settings").click()
         await pc.locator("#engineCheck").click()
         try:
@@ -1986,6 +2010,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.keyboard.press("Escape")
         await expect(pc.locator("#engineCheck")).to_be_visible()
         await pc.locator("#close").click()
+        # A normal roster poll must not revoke an open history draft's model.
+        await pc.evaluate("refresh({writerCheck:true})")
+        await expect(pc.locator("#send")).to_be_enabled()
+        await expect(pc.locator("#text")).to_have_value("检测后继续编辑")
+        await pc.locator("#text").fill("继续原会话")
         await pc.unroute("**/rpc",engine_check)
         await pc.evaluate("delete about.windows; delete catalog.installations")
         await check_default_save(pc)
