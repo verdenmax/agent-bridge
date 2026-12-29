@@ -1964,11 +1964,14 @@ async def offline_history(b,link):
             rows=json.loads(stored[None,-1])
             for i,(project,name,label) in enumerate([
                 ("/north/app","report.txt","north/app"),("/north/app","report.txt",""),
-                ("/south/app","report.txt",""),("/north/app","copy A.txt",""),("/north/app","copy  A.txt","")
+                ("/south/app","report.txt",""),("/north/app","copy A.txt",""),("/north/app","copy  A.txt",""),
+                (None,"data.csv","data"),(None,"data.csv","data")
             ],1):
                 token=f"{i:032x}"
-                key=json.dumps(["file",f"task-{i}",None,project,name],separators=(",",":"))
-                rows.append(dict(rows[0],key=key,name=name,path=name,project=project,rootLabel=label,
+                root=None if project else f"root-{i}"
+                display=None if project else f"/department-{i}/data"
+                key=json.dumps(["file",f"task-{i}" if project else None,root,project,name],separators=(",",":"))
+                rows.append(dict(rows[0],key=key,name=name,path=name,project=project,rootLabel=label,displayRoot=display,
                                  token=token,stamp=f"{i:064x}",size=1))
                 stored[token,0]=base64.b64encode(str(i).encode()).decode()
             stored[None,-1]=json.dumps(rows)
@@ -1989,7 +1992,9 @@ async def offline_history(b,link):
             await expect(clear).to_be_focused()
             await expect(clear).to_be_in_viewport(ratio=0.95)
             items=app.locator("#copyList .settingsItem")
-            assert len(set(await items.all_inner_texts()))==6
+            assert len(set(await items.all_inner_texts()))==8
+            for i in (6,7):
+                await expect(items.filter(has_text=f"department-{i}/data")).to_have_count(1)
             for i in (1,2):
                 await items.filter(has_text=f"north/app · 任务 #{i}").click()
                 await expect(app.locator("#fileBody .fileInfo")).to_contain_text(f"任务 #{i}")

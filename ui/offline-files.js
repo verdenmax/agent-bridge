@@ -153,10 +153,10 @@ const offlineFiles=(()=>{
       if(!live())return;
       const prior=lookup(key),now=Date.now();
       if(prior?.stamp===stamp&&prior.limited===limited&&prior.size===blob.size){
-        if(f.root&&f.rootLabel&&prior.rootLabel!==f.rootLabel){
+        if(f.root&&f.rootLabel&&(prior.rootLabel!==f.rootLabel||prior.displayRoot!==f.displayRoot)){
           // A matching version can predate named custom roots. Keep the
           // generation and original receipt time, updating only the index.
-          const next={...prior,rootLabel:f.rootLabel,used:now};
+          const next={...prior,rootLabel:f.rootLabel,displayRoot:f.displayRoot,used:now};
           await commit(s,[next,...s.rows.filter(r=>r!==prior)]);
           if(live())changed();
           return;
@@ -164,7 +164,8 @@ const offlineFiles=(()=>{
         return touch(s,prior);
       }
       const row={token:nonce(),key,stamp,name:f.name,size:blob.size,time:now,used:now,limited,
-        path:f.path||"",rootLabel:f.rootLabel||"",project:f.path&&!f.root?f.project:undefined,mime:f.mime||""};
+        path:f.path||"",rootLabel:f.rootLabel||"",displayRoot:f.displayRoot,
+        project:f.path&&!f.root?f.project:undefined,mime:f.mime||""};
       const rows=[row,...s.rows.filter(r=>r.key!==key)];
       while(rows.length>maxItems||total(rows)>capacity)rows.pop();
       // Long project paths can hit the native index limit before the count limit.
@@ -241,9 +242,12 @@ const offlineFiles=(()=>{
   // Display labels never participate in the lookup of a stored file.
   // Resolve the project first, then distinguish tasks sharing the same path.
   function copyOrigins(rows){
-    const projects=projectLabels(new Set(rows.map(r=>r.project).filter(Boolean)));
+    // Custom roots may have been granted in separate visits. Disambiguate
+    // across this computer's received copies without reviving a file grant.
+    const pathOf=row=>row.displayRoot||row.project;
+    const projects=projectLabels(new Set(rows.map(pathOf).filter(Boolean)));
     const groups=new Map(),origins=new Map();
-    const origin=row=>projects.get(row.project)||row.rootLabel||"";
+    const origin=row=>projects.get(pathOf(row))||row.rootLabel||"";
     for(const row of rows){
       const path=(row.path||"/"+row.name).normalize("NFC");
       if(!groups.has(path))groups.set(path,[]);

@@ -326,8 +326,19 @@ async def preview_contract(pc,app,device,capture):
         await expect(popup.locator("article h1")).to_have_text("本地说明")
         await page.evaluate("messageFiles.closeProject()")
         await expect(popup).to_be_hidden()
-        # Refuse unsupported and oversized members before allocating their output.
+        # A system picker may reopen a replaced path when saving the archive.
         start=packed.index(b"PK\x01\x02")
+        await page.evaluate("""([data,index])=>{
+          const bytes=Uint8Array.from(atob(data),c=>c.charCodeAt(0));
+          const local=new File([bytes],"changed.zip");
+          local.arrayBuffer=async()=>{bytes[index+46]^=1;return bytes.buffer;};
+          return messageFiles.open({name:local.name,local});
+        }""",[base64.b64encode(packed).decode(),start])
+        await expect(popup.locator(".archiveRow").first).to_be_visible()
+        await popup.get_by_role("button",name="保存到设备" if page is app else "下载",exact=True).click()
+        await expect(popup.locator(".problem")).to_contain_text("文件已更新")
+        await close.click()
+        # Refuse unsupported and oversized members before allocating their output.
         for offset,value,reason in [(8,b"\x01","加密"),(24,(64*1024*1024+1).to_bytes(4,"little"),"64 MiB")]:
             changed=bytearray(packed)
             changed[start+offset:start+offset+len(value)]=value

@@ -90,6 +90,10 @@ const archivePreview=(()=>{
       }
     }
     if(cursor!==length)throw invalid();
+    // A local file picker can reopen the path for the final download.
+    // Retain the bounded directory and end record for that comparison.
+    source.expectRange?.(at,index);
+    source.expectRange?.(source.size-tail.byteLength,tail);
     return {root,skipped};
   }
 

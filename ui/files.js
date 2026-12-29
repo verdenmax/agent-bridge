@@ -368,19 +368,35 @@ const messageFiles=(()=>{
         return rpc("file_chunk",{...selector,path:f.path,offset,version,length});
       },zipHeader);
     }
-    const total=f.local.size;
+    const total=f.local.size,ranges=new Map();
+    let changed=false;
+    function expectRange(start,view){
+      ranges.set(start,new Uint8Array(view.buffer,view.byteOffset,view.byteLength));
+    }
     async function read(start,length,live,progress,detectZip=false){
       if(!live())throw Error("CANCELLED");
+      if(changed)throw Error("FILE_CHANGED");
       if(overLimit(total))throw Error("FILE_TOO_LARGE");
       if(detectZip){
         const head=await localBytes(f.local.slice(0,4),f.name);
         if(zipHeader(new Uint8Array(head)))return null;
       }
-      if(length===undefined)return localCopy(f.local,f.name,fileLimit);
+      if(length===undefined){
+        const copy=await localCopy(f.local,f.name,fileLimit);
+        // Compare the immutable copy being exported, not a new disk read.
+        for(const [offset,expected] of ranges){
+          if(!live())throw Error("CANCELLED");
+          const bytes=new Uint8Array(await copy.slice(offset,offset+expected.length).arrayBuffer());
+          if(expected.some((value,i)=>bytes[i]!==value)){
+            changed=true;throw Error("FILE_CHANGED");
+          }
+        }
+        return copy;
+      }
       if(start+length>total)throw Error("FILE_CHANGED");
       return f.local.slice(start,start+length);
     }
-    return {read,size:total};
+    return {read,size:total,expectRange:copies.has(f.local)?undefined:expectRange};
   }
   // Four concurrent reads. Keep later cards eligible while they are visible.
   const jobs=new WeakMap(),queued=new Set(),active=new Map();
@@ -1174,12 +1190,16 @@ const messageFiles=(()=>{
 // A single read-only navigator for a task, an approved computer location and
 // the local owner's folder picker. Retain navigation positions, never file bytes.
 function fileBrowser({session,project,back,choose}={}){
-  const scope=catalog?.file_policy?.revision,owner=cycle,task=version;
+  // The desktop owner's directory chooser is independent of any phone's
+  // grant and can open before the first engine catalog returns.
+  const choosing=!!choose&&!mobile,policy=catalog?.file_policy;
+  const custom=!choosing&&policy?.mode==="custom",filtersAvailable=choosing||!!policy;
+  const scope=policy?.revision,owner=cycle,task=version;
   const global=!session&&!project;
   const taskLabel=distinctFileRoot(project);
   const pane=el("div",null,"filePane");
   if(global)pane.dataset.locations="";
-  const valid=()=>owner===cycle&&inDialog(pane)&&(global?scope===catalog?.file_policy?.revision:task===version);
+  const valid=()=>owner===cycle&&inDialog(pane)&&(global?choosing||scope===catalog?.file_policy?.revision:task===version);
   const title=choose?"选择授权文件夹":global?"电脑文件":"任务文件";
   if(global)modal(title,pane);else composerModal(title,pane);
   $("modal").classList.add("fileBrowser");
@@ -1229,12 +1249,12 @@ function fileBrowser({session,project,back,choose}={}){
       box.replaceChildren();
       let last,focus;
       for(const location of roots){
-        const section=location.volume?"存储位置":catalog.file_policy.mode==="custom"?"授权目录":"常用位置";
+        const section=location.volume?"存储位置":custom?"授权目录":"常用位置";
         if(last!==section)box.append(el("h3",section,"locationLabel"));
         last=section;
         const entry=row(location.name,location.path===location.name?"":location.path,true,()=>{
           locationVisit={id:location.id,top:box.scrollTop};
-          const label=catalog.file_policy.mode==="custom"&&(distinctFileRoot(location.path,roots.map(r=>r.path))||location.name);
+          const label=custom&&(distinctFileRoot(location.path,roots.map(r=>r.path))||location.name);
           directory({location:label?{...location,label}:location});
         });
         if(location.id===locationVisit?.id)focus=entry;
@@ -1249,7 +1269,7 @@ function fileBrowser({session,project,back,choose}={}){
     start();
     const {location,folder="",parent}=state;
     const rootLabel=location?.label||taskLabel;
-    const selector=location?{root:location.id}:session&&catalog.file_policy?{session}:{project};
+    const selector=location?{root:location.id}:session&&policy?{session}:{project};
     const top=el("div",null,"fileToolbar"),trail=el("nav",null,"fileTrail"),tools=el("div",null,"fileSearch");
     const list=el("div",null,"results"),foot=el("div",null,"fileStatus");
     const scroll=el("div",null,"fileScroll"),search=el("input"),sort=el("select");
@@ -1275,7 +1295,7 @@ function fileBrowser({session,project,back,choose}={}){
     sort.add(new Option("最近修改","modified"));
     if(!choose)sort.add(new Option("大小","size"));
     sort.value=state.sort||"name";
-    if(!catalog.file_policy){search.hidden=sort.hidden=true;}
+    if(!filtersAvailable){search.hidden=sort.hidden=true;}
     tools.append(search,sort);top.append(trail,tools);scroll.append(list,foot);pane.append(top,scroll);
     let pick;
     if(choose){
@@ -1323,6 +1343,7 @@ function fileBrowser({session,project,back,choose}={}){
         return prior;
       }
       const file={path,project,fileSession:session,root:location?.id,rootLabel,
+        displayRoot:location?.label?location.path:undefined,
         name:entry.name,size:entry.size,directory:entry.directory};
       const open=row(entry.name,detail,entry.directory,()=>{
         if(!live()||$("choicePanel").open)return;
@@ -1355,7 +1376,7 @@ function fileBrowser({session,project,back,choose}={}){
       }else foot.replaceChildren(el("p",progress));
       let checked=false;
       try{
-        const filters=catalog.file_policy?{sort:sort.value,query:search.value.trim()}:{};
+        const filters=filtersAvailable?{sort:sort.value,query:search.value.trim()}:{};
         const grant=catalog,read=()=>rpc("files",{...selector,folder,after,...filters});
         let page;
         try{page=await read();}
