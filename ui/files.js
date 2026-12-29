@@ -1320,7 +1320,7 @@ function directoryWindow(scroll,list,item){
     }
     if(force)pickers.check();
   }
-  function reveal(name,inset=0){
+  function reveal(name,inset=0,focus=true){
     const i=index.get(name);
     if(i===undefined)return;
     // The window may have shrunk while a child was open. Mount the
@@ -1329,7 +1329,7 @@ function directoryWindow(scroll,list,item){
     paint(offsets[i]-inset,true);
     const button=buttons.get(name);
     scroll.scrollTop+=button.getBoundingClientRect().top-scroll.getBoundingClientRect().top-inset;
-    button.focus({preventScroll:true});
+    if(focus)button.focus({preventScroll:true});
     button.scrollIntoView({block:"nearest"});
   }
   // A fast Tab sequence can reach the edge before the next scroll event.
@@ -1340,11 +1340,12 @@ function directoryWindow(scroll,list,item){
       e.preventDefault();reveal(entry.name);
     }
   });
-  return {paint,set(entries,top=scroll.scrollTop,target,inset){
+  const insetOf=name=>buttons.get(name)?.getBoundingClientRect().top-scroll.getBoundingClientRect().top;
+  return {paint,insetOf,set(entries,top=scroll.scrollTop,target,inset,focus=true){
     data=entries;index=new Map();
     data.forEach((entry,i)=>index.set(entry.name,i));
     measure();
-    if(target!==undefined)reveal(target,inset);
+    if(index.has(target))reveal(target,inset,focus);
     else paint(top,true);
   }};
 }
@@ -1536,7 +1537,9 @@ function fileBrowser({session,project,back,choose}={}){
     const prior=visit&&cache.get(cacheKey(filters()));
     if(prior){
       byName=new Map(prior.items.map(entry=>[entry.name,entry]));
-      viewport.set(prior.items,visit.top);
+      // Return to the same visual anchor even if earlier rows wrapped.
+      // Wait for confirmation before moving keyboard focus to the row.
+      viewport.set(prior.items,visit.top,visit.name,visit.inset,false);
       visit.restoredTop=scroll.scrollTop;
     }
     delete state.visit;
@@ -1645,11 +1648,14 @@ function fileBrowser({session,project,back,choose}={}){
         byName=received;
         const items=[...byName.values()];
         cache.put(key,{items,next,listing_revision:revision});
+        // Measuring wrapped names and removing the retry footer can move
+        // scrollTop even though the reader stayed on exactly the same row.
+        const resume=visit&&document.activeElement===$("dialogTitle")&&
+          (scroll.scrollTop===(visit.restoredTop||0)||Math.abs(viewport.insetOf(visit.name)-visit.inset)<2);
         foot.replaceChildren();
         if(next)foot.append(button("加载更多","quiet wide",()=>load(next),{keepFocus:true}));
         else if(page.partial&&!page.next)foot.append(el("p","旧版电脑端仅显示前 500 项，升级电脑端后可加载更多。"));
         else if(!items.length)foot.append(el("p",search.value?"没有匹配的项目":choose?"没有可进入的子文件夹":"此目录没有可显示的文件"));
-        const resume=visit&&document.activeElement===$("dialogTitle")&&scroll.scrollTop===(visit.restoredTop||0);
         if(resume&&found)viewport.set(items,visit.top,visit.name,visit.inset);
         else if(advance&&!visit){
           viewport.set(items,scroll.scrollTop,firstNew);

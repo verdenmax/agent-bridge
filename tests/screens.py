@@ -3189,7 +3189,9 @@ async def directory_return(page,project):
         await expect(page.locator(".fileStatus")).to_have_text("此目录没有可显示的文件")
         trace=await page.evaluate_handle("""()=>{
           const send=rpc,reads=[];
+          let interrupt=true;
           rpc=async(op,args)=>{
+            if(op==="files"&&interrupt){interrupt=false;throw Error("OFFLINE");}
             const response=await send(op,args);
             if(op==="files")reads.push([!!response.unchanged,!!response.items]);
             return response;
@@ -3198,6 +3200,10 @@ async def directory_return(page,project):
         }""")
         try:
             await page.locator("#dialogBack").click()
+            retry=page.locator(".fileStatus .readRetry")
+            await retry.wait_for(state="attached")
+            assert abs(await target.evaluate(inset)-before)<2
+            await retry.dispatch_event("reconnect")
             await expect(target).to_be_focused()
             assert abs(await target.evaluate(inset)-before)<2
         finally:
