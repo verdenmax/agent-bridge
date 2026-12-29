@@ -1202,6 +1202,16 @@ async def offline_history(b,link):
                     fileSession:current.session,project:current.project})""")
                 await expect(app.locator("#fileBody pre")).to_contain_text(expected)
                 await app.locator("#fileClose").click()
+            async def preview_note():
+                await app.evaluate("""()=>{
+                    const card=messageFiles.card({name:'offline.txt',path:'offline.txt',
+                        fileSession:current.session,project:current.project},false,true);
+                    $("messages").append(card);card.scrollIntoView();
+                }""")
+                await expect(app.locator(".fileExcerpt")).to_contain_text("first revision")
+            await preview_note()
+            # An excerpt alone cannot publish an incomplete copy.
+            assert not copies.records[target["to"]["id"]]
             await open_file("first revision")
             stored=copies.records[target["to"]["id"]]
             async with asyncio.timeout(6):
@@ -1239,8 +1249,11 @@ async def offline_history(b,link):
             await open_log()
             page=requests[-1][1]["data"]
             assert page["reused_events"] and not page["events"]
+            # Both the cold preview and full reader must revalidate access,
+            # without fetching any bytes of the same version a second time.
+            await preview_note()
             await open_file("first revision")
-            assert transfers==[0],transfers
+            assert transfers==[0,0],transfers
             note.write_text(note.read_text().replace("first","final"))
             await open_file("final revision")
             assert len(transfers)>2

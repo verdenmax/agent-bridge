@@ -47,10 +47,11 @@ const fileSnapshots=(()=>{
     entry.ranges.set(start,blob);entry.bytes+=blob.size;
     entries.set(key,entry);used+=entry.bytes;
     while(entries.size>48||used>filePreview.fileLimit)discard(entries.keys().next().value);
+    if(!start&&blob.size===size)return blob;
   }
   const identity=f=>JSON.stringify(f.path?["file",f.fileSession,f.root,f.project,f.path]:["attachment",f.session,f.id]);
   function source(f,request,zipHeader){
-    const key=identity(f);
+    const key=identity(f),copies=mobile&&offlineFiles.transfer();
     let total,stamp;
     // A visible excerpt, a second mention and a tap can race for the same
     // bytes. Join only the transfer, never a caller's permission or failure.
@@ -104,16 +105,18 @@ const fileSnapshots=(()=>{
         await get(0,0);
         return new Blob();
       }
-      // A saved copy may fill the range only after the host confirms its
-      // current version. Partial previews must not load a large file from disk.
-      const local=mobile&&ranges&&!cached&&!start&&length===undefined&&offlineFiles.lookup(key);
-      const verify=local&&local.size<=(goal??Infinity);
+      // Only ask the key store for missing ranges. A thumbnail or ZIP index
+      // needs just the chunks it overlaps, even after a cold start.
+      const covered=cached&&[...cached.ranges].some(([pos,b])=>
+        pos<=start&&pos+b.size>=Math.min(cached.size,goal??Infinity));
+      const local=ranges&&copies&&!covered&&await copies.lookup(key);
+      const verify=local?.stamp&&(!whole||local.size<=cap);
       if(verify){
         await get(0,0);
         if(local.stamp===stamp&&local.size===total){
-          const blob=await offlineFiles.verified(local,live);
+          const blob=await offlineFiles.verified(local,live,start,Math.min(total,goal??Infinity));
           if(!live())throw Error("CANCELLED");
-          if(blob)cached={stamp,size:total,ranges:new Map([[0,blob]])};
+          if(blob)cached={stamp,size:total,ranges:new Map([[start,blob]])};
         }
       }
       // If the beginning is missing, the first gap read doubles as the
@@ -156,9 +159,11 @@ const fileSnapshots=(()=>{
       if(!live())throw Error("CANCELLED");
       if(start>total||length!==undefined&&goal>total)throw Error("FILE_CHANGED");
       const blob=assemble();
-      if(ranges&&pending.get(key)===owner)remember(key,stamp,total,start,blob);
-      if(mobile&&!start&&blob.size===total&&pending.get(key)===owner)
-        offlineFiles.received(f,key,stamp,blob);
+      if(pending.get(key)===owner){
+        const complete=ranges&&remember(key,stamp,total,start,blob);
+        if(copies&&(complete||!start&&blob.size===total))
+          copies.received(f,key,stamp,complete||blob);
+      }
       return blob;
     }
     // Give an already buffered ZIP member one checked Blob. Cold reads

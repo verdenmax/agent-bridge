@@ -46,7 +46,7 @@ const offlineFiles=(()=>{
   function erase(peer){
     const s=currentStore;
     if(s?.peer===peer){
-      s.epoch++;s.rows=[];s.failed=false;refresh();
+      s.epoch++;s.rows=[];s.failed=s.writeFailed=false;refresh();
     }
     return serial(()=>disk(peer,"clear"));
   }
@@ -74,13 +74,21 @@ const offlineFiles=(()=>{
     row.used=Date.now();
     await commit(s,[row,...s.rows.filter(r=>r!==row)]);
   }
-  // Do not stall the preview on the phone's key store or filesystem.
-  function received(f,key,stamp,blob){
-    const s=currentStore;
-    if(!s?.enabled||s.failed||target?.to.id!==s.peer||!stamp||!f.name||
-      blob.size>filePreview.fileLimit||(!f.path&&!f.id))return;
-    const epoch=s.epoch,limited=!!(f.path&&catalog?.file_policy?.preview_only);
+  // Bind before waiting for another transfer or the first remote chunk.
+  // Clearing copies or leaving a computer retires all its in-flight writers.
+  function transfer(){
+    const s=currentStore,epoch=s?.epoch;
+    if(!s?.enabled||s.failed||target?.to.id!==s.peer)return;
     const live=()=>s===currentStore&&s.epoch===epoch&&s.enabled&&!s.failed;
+    return {
+      async lookup(key){await s.ready;if(live())return lookup(key);},
+      received:(...args)=>received(s,live,...args)
+    };
+  }
+  // Publishing must not stall the preview on the key store or filesystem.
+  function received(s,live,f,key,stamp,blob){
+    if(!live()||!stamp||!f.name||blob.size>filePreview.fileLimit||(!f.path&&!f.id))return;
+    const limited=!!(f.path&&catalog?.file_policy?.preview_only);
     serial(async()=>{
       if(!live())return;
       const prior=lookup(key),now=Date.now();
@@ -103,24 +111,34 @@ const offlineFiles=(()=>{
       const evicted=rows.length<=s.rows.length;
       await commit(s,rows);
       if(!live())return;
-      refresh();
-      if(evicted)await prune(s);
+      const clean=evicted||s.writeFailed;
+      s.writeFailed=false;refresh();
+      if(clean)await prune(s);
     }).catch(()=>{
-      if(live()){
-        s.failed=true;
+      // A replacement can fail part-way. The old index is still usable.
+      if(live()&&!s.writeFailed){
+        s.writeFailed=true;
         flash("未能保存离线文件，请检查手机存储空间");
       }
     });
   }
-  async function read(peer,row,live){
+  async function read(peer,row,live,start=0,end=row.size){
+    try{return await partsOf(peer,row,live,start,end);}
+    catch(e){
+      // Reopening a damaged copy online should repair it, including from RAM.
+      if(live()&&currentStore?.peer===peer&&lookup(row.key)===row)row.stamp=null;
+      throw e;
+    }
+  }
+  async function partsOf(peer,row,live,start,end){
     const parts=[];
-    for(let i=0;i<row.size;i+=chunk){
+    for(let i=start-start%chunk;i<end;i+=chunk){
       if(!live())throw Error("CANCELLED");
       const data=await disk(peer,"read",{token:row.token,slot:i/chunk});
       if(!data)throw Error("FILE_EXPIRED");
       const bytes=Uint8Array.fromBase64?Uint8Array.fromBase64(data):Uint8Array.from(atob(data),c=>c.charCodeAt(0));
       if(bytes.byteLength!==Math.min(chunk,row.size-i))throw Error("FILE_EXPIRED");
-      parts.push(bytes);
+      parts.push(bytes.subarray(Math.max(0,start-i),end-i));
     }
     if(!live())throw Error("CANCELLED");
     const s=currentStore;
@@ -128,16 +146,11 @@ const offlineFiles=(()=>{
     return new Blob(parts,{type:row.mime});
   }
   // Only a successful metadata read may reuse a copy as the current host file.
-  async function verified(row,live){
+  async function verified(row,live,start,end){
     const s=currentStore;
     if(!s||lookup(row.key)!==row)return;
-    try{return await read(s.peer,row,()=>live()&&lookup(row.key)===row);}
-    catch{
-      if(live()&&lookup(row.key)===row){
-        // A failed local read must not suppress a subsequent repair.
-        row.stamp=null;
-      }
-    }
+    try{return await read(s.peer,row,()=>live()&&lookup(row.key)===row,start,end);}
+    catch{} // A missing chunk can be fetched from the verified host instead.
   }
   function show(peer,row,line){
     messageFiles.open({name:row.name,mime:row.mime,line,saved:{peer,row}});
@@ -189,5 +202,5 @@ const offlineFiles=(()=>{
     control.prepend(icon("document"));
     return control;
   }
-  return {mount,detach,erase,enabled,refresh,lookup,received,verified,openIfSaved,read,shortcut,attachment};
+  return {mount,detach,erase,enabled,refresh,transfer,verified,openIfSaved,read,shortcut,attachment};
 })();
