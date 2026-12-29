@@ -1276,6 +1276,12 @@ $("modelPicker").onclick=async()=>{
 // Keep only the label for an unavailable choice. Restoring a grant must
 // neither reselect it nor silently send the draft with the engine's policy.
 let withdrawnReview="";
+// A withdrawn choice travels with its draft only as a warning. Never restore
+// the permission or keep a second copy after moving or dropping the text.
+function saveDraft(session,text,warning="",store=drafts){
+  if(text)store.set(session,{text,warning});
+  else store.delete(session);
+}
 function withdrawReviewer(){
   const menu=$("reviewer");
   if(!menu.value)return;
@@ -1624,7 +1630,7 @@ function keepFirstDraft(session,text){
     r.firstUnsent=text;attempts.set(session,r);
     if(here)receipt();
   }else if(here){$("text").value=text;resize();}
-  else drafts.set(session,text);
+  else saveDraft(session,text);
 }
 // Only the client that closed a binding receives the verified history
 // destination. Offer other desktop tabs a copy, never guess from a title.
@@ -1636,7 +1642,7 @@ function observeClosedDrafts(list){
   for(const key of remaining)if(closedDrafts.delete(key))changed=true;
   for(const {session,title,engine,managed,state} of roster){
     if(!managed||state!=="idle"||session===closing||remaining.has(session))continue;
-    const text=current?.session===session?firstDraft||$("text").value:drafts.get(session);
+    const text=current?.session===session?firstDraft||$("text").value:drafts.get(session)?.text;
     if(!text)continue;
     const label=names[engine]+" · "+(title||"未命名任务")+" · "+short(session);
     closedDrafts.set(session,{text,label});
@@ -1671,7 +1677,7 @@ function taskChecks(){
           confirmation("确认丢弃","border danger",()=>{
             if(closedDrafts.get(key)===draft){
               closedDrafts.delete(key);
-              if(drafts.get(key)===draft.text)drafts.delete(key);
+              if(drafts.get(key)?.text===draft.text)drafts.delete(key);
             }
             updateTaskChecks();taskChecks();
           }));
@@ -1935,7 +1941,7 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
     // A pending upload or fork owns its files until that operation settles.
     if(row&&row.session!==current.session&&selected.length&&!busy.has(current.session))
       flash("返回时请重选附件",$("shell"));
-    drafts.set(current.session,draft);
+    saveDraft(current.session,draft,withdrawnReview);
     const linked=current.state==="history"&&attempts.get(current.session);
     if(linked?.draftSource===current.session&&linked.session!==closing)moveHistoryDraft(linked);
     else if(draft&&!(linked?.resume&&(linked.check||linked.resumeTarget))){
@@ -1947,10 +1953,10 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
       if(next&&next.project===current.project&&next.session!==current.session){
         // A late rejection may already have restored the older text there.
         // Keep that message in the receipt, even if another send is pending.
-        const earlier=drafts.get(next.session);
+        const earlier=drafts.get(next.session)?.text;
         if(earlier&&earlier!==draft)keepUnsentForSession(next.session,earlier);
         drafts.delete(current.session);
-        drafts.set(next.session,draft);
+        saveDraft(next.session,draft,withdrawnReview);
       }
     }
   }
@@ -1969,7 +1975,9 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
     resetPages();$("messages").replaceChildren();$("latest").hidden=true;
   }
   firstDraft=initialText;
-  $("text").value=firstDraft?"":drafts.get(row?.session)||"";
+  const saved=firstDraft?null:drafts.get(row?.session);
+  $("text").value=saved?.text||"";
+  withdrawnReview=saved?.warning||"";
   $("model").replaceChildren(new Option("默认模型",""));
   syncOutgoing();
   $("footer").hidden=$("scroll").hidden=!row;
@@ -2706,18 +2714,18 @@ function moveHistoryDraft(r){
   moveDraft(source,r.session,r);
 }
 function moveDraft(source,session,owner){
-  const text=drafts.get(source);
-  if(!text||source===session)return;
+  const saved=drafts.get(source);
+  if(!saved||source===session)return;
   drafts.delete(source);
-  restoreDraft(session,text,owner);
+  restoreDraft(session,saved,owner);
 }
-function restoreDraft(session,text,owner){
+function restoreDraft(session,{text,warning},owner){
   const here=current?.session===session,latest=attempts.get(session);
-  if(text===(here?$("text").value:drafts.get(session)))return;
+  if(text===(here?$("text").value:drafts.get(session)?.text))return;
   if((owner&&latest!==owner)||busy.has(session)||(here?editingDraft():drafts.get(session))){
     keepUnsentForSession(session,text);
-  }else if(here){$("text").value=text;resize();}
-  else drafts.set(session,text);
+  }else if(here){$("text").value=text;withdrawnReview=warning;resize();}
+  else saveDraft(session,text,warning);
 }
 function finishOutgoing(r,late=false){
   const draft=r.outgoing;
@@ -2741,7 +2749,7 @@ function finishOutgoing(r,late=false){
     }else if(!here&&editing&&historyDraftBinding(current)?.session===r.session){
       // The history editor owns this thread's draft even before leaving it.
       keepUnsentForSession(r.session,draft.text);
-    }else if(!here&&attempts.get(r.session)===r&&!drafts.get(r.session))drafts.set(r.session,draft.text);
+    }else if(!here&&attempts.get(r.session)===r&&!drafts.get(r.session))saveDraft(r.session,draft.text);
     else if(draft.text){
       // A late status result can belong to a receipt that is no longer shown.
       keepUnsent(attempts.get(r.session)||r,draft.text);
@@ -4317,7 +4325,7 @@ async function recheckGrant(){
         const peer=target.to.id,computer=computers.title(false,peer);
         const help=computers.offlineReading(peer)?" 如已保存离线文件，可从「已配对的电脑」中该电脑右侧的菜单打开。":"";
         await leaveForPairing(e.message==="DENIED"?"「"+computer+"」的授权已失效，请重新配对。"+help:
-          "无法确认当前权限，请稍后从已配对的电脑重新连接。");
+          "无法确认当前权限，请稍后从「已配对的电脑」重新连接「"+computer+"」。");
       }
     }
   }
@@ -4954,7 +4962,7 @@ async function branchChat(confirmed){
     if(!child.session||!child.actions)throw Error(child.detail||"STALE_BINDING");
     // A fork carries only an editable local draft.
     const files=selected.slice();
-    drafts.set(child.session,$("text").value);
+    saveDraft(child.session,$("text").value,withdrawnReview);
     select(child);
     if(files.length&&child.actions.includes("upload")){selected=files;renderFiles();}
     resize();
@@ -5251,7 +5259,7 @@ function confirmDisconnect(row,valid){
       // than its saved draft. Never switch away from an unrelated task.
       if(current?.session===session){
         if(matched){
-          drafts.set(history.session,$("text").value);
+          saveDraft(history.session,$("text").value,withdrawnReview);
           await openTask(history,{keepDialog:true});
         }else select(null);
       }else if(source===session&&matched)moveDraft(session,history.session);
@@ -5265,7 +5273,7 @@ function confirmDisconnect(row,valid){
 function consumeCommandDraft(session,draft){
   if(!draft)return;
   if(current?.session===session&&$("text").value===draft){$("text").value="";resize();}
-  if(drafts.get(session)===draft)drafts.delete(session);
+  if(drafts.get(session)?.text===draft)drafts.delete(session);
 }
 function titleError(value){
   if(!value)return "请输入会话名称";

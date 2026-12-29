@@ -772,6 +772,7 @@ class Device:
     async def interrupted_grant(self):
         page=self.page
         draft="网络恢复后核对"
+        computer=await page.evaluate("computers.title()")
         await page.locator("#text").fill(draft)
         await page.wait_for_function("()=>!scopeRequest&&!catalogRequest")
         self.scope_offline=True
@@ -789,6 +790,7 @@ class Device:
         # Retrying a local change must not replace the outstanding grant warning.
         note=page.locator("#welcomeError")
         await expect(note).to_contain_text("无法确认当前权限")
+        await expect(note).to_contain_text(computer)
         warning=await note.inner_text()
         await page.locator("#savedDevices").click()
         await page.locator(".deviceEdit").click()

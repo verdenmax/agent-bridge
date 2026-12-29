@@ -6173,8 +6173,32 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator(".chip")).to_contain_text("note.txt")
         await expect(app.locator("#send")).to_be_enabled()
         await capture(app,"codex")
+        # Revoking approvals retires the override, even after the grant returns.
+        # Keep the warning with the text. Visiting a namesake must not apply it there.
+        await app.locator("#text").fill("核对报表")
+        await app.evaluate("""()=>{
+          const grant=catalog;
+          try{applyScope({...grant,decide:false});}finally{applyScope(grant,true);}
+        }""")
+        await expect(app.locator("#send")).to_be_disabled()
+        await expect(app.locator("#attachments .chip")).to_contain_text("note.txt")
         await app.get_by_label("移除 note.txt").click()
         await expect(app.locator(".chip")).to_have_count(0)
+        await app.evaluate("""()=>{
+          const saved=current;
+          select({...saved,session:"other",project:"/another",thread_ref:"other",
+            state:"history",managed:false,actions:["transcript"]});
+          if(withdrawnReview||$("text").value)throw Error("policy warning crossed projects");
+          select(saved);
+        }""")
+        await expect(app.locator("#text")).to_be_enabled()
+        await expect(app.locator("#text")).to_have_value("核对报表")
+        await expect(app.locator("#reviewer")).to_have_value("")
+        await expect(app.locator("#draftError")).to_contain_text("Approve for me")
+        await expect(app.locator("#send")).to_be_disabled()
+        await app.locator("#policy").click()
+        await app.locator("#choicePanel button").filter(has_text="沿用当前权限").click()
+        await expect(app.locator("#send")).to_be_enabled()
         original=await app.evaluate("current.session")
         async def leave_computer():
             await device_ui.device_menu()
