@@ -106,6 +106,15 @@ const messageFiles=(()=>{
   const title=/[ \t]+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\([^()]*\))/;
   const titleEnd=new RegExp(title.source+"$");
   const drive=/^[a-z]:\\/i;
+  // Preserve native directory segments such as \(admin)\ and \[id]\.
+  // Escaped parentheses in a Markdown filename still use normal link rules.
+  const word=String.raw`\p{L}\p{M}\p{N}\p{So}_+%`;
+  const segment=String.raw`(?:\([${word}.-]+\)|\[[${word}.-]+\])(?=\\)`;
+  const groupPath=new RegExp(String.raw`\\${segment}`,"uy");
+  function groupAt(text,i){
+    groupPath.lastIndex=i;
+    return groupPath.test(text);
+  }
   function closing(text,start,extend){
     const open=text[start],label=open==="[",close=label?"]":")";
     // Quoted titles, code spans and <destinations> can themselves contain
@@ -117,15 +126,19 @@ const messageFiles=(()=>{
       if(i>=text.length){
         // Bound lookahead across lines even for an unclosed destination.
         if(i-start>2049)return -1;
-        text=extend?.();
-        if(!text)return -1;
+        const next=extend?.();
+        if(!next)break;
+        text=next;
       }
       literal.lastIndex=i;
       if(literal.test(text)){i=literal.lastIndex-1;continue;}
-      if(text[i]==="\\"&&!windows){i++;continue;}
+      if(text[i]==="\\"&&!windows&&(label||!groupAt(text,i))){i++;continue;}
       if(text[i]===open)depth++;
       if(text[i]===close&&--depth===0)return i;
     }
+    // A complete Markdown label wins. Otherwise keep the opening bracket
+    // of a half-open interval literal and continue with the next token.
+    if(label&&/^\[\s*[-+−\w.π∞]+\s*[,，]\s*[-+−\w.π∞]+\s*\)/.test(text.slice(start,start+2049)))return start;
     return -1;
   }
   // Block and table delimiters inside a complete Markdown reference are literal.
@@ -136,7 +149,7 @@ const messageFiles=(()=>{
   function destination(raw){
     const target=raw.trim().replace(titleEnd,"");
     const path=target.startsWith("<")&&target.endsWith(">")?target.slice(1,-1):target;
-    return drive.test(path)?path:path.replace(/\\([()])/g,"$1");
+    return drive.test(path)?path:path.replace(/\\([()])/g,(raw,c,i)=>groupAt(path,i)?raw:c);
   }
   // Message nodes can outlive an individual file grant. Update only their
   // host-path controls, leaving embedded files, text selections and tool state alone.
@@ -161,9 +174,8 @@ const messageFiles=(()=>{
   }
   // Keep absolute and explicitly relative paths together across spaces:
   // the tail of "./初稿 A/file.txt" could name another file. Stop at the first filename.
-  const word=String.raw`\p{L}\p{M}\p{N}\p{So}_+%`;
-  const prefixed=String.raw`(?:(?:[a-z]:|\.)[\\/]|/)[${word}./\\ -]+?`;
-  const relative=String.raw`[${word}-]+[\\/][${word}./\\-]+`;
+  const prefixed=String.raw`(?:(?:[a-z]:|\.)[\\/]|/)(?:[${word}./\\ -]|${segment})+?`;
+  const relative=String.raw`[${word}-]+[\\/](?:[${word}./\\-]|${segment})+`;
   const standalone=String.raw`(?:${prefixed}|${relative})\.[\w-]{1,12}(?:${locator.source})?`;
   const paths=new RegExp(String.raw`\b[a-z][\w+.-]*://\S+|(?:^|[\s,，。；：、(（“‘「])(${standalone})(?=$|[\s,，。；：、)）”’」]|\.(?:$|\s))`,"giu");
   // Inline code may contain an entire command or a glob. Offer ambiguous
@@ -185,6 +197,19 @@ const messageFiles=(()=>{
     }
     return !/\s/.test(path)&&(filePreview.codeNames.test(path)||
       /\.(?:md|mdown|markdown|mkd|html?|zip|txt|log|[ct]sv|xlsx?|ods|pdf|png|jpe?g|gif|webp)$/i.test(path));
+  }
+  // A literal star in a formula or code span cannot close bold text.
+  // Outside those spans a lone star still stops the match, e.g. **/*.md.
+  function strongEnd(text,start){
+    const parts=/\\[\\$(\[]|\$\$?|``[^\n]*?``|`[^`\n]+`|\*/g;
+    parts.lastIndex=start;
+    let match;
+    while((match=parts.exec(text))){
+      if(match[0]==="*")return match.index>start&&text[match.index+1]==="*"?match.index+2:-1;
+      const source=replyMath.sourceAt(text,match.index,match[0]);
+      if(source)parts.lastIndex=match.index+source.length;
+    }
+    return -1;
   }
   function inline(node,text,thread,cwd,refs,more){
     const link=thread?.offline?offlineFiles.reference:onlineLink;
@@ -214,15 +239,31 @@ const messageFiles=(()=>{
       }
       if(pos<s.length)node.append(s.slice(pos));
     }
-    const parts=/\\[\\$(\[]|\$\$?|!?\[|``[^\n]*?``|`[^`\n]+`|`+|\*\*[^*\n]+\*\*/g;
-    let pos=0,match;
+    const parts=/\\[\\$(\[]|\$\$?|!?\[|``[^\n]*?``|`[^`\n]+`|`+|\*\*(?!\*)/g;
+    let pos=0,match,pathsInLine,path;
     while((match=parts.exec(text))){
-      const [token]=match;
+      let [token]=match;
+      if(token==="**"){
+        const end=strongEnd(text,parts.lastIndex);
+        if(end<0)continue;
+        token=text.slice(match.index,end);
+        parts.lastIndex=end;
+      }
       if(token.startsWith("\\")||token.startsWith("$")){
+        // Only suppress a math delimiter inside a complete standalone
+        // filename. Scan lazily and in order, including app\[id]\page.tsx.
+        if(groupAt(text,match.index)){
+          pathsInLine??=text.matchAll(paths);
+          while(!path||path.index+path[0].length<=match.index){
+            path=pathsInLine.next().value;
+            if(!path)break;
+          }
+          if(path?.[1]&&path.index<match.index)continue;
+        }
         const math=replyMath.inline(text,match.index,token);
         // A partial TeX span may contain a Markdown-looking path. Keep it
         // literal until its closing delimiter arrives, just like a link label.
-        if(!math&&(token==="\\("||token==="\\["||token.startsWith("$")&&text[parts.lastIndex]==="\\")){
+        if(!math&&replyMath.unfinished(text,match.index,token)){
           plain(text.slice(pos,match.index));node.append(text.slice(match.index));return;
         }
         if(!math)continue;
@@ -230,7 +271,10 @@ const messageFiles=(()=>{
         node.append(math);
         parts.lastIndex=match.index+math.source.length;
       }else if(token.endsWith("[")){
-        const end=closing(text,parts.lastIndex-1,extend);
+        // A literal backslash before a bracket cannot introduce a link
+        // on the following line. Leave that line to the block renderer.
+        const escaped=text[match.index-1]==="\\";
+        const end=closing(text,parts.lastIndex-1,escaped?undefined:extend);
         // During append, a label may still acquire an external destination.
         // Leave it literal until the next character resolves the ambiguity.
         if(end<0||end===text.length-1){
@@ -254,7 +298,7 @@ const messageFiles=(()=>{
         plain(text.slice(pos,match.index));
         if(through<0){node.append(text.slice(match.index));return;}
         const singleLine=!text.slice(match.index,through).includes("\n");
-        const f=singleLine&&text[match.index-1]!=="\\"&&ref(destination(text.slice(end+2,through)),"link");
+        const f=singleLine&&!escaped&&ref(destination(text.slice(end+2,through)),"link");
         const label=text.slice(parts.lastIndex,end).replace(/^(`|\*\*)(.+)\1$/,"$2");
         if(!f)node.append(text.slice(match.index,through+1));
         else if(thread?.offline||token!=="!["||label.trim()&&(match.index||through+1<text.length||node.matches?.("li,td,th")))

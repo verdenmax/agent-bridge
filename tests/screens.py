@@ -219,6 +219,16 @@ async def check_running_order(page):
         panel.observed=()=>[];
         const stream=draw({...legacy,updated:200},{...old,updated:300},{...cli,updated:400});
         const restart=draw(cli,{...old,turn_started_at:40},legacy);
+        // The short code belongs to this list, never the native title or task order.
+        const left={...old,session:"task-12345678a",title:"相同标题"};
+        const right={...left,session:"task-12345678b"};
+        const other={...left,session:"task-12345678c",project:"/other"};
+        draw(left,right,other);
+        const tags=()=>[...list.querySelectorAll(".taskCode")].map(n=>n.textContent).join(" ");
+        if(tags()!=="#12345678a #12345678b"||list.querySelector('[data-session="task-12345678a"] b').textContent!==left.title)
+          throw Error("ambiguous task labels");
+        draw(left,{...right,title:"已改名"},other);
+        if(tags())throw Error("obsolete task label");
         return [first,stream,restart];
       }finally{
         Object.assign(panel,{pins,observed,matches});roster=previous;renderList();
@@ -994,6 +1004,14 @@ async def check_composer(page):
         response={state:"submitted"};box.querySelector(".primary").click();await Promise.resolve();
         if(savedAnswers()!=="「Notes」first"||!box.hidden||$("text").value!=="original"||selected[0]!==file)
           throw Error("retry retained its rejected copy or cleared another message");
+        // A new question can replace the current editor before submission.
+        const ask=id=>({...event,followup:{id,questions:[{question:"Next"}]}});
+        snapshot.events.push(ask("third"));draw(snapshot);controls();
+        const beforeCalls=calls.length;
+        box.querySelector("textarea").value="in progress";
+        snapshot.events.push(ask("fourth"));draw(snapshot);draw(snapshot);controls();
+        if(box.querySelector("textarea").value||savedAnswers()!=="「Notes」first|「Next」in progress"||
+           calls.length!==beforeCalls||$("text").value!=="original")throw Error("changed a displaced reply");
         draw({events:[{kind:"text",role:"assistant",text:"Choose - First - Second"}]});
         if($("messages").querySelector(".replyCard")||!box.hidden)throw Error("forged controls");
         // The approval's tool can arrive after editing has already started
@@ -1266,6 +1284,16 @@ async def check_composer(page):
       const busy=sample();
       commandMenu("rename");
       const title=$("dialogBody").querySelector(".rename");
+      // An untouched editor must not write an old title over a peer's rename.
+      const heading=$("sessionTitle"),oldHeading=heading.textContent,real=rpc;
+      let wrote=false;
+      try{
+        rpc=async(op,args)=>{if(op!=="control")return real(op,args);wrote=true;};
+        heading.textContent="另一端已改名";
+        await $("dialogBody").querySelector(".primary").onclick();
+        if(wrote||title.value!==heading.textContent||!$("dialogError").textContent)
+          throw Error("restored an old native name");
+      }finally{rpc=real;heading.textContent=oldHeading;}
       // A held shortcut reaches the newly focused editor before release.
       title.value="原会话名称";title.select();
       for(const repeat of [true,false]){
@@ -1296,7 +1324,10 @@ async def check_composer(page):
         confirm.onclick=submit;
         await submit();
         if(!title.readOnly||confirm.isConnected)throw Error("pending rename unlocked");
-        await $("dialogBody").querySelector(".problem button").onclick();
+        const check=$("dialogBody").querySelector(".problem button");
+        if(!check.getAttribute("aria-description")?.includes(entered))
+          throw Error("cannot identify the pending rename");
+        await check.onclick();
         if(title.readOnly||title.value!==entered||!confirm.isConnected||!$("dialogError").textContent)
           throw Error("cannot correct rejected rename");
       }finally{rpc=call;dismiss();}
@@ -1320,6 +1351,8 @@ async def check_composer(page):
       controls();
       if(plus.dispatchEvent(new KeyboardEvent("keyup",{key:" ",bubbles:true,cancelable:true})))
         throw Error("plus changed action during a press");
+      reconcileReviewer({...current,actions:["history","models","fork","interrupt","stream"]});
+      if($("reviewer").value!=="auto_review")throw Error("peer review discarded our next policy");
       reconcileReviewer(current);
       if($("reviewer").value!=="auto_review")throw Error("stopping a peer turn discarded our next policy");
       $("text").focus();
@@ -1363,6 +1396,27 @@ async def check_composer(page):
         const idle=current;
         catalog={...catalog,write:true,decide:true,sandbox:true,files:false};
         selected=[];online=true;watchError="";refresh=()=>{};
+        // A native rename can beat an earlier watch without retiring its messages.
+        const real=agentClient;
+        try{
+          current={...idle,title:"旧名称"};
+          agentClient=createAgentClient(()=>({snapshot:{name:"旧名称",events:[{text:"新消息"}]}}));
+          const pending=rpc("watch",{session:id});
+          current={...current,title:"原生改名",readonly_reason:"ARCHIVED",actions:["history"]};
+          snapshot=(await pending).snapshot;
+          $("text").value="未发送的草稿";controls();
+          if(snapshot.name!==current.title||snapshot.events[0].text!=="新消息"||
+            !$("draftError").textContent.includes("已归档"))throw Error("stale name or hidden archive notice");
+          // An open log is updated in place, even if the delayed read comes
+          // from the same object as the newer entry in the library.
+          current={...idle,title:"旧名称",state:"history",thread_ref:"history-native"};
+          const delayed=rpc("watch",{session:id});
+          current.title="历史新名称";
+          const late=(await delayed).snapshot;
+          if(late.name!==current.title||late.events[0].text!=="新消息")throw Error("old log title won");
+          if((await rpc("watch",{session:id})).snapshot.name!=="旧名称")
+            throw Error("a deliberate rename back was refused");
+        }finally{agentClient=real;current=idle;}
         snapshot={events:[],engine_settings:previous};liveSettings=previous;
         installModels([{id:observed.model,efforts:["high"]}]);
         model.value=observed.model;model.onchange();level.value="high";
@@ -1378,6 +1432,19 @@ async def check_composer(page):
         const grant=catalog,send=$("send"),file=new File(["draft"],"choice.txt");
         selected=[file];renderFiles();
         liveSettings={...previous,sandbox:"dangerFullAccess",approval_policy:"never"};
+        // The outgoing upload can outlive its editor. On failure, only the
+        // recovered draft should inherit the warning from its revoked preset.
+        const delayed={session:id,op:"send",generation:cycle,outgoing:{text:"upload",files:1}};
+        attempts.set(id,delayed);busy.add(id);mode.value="user";
+        try{
+          withdrawReviewer();
+          current={...idle,session:"other-editor"};withdrawnReview="";
+          finishOutgoing(delayed,true);
+          if(drafts.get(id)?.warning!=="由我审批"||withdrawnReview)
+            throw Error("upload lost or misdirected a withdrawn permission warning");
+        }finally{
+          current=idle;busy.delete(id);attempts.delete(id);drafts.delete(id);withdrawnReview="";
+        }
         mode.value="user";controls();
         send.dispatchEvent(new KeyboardEvent("keydown",{key:" ",bubbles:true}));
         if(mobile)applyScope({...grant,sandbox:false});
@@ -1711,6 +1778,20 @@ async def offline_history(b,link):
             # A computer can have received files without any readable chats.
             pages=files.copy()
             files.clear()
+            # The same report came from a folder in one task and a reply in
+            # another. Only the folder supplied a display label on receipt.
+            originals=stored.copy()
+            rows=json.loads(stored[None,-1])
+            for i,(project,name,label) in enumerate([
+                ("/north/app","report.txt","north/app"),("/north/app","report.txt",""),
+                ("/south/app","report.txt",""),("/north/app","copy A.txt",""),("/north/app","copy  A.txt","")
+            ],1):
+                token=f"{i:032x}"
+                key=json.dumps(["file",f"task-{i}",None,project,name],separators=(",",":"))
+                rows.append(dict(rows[0],key=key,name=name,path=name,project=project,rootLabel=label,
+                                 token=token,stamp=f"{i:064x}",size=1))
+                stored[token,0]=base64.b64encode(str(i).encode()).decode()
+            stored[None,-1]=json.dumps(rows)
             await app.reload()
             await app.locator("#savedFileList").click()
             await app.locator("#dialogBody .settingsItem").filter(has_text="offline.txt").click()
@@ -1724,7 +1805,16 @@ async def offline_history(b,link):
                 re.compile(re.escape(computer)))
             await app.get_by_role("button",name="取消",exact=True).click()
             await expect(app.locator("#copyList")).to_contain_text("offline.txt")
+            items=app.locator("#copyList .settingsItem")
+            assert len(set(await items.all_inner_texts()))==6
+            for i in (1,2):
+                await items.filter(has_text=f"north/app · 任务 #{i}").click()
+                await expect(app.locator("#fileBody .fileInfo")).to_contain_text(f"任务 #{i}")
+                await expect(app.locator("#fileBody pre")).to_have_text(str(i))
+                await app.locator("#fileClose").click()
             await app.locator("#close").click()
+            stored.clear()
+            stored.update(originals)
             assert not transfers
             files.update(pages)
             # Keep storage unavailable through automatic retries. A manual
@@ -3780,6 +3870,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.evaluate("bridgeNotice()")
         assert store.pop("inbox",None)=="previous-grant"
         await expect(app.get_by_text("取消配对",exact=True)).to_be_enabled()
+        # The same button becomes manual pairing while Space is held.
+        await app.locator("#paste").focus()
+        await app.keyboard.down("Space")
         assert await app.evaluate("bridgeBack() && bridgeBack()")
         try:
             await asyncio.wait_for(resetting.wait(),5)
@@ -3788,6 +3881,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         finally:
             release_reset.set()
         await expect(app.locator("#scan")).to_be_visible()
+        await expect(app.locator("#paste")).to_be_enabled()
+        await app.locator("#paste").focus()
+        await app.keyboard.up("Space")
+        await expect(app.locator("#modal")).to_be_hidden()
         await expect(pc.locator("#dialogBody")).to_contain_text("手机已取消")
         await expect(pc.locator(".digits")).to_have_count(0)
         assert "target" not in store
@@ -6103,6 +6200,21 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         assert await app.locator("#prompt").evaluate("e=>e.clientHeight>=140&&e.closest('dialog').scrollWidth<=innerWidth")
         await capture(app,"phone-task-editor")
         await touch_targets(app,".taskOptions summary")
+        # A correction must remain editable above a landscape keyboard.
+        original_size=app.viewport_size
+        await app.locator("#prompt").fill("/rename 应在会话内执行")
+        await app.locator("#startTask").click()
+        await expect(app.locator("#dialogError")).not_to_be_empty()
+        await app.set_viewport_size({"width":672,"height":148})
+        await app.locator("#prompt").focus()
+        await app.wait_for_function("""()=>{
+          const p=$("prompt"),r=p.getBoundingClientRect(),body=$("dialogBody").getBoundingClientRect();
+          const top=r.top+parseFloat(getComputedStyle(p).paddingTop);
+          return body.top<=top&&top+parseFloat(getComputedStyle(p).fontSize)<=Math.min(body.bottom,innerHeight)&&
+            document.elementFromPoint(r.x+r.width/2,top+8)===p;
+        }""")
+        await app.set_viewport_size(original_size)
+        await app.locator("#prompt").fill("")
         await app.locator("#startTask").click()
         await expect(app.locator("#modal")).not_to_be_visible(timeout=12000)
         await app.locator("#policy").click()
@@ -6124,8 +6236,32 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator(".chip")).to_contain_text("note.txt")
         await expect(app.locator("#send")).to_be_enabled()
         await capture(app,"codex")
+        # Revoking approvals retires the override, even after the grant returns.
+        # Keep the warning with the text. Visiting a namesake must not apply it there.
+        await app.locator("#text").fill("核对报表")
+        await app.evaluate("""()=>{
+          const grant=catalog;
+          try{applyScope({...grant,decide:false});}finally{applyScope(grant,true);}
+        }""")
+        await expect(app.locator("#send")).to_be_disabled()
+        await expect(app.locator("#attachments .chip")).to_contain_text("note.txt")
         await app.get_by_label("移除 note.txt").click()
         await expect(app.locator(".chip")).to_have_count(0)
+        await app.evaluate("""()=>{
+          const saved=current;
+          select({...saved,session:"other",project:"/another",thread_ref:"other",
+            state:"history",managed:false,actions:["transcript"]});
+          if(withdrawnReview||$("text").value)throw Error("policy warning crossed projects");
+          select(saved);
+        }""")
+        await expect(app.locator("#text")).to_be_enabled()
+        await expect(app.locator("#text")).to_have_value("核对报表")
+        await expect(app.locator("#reviewer")).to_have_value("")
+        await expect(app.locator("#draftError")).to_contain_text("Approve for me")
+        await expect(app.locator("#send")).to_be_disabled()
+        await app.locator("#policy").click()
+        await app.locator("#choicePanel button").filter(has_text="沿用当前权限").click()
+        await expect(app.locator("#send")).to_be_enabled()
         original=await app.evaluate("current.session")
         async def leave_computer():
             await device_ui.device_menu()
@@ -6526,12 +6662,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
             await expect(pc.locator("#forkWriter")).to_be_visible(timeout=9000)
             await pc.locator("#forkWriter").dblclick()
-            await expect(pc.locator("#sessionTitle")).to_contain_text("分支")
+            await expect(pc.locator("#sessionTitle")).to_have_text("原生分支名称")
             await expect(pc.locator("#text")).to_have_value("branch draft")
             await expect(pc.locator("#send")).to_be_enabled()
             await expect(pc.locator("#messages")).to_contain_text("Start 0")
             await expect(pc.locator("#writerNotice")).to_be_hidden()
-            branches=[r for r in await b.call("list") if r.get("title","").startswith("分支")]
+            branches=[r for r in await b.call("list") if r.get("title")=="原生分支名称"]
             assert len(branches)==1 and "branch draft" not in str(await b.call("history",branches[0]["session"]))
         # Searching invalidates the old cursor. Inserting a task between pages
         # must not duplicate the boundary or omit the new task.

@@ -48,15 +48,36 @@ const replyMath=(()=>{
     // Currency ranges, shell variables and literal examples are not TeX.
     if(open==="$"&&/^\d[\d,.]*[，。；：、！？]/.test(body))return;
     if(open==="$"&&(/\s$/.test(body)||/[\w$]/.test(text[stop+1]||"")||body.includes("`")))return;
-    // In compact tables and Chinese prose a price can directly precede
-    // the next equation, e.g. |$5|$\beta$| or $10/件，若$\beta=1$.
-    if(open==="$"&&/^\d/.test(body)&&(/^\d[\d,.]*\|$/.test(body)||
-       text[stop+1]==="\\"&&/[|，。、；：！？]/.test(body)))return;
+    // A price and an equation may be separated by complete cells. A
+    // closing pipe in $2|x|$ is also legal, so require a later expression
+    // and preserve a TeX command or the following column separator.
+    if(open==="$"&&/^\d/.test(body)){
+      const next=text[stop+1];
+      if(next==="\\"&&/[|，。、；：！？]/.test(body))return;
+      const price=body.match(/^\d[\d,.]*\|/)?.[0];
+      if(price===body)return;
+      if(price&&body.endsWith("|")&&next&&!/[\s，。、；：！？]/.test(next)){
+        // A Markdown destination in a separate cell can contain native
+        // path separators. They do not turn the price into a TeX command.
+        const link=/\|\s*!?\[[^\]\n]*\]\([^\n]*\)\s*\|/.test(body);
+        if((link||next!=="|"&&!body.includes("\\"))&&close(text,stop+1,"$")>stop+1)return;
+      }
+    }
     return text.slice(at,stop+end.length);
   }
   function inline(text,at,open){
     const source=sourceAt(text,at,open);
     if(source)return formula(source,open);
+  }
+  function unfinished(text,at,open){
+    if(open==="\\("||open==="\\[")return true;
+    if(!open.startsWith("$"))return false;
+    const start=at+open.length;
+    if(text[start]==="\\")return true;
+    // A bare price or shell variable must not swallow a later link. For
+    // $f(x)=\text{... require both an expression and a braced command.
+    return open==="$"&&!/[\w$]/.test(text[at-1]||"")&&
+      /^[A-Za-z](?:\([\w,\s.+*/^-]*\)|[_^]\w+)?\s*[-+*/=<>]\s*\\[A-Za-z]+\s*\{/.test(text.slice(start,start+limit));
   }
   function introduction(line){
     if(/^\s*(?:\\\[|\$\$)/.test(line)||!/(?:\\\[|\$\$)/.test(line))return "";
@@ -73,7 +94,15 @@ const replyMath=(()=>{
         if(last>=0)parts.lastIndex=last+1;
         continue;
       }
-      if(token==="|"||/^`+$/.test(token))break;
+      if(token==="|"){
+        // Allow |x| and ||x|| in prose without consuming a shell pipeline.
+        const bars=/(\|{1,2})[\w.^()+*/-]+\1(?![\w|])/y;
+        bars.lastIndex=match.index;
+        if(/[\w|]/.test(line[match.index-1]||"")||!bars.test(line))break;
+        parts.lastIndex=bars.lastIndex;
+        continue;
+      }
+      if(/^`+$/.test(token))break;
       if((token==="$$"||token==="\\[")&&/\s/.test(line[match.index-1])&&parts.lastIndex===end)
         return line.slice(0,match.index);
       const source=sourceAt(line,match.index,token);
@@ -106,5 +135,5 @@ const replyMath=(()=>{
     const raw=[first,...lines.slice(i+1,last+1)].join("\n");
     return {prefix,node:document.createTextNode(raw),last,suffix:""};
   }
-  return {inline,block,sourceAt};
+  return {inline,block,sourceAt,unfinished};
 })();

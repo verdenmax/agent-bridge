@@ -219,7 +219,7 @@ const offlineFiles=(()=>{
   function copyOrigins(rows){
     const projects=projectLabels(new Set(rows.map(r=>r.project).filter(Boolean)));
     const groups=new Map(),origins=new Map();
-    const origin=row=>row.rootLabel||projects.get(row.project)||"";
+    const origin=row=>projects.get(row.project)||row.rootLabel||"";
     for(const row of rows){
       const path=(row.path||"/"+row.name).normalize("NFC");
       if(!groups.has(path))groups.set(path,[]);
@@ -231,6 +231,8 @@ const offlineFiles=(()=>{
       // by receipt time, so opening one does not exchange their labels.
       group.sort((a,b)=>a.time-b.time||a.key.localeCompare(b.key));
       const ids=group.map(r=>short(fileSnapshots.copySession(r.key)||""));
+      // A directory may carry a label saved before another project was
+      // opened. Recompute project names once and compare the visible labels.
       group.forEach((row,i)=>{
         const label=origin(row);
         const duplicate=group.some(r=>r!==row&&origin(r).normalize("NFC")===label.normalize("NFC"));

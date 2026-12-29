@@ -598,6 +598,11 @@ function highlightTask(b,selected){
   b.classList.toggle("selected",selected);
   if(selected)b.setAttribute("aria-current","true");else b.removeAttribute("aria-current");
 }
+// Use only the public binding ID for these display hints. A duplicated
+// title has no bearing on the selected task, search, or command routing.
+function visibleTaskName(title){
+  return (title||"").normalize("NFC").trim().replace(/\s+/g," ");
+}
 // A title and a minute (or date) can describe more than one task. Only
 // ambiguous rows need an identifier. Saved copies use the same suffix.
 function sessionMarkers(rows,markers=new Map()){
@@ -629,7 +634,7 @@ function taskMarkers(rows){
   }
   // Only format the clock labels of names that would otherwise collide.
   const markers=new Map();
-  const name=r=>json([taskTitle(r).normalize("NFC").trim().replace(/\s+/g," "),r.engine,r.project]);
+  const name=r=>json([visibleTaskName(taskTitle(r)),r.engine,r.project]);
   for(const group of duplicates(rows,name))
     for(const peers of duplicates(group,r=>clockLabel(taskTime(r))))sessionMarkers(peers,markers);
   return markers;
@@ -649,8 +654,16 @@ function taskEntries(list,markers,panel){
     const label=json([marker,title,state,source,r.project,project,time,displayedDay,displayedZone,pinned]);
     if(b.taskLabel!==label){
       b.taskLabel=label;
+      // Give a collision marker its own line if the title needs the width.
+      if(marker){
+        if(!b.taskCode){
+          b.taskCode=el("span",null,"taskCode");
+          b.querySelector("div").append(b.taskCode);
+        }
+        if(b.taskCode.textContent!==marker)b.taskCode.textContent=marker;
+      }else if(b.taskCode){b.taskCode.remove();b.taskCode=null;}
       // WebKit also keeps the hit-tested text node during a press.
-      const info=[marker,state,source,project||(!log&&names[r.engine])].filter(Boolean).join(" · ");
+      const info=[state,source,project||(!log&&names[r.engine])].filter(Boolean).join(" · ");
       const stamp=clockLabel(time);
       for(const [tag,text] of [["b",title],[".taskInfo",info],[".taskWhen",stamp&&info?" · "+stamp:stamp]]){
         const field=b.querySelector(tag);
@@ -1264,18 +1277,21 @@ function* replyRuns(root,source){
 // the central formula itself as an anchor, plus each horizontal scroll.
 function formulaReading(live,center){
   const saved=[];
-  live.querySelectorAll("bridge-formula").forEach((node,i)=>{
-    const box=node.firstElementChild;
+  // A table owns the horizontal scroll of all of its cells.
+  const targets=".markdownTable,bridge-formula";
+  const viewport=node=>node?.localName==="bridge-formula"?node.firstElementChild:node;
+  live.querySelectorAll(targets).forEach((node,i)=>{
+    const box=viewport(node);
     if(!box||!box.scrollLeft&&node!==center)return;
     const width=box.scrollWidth-box.clientWidth;
     saved.push({i,source:node.source,fraction:width>0?box.scrollLeft/width:0,active:node===center});
   });
   if(!saved.length)return;
   return body=>{
-    const formulas=body.querySelectorAll("bridge-formula");
+    const formulas=body.querySelectorAll(targets);
     let anchor;
     for(const {i,source,fraction,active} of saved){
-      const node=formulas[i],box=node?.firstElementChild;
+      const node=formulas[i],box=viewport(node);
       if(!box||node.source!==source)continue;
       if(fraction)box.scrollLeft=fraction*(box.scrollWidth-box.clientWidth);
       if(active)anchor=box;
@@ -1368,6 +1384,8 @@ function draw(view,settled){
   }
   pages.tail=events;
   const latest=latestFollowup(events);
+  // A later async question retires this editor without a user action.
+  if(latest&&activeReply?.isConnected&&catalog?.write!==false)activeReply.retireFor?.(latest);
   const q=latest&&!answeredFollowups.has(followupKey(current,latest))?latest:null;
   const prompt=q&&current.state!=="history"&&!view.pending?.length&&!view.waiting_on&&catalog?.write!==false&&
     !deferredQuestions.has(json([current.session,q.id]))?q:null;
@@ -1731,6 +1749,16 @@ function followupCard(q,thread){
   bar.append(button("稍后回复","quiet deferReply",defer));
   const send=el("button","发送回答","primary");
   const answerText=()=>answers.flatMap(({value},i)=>value.trim()?["「"+q.questions[i].question+"」"+value]:[]).join("\n");
+  body.retireFor=next=>{
+    if(next.id===q.id||thread.session!==current?.session)return;
+    const key=followupKey(thread,q),r=attempts.get(thread.session);
+    // An in-flight reply already owns its recovery path, including late rejection.
+    if(answeredFollowups.has(key)||r?.followup===key&&(r.outgoing||r.accepted)||
+       [...unconfirmed].some(item=>item.followup===key))return;
+    const text=answerText();
+    if(text&&!r?.unsent?.some(item=>item.followup===key&&item.text===text))
+      keepUnsentForSession(thread.session,text,key);
+  };
   function warn(message){
     status.textContent=message;
     status.scrollIntoView({block:"center"});

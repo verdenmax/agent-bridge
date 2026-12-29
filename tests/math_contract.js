@@ -45,6 +45,16 @@
       throw Error("ordered list lost the preceding equation");
     syncAssistantStream(live,"3."+step.slice(2));
     if(live.querySelector("ol").start!==3)throw Error("ordered list kept a stale start");
+    const spread="|指标|公式|\n|--|--|\n|$A$|$$"+"x+".repeat(50)+"1$$|";
+    syncAssistantStream(live,spread);
+    const table=live.querySelector(".markdownTable");
+    table.scrollLeft=48;
+    const restore=replyReading(live,spread,true);
+    const published=assistantRow(null,{role:"assistant"},spread,thread);
+    host.replaceChildren(published);
+    restore?.(published.querySelector(".bubble"));
+    if(!published.querySelector(".markdownTable")?.scrollLeft)
+      throw Error("a table containing a wide equation lost its horizontal position");
     const mixed="单价 $5，数量$x$，cd $HOME/dir/$USER\n"+
       "|运算|示例|\n|--|--|\n|$P(A|B)$|$2 + \\text{ src/t.md }$|\n"+
       "得：\\[\nx=1\n\\]，证毕。\n下一段\n- $$\ny=1\n$$\n\\[\n\\text{[示例](src/raw.md)}";
@@ -95,10 +105,50 @@
        !adjacent.querySelector(".katex-display")||adjacent.querySelectorAll(".fileLink").length!==1||
        adjacent.querySelector(".fileLink")?.title!=="src/example.md"||!adjacent.textContent.includes("定价 $10/件，若"))
       throw Error("a price, reference or table swallowed the following equation");
+    const partial="选取 |x| 比较：$$\n\\text{[例](src/raw.md)}\n$$\n"+
+      "grep x|sort|head $$\n费用 $5，参考 [费率](src/price.md)，检查 $HOME 和 `$f(x)`。\n"+
+      "计算可得 $f(x) = \\text{[样本](src/raw.md)}";
+    const example=assistantRow(null,{role:"assistant"},partial,thread);
+    host.replaceChildren(example);
+    if(!example.querySelector(".katex-display")||example.querySelectorAll(".fileLink").length!==1||
+       example.querySelector(".fileLink")?.title!=="src/price.md"||!example.textContent.includes("$HOME")||
+       example.querySelector("code")?.textContent!=="$f(x)"||!example.textContent.includes("[样本](src/raw.md)"))
+      throw Error("a partial expression exposed a file or hid a price, code or shell variable");
+    assistantRow(example,{role:"assistant"},partial+"$",thread);
+    if(example.querySelectorAll("math").length!==2||example.querySelectorAll(".fileLink").length!==1)
+      throw Error("an unfinished equation did not settle");
     const heading=assistantRow(null,{role:"assistant"},"## **分数**：\\[\n\\frac{1}{2}\n\\]\n下一段",thread);
     host.replaceChildren(heading);
     if(!heading.querySelector("h3 mfrac")||heading.querySelector("h3 strong")?.textContent!=="分数"||
        !heading.querySelector(".bubble")?.textContent.endsWith("下一段"))throw Error("display lost its heading");
+    const stars=assistantRow(null,{role:"assistant"},"**最优解 $x^*$**，再取 **最小值 $x^*+1$**。\n保留 **/*.md 和 **/*.py。",thread);
+    host.replaceChildren(stars);
+    if(stars.querySelectorAll("strong math").length!==2||!stars.textContent.includes("保留 **/*.md 和 **/*.py。"))
+      throw Error("a star in TeX broke the surrounding emphasis");
+    const limits=assistantRow(null,{role:"assistant"},"在 [0,1) 上：\\[\n\\text{[例](src/raw.md)}\n\\]\n"+
+      "|区间|价格|文件|结果|\n|--|--|--|--|\n|[0,1)|$5|[单价](src/price.md)|$(x+1)y$|\n"+
+      "|[1,2)|$12.00|[明细](src\\total.csv)|$-\\alpha$|\n"+
+      "在 [2,3) 内参考 [资料](src/ref.md)，$2|x|$。\n"+
+      "[0,1) 与 [说明](src/raw.md)](https://example.org) 和 `[0,1) [说明](src/raw.md)`",thread);
+    host.replaceChildren(limits);
+    const paths=[...limits.querySelectorAll(".fileLink")].map(l=>l.title);
+    if(limits.querySelectorAll("td").length!==8||limits.querySelectorAll("math").length!==4||
+       !limits.querySelector(".katex-display")||paths.join(" ")!=="src/price.md src/total.csv src/ref.md"||
+       !limits.textContent.includes("$12.00"))throw Error("half-open interval or price hid a link or exposed TeX");
+    const routes=assistantRow(null,{role:"assistant"},
+      String.raw`[主页](src\app\(admin)\page.tsx) 和 .\src\app\[id]\page.tsx，见 [说明](docs/help.md)，取 \(x+1\)。`+"\n"+
+      String.raw`app\(home)\page.tsx、app\[id]\page.tsx，公式\(f(x)\times (1+x)\)。`+"\n"+
+      String.raw`[含括号](docs/help\(1\).md) 和 [带空格](<src\app\(admin)\page A.tsx>)`+
+      "\n转义示例：\\\\[\n正常 $x$",{engine:"codex",project:"C:/demo"});
+    host.replaceChildren(routes);
+    const targets=[...routes.querySelectorAll(".fileLink")].map(link=>link.title);
+    if(targets.join("|")!=="src/app/(admin)/page.tsx|src/app/[id]/page.tsx|docs/help.md|app/(home)/page.tsx|app/[id]/page.tsx|docs/help(1).md|src/app/(admin)/page A.tsx"||
+       routes.querySelectorAll("math").length!==3)throw Error("path or escaped delimiter consumed a link or formula");
+    const labeled=assistantRow(null,{role:"assistant"},"$$"+"x+".repeat(50)+"1\\tag{12}$$",thread);
+    host.replaceChildren(labeled);
+    const tag=labeled.querySelector(".katex-tag");
+    if(!tag||tag.getBoundingClientRect().left<=tag.previousElementSibling.getBoundingClientRect().right)
+      throw Error("the equation number overlaps its final term");
   }finally{host.remove();}
   return true;
 })()

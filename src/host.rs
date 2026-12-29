@@ -554,6 +554,7 @@ impl Host {
         } else {
             let engine = spec["harness"].as_str().context("BAD_HARNESS")?;
             let mut parent_binding = None;
+            let mut parent_title = None;
             let source_ref = if let Some(key) = live {
                 let info = self
                     .list(a)
@@ -575,6 +576,8 @@ impl Host {
                             .cloned()
                             .context("STALE_BINDING")?,
                     );
+                } else {
+                    parent_title = info.title;
                 }
                 Some(info.thread_ref.context("STALE_BINDING")?)
             } else {
@@ -587,13 +590,17 @@ impl Host {
                     .await?;
                 if let Some(parent) = parent_binding {
                     parent.refresh(Some(&origin)).await?;
+                    parent_title = parent.info().await.title;
                 }
                 Some(origin)
             } else {
                 None
             };
             let task = Task::new(&cfg, spec, self.decisions.clone(), origin)?;
-            Managed::Cli(task.materialize_branch(&self.library).await?)
+            Managed::Cli(
+                task.materialize_branch(&self.library, parent_title.as_deref())
+                    .await?,
+            )
         };
         let info = self.register(&cfg, managed).await?;
         Ok(json!({"state":"accepted","detail":info.session}))

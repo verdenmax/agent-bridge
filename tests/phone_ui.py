@@ -70,7 +70,6 @@ class Device:
         if action in self.unsupported:return {"ok":False,"error":"UNSUPPORTED"}
         if action=="historyCache":return self.history.call(req)
         if action=="fileCache":return self.copies.call(req)
-        if action=="historyCache":return self.history.call(req)
         body=req.get("body",{})
         if (body.get("scope_only") and self.scope_offline) or (body.get("op")=="list" and self.list_offline):
             return {"ok":False,"error":"OFFLINE"}
@@ -342,6 +341,24 @@ class Device:
             await page.locator(selector).click()
         await tap("task","#commands")
         await expect(page.locator("#choicePanel")).to_be_visible()
+        # Back leaves the menu open. Enter must never operate an offscreen row.
+        size=page.viewport_size
+        await page.set_viewport_size({"width":640,"height":180})
+        await expect(page.locator("#choicePanel #tour")).to_be_visible()
+        await page.wait_for_function("""()=>{
+          const menu=$("choicePanel");
+          return menu.clientHeight>0&&menu.scrollHeight>menu.clientHeight;
+        }""")
+        await page.evaluate('()=>{$("choicePanel").scrollTop=$("choicePanel").scrollHeight;}')
+        assert await page.evaluate("bridgeBack()")
+        await expect(page.locator("#choicePanel button:focus")).to_be_in_viewport(ratio=.9)
+        assert await page.evaluate("bridgeBack()")
+        await page.set_viewport_size(size)
+        await page.locator("#switcher").click()
+        await page.locator("#disconnect").click()
+        await page.locator("#replayTour").click()
+        await tap("task","#commands")
+        await expect(page.locator("#choicePanel #tour")).to_be_visible()
         # Two watches can invalidate the menu and restore the same actions
         # within a single layout frame. Rebuild the step without navigating.
         await page.evaluate("""()=>{
@@ -755,6 +772,7 @@ class Device:
     async def interrupted_grant(self):
         page=self.page
         draft="网络恢复后核对"
+        computer=await page.evaluate("computers.title()")
         await page.locator("#text").fill(draft)
         await page.wait_for_function("()=>!scopeRequest&&!catalogRequest")
         self.scope_offline=True
@@ -772,6 +790,7 @@ class Device:
         # Retrying a local change must not replace the outstanding grant warning.
         note=page.locator("#welcomeError")
         await expect(note).to_contain_text("无法确认当前权限")
+        await expect(note).to_contain_text(computer)
         warning=await note.inner_text()
         await page.locator("#savedDevices").click()
         await page.locator(".deviceEdit").click()

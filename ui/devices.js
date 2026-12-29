@@ -142,8 +142,8 @@ const computers=(()=>{
     if(sealed())return;
     if(target&&target.to.id===book.active&&!$("shell").hidden){
       const text=new Map(drafts);
-      if(current)text.set(current.session,firstDraft||$("text").value);
-      if(!attempts.size&&!unconfirmed.size&&![...text.values()].some(Boolean))return;
+      if(current)saveDraft(current.session,firstDraft||$("text").value,withdrawnReview,text);
+      if(!attempts.size&&!unconfirmed.size&&!text.size)return;
       // The owner can replace the grant while a different computer is open.
       const scope={session:singleSession};
       if(catalog)scope.grant=boundary();
@@ -209,7 +209,7 @@ const computers=(()=>{
       previous.drafts.delete(link.source);
     }
     // The history drawer can open a conversation before the live list arrives.
-    for(const [session,text] of previous.drafts)if(text)restoreDraft(session,text);
+    for(const [session,saved] of previous.drafts)restoreDraft(session,saved);
     if(current)syncOutgoing(snapshot?.events);
     updateTaskChecks();
   }

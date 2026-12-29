@@ -519,9 +519,9 @@ const historyCache=(()=>{
     return "旧版副本";
   }
   function sourceLabel(row,items){
-    const visible=r=>(r.title||"").normalize("NFC").trim().replace(/\s+/g," ");
+    const title=visibleTaskName(row.title);
     const siblings=items.filter(r=>r.session!==row.session&&r.project===row.project&&r.engine===row.engine&&
-      (row.thread&&r.thread===row.thread||visible(row)===visible(r)));
+      (row.thread&&r.thread===row.thread||title===visibleTaskName(r.title)));
     if(!siblings.length)return "";
     const source=sourceName(row);
     const same=siblings.filter(r=>sourceName(r)===source);
