@@ -109,8 +109,19 @@ pub(super) fn prompt(v: &Value) -> Option<Value> {
         if many && (spec["items"]["type"] != "string" || options.is_empty()) {
             return None;
         }
-        qs.push(json!({"id":name,"question":label,"description":spec["description"].as_str(),
-            "optional":!required.iter().any(|k|k==name),"options":options,"multiSelect":many,"array":many}));
+        let mut question = json!({"id":name,"question":label,"description":spec["description"].as_str(),
+            "optional":!required.iter().any(|k|k==name),"options":options,"multiSelect":many,"array":many});
+        // Give the editor the same size limits as field(). Never forward an arbitrary schema.
+        for key in match ty {
+            "array" => &["minItems", "maxItems"][..],
+            "string" => &["minLength", "maxLength"][..],
+            _ => &[],
+        } {
+            if let Some(n) = spec[*key].as_u64() {
+                question[*key] = n.into();
+            }
+        }
+        qs.push(question);
     }
     let title = if v["method"] == "elicitation/create" {
         "Antigravity".to_owned()

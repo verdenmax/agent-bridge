@@ -385,11 +385,22 @@ async def check_project_models(b,link,browser):
         await picker.click()
         await page.locator("#choicePanel .pickerModel").click()
         await expect(page.locator("#choicePanel [data-model]")).to_have_attribute("data-model","gpt-5.7")
-        await page.keyboard.press("Escape")
+        await page.locator("#choicePanel [data-model]").click()
+        await page.locator("#effortRange").press("End")
         await page.keyboard.press("Escape")
         await page.evaluate("refresh()")
         assert await page.evaluate("modelOptions.map(m=>m.id)")==["gpt-5.7"]
         assert requests==[{"op":"catalog","project":str(other)}]
+        await page.locator("#roster .entry,#recent .entry").filter(has_not_text="跨项目续聊").first.click()
+        await page.locator("#recent").get_by_text("跨项目续聊",exact=True).click()
+        await expect(page.locator("#draftError")).to_have_attribute("role","status")
+        await expect(page.locator("#send")).to_be_disabled()
+        assert requests==[{"op":"catalog","project":str(other)}]
+        await picker.click()
+        await expect(page.locator("#effortRange")).to_be_visible()
+        await page.keyboard.press("Escape")
+        await expect(page.locator("#effort")).to_have_value("xhigh")
+        await expect(page.locator("#send")).to_be_enabled()
         await expect(page.locator("#text")).to_have_value("保留草稿")
         await page.locator("#new").click()
         project,model,go=map(page.locator,("#taskProject","#taskModel","#startTask"))
@@ -888,6 +899,17 @@ async def check_composer(page):
           field.value="blue";field.dispatchEvent(new Event("input"));
           tap(180);tap(180);
           if(acted.join()!=="check-1,check-2,fix,fix")throw Error("answer correction not isolated");
+          const group={question:"Tags",array:true,multiSelect:true,minItems:1,maxItems:1,options:[{label:"A"},{label:"B"}]};
+          draw({...snapshot,pending:[{kind:"question",request:"tags",title:"Tags",questions:[group,{...group,optional:true}]}]});
+          const card=box.querySelector('[data-request="tags"]'),submit=card.querySelector(".primary");
+          const [one,two]=card.querySelectorAll(".choice");
+          one.click();one.click();submit.click();
+          if(acted.length!==4||document.activeElement!==one||card.querySelectorAll(".answerError").length!==1)
+            throw Error("missing required selection did not focus the right group");
+          one.click();two.click();submit.click();
+          if(acted.length!==4)throw Error("too many choices were submitted");
+          two.click();submit.click();
+          if(acted.at(-1)!=="tags"||card.querySelector(".answerError"))throw Error("optional group blocked valid correction");
         }finally{resolveDecision=original;}
         editing.focus();
         draw({...snapshot,events:[event,{kind:"text",role:"assistant",text:"more"}]});
@@ -2067,6 +2089,11 @@ async def offline_history(b,link):
             await expect(app.locator("#welcome")).to_be_visible()
             async with asyncio.timeout(6):
                 while files:await asyncio.sleep(.05)
+            # Opening a saved copy from the device manager is a real cache
+            # access even when no computer is currently connected.
+            retained=json.loads(stored[None,-1])
+            for entry in retained:entry["used"]=0
+            stored[None,-1]=json.dumps(retained)
             await app.locator("#savedDevices").click()
             await app.locator(".deviceEdit").first.click()
             await app.get_by_role("button",name="离线文件",exact=True).click()
@@ -2074,6 +2101,9 @@ async def offline_history(b,link):
             await app.locator("#dialogBody .settingsItem").filter(has_text="offline.txt").click()
             await expect(app.locator("#fileBody pre")).to_contain_text("final revision")
             await expect(app.locator("#fileBody .fileInfo")).to_contain_text(computer)
+            async with asyncio.timeout(6):
+                while not json.loads(stored[None,-1])[0]["used"]:await asyncio.sleep(.05)
+            assert json.loads(stored[None,-1])[0]["name"]=="offline.txt"
             # Authorization removed the chat pages, not received files.
             # A cold start with only files must still show the home panel.
             offline=True

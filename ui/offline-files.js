@@ -118,8 +118,20 @@ const offlineFiles=(()=>{
   }
   async function touch(s,row){
     if(!s.enabled||s.clearing||!s.rows.includes(row)||Date.now()-row.used<60000)return;
+    const previous=row.used;
     row.used=Date.now();
-    await commit(s,[row,...s.rows.filter(r=>r!==row)]);
+    try{await commit(s,[row,...s.rows.filter(r=>r!==row)]);}
+    catch(err){row.used=previous;throw err;}
+  }
+  // The device manager can open a received copy without switching the active
+  // computer. A detached list is only a view, never an authoritative index.
+  async function accessed(peer,row){
+    if(Date.now()-row.used<60000||!computers.offlineReading(peer))return;
+    const s=currentStore?.peer===peer?currentStore:{peer,enabled:true,rows:await load({peer})};
+    const item=s.rows.find(r=>r.token===row.token&&r.key===row.key);
+    if(!item)return;
+    await touch(s,item);
+    row.used=item.used;
   }
   // Do not stall the preview on the phone's key store or filesystem.
   function writer(f,key){
@@ -167,8 +179,7 @@ const offlineFiles=(()=>{
     readers.add(handle);
     try{
       const blob=await partsOf(peer,row,live,start,end,progress);
-      const s=currentStore;
-      if(s?.peer===peer)serial(()=>touch(s,row)).catch(()=>{});
+      serial(()=>accessed(peer,row)).catch(()=>{});
       return blob;
     }catch(e){
       // A warm memory hit on the next online read must repair this copy.
