@@ -222,7 +222,7 @@ async def check_history_reply(b,pc):
     def record(kind,**payload):
         with log.open("a") as f:
             print(json.dumps(dict(type=kind,payload=payload,timestamp=datetime.datetime.now(datetime.timezone.utc).isoformat())),file=f)
-    record("session_meta",id="31000000-0000-4000-8000-000000000052",cwd=str(b.project),source="vscode")
+    record("session_meta",id="32000000-0000-4000-8000-000000000052",cwd=str(b.project),source="vscode")
     record("event_msg",type="user_message",message="新建后完成")
     record("event_msg",type="task_started",turn_id="search")
     await b.call("create","--resume","log-missing","--id","index-search-start")
