@@ -1035,6 +1035,24 @@ body:not(.mobile) .quotaList section{padding-top:9px}
   .mobile #messages .answerField textarea{max-height:18cqh}
   .mobile #scroll:has(.answerField :focus)+.latestAnchor{visibility:hidden}
 }
+/* Large text must leave room for both 48px action rows while rotating. */
+@container phoneScreen (max-height:210px){
+  .mobile #commands{flex-direction:row;align-items:center;gap:6px}
+  .mobile #commands>span{min-width:0}
+  .mobile #sessionTitle{line-height:1.2}
+  .mobile #sessionMeta{max-width:42%}
+  /* followDraft already keeps both rows in view as attachment text grows. */
+  .mobile #footer:has(#text:focus,.listening){overflow-anchor:none}
+  /* If three touch rows and one line of feedback cannot fit, let the
+     whole view scroll as well as the contents of a long notice. */
+  .mobile main{overflow-y:auto}
+  .mobile #banner{flex:none;padding-block:0;line-height:1.2;max-height:1.2em;overflow:auto}
+  .mobile #banner:not([hidden])~#scroll:not(:has(.answerField :focus)){min-height:0}
+}
+@container phoneScreen (max-height:210px) and (max-width:420px){
+  .mobile #heading:has(.agentToggle:not([hidden])){flex-basis:132px}
+  .mobile #heading:has(.agentToggle:not([hidden])) #sessionMeta{display:none}
+}
 /* Two 48px rows must also fit before the keyboard finishes closing. */
 @container phoneScreen (max-height:181px){
   .mobile #footer:has(.listening){min-height:96px}
@@ -1146,6 +1164,17 @@ body:not(.mobile) #modal:has(.messageEdit,.sharePreview){width:min(620px,96vw)}
   max-height:min(52dvh,max(52px,var(--visible-height,100dvh) - 180px))
 }
 .mobile #modal .messageEditActions{margin-top:0;flex:none}
+/* The sheet is outside #shell. Measure the panned keyboard viewport only
+   while editing a copy, so neither the draft nor the drawer changes size. */
+body.mobile:has(>#modal[open] .messageEdit){container:copyScreen / size}
+@container copyScreen (height<230px){
+  .mobile #modal:has(.messageEdit){padding-block:clamp(4px,100cqh - 140px,8px) clamp(0px,100cqh - 152px,4px)}
+  .mobile #modal:has(.messageEdit) .dialogTop{padding-top:0;margin-bottom:0}
+  .mobile #modal #dialogBody:has(.messageEdit){gap:clamp(0px,100cqh - 152px,6px)}
+  .mobile #modal #dialogBody:has(.messageEdit)>p{position:absolute;height:1px;clip-path:inset(50%)}
+  .mobile #modal textarea.messageEdit{min-height:32px;padding-block:2px;line-height:1.15;outline-offset:-2px}
+  .mobile .messageEditActions button{line-height:1.2}
+}
 .messageEditActions{gap:6px;justify-content:flex-start}
 .messageEditActions button{min-height:44px}
 .messageEditActions .primary{margin-left:auto;border-radius:24px}

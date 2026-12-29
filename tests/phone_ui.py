@@ -1061,11 +1061,32 @@ class Device:
         await expect(page.locator("#hearing")).to_have_text("请核对")
         viewport=page.viewport_size
         await page.evaluate("token=>voicePreview(token,'测试很长的转写。'.repeat(20))",next(reversed(self.voice)))
-        for height in (260,160):
-            await page.set_viewport_size({"width":568,"height":height})
+        try:
+            for height in (260,160):
+                await page.set_viewport_size({"width":568,"height":height})
+                for control in ("#stop","#finishVoice","#cancelVoice"):
+                    await expect(page.locator(control)).to_be_in_viewport(ratio=1)
+            # Simulate a larger system text size without scaling touch targets.
+            await page.evaluate("""()=>{
+              $("sessionTitle").style.fontSize="23px";$("sessionMeta").style.fontSize="17px";
+            }""")
             for control in ("#stop","#finishVoice","#cancelVoice"):
                 await expect(page.locator(control)).to_be_in_viewport(ratio=1)
-        await page.set_viewport_size(viewport)
+            await page.set_viewport_size({"width":568,"height":144})
+            assert await page.evaluate("""()=>{
+              const notice=$("banner"),main=notice.parentElement;
+              banner("暂时连不上电脑，正在重试…".repeat(8),"test");
+              try{
+                const r=notice.getBoundingClientRect();
+                if(r.height<parseFloat(getComputedStyle(notice).lineHeight)-1||r.top<0||r.bottom>innerHeight)return false;
+                notice.scrollTop=notice.scrollHeight;
+                main.scrollTop=main.scrollHeight;
+                return notice.scrollTop>0&&$("stop").getBoundingClientRect().bottom<=innerHeight+1;
+              }finally{recovered("test");main.scrollTop=0;}
+            }""")
+        finally:
+            await page.evaluate("""()=>{$("sessionTitle").style.fontSize=$("sessionMeta").style.fontSize="";}""")
+            await page.set_viewport_size(viewport)
         await page.evaluate("""()=>{
           [current,snapshot]=testTurn;delete window.testTurn;
           refreshing=false;controls();observeSession(current);
@@ -1291,6 +1312,9 @@ class Device:
         await field.evaluate("e=>e.setSelectionRange(1,3)")
         copy=page.get_by_text("复制所选",exact=True)
         await expect(copy).to_be_in_viewport(ratio=1)
+        await page.set_viewport_size({"width":568,"height":180})
+        for control in (field,copy,page.locator("#close")):
+            await expect(control).to_be_in_viewport(ratio=1)
         await copy.click()
         await page.set_viewport_size(viewport)
         assert await page.evaluate("navigator.clipboard.readText()")=="编辑"
