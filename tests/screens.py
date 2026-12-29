@@ -4080,10 +4080,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 await refresh();
                 if(!finish||!document.querySelector(".quotaList").textContent.includes("剩余 43%"))
                   throw Error("quota heartbeat did not retain its card");
-                finish({status:"ok",plan:"pro",windows:[{label:"每周限额",remaining:41}]});
+                finish({status:"ok",plan:"pro",source:"standalone",checked:Date.now()/1000,windows:[{label:"每周限额",remaining:41}]});
               }finally{Date.now=now;rpc=call;}
             }""")
             await expect(page.locator(".quotaList")).to_contain_text("剩余 41%")
+            await expect(page.locator(".quotaList")).to_contain_text("独立引擎实时查询")
+            await expect(page.locator(".quotaList")).not_to_contain_text("来自本地记录")
             await expect(page.locator('.quotaList [data-harness="codex"] h3 small')).to_have_count(1)
             if page is app:
                 # Restoring a drawer must use the reconnected grant without

@@ -8,6 +8,8 @@ const quota=(()=>{
   const format=n=>n.toLocaleString("zh-CN",{maximumFractionDigits:2});
   const percent=n=>n>0&&n<1?"<1%":n<100&&n>99?">99%":Math.round(n)+"%";
   const messages={missing:"未安装对应的 CLI",sign_in:"请先在电脑上登录",no_plan:"当前账户未提供套餐额度",unavailable:"暂时无法读取额度",offline:"暂时连不上电脑",denied:"需要整台电脑的查看权限"};
+  const liveErrors={timeout:"实时查询超时",missing:"未找到可用的 Codex 引擎",launch:"无法启动 Codex 引擎",
+    unsupported:"此版本的 Codex 不支持额度查询",empty:"Codex 未返回有效额度",unavailable:"实时查询暂不可用"};
   function fetchQuota(harness){
     const old=cache.get(harness);
     if(old&&old.until>Date.now())return old.promise;
@@ -44,7 +46,7 @@ const quota=(()=>{
   function sync(){
     const key=selected();
     paint(allowed()?cache.get(key)?.view:null);
-    if(allowed()&&(!mobile||$("modal").classList.contains("navDrawer")&&$("modal").open))fetchQuota(key);
+    if(allowed()&&!$("modal").matches("[open].quotaPage")&&(!mobile||$("modal").matches("[open].navDrawer")))fetchQuota(key);
     // Either scope discovery or the first successful read after an outage
     // can supply the initial grant. Only fill the still-open waiting page.
     const waiting=mobile&&catalog&&document.querySelector("#modal[open].quotaPage .quotaGrant");
@@ -55,8 +57,9 @@ const quota=(()=>{
     head.querySelector("small")?.remove();
     if(data.plan)head.append(el("small",data.plan[0].toUpperCase()+data.plan.slice(1)+" 套餐"));
     node.replaceChildren(head);
+    const problem=liveErrors[data.live_error];
     if(data.status!=="ok"){
-      node.append(el("p",messages[data.status]||messages.unavailable));return;
+      node.append(el("p",problem||messages[data.status]||messages.unavailable));return;
     }
     function line(label,value,time){
       const row=el("div",null,"quotaLine");
@@ -69,7 +72,12 @@ const quota=(()=>{
       line(w.label,"剩余 "+value,w.resets);
     }
     if(data.unlimited||Number.isFinite(data.credits))line("额度",data.unlimited?"不限量":format(data.credits));
-    if(data.observed)node.append(el("p","来自本地记录 · "+clockLabel(data.observed,true)));
+    if(data.observed){
+      node.append(el("p","来自本地记录 · "+clockLabel(data.observed,true)+(problem?" · "+problem:"")));
+    }else if(data.checked&&["shared","standalone"].includes(data.source)){
+      const source=data.source==="shared"?"共享服务":"独立引擎";
+      node.append(el("p",source+"实时查询 · "+clockLabel(data.checked,true)));
+    }
   }
   function open(){
     const list=el("div",null,"quotaList");

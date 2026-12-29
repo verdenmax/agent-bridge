@@ -59,23 +59,43 @@ async fn probe(cfg: &Config, library: &library::Library, engine: &str, now: i64)
         "codex" => {
             // The desktop package can run a private stdio server even when
             // no shared control socket exists. Reserve time for both routes.
-            let shared = timeout(Duration::from_secs(2), codex::quota(cfg)).await;
-            if let Ok(Ok(data)) = &shared
-                && let Some(view) = live_codex(data, now)
+            if let Ok(Ok(data)) = timeout(Duration::from_secs(2), codex::quota(cfg)).await
+                && let Some(mut view) = live_codex(&data, now)
             {
+                view["source"] = json!("shared");
                 return Ok(view);
             }
-            let direct = timeout(Duration::from_secs(4), task::standalone_quota(cfg)).await;
-            if let Ok(Ok(data)) = &direct
-                && let Some(view) = live_codex(data, now)
+            let reason = match timeout(Duration::from_secs(4), task::standalone_quota(cfg)).await {
+                Ok(Ok(data)) => {
+                    if let Some(mut view) = live_codex(&data, now) {
+                        view["source"] = json!("standalone");
+                        return Ok(view);
+                    }
+                    "empty"
+                }
+                Err(_) => "timeout",
+                Ok(Err(err)) => match err.to_string().as_str() {
+                    "CODEX_AUTH_REQUIRED" => return Ok(json!({"status":"sign_in"})),
+                    "HARNESS_UNAVAILABLE" | "HARNESS_DESKTOP_ONLY" => "missing",
+                    "HARNESS_DENIED" | "HARNESS_START_FAILED" | "CODEX_EXITED" => "launch",
+                    "UNSUPPORTED" => "unsupported",
+                    _ => "unavailable",
+                },
+            };
+            // Reserve a response even if the index is cold. Never send a path,
+            // an upstream error message or the native account response.
+            let mut view = json!({"status":"unavailable"});
+            if let Ok(Ok(Some(data))) =
+                timeout(Duration::from_millis(1500), library.codex_limits(cfg)).await
             {
-                return Ok(view);
+                let sample = codex_view(&data, now);
+                if sample["status"] == "ok" {
+                    view = sample;
+                    view["source"] = json!("history");
+                }
             }
-            if matches!(&direct, Ok(Err(err)) if err.to_string()=="CODEX_AUTH_REQUIRED") {
-                return Ok(json!({"status":"sign_in"}));
-            }
-            let data = library.codex_limits(cfg).await?.context("NO_REPORT")?;
-            Ok(codex_view(&data, now))
+            view["live_error"] = json!(reason);
+            Ok(view)
         }
         "claude" => {
             let mut c = engine_command(cfg.program("claude").await?);

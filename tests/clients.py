@@ -493,6 +493,8 @@ async def codex_receipts(b, _link):
                 continue
             if method == "initialize":
                 result = {"userAgent":"codex/"+version} if version else {"userAgent":None}
+            elif method=="account/rateLimits/read":
+                result={"rateLimits":{"primary":{"usedPercent":36,"windowDurationMins":300}}}
             elif method=="thread/compact/start":
                 compactions.append(method)
                 await ws.send_json({"id":req["id"],"error":{"code":-32601,"message":"Method not found"}})
@@ -562,6 +564,9 @@ async def codex_receipts(b, _link):
     await server.setup()
     try:
         await web.UnixSite(server,str(folder/"app-server-control.sock")).start()
+        (b.project/"quota-live").touch()
+        report=await b.call("quota","codex")
+        assert report["source"]=="shared" and report["windows"][0]["remaining"]==64 and not (b.project/"quota-reads").exists()
         row, = await b.call("list")
         latest="completed"
         assert "compact" in row["actions"] and "send" in row["actions"]
