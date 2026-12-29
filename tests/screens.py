@@ -216,6 +216,16 @@ async def check_history_reply(b,pc):
     await expect(pc.locator("#recent .taskUnread")).to_be_visible()
     await expect(query).to_be_focused()
     await expect(pc.locator("#text")).to_have_value("保留草稿")
+    # Stopping a later turn should not strand the earlier unread answer.
+    record("event_msg",type="task_started",turn_id="cancelled")
+    record("event_msg",type="turn_aborted",turn_id="cancelled")
+    await b.call("create","--resume","log-missing","--id","index-search-stopped")
+    await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+    await expect(pc.locator("#recent .taskUnread")).to_be_visible()
+    await pc.locator("#recent .entry").click()
+    await expect(pc.locator("#messages")).to_contain_text("完成答复")
+    await expect(pc.locator("#messages")).to_contain_text("本轮已中断")
+    await expect(pc.locator("#sessionPane .taskUnread")).to_have_count(0)
 
 
 async def check_surface(page, selector, *, dark=False):

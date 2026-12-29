@@ -94,16 +94,24 @@ fn recent(stamp: u64) -> bool {
         .is_some_and(|age| age < 120_000)
 }
 #[derive(Clone, PartialEq)]
+struct ReplyReceipt {
+    at: u64,
+    reference: Option<String>,
+}
+#[derive(Clone, PartialEq)]
 enum ObservedTurn {
     Unknown,
-    Running {
-        at: Option<u64>,
-    },
-    Completed {
-        at: Option<u64>,
-        reference: Option<String>,
-    },
-    Stopped,
+    Running { at: Option<u64> },
+    Completed(Option<ReplyReceipt>),
+    Stopped(Option<ReplyReceipt>),
+}
+impl ObservedTurn {
+    fn receipt(&self) -> Option<&ReplyReceipt> {
+        match self {
+            Self::Completed(reply) | Self::Stopped(reply) => reply.as_ref(),
+            _ => None,
+        }
+    }
 }
 // The index can lag an accepted rename. A new line for another thread
 // must not overwrite the acknowledged value with our own old name.
@@ -174,8 +182,8 @@ impl Summary {
     fn agent_status(&self) -> &'static str {
         match self.turn {
             ObservedTurn::Running { .. } if recent(self.stamp) => "running",
-            ObservedTurn::Completed { .. } => "completed",
-            ObservedTurn::Stopped => "stopped",
+            ObservedTurn::Completed(_) => "completed",
+            ObservedTurn::Stopped(_) => "stopped",
             _ => "unknown",
         }
     }
@@ -184,13 +192,9 @@ impl Summary {
         PinIdentity::new(&self.project, &binding("ref", self.engine, &self.native))
     }
     fn reply(&self, view: &mut Value) {
-        if let ObservedTurn::Completed {
-            at: Some(at),
-            reference,
-        } = &self.turn
-        {
-            view["reply_at"] = json!(at);
-            if let Some(key) = reference {
+        if let Some(reply) = self.turn.receipt() {
+            view["reply_at"] = json!(reply.at);
+            if let Some(key) = &reply.reference {
                 view["reply_ref"] = json!(key);
             }
         }
@@ -217,12 +221,13 @@ fn completed(event: &Value) -> ObservedTurn {
     let silent = payload
         .get("last_agent_message")
         .is_some_and(|text| text.as_str().is_none_or(str::is_empty));
-    ObservedTurn::Completed {
-        at: event_time(&event["timestamp"])
-            .filter(|_| !silent)
-            .and_then(|t| t.try_into().ok()),
+    let at = event_time(&event["timestamp"])
+        .filter(|_| !silent)
+        .and_then(|t| t.try_into().ok());
+    ObservedTurn::Completed(at.map(|at| ReplyReceipt {
+        at,
         reference: codex::reply_ref(&payload["turn_id"]),
-    }
+    }))
 }
 fn claude_turn(mut file: File, size: u64, native: &str) -> Result<ObservedTurn> {
     let start = size.saturating_sub(64 * 1024);
@@ -283,12 +288,13 @@ fn observed_turn(
     // Tool-heavy turns can span several normal transcript pages. Scan in
     // bounded chunks and overlap only the split line at the boundary.
     let mut end = size;
+    let mut latest = ObservedTurn::Unknown;
     for _ in 0..LIFECYCLE_BLOCKS {
         let start = end.saturating_sub(block).max(floor);
         let mut tail = Vec::new();
         file.append(start, end, &mut tail)?;
-        if let Some(state) = lifecycle(&tail, start == floor, since) {
-            return Ok(state);
+        if scan_lifecycle(&tail, start == floor, since, &mut latest) {
+            break;
         }
         if start == floor || !fresh {
             break;
@@ -299,9 +305,16 @@ fn observed_turn(
             .map_or(0, |i| (i + 1).min(8192));
         end = start + overlap as u64;
     }
-    Ok(ObservedTurn::Unknown)
+    Ok(latest)
 }
-fn lifecycle(tail: &[u8], at_head: bool, fork_time: Option<i64>) -> Option<ObservedTurn> {
+// Return true once both activity and the last provable answer are settled.
+// A stop closes the turn but need not be the last answer in the same log.
+fn scan_lifecycle(
+    tail: &[u8],
+    at_head: bool,
+    fork_time: Option<i64>,
+    latest: &mut ObservedTurn,
+) -> bool {
     // Ignore a partial first line and an unfinished append. Plain message/tool text is not evidence.
     let offset = if at_head {
         0
@@ -354,18 +367,34 @@ fn lifecycle(tail: &[u8], at_head: bool, fork_time: Option<i64>) -> Option<Obser
             }
             Some("task_complete" | "turn_complete") => completed(&event),
             Some("turn_aborted" | "shutdown_complete" | "thread_rolled_back") => {
-                ObservedTurn::Stopped
+                ObservedTurn::Stopped(None)
             }
             Some("task_started" | "turn_started") => ObservedTurn::Unknown,
             _ => continue,
         };
         if fork_time.is_some_and(|start| event_time(&event["timestamp"]).is_none_or(|t| t < start))
         {
-            return Some(ObservedTurn::Unknown);
+            return true;
         }
-        return Some(state);
+        match (&mut *latest, state) {
+            (_, ObservedTurn::Stopped(_)) => {
+                *latest = ObservedTurn::Stopped(None);
+                if p["type"] == "thread_rolled_back" {
+                    return true;
+                }
+            }
+            (ObservedTurn::Stopped(prior), ObservedTurn::Completed(receipt)) => {
+                *prior = receipt;
+                return true;
+            }
+            (ObservedTurn::Stopped(_), _) => continue,
+            (_, state) => {
+                *latest = state;
+                return true;
+            }
+        }
     }
-    None
+    false
 }
 fn discover(dir: &Path, level: u8, codex: bool, paths: &mut Vec<PathBuf>) {
     if !platform::owned_dir(dir) {
@@ -811,10 +840,7 @@ impl Origin {
                 }
             }
             let events = pages.into_iter().rev().flatten().collect();
-            let reply_at = match &turn {
-                ObservedTurn::Completed { at, .. } if end > next.end => *at,
-                _ => None,
-            };
+            let reply_at = turn.receipt().filter(|_| end > next.end).map(|r| r.at);
             let rename = entry
                 .native_name
                 .as_ref()
