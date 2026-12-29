@@ -534,7 +534,8 @@ const historyCache=(()=>{
       // The live watch can replace a slot while the chooser is still open.
       const b=button("","settingsItem",()=>{
         const latest=heads().find(item=>same(item,row));
-        if(latest)return show(latest,back);
+        const top=$("dialogBody").scrollTop;
+        if(latest)return show(latest,back&&(()=>back(b,top)));
       });
       const label=el("span"),title=el("b"),time=el("small"),folder=el("small",null,"copyFolder");
       label.append(title,folder,time);
@@ -558,11 +559,18 @@ const historyCache=(()=>{
   }
   function list(back){
     const root=el("div",null,"cacheReader cacheRows");
-    const items=heads();
+    const s=state,items=heads();
     if(!items.length)return;
-    rows(root,items,()=>list(back));
-    settingsModal("离线历史",root);
-    parentPage(back);
+    // Visits update recency for the next opening, not the keyboard order of
+    // this list. Revalidate titles and visibility before restoring the row.
+    function present(item,top){
+      if(s!==state||!heads().length)return dismiss();
+      settingsModal("离线历史",root);
+      parentPage(back);
+      if(item){refresh();restoreSetting(item,top);}
+    }
+    rows(root,items,present);
+    present();
   }
   function render(events,{engine,session,project}){
     const root=el("div",null,"cacheItems");

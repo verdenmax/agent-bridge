@@ -296,7 +296,7 @@ const offlineFiles=(()=>{
     };
     body.sync();
   }
-  function list(s,back){
+  function list(s,back,top){
     if(!s?.enabled||!computers.offlineReading(s.peer))return;
     if(s.removing){
       settingsModal("离线文件",s.removing);
@@ -315,7 +315,8 @@ const offlineFiles=(()=>{
       body.append(el("p","暂时无法读取离线文件。请先重试，清空会删除本机副本。"),retry);
     }else syncList(body,s);
     const clear=button("清空离线文件","quiet danger wide",()=>{
-      const cancel=()=>list(s,back);
+      const position=$("dialogBody").scrollTop;
+      const cancel=()=>list(s,back,position);
       const cancelButton=button("取消","quiet wide",cancel);
       const ok=button("确认清空","border danger wide",async()=>{
         const owner=cycle,waiting=s.removing=el("p","正在清空「"+computer+"」的文件副本…");
@@ -343,6 +344,7 @@ const offlineFiles=(()=>{
     });
     settingsModal("离线文件",body,...(s.rows.length||s.failed?[clear]:[]));
     parentPage(back);
+    if(top!=null&&!s.removing)restoreSetting(clear,top);
   }
   function shortcut(back,peer){
     const s=peer&&currentStore?.peer!==peer?

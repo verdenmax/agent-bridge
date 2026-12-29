@@ -578,6 +578,13 @@ function settingsModal(...args){
   modal(...args);
   $("modal").classList.add("settingsPage");
 }
+// A nested settings page can be taller than the keyboard viewport on return.
+function restoreSetting(item,top){
+  $("dialogBody").scrollTop=top;
+  if(!item||item.hidden||!inDialog(item))return;
+  item.focus({preventScroll:true});
+  item.scrollIntoView({block:"nearest"});
+}
 function modal(title,...children) {
   messageActions.cancelShare();
   sheetPage++;

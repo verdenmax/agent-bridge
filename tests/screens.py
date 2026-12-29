@@ -1805,6 +1805,9 @@ async def offline_history(b,link):
                 re.compile(re.escape(computer)))
             await app.get_by_role("button",name="取消",exact=True).click()
             await expect(app.locator("#copyList")).to_contain_text("offline.txt")
+            clear=app.get_by_role("button",name="清空离线文件",exact=True)
+            await expect(clear).to_be_focused()
+            await expect(clear).to_be_in_viewport(ratio=0.95)
             items=app.locator("#copyList .settingsItem")
             assert len(set(await items.all_inner_texts()))==6
             for i in (1,2):

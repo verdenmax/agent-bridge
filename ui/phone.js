@@ -856,10 +856,8 @@ const phone=(()=>{
     if(!connection&&drawerVisit?.settings){
       const restore=drawerVisit.settings,body=$("dialogBody");
       delete drawerVisit.settings;
-      body.scrollTop=restore.top;
       const item=restore.key==="layers"?access:Array.from(body.querySelectorAll("button")).find(b=>(b.id||b.dataset.setting)===restore.key);
-      item?.focus({preventScroll:true});
-      item?.scrollIntoView({block:"nearest"});
+      restoreSetting(item,restore.top);
     }
     // Replace only the affected row. Keep the scroll, local status and other controls intact.
     function showOptions(value){
