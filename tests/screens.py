@@ -2187,6 +2187,9 @@ async def check_composer(page):
         if(!withdrawnReview)throw Error("composition lost a permission warning");
         $("text").dispatchEvent(new Event("input"));
         if(withdrawnReview)throw Error("discarded draft still blocked a new message");
+        withdrawnReview="由我审批";$("text").value="/status";
+        localCommand($("text").value);dismiss();
+        if(withdrawnReview||$("text").value)throw Error("a consumed command still blocked a new draft");
         $("text").value="one";selected=[file];
         current={...idle,actions:idle.actions.filter(key=>key!=="permission")};
         mode.dataset.intent="reviewer";mode.value="user";controls();

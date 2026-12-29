@@ -1801,6 +1801,8 @@ function controls(){
   }
   const reviewModel=!active&&modelNeedsReview()&&!commandLine($("text").value);
   const reviewPolicy=withdrawnReview&&!commandLine($("text").value);
+  // In landscape the detailed notice can scroll out above the draft.
+  $("policy").classList.toggle("reviewRequired",!!(ready&&sendable&&reviewPolicy));
   const verifyProject=ready&&sendable&&reviewModel&&historyModels&&!historyModels.options&&!snapshot?.model_choice_required;
   if(ready&&sendable&&reviewModel)message=verifyProject?
     (historyModels.read?"正在核对此项目的模型选项…":"请点模型按钮，核对此项目的草稿选项。"):
@@ -3308,7 +3310,7 @@ function finishOutgoing(r,late=false){
       keepUnsent(attempts.get(r.session)||r,draft.text,r.followup);
     }else if(here&&!editing){
       if(refused)showDraftChoice({...choice,rejectedSelection:true});
-      if(draft.warning)withdrawnReview=draft.warning;
+      if(draft.warning&&(draft.text||selected.length))withdrawnReview=draft.warning;
       $("text").value=draft.text;resize();
       // An archive can still list the model the resumed engine refused.
       // Reuse the verified live binding, only for this untouched draft.
@@ -3370,7 +3372,7 @@ function localCommand(text){
   const match=commandLine(text);
   if(!match)return false;
   let {name,arg}=match;
-  const clear=()=>{$("text").value="";resize();};
+  const clear=()=>{$("text").value="";clearEmptyDraftWarnings();resize();};
   if(match.hint){
     commandMenu("help");
   }else if(match.colon){
@@ -6541,7 +6543,7 @@ function confirmDisconnect(row,valid){
 function consumeCommandDraft(session,draft){
   if(!draft)return;
   if(current?.session===session&&$("text").value===draft){
-    if(!mobile||!phone.consumeRecordedDraft()){$("text").value="";resize();}
+    if(!mobile||!phone.consumeRecordedDraft()){$("text").value="";clearEmptyDraftWarnings();resize();}
   }
   if(drafts.get(session)?.text===draft)drafts.delete(session);
 }
