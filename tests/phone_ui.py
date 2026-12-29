@@ -70,7 +70,6 @@ class Device:
         if action in self.unsupported:return {"ok":False,"error":"UNSUPPORTED"}
         if action=="historyCache":return self.history.call(req)
         if action=="fileCache":return self.copies.call(req)
-        if action=="historyCache":return self.history.call(req)
         body=req.get("body",{})
         if (body.get("scope_only") and self.scope_offline) or (body.get("op")=="list" and self.list_offline):
             return {"ok":False,"error":"OFFLINE"}

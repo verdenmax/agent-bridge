@@ -138,11 +138,12 @@
     const routes=assistantRow(null,{role:"assistant"},
       String.raw`[主页](src\app\(admin)\page.tsx) 和 .\src\app\[id]\page.tsx，见 [说明](docs/help.md)，取 \(x+1\)。`+"\n"+
       String.raw`app\(home)\page.tsx、app\[id]\page.tsx，公式\(f(x)\times (1+x)\)。`+"\n"+
-      String.raw`[含括号](docs/help\(1\).md) 和 [带空格](<src\app\(admin)\page A.tsx>)`,{engine:"codex",project:"C:/demo"});
+      String.raw`[含括号](docs/help\(1\).md) 和 [带空格](<src\app\(admin)\page A.tsx>)`+
+      "\n转义示例：\\\\[\n正常 $x$",{engine:"codex",project:"C:/demo"});
     host.replaceChildren(routes);
     const targets=[...routes.querySelectorAll(".fileLink")].map(link=>link.title);
     if(targets.join("|")!=="src/app/(admin)/page.tsx|src/app/[id]/page.tsx|docs/help.md|app/(home)/page.tsx|app/[id]/page.tsx|docs/help(1).md|src/app/(admin)/page A.tsx"||
-       routes.querySelectorAll("math").length!==2)throw Error("native directory consumed part of a link or formula");
+       routes.querySelectorAll("math").length!==3)throw Error("path or escaped delimiter consumed a link or formula");
     const labeled=assistantRow(null,{role:"assistant"},"$$"+"x+".repeat(50)+"1\\tag{12}$$",thread);
     host.replaceChildren(labeled);
     const tag=labeled.querySelector(".katex-tag");

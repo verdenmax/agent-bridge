@@ -271,7 +271,10 @@ const messageFiles=(()=>{
         node.append(math);
         parts.lastIndex=match.index+math.source.length;
       }else if(token.endsWith("[")){
-        const end=closing(text,parts.lastIndex-1,extend);
+        // A literal backslash before a bracket cannot introduce a link
+        // on the following line. Leave that line to the block renderer.
+        const escaped=text[match.index-1]==="\\";
+        const end=closing(text,parts.lastIndex-1,escaped?undefined:extend);
         // During append, a label may still acquire an external destination.
         // Leave it literal until the next character resolves the ambiguity.
         if(end<0||end===text.length-1){
@@ -295,7 +298,7 @@ const messageFiles=(()=>{
         plain(text.slice(pos,match.index));
         if(through<0){node.append(text.slice(match.index));return;}
         const singleLine=!text.slice(match.index,through).includes("\n");
-        const f=singleLine&&text[match.index-1]!=="\\"&&ref(destination(text.slice(end+2,through)),"link");
+        const f=singleLine&&!escaped&&ref(destination(text.slice(end+2,through)),"link");
         const label=text.slice(parts.lastIndex,end).replace(/^(`|\*\*)(.+)\1$/,"$2");
         if(!f)node.append(text.slice(match.index,through+1));
         else if(thread?.offline||token!=="!["||label.trim()&&(match.index||through+1<text.length||node.matches?.("li,td,th")))
