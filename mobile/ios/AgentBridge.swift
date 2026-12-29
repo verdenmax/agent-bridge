@@ -70,25 +70,48 @@ enum HistoryCache {
         guard let peer=request["peer"] as? String, peer.utf8.count==64,
               peer.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
               let op=request["op"] as? String else {throw URLError(.badURL)}
+        let copies=request["action"] as? String == "fileCache"
+        let prefix=(copies ? "files-1-" : "history-1-")+peer
         var folder=try files.url(for:.applicationSupportDirectory,in:.userDomainMask,
-                                 appropriateFor:nil,create:true).appendingPathComponent("history-1-"+peer)
+                                 appropriateFor:nil,create:true).appendingPathComponent(prefix)
         if op=="clear" {
             if files.fileExists(atPath:folder.path) {try files.removeItem(at:folder)}
             return true
         }
-        guard let slot=request["slot"] as? Int, (-1..<48).contains(slot) else {throw URLError(.badURL)}
-        let url=folder.appendingPathComponent(String(slot))
+        if copies && op=="prune" {
+            guard let keep=request["keep"] as? [String] else {throw URLError(.badURL)}
+            if !files.fileExists(atPath:folder.path) {return true}
+            let tokens=Set(keep)
+            for part in try files.contentsOfDirectory(at:folder,includingPropertiesForKeys:nil) {
+                let name=part.lastPathComponent
+                if name != "-1" && !tokens.contains(String(name.prefix(32))) {try files.removeItem(at:part)}
+            }
+            return true
+        }
+        guard let slot=request["slot"] as? Int, slot >= -1, slot < (copies ? 342 : 48) else {throw URLError(.badURL)}
+        let binary=copies && slot>=0
+        var name=String(slot)
+        if binary {
+            guard let token=request["token"] as? String, token.utf8.count==32,
+                  token.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
+            else {throw URLError(.badURL)}
+            name=token+"-"+name
+        }
+        let url=folder.appendingPathComponent(name)
         if op=="read" && !files.fileExists(atPath:url.path){return NSNull()}
         guard let bytes=Device.secret("history-v1") else {throw URLError(.cannotCreateFile)}
-        let key=SymmetricKey(data:bytes), label=Data("history-1-\(peer)-\(slot)".utf8)
+        let key=SymmetricKey(data:bytes), label=Data((prefix+"-"+name).utf8)
         if op=="read" {
             let sealed=try Data(contentsOf:url)
             guard sealed.count<=limit+28 else {throw URLError(.dataLengthExceedsMaximum)}
             let box=try AES.GCM.SealedBox(combined:sealed)
-            return String(decoding:try AES.GCM.open(box,using:key,authenticating:label),as:UTF8.self)
+            let plain=try AES.GCM.open(box,using:key,authenticating:label)
+            return binary ? plain.base64EncodedString() : String(decoding:plain,as:UTF8.self)
         }
-        guard op=="write",let value=request["data"] as? String,value.utf8.count<=limit,
-              let data=try AES.GCM.seal(Data(value.utf8),using:key,authenticating:label).combined
+        guard op=="write",let value=request["data"] as? String,
+              let plain=(binary ? Data(base64Encoded:value) : value.data(using:.utf8)),
+              plain.count <= (binary ? 192*1024 : limit),
+              let data=try AES.GCM.seal(plain,using:key,authenticating:label).combined
         else {throw URLError(.cannotCreateFile)}
         try files.createDirectory(at:folder,withIntermediateDirectories:true)
         var flags=URLResourceValues()
@@ -365,7 +388,7 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
               let text = message.body as? String, text.utf8.count <= 642*1024,
               let request = try? JSONSerialization.jsonObject(with:Data(text.utf8)) as? [String:Any],
               let id = request["id"] as? Int, let action = request["action"] as? String else {return}
-        guard text.utf8.count <= 100000 || action=="historyCache" || (action=="shareMessage" && request["format"] as? String == "pdf") else {
+        guard text.utf8.count <= 100000 || action=="historyCache" || action=="fileCache" || (action=="shareMessage" && request["format"] as? String == "pdf") else {
             deliver(id,["ok":false,"error":"BAD_INPUT"]);return
         }
         switch action {
@@ -445,7 +468,7 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
             UIApplication.shared.open(url,options:[:]) { [weak self] ok in
                 self?.deliver(id,["ok":ok,"error":"NO_HANDLER"])
             }
-        case "historyCache":
+        case "historyCache","fileCache":
             HistoryCache.queue.async { [weak self] in
                 let result:[String:Any]
                 do {result=["ok":true,"data":try HistoryCache.perform(request)]}

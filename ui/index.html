@@ -12,6 +12,7 @@
 <script src="agent.js" defer></script>
 <script src="pickers.js" defer></script>
 <script src="history-cache.js" defer></script>
+<script src="offline-files.js" defer></script>
 <script src="devices.js" defer></script>
 <script src="quota.js" defer></script>
 <script src="tour.js" defer></script>
@@ -109,6 +110,7 @@
   <div id="banner" role="alert" hidden></div>
   <button id="taskCheck" class="quiet" hidden>核对新任务</button>
   <div id="empty" hidden><div class="illustration"></div><h2 id="emptyTitle">等待会话接入</h2><p id="emptyBody">从左侧选择任务，或新建一个任务。</p>
+   <button id="savedFileList" class="quiet" data-icon="folder" hidden>离线文件</button>
    <div id="localHistory" class="cacheRows" hidden></div>
    <button id="create" class="primary" data-icon="plus">新建任务</button>
    <button id="showSessions" class="quiet" data-icon="menu" hidden>查看会话</button></div>

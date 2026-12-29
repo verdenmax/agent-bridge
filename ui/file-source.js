@@ -48,8 +48,9 @@ const fileSnapshots=(()=>{
     entries.set(key,entry);used+=entry.bytes;
     while(entries.size>48||used>filePreview.fileLimit)discard(entries.keys().next().value);
   }
+  const identity=f=>JSON.stringify(f.path?["file",f.fileSession,f.root,f.project,f.path]:["attachment",f.session,f.id]);
   function source(f,request,zipHeader){
-    const key=JSON.stringify(f.path?["file",f.fileSession,f.root,f.project,f.path]:["attachment",f.session,f.id]);
+    const key=identity(f);
     let total,stamp;
     // A visible excerpt, a second mention and a tap can race for the same
     // bytes. Join only the transfer, never a caller's permission or failure.
@@ -97,18 +98,30 @@ const fileSnapshots=(()=>{
       if(ranges)owner.checkpoint=()=>{
         if(offset>start&&pending.get(key)===owner)remember(key,stamp,total,start,assemble());
       };
-      const cached=ranges&&entries.get(key);
+      let cached=ranges&&entries.get(key);
       const goal=length===undefined?(ranges?cap:undefined):start+length;
       if(length===0){
         await get(0,0);
         return new Blob();
+      }
+      // A saved copy may fill the range only after the host confirms its
+      // current version. Partial previews must not load a large file from disk.
+      const local=mobile&&ranges&&!cached&&!start&&length===undefined&&offlineFiles.lookup(key);
+      const verify=local&&local.size<=(goal??Infinity);
+      if(verify){
+        await get(0,0);
+        if(local.stamp===stamp&&local.size===total){
+          const blob=await offlineFiles.verified(local,live);
+          if(!live())throw Error("CANCELLED");
+          if(blob)cached={stamp,size:total,ranges:new Map([[0,blob]])};
+        }
       }
       // If the beginning is missing, the first gap read doubles as the
       // permission and version check. Never use a hit after a failed request.
       const spans=cached?[...cached.ranges]
         .filter(([pos,part])=>pos+part.size>start&&(goal===undefined||pos<goal))
         .sort(([a],[b])=>a-b):[];
-      if((whole&&ranges)||(spans.length&&spans[0][0]<=offset))await get(0,0);
+      if(!verify&&((whole&&ranges)||(spans.length&&spans[0][0]<=offset)))await get(0,0);
       if(whole&&total>cap)return null;
       const end=()=>total===undefined?goal:Math.min(goal??total,total);
       let sniff=detectZip&&ranges&&!start;
@@ -144,6 +157,8 @@ const fileSnapshots=(()=>{
       if(start>total||length!==undefined&&goal>total)throw Error("FILE_CHANGED");
       const blob=assemble();
       if(ranges&&pending.get(key)===owner)remember(key,stamp,total,start,blob);
+      if(mobile&&!start&&blob.size===total&&pending.get(key)===owner)
+        offlineFiles.received(f,key,stamp,blob);
       return blob;
     }
     // Give an already buffered ZIP member one checked Blob. Cold reads
@@ -157,5 +172,5 @@ const fileSnapshots=(()=>{
       smallFile:(cap,live,progress)=>read(0,undefined,live,progress,false,{cap,whole:true}),
       get size(){return total;},get version(){return stamp;}};
   }
-  return {source,clear};
+  return {source,clear,key:identity};
 })();

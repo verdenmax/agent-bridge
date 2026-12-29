@@ -519,6 +519,10 @@ impl Console {
                 "text/javascript; charset=utf-8",
                 Bytes::from_static(include_bytes!("../ui/tour.js")),
             ),
+            (&Method::GET, "/offline-files.js") => (
+                "text/javascript; charset=utf-8",
+                Bytes::from_static(include_bytes!("../ui/offline-files.js")),
+            ),
             (&Method::GET, "/history-cache.js") => (
                 "text/javascript; charset=utf-8",
                 Bytes::from_static(include_bytes!("../ui/history-cache.js")),

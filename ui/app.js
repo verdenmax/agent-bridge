@@ -2887,6 +2887,7 @@ function pairingControls(disconnecting){
   $("scan").disabled=$("paste").disabled=$("savedDevices").disabled=disconnecting;
 }
 function landing(error=""){
+  offlineFiles.detach();
   historyCache.detach();
   tour.stop();
   pairingRequest=null;
@@ -2960,6 +2961,7 @@ window.bridgeNotice=async()=>{
   }catch{/* Older shells do not have a notice inbox. */}
 };
 function enter(){
+  if(mobile)offlineFiles.mount(target.to.id);
   if(mobile)historyCache.mount(target.to.id);
   pairingRequest=null;
   taskReplies.start();
@@ -3737,7 +3739,7 @@ function drawerParent(trigger){
 async function workspaceMenu(focusSearch=false,range=null,visit=null){
   const top=el("p","正在读取工作区…","drawerHint");
   modal(mobile?computers.title(true):"会话与历史",top);
-  if(mobile)top.after(historyCache.shortcut(drawerBack(".cachedHistory")));
+  if(mobile)top.after(historyCache.shortcut(drawerBack(".cachedHistory")),offlineFiles.shortcut(drawerBack(".offlineCopies")));
   // The footer is interactive before the scope and task list arrive. A fast
   // tap on usage or settings must still have a valid route back to the drawer.
   drawerVisit=visit?.cycle===cycle?visit:{cycle,top:0};
@@ -3791,7 +3793,7 @@ async function fillDrawer(top,focusSearch,range,visit,grant){
     if(!panel){
       renderList();
       top.textContent="仅限已配对的任务。需要更多项目时请在电脑端重新配对。";
-      body.replaceChildren(top,files,historyCache.shortcut(drawerBack(".cachedHistory")),count,list);
+      body.replaceChildren(top,files,historyCache.shortcut(drawerBack(".cachedHistory")),offlineFiles.shortcut(drawerBack(".offlineCopies")),count,list);
       restoreTrigger();
       return;
     }
@@ -3800,7 +3802,7 @@ async function fillDrawer(top,focusSearch,range,visit,grant){
     const syncFiles=drawer.syncAccess;
     tools.append(panel.search,create);
     top.textContent=data.machine?"":data.project;top.hidden=!top.textContent;
-    panel.root.prepend(tools,top,files,historyCache.shortcut(drawerBack(".cachedHistory")),count,list);
+    panel.root.prepend(tools,top,files,historyCache.shortcut(drawerBack(".cachedHistory")),offlineFiles.shortcut(drawerBack(".offlineCopies")),count,list);
     drawer.syncAccess=()=>{
       create.hidden=!catalog?.write;
       syncFiles();
