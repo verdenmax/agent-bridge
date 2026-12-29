@@ -1165,47 +1165,69 @@ function* replyRuns(root,source){
   }
   yield* visit(root);
 }
-// Only the exact event identified by settleReplies may inherit the stream's
-// reading position. Markdown can hide delimiters or insert code block labels.
-function replyHandoff(settled,following){
-  const view=$("scroll"),pane=$("flow"),bounds=view.getBoundingClientRect();
+// Formatting the first equation can reflow the entire stream, just like
+// replacing it with the final reply. Map the reader through source offsets.
+function replyReading(live,source,following){
+  const same=source?.startsWith(live.replySource),selection=getSelection();
+  const picked=same&&!mobile&&selection&&!selection.isCollapsed&&
+    live.contains(selection.anchorNode)&&live.contains(selection.focusNode);
+  // Stream and transcript can have different font sizes and widths.
+  const scrolled=[];
+  if(same&&live.firstElementChild)live.querySelectorAll("bridge-formula").forEach((node,i)=>{
+    const box=node.firstElementChild;
+    if(!box?.scrollLeft)return;
+    const width=box.scrollWidth-box.clientWidth;
+    if(width>0)scrolled.push({i,raw:node.source,fraction:box.scrollLeft/width});
+  });
+  if(following&&!picked&&!scrolled.length)return;
+  const view=$("scroll"),bounds=view.getBoundingClientRect(),rect=live.getBoundingClientRect();
   const x=bounds.left+bounds.width/2,y=bounds.top+bounds.height/2;
-  const selection=getSelection(),restore=[];
+  const reading=!following&&rect.top<=y&&y<rect.bottom;
+  if(!reading&&!picked&&!scrolled.length)return;
+  const point=reading&&streamPoint(live,x,y);
+  function at(target,offset){
+    if(!target||!same)return;
+    for(const {node,start} of replyRuns(live,source))if(node===target)return start+offset;
+  }
+  const anchorOffset=picked&&at(selection.anchorNode,selection.anchorOffset);
+  const focusOffset=picked&&at(selection.focusNode,selection.focusOffset);
+  const index=point&&at(point.startContainer,point.startOffset);
+  const offset=point?point.getBoundingClientRect().top-bounds.top:0;
+  return body=>{
+    if(!body?.isConnected)return;
+    if(scrolled.length){
+      const formulas=body.querySelectorAll("bridge-formula");
+      for(const {i,raw,fraction} of scrolled){
+        const node=formulas[i],box=node?.firstElementChild;
+        if(box&&node.source===raw)box.scrollLeft=fraction*(box.scrollWidth-box.clientWidth);
+      }
+    }
+    function locate(index,last=false){
+      if(index==null)return;
+      for(const {node,start,end} of replyRuns(body,source))
+        if(start<=index&&(index<end||last&&index===end))return [node,index-start];
+    }
+    if(picked){
+      const a=locate(anchorOffset,anchorOffset>focusOffset),b=locate(focusOffset,focusOffset>anchorOffset);
+      if(a&&b)selection.setBaseAndExtent(...a,...b);
+    }
+    if(!reading)return;
+    const target=point&&locate(index),range=document.createRange();
+    if(target)range.setStart(...target);
+    const box=target&&range.getBoundingClientRect(),next=body.getBoundingClientRect();
+    const top=box?.height?box.top-offset:next.top+next.height*(y-rect.top)/rect.height-view.clientHeight/2;
+    view.scrollTop+=top-view.getBoundingClientRect().top;
+  };
+}
+// Only the exact event identified by settleReplies may inherit the stream's
+// reading position. Measure all live rows before detaching any of them.
+function replyHandoff(settled,following){
+  const pane=$("flow"),restore=[];
   for(const row of [...pane.children]){
     const record=settled.get(row.partKey),live=row.lastElementChild;
     if(!record||!live.firstChild)continue;
-    const rect=live.getBoundingClientRect();
-    const reading=!following&&rect.top<=y&&y<rect.bottom;
-    const picked=!mobile&&selection&&!selection.isCollapsed&&live.contains(selection.anchorNode)&&live.contains(selection.focusNode);
-    if(!reading&&!picked)continue;
-    const point=reading&&streamPoint(live,x,y);
-    function at(target,offset){
-      if(!target||!record.text?.startsWith(live.replySource))return;
-      for(const {node,start} of replyRuns(live,record.text))if(node===target)return start+offset;
-    }
-    const anchorOffset=picked&&at(selection.anchorNode,selection.anchorOffset);
-    const focusOffset=picked&&at(selection.focusNode,selection.focusOffset);
-    const index=point&&at(point.startContainer,point.startOffset);
-    const offset=point?point.getBoundingClientRect().top-bounds.top:0;
-    restore.push(()=>{
-      const body=echoRows.get(record)?.querySelector(".bubble");
-      if(!body?.isConnected)return;
-      function locate(index,last=false){
-        if(index==null)return;
-        for(const {node,start,end} of replyRuns(body,record.text))
-          if(start<=index&&(index<end||last&&index===end))return [node,index-start];
-      }
-      if(picked){
-        const a=locate(anchorOffset,anchorOffset>focusOffset),b=locate(focusOffset,focusOffset>anchorOffset);
-        if(a&&b)selection.setBaseAndExtent(...a,...b);
-      }
-      if(!reading)return;
-      const target=point&&locate(index),range=document.createRange();
-      if(target)range.setStart(...target);
-      const box=target&&range.getBoundingClientRect(),next=body.getBoundingClientRect();
-      const top=box?.height?box.top-offset:next.top+next.height*(y-rect.top)/rect.height-view.clientHeight/2;
-      view.scrollTop+=top-view.getBoundingClientRect().top;
-    });
+    const apply=replyReading(live,record.text,following);
+    if(apply)restore.push(()=>apply(echoRows.get(record)?.querySelector(".bubble")));
   }
   for(const row of [...pane.children])if(settled.has(row.partKey))row.remove();
   pane.hidden=!pane.childElementCount;
@@ -1371,12 +1393,19 @@ function assistantRow(previous,shape,text,thread){
 // with no project context: transient text can never offer a file action.
 function syncAssistantStream(parent,text){
   if(parent.replySource===text)return;
-  parent.replySource=text;
   if(/\\[)\]]|\$[^$\n]*\$/.test(text)){
     const next=document.createDocumentFragment();
     renderResponse(next,text);
-    if(next.querySelector("bridge-formula"))return extendResponse(parent,next);
+    if(next.querySelector("bridge-formula")){
+      const first=parent.firstChild&&!parent.firstElementChild&&$("flow").contains(parent);
+      const restore=first?replyReading(parent,text,nearEnd()):null;
+      parent.replySource=text;
+      extendResponse(parent,next);
+      restore?.(parent);
+      return;
+    }
   }
+  parent.replySource=text;
   if(parent.firstElementChild)parent.textContent=text;
   else syncPlainText(parent,text);
 }

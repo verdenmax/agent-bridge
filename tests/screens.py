@@ -374,6 +374,27 @@ async def check_composer(page):
             selection.removeAllRanges();end();
             await tick(stream,{parts:[]});
           }
+          // The first complete formula formats the preceding plain stream.
+          // Two identical equations still have independent horizontal offsets.
+          {
+            const prefix="## "+lines.join("\\n## ")+"\\n",equation="$$"+"x".repeat(120)+"$$";
+            snapshot=prior;draw(snapshot);end();
+            await tick(stream,{parts:[{...first,text:prefix}]});
+            const flow=$("flow"),range=mark(flow);
+            reader.scrollTop+=distance(range);rememberReading(reader,pages,false);
+            if(!mobile)selection.addRange(range);
+            const text=prefix+equation+"\\n"+equation;
+            await tick(stream,{parts:[{...first,text}]});
+            if(Math.abs(distance(mark(flow)))>36||!mobile&&selection.toString()!==needle)
+              throw Error("first streamed formula displaced the reader");
+            flow.querySelectorAll(".katex-display")[1].scrollLeft=80;
+            const record={...older,text,position:3,message_ref:first.message_ref};
+            await tick(watch,{snapshot:{events:[...prior.events,record]}});
+            const [a,b]=$("messages").lastElementChild.querySelectorAll(".katex-display");
+            if(a.scrollLeft||!b.scrollLeft)throw Error("lost horizontal position of streamed equation");
+            selection.removeAllRanges();end();
+            await tick(stream,{parts:[]});
+          }
           // A confirmed resume leaves a non-interactive view of the last
           // transcript until the new binding publishes its own first page.
           snapshot=prior;draw(snapshot);holdHistory();snapshot=null;
