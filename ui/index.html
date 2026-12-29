@@ -84,8 +84,10 @@
   <div class="brand"></div>
   <div class="search"><i data-icon="search"></i><input id="filter" type="search" placeholder="搜索会话或项目" maxlength="256" aria-label="搜索会话" autocomplete="off"><kbd>/</kbd></div>
   <div class="navActions"><button id="new" class="primary" data-icon="plus">新建任务</button><button id="computerFiles" class="quiet" title="电脑文件" aria-label="电脑文件" data-icon="folder" hidden></button></div>
-  <div class="caption" id="count" hidden></div>
-  <nav id="sessionPane" tabindex="-1"><div id="roster"></div><div id="recent"></div></nav>
+  <nav id="sessionPane" tabindex="-1">
+   <div id="taskScope" class="taskScope"><div class="caption" id="count" hidden></div></div>
+   <div id="roster"></div><div id="recent"></div>
+  </nav>
   <div class="railFooter"><button class="sideButton" id="settings" data-icon="settings">设置</button>
    <button class="quotaRing" aria-label="查看账户额度" aria-haspopup="dialog"></button></div>
  </aside>

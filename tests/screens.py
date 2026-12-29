@@ -365,6 +365,9 @@ async def check_running_order(page):
         panel.pins=()=>[{...row("pin",null,1),pinned:true,state:"history"}];
         panel.observed=()=>[{...row("log",20,100),state:"history",desktop_running:true,thread_ref:"cli"}];
         const first=draw(old,cli,legacy);
+        const filter=$(mobile?"projectFilter":"sideProject");
+        if(filter.getBoundingClientRect().bottom>list.firstElementChild.getBoundingClientRect().top+1)
+          throw Error("project filter below tasks it controls");
         panel.observed=()=>[];
         const stream=draw({...legacy,updated:200},{...old,updated:300},{...cli,updated:400});
         const restart=draw(cli,{...old,turn_started_at:40},legacy);

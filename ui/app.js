@@ -889,6 +889,7 @@ function mountSidebar(selector){
   if(mobile)return;
   $("shell").classList.toggle("compact",compactWindow.matches);
   sidebar=compactWindow.matches?null:historyPanel($("filter"),railFilter);
+  $("taskScope").replaceChildren(...(sidebar?[sidebar.filters]:[]),$("count"));
   $("recent").replaceChildren(...(sidebar?[sidebar.root]:[]));
   $("roster").replaceChildren();
   $("count").hidden=true;
@@ -4804,7 +4805,9 @@ async function fillDrawer(top,focusSearch,range,visit,grant,local=false){
       top.classList.add("drawerHint","localNotice");
       top.append(button("重试","quiet readRetry",()=>refresh({verifyScope:true})));
     }
-    panel.root.prepend(tools,top,files,offlineFiles.shortcut(drawerBack(".offlineCopies")),count,list);
+    const scope=el("div",null,"taskScope");
+    scope.append(panel.filters,count);
+    panel.root.prepend(tools,top,files,offlineFiles.shortcut(drawerBack(".offlineCopies")),scope,list);
     drawer.syncAccess=()=>{
       create.hidden=local||!catalog?.write;
       syncFiles();
@@ -4906,7 +4909,10 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     if(initial.project)project.add(new Option(projectOptionLabel(initial.project),initial.project,true,true));
     sort.value=initial.sort;
   }
-  filters.append(project,sort);root.append(caption,filters,list);
+  // Project applies to the entire list. Only history follows the chosen sort.
+  filters.append(project);
+  caption.classList.add("historyFilters");caption.append(sort);
+  root.append(filters,caption,list);
   let seq=0,timer,rows=[],next=null,activeRows=[],total,loading=false,loadError="",firstRead=0;
   let projects=[],projectList="",labels=new Map(),pinPoll,groupBy=sort.value,namesRevision,itemsRevision;
   const pane=compact?$("sessionPane"):$("dialogBody");
@@ -5116,8 +5122,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
       nodes.push(more);
     }
     else if(moreAliases)nodes.push(moreAliases);
-    // Pinned, running and connected results already appear above the filters.
-    // Keep the filters usable even when there is no second group to label.
+    // A filter can exclude every task. Keep it reachable to clear the selection.
     const filtered=q.value.trim()||project.value;
     filters.hidden=!loading&&!filtered&&!promoted.size&&!nodes.length&&total===0;
     if(!loading)caption.hidden=!nodes.length;
@@ -5299,7 +5304,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
   // The first roster refresh also releases an index that finished first.
   const redraw=()=>local?localPage(true,rows.length):opening&&!loading?paint(false):drawRows();
   const filter=()=>({query:q.value,project:project.value,sort:sort.value,depth:pendingKeys?0:pageDepth()});
-  root.panel={root,search:q,start,load,resume,highlight,redraw,activity,observed,matches:visible,pins,folder,filter,
+  root.panel={root,filters,search:q,start,load,resume,highlight,redraw,activity,observed,matches:visible,pins,folder,filter,
     marker:session=>markers.get(session),project:()=>project.value};
   return root.panel;
 }

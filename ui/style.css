@@ -460,8 +460,15 @@ bridge-formula .katex-display>.katex>.katex-html>.katex-tag{position:static;floa
 .historyPanel{min-width:0}
 .historyPanel .caption{padding:12px 4px 6px;font-weight:600;gap:6px;display:flex;align-items:center}
 .historyPanel .caption span{font-size:11px;font-weight:500}
-.historyPanel .caption[hidden]+.historyFilters{margin-top:10px}
-.historyFilters{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px;margin:0 0 9px}
+.taskScope{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap;margin:8px 0}
+.taskScope:has(.historyFilters[hidden]){margin:0}
+.taskScope .historyFilters{flex:1 0 min(100%,120px)}
+.taskScope>p:empty{display:none}
+.taskScope>p,#count{padding:0 4px;font-size:12px;color:var(--muted);text-wrap:balance}
+.historyFilters{min-width:0}
+.historyFilters:not(.caption) select{width:100%}
+.historyPanel .caption select{margin-left:auto;max-width:55%}
+.historyPanel>input+.historyFilters{margin-top:10px}
 .historyFilters select,.historyPanel input{border:1px solid var(--line);border-radius:10px;padding:8px;font:13px system-ui;background:transparent;color:inherit;min-width:0;max-width:100%;text-overflow:ellipsis}
 .historyPanel input{width:100%;margin-top:12px}
 .historyPanel .period{font-size:12px;color:var(--muted);padding:12px 8px 5px;overflow:hidden;text-overflow:ellipsis;white-space:pre}
@@ -552,7 +559,6 @@ bridge-formula .katex-display>.katex>.katex-html>.katex-tag{position:static;floa
 }
 .fixedProject,.sessionInfo,.creationText{white-space:break-spaces;overflow-wrap:anywhere}
 .creationSummary+.creationSummary{border-top:1px solid var(--stroke);margin-top:12px;padding-top:12px}
-#count{padding:15px 5px 6px;font-weight:500;font-size:12px;color:var(--muted)}
 #roster .entry{padding:10px 8px;gap:9px}
 .entry div{flex:1}
 .taskUnread{
@@ -1153,7 +1159,7 @@ body:not(.mobile) .quotaList section{padding-top:9px}
 .entry .pinMark{color:var(--secondary);margin-left:auto}
 .pinMark svg{width:16px;height:16px}
 .pinMark+.taskSpinner{margin-left:0}
-#count{display:block;line-height:1.65;text-wrap:balance}
+#count{display:block;line-height:1.65}
 
 /* Membership and usage share the existing settings surfaces and theme tokens. */
 .relayPanel,.relayMember,.relaySummary{display:grid;gap:10px;width:100%;min-width:0;text-align:left}
