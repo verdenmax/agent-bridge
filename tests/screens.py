@@ -1324,6 +1324,20 @@ async def offline_history(b,link):
             # A computer can have received files without any readable chats.
             pages=files.copy()
             files.clear()
+            # The same report came from a folder in one task and a reply in
+            # another. Only the folder supplied a display label on receipt.
+            originals=stored.copy()
+            rows=json.loads(stored[None,-1])
+            for i,(project,name,label) in enumerate([
+                ("/north/app","report.txt","north/app"),("/north/app","report.txt",""),
+                ("/south/app","report.txt",""),("/north/app","copy A.txt",""),("/north/app","copy  A.txt","")
+            ],1):
+                token=f"{i:032x}"
+                key=json.dumps(["file",f"task-{i}",None,project,name],separators=(",",":"))
+                rows.append(dict(rows[0],key=key,name=name,path=name,project=project,rootLabel=label,
+                                 token=token,stamp=f"{i:064x}",size=1))
+                stored[token,0]=base64.b64encode(str(i).encode()).decode()
+            stored[None,-1]=json.dumps(rows)
             await app.reload()
             await app.locator("#savedFileList").click()
             await app.locator("#dialogBody .settingsItem").filter(has_text="offline.txt").click()
@@ -1337,7 +1351,16 @@ async def offline_history(b,link):
                 re.compile(re.escape(computer)))
             await app.get_by_role("button",name="取消",exact=True).click()
             await expect(app.locator("#copyList")).to_contain_text("offline.txt")
+            items=app.locator("#copyList .settingsItem")
+            assert len(set(await items.all_inner_texts()))==6
+            for i in (1,2):
+                await items.filter(has_text=f"north/app · 任务 #{i}").click()
+                await expect(app.locator("#fileBody .fileInfo")).to_contain_text(f"任务 #{i}")
+                await expect(app.locator("#fileBody pre")).to_have_text(str(i))
+                await app.locator("#fileClose").click()
             await app.locator("#close").click()
+            stored.clear()
+            stored.update(originals)
             assert not transfers
             files.update(pages)
             # Keep storage unavailable through automatic retries. A manual

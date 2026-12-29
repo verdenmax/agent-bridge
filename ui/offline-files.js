@@ -222,9 +222,11 @@ const offlineFiles=(()=>{
       // by receipt time, so opening one does not exchange their labels.
       group.sort((a,b)=>a.time-b.time||a.key.localeCompare(b.key));
       const ids=group.map(r=>short(fileSnapshots.copySession(r.key)||""));
+      // A directory may carry a label saved before another project was
+      // opened. Recompute project names once and compare the visible labels.
+      const labels=group.map(r=>projects.get(r.project)||r.rootLabel||"");
       group.forEach((row,i)=>{
-        const label=row.rootLabel||projects.get(row.project);
-        const duplicate=group.some(r=>r!==row&&r.project===row.project&&r.rootLabel===row.rootLabel);
+        const label=labels[i],duplicate=labels.indexOf(label)!==labels.lastIndexOf(label);
         const id=ids[i],unique=id&&ids.indexOf(id)===ids.lastIndexOf(id);
         const hint=duplicate&&(unique?"任务 #"+id:"副本 "+(i+1));
         origins.set(row,[label,hint].filter(Boolean).join(" · "));
