@@ -36,16 +36,20 @@
 | 创建和恢复 | Managed::new | 校验同一连接的握手，恢复还要验证 resume 能力与返回 ID。仅在成功后加入 Host 持有的会话集合 |
 | 空闲到活动 | drive | 可选模型先核对目录并等待设置结果，再写入 session/prompt。记录请求号与活动 marker |
 | 活动中 | Pipe::read、View::update | 异步消费同一 session 的更新。并发 prompt 返回 BUSY。取消请求独立到达。interrupt 在读循环中比对活动 marker 后才可调用 session/cancel，旧版 cancel 只接受本机调用 |
-| 结束 | drive | 只使用匹配请求号的回复清空活动标记并记录 stop_reason。进程异常退出时保留已有视图，未完轮次标 unknown |
+| 结束 | drive | 只用原轮请求号匹配的 JSON-RPC 2.0 回执判断结束。合法错误记为 error。版本错误、result 与 error 同时出现、缺少有效 stopReason 或进程异常退出时，保留已有消息，连接标为离线，未完轮次标 unknown，不触发回复提醒 |
 | 关闭 | Host::handle | 仅本机可关闭非活动绑定。发送端全部释放后读循环结束，子进程随 Pipe 释放 |
 
 [官方 ACP](https://antigravity.google/docs/ide/extensions/acp/) 说明了运行中再次发送提示的追加语义。ACP 1 没有通用的追加位，Bridge 仅识别 Antigravity ACP Server 和 _meta.antigravity 对象同时存在的实现，并尊重显式关闭。其他实现保持普通单轮发送。只有声明 `steer` 的受管绑定接受携带当前轮次的追加。普通 `send` 仍在忙时拒绝。第二次 `session/prompt` 的回执不得清空原轮次、审批和提问，也不重置排序时间。
+
+追加写入连接后，原命令回执保持 `submitted`。即使原轮已结束或正在切换下一轮模型，仍按请求号处理追加回执。明确拒绝与无法确认分别在历史中提示一次，正在输出的消息收尾后再显示提示。每条连接最多跟踪 16 条未确认的追加。本轮占满时返回 `BUSY`。下一轮需要空位时将最早的旧轮追加标为无法确认，断线时也提示尚未确认的追加。Bridge 不自动重发。
 
 客户端仅声明表单提问。当前会话的 `elicitation/create` 与其他引擎共用字段校验、设备授权和一次性答复。敏感字段、URL 和不支持的结构不转发。撤销时表单返回 `action=cancel`，许可请求返回 `outcome=cancelled`。
 
 本机取消或经授权中断后，Bridge 只撤下该 ACP 连接的待处理审批，尚未写出的选择和迟到的审批都向引擎回复 cancelled。其他会话即使复用同一请求编号也不受影响。原轮次继续接收工具收尾更新，暂不允许再次中断或发送新消息。以原生 prompt 最终回执判断是否确实取消，正常完成仍保留 end_turn。
 
 模型优先读取会话返回的 `configOptions`，按模型、推理强度、模式三个字段分别处理。新模型经 `session/set_config_option` 确认后，使用返回的新选项检查 `thought_level`，不能从旧模型推测。强度回执还要复核所选模型。若模型已变化，新建或发言返回 `rejected / NATIVE_REJECTED`，不发送正文。已有连接保留最新设置，供用户重新选择。旧式 `models` 目录与模式选项可以同时存在，单独更新模式时保留该目录和当前模型。
+
+新建、恢复、分支或加载回执省略配置时，保留此前同一会话的配置通知。回执明确返回的新目录优先，空数组也生效。等待设置回执期间，同一会话发出的模型、模式、标题、用量和可用命令更新在请求被拒后仍可见。收到更新不能替代设置回执。
 
 只在引擎明确列出相应斜杠命令时开放压缩上下文、审查或重命名，不用磁盘清理代替上下文压缩。模式变更使用 `control mode --argument`，仅接受当前会话提供的 default、plan、accept-edits、auto。未开放的模式在请求引擎前返回 `rejected / BAD_PERMISSION`。手机必须同时获得整机工作区、写入、决策与切换执行权限的授权。没有加跳过审批的启动参数。
 

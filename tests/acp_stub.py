@@ -87,7 +87,11 @@ for line in sys.stdin:
         event("user_message_chunk",content=dict(type="text",text="earlier"))
         event("tool_call",toolCallId="call",title="Inspect",status="completed")
         event("agent_message_chunk",content=dict(type="text",text="replayed"))
-        output(id=key,result=dict(configOptions=config()))
+        if (home/"load-updates").exists():
+            event("config_option_update",configOptions=config())
+            output(id=key,result={})
+        else:
+            output(id=key,result=dict(configOptions=config()))
     elif method in ("session/new", "session/resume", "session/fork"):
         assert p["cwd"] == os.getcwd() and not p["mcpServers"]
         if mode=="lost-receipt":
@@ -100,6 +104,14 @@ for line in sys.stdin:
                 sid=p["sessionId"]
         elif "sessionId" in p:
             sid=p["sessionId"]
+        if mode=="interleaved":
+            for used in range(1,21):
+                event("usage_update",used=used,size=500)
+            event("config_option_update",configOptions=config())
+            output(method="session/update",params=dict(sessionId="foreign",
+                update=dict(sessionUpdate="config_option_update",configOptions=[])))
+            output(id=key,result=dict(sessionId=sid))
+            continue
         if mode in ("options","model-drift"):
             event("available_commands_update",availableCommands=[dict(name="compact"),dict(name="unrelated")])
             output(id=key,result=dict(sessionId=sid,configOptions=config()))
@@ -111,6 +123,19 @@ for line in sys.stdin:
     elif method=="session/set_config_option":
         choice=next(r for r in config() if r["id"]==p["configId"])
         assert p["sessionId"]==sid and p["value"] in [o["value"] for o in choice["options"]]
+        if mode=="interleaved":
+            # A previous turn's steer arrives during an unrelated settings RPC.
+            for _ in range(2):
+                output(id=deferred,error=dict(code=-32602,message="refused"))
+            changed=config()
+            changed[0]["options"]=[dict(value=v,name=v) for v in ("a","c")]
+            event("config_option_update",configOptions=changed)
+            event("available_commands_update",availableCommands=[dict(name="rename")])
+            event("session_info_update",title="Updated")
+            output(method="session/update",params=dict(sessionId="foreign",
+                update=dict(sessionUpdate="config_option_update",configOptions=[])))
+            output(id=key,error=dict(code=-32602,message="model disappeared"))
+            continue
         if p["configId"]=="mode":access=p["value"]
         if p["configId"]=="model":model=p["value"]
         if p["configId"]=="thought_level":
@@ -130,6 +155,20 @@ for line in sys.stdin:
         output(id=key,result={})
     elif method == "session/prompt":
         assert p["sessionId"] == sid
+        if mode=="interleaved" and p["prompt"][-1].get("text")!="wait":
+            label=p["prompt"][-1]["text"]
+            with Path("calls").open("a") as f:
+                print(label,model,file=f)
+            assert text=="wait" and prompt!=key
+            if label=="deferred":
+                deferred=key
+            elif label=="uncertain":
+                output(id=key,result=dict(stopReason="end_turn"),error=dict(code=-32602,message="conflict"))
+            else:
+                assert label=="late"
+                output(id=prompt,result=dict(stopReason="end_turn"))
+                output(id=key,error=dict(code=-32602,message="refused"))
+            continue
         if p["prompt"][-1].get("text")=="steering":
             assert text=="form" and prompt!=key
             output(id=key,result=dict(stopReason="end_turn"))
@@ -154,6 +193,14 @@ for line in sys.stdin:
                 continue
         with Path("calls").open("a") as f:
             print(text,model,file=f)
+        if mode in ("invalid-prompt-version","conflicting-prompt"):
+            event("agent_message_chunk",content=dict(text="partial"))
+            result=dict(stopReason="end_turn")
+            if mode=="invalid-prompt-version":
+                print(json.dumps(dict(jsonrpc="1.0",id=key,result=result)),flush=True)
+            else:
+                output(id=key,result=result,error=dict(code=-32602,message="conflict"))
+            continue
         if text in ("form","private-form","cancel-form"):
             field="password" if text=="private-form" else "color"
             output(id=911,method="elicitation/create",params=dict(sessionId=sid,mode="form",message="Choose",

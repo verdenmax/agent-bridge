@@ -4,7 +4,7 @@ mod options;
 pub(crate) mod saved;
 use super::*;
 use options::Options;
-use std::{process::Stdio, sync::Arc};
+use std::{collections::BTreeMap, process::Stdio, sync::Arc};
 use tokio::{
     io::{AsyncWriteExt, BufReader},
     process::{Child, ChildStdin, ChildStdout},
@@ -13,12 +13,36 @@ use tokio::{
 };
 use uuid::Uuid;
 
+const MAX_STEERS: usize = 16;
 struct Pipe {
     input: ChildStdin,
     out: BufReader<ChildStdout>,
     _child: Child,
     n: u64,
     frame: Vec<u8>,
+    // A second prompt may be acknowledged during a later settings RPC.
+    // Keep only a short, user-visible label for each outstanding request.
+    steering: BTreeMap<u64, String>,
+    notices: Vec<Value>,
+}
+// None is an explicit refusal, distinct from an invalid acknowledgement.
+fn rpc_result(v: &Value) -> Result<Option<&Value>> {
+    ensure!(v["jsonrpc"] == "2.0", "BAD_ACP");
+    match (v.get("result"), v.get("error")) {
+        (Some(data), None) => Ok(Some(data)),
+        (None, Some(err)) if err["code"].is_i64() && err["message"].is_string() => Ok(None),
+        _ => bail!("BAD_ACP"),
+    }
+}
+fn prompt_result(v: &Value) -> Result<Option<&str>> {
+    rpc_result(v)?
+        .map(|data| {
+            data["stopReason"]
+                .as_str()
+                .filter(|s| identifier(s))
+                .context("BAD_ACP")
+        })
+        .transpose()
 }
 async fn put(w: &mut ChildStdin, v: Value) -> Result<()> {
     w.write_all(format!("{v}\n").as_bytes()).await?;
@@ -36,8 +60,41 @@ pub(super) fn cancelled(frame: &Value) -> Value {
     json!({"id":frame["id"],"jsonrpc":"2.0","result":result})
 }
 impl Pipe {
-    async fn read(&mut self) -> Result<Value> {
-        read_frame(&mut self.out, &mut self.frame, 8 << 20)
+    fn track(&mut self, n: u64, event: &Value) {
+        // Only an older turn can be evicted. Missing acknowledgements must
+        // not exhaust every later turn's allowance.
+        if self.steering.len() == MAX_STEERS
+            && let Some((_, old)) = self.steering.pop_first()
+        {
+            self.notice(&old, false);
+        }
+        let text = event["text"].as_str().unwrap_or_default().trim();
+        let mut label: String = text.chars().take(32).collect();
+        if label.is_empty() {
+            label.push_str("附件");
+        } else if label.len() < text.len() {
+            label.push('…');
+        }
+        self.steering.insert(n, label);
+    }
+    fn notice(&mut self, label: &str, refused: bool) {
+        let text = if refused {
+            format!("Antigravity 未接受追加指令「{label}」。")
+        } else {
+            format!("未能确认 Antigravity 是否接受了追加指令「{label}」，请先核对会话。")
+        };
+        self.notices.push(received(text_event("system", &text)));
+    }
+    fn publish(&mut self, view: &mut View) {
+        // Don't split a newer assistant message or reset its live feed.
+        if view.streaming.is_none() {
+            for event in self.notices.drain(..) {
+                view.events.append(event);
+            }
+        }
+    }
+    async fn read(&mut self) -> Result<Option<Value>> {
+        let v = read_frame(&mut self.out, &mut self.frame, 8 << 20)
             .await
             .map_err(|err| {
                 if err.to_string() == "ENGINE_INVALID_JSON" {
@@ -45,7 +102,26 @@ impl Pipe {
                 } else {
                     anyhow::anyhow!("BAD_ACP_FRAME")
                 }
-            })
+            })?;
+        if v.get("method").is_some() {
+            ensure!(
+                v["jsonrpc"] == "2.0"
+                    && v["method"].is_string()
+                    && v.get("result").is_none()
+                    && v.get("error").is_none(),
+                "BAD_ACP"
+            );
+        } else if let Some(label) = v["id"].as_u64().and_then(|n| self.steering.remove(&n)) {
+            // Consume once, including while waiting for a synchronous RPC.
+            // Never change the active turn, its stream or its decisions here.
+            match prompt_result(&v) {
+                Ok(Some(_)) => (),
+                Ok(None) => self.notice(&label, true),
+                Err(_) => self.notice(&label, false),
+            }
+            return Ok(None);
+        }
+        Ok(Some(v))
     }
     async fn start(cfg: &Config) -> Result<(Self, compat::Acp)> {
         let mut child = engine_command(cfg.program("antigravity").await?)
@@ -66,6 +142,8 @@ impl Pipe {
             _child: child,
             n: 0,
             frame: vec![],
+            steering: BTreeMap::new(),
+            notices: vec![],
         };
         // No session/new, resume or prompt has been sent yet. Later errors
         // keep the normal uncertain-delivery rules.
@@ -101,8 +179,9 @@ impl Pipe {
     ) -> Result<Value> {
         let id = self.request(method, params).await?;
         loop {
-            let v = self.read().await?;
-            ensure!(v["jsonrpc"] == "2.0", "BAD_ACP");
+            let Some(v) = self.read().await? else {
+                continue;
+            };
             if v.get("method").is_some() {
                 if v["method"] == "session/update" {
                     update(&v["params"])
@@ -114,8 +193,7 @@ impl Pipe {
                 ensure!(v["id"] == id, "BAD_ACP");
             }
             if v["id"] == id {
-                if !v["error"].is_null() {
-                    ensure!(v["error"].is_object() && v["result"].is_null(), "BAD_ACP");
+                let Some(result) = rpc_result(&v)? else {
                     ensure!(v["error"]["code"] != -32601, "UNSUPPORTED");
                     let e = v["error"]["message"]
                         .as_str()
@@ -134,8 +212,7 @@ impl Pipe {
                         bail!("NO_HISTORY")
                     }
                     bail!("NATIVE_REJECTED")
-                }
-                let result = v.get("result").context("BAD_ACP")?;
+                };
                 // Accept an empty acknowledgement, never a flag or diagnostic
                 // in place of the ACP response to a model change.
                 if method == "session/set_model" {
@@ -166,6 +243,49 @@ pub async fn probe(cfg: &Config) -> Result<Value> {
         "managed":true,"attach_existing_tui":false,"history":caps.history(),
         "steer":caps.steer,"resume":caps.resume,"fork":caps.fork,"images":caps.images}))
 }
+// Clone this bounded snapshot while waiting for a setting. Reading history
+// never needs to wait for the engine, and a refusal can carry fresh metadata.
+#[derive(Default, Clone)]
+struct Metadata {
+    options: Options,
+    title: Option<String>,
+    usage: Option<Value>,
+    commands: Vec<&'static str>,
+}
+impl Metadata {
+    fn update(&mut self, v: &Value) {
+        match v["sessionUpdate"].as_str().unwrap_or_default() {
+            "config_option_update" => self.options = self.options.updated(v),
+            "current_mode_update" => {
+                self.options.mode = v["currentModeId"]
+                    .as_str()
+                    .filter(|s| identifier(s))
+                    .map(String::from)
+            }
+            "session_info_update" => {
+                if let Some(title) = v["title"].as_str().filter(|s| !s.trim().is_empty()) {
+                    self.title = Some(clean(title).chars().take(110).collect());
+                }
+            }
+            "usage_update" => {
+                if let (Some(used), Some(size)) = (v["used"].as_u64(), v["size"].as_u64()) {
+                    self.usage = Some(json!({"used":used,"size":size}));
+                }
+            }
+            "available_commands_update" => {
+                self.commands = ["compact", "review", "rename"]
+                    .into_iter()
+                    .filter(|name| {
+                        v["availableCommands"]
+                            .as_array()
+                            .is_some_and(|cs| cs.iter().any(|c| c["name"] == *name))
+                    })
+                    .collect();
+            }
+            _ => (),
+        }
+    }
+}
 #[derive(Default)]
 struct View {
     events: Timeline,
@@ -174,10 +294,7 @@ struct View {
     feed: live::Feed,
     streaming: Option<String>,
     cancelling: bool,
-    options: Options,
-    title: Option<String>,
-    usage: Option<Value>,
-    commands: Vec<&'static str>,
+    meta: Metadata,
     partial: bool,
     stop: Option<String>,
     dead: bool,
@@ -213,16 +330,16 @@ impl View {
         }
         out["stop_reason"] = json!(self.stop);
         out["offline"] = json!(self.dead);
-        out["current_model"] = json!(self.options.current);
-        out["model_revision"] = json!(self.options.revision);
-        out["engine_settings"] = self.options.settings();
-        if !self.options.modes.is_empty() {
-            out["modes"] = json!(self.options.modes);
+        out["current_model"] = json!(self.meta.options.current);
+        out["model_revision"] = json!(self.meta.options.revision);
+        out["engine_settings"] = self.meta.options.settings();
+        if !self.meta.options.modes.is_empty() {
+            out["modes"] = json!(self.meta.options.modes);
         }
-        if let Some(name) = &self.title {
+        if let Some(name) = &self.meta.title {
             out["name"] = json!(name);
         }
-        if let Some(usage) = &self.usage {
+        if let Some(usage) = &self.meta.usage {
             out["usage"] = usage.clone();
         }
         Ok(out)
@@ -230,33 +347,6 @@ impl View {
     fn update(&mut self, v: &Value) {
         let kind = v["sessionUpdate"].as_str().unwrap_or_default();
         match kind {
-            "config_option_update" => self.options = self.options.updated(v),
-            "current_mode_update" => {
-                self.options.mode = v["currentModeId"]
-                    .as_str()
-                    .filter(|s| identifier(s))
-                    .map(String::from)
-            }
-            "session_info_update" => {
-                if let Some(title) = v["title"].as_str().filter(|s| !s.trim().is_empty()) {
-                    self.title = Some(clean(title).chars().take(110).collect());
-                }
-            }
-            "usage_update" => {
-                if let (Some(used), Some(size)) = (v["used"].as_u64(), v["size"].as_u64()) {
-                    self.usage = Some(json!({"used":used,"size":size}));
-                }
-            }
-            "available_commands_update" => {
-                self.commands = ["compact", "review", "rename"]
-                    .into_iter()
-                    .filter(|name| {
-                        v["availableCommands"]
-                            .as_array()
-                            .is_some_and(|cs| cs.iter().any(|c| c["name"] == *name))
-                    })
-                    .collect();
-            }
             "agent_message_chunk" | "user_message_chunk" => {
                 let role = if kind == "agent_message_chunk" {
                     "assistant"
@@ -357,7 +447,7 @@ impl View {
                 let out = v.get("rawOutput").unwrap_or(&v["content"]);
                 self.append(native(detail(e, "output", out), v))
             }
-            _ => (),
+            _ => self.meta.update(v),
         }
     }
 }
@@ -421,22 +511,32 @@ impl Managed {
             }
         };
         let mut initial = View::default();
-        // Some peers announce commands before the session/new response.
-        // Retain only bounded presentation metadata until the binding is known.
-        let mut early = Vec::new();
+        // Repeated usage notifications must not crowd out a newer catalog.
+        // Fold bounded metadata by session until the binding is known.
+        let mut early = BTreeMap::<String, Metadata>::new();
         let v = if let Start::Load(id) = start {
             initial = saved::replay(&mut p, cfg, id).await?;
             json!({})
         } else {
             p.rpc_with(method, params, |event| {
-                if early.len() < 16
+                if let Some(sid) = event["sessionId"].as_str()
+                    && (early.len() < 16 || early.contains_key(sid))
                     && matches!(
                         event["update"]["sessionUpdate"].as_str(),
-                        Some("available_commands_update" | "session_info_update" | "usage_update")
+                        Some(
+                            "available_commands_update"
+                                | "session_info_update"
+                                | "usage_update"
+                                | "config_option_update"
+                                | "current_mode_update"
+                        )
                     )
                     && serde_json::to_vec(event).is_ok_and(|bytes| bytes.len() <= 65536)
                 {
-                    early.push(event.clone());
+                    early
+                        .entry(sid.to_owned())
+                        .or_default()
+                        .update(&event["update"]);
                 }
             })
             .await?
@@ -458,26 +558,19 @@ impl Managed {
             Start::New => returned.context("BAD_SESSION")?,
         }
         .to_owned();
-        for event in early {
-            if event["sessionId"] == id {
-                initial.update(&event["update"]);
-            }
+        if let Some(meta) = early.remove(&id) {
+            initial.meta = meta;
         }
-        let mut options = if matches!(start, Start::Load(_)) {
-            std::mem::take(&mut initial.options)
-        } else {
-            Options::read(&v)
-        };
+        initial.meta.options.merge_session(&v);
         let model = selection["model"].as_str().unwrap_or_default();
         let effort = selection["effort"].as_str().unwrap_or_default();
         timeout(
             Duration::from_secs(5),
-            options.apply(&mut p, &id, model, effort),
+            initial.meta.apply(&mut p, &id, model, effort),
         )
         .await
         .context("AGY_MODEL_UNCONFIRMED")??;
         let view = Arc::new(Mutex::new(View {
-            options,
             partial: !matches!(start, Start::New | Start::Load(_)),
             ..initial
         }));
@@ -487,10 +580,14 @@ impl Managed {
         let shared = view.clone();
         let (requests, replies) = decisions.channel(&key);
         tokio::spawn(async move {
-            let _ = drive(p, id, rx, shared.clone(), &requests, replies).await;
+            let _ = drive(&mut p, id, rx, shared.clone(), &requests, replies).await;
             requests.clear(None).await;
             let mut v = shared.lock().await;
             v.settle();
+            for label in std::mem::take(&mut p.steering).into_values() {
+                p.notice(&label, false);
+            }
+            p.publish(&mut v);
             v.dead = true;
             if v.active.take().is_some() {
                 v.stop = Some("unknown".to_owned())
@@ -514,7 +611,7 @@ impl Managed {
         if v.dead {
             return vec![];
         }
-        v.options.models.clone()
+        v.meta.options.models.clone()
     }
     pub async fn info(&self) -> Info {
         let v = self.view.lock().await;
@@ -534,14 +631,14 @@ impl Managed {
             "active"
         } else {
             ops.push("send");
-            ops.extend(&v.commands);
-            if !v.options.modes.is_empty() {
+            ops.extend(&v.meta.commands);
+            if !v.meta.options.modes.is_empty() {
                 ops.push("mode");
             }
             if self.supports_upload() {
                 ops.push("upload")
             }
-            if !v.options.models.is_empty() {
+            if !v.meta.options.models.is_empty() {
                 ops.push("send_with_model")
             }
             "idle"
@@ -552,13 +649,13 @@ impl Managed {
         if !v.dead && self.supports_fork {
             ops.push("fork");
         }
-        if !v.dead && !v.options.models.is_empty() {
+        if !v.dead && !v.meta.options.models.is_empty() {
             ops.push("models");
         }
         Info {
             managed: true,
             project: None,
-            title: v.title.clone(),
+            title: v.meta.title.clone(),
             reply_at: v.events.reply_at,
             turn_started_at: v.active.as_ref().map(|_| v.events.turn_started_at),
             updated: v
@@ -588,8 +685,8 @@ impl Managed {
             }
             Op::Models { .. } => {
                 let v = self.view.lock().await;
-                ensure!(!v.options.models.is_empty(), "UNSUPPORTED");
-                Ok(v.options.catalog())
+                ensure!(!v.meta.options.models.is_empty(), "UNSUPPORTED");
+                Ok(v.meta.options.catalog())
             }
             Op::Control { .. }
             | Op::Send { .. }
@@ -615,7 +712,7 @@ impl Managed {
     }
 }
 async fn drive(
-    mut p: Pipe,
+    p: &mut Pipe,
     id: String,
     mut rx: mpsc::Receiver<Job>,
     view: Arc<Mutex<View>>,
@@ -623,10 +720,10 @@ async fn drive(
     mut replies: mpsc::Receiver<decision::Reply>,
 ) -> Result<()> {
     let mut prompt = None;
-    // A second session/prompt during a turn is a steering request. Its
-    // acknowledgement must never finish the original prompt or drop questions.
-    let mut steering = std::collections::HashSet::new();
     loop {
+        if !p.notices.is_empty() {
+            p.publish(&mut *view.lock().await);
+        }
         tokio::select! {
             Some(reply)=replies.recv()=>{put(&mut p.input,reply.body).await?;let _=reply.ack.send(());}
             job=rx.recv()=>{
@@ -635,14 +732,14 @@ async fn drive(
                 match op{
                     Op::Send{..} | Op::Control{..}=>{
                         if prompt.is_some(){let _=reply.send(Err(anyhow::anyhow!("BUSY")));continue}
-                        let mut options=view.lock().await.options.clone();
+                        let mut meta=view.lock().await.meta.clone();
                         let mut command_text=None;
                         let change=async {
                             match &op {
-                                Op::Send{model,effort,..}=>options.apply(&mut p,&id,model.as_deref().unwrap_or(""),effort.as_deref().unwrap_or("")).await,
-                                Op::Control{command,argument:Some(value),..} if command=="mode"=>options.set_mode(&mut p,&id,value).await,
+                                Op::Send{model,effort,..}=>meta.apply(p,&id,model.as_deref().unwrap_or(""),effort.as_deref().unwrap_or("")).await,
+                                Op::Control{command,argument:Some(value),..} if command=="mode"=>meta.set_mode(p,&id,value).await,
                                 Op::Control{command,argument,..}=>{
-                                    ensure!(view.lock().await.commands.contains(&command.as_str()),"UNSUPPORTED");
+                                    ensure!(meta.commands.contains(&command.as_str()),"UNSUPPORTED");
                                     let mut text=format!("/{command}");
                                     if let Some(arg)=argument {text.push(' ');text.push_str(arg);}
                                     command_text=Some(text);
@@ -651,18 +748,22 @@ async fn drive(
                                 _=>bail!("UNSUPPORTED"),
                             }
                         };
-                        match timeout(Duration::from_secs(5),change).await {
-                            Ok(Ok(()))=>view.lock().await.options=options,
+                        let changed=timeout(Duration::from_secs(5),change).await;
+                        let mut state=view.lock().await;
+                        p.publish(&mut state);
+                        match changed {
+                            Ok(Ok(()))=>state.meta=meta,
                             Ok(Err(e)) if matches!(e.to_string().as_str(),"AUTH_REQUIRED"|"NATIVE_REJECTED"|"BAD_EFFORT"|"BAD_MODEL"|"BAD_PERMISSION"|"UNSUPPORTED")=>{
-                                view.lock().await.options=options;
+                                state.meta=meta;
                                 let _=reply.send(Err(e));continue
                             }
                             _=>{
-                                view.lock().await.options=Options::default();
+                                state.meta.options=Options::default();
                                 let _=reply.send(Err(anyhow::anyhow!("AGY_MODEL_UNCONFIRMED")));
                                 return Ok(())
                             }
                         }
+                        drop(state);
                         if matches!(op,Op::Control{..})&&command_text.is_none(){
                             let _=reply.send(Ok(json!({"state":"accepted","detail":"mode"})));continue
                         }
@@ -679,16 +780,17 @@ async fn drive(
                     }
                     Op::Steer{ref turn,..}=>{
                         let state=view.lock().await;
-                        if state.cancelling || prompt.is_none() || state.active.as_ref()!=Some(turn){
+                        let Some(active)=prompt.filter(|_| !state.cancelling && state.active.as_ref()==Some(turn)) else {
                             let _=reply.send(Err(anyhow::anyhow!("STALE_TURN")));continue
-                        }
-                        if steering.len()>=16 {
+                        };
+                        if p.steering.range(active..).count()>=MAX_STEERS {
                             let _=reply.send(Err(anyhow::anyhow!("BUSY")));continue
                         }
                         drop(state);
                         let n=p.request("session/prompt",json!({"sessionId":id,"prompt":files::prompt(&op,false)})).await?;
-                        steering.insert(n);
-                        view.lock().await.append(received(files::outgoing(&op)));
+                        let event=received(files::outgoing(&op));
+                        p.track(n,&event);
+                        view.lock().await.append(event);
                         let _=reply.send(Ok(json!({"state":"submitted","detail":turn})));
                     }
                     Op::Cancel{..} | Op::Interrupt{..} =>{
@@ -719,7 +821,7 @@ async fn drive(
                 }
             }
             v=p.read()=>{
-                let v=v?;
+                let Some(v)=v? else {continue};
                 if v.get("method").is_some(){
                     if v["method"]=="session/update" && v["params"]["sessionId"]==id {
                         view.lock().await.update(&v["params"]["update"]);
@@ -730,20 +832,16 @@ async fn drive(
                         view.lock().await.append(decision::unavailable());
                     }
                     p.reject(&v).await?;
-                }else if v["id"].as_u64().is_some_and(|n| steering.remove(&n)){
-                    if !v["error"].is_null(){
-                        view.lock().await.append(received(text_event("system","Antigravity 未接受这条追加指令。")));
-                    }
                 }else if prompt.is_some() && v["id"].as_u64()==prompt{
-                    steering.clear();
+                    let stop=prompt_result(&v)?.unwrap_or("error");
                     requests.clear(None).await;prompt=None;
                     let mut state=view.lock().await;
                     state.settle();
                     state.active=None;
-                    let completed=!state.cancelling && v["result"]["stopReason"]=="end_turn";
+                    let completed=!state.cancelling && stop=="end_turn";
                     state.events.finish_reply(completed);
                     state.cancelling=false;
-                    state.stop=Some(v["result"]["stopReason"].as_str().unwrap_or("error").into());
+                    state.stop=Some(stop.into());
                 }
             }
         }

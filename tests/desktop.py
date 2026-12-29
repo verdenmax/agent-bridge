@@ -164,6 +164,7 @@ async def workspace(b,root,session,other,peer,remote):
     assert (await b.call("resolve",other,q,"approve","--id","late"))["detail"]=="STALE_REQUEST"
     await b.until(other,lambda s:"allowed once" in str(s))
     await acp_question(b,remote,other)
+    await acp_receipts(b,remote,root)
     await acp_options(b,remote,root)
     print("PASS DEC01 DEC02 ACT01")
 
@@ -534,6 +535,49 @@ async def workspace(b,root,session,other,peer,remote):
     print("PASS LIB05")
 
 
+async def acp_receipts(b,remote,root):
+    gate=root/"acp-startup"
+    calls=root/"calls"
+    for case in ("invalid-prompt-version","conflicting-prompt"):
+        gate.write_text(case)
+        key=(await b.call("new"))["session"]
+        op=("send",key,case,"--id",case)
+        receipt=await remote(*op)
+        state=await b.until(key,lambda s:not s["active_turn"])
+        assert state["offline"] and state["stop_reason"]=="unknown" and not state.get("reply_at")
+        assert state["events"][-1]["text"]=="partial" and receipt["state"]=="submitted"
+        assert receipt==await remote("status",case)==await remote(*op)
+        assert calls.read_text().splitlines().count(case+" a")==1
+        await b.call("close",key)
+
+    gate.write_text("interleaved")
+    key=(await b.call("new"))["session"]
+    assert (await remote("models",key))["models"]==["a","b"]
+    assert (await remote("history",key))["usage"]==dict(used=20,size=500)
+    await remote("send",key,"wait","--id","wait-steers")
+    turn=(await remote("history",key))["active_turn"]
+    for text in ("deferred","uncertain","late"):
+        op=("steer",key,turn,text,"--id","steer-"+text)
+        receipt=await remote(*op)
+        assert receipt["state"]=="submitted" and receipt==await remote(*op)
+    done=await b.until(key,lambda s:not s["active_turn"] and "未接受" in str(s["events"]))
+    assert done["stop_reason"]=="end_turn" and not done["offline"]
+    op=("send",key,"obsolete-model","--model","b","--id","obsolete")
+    refused=await remote(*op)
+    assert (refused["state"],refused["detail"])==("rejected","NATIVE_REJECTED")
+    assert refused==await remote("status","obsolete")==await remote(*op)
+    state=await remote("history",key)
+    assert not state["offline"] and state["name"]=="Updated" and state["stop_reason"]=="end_turn"
+    assert (await remote("models",key))["models"]==["a","c"]
+    assert "rename" in next(r for r in await remote("list") if r["session"]==key)["actions"]
+    notices=[e["text"] for e in state["events"] if e.get("role")=="system"]
+    assert len(notices)==3 and "未能确认" in notices[0] and "uncertain" in notices[0]
+    assert "未接受" in notices[1] and "late" in notices[1]
+    assert "未接受" in notices[2] and "deferred" in notices[2]
+    assert calls.read_text().splitlines()[-4:]==["wait a","deferred a","uncertain a","late a"]
+    await b.call("close",key)
+    gate.unlink()
+
 async def acp_options(b,remote,root):
     gate=root/"acp-startup"
     gate.write_text("options")
@@ -705,7 +749,9 @@ async def acp_history(root):
         await b.call("grant",peer,fork["session"],"--write")
         await b.call("transcript",key,to=addr,state=phone,error="DENIED")
         await b.call("scope",peer,"--workspace")
-        assert (await b.call("transcript",key,to=addr,state=phone))["events"][-1]["text"]=="replayed"
+        (root/"load-updates").touch()
+        replay=await b.call("transcript",key,to=addr,state=phone)
+        assert replay["events"][-1]["text"]=="replayed" and replay["model_options"]==page["model_options"]
         (root/"moved").mkdir()
         await b.call("transcript",key,to=addr,state=phone,error="NO_HISTORY")
         (root/"moved").rmdir()
@@ -714,6 +760,7 @@ async def acp_history(root):
         (root/"ambiguous").unlink()
         live=(await b.call("create","--resume",key,"--id","continue"))["session"]
         assert live!=fork["session"] and (await b.call("history",live))["events"][-1]["text"]=="replayed"
+        assert (await b.call("models",live))["models"]==["a","b"]
         assert (await b.call("create","--resume",key,"--id","reuse"))["session"]==live
         await b.call("configure","antigravity","--model","b")
         closed=await b.call("close",live)
