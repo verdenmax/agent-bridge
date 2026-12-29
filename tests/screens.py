@@ -1596,6 +1596,23 @@ async def offline_history(b,link):
             async with asyncio.timeout(6):
                 while not json.loads(files.get(-1,'{"rows":[]}'))["rows"] or (None,-1) not in stored:
                     await asyncio.sleep(.05)
+            # A new live task can arrive while the phone is reading a local
+            # document. Automatic selection must not close or rebuild it.
+            offline=True
+            await app.reload()
+            await app.locator("#savedFileList").click()
+            await app.locator("#copyList .settingsItem").filter(has_text="offline.txt").click()
+            await expect(app.locator("#fileBody pre")).to_contain_text("final revision")
+            document=await app.locator("#fileBody pre").element_handle()
+            live=(await b.call("new"))["session"]
+            offline=False
+            await app.evaluate("refresh({verifyScope:true})")
+            await app.wait_for_function("id=>online&&roster.some(r=>r.session===id)",arg=live)
+            assert await document.is_visible()
+            await app.locator("#fileClose").click()
+            await app.keyboard.press("Escape")
+            await app.wait_for_function("id=>current?.session===id",arg=live)
+            await b.call("close",live)
             await b.call("revoke",peer)
             await app.evaluate("refresh({verifyScope:true})")
             await expect(app.locator("#welcome")).to_be_visible()

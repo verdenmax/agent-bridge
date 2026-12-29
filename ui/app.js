@@ -593,6 +593,8 @@ function composerModal(...args){
   sessionModal(...args);draftDialog=true;
 }
 function dismiss(){
+  const reading=mobile&&!current&&online&&roster.length&&$("modal").open&&
+    $("dialogBody").querySelector(".cacheReader,.copyList");
   messageActions.cancelShare();
   editorAllowed=null;draftDialog=false;
   drawer=null;drawerVisit=null;
@@ -603,6 +605,12 @@ function dismiss(){
     parentPage(null);
     dialogSession=null;
     $("dialogBody").replaceChildren();
+  }
+  if(reading){
+    const owner=cycle;
+    queueMicrotask(()=>{
+      if(owner===cycle&&!current&&online&&!$("modal").open)refresh();
+    });
   }
 }
 // A preview may cover a tool sheet inside a child reader. Unwind the stack
@@ -1299,6 +1307,11 @@ function controls(){
     status(online?"":isConnecting()?"同步中":"离线",online?"":"off");
     if(mobile&&historyCache.refresh())return;
     const missingTask=mobile&&catalog&&!catalog.workspace;
+    if(missingTask&&roster.length){
+      $("emptyTitle").textContent="正在打开已配对的任务…";
+      $("emptyBody").textContent=computers.title();
+      return;
+    }
     const readOnly=catalog&&!catalog.write;
     $("emptyTitle").textContent=missingTask?"暂未找到已配对的任务":readOnly?"查看对话":"继续对话，或开始新任务";
     $("emptyBody").textContent=missingTask?"正在自动重试。若任务已结束，请在电脑上重新选择会话并配对。":
@@ -2070,14 +2083,18 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
     // A single-task grant opens its only conversation directly. The workspace
     // must not acknowledge the first unread task merely by restoring the list.
     const single=mobile&&catalog?.workspace===false;
+    // During a cold reconnect an offline reader can be open before the
+    // first task exists. Let the next poll select it after the reader closes.
+    const reading=!current&&mobile&&($("fileViewer").open||
+      $("modal").open&&$("dialogBody").querySelector(".cacheReader,.copyList"));
     if(!next&&current)select(null);
-    else if(!current&&list.length&&(single||!taskReplies.unread(threadKey(list[0]))))select(list[0]);
+    else if(!current&&!reading&&list.length&&(single||!taskReplies.unread(threadKey(list[0]))))select(list[0]);
     else if(next){
       const load=!has("models")&&next.actions.includes("models");
       reconcileReviewer(next);
       if(!next.title&&current.title)next.title=current.title;
       current=next;header();if(load)models(current.session,version);
-    }else if($("empty").hidden)select(null);
+    }else if(!reading&&$("empty").hidden)select(null);
     // Start with the final selection. Selecting the first live task changes
     // version and would immediately retire this initial activity read.
     if(!writerCheck)refreshDesktop();
