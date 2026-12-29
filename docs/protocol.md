@@ -142,6 +142,7 @@ watch 校验 since 为 64 位十六进制串。运行实例对完整授权视图
 | 结果 | 常见 detail | 解释 |
 |---|---|---|
 | rejected | HARNESS_UNAVAILABLE、HARNESS_DENIED、HARNESS_START_FAILED | 未找到程序、无权启动、启动失败 |
+| rejected | BAD_PERMISSION | Antigravity 当前会话没有所选执行模式，未向引擎提交变更 |
 | rejected | CODEX_PREFLIGHT_FAILED、CLAUDE_INBOX_UNAVAILABLE、AGY_MODEL_UNCONFIRMED | 会话预检、收件箱连接或发言前的模型切换失败。未发送正文，已请求的模型切换可能生效 |
 | rejected | AGY_MODE_CHANGED | 设置或后续通知使原权限模式失效或无法确认。未发本次正文。现有连接需重新确认模式 |
 | rejected | CODEX_EXITED、CODEX_OUTPUT_CLOSED、CODEX_IO_FAILED、CODEX_OPEN_TIMEOUT | 启动后提前退出、输出关闭、通信错误、建立会话超时 |

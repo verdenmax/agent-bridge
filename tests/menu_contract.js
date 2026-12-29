@@ -39,10 +39,17 @@
       }
       if(engine==="claude"){
         current={...current,managed:false,actions:["send_peer","fork"]};
+        controls();
+        if($("send").getAttribute("aria-label")!=="排队发送协作消息"||!$("text").placeholder.includes("排队"))
+          throw Error("queued Claude input indistinguishable from ordinary send");
         commandMenu("help");
         const text=$("dialogBody").textContent;
         if(!text.includes("原终端处理")||!text.includes("/history"))throw Error("missing Claude command help");
         dismiss();
+        current={...current,state:"busy",readonly_reason:"READ_ONLY",actions:["history","fork"]};
+        snapshot={...snapshot,active_turn:null};controls();
+        if(!$("text").disabled||!canBranch(current)||$("text").placeholder.includes("可发送"))
+          throw Error("read-only Claude terminal offered a draft for a nonexistent send channel");
       }
       if(engine==="antigravity"&&state==="idle"){
         // The first watch and the device roster can disagree briefly. Keep

@@ -128,6 +128,11 @@ const messageFiles=(()=>{
     }
     return -1;
   }
+  // Block and table delimiters inside a complete Markdown reference are literal.
+  function referenceEnd(text,start){
+    const end=closing(text,start);
+    return end>=0&&text[end+1]==="("?closing(text,end+1):end;
+  }
   function destination(raw){
     const target=raw.trim().replace(titleEnd,"");
     const path=target.startsWith("<")&&target.endsWith(">")?target.slice(1,-1):target;
@@ -215,6 +220,11 @@ const messageFiles=(()=>{
       const [token]=match;
       if(token.startsWith("\\")||token.startsWith("$")){
         const math=replyMath.inline(text,match.index,token);
+        // A partial TeX span may contain a Markdown-looking path. Keep it
+        // literal until its closing delimiter arrives, just like a link label.
+        if(!math&&(token==="\\("||token==="\\["||token.startsWith("$")&&text[parts.lastIndex]==="\\")){
+          plain(text.slice(pos,match.index));node.append(text.slice(match.index));return;
+        }
         if(!math)continue;
         plain(text.slice(pos,match.index));
         node.append(math);
@@ -1014,7 +1024,7 @@ const messageFiles=(()=>{
       const title=$("fileTitle"),path=f.path||f.saved?.row.path||f.name,detail=info({...f,line,size:source.size});
       const saved=f.saved||parent?.saved;
       const canExport=!saved?.row.limited&&!(projectPreview&&catalog?.file_policy?.preview_only);
-      if(saved)detail.unshift("本机副本",new Date(saved.row.time).toLocaleString());
+      if(saved)detail.unshift("本机副本",computers.title(false,saved.peer),new Date(saved.row.time).toLocaleString());
       if(!canExport)detail.push("仅预览");
       if(origin)detail.push(origin);
       if(parent)detail.push("来自 "+parent.label);
@@ -1096,7 +1106,7 @@ const messageFiles=(()=>{
       if(intent==="share"&&mobile)share?.click();
     }
   }
-  return {size,listedSize,projectRef,card,cards,folderHints,similarNames,open,bindMenu,back,close,closeProject,reset,inline,tool,checkUpload,prepareUpload,
+  return {size,listedSize,projectRef,card,cards,folderHints,similarNames,open,bindMenu,back,close,closeProject,reset,referenceEnd,inline,tool,checkUpload,prepareUpload,
     syncReferences,syncDisplay:displays.syncDisplay,pressedAnchor:displays.pressedAnchor,choosingPath,sync:()=>syncActions?.()};
 })();
 

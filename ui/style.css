@@ -177,9 +177,18 @@ bridge-formula .katex{font-size:1.1em;overflow-wrap:normal}
 bridge-formula>.katex{display:inline-block;vertical-align:middle;max-width:100%;overflow-x:auto;padding:.1em 0}
 bridge-formula .katex-display{max-width:100%;overflow-x:auto;margin:.3em 0;padding:.25em 0}
 bridge-formula .katex-display>.katex{font-size:1.22em;width:max-content;min-width:100%}
+/* WebView text inflation grows glyphs but leaves KaTeX's em offsets behind.
+   Use the adjusted parent line as a common unit for glyphs and geometry. */
+@supports (font-size:1lh){
+  bridge-formula:has(.katex){line-height:1}
+  bridge-formula .katex{-webkit-text-size-adjust:100%;text-size-adjust:100%;font-size:1.1lh}
+  bridge-formula .katex-display>.katex{font-size:1.22lh}
+}
 .bubble h3,.bubble h4{font-size:1.08em;line-height:1.5;margin:7px 0}
 .bubble h4{font-size:1em}
 .bubble ul{margin:3px 0;padding-left:1.4em}
+.bubble ol{margin:3px 0;padding-left:2em}
+.bubble ol[start]:not([start="1"]){padding-left:0;list-style-position:inside}
 .bubble blockquote{margin:6px 0;color:#565a72;padding-left:12px;border-left:3px solid #c7c3f8}
 .snippet{overflow:hidden;background:var(--bg);border:1px solid var(--line);border-radius:12px;margin:9px 0}
 .snippet>div{display:flex;justify-content:space-between;align-items:center;padding:4px 13px;color:var(--muted);font-size:12px;background:var(--chip)}
@@ -192,9 +201,9 @@ bridge-formula .katex-display>.katex{font-size:1.22em;width:max-content;min-widt
 
 #flow{padding-top:0}
 /* Joining the two articles must leave the same spacing as one transcript. */
-#messages:is(:empty,:has(.welcomePrompt)):has(+#outgoing:not([hidden])){display:none}
+#messages:is(:empty,:has(.welcomePrompt)):has(~#outgoing:not([hidden])){display:none}
 #messages:has(+#outgoing:not([hidden])){padding-bottom:0}
-#messages:not(:empty,:has(.welcomePrompt))+#outgoing{padding-top:0}
+#messages:not(:empty,:has(.welcomePrompt))+#outgoing,#flow+#outgoing{padding-top:0}
 .delta{margin:0 0 12px;border-left:2px solid #8279dc;padding-left:12px}
 .delta b{color:#5749ba;font-size:12px}
 .delta pre{margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.65}
@@ -370,14 +379,16 @@ bridge-formula .katex-display>.katex{font-size:1.22em;width:max-content;min-widt
 .mobile .toolSheet h2{font:600 17px/1.5 system-ui}
 .callBox{overflow:hidden;border-radius:16px;border:1px solid var(--line);margin-top:18px}
 .callBox .part{position:relative;min-height:48px}
+.callBox .part::before{display:block;content:attr(data-label);font-size:12px;line-height:18px;color:var(--muted);padding:10px 48px 0 14px}
+.callBox .part pre{margin:0;padding:5px 48px 13px 14px;background:none;border-radius:0}
+.callBox .copyPart{position:absolute;right:0;top:0;width:40px;height:40px;padding:9px;color:inherit}
+.previewLimit{font-size:14px;color:var(--muted)}
 .callBox .part+.part{border-top:1px solid var(--line)}
-.mobile .callBox pre{background:none;font:14px/1.55 ui-monospace,monospace;padding:16px 48px 16px 14px;margin:0;max-height:none;white-space:pre-wrap;overflow-wrap:anywhere}
+.mobile .callBox pre{background:none;font:14px/1.55 ui-monospace,monospace;padding:5px 48px 13px 14px;margin:0;max-height:none;white-space:pre-wrap;overflow-wrap:anywhere}
 .callBox em{color:#bd3565;font-style:normal}.callBox strong{color:#93691f;font-weight:400}
-.mobile .copyPart{position:absolute;right:0;top:0;width:48px;height:48px;padding:9px;color:inherit}
+.mobile .copyPart{width:48px;height:48px}
 .copyPart svg{width:21px;height:21px}
-.queryText{font-size:16px;overflow-wrap:anywhere;margin:15px 0;line-height:1.6}
-.queryText b{display:block}
-.mobile .queryLink{display:block;text-decoration:underline;text-underline-offset:3px;padding:0;white-space:normal;overflow-wrap:anywhere;text-align:left}
+.mobile .queryLink{display:block;width:calc(100% - 48px);text-decoration:underline;text-underline-offset:3px;padding:4px 0 13px 14px;white-space:normal;overflow-wrap:anywhere;text-align:left}
 .callMeta{margin-top:16px}.callMeta summary{color:var(--muted);font-size:14px}
 @media(prefers-color-scheme:dark){
   .mobile{
@@ -521,7 +532,14 @@ bridge-formula .katex-display>.katex{font-size:1.22em;width:max-content;min-widt
   margin-inline:6px;flex:none;width:8px;height:8px;border-radius:50%;background:#087ff5;
 }
 @media(prefers-color-scheme:dark){.mobile .taskUnread{background:#2496ff}}
+/* Keep a complete focus ring even against a clipped list edge. */
+.entry[data-session]:focus-visible{outline-offset:-3px}
 @media(forced-colors:active){
+  .entry[data-session][aria-current=true]{position:relative}
+  .entry[data-session][aria-current=true]::before{
+    content:"";position:absolute;inset-block:24%;inset-inline-start:5px;
+    border-inline-start:3px solid Highlight;forced-color-adjust:none
+  }
   .taskUnread{background:Highlight;forced-color-adjust:none}
   .search input:focus-visible,#text:focus-visible{outline:2px solid Highlight;outline-offset:2px}
   /* System colors remove the custom track gradient and thumb shadow. */
@@ -671,7 +689,7 @@ body:not(.mobile) #agents[open]{
   #agentDialog .dialogTop{gap:4px;padding-inline:8px}
   #agentTitle{font-size:17px}
   #agentDialog .readStop,.mobile header .readStop{
-    flex:none;width:max(48px,2.1em);padding:0;white-space:normal;line-height:1.25
+    flex:none;width:max(48px,2.1em);width:max(48px,1.7lh);padding:0;white-space:normal;line-height:1.25;text-wrap:balance
   }
   #agentDialog .readStop svg,.mobile header .readStop svg{display:none}
 }
@@ -787,7 +805,7 @@ body:not(.mobile) #agents[open]{
 #modal.navDrawer .dialogTop:before{display:none}
 #dialogTitle{flex:1;min-width:0;overflow-wrap:anywhere}
 .mobile #dialogTitle{font-size:19px;font-weight:550}
-#modal.navDrawer #dialogTitle{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#modal.navDrawer #dialogTitle,#modal:has(.cacheReader) #dialogTitle{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #modal.navDrawer #dialogBody{
   flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 var(--gutter) 14px;scrollbar-width:thin
 }
@@ -1144,7 +1162,7 @@ body:not(.mobile) .quotaList section{padding-top:9px}
    the editor. Use the same palette as the other menus in both themes. */
 .messageFooter .messageMore{color:inherit;border-radius:50%;padding:6px}
 .messageMore svg{stroke-width:3}
-.mobile .msg .bubble:has(+ .messageFooter .messageMore){-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+.mobile .msg .bubble:has(~ .messageFooter .messageMore){-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 .mobile .messageFooter :is(.messageMore,.copyAnswer){width:48px;height:48px;padding:10px}
 .mobile .messageFooter{gap:2px;margin-top:0}
 #choicePanel[aria-label="消息操作"]{width:min(224px,100vw - 32px);padding:4px;border-radius:18px}
@@ -1170,6 +1188,13 @@ body:not(.mobile) #modal:has(.messageEdit,.sharePreview){width:min(620px,96vw)}
   max-height:min(52dvh,max(52px,var(--visible-height,100dvh) - 180px))
 }
 .mobile #modal .messageEditActions{margin-top:0;flex:none}
+.mobile #modal .messageEditActions button{padding-inline:clamp(1px,10vw - 27px,12px)}
+.mobile:where(.shortViewport) #modal:has(.messageEdit){padding-block:10px 6px}
+.mobile:where(.shortViewport) #modal:has(.messageEdit) .dialogTop{padding-top:0;margin-bottom:2px}
+.mobile.shortViewport #modal:has(.messageEdit) .dialogTop:before{top:-6px}
+.mobile.shortViewport #modal #dialogBody:has(.messageEdit)>p{position:absolute;height:1px;clip-path:inset(50%)}
+.mobile:where(.shortViewport) #modal textarea.messageEdit{padding:4px 8px}
+.mobile.shortViewport #modal .messageEditActions{gap:3px}
 /* The sheet is outside #shell. Measure the panned keyboard viewport only
    while editing a copy, so neither the draft nor the drawer changes size. */
 body.mobile:has(>#modal[open] .messageEdit){container:copyScreen / size}
@@ -1177,7 +1202,6 @@ body.mobile:has(>#modal[open] .messageEdit){container:copyScreen / size}
   .mobile #modal:has(.messageEdit){padding-block:clamp(4px,100cqh - 140px,8px) clamp(0px,100cqh - 152px,4px)}
   .mobile #modal:has(.messageEdit) .dialogTop{padding-top:0;margin-bottom:0}
   .mobile #modal #dialogBody:has(.messageEdit){gap:clamp(0px,100cqh - 152px,6px)}
-  .mobile #modal #dialogBody:has(.messageEdit)>p{position:absolute;height:1px;clip-path:inset(50%)}
   .mobile #modal textarea.messageEdit{min-height:32px;padding-block:2px;line-height:1.15;outline-offset:-2px}
   .mobile .messageEditActions button{line-height:1.2}
 }
@@ -1640,8 +1664,10 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 }
 
 /* Read-only, local pages never inherit composer or file-action controls. */
-.mobile :is(.sideButton,#savedFileList){min-height:48px}
+.mobile :is(.sideButton,#savedFileList){min-height:48px;color:var(--ink)}
 .mobile .savedFileReference .sideButton{width:100%;min-width:0;margin:0;white-space:normal;overflow-wrap:anywhere;text-align:start}
+.mobile .savedFileReference :is(.sideButton,small){overflow-wrap:anywhere;color:var(--ink)}
+.mobile .savedFileReference .sideButton>svg{flex:none}
 .mobile #empty:has(:is(#localHistory,#savedFileList):not([hidden])){justify-content:safe center;padding-block:12px}
 .mobile #empty:has(:is(#localHistory,#savedFileList):not([hidden])) .illustration{display:none}
 #localHistory{width:min(100%,440px)}

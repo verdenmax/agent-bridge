@@ -51,13 +51,13 @@ const fileSnapshots=(()=>{
   }
   const identity=f=>JSON.stringify(f.path?["file",f.fileSession,f.root,f.project,f.path]:["attachment",f.session,f.id]);
   function source(f,request,zipHeader){
-    const key=identity(f);
+    // Prefix and tail belong to one reader, including across a manual clear.
+    const key=identity(f),save=mobile&&offlineFiles.writer(f,key);
     let total,stamp;
     // A visible excerpt, a second mention and a tap can race for the same
     // bytes. Join only the transfer, never a caller's permission or failure.
     async function read(start,length,live,...options){
-      // A clear also cancels persistence of a reader waiting behind a card.
-      const owner={live,save:mobile&&offlineFiles.writer(f,key)};
+      const owner={live};
       while(pending.get(key)?.live()){
         await waitFor(pending.get(key),live);
         if(!live())throw Error("CANCELLED");
@@ -108,7 +108,7 @@ const fileSnapshots=(()=>{
       }
       // A saved copy may fill the range only after the host confirms its
       // current version. Partial previews must not load a large file from disk.
-      const local=mobile&&ranges&&offlineFiles.lookup(key);
+      const local=mobile&&ranges&&await offlineFiles.saved(key);
       const last=local&&Math.min(goal??local.size,local.size);
       const verify=local&&last>start&&!(cached&&[...cached.ranges].some(
         ([pos,part])=>pos<=start&&pos+part.size>=last));
@@ -162,7 +162,7 @@ const fileSnapshots=(()=>{
       const blob=assemble();
       if(pending.get(key)===owner){
         const complete=ranges&&remember(key,stamp,total,start,blob);
-        if(owner.save&&(complete||!start&&blob.size===total))owner.save(stamp,complete||blob);
+        if(save&&(complete||!start&&blob.size===total))save(stamp,complete||blob);
       }
       return blob;
     }
@@ -177,5 +177,11 @@ const fileSnapshots=(()=>{
       smallFile:(cap,live,progress)=>read(0,undefined,live,progress,false,{cap,whole:true}),
       get size(){return total;},get version(){return stamp;}};
   }
-  return {source,clear,key:identity,decode};
+  function copySession(key){
+    try{
+      const [type,session]=JSON.parse(key);
+      if((type==="file"||type==="attachment")&&typeof session==="string")return session;
+    }catch{/* Older copies can still be shown without a session label. */}
+  }
+  return {source,clear,key:identity,decode,copySession};
 })();

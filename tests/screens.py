@@ -680,8 +680,17 @@ async def check_composer(page):
         $("close").dispatchEvent(new MouseEvent("click",{detail:1,clientX,clientY}));
         tapAction();await Promise.resolve();
         if(calls.length||$("text").value!=="append")throw Error("tap through sheet");
-        write("append");
-        tapAction();await Promise.resolve();tapAction();await Promise.resolve();
+        // A long reply can otherwise hide a just-submitted instruction
+        // entirely above the viewport, both before and after acceptance.
+        const activePart={role:"assistant",id:"inflight",text:"still working\\n".repeat(90)};
+        renderFlow([activePart]);end();
+        const checkAppend=()=>{
+          const row=$("outgoing").querySelector(".bubble").getBoundingClientRect();
+          const box=$("scroll").getBoundingClientRect();
+          if(row.top<box.top||row.bottom>box.bottom)throw Error("submitted instruction out of view");
+        };
+        write("append");tapAction();checkAppend();
+        await Promise.resolve();tapAction();await Promise.resolve();checkAppend();
         if(calls.length!==1||calls[0].op!=="steer"||$("stop").disabled)throw Error("append interrupted");
         response=mobile?Error("RECEIPT_WITHHELD"):{state:"unknown"};
         $("stop").click();await Promise.resolve();
@@ -689,6 +698,7 @@ async def check_composer(page):
         if($("outgoing").querySelector(".bubble")?.textContent!=="append")throw Error("stop erased submitted message");
         syncOutgoing([{role:"user",text:"append",turn:"turn",position:1}]);
         if(!$("outgoing").hidden)throw Error("append appeared twice");
+        renderFlow([]);
         if(mobile&&!$("receipt").textContent.includes("可能已执行"))throw Error("lost withheld receipt");
         snapshot.active_turn="later";controls();
         response={state:"rejected",detail:"STALE_TURN"};
@@ -748,7 +758,7 @@ async def check_composer(page):
             trigger.click();
           }
           await sending;
-          if(!$(menu?"choicePanel":"fileViewer").open||$("text").value||attempts.get("card").unsent?.at(-1)!==text)
+          if(!$(menu?"choicePanel":"fileViewer").open||$("text").value||attempts.get("card").unsent?.at(-1)?.text!==text)
             throw Error("previous instruction mixed into a new file reference");
           pickers.close();messageFiles.close();attempts.delete("card");
         }
@@ -941,8 +951,22 @@ async def check_composer(page):
         draw({events:[]});delete snapshot.waiting_on;draw(snapshot);controls();
         response={state:"rejected",detail:"BUSY"};await checkReceipt(attempts.get("card"));
         if(calls.length!==6||calls[5].op!=="status"||calls[5].id!==calls[4].id||
-           attempts.get("card").unsent?.[0]!=="「Notes」first"||box.querySelector("textarea").value||
+           attempts.get("card").unsent?.[0]?.text!=="「Notes」first"||box.querySelector("textarea").value||
            $("text").value!=="original")throw Error("lost rejected answer after reopening");
+        // An immediate rejection can also precede a replacement question.
+        snapshot.events.push({...event,followup:{id:"second",questions:[{question:"Notes"}]}});
+        draw(snapshot);controls();
+        box.querySelector("textarea").value="second";
+        box.querySelector(".primary").click();await Promise.resolve();
+        snapshot.events.push({role:"user",text:"answered elsewhere"});draw(snapshot);controls();
+        const savedAnswers=()=>attempts.get("card").unsent?.map(item=>item.text).join("|");
+        if(!box.hidden||savedAnswers()!=="「Notes」first|「Notes」second"||!$("receipt").querySelector("button"))
+          throw Error("watch discarded a rejected answer");
+        snapshot.events.pop();draw(snapshot);controls();
+        box.querySelector("textarea").value="corrected";
+        response={state:"submitted"};box.querySelector(".primary").click();await Promise.resolve();
+        if(savedAnswers()!=="「Notes」first"||!box.hidden||$("text").value!=="original"||selected[0]!==file)
+          throw Error("retry retained its rejected copy or cleared another message");
         draw({events:[{kind:"text",role:"assistant",text:"Choose - First - Second"}]});
         if($("messages").querySelector(".replyCard")||!box.hidden)throw Error("forged controls");
         // The approval's tool can arrive after editing has already started
@@ -959,6 +983,32 @@ async def check_composer(page):
           draw(snapshot);
           if(Math.abs(offset()-top)>1||document.activeElement!==field||field.selectionStart!==1||field.selectionEnd!==3)
             throw Error("late tool moved the answer");
+          // A rejected answer or a missing receipt appears below the buttons.
+          // Keep it visible unless the reader has moved on to another request.
+          const reply={session:current.session,request:"after",message:"请检查每个问题的答案"};
+          const report=box.lastElementChild.querySelector(".replyStatus");
+          box.lastElementChild.querySelector(".primary").focus();box.scrollTop=box.scrollHeight;
+          syncReply({...reply,rejection:"BAD_DECISION"});
+          if(report.getBoundingClientRect().bottom>box.getBoundingClientRect().bottom+1)
+            throw Error("answer error clipped below the action");
+          syncReply({...reply,check:true});
+          const query=report.querySelector("button");
+          if(query.getBoundingClientRect().bottom>box.getBoundingClientRect().bottom+1)
+            throw Error("status button clipped below the action");
+          query.focus();box.scrollTop=0;
+          syncReply({...reply,check:true});
+          if(box.scrollTop||document.activeElement!==report.querySelector("button"))
+            throw Error("late status displaced the reader or lost query focus");
+        }
+        // Never offer an incomplete JSON fragment as a shell command. An
+        // argument vector must preserve spaces and empty arguments on copy.
+        for(const [input,truncated,expected,label] of [
+          ['{"command":"echo',true,'{"command":"echo',"复制可见输入"],
+          ['{"cmd":["echo","a b",""]}',false,'["echo","a b",""]',"复制参数列表"]]){
+          const tool={name:"commandExecution",input,truncated};
+          const box=toolPreview(tool,describeTool(tool)).find(node=>node.matches(".callBox"));
+          if(box.querySelector(".part pre").textContent!==expected||box.querySelector("button").ariaLabel!==label)
+            throw Error("lossy command preview");
         }
         // Keep the same selection, scroll and keyboard target as output grows,
         // both in the transcript and in a request that references the tool.
@@ -987,10 +1037,10 @@ async def check_composer(page):
           if(sel.toString()!=="line"||document.activeElement!==action||scroller.scrollTop!==200)
             throw Error("tool update interrupted reading");
           sel.removeAllRanges();
-          if(mobile){
+          {
             const original=copyText;
             let copied;
-            try{copyText=async text=>{copied=text;};await action.onclick();}
+            try{copyText=async text=>{copied=text;};await view.querySelector(".copyPart").onclick();}
             finally{copyText=original;}
             if(copied!==next.output)throw Error("copied old tool output");
           }
@@ -1020,7 +1070,15 @@ async def check_composer(page):
           await Promise.resolve();await Promise.resolve();
           const more=$("modal").querySelector(".recordActions .border"),rect=more.getBoundingClientRect();
           if(!rect.width||Math.abs(initial-closeTop())>1)throw Error("loading tool moved Close");
-          response={text:"tail",next:null,revision:"a"};await more.onclick();
+          const content=$("modal").querySelector(".source");
+          if(content.tabIndex!==0)throw Error("cannot tab through a long tool record");
+          content.scrollTop=content.scrollHeight;
+          response={text:"changed",next:null,revision:"b"};await more.onclick();
+          if(!content.textContent.startsWith("details")||more.hidden)throw Error("combined tool revisions");
+          response={text:"latest\\n".repeat(120),next:512,revision:"b"};await more.onclick();
+          if(calls.at(-1).offset!==0||content.scrollTop||!content.textContent.startsWith("latest"))
+            throw Error("retry skipped the new beginning");
+          response={text:"tail",next:null,revision:"b"};await more.onclick();
           const raw=$("modal").querySelector(".recordActions .quiet");
           if(!more.hidden||raw.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2))||
              Math.abs(initial-closeTop())>1)throw Error("last tool page displaced actions");
@@ -1118,8 +1176,9 @@ async def check_composer(page):
         const b=$("modelPicker"),r=b.getBoundingClientRect();
         return [r.x,r.y,r.width,b.textContent,b.hidden,$("policy").title,$("stop").hidden,$("send").hidden];
       };
-      const initial=current,originalSnapshot=snapshot;
-      current={...current,engine:"antigravity",state:"idle",actions:["history","send","mode"]};
+      const initial=current,originalSnapshot=snapshot,originalCatalog=catalog;
+      catalog={...catalog,workspace:true,machine:true,write:true,decide:true,sandbox:true};
+      current={...current,engine:"antigravity",state:"idle",actions:["history","send","mode","rename","fork"]};
       liveSettings=null;
       snapshot={...snapshot,active_turn:null,modes:["default","plan"],
         engine_settings:{model:"b",effort:"high",permission_mode:"plan"}};
@@ -1127,7 +1186,17 @@ async def check_composer(page):
       const modes=$("choicePanel").textContent;
       if(!modes.includes("计划模式")||!modes.includes("默认模式")||modes.includes("自动模式")||
          modes.includes("完全访问")||!$("policy").title.includes("计划模式"))throw Error("wrong ACP modes: "+modes+" / "+$("policy").title);
-      pickers.close();snapshot=originalSnapshot;
+      // Watch and scope can both invalidate a stale idle control before list arrives.
+      snapshot.active_turn="elsewhere";controls();
+      if($("choicePanel").open||has("mode")||has("rename")||!has("fork"))
+        throw Error("stale ACP controls during a turn");
+      snapshot.active_turn=null;
+      if(mobile)for(const key of ["sandbox","decide","machine","workspace","write"]){
+        catalog[key]=false;
+        if(has("mode"))throw Error("stale ACP mode without "+key);
+        catalog[key]=true;
+      }
+      catalog=originalCatalog;snapshot=originalSnapshot;
       current={...initial,state:"idle",actions:["history","send","reviewer","upload","send_with_model"]};
       liveSettings={model:"gpt-5.5",effort:"high",reviewer:"user",approval_policy:"never"};
       snapshot={...snapshot,active_turn:null};
@@ -1167,6 +1236,13 @@ async def check_composer(page):
       const busy=sample();
       commandMenu("rename");
       const title=$("dialogBody").querySelector(".rename");
+      // A held shortcut reaches the newly focused editor before release.
+      title.value="原会话名称";title.select();
+      for(const repeat of [true,false]){
+        const key=new KeyboardEvent("keydown",{key:"r",repeat,cancelable:true});
+        title.dispatchEvent(key);
+        if(key.defaultPrevented!==repeat)throw Error("rename shortcut replaced the selection or blocked new input");
+      }
       title.value="题".repeat(167);title.dispatchEvent(new Event("input"));
       if(title.maxLength===500||!$("dialogError").textContent.includes("500 字节"))throw Error("name truncated");
       title.value="题".repeat(166)+"AB";title.dispatchEvent(new Event("input"));
@@ -1409,6 +1485,25 @@ async def check_acp_history(b, link, browser):
         await page.locator(f'[data-session="{key}"]:visible').first.click()
         await expect(page.locator("#writerMessage")).to_contain_text("Antigravity")
         await expect(page.locator("#forkWriter")).to_be_visible()
+        # Only the outcome is simulated. A lookup may not create a second fork.
+        await page.evaluate("""async()=>{
+          const call=rpc,session=current.session;
+          const prior={id:"fork-check",op:"create",session,fork:true,check:true,message:"等待确认"};
+          unconfirmed.add(prior);
+          let calls=0;
+          try{
+            rpc=async(op,args)=>{
+              if(op==="status"&&args.id===prior.id){calls++;return {state:"accepted",detail:"agy-child"};}
+              if(op==="create")throw Error("unexpected create");
+              return call(op,args);
+            };
+            await branchChat();
+            const body=$("dialogBody");
+            await body.querySelector("button.quiet").onclick();
+            if(calls!==1||body.querySelector("button")||!body.textContent.includes("分支已创建")||
+              /请先查询|消息尚未发送/.test(body.textContent))throw Error("contradictory fork outcome");
+          }finally{rpc=call;unconfirmed.delete(prior);dismiss();controls();}
+        }""")
         (root/"held").unlink()
         await page.locator("#retryWriter").click()
         await expect(page.locator("#messages")).to_contain_text("replayed")
@@ -1477,9 +1572,9 @@ async def offline_history(b,link):
     note.write_text("first revision\n"+"离线阅读"*18000)
     files,requests,errors={},[],[]
     saved=target
-    offline=fail_clear=False
+    offline=fail_clear=fail_index=False
     async def native(raw):
-        nonlocal saved
+        nonlocal saved,fail_index
         v=json.loads(raw)
         action=v["action"]
         if action=="load":return dict(ok=True,data=saved)
@@ -1497,6 +1592,9 @@ async def offline_history(b,link):
         if action=="historyCache":
             assert v["peer"]==target["to"]["id"]
             slot=v.get("slot",-1)
+            if fail_index and slot==-1 and v["op"]=="read":
+                fail_index=False
+                return dict(ok=False,error="DEVICE_STORAGE")
             if v["op"]=="clear":
                 if fail_clear:return dict(ok=False,error="DEVICE_STORAGE")
                 files.clear()
@@ -1545,6 +1643,10 @@ async def offline_history(b,link):
                     fileSession:current.session,project:current.project})""")
                 await expect(app.locator("#fileBody pre")).to_contain_text(expected)
                 await app.locator("#fileClose").click()
+            excerpt=app.locator("#messages .fileExcerpt")
+            await expect(excerpt).to_contain_text("first revision")
+            # An excerpt alone cannot publish an incomplete copy.
+            assert not copies.records[target["to"]["id"]]
             await open_file("first revision")
             stored=copies.records[target["to"]["id"]]
             async with asyncio.timeout(6):
@@ -1571,12 +1673,27 @@ async def offline_history(b,link):
             await app.locator("#savedFileList").click()
             await app.locator("#dialogBody .settingsItem").filter(has_text="offline.txt").click()
             await expect(app.locator("#fileBody .fileInfo")).to_contain_text("本机副本")
+            computer=await app.evaluate("computers.title()")
+            await expect(app.locator("#fileBody .fileInfo")).to_contain_text(computer)
             await expect(app.locator("#fileBody pre")).to_contain_text("first revision")
             await app.locator("#fileClose").click()
+            await app.get_by_role("button",name="清空离线文件",exact=True).click()
+            await expect(app.get_by_role("button",name="确认清空")).to_have_accessible_description(
+                re.compile(re.escape(computer)))
+            await app.get_by_role("button",name="取消",exact=True).click()
+            await expect(app.locator("#copyList")).to_contain_text("offline.txt")
             await app.locator("#close").click()
             assert not transfers
             files.update(pages)
+            # Losing access to the index once must not require clearing the phone.
+            fail_index=True
             await app.reload()
+            await app.locator("#switcher").click()
+            await app.locator("#disconnect").click()
+            await app.locator("#offlineReading").click()
+            await app.get_by_role("button",name="重新读取离线历史").click()
+            await expect(app.locator("#dialogBody .cachedHistory")).to_be_visible()
+            await app.locator("#close").click()
             await expect(app.locator("#localHistory .settingsItem").first).to_contain_text(b.project.name)
             await app.locator("#localHistory .settingsItem").first.click()
             await expect(app.locator(".cacheReader")).to_contain_text("Cached message 169.")
@@ -1594,6 +1711,9 @@ async def offline_history(b,link):
             await open_log()
             page=requests[-1][1]["data"]
             assert page["reused_events"] and not page["events"]
+            # Both the cold preview and full reader must revalidate access,
+            # without fetching any bytes of the same version a second time.
+            await expect(excerpt).to_contain_text("first revision")
             # An occupied engine can reply with no body. Its placeholder
             # must not replace the last complete page with an empty one.
             await app.evaluate("""()=>historyCache.request("transcript",{session:current.session},
@@ -1666,7 +1786,7 @@ async def offline_history(b,link):
             await expect(text).to_have_value("核对期间编辑")
             assert writes==["create"]
             await open_file("first revision")
-            assert transfers and all(n==0 for n in transfers),transfers
+            assert len(transfers)>=2 and all(n==0 for n in transfers),transfers
             note.write_text(note.read_text().replace("first","final"))
             await open_file("final revision")
             assert any(n!=0 for n in transfers),transfers
@@ -1709,11 +1829,18 @@ async def offline_history(b,link):
             await expect(app.locator("#messages")).to_contain_text("Cached message 171.")
             await app.locator(".cacheReader .settingsItem").first.click()
             await expect(app.locator(".cacheReader")).to_contain_text("Cached message 171.")
+            # A native rename can arrive while this reader is already open.
+            # Preserve the whole label, including an emoji across the old cut.
+            renamed="外部改名"+"月"*115+"🚲重点"
+            with names.open("a") as out:
+                print(json.dumps({"id":"00000000-0000-4000-8000-000000001111","thread_name":renamed}),file=out)
+            await app.evaluate("readHistory()")
+            await expect(app.locator("#dialogTitle")).to_have_text("离线 · "+renamed)
             async def cold_reader(count):
                 nonlocal offline
                 offline=True
                 await app.reload()
-                await app.locator("#localHistory .settingsItem").filter(has_text="外部改名").first.click()
+                await app.locator("#localHistory .settingsItem").filter(has_text=renamed).first.click()
                 more=app.get_by_text("加载更早的记录",exact=True)
                 latest=f"Cached message {count-1}."
                 await expect(app.locator(".cacheReader")).to_contain_text(latest)
@@ -1758,7 +1885,7 @@ async def offline_history(b,link):
             # Simulate a process exit after the preference write, before
             # deletion succeeds. Old messages must not be mounted on restart.
             await app.reload()
-            await open_log("Cached message 171.")
+            await open_log("Cached message 261.")
             assert not json.loads(files[-1]).get("rows")
             fail_clear=False
             await toggle("重试清空","开启离线阅读")
@@ -1924,6 +2051,22 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         assert other_label in await links.filter(has_text="Start 1").locator("small").inner_text()
         assert await pc.locator("#sideProject").evaluate(
             "(s,path)=>[...s.options].find(o=>o.value===path).label",other_project)==other_label.replace(" ","\u00a0")
+        # An attached terminal can move to the selected project, while Codex
+        # still indexes its thread under the original directory. Search the
+        # real archive cold and keep the live binding as the sole result.
+        assert await pc.evaluate("""async ([project,original])=>{
+            const saved=roster,log=[...namesByThread.values()].find(r=>r.project===original);
+            const moved={...log,title:"工作终端",session:"terminal",state:"idle",managed:false,project,actions:[]};
+            try{
+                namesByThread.delete(threadKey(log));
+                roster=[moved];$("sideProject").value=project;$("filter").value=log.title;
+                await sidebar.load();
+                return [...$("sessionPane").querySelectorAll(".entry")].map(el=>el.dataset.session);
+            }finally{
+                roster=saved;$("sideProject").value=$("filter").value="";
+                await sidebar.load();
+            }
+        }""",[str(b.project),other_project])==["terminal"]
         await capture(pc,"empty-session")
         bar=pc.locator("#splitter")
         x=int(await bar.get_attribute("aria-valuenow"))
@@ -4526,7 +4669,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                             # already received part of a newer one. Keep its retry.
                             await expect(app.locator("#fileBody .fileInfo")).to_contain_text("暂时连不上电脑")
                             assert 0<sum(reads)<plan.stat().st_size,reads
-                            await app.locator("#fileViewer").get_by_role("button",name="重试").click()
+                            viewer=app.locator("#fileViewer")
+                            await expect(viewer.get_by_role("button",name="查看本机副本")).to_be_visible()
+                            await viewer.get_by_role("button",name="重试").click()
                         await expect(app.locator("#fileViewer mark")).to_have_text(content.splitlines()[1])
                         await app.locator("#fileClose").click()
                         # Returning focuses the link. The card can be below the fold.
@@ -5712,12 +5857,14 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator("#projectFilter")).to_have_value(other_project)
         # With the keyboard open, sticky controls must leave the focused
         # search result visible to both keyboard and touch users.
-        await app.set_viewport_size({"width":640,"height":160})
         search=app.get_by_role("searchbox")
         await search.fill("Start 1")
         match=app.locator("#dialogBody .results .log")
         await expect(match).to_have_count(1)
         await search.press("ArrowDown")
+        await expect(match).to_be_focused()
+        await app.set_viewport_size({"width":640,"height":160})
+        await expect(match).to_be_in_viewport(ratio=.95)
         await expect(match).to_be_focused()
         # The sliding transform can round a 48px box down to 47.99998 mid-frame.
         await app.locator("#modal").evaluate("el=>Promise.allSettled(el.getAnimations().map(a=>a.finished))")
@@ -5951,6 +6098,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             active_file.write_text(event("session_meta",id=f"10000000-0000-4000-8000-{i:012d}",cwd=str(b.project),
                                          source="vscode",originator="codex-tui",thread_source="user")+
                                    event("event_msg",type="user_message",message=title))
+        with active_file.open("a") as f:
+            f.write(event("response_item",type="message",role="assistant",content=[{"text":history_line(0)}]))
         # Bind the history while idle, then simulate another app starting a turn.
         await b.call("create","--resume","log-missing","--id","index-idle")
         origin,=(await b.call("library","--query","分析输入记录"))["items"]
@@ -6011,19 +6160,26 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         try:
             await pc.wait_for_function("()=>window.bindingWaiting",timeout=8000)
             with active_file.open("a") as f:
-                f.write(event("response_item",type="message",role="assistant",content=[{"text":history_line(0)}]))
+                f.write(event("response_item",type="message",role="assistant",content=[{"text":history_line(1)}]))
                 f.write(json.dumps(dict(type="event_msg",timestamp=datetime.datetime.now(datetime.timezone.utc).isoformat(),
                                         payload=dict(type="task_complete",turn_id="first")))+"\n")
             await b.call("create","--resume","log-missing","--id","index-reply")
             await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop();sidebar.redraw();renderList()}")
             idle_dot=idle_row.get_by_role("img",name="有未读回复")
             await expect(idle_dot).to_be_visible()
+            # Reopening a managed reader on its stale first frame is not a read receipt.
+            await expect(pc.locator("#messages")).to_contain_text(history_line(0))
+            await pc.evaluate("""async()=>{
+                taskReplies.opened(current);taskReplies.visible();
+                await new Promise(requestAnimationFrame);
+            }""")
+            await expect(idle_dot).to_be_visible()
             # An approval still belongs to the live binding, even with a newer unread log.
             assert await idle_row.evaluate("row=>taskReplies.source({...row.task,pending_count:1}).session===row.dataset.session")
             await idle_row.click()
         finally:
             await pc.evaluate("releaseBinding()")
-        await expect(pc.locator("#messages")).to_contain_text(history_line(0))
+        await expect(pc.locator("#messages")).to_contain_text(history_line(1))
         assert await pc.evaluate("current.session")==origin["session"]
         await expect(pc.locator("#text")).to_have_value("最初的草稿")
         await expect(idle_dot).to_have_count(0)
@@ -6032,7 +6188,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#text").fill("先核对新回复")
         await idle_row.click()
         await expect(pc.locator("#text")).to_have_value("先核对新回复")
-        await expect(pc.locator("#messages")).to_contain_text(history_line(0))
+        await expect(pc.locator("#messages")).to_contain_text(history_line(1))
         await expect(pc.locator("#filter")).to_have_value("分析输入记录")
         # Editing in the newer history reader replaces the original draft.
         # The same row opens the idle binding after the reply has been read.
@@ -6045,7 +6201,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             attempts.set(session,r);
             try{
                 finishOutgoing(r,true);
-                return r.unsent;
+                return r.unsent.map(item=>item.text);
             }finally{
                 if(prior)attempts.set(session,prior);else attempts.delete(session);
             }
@@ -6076,7 +6232,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await asyncio.wait_for(old_page.wait(),6)
             await visibility(pc,True)
             with active_file.open("a") as f:
-                for no in range(1,216):
+                for no in range(2,216):
                     f.write(event("response_item",type="message",role="assistant",content=[{"text":history_line(no)}]))
                 f.write(event("turn_context",model="gpt-5.5",effort="high"))
                 f.write(event("event_msg",type="task_started",turn_id="first-desktop"))
@@ -6462,7 +6618,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#dialogBody .log")).to_have_count(62)
         assert abs(await reading.evaluate("row=>row.getBoundingClientRect().top")-offset)<=1
         await b.call("pin",last_log,"--pinned","false")
-        # Only a focused search should follow the user into the other layout.
+        # Bring the selection across the breakpoint before the first page arrives.
         query=pc.get_by_role("searchbox")
         await query.focus()
         await query.evaluate("input=>input.setSelectionRange(2,4,'backward')")
@@ -6471,6 +6627,19 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(pc.locator("aside")).to_be_visible(visible=width>760)
             await expect(query).to_be_focused()
             assert await query.evaluate("input=>[input.selectionStart,input.selectionEnd]")==[2,4]
+        # A keyboard user should still see the exact row Enter would open.
+        task=pc.locator("#dialogBody .entry[data-session]").nth(7)
+        await expect(task).to_be_visible()
+        for _ in range(8):
+            await pc.keyboard.press("ArrowDown")
+        await expect(task).to_be_focused()
+        session=await task.get_attribute("data-session")
+        for width,height in [(700,285),(1250,730),(1250,382),(700,730)]:
+            await pc.set_viewport_size({"width":width,"height":height})
+            pane="#sessionPane" if width>760 else "#dialogBody"
+            row=pc.locator(f'{pane} .entry[data-session="{session}"]')
+            await expect(row).to_be_focused()
+            await expect(row).to_be_in_viewport(ratio=.95)
         await pc.locator("#projectFilter").select_option(other_project)
         await pc.locator("#dialogBody").get_by_text("新建任务",exact=True).click()
         await expect(pc.locator("#taskProject")).to_have_value(other_project)

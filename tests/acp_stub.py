@@ -36,7 +36,8 @@ model = "a"
 def config():
     def select(key,current,values):
         return dict(id=key,type="select",currentValue=current,options=[dict(value=v,name=v) for v in values])
-    permission=select("mode",access,["default","plan","auto"])
+    modes=["default","plan","plan","auto","accept-edits"] if mode=="options" else ["default","plan","auto"]
+    permission=select("mode",access,modes)
     if mode.startswith("legacy-"):return [permission,select("thought_level",strength,["low","high"])]
     if mode=="aliases":
         return [select("model",model,["a","provider:opus[1m]","-invalid"]),
@@ -89,7 +90,7 @@ for line in sys.stdin:
             continue
         assert p=={"cursor":"page2"}
         folder=home/"moved" if (home/"moved").is_dir() else home
-        row=dict(sessionId=saved,cwd=str(folder),title="Archived CLI",updatedAt="2026-10-09T12:23:00Z")
+        row=dict(sessionId=saved,cwd=str(folder),title="Archived CLI "+"档"*110+"🌷上海末尾",updatedAt="2026-10-09T12:23:00Z")
         output(id=key,result=dict(sessions=[row]*(2 if (home/"ambiguous").exists() else 1)))
     elif method=="session/load":
         assert p==dict(sessionId=saved,cwd=str(home),mcpServers=[]) and not (home/"held").exists()
@@ -136,7 +137,9 @@ for line in sys.stdin:
             output(id=key,result=dict(sessionId=sid,configOptions=config()[:1]))
             continue
         if mode in ("options","model-drift","lost-mode","aliases","missing-config") or mode.startswith(("duplicate-","mode-drift-")):
-            event("available_commands_update",availableCommands=[dict(name="compact"),dict(name="unrelated")])
+            commands=["compact","unrelated"]
+            if mode=="options":commands.append("rename")
+            event("available_commands_update",availableCommands=[dict(name=c) for c in commands])
             output(id=key,result=dict(sessionId=sid,configOptions=config()))
             continue
         result=dict(sessionId=sid,models=dict(currentModelId=model,
@@ -270,7 +273,7 @@ for line in sys.stdin:
             event("plan",entries=[dict(content="Read",status="in_progress",priority="high")])
             event("plan",entries=[dict(content="Read",status="completed",priority="high")])
             event("usage_update",used=77,size=1000)
-            event("session_info_update",title="Options task")
+            event("session_info_update",title=text[8:] if text.startswith("/rename ") else "Options task")
             event("agent_message_chunk",content=dict(text=f"{text} {model} {strength} {access}"))
             output(id=prompt,result=dict(stopReason="end_turn"))
             continue

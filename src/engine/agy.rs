@@ -329,7 +329,7 @@ impl Metadata {
             "current_mode_update" => self.options.observe_mode(&v["currentModeId"]),
             "session_info_update" => {
                 if let Some(title) = v["title"].as_str().filter(|s| !s.trim().is_empty()) {
-                    self.title = Some(clean(title).chars().take(110).collect());
+                    self.title = Some(clean(title.trim()));
                 }
             }
             "usage_update" => {

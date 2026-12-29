@@ -864,6 +864,11 @@ async def acp_options(b,remote,root):
     assert models["models"]==["a","b"] and models["current"]=="a"
     assert all(not m["efforts"] for m in models["options"])
     initial=(await remote("history",key))["model_revision"]
+    assert (await b.call("history",key))["modes"]==["default","plan","auto","accept-edits"]
+    invalid=("control",key,"mode","--argument","future","--id","invalid-mode")
+    refusal=await b.call(*invalid)
+    assert refusal["state"]=="rejected" and refusal["detail"]=="BAD_PERMISSION"
+    assert refusal==await b.call("status",invalid[-1])==await b.call(*invalid)
     mode=("control",key,"mode","--argument","plan","--id","plan")
     await remote(*mode,error="DENIED")
     denied=await b.call("control",key,"mode","--argument","accept-edits","--id","absent-mode")
@@ -887,6 +892,13 @@ async def acp_options(b,remote,root):
     await b.call("close",second["session"])
     row=next(r for r in await remote("list") if r["session"]==key)
     assert "compact" in row["actions"] and "review" not in row["actions"] and "mode" not in row["actions"]
+    assert "rename" in row["actions"]
+    title="议"*110+"🌷上海末尾"
+    rename=("control",key,"rename","--argument",title,"--id","rename-options")
+    receipt=await remote(*rename)
+    assert receipt["state"]=="submitted" and await remote(*rename)==receipt
+    renamed=await b.until(key,lambda s:not s["active_turn"])
+    assert renamed["name"]==title and next(r for r in await remote("list") if r["session"]==key)["title"]==title
     await remote("control",key,"compact","--id","compact-options")
     await b.until(key,lambda s:not s["active_turn"] and "/compact b high plan" in str(s))
     await b.call("close",key)
@@ -1132,6 +1144,9 @@ async def acp_history(root):
         row,=(await b.call("library","--project",str(root),"--query","Archived"))["items"]
         key=row["session"]
         assert row["can_resume"] and row["can_fork"] and row["engine"]=="antigravity"
+        assert row["title"]=="Archived CLI "+"档"*110+"🌷上海末尾"
+        hit,=(await b.call("library","--query","上海末尾"))["items"]
+        assert hit["session"]==key
         assert (await b.call("pin",key,"--pinned","true"))["pinned"]
         page=await b.call("transcript",key)
         assert "timestamp" not in page["events"][0]
