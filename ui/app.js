@@ -1584,18 +1584,22 @@ const taskOffline=(row=current)=>row?.state==="offline"||
 function sessionReadable(){
   return !!(current&&online&&!watchError&&snapshot&&!taskOffline());
 }
-// On foregrounding, a stale follow-up would dispatch as a normal message
-// even if another client answered it. Both reads must cover the same grant.
-let foregroundCheck;
-function confirmForeground(source){
-  if(foregroundCheck?.version!==version)return false;
-  foregroundCheck[source]=watchScopeRevision;
-  if(foregroundCheck.list!==watchScopeRevision||foregroundCheck.watch!==watchScopeRevision)return false;
-  foregroundCheck=null;
+// Another client may have answered while we were away. A stale follow-up
+// would dispatch as an ordinary message, without a decision ID to reject.
+function needsReplyCheck(){
+  return snapshot?.pending?.length||activeReply?.isConnected;
+}
+// The list and snapshot must cover the same grant before we resume writes.
+let recoveryCheck;
+function confirmRecovery(source){
+  if(recoveryCheck?.version!==version)return false;
+  recoveryCheck[source]=watchScopeRevision;
+  if(recoveryCheck.list!==watchScopeRevision||recoveryCheck.watch!==watchScopeRevision)return false;
+  recoveryCheck=null;
   return true;
 }
 function sessionReady(){
-  return sessionReadable()&&foregroundCheck?.version!==version;
+  return sessionReadable()&&recoveryCheck?.version!==version;
 }
 function syncPairButtons(){
   const pair=$("pair"),computer=$("pairComputer");
@@ -2391,17 +2395,20 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
     }else models(row.session,id);
     // A background/foreground round trip invalidates the initial send even
     // when the create acknowledgement arrives after the page is visible again.
-    observeSession(row,createdAtRevision===firstSendKey()?initialText:"");
+    observeSession(row,{initialText:createdAtRevision===firstSendKey()?initialText:""});
   }
 }
 let observationRevision=0,rosterInterruptions=0;
 // Consent to send a new task's first prompt belongs to the uninterrupted
 // creation flow. A list outage need not cancel unrelated session watches.
 const firstSendKey=()=>[observationRevision,writeRevision,rosterInterruptions].join("/");
-function observeSession(row,initialText=""){
-  const id=version,revision=observationRevision;
+// Replacing a stalled watch need not invalidate the stream, grant or route.
+let watchSequence=0;
+function observeSession(row,{initialText="",watchOnly=false}={}){
+  const id=version,revision=observationRevision,sequence=++watchSequence;
   const active=()=>id===version&&revision===observationRevision;
-  watch(row.session,active,initialText);
+  watch(row.session,()=>sequence===watchSequence&&active(),initialText);
+  if(watchOnly)return;
   if((row.engine==="codex"||row.engine==="antigravity")&&!document.hidden)stream(row.session,active);
 }
 function clearModelChoice(){
@@ -2530,7 +2537,7 @@ async function watch(session,active,initialText=""){
       }
       // A delayed watch cannot clear a list outage or enable writes offline.
       backoff=900;
-      const confirmed=confirmForeground("watch");
+      const confirmed=confirmRecovery("watch");
       if(data.snapshot||watchError||checking||confirmed){watchError="";recovered("watch");controls();}
       if(mobile&&data.snapshot)tour.ready();
       if(first&&initialWrite===firstSendKey()&&!document.hidden&&data.snapshot&&!snapshot.active_turn&&
@@ -2554,7 +2561,7 @@ async function watch(session,active,initialText=""){
       // A single engine read cannot describe the connection to the whole host.
       since=undefined;
       if(e.message==="NO_HISTORY"&&!awaitingResume){
-        watchError="";snapshot={events:[]};draw(snapshot);recovered("watch");confirmForeground("watch");
+        watchError="";snapshot={events:[]};draw(snapshot);recovered("watch");confirmRecovery("watch");
       }
       else failedWatch(e);
       controls();
@@ -2576,6 +2583,8 @@ function reconcileReviewer(row,binding=row){
 async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={}){
   if(document.hidden||(!writerCheck&&refreshing?.client===agentClient)||(mobile&&!target))return;
   const today=refreshCalendar(),seenName=snapshot?.name||current?.title;
+  const initialWatch=watchSequence;
+  const noticedPending=noticeSession&&noticeSession===current?.session&&snapshot?.pending?.length;
   const c=cycle,id=version,client=agentClient,request={client,read:++activityRead};
   const resumed=current?.state==="history"&&attempts.get(current.session);
   const draftTarget=resumed?.draftSource&&resumed.session;
@@ -2608,6 +2617,13 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
       singleSession=list[0].session;
     }
     if(mobile&&catalog?.decide===false)for(const row of list)delete row.pending_count;
+    // A watch retired the last request while the notification's list was
+    // in flight. Check once more before closing the reader. A new request
+    // can legitimately appear on the roster ahead of its watch.
+    if(noticedPending&&noticeSession&&!snapshot?.pending?.length&&list.some(r=>r.session===noticeSession&&r.pending_count)){
+      refreshing=false;
+      return refresh({writerCheck,verifyScope,retryGrant});
+    }
     if(mobile)computers.verified(list);
     if(unconfirmed.size||dispatching.size)observeReceiptThreads(list);
     // Another client can close a resumed binding after a rejected send.
@@ -2615,11 +2631,11 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
     if(draftTarget&&!list.some(row=>row.session===draftTarget))
       delete resumed.draftSource;
     const reconnect=!online||verifyScope;
-    if(!online&&current&&current.state!=="history"&&snapshot?.pending?.length){
-      // The list can recover while a watch from before the outage is
-      // still in flight. Only a fresh read may re-enable these decisions.
-      ++watchScopeRevision;
-      watchError="正在重新核对待处理请求";
+    if(!online&&current&&current.state!=="history"&&needsReplyCheck()&&initialWatch===watchSequence){
+      // Replace the pre-outage poll immediately. A foreground or route
+      // change already starts a fresh watch alongside its list request.
+      recoveryCheck={version};
+      observeSession(current,{watchOnly:true});
     }
     openingRoster=null;
     // The list may have read pins before a newer index or pin receipt.
@@ -2712,7 +2728,7 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
     if(!next&&current)select(null);
     else if(!current&&!reading&&list.length&&(single||!taskReplies.unread(threadKey(list[0]))))select(list[0]);
     else if(next){
-      confirmForeground("list");
+      confirmRecovery("list");
       const load=!has("models")&&next.actions.includes("models");
       reconcileReviewer(next);
       if(!next.title&&current.title)next.title=current.title;
@@ -4390,8 +4406,8 @@ function restartObservations(foreground=false){
   // Ignore late grants from the previous foreground or route.
   if(mobile)appliedScope=++scopeRead;
   if(document.hidden||$("shell").hidden)return;
-  if(foreground&&current&&current.state!=="history"){
-    foregroundCheck={version};
+  if(current&&current.state!=="history"&&(foreground||needsReplyCheck())){
+    recoveryCheck={version};
     controls();
   }
   if(current?.state==="history"&&snapshot&&!snapshot.readFailed){

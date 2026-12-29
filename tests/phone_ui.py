@@ -513,6 +513,34 @@ class Device:
                 self.scope_gate=self.watch_gate=None
             await expect(send).to_be_enabled()
             await expect(approval).to_have_count(0)
+        # A follow-up is sent as ordinary text. The roster alone cannot
+        # reveal that another client answered during an outage or route change.
+        for outage in (True,False):
+            self.watch_gate=asyncio.Event()
+            try:
+                await page.evaluate("""()=>{
+                  const followup={id:"before-reconnect",questions:[{question:"如何汇总？"}]};
+                  snapshot={...snapshot,events:[...snapshot.events,{kind:"text",role:"assistant",followup}]};
+                  draw(snapshot);controls();
+                }""")
+                answer=page.locator(".replyCard .primary")
+                await expect(answer).to_be_enabled()
+                if outage:
+                    self.list_offline=True
+                    await page.evaluate("refresh({writerCheck:true})")
+                    self.list_offline=False
+                    await page.evaluate("refresh({writerCheck:true})")
+                else:
+                    await page.evaluate("restartObservations()")
+                await page.wait_for_function("()=>online&&!refreshing")
+                await expect(answer).to_be_disabled()
+                await expect(draft).to_be_focused()
+            finally:
+                self.list_offline=False
+                self.watch_gate.set()
+                self.watch_gate=None
+            await expect(answer).to_have_count(0)
+            await expect(send).to_be_enabled()
         await expect(draft).to_have_value("回到手机继续输入")
         await draft.fill("")
 
