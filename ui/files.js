@@ -856,9 +856,12 @@ const messageFiles=(()=>{
       titleObserver=new ResizeObserver(()=>requestAnimationFrame(update));
       titleObserver.observe(status);
     }
+    let source;
     render().catch(e=>{
       if(!live())return;
-      if(remote&&connectionInterrupted(e)&&offlineFiles.openIfSaved(f))return;
+      // Once the host has identified a version, keep the transfer and its
+      // retry action. An older offline copy must not replace that preview.
+      if(remote&&!source?.version&&connectionInterrupted(e)&&offlineFiles.openIfSaved(f))return;
       if(f.saved){
         status.textContent="无法读取本机副本。请在联网后重新打开原文件。";
         return;
@@ -929,7 +932,7 @@ const messageFiles=(()=>{
         const bytes=await offlineFiles.read(f.saved.peer,f.saved.row,live);
         f={...f,local:memoryFile(bytes,f.name,f.mime)};
       }
-      const source=folder?.source||byteSource(f);
+      source=folder?.source||byteSource(f);
       const workbook=/\.xlsx$/i.test(f.name);
       const isZip=!parent&&(/\.zip$/i.test(f.name)||/^application\/(zip|x-zip-compressed)$/.test(f.local?.type||f.mime));
       const fullExport=f.path&&intent!=="preview"&&!catalog?.file_policy?.preview_only;

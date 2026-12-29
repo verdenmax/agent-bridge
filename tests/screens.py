@@ -1304,27 +1304,53 @@ async def offline_history(b,link):
             await expect(app.locator("#messages")).to_contain_text("Cached message 171.")
             await app.locator(".cacheReader .settingsItem").first.click()
             await expect(app.locator(".cacheReader")).to_contain_text("Cached message 171.")
-            offline=True
-            await app.reload()
-            await app.locator("#localHistory .settingsItem").filter(has_text="外部改名").first.click()
-            more=app.get_by_text("加载更早的记录",exact=True)
-            await expect(app.locator(".cacheReader")).to_contain_text("Cached message 171.")
-            for _ in range(2):
-                if await more.is_visible():await more.click()
-            reader=await app.locator(".cacheReader").inner_text()
-            assert list(map(int,re.findall(r"message (\d+)\.",reader)))==list(range(172))
-            offline=False
-            await app.reload()
-            await open_log("Cached message 171.")
+            async def cold_reader(count):
+                nonlocal offline
+                offline=True
+                await app.reload()
+                await app.locator("#localHistory .settingsItem").filter(has_text="外部改名").first.click()
+                more=app.get_by_text("加载更早的记录",exact=True)
+                latest=f"Cached message {count-1}."
+                await expect(app.locator(".cacheReader")).to_contain_text(latest)
+                for _ in range(2):
+                    if await more.is_visible():await more.click()
+                await expect(more).to_be_hidden()
+                reader=await app.locator(".cacheReader").inner_text()
+                ids=list(map(int,re.findall(r"message (\d+)\.",reader)))
+                assert ids==list(range(count)),(count,len(ids),ids[:2],ids[-2:])
+                offline=False
+                await app.reload()
+                await open_log(latest)
+            await cold_reader(172)
             await app.evaluate("loadEarlier()")
             assert requests[-1][0]["event_base"]=="0"
             async with asyncio.timeout(5):
                 while len(json.loads(files[-1])["rows"])!=2:await asyncio.sleep(.05)
+            # Cold starts leave several displaced slices. Reading just one
+            # earlier page must still leave the oldest messages reachable.
+            async def wait_for_page():
+                version=requests[-1][1]["data"]["event_version"]
+                async with asyncio.timeout(5):
+                    while not any(r["version"]==version for r in json.loads(files[-1])["rows"]):
+                        await asyncio.sleep(.05)
+            for start in (172,202,232):
+                await app.reload()
+                with log.open("a") as out:
+                    for i in range(start,start+30):print(message(i),file=out)
+                await open_log(f"Cached message {start+29}.")
+                await wait_for_page()
+            await app.reload()
+            await open_log("Cached message 261.")
+            await app.evaluate("loadEarlier()")
+            assert requests[-1][0]["event_base"]=="0"
+            await wait_for_page()
+            await cold_reader(262)
+            assert requests[-1][1]["data"]["reused_events"]>0
             # Turning storage off clears all pages and survives a cold start.
             await toggle("关闭并清空","开启离线阅读")
             assert not files and not stored
             await app.reload()
-            await open_log("Cached message 171.")
+            await open_log("Cached message 261.")
             assert not files and "event_base" not in requests[-1][0]
             await open_file("final revision")
             assert not stored
@@ -3962,6 +3988,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                         if content==longer:store["interrupt_plan"]=True
                         await plan_link.click()
                         if content==longer:
+                            # The phone has the previous revision, but this transfer
+                            # already received part of a newer one. Keep its retry.
+                            await expect(app.locator("#fileBody .fileInfo")).to_contain_text("暂时连不上电脑")
+                            assert 0<sum(reads)<plan.stat().st_size,reads
                             await app.locator("#fileViewer").get_by_role("button",name="重试").click()
                         await expect(app.locator("#fileViewer mark")).to_have_text(content.splitlines()[1])
                         await app.locator("#fileClose").click()
@@ -4637,9 +4667,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 try:
                     await app.locator("#dialogBack").click()
                     await expect(app.locator("#dialogBody")).to_contain_text("暂时连不上电脑")
-                    await touch_targets(app,"#dialogBody button:visible")
                     await app.evaluate("refresh()")
                     await app.wait_for_function("()=>!online&&!refreshing")
+                    # The sliding transform can round a 48 px target down in
+                    # getBoundingClientRect. Measure the settled offline drawer.
+                    await expect(app.locator("#dialogBody .readRetry")).to_be_visible()
+                    await app.locator("#modal").evaluate("d=>Promise.all(d.getAnimations().map(a=>a.finished))")
+                    await touch_targets(app,"#dialogBody button:visible")
                 finally:
                     device_ui.scope_offline=device_ui.list_offline=False
                 await app.evaluate("refresh()")
