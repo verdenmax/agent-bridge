@@ -74,7 +74,7 @@ Object.assign(errors,{
   NO_READER:"无法朗读，请检查系统语音引擎和语言包。",
   WRITER_BUSY:"其他应用仍占用此对话，暂时无法发送。",
   CODEX_START_FAILED:"无法启动 Codex 通信服务，消息未发送。",
-  CODEX_EXITED:"Codex 进程提前退出，消息未发送。请在电脑终端运行 codex 检查启动提示。",
+  CODEX_EXITED:"Codex 进程提前退出，消息未发送。请在电脑上检查 Codex 能否正常启动。",
   CODEX_OPEN_TIMEOUT:"Codex 在 18 秒内未能建立会话，消息未发送。请检查电脑上的 Codex 能否正常启动。",
   CODEX_OUTPUT_CLOSED:"Codex 在启动时关闭了输出，消息未发送。",
   CLAUDE_INIT_FAILED:"Claude Code 启动时通信中断，消息未发送。请检查电脑上的 CLI。",
@@ -1206,7 +1206,7 @@ function controls(){
     $("emptyTitle").textContent=missingTask?"暂未找到已配对的任务":readOnly?"查看对话":"继续对话，或开始新任务";
     $("emptyBody").textContent=missingTask?"正在自动重试。若任务已结束，请在电脑上重新选择会话并配对。":
       readOnly?"从任务菜单选择对话，当前设备仅可查看。":
-      mobile||!sidebar?"从左上角选择任务，或新建一个任务。":"从会话列表选择历史记录，发送下一条消息时会自动连接原任务。";
+      mobile||!sidebar?"从左上角选择任务，或新建一个任务。":"点击左侧「新建任务」开始，或选择已有会话继续对话。";
     if(mobile)historyCache.refresh();
     status(online?"":isConnecting()?"同步中":"离线",online?"":"off");return;
   }
@@ -1617,7 +1617,8 @@ function record(r,res,queried=false){
 let firstDraft="",watchError="",awaitingResume=false;
 function failedWatch(err){
   interruptedDraft(err);
-  watchError=failure(err);
+  watchError=current?.state==="history"&&err.message==="NO_HISTORY"?
+    "找不到原会话，请刷新任务列表":failure(err);
   banner(watchError.replace(/。$/,"")+"，正在重新读取会话…","watch");
 }
 // Reading a newer external reply swaps the idle binding for its log.
@@ -1935,7 +1936,7 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
     }
     if(current?.state==="history"){
       selectedHistoryPin();
-      if(reconnect&&!snapshot&&watchError)readHistory();
+      if(reconnect&&(!snapshot&&watchError||snapshot?.retryRead))readHistory();
       // An explicit writer check reads the selected log itself after this list.
       if(!writerCheck)refreshDesktop();
       if(snapshot)historyOptions(current,snapshot);
@@ -2698,14 +2699,14 @@ function layout(){
   return ()=>apply(0);
 }
 const installSources={native:"Windows 原生",npm:"npm",desktop:"桌面应用",configured:"指定路径",wrapper:"启动脚本"};
-function installationText(name,info){
+function installationText(name,info,standalone=true){
   if(info.selected)return "当前选用 · "+installSources[info.selected];
   if(info.status==="denied")return errors.HARNESS_DENIED;
   if(info.sources.includes("configured"))return errors.HARNESS_BAD_PATH;
   if(info.sources.includes("desktop"))return errors.HARNESS_DESKTOP_ONLY;
   if(info.status==="incomplete")return errors.HARNESS_WRAPPER_ONLY;
   const cli={codex:"codex.exe",claude:"claude.exe",antigravity:"agy.exe"}[name];
-  return "未找到 "+cli+"。请安装 Windows 版 "+names[name]+" CLI。若装在 WSL 中，请在对应发行版内启动 Bridge。";
+  return "未找到 "+cli+"。请安装 Windows 版 "+names[name]+" CLI。"+(standalone?"若装在 WSL 中，请在对应发行版内启动 Bridge。":"");
 }
 // Only the owner can see executable paths or explicitly start a WSL check.
 function engineSettings(){
@@ -2717,10 +2718,10 @@ function engineSettings(){
     if(!active())return;
     invalidateTaskCatalog();
     list.replaceChildren();
-    for(const [name,info] of Object.entries(result)){
+    for(const [name,info] of Object.entries(result).sort(([,a],[,b])=>Number(!!b.selected)-Number(!!a.selected))){
       const item=el("section",null,"detectedEngine"),title=el("b",names[name]);
       title.prepend(badge(name));
-      item.append(title,el("p",installationText(name,info)));
+      item.append(title,el("p",installationText(name,info,false)));
       if(info.path)item.append(el("code",info.path));
       const extra=info.sources.filter(k=>k!==info.selected&&k!=="wrapper").map(k=>installSources[k]);
       if(extra.length&&info.selected)item.append(el("p","同时检测到"+extra.join("、")));
@@ -2741,6 +2742,7 @@ function engineSettings(){
       if(report.partial)wsl.append(el("p","仅检查前 8 个发行版。"));
       if(report.items.some(r=>r.harnesses?.length))wsl.append(el("p","请在对应发行版内启动 Bridge，使用 Linux 项目路径。"));
     }catch(e){wsl.textContent=failure(e);}
+    if(active())wsl.scrollIntoView({block:"nearest"});
   });
   list.setAttribute("aria-live","polite");wsl.setAttribute("role","status");
   const retry=button("重新检测","border wide",async()=>{
@@ -2748,7 +2750,7 @@ function engineSettings(){
     try{await inspect();}catch(e){if(active())list.textContent=failure(e);}
   });
   modal("引擎检测",list,retry,
-    el("p","WSL 与 Windows 分开运行。检查可能启动已停止的发行版。","wslNotice"),scan,wsl);
+    el("p","若引擎装在 WSL 中，请在对应发行版内启动 Bridge。检查可能启动已停止的发行版。","wslNotice"),scan,wsl);
   parentPage(desktopSettings);
   retry.click();
 }
@@ -3199,6 +3201,11 @@ function restartObservations(){
   // Ignore late grants from the previous foreground or route.
   if(mobile)appliedScope=++scopeRead;
   if(document.hidden||$("shell").hidden)return;
+  if(current?.state==="history"&&snapshot&&!snapshot.readFailed){
+    if($("text")===document.activeElement&&!$("text").disabled)typingOffline=version;
+    watchError="正在重新核对原会话";
+    controls();
+  }
   nextActivity=0;
   // A first index held for the roster can predate a foreground or route
   // change. Refresh its own filters before publishing the new roster.
@@ -3206,7 +3213,7 @@ function restartObservations(){
   // Non-Codex tasks may have no capability that reflects approval changes.
   refresh({verifyScope:true});
   if(current?.state==="history"){
-    if(!snapshot&&!watchError)readHistory();
+    if(online&&!snapshot&&!watchError)readHistory();
   }else if(current)observeSession(current);
 }
 
@@ -3506,8 +3513,8 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     const missing=el("div",null,"defaultWarning");
     missing.setAttribute("role","alert");
     const selection=()=>({harness:h.value,model:m.value,effort:e.value});
-    let unavailable;
-    const installationErrors=new Map();
+    let unavailable,lastModelError;
+    const installationErrors=new Map(),modelErrors=new Map();
     const updateAction=()=>{
       const info=installed?.[h.value];
       missing.hidden=!unavailable;
@@ -3520,14 +3527,22 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     // Remember explicit choices only inside this form, including a return
     // to engine defaults. setModels rechecks them against the latest catalog.
     const choices=new Map();
-    const chosen=()=>{choices.set(h.value,selection());unavailable=null;showAvailability();summary();};
+    const chosen=()=>{
+      choices.set(h.value,selection());unavailable=null;modelErrors.delete(h.value);
+      showAvailability();summary();
+    };
     trigger.onclick=()=>{
       const key=h.value;
       pickers.models(trigger,options[key],m,e,null,chosen,()=>h.value===key&&open()&&section.open&&!form.disabled);
     };
     const installHint=el("div",null,"installHint");
-    const showAvailability=(rejected=false)=>{
+    const showAvailability=()=>{
       const info=installed?.[h.value],issue=installationErrors.get(h.value);
+      // Follow the rejected choice across engine switches without replacing
+      // unrelated feedback about the project, prompt or connection.
+      const rejected=modelErrors.get(h.value),error=$("dialogError");
+      if(!error.textContent||error.textContent===lastModelError)error.textContent=rejected||"";
+      lastModelError=rejected;
       // Discovery can succeed with an empty Codex list. An empty ACP
       // catalog before the first connection is normal.
       const empty=h.value==="codex"&&m.disabled;
@@ -3551,7 +3566,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
             const latest=await loadCatalog();
             if(!open()||!latest.workspace||!latest.write)return;
             options=latest.harnesses;installed=latest.installations;
-            installationErrors.clear();
+            installationErrors.clear();modelErrors.clear();
             // A temporary empty catalog must not replace this choice with the
             // saved defaults, which may even belong to a different engine.
             setModels(unavailable||selection());
@@ -3592,10 +3607,13 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       if(!fitsMessage(text))return "任务内容超过 32 KiB，请分段发送。";
       return path.trim()?"":"请选择项目目录";
     }
-    function rejectedInstallation(code){
-      if(!code?.startsWith("HARNESS_")||!errors[code])return false;
-      invalidateTaskCatalog();
-      installationErrors.set(h.value,errors[code]);
+    function rejectedOption(code){
+      if(code?.startsWith("HARNESS_")&&errors[code]){
+        invalidateTaskCatalog();
+        installationErrors.set(h.value,errors[code]);
+      }else if(["BAD_MODEL","BAD_EFFORT","CODEX_MODELS_FAILED","CODEX_MODELS_TIMEOUT"].includes(code)){
+        modelErrors.set(h.value,errors[code]);
+      }else return false;
       section.open=true;
       showAvailability();
       return true;
@@ -3634,7 +3652,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
           go.hidden=true;
           showReceipt(report,attempt,receipt=>{
             if(!open())return false;
-            if(rejectedInstallation(receipt.rejection))receipt.message="";
+            if(rejectedOption(receipt.rejection))receipt.message="";
             form.disabled=false;go.hidden=false;updateAction();
             return true;
           });
@@ -3668,15 +3686,10 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       report.replaceChildren();
       go.textContent=settings?"正在保存…":"正在创建任务…";
       $("dialogError").textContent="";
+      if(modelErrors.delete(h.value))showAvailability();
       try{await commit();}
       catch(e){
-        if(!open())return;
-        if(rejectedInstallation(e.message))return;
-        if(["BAD_MODEL","BAD_EFFORT","CODEX_MODELS_FAILED","CODEX_MODELS_TIMEOUT"].includes(e.message)){
-          section.open=true;
-          showAvailability(true);
-        }
-        throw e;
+        if(open()&&!rejectedOption(e.message))throw e;
       }
       finally{form.disabled=go.hidden;updateAction();}
     },{keepFocus:true});
@@ -4371,7 +4384,8 @@ function historyRow(row){
 }
 function observeDesktop(row,page){
   const attempt=attempts.get(row.session);
-  if(attempt?.rejection==="ARCHIVED"&&page.can_resume&&!page.resume_error)delete attempt.problem;
+  if(["ARCHIVED","PROJECT_UNAVAILABLE","AMBIGUOUS_HISTORY"].includes(attempt?.rejection)&&
+      page.can_resume&&!page.resume_error)delete attempt.problem;
   for(const key of ["can_resume","can_fork"])if(typeof page[key]==="boolean")row[key]=page[key];
   if(page.name&&page.name!==row.title){
     row.title=page.name;
@@ -4410,7 +4424,7 @@ async function refreshDesktop(){
     }
     if(id!==version||row?.state!=="history"||!snapshot||snapshot.readFailed||observing===id)return;
     const newerReply=row.reply_at>(snapshot.reply_at||0);
-    if(!watchError&&!newerReply&&row.engine!=="codex"&&!snapshot.desktop_running&&!page?.desktop_active?.includes(row.session))return;
+    if(!watchError&&!newerReply&&row.engine!=="codex"&&!snapshot.desktop_running&&!page)return;
     observing=id;observed=snapshot;
     const change=await rpc("watch",{session:row.session,since:watchError?undefined:observed.observation});
     if(stale()||snapshot!==observed||!change.snapshot)return;
@@ -4460,6 +4474,7 @@ async function openTask(row,{keepDialog=false}={}){
       end();
       if(next.state==="history"&&current.reply_at>(snapshot?.reply_at||0))refreshDesktop();
     }
+    if(next.state==="history"&&(watchError||snapshot?.resume_error))return readHistory();
     return retryMissingModels();
   }
   if(!mobile&&compactWindow.matches)railFilter.reveal=next.session;
@@ -4484,7 +4499,7 @@ async function readHistory(){
       if(owner===cycle)refresh();
       return;
     }
-    page={events:[],resume_error:err.message||"UNAVAILABLE",readFailed:true};
+    page={events:[],resume_error:err.message||"UNAVAILABLE",readFailed:true,retryRead:connectionInterrupted(err)};
   }
   if(stale())return;
   watchError="";recovered("watch");snapshot=page;

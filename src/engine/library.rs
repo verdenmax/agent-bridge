@@ -15,6 +15,7 @@ use std::{
 use tokio::sync::Mutex;
 const BLOCK: u64 = 4 * 1024 * 1024;
 const RECORD_LIMIT: u64 = 3 * BLOCK;
+const LIFECYCLE_BLOCKS: u64 = 8;
 #[derive(Clone)]
 struct Entry {
     summary: Summary,
@@ -258,7 +259,7 @@ fn observed_turn(
     // Tool-heavy turns can span several normal transcript pages. Scan in
     // bounded chunks and overlap only the split line at the boundary.
     let mut end = size;
-    for _ in 0..8 {
+    for _ in 0..LIFECYCLE_BLOCKS {
         let start = end.saturating_sub(block).max(floor);
         let mut tail = Vec::new();
         file.append(start, end, &mut tail)?;
@@ -293,6 +294,11 @@ fn lifecycle(tail: &[u8], at_head: bool, fork_time: Option<i64>) -> Option<Obser
         let Ok(text) = std::str::from_utf8(line) else {
             continue;
         };
+        // Most bytes belong to tool output and attachments. Filter their
+        // enclosing record once before matching individual turn markers.
+        if !text.contains("event_msg") && !text.contains("\\u") {
+            continue;
+        }
         if ![
             "task_started",
             "turn_started",
@@ -539,7 +545,9 @@ fn indexed(
     } else if engine == "claude" && (fresh || check_reply) {
         claude_turn(file, m.len, &native)?
     } else if observe && scan_tail && active_root.is_some_and(|dir| dir.ends_with("sessions")) {
-        let log = Log::open(file, &path, m.len, BLOCK, None)?;
+        // This dedicated reader scans up to eight blocks backwards. Retain
+        // that bounded suffix once instead of replaying Zstd for each block.
+        let log = Log::open(file, &path, m.len, BLOCK * LIFECYCLE_BLOCKS, None)?;
         observed_turn(log, fork_time, inherited, fresh)?
     } else {
         ObservedTurn::Unknown
@@ -1325,8 +1333,11 @@ impl Library {
                         .as_millis() as u64;
                     let writer_busy =
                         entry.engine == "codex" && codex::writer_busy(&cfg, &entry.native);
+                    // The working directory and other copies of this thread
+                    // may appear or disappear without touching this log.
+                    let readiness = check_source(&entry, &data).err().map(|err| err.to_string());
                     let cursor = digest(format!(
-                        "{}:{}:{}:{}:{}:{writer_busy}:{}:{}:{}",
+                        "{}:{}:{}:{}:{}:{writer_busy}:{}:{}:{}:{readiness:?}",
                         entry.key,
                         stamp.len,
                         stamp.changed.0,

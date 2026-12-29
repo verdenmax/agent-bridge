@@ -407,9 +407,20 @@ async def workspace(b,root,session,other,peer,remote):
     assert "Analysis finished" in str(await b.call("transcript",child["session"]))
     assert (await b.call("create","--resume",child["session"],"--id","child-write"))["detail"]=="READ_ONLY"
     assert not (await remote("library","--parent",main["thread_ref"]))["items"]
+    initial=await b.call("transcript",main["session"])
     (records/"copy.jsonl").write_text(original)
     rejected=await b.call("create","--id","ambiguous","--resume",main["session"])
     assert rejected["detail"]=="AMBIGUOUS_HISTORY",rejected
+    # No append to the selected thread. Watch must still report changes
+    # to its resume conditions and suppress unchanged snapshots.
+    blocked=await b.call("watch",main["session"],"--since",initial["observation"])
+    assert blocked["snapshot"]["resume_error"]=="AMBIGUOUS_HISTORY"
+    (records/"copy.jsonl").unlink()
+    await b.call("create","--resume","log-absent","--id","invalidate-copy")
+    restored=await b.call("watch",main["session"],"--since",blocked["cursor"])
+    assert not restored["snapshot"].get("resume_error")
+    unchanged=await b.call("watch",main["session"],"--since",restored["cursor"])
+    assert "snapshot" not in unchanged
     # Hidden entries are cached only while unchanged. A rewrite must be reclassified.
     hidden=records/"guardian.jsonl"
     hidden.write_text(log("session_meta",id="10000000-0000-4000-8000-000000000005",cwd=str(root))+

@@ -1198,6 +1198,20 @@ async def offline_history(b,link):
             await expect(send).to_be_enabled()
             await expect(text).to_have_value("核对期间编辑")
             assert not writes
+            # Foreground/route changes also supersede the selected history,
+            # even without a failed list request. Do not dismiss the keyboard.
+            arrived.clear()
+            watch_gate=asyncio.Event()
+            try:
+                await text.focus()
+                await app.evaluate("restartObservations()")
+                await asyncio.wait_for(arrived.wait(),6)
+                await expect(send).to_be_disabled()
+                await expect(text).to_be_focused()
+            finally:
+                watch_gate.set()
+                watch_gate=None
+            await expect(send).to_be_enabled()
             # An archive can also beat a deliberate resume between two reads.
             watch_gate=asyncio.Event()
             try:
@@ -2184,9 +2198,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.keyboard.press("Escape")
         missing=True
         rejection="BAD_EFFORT"
+        delayed_creates=[]
         async def refreshed(route):
             request=route.request.post_data_json
-            if request["op"]=="create":
+            if request["op"]=="create" and rejection=="CODEX_MODELS_TIMEOUT":
+                delayed_creates.append(request["id"])
+                return await route.fulfill(json={"ok":True,"data":{"state":"unknown","detail":"TIMEOUT"}})
+            if request["op"]=="create" or request["op"]=="status" and request["id"] in delayed_creates:
                 return await route.fulfill(json={"ok":True,"data":{"state":"rejected","detail":rejection}})
             if request["op"]!="catalog" or request.get("scope_only"):
                 return await route.continue_()
@@ -2217,10 +2235,32 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(retry_models).to_be_enabled()
         await expect(pc.locator("#prompt")).to_have_value(long_draft)
         assert await pc.locator("#prompt").evaluate("e=>e.scrollTop===112&&e.selectionStart===25&&e.selectionEnd===29")
+        # A rejection belongs to the engine and selection that caused it.
+        await pc.locator("#harness").select_option("claude")
+        await expect(pc.locator("#dialogError")).to_be_empty()
+        await expect(retry_models).not_to_be_visible()
+        await pc.locator("#harness").select_option("codex")
+        await expect(pc.locator("#dialogError")).to_contain_text("不支持此推理强度")
+        await expect(retry_models).to_be_enabled()
+        await pc.locator("#taskPicker").click()
+        await pc.locator("#effortRange").press("Home")
+        await pc.keyboard.press("Escape")
+        await expect(pc.locator("#dialogError")).to_be_empty()
+        await expect(retry_models).not_to_be_visible()
+        await pc.locator("#taskPicker").click()
+        await pc.locator("#effortRange").press("End")
+        await pc.keyboard.press("Escape")
+        # A rejection learned from a later receipt uses the same recovery UI.
+        rejection="CODEX_MODELS_TIMEOUT"
+        await pc.locator("#startTask").click()
+        await pc.locator("#dialogBody").get_by_text("查询状态",exact=True).click()
+        await expect(pc.locator("#dialogError")).to_contain_text("读取 Codex 模型列表超时")
+        assert len(delayed_creates)==1
         # The CLI disappeared after discovery. Only a fresh catalog can
         # retire this engine's failure, even when switching away and back.
         rejection="HARNESS_DESKTOP_ONLY"
         await retry_models.click()
+        await expect(pc.locator("#dialogError")).to_be_empty()
         await expect(retry_models).not_to_be_visible()
         await pc.locator("#startTask").click()
         await expect(pc.locator(".installHint")).to_contain_text("没有找到可用的 Codex CLI")
