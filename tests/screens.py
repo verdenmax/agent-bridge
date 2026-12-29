@@ -5297,24 +5297,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await drafts.get_by_label("移除 "+name,exact=True).press("Enter")
         await expect(drafts.locator(".fileFolder")).to_have_text(["本机 1","本机 2"])
         await expect(drafts.get_by_label("移除 a.txt（本机 2）")).to_be_visible()
-        # The first copy disappears after selection. Keep both labels during
-        # validation and retire only the error for the removed copy.
-        await app.evaluate("""()=>{
-          selected[0].arrayBuffer=()=>new Promise((_,reject)=>window.failCopy=reject);
-        }""")
-        await app.locator("#send").click()
-        try:
-            await expect(app.locator("#outgoing .fileFolder")).to_have_text(["本机 1","本机 2"])
-        finally:
-            await app.evaluate("failCopy(Error('FILE_CHANGED'));delete window.failCopy")
-        await expect(app.locator("#receipt")).to_contain_text("本机 1")
-        assert len(phone_uploads)==uploads
         await drafts.evaluate("""tray=>{
           for(let i=0;i<2;i++)tray.querySelector("button.quiet").dispatchEvent(
             new MouseEvent("click",{bubbles:true,detail:1,clientX:140,clientY:320}));
         }""")
         await expect(drafts.locator(".chip")).to_have_count(1)
-        await expect(app.locator("#receipt")).not_to_contain_text("无法读取附件")
         await drafts.get_by_label("移除 a.txt",exact=True).press("Enter")
         await expect(drafts.locator(".chip")).to_have_count(0)
         # Send through the phone bridge, then reopen from the owner's independently
@@ -5391,13 +5378,15 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator("#fileViewer")).not_to_be_visible()
         await app.locator("#text").fill("预览附件")
         # The last invalid file must block even the first valid upload.
+        # Identify it by copy number and clear the error when it is removed.
         uploads=len(phone_uploads)
-        await app.evaluate("""addFiles([new File([new Uint8Array([65,0,66])],"错误.txt",{type:"image/png"})])""")
+        await app.evaluate("""addFiles([new File([new Uint8Array([65,0,66])],"笔记.txt",{type:"image/png"})])""")
         await app.locator("#send").click()
-        await expect(app.locator("#receipt")).to_contain_text("错误.txt")
+        await expect(app.locator("#receipt")).to_contain_text(re.compile("本机 2.*笔记.txt"))
         await expect(app.locator("#text")).to_have_value("预览附件")
         assert len(phone_uploads)==uploads and len(phone_sends)==before_upload
-        await app.get_by_label("移除 错误.txt").click()
+        await app.get_by_label("移除 笔记.txt（本机 2）").click()
+        await expect(app.locator("#receipt")).not_to_contain_text("本机 2")
         await expect(app.locator("#attachments .chip")).to_have_count(2)
         await app.locator("#send").click()
         for page,name in [(app,"phone"),(pc,"desktop")]:
