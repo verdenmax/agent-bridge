@@ -1480,6 +1480,11 @@ async def offline_history(b,link):
             fail_clear=True
             await toggle("关闭并清空","重试清空")
             assert files
+            # Simulate a process exit after the preference write, before
+            # deletion succeeds. Old messages must not be mounted on restart.
+            await app.reload()
+            await open_log("Cached message 171.")
+            assert not json.loads(files[-1]).get("rows")
             fail_clear=False
             await toggle("重试清空","开启离线阅读")
             assert not files

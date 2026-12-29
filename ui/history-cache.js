@@ -53,7 +53,7 @@ const historyCache=(()=>{
     const items=heads(),visible=items.length>0,home=$("localHistory");
     for(const b of document.querySelectorAll(".cachedHistory"))b.hidden=!visible;
     const status=$("cacheStatus");
-    if(status)status.textContent=state?.busy||state?.error||(!state?.enabled?"已关闭":
+    if(status)status.textContent=state?.busy||state?.saving||state?.error||(state?.saveError?"设置未保存":!state?.enabled?"已关闭":
       state.grant===null?"电脑端暂不支持":`已用 ${entries().length}/${slots} 页`);
     if($("cacheAction")&&state)syncPolicy(state);
     const showHome=!current&&!online&&visible&&!$("shell").hidden;
@@ -84,6 +84,12 @@ const historyCache=(()=>{
   function detach(){
     clearTimeout(expiry);state=null;clearView();refresh();
   }
+  // A watch may have advanced its cursor while the index was unavailable.
+  // Fetch just the visible page without restarting a draft or other observers.
+  function refreshPage(s){
+    if(!s.enabled||s.saving||!s.grant||!validTime(s.until)||!current||!online||document.hidden)return;
+    rpc(current.state==="history"?"transcript":"watch",{session:current.session}).catch(()=>{});
+  }
   function erase(peer){
     uncleared.add(peer);
     const s=state?.peer===peer?state:null;
@@ -97,12 +103,18 @@ const historyCache=(()=>{
           s.busy=null;
           if(uncleared.has(peer))s.error="清空失败";
           refresh();
+          if(!s.error)refreshPage(s);
         }
       });
     }
     return serial(clear);
     async function clear(){
-      await disk(peer,"clear");
+      // Replace the index before deletion so a cold start cannot open old
+      // pages. A partial deletion may remove the index before a page fails.
+      const mark=()=>disk(peer,"write",-1,json({clear:true})).catch(()=>{});
+      await mark();
+      try{await disk(peer,"clear");}
+      catch(e){uncleared.add(peer);await mark();throw e;}
       uncleared.delete(peer);
     }
   }
@@ -156,31 +168,38 @@ const historyCache=(()=>{
     const s=state={peer,enabled:computers.offlineReading(peer),hot:new Map(),epoch:0,reads:0,busy:"正在读取…"};
     s.ready=serial(async()=>{
       if(uncleared.has(peer)){erase(peer).catch(()=>{});return;}
-      if(!s.enabled)return;
       const raw=await disk(peer,"read");
-      if(s!==state||s.epoch||!raw)return;
-      const book=JSON.parse(raw);
-      if(!book.grant||!validTime(book.until)||!Array.isArray(book.rows)||book.rows.length>slots||
+      if(s!==state||s.epoch||raw==null)return;
+      // Disabling is persisted before clearing. A previous run may have
+      // stopped between the two operations, even before writing the marker.
+      const book=s.enabled&&JSON.parse(raw);
+      if(!book||book.clear||!book.grant||!validTime(book.until)||!Array.isArray(book.rows)||book.rows.length>slots||
         s.grant!==undefined&&(s.grant!==book.grant||book.until>s.until)){
         erase(peer).catch(()=>{});return;
       }
       for(const item of book.rows)item.seq=0;
       s.book=book;retire(s,[]);expire(s);
-    }).catch(()=>{s.error="读取失败";}).finally(()=>{
+    }).catch(()=>{
+      if(s!==state||s.epoch)return;
+      if(!s.enabled)erase(peer).catch(()=>{});
+      else s.error="读取失败";
+    }).finally(()=>{
       if(s===state&&!s.epoch){s.busy=null;refresh();}
     });
   }
   function syncPolicy(s){
     const action=$("cacheAction"),hint=$("cacheHint");
-    const clear=s.enabled||s.error,available=s.grant&&validTime(s.until);
-    action.disabled=!!s.busy||(!clear&&!available);
+    const retry=s.error==="清空失败",clear=s.enabled||retry;
+    const available=s.grant&&validTime(s.until),busy=s.busy||s.saving;
+    action.disabled=!!busy||(!clear&&!available);
     action.className=clear?"border danger wide":"primary wide";
-    action.textContent=s.busy||(s.error==="清空失败"?"重试清空":clear?"关闭并清空":"开启离线阅读");
-    hint.textContent=s.busy?"":
-      s.error==="清空失败"?"未能清空离线记录，手机上可能仍有副本。请检查应用存储后重试。":
-      s.error?"离线记录"+s.error+"，请检查应用存储和可用空间。":
-      s.grant===null?"当前电脑端不支持离线阅读，更新后可同步。":
-      !clear&&!available?"请先连接电脑，再开启离线阅读。":"";
+    action.textContent=busy||(retry?"重试清空":clear?"关闭并清空":"开启离线阅读");
+    if(busy)hint.textContent="";
+    else if(retry)hint.textContent="未能清空离线记录，手机上可能仍有副本。请检查应用存储后重试。";
+    else if(s.saveError)hint.textContent=s.saveError;
+    else if(s.error)hint.textContent="离线记录"+s.error+"，请检查应用存储和可用空间。";
+    else if(s.grant===null)hint.textContent="当前电脑端不支持离线阅读，更新后可同步。";
+    else hint.textContent=!clear&&!available?"请先连接电脑，再开启离线阅读。":"";
     hint.hidden=!hint.textContent;
   }
   function policy(back){
@@ -189,27 +208,31 @@ const historyCache=(()=>{
     const intro=el("p",`仅限「${computers.title()}」。加密保存看过的消息和工具记录，各会话共用 ${slots} 页。每页最多 128 条，超过 ${limit/1024} KiB 的页会跳过。不下载附件和项目文件。`);
     const privacy=el("p","离线只能阅读，不能发言或审批。离线期间无法获知电脑撤权，重新连接核实后会清除失效记录。");
     const action=button("","wide",async()=>{
-      if(state!==s||s.busy)return;
-      const enable=!s.enabled&&!s.error;
+      if(state!==s||s.busy||s.saving)return;
+      s.saveError=null;
+      // Automatic cleanup (e.g. a grant change) must not opt the user out.
+      if(s.error==="清空失败")return erase(s.peer).catch(()=>{});
+      const enable=!s.enabled;
       if(enable&&(!s.grant||!validTime(s.until)))throw Error("请先连接已更新的电脑端。");
-      s.busy=enable?"正在开启…":"正在关闭…";refresh();
-      try{
-        await computers.setOfflineReading(s.peer,enable);
-        if(state!==s)return;
-        s.enabled=enable;
-        if(!enable){
-          await erase(s.peer).catch(()=>{});
-          return;
-        }
-      }finally{
-        if(s===state){s.busy=null;refresh();}
-      }
-      // Only refresh the visible page. No background transcript crawl.
-      if(current&&online){
-        restartObservations();
-        if(current.state==="history"&&snapshot)readHistory();
-      }
+      s.saving=enable?"正在开启…":"正在关闭…";refresh();
+      try{await computers.setOfflineReading(s.peer,enable);}
+      catch(e){s.saveError=failure(e);}
+      finally{s.saving=null;}
+      if(state!==s)return;
+      if(s.saveError)return refresh();
+      s.enabled=enable;
+      if(!enable)return erase(s.peer).catch(()=>{});
+      refresh();refreshPage(s);
     },{keepFocus:true});
+    // The same button can turn into the opposite action under a second tap.
+    let tap;
+    action.addEventListener("click",e=>{
+      if(!e.detail)return;
+      if(tap&&tap.label!==action.textContent&&s.error!=="清空失败"&&repeatTap(tap,e)){
+        e.preventDefault();e.stopImmediatePropagation();return;
+      }
+      tap={label:action.textContent,x:e.clientX,y:e.clientY,time:e.timeStamp};
+    },true);
     const hint=el("p");
     hint.id="cacheHint";hint.setAttribute("role","status");
     action.id="cacheAction";
