@@ -891,6 +891,7 @@ function renderResponse(node,text,thread,cwd,refs,depth=0){
       },{keepFocus:true});
       copy.disabled=!pre.textContent;
       bar.append(copy);
+      readingBlock(pre,"代码块");
       block.append(bar,pre);node.append(block);continue;
     }
     const header=line.includes("|")&&lines[i+1]?.includes("|")&&lines[i+1].includes("--")&&
@@ -908,6 +909,7 @@ function renderResponse(node,text,thread,cwd,refs,depth=0){
         if(!cells)break;
         add(cells,"td");i++;
       }
+      readingBlock(wrap,"表格");
       wrap.append(table);node.append(wrap);continue;
     }
     if(heading){
@@ -1036,7 +1038,7 @@ function reflowReader(view,state){
   // An approval can move the editor into the transcript before the keyboard
   // opens. Keep the answer in view even if the reader was following the tail.
   const field=document.activeElement;
-  if(mobile&&view.contains(field)&&field.closest(".answerField")){
+  if(view.contains(field)&&(field.closest(".answerField")||field.matches("summary:focus-visible"))){
     // A user may have scrolled away without dismissing the keyboard.
     const top=view.getBoundingClientRect().top,r=field.getBoundingClientRect();
     if(state.following||r.bottom>top&&r.top<top+state.height){
@@ -1445,8 +1447,9 @@ function draw(view,settled){
   }
   pages.tail=events;
   const latest=latestFollowup(events);
-  // A later async question retires this editor without a user action.
-  if(latest&&activeReply?.isConnected&&catalog?.write!==false)activeReply.retireFor?.(latest);
+  // A new question, a local reply or a moving transcript window can
+  // retire this editor without an explicit visit to another task.
+  if(activeReply?.isConnected&&catalog?.write!==false)activeReply.retireFor?.(latest);
   const q=latest&&!answeredFollowups.has(followupKey(current,latest))?latest:null;
   const prompt=q&&current.state!=="history"&&!view.pending?.length&&!view.waiting_on&&catalog?.write!==false&&
     !deferredQuestions.has(json([current.session,q.id]))?q:null;
@@ -1489,6 +1492,7 @@ function transcriptNote(e,previous){
     note.append(el("summary",({system:"系统提示",summary:"思考摘要",plan:"执行计划"})[e.role]),el("pre"));
   }
   syncPlainText(note.lastElementChild,e.text||"");
+  readingBlock(note.lastElementChild,note.firstElementChild.textContent);
   return note;
 }
 function messageNodes(events,view,{thread=current,container=document.createDocumentFragment(),liveWindow=false,prior=liveWindow?pages.rows:null,replies}={}){
@@ -1658,6 +1662,7 @@ function extendResponse(parent,next){
   }
   while(old){const dropped=old;old=old.nextSibling;dropped.remove();}
   while(next.firstChild)parent.append(next.firstChild);
+  if(parent.matches?.(".snippet pre,.markdownTable"))readingBlock(parent);
 }
 function messageRow(e,thread,status,replies){
   const agent=e.role==="assistant",row=el("section",null,agent?"msg":"msg me");
@@ -1838,7 +1843,7 @@ function followupCard(q,thread){
   // current binding just as the sender does, including a newly supplied ID.
   body.pendingReply=()=>({scope:answerScope(current),id:q.id,key:followupKey(current,q),text:answerText()});
   body.retireFor=next=>{
-    if(next.id===q.id||thread.session!==current?.session||answerScope(current)!==answerScope(thread)||
+    if(next?.id===q.id||thread.session!==current?.session||answerScope(current)!==answerScope(thread)||
        !sameDraftThread(thread.thread_ref||null,current))return;
     recoverAnswer(thread.session,body.pendingReply());
   };
@@ -2185,9 +2190,14 @@ function describeTool(e){
   }
   return {title:name,icon:"tool",label:status+"调用 "+name};
 }
-// WebKit skips scrollable code blocks during Tab navigation. Expose only
-// overflowing blocks, including ones first measured inside a closed call.
-const toolScrollAreas=new ResizeObserver(entries=>{
+// WebKit skips overflow regions during Tab navigation. Include only blocks
+// that actually scroll. Growing text may not change a capped block's size.
+function readingBlock(target,label){
+  if(label)target.setAttribute("aria-label",label);
+  readingAreas.unobserve(target);
+  readingAreas.observe(target);
+}
+const readingAreas=new ResizeObserver(entries=>{
   for(const {target} of entries){
     const scrollable=target.scrollHeight>target.clientHeight||target.scrollWidth>target.clientWidth;
     if(scrollable)target.tabIndex=0;
@@ -2211,11 +2221,8 @@ function toolBlock(box,key,value,label,{syntax=false,link=false}={}){
   let code=row.firstElementChild;
   if(url)code=button(text,"queryLink",()=>native({action:"openLink",url}));
   else{
-    if(!code?.matches("pre")){
-      code=el("pre",null,key);
-      toolScrollAreas.observe(code);
-    }
-    code.setAttribute("aria-label",label);
+    if(!code?.matches("pre"))code=el("pre",null,key);
+    readingBlock(code,label);
     if(syntax){
       const tokens=text.match(/^(\s*\S+)(\s+-\S+)?([\s\S]*)$/);
       if(tokens)code.replaceChildren(el("em",tokens[1]),el("strong",tokens[2]||""),tokens[3]);
@@ -2252,6 +2259,7 @@ function toolPreview(e,view,owner,{linkQueries=false}={}){
     for(const [key,text] of [["meta",e.meta],["input",extra]])if(text){
       const line=meta.querySelector("pre."+key)||el("pre",null,key);
       syncPlainText(line,text);
+      readingBlock(line,key==="meta"?"执行信息":"输入");
       lines.push(line);
     }
     updateRows(meta,lines);

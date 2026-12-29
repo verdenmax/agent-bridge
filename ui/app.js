@@ -1102,6 +1102,9 @@ $("scroll").onscroll=trackTranscript;
 $("scroll").addEventListener("toggle",e=>{
   if(e.target.matches("details"))trackTranscript();
 },true);
+$("agentMessages").addEventListener("toggle",e=>{
+  if(e.target.matches("details")&&childReading?.frame.contains(e.target))childReading.onscroll();
+},true);
 $("earlier").onclick=()=>loadEarlier();
 let liveAssistant=false,streamReady=false,flowHadReply=false,flowRevision=0;
 // Feed removes an assistant item independently of watch publishing its
