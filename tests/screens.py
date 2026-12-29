@@ -2912,7 +2912,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             if op=="upload" and v["body"]["name"]=="plan.md":
                 held_upload.set()
                 await release_upload.wait()
-            if op=="attachment" and delay_image and result.get("ok") and result["data"].get("next"):
+            if op=="attachment" and delay_image and result.get("ok") and result["data"].get("next") and result["data"].get("data"):
                 held_image.set()
                 await release_image.wait()
             if op=="watch" and result.get("ok") and (result["data"].get("snapshot") or {}).get("pending") and not hold_approval.is_set():
@@ -4995,6 +4995,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(reader.locator(".fileOpen").first).to_be_visible()
         await change_scope(True,files=False)
         await app.evaluate("queryScope()")
+        # The thumbnail has already delivered this image to the phone. Start
+        # cold to exercise a real second chunk, not a zero-byte version check.
+        await app.evaluate("async()=>{await offlineFiles.erase(target.to.id);fileSnapshots.clear()}")
         delay_image=True
         await reader.locator(".fileOpen").first.click()
         try:
