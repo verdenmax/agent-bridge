@@ -236,18 +236,23 @@ function sameLiveCodex(a,b){
   return a?.engine==="codex"&&b?.engine==="codex"&&a.state!=="history"&&b.state!=="history"&&
     a.session===b.session&&a.project===b.project&&threadKey(a)===threadKey(b);
 }
+function sameCodexLog(a,b){
+  return a?.engine==="codex"&&b?.engine==="codex"&&a.state==="history"&&b.state==="history"&&
+    a.session===b.session&&a.project===b.project&&a.thread_ref&&a.thread_ref===b.thread_ref;
+}
 async function rpc(op,{session,...args}={}){
   if(!agentClient)throw Error("OFFLINE");
   const agent=session===undefined?agentClient:agentClient.session(session);
   if(!session||op!=="watch"&&op!=="transcript")return agent.call(op,args);
-  const row=current,id=version;
+  const row=current,id=version,seenTitle=row?.title;
   async function read(page){
     const data=await agent.call(op,page);
     // Reconcile before saving. A delayed watch can still deliver new messages
     // with the previous name after the roster has observed a rename.
-    if(op==="watch"&&id===version&&row?.session===session&&sameLiveCodex(row,current)&&
-      current.title&&current.title!==row.title&&data?.snapshot&&data.snapshot.name===row.title)
-      data.snapshot.name=current.title;
+    const result=op==="watch"?data?.snapshot:data;
+    if(id===version&&row?.session===session&&current?.title&&current.title!==seenTitle&&
+      result?.name===seenTitle&&(sameCodexLog(row,current)||op==="watch"&&sameLiveCodex(row,current)))
+      result.name=current.title;
     return data;
   }
   return mobile?historyCache.request(op,{session,...args},({session:_,...page})=>read(page)):read(args);
@@ -4745,7 +4750,7 @@ function historyPanel(search,filtersState,initial=filtersState){
   async function load(offset=0,depth=offset?0:pageDepth()||filtersState?.depth||0,keepTop=false){
     if(!mounted()||document.hidden&&pendingIndex())return;
     clearTimeout(timer);
-    const generation=++seq,read=++activityRead,revision=observationRevision;
+    const generation=++seq,read=++activityRead,revision=observationRevision,seen=historyTitleRead();
     const active=()=>seq===generation&&mounted()&&(!pendingIndex()||revision===observationRevision);
     const filter={project:project.value,query:q.value.trim(),sort:sort.value};
     if(!offset){++aliasRead;moreAliases=null;}
@@ -4773,7 +4778,7 @@ function historyPanel(search,filtersState,initial=filtersState){
       itemsRevision=page.items_revision;
       syncActivity(page);rememberLogs(rows,page.names_revision);rememberLogs(tasks,page.names_revision);
       if(filtersState&&(!mobile||!filter.query&&!filter.project&&filter.sort==="recent"))filtersState.depth=rows.length;
-      const observed=trackDesktop(page,read,!!filter.query||!!filter.project);
+      const observed=trackDesktop(page,read,seen,!!filter.query||!!filter.project,fetched);
       activeRows=observed??tasks;
     }catch(err){
       if(!active())return;
@@ -4982,7 +4987,12 @@ function clearActivity(row){
   desktopStarts.delete(row.session);
   if(desktopRefs.get(row.thread_ref)===row.session)desktopRefs.delete(row.thread_ref);
 }
-function trackDesktop(page,read,filtered=false){
+// Capture the value, since an open log can be renamed in place by a watch.
+function historyTitleRead(){
+  if(current?.state==="history"&&current.engine==="codex")
+    return {row:current,title:current.title,stale:historyReadGuard()};
+}
+function trackDesktop(page,read,seen,filtered=false,fetched=page.items){
   // A delayed history page still supplies the requested rows, but a newer
   // activity check may already have changed which threads are writable.
   if(read<appliedActivity){
@@ -4991,13 +5001,21 @@ function trackDesktop(page,read,filtered=false){
   }
   appliedActivity=read;
   taskReplies.observe(page.items);
-  if(mobile)historyCache.titles(page.items);
   // Even a filtered index can report a finished turn in the open log.
   // Do not infer freshness from the unread flag or another binding of this thread.
   if(current?.state==="history"){
-    const log=page.items.find(item=>item.session===current.session);
+    const log=fetched.find(item=>item.session===current.session);
     if(log)current.reply_at=log.reply_at;
+    if(seen?.row===current&&log?.title&&sameCodexLog(log,current)&&!seen.stale()){
+      if(current.title&&log.title===seen.title&&current.title!==seen.title)log.title=current.title;
+      else if(log.title!==current.title){
+        current.title=log.title;
+        if(snapshot?.name)snapshot.name=log.title;
+        header();
+      }
+    }
   }
+  if(mobile)historyCache.titles(fetched);
   const tasks=page.desktop_tasks||page.items.filter(r=>r.desktop_running);
   // A filtered page can retire only the exact logs it rechecked. Another
   // project's record may share the same thread reference.
@@ -5058,10 +5076,10 @@ async function refreshDesktop(){
   try{
     if(Date.now()>=nextActivity){
       nextActivity=Date.now()+16000;
-      const read=++activityRead;
+      const read=++activityRead,seen=historyTitleRead();
       page=await rpc("library",{sort:"recent",offset:0});
       if(outdated()||!online||!page.desktop_active)return;
-      const tasks=trackDesktop(page,read);
+      const tasks=trackDesktop(page,read,seen);
       if(tasks){
         syncRosterPins([...page.items,...(page.desktop_tasks||[])],read);
         const pins=recentPins(page,read);

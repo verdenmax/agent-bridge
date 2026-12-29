@@ -1385,6 +1385,15 @@ async def check_composer(page):
           $("text").value="未发送的草稿";controls();
           if(snapshot.name!==current.title||snapshot.events[0].text!=="新消息"||
             !$("draftError").textContent.includes("已归档"))throw Error("stale name or hidden archive notice");
+          // An open log is updated in place, even if the delayed read comes
+          // from the same object as the newer entry in the library.
+          current={...idle,title:"旧名称",state:"history",thread_ref:"history-native"};
+          const delayed=rpc("watch",{session:id});
+          current.title="历史新名称";
+          const late=(await delayed).snapshot;
+          if(late.name!==current.title||late.events[0].text!=="新消息")throw Error("old log title won");
+          if((await rpc("watch",{session:id})).snapshot.name!=="旧名称")
+            throw Error("a deliberate rename back was refused");
         }finally{agentClient=real;current=idle;}
         snapshot={events:[],engine_settings:previous};liveSettings=previous;
         installModels([{id:observed.model,efforts:["high"]}]);
