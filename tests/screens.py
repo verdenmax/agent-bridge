@@ -4265,6 +4265,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#decide").check()
         await expect(pc.locator("#duration")).to_have_value("3600")
         await pc.locator("#duration").select_option("persistent")
+        await expect(pc.locator("#duration")).to_have_accessible_description(re.compile("持续授权"))
         # Interrupt a read before the click and lose the committed grant's
         # response after it. Neither situation should require another scan.
         interrupted_check=asyncio.Event()
@@ -4283,6 +4284,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await asyncio.wait_for(interrupted_check.wait(),6)
         await expect(pc.locator("#dialogBody")).to_contain_text("重新查询")
         await expect(pc.locator("#duration")).to_have_value("persistent")
+        await expect(pc.get_by_text("确认连接",exact=True)).to_have_accessible_description(re.compile("持续授权"))
         await pc.get_by_text("确认连接", exact=True).click()
         # A receipt proves a grant even while polling and phone storage are pending.
         await expect(pc.locator("#dialogTitle")).to_have_text("电脑已授权")

@@ -446,7 +446,22 @@ const phoneAccess=(()=>{
   }
   // Leaving a confirmation does not cancel a write. Any reopened device list
   // must wait for that write before it can offer another permission edit.
-  let changing,unseenChange="";
+  let changing,unseenChange;
+  function rememberChange(peer,message,restore,approved=false){
+    const note=phoneLabel(peer)+" · "+message;
+    unseenChange={note,restore,approved};
+    if($("modal").open||approved)flash(note);
+    else banner(note,"devices");
+  }
+  function revealHint(field,warning){
+    if(!inDialog(field)||warning.hidden)return;
+    const area=$("dialogBody"),box=area.getBoundingClientRect();
+    const control=field.getBoundingClientRect(),hint=warning.getBoundingClientRect();
+    // Keep the origin visible when large fonts or a short window admit
+    // only part of the description.
+    if(hint.bottom>box.bottom)
+      area.scrollTop+=Math.max(0,Math.min(control.top-box.top-4,hint.bottom-box.bottom+4));
+  }
   async function change(op,params,source,restore){
     if(changing)return;
     const label=op==="revoke"?"正在撤销权限…":"正在保存权限…";
@@ -459,20 +474,16 @@ const phoneAccess=(()=>{
         invalidFolders=params.file_mode==="custom"&&["BAD_GRANT","PROJECT_UNAVAILABLE"].includes(e.message);
         return invalidFolders?"未保存。请检查目录是否存在、可访问且不在受保护的位置。":failure(e);
       });
-    const write=changing={label,done};
+    const write=changing={label,done,restore};
     const note=await done;
     changing=null;
     if(!inDialog(source)){
-      if(note&&!(write.reader&&inDialog(write.reader))){
-        unseenChange=phoneLabel(params.peer)+" · "+note;
-        if($("modal").open)flash(unseenChange);
-        else banner(unseenChange,"devices");
-      }
+      if(note&&!(write.reader&&inDialog(write.reader)))rememberChange(params.peer,note,restore);
       return;
     }
     // Only a definite input rejection can be corrected against this revision.
     if(invalidFolders)return note;
-    await devices(note,restore);
+    await devices(note?phoneLabel(params.peer)+" · "+note:"",restore);
   }
   function deviceRange(r){
     if(r.session)return (r.workspace?"旧版工作区和":"")+"任务 #"+short(r.session);
@@ -486,6 +497,7 @@ const phoneAccess=(()=>{
     const hidden=check("showHidden",policy.hidden),exports=check("fileExport",!policy.preview_only);
     const roots=[...(policy.roots||[])],limit=16;
     mode.id="fileMode";
+    warning.id="fileScopeHint";mode.setAttribute("aria-describedby",warning.id);
     for(const [id,title] of [["project","仅任务目录"],["custom","自定义目录"],["machine","整台电脑"]])mode.add(new Option(title,id));
     mode.value=policy.mode||"project";
     const add=button("选择文件夹","border wide",()=>{
@@ -557,7 +569,8 @@ const phoneAccess=(()=>{
       save.disabled=files.checked&&!locations.hidden&&(!roots.length||!!path.value.trim())||
         before===json(config())&&decide.checked===!!r.decide&&sandbox.checked===!!r.sandbox;
     }
-    for(const input of [files,decide,sandbox,mode,hidden,exports])input.onchange=changed;
+    for(const input of [files,decide,sandbox,hidden,exports])input.onchange=changed;
+    mode.onchange=()=>{changed();if(mode.value==="machine")revealHint(mode,warning);};
     function show(){
       modal("设备权限",el("p",phoneLabel(r.peer)),
         el("p","会话范围 · "+deviceRange(r),"grantRange"),
@@ -579,23 +592,25 @@ const phoneAccess=(()=>{
     try{
       if(pending){
         pending.reader=loading;
-        note=await pending.done;
+        const result=await pending.done;
         if(!inDialog(loading))return;
+        restore=pending.restore;
+        if(result)note=phoneLabel(restore.peer)+" · "+result;
         loading.textContent="正在读取设备…";
       }
       // Closing a submitted pairing cannot revoke it. A list opened in the
       // meantime should reflect the committed result, never a pre-write read.
       if(confirming.size){
-        const results=await Promise.allSettled(confirming);
+        await Promise.allSettled(confirming);
         if(!inDialog(loading))return;
-        if(results.some(r=>r.status==="rejected"))note="请核对刚才配对的手机和授权范围。";
         loading.textContent="正在读取设备…";
       }
-      $("dialogError").textContent=note||unseenChange;
-      unseenChange="";
-      recovered("devices");
+      const notice=unseenChange;
+      $("dialogError").textContent=[note,!notice?.approved&&notice?.note].filter(Boolean).join(" · ");
+      restore??=notice?.restore;
       const list=await rpc("devices");
       if(!inDialog(loading))return;
+      if(unseenChange===notice){unseenChange=null;recovered("devices");}
       let target;
       const lines=list.map((r,index)=>{
         const location=action=>({peer:r.peer,action,index,top:$("dialogBody").scrollTop});
@@ -624,6 +639,10 @@ const phoneAccess=(()=>{
         row.append(info,edit,revoke);return row;
       });
       if(lines.length){
+        if(notice?.approved&&target){
+          const granted=el("p",notice.note,"settingNote");
+          granted.setAttribute("role","status");loading.before(granted);
+        }
         loading.replaceWith(...lines);
         if(restore&&document.activeElement===$("dialogTitle")){
           // A removed device has no action to restore. Focus its neighbour's
@@ -660,6 +679,20 @@ const phoneAccess=(()=>{
     cancel();
     pairingPage(back,"配对手机",el("p",failure(error),"problem"),button("重新生成","border wide",()=>start(machine,back)));
   }
+  async function confirmGrant(params,code){
+    try{return {grant:await rpc("pair_confirm",params)};}
+    catch(error){
+      if(!pairInterrupted(error)&&error.message!=="CLAIMED")return {error};
+      // Only this ticket can confirm success. An existing grant to this
+      // phone may predate the request. Never retry the write here.
+      const receipt=await rpc("pair_check",{token:params.token}).catch(()=>null);
+      if(receipt?.peer===params.peer){
+        if(receipt.approved)return {grant:receipt};
+        if(receipt.code===code)return {waiting:true};
+      }
+      return receipt?.withdrawn?{error:Error("手机已取消此次配对。")}:{};
+    }
+  }
   function confirmDevice(q,peer,code){
     const workspace=check("workspace",q.machine),files=check("fileGrant");
     const fileChoice=field("允许浏览授权项目文件",files);
@@ -669,7 +702,17 @@ const phoneAccess=(()=>{
     write.onchange=()=>{decide.disabled=interrupt.disabled=!write.checked;if(!write.checked)decide.checked=interrupt.checked=false;};
     const ttl=el("select");ttl.append(new Option("15 分钟","900"),new Option("1 小时","3600",true,true),new Option("8 小时","28800"),new Option("24 小时","86400"),new Option("直到手动撤销","persistent"));
     const warning=el("p","持续授权会在服务重启后保留，丢失手机请立即在「已配对设备」撤销。","problem");
-    warning.hidden=true;ttl.id="duration";ttl.onchange=()=>warning.hidden=ttl.value!=="persistent";
+    warning.hidden=true;warning.id="durationWarning";warning.setAttribute("role","status");
+    ttl.id="duration";
+    ttl.onchange=()=>{
+      warning.hidden=ttl.value!=="persistent";
+      for(const field of [ttl,confirm]){
+        if(warning.hidden)field.removeAttribute("aria-describedby");
+        else field.setAttribute("aria-describedby",warning.id);
+      }
+      if(warning.hidden)ttl.scrollIntoView({block:"nearest"});
+      else revealHint(ttl,warning);
+    };
     const workspaceOnly=!q.session;
     const scope=el("select");scope.id="pairScope";
     const choose=field("授权范围",scope);
@@ -703,25 +746,27 @@ const phoneAccess=(()=>{
       const machine=workspace.checked&&scope.value==="*";
       const project=workspace.checked&&!machine?scope.value:undefined;
       q.confirming=form.disabled=true;
-      let grant;
-      try{
-        const request=rpc("pair_confirm",{machine,project,token:q.token,session:q.session,peer,workspace:workspace.checked,files:files.checked,decide:decide.checked,write:write.checked,interrupt:interrupt.checked,persistent:ttl.value==="persistent",seconds:ttl.value==="persistent"?3600:Number(ttl.value)});
-        confirming.add(request);
-        try{grant=await request;}finally{confirming.delete(request);}
-      }catch(e){
-        if(ticket!==q||!inDialog(form))return;
-        if(!pairInterrupted(e)&&e.message!=="CLAIMED")return pairingError(e,q.machine,q.back);
-        // Only read back this ticket. An existing grant for the same device
-        // could predate this request and is not evidence of its success.
-        const receipt=await rpc("pair_check",{token:q.token}).catch(()=>null);
-        if(ticket!==q||!inDialog(form))return;
-        if(receipt?.approved&&receipt.peer===peer)grant=receipt;
-        else if(receipt?.peer===peer&&receipt.code===code)
-          throw Error("电脑仍在等待确认，请核对数字和权限后再次确认。");
-        else if(receipt?.withdrawn)return pairingError(Error("手机已取消此次配对。"),q.machine,q.back);
-        else return checkPairedDevice(peer,q.back);
-      }finally{q.confirming=form.disabled=false;}
-      if(ticket!==q||!inDialog(form))return;
+      const request=confirmGrant({machine,project,token:q.token,session:q.session,peer,workspace:workspace.checked,
+        files:files.checked,decide:decide.checked,write:write.checked,interrupt:interrupt.checked,
+        persistent:ttl.value==="persistent",seconds:ttl.value==="persistent"?3600:Number(ttl.value)},code);
+      confirming.add(request);
+      let outcome;
+      try{outcome=await request;}
+      finally{confirming.delete(request);q.confirming=form.disabled=false;}
+      const {grant,error,waiting}=outcome;
+      if(ticket!==q||!inDialog(form)){
+        // The owner left during confirmation. Publish only a device-specific
+        // result. Retire a still-unapproved ticket, never an active grant.
+        if(waiting)rpc("pair_cancel",{token:q.token}).catch(()=>{});
+        const note=error?failure(error):waiting?"配对未完成，请重新扫码。":
+          !grant?"配对结果未确认，请核对设备和授权范围。":
+          grant.relay_synced===false?"电脑已授权，中继暂未同步。":"电脑已授权，请在手机上确认连接。";
+        rememberChange(peer,note,grant?{peer,index:0,top:0,action:"edit"}:null,!!grant&&grant.relay_synced!==false);
+        return;
+      }
+      if(error)return pairingError(error,q.machine,q.back);
+      if(waiting)throw Error("电脑仍在等待确认，请核对数字和权限后再次确认。");
+      if(!grant)return checkPairedDevice(peer,q.back);
       ticket=null;
       // The phone still has to poll this receipt and save its connection.
       const manage=button("查看设备","quiet wide",devices);
