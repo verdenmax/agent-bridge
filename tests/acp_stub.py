@@ -16,6 +16,7 @@ def event(update_kind, **attrs):
 
 
 if sys.argv[1:] == ["usage","--json"]:
+    print("\r\n\ufeff",end="")
     print(json.dumps({"command":{"name":"usage","data":{"groups":[
         {"name":"Gemini Models","buckets":[{"window":"weekly","remaining_fraction":0.61}]},
         {"name":"Claude and GPT models","buckets":[{"window":"5h","remaining_amount":12}]}

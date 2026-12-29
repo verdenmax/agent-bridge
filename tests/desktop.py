@@ -928,11 +928,14 @@ async def main(root):
         assert a==c and a["status"]=="ok" and a["windows"][0]["remaining"]==83,a
         assert a["source"]=="standalone" and not a.get("observed") and "not-public" not in str(a) and not (root/"opened").exists()
         assert (root/"quota-reads").read_text().splitlines()==["account/rateLimits/read"]
+        assert (await b.call("quota","claude"))["status"]=="missing"
+        # A Windows launcher can prefix usage JSON with a blank line and BOM.
+        usage=await b.call("quota","antigravity")
+        assert usage["status"]=="ok" and usage["windows"][0]["remaining"]==61,usage
         print("PASS QUOTA01")
         # Quota and the write path use independent commands. A successful
         # usage read cannot establish ACP protocol compatibility.
         start=root/"acp-startup"
-        assert (await b.call("quota","antigravity"))["status"]=="ok"
         for version in ("1.6.2","1.6.3","1.6.4","1.99.0"):
             start.write_text(version)
             probe=await b.call("probe")
