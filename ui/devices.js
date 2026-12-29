@@ -777,8 +777,11 @@ const phoneAccess=(()=>{
       showScope();
     }
     const form=el("fieldset",null,"dialogFields");
+    // A second tap on a resized code can land on the new grant form.
+    // Guard the fieldset so a late scope refresh cannot unlock the button.
+    if(q.codePress!=null)guardRepeat(form,q.codePress);
     const confirm=button("确认连接","primary wide",async()=>{
-      if(ticket!==q||!inDialog(form))return;
+      if(ticket!==q||form.disabled||!inDialog(form))return;
       if(missingRange())throw Error("BAD_GRANT");
       const machine=workspace.checked&&scope.value==="*";
       const project=workspace.checked&&!machine?scope.value:undefined;
@@ -884,6 +887,7 @@ const phoneAccess=(()=>{
         redraw();
       });
       hint.append(zoom);
+      canvas.onpointerdown=hint.onpointerdown=()=>{q.codePress=performance.now();};
       canvas.onclick=()=>{if(!zoom.hidden)zoom.click();};
       const info=el("p",null,"center");
       // The two renderings share a single entry, approval and expiry.
