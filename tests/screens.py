@@ -1190,8 +1190,9 @@ async def offline_history(b,link):
     files,requests,errors={},[],[]
     saved=target
     offline=False
+    fail_index=False
     async def native(raw):
-        nonlocal saved
+        nonlocal saved,fail_index
         v=json.loads(raw)
         action=v["action"]
         if action=="load":return dict(ok=True,data=saved)
@@ -1207,6 +1208,9 @@ async def offline_history(b,link):
         if action=="historyCache":
             assert v["peer"]==target["to"]["id"]
             slot=v.get("slot",-1)
+            if fail_index and slot==-1 and v["op"]=="read":
+                fail_index=False
+                return dict(ok=False,error="DEVICE_STORAGE")
             if v["op"]=="clear":files.clear()
             if v["op"]=="write":files[slot]=v["data"]
             return dict(ok=True,data=files.get(slot) if v["op"]=="read" else True)
@@ -1295,7 +1299,15 @@ async def offline_history(b,link):
             await app.locator("#close").click()
             assert not transfers
             files.update(pages)
+            # Losing access to the index once must not require clearing the phone.
+            fail_index=True
             await app.reload()
+            await app.locator("#switcher").click()
+            await app.locator("#disconnect").click()
+            await app.locator("#offlineReading").click()
+            await app.get_by_role("button",name="重新读取离线历史").click()
+            await expect(app.locator("#dialogBody .cachedHistory")).to_be_visible()
+            await app.locator("#close").click()
             await expect(app.locator("#localHistory .settingsItem").first).to_contain_text(b.project.name)
             await app.locator("#localHistory .settingsItem").first.click()
             await expect(app.locator(".cacheReader")).to_contain_text("Cached message 169.")

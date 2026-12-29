@@ -20,7 +20,7 @@ const historyCache=(()=>{
   function publish(s){
     const book=s.book;
     serial(()=>s.book===book&&index(s)).catch(()=>{
-      if(s===state&&s.book===book){s.error=true;refresh();}
+      if(s===state&&s.book===book){s.error="save";refresh();}
     });
   }
   function entries(){
@@ -56,8 +56,8 @@ const historyCache=(()=>{
     const items=heads(),visible=items.length>0;
     for(const b of document.querySelectorAll(".cachedHistory"))b.hidden=!visible;
     const status=$("cacheStatus");
-    if(status)status.textContent=state?.loading?"正在读取…":state?.error?"读取或保存失败":!state?.enabled?"已关闭":
-      state.grant===null?"电脑端暂不支持":`已用 ${entries().length}/${slots} 页`;
+    if(status)status.textContent=state?.loading?"正在读取…":state?.error?(state.enabled?"读取或保存失败":"清空失败"):!state?.enabled?"已关闭":
+      state.grant===null?"离线会话不可用":`已用 ${entries().length}/${slots} 页`;
     const showHome=!current&&!online&&visible&&!$("shell").hidden;
     $("cachePolicy")?.sync();
     const buttons=$("dialogBody").querySelectorAll(".cacheReader.cacheRows .settingsItem");
@@ -131,7 +131,7 @@ const historyCache=(()=>{
     serial(async()=>{
       if(s.book!==book)return;
       for(const r of removed)await disk(s.peer,"write",r.slot,"");
-    }).catch(()=>{s.error=true;});
+    }).catch(()=>{s.error="save";});
     return true;
   }
   function retire(s,stale){
@@ -166,9 +166,13 @@ const historyCache=(()=>{
     const s=state={peer,enabled:computers.offlineReading(peer),hot:new Map(),epoch:0,reads:0};
     if(!s.enabled){
       // Finish a removal interrupted by closing the app after opting out.
-      s.ready=clearAll(peer).catch(()=>{if(s===state){s.error=true;refresh();}});
+      s.ready=clearAll(peer).catch(()=>{if(s===state){s.error="clear";refresh();}});
       return;
     }
+    loadIndex(s);
+  }
+  function loadIndex(s){
+    const {peer}=s;
     s.loading=true;
     s.ready=serial(async()=>{
       const raw=await disk(peer,"read");
@@ -180,14 +184,24 @@ const historyCache=(()=>{
       }
       for(const item of book.rows)item.seq=0;
       s.book=book;retire(s,[]);expire(s);
-    }).catch(()=>{s.error=true;}).finally(()=>{
+    }).then(()=>{
+      if(s.error==="index")s.error=null;
+    },()=>{s.error="index";}).finally(()=>{
       if(s===state){s.loading=false;refresh();}
     });
+    return s.ready;
+  }
+  function syncPage(){
+    // Refresh only the visible conversation, never prefetch other pages.
+    if(current&&online){
+      restartObservations();
+      if(current.state==="history"&&snapshot)readHistory();
+    }
   }
   function policy(back){
     const s=state;
     if(!s)return;
-    const mode=()=>s.error?"error":s.enabled?s.grant===null?"unsupported":"on":s.grant&&validTime(s.until)?"off":"waiting";
+    const mode=()=>s.error||(s.enabled?s.grant===null?"unsupported":"on":s.grant&&validTime(s.until)?"off":"waiting");
     const initial=mode(),on=s.enabled;
     const intro=el("p",`仅限「${computers.title()}」。加密保存看过的消息和工具记录，各会话共用 ${slots} 页。每页最多 128 条，超过 ${limit/1024} KiB 的页会跳过。`);
     const copies=el("p","完整收到的附件和文件会保存到本机，最多 512 MiB。断网或电脑撤权后仍能查看。空间不足时优先移除较早使用的副本。");
@@ -200,7 +214,7 @@ const historyCache=(()=>{
         if(on||s.error){
           await computers.setOfflineReading(s.peer,false);
           try{await clearAll(s.peer);}
-          catch(e){s.error=true;refresh();throw e;}
+          catch(e){s.error="clear";refresh();throw e;}
         }else{
           if(!s.grant||!validTime(s.until))throw Error("请先连接已更新的电脑端。");
           await s.ready;
@@ -208,15 +222,17 @@ const historyCache=(()=>{
           await computers.setOfflineReading(s.peer,true);
           if(s!==state)return;
           enable(s.peer,true);
-          // Only refresh the visible page. No background transcript crawl.
-          if(current&&online){
-            restartObservations();
-            if(current.state==="history"&&snapshot)readHistory();
-          }
+          syncPage();
         }
         if(state!==s)return;
-        s.error=false;refresh();
+        s.error=null;refresh();
         if(inDialog(action))policy(back);
+      }catch(e){
+        if(state===s&&!inDialog(action)){
+          flash(s.enabled?"未能关闭离线阅读，当前仍会保存本机副本。":
+            s.error?"离线阅读已关闭，未能清空全部副本。":"未能开启离线阅读。");
+        }
+        throw e;
       }finally{action.busy=action.disabled=false;action.sync();}
     });
     action.id="cachePolicy";
@@ -225,10 +241,24 @@ const historyCache=(()=>{
     };
     const list=shortcut(()=>policy(back));
     settingsModal("离线阅读",intro,el("p",`会话最多保留 ${days} 天，授权提前过期时停止显示。`),privacy,list,copies,offlineFiles.shortcut(()=>policy(back)),action);
+    if(s.error&&on){
+      if(s.error==="index"){
+        const retry=button("重新读取离线历史","border wide",async()=>{
+          if(s!==state||s.loading||!s.enabled||s.error!=="index"||action.busy)return;
+          action.disabled=true;
+          try{
+            await loadIndex(s);
+            if(s===state&&s.enabled&&!s.error)syncPage();
+          }finally{action.disabled=false;}
+        });
+        action.before(el("p","暂时无法读取离线历史。请先重试，关闭并清空会删除消息记录和文件副本。","problem"),retry);
+      }else action.before(el("p","部分记录未能保存。请检查手机存储后重新打开应用。","problem"));
+    }
     if(s.error&&!on)action.before(el("p","离线阅读已关闭，部分数据未能清除。请检查手机存储后重试。","problem"));
     if(!s.error&&(s.grant===null||initial==="waiting")){
       action.disabled=!on;
-      action.after(el("p",s.grant===null?"当前电脑端不支持离线阅读，更新后可同步。":"请先连接电脑，再开启离线阅读。"));
+      const unsupported=on?"当前电脑端不支持保存会话记录，已收到的文件仍可离线查看。关闭后需先更新电脑端才能重新开启。":"请更新电脑端后再开启离线阅读。";
+      action.after(el("p",s.grant===null?unsupported:"请先连接电脑，再开启离线阅读。"));
     }
     parentPage(back);
   }
@@ -262,7 +292,7 @@ const historyCache=(()=>{
       if(s.book!==book||!book.rows.includes(row))return;
       await disk(s.peer,"write",row.slot,body);
       if(s.book===book)await index(s);
-    }).catch(()=>{if(s===state&&s.book===book){s.error=true;refresh();}});
+    }).catch(()=>{if(s===state&&s.book===book){s.error="save";refresh();}});
     expire(s);refresh();
   }
   // Only a deliberate visit promotes a saved page. A watch, list poll or
