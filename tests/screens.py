@@ -1395,7 +1395,7 @@ async def check_acp_history(b, link, browser):
         await page.locator("#text").fill("wait")
         await page.locator("#send").click()
         await expect(page.locator("#draftError")).to_contain_text("停止后重新确认")
-        await page.locator("#stop").click()
+        await page.locator("#stop").press("Enter")
         await expect(page.locator("#draftError")).to_contain_text("权限按钮重新确认")
         assert (await b.call("history",active))["stop_reason"]=="cancelled"
     finally:
