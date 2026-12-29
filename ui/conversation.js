@@ -491,13 +491,14 @@ function childView(row,listTop,source){
         older.replaceChildren();position.rows=null;
       }else if(offset&&(!follow||older.childElementCount)){
         const moved=tail.slice(0,offset).map(e=>({...e,pageEnd:page.before}));
-        older.append(...messageNodes(moved,{},{thread:row,container:body,prior:position.rows}));
+        appendRows(messageNodes(moved,{},{thread:row,container:body,prior:position.rows}),older);
       }
       if(!older.childElementCount){cursor=page.before;more.hidden=cursor==null;}
       const spawned=events.some(e=>e.agent_ref&&!tail.some(old=>old.agent_ref===e.agent_ref)&&
         !position.page?.items.some(child=>child.thread_ref===e.agent_ref));
       row=position.row=next;tail=events;
       updateRows(body,messageNodes(events,page,{thread:row,container:body,reader:position}));
+      continueInterruption(older.lastElementChild,body.firstElementChild);
       if(!events.length&&!older.childElementCount&&more.hidden)body.append(el("p","暂未收到子任务输出","center"));
       interaction?.();
       if(jump){scroll.tabIndex=-1;scroll.focus({preventScroll:true});}
@@ -532,7 +533,7 @@ function childView(row,listTop,source){
       const rows=messageNodes(events,page,{thread:row,container:body,reader:first?position:null});
       const keyboard=pagingFocus(more,scroll);
       if(first)body.replaceChildren(...rows);
-      else older.prepend(...rows);
+      else prependRows(rows,older,body);
       cursor=page.before;
       more.hidden=cursor==null;more.textContent="加载更早的消息";
       if(first&&!rows.length&&more.hidden)body.append(el("p","暂未收到子任务输出","center"));
@@ -1227,10 +1228,18 @@ function focusRecord(row){
   if(next===row)next.tabIndex=-1;
   next.focus({preventScroll:true});next.scrollIntoView({block:"nearest"});
 }
-function prependRows(rows){
+function prependRows(rows,older=$("previous"),body=$("messages")){
   if(!rows.length)return;
-  $("previous").hidden=false;
-  $("previous").prepend(...rows);
+  const newer=older.firstElementChild||body.firstElementChild;
+  older.hidden=false;
+  older.prepend(...rows);
+  continueInterruption(rows.at(-1),newer);
+}
+function appendRows(rows,older=$("previous")){
+  if(!rows.length)return;
+  continueInterruption(older.lastElementChild,rows[0]);
+  older.hidden=false;
+  older.append(...rows);
 }
 async function loadEarlier(){
   if(pages.needsConnection)return;
@@ -1390,25 +1399,33 @@ function bridgeGap(before,container){
       const following=nearEnd(),scroll=$("scroll"),top=more.getBoundingClientRect().top;
       const below=top<scroll.getBoundingClientRect().top,height=scroll.scrollHeight;
       const first=page.events[0],at=first?tail.findIndex(e=>e.position===first.position):-1;
+      const next=more.nextElementSibling||container.firstElementChild;
       if(at>=0&&continuesPage(tail,at,page.events)){
         // Filling a gap can split the tool group the user is still reading.
         const restore=following||below?null:transcriptAnchor(frozen);
         const interaction=readingInteraction(frozen);
-        updateRows(frozen,[...frozenRows(tail.slice(0,at),page.before,frozen,prior),
-          ...frozenRows(page.events,before,frozen,prior)]);
+        const head=frozenRows(tail.slice(0,at),page.before,frozen,prior);
+        const middle=frozenRows(page.events,before,frozen,prior);
+        updateRows(frozen,[...head,...middle]);
+        continueInterruption(head.at(-1),middle[0]);
+        continueInterruption(frozen.lastElementChild,next);
+        continueInterruption(frozen.previousElementSibling,frozen.firstElementChild);
         interaction?.();
         restore?.();
         if(more.matches(":focus-visible"))focusRecord(frozen.children[tail.length]||frozen.lastElementChild);
         more.remove();
       }else if(page.before!=null&&at<0){
         // One automatic page per gap. A large burst must not drain a phone's data plan.
-        more.after(...frozenRows(page.events,before,previous));
+        const rows=frozenRows(page.events,before,previous);
+        more.after(...rows);
+        continueInterruption(rows.at(-1),next);
         before=page.before;
         more.textContent="加载中间的消息";
       }else{
         // Replacement or truncation: never splice incompatible snapshots.
         resetPages();draw(snapshot);return;
       }
+      if(mobile)phone.syncToolSheet([],current);
       if(following)end();
       else if(below)scroll.scrollTop+=scroll.scrollHeight-height;
       state.top=scroll.scrollTop;
@@ -1598,8 +1615,9 @@ function draw(view,settled){
     out.push(button("读取会话失败，点击重试","border earlier",()=>openTask(row)));
   }else if(!events.length&&!snapshot?.active_turn&&view.before==null&&!pages.paging)out.push(el("p",current.state==="history"?"没有可显示的消息":"想让 "+names[current.engine]+" 做什么？","center welcomePrompt"));
   pageControl();
-  if(displaced){$("previous").hidden=false;$("previous").append(...displaced);}
+  if(displaced)appendRows(displaced);
   updateRows(container,out);
+  continueInterruption($("previous").lastElementChild,out[0]);
   restoreInteraction?.();
   reconcileFlow(events);
   if(mobile)phone.syncToolSheet(events,current);
@@ -1681,8 +1699,8 @@ function messageNodes(events,view,{thread=current,container=document.createDocum
       // A native interruption can lack a turn ID. Consume it only as a
       // terminator, never as a bridge to the next turn's tools.
       const end=events[i+1];
-      if(turnInterrupted(end)&&(!turn||!end.turn||turn===end.turn)&&group.some(item=>item.kind==="tool"))
-        group.push(events[++i]);
+      const stopped=turnInterrupted(end)&&(!turn||!end.turn||turn===end.turn);
+      if(stopped&&group.some(item=>item.kind==="tool"))group.push(events[++i]);
       const tail=i===events.length-1;
       // External logs can report progress without an app-server turn handle.
       const active=view.active_turn?(!turn||turn===view.active_turn):
@@ -1699,8 +1717,12 @@ function messageNodes(events,view,{thread=current,container=document.createDocum
         node.stepRevision=revision;
         return node;
       });
-      out.push(row(e,start,["activity",e.turn,e.id],previous=>
-        toolGroup(group,expanded,live,thread,settled,previous,step)));
+      const node=row(e,start,["activity",e.turn,e.id],previous=>
+        toolGroup(group,expanded,live,thread,settled,previous,step));
+      const joins=!start&&!e.turn_boundary;
+      node.interruption=joins&&stopped?{turn:turn??end.turn}:null;
+      node.fragment=!reader&&tail&&!stopped?{turn,joins}:null;
+      out.push(node);
       continue;
     }
     if(["system","summary","plan"].includes(e.role)){
@@ -2281,6 +2303,26 @@ function activity(e){
 }
 const turnInterrupted=e=>e?.role==="system"&&!e.turn_boundary&&
   (e.notice?e.notice==="turn_aborted":e.text==="本轮已中断");
+// A run can outgrow a page before its interruption arrives. Update only
+// adjacent frozen fragments, once, retaining their own calls and cursors.
+function continueInterruption(node,next){
+  let stop=next?.interruption;
+  while(stop&&node?.fragment){
+    const {turn,joins}=node.fragment;
+    if(turn&&stop.turn&&turn!==stop.turn)return;
+    const folded=node.classList.contains("steps"),stack=folded?node.lastElementChild:node;
+    const calls=[];
+    for(const row of stack.children){
+      if(!row.toolEvent)continue;
+      if(row.toolEvent.status==="running")syncToolStatus(row,{...row.toolEvent,status:"unreported"});
+      calls.push(row.toolEvent);
+    }
+    if(folded)toolSummary(node.firstElementChild,calls,true);
+    node.fragment=null;
+    stop=node.interruption=joins?{turn:turn??stop.turn}:null;
+    node=node.previousElementSibling;
+  }
+}
 const callKey=e=>json([e.turn,e.id,e.position]);
 // Keep original records on the host. Expanded cards request pages lazily.
 function toolGroup(group,expanded,live,thread,settled,previous,step=(_e,_i,_key,build)=>build()){
@@ -2322,6 +2364,10 @@ function toolGroup(group,expanded,live,thread,settled,previous,step=(_e,_i,_key,
   const list=folded||el("details",null,"steps"),title=folded?.firstElementChild||el("summary");
   list.dataset.id=key;
   if(!folded){list.open=expanded.has(key);list.append(title,stack);}
+  toolSummary(title,tools,interrupted);
+  return list;
+}
+function toolSummary(title,tools,interrupted){
   const failed=tools.filter(e=>["failed","denied"].includes(e.status)).length;
   const view=describeTool(tools[0]);
   const description=tools.every(e=>describeTool(e).command!==undefined)?"运行了 "+tools.length+" 条命令":"使用了 "+tools.length+" 个工具步骤";
@@ -2332,7 +2378,6 @@ function toolGroup(group,expanded,live,thread,settled,previous,step=(_e,_i,_key,
     if(failed)title.append(el("small",failed+" 步未成功","failed"));
     if(interrupted)title.append(el("small","已中断","interrupted"));
   }
-  return list;
 }
 function recordButton(parent,session,source){
   return parent?.querySelector(":scope > .toolRecord")||
@@ -2450,13 +2495,18 @@ function toolPreview(e,view,owner,{linkQueries=false}={}){
 }
 // Progress often changes only the output. Preserve the pressed label and
 // icon through subsequent updates to the same tool.
-function syncToolLabel(bar,view){
+function syncToolStatus(row,event,view=describeTool(event)){
+  row.toolEvent=event;
+  if(row.classList.contains("savedTool"))return syncPlainText(row.firstElementChild,view.label);
+  const bar=mobile?row:row.firstElementChild;
   if(bar.toolIcon!==view.icon){
     bar.toolIcon=view.icon;
     bar.replaceChildren(icon(view.icon),el("span"));
   }
   if(bar.title!==view.label)bar.title=view.label;
   syncPlainText(bar.lastElementChild,view.label);
+  if(mobile)row.className="activity "+(event.status||"unknown");
+  else bar.lastElementChild.className=event.status||"unknown";
 }
 function toolCard(event,open,thread=current,previous){
   const session=thread.session;
@@ -2465,18 +2515,16 @@ function toolCard(event,open,thread=current,previous){
   const box=previous||el("details",null,"record"),bar=box.firstElementChild||el("summary",null,"tool");
   if(!previous){box.dataset.id=callKey(event);box.open=open;}
   const description=describeTool(event);
-  syncToolLabel(bar,description);
-  bar.lastElementChild.className=event.status||"unknown";
   const parts=[bar];
   const files=messageFiles.tool(event,thread,box);
   if(files)parts.push(files);
   const child=childLink(event,thread,box);
   if(child)parts.push(child);
   parts.push(...toolPreview(event,description,box));
-  box.toolEvent=event;
   if(event.record)parts.push(recordButton(box,session,box));
   else if(parts.length===1)parts.push(el("small","当前授权或引擎未提供详情。"));
   updateRows(box,parts);
+  syncToolStatus(box,event,description);
   return box;
 }
 function toolRecord(session,call,cursor,raw=false){

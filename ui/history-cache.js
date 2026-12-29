@@ -829,7 +829,7 @@ const historyCache=(()=>{
     // and file handles. A displaced prefix remains read-only and expires.
     if(offset>0){
       const displaced=messageNodes(tail.slice(0,offset),{},{thread:offlineThread(local.row)});
-      $("previous").append(...displaced);
+      appendRows(displaced);
     }
     $("previous").hidden=!$("previous").childElementCount;
     if(local.displayed.size>1||offset>0){

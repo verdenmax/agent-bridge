@@ -370,18 +370,17 @@ const phone=(()=>{
 
   const sheets=new WeakMap();
   function tool(e,session=current.session,thread=current,previous){
-    const view=describeTool(e),row=previous||button("","activity",()=>{
+    const row=previous||button("","activity",()=>{
       details(row.toolEvent,session,thread,row.closest("#decisions .decision"),row);
     });
-    row.toolEvent=e;
-    syncToolLabel(row,view);
-    row.className="activity "+(e.status||"unknown");
+    syncToolStatus(row,e);
     return row;
   }
   // Saved pages can copy projected fields, but never navigate or fetch records.
   function savedTool(e){
     const view=describeTool(e),row=el("details",null,"savedTool");
-    row.append(el("summary",view.label));
+    row.append(el("summary"));
+    syncToolStatus(row,e,view);
     row.ontoggle=()=>{
       if(!row.open||row.childElementCount!==1)return;
       const parts=toolPreview(e,view);
@@ -432,11 +431,13 @@ const phone=(()=>{
     if(!sheet||sheet.approval||sheet.session!==thread.session)return;
     const group=sheet.source.closest(".steps");
     if(group)group.open=true;
-    const old=sheet.event;
+    const old=sheet.event,rendered=sheet.source.toolEvent;
+    // A retained call can move to an older page just as the run stops.
+    if(old.status==="running"&&old.id&&rendered?.status==="unreported"&&
+       sheet.source.isConnected&&callKey(rendered)===callKey(old))return updateSheet(rendered);
     if(!["running","unreported"].includes(old.status)||!old.id||old.pageEnd!=null)return;
     const next=events.find(e=>e.kind==="tool"&&e.id===old.id&&e.turn===old.turn&&e.position===old.position);
-    // The rendered call also knows whether its group ended in an interruption.
-    const shown=next?.status==="running"&&sheet.source.toolEvent?.status==="unreported"?sheet.source.toolEvent:next;
+    const shown=next?.status==="running"&&rendered?.status==="unreported"?rendered:next;
     if(shown&&json(shown)!==json(old))updateSheet(shown);
   }
   function syncApprovalSheet(cards){

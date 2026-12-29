@@ -439,6 +439,21 @@ async def check_tool_interrupt(page):
                          render(tool,{...stop,text:"需要确认"}),render(compact,stop)]){
         if(rows.length!==2||!rows.some(node=>node.matches(".note[open]")))throw Error("hidden system note");
       }
+      // A long interrupted run keeps its per-page cursors and one stop notice.
+      const older=document.createElement("div"),body=document.createElement("div");
+      const prepend=events=>prependRows(messageNodes(events,{},{thread}),older,body);
+      body.append(...render({...tool,turn:"a"},stop));
+      prepend([compact,{...pending,pageEnd:72}]);
+      prepend([{...pending,pageEnd:31}]);
+      const calls=[...older.querySelectorAll(".record,.activity")].map(node=>node.toolEvent);
+      if(calls.map(e=>e.pageEnd).join()!=="31,72"||calls.some(e=>e.status!=="unreported")||
+         !older.querySelector(".interrupted")||older.querySelector(".turnEnd"))throw Error("lost interruption across pages");
+      for(const first of [{...tool,turn_boundary:true},{...tool,turn:"b"},{role:"system",text:"需要确认"}]){
+        older.replaceChildren();
+        body.replaceChildren(...render(first,tool,stop));
+        prepend([{...pending,turn:"a"}]);
+        if(older.querySelector(".record,.activity").toolEvent.status!=="running")throw Error("crossed turn boundary");
+      }
     }""")
 
 async def check_running_order(page):
