@@ -269,12 +269,13 @@ const pickers=(()=>{
       items.push(list(choices,"审批方式"));
       if(mode.value)items.push(row("取消下一轮变更",null,()=>{mode.value="";change();close();}));
     }else if(has("reviewer")&&snapshot?.active_turn)items.push(el("p","当前轮次结束后可切换审批方式。"));
+    if(flags.withdrawn)items.push(row("沿用当前权限",flags.detail,()=>{change();close();}));
     if(flags.subscribe){
       const cmd=flags.subscribe;
       items.push(row(cmd==="observe"?"接收审批与提问":"停止接收审批",null,()=>{close();subscribe(cmd);}));
     }else if(flags.receiving)items.push(el("p","已接收审批，由发起端管理。"));
     if(flags.edit&&mode.value)items.push(el("p","下次发送时生效，可能影响电脑端后续轮次。"));
-    items.push(el("p",mode.options[0].text));
+    if(!flags.withdrawn)items.push(el("p",mode.options[0].text));
     draw("审批方式",items);
   }
   function actions(trigger,groups,allowed,title="会话操作",previous=null,at=null){

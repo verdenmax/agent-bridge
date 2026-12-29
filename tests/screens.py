@@ -1030,8 +1030,16 @@ async def check_composer(page):
       snapshot.active_turn=null;controls();
       if(document.activeElement!==$("text")||$("text").disabled||!$("send").disabled)
         throw Error("lost editing focus or enabled sending before the list caught up");
-      reconcileReviewer({...current,state:"idle",actions:["history","send"]});
+      current={...current,state:"idle",actions:["history","send"]};
+      reconcileReviewer(current);controls();
       if($("reviewer").value)throw Error("an unavailable reviewer remained selected");
+      if(!$("draftError").textContent.includes("Approve for me"))throw Error("silent policy fallback");
+      $("policy").click();
+      const keep=[...$("choicePanel").querySelectorAll("button")].find(b=>b.textContent.includes("沿用当前权限"));
+      if(!keep||$("choicePanel").querySelector("[role=radio]"))throw Error("permission recovery without approval access");
+      keep.click();
+      if($("choicePanel").open||$("reviewer").value||$("text").value!=="继续")
+        throw Error("keeping permissions changed the draft");
       // A read-only list can be the only indication of a grant change.
       if(mobile&&!needsScope([{session:current.session,actions:["history","models"],
         workspace:catalog.workspace,files:catalog.files,file_revision:catalog.file_policy?.revision}]))
@@ -1069,6 +1077,49 @@ async def check_composer(page):
           if(op==="watch")return Promise.resolve({snapshot:{events:[],active_turn:"turn",engine_settings:observed}});
           writes.push({op,...args});return Promise.resolve({state:"submitted",detail:"turn"});
         };
+        // Losing a preset must never turn a request for approval into
+        // an ordinary send under the still-active full-access policy.
+        const grant=catalog,send=$("send"),file=new File(["draft"],"choice.txt");
+        selected=[file];renderFiles();
+        liveSettings={...previous,sandbox:"dangerFullAccess",approval_policy:"never"};
+        mode.value="user";controls();
+        send.dispatchEvent(new KeyboardEvent("keydown",{key:" ",bubbles:true}));
+        if(mobile)applyScope({...grant,sandbox:false});
+        current={...idle,actions:idle.actions.filter(key=>key!=="permission")};
+        reconcileReviewer(current);controls();
+        if(send.dispatchEvent(new KeyboardEvent("keyup",{key:" ",bubbles:true,cancelable:true})))
+          throw Error("policy changed during a press");
+        current=idle;
+        if(mobile)applyScope(grant,true);
+        controls();send.click();await submit("send");
+        if(!send.disabled||writes.length||mode.value||$("text").value!=="one"||selected[0]!==file||
+           !$("draftError").textContent.includes("由我审批"))throw Error("revived an invalid preset");
+        policy.click();
+        const keep=[...$("choicePanel").querySelectorAll("button")].find(b=>b.textContent.includes("沿用当前权限"));
+        if(!keep?.textContent.includes("完全访问"))throw Error("missing fallback policy");
+        keep.click();
+        if(send.disabled||mode.value||writes.length)throw Error("keeping permissions dispatched the draft");
+        current={...idle,actions:idle.actions.filter(key=>key!=="permission")};
+        mode.dataset.intent="reviewer";mode.value="user";controls();
+        if(!policy.title.includes("仍为完全访问"))throw Error("reviewer selection masked full access");
+        policy.click();$("choicePanel").querySelector("[role=radio]").click();
+        if(!$("dialogBody").textContent.includes("完全访问")||!$("dialogBody").textContent.includes("不发起审批"))
+          throw Error("reviewer confirmation hid the retained policy");
+        dismiss();
+        liveOptions({sandbox:null,approval_policy:"never"});
+        if(!policy.title.includes("仍不发起审批")||policy.title.includes("完全访问"))throw Error("assumed unknown sandbox");
+        mode.value="";controls();
+        if(policy.title!=="不发起审批"||!policy.getAttribute("aria-label").includes("不发起审批"))
+          throw Error("reviewer masked disabled approvals");
+        liveOptions({sandbox:"readOnly",approval_policy:"never",reviewer:"auto_review"});
+        if(policy.title!=="不发起审批 · 只读沙箱"||policy.classList.contains("auto"))
+          throw Error("lost read-only policy");
+        policy.click();
+        if(!$("choicePanel").textContent.includes("Approve for me · 不发起审批 · 只读沙箱"))
+          throw Error("missing reviewer in policy details");
+        pickers.close();
+        current=idle;selected=[];renderFiles();liveSettings=previous;
+        mode.dataset.intent="permission";mode.value="auto_review";controls();
         stream(id,()=>watching);
         const name=picker.firstChild;
         await submit("send");

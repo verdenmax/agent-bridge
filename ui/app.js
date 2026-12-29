@@ -318,9 +318,13 @@ function composerCommand(button){
   // or a different turn starts. They do not include the main draft's files.
   if(button?.matches(".replyCard .primary"))
     return json([version,snapshot?.active_turn,button.closest(".replyCard").dataset.request,sendAction()]);
-  if(button?.matches("#send,#stop,#redirect"))
+  if(button?.matches("#send,#stop,#redirect")){
+    const mode=$("reviewer");
+    const options=button.id==="send"&&!snapshot?.active_turn?
+      [mode.dataset.intent,mode.value,mode.dataset.detail,$("model").value,$("effort").value]:null;
     return json([version,snapshot?.active_turn,button.id,button.id==="send"?sendAction():null,
-      button.id==="stop"?null:selected.map(attachmentId)]);
+      button.id==="stop"?null:selected.map(attachmentId),options]);
+  }
 }
 document.addEventListener("input",()=>{lastSurfaceTap=null;},true);
 document.addEventListener("keydown",e=>{
@@ -995,9 +999,10 @@ function sessionSettings(){
   const reviewer=full?"full_access":who==="user"?"user":["auto_review","guardian_subagent"].includes(who)?"auto_review":"";
   const policy=({"on-request":"按需请求","on-failure":"失败时询问",untrusted:"非可信操作时询问",never:"不发起审批"})[native.approval_policy];
   const sandbox=["readOnly","read-only"].includes(native.sandbox)?"只读沙箱":"";
+  const noApproval=native.approval_policy==="never"?[full?"完全访问":"",policy,sandbox].filter(Boolean).join(" · "):"";
   const reviewText=[reviewer==="full_access"?"完全访问":reviewer==="user"?"由我审批":reviewer?"Approve for me":"",policy,sandbox].filter(Boolean).join(" · ");
   const permission=current?.engine==="antigravity"?acpModes[native.permission_mode]?.[0]:({default:"默认权限",auto:"自动模式",plan:"计划模式",acceptEdits:"接受编辑",bypassPermissions:"跳过权限检查",dontAsk:"不询问"})[native.permission_mode];
-  return {model,modelName,effort,modelText,reviewText,reviewer,permission,strength,sandbox};
+  return {model,modelName,effort,modelText,reviewText,reviewer,permission,strength,sandbox,noApproval};
 }
 function showSettings(){
   const {modelText,reviewText,reviewer,permission}=sessionSettings();
@@ -1105,14 +1110,23 @@ $("modelPicker").onclick=async()=>{
       !$("modelPicker").disabled&&seen.model===latest.model&&seen.effort===latest.effort;
   },modelNeedsReview(),!!snapshot?.model_choice_required);
 };
+// Keep only the label for an unavailable choice. Restoring a grant must
+// neither reselect it nor silently send the draft with the engine's policy.
+let withdrawnReview="";
+function withdrawReviewer(){
+  const menu=$("reviewer");
+  if(!menu.value)return;
+  withdrawnReview=menu.selectedOptions[0].text;
+  menu.value="";
+}
 $("policy").onclick=()=>{
   const id=version,mode=$("reviewer");
   const state=()=>({edit:!mode.hidden&&!mode.disabled,presets:!!has("permission"),
     modes:has("mode")&&!mode.disabled&&!snapshot?.active_turn?snapshot?.modes:null,activeMode:snapshot?.engine_settings?.permission_mode,
     subscribe:has("observe")?"observe":has("detach")?"detach":null,receiving:has("receiving"),
-    reviewer:mode.dataset.active,detail:mode.options[0].text,pending:mode.value});
+    reviewer:mode.dataset.active,detail:mode.options[0].text,pending:mode.value,withdrawn:withdrawnReview});
   const captured=state();
-  pickers.permissions($("policy"),mode,captured,confirmReviewer,commandMenu,controls,
+  pickers.permissions($("policy"),mode,captured,confirmReviewer,commandMenu,()=>{withdrawnReview="";controls();},
     ()=>version===id&&json(state())===json(captured));
 };
 function syncPickers(ready,lock){
@@ -1126,19 +1140,25 @@ function syncPickers(ready,lock){
   const sent=requestedSettings(observed);
   const model=sent?.model&&(sent.sending||!$("model").value)?sent:null;
   const review=sent?.reviewer&&(sent.sending||!mode.value)?sent.reviewer:"";
-  policy.hidden=!review&&!$("hint").classList.contains("executionHint")&&!mode.dataset.detail&&!["reviewer","mode","observe","detach","receiving"].some(has);
+  policy.hidden=!review&&!withdrawnReview&&!$("hint").classList.contains("executionHint")&&!mode.dataset.detail&&!["reviewer","mode","observe","detach","receiving"].some(has);
   policy.disabled=!ready||lock;
   const canSelect=retryModelRead()||!snapshot?.active_turn&&(!!$("model").value||has("send_with_model")&&modelOptions.length>0);
   trigger.hidden=!model&&!observed.model&&!observed.effort&&(!canSelect||!snapshot);
   trigger.disabled=!ready||lock||!canSelect;
   // An override is for our next message. Another device can start a different turn first.
   const pending=!mode.hidden&&mode.value;
-  const who=review||pending||mode.dataset.active;
-  const title=who==="full_access"?"完全访问":who==="user"?"由我审批":who==="auto_review"?"Approve for me":"审批方式";
-  const label=observed.permission||(review?"待确认 · "+title:pending?"下轮 · "+title:[title,observed.sandbox].filter(Boolean).join(" · "));
+  // A configured reviewer does not mean the engine will ask. Only a
+  // permission preset requests a new policy alongside the reviewer.
+  const requested=review||pending;
+  const retained=observed.noApproval&&(!requested||mode.dataset.intent==="reviewer");
+  const who=retained?observed.reviewer:requested||mode.dataset.active;
+  const title=who==="full_access"?(retained&&requested?"仍为完全访问":"完全访问"):
+    retained?(requested?"仍不发起审批":"不发起审批"):
+    who==="user"?"由我审批":who==="auto_review"?"Approve for me":"审批方式";
+  const label=observed.permission||[review?"待确认":pending?"下轮":"",title,(!requested||retained)&&observed.sandbox].filter(Boolean).join(" · ");
   if(policy.title!==label){
     policy.title=label;policy.setAttribute("aria-label","权限管理 · "+label);
-    policy.classList.toggle("auto",who==="auto_review");
+    policy.classList.toggle("auto",!retained&&who==="auto_review");
     policy.classList.toggle("fullAccess",who==="full_access");
     const text=policy.querySelector("span");
     if(text)syncPlainText(text,label);else policy.append(el("span",label));
@@ -1158,14 +1178,17 @@ function syncPickers(ready,lock){
 function confirmReviewer(choice,presets){
   const id=version,full=choice==="full_access";
   if(full&&!presets)return;
+  const retained=!presets&&sessionSettings().noApproval;
   composerModal(full?"完全访问":choice==="user"?"由我审批":"Approve for me",
-    el("p",full?"Codex 将可直接联网、读取和修改电脑上的任意文件，不再请求批准。":choice==="user"?"由你决定需要审批的请求。"+(has("observe")?"要在此处回答，请开启「接收审批与提问」。":""):"由 Codex 审查工具请求，仍可能需要人工决定。"),
-    ...(!full?[el("p",presets?"按需请求审批。Windows 沙箱未配置或需要更新时，仅允许只读访问，否则请求工作区写入。":"仅切换审批人，保留现有沙箱和审批策略。")]:[]),
+    el("p",retained?"当前权限 · "+retained:full?"Codex 将可直接联网、读取和修改电脑上的任意文件，不再请求批准。":choice==="user"?"由你决定需要审批的请求。"+(has("observe")?"要在此处回答，请开启「接收审批与提问」。":""):"由 Codex 审查工具请求，仍可能需要人工决定。"),
+    ...(!full?[el("p",presets?"按需请求审批。Windows 沙箱未配置或需要更新时，仅允许只读访问，否则请求工作区写入。":retained?
+      "只切换审批人，下一条消息仍按当前策略执行。如需开启审批，请在电脑上更改会话权限。":"仅切换审批人，保留现有沙箱和审批策略。")]:[]),
     el("p","随下一条新消息请求切换，也可能影响电脑上这个会话的后续轮次。"),
     confirmation("下一轮使用","primary wide",()=>{
       const menu=$("reviewer");
       if(id!==version||menu.disabled||menu.hidden||!has("reviewer")||presets!==!!has("permission"))throw Error("STALE_BINDING");
-      menu.dataset.intent=presets?"permission":"reviewer";menu.value=choice;controls();dismiss();
+      if(!presets&&retained!==sessionSettings().noApproval)throw Error("审批策略已变化，请重新选择。");
+      withdrawnReview="";menu.dataset.intent=presets?"permission":"reviewer";menu.value=choice;controls();dismiss();
     }));
 }
 // A managed engine can go offline before the roster catches up.
@@ -1304,13 +1327,15 @@ function controls(){
     message="上一轮未完成，可以继续发送。";
   }
   const reviewModel=!active&&modelNeedsReview()&&!commandLine($("text").value);
+  const reviewPolicy=withdrawnReview&&!commandLine($("text").value);
   if(ready&&sendable&&reviewModel)message=retryModelRead()?"请点模型按钮，重新读取可用选项。":
     "所选模型或推理强度暂不可用，请重新选择或使用默认设置。";
+  if(ready&&sendable&&reviewPolicy)message="下轮「"+withdrawnReview+"」已失效，请点权限按钮重新选择或沿用当前权限。";
   if(projectFilesRemoved)message+=(message?" ":"")+"文件权限已变更，草稿中的项目附件已移除。";
   // Replacing an unchanged alert on each keystroke also clears a text selection.
   syncPlainText($("draftError"),message);
   $("draftError").toggleAttribute("hidden",!snapshot||!message);
-  $("send").disabled=!ready||lock||!!fileCheck||!sendable||reviewModel||(!selected.length&&!$("text").value.trim());
+  $("send").disabled=!ready||lock||!!fileCheck||!sendable||reviewModel||reviewPolicy||(!selected.length&&!$("text").value.trim());
   $("redirect").hidden=!(active&&has("redirect"));$("redirect").disabled=$("send").disabled;
   const hasInput=!!($("text").value.trim()||selected.length);
   $("send").hidden=(!sendable&&ready&&!waiting&&!syncingTurn)||(canStop&&!hasInput);
@@ -1681,7 +1706,7 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
   awaitingResume=resuming;
   current=row;snapshot=null;watchError="";modelOptions=[];$("effort").replaceChildren();
   taskReplies.opened(row);
-  streamReady=false;resetFiles();renderFlow([]);$("reviewer").value="";liveSettings=null;catalogModel="";
+  streamReady=false;resetFiles();renderFlow([]);$("reviewer").value="";withdrawnReview="";liveSettings=null;catalogModel="";
   decisions([]);
   if(resuming)holdHistory();
   else{
@@ -1865,7 +1890,7 @@ function reconcileReviewer(row){
   const paused=row.state==="active"||row.readonly_reason==="WRITER_BUSY"||
     row.engine==="codex"&&row.actions.includes("stream");
   if(paused&&!row.actions.some(a=>["steer","reviewer","send"].includes(a)))return;
-  menu.value="";
+  withdrawReviewer();
 }
 async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={}){
   if(document.hidden||(!writerCheck&&refreshing?.client===agentClient)||(mobile&&!target))return;
@@ -2490,6 +2515,7 @@ async function submit(op,reply){
     banner("请输入消息，长度不超过 32 KiB。");return;
   }
   if(!reply&&op!=="interrupt"&&localCommand(text))return;
+  if(!reply&&op!=="interrupt"&&withdrawnReview)return;
   if(!reply&&op==="send"&&!turn&&modelNeedsReview())return;
   if(source.state==="history"&&resumeIssue(source,snapshot))return;
   const files=!reply&&op!=="interrupt"?selected.slice():[];
@@ -2530,7 +2556,7 @@ async function submit(op,reply){
     const newerDraft=startedNextDraft();
     if(!reply&&guard===version&&r.outgoing&&(newerDraft||r.outgoing.dispatched&&(r.accepted||r.check))){
       if(files.length)resetFiles();
-      if(args.permission||args.reviewer)$("reviewer").value="";
+      if(args.permission||args.reviewer){$("reviewer").value="";withdrawnReview="";}
       if(args.model===$("model").value)clearModelChoice();
     }
     finishOutgoing(r,guard!==version);
@@ -2946,7 +2972,7 @@ function landing(error=""){
   refreshing=false;awaitingSettings=null;liveSettings=null;catalogModel="";modelOptions=[];catalogAt=0;
   $("switcher").classList.remove("waiting");
   $("footer").hidden=$("scroll").hidden=$("empty").hidden=true;
-  $("reviewer").value="";$("receipt").replaceChildren();
+  $("reviewer").value="";withdrawnReview="";$("receipt").replaceChildren();
   banner("");status("");
   if($("modal").open)dismiss();
   nextActivity=0;drawer=null;noticeSession=null;bindDevice(null);current=null;online=false;snapshot=null;roster=[];lastList="";
@@ -3375,7 +3401,7 @@ function applyScope(data,full=false,request=++scopeRead){
       syncOutgoing();
     }
     if(lostWrite||lostSandbox||lostDecide){
-      $("reviewer").value="";awaitingSettings=null;
+      withdrawReviewer();awaitingSettings=null;
     }
     // Remove privileged requests without discarding an ordinary message
     // answer that is still writable under the new grant.
@@ -4572,6 +4598,7 @@ function historyOptions(row,page){
     if(permits("permission")&&(!mobile||catalog?.sandbox))caps.push("permission");
   }
   current.actions=caps;
+  if(available)reconcileReviewer(current);
   const opts=page.model_options??catalog?.harnesses?.[row.engine]??[];
   if(available&&permits("send_with_model")){
     if(opts.length)current.actions.push("send_with_model");
