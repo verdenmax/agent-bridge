@@ -2175,7 +2175,7 @@ function showOutgoing(draft,status){
     let row=previous.find(n=>n.draft===item&&n.files===files);
     if(row)syncPlainText(row.querySelector(".messageFooter span"),label);
     else{
-      const attachments=files?.map(file=>({name:file.name,local:file,mime:file.type,size:file.size}));
+      const attachments=files&&messageFiles.localAttachments(files);
       row=messageRow({role:"user",text,attachments},current,label);
       row.draft=item;row.files=files;
     }

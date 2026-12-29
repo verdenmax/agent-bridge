@@ -2661,6 +2661,14 @@ function resetFiles(){
   projectFilesRemoved=false;
   selected=[];fileCheck=null;clearPicker();$("attachments").replaceChildren();$("attachments").hidden=true;
 }
+// Receipts outlive the draft. Match a failed selection by identity without
+// retaining its bytes. Removing a sibling can change the displayed number.
+function syncUploadError(r,items){
+  if(!r?.failedFile)return;
+  const item=items.find(f=>r.failedFile.has(f.local));
+  if(!item){delete r.failedFile;r.message="";return;}
+  r.message=[messageFiles.copyLabel(item)?.folder,r.failedFile.get(item.local)].filter(Boolean).join(" · ");
+}
 function renderFiles(){
   const tray=$("attachments"),session=current?.session;
   tray.hidden=!selected.length||busy.has(session)&&!!attempts.get(session)?.outgoing?.files;
@@ -2669,13 +2677,12 @@ function renderFiles(){
   $("attach").dataset.count=selected.length;
   const folderFor=messageFiles.folderHints(selected.filter(f=>fromProject.has(f)).map(f=>fromProject.get(f)+f.name));
   const similar=messageFiles.similarNames(selected);
-  for(const file of selected){
-    // Local files have no directory, project-root copies have an empty one.
-    const path=fromProject.get(file);
-    const copies=selected.filter(other=>fromProject.get(other)===path&&other.name===file.name);
-    const copyNumber=copies.length>1?copies.indexOf(file)+1:0;
+  const items=messageFiles.localAttachments(selected);
+  syncUploadError(attempts.get(session),items);
+  for(const item of items){
+    const file=item.local,path=fromProject.get(file);
     const folder=path===undefined?null:folderFor(path+file.name);
-    const chip=messageFiles.card({local:file,name:file.name,size:file.size,mime:file.type,copyNumber},true,false,folder,similar.has(file.name));
+    const chip=messageFiles.card(item,true,false,folder,similar.has(file.name));
     const remove=el("button",null,"quiet");
     remove.onclick=event=>{
       if(busy.has(current.session))return;
@@ -3156,9 +3163,12 @@ async function submit(op,reply){
   // Check the whole batch locally before binding history or uploading a first byte.
   const uploads=[];
   if(files.length){
+    let checking;
     try{
       for(const file of files){
+        checking=file;
         const copy=await messageFiles.prepareUpload(file);
+        checking=null;
         checkDraft();
         if(fromProject.has(file))fromProject.set(copy,fromProject.get(file));
         uploads.push(copy);
@@ -3166,6 +3176,10 @@ async function submit(op,reply){
       r.outgoing.local=uploads;
     }catch(e){
       r.message=unsentReason(e);
+      if(checking&&guard===version&&selected.includes(checking)){
+        r.failedFile=new WeakMap([[checking,r.message]]);
+        syncUploadError(r,messageFiles.localAttachments(selected));
+      }
       finish();return;
     }
   }
