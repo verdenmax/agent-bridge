@@ -280,14 +280,27 @@ const historyCache=(()=>{
     // the end of another chain so every remaining page stays reachable.
     return rows.findLast(r=>(meta.before===null||!same(r,meta))&&!previous(rows,r))?.slot;
   }
+  // A page-back has a fixed end cursor. Cold starts between appends can
+  // leave several short slices before the page containing its first event.
+  // Use counts only to locate that candidate, then verify the actual overlap.
+  function boundary(book,row,count){
+    let remaining=book.rows.length;
+    while(row&&remaining--&&fresh(row)){
+      const size=row.take??Number(row.version.split(":")[0]);
+      if(count<=size)return row;
+      count-=size;
+      row=previous(book.rows,row);
+    }
+  }
   // A sliding window can displace the first few events of a saved page.
   // Only join at a verified overlap of positioned, identical events. Reuse
   // the original slot and timestamp; "take" is solely for local display.
   function bridge(s,book,old,meta,events){
     const start=events[0]?.position;
     if(start==null)return;
+    const first=old.take&&meta.before!=null?boundary(book,old,events.length):old;
     let remaining=book.rows.length;
-    for(let page=old;page&&remaining--;page=previous(book.rows,page)){
+    for(let page=first;page&&remaining--;page=previous(book.rows,page)){
       const hot=s.hot.get(page.slot);
       if(hot?.row!==page||!fresh(page))return;
       const data=hot.events.slice(0,page.take);
@@ -367,9 +380,6 @@ const historyCache=(()=>{
       visit(s,old);
       preview(old,saved);
     }
-    // Only an explicit page-back may span a saved prefix and its neighbour.
-    // Check those slots alongside the authorized request, never on a watch.
-    const boundary=old?.take&&before!=null&&Promise.all([read(s,old),read(s,previous(book.rows,old))]);
     const result=await call({...args,event_base:saved?old.version:"0"});
     const page=op==="watch"?result.snapshot:result;
     if(!Array.isArray(page?.events))return result;
@@ -379,7 +389,10 @@ const historyCache=(()=>{
         return call(args);
       page.events=JSON.parse(json(saved)).concat(page.events);
     }
-    if(boundary)await boundary;
+    if(page.writer_busy&&!page.events.length)return result;
+    // Read at most one extra slot on explicit page-back, never on a watch.
+    if(op==="transcript"&&before!=null&&old?.take&&page.before!=null&&active())
+      await read(s,boundary(book,old,page.events.length));
     if(active()&&book.grant===page.grant_revision&&validTime(book.until)&&
        current?.session===row.session&&stamp.test(page.event_version)&&
        Number(page.event_version.split(":")[0])===page.events.length&&!page.events.some(e=>e.streaming)){

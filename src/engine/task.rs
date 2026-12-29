@@ -367,6 +367,11 @@ impl Task {
         {
             return Ok(());
         }
+        if let Some(settings) = update.observed {
+            // Native observations update the display only, never the next send policy.
+            s.observed = settings;
+            self.live.reset();
+        }
         if let Some(name) = update.rename {
             s.name = Some(name);
         }
@@ -1327,9 +1332,12 @@ async fn codex_models(cfg: &Config) -> Result<Vec<Value>> {
     let rows = timeout(Duration::from_secs(4), async {
         match codex::options(cfg).await {
             Ok(items) => Ok(items),
-            Err(_) => standalone_read(cfg, read_models)
-                .await
-                .map(codex::model_options),
+            Err(_) => {
+                check_project(&cfg.project)?;
+                standalone_read(cfg, &cfg.project, read_models)
+                    .await
+                    .map(codex::model_options)
+            }
         }
     })
     .await
@@ -1339,23 +1347,50 @@ async fn codex_models(cfg: &Config) -> Result<Vec<Value>> {
 }
 // A missing shared daemon does not imply a missing CLI. This probe opens no thread.
 pub(super) async fn standalone_quota(cfg: &Config) -> Result<Value> {
-    standalone_read(cfg, async |w, r| {
-        stdio_call(w, r, 2, "account/rateLimits/read", json!({})).await
-    })
-    .await
+    // A moved or deleted project cannot invalidate an account-level query.
+    let home = PathBuf::from(crate::platform::home());
+    // Only the primary read must finish in four seconds. Its result must
+    // survive a slow account classification or a child slow to exit on EOF.
+    let deadline = Instant::now() + Duration::from_secs(4);
+    let request = standalone_read(cfg, &home, async |w, r| {
+        let report = timeout_at(
+            deadline,
+            stdio_call(w, r, 2, "account/rateLimits/read", json!({})),
+        )
+        .await
+        .context("TIMEOUT")?;
+        // An API-only provider has no subscription quota. Only distinguish
+        // this on authentication refusal, and never request a token refresh.
+        if let Err(err) = &report
+            && err.to_string() == "CODEX_AUTH_REQUIRED"
+            && let Ok(Ok(account)) = timeout(
+                Duration::from_millis(500),
+                stdio_call(w, r, 3, "account/read", json!({"refreshToken":false})),
+            )
+            .await
+            && (account["account"]["type"] == "apiKey"
+                || (account["account"].is_null() && account["requiresOpenaiAuth"] == false))
+        {
+            bail!("NO_PLAN");
+        }
+        report
+    });
+    timeout_at(deadline + Duration::from_secs(1), request)
+        .await
+        .context("TIMEOUT")?
 }
 
 async fn standalone_read<T>(
     cfg: &Config,
+    cwd: &Path,
     read: impl AsyncFnOnce(&mut ChildStdin, &mut BufReader<ChildStdout>) -> Result<T>,
 ) -> Result<T> {
-    check_project(&cfg.project)?;
     let mut command = engine_command(cfg.program("codex").await?);
     #[cfg(windows)]
     command.creation_flags(0x08000000); // CREATE_NO_WINDOW for background reads
     let mut child = command
         .args(["app-server", "--listen", "stdio://"])
-        .current_dir(&cfg.project)
+        .current_dir(cwd)
         .env_remove("BRIDGE_FORWARD_ADDR")
         .env_remove("UPLINK_HOST")
         .env_remove("UPLINK_PORT")

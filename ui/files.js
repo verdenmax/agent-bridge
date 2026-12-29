@@ -869,8 +869,7 @@ const messageFiles=(()=>{
     render().catch(e=>{
       if(!live())return;
       const interrupted=remote&&connectionInterrupted(e);
-      // A partial transfer may already belong to a newer version than the
-      // offline copy. Leave the choice to the user after the first chunk.
+      // Do not replace a partially received version with an older copy.
       if(interrupted&&!source?.version&&!online&&offlineFiles.openIfSaved(f))return;
       if(f.saved){
         status.textContent="无法读取本机副本。请在联网后重新打开原文件。";
