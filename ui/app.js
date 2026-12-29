@@ -1942,7 +1942,8 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
     if(lastList!==key){
       lastList=key;
       for(const r of attempts.values())if(r.resumeTarget)matchResume(r);
-      renderList();sidebar?.redraw();drawer?.panel?.redraw();
+      renderList();
+      for(const panel of historyPanels())panel.redraw();
     }
     if(current&&!next&&(current.state==="history"||terminal(current))){
       const live=connected(current);
@@ -1984,7 +1985,8 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
     const pending=e.message==="STALE_GRANT";
     openingRoster=pending?cycle:null;
     interruptedDraft(e);
-    online=false;lastList="";renderList();sidebar?.redraw();drawer?.panel?.redraw();
+    online=false;lastList="";renderList();
+    for(const panel of historyPanels())panel.redraw();
     if(mobile){scopeRequest=null;phone.syncConnection();}
     controls();banner(pending?"正在核对新的设备权限…":failure(e).replace(/。$/,"")+"，正在重试…","list");
   }finally{if(refreshing===request){refreshing=false;tour.ready();}}
@@ -3239,7 +3241,7 @@ function restartObservations(){
   nextActivity=0;
   // A first index held for the roster can predate a foreground or route
   // change. Refresh its own filters before publishing the new roster.
-  (drawer?.panel||sidebar)?.resume();
+  for(const panel of historyPanels())panel.resume();
   // Non-Codex tasks may have no capability that reflects approval changes.
   refresh({verifyScope:true});
   if(current?.state==="history"){
@@ -3919,7 +3921,13 @@ function recentPins(page,read){
   const value=session=>values.has(session)?values.get(session):complete?false:undefined;
   return {read,value,pinned:page.items.filter(row=>row.pinned)};
 }
-// One account index for the desktop rail and the phone drawer. Server sorts before pagination.
+// /history can cover a still-mounted rail. Both consume the same activity
+// poll, but each owns its filters and cursor. Dismissed dialogs retain DOM.
+function historyPanels(){
+  const dialog=$("modal").open&&$("dialogBody").querySelector(".historyPanel");
+  return [sidebar,dialog?.panel].filter(Boolean);
+}
+// One account index for the rail, drawer and /history. Server sorts before pagination.
 function historyPanel(search,filtersState,initial=filtersState){
   const compact=!!search, root=el("section",null,"historyPanel"),filters=el("div",null,"historyFilters");
   const q=search||el("input"),project=el("select"),sort=el("select"),list=el("div",null,"results");
@@ -3963,8 +3971,10 @@ function historyPanel(search,filtersState,initial=filtersState){
     const term=q.value.trim().toLowerCase();
     if(!term)return true;
     const log=aliases?namesByThread.get(threadKey(row)):null;
-    return [row.engine,names[row.engine],row.session,aliases?taskTitle(row):row.title,log?.session,log?.title,row.project]
-      .some(s=>s?.toLowerCase().includes(term));
+    if([row.engine,names[row.engine],row.session,aliases?taskTitle(row):row.title,log?.session,log?.title,row.project]
+      .some(s=>s?.toLowerCase().includes(term)))return true;
+    const live=aliases&&row.desktop_running&&connected(row);
+    return idleTask(live)&&live.project===row.project&&matches(live,false);
   }
   function changedPins(items,previous){
     if(!pinPoll)return false;
@@ -3986,6 +3996,14 @@ function historyPanel(search,filtersState,initial=filtersState){
   function observed(){
     if(!atTop())return [];
     const tasks=activeRows.map(historyRow).filter(r=>r.desktop_running&&matches(r));
+    // A task-ID search cannot return its log from the host. Keep the
+    // running reader while this exact log is still confirmed active.
+    if(q.value.trim())for(const live of roster){
+      if(!idleTask(live)||!matches(live,false))continue;
+      const log=namesByThread.get(threadKey(live));
+      if(!log||log.project!==live.project||desktopRefs.get(live.thread_ref)!==log.session)continue;
+      if(historyRow(log).desktop_running&&!tasks.some(r=>r.session===log.session))tasks.push(log);
+    }
     if(!tasks.length||!roster.length)return tasks;
     // An external running log wins over an idle managed binding. Its
     // activity can still predate the binding's last confirmed pin.
@@ -4062,7 +4080,8 @@ function historyPanel(search,filtersState,initial=filtersState){
         nodes.push(heading);
       }
       previous=label;
-      nodes.push(taskEntry(r,folder(r.project),r===binding?null:binding||r));
+      const source=binding&&priority(binding)>=priority(r)?binding:r;
+      nodes.push(taskEntry(r,folder(r.project),r===binding?null:source));
     }
     if(loadError)nodes.push(el("p",loadError),pageButton("重试",()=>{
       // The retry button will be removed. Keep a pending return anchored to
@@ -4120,7 +4139,7 @@ function historyPanel(search,filtersState,initial=filtersState){
   }
   // Refresh an unfinished visit at its saved depth. A new filter starts
   // on page one. Neither can rely on the unfiltered activity poll.
-  const pendingIndex=()=>atTop()&&(pendingKeys||afterFirstPage&&loading);
+  const pendingIndex=()=>pendingKeys||afterFirstPage&&loading;
   function resume(){
     if(pendingIndex())load(0,afterFirstPage?initialDepth:0);
     else if(isConnecting())load();
@@ -4131,7 +4150,7 @@ function historyPanel(search,filtersState,initial=filtersState){
     const generation=++seq,read=++activityRead,revision=observationRevision;
     const active=()=>seq===generation&&mounted()&&(!pendingIndex()||revision===observationRevision);
     const filter={project:project.value,query:q.value.trim(),sort:sort.value};
-    firstRead=atTop()&&!offset&&depth<=60&&!filter.query&&!filter.project&&filter.sort==="recent"?read:0;
+    firstRead=!offset&&depth<=60&&!filter.query&&!filter.project&&filter.sort==="recent"?read:0;
     loading=true;loadError="";
     if(!rows.length)drawRows();
     try{
@@ -4151,7 +4170,7 @@ function historyPanel(search,filtersState,initial=filtersState){
       syncRosterPins([...fetched,...(page.desktop_tasks||[])],read);
       if(selected&&read>=appliedActivity&&fetched.includes(selected))selectedHistoryPin(selected.pinned,read);
       rows=page.items;next=page.next;total=page.total;
-      syncActivity(page);rememberLogs(rows);
+      syncActivity(page);rememberLogs(rows);rememberLogs(tasks);
       if(filtersState&&(!mobile||!filter.query&&!filter.project&&filter.sort==="recent"))filtersState.depth=rows.length;
       const observed=trackDesktop(page,read,!!filter.query||!!filter.project);
       activeRows=observed??tasks;
@@ -4198,8 +4217,8 @@ function historyPanel(search,filtersState,initial=filtersState){
     });
   }
   function activity(page,tasks,latestPins=recentPins(page,appliedActivity)){
-    syncActivity(page);rememberLogs(page.items);
-    let redraw=!!activeRows.length;
+    syncActivity(page);rememberLogs(page.items);rememberLogs(tasks);
+    let redraw=!!activeRows.length||!!q.value.trim()&&roster.some(r=>idleTask(r)&&matches(r,false));
     const recent=sort.value==="recent";
     // The poll is unfiltered and recent-first. Keep the selected history
     // order while retaining native start times across all repaints.
@@ -4216,14 +4235,15 @@ function historyPanel(search,filtersState,initial=filtersState){
       !q.value.trim()&&!project.value&&sort.value==="recent"&&(restored||rows.length<=60)){
       redraw||=next!==page.next||total!==page.total||json(projects)!==json(page.projects)||json(rows)!==json(page.items);
       groupBy="recent";retry=null;
-      rows=page.items;next=page.next;total=page.total;projects=page.projects;loadError="";
+      rows=page.items.slice();next=page.next;total=page.total;projects=page.projects;loadError="";
     }else if(changed)return load(0,pageDepth(),true);
     if(redraw||activeRows.length)paint(true);
   }
   // The first roster refresh also releases an index that finished first.
   const redraw=()=>opening&&!loading?paint(false):drawRows();
   const filter=()=>({query:q.value,project:project.value,sort:sort.value,depth:pendingKeys?0:pageDepth()});
-  return {root,search:q,start,load,resume,highlight,redraw,activity,observed,matches:visible,pins,folder,filter,project:()=>project.value};
+  root.panel={root,search:q,start,load,resume,highlight,redraw,activity,observed,matches:visible,pins,folder,filter,project:()=>project.value};
+  return root.panel;
 }
 // Observe a selected Desktop log without attaching to its engine. A metadata
 // cursor avoids downloading the visible window until the source changes.
@@ -4373,12 +4393,12 @@ function observeDesktop(row,page){
   if(ended){
     clearActivity(row);
     desktopEnds.set(row.session,row.updated);
-    sidebar?.redraw();drawer?.panel?.redraw();renderList();
+    for(const panel of historyPanels())panel.redraw();
+    renderList();
   }
 }
 async function refreshDesktop(){
-  const panel=drawer?.panel||sidebar;
-  if(!catalog?.workspace||(!panel&&current?.state!=="history"&&!idleTask(current)))return;
+  if(!catalog?.workspace||(!historyPanels().length&&current?.state!=="history"&&!idleTask(current)))return;
   const generation=cycle,id=version,row=current,client=agentClient,revision=observationRevision;
   const stale=()=>id!==version||generation!==cycle||client!==agentClient||revision!==observationRevision;
   let page,observed;
@@ -4393,7 +4413,7 @@ async function refreshDesktop(){
         syncRosterPins([...page.items,...(page.desktop_tasks||[])],read);
         const pins=recentPins(page,read);
         if(row?.state==="history")selectedHistoryPin(pins.value(row.session),read);
-        sidebar?.activity(page,tasks,pins);drawer?.panel?.activity(page,tasks,pins);
+        for(const panel of historyPanels())panel.activity(page,tasks,pins);
       }
     }
     if(id!==version||row?.state!=="history"||!snapshot||snapshot.readFailed||observing===id)return;
@@ -4414,7 +4434,7 @@ async function refreshDesktop(){
   }finally{if(observed&&observing===id&&revision===observationRevision)observing=null;}
 }
 function library(){
-  const panel=historyPanel();modal("会话",panel.root);return panel.load();
+  const panel=historyPanel();modal("会话",panel.root);return panel.start();
 }
 function resumeIssue(row,page,ignoreActivity=false){
   if(row.subagent)return "子 Agent 的工作记录仅供查看。";

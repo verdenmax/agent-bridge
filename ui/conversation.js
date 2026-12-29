@@ -606,7 +606,7 @@ function taskEntries(list){
     b.task=r;
     const title=log?r.title:taskTitle(r),time=log?r.updated:taskTime(r);
     const state=log?"":r.readonly_reason==="WRITER_BUSY"?"其他应用占用":r.desktop_running?"运行中 · 仅查看":taskOffline(r)?"离线":r.pending_count?"待处理":r.state!=="history"&&!actionable(r)?"仅查看":"";
-    const source=log?"":connectionSource(r),pinned=!log&&r.pinned;
+    const source=log?"":connectionSource(r),pinned=r.pinned;
     const label=json([title,state,source,r.project,project,time,displayedDay,displayedZone,pinned]);
     if(b.taskLabel!==label){
       b.taskLabel=label;

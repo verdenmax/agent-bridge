@@ -50,11 +50,30 @@ async def check_history_reply(b,pc):
     await pc.locator("#recent").get_by_text("Passive task",exact=True).click()
     await expect(pc.locator("#messages")).to_contain_text("Passive task")
     await pc.locator("#text").fill("保留草稿")
+    # /history is independent of the rail. Keep this reader open through
+    # a pin and reply from another client without consuming the draft.
+    session=await pc.evaluate("current.session")
+    await pc.evaluate("library()")
+    search=pc.locator("#modal input[type=search]")
+    await search.fill("Passive task")
+    match=pc.locator("#modal .entry")
+    await expect(pc.locator("#modal .caption span")).to_have_text("1")
+    await expect(match).to_have_count(1)
+    await b.call("pin",session,"--pinned","true")
     append("assistant",content="外部终端已回复",stop_reason="end_turn")
     await b.call("create","--resume","log-missing","--id","index-result")
     await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+    await expect(match.locator(".pinMark")).to_be_visible()
+    await expect(match.locator(".taskUnread")).to_be_visible()
+    await expect(search).to_be_focused()
+    await b.call("pin",session,"--pinned","false")
+    await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+    await expect(match.locator(".pinMark")).to_have_count(0)
+    await expect(search).to_have_value("Passive task")
+    await pc.locator("#close").click()
     await expect(pc.locator("#messages")).to_contain_text("外部终端已回复")
     await expect(pc.locator("#text")).to_have_value("保留草稿")
+    await expect(pc.locator("#sessionPane .selected .taskUnread")).to_have_count(0)
 
 
 async def check_surface(page, selector, *, dark=False):
@@ -4951,6 +4970,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
               }finally{nextActivity=next;}
             }""",[idle["session"],pinned])
             await expect(active.locator(".pinMark")).to_have_count(int(pinned))
+        # The idle binding is searchable by its own ID, but the external
+        # turn still owns the running indicator and the reader.
+        await pc.locator("#filter").fill(idle["session"])
+        await expect(pc.locator("#recent .caption")).to_be_hidden()
+        await expect(active).to_have_attribute("data-session",origin["session"])
+        await expect(active.locator(".taskSpinner")).to_be_visible()
+        await pc.evaluate("library()")
+        await expect(pc.locator("#modal .entry").filter(has_text="分析输入记录").locator(".taskSpinner")).to_be_visible()
+        await pc.keyboard.press("Escape")
+        await expect(pc.locator("#filter")).to_have_value(idle["session"])
         await pc.locator("#filter").fill("分析输入记录")
         await expect(pc.locator("#sessionPane .entry").filter(has_text="分析输入记录")).to_have_count(1)
         # A narrower query cannot clear an unrelated busy task. A later
