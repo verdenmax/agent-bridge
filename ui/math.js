@@ -54,13 +54,13 @@ const replyMath=(()=>{
     if(open==="$"&&/^\d/.test(body)){
       const next=text[stop+1];
       if(next==="\\"&&/[|，。、；：！？]/.test(body))return;
-      const price=body.match(/^\d[\d,.]*\|/)?.[0];
+      const price=body.match(/^\d[\d,.]*(?:\/\p{L}+)?\|/u)?.[0];
       if(price===body)return;
       if(price&&body.endsWith("|")&&next&&!/[\s，。、；：！？]/.test(next)){
-        // A Markdown destination in a separate cell can contain native
-        // path separators. They do not turn the price into a TeX command.
-        const link=/\|\s*!?\[[^\]\n]*\]\([^\n]*\)\s*\|/.test(body);
-        if((link||next!=="|"&&!body.includes("\\"))&&close(text,stop+1,"$")>stop+1)return;
+        // Native path separators in a file column, with or without a
+        // Markdown label, are independent of the expression that follows.
+        const file=/\|\s*(?:!?\[[^\]\n]*\]\([^\n]*\)|[^|\s]*\\[^|\s]*\.\w+)\s*\|/.test(body);
+        if((file||next!=="|"&&!body.includes("\\"))&&close(text,stop+1,"$")>stop+1)return;
       }
     }
     return text.slice(at,stop+end.length);

@@ -128,12 +128,14 @@
     const limits=assistantRow(null,{role:"assistant"},"在 [0,1) 上：\\[\n\\text{[例](src/raw.md)}\n\\]\n"+
       "|区间|价格|文件|结果|\n|--|--|--|--|\n|[0,1)|$5|[单价](src/price.md)|$(x+1)y$|\n"+
       "|[1,2)|$12.00|[明细](src\\total.csv)|$-\\alpha$|\n"+
+      "|[2,3)|$5/天|src\\daily.md|$-\\alpha$|\n"+
+      "|[3,4)|$2|\\alpha|$|无|$P(A|B)$|\n"+
       "在 [2,3) 内参考 [资料](src/ref.md)，$2|x|$。\n"+
       "[0,1) 与 [说明](src/raw.md)](https://example.org) 和 `[0,1) [说明](src/raw.md)`",thread);
     host.replaceChildren(limits);
     const paths=[...limits.querySelectorAll(".fileLink")].map(l=>l.title);
-    if(limits.querySelectorAll("td").length!==8||limits.querySelectorAll("math").length!==4||
-       !limits.querySelector(".katex-display")||paths.join(" ")!=="src/price.md src/total.csv src/ref.md"||
+    if(limits.querySelectorAll("td").length!==16||limits.querySelectorAll("math").length!==7||
+       !limits.querySelector(".katex-display")||paths.join(" ")!=="src/price.md src/total.csv src/daily.md src/ref.md"||
        !limits.textContent.includes("$12.00"))throw Error("half-open interval or price hid a link or exposed TeX");
     const routes=assistantRow(null,{role:"assistant"},
       String.raw`[主页](src\app\(admin)\page.tsx) 和 .\src\app\[id]\page.tsx，见 [说明](docs/help.md)，取 \(x+1\)。`+"\n"+
