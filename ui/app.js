@@ -2313,7 +2313,9 @@ async function models(session,id){
   try{
     const list=await rpc("models",{session});
     if(id!==version||!has("models")||requested!==snapshot?.model_revision)return;
-    if(list.models.length)modelReadFailed=undefined;
+    // A failed native Codex enumeration may return an empty model list.
+    // Let the user retry without reselecting or losing the draft.
+    modelReadFailed=!list.models.length&&current.engine==="codex"?id:undefined;
     catalogModel=list.current||"";
     installModels(list.models.map(id=>list.options?.find(m=>m.id===id)||{id,efforts:[]}));
     controls();
@@ -3058,6 +3060,14 @@ function finishOutgoing(r,late=false){
       if(refused)showDraftChoice({...choice,rejectedSelection:true});
       if(draft.warning)withdrawnReview=draft.warning;
       $("text").value=draft.text;resize();
+      // An archive can still list the model the resumed engine refused.
+      // Reuse the verified live binding, only for this untouched draft.
+      if(refused&&choice.resumed&&current.state==="history"&&r.draftSource===current.session&&
+         attempts.get(r.session)===r&&(!choice.resumeGrant||choice.resumeGrant===grantKey(catalog))){
+        const live=roster.find(row=>row.session===r.session&&row.managed&&row.engine===current.engine&&
+          row.project===current.project&&sameDraftThread(current.thread_ref||null,row)&&row.actions.includes("models"));
+        if(live)openRejectedResume(live,current,true);
+      }
     }else if(!here&&editing&&historyDraftBinding(current)?.session===r.session){
       // The history editor owns this thread's draft even before leaving it.
       keepUnsentForSession(r.session,draft.text,null,r);
@@ -3354,7 +3364,8 @@ async function submit(op,reply){
     if(sameDraft&&args.model&&grant===catalog?.grant_revision){
       if(!linked&&rejectedModel&&retireOfferedModels(offered))rejectedSelection=true;
       else if(r.check&&r.outgoing)
-        r.outgoing.pendingChoice={model:args.model,effort:args.effort,offered,guard,writeAtStart,grant};
+        r.outgoing.pendingChoice={model:args.model,effort:args.effort,offered,guard,writeAtStart,grant,
+          resumed:!!linked,resumeGrant};
     }
     finish();
     // A refused ACP request may still announce a new permission mode.
@@ -3362,17 +3373,20 @@ async function submit(op,reply){
     const rejectedAcp=linked?.engine==="antigravity"&&sameDraft&&r.failed&&!r.check&&
       !["DENIED","WRITER_BUSY","STALE_BINDING"].includes(r.rejection);
     if(linked&&(rejectedModel||rejectedAcp)&&(!resumeGrant||resumeGrant===grantKey(catalog))){
-      const files=selected,choice=$("model").value,level=$("effort").value,policy=$("reviewer").value;
-      selected=[];
-      select({...linked,title:linked.title||source.title},{resuming:!!source.thread_ref&&!!snapshot?.events.length});
-      if(files.length&&has("upload")){selected=files;renderFiles();}
-      if(choice)showDraftChoice({model:choice,effort:level,rejectedSelection:rejectedModel});
-      if(policy)$("reviewer").value=policy;
-      if(returnToDraft)keyboardTask=version;
-      controls();
+      openRejectedResume(linked,source,rejectedModel,returnToDraft);
     }
     if(r.generation===cycle)refresh();
   }
+}
+function openRejectedResume(linked,source,rejectedModel,returnToDraft=false){
+  const files=selected,choice=$("model").value,level=$("effort").value,policy=$("reviewer").value;
+  selected=[];
+  select({...linked,title:linked.title||source.title},{resuming:!!source.thread_ref&&!!snapshot?.events.length});
+  if(files.length&&has("upload")){selected=files;renderFiles();}
+  if(choice)showDraftChoice({model:choice,effort:level,rejectedSelection:rejectedModel});
+  if(policy)$("reviewer").value=policy;
+  if(returnToDraft)keyboardTask=version;
+  controls();
 }
 function sendAction(){return snapshot?.active_turn&&has("steer")?"steer":"send";}
 $("send").onclick=()=>submit(sendAction());
@@ -4246,7 +4260,7 @@ async function taskCatalog(){
   await Promise.all([cold&&catalogRequest.promise,queryScope()]);
   if(generation!==cycle||!catalog?.workspace||!catalog.write)throw Error("DENIED");
   if(catalogAt===null||!catalog.harnesses||!catalog.defaults)return loadCatalog();
-  if(catalog.acp_revision!==catalogAcp)return loadCatalog();
+  if(catalog.acp_revision!==catalogAcp)return loadCatalog(false);
   const saved=catalog.defaults;
   if(saved.model&&!matchesDefaults(saved,catalogDefaults)){
     const row=catalog.harnesses[saved.harness]?.find(m=>m.id===saved.model);
@@ -4264,6 +4278,9 @@ function loadCatalog(share=true){
   request.promise=readCatalog(request).finally(()=>{
     if(catalogRequest===request)catalogRequest=null;
   });
+  // A full read started before a new scope check can resolve last.
+  // Older callers share the replacement and cannot republish old options.
+  if(catalogRequest?.generation===cycle)catalogRequest.replacement=request.promise;
   catalogRequest=request;
   return request.promise;
 }
@@ -4425,6 +4442,7 @@ function applyScope(data,full=false,request=++scopeRead){
 async function readCatalog(pending){
   const id=cycle, revision=defaultsRevision, request=++scopeRead, data=await rpc("catalog");
   if(id!==cycle)throw Error("DENIED");
+  if(pending.replacement)return pending.replacement;
   if(pending.expired)return loadCatalog();
   // Scope reads can update defaults without updating model discovery.
   const discovered=data.defaults,acp=data.acp_revision;
@@ -4483,8 +4501,12 @@ function projectField(data,preferred,manual=false){
   return {nodes:[field("项目",control),path,other],value:()=>control.value||other.value,manual:()=>!control.value,
     watch(update){
       control.addEventListener("change",()=>update());
-      other.oninput=()=>update(true);
-      other.onchange=()=>update();
+      let editing=false;
+      other.oninput=()=>{editing=true;update(true);};
+      // Editing back to the original path suppresses the change event,
+      // even though the in-flight model read was invalidated by input.
+      other.onchange=()=>{editing=false;update();};
+      other.onblur=()=>{if(editing){editing=false;update();}};
     }};
 }
 // Resolve the destination once. A retry may outlive both the drawer and the
@@ -4613,7 +4635,10 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     const choices=new Map();
     const preferred=()=>choices.get(h.value)||(defaults.harness===h.value?defaults:{});
     const differentProject=()=>project&&h.value==="codex"&&project.value()!==data.project;
-    const chosen=()=>{choices.set(h.value,selection());unavailable=null;modelErrors.delete(h.value);showAvailability();summary();};
+    const chosen=()=>{
+      choices.set(h.value,selection());unavailable=null;modelErrors.delete(h.value);
+      explainOptions(options[h.value]||[]);showAvailability();summary();
+    };
     // Disabling the fieldset or rebuilding its controls can drop focus onto
     // the page. The title stays put unless the user moves on during the read.
     function holdFocus(){
@@ -4706,13 +4731,16 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
         missing.replaceChildren(el("span",old+" 暂不可用，请重新选择。"),
           button("使用引擎默认值","quiet",()=>{m.value="";m.onchange();}));
       }
+      explainOptions(rows);trigger.parentElement?.toggleAttribute("hidden",!rows.length);showAvailability();
+    };
+    function explainOptions(rows){
       const scope=settings?(data.machine?"应用于这台电脑上新建的任务。":"仅应用于已授权的项目。"):"";
       const tip=h.value!=="antigravity"?"":rows[0]?.saved?"当前只显示已保存的选项，创建时由引擎核对。":
         rows.some(row=>row.id===m.value&&row.saved_effort&&e.value)?"已保存的推理强度将在创建时由引擎核对。":
         !rows.length?"首次连接后可从会话中选择模型。":"";
       top.textContent=scope+tip;
-      top.hidden=!top.textContent;trigger.parentElement?.toggleAttribute("hidden",!rows.length);showAvailability();
-    };
+      top.hidden=!top.textContent;
+    }
     // Project probes belong to this form. Never install a target project's
     // options as the computer's defaults or reuse the previous path's models.
     async function syncModels(editing=false,force=false){
@@ -4927,9 +4955,11 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     return latest=>{
       if(!open()||form.disabled||!latest.workspace||!latest.write||grantKey(data)!==grantKey(latest))return;
       checkConflict(latest);
-      if(latest===data||differentProject()||probe||json([data.harnesses,installed])===json([latest.harnesses,latest.installations]))return;
+      if(latest===data||json([data.harnesses,installed])===json([latest.harnesses,latest.installations]))return;
+      // Keep the base catalog fresh without touching another project's
+      // current choices or cancelling its own in-flight discovery.
       data=latest;installed=data.installations;
-      syncModels();
+      if(!differentProject()&&!probe)syncModels();
     };
   }
 }
@@ -5918,7 +5948,7 @@ function historyOptions(row,page){
   // Keep other projects' options local to this reader and grant, including
   // across watch updates. Never put them in the computer's default catalog.
   if(choose&&row.engine==="codex"&&!page.model_options&&catalog?.write&&catalog.model_project&&
-     row.project&&row.project!==catalog.model_project){
+     row.project&&!catalogModels(row).length){
     const grant=grantKey(catalog);
     if(historyModels?.grant!==grant||historyModels.project!==row.project)historyModels={grant,project:row.project};
   }else{

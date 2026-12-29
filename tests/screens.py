@@ -3238,18 +3238,22 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#receipt button")).to_have_count(0)
         await expect(pc.locator("#text")).to_have_value("首次启动草稿")
         assert events==["send"],events
-        # Only an explicit refresh or reselect retries a missing session catalog.
-        for retry in ("#refresh","#roster .entry"):
+        # An empty list allows an in-place retry without sending or polling the CLI.
+        for retry in ("#modelPicker","#refresh","#roster .entry"):
             events.clear()
             (b.project/"bad-model-page").touch()
             await pc.evaluate("models(current.session,version)")
             (b.project/"bad-model-page").unlink()
             await pc.evaluate("refresh()")
-            await expect(pc.locator("#modelPicker")).to_be_disabled()
+            await expect(pc.locator("#modelPicker")).to_be_enabled()
             assert events==["models"],events
             if retry=="#refresh":
                 await pc.locator("#settings").click()
             await pc.locator(retry).click()
+            if retry=="#modelPicker":
+                await expect(pc.locator("#choicePanel")).to_be_visible()
+                await pc.keyboard.press("Escape")
+            await expect(pc.locator("#model option").nth(1)).to_have_count(1)
             await expect(pc.locator("#modelPicker")).to_be_enabled()
             await expect(pc.locator("#model")).to_have_value("")
             await expect(pc.locator("#text")).to_have_value("首次启动草稿")
