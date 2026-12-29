@@ -1410,6 +1410,19 @@ async def check_composer(page):
         const grant=catalog,send=$("send"),file=new File(["draft"],"choice.txt");
         selected=[file];renderFiles();
         liveSettings={...previous,sandbox:"dangerFullAccess",approval_policy:"never"};
+        // The outgoing upload can outlive its editor. On failure, only the
+        // recovered draft should inherit the warning from its revoked preset.
+        const delayed={session:id,op:"send",generation:cycle,outgoing:{text:"upload",files:1}};
+        attempts.set(id,delayed);busy.add(id);mode.value="user";
+        try{
+          withdrawReviewer();
+          current={...idle,session:"other-editor"};withdrawnReview="";
+          finishOutgoing(delayed,true);
+          if(drafts.get(id)?.warning!=="由我审批"||withdrawnReview)
+            throw Error("upload lost or misdirected a withdrawn permission warning");
+        }finally{
+          current=idle;busy.delete(id);attempts.delete(id);drafts.delete(id);withdrawnReview="";
+        }
         mode.value="user";controls();
         send.dispatchEvent(new KeyboardEvent("keydown",{key:" ",bubbles:true}));
         if(mobile)applyScope({...grant,sandbox:false});
