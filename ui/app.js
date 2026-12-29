@@ -1738,17 +1738,38 @@ function keepFirstDraft(session,text){
 // Only the client that closed a binding receives the verified history
 // destination. Offer other desktop tabs a copy, never guess from a title.
 const closedDrafts=new Map();
+function unviewedTexts(record){
+  const texts=record?.unsent&&!record.unsentViewed?record.unsent.map(item=>item.text):[];
+  if(record?.firstUnsent&&!record.firstViewed)texts.push(record.firstUnsent);
+  return texts;
+}
+function preserveClosedDrafts({session,title,engine},history){
+  const record=attempts.get(session),texts=new Set(unviewedTexts(record));
+  if(history){
+    // A resumed binding and its log may already share the same receipt.
+    // Keep only unseen text, never transfer a command or answer a question.
+    for(const text of unviewedTexts(attempts.get(history.session)))texts.delete(text);
+    for(const text of texts)keepUnsentForSession(history.session,text);
+    return;
+  }
+  const draft=current?.session===session?firstDraft||$("text").value:drafts.get(session)?.text;
+  if(draft)texts.add(draft);
+  const label=names[engine]+" · "+(title||"未命名任务")+" · "+short(session);
+  const closed={label,texts};
+  // A different tab can close an idle binding before a rejection reaches us.
+  // The in-flight message becomes recoverable only after definite failure.
+  if(record?.outgoing&&!record.accepted)record.outgoing.closed=closed;
+  for(const prior of unconfirmed)if(prior.session===session&&prior.outgoing)prior.outgoing.closed=closed;
+  if(texts.size)closedDrafts.set(session,closed);
+}
 function observeClosedDrafts(list){
   if(mobile||!roster.length&&!closedDrafts.size)return;
   const remaining=new Set(list.map(row=>row.session));
   let changed=false;
   for(const key of remaining)if(closedDrafts.delete(key))changed=true;
-  for(const {session,title,engine,managed,state} of roster){
-    if(!managed||state!=="idle"||session===closing||remaining.has(session))continue;
-    const text=current?.session===session?firstDraft||$("text").value:drafts.get(session)?.text;
-    if(!text)continue;
-    const label=names[engine]+" · "+(title||"未命名任务")+" · "+short(session);
-    closedDrafts.set(session,{text,label});
+  for(const row of roster){
+    if(!row.managed||row.state!=="idle"||row.session===closing||remaining.has(row.session))continue;
+    preserveClosedDrafts(row);
     changed=true;
   }
   if(changed)updateTaskChecks();
@@ -1783,14 +1804,15 @@ function taskChecks(){
   }
   const title=closedDrafts.size?(entries.length?"核对任务与草稿":"已断开任务的草稿"):"核对新任务";
   if(closedDrafts.size)entries.push(el("p","断开的任务仅在本页保留文字。刷新或关闭页面前，请复制需要的内容。"));
-  for(const [key,draft] of closedDrafts){
-    entries.push(messageRow({role:"user",text:draft.text},null,draft.label),
+  for(const [key,draft] of closedDrafts)for(const text of draft.texts){
+    entries.push(messageRow({role:"user",text},null,draft.label),
       button("丢弃草稿","quiet danger",()=>{
-        modal("丢弃这份草稿？",el("p",draft.text),button("取消","quiet",taskChecks),
+        modal("丢弃这份草稿？",el("p",text),button("取消","quiet",taskChecks),
           confirmation("确认丢弃","border danger",()=>{
             if(closedDrafts.get(key)===draft){
-              closedDrafts.delete(key);
-              if(drafts.get(key)?.text===draft.text)drafts.delete(key);
+              draft.texts.delete(text);
+              if(!draft.texts.size)closedDrafts.delete(key);
+              if(drafts.get(key)?.text===text)drafts.delete(key);
             }
             updateTaskChecks();taskChecks();
           }));
@@ -2917,7 +2939,11 @@ function finishOutgoing(r,late=false){
     // A resume receipt can replace the status later. Keep only the count
     // with the receipt, without retaining files or inspecting a new draft.
     if(draft.files&&(late||editing||!here))r.missingAttachments=draft.files;
-    if(r.followup){
+    if(!here&&draft.closed&&draft.text&&!roster.some(row=>row.session===r.session)){
+      draft.closed.texts.add(draft.text);
+      closedDrafts.set(r.session,draft.closed);
+      updateTaskChecks();
+    }else if(r.followup){
       // The next watch may retire this form after rejection. Keep its answer
       // with the original receipt, independent of the main draft.
       keepUnsent(attempts.get(r.session)||r,draft.text,r.followup);
@@ -5727,7 +5753,9 @@ function confirmDisconnect(row,valid){
       if(generation!==cycle)return;
       if(linked?.session===session)delete linked.draftSource;
       const history=result.history;
-      const matched=history&&threadKey(history)===threadKey(row);
+      const matched=history&&history.project===row.project&&threadKey(history)===threadKey(row);
+      preserveClosedDrafts(row,matched&&history);
+      if(!matched)updateTaskChecks();
       // A different editor may have replaced the confirmation while we waited.
       if(inDialog(notice)){dismiss();flash("已断开 Bridge 连接");}
       roster=roster.filter(r=>r.session!==session);

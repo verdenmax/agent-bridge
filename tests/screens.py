@@ -3341,6 +3341,24 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.unroute("**/rpc",observe_send)
         await pc.locator("#text").fill("继续原会话")
         release_close=asyncio.Event()
+        @asynccontextmanager
+        async def held_rejection(text):
+            entered,release=asyncio.Event(),asyncio.Event()
+            async def reject(route):
+                if route.request.post_data_json["op"]!="send":return await route.fallback()
+                entered.set()
+                await release.wait()
+                await route.fulfill(json={"ok":True,"data":{"state":"rejected","detail":"BUSY"}})
+            await pc.route("**/rpc",reject)
+            try:
+                await pc.locator("#text").fill(text)
+                await pc.locator("#send").click()
+                await asyncio.wait_for(entered.wait(),5)
+                yield
+            finally:
+                release.set()
+                await pc.wait_for_function("()=>!busy.size")
+                await pc.unroute("**/rpc",reject)
         async def disconnect(select_binding):
             await expect(pc.locator("#roster .entry")).to_contain_text("Bridge")
             if select_binding:
@@ -3351,6 +3369,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 await expect(pc.locator("#dialogBody")).to_contain_text("原消息的 1 个附件未保留")
                 await pc.locator("#close").click()
                 await expect(pc.locator("#text")).to_have_value("继续原会话")
+                async with held_rejection("断开前被拒的消息"):
+                    await pc.locator("#text").fill("继续原会话")
+                await expect(pc.locator("#receipt")).to_contain_text("查看未发送的消息")
             await pc.locator("#commands").click()
             await pc.locator("#choicePanel").get_by_text("断开 Bridge 连接",exact=True).click()
             await pc.get_by_role("button",name="确认断开").click()
@@ -3380,6 +3401,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 await pc.locator("#close").click()
                 await pc.get_by_role("button",name="放弃修改并退出").click()
                 await expect(pc.locator("#modal")).to_be_hidden()
+                await pc.locator("#receipt").get_by_text("查看未发送的消息").click()
+                await expect(pc.locator("#dialogBody .bubble")).to_have_text("断开前被拒的消息")
+                await pc.locator("#close").click()
             await expect(pc.locator("#text")).to_have_value(latest)
             await expect(pc.locator("#send")).to_be_enabled()
             # An old resume receipt must not send later drafts back to the closed binding.
@@ -3463,16 +3487,23 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#receipt")).to_contain_text("没有返回会话 ID")
         assert (b.project/"opened").read_text().splitlines()==["missing"]
         session=await pc.evaluate("current.session")
-        await b.call("close",session)
-        await pc.evaluate("refresh()")
-        await expect(pc.locator("#roster .entry")).to_have_count(0)
         # Another tab closed the binding. Its receipt cannot choose a new
-        # destination for the draft on this page.
+        # destination. Preserve rejected texts on both sides of the close.
+        async with held_rejection("先拒绝的消息"):
+            await pc.locator("#text").fill("稍后拒绝的消息")
+        async with held_rejection("稍后拒绝的消息"):
+            await pc.locator("#text").fill("首次启动草稿")
+            await b.call("close",session)
+            await pc.evaluate("refresh()")
+            await expect(pc.locator("#roster .entry")).to_have_count(0)
         await pc.get_by_role("button",name="查看已断开任务的草稿").click()
-        await expect(pc.locator("#dialogBody .bubble")).to_have_text("首次启动草稿")
-        await expect(pc.locator("#dialogBody").get_by_role("button",name="复制消息")).to_be_visible()
-        await pc.get_by_role("button",name="丢弃草稿").click()
-        await pc.get_by_role("button",name="确认丢弃").click()
+        saved=["先拒绝的消息","首次启动草稿","稍后拒绝的消息"]
+        while saved:
+            await expect(pc.locator("#dialogBody .bubble")).to_have_text(saved)
+            await expect(pc.locator("#dialogBody").get_by_role("button",name="复制消息").first).to_be_visible()
+            await pc.get_by_role("button",name="丢弃草稿").first.click()
+            await pc.get_by_role("button",name="确认丢弃").click()
+            saved.pop(0)
         await expect(pc.locator("#taskCheck")).to_be_hidden()
         assert not await pc.evaluate("key=>drafts.has(key)",session)
         await expect(pc.locator("#dialogBody")).to_be_empty()
