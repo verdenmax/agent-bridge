@@ -7,7 +7,7 @@
   try{
     const live=document.createElement("pre");
     host.append(live);
-    const start="最小 \\(k\\)。\n\\[\n\\frac{\\sum_{i=1}^{k}s_i}\n{\\sum_{i=1}^{n}s_i}\\geq 0.99";
+    const start="最小 **\\(k\\)**。\n\\[\n\\frac{\\sum_{i=1}^{k}s_i}\n{\\sum_{i=1}^{n}s_i}\\geq 0.99";
     syncAssistantStream(live,start);
     const first=live.querySelector("math");
     if(!first||!live.textContent.endsWith("0.99"))throw Error("incomplete equation lost");
@@ -28,6 +28,16 @@
     if(!wide.isConnected||!wide.scrollLeft||body.querySelectorAll("math").length!==4||
        !body.textContent.includes("\\unknown")||body.querySelector("a,img,.fileLink")||
        !row.message.text.startsWith(more))throw Error("lost reading position, raw source or literal text");
+    const mixed="单价 $5，数量$x$，cd $HOME/dir/$USER\n"+
+      "|运算|示例|\n|--|--|\n|$P(A|B)$|$2 + \\text{ src/t.md }$|\n"+
+      "得：\\[\nx=1\n\\]，证毕。\n下一段\n- $$\ny=1\n$$\n\\[\n\\text{[示例](src/raw.md)}";
+    const result=assistantRow(null,{role:"assistant"},mixed,thread);
+    host.replaceChildren(result);
+    if(result.querySelectorAll("math").length!==5||result.querySelectorAll("td").length!==2||
+       !result.querySelector("li math")||!result.textContent.includes("[示例](src/raw.md)")||
+       !result.textContent.includes("单价 $5，数量")||!result.textContent.includes("$HOME/dir/$USER")||
+       !result.textContent.includes("证毕。\n下一段")||result.querySelector(".fileLink,.replyFiles"))
+      throw Error("formula boundaries changed inline text, table columns or file actions");
   }finally{host.remove();}
   return true;
 })()

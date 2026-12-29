@@ -9,6 +9,7 @@ const quota=(()=>{
   const percent=n=>n>0&&n<1?"<1%":n<100&&n>99?">99%":Math.round(n)+"%";
   const messages={missing:"未安装对应的 CLI",sign_in:"请先在电脑上登录",no_plan:"当前账户未提供套餐额度",unavailable:"暂时无法读取额度",offline:"暂时连不上电脑",denied:"需要整台电脑的查看权限"};
   const liveErrors={timeout:"实时查询超时",missing:"未找到可用的 Codex 引擎",launch:"无法启动 Codex 引擎",
+    forbidden:"Codex 未允许此账户查询额度",
     unsupported:"此版本的 Codex 不支持额度查询",empty:"Codex 未返回有效额度",unavailable:"实时查询暂不可用"};
   function fetchQuota(harness){
     const old=cache.get(harness);
@@ -21,7 +22,15 @@ const quota=(()=>{
       const offline=networkFailure(e)||["OFFLINE","DIRECT_FAILED","RELAY_OFFLINE"].includes(e.message);
       return {status:e.message==="DENIED"?"denied":offline?"offline":"unavailable"};
     }).then(data=>{
-      next.until=Date.now()+(next.retry?5000:45000);
+      const now=Date.now();
+      next.until=now+(next.retry?5000:45000);
+      if(data.status==="ok"){
+        // A reset or a day-old local sample can expire before the normal refresh.
+        const ends=data.windows.map(w=>w.resets).filter(Number.isFinite);
+        if(Number.isFinite(data.observed))ends.push(data.observed+86401);
+        const expires=Math.min(...ends)*1000;
+        next.until=Math.min(next.until,expires>now?expires:now+5000);
+      }
       next.view=data;
       if(cache.get(harness)===next&&harness===selected())paint(data);
       return data;

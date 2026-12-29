@@ -925,7 +925,11 @@ impl Library {
     }
     // A recent local observation can fill in for an unavailable Codex control socket.
     // Only inspect a few indexed tails, without trusting file names or scanning the full history.
-    pub(super) async fn codex_limits(&self, cfg: &Config) -> Result<Option<Value>> {
+    pub(super) async fn codex_limits(
+        &self,
+        cfg: &Config,
+        report: impl Fn(i64, &Value) -> Option<Value> + Send + 'static,
+    ) -> Result<Option<Value>> {
         let entries = self.entries(cfg, false).await?;
         let cfg_path = cfg.codex.join("sessions");
         Ok(tokio::task::spawn_blocking(move || {
@@ -934,38 +938,42 @@ impl Library {
                 .filter(|e| e.engine == "codex" && !e.subagent && e.path.starts_with(&cfg_path))
                 .collect::<Vec<_>>();
             logs.sort_unstable_by_key(|e| std::cmp::Reverse(e.stamp));
-            logs.into_iter()
-                .take(4)
-                .filter_map(|entry| {
-                    let f = checked(&entry.path).ok()?;
-                    let meta = file_stamp(&f).ok()?;
-                    if meta.dev != entry.version.dev || meta.ino != entry.version.ino {
+            let tails = logs.into_iter().take(4).filter_map(|entry| {
+                let f = checked(&entry.path).ok()?;
+                let meta = file_stamp(&f).ok()?;
+                if meta.dev != entry.version.dev || meta.ino != entry.version.ino {
+                    return None;
+                }
+                let mut log = Log::open(f, &entry.path, meta.len, 512 * 1024, None).ok()?;
+                let mut bytes = vec![];
+                log.append(log.len.saturating_sub(512 * 1024), log.len, &mut bytes)
+                    .ok()?;
+                Some(bytes)
+            });
+            let mut samples = Vec::new();
+            for bytes in tails {
+                samples.extend(bytes.split(|b| *b == b'\n').filter_map(|line| {
+                    if !line.windows(13).any(|v| v == b"\"rate_limits\"") {
                         return None;
                     }
-                    let mut log = Log::open(f, &entry.path, meta.len, 512 * 1024, None).ok()?;
-                    let mut bytes = vec![];
-                    log.append(log.len.saturating_sub(512 * 1024), log.len, &mut bytes)
-                        .ok()?;
-                    bytes.rsplit(|b| *b == b'\n').find_map(|line| {
-                        if !line.windows(13).any(|v| v == b"\"rate_limits\"") {
-                            return None;
-                        }
-                        let row: Value = serde_json::from_slice(line).ok()?;
-                        let p = &row["payload"];
-                        let stamp = event_time(&row["timestamp"])?;
-                        (row["type"] == "event_msg"
-                            && p["type"] == "token_count"
-                            && p["rate_limits"].is_object())
-                        .then(|| {
-                            (
-                                stamp,
-                                json!({"observed":stamp/1000,"rateLimits":p["rate_limits"]}),
-                            )
-                        })
-                    })
-                })
-                .max_by_key(|(t, _)| *t)
-                .map(|(_, v)| v)
+                    let mut row: Value = serde_json::from_slice(line).ok()?;
+                    let p = &row["payload"];
+                    if row["type"] != "event_msg"
+                        || p["type"] != "token_count"
+                        || !p["rate_limits"].is_object()
+                    {
+                        return None;
+                    }
+                    let stamp = event_time(&row["timestamp"])?;
+                    Some((stamp, row["payload"]["rate_limits"].take()))
+                }));
+            }
+            // Validate newest first, after reading the tails. A window can reset during I/O.
+            samples.sort_by_key(|(stamp, _)| *stamp);
+            samples
+                .into_iter()
+                .rev()
+                .find_map(|(stamp, limits)| report(stamp / 1000, &limits))
         })
         .await?)
     }
@@ -1125,6 +1133,15 @@ impl Library {
                 let desktop_active: Vec<_> = active.iter().map(|e| &e.key).collect();
                 let next = start + page.len();
                 let mut result = json!({"items":page,"desktop_active":desktop_active,"desktop_tasks":desktop_tasks,"projects":projects,"total":selected.len(),"next":(next<selected.len()).then_some(next)});
+                // A rename outside this page can enter an empty search or move
+                // a row across a sort boundary. Compare only names in scope,
+                // independently of the current filter, file order and messages.
+                let names = data
+                    .values()
+                    .filter(|e| allowed(e))
+                    .filter_map(|e| e.native_name.as_deref().map(|name| (&e.key, name)))
+                    .collect::<std::collections::BTreeMap<_, _>>();
+                result["names_revision"] = json!(digest(serde_json::to_vec(&names)?));
                 if parent.is_some() {
                     result["agent_running"] = json!(
                         selected

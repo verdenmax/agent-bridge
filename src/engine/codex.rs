@@ -26,6 +26,12 @@ pub(crate) fn writer_busy(cfg: &Config, id: &str) -> bool {
 
 // Native refusal is authoritative even when a writer arrived after our probe.
 // Never relay upstream error text (may contain local paths or account details).
+pub(super) fn rpc_refusal(method: &str, error: &Value) -> &'static str {
+    if method == "account/rateLimits/read" && error["code"] == 403 {
+        return "CODEX_QUOTA_DENIED";
+    }
+    refusal(error)
+}
 pub(super) fn refusal(error: &Value) -> &'static str {
     if error["code"] == -32601 {
         return "UNSUPPORTED";
@@ -147,7 +153,7 @@ impl Client {
                 if matches!(method, "turn/steer" | "turn/interrupt") {
                     bail!(turn_refusal(e))
                 }
-                bail!(refusal(e))
+                bail!(rpc_refusal(method, e))
             }
             return v
                 .get_mut("result")
@@ -477,20 +483,19 @@ pub async fn list(cfg: &Config, observers: Option<&Observers>) -> Result<Vec<Inf
         );
         info.readonly_reason = unavailable.then_some("READ_ONLY");
         info.project = Some(cwd);
-        info.title = t["name"]
-            .as_str()
-            .and_then(thread_name)
-            .or_else(|| t["preview"].as_str().and_then(thread_name));
+        info.title = t["name"].as_str().and_then(thread_name).or_else(|| {
+            let preview = files::title_preview(t["preview"].as_str()?.trim());
+            thread_name(preview).map(|s| s.chars().take(110).collect())
+        });
         info.updated = t["updatedAt"].as_u64().and_then(|t| t.checked_mul(1000));
         out.push(info);
     }
     Ok(out)
 }
 pub(super) fn thread_name(raw: &str) -> Option<String> {
-    let title: String = clean(files::title_preview(raw.trim()))
-        .chars()
-        .take(110)
-        .collect();
+    // Only a generated preview is abbreviated. Search, list and watch
+    // use the same explicit name, including its distinguishing suffix.
+    let title = clean(raw.trim());
     (!title.trim().is_empty()).then_some(title)
 }
 // codex-tui 0.177.4 can advertise source=vscode on a shared server.
@@ -824,7 +829,7 @@ impl Recent {
         if let Some(kind) = waiting_on(t) {
             view["waiting_on"] = json!(kind);
         }
-        view["name"] = t["name"].clone();
+        view["name"] = json!(t["name"].as_str().and_then(thread_name));
         view["model_provider"] = t["modelProvider"].clone();
         if let Some(last) = self.last {
             if last["status"] == "completed"
@@ -977,7 +982,7 @@ async fn recent(
     Ok(view)
 }
 pub(super) fn rename(id: &str, name: &str) -> (&'static str, Value) {
-    ("thread/name/set", json!({"threadId":id,"name":name}))
+    ("thread/name/set", json!({"threadId":id,"name":name.trim()}))
 }
 pub(super) fn control(
     id: &str,
@@ -1079,7 +1084,7 @@ pub async fn run(
         if let Some(kind) = waiting_on(t) {
             view["waiting_on"] = json!(kind);
         }
-        view["name"] = t["name"].clone();
+        view["name"] = json!(t["name"].as_str().and_then(thread_name));
         view["model_provider"] = t["modelProvider"].clone();
         return Ok(view);
     }
@@ -1103,6 +1108,9 @@ pub async fn run(
             c.check_ready(cfg, t, &joined, observers, session).await?;
         }
         let result = c.call(method, params).await?;
+        if command == "rename" {
+            ensure!(result.is_object(), "INVALID_RESPONSE");
+        }
         if command == "review" {
             ensure!(result["reviewThreadId"] == id, "UNKNOWN_RESULT");
             let root = turn_id(&result, None)?;

@@ -36,7 +36,7 @@ const replyMath=(()=>{
     }
     return -1;
   }
-  function inline(text,at,open){
+  function sourceAt(text,at,open){
     const end=delimiters.get(open);
     if(!end)return;
     const start=at+open.length;
@@ -46,26 +46,38 @@ const replyMath=(()=>{
     const body=text.slice(start,stop);
     if(!body.trim())return;
     // Currency ranges, shell variables and literal examples are not TeX.
-    if(open==="$"&&(/\s$/.test(body)||/[\d$]/.test(text[stop+1]||"")||
-        /^\d[\d.,]*\s/.test(body)||body.includes("`")))return;
-    return formula(text.slice(at,stop+end.length),open);
+    if(open==="$"&&(/\s$/.test(body)||/[\w$]/.test(text[stop+1]||"")||body.includes("`")))return;
+    return text.slice(at,stop+end.length);
   }
-  function block(lines,i){
-    const first=lines[i].trimStart(),open=first.match(/^(\\\[|\$\$)/)?.[0];
+  function inline(text,at,open){
+    const source=sourceAt(text,at,open);
+    if(source)return formula(source,open);
+  }
+  function block(lines,i,line){
+    // A display may follow a short introduction on the same line.
+    const prefix=line.match(/^[^`\\$>#[|*-]+[:：]\s*(?=\\\[|\$\$)/)?.[0]||"";
+    const first=line.slice(prefix.length).trimStart(),open=first.match(/^(\\\[|\$\$)/)?.[0];
     if(!open)return;
     const end=delimiters.get(open);
     if(close(first,open.length,end)>=0)return;
-    let size=first.length;
+    let size=first.length,last=i;
     for(let j=i+1;j<lines.length&&(size+=lines[j].length+1)<=limit;j++){
       const line=lines[j];
       if(/^\s*(?:~~~|```|\\\[)/.test(line))break;
       const stop=close(line,0,end);
-      if(stop<0)continue;
+      if(stop<0){
+        if(line.trim()&&last===j-1)last=j;
+        continue;
+      }
       const suffix=line.slice(stop+end.length);
       if(open==="$$"&&stop===0&&suffix.includes("$$"))break;
       const source=[first,...lines.slice(i+1,j),line.slice(0,stop+end.length)].join("\n");
-      return {node:formula(source,open),last:j,suffix};
+      return {prefix,node:formula(source,open),last:j,suffix};
     }
+    // An unfinished display must not turn example paths into live file
+    // previews. Keep only this paragraph literal, so later prose still works.
+    const raw=[first,...lines.slice(i+1,last+1)].join("\n");
+    return {prefix,node:document.createTextNode(raw),last,suffix:""};
   }
-  return {inline,block};
+  return {inline,block,sourceAt};
 })();

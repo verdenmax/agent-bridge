@@ -973,6 +973,52 @@ async def acp_history(root):
         assert not any(m.get("saved") for m in (await b.call("catalog"))["harnesses"]["antigravity"])
 
 
+async def quota_sources(root):
+    from datetime import datetime, timezone
+    root.mkdir()
+    env={"HOME":str(root),"PATH":fixture_path(root),"TMPDIR":str(root),"LANG":"C.UTF-8","USER":"tester"}
+    now=int(datetime.now(timezone.utc).timestamp())
+    folder=root/".codex"/"sessions"
+    folder.mkdir(parents=True)
+    def sample(offset,**limits):
+        return dict(type="event_msg",timestamp=datetime.fromtimestamp(now+offset,timezone.utc).isoformat(),
+                    payload=dict(type="token_count",rate_limits=limits))
+    def log(i,*events):
+        head=dict(type="session_meta",payload=dict(id=f"00000000-0000-4000-8000-{i:012}",cwd=str(root)))
+        (folder/f"{i}.jsonl").write_text("".join(json.dumps(row)+"\n" for row in (head,*events)))
+    async def read(**reply):
+        (root/"quota-live").write_text(json.dumps(reply))
+        async with Bridge(env,root,root/"svc",("--network","direct")) as b:
+            return await b.call("quota","codex")
+
+    # The legacy single bucket can lack an ID. An explicit ID still wins
+    # over the compatibility field name or even a contradictory map key.
+    old=await read(result=dict(rateLimits=dict(primary=dict(usedPercent=24))))
+    assert old["source"]=="standalone" and old["windows"][0]["remaining"]==76,old
+    other=dict(limitId="other",primary=dict(usedPercent=91))
+    log(1,sample(-10,limit_id="other",primary=dict(used_percent=91)))
+    log(2,sample(-90000,primary=dict(used_percent=12)))
+    none=await read(result=dict(rateLimitsByLimitId=dict(codex=other),rateLimits=other))
+    assert none["status"]=="unavailable" and none["live_error"]=="empty",none
+
+    # Validate each event before choosing the latest, both in one tail and
+    # across files. An explicit sign-in request rules out a history fallback.
+    log(1,sample(-60,limit_id="codex",primary=dict(used_percent=11),private="not-public"),
+        sample(-600,primary=dict(used_percent=22)),
+        sample(-30,limit_id="other",primary=dict(used_percent=91)),sample(-15))
+    log(2,sample(3600,primary=dict(used_percent=88)))
+    log(3,sample(-5,primary=dict(used_percent=77,resets_at=now-1)),
+        sample(-2,primary=dict(used_percent=21,resets_at="unknown")))
+    history=await read(result=dict(rateLimitsByLimitId=dict(codex={}),rateLimits=other))
+    assert history["source"]=="history" and history["observed"]==now-60,history
+    assert history["windows"][0]["remaining"]==89 and "not-public" not in str(history),history
+    auth=await read(error=dict(code=401,message="private credentials"))
+    assert auth["status"]=="sign_in" and "windows" not in auth and "private" not in str(auth),auth
+    denied=await read(error=dict(code=403,message="quota denied"))
+    assert denied["live_error"]=="forbidden" and "windows" not in denied,denied
+    assert not (root/"opened").exists() and not (root/"unexpected-turn").exists()
+
+
 async def main(root):
     env={"HOME":str(root),"PATH":os.environ["PATH"],"TMPDIR":str(root),
          "XDG_CONFIG_HOME":str(root/".config"),"XDG_DATA_HOME":str(root/".local"),
@@ -990,6 +1036,7 @@ async def main(root):
             assert await b.call("list")==[]
             print("PASS AG01 AG08")
             return
+    await quota_sources(root/"quota")
     await acp_history(root/'archive')
     tools = Path(fixture_path(root))
     # Keep the catalog CLI on PATH. Only the ACP engine needs the user fallback.

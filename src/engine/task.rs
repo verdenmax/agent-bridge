@@ -222,9 +222,15 @@ impl TurnAction {
                 state.events.append(received(event));
             }
             Self::Rename(name) => {
-                ensure!(response["error"].is_null(), "NATIVE_REJECTED");
-                ensure!(response["result"].is_object(), "UNKNOWN_RESULT");
-                state.name = Some(name);
+                if let Some(error) = response.get("error") {
+                    ensure!(
+                        error.is_object() && response.get("result").is_none(),
+                        "INVALID_RESPONSE"
+                    );
+                    bail!(codex::refusal(error));
+                }
+                ensure!(response["result"].is_object(), "INVALID_RESPONSE");
+                state.name = codex::thread_name(&name);
             }
         }
         Ok(())
@@ -232,10 +238,16 @@ impl TurnAction {
 }
 // Only settings persist. A sandbox override belongs to this submission.
 struct TurnOptions {
+    purpose: Opening,
     settings: Value,
     preset: Option<codex::Preset>,
     validate_codex_model: bool,
     claude_init: Option<EngineSettings>,
+}
+#[derive(Clone, Copy)]
+enum Opening {
+    Turn,
+    Rename,
 }
 struct State {
     claude_models: Option<Arc<[Value]>>,
@@ -247,7 +259,7 @@ struct State {
     observed: Value,
     // Only the resume future owns the strong reference. Dropping it on
     // timeout, refusal or cancellation ends the opening phase automatically.
-    opening: std::sync::Weak<()>,
+    opening: std::sync::Weak<Opening>,
     active: Option<String>,
     stop: Option<oneshot::Sender<()>>,
     events: Timeline,
@@ -357,17 +369,19 @@ impl Task {
 
     async fn info(&self) -> Info {
         let s = self.state.lock().await;
-        let (state, mut actions) = if s.active.is_some() || s.opening.upgrade().is_some() {
-            let mut actions = vec!["history", "models"];
-            if s.stop.is_some() {
-                actions.push("interrupt");
-            }
-            ("active", actions)
-        } else if s.stopped.is_some() && s.native.is_none() {
-            ("offline", vec!["history"])
-        } else {
-            ("idle", vec!["history", "send", "models", "send_with_model"])
-        };
+        let opening = s.opening.upgrade();
+        let (state, mut actions) =
+            if s.active.is_some() || matches!(opening.as_deref(), Some(Opening::Turn)) {
+                let mut actions = vec!["history", "models"];
+                if s.stop.is_some() {
+                    actions.push("interrupt");
+                }
+                ("active", actions)
+            } else if s.stopped.is_some() && s.native.is_none() {
+                ("offline", vec!["history"])
+            } else {
+                ("idle", vec!["history", "send", "models", "send_with_model"])
+            };
         let mut readonly_reason = None;
         if s.claude_models.as_deref().is_some_and(<[_]>::is_empty) {
             actions.retain(|a| !matches!(*a, "models" | "send_with_model"));
@@ -380,7 +394,7 @@ impl Task {
             if state == "idle"
                 && let Some(id) = s.native.as_deref()
             {
-                if codex::writer_busy(&self.cfg, id) {
+                if opening.is_none() && codex::writer_busy(&self.cfg, id) {
                     readonly_reason = Some("WRITER_BUSY");
                     actions.retain(|a| !matches!(*a, "send" | "send_with_model"));
                 } else {
@@ -516,6 +530,7 @@ impl Task {
         }
         let settings = self.state.lock().await.settings.clone();
         let mut options = TurnOptions {
+            purpose: Opening::Turn,
             settings,
             preset: None,
             validate_codex_model: true,
@@ -562,7 +577,11 @@ impl Task {
                 }
             })?;
         let mut p = json!({"cwd":self.cfg.project});
-        let settings = &options.settings;
+        // Opening for a title change must not apply the last turn's overrides.
+        let settings = match options.purpose {
+            Opening::Rename => &Value::Null,
+            Opening::Turn => &options.settings,
+        };
         if let Some(preset) = &mut options.preset {
             if preset.needs_readiness() {
                 let readiness = timeout_at(
@@ -579,7 +598,7 @@ impl Task {
         if let Some(reviewer) = settings["reviewer"].as_str() {
             p["approvalsReviewer"] = json!(reviewer)
         }
-        if settings["model"] != "" {
+        if settings["model"].as_str().is_some_and(|m| !m.is_empty()) {
             if options.validate_codex_model {
                 // The shared daemon's catalog can differ from this executable
                 // or project. Check before allocating or resuming a thread.
@@ -648,7 +667,9 @@ impl Task {
         if let Some(preset) = &options.preset {
             ensure!(preset.confirmed(&result), "CODEX_PERMISSION_UNCONFIRMED");
         }
-        self.live.settings(&result);
+        if matches!(options.purpose, Opening::Turn) {
+            self.live.settings(&result);
+        }
         Ok(id.to_owned())
     }
     async fn run(&self, op: &Op, marker: &str, library: &library::Library) -> Result<Value> {
@@ -762,8 +783,15 @@ impl Task {
                 };
                 ensure!(s.active.is_none(), "BUSY");
                 ensure!(s.stopped.is_none() || s.native.is_some(), "STALE_BINDING");
-                // Includes resume/opening. Steer and streaming never enter this branch.
-                s.events.turn_started_at = now_millis();
+                let rename = match op {
+                    Op::Control {
+                        command, argument, ..
+                    } if command == "rename" => argument.as_deref(),
+                    _ => None,
+                };
+                if rename.is_none() {
+                    s.events.turn_started_at = now_millis();
+                }
                 // The session queue owns startup. Let history readers through while checking
                 // the selected model and the original native conversation.
                 let native = s.native.clone();
@@ -818,6 +846,11 @@ impl Task {
                     }
                 }
                 let mut options = TurnOptions {
+                    purpose: if rename.is_some() {
+                        Opening::Rename
+                    } else {
+                        Opening::Turn
+                    },
                     settings,
                     preset: op.permission().map(codex::Preset::new),
                     validate_codex_model: matches!(op, Op::Send { .. }),
@@ -826,7 +859,7 @@ impl Task {
                 // thread/resume can hold the rollout lock before replying.
                 // Keep reads nonblocking and publish no turn or stop handle yet.
                 let _opening = if self.engine == "codex" && native.is_some() {
-                    let token = Arc::new(());
+                    let token = Arc::new(options.purpose);
                     self.state.lock().await.opening = Arc::downgrade(&token);
                     Some(token)
                 } else {
@@ -834,6 +867,27 @@ impl Task {
                 };
                 let (mut child, mut input, mut output, opened) =
                     self.launch(native.as_deref(), &mut options).await?;
+                // A metadata write needs the verified native binding but no turn,
+                // interrupt handle, decision channel, or synthetic completion.
+                if let Some(name) = rename {
+                    let id = opened.as_deref().context("STALE_BINDING")?;
+                    let (method, params) = codex::rename(id, name);
+                    let result = stdio_call(&mut input, &mut output, 3, method, params).await;
+                    drop(input);
+                    if timeout(Duration::from_secs(2), child.wait()).await.is_err() {
+                        let _ = child.kill().await;
+                    }
+                    let result = result.map_err(|err| match err.to_string().as_str() {
+                        "ENGINE_EOF" | "ENGINE_TRUNCATED" => anyhow::anyhow!("DISCONNECTED"),
+                        "ENGINE_INVALID_JSON" | "ENGINE_OVERSIZE" => {
+                            anyhow::anyhow!("INVALID_RESPONSE")
+                        }
+                        _ => err,
+                    })?;
+                    ensure!(result.is_object(), "INVALID_RESPONSE");
+                    self.state.lock().await.name = codex::thread_name(name);
+                    return Ok(json!({"state":"accepted","detail":"rename"}));
+                }
                 let mut s = self.state.lock().await;
                 ensure!(s.active.is_none() && s.native == native, "STALE_BINDING");
                 if let Some(id) = opened {
@@ -1183,20 +1237,13 @@ impl Task {
                 if v["id"] == 3 {
                     ensure!(v.get("result").is_some(), "INVALID_RESPONSE");
                     awaiting_start = false;
-                    if let Op::Control {
-                        command, argument, ..
-                    } = op
+                    if let Op::Control { command, .. } = op
+                        && command == "review"
                     {
-                        if command == "rename" {
-                            self.state.lock().await.name = argument.clone();
-                            return Ok("completed");
-                        }
-                        if command == "review" {
-                            // Review completes on its root turn, while interrupt
-                            // targets the working turn from turn/started.
-                            ensure!(v["result"]["reviewThreadId"] == thread, "STALE_BINDING");
-                            review_turn = Some(codex::turn_id(&v["result"], None)?.to_owned());
-                        }
+                        // Review completes on its root turn, while interrupt
+                        // targets the working turn from turn/started.
+                        ensure!(v["result"]["reviewThreadId"] == thread, "STALE_BINDING");
+                        review_turn = Some(codex::turn_id(&v["result"], None)?.to_owned());
                     }
                     if matches!(op, Op::Send { .. }) {
                         native_turn = codex::turn_id(&v["result"], None)?.into();
@@ -1509,7 +1556,7 @@ async fn stdio_call(
                 v["error"].is_object() && v.get("result").is_none(),
                 "INVALID_RESPONSE"
             );
-            bail!(codex::refusal(&v["error"]))
+            bail!(codex::rpc_refusal(method, &v["error"]))
         }
         return v
             .get_mut("result")

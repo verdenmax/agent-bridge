@@ -520,11 +520,11 @@ async def check_composer(page):
           reader.scrollTop+=distance(wide)+wide.clientHeight/2;
           rememberReading(reader,pages,false);
           wide.scrollLeft=60;
-          const top=distance(wide);
+          const top=distance(wide),fraction=wide.scrollLeft/(wide.scrollWidth-wide.clientWidth);
           if(!wide.scrollLeft)throw Error("equation is too short to scroll");
           await tick(watch,{snapshot:{events:[...prior.events,{...older,text:centered,position:3,message_ref:first.message_ref}]}});
           const settled=$("messages").lastElementChild.querySelector(".katex-display");
-          if(Math.abs(distance(settled)-top)>3||settled.scrollLeft!==60)
+          if(Math.abs(distance(settled)-top)>3||Math.abs(settled.scrollLeft-fraction*(settled.scrollWidth-settled.clientWidth))>1)
             throw Error("lost reading position in streamed formula");
           await tick(stream,{parts:[]});
           // The long opening paragraphs wrap much more than the short lines
@@ -537,6 +537,27 @@ async def check_composer(page):
             reader.style.width="60%";reflowReader(reader,pages);
             if(Math.abs(distance(marker))>36)throw Error("lost the long reply's reading position");
           }finally{reader.style.width=width;end();}
+          // The first complete formula formats the preceding plain stream.
+          // Two identical equations still have independent horizontal offsets.
+          {
+            const prefix="## "+lines.join("\\n## ")+"\\n",equation="$$"+"x".repeat(120)+"$$";
+            snapshot=prior;draw(snapshot);end();
+            await tick(stream,{parts:[{...first,text:prefix}]});
+            const flow=$("flow"),range=mark(flow);
+            reader.scrollTop+=distance(range);rememberReading(reader,pages,false);
+            if(!mobile)selection.addRange(range);
+            const text=prefix+equation+"\\n"+equation;
+            await tick(stream,{parts:[{...first,text}]});
+            if(Math.abs(distance(mark(flow)))>36||!mobile&&selection.toString()!==needle)
+              throw Error("first streamed formula displaced the reader");
+            flow.querySelectorAll(".katex-display")[1].scrollLeft=80;
+            const record={...older,text,position:3,message_ref:first.message_ref};
+            await tick(watch,{snapshot:{events:[...prior.events,record]}});
+            const [a,b]=$("messages").lastElementChild.querySelectorAll(".katex-display");
+            if(a.scrollLeft||!b.scrollLeft)throw Error("lost horizontal position of streamed equation");
+            selection.removeAllRanges();end();
+            await tick(stream,{parts:[]});
+          }
           // A confirmed resume leaves a non-interactive view of the last
           // transcript until the new binding publishes its own first page.
           snapshot=prior;draw(snapshot);holdHistory();snapshot=null;
@@ -976,7 +997,7 @@ async def check_composer(page):
       }
     }""")
     # Exercise the same capability transition as an externally steered Codex turn.
-    positions=await page.evaluate("""()=>{
+    positions=await page.evaluate("""async()=>{
       const original=[current,snapshot,liveSettings,$("text").value,$("model").value,$("reviewer").value];
       const pending=new Option("Next","next-model");
       const prior=attempts.get(current.session);
@@ -1039,12 +1060,28 @@ async def check_composer(page):
       title.value="题".repeat(166)+"AB";title.dispatchEvent(new Event("input"));
       if($("dialogError").textContent)throw Error("valid name rejected");
       const confirm=$("dialogBody").querySelector(".primary");
+      const submit=confirm.onclick;
       let clicks=0;
       confirm.onclick=()=>{clicks++;};
       for(const repeat of [false,true,true])
         title.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",repeat}));
       if(clicks!==1)throw Error("held Enter repeated rename");
-      dismiss();
+      // A pending write must stay locked until the same receipt is resolved.
+      const call=rpc,entered=title.value;
+      let request;
+      try{
+        rpc=async(op,args)=>{
+          if(op==="control"){request=args.id;return {state:"dispatching"};}
+          if(op==="status"&&request&&request===args.id)return {state:"rejected",detail:"BUSY"};
+          return call(op,args);
+        };
+        confirm.onclick=submit;
+        await submit();
+        if(!title.readOnly||confirm.isConnected)throw Error("pending rename unlocked");
+        await $("dialogBody").querySelector(".problem button").onclick();
+        if(title.readOnly||title.value!==entered||!confirm.isConnected||!$("dialogError").textContent)
+          throw Error("cannot correct rejected rename");
+      }finally{rpc=call;dismiss();}
       $("text").value="/rename one\\ntwo";resize();$("send").click();
       if($("modal").open||!$("banner").textContent.includes("换行")||$("text").value!=="/rename one\\ntwo")
         throw Error("multiline name silently changed");
@@ -1735,6 +1772,20 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # Native renames change only the name index. No activity, user message
         # or manual refresh should be needed to replace the open history title.
         names_file=b.project/".codex"/"session_index.jsonl"
+        # A different, unopened project enters and leaves an empty search.
+        search=pc.locator("#filter")
+        await search.fill("另一端改名")
+        await expect(pc.locator("#recent")).to_contain_text("没有匹配的会话")
+        names_file.write_text(json.dumps({"id":"00000000-0000-4000-8000-000000000001",
+                                         "thread_name":"另一端改名"})+"\n")
+        await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+        await expect(links.filter(has_text="另一端改名")).to_have_count(1)
+        await expect(search).to_be_focused()
+        names_file.unlink()
+        await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+        await expect(links).to_have_count(0)
+        await search.fill("")
+        await expect(links.filter(has_text="Start 1")).to_have_count(1)
         names_file.write_text(json.dumps({"id":"00000000-0000-4000-8000-000000000000",
                                          "thread_name":"CLI 改名","updated_at":"2026-01-02T04:00:00Z"})+"\n")
         await expect(pc.locator("#sessionTitle")).to_have_text("CLI 改名",timeout=12000)
@@ -4533,13 +4584,27 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 await refresh();
                 if(!finish||!document.querySelector(".quotaList").textContent.includes("剩余 43%"))
                   throw Error("quota heartbeat did not retain its card");
-                finish({status:"ok",plan:"pro",source:"standalone",checked:Date.now()/1000,windows:[{label:"每周限额",remaining:41}]});
+                finish({status:"ok",plan:"pro",source:"standalone",checked:now()/1000,
+                  windows:[{label:"每周限额",remaining:41,resets:now()/1000+20}]});
               }finally{Date.now=now;rpc=call;}
             }""")
             await expect(page.locator(".quotaList")).to_contain_text("剩余 41%")
             await expect(page.locator(".quotaList")).to_contain_text("独立引擎实时查询")
             await expect(page.locator(".quotaList")).not_to_contain_text("来自本地记录")
             await expect(page.locator('.quotaList [data-harness="codex"] h3 small')).to_have_count(1)
+            # A known reset beats the normal 45-second refresh interval.
+            await page.wait_for_function("()=>!refreshing")
+            await page.evaluate("""async ()=>{
+              const now=Date.now,call=rpc;
+              try{
+                rpc=(op,body)=>op==="quota"&&body.harness==="codex"
+                  ?Promise.resolve({status:"ok",windows:[{label:"每周限额",remaining:98}]})
+                  :call(op,body);
+                Date.now=()=>now()+25000;
+                await refresh();
+              }finally{Date.now=now;rpc=call;}
+            }""")
+            await expect(page.locator('.quotaList [data-harness="codex"]')).to_contain_text("剩余 98%")
             if page is app:
                 # Restoring a drawer must use the reconnected grant without
                 # another tap, preserving the original filter and return focus.
