@@ -169,8 +169,8 @@ impl Host {
             }
             path
         };
-        let policy = a.file_policy.clone();
-        tokio::task::spawn_blocking(move || files::browse(&path, &op, &policy)).await?
+        let access = a.clone();
+        tokio::task::spawn_blocking(move || files::browse(&path, &op, &access)).await?
     }
     fn in_scope(&self, a: &Access, key: &str) -> bool {
         a.machine()

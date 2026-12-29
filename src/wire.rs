@@ -66,6 +66,10 @@ pub enum Op {
         #[arg(long)]
         #[serde(skip_serializing_if = "Option::is_none")]
         after: Option<String>,
+        /// Validate a previously listed, sorted directory before reusing its pages.
+        #[arg(long, requires = "sort", conflicts_with = "after")]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        listing_base: Option<String>,
     },
     /// Read a bounded text or image preview from the active project.
     ReadFile {
@@ -644,6 +648,21 @@ impl Op {
         } = self
         {
             ensure!(base.len() <= 76, "BAD_CURSOR");
+        }
+        if let Self::Files {
+            listing_base: Some(s),
+            after,
+            sort,
+            ..
+        } = self
+        {
+            ensure!(
+                after.is_none()
+                    && sort.is_some()
+                    && s.len() == 64
+                    && s.bytes().all(|b| b.is_ascii_hexdigit()),
+                "BAD_CURSOR"
+            );
         }
         if let Self::Watch { since: Some(s), .. } = self {
             ensure!(
