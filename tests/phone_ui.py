@@ -988,6 +988,34 @@ class Device:
         await expect(page.locator("#hearing")).to_have_text("请核对")
         await cancel_twice()
         await expect(box).to_have_value(draft)
+        # While the previous steer awaits its receipt, an empty editor can
+        # already belong to a new dictation. A rejection must keep both.
+        await page.evaluate("""()=>{
+          const session=current.session;
+          window.voiceSend={session,rpc,attempt:attempts.get(session)};
+          rpc=(op,args)=>op==="steer"?new Promise(resolve=>{voiceSend.resolve=resolve}):voiceSend.rpc(op,args);
+          voiceSend.sent=submit("steer");
+        }""")
+        try:
+            await expect(page.locator("#mic")).to_be_enabled()
+            await page.locator("#mic").tap()
+            await expect(page.locator("#hearing")).to_have_text("请核对")
+            await page.evaluate("""()=>{
+              voiceSend.resolve({state:"rejected",detail:"BUSY"});return voiceSend.sent;
+            }""")
+            await expect(box).to_have_value("")
+            await expect(page.locator("#receipt")).to_contain_text("查看未发送的消息")
+            await page.locator("#finishVoice").tap()
+            await expect(box).to_have_value("请核对手机端。")
+        finally:
+            await page.evaluate("""async()=>{
+              const {session,attempt,resolve,sent}=voiceSend;
+              resolve?.({state:"rejected",detail:"BUSY"});await sent;
+              rpc=voiceSend.rpc;delete window.voiceSend;phone.cancel();
+              if(attempt)attempts.set(session,attempt);else attempts.delete(session);
+              controls();
+            }""")
+            await box.fill(draft)
         # A keyboard can leave Stop immediately below an approval. Its upper
         # edge and the lower edge of Send must both stay in the scrolling footer.
         viewport=page.viewport_size
@@ -1049,8 +1077,32 @@ class Device:
           e.scrollTop+e.clientHeight>=e.scrollHeight-1""")
         await box.evaluate("el=>el.select()")
         await page.locator("#mic").click()
-        await page.locator("#finishVoice").click()
+        await expect(page.locator("#hearing")).to_have_text("请核对")
+        # The phone can finish dictation and retry input while its computer
+        # is unreachable. Repeated list failures must keep the selection.
+        self.list_offline=True
+        try:
+            await page.evaluate("refresh({writerCheck:true})")
+            await expect(page.locator("#live")).to_have_text("离线")
+            await page.locator("#finishVoice").click()
+            await expect(box).to_have_value("请核对手机端。")
+            await expect(page.locator("#send")).to_be_disabled()
+            self.speech_error="SPEECH_PERMISSION"
+            await page.locator("#mic").click()
+            again=page.get_by_text("重新听写",exact=True)
+            await expect(again).to_be_visible()
+            self.speech_error=None
+            await page.evaluate("refresh({writerCheck:true})")
+            await again.click()
+            await expect(page.locator("#hearing")).to_have_text("请核对")
+            assert await page.evaluate("bridgeBack()")
+            await expect(page.locator("#send")).to_be_disabled()
+        finally:
+            self.list_offline=False
+            self.speech_error=None
+            await page.evaluate("refresh({writerCheck:true})")
         await expect(box).to_have_value("请核对手机端。")
+        await expect(page.locator("#send")).to_be_enabled()
         for code, button, action in [
             ("SPEECH_PERMISSION","打开应用权限设置","microphoneSettings"),
             ("SPEECH_SERVICE_PERMISSION","打开系统语音设置","recognitionSettings")

@@ -1237,12 +1237,12 @@ function syncPairButtons(){
   mode.replaceChildren(label);
   if(online)refreshMode(label).then(syncPairButtons,()=>{label.textContent="连接方式 · 暂时无法读取";});
 }
-// A transport interruption must not blur a draft the user is typing.
-// Keep editing local to this view. Commands still require sessionReady().
+// Dictation blurs the editor and can open a retry sheet. Keep this phone's
+// editable draft through transport retries, never the authority to send.
 let typingOffline;
 function interruptedDraft(error){
   const box=$("text");
-  typingOffline=box===document.activeElement&&!box.disabled&&connectionInterrupted(error)?version:null;
+  typingOffline=(mobile||box===document.activeElement)&&!box.disabled&&connectionInterrupted(error)?version:null;
 }
 function controls(){
   if($("modal").open)$("startTask")?.syncConnection();
@@ -1383,7 +1383,7 @@ function controls(){
   syncPlainText($("hint"),running?"执行中":has("send_peer")?(active?"发送将排队":"协作消息"):(active&&has("steer")?"追加指令":""));
   showSettings();syncPickers(ready,lock);
   if(dialogSession===version)$("dialogBody").querySelector(".sessionInfo")?.sync();
-  if(mobile)phone.controls(ready,active,lock,sendable||waiting||draftOnly);
+  if(mobile)phone.controls(sendable||waiting||draftOnly,lock&&!write?.outgoing);
   messageFiles.sync();receipt();focusOpenedTask();
 }
 let receiptKey;
@@ -1424,13 +1424,13 @@ function receipt(){
 // A task path can start a new draft from the directory or the conversation.
 // A preview of the outgoing attachment still belongs to the in-flight one.
 function startedNextDraft(){
-  return !!$("text").value||draftDialog&&$("modal").open||messageFiles.choosingPath();
+  return !!$("text").value||draftDialog&&$("modal").open||messageFiles.choosingPath()||
+    mobile&&phone.recording();
 }
 function editingDraft(){
   // A picker can already belong to the next message before it returns a value.
   return firstDraft||startedNextDraft()||selected.length||$("model").value||$("reviewer").value||
-    fileCheck||$("picker").onchange||$("fileViewer").open||$("choicePanel").open||
-    mobile&&phone.recording();
+    fileCheck||$("picker").onchange||$("fileViewer").open||$("choicePanel").open;
 }
 function setAttempt(session,r){
   // Keep unread text available without adding it to the next action's payload.
