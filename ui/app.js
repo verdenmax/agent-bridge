@@ -1187,7 +1187,7 @@ function interruptedDraft(error){
   typingOffline=box===document.activeElement&&!box.disabled&&connectionInterrupted(error)?version:null;
 }
 function controls(){
-
+  if($("modal").open)$("startTask")?.sync();
   $("taskFolder").hidden=!current||!projectFiles();
   $("taskFolder").disabled=!online;
   $("sessionMeta").classList.toggle("folderLink",!mobile&&!$("taskFolder").hidden&&online);
@@ -1958,6 +1958,7 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
     openingRoster=pending?cycle:null;
     interruptedDraft(e);
     online=false;lastList="";renderList();sidebar?.redraw();drawer?.panel?.redraw();
+    quota.tick();
     if(mobile){scopeRequest=null;phone.syncConnection();}
     controls();banner(pending?"正在核对新的设备权限…":failure(e).replace(/。$/,"")+"，正在重试…","list");
   }finally{if(refreshing===request){refreshing=false;tour.ready();}}
@@ -3489,7 +3490,11 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     const updateAction=()=>{
       const info=installed?.[h.value];
       missing.hidden=!unavailable;
-      go.disabled=!missing.hidden||(!settings&&(installationErrors.has(h.value)||!!info&&!info.selected));
+      // Keep local edits available. A pending submission owns its own lock and receipt.
+      go.disabled=!online||!missing.hidden||(!settings&&(installationErrors.has(h.value)||!!info&&!info.selected));
+      if(!form.disabled)syncPlainText(go,pending.textContent+(online?"":"（等待连接）"));
+      const detect=installHint.querySelector("button");
+      if(detect)detect.disabled=!online;
     };
     // Remember explicit choices only inside this form, including a return
     // to engine defaults. setModels rechecks them against the latest catalog.
@@ -3507,7 +3512,6 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       const empty=h.value==="codex"&&m.disabled;
       const retry=issue||empty||unavailable||rejected||info&&!info.selected;
       installHint.replaceChildren();installHint.hidden=!info&&!retry;
-      updateAction();
       let text=issue||(info?installationText(h.value,info):"");
       if(empty&&!issue&&(!info||info.selected)){
         text+=(text?"。":"")+"未读到 Codex 模型列表"+(unavailable?"。":"，可使用引擎默认值。");
@@ -3519,6 +3523,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       }
       if(retry){
         installHint.append(button("重新检测","quiet",async()=>{
+          if(!online)return;
           $("dialogError").textContent="";
           form.disabled=true;
           try{
@@ -3530,9 +3535,10 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
             // saved defaults, which may even belong to a different engine.
             setModels(unavailable||selection());
           }catch(e){if(open())throw e;}
-          finally{form.disabled=false;}
-        }));
+          finally{form.disabled=false;updateAction();}
+        },{keepFocus:true}));
       }
+      updateAction();
     };
     const setModels=(saved=defaults.harness===h.value?defaults:{})=>{
       const rows=options[h.value]||[];
@@ -3636,6 +3642,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       await refresh();
     }
     const go=button(pending.textContent,"primary wide",async()=>{
+      if(!online)return;
       form.disabled=true;
       report.replaceChildren();
       go.textContent=settings?"正在保存…":"正在创建任务…";
@@ -3650,9 +3657,9 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
         }
         throw e;
       }
-      finally{form.disabled=go.hidden;go.textContent=pending.textContent;}
+      finally{form.disabled=go.hidden;updateAction();}
     },{keepFocus:true});
-    go.id="startTask";
+    go.id="startTask";go.sync=updateAction;
     setModels();
     fields.replaceChildren(...(project?.nodes||[]),top,section,missing,installHint);
     pending.replaceWith(go);

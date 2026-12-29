@@ -33,7 +33,8 @@ const quota=(()=>{
     }).then(data=>{
       const now=Date.now();
       next.until=now+(next.retry?5000:45000);
-      for(const w of data.windows||[])if(w.resets*1000>now)next.until=Math.min(next.until,w.resets*1000);
+      // A response can cross the reset while in transit. Check again on the next heartbeat.
+      for(const w of data.windows||[])if(w.resets)next.until=Math.min(next.until,w.resets*1000);
       if(data.observed)next.until=Math.min(next.until,(data.observed+86400)*1000);
       next.view=usable(data,now)||{status:"unavailable"};
       if(cache.get(harness)===next&&harness===selected())paint(next.view);
@@ -66,6 +67,21 @@ const quota=(()=>{
     if(waiting)populate(waiting.parentElement);
   }
   function render(node,data){
+    const list=node.parentElement,body=$("dialogBody");
+    // A retry may still be holding its previous offline view.
+    if(data.status==="offline"&&list&&[...list.children].every(row=>{
+      const entry=cache.get(row.dataset.harness);
+      return entry?.view?.status==="offline"&&entry.until!==Infinity;
+    })){
+      list.replaceChildren(el("p",messages.offline,"quotaOffline"));
+      return;
+    }
+    // A slower card above the last one can grow after the user scrolled down.
+    const atEnd=body.scrollTop>0&&body.scrollTop+body.clientHeight>=body.scrollHeight-1;
+    renderCard(node,data);
+    if(atEnd)body.scrollTop=body.scrollHeight;
+  }
+  function renderCard(node,data){
     const head=node.querySelector("h3");
     head.querySelector("small")?.remove();
     if(data.plan)head.append(el("small",data.plan[0].toUpperCase()+data.plan.slice(1)+" 套餐"));
@@ -129,12 +145,26 @@ const quota=(()=>{
       if(id===cycle&&cache.get(key)?.promise===read&&inDialog(node)&&allowed())render(node,data);
     });
   }
-  // The visible roster already has a foreground heartbeat. Keep the
-  // current values in place while refreshing, including on mobile.
+  const visibleCard=key=>document.querySelector(`#modal[open].quotaPage section[data-harness="${key}"]`);
+  // Keep valid windows during an outage without starting any network reads.
+  function expire(){
+    for(const [key,entry] of cache){
+      const value=usable(entry.view);
+      if(value===entry.view)continue;
+      entry.view=value||{status:"offline"};
+      if(key===selected())paint(entry.view);
+      const row=visibleCard(key);
+      if(row)render(row,entry.view);
+    }
+  }
+  // The visible roster already has a foreground heartbeat.
   function tick(){
     if(document.hidden||!allowed())return;
+    if(!online)return expire();
     const panel=document.querySelector("#modal[open].quotaPage");
     if(panel){
+      const offline=panel.querySelector(".quotaOffline");
+      if(offline&&[...cache.values()].every(entry=>entry.until<=Date.now()))populate(offline.parentElement);
       for(const node of panel.querySelectorAll("section[data-harness]")){
         const entry=cache.get(node.dataset.harness);
         if(!entry||entry.until<=Date.now())update(node);
@@ -147,7 +177,13 @@ const quota=(()=>{
     for(const [key,entry] of cache)entry.promise.then(data=>{
       if(data.status!=="offline"||!online||cache.get(key)!==entry)return;
       cache.delete(key);
-      const row=document.querySelector(`#modal[open].quotaPage section[data-harness="${key}"]`);
+      const offline=document.querySelector("#modal[open].quotaPage .quotaOffline");
+      if(offline&&allowed()){
+        cache.clear();
+        populate(offline.parentElement);
+        return;
+      }
+      const row=visibleCard(key);
       if(row&&allowed())row.replaceWith(card(key));
       else if(key===selected())sync();
     });

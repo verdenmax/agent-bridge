@@ -1879,10 +1879,24 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#defaults").click()
         await expect(pc.locator("#startTask")).to_be_disabled()
         await pc.unroute("**/rpc",retired)
+        # Reconnecting restores discovery, not a stale default's eligibility to save.
+        assert await pc.evaluate("""()=>{
+          const retry=document.querySelector(".installHint button"),save=$("startTask");
+          try{
+            online=false;controls();
+            if(!retry.disabled||!save.disabled)return false;
+            online=true;controls();
+            return !retry.disabled&&save.disabled;
+          }finally{online=true;controls();}
+        }""")
         await pc.locator("#taskPicker").click()
         await pc.locator('[data-model="haiku"]').click()
         await expect(pc.locator("#taskModel")).to_have_value("haiku")
         await expect(pc.locator("#taskEffort")).to_have_value("")
+        assert await pc.evaluate("""()=>{
+          try{online=false;controls();return $("startTask").disabled;}
+          finally{online=true;controls();}
+        }""")
         await expect(pc.locator("#startTask")).to_be_enabled()
         await pc.locator("#close").click()
         await pc.evaluate("""()=>{
@@ -4088,8 +4102,22 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator(".taskOptions summary").click()
         await expect(app.locator("#harness")).to_have_value("codex")
         await capture(app,"task")
+        # A known outage must not turn a local draft into an uncertain creation.
+        device_ui.list_offline=True
+        try:
+            await app.evaluate("refresh({writerCheck:true})")
+            await expect(app.locator("#startTask")).to_be_disabled()
+            await expect(app.locator("#startTask")).to_contain_text("等待连接")
+            await app.locator("#prompt").fill("保留正在写的任务")
+            await app.locator("#harness").select_option("antigravity")
+            await expect(app.locator("#startTask")).to_be_disabled()
+        finally:
+            device_ui.list_offline=False
+        await app.evaluate("refresh({writerCheck:true})")
+        await expect(app.locator("#startTask")).to_be_enabled()
+        await expect(app.locator("#harness")).to_have_value("antigravity")
+        await expect(app.locator("#prompt")).to_have_value("保留正在写的任务")
         # Narrowing file access must not erase an unrelated, writable task.
-        await app.locator("#prompt").fill("保留正在写的任务")
         await app.locator("#harness").select_option("claude")
         await change_scope(True,files=False)
         await app.evaluate("queryScope()")
@@ -4147,11 +4175,18 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             # replacement must not clear the previous value or duplicate its plan.
             await page.wait_for_function("()=>!refreshing")
             await page.evaluate("""async ()=>{
-              const now=Date.now,call=rpc;
-              let finish;
+              const now=Date.now,call=rpc,body=$("dialogBody");
+              let finish,offline=false,offlineReads=0,short=true;
               try{
-                rpc=(op,body)=>op==="quota"&&body.harness==="codex"
-                  ?new Promise(resolve=>{finish=resolve}):call(op,body);
+                rpc=(op,args)=>{
+                  if(offline&&op==="list")return Promise.reject(Error("OFFLINE"));
+                  if(op!=="quota")return call(op,args);
+                  if(offline)offlineReads++;
+                  if(args.harness==="codex")return new Promise(resolve=>{finish=resolve});
+                  if(args.harness==="claude"&&short)return Promise.resolve({status:"ok",
+                    windows:[{label:"5 小时限额",remaining:28,resets:Date.now()/1000+5}]});
+                  return call(op,args);
+                };
                 Date.now=()=>now()+46000;
                 await refresh();
                 if(!finish||!document.querySelector(".quotaList").textContent.includes("剩余 43%"))
@@ -4162,18 +4197,44 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 await new Promise(requestAnimationFrame);
                 const card=document.querySelector('.quotaList [data-harness="codex"]');
                 if(!card.textContent.includes("剩余 0%"))throw Error("active window missing");
-                finish=null;
+                finish=null;short=false;offline=true;
                 Date.now=()=>now()+52000;
-                quota.tick();
-                if(!finish||card.textContent.includes("剩余 0%")||!card.textContent.includes("剩余 41%"))
-                  throw Error("reset window outlived the quota report");
+                await refresh({writerCheck:true});
+                if(offlineReads||online||card.textContent.includes("剩余 0%")||!card.textContent.includes("剩余 41%"))
+                  throw Error("offline heartbeat must expire only reset windows without new reads");
+                // Keep the last card in view when the six-line report above it arrives.
+                body.style.maxHeight="240px";
+                body.scrollTop=body.scrollHeight;
+                offline=false;
+                await refresh({writerCheck:true});
+                if(!finish)throw Error("expired quota not queried on reconnect");
                 finish({...sample,windows:[weekly]});
               }finally{Date.now=now;rpc=call;}
+            }""")
+            await expect(page.locator('.quotaList [data-harness="claude"] .quotaLine')).to_have_count(6)
+            assert await page.locator("#dialogBody").evaluate("""body=>{
+              const atEnd=body.scrollTop>0&&body.scrollTop+body.clientHeight>=body.scrollHeight-1;
+              body.style.maxHeight="";body.scrollTop=0;
+              return atEnd;
             }""")
             await expect(page.locator(".quotaList")).to_contain_text("剩余 41%")
             await expect(page.locator(".quotaList")).to_contain_text("独立引擎实时查询")
             await expect(page.locator(".quotaList")).not_to_contain_text("来自本地记录")
             await expect(page.locator('.quotaList [data-harness="codex"] h3 small')).to_have_count(1)
+            # A total outage needs one explanation. Recovery repopulates every card.
+            await page.evaluate("""async ()=>{
+              const call=rpc;
+              try{
+                rpc=(op,args)=>op==="quota"?Promise.reject(Error("OFFLINE")):call(op,args);
+                quota.reset();quota.tick();
+                await new Promise(requestAnimationFrame);
+                if(document.querySelector(".quotaList").textContent!=="暂时连不上电脑")
+                  throw Error("duplicate connection errors");
+              }finally{rpc=call;}
+              quota.reconnect();
+            }""")
+            await expect(page.locator(".quotaList section")).to_have_count(3)
+            await expect(page.locator(".quotaList")).to_contain_text("剩余 87%")
             if page is app:
                 # The grant that matters here is machine scope, not file access.
                 await change_scope(True,files=False)
