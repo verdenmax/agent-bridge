@@ -5164,8 +5164,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             title="分析输入记录" if i==17 else f"检查项目 {i+1} 的测试结果"
             active_file.write_text(event("session_meta",id=f"10000000-0000-4000-8000-{i:012d}",cwd=str(b.project),
                                          source="vscode",originator="codex-tui",thread_source="user")+
-                                   event("event_msg",type="user_message",message=title)+
-                                   event("response_item",type="message",role="assistant",content=[{"text":"旧回复"}]))
+                                   event("event_msg",type="user_message",message=title))
+        with active_file.open("a") as f:
+            f.write(event("response_item",type="message",role="assistant",content=[{"text":history_line(0)}]))
         # Bind the history while idle, then simulate another app starting a turn.
         await b.call("create","--resume","log-missing","--id","index-idle")
         origin,=(await b.call("library","--query","分析输入记录"))["items"]
@@ -5201,7 +5202,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#recent .results")).to_be_empty()
         await expect(pc.locator("#recent .caption")).to_be_hidden()
         with active_file.open("a") as f:
-            f.write(event("response_item",type="message",role="assistant",content=[{"text":history_line(0)}]))
+            f.write(event("response_item",type="message",role="assistant",content=[{"text":history_line(1)}]))
             f.write(json.dumps(dict(type="event_msg",timestamp=datetime.datetime.now(datetime.timezone.utc).isoformat(),
                                     payload=dict(type="task_complete",turn_id="first")))+"\n")
         await b.call("create","--resume","log-missing","--id","index-reply")
@@ -5209,7 +5210,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         idle_dot=idle_row.get_by_role("img",name="有未读回复")
         await expect(idle_dot).to_be_visible()
         # Reopening a managed reader on its stale first frame is not a read receipt.
-        await expect(pc.locator("#messages")).to_contain_text("旧回复")
+        await expect(pc.locator("#messages")).to_contain_text(history_line(0))
         await pc.evaluate("""async()=>{
             taskReplies.opened(current);taskReplies.visible();
             await new Promise(requestAnimationFrame);
@@ -5218,7 +5219,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # An approval still belongs to the live binding, even with a newer unread log.
         assert await idle_row.evaluate("row=>taskReplies.source({...row.task,pending_count:1}).session===row.dataset.session")
         await idle_row.click()
-        await expect(pc.locator("#messages")).to_contain_text(history_line(0))
+        await expect(pc.locator("#messages")).to_contain_text(history_line(1))
         assert await pc.evaluate("current.session")==origin["session"]
         await expect(pc.locator("#text")).to_have_value("最初的草稿")
         await expect(idle_dot).to_have_count(0)
@@ -5227,7 +5228,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#text").fill("先核对新回复")
         await idle_row.click()
         await expect(pc.locator("#text")).to_have_value("先核对新回复")
-        await expect(pc.locator("#messages")).to_contain_text(history_line(0))
+        await expect(pc.locator("#messages")).to_contain_text(history_line(1))
         await expect(pc.locator("#filter")).to_have_value("分析输入记录")
         # Editing in the newer history reader replaces the original draft.
         # The same row opens the idle binding after the reply has been read.
@@ -5271,7 +5272,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await asyncio.wait_for(old_page.wait(),6)
             await visibility(pc,True)
             with active_file.open("a") as f:
-                for no in range(1,216):
+                for no in range(2,216):
                     f.write(event("response_item",type="message",role="assistant",content=[{"text":history_line(no)}]))
                 f.write(event("turn_context",model="gpt-5.5",effort="high"))
                 f.write(event("event_msg",type="task_started",turn_id="first-desktop"))
