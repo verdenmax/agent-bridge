@@ -258,7 +258,14 @@ async fn compressed_history() -> Result<()> {
     assert_eq!(entries.len(), 1);
     let key = entries[&packed].key.clone();
     assert_eq!(
-        library.codex_limits(&cfg, 1767225600).await?.unwrap()["windows"][0]["remaining"],
+        library
+            .codex_limits(&cfg, |at, sample| quota::codex_report(
+                sample,
+                Some(at),
+                1767225600
+            ))
+            .await?
+            .unwrap()["windows"][0]["remaining"],
         43.0
     );
     let view = library.conversation(&cfg, &key, true).await?;
@@ -292,6 +299,7 @@ async fn compressed_history() -> Result<()> {
     let watch = Op::Watch {
         session: key.clone(),
         since: None,
+        event_base: None,
         settled: false,
     };
     let update = library

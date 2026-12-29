@@ -3,7 +3,7 @@
 use super::*;
 use std::{
     process::Stdio,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -13,19 +13,23 @@ use tokio::{
 };
 
 type Slot = Mutex<Option<(Instant, Value)>>;
-fn unix_time() -> Result<i64> {
-    Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() as i64)
-}
-
-// A reset invalidates the observation, it does not prove that usage is available.
-fn current(view: &Value, now: i64) -> bool {
-    !view["windows"].as_array().is_some_and(|rows| {
-        rows.iter()
-            .any(|w| w["resets"].as_i64().is_some_and(|t| t <= now))
-    }) && view["observed"].as_i64().is_none_or(|t| now - t < 86400)
-}
 #[derive(Default)]
 pub struct Quotas([Slot; 3]);
+
+fn seconds() -> i64 {
+    (now_millis() / 1000) as i64
+}
+fn recent(observed: Option<i64>, now: i64) -> bool {
+    observed.is_none_or(|at| at > now - 86400 && at <= now + 60)
+}
+fn current(view: &Value, now: i64) -> bool {
+    recent(view["observed"].as_i64(), now)
+        && view["windows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .all(|w| w["resets"].as_i64().is_none_or(|t| t > now))
+}
 
 impl Quotas {
     pub async fn read(
@@ -42,7 +46,7 @@ impl Quotas {
         let mut slot = self.0[i].lock().await;
         if let Some((at, view)) = &*slot
             && at.elapsed() < Duration::from_secs(45)
-            && current(view, unix_time()?)
+            && current(view, seconds())
         {
             return Ok(view.clone());
         }
@@ -58,7 +62,7 @@ impl Quotas {
             _ => json!({"status":"unavailable"}),
         };
         view["harness"] = json!(engine);
-        view["checked"] = json!(unix_time()?);
+        view["checked"] = json!(seconds());
         *slot = Some((Instant::now(), view.clone()));
         Ok(view)
     }
@@ -69,15 +73,16 @@ async fn probe(cfg: &Config, library: &library::Library, engine: &str) -> Result
         "codex" => {
             // The desktop package can run a private stdio server even when
             // no shared control socket exists. Reserve time for both routes.
-            if let Ok(Ok(data)) = timeout(Duration::from_secs(2), codex::quota(cfg)).await
-                && let Some(mut view) = live_codex(&data, unix_time()?)
+            let shared = timeout(Duration::from_secs(2), codex::quota(cfg)).await;
+            if let Ok(Ok(data)) = &shared
+                && let Some(mut view) = live_codex(data, seconds())
             {
                 view["source"] = json!("shared");
                 return Ok(view);
             }
             let reason = match timeout(Duration::from_secs(4), task::standalone_quota(cfg)).await {
                 Ok(Ok(data)) => {
-                    if let Some(mut view) = live_codex(&data, unix_time()?) {
+                    if let Some(mut view) = live_codex(&data, seconds()) {
                         view["source"] = json!("standalone");
                         return Ok(view);
                     }
@@ -87,22 +92,28 @@ async fn probe(cfg: &Config, library: &library::Library, engine: &str) -> Result
                 Ok(Err(err)) => match err.to_string().as_str() {
                     "NO_PLAN" => return Ok(json!({"status":"no_plan"})),
                     "CODEX_AUTH_REQUIRED" => return Ok(json!({"status":"sign_in"})),
+                    "CODEX_QUOTA_DENIED" => "forbidden",
                     "HARNESS_UNAVAILABLE" | "HARNESS_DESKTOP_ONLY" => "missing",
                     "HARNESS_DENIED" | "HARNESS_START_FAILED" | "CODEX_EXITED" => "launch",
                     "UNSUPPORTED" => "unsupported",
                     _ => "unavailable",
                 },
             };
+            // A second live route may have a valid login. History cannot establish one.
+            if matches!(&shared, Ok(Err(err)) if err.to_string() == "CODEX_AUTH_REQUIRED") {
+                return Ok(json!({"status":"sign_in"}));
+            }
+            if reason == "forbidden"
+                || matches!(&shared, Ok(Err(err)) if err.to_string() == "CODEX_QUOTA_DENIED")
+            {
+                return Ok(json!({"status":"unavailable","live_error":"forbidden"}));
+            }
             // Reserve a response even if the index is cold. Never send a path,
             // an upstream error message or the native account response.
             let mut view = json!({"status":"unavailable"});
-            if let Ok(Ok(Some(sample))) = timeout(
-                Duration::from_millis(1500),
-                library.codex_limits(cfg, unix_time()?),
-            )
-            .await
-                && current(&sample, unix_time()?)
-            {
+            let history =
+                library.codex_limits(cfg, |at, limits| codex_report(limits, Some(at), seconds()));
+            if let Ok(Ok(Some(sample))) = timeout(Duration::from_millis(1500), history).await {
                 view = sample;
                 view["source"] = json!("history");
             }
@@ -140,13 +151,13 @@ async fn probe(cfg: &Config, library: &library::Library, engine: &str) -> Result
                         && v["response"]["subtype"] == "success"
                 })
                 .context("UNSUPPORTED")?;
-            Ok(claude_view(&result["response"]["response"], unix_time()?))
+            Ok(claude_view(&result["response"]["response"], seconds()))
         }
         "antigravity" => {
             let mut c = engine_command(cfg.program("antigravity").await?);
             c.args(["usage", "--json"]);
             let raw = run(c, &[]).await?;
-            Ok(agy_view(&serde_json::from_slice(&raw)?, unix_time()?))
+            Ok(agy_view(&serde_json::from_slice(&raw)?, seconds()))
         }
         _ => bail!("BAD_INPUT"),
     }
@@ -276,7 +287,7 @@ pub(super) fn codex_report(v: &Value, observed: Option<i64>, now: i64) -> Option
         || ["limitId", "limit_id"]
             .iter()
             .any(|key| !v[key].is_null() && v[key] != "codex")
-        || observed.is_some_and(|t| t > now + 60 || now - t >= 86400)
+        || !recent(observed, now)
     {
         return None;
     }
@@ -404,8 +415,11 @@ fn codex_quota_tracks_the_correct_bucket_and_reset() {
 
 #[test]
 fn unavailable_plan_has_no_remaining_quota() {
-    let mut usage = json!({"rate_limits":{"five_hour":{"utilization":13}}});
-    assert_eq!(claude_view(&usage, 0)["windows"][0]["remaining"], 87.0);
+    let mut usage = json!({"rate_limits":{"five_hour":{"utilization":13,"resets_at":42}}});
+    let view = claude_view(&usage, 0);
+    assert_eq!(view["windows"][0]["remaining"], 87.0);
+    assert!(current(&view, 41));
+    assert!(!current(&view, 42));
     usage["rate_limits_available"] = json!(false);
     let view = claude_view(&usage, 0);
     assert_eq!(view["status"], "no_plan");

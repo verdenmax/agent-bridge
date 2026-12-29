@@ -9,6 +9,7 @@ const quota=(()=>{
   const percent=n=>n>0&&n<1?"<1%":n<100&&n>99?">99%":Math.round(n)+"%";
   const messages={updating:"正在刷新额度…",missing:"未安装对应的 CLI",sign_in:"请先在电脑上登录",no_plan:"当前账户未提供套餐额度",unavailable:"暂时无法读取额度",offline:"暂时连不上电脑",denied:"需要整台电脑的查看权限"};
   const liveErrors={timeout:"实时查询超时",missing:"未找到可用的 Codex 引擎",launch:"无法启动 Codex 引擎",
+    forbidden:"Codex 未允许此账户查询额度",
     unsupported:"此版本的 Codex 不支持额度查询",empty:"Codex 未返回有效额度",unavailable:"实时查询暂不可用"};
   // A five-hour limit can reset while the weekly window is still valid.
   // Suppress only the expired observations while the next read is in flight.

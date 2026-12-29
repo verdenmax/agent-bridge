@@ -5,15 +5,15 @@
 // viewer. Rebuild a moving boundary once. Never replay a write or mix filters.
 async function libraryRange(filter,active,depth,previous=null,rebuild=true){
   const rows=new Map(previous?.items.map(r=>[r.session,r]));
-  let cursor=previous?.next??0,total=previous?.total,page;
+  let cursor=previous?.next??0,total=previous?.total,names=previous?.names_revision,page;
   do{
     page=await rpc("library",{...filter,offset:cursor});
     if(!active())return;
-    if(cursor&&(page.total!==total||page.items.some(r=>rows.has(r.session)))){
+    if(cursor&&(page.total!==total||names!=null&&page.names_revision!==names||page.items.some(r=>rows.has(r.session)))){
       if(!rebuild)throw Error("会话列表正在变化，请重新加载。");
       return libraryRange(filter,active,Math.max(depth,cursor+page.items.length),null,false);
     }
-    total=page.total;
+    total=page.total;names=page.names_revision;
     for(const r of page.items)rows.set(r.session,r);
     if(page.next==null||page.next<=cursor)break;
     cursor=page.next;
@@ -705,12 +705,40 @@ function header(){
   if(meta.title!==details)meta.title=details;
 }
 
+// Split only on structural pipes. A literal or a probability such as P(A|B)
+// must reach the inline renderer as one cell.
+function tableCells(line){
+  const text=line.trim(),cells=[],tokens=/\\[\\$(\[|]|\$\$?|``[^\n]*?``|`[^`\n]+`|\|/g;
+  let start=0,match;
+  while((match=tokens.exec(text))){
+    const [token]=match;
+    if(token==="|"){
+      if(match.index)cells.push(text.slice(start,match.index).trim());
+      start=tokens.lastIndex;
+    }else{
+      const source=replyMath.sourceAt(text,match.index,token);
+      if(source)tokens.lastIndex=match.index+source.length;
+    }
+  }
+  if(start<text.length)cells.push(text.slice(start).trim());
+  return cells;
+}
 // A deliberately small block renderer. Tool and model content never become HTML.
 function renderResponse(node,text,thread,cwd,refs,quoted=false){
   const inline=(element,value)=>messageFiles.inline(element,value,thread,cwd,refs);
   const fenceStart=/^[ \t]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)?(~{3,}|`{3,})(.*)$/;
-  const lines=text.split(/\r\n?|\n/),cells=line=>line.trim().replace(/^\||\|$/g,"").split("|").map(s=>s.trim());
-  for(let i=0;i<lines.length;i++){
+  const lines=text.split(/\r\n?|\n/);
+  let i=0;
+  function display(root,line){
+    const block=replyMath.block(lines,i,line);
+    if(!block)return false;
+    if(block.prefix)inline(root,block.prefix);
+    root.append(block.node);
+    if(block.suffix.trim())inline(root,block.suffix);
+    i=block.last;
+    return true;
+  }
+  for(;i<lines.length;i++){
     const line=lines[i],heading=line.match(/^(#{1,5})\s+(.+)/);
     const fence=line.match(fenceStart);
     // Treat examples inside quotations and indented code as inert source,
@@ -735,18 +763,16 @@ function renderResponse(node,text,thread,cwd,refs,quoted=false){
       bar.append(copy);
       block.append(bar,pre);node.append(block);continue;
     }
-    const display=replyMath.block(lines,i);
-    if(display){
-      node.append(display.node);
-      if(display.suffix.trim())inline(node,display.suffix);
-      i=display.last;
+    if(display(node,line)){
+      if(i+1<lines.length)node.append("\n");
       continue;
     }
-    if(line.includes("|")&&lines[i+1]?.includes("|")&&cells(lines[i+1]).every(s=>/^:?-{2,}:?$/.test(s))){
+    if(line.includes("|")&&lines[i+1]?.includes("|")&&lines[i+1].includes("--")&&
+       tableCells(lines[i+1]).every(s=>/^:?-{2,}:?$/.test(s))){
       const wrap=el("div",null,"markdownTable"),table=el("table");
       const add=(line,tag)=>{
         const row=el("tr");
-        for(const s of cells(line)){const cell=el(tag);inline(cell,s);row.append(cell);}
+        for(const s of tableCells(line)){const cell=el(tag);inline(cell,s);row.append(cell);}
         table.append(row);
       };
       add(line,"th");i++;
@@ -758,7 +784,11 @@ function renderResponse(node,text,thread,cwd,refs,quoted=false){
     }
     if(/^\s*[-*] /.test(line)){
       const list=el("ul");
-      do{const li=el("li");inline(li,lines[i].replace(/^\s*[-*] /,""));list.append(li);}
+      do{
+        const li=el("li"),item=lines[i].replace(/^\s*[-*] /,"");
+        if(!display(li,item))inline(li,item);
+        list.append(li);
+      }
       while(/^\s*[-*] /.test(lines[i+1])&&!fenceStart.test(lines[i+1])&&++i);
       node.append(list);continue;
     }
@@ -1135,53 +1165,76 @@ function* replyRuns(root,source){
   }
   yield* visit(root);
 }
-// Only the exact event identified by settleReplies may inherit the stream's
-// reading position. Markdown can hide delimiters or insert code block labels.
-function replyHandoff(settled,following){
-  const view=$("scroll"),pane=$("flow"),bounds=view.getBoundingClientRect();
+// Formatting the first equation can reflow the entire stream, just like
+// replacing it with the final reply. Map the reader through source offsets.
+function replyReading(live,source,following){
+  const same=source?.startsWith(live.replySource),selection=getSelection();
+  const picked=same&&!mobile&&selection&&!selection.isCollapsed&&
+    live.contains(selection.anchorNode)&&live.contains(selection.focusNode);
+  // Stream and transcript can have different font sizes and widths.
+  const scrolled=[];
+  if(same&&live.firstElementChild)live.querySelectorAll("bridge-formula").forEach((node,i)=>{
+    const box=node.firstElementChild;
+    if(!box?.scrollLeft)return;
+    const width=box.scrollWidth-box.clientWidth;
+    if(width>0)scrolled.push({i,raw:node.source,fraction:box.scrollLeft/width});
+  });
+  if(following&&!picked&&!scrolled.length)return;
+  const view=$("scroll"),bounds=view.getBoundingClientRect(),rect=live.getBoundingClientRect();
   const x=bounds.left+bounds.width/2,y=bounds.top+bounds.height/2;
-  const selection=getSelection(),restore=[];
+  const reading=!following&&rect.top<=y&&y<rect.bottom;
+  if(!reading&&!picked&&!scrolled.length)return;
+  const point=reading&&streamPoint(live,x,y);
+  function at(target,offset){
+    if(!target||!same)return;
+    for(const {node,start} of replyRuns(live,source))if(node===target)return start+offset;
+  }
+  const anchorOffset=picked&&at(selection.anchorNode,selection.anchorOffset);
+  const focusOffset=picked&&at(selection.focusNode,selection.focusOffset);
+  const index=point&&at(point.startContainer,point.startOffset);
+  const offset=point?point.getBoundingClientRect().top-bounds.top:0;
+  return body=>{
+    if(!body?.isConnected)return;
+    if(scrolled.length){
+      const formulas=body.querySelectorAll("bridge-formula");
+      for(const {i,raw,fraction} of scrolled){
+        const node=formulas[i],box=node?.firstElementChild;
+        if(box&&node.source===raw)box.scrollLeft=fraction*(box.scrollWidth-box.clientWidth);
+      }
+    }
+    function locate(index,last=false){
+      if(index==null)return;
+      for(const {node,start,end} of replyRuns(body,source))
+        if(start<=index&&(index<end||last&&index===end))return [node,index-start];
+    }
+    if(picked){
+      const a=locate(anchorOffset,anchorOffset>focusOffset),b=locate(focusOffset,focusOffset>anchorOffset);
+      if(a&&b)selection.setBaseAndExtent(...a,...b);
+    }
+    if(!reading)return;
+    const target=point&&locate(index),range=document.createRange();
+    if(target)range.setStart(...target);
+    const box=target&&range.getBoundingClientRect(),next=body.getBoundingClientRect();
+    const top=box?.height?box.top-offset:next.top+next.height*(y-rect.top)/rect.height-view.clientHeight/2;
+    view.scrollTop+=top-view.getBoundingClientRect().top;
+  };
+}
+// Only the exact event identified by settleReplies may inherit the stream's
+// reading position. Measure all live rows before detaching any of them.
+function replyHandoff(settled,following){
+  const pane=$("flow"),restore=[];
   for(const row of [...pane.children]){
     const record=settled.get(row.partKey),live=row.lastElementChild;
     if(!record||!live.firstChild)continue;
-    const rect=live.getBoundingClientRect();
-    const reading=!following&&rect.top<=y&&y<rect.bottom;
-    const picked=!mobile&&selection&&!selection.isCollapsed&&live.contains(selection.anchorNode)&&live.contains(selection.focusNode);
-    if(!reading&&!picked)continue;
-    const point=reading&&streamPoint(live,x,y);
-    function at(target,offset){
-      if(!target||!record.text?.startsWith(live.replySource))return;
-      for(const {node,start} of replyRuns(live,record.text))if(node===target)return start+offset;
-    }
-    const anchorOffset=picked&&at(selection.anchorNode,selection.anchorOffset);
-    const focusOffset=picked&&at(selection.focusNode,selection.focusOffset);
-    const index=point&&at(point.startContainer,point.startOffset);
-    const offset=point?point.getBoundingClientRect().top-bounds.top:0;
-    restore.push(()=>{
-      const body=echoRows.get(record)?.querySelector(".bubble");
-      if(!body?.isConnected)return;
-      function locate(index,last=false){
-        if(index==null)return;
-        for(const {node,start,end} of replyRuns(body,record.text))
-          if(start<=index&&(index<end||last&&index===end))return [node,index-start];
-      }
-      if(picked){
-        const a=locate(anchorOffset,anchorOffset>focusOffset),b=locate(focusOffset,focusOffset>anchorOffset);
-        if(a&&b)selection.setBaseAndExtent(...a,...b);
-      }
-      if(!reading)return;
-      const target=point&&locate(index),range=document.createRange();
-      if(target)range.setStart(...target);
-      const box=target&&range.getBoundingClientRect(),next=body.getBoundingClientRect();
-      const top=box?.height?box.top-offset:next.top+next.height*(y-rect.top)/rect.height-view.clientHeight/2;
-      view.scrollTop+=top-view.getBoundingClientRect().top;
-    });
+    const apply=replyReading(live,record.text,following);
+    if(apply)restore.push(()=>apply(echoRows.get(record)?.querySelector(".bubble")));
   }
   for(const row of [...pane.children])if(settled.has(row.partKey))row.remove();
   pane.hidden=!pane.childElementCount;
   return ()=>{for(const apply of restore)apply();};
 }
 function draw(view,settled){
+  $("cachePreview")?.remove();
   if(view.reply_at)taskReplies.observe([{...current,reply_at:view.reply_at,reply_ref:view.reply_ref}]);
   const events=view.events.filter(e=>!e.streaming||!liveAssistant);
   const bottom=nearEnd(),container=$("messages"),restoreInteraction=readingInteraction(container);
@@ -1340,12 +1393,19 @@ function assistantRow(previous,shape,text,thread){
 // with no project context: transient text can never offer a file action.
 function syncAssistantStream(parent,text){
   if(parent.replySource===text)return;
-  parent.replySource=text;
   if(/\\[)\]]|\$[^$\n]*\$/.test(text)){
     const next=document.createDocumentFragment();
     renderResponse(next,text);
-    if(next.querySelector("bridge-formula"))return extendResponse(parent,next);
+    if(next.querySelector("bridge-formula")){
+      const first=parent.firstChild&&!parent.firstElementChild&&$("flow").contains(parent);
+      const restore=first?replyReading(parent,text,nearEnd()):null;
+      parent.replySource=text;
+      extendResponse(parent,next);
+      restore?.(parent);
+      return;
+    }
   }
+  parent.replySource=text;
   if(parent.firstElementChild)parent.textContent=text;
   else syncPlainText(parent,text);
 }
@@ -1398,7 +1458,7 @@ function extendResponse(parent,next){
           extendResponse(pre,part.lastChild);
           old.querySelector("button").textContent="复制";
         }
-      }else if(old.matches(".markdownTable,table,tr,th,td,ul,li,h3,h4,blockquote,code")){
+      }else if(old.matches(".markdownTable,table,tr,th,td,ul,li,h3,h4,blockquote,code,strong")){
         extendResponse(old,part);
       }else break;
     }
@@ -1431,7 +1491,7 @@ function messageRow(e,thread,status,replies){
   row.setAttribute("aria-label",label);
   if(e.role==="peer")wrap.append(el("div",label,"who"));
   const footer=messageFooter(e,agent);
-  if(thread&&e.text&&!e.followup)messageActions.bind(bubble,footer,()=>e.text,e.truncated);
+  if(thread?.session&&e.text&&!e.followup)messageActions.bind(bubble,footer,()=>e.text,e.truncated);
   if(status)footer.prepend(el("span",status));
   const files=messageFiles.cards(e,thread,refs);
   if(files&&!agent)wrap.append(files);

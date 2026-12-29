@@ -1596,3 +1596,17 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
   .replyFile .fileOpen{column-gap:8px;padding-left:9px}
   .replyFile .fileOpen .excerptImage{margin-left:-9px}
 }
+
+/* Read-only, local pages never inherit composer or file-action controls. */
+.mobile .cachedHistory{min-height:48px}
+.mobile #empty:has(#localHistory:not([hidden])){justify-content:safe center;padding-block:12px}
+.mobile #empty:has(#localHistory:not([hidden])) .illustration{display:none}
+#localHistory{width:min(100%,440px)}
+.mobile :is(#modal,#empty) .cacheRows .settingsItem{width:100%;display:flex;align-items:center;padding:12px 4px;gap:14px;text-align:left}
+.cacheRows .settingsItem span{flex:1;min-width:0}
+.cacheRows .settingsItem :is(b,small){display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cacheRows .settingsItem b{font-size:16px;font-weight:550}
+.cacheRows .settingsItem small{color:var(--secondary);margin-top:4px}
+.cacheRows .settingsItem>svg:last-child{transform:rotate(-90deg);color:var(--secondary)}
+.cacheReader .drawerHint,#cachePreview .drawerHint{color:var(--secondary);font-size:14px;margin:10px 0;overflow-wrap:anywhere}
+.cacheItems .bubble{white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}

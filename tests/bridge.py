@@ -51,6 +51,9 @@ for line in sys.stdin:
             print(json.dumps({"id":req["id"],"error":{"code":-32601,"message":"unsupported"}}),flush=True)
             continue
         with Path("quota-reads").open("a") as out: print(req["method"],file=out)
+        if reply:=Path("quota-live").read_text():
+            print(json.dumps({"id":req["id"],**json.loads(reply)}),flush=True)
+            continue
         result={"rateLimitsByLimitId":{"codex":{"planType":"pro","primary":{"usedPercent":17,"windowDurationMins":300},
                 "private":"not-public"},"other":{"primary":{"usedPercent":93}}}}
     elif req["method"] == "account/read":

@@ -1194,3 +1194,33 @@ async fn windows_engine_discovery() {
     create(&agy);
     assert_eq!(dirs.inspect()["antigravity"].program().unwrap(), agy);
 }
+
+#[test]
+fn page_reuse_requires_the_same_authorized_prefix() {
+    let original = json!([{"kind":"text","role":"user","text":"a"}]);
+    let mut page = json!({"events":original,"before":8});
+    page_delta(&mut page, "0", "grant", "log-a", None);
+    let stamp = page["event_version"].as_str().unwrap();
+    let next = json!({"events":[original[0],{"kind":"text","text":"b"}],"pending":[{"id":"fresh"}],"before":7});
+    let mut delta = next.clone();
+    page_delta(&mut delta, stamp, "grant", "log-a", None);
+    assert_eq!(delta["reused_events"], 1);
+    assert_eq!(delta["events"], json!([next["events"][1]]));
+    assert_eq!(delta["pending"], next["pending"]);
+    assert_eq!(delta["before"], 7);
+    for (grant, session, before) in [
+        ("replacement", "log-a", None),
+        ("grant", "log-b", None),
+        ("grant", "log-a", Some(10)),
+    ] {
+        let mut fresh = next.clone();
+        page_delta(&mut fresh, stamp, grant, session, before);
+        assert!(fresh["reused_events"].is_null());
+        assert_eq!(fresh["events"], next["events"]);
+    }
+    let mut changed = next.clone();
+    changed["events"][0]["text"] = json!("changed");
+    page_delta(&mut changed, stamp, "grant", "log-a", None);
+    assert!(changed["reused_events"].is_null());
+    assert_eq!(changed["events"].as_array().unwrap().len(), 2);
+}

@@ -3,6 +3,7 @@ import WebKit
 import AVFoundation
 import Speech
 import Security
+import CryptoKit
 
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -19,11 +20,12 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 
 private enum Device {
     // A device-local identity, never returned to JavaScript.
-    static let key: Data? = {
+    static let key = secret("iroh")
+    static func secret(_ account:String) -> Data? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: "app.agentbridge",
-            kSecAttrAccount as String: "iroh"
+            kSecAttrAccount as String: account
         ]
         var read = query
         read[kSecReturnData as String] = true
@@ -41,7 +43,7 @@ private enum Device {
         create[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         guard SecItemAdd(create as CFDictionary, nil) == errSecSuccess else { return nil }
         return Data(bytes)
-    }()
+    }
 
     static func rpc(_ request: String) -> [String:Any] {
         let failed: [String:Any] = ["ok":false, "error":"OFFLINE"]
@@ -56,6 +58,44 @@ private enum Device {
                 return value
             }
         }
+    }
+}
+
+// Independent of the transport key and of WKWebView's ephemeral site data.
+enum HistoryCache {
+    static let queue=DispatchQueue(label:"app.agentbridge.history")
+    private static let limit=300*1024
+    static func perform(_ request:[String:Any]) throws -> Any {
+        let files=FileManager.default
+        guard let peer=request["peer"] as? String, peer.utf8.count==64,
+              peer.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+              let op=request["op"] as? String else {throw URLError(.badURL)}
+        var folder=try files.url(for:.applicationSupportDirectory,in:.userDomainMask,
+                                 appropriateFor:nil,create:true).appendingPathComponent("history-1-"+peer)
+        if op=="clear" {
+            if files.fileExists(atPath:folder.path) {try files.removeItem(at:folder)}
+            return true
+        }
+        guard let slot=request["slot"] as? Int, (-1..<48).contains(slot) else {throw URLError(.badURL)}
+        let url=folder.appendingPathComponent(String(slot))
+        if op=="read" && !files.fileExists(atPath:url.path){return NSNull()}
+        guard let bytes=Device.secret("history-v1") else {throw URLError(.cannotCreateFile)}
+        let key=SymmetricKey(data:bytes), label=Data("history-1-\(peer)-\(slot)".utf8)
+        if op=="read" {
+            let sealed=try Data(contentsOf:url)
+            guard sealed.count<=limit+28 else {throw URLError(.dataLengthExceedsMaximum)}
+            let box=try AES.GCM.SealedBox(combined:sealed)
+            return String(decoding:try AES.GCM.open(box,using:key,authenticating:label),as:UTF8.self)
+        }
+        guard op=="write",let value=request["data"] as? String,value.utf8.count<=limit,
+              let data=try AES.GCM.seal(Data(value.utf8),using:key,authenticating:label).combined
+        else {throw URLError(.cannotCreateFile)}
+        try files.createDirectory(at:folder,withIntermediateDirectories:true)
+        var flags=URLResourceValues()
+        flags.isExcludedFromBackup=true
+        try folder.setResourceValues(flags)
+        try data.write(to:url,options:[.atomic,.completeFileProtection])
+        return true
     }
 }
 
@@ -325,7 +365,7 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
               let text = message.body as? String, text.utf8.count <= 642*1024,
               let request = try? JSONSerialization.jsonObject(with:Data(text.utf8)) as? [String:Any],
               let id = request["id"] as? Int, let action = request["action"] as? String else {return}
-        guard text.utf8.count <= 100000 || (action=="shareMessage" && request["format"] as? String == "pdf") else {
+        guard text.utf8.count <= 100000 || action=="historyCache" || (action=="shareMessage" && request["format"] as? String == "pdf") else {
             deliver(id,["ok":false,"error":"BAD_INPUT"]);return
         }
         switch action {
@@ -404,6 +444,13 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
             }
             UIApplication.shared.open(url,options:[:]) { [weak self] ok in
                 self?.deliver(id,["ok":ok,"error":"NO_HANDLER"])
+            }
+        case "historyCache":
+            HistoryCache.queue.async { [weak self] in
+                let result:[String:Any]
+                do {result=["ok":true,"data":try HistoryCache.perform(request)]}
+                catch {result=["ok":false,"error":"DEVICE_STORAGE"]}
+                DispatchQueue.main.async { [weak self] in self?.deliver(id,result) }
             }
         case "load", "save", "forget", "takeTour", "fileDisplay":
             deliver(id,ComputerBook.perform(action,request,store:.standard))

@@ -374,6 +374,27 @@ async def check_composer(page):
             selection.removeAllRanges();end();
             await tick(stream,{parts:[]});
           }
+          // The first complete formula formats the preceding plain stream.
+          // Two identical equations still have independent horizontal offsets.
+          {
+            const prefix="## "+lines.join("\\n## ")+"\\n",equation="$$"+"x".repeat(120)+"$$";
+            snapshot=prior;draw(snapshot);end();
+            await tick(stream,{parts:[{...first,text:prefix}]});
+            const flow=$("flow"),range=mark(flow);
+            reader.scrollTop+=distance(range);rememberReading(reader,pages,false);
+            if(!mobile)selection.addRange(range);
+            const text=prefix+equation+"\\n"+equation;
+            await tick(stream,{parts:[{...first,text}]});
+            if(Math.abs(distance(mark(flow)))>36||!mobile&&selection.toString()!==needle)
+              throw Error("first streamed formula displaced the reader");
+            flow.querySelectorAll(".katex-display")[1].scrollLeft=80;
+            const record={...older,text,position:3,message_ref:first.message_ref};
+            await tick(watch,{snapshot:{events:[...prior.events,record]}});
+            const [a,b]=$("messages").lastElementChild.querySelectorAll(".katex-display");
+            if(a.scrollLeft||!b.scrollLeft)throw Error("lost horizontal position of streamed equation");
+            selection.removeAllRanges();end();
+            await tick(stream,{parts:[]});
+          }
           // A confirmed resume leaves a non-interactive view of the last
           // transcript until the new binding publishes its own first page.
           snapshot=prior;draw(snapshot);holdHistory();snapshot=null;
@@ -813,7 +834,7 @@ async def check_composer(page):
       }
     }""")
     # Exercise the same capability transition as an externally steered Codex turn.
-    positions=await page.evaluate("""()=>{
+    positions=await page.evaluate("""async()=>{
       const original=[current,snapshot,liveSettings,$("text").value,$("model").value,$("reviewer").value];
       const pending=new Option("Next","next-model");
       const prior=attempts.get(current.session);
@@ -876,12 +897,28 @@ async def check_composer(page):
       title.value="题".repeat(166)+"AB";title.dispatchEvent(new Event("input"));
       if($("dialogError").textContent)throw Error("valid name rejected");
       const confirm=$("dialogBody").querySelector(".primary");
+      const submit=confirm.onclick;
       let clicks=0;
       confirm.onclick=()=>{clicks++;};
       for(const repeat of [false,true,true])
         title.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",repeat}));
       if(clicks!==1)throw Error("held Enter repeated rename");
-      dismiss();
+      // A pending write must stay locked until the same receipt is resolved.
+      const call=rpc,entered=title.value;
+      let request;
+      try{
+        rpc=async(op,args)=>{
+          if(op==="control"){request=args.id;return {state:"dispatching"};}
+          if(op==="status"&&request&&request===args.id)return {state:"rejected",detail:"BUSY"};
+          return call(op,args);
+        };
+        confirm.onclick=submit;
+        await submit();
+        if(!title.readOnly||confirm.isConnected)throw Error("pending rename unlocked");
+        await $("dialogBody").querySelector(".problem button").onclick();
+        if(title.readOnly||title.value!==entered||!confirm.isConnected||!$("dialogError").textContent)
+          throw Error("cannot correct rejected rename");
+      }finally{rpc=call;dismiss();}
       $("text").value="/rename one\\ntwo";resize();$("send").click();
       if($("modal").open||!$("banner").textContent.includes("换行")||$("text").value!=="/rename one\\ntwo")
         throw Error("multiline name silently changed");
@@ -1030,6 +1067,123 @@ async def check_acp_history(b, link, browser):
         assert (root/"calls").read_text().splitlines()==["from-history a"]
     finally:
         await page.close()
+
+
+async def offline_history(b,link):
+    """Real host and mobile transport. Only the OS page store is substituted."""
+    folder=b.project/".codex"/"sessions"
+    folder.mkdir(parents=True)
+    log=folder/"recent.jsonl"
+    def message(i):
+        return json.dumps({"type":"response_item","payload":{"type":"message",
+            "role":"assistant" if i else "user","content":[{"text":f"Cached message {i}."}]}})
+    log.write_text(json.dumps({"type":"session_meta","payload":{
+        "cwd":str(b.project),"id":"00000000-0000-4000-8000-000000001111"}})+"\n"+
+        "\n".join(message(i) for i in range(170))+"\n")
+    phone=Phone()
+    target=dict(v=1,to=await b.call("address"),relay=False)
+    peer=phone.native(dict(action="identity"))["data"]
+    await b.call("grant",peer,"--machine","--persistent")
+    files,requests,errors={},[],[]
+    offline=False
+    async def native(raw):
+        v=json.loads(raw)
+        action=v["action"]
+        if action=="load":return dict(ok=True,data=target)
+        if action=="historyCache":
+            assert v["peer"]==target["to"]["id"]
+            slot=v.get("slot",-1)
+            if v["op"]=="clear":files.clear()
+            if v["op"]=="write":files[slot]=v["data"]
+            return dict(ok=True,data=files.get(slot) if v["op"]=="read" else True)
+        if action=="takeTour":return dict(ok=True,data=False)
+        if action=="rpc":
+            if offline:return dict(ok=False,error="OFFLINE")
+            result=await asyncio.to_thread(phone.native,v)
+            if v["body"]["op"]=="transcript":requests.append((v["body"],result))
+            return result
+        return dict(ok=False,error="UNSUPPORTED")
+    async with async_playwright() as pw:
+        browser=await pw.chromium.launch(executable_path=shutil.which("chromium") or shutil.which("google-chrome"))
+        try:
+            app=await browser.new_page(viewport={"width":377,"height":730},has_touch=True)
+            app.set_default_timeout(8000)
+            app.on("pageerror",lambda e:errors.append(str(e)))
+            await app.expose_function("osTransport",native)
+            await app.add_init_script("""window.BridgeNative={post:async raw=>{
+                const r=await window.osTransport(raw);window.bridgeResult(JSON.parse(raw).id,r);
+            }}""")
+            await app.goto(link.split("#")[0])
+            async def open_log(expected="Cached message 169."):
+                await app.wait_for_function("()=>online&&catalog?.grant_revision")
+                await app.locator("#switcher").click()
+                await app.locator("#dialogBody .log").first.click()
+                await expect(app.locator("#messages")).to_contain_text(expected)
+            await open_log()
+            assert not files and "event_base" not in requests[-1][0]
+            await app.locator("#switcher").click()
+            await app.locator("#disconnect").click()
+            await app.locator("#offlineReading").click()
+            await app.get_by_text("开启离线阅读",exact=True).click()
+            await app.locator("#close").click()
+            async with asyncio.timeout(6):
+                while not json.loads(files.get(-1,'{"rows":[]}'))["rows"]:await asyncio.sleep(.05)
+            await app.evaluate("loadEarlier()")
+            async with asyncio.timeout(8):
+                while len(json.loads(files.get(-1,'{"rows":[]}'))["rows"])<2:await asyncio.sleep(.05)
+            assert not any('"pending"' in data or '"actions"' in data for data in files.values())
+            # Age just the older page without changing the host or phone clock.
+            def age_older(days):
+                book=json.loads(files[-1])
+                older=next(r for r in book["rows"] if r["before"] is not None)
+                older["time"]-=days*86400000
+                files[-1]=json.dumps(book)
+                return older["slot"]
+            age_older(29)
+            offline=True
+            await app.reload()
+            await app.locator("#localHistory .settingsItem").first.click()
+            await expect(app.locator(".cacheReader")).to_contain_text("Cached message 169.")
+            await app.get_by_text("加载更早的记录",exact=True).click()
+            await expect(app.locator(".cacheReader")).to_contain_text("Cached message 0.")
+            assert await app.evaluate("()=>!online&&!current&&!snapshot&&!document.querySelector('.cacheReader textarea,.cacheReader .decision')")
+            offline=False
+            await app.reload()
+            await open_log()
+            page=requests[-1][1]["data"]
+            assert page["reused_events"] and not page["events"]
+            log.write_text(log.read_text().replace("Cached message 169.","Updated message 169."))
+            await app.evaluate("readHistory()")
+            await expect(app.locator("#messages")).to_contain_text("Updated message 169.")
+            assert "reused_events" not in requests[-1][1]["data"]
+            # Losing one cached page on disk must not cost a whole conversation.
+            async with asyncio.timeout(5):
+                while not any("Updated message" in data for data in files.values()):await asyncio.sleep(.05)
+            head=next(r for r in json.loads(files[-1])["rows"] if r["before"] is None)
+            files[head["slot"]]="corrupt"
+            await app.reload()
+            await open_log("Updated message 169.")
+            assert requests[-1][0]["event_base"]=="0"
+            await app.evaluate("loadEarlier()")
+            assert requests[-1][1]["data"]["reused_events"]>0
+            stale=age_older(2)
+            await app.reload()
+            await open_log("Updated message 169.")
+            async with asyncio.timeout(5):
+                while files[stale]:await asyncio.sleep(.05)
+            assert requests[-1][1]["data"]["reused_events"]>0
+            await app.evaluate("loadEarlier()")
+            assert requests[-1][0]["event_base"]=="0"
+            await b.call("revoke",peer)
+            await app.evaluate("refresh({verifyScope:true})")
+            await expect(app.locator("#welcome")).to_be_visible()
+            async with asyncio.timeout(6):
+                while files:await asyncio.sleep(.05)
+            assert not errors,errors
+            print("PASS UI28")
+        finally:
+            await browser.close()
+            await asyncio.to_thread(phone.native,{"action":"disconnect"})
 
 
 async def screens(b, link):
@@ -1341,6 +1495,20 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # Native renames change only the name index. No activity, user message
         # or manual refresh should be needed to replace the open history title.
         names_file=b.project/".codex"/"session_index.jsonl"
+        # A different, unopened project enters and leaves an empty search.
+        search=pc.locator("#filter")
+        await search.fill("另一端改名")
+        await expect(pc.locator("#recent")).to_contain_text("没有匹配的会话")
+        names_file.write_text(json.dumps({"id":"00000000-0000-4000-8000-000000000001",
+                                         "thread_name":"另一端改名"})+"\n")
+        await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+        await expect(links.filter(has_text="另一端改名")).to_have_count(1)
+        await expect(search).to_be_focused()
+        names_file.unlink()
+        await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+        await expect(links).to_have_count(0)
+        await search.fill("")
+        await expect(links.filter(has_text="Start 1")).to_have_count(1)
         names_file.write_text(json.dumps({"id":"00000000-0000-4000-8000-000000000000",
                                          "thread_name":"CLI 改名","updated_at":"2026-01-02T04:00:00Z"})+"\n")
         await expect(pc.locator("#sessionTitle")).to_have_text("CLI 改名",timeout=12000)
@@ -5517,4 +5685,5 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
 
 
 if __name__ == "__main__":
+    asyncio.run(main(offline_history))
     asyncio.run(main(screens))

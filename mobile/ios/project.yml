@@ -45,6 +45,8 @@ targets:
       - target: AgentBridge
     sources:
       - path: ConsoleTests.swift
+      - path: ../../tests/cache_contract.js
+        buildPhase: resources
       - path: ../../tests/math_contract.js
         buildPhase: resources
       - path: ../../tests/menu_contract.js
