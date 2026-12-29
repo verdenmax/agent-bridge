@@ -258,8 +258,8 @@ async function rpc(op,{session,...args}={}){
     // Reconcile before saving. A delayed watch can still deliver new messages
     // with the previous name after the roster has observed a rename.
     const result=op==="watch"?data?.snapshot:data;
-    if(id===version&&row?.session===session&&current?.title&&current.title!==seenTitle&&
-      result?.name===seenTitle&&(sameCodexLog(row,current)||op==="watch"&&sameLiveCodex(row,current)))
+    if(result&&id===version&&row?.session===session&&current?.title&&current.title!==seenTitle&&
+      result.name===seenTitle&&(sameCodexLog(row,current)||op==="watch"&&sameLiveCodex(row,current)))
       result.name=current.title;
     return data;
   }
@@ -985,7 +985,7 @@ compactWindow.addEventListener("change",()=>{
   openingFocus=null;
   if($("modal").classList.contains("navDrawer"))dismiss();
   mountSidebar(selector);controls();
-  if($("resetRail"))$("resetRail").hidden=!sidebar;
+  if($("resetRail"))desktopLayout.syncReset();
   if(sidebar){if(range)focusFilter(sidebar.search,range);}
   else if(range||selector){
     $("switcher").focus({preventScroll:true});
@@ -2457,7 +2457,10 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
     if(request.pins)applyRosterPins(list,request.pins);
     observeClosedDrafts(list);
     online=true;recovered("list");roster=trackRunning(list,roster);subagents();
-    if(reconnect)quota.reconnect();
+    if(reconnect){
+      quota.reconnect();
+      messageFiles.reconnect();
+    }
     quota.tick();
     if(mobile&&!computers.sealed())$("pendingRoster")?.dispatchEvent(new CustomEvent("verified",{detail:grant}));
     if(reconnect&&grant)phone.syncConnection(grant);
@@ -3342,18 +3345,52 @@ function layout(){
   // Resize and media-query changes can arrive in separate frames. Even a
   // hidden rail must keep a valid grid track when the window expands again.
   const min=220,max=()=>Math.max(min,Math.min(680,innerWidth-455));
-  let width=0;
-  try{width=Number(localStorage.getItem("railWidth"))||0;}catch{}
+  const key="railWidth";
+  let width=0,temporary=false,drag;
+  function syncReset(){
+    const reset=$("resetRail");
+    if(!reset)return;
+    const hide=!sidebar||!width&&!temporary;
+    if(hide&&document.activeElement===reset)$("sendKey")?.focus();
+    reset.hidden=hide;
+  }
+  function restore(){
+    if(drag?.moved)return;
+    let value;
+    try{value=Number(localStorage.getItem(key));}catch{return;}
+    temporary=false;
+    apply(Number.isFinite(value)&&value>0?value:0,false);
+    syncReset();
+  }
+  window.addEventListener("storage",event=>{
+    if(event.key===key||event.key===null)restore();
+  });
   function apply(value,save=true){
     width=value;
     const actual=Math.round(Math.min(max(),Math.max(min,width||Math.max(245,Math.min(315,innerWidth*.22)))));
     shell.style.setProperty("--rail",actual+"px");
     bar.setAttribute("aria-valuemin",min);bar.setAttribute("aria-valuemax",max());bar.setAttribute("aria-valuenow",actual);
-    if(save)try{localStorage.setItem("railWidth",String(width));}catch{}
+    if(!save)return;
+    try{localStorage.setItem(key,String(width));temporary=false;}
+    catch{temporary=true;flash("侧栏宽度仅本页生效，未能保存。");}
+    syncReset();
+    return !temporary;
   }
-  bar.onpointerdown=e=>{if(e.button===0){bar.setPointerCapture(e.pointerId);shell.classList.add("dragging");}};
-  bar.onpointermove=e=>{if(bar.hasPointerCapture(e.pointerId))apply(Math.max(min,Math.min(max(),e.clientX)),false);};
-  bar.onlostpointercapture=()=>{shell.classList.remove("dragging");apply(width);};
+  bar.onpointerdown=e=>{
+    if(e.button!==0)return;
+    drag={x:e.clientX,moved:false};
+    bar.setPointerCapture(e.pointerId);shell.classList.add("dragging");
+  };
+  bar.onpointermove=e=>{
+    if(!drag||!bar.hasPointerCapture(e.pointerId)||!drag.moved&&Math.abs(e.clientX-drag.x)<2)return;
+    drag.moved=true;
+    apply(Math.max(min,Math.min(max(),e.clientX)),false);
+  };
+  bar.onlostpointercapture=()=>{
+    shell.classList.remove("dragging");
+    if(drag?.moved)apply(width);
+    drag=null;
+  };
   bar.ondblclick=()=>apply(0);
   bar.onkeydown=e=>{
     if(consumedKey(e))return;
@@ -3366,8 +3403,8 @@ function layout(){
   const sync=()=>apply(width,false);
   compactWindow.addEventListener("change",sync);
   window.addEventListener("resize",sync);
-  sync();
-  return {custom:()=>width>0,reset:()=>apply(0)};
+  sync();restore();
+  return {syncReset,reset:()=>apply(0)};
 }
 const installSources={path:"系统路径",native:"Windows 原生",npm:"npm",desktop:"桌面应用",configured:"指定路径",wrapper:"启动脚本"};
 function installationText(name,info,standalone=true){
@@ -3470,9 +3507,9 @@ const fileDisplay=(()=>{
     if(temporary&&panel.retry&&(!focused||panel.contains(control)))revealRetry(panel);
   }).observe(body);
   const key=mobile?"phone.fileDisplay":"console.fileDisplay";
-  let compact=ios?window.bridgeCompactFiles===true:stored(),temporary=false,revision=0;
+  let compact=ios?window.bridgeCompactFiles===true:!!stored(),temporary=false,revision=0;
   function stored(){
-    try{return localStorage.getItem(key)==="compact";}catch{return false;}
+    try{return localStorage.getItem(key)==="compact";}catch{return null;}
   }
   function reflect(panel=$("dialogBody").querySelector(".fileDisplayOptions")){
     if(!panel)return;
@@ -3500,7 +3537,9 @@ const fileDisplay=(()=>{
     else try{localStorage.setItem(key,compact?"compact":"large");}catch{failed();}
   }
   if(!ios)window.addEventListener("storage",e=>{
-    if(e.key===key||e.key===null)apply(stored());
+    if(e.key!==key&&e.key!==null)return;
+    const next=stored();
+    if(next!==null)apply(next);
   });
   function sample(list){
     const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
@@ -3541,9 +3580,9 @@ const fileDisplay=(()=>{
 const sendKeys=(()=>{
   const key="console.sendKey";
   function read(){
-    try{return localStorage.getItem(key)==="modifier";}catch{return false;}
+    try{return localStorage.getItem(key)==="modifier";}catch{return null;}
   }
-  let modifier=!mobile&&read(),temporary=false;
+  let modifier=!mobile&&!!read(),temporary=false;
   function reflect(select){
     select.value=modifier?"modifier":"enter";
     select.closest("label").querySelector("small").textContent=temporary?"未能保存，仅本页生效。":"";
@@ -3563,7 +3602,9 @@ const sendKeys=(()=>{
     sync();
     window.addEventListener("storage",event=>{
       if(event.key!==key&&event.key!==null)return;
-      modifier=read();temporary=false;sync();
+      const next=read();
+      if(next===null)return;
+      modifier=next;temporary=false;sync();
     });
   }
   function row(){
@@ -3708,8 +3749,8 @@ function desktopSettings(event){
     if(id===version)retryMissingModels();
     if(refreshButton.isConnected)dismiss();
   });refreshButton.id="refresh";refreshButton.prepend(icon("refresh"));
-  const reset=button("恢复默认侧栏宽度","settingsItem",()=>{desktopLayout.reset();dismiss();});
-  reset.id="resetRail";reset.hidden=!sidebar;
+  const reset=button("恢复默认侧栏宽度","settingsItem",()=>{if(desktopLayout.reset())dismiss();});
+  reset.id="resetRail";
   reset.prepend(icon("menu"));
   const mode=el("small");mode.id="desktopMode";
   const network=el("span");network.append("设备与连接",mode);
@@ -3720,8 +3761,9 @@ function desktopSettings(event){
     desktopUpdates.header(subpage("desktopUpdate",desktopUpdates.open)),
     settingGroup("任务与引擎",defaults,checks,refreshButton),
     settingGroup(network,computer,devicesButton,...(["off","relay"].includes(about?.network)?[]:[service])),
-    settingGroup("此浏览器",sendKeys.row(),...(desktopLayout.custom()?[reset]:[])),
+    settingGroup("此浏览器",sendKeys.row(),reset),
     fileDisplay.options(),guide);
+  desktopLayout.syncReset();
   drawerParent("#disconnect");
   syncPairButtons();
   if(restore)restoreSetting($(restore.id),restore.top);

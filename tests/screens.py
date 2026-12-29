@@ -1569,6 +1569,11 @@ async def check_composer(page):
           if(late.name!==current.title||late.events[0].text!=="新消息")throw Error("old log title won");
           if((await rpc("watch",{session:id})).snapshot.name!=="旧名称")
             throw Error("a deliberate rename back was refused");
+          current={...idle,title:undefined};
+          agentClient=createAgentClient(()=>({cursor:"next"}));
+          const unchanged=rpc("watch",{session:id});
+          current={...current,title:"刚刚命名"};
+          if((await unchanged).cursor!=="next")throw Error("title change lost idle cursor");
         }finally{agentClient=real;current=idle;}
         snapshot={events:[],engine_settings:previous};liveSettings=previous;
         installModels([{id:observed.model,efforts:["high"]}]);
@@ -2484,8 +2489,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#settings").click()
         reset=pc.get_by_role("button",name="恢复默认侧栏宽度")
         await expect(reset).to_be_visible()
+        await reset.focus()
         await pc.set_viewport_size({"width":390,"height":640})
         await expect(reset).to_be_hidden()
+        await expect(pc.locator("#sendKey")).to_be_focused()
         await pc.set_viewport_size(size)
         await expect(reset).to_be_visible()
         await pc.locator("#close").click()

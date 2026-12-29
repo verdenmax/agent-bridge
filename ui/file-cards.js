@@ -134,6 +134,7 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
       box.hidden=false;
       open.querySelector(".fileExcerpt")?.remove();
       delete box.dataset.preview;
+      delete box.dataset.retryPreview;
       const compact=fileDisplay.compact();
       box.classList.toggle("compactFile",compact);
       info(null,snapshot?.size??f.size);
@@ -180,6 +181,7 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
           });
         }catch(e){
           if(!live())return;
+          if(connectionInterrupted(e))box.dataset.retryPreview="";
           if(e.message==="FILE_TOO_LARGE")info("超出预览上限",null,true);
           if(e.message==="DENIED")update(box,live,()=>{
             // A path in prose may be an example or a file yet to be created.
@@ -240,5 +242,9 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
     for(const task of pending)task.abort();
     pending.clear();
   }
-  return {attach,syncDisplay,refresh,reset,pressedAnchor};
+  function reconnect(){
+    // Retry only interrupted reads, through the usual visibility queue.
+    for(const card of document.querySelectorAll(".replyFile[data-retry-preview]"))card.syncFile();
+  }
+  return {attach,syncDisplay,refresh,reset,pressedAnchor,reconnect};
 }

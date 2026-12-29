@@ -1184,7 +1184,7 @@ const messageFiles=(()=>{
     }
   }
   return {size,listedSize,projectRef,card,cards,folderHints,similarNames,open,bindMenu,back,close,closeProject,reset,referenceEnd,inline,tool,checkUpload,prepareUpload,
-    syncReferences,syncDisplay:displays.syncDisplay,pressedAnchor:displays.pressedAnchor,choosingPath,sync:()=>syncActions?.()};
+    syncReferences,syncDisplay:displays.syncDisplay,reconnect:displays.reconnect,pressedAnchor:displays.pressedAnchor,choosingPath,sync:()=>syncActions?.()};
 })();
 
 // A single read-only navigator for a task, an approved computer location and
