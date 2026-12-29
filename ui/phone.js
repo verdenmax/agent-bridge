@@ -328,55 +328,9 @@ const phone=(()=>{
     },{passive:true});
   }
 
-  // Project only already-authorized, redacted fields. Full records still require tool_detail.
-  function decode(value){
-    if(typeof value!=="string")return value;
-    try{return JSON.parse(value);}catch{return value;}
-  }
-  function describe(e){
-    const input=decode(e.input), args=decode(input?.arguments)??input;
-    const action=input?.action||args, name=e.name||"工具调用";
-    const status=({running:"正在",failed:"失败 · ",denied:"已拒绝 · ",done:"已"})[e.status]||"";
-    const command=args?.cmd??args?.command??(typeof args==="string"?args:"");
-    if(/^(commandExecution|exec_command|shell_command|shell|bash|run_command|terminal)$/i.test(name)){
-      const value=Array.isArray(command)?command.join(" "):String(command);
-      return {title:"执行一次命令",icon:"code",label:status+"运行 "+value,command:value};
-    }
-    if(/^(web_?search(_call)?|search_web|web_?fetch|open_url)$/i.test(name)){
-      const list=[action?.query,action?.url,...(Array.isArray(action?.queries)?action.queries:[]),input?.query,typeof args==="string"?args:null];
-      const queries=[...new Set(list.filter(v=>typeof v==="string"&&v.trim()))];
-      return {title:"网页搜索",icon:"globe",label:status+"在网页中搜索 "+(queries[0]||""),queries};
-    }
-    return {title:name,icon:"tool",label:status+"调用 "+name};
-  }
-  function block(box,key,value,label,syntax=false){
-    const prior=box.querySelector('[data-part="'+key+'"]');
-    const row=prior||el("div",null,"part"),code=row.firstElementChild||el("pre");
-    const text=typeof value==="string"?value:JSON.stringify(value,null,2);
-    if(prior&&code.textContent===text)return prior;
-    if(syntax){
-      const tokens=text.match(/^(\s*\S+)(\s+-\S+)?([\s\S]*)$/);
-      if(tokens)code.replaceChildren(el("em",tokens[1]),el("strong",tokens[2]||""),tokens[3]);
-      else code.textContent=text;
-    }else syncPlainText(code,text);
-    if(prior){
-      prior.lastElementChild.replaceChildren(icon("copy"));
-      return prior;
-    }
-    row.dataset.part=key;
-    row.append(code);
-    const copy=button("","quiet copyPart",async()=>{
-      copy.replaceChildren(icon("copy"));
-      const source=code.textContent;
-      await copyText(source,row);
-      if(source!==code.textContent)return flash("已复制点击时的内容");
-      copy.replaceChildren(icon("check"));setTimeout(()=>copy.replaceChildren(icon("copy")),1200);
-    },{keepFocus:true});
-    copy.setAttribute("aria-label","复制"+label);copy.append(icon("copy"));row.append(copy);return row;
-  }
   const sheets=new WeakMap();
   function tool(e,session=current.session,thread=current,previous){
-    const view=describe(e),row=previous||button("","activity",()=>{
+    const view=describeTool(e),row=previous||button("","activity",()=>{
       details(row.toolEvent,session,thread,row.closest("#decisions .decision"),row);
     });
     row.toolEvent=e;
@@ -391,42 +345,15 @@ const phone=(()=>{
     return row;
   }
   function details(e,session,thread,approval,source,body){
-    const view=describe(e);
-    const parts=[],blocks=[],box=body?.querySelector(".callBox")||el("div",null,"callBox");
+    const view=describeTool(e);
+    const parts=[];
     const files=messageFiles.tool(e,thread,body);
     if(files)parts.push(files);
     const child=childLink(e,thread,body,source);
     if(child)parts.push(child);
-    if(view.queries?.length){
-      for(const q of view.queries){
-        const label=el("div",null,"queryText");label.append(el("b","查询"));
-        let url;
-        try{url=new URL(q);}catch{}
-        if(url&&["https:","http:"].includes(url.protocol)&&!url.username&&!url.password){
-          const link=button(q,"queryLink",()=>native({action:"openLink",url:url.href}));label.append(link);
-        }else label.append(el("span",q));
-        parts.push(label);blocks.push(block(box,"query"+blocks.length,q,"查询"));
-      }
-    }else if(view.command)blocks.push(block(box,"command",view.command,"命令",true));
-    else if(e.input)blocks.push(block(box,"input",e.input,"输入"));
-    if(e.output)blocks.push(block(box,"output",e.output,"输出"));
-    updateRows(box,blocks);
-    if(blocks.length)parts.push(box);
-    const extraInput=!!(view.command||view.queries?.length)&&e.input;
-    if(e.meta||extraInput){
-      const meta=body?.querySelector(".callMeta")||el("details",null,"callMeta");
-      const lines=[meta.firstElementChild||el("summary","执行信息")];
-      for(const [key,text] of [["meta",e.meta],["input",extraInput]])if(text){
-        const line=meta.querySelector("pre."+key)||el("pre",null,key);
-        syncPlainText(line,text);
-        lines.push(line);
-      }
-      updateRows(meta,lines);
-      parts.push(meta);
-    }
-    if(e.truncated)parts.push(el("p","预览已截断。"));
+    parts.push(...toolPreview(e,view,body));
     if(e.record)parts.push(recordButton(body,session,e));
-    else if(!blocks.length)parts.push(el("p","没有可查看的详情。请检查电脑端工作区权限。"));
+    else if(!parts.length)parts.push(el("p","没有可查看的详情。请检查电脑端工作区权限。"));
     if(body){
       $("dialogTitle").textContent=view.title;
       updateRows(body,parts);
@@ -442,8 +369,12 @@ const phone=(()=>{
   }
   function updateSheet(event,approval){
     const body=$("dialogBody"),top=body.scrollTop;
+    // Output can grow above an expanded metadata section while it is being read.
+    const meta=body.querySelector(".callMeta[open]"),rect=meta?.getBoundingClientRect();
+    const held=rect&&rect.top<body.getBoundingClientRect().bottom&&rect.bottom>body.getBoundingClientRect().top;
     details(event,current.session,current,approval,activeSheet().source,body);
-    body.scrollTop=top;
+    if(held&&meta.isConnected)body.scrollTop+=meta.getBoundingClientRect().top-rect.top;
+    else body.scrollTop=top;
   }
   function syncToolSheet(events,thread){
     const sheet=activeSheet();
@@ -995,5 +926,5 @@ const phone=(()=>{
       if(enabled===false)show(false);
     };
   }
-  return {init,settings,syncSettings,syncConnection,cameraProblem,controls:sync,tool,describe,syncApprovalSheet,syncToolSheet,updates,cancel,coverComposer,afterDictation,recording:()=>!!dictation,nextTag};
+  return {init,settings,syncSettings,syncConnection,cameraProblem,controls:sync,tool,syncApprovalSheet,syncToolSheet,updates,cancel,coverComposer,afterDictation,recording:()=>!!dictation,nextTag};
 })();

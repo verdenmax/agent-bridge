@@ -1852,8 +1852,8 @@ function toolGroup(group,expanded,live,thread,settled,previous,step=(_e,_i,_key,
   list.dataset.id=key;
   if(!folded){list.open=expanded.has(key);list.append(title,stack);}
   const failed=tools.filter(e=>["failed","denied"].includes(e.status)).length;
-  const view=phone.describe(tools[0]);
-  const description=tools.every(e=>phone.describe(e).command!==undefined)?"运行了 "+tools.length+" 条命令":"使用了 "+tools.length+" 个工具步骤";
+  const view=describeTool(tools[0]);
+  const description=tools.every(e=>describeTool(e).command!==undefined)?"运行了 "+tools.length+" 条命令":"使用了 "+tools.length+" 个工具步骤";
   const label=json([view.icon,description,failed]);
   if(title.stepKey!==label){
     title.stepKey=label;
@@ -1869,32 +1869,113 @@ function recordButton(parent,session,event){
   link.recordArgs=[session,event.pageEnd,event.id,false];
   return link;
 }
+// Project only already-authorized, redacted fields. Full records still require tool_detail.
+function decodeTool(value){
+  if(typeof value!=="string")return value;
+  try{return JSON.parse(value);}catch{return value;}
+}
+function describeTool(e){
+  const input=decodeTool(e.input), args=decodeTool(input?.arguments)??input;
+  const action=input?.action||args, name=e.name||"工具调用";
+  const status=({running:"正在",failed:"失败 · ",denied:"已拒绝 · ",done:"已"})[e.status]||"";
+  // A clipped JSON fragment is neither a shell command nor a search query.
+  const fragment=e.truncated&&typeof args==="string"&&(args===e.input||args===input?.arguments);
+  const command=args?.cmd??args?.command??(typeof args==="string"?args:"");
+  if(/^(commandExecution|exec_command|shell_command|shell|bash|run_command|terminal)$/i.test(name)){
+    const argv=Array.isArray(command);
+    const value=fragment?"":argv?JSON.stringify(command):typeof command==="string"?command:"";
+    return {title:"执行一次命令",icon:"code",label:status+"运行 "+(value||"命令"),command:value,argv};
+  }
+  if(/^(web_?search(_call)?|search_web|web_?fetch|open_url)$/i.test(name)){
+    const list=[action?.query,action?.url,...(Array.isArray(action?.queries)?action.queries:[]),input?.query,typeof args==="string"?args:null];
+    const queries=fragment?[]:[...new Set(list.filter(v=>typeof v==="string"&&v.trim()))];
+    return {title:"网页搜索",icon:"globe",label:status+"在网页中搜索 "+(queries[0]||""),queries};
+  }
+  return {title:name,icon:"tool",label:status+"调用 "+name};
+}
+// Both shells render the same redacted fields. Keep links, selections and
+// copy buttons alive while output streams into the neighbouring rows.
+function toolBlock(box,key,value,label,syntax=false){
+  const text=typeof value==="string"?value:JSON.stringify(value,null,2);
+  const prior=box.querySelector('[data-part="'+key+'"]');
+  if(prior?.firstElementChild.textContent===text&&prior.dataset.label===label)return prior;
+  let url;
+  if(mobile&&key.startsWith("query")){
+    try{
+      const parsed=new URL(text);
+      if(["https:","http:"].includes(parsed.protocol)&&!parsed.username&&!parsed.password)url=parsed.href;
+    }catch{}
+  }
+  const row=prior||el("div",null,"part");
+  let code=row.firstElementChild;
+  if(url)code=button(text,"queryLink",()=>native({action:"openLink",url}));
+  else{
+    if(!code?.matches("pre"))code=el("pre",null,key);
+    if(syntax){
+      const tokens=text.match(/^(\s*\S+)(\s+-\S+)?([\s\S]*)$/);
+      if(tokens)code.replaceChildren(el("em",tokens[1]),el("strong",tokens[2]||""),tokens[3]);
+      else code.textContent=text;
+    }else syncPlainText(code,text);
+  }
+  row.dataset.label=label;row.dataset.part=key;
+  const copy=row.lastElementChild||button("","quiet copyPart",async()=>{
+    const source=row.firstElementChild.textContent;
+    await copyText(source,row);
+    if(source!==row.firstElementChild.textContent)return flash("已复制点击时的内容");
+    copy.replaceChildren(icon("check"));setTimeout(()=>copy.replaceChildren(icon("copy")),1200);
+  },{keepFocus:true});
+  copy.setAttribute("aria-label","复制"+label);
+  copy.replaceChildren(icon("copy"));
+  updateRows(row,[code,copy]);
+  return row;
+}
+function toolPreview(e,view,owner){
+  const parts=[],blocks=[],box=owner?.querySelector(":scope > .callBox")||el("div",null,"callBox");
+  if(e.truncated)parts.push(owner?.querySelector(".previewLimit")||el("p","预览已截断。","previewLimit"));
+  if(view.queries?.length){
+    for(const q of view.queries)blocks.push(toolBlock(box,"query"+blocks.length,q,"查询"));
+  }else if(view.command){
+    blocks.push(toolBlock(box,"command",view.command,view.argv?"参数列表":"命令",!view.argv));
+  }else if(e.input)blocks.push(toolBlock(box,"input",e.input,e.truncated?"可见输入":"输入"));
+  if(e.output)blocks.push(toolBlock(box,"output",e.output,e.truncated?"可见输出":"输出"));
+  updateRows(box,blocks);
+  if(blocks.length)parts.push(box);
+  const extra=(view.command||view.queries?.length)&&e.input!==view.command&&e.input;
+  if(e.meta||extra){
+    const meta=owner?.querySelector(":scope > .callMeta")||el("details",null,"callMeta");
+    const lines=[meta.firstElementChild||el("summary","执行信息")];
+    for(const [key,text] of [["meta",e.meta],["input",extra]])if(text){
+      const line=meta.querySelector("pre."+key)||el("pre",null,key);
+      syncPlainText(line,text);
+      lines.push(line);
+    }
+    updateRows(meta,lines);
+    parts.push(meta);
+  }
+  return parts;
+}
 function toolCard(event,open,thread=current,previous){
   const session=thread.session;
   if(mobile)return phone.tool(event,session,thread,previous);
   const box=previous||el("details",null,"record"),bar=box.firstElementChild||el("summary",null,"tool");
   if(!previous){box.dataset.id=callKey(event);box.open=open;}
-  const description=phone.describe(event);bar.title=description.label;
+  const description=describeTool(event);bar.title=description.label;
   bar.replaceChildren(icon(description.icon),el("span",description.label),el("small",({running:"执行中",done:"已完成",failed:"失败",denied:"已拒绝"})[event.status]||"未知",event.status));
   const parts=[bar];
   const files=messageFiles.tool(event,thread,box);
   if(files)parts.push(files);
   const child=childLink(event,thread,box);
   if(child)parts.push(child);
-  for(const [key,label] of [["input","输入"],["output","输出"],["meta","执行信息"]]){
-    if(!event[key])continue;
-    const block=box.querySelector("pre."+key)||el("pre",null,key);
-    syncPlainText(block,event[key]);
-    parts.push(el("small",label),block);
-  }
-  if(event.truncated)parts.push(el("small","预览已截断。"));
+  parts.push(...toolPreview(event,description,box));
   if(event.record)parts.push(recordButton(box,session,event));
-  else if(!event.input&&!event.output&&!event.meta)parts.push(el("small","当前授权或引擎未提供详情。"));
+  else if(parts.length===1)parts.push(el("small","当前授权或引擎未提供详情。"));
   updateRows(box,parts);
   return box;
 }
 function toolRecord(session,before,call,raw){
   const content=el("pre","", "source"),actions=el("div",null,"recordActions");
+  content.tabIndex=0;
+  content.setAttribute("aria-label",raw?"原始工具记录正文":"工具记录正文");
   const binding=version;
   const active=()=>binding===version&&current&&inDialog(content);
   let offset=0,revision;
@@ -1909,8 +1990,14 @@ function toolRecord(session,before,call,raw){
         offset=0;
         throw Error("工具记录已更新，请重试以读取最新版本");
       }
-      if(!offset)content.replaceChildren();
+      const first=!offset;
+      if(first)content.replaceChildren();
       revision=page.revision;offset=page.next;content.append(page.text);
+      if(first){
+        content.scrollTop=0;
+        if(document.activeElement===$("dialogTitle")&&$("dialogTitle").matches(":focus-visible"))
+          content.focus({preventScroll:true});
+      }
       const keyboard=more.matches(":focus-visible");
       more.hidden=offset==null;more.textContent="加载更多";toggle.hidden=false;
       if(keyboard){

@@ -704,6 +704,16 @@ async def check_composer(page):
           if(Math.abs(offset()-top)>1||document.activeElement!==field||field.selectionStart!==1||field.selectionEnd!==3)
             throw Error("late tool moved the answer");
         }
+        // Never offer an incomplete JSON fragment as a shell command. An
+        // argument vector must preserve spaces and empty arguments on copy.
+        for(const [input,truncated,expected,label] of [
+          ['{"command":"echo',true,'{"command":"echo',"复制可见输入"],
+          ['{"cmd":["echo","a b",""]}',false,'["echo","a b",""]',"复制参数列表"]]){
+          const tool={name:"commandExecution",input,truncated};
+          const box=toolPreview(tool,describeTool(tool)).find(node=>node.matches(".callBox"));
+          if(box.querySelector(".part pre").textContent!==expected||box.querySelector("button").ariaLabel!==label)
+            throw Error("lossy command preview");
+        }
         // Keep the same selection, scroll and keyboard target as output grows,
         // both in the transcript and in a request that references the tool.
         for(const approval of [false,true]){
@@ -731,10 +741,10 @@ async def check_composer(page):
           if(sel.toString()!=="line"||document.activeElement!==action||scroller.scrollTop!==200)
             throw Error("tool update interrupted reading");
           sel.removeAllRanges();
-          if(mobile){
+          {
             const original=copyText;
             let copied;
-            try{copyText=async text=>{copied=text;};await action.onclick();}
+            try{copyText=async text=>{copied=text;};await view.querySelector(".copyPart").onclick();}
             finally{copyText=original;}
             if(copied!==next.output)throw Error("copied old tool output");
           }
@@ -764,7 +774,15 @@ async def check_composer(page):
           await Promise.resolve();await Promise.resolve();
           const more=$("modal").querySelector(".recordActions .border"),rect=more.getBoundingClientRect();
           if(!rect.width||Math.abs(initial-closeTop())>1)throw Error("loading tool moved Close");
-          response={text:"tail",next:null,revision:"a"};await more.onclick();
+          const content=$("modal").querySelector(".source");
+          if(content.tabIndex!==0)throw Error("cannot tab through a long tool record");
+          content.scrollTop=content.scrollHeight;
+          response={text:"changed",next:null,revision:"b"};await more.onclick();
+          if(!content.textContent.startsWith("details")||more.hidden)throw Error("combined tool revisions");
+          response={text:"latest\\n".repeat(120),next:512,revision:"b"};await more.onclick();
+          if(calls.at(-1).offset!==0||content.scrollTop||!content.textContent.startsWith("latest"))
+            throw Error("retry skipped the new beginning");
+          response={text:"tail",next:null,revision:"b"};await more.onclick();
           const raw=$("modal").querySelector(".recordActions .quiet");
           if(!more.hidden||raw.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2))||
              Math.abs(initial-closeTop())>1)throw Error("last tool page displaced actions");

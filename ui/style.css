@@ -368,14 +368,16 @@ bridge-formula .katex-display>.katex{font-size:1.22em;width:max-content;min-widt
 .mobile .toolSheet h2{font:600 17px/1.5 system-ui}
 .callBox{overflow:hidden;border-radius:16px;border:1px solid var(--line);margin-top:18px}
 .callBox .part{position:relative;min-height:48px}
+.callBox .part::before{display:block;content:attr(data-label);font-size:12px;line-height:18px;color:var(--muted);padding:10px 48px 0 14px}
+.callBox .part pre{margin:0;padding:5px 48px 13px 14px;background:none;border-radius:0}
+.callBox .copyPart{position:absolute;right:0;top:0;width:40px;height:40px;padding:9px;color:inherit}
+.previewLimit{font-size:14px;color:var(--muted)}
 .callBox .part+.part{border-top:1px solid var(--line)}
-.mobile .callBox pre{background:none;font:14px/1.55 ui-monospace,monospace;padding:16px 48px 16px 14px;margin:0;max-height:none;white-space:pre-wrap;overflow-wrap:anywhere}
+.mobile .callBox pre{background:none;font:14px/1.55 ui-monospace,monospace;padding:5px 48px 13px 14px;margin:0;max-height:none;white-space:pre-wrap;overflow-wrap:anywhere}
 .callBox em{color:#bd3565;font-style:normal}.callBox strong{color:#93691f;font-weight:400}
-.mobile .copyPart{position:absolute;right:0;top:0;width:48px;height:48px;padding:9px;color:inherit}
+.mobile .copyPart{width:48px;height:48px}
 .copyPart svg{width:21px;height:21px}
-.queryText{font-size:16px;overflow-wrap:anywhere;margin:15px 0;line-height:1.6}
-.queryText b{display:block}
-.mobile .queryLink{display:block;text-decoration:underline;text-underline-offset:3px;padding:0;white-space:normal;overflow-wrap:anywhere;text-align:left}
+.mobile .queryLink{display:block;width:calc(100% - 48px);text-decoration:underline;text-underline-offset:3px;padding:4px 0 13px 14px;white-space:normal;overflow-wrap:anywhere;text-align:left}
 .callMeta{margin-top:16px}.callMeta summary{color:var(--muted);font-size:14px}
 @media(prefers-color-scheme:dark){
   .mobile{

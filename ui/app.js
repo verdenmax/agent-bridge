@@ -786,6 +786,12 @@ compactWindow.addEventListener("change",()=>{
 });
 function nearEnd(){
   const s=$("scroll");
+  // A short transcript can still fit entirely while a reader is working
+  // with a tool. Do not follow the first long reply past their selection.
+  const selection=getSelection();
+  const reader=selection&&!selection.isCollapsed?selection.focusNode?.parentElement:
+    document.activeElement?.matches(":focus-visible")?document.activeElement:null;
+  if(reader?.closest(".activityLog,.record")&&s.contains(reader))return false;
   // A scroll event for the old layout may arrive before ResizeObserver.
   // Keep the previous follow intent until the new viewport is measured.
   return reflowing(s,pages)?$("latest").hidden:atTail(s);
