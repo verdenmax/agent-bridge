@@ -175,6 +175,21 @@ async def check_history_reply(b,pc):
     await pc.locator("#recent").get_by_text("Passive task",exact=True).click()
     await expect(pc.locator("#messages")).to_contain_text("Passive task")
     await pc.locator("#text").fill("保留草稿")
+    # Clearing a failed search should restore the previous directory even
+    # if the next query also fails. Neither attempt may touch the draft.
+    async def unavailable(route):
+        if route.request.post_data_json["op"]!="library":return await route.fallback()
+        await route.fulfill(json={"ok":False,"error":"OFFLINE"})
+    await pc.route("**/rpc",unavailable)
+    try:
+        for term in ("no-such-task-in-this-workspace",""):
+            await pc.locator("#filter").fill(term)
+            await expect(pc.locator("#recent")).to_contain_text("暂时连不上电脑")
+            await expect(pc.locator("#recent").get_by_text("Passive task",exact=True)).to_have_count(0 if term else 1)
+        await expect(pc.locator("#text")).to_have_value("保留草稿")
+    finally:
+        await pc.unroute("**/rpc",unavailable)
+        await pc.evaluate("sidebar.load()")
     # /history is independent of the rail. Keep this reader open through
     # a pin and reply from another client without consuming the draft.
     session=await pc.evaluate("current.session")
@@ -2454,6 +2469,7 @@ async def offline_history(b,link):
     body_reads=[]
     saved=target
     offline=fail_clear=fail_index=fail_copies=False
+    index_gate=None
     async def native(raw):
         nonlocal saved
         v=json.loads(raw)
@@ -2496,6 +2512,10 @@ async def offline_history(b,link):
             if v["body"]["op"]=="file_chunk":transfers.append(v["body"].get("length"))
             if offline:return dict(ok=False,error="OFFLINE")
             op=v["body"]["op"]
+            if op=="library" and index_gate:
+                index_gate[0].set()
+                await index_gate[1].wait()
+                return dict(ok=False,error="OFFLINE")
             if op=="watch" and watch_gate:
                 arrived.set()
                 await watch_gate.wait()
@@ -2861,6 +2881,22 @@ async def offline_history(b,link):
             await app.locator("#switcher").click()
             other=app.locator("#dialogBody .entry").filter(has_text="Another task")
             await expect(other).to_be_visible()
+            # An index failure can precede a failed list poll. The previous
+            # titles should survive both the pending request and its failure.
+            await app.wait_for_function("()=>drawer?.panel&&!refreshing")
+            await app.locator("#close").click()
+            started,release=index_gate=asyncio.Event(),asyncio.Event()
+            try:
+                await app.locator("#switcher").click()
+                await asyncio.wait_for(started.wait(),5)
+                await expect(other).to_be_visible()
+                await expect(saved_task).to_be_visible()
+            finally:
+                release.set()
+            await expect(app.locator("#dialogBody")).to_contain_text("暂时连不上电脑")
+            await expect(other).to_be_visible()
+            await expect(saved_task).to_be_visible()
+            index_gate=None
             await search.fill("task")
             await app.wait_for_function("()=>!refreshing")
             offline=True
@@ -6701,7 +6737,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await app.keyboard.type("Start 0")
             await asyncio.wait_for(started.wait(),5)
             await expect(search).to_have_value("Start 0")
-            assert await app.evaluate("()=>!drawer&&!historyPanels().length&&!$('dialogBody').querySelector('.entry')")
+            # The previous directory can be read and filtered, never used
+            # as a live binding or to enable writes before scope verification.
+            assert await app.evaluate("""()=>{
+              const rows=[...$("dialogBody").querySelectorAll(".entry")];
+              return !drawer&&!historyPanels().length&&!document.querySelector(".drawerTools .primary")&&
+                rows.every(b=>b.task.local&&!b.task.actions&&b.textContent.includes("Start 0"));
+            }""")
         finally:
             del store["grant_gate"]
             release.set()

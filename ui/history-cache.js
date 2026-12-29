@@ -129,19 +129,28 @@ const historyCache=(()=>{
   const cacheTitle=title=>title.slice(0,500).replace(/[\uD800-\uDBFF]$/,"");
   // Unopened titles belong only to this verified visit. Persist display
   // hints for viewed pages only. Never copy a roster, grants or actions.
-  function titles(list){
+  function titles(list,complete){
     const s=state;
-    if(!s?.enabled||!s.grant||s.busy||!validTime(s.until))return;
+    if(!s?.directory||s.busy||!validTime(s.until))return;
+    // An authoritative empty result retires its own titles. A search or
+    // a partial page cannot tell us that another task has disappeared.
+    if(complete){
+      const ids=new Set(list.map(r=>r.session));
+      const history=complete==="history";
+      if(history)s.indexed=true;
+      for(const [id,row] of s.known)
+        if((row.origin==="history")===history&&!ids.has(id))s.known.delete(id);
+    }
     const book=s.book;
     let changed=false;
     for(const item of list){
-      if(item.grant_revision&&item.grant_revision!==s.grant)continue;
+      if(item.grant_revision&&item.grant_revision!==s.directory)continue;
       const key=identity(item),title=item.title&&cacheTitle(item.title);
       const {updated,pinned}=item;
       s.known.delete(key.session);
-      s.known.set(key.session,{...key,title,updated,pinned,origin:item.state==="history"?"history":undefined});
+      s.known.set(key.session,{...key,title,updated,pinned,rank:priority(item),origin:item.state==="history"?"history":undefined});
       if(s.known.size>directoryLimit)s.known.delete(s.known.keys().next().value);
-      if(book?.grant!==s.grant||!validTime(book.until))continue;
+      if(!s.enabled||!s.grant||book?.grant!==s.grant||!validTime(book.until))continue;
       for(const row of book.rows)if(same(row,key)){
         if(title&&row.title!==title){row.title=title;changed=true;}
         if(row.before!==null)continue;
@@ -150,6 +159,12 @@ const historyCache=(()=>{
       }
     }
     if(changed){publish(s);refresh();}
+  }
+  function forgetDirectory(s){
+    s.known.clear();s.indexed=false;
+    // A drawer awaiting its grant has not joined the polling panels yet.
+    // Remove only its presentation rows, even if that request never returns.
+    for(const b of document.querySelectorAll("#modal.navDrawer .entry"))if(b.task?.preview)b.remove();
   }
   function refresh(){
     const copiesFailed=offlineFiles.refresh();
@@ -217,13 +232,14 @@ const historyCache=(()=>{
     const s=state?.peer===peer?state:null;
     if(s){
       clearTimeout(expiry);
-      s.book=null;s.blocks=null;s.hot.clear();s.known.clear();s.busy="正在清空…";s.error=null;
+      s.book=null;s.blocks=null;s.hot.clear();forgetDirectory(s);s.busy="正在清空…";s.error=null;
       const epoch=++s.epoch;
       clearView();refresh();
       return serial(clear).finally(()=>{
         if(state===s&&epoch===s.epoch){
           s.busy=null;
           if(uncleared.has(peer))s.error="清空失败";
+          expire(s);
           refresh();
           if(!s.error&&!includeFiles)refreshPage(s);
         }
@@ -283,8 +299,8 @@ const historyCache=(()=>{
     if(s!==state)return;
     clearTimeout(expiry);
     if(!s.book){
-      if(s.grant&&validTime(s.until))expiry=setTimeout(()=>expire(s),Math.min(s.until-Date.now(),3600000));
-      else if(s.known.size){s.known.clear();if(pages.local?.prompt)clearView();refresh();}
+      if(s.directory&&validTime(s.until))expiry=setTimeout(()=>expire(s),Math.min(s.until-Date.now(),3600000));
+      else if(s.known.size){forgetDirectory(s);if(pages.local?.prompt)clearView();refresh();}
       return;
     }
     const left=s.book.until-Date.now();
@@ -302,12 +318,16 @@ const historyCache=(()=>{
   function scope(data){
     if(!state)return;
     const policy=data?.event_cache;
-    const until=policy?.expires===null?Number.MAX_SAFE_INTEGER:policy?.expires*1000;
+    const until=!policy||policy.expires===null?Number.MAX_SAFE_INTEGER:policy.expires*1000;
     const grant=policy?.version===1&&validTime(until)&&data.grant_revision;
-    if(grant!==state.grant){
-      state.known.clear();
-      if(pages.local?.prompt&&pages.local.grant!==grant)clearView();
+    // A verified connection can remember titles for this visit even if
+    // persistent reading is off. Only event_cache authorizes page storage.
+    const directory=(policy?grant:data.grant_revision)||null;
+    if(directory!==state.directory){
+      forgetDirectory(state);
+      if(pages.local?.prompt&&pages.local.grant!==directory)clearView();
     }
+    state.directory=directory;
     state.grant=grant||null;state.until=until;
     if(!state.book)expire(state);
     if(state.error==="读取失败"&&!state.busy&&!state.saving&&state.enabled){
@@ -679,16 +699,18 @@ const historyCache=(()=>{
   }
   // Supply the same task panel with presentation rows, never RPC targets.
   // Only distinct saved sources may occupy two rows for the same thread.
-  function tasks(){
-    const s=state,items=heads(),labels=sourceLabels(items);
+  function tasks(preview=false){
+    const s=state,items=preview&&s?.indexed?[]:heads(),labels=sourceLabels(items);
     function display(r){
       return {engine:r.engine,session:r.session,project:r.project,thread_ref:r.thread,title:r.title||names[r.engine],
         updated:r.updated||r.time,pinned:r.pinned,local:true,source:labels.get(r)||""};
     }
     const rows=items.map(display);
-    if(!s?.known.size||!s.grant||!validTime(s.until)||!s.enabled)return rows;
+    if(!s?.known.size||!s.directory||!validTime(s.until))return rows;
     const seen=new Set(rows.map(threadKey));
-    for(const r of s.known.values()){
+    // A roster refresh moves its entries to the end of the recency map.
+    // Keep the normal binding preference independent of arrival order.
+    for(const r of [...s.known.values()].sort((a,b)=>b.rank-a.rank)){
       const row=display(r),key=threadKey(row);
       if(!seen.has(key)){rows.push(row);seen.add(key);}
     }
@@ -699,7 +721,7 @@ const historyCache=(()=>{
   }
   function present(row,events){
     const local=pages.local={row,events,displayed:new Set(events?[row]:[]),book:state.book,
-      grant:state.book?.grant||state.grant};
+      grant:state.book?.grant||state.directory};
     if(events){
       const thread=offlineThread(row);
       $("messages").replaceChildren(...messageNodes(events,{},{thread}));
@@ -771,18 +793,19 @@ const historyCache=(()=>{
     if(s!==state||choice!==s.choice||id!==version||dialog!==sheetPage||!$("modal").open)return;
     const hint=s.known.get(key.session);
     const valid=row?heads().includes(row):hint&&same(hint,key)&&validTime(s.until);
-    if(online||!valid)return flash("会话已更新，请重新选择。");
+    if(!valid||online&&!item.preview)return flash("会话已更新，请重新选择。");
     cancelNotice();dismiss();
     select(null,{browsing:true});
     present(row||hint,events);
     if(events)visit(s,row);
+    return pages.local;
   }
   // A reconnect must identify the exact saved source in a fresh, authorized
   // list. Neither a display alias nor a matching title can choose a writer.
   async function reconnect(list){
     const local=pages.local,s=state;
-    if(!local||current||!online||local.checking||computers.sealed()||!s?.grant||
-       s.book!==local.book||local.grant!==s.grant||!validTime(s.until))return;
+    if(!local||current||!online||local.checking||computers.sealed()||!s?.directory||
+       s.book!==local.book||local.grant!==s.directory||!validTime(s.until))return;
     const {row}=local,revision=observationRevision;
     const match=r=>same(identity(r),row);
     let verified=list.find(match);
@@ -794,8 +817,8 @@ const historyCache=(()=>{
         verified=page.items.find(match);
       }
       if(pages.local!==local||current||!online||revision!==observationRevision||s!==state||
-         s.book!==local.book||s.grant!==local.grant||!validTime(s.until)||!local.prompt&&!fresh(row))return;
-      if(!verified||verified.grant_revision&&verified.grant_revision!==s.grant){
+         s.book!==local.book||s.directory!==local.grant||!validTime(s.until)||!local.prompt&&!fresh(row))return;
+      if(!verified||verified.grant_revision&&verified.grant_revision!==s.directory){
         local.missing=true;local.retryAt=Date.now()+16000;
         controls();return;
       }

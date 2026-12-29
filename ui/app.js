@@ -2651,7 +2651,8 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
     const list=await rpc("list");
     if(stale())return;
     let grant;
-    if(mobile&&(verifyScope||!online||computers.sealed()||needsScope(list))){
+    const retryDrawer=mobile&&$("modal").open&&$("dialogBody").querySelector(".navScopeRetry");
+    if(mobile&&(verifyScope||retryDrawer||!online||computers.sealed()||needsScope(list))){
       // The drawer may still be waiting for an older grant. Verify independently
       // before restoring pending work, even on hosts without revisions.
       const revision=list[0]?.grant_revision;
@@ -2713,7 +2714,7 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
     }
     quota.tick();
     if(mobile&&!computers.sealed())$("pendingRoster")?.dispatchEvent(new CustomEvent("verified",{detail:grant}));
-    if(reconnect&&grant)phone.syncConnection(grant);
+    if((reconnect||retryDrawer)&&grant)phone.syncConnection(grant);
     if(mobile&&drawer?.local)syncLocalDrawer();
     taskReplies.observe(list);
     const next=list.find(r=>r.session===current?.session);
@@ -2723,7 +2724,7 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
       if(next.title===seenName&&snapshot.name!==seenName)next.title=snapshot.name;
       else snapshot.name=next.title;
     }
-    if(mobile)historyCache.titles(list);
+    if(mobile)historyCache.titles(list,"roster");
     if(pages.resuming&&next&&(!next.actions.includes("history")||next.project!==current.project||threadKey(next)!==threadKey(current))){
       select(null);return;
     }
@@ -5433,6 +5434,7 @@ async function workspaceMenu(focusSearch=false,range=null,visit=null,selector=nu
   // the still-visible placeholder may consume it, even if the old read hangs.
   if(mobile){
     top.classList.add("connectionPath");
+    if(online&&!isConnecting())panel.preview();
     top.addEventListener("connectionchange",e=>{
       if(e.detail&&inDialog(top))fill(e.detail);
     });
@@ -5443,7 +5445,7 @@ async function fillDrawer({top,tools,offline,panel,visit,local},grant){
   try{
     const data=local?null:await (grant||readScope());
     if(!inDialog(top)||drawer)return;
-    top.classList.remove("connectionPath","drawerHint");
+    top.classList.remove("connectionPath","drawerHint","navScopeRetry");
     const body=$("dialogBody");
     body.querySelector(".readRetry")?.remove();
     if(!local&&!data.workspace)panel=null;
@@ -5508,7 +5510,10 @@ async function fillDrawer({top,tools,offline,panel,visit,local},grant){
   }catch(err){
     if(!inDialog(top)||drawer)return;
     top.classList.remove("drawerHint");
-    if(!connectionInterrupted(err))top.classList.remove("connectionPath");
+    if(!connectionInterrupted(err)){
+      top.classList.remove("connectionPath");
+      panel.preview(false);
+    }else if(mobile)top.classList.add("navScopeRetry");
     top.textContent=failure(err);
     const retry=button("重试","quiet readRetry",()=>workspaceMenu(false,null,drawerVisit));
     top.after(retry);
@@ -5617,7 +5622,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
   const mounted=()=>compact?root.isConnected:inDialog(root);
   // Pending is a preview of the last published result. Keep matching rows
   // under the pointer, never insert a new binding ahead of an unknown pin.
-  let pendingKeys,afterFirstPage,retry,opening=false;
+  let pendingKeys,afterFirstPage,retry,filterSource,opening=false,previewAllowed=false;
   // A partial restore has no painted rows. Its retry must still reach the
   // saved position before a foreground poll can consume that position.
   const pageDepth=()=>retry?.depth||rows.length;
@@ -5627,6 +5632,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     root.panel=panel;
     opening=true;afterFirstPage=restore;
     pendingKeys=new Set();
+    if(!local&&mobile&&drawer?.panel===panel)preview();
     return load(0,initialDepth);
   }
   const visible=row=>(!pendingKeys||pendingKeys.has(threadKey(row)))&&matches(row);
@@ -5817,6 +5823,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
       const source=binding&&priority(binding)>=priority(r)?binding:r;
       nodes.push(taskEntry(r,folder(r.project),r===binding?null:source));
     }
+    if(previewAllowed&&!rows.length&&(retry?.preview||loading&&pendingKeys))nodes.push(...previewNodes(promoted));
     if(loadError)nodes.push(el("p",loadError),pageButton("重试",()=>{
       // The retry button will be removed. Keep a pending return anchored to
       // the title unless the reader deliberately focuses another control.
@@ -5887,18 +5894,38 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     if(pendingIndex())load(0,afterFirstPage?initialDepth:0);
     else if(isConnecting())load();
   }
+  function localRows(items){
+    const orderBy=sort.value;
+    const compare=(a,b)=>a<b?-1:a>b?1:0;
+    const time=r=>clockInstant(r.updated).valueOf()||0;
+    return items.filter(row=>matches(row,false)).sort((a,b)=>{
+      const recent=time(b)-time(a);
+      const order=orderBy==="oldest"?-recent:orderBy==="project"?compare(a.project,b.project):
+        orderBy==="title"?compare(taskTitle(a),taskTitle(b)):recent;
+      return Number(!!b.pinned)-Number(!!a.pinned)||order||recent||compare(a.session,b.session);
+    });
+  }
+  // The previous directory is presentation only. Never seed the live
+  // roster, pagination cursor or available operations from a cached row.
+  function previewNodes(promoted){
+    const items=localRows(historyCache.tasks(true)).filter(r=>!promoted?.has(threadKey(r))).slice(0,Math.max(60,initialDepth));
+    const places=projectLabels([...new Set(items.map(r=>r.project).filter(Boolean))]);
+    const entry=taskEntries(list,taskMarkers(items));
+    return items.map(r=>{
+      const b=entry({...r,preview:true},places.get(r.project),r);
+      highlightTask(b,r.session===(current?.session||pages.local?.row.session));
+      return b;
+    });
+  }
+  function preview(show=true){
+    previewAllowed=show;
+    replaceTaskRows(list,show?previewNodes():[]);
+  }
   function localPage(keepTop,depth=60){
     const items=historyCache.tasks();
     projects=[...new Set(items.map(r=>r.project).filter(Boolean))];
     groupBy=sort.value;
-    const compare=(a,b)=>a<b?-1:a>b?1:0;
-    const time=r=>clockInstant(r.updated).valueOf()||0;
-    rows=items.filter(row=>matches(row,false)).sort((a,b)=>{
-      const recent=time(b)-time(a);
-      const order=groupBy==="oldest"?-recent:groupBy==="project"?compare(a.project,b.project):
-        groupBy==="title"?compare(taskTitle(a),taskTitle(b)):recent;
-      return Number(!!b.pinned)-Number(!!a.pinned)||order||recent||compare(a.session,b.session);
-    });
+    rows=localRows(items);
     total=rows.length;
     rows=rows.slice(0,Math.max(60,depth));
     next=rows.length<total?rows.length:null;
@@ -5911,6 +5938,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     const generation=++seq,read=++activityRead,revision=observationRevision,seen=historyTitleRead();
     const active=()=>seq===generation&&mounted()&&(!pendingIndex()||revision===observationRevision);
     const filter={project:project.value,query:q.value.trim(),sort:sort.value};
+    const grant=mobile&&catalog?.grant_revision;
     if(!offset){++aliasRead;moreAliases=null;}
     firstRead=atTop()&&!offset&&depth<=60&&!filter.query&&!filter.project&&filter.sort==="recent"?read:0;
     loading=true;loadError="";
@@ -5919,12 +5947,13 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
       const previous=offset?{items:rows,next:offset,total,names_revision:namesRevision,items_revision:itemsRevision}:null;
       const page=await libraryRange(filter,active,depth,previous);
       if(!page||!active())return;
+      if(mobile&&grant!==catalog?.grant_revision)return load(0,depth,true);
       // The rows can predate a poll that already observed a pin on another device.
       const tasks=page.desktop_tasks||page.items.filter(r=>r.desktop_running);
       if(pinPoll?.read>read&&(changedPins(page.items)||activityChanged(tasks,pinPoll)||
          pinPoll.names!==page.names_revision||pinPoll.itemsRevision!==page.items_revision))
         return load(0,page.items.length,true);
-      firstRead=0;retry=null;
+      firstRead=0;retry=null;filterSource=null;
       groupBy=filter.sort;
       // Rebuilding an overlapping page can change projects without changing total.
       projects=page.projects;
@@ -5942,9 +5971,17 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     }catch(err){
       if(!active())return;
       retry={offset,depth,keepTop};
-      if(pendingKeys)rows=[];
+      // A failed refresh says nothing about list membership. Keep the
+      // matching rows, but never carry them past an authorization failure.
+      if(connectionInterrupted(err))retry.preview=true;
+      else{
+        filterSource=null;
+        const revoked=["DENIED","STALE_GRANT"].includes(err.message);
+        if(pendingKeys||revoked)rows=[];
+        if(revoked)previewAllowed=false;
+        firstRead=0;
+      }
       if(!rows.length)count.textContent="";
-      if(!connectionInterrupted(err))firstRead=0;
       loadError=failure(err);
     }
     loading=false;paint(keepTop);
@@ -5959,6 +5996,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     if(!root.panel){
       initialDepth=0;
       drawerVisit={cycle,top:0,filter:filter()};
+      if(previewAllowed&&!isConnecting()&&!computers.sealed())preview();
       return;
     }
     ++seq;clearTimeout(timer);
@@ -5969,10 +6007,13 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     // Include the visible selection from beyond page one in the same
     // provisional results. Activity updates must not mutate the open task.
     const extra=list.querySelector(".entry.selected:not(.log)")?.task;
-    if(extra&&extra===current&&extra.state==="history")rows.unshift({...extra});
-    rows=rows.filter(r=>matches(r,false));
+    // While a query is delayed or offline, filter the last confirmed page
+    // each time. Filtering the previous subset would make backspace lossy.
+    filterSource??=extra&&extra===current&&extra.state==="history"?[{...extra},...rows]:rows;
+    rows=filterSource.filter(r=>matches(r,false));
     next=null;total=null;loading=true;loadError="";firstRead=0;count.textContent="…";
     paint(false);
+    if(opening&&previewAllowed)preview();
     // A new search starts on page one even when the original drawer was deep.
     if(debounce)timer=setTimeout(()=>load(0,0),220);
     else load(0,0);
@@ -6021,7 +6062,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     if(!loading&&(restored||changed||!pane.scrollTop&&!root.contains(document.activeElement))&&
       !q.value.trim()&&!project.value&&sort.value==="recent"&&(restored||rows.length<=60)){
       redraw||=next!==page.next||total!==page.total||json(projects)!==json(page.projects)||json(rows)!==json(page.items);
-      groupBy="recent";retry=null;namesRevision=page.names_revision;itemsRevision=page.items_revision;
+      groupBy="recent";retry=null;filterSource=null;namesRevision=page.names_revision;itemsRevision=page.items_revision;
       rows=page.items.slice();next=page.next;total=page.total;projects=page.projects;loadError="";
     }else if(changed)return load(0,pageDepth(),true);
     if(redraw||activeRows.length)paint(true);
@@ -6034,7 +6075,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     drawRows();
   }
   const filter=()=>({query:q.value,project:project.value,sort:sort.value,depth:pendingKeys?0:pageDepth()});
-  const panel={root,filters,search:q,start,load,resume,highlight,redraw,activity,observed,matches:visible,pins,folder,filter,
+  const panel={root,filters,search:q,start,load,resume,highlight,redraw,activity,observed,matches:visible,pins,folder,filter,preview,
     marker:session=>markers.get(session),project:()=>project.value};
   return panel;
 }
@@ -6190,7 +6231,10 @@ function trackDesktop(page,read,seen,filtered=false,fetched=page.items){
       }
     }
   }
-  if(mobile)historyCache.titles(fetched);
+  if(mobile){
+    const complete=!filtered&&!page.mixed&&page.next==null&&page.total===fetched.length;
+    historyCache.titles(fetched,complete?"history":null);
+  }
   const tasks=page.desktop_tasks||page.items.filter(r=>r.desktop_running);
   // A filtered page can retire only the exact logs it rechecked. Another
   // project's record may share the same thread reference.
@@ -6350,7 +6394,13 @@ async function recoverHistoryDraft(row){
   moveDraft(source,row.session);
 }
 async function openTask(row,{keepDialog=false}={}){
-  if(mobile&&(row.local||!online&&!keepDialog))return historyCache.open(row);
+  if(mobile&&(row.local||!online&&!keepDialog)){
+    const local=await historyCache.open(row);
+    // A preview tap must rejoin through the normal verified roster and
+    // exact source check, even if the connection never went fully offline.
+    if(online&&local&&local===pages.local)return refresh({verifyScope:true});
+    return;
+  }
   cancelNotice();
   if(!keepDialog&&$("modal").open)dismiss();
   row=taskReplies.source(row);
