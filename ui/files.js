@@ -1226,7 +1226,7 @@ function fileBrowser({session,project,back,choose}={}){
         last=section;
         const entry=row(location.name,location.path===location.name?"":location.path,true,()=>{
           locationVisit={id:location.id,top:box.scrollTop};
-          const label=catalog.file_policy.mode==="custom"&&distinctFileRoot(location.path,roots.map(r=>r.path));
+          const label=catalog.file_policy.mode==="custom"&&(distinctFileRoot(location.path,roots.map(r=>r.path))||location.name);
           directory({location:label?{...location,label}:location});
         });
         if(location.id===locationVisit?.id)focus=entry;

@@ -835,6 +835,9 @@ async def check_composer(page):
           }
           catalog=savedGrant;calls.length=0;
         }
+        // A managed task can receive its first question before the roster
+        // reports a native thread. That update must not unlock a pending send.
+        current={...current,managed:true,thread_ref:null};
         const event={kind:"text",role:"assistant",text:"Choose",followup:{id:"test-live",questions:[
           {question:"Choose",options:[{label:"First"},{label:"Second"},{label:"Third"}]}]}};
         snapshot={events:[event],active_turn:"turn"};draw(snapshot);controls();
@@ -958,6 +961,7 @@ async def check_composer(page):
           if(!field.disabled||!hasAnswerDraft())throw Error("unrelated send hid a pending answer");
         }finally{busy.delete(current.session);controls();}
         response={state:"unknown"};card.querySelector(".primary").click();await Promise.resolve();
+        current={...current,thread_ref:"initial-thread"};
         draw(snapshot);controls();card.querySelector(".primary").click();
         if(hasAnswerDraft())throw Error("a locked answer blocked notification navigation");
         if(calls.length!==2||calls[1].op!=="send"||calls[1].text!=="「Choose」"+code||

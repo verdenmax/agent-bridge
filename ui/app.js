@@ -1967,6 +1967,11 @@ function historyDraftBinding(row){
 // Keep explicit model overrides with the exact unsent message. Never move
 // an override to a resumed task, a different project or a new grant.
 const draftModels=new Map();
+// A managed task receives its thread reference asynchronously. The session
+// and project must already match, and a known reference may never change.
+function sameDraftThread(ref,row){
+  return ref===(row.thread_ref||null)||(!ref&&row.managed&&!!row.thread_ref);
+}
 function mainDraftBusy(session){
   if(!busy.has(session))return false;
   // An independent reply or stop never consumes the draft. A stale receipt
@@ -1978,13 +1983,14 @@ function keepDraftModel(row,text){
   const model=$("model").value,effort=$("effort").value;
   draftModels.delete(row.session);
   if(!text||!model||catalog?.write===false||mainDraftBusy(row.session))return;
-  draftModels.set(row.session,{text,model,effort,thread:threadKey(row),project:row.project});
+  draftModels.set(row.session,{text,model,effort,ref:row.thread_ref||null,engine:row.engine,project:row.project});
   if(draftModels.size>16)draftModels.delete(draftModels.keys().next().value);
 }
 function restoreDraftModel(row,text){
   const choice=draftModels.get(row.session);
   draftModels.delete(row.session);
-  if(!choice||choice.text!==text||choice.thread!==threadKey(row)||choice.project!==row.project||catalog?.write===false)return;
+  if(!choice||choice.text!==text||choice.engine!==row.engine||choice.project!==row.project||
+     !sameDraftThread(choice.ref,row)||catalog?.write===false)return;
   // installModels reconciles these values against the new catalog.
   // Until that succeeds modelNeedsReview keeps Send disabled.
   $("model").add(new Option(choice.model,choice.model,false,true));
@@ -2883,11 +2889,24 @@ function localCommand(text){
   return true;
 }
 const answeredFollowups=new Set();
-const followupKey=(row,q)=>q&&json([threadKey(row),q.id]);
+function followupKey(row,q){
+  if(!q)return;
+  // The first answer can already be in flight when the roster learns the
+  // native thread. Use the original receipt across that transition.
+  if(row.managed){
+    const early=json([row.session,row.engine,row.project,q.id]);
+    if(!row.thread_ref||answeredFollowups.has(early))return early;
+    const prior=attempts.get(row.session);
+    if(prior?.followup===early||prior?.unsent?.some(item=>item.followup===early)||
+       [...unconfirmed].some(item=>item.followup===early))return early;
+  }
+  return json([threadKey(row),q.id]);
+}
 const currentFollowup=r=>r.followup&&current&&r.followup===followupKey(current,latestFollowup(snapshot?.events||[]));
 const awaitingAnswer="回答结果待核对，请先查询状态。";
 function followupBlock(q,sendable){
-  if(q&&[...unconfirmed].some(r=>r.followup===followupKey(current,q)))return awaitingAnswer;
+  const key=followupKey(current,q);
+  if(key&&[...unconfirmed].some(r=>r.followup===key))return awaitingAnswer;
   if(!q||!sessionReady()||catalog?.write===false)return "当前无法发送回答。";
   if(snapshot.pending?.length||snapshot.waiting_on)return "请先处理当前请求。";
   if(busy.has(current.session))return "正在提交…";

@@ -1669,7 +1669,7 @@ function questionFields(parent,questions,changed,{blocking=false}={}){
   const draft=questionDrafts.get(key);
   // A managed task can ask its first question before the roster reports
   // the native thread. Never transfer an answer between two known threads.
-  const saved=draft&&(draft.ref===ref||!draft.ref&&ref&&owner.managed)?draft.fields:null;
+  const saved=draft&&sameDraftThread(draft.ref,owner)?draft.fields:null;
   questionDrafts.delete(key);
   parent.keepAnswers=()=>{
     if(blocking&&mobile&&!catalog?.decide)return;
@@ -1677,7 +1677,7 @@ function questionFields(parent,questions,changed,{blocking=false}={}){
     const fields=answers.map(input=>input.draft());
     if(!fields.some(f=>f.picked.length||f.text))return;
     const bound=owner?.managed&&current?.session===owner.session;
-    questionDrafts.set(key,{ref:ref||(bound?current.thread_ref:null)||null,fields});
+    questionDrafts.set(key,{ref:ref||(bound&&current.thread_ref)||null,fields});
     if(questionDrafts.size>16)questionDrafts.delete(questionDrafts.keys().next().value);
   };
   for(const item of questions){
