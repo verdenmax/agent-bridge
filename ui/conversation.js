@@ -2284,12 +2284,16 @@ function toolGroup(group,expanded,live,thread,settled,previous,step=(_e,_i,_key,
   }
   return list;
 }
-function recordButton(parent,session,event){
-  const link=parent?.querySelector(":scope > .toolRecord")||
-    button("查看工具记录",mobile?"toolRecord border wide":"toolRecord quiet",()=>toolRecord(...link.recordArgs));
-  // Pagination can move a retained call into an earlier page.
-  link.recordArgs=[session,event.pageEnd,event.id,false];
-  return link;
+function recordButton(parent,session,source){
+  return parent?.querySelector(":scope > .toolRecord")||
+    button("查看工具记录",mobile?"toolRecord border wide":"toolRecord quiet",()=>{
+      const key=callKey(source.toolEvent);
+      // The sheet can outlive the button. Follow only this retained call.
+      toolRecord(session,source.toolEvent.id,()=>{
+        if(callKey(source.toolEvent)!==key)throw Error("工具调用已变化，请重新打开");
+        return source.toolEvent.pageEnd;
+      });
+    });
 }
 // Project only already-authorized, redacted fields. Full records still require tool_detail.
 function decodeTool(value){
@@ -2419,12 +2423,13 @@ function toolCard(event,open,thread=current,previous){
   const child=childLink(event,thread,box);
   if(child)parts.push(child);
   parts.push(...toolPreview(event,description,box));
-  if(event.record)parts.push(recordButton(box,session,event));
+  box.toolEvent=event;
+  if(event.record)parts.push(recordButton(box,session,box));
   else if(parts.length===1)parts.push(el("small","当前授权或引擎未提供详情。"));
   updateRows(box,parts);
   return box;
 }
-function toolRecord(session,before,call,raw){
+function toolRecord(session,call,cursor,raw=false){
   const content=el("pre","", "source"),actions=el("div",null,"recordActions");
   content.tabIndex=0;
   content.setAttribute("aria-label",raw?"原始工具记录正文":"工具记录正文");
@@ -2436,7 +2441,15 @@ function toolRecord(session,before,call,raw){
     if(!active())return;
     more.textContent="正在读取…";$("dialogError").textContent="";
     try{
-      const page=await rpc("tool_detail",{session,before,call,offset,raw});
+      // A live append can move the record to an older page between chunks.
+      const before=cursor();
+      const read=before=>rpc("tool_detail",{session,before,call,offset,raw});
+      let page;
+      try{page=await read(before);}
+      catch(e){
+        if(!active()||e.message!=="NO_HISTORY"||before===cursor())throw e;
+        page=await read(cursor());
+      }
       if(!active())return;
       if(offset&&revision!==page.revision){
         offset=0;
@@ -2459,13 +2472,13 @@ function toolRecord(session,before,call,raw){
     }catch(e){
       if(!active())return;
       if(mobile&&e.message==="DENIED"){dismiss();return recheckGrant();}
-      $("dialogError").textContent=failure(e);
+      $("dialogError").textContent=e.message==="NO_HISTORY"?"当前页未找到这条工具记录，请重试或从原调用重新打开。":failure(e);
       more.textContent="重试";
     }
   }
   const toggle=button(raw?"返回脱敏视图":"查看原始数据","quiet",()=>{
-    if(raw)return toolRecord(session,before,call,false);
-    sessionModal("确认查看原始数据",el("p","可能含密钥、文件内容和个人信息。请确认周围环境安全。"),confirmation("仅本次查看","primary wide",()=>toolRecord(session,before,call,true)));
+    if(raw)return toolRecord(session,call,cursor);
+    sessionModal("确认查看原始数据",el("p","可能含密钥、文件内容和个人信息。请确认周围环境安全。"),confirmation("仅本次查看","primary wide",()=>toolRecord(session,call,cursor,true)));
   });
   toggle.hidden=!raw;actions.append(more,toggle);
   sessionModal(raw?"原始工具记录":"工具记录",el("p",raw?"当前页的原始记录，可能包含敏感内容":"已遮挡部分敏感字段。命令输出仍可能包含隐私。"),content,actions);

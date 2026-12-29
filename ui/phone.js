@@ -374,11 +374,6 @@ const phone=(()=>{
       details(row.toolEvent,session,thread,row.closest("#decisions .decision"),row);
     });
     row.toolEvent=e;
-    // The open sheet is outside the transcript. Its record must follow
-    // this same call when pagination moves the source to an earlier page.
-    const sheet=previous&&e.pageEnd!=null&&activeSheet();
-    if(e.record&&sheet?.source===row&&sheet.session===session&&!sheet.approval)
-      recordButton($("dialogBody"),session,e);
     syncToolLabel(row,view);
     row.className="activity "+(e.status||"unknown");
     return row;
@@ -404,7 +399,7 @@ const phone=(()=>{
     if(child)parts.push(child);
     parts.push(...toolPreview(e,view,body,{linkQueries:true}));
     if(e.status==="unreported")parts.push(el("p","本轮已中断，未收到这次调用的结果。","drawerHint"));
-    if(e.record)parts.push(recordButton(body,session,e));
+    if(e.record)parts.push(recordButton(body,session,source));
     else if(!parts.length)parts.push(el("p","没有可查看的详情。请检查电脑端工作区权限。"));
     if(body){
       $("dialogTitle").textContent=view.title;

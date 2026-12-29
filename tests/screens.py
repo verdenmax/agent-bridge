@@ -1498,19 +1498,11 @@ async def check_composer(page):
           if(document.activeElement!==file)throw Error("lost file while tool output grew");
           const record=view.querySelector(".toolRecord");
           record.focus({preventScroll:true});
-          if(mobile&&!approval){
-            // The completed tool has left the live window while its sheet
-            // remains open. The next detail read must use the older page.
-            const tail={kind:"text",role:"assistant",text:"done",position:52};
-            draw({events:[{...next,status:"done"},tail]});
-            pages.paging=true;
-            draw({events:[tail],before:52});
-            if(!$("previous").contains(source))throw Error("tool did not move to older history");
-          }else update({...next,status:"done",pageEnd:52});
+          if(approval)update({...next,status:"done",pageEnd:52});
           if(document.activeElement!==record)throw Error("lost tool record focus");
           response={text:"details\\n".repeat(120),next:512,revision:"a"};record.click();
           const call=calls.at(-1);
-          if(call.op!=="tool_detail"||call.before!==52||call.call!==tool.id||call.session!==current.session)
+          if(call.op!=="tool_detail"||call.before!==(approval?52:undefined)||call.call!==tool.id||call.session!==current.session)
             throw Error("stale tool cursor");
           const closeTop=()=>$("close").getBoundingClientRect().top,initial=closeTop();
           await Promise.resolve();await Promise.resolve();
@@ -1519,7 +1511,17 @@ async def check_composer(page):
           const content=$("modal").querySelector(".source");
           if(content.tabIndex!==0)throw Error("cannot tab through a long tool record");
           content.scrollTop=content.scrollHeight;
+          if(!approval){
+            // The completed tool leaves the live window while its record
+            // remains open. The next detail read must use the older page.
+            const tail={kind:"text",role:"assistant",text:"done",position:52};
+            draw({events:[{...next,status:"done"},tail]});
+            pages.paging=true;
+            draw({events:[tail],before:52});
+            if(!$("previous").contains(source))throw Error("tool did not move to older history");
+          }
           response={text:"changed",next:null,revision:"b"};await more.onclick();
+          if(calls.at(-1).before!==52||calls.at(-1).offset!==512)throw Error("stale cursor after moving tool");
           if(!content.textContent.startsWith("details")||more.hidden)throw Error("combined tool revisions");
           response={text:"latest\\n".repeat(120),next:512,revision:"b"};await more.onclick();
           if(calls.at(-1).offset!==0||content.scrollTop||!content.textContent.startsWith("latest"))
@@ -1530,7 +1532,7 @@ async def check_composer(page):
              Math.abs(initial-closeTop())>1)throw Error("last tool page displaced actions");
           dismiss();
           if(mobile&&document.activeElement!==source)throw Error("lost tool row on return");
-          if(mobile&&!approval)resetPages();
+          if(!approval)resetPages();
         }
         // The tool can fold and move offscreen behind its record.
         const run={kind:"tool",status:"running",turn:"run",name:"Read",record:true};
