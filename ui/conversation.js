@@ -2206,6 +2206,8 @@ const readingAreas=new ResizeObserver(entries=>{
   for(const {target} of entries){
     const scrollable=target.scrollHeight>target.clientHeight||target.scrollWidth>target.clientWidth;
     if(scrollable)target.tabIndex=0;
+    // Removing tabindex from a focused block drops focus on resize.
+    else if(document.activeElement===target)target.tabIndex=-1;
     else target.removeAttribute("tabindex");
   }
 });
