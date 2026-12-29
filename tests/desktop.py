@@ -871,9 +871,9 @@ async def acp_options(b,remote,root):
     assert refusal==await b.call("status",invalid[-1])==await b.call(*invalid)
     mode=("control",key,"mode","--argument","plan","--id","plan")
     await remote(*mode,error="DENIED")
-    denied=await b.call("control",key,"mode","--argument","accept-edits","--id","absent-mode")
-    assert (denied["state"],denied["detail"])==("rejected","BAD_PERMISSION")
-    assert denied==await b.call("status","absent-mode")
+    enabled=await b.call("control",key,"mode","--argument","accept-edits","--id","offered-mode")
+    assert enabled["state"]=="accepted"
+    assert (await b.call("history",key))["engine_settings"]["permission_mode"]=="accept-edits"
     assert (await b.call(*mode))["state"]=="accepted"
     result=await remote("send",key,"try","--model","b","--effort","high","--id","level")
     assert result["state"]=="submitted",result
@@ -906,6 +906,10 @@ async def acp_options(b,remote,root):
     # The second acknowledgement confirms high but switches back to a.
     gate.write_text("model-drift")
     key=(await b.call("new"))["session"]
+    # Same protocol, different session. This writer never offered accept-edits.
+    denied=await b.call("control",key,"mode","--argument","accept-edits","--id","absent-mode")
+    assert (denied["state"],denied["detail"])==("rejected","BAD_PERMISSION")
+    assert denied==await b.call("status","absent-mode")
     selection=("--model","b","--effort","high")
     op=("send",key,"wrong-model",*selection,"--id","drift")
     rejected=await remote(*op)
