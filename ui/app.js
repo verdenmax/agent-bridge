@@ -1286,6 +1286,9 @@ function withdrawReviewer(){
   const menu=$("reviewer");
   if(!menu.value)return;
   withdrawnReview=menu.selectedOptions[0].text;
+  // While uploading, the draft is in the outgoing bubble, not the editor.
+  const outgoing=attempts.get(current?.session)?.outgoing;
+  if(current&&outgoing&&busy.has(current.session))outgoing.warning=withdrawnReview;
   menu.value="";
 }
 $("policy").onclick=()=>{
@@ -2745,11 +2748,12 @@ function finishOutgoing(r,late=false){
       // with the original receipt, independent of the main draft.
       keepUnsent(attempts.get(r.session)||r,draft.text,r.followup);
     }else if(here&&!editing){
+      if(draft.warning)withdrawnReview=draft.warning;
       $("text").value=draft.text;resize();
     }else if(!here&&editing&&historyDraftBinding(current)?.session===r.session){
       // The history editor owns this thread's draft even before leaving it.
       keepUnsentForSession(r.session,draft.text);
-    }else if(!here&&attempts.get(r.session)===r&&!drafts.get(r.session))saveDraft(r.session,draft.text);
+    }else if(!here&&attempts.get(r.session)===r&&!drafts.get(r.session))saveDraft(r.session,draft.text,draft.warning);
     else if(draft.text){
       // A late status result can belong to a receipt that is no longer shown.
       keepUnsent(attempts.get(r.session)||r,draft.text);
