@@ -281,12 +281,7 @@ impl Metadata {
     fn update(&mut self, v: &Value) {
         match v["sessionUpdate"].as_str().unwrap_or_default() {
             "config_option_update" => self.options = self.options.updated(v),
-            "current_mode_update" => {
-                self.options.mode = v["currentModeId"]
-                    .as_str()
-                    .filter(|s| identifier(s))
-                    .map(String::from)
-            }
+            "current_mode_update" => self.options.observe_mode(&v["currentModeId"]),
             "session_info_update" => {
                 if let Some(title) = v["title"].as_str().filter(|s| !s.trim().is_empty()) {
                     self.title = Some(clean(title).chars().take(110).collect());

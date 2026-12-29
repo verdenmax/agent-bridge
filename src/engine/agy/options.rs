@@ -10,6 +10,7 @@ pub(super) struct Options {
     pub effort: Option<String>,
     pub mode: Option<String>,
     pub modes: Vec<String>,
+    notified_mode: bool,
     modern: bool,
 }
 
@@ -54,6 +55,11 @@ fn values(config: Option<&Value>, allowed: &[&str], limit: usize) -> Vec<String>
 }
 
 impl Options {
+    pub fn observe_mode(&mut self, id: &Value) {
+        self.mode = value(id);
+        self.notified_mode = self.mode.is_some();
+    }
+
     // A setup response may leave configuration to preceding updates. An
     // explicit empty catalog, unlike an omitted field, does withdraw choices.
     pub fn merge_session(&mut self, v: &Value) {
@@ -63,6 +69,7 @@ impl Options {
             let mut next = self.updated(v);
             next.mode = self.mode.take();
             next.modes = std::mem::take(&mut self.modes);
+            next.notified_mode = self.notified_mode;
             *self = next;
         } else if self.revision.is_empty() {
             self.revision = compat::model_revision(&self.models);
@@ -119,12 +126,24 @@ impl Options {
         }
         let mode = select(configs, "mode");
         let modes = values(mode, &["default", "auto", "plan", "accept-edits"], 4);
+        // A separate current_mode_update can coexist with model-only
+        // configOptions. It grants no choices. An explicit mode row, even an
+        // invalid one, supersedes it. Never retain a withdrawn config mode.
+        let notified_mode = self.notified_mode
+            && configs
+                .as_array()
+                .is_some_and(|rows| rows.iter().all(|row| row["id"] != "mode"));
         Self {
             revision: compat::model_revision(&models),
             models,
             current,
             effort,
-            mode: mode.and_then(|v| value(&v["currentValue"])),
+            mode: if notified_mode {
+                self.mode.clone()
+            } else {
+                mode.and_then(|v| value(&v["currentValue"]))
+            },
+            notified_mode,
             modes,
             modern: modern.is_some(),
         }

@@ -782,6 +782,22 @@ async def acp_options(b,remote,root):
 
 async def acp_negotiation(b,remote,root):
     gate=root/"acp-startup"
+    # A read-only mode notification survives model-only catalogs. Once a
+    # mode option replaces it, its withdrawal cannot revive the notification.
+    gate.write_text("notified-mode")
+    key=(await b.call("new"))["session"]
+    for model in ("b","a"):
+        state=await remote("history",key)
+        assert state["engine_settings"]["permission_mode"]=="default" and "modes" not in state
+        result=await remote("send",key,"switch","--model",model,"--id","notified-"+model)
+        assert result["state"]=="submitted"
+        await b.until(key,lambda s:not s["active_turn"])
+    assert "default" in (await remote("history",key))["modes"]
+    lost=await remote("send",key,"withdrawn","--model","b","--id","notified-withdrawn")
+    assert (lost["state"],lost["detail"])==("rejected","AGY_MODE_CHANGED")
+    assert (await remote("history",key))["engine_settings"]["permission_mode"] is None
+    await b.call("close",key)
+
     # Model selection does not authorize switching out of plan mode. Keep the
     # new observation, block all prompts and require an explicit confirmation.
     for field in ("model","thought_level","refused"):

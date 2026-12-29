@@ -43,6 +43,7 @@ def config():
                 select("mode",access,["default","plan","plan","plan","auto"]),
                 select("thought_level",strength,["low","low","high"])]
     result=[select("model",model,["a","b"]),permission]
+    if mode=="notified-mode" and model=="b":return result[:1]
     if model=="b" or mode=="model-drift":result.append(select("thought_level",strength,["low","high"]))
     return result
 
@@ -126,6 +127,10 @@ for line in sys.stdin:
             output(method="session/update",params=dict(sessionId="foreign",
                 update=dict(sessionUpdate="config_option_update",configOptions=[])))
             output(id=key,result=dict(sessionId=sid))
+            continue
+        if mode=="notified-mode":
+            event("current_mode_update",currentModeId=access)
+            output(id=key,result=dict(sessionId=sid,configOptions=config()[:1]))
             continue
         if mode in ("options","model-drift","lost-mode","aliases","missing-config") or mode.startswith(("duplicate-","mode-drift-")):
             event("available_commands_update",availableCommands=[dict(name="compact"),dict(name="unrelated")])
