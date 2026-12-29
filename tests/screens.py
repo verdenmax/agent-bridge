@@ -53,6 +53,93 @@ async def visibility(page,hidden):
     }""",hidden)
 
 
+async def check_web_settings(pc, capture):
+    # Real owner console. Substitute only GitHub's result so CI never needs
+    # a public release, a particular installed tag or a network connection.
+    checks=[]
+    entered,finish=asyncio.Event(),asyncio.Event()
+    releases="https://github.com/verdenmax/agent-bridge/releases"
+    latest="v99.0.0-beta.10"
+    package="AgentBridge-Linux-x86_64.tar.gz"
+    root=f"{releases}/download/{latest}/"
+    async def lookup(route):
+        body=route.request.post_data_json
+        if body.get("op")!="check_update":
+            return await route.fallback()
+        checks.append(body)
+        n=len(checks)
+        if n==1:
+            entered.set()
+            await finish.wait()
+            return await route.fulfill(json={"ok":False,"error":"UPDATE_LIMIT"})
+        update=dict(latest=latest,version="v99.0.0-beta.9",available=True,package=package,
+                    release=f"{releases}/tag/{latest}")
+        if n==3:
+            update.update(size=1048576,download=root+package,checksums=root+"SHA256SUMS.txt")
+        elif n==4:
+            update.update(version=latest,available=False)
+        await route.fulfill(json={"ok":True,"data":update})
+    await pc.route("**/rpc",lookup)
+    entry=pc.locator("#desktopUpdate")
+    back=pc.locator("#dialogBack")
+    retry=pc.locator("#recheckUpdate")
+    status=pc.locator(".desktopRelease")
+    draft=pc.locator("#text")
+    try:
+        await draft.fill("保留草稿")
+        await pc.locator("#settings").click()
+        await expect(pc.locator(".desktopVersion")).to_contain_text(re.compile(r"v\d+\.\d+\.\d+"))
+        await pc.locator("#engineCheck").click()
+        await expect(pc.locator(".detectedEngine")).to_have_count(3)
+        await expect(pc.get_by_text("检查 WSL",exact=True)).to_have_count(0)
+        await back.click()
+        await expect(pc.locator("#engineCheck")).to_be_focused()
+        await capture(pc,"web-settings")
+        assert not checks
+        await entry.click()
+        await asyncio.wait_for(entered.wait(),5)
+        await expect(retry).to_be_disabled()
+        await back.click()
+        await expect(entry).to_be_focused()
+        await entry.click()
+        await expect(retry).to_be_disabled()
+        finish.set()
+        await expect(status).to_contain_text("限制")
+        await retry.click()
+        await expect(status).to_contain_text("暂未找到")
+        await expect(status.locator("a")).to_have_count(0)
+        await retry.click()
+        link=status.locator("a.primary")
+        await expect(link).to_have_attribute("href",root+package)
+        await expect(link).to_have_attribute("rel","noopener noreferrer")
+        await expect(status.locator("a").last).to_have_attribute("href",root+"SHA256SUMS.txt")
+        await capture(pc,"web-update")
+        await retry.click()
+        await expect(status).to_contain_text("已是最新版本")
+        await expect(link).to_have_count(0)
+        assert checks==[{"op":"check_update"}]*4
+        await back.click()
+        await pc.locator("#sendKey").select_option("modifier")
+        await pc.locator("#close").click()
+        await expect(draft).to_have_value("保留草稿")
+        await draft.press("End")
+        await draft.press("Enter")
+        await expect(draft).to_have_value("保留草稿\n")
+        # Exercise the selected shortcut without dispatching an engine turn.
+        await draft.fill("/history")
+        await draft.press("Control+Enter")
+        await expect(pc.locator("#modal .historyPanel")).to_be_visible()
+        await pc.locator("#close").click()
+        await pc.locator("#settings").click()
+        await expect(pc.locator("#sendKey")).to_have_value("modifier")
+        await pc.locator("#sendKey").select_option("enter")
+        await pc.locator("#close").click()
+        print("PASS UI29")
+    finally:
+        finish.set()
+        await pc.unroute("**/rpc",lookup)
+
+
 async def check_history_reply(b,pc):
     # The original CLI can finish a turn without ever registering a live task.
     import datetime
@@ -2452,6 +2539,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(pc.locator("#text")).to_be_enabled()
         finally:
             release_log.set()
+        await check_web_settings(pc,capture)
         # The command opens a second list over the desktop sidebar.
         await pc.locator("#text").fill("/history")
         await pc.keyboard.press("Enter")

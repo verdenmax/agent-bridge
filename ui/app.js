@@ -7,6 +7,8 @@ function el(tag, text, cls) {
   return node;
 }
 const paths = {
+  keyboard:"M4 5h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V7q0-2 2-2ZM6 9h.2M10 9h.2M14 9h.2M18 9h.2M6 12h.2M10 12h.2M14 12h.2M18 12h.2M8 15h8",
+  external:"M14 4h6v6m0-6L10 14m0-9H5v14h14v-5",
   picture:"M3 7q0-3 3-3h12q3 0 3 3v10q0 3-3 3H6q-3 0-3-3ZM4 17l5-6 4 4 3-3 5 5M15 8h.5",
   grid:"M4 4h16v16H4zM4 9h16M4 14h16M10 9v11",
   document:"M5 3h9l5 5v13H5zM14 3v6h5M9 13h6M9 17h4",
@@ -574,6 +576,21 @@ function closeReaderDialog(dialog){
 function editorModal(allowed,...args){
   modal(...args);
   editorAllowed=allowed;
+}
+function settingRow(text,symbol,action,subtitle){
+  const b=button("","settingsItem",action),label=el("span");
+  b.dataset.setting=symbol;
+  label.append(el("b",text));
+  if(subtitle)label.append(subtitle);
+  b.append(icon(symbol),label,icon("chevron"));
+  return b;
+}
+function settingGroup(title,...children){
+  const section=el("section",null,"settingsGroup"),rows=el("div",null,"settingsRows");
+  const heading=el("h3");heading.append(title);
+  rows.append(...children);
+  section.append(heading,rows);
+  return section;
 }
 function settingsModal(...args){
   modal(...args);
@@ -1618,7 +1635,8 @@ function controls(){
   const hasInput=!!($("text").value.trim()||selected.length);
   $("send").hidden=(!sendable&&ready&&!waiting&&!syncingTurn)||(canStop&&!hasInput);
   const action=active&&has("steer")?"追加指令":has("send_peer")?(active?"排队发送协作消息":"发送协作消息"):"发送";
-  $("send").title=action;$("send").setAttribute("aria-label",action);
+  $("send").setAttribute("aria-label",action);
+  if(mobile)$("send").title=action;else sendKeys.updateTitle();
   $("stop").hidden=!canStop;$("stop").disabled=lock||!ready;
 
   if(isConnecting())status("同步中","off");
@@ -2508,7 +2526,7 @@ $("text").oninput=()=>{
   recovered("action");recovered("voice");resize();
 };
 $("text").onkeydown=e=>{
-  if(!mobile&&e.key==="Enter"&&!e.shiftKey&&!e.isComposing){
+  if(!mobile&&e.key==="Enter"&&!e.shiftKey&&!e.altKey&&!e.isComposing&&sendKeys.matches(e)){
     e.preventDefault();
     if(!e.repeat&&sessionReady())$("send").click();
   }
@@ -3244,7 +3262,7 @@ function layout(){
   compactWindow.addEventListener("change",sync);
   window.addEventListener("resize",sync);
   sync();
-  return ()=>apply(0);
+  return {custom:()=>width>0,reset:()=>apply(0)};
 }
 const installSources={path:"系统路径",native:"Windows 原生",npm:"npm",desktop:"桌面应用",configured:"指定路径",wrapper:"启动脚本"};
 function installationText(name,info,standalone=true){
@@ -3298,15 +3316,15 @@ function engineSettings(){
   });
   list.setAttribute("aria-live","polite");wsl.setAttribute("role","status");
   const retry=button("重新检测","border wide",async()=>{
-    list.textContent="正在检查 Windows 安装…";
+    list.textContent="正在读取 CLI 安装位置…";
     try{await inspect();}catch(e){if(active())list.textContent=failure(e);}
   });
-  modal("引擎检测",list,retry,
-    el("p","若引擎装在 WSL 中，请在对应发行版内启动 Bridge。检查可能启动已停止的发行版。","wslNotice"),scan,wsl);
+  modal("引擎检测",el("p","仅检查这台电脑上的 CLI 安装位置。登录状态和模型可用性在使用时确认。"),list,retry,
+    ...(about?.windows?[el("p","若引擎装在 WSL 中，请在对应发行版内启动 Bridge。检查可能启动已停止的发行版。","wslNotice"),scan,wsl]:[]));
   parentPage(desktopSettings);
   retry.click();
 }
-const resetLayout=mobile?null:layout();
+const desktopLayout=mobile?null:layout();
 // Presentation belongs to this viewer, even when switching computers.
 // WKWebView uses a nonpersistent store. Its host seeds this bit before first paint.
 const fileDisplay=(()=>{
@@ -3399,28 +3417,176 @@ const fileDisplay=(()=>{
   }
   return {compact:()=>compact,options};
 })();
-function desktopSettings(){
-  const defaults=button("新任务默认设置","settingsItem",()=>taskDialog(true));defaults.id="defaults";
-  const computer=button("全局配对手机","settingsItem",()=>phoneAccess.start(true));
-  computer.id="pairComputer";
-  const devicesButton=button("已配对设备","settingsItem",phoneAccess.devices);devicesButton.id="devices";
+// The browser owns keyboard preferences. Commands still go through the same
+// composer button, including its pending, read-only and permission checks.
+const sendKeys=(()=>{
+  const key="console.sendKey";
+  function read(){
+    try{return localStorage.getItem(key)==="modifier";}catch{return false;}
+  }
+  let modifier=!mobile&&read();
+  const shortcut=/Mac|iPhone|iPad/.test(navigator.platform)?"⌘ + Enter":"Ctrl + Enter";
+  function updateTitle(){
+    const send=$("send"),title=(send.getAttribute("aria-label")||"发送")+" · "+(modifier?shortcut:"Enter");
+    if(send.title!==title)send.title=title;
+  }
+  function sync(){
+    const select=$("sendKey");
+    if(select)select.value=modifier?"modifier":"enter";
+    $("send").setAttribute("aria-keyshortcuts",modifier?"Control+Enter Meta+Enter":"Enter");
+    updateTitle();
+  }
+  if(!mobile){
+    sync();
+    window.addEventListener("storage",event=>{
+      if(event.key!==key&&event.key!==null)return;
+      modifier=read();sync();
+    });
+  }
+  function row(){
+    const label=el("label",null,"settingSelect"),select=el("select"),hint=el("small");
+    const text=el("span");text.append(el("b","发送快捷键"),hint);
+    hint.setAttribute("role","status");
+    select.id="sendKey";select.setAttribute("aria-label","发送快捷键");
+    select.add(new Option("Enter","enter"));
+    select.add(new Option(shortcut,"modifier"));
+    select.value=modifier?"modifier":"enter";
+    select.onchange=()=>{
+      modifier=select.value==="modifier";
+      sync();
+      try{localStorage.setItem(key,select.value);hint.textContent="";}
+      catch{hint.textContent="浏览器未允许保存，仅本页生效。";}
+    };
+    label.append(icon("keyboard"),text,select);
+    return label;
+  }
+  return {row,updateTitle,matches:event=>!modifier||event.ctrlKey||event.metaKey};
+})();
+
+function githubLink(label,url,cls=""){
+  const link=el("a",label,cls);
+  link.href=url;link.target="_blank";link.rel="noopener noreferrer";
+  return link;
+}
+function buildLabel(){
+  const platform=({windows:"Windows",macos:"macOS",linux:"Linux",wsl2:"Windows WSL2"})[about?.platform];
+  const arch=({x86_64:"x64",aarch64:"ARM64"})[about?.arch]||about?.arch;
+  return [about?.version||"版本未知",[platform,arch].filter(Boolean).join(" ")].filter(Boolean).join(" · ");
+}
+// One in-flight lookup per tab. A closed dialog is never replaced by a late response.
+const desktopUpdates=(()=>{
+  const releases="https://github.com/verdenmax/agent-bridge/releases";
+  let pending,last;
+  function header(open){
+    const row=el("div",null,"desktopVersion"),info=el("span");
+    const version=el("small",buildLabel());
+    info.append(el("b","Agent Bridge"),version);
+    const action=button(last?.available?"查看新版本":"检查更新","border",open);
+    action.id="desktopUpdate";
+    row.append($("brand").content.cloneNode(true),info,action);
+    return row;
+  }
+  function open(){
+    const card=el("section",null,"desktopRelease"),heading=el("h3"),mark=el("i");
+    const status=el("p"),details=el("div",null,"releaseLinks");
+    heading.setAttribute("role","status");heading.tabIndex=-1;
+    const again=button("重新检查","border",lookup,{keepFocus:true});
+    again.id="recheckUpdate";
+    const visit=githubLink("GitHub 发布页",releases);
+    const foot=el("div",null,"releaseFoot");foot.append(visit,again);
+    card.append(mark,heading,el("p","当前版本 · "+buildLabel()),status,details);
+    settingsModal("应用更新",card,foot);
+    parentPage(desktopSettings);
+    function show(result){
+      const {available,latest,download,release,size,checksums}=result;
+      heading.textContent=available?"发现新版本 "+latest:latest===result.version?"已是最新版本":"当前版本高于已发布版本";
+      mark.replaceChildren(icon(available?"download":"check"));
+      visit.href=release;visit.textContent="查看 "+latest+" 发布说明";
+      if(!available){
+        status.textContent="已检查 GitHub 上的正式版和 Beta 版。";
+      }else if(!download){
+        status.textContent="暂未找到适合这台电脑的完整更新包，请查看发布说明。";
+      }else{
+        status.textContent="下载后请核对校验值。等受管任务结束，再退出并替换电脑端程序，保留原状态目录。";
+        const link=githubLink("下载更新 · "+(size/1048576).toFixed(1)+" MiB",download,"primary");
+        link.prepend(icon("download"));
+        details.append(link,el("small",result.package),githubLink("SHA256 校验清单",checksums));
+      }
+    }
+    async function lookup(){
+      again.disabled=true;
+      details.replaceChildren();mark.replaceChildren(icon("refresh"));
+      visit.href=releases;visit.textContent="GitHub 发布页";
+      heading.textContent="正在检查更新…";status.textContent="正在读取 GitHub 发布列表。";
+      last=null;
+      pending??=rpc("check_update").finally(()=>{pending=null;});
+      try{
+        const result=await pending;
+        if(!inDialog(card))return;
+        last=result;show(result);
+      }catch(error){
+        if(!inDialog(card))return;
+        mark.replaceChildren(icon("info"));
+        heading.textContent="未能检查更新";
+        status.textContent=({
+          UPDATE_NETWORK:"无法连接 GitHub，请检查电脑网络后重试。",
+          UPDATE_SERVICE:"GitHub 暂时不可用，请稍后重试。",
+          UPDATE_LIMIT:"GitHub 暂时限制了请求，请稍后重试或直接查看发布页。",
+          UPDATE_INVALID:"无法核对 GitHub 发布信息，请直接查看发布页。",
+          UPDATE_VERSION:"无法识别本机版本，请手动核对发布页。"
+        })[error.message]||"请确认电脑端服务仍在运行，然后重试。";
+      }finally{
+        again.disabled=false;
+        if(inDialog(card)&&[document.body,$("dialogTitle"),again].includes(document.activeElement))
+          heading.focus();
+      }
+    }
+    if(last?.available)show(last);else lookup();
+  }
+  return {header,open};
+})();
+
+let desktopReturn;
+function desktopSettings(event){
+  const restore=event?null:desktopReturn;
+  desktopReturn=null;
+  function subpage(id,action){
+    return ()=>{
+      desktopReturn={id,top:$("dialogBody").scrollTop};
+      return action();
+    };
+  }
+  function entry(id,label,symbol,open,subtitle){
+    const row=settingRow(label,symbol,subpage(id,open),subtitle);
+    row.id=id;
+    return row;
+  }
+  const defaults=entry("defaults","新任务默认设置","layers",()=>taskDialog(true));
+  const checks=entry("engineCheck","引擎检测","code",engineSettings);
+  const computer=entry("pairComputer","全局配对手机","scan",()=>phoneAccess.start(true));
+  const devicesButton=entry("devices","已配对设备","devices",phoneAccess.devices);
   const refreshButton=button("刷新任务列表","settingsItem",async()=>{
     const id=version;
     await Promise.all([refresh(),sidebar?.load(),loadCatalog()]);
     if(id===version)retryMissingModels();
     if(refreshButton.isConnected)dismiss();
-  });refreshButton.id="refresh";
-  const reset=button("恢复默认侧栏宽度","settingsItem",()=>{resetLayout();dismiss();});
-  for(const [b,symbol] of [[defaults,"layers"],[computer,"scan"],[devicesButton,"devices"],[refreshButton,"refresh"],[reset,"menu"]])b.prepend(icon(symbol));
-  const service=button("网络与中继","settingsItem",relayUI.settings);
-  service.prepend(icon("globe"));
-  const checks=button("引擎检测","settingsItem",engineSettings);
-  checks.prepend(icon("code"));checks.id="engineCheck";
-  const mode=el("p");mode.id="desktopMode";
-  modal("设置",defaults,...(about?.windows?[checks]:[]),computer,devicesButton,...(["off","relay"].includes(about?.network)?[]:[service]),refreshButton,...(sidebar?[reset]:[]),fileDisplay.options(),mode);
+  });refreshButton.id="refresh";refreshButton.prepend(icon("refresh"));
+  const reset=button("恢复默认侧栏宽度","settingsItem",()=>{desktopLayout.reset();dismiss();});
+  reset.prepend(icon("menu"));
+  const mode=el("small");mode.id="desktopMode";
+  const network=el("span");network.append("设备与连接",mode);
+  const service=entry("relaySettings","网络与中继","globe",relayUI.settings);
+  const guide=githubLink("使用指南","https://github.com/verdenmax/agent-bridge#readme","settingsItem");
+  guide.prepend(icon("info"));guide.append(icon("external"));
+  settingsModal("设置",
+    desktopUpdates.header(subpage("desktopUpdate",desktopUpdates.open)),
+    settingGroup("任务与引擎",defaults,checks,refreshButton),
+    settingGroup(network,computer,devicesButton,...(["off","relay"].includes(about?.network)?[]:[service])),
+    settingGroup("此浏览器",sendKeys.row(),...(sidebar&&desktopLayout.custom()?[reset]:[])),
+    fileDisplay.options(),guide);
   drawerParent("#disconnect");
-  // A different console can join or leave a relay while this tab stays open.
   syncPairButtons();
+  if(restore)restoreSetting($(restore.id),restore.top);
 }
 $("settings").onclick=desktopSettings;
 $("pair").onclick=()=>phoneAccess.start(false);

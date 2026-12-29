@@ -608,30 +608,15 @@ const phone=(()=>{
       offer(button("重试读取版本","primary wide",()=>updates(parent)));
     }
   }
-  function setting(text,symbol,action,subtitle){
-    const b=button("","settingsItem",action),label=el("span");
-    b.dataset.setting=symbol;
-    label.append(el("b",text));
-    if(subtitle)label.append(subtitle);
-    b.append(icon(symbol),label,icon("chevron"));
-    return b;
-  }
   function settingStatus(symbol,text){
     const row=el("div",null,"settingsAccess");
     row.append(icon(symbol),el("p",text));
     return row;
   }
-  function group(title,...children){
-    const section=el("section",null,"settingsGroup"),rows=el("div",null,"settingsRows");
-    const heading=el("h3");heading.append(title);
-    rows.append(...children);
-    section.append(heading,rows);
-    return section;
-  }
   function permissions(){
     const rows=el("div",null,"systemPermissions"),help=el("p","需要使用相应功能时，应用才会请求权限。","settingsHelp");
     const open=launchButton("打开应用设置","border wide",{action:"systemSettings"});
-    settingsModal("系统权限",group("此设备",rows),help,open);
+    settingsModal("系统权限",settingGroup("此设备",rows),help,open);
     parentPage(settings);
     const items=[["相机","扫码配对","camera"],["麦克风","语音输入","microphone"]];
     if(ios)items.push(["语音识别","将语音转为草稿","recognition"]);
@@ -725,25 +710,25 @@ const phone=(()=>{
       const details=el("div",null,"connectionInfo");
       details.append(localPhoneLabel(),scope,el("p","连接策略 · "+policy),route,probe);
       if(old.v===3)relayUI.usage(details);
-      settingsModal("连接详情",group(el("span",computers.title(),"computerName"),details),routeChoice);
+      settingsModal("连接详情",settingGroup(el("span",computers.title(),"computerName"),details),routeChoice);
       parentPage(settings);
     }else{
       const versionLabel=el("small","正在读取版本…");
       options.append(access);
-      const guide=setting("使用教程","info",()=>{
+      const guide=settingRow("使用教程","info",()=>{
         if(!tour.replay())reportConnection("连接电脑后，再点「使用教程」。");
       });
       guide.id="replayTour";
       const saved=el("small");saved.id="cacheStatus";
-      const offline=setting("离线阅读","document",()=>historyCache.policy(()=>settings()),saved);
+      const offline=settingRow("离线阅读","document",()=>historyCache.policy(()=>settings()),saved);
       offline.id="offlineReading";
       settingsModal("设置",
-        group("入门",guide),
-        group("设备与连接",computers.shortcut(),setting("连接详情","globe",()=>settings(null,true),route)),
-        group("任务与提醒",options,offline),
+        settingGroup("入门",guide),
+        settingGroup("设备与连接",computers.shortcut(),settingRow("连接详情","globe",()=>settings(null,true),route)),
+        settingGroup("任务与提醒",options,offline),
         fileDisplay.options(),
-        group("应用",setting("系统权限","shield",permissions),
-          setting("检查更新","refresh",()=>updates(settings),versionLabel)));
+        settingGroup("应用",settingRow("系统权限","shield",permissions),
+          settingRow("检查更新","refresh",()=>updates(settings),versionLabel)));
       drawerParent("#disconnect");
       historyCache.refresh();
       // Local version only. Opening settings does not fetch releases.
@@ -802,7 +787,7 @@ const phone=(()=>{
           direct.rendezvous&&!Object.hasOwn(direct,"token")){
         const next={v:2,relay:false,to:direct.to,rendezvous:direct.rendezvous};
         if(!automatic)next.fallback="forward";
-        routeChoice.append(setting(automatic?"切换为仅 P2P 直连":"启用 P2P 优先与自动转发","globe",async()=>{
+        routeChoice.append(settingRow(automatic?"切换为仅 P2P 直连":"启用 P2P 优先与自动转发","globe",async()=>{
           switching=true;
           try{
             const rows=await native({action:"rpc",target:next,body:{op:"list"}});
@@ -845,7 +830,7 @@ const phone=(()=>{
       if(connection)return;
       if(value?.workspace&&value.write){
         if(access.isConnected){
-          const defaults=setting("新任务默认设置","layers",()=>taskDialog(true));
+          const defaults=settingRow("新任务默认设置","layers",()=>taskDialog(true));
           const focused=document.activeElement===access;
           access.replaceWith(defaults);
           if(focused)defaults.focus({preventScroll:true});
