@@ -651,6 +651,15 @@ class Device:
         await expect(page.locator("#modal.navDrawer #disconnect")).to_be_visible()
         await page.locator("#disconnect").click()
         await page.locator(".computers").click()
+        # A full WebView store leaves the last persisted version readable.
+        # The newer dot must stay with this computer across both switches.
+        await page.evaluate("""()=>{
+          const put=Storage.prototype.setItem;
+          try{
+            Storage.prototype.setItem=()=>{throw new DOMException("full","QuotaExceededError");};
+            taskReplies.observe([{session:"unsaved-dot",reply_at:Date.now(),reply_ref:"new"}]);
+          }finally{Storage.prototype.setItem=put;}
+        }""")
         await page.get_by_text("添加电脑",exact=True).click()
         await page.locator("#paste").click()
         await page.locator("#modal textarea").fill(invitation)
@@ -670,6 +679,7 @@ class Device:
             self.scope_gate=None
         second=store["target"]["active"]
         assert first!=second and store["target"]["preferred"]==first
+        assert not await page.evaluate("taskReplies.unread('unsaved-dot')")
         assert len(store["target"]["entries"])==2 and "token" not in str(store["target"])
         await expect(page.locator("#text")).to_have_value("")
         await expect(page.locator("#messages")).to_be_empty()
@@ -760,6 +770,7 @@ class Device:
         await expect(page.locator("#shell")).to_have_js_property("inert",False)
         await page.emulate_media(color_scheme="light")
         await expect(page.locator("#text")).to_have_value("留在第一台的草稿")
+        assert await page.evaluate("taskReplies.unread('unsaved-dot')")
         # A late result belongs to the old picker even after returning to the same PC.
         fresh_picker=await pick()
         await old_picker.element.evaluate("""input=>{

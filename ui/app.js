@@ -787,6 +787,7 @@ const isConnecting=()=>openingRoster===cycle;
 // attach to another engine or fetch the transcripts of inactive tasks.
 const taskReplies=(()=>{
   const storageKey=id=>"taskReplies.v1:"+(id||"console");
+  const unsaved=new Map();
   let store,baseline,entries=new Map(),opening=0,frame=0;
   function merge(key,at,read=false,ref){
     if(!Number.isSafeInteger(at)||at<baseline||at===baseline&&!ref)return false;
@@ -799,10 +800,12 @@ const taskReplies=(()=>{
   function save(){
     if(entries.size>1024){
       const sorted=[...entries].sort((a,b)=>b[1].at-a[1].at);
-      baseline=sorted[1024][1].at;
+      baseline=Math.max(baseline,sorted[1024][1].at);
       entries=new Map(sorted.slice(0,1024));
     }
-    try{localStorage.setItem(store,json({baseline,entries:[...entries]}));}catch{}
+    const data={baseline,entries:[...entries]};
+    try{localStorage.setItem(store,json(data));unsaved.delete(store);}
+    catch{unsaved.set(store,data);}
   }
   function load(){
     try{
@@ -818,9 +821,17 @@ const taskReplies=(()=>{
   function start(){
     store=storageKey(target?.to.id);
     entries.clear();baseline=Date.now();
-    if(!load())save();
+    // Storage can still return yesterday's copy after a failed write.
+    // Merge only this computer's unsaved progress, then retry persistence.
+    const found=load(),prior=unsaved.get(store);
+    if(prior){
+      baseline=found?Math.max(baseline,prior.baseline):prior.baseline;
+      for(const [key,value] of prior.entries)merge(key,value.at,value.read,value.ref);
+    }
+    if(prior||!found)save();
   }
   function forget(id){
+    unsaved.delete(storageKey(id));
     try{localStorage.removeItem(storageKey(id));}catch{}
   }
   const unread=key=>entries.get(key)?.read===false;
