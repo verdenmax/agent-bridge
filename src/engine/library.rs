@@ -683,7 +683,11 @@ impl Origin {
         Some(next)
     }
 
-    pub(super) async fn extension(&self, writing: bool) -> Result<Option<Extension>> {
+    pub(super) async fn extension(
+        &self,
+        writing: bool,
+        late: Option<String>,
+    ) -> Result<Option<Extension>> {
         let entries = if writing {
             self.library.entries(&self.config, true).await?
         } else {
@@ -700,7 +704,7 @@ impl Origin {
                 .native_name
                 .clone_from(&self.entry.native_name);
         }
-        let renamed = entry.native_name != self.entry.native_name;
+        let renamed = late.is_some() || entry.native_name != self.entry.native_name;
         if !writing
             && !renamed
             && entry.version == self.entry.version
@@ -715,7 +719,7 @@ impl Origin {
             // An external writer can rename during a turn. Publish metadata
             // now, keeping the byte boundary until the turn has finished.
             if fresh.desktop_running() {
-                ensure!(!writing, "BUSY");
+                ensure!(!writing && late.is_none(), "BUSY");
                 if !renamed {
                     return Ok(None);
                 }
@@ -729,7 +733,10 @@ impl Origin {
                 }));
             }
             let mut files = history_files(&entry, &entries)?;
-            let (current, parents) = files.split_last().context("CORRUPT_HISTORY")?;
+            let (current, parents) = files.split_last_mut().context("CORRUPT_HISTORY")?;
+            if let Some(turn) = late {
+                next.end = current.after_turn(&turn)?;
+            }
             let end = current.len;
             ensure!(end >= next.end, "STALE_BINDING");
             let from = parents.iter().map(|part| part.len).sum::<u64>() + next.end;
@@ -1586,6 +1593,37 @@ struct HistoryFile {
     file: Log,
     len: u64,
     inherited_scope: Option<String>,
+}
+
+impl HistoryFile {
+    // The first rollout may become visible only after the driver exits.
+    // On explicit resume import only rows following our own completion.
+    fn after_turn(&mut self, turn: &str) -> Result<u64> {
+        let start = self.len.saturating_sub(BLOCK);
+        let mut tail = Vec::new();
+        self.file.append(start, self.len, &mut tail)?;
+        let mut at = start;
+        let mut found = None;
+        for line in tail.split_inclusive(|b| *b == b'\n') {
+            let partial = at == start && start > 0;
+            at += line.len() as u64;
+            if partial || !line.ends_with(b"\n") {
+                continue;
+            }
+            if let Ok(record) = serde_json::from_slice::<Value>(line)
+                && record["type"] == "event_msg"
+                && record["payload"]["turn_id"] == turn
+                && matches!(
+                    record["payload"]["type"].as_str(),
+                    Some("task_complete" | "turn_complete")
+                )
+            {
+                ensure!(found.is_none(), "AMBIGUOUS_HISTORY");
+                found = Some(at);
+            }
+        }
+        found.context("STALE_BINDING")
+    }
 }
 
 // A child can be unchanged while one of its inherited prefixes is no

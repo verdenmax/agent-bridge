@@ -442,6 +442,22 @@ async def workspace(b,root,session,other,peer,remote):
         view=await b.until(check_task,lambda s:not s["active_turn"])
         assert view["stop_reason"]==outcome
         assert [e["text"] for e in view["events"] if e["role"]=="assistant"]==["current"]
+        if case=="early-completion":
+            # A delayed rollout must match the acknowledged native turn.
+            late=records/"late.jsonl"
+            late.write_text(log("session_meta",id="00000000-0000-4000-8000-000000000097",cwd=str(root))+
+                            log("event_msg",type="user_message",message="late-rollout"))
+            await b.call("create","--resume","log-absent","--id","index-late")
+            item,=(await b.call("library","--query","late-rollout"))["items"]
+            reopen=("create","--resume",item["session"])
+            assert (await b.call(*reopen,"--id","before-marker"))["detail"]=="STALE_BINDING"
+            with late.open("a") as out:
+                out.write(log("event_msg",type="task_complete",turn_id="current")+
+                          log("response_item",type="message",role="assistant",content=[{"text":"outside reply"}]))
+            assert (await b.call(*reopen,"--id","after-marker"))["session"]==check_task
+            seen=await b.call("history",check_task)
+            assert [e["text"] for e in seen["events"] if e["role"]=="assistant"]==["current","outside reply"]
+            late.unlink()
         await b.call("close",check_task)
     assert (root/"opened").read_text().splitlines()==[*cases,"refuse-permission","early-completion","late-failure"]
     (root/"startup").write_text("refuse-permission")

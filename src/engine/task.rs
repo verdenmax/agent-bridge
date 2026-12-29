@@ -261,6 +261,7 @@ struct State {
     // A resumed or newly materialized session stays bound to its verified source.
     origin: Option<Arc<library::Origin>>,
     pending_names: Vec<String>,
+    unbound_turn: Option<String>,
     settings: Value,
     native: Option<String>,
     observed: Value,
@@ -337,6 +338,7 @@ impl Task {
                 name: None,
                 origin: None,
                 pending_names: Vec::new(),
+                unbound_turn: None,
                 native: None,
                 observed: Value::Null,
                 opening: Default::default(),
@@ -375,18 +377,26 @@ impl Task {
     // Reads are optimistic. Recheck the checkpoint after blocking IO so a
     // simultaneous watch cannot replay rows or overwrite a new driver.
     async fn catch_up(&self, writing: bool, resume: Option<&library::Origin>) -> Result<()> {
-        let origin = {
+        let (origin, late) = {
             let s = self.state.lock().await;
-            let Some(origin) = &s.origin else {
-                return Ok(());
-            };
-            if let Some(target) = resume {
+            if let (Some(origin), Some(target)) = (&s.origin, resume) {
                 ensure!(origin.same_binding(target), "STALE_BINDING");
             }
             if s.active.is_some() || s.opening.upgrade().is_some() {
                 return Ok(());
             }
-            origin.clone()
+            match (&s.origin, resume) {
+                (Some(origin), _) => (origin.clone(), None),
+                (None, Some(target)) if self.engine == "codex" => {
+                    ensure!(
+                        s.native.as_deref() == Some(target.native()),
+                        "STALE_BINDING"
+                    );
+                    let turn = s.unbound_turn.clone().context("STALE_BINDING")?;
+                    (Arc::new(target.clone()), Some(turn))
+                }
+                _ => return Ok(()),
+            }
         };
         if self.engine != "codex" {
             return if writing {
@@ -395,16 +405,18 @@ impl Task {
                 Ok(())
             };
         }
-        let Some(update) = origin.extension(writing).await? else {
+        let Some(update) = origin.extension(writing, late.clone()).await? else {
             return Ok(());
         };
         let mut s = self.state.lock().await;
-        if s.active.is_some()
-            || s.opening.upgrade().is_some()
-            || !s.origin.as_ref().is_some_and(|o| Arc::ptr_eq(o, &origin))
-        {
+        let unchanged = match &s.origin {
+            Some(o) => Arc::ptr_eq(o, &origin),
+            None => late.is_some() && s.unbound_turn == late,
+        };
+        if s.active.is_some() || s.opening.upgrade().is_some() || !unchanged {
             return Ok(());
         }
+        s.unbound_turn = None;
         if let Some(name) = update.rename {
             // Consecutive acknowledgements can precede separate disk writes.
             // A delayed intermediate name must not roll back the latest one.
@@ -461,6 +473,7 @@ impl Task {
         {
             s.name = Some(view.title);
         }
+        s.unbound_turn = None;
         s.origin = Some(Arc::new(view.origin));
     }
     // Claude publishes its UUID asynchronously, after accepting the first
@@ -1019,6 +1032,7 @@ impl Task {
                 let (mut decisions, mut replies) = self.decisions.channel(&self.key);
                 decisions.managed_turn = Some(marker.into());
                 s.streaming.clear();
+                s.unbound_turn = None;
                 s.active = Some(marker.into());
                 s.stop = Some(stop);
                 s.stopped = None;
@@ -1464,6 +1478,10 @@ impl Task {
                         return Ok("interrupted");
                     }
                     ensure!(p["turn"]["status"] == "completed", "NATIVE_REJECTED");
+                    let mut s = self.state.lock().await;
+                    if s.origin.is_none() && !native_turn.is_empty() {
+                        s.unbound_turn = Some(native_turn);
+                    }
                     return Ok("completed");
                 }
                 _ => {}
