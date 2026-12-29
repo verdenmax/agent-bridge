@@ -245,6 +245,34 @@ async def check_history_reply(b,pc):
     await expect(pc.locator("#messages")).to_contain_text("完成答复")
     await expect(pc.locator("#messages")).to_contain_text("本轮已中断")
     await expect(pc.locator("#sessionPane .taskUnread")).to_have_count(0)
+    # A second client resumes the log after this reader has left it.
+    source=await pc.evaluate("current.session")
+    await pc.locator("#text").fill("接续前的草稿")
+    await query.fill("Passive task")
+    await pc.locator("#recent .entry").click()
+    binding=await b.call("create","--resume",source,"--id","resume-elsewhere")
+    await pc.evaluate("refresh()")
+    await query.fill("新建后完成")
+    live=pc.locator(f'#roster [data-session="{binding["session"]}"]')
+    await expect(live).to_be_visible()
+    # The original key must still identify a unique source when opened.
+    assert await live.evaluate("""async (button,source)=>{
+      const call=rpc;
+      let checked=false;
+      rpc=(op,args)=>{
+        if(op!=="watch"||args.session!==source)return call(op,args);
+        checked=true;
+        return {cursor:"copy",snapshot:{observation:"copy",resume_error:"AMBIGUOUS_HISTORY"}};
+      };
+      try{await openTask(button.task);return checked&&!$("text").value;}
+      finally{rpc=call;}
+    }""",source)
+    await query.fill("Passive task")
+    await pc.locator("#recent .entry").click()
+    await query.fill("新建后完成")
+    await live.click()
+    await expect(pc.locator("#text")).to_have_value("接续前的草稿")
+    assert await pc.evaluate("key=>!drafts.has(key)",source)
 
 
 async def check_surface(page, selector, *, dark=False):

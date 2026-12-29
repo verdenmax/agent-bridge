@@ -2358,6 +2358,12 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
         if(earlier&&earlier!==draft)keepUnsentForSession(next.session,earlier);
         drafts.delete(current.session);
         saveDraft(next.session,draft,withdrawnReview);
+      }else if(current.state==="history"&&current.thread_ref&&current.can_resume&&
+        ["codex","claude"].includes(current.engine)&&!connected(current)&&!linked&&!busy.has(current.session)&&
+        online&&catalog?.write&&!watchError&&snapshot?.observation&&!snapshot.resume_error){
+        // Another client may resume this exact log while we read a different task.
+        drafts.get(current.session).history={binding:pinBinding(current),grant:grantKey(catalog),
+          since:snapshot.observation};
       }
     }
   }
@@ -6217,6 +6223,40 @@ function resumeIssue(row,page,ignoreActivity=false){
   if(!ignoreActivity&&live?.managed&&busy.has(live.session))return bindingPending;
   return "";
 }
+// Only an explicit visit to a new live binding can claim a saved log draft.
+// Recheck the original file key. A duplicate or replaced file can have the
+// same thread reference, project and title as the one we left.
+async function recoverHistoryDraft(row){
+  const key=threadKey(row),log=namesByThread.get(key),source=log?.session;
+  const saved=drafts.get(source),history=saved?.history;
+  if(!history||history.binding!==pinBinding(row)||history.binding!==pinBinding(log))return;
+  // A newer saved edit still wins if the user subsequently clears it.
+  if(drafts.has(row.session)){delete saved.history;return;}
+  const stale=historyReadGuard(),scope=watchScopeRevision;
+  function valid(){
+    if(stale()||scope!==watchScopeRevision||!online||!catalog?.write||grantKey(catalog)!==history.grant)return false;
+    const matches=roster.filter(r=>threadKey(r)===key),live=matches[0];
+    if(matches.length!==1||live.session!==row.session||pinBinding(live)!==history.binding||
+       !live.actions.some(a=>a==="send"||a==="steer"))return false;
+    if(mobile&&(!catalog.grant_revision||live.grant_revision!==catalog.grant_revision))return false;
+    return namesByThread.get(key)?.session===source&&drafts.get(source)===saved&&saved.history===history&&
+      !drafts.has(row.session)&&!editingDraft()&&![source,row.session].some(id=>attempts.has(id)||busy.has(id));
+  }
+  if(!valid())return;
+  // Typing and then clearing the editor is also an intentional edit.
+  const edited=()=>{if(!stale())delete saved.history;};
+  $("text").addEventListener("input",edited);
+  let change;
+  try{change=await rpc("watch",{session:source,since:history.since});}
+  catch{return;} // Leave the original draft with its log if verification failed.
+  finally{$("text").removeEventListener("input",edited);}
+  if(!valid())return;
+  const {snapshot:page,cursor}=change;
+  if(page?page.resume_error||page.can_resume===false||!page.observation||page.observation!==cursor:
+      cursor!==history.since)return;
+  draftModels.delete(source);
+  moveDraft(source,row.session);
+}
 async function openTask(row,{keepDialog=false}={}){
   if(mobile&&(row.local||!online&&!keepDialog))return historyCache.open(row);
   cancelNotice();
@@ -6235,7 +6275,10 @@ async function openTask(row,{keepDialog=false}={}){
     return retryMissingModels();
   }
   if(!mobile&&compactWindow.matches){railFilter.reveal=next.session;railFilter.position=null;}
-  if(next.state!=="history")return select(next);
+  if(next.state!=="history"){
+    select(next);
+    return recoverHistoryDraft(next);
+  }
   select({...row,actions:["transcript"]});
   return readHistory();
 }
