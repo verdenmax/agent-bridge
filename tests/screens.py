@@ -1072,11 +1072,13 @@ async def screens(b, link):
         with (folder/"rollout-0.jsonl").open("a") as log: log.write(json.dumps(sample)+"\n")
         usage=b.project/"bin"/"claude"
         usage.write_text("""#!/usr/bin/env python3
-import sys,json
+import sys,json,time
 req=json.loads(sys.stdin.read())
 assert req["type"]=="control_request" and req["request"]=={"subtype":"get_usage","skip_behaviors":True}
+limits={key:{"utilization":13,"resets_at":int(time.time())+3600} for key in
+        ("five_hour","seven_day","seven_day_opus","seven_day_sonnet","seven_day_oauth_apps","extra_usage")}
 print(json.dumps({"type":"control_response","response":{"request_id":req["request_id"],"subtype":"success",
-    "response":{"subscription_type":"max","rate_limits_available":True,"rate_limits":{"five_hour":{"utilization":13}},
+    "response":{"subscription_type":"max","rate_limits_available":True,"rate_limits":limits,
                 "behaviors":"never return me"}}}))
 """)
         usage.chmod(0o700)
@@ -4062,6 +4064,26 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#switcher").click()
         await expect(app.locator("#dialogBody .log")).to_have_count(2)
         await capture(app,"phone-list")
+        async def check_quota_layout(page):
+            # A long report must stay inside its own card in stacked and landscape layouts.
+            await expect(page.locator('.quotaList [data-harness="claude"] .quotaLine small')).to_have_count(6)
+            original=page.viewport_size
+            sizes=[(320,568),(640,360),(844,390)] if page is app else [(690,480)]
+            try:
+                for width,height in [(original["width"],original["height"]),*sizes]:
+                    await page.set_viewport_size({"width":width,"height":height})
+                    last=page.locator(".quotaList .quotaLine").last
+                    await last.scroll_into_view_if_needed()
+                    await expect(last).to_be_in_viewport(ratio=.99)
+                    await expect(page.locator("#close")).to_be_in_viewport(ratio=.99)
+                    overflow=await page.locator(".quotaList section").evaluate_all("""cards=>cards
+                      .filter(card=>card.scrollHeight>card.clientHeight+1||card.scrollWidth>card.clientWidth+1)
+                      .map(card=>card.dataset.harness)""")
+                    assert not overflow,(width,height,overflow)
+            finally:
+                await page.set_viewport_size(original)
+                await page.locator("#dialogBody").evaluate("body=>body.scrollTop=0")
+
         for page,selector,tag in [(pc,"aside","desktop"),(app,"#modal","phone")]:
             if page is app:
                 await app.locator("#historyOrder").select_option("title")
@@ -4081,6 +4103,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             if page is pc:
                 assert await pc.evaluate("Math.abs($('close').getBoundingClientRect().top-quotaClose)<1")
             await capture(page,tag+"-quota")
+            await check_quota_layout(page)
             # A still-open card must advance when the cache expires. A slow
             # replacement must not clear the previous value or duplicate its plan.
             await page.wait_for_function("()=>!refreshing")

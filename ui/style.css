@@ -950,7 +950,8 @@ body:not(.mobile) #modal.quotaPage::backdrop{background:transparent;backdrop-fil
 /* Keep the grant check compact. Once authorized the three cards resolve independently. */
 .mobile #modal.quotaPage:has(.quotaList section){--card-space:13rem;height:min(46rem,86dvh)}
 #modal.quotaPage:has(.quotaList section) #dialogBody{flex:1 1 auto}
-.quotaList:has(section){height:100%;display:grid;grid-template-rows:repeat(3,minmax(var(--card-space,10rem),auto))}
+/* Let long reports grow their grid rows inside the scrollable body. */
+.quotaList:has(section){min-height:100%;display:grid;grid-template-rows:repeat(3,minmax(var(--card-space,10rem),auto))}
 body:not(.mobile) .quotaList section{padding-top:9px}
 @media(min-width:660px) and (max-height:520px){
   .mobile .quotaList:has(section){grid-template-rows:1fr;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
