@@ -5859,12 +5859,16 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     // A focused pin may be demoted. Measure before history grows above the
     // reader, even though the live list restores its focus after drawRows.
     const liveFocus=focused&&!list.contains(document.activeElement)&&pane.scrollTop;
+    // Passive refreshes can add live rows above a visible paging button.
+    // Never follow an actual page extension down to its new bottom.
+    const paging=top>0&&top+pane.clientHeight>=pane.scrollHeight-1&&list.lastElementChild;
     const anchor=liveFocus||top>0&&top+pane.clientHeight<pane.scrollHeight-1?
       readingAnchor(pane.querySelectorAll(".entry"),pane,true):null;
     const filtering=pendingKeys&&(filters.contains(document.activeElement)||document.activeElement===sort);
     if(!loading){pendingKeys=null;opening=false;}
     drawRows();if(atTop())renderList(liveFocus?anchor:null);
-    if(top){pane.scrollTop=top;anchor?.();}
+    if(paging?.pageOffset!=null&&paging===list.lastElementChild)pane.scrollTop=pane.scrollHeight;
+    else if(top){pane.scrollTop=top;anchor?.();}
     if(filtering)revealTaskControl(pane);
     // Restore on the winning paint, even if a poll superseded the original
     // request. A failed first read keeps this position for an explicit retry.
