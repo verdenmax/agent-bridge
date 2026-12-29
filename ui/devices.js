@@ -21,7 +21,7 @@ function grantSummary(data){
 // The address book belongs to this installation. Only one route enters a transport request.
 const computers=(()=>{
   // Until storage returns successfully an unknown book must never become an empty one.
-  let book,saving,saveProblem,removing;
+  let book,saving,saveProblem,removing,adding=false;
   const scratch=new Map();
   const idOf=entry=>entry.target.to.id;
   const find=id=>book.entries.find(e=>idOf(e)===id);
@@ -52,8 +52,18 @@ const computers=(()=>{
   function route({v,relay,to,rendezvous,fallback,service}){
     return {v,relay,to:{id:to.id,addrs:to.addrs},...(v===2?{rendezvous,fallback}:v===3?{service}:{})};
   }
+  const switchBusy="正在提交操作，收到回执后再切换电脑。";
   function checkSwitch(){
-    if(busy.size||dispatching.size)throw Error("正在提交操作，收到回执后再切换电脑。");
+    if(busy.size||dispatching.size)throw Error(switchBusy);
+  }
+  function syncSwitch(){
+    const error=$("dialogError");
+    if(!busy.size&&!dispatching.size&&error.textContent===switchBusy)error.textContent="";
+  }
+  function backFromScan(){
+    if(!adding||$("welcome").hidden)return false;
+    if(!$("savedDevices").disabled)manage();
+    return true;
   }
   function confirmExit(trigger,label,leave){
     if(!hasAnswerDraft()&&!questionDrafts.size)return leave();
@@ -61,11 +71,14 @@ const computers=(()=>{
       revealConversation();
       if(hasAnswerDraft())return;
       // Only return to a live binding in the same grant and project.
-      for(const {scope,ref} of [...questionDrafts.values()].reverse()){
+      for(const {scope,ref,history} of [...questionDrafts.values()].reverse()){
         const row=roster.find(r=>answerScope(r)===scope&&sameDraftThread(ref,r));
-        if(!row)continue;
-        if(row.session!==current?.session)select(row);
-        break;
+        if(row){
+          if(row.session!==current?.session)select(row);
+          return;
+        }
+        if(history&&catalog?.workspace&&catalog.write&&answerScope(history)===scope)
+          return openTask(history);
       }
     }
     pickers.actions(trigger,[[["rename","返回继续回答",resume],["stop",label,leave]]],
@@ -163,7 +176,7 @@ const computers=(()=>{
   // native thread IDs, project names and workspace mode must still match.
   const firstList=list=>json(list.map(row=>[row.session,row.thread_ref,row.project,!!row.workspace]).sort());
   const sealed=()=>scratch.has(target?.to.id);
-  function leave(){
+  function leave(interrupted=false){
     // Reopening an offline computer and then switching away must not
     // replace its still-sealed drafts with the empty loading screen.
     if(sealed())return;
@@ -173,7 +186,11 @@ const computers=(()=>{
       phone.cancel();
       const text=new Map(drafts);
       if(current)saveDraft(current.session,firstDraft||$("text").value,withdrawnReview,text);
-      if(!attempts.size&&!unconfirmed.size&&!text.size)return;
+      // Deliberate computer switches discard answers with confirmation.
+      // An interrupted grant read can resume only the identical grant.
+      if(interrupted&&catalog?.grant_revision)keepAnswers();
+      const answers=interrupted&&catalog?.grant_revision?new Map(questionDrafts):null;
+      if(!attempts.size&&!unconfirmed.size&&!text.size&&!answers?.size&&!closedDrafts.size)return;
       // The owner can replace the grant while a different computer is open.
       const scope={session:singleSession};
       if(catalog)scope.grant=boundary();
@@ -190,19 +207,23 @@ const computers=(()=>{
         if(!frozen.has(r)){
           const outgoing=r.outgoing&&{...r.outgoing};
           if(outgoing){delete outgoing.local;delete outgoing.pendingChoice;}
-          frozen.set(r,{...r,outgoing,checking:false});
+          frozen.set(r,{...r,outgoing,checking:false,message:r.accepted&&!r.check?"":r.message});
         }
         return frozen.get(r);
       }
       const latest=new Map([...attempts].map(([k,v])=>[k,freeze(v)]));
-      scratch.set(book.active,{scope,drafts:text,attempts:latest,pending:[...unconfirmed].map(freeze)});
+      // This computer may disconnect an idle task while we are away.
+      const closed=new Map(closedDrafts);
+      if(catalog?.workspace&&catalog.write)rememberIdleDrafts(closed,null,id=>text.get(id)?.text);
+      scratch.set(book.active,{scope,drafts:text,attempts:latest,pending:[...unconfirmed].map(freeze),
+        revision:catalog?.grant_revision,answers,closed});
     }
   }
   function suspended(interrupted){
     if(!interrupted)scratch.delete(target?.to.id);
     else if(!sealed()&&(catalog||roster.length)){
       interruptDelivery();
-      leave();
+      leave(true);
     }
   }
   function verified(list){
@@ -218,6 +239,16 @@ const computers=(()=>{
     if(same)restore(previous,list);
   }
   function restore(previous,list){
+    if(catalog.write&&previous.revision&&previous.revision===catalog.grant_revision){
+      for(const [key,item] of previous.answers||[])
+        if(!item.blocking||catalog.decide)questionDrafts.set(key,item);
+    }
+    // Same scope and write access were verified. A change to file access
+    // alone does not hide a text draft. Only show genuinely missing tasks.
+    if(catalog.workspace&&catalog.write&&previous.closed.size){
+      const present=new Set(list.map(row=>row.session));
+      for(const [key,item] of previous.closed)if(!present.has(key))closedDrafts.set(key,item);
+    }
     for(const [k,v] of previous.attempts){
       v.generation=cycle;
       if(!attempts.has(k))attempts.set(k,v);
@@ -285,6 +316,7 @@ const computers=(()=>{
     await persist(entries,id,book.preferred||id,{paired:true});
     await historyCache.erase(id).catch(()=>{});
     scratch.delete(id);
+    adding=false;
   }
   async function updateRoute(next){
     const entry=find(book.active);
@@ -363,7 +395,7 @@ const computers=(()=>{
         try{await forget(entry,confirm);}finally{back.disabled=false;}
       });
       // A long name (including its distinguishing ID) must scroll with the body.
-      const detail=el("p","从本机移除「"+label(entry)+"」和它的离线记录及文件。若要撤销授权，请在电脑上打开「已配对设备」。");
+      const detail=el("p","从本机移除「"+label(entry)+"」和它的离线记录及文件。未发送的草稿和待核对的回执也会清除。若要撤销授权，请在电脑上打开「已配对设备」。");
       if(id===target?.to.id&&(hasAnswerDraft()||questionDrafts.size))detail.append("当前未提交的回答也会丢失。");
       detail.id="forgetDetails";confirm.setAttribute("aria-describedby",detail.id);
       editorModal(()=>true,"忘记这台电脑？",detail,guardRepeat(confirm),back);
@@ -375,6 +407,7 @@ const computers=(()=>{
     parentPage(done);
   }
   async function manage(visit){
+    adding=false;
     // Returning from a native save must not expose editors for the old book.
     if(saving){
       const progress=visit?.progress,waiting=el("p",progress||"正在保存电脑列表…");
@@ -411,7 +444,7 @@ const computers=(()=>{
     const add=button("添加电脑","quiet addComputer",()=>confirmExit(add,"放弃回答并添加电脑",()=>{
       if(saving)throw Error("BUSY");
       checkSwitch();
-      leave();return leaveForPairing();
+      leave();adding=true;return leaveForPairing();
     }));
     add.prepend(icon("plus"));
     const reminder=el("p","切换或添加电脑后，返回时请重选草稿附件。");
@@ -428,7 +461,7 @@ const computers=(()=>{
     action.append(icon("devices"),label,icon("chevron"));
     return action;
   }
-  return {boot,remember,updateRoute,offlineReading,setOfflineReading,title,caption,shortcut,sealed,suspended,verified,loaded:()=>!!book,hasEntries:()=>!!book?.entries.length};
+  return {boot,remember,backFromScan,syncSwitch,updateRoute,offlineReading,setOfflineReading,title,caption,shortcut,sealed,suspended,verified,loaded:()=>!!book,hasEntries:()=>!!book?.entries.length};
 })();
 
 // Owner only. The one-time ticket belongs to the current pairing dialog.

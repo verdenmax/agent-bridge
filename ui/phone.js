@@ -898,7 +898,7 @@ const phone=(()=>{
     const note="切换电脑后需重新开启。",hint=el("p",note);
     const codex="已有 Codex 终端还需开启「接收审批与提问」。",detail=el("p",codex);
     help.append(hint,detail);
-    let enabled,revision=0,changing=false,allowed=false;
+    let enabled,revision=0,changing=false,allowed;
     const unconfirmed="暂时无法确认本机提醒状态，请重新打开设置核对。";
     function show(value){
       if(typeof value!=="boolean")throw Error("暂时无法读取后台提醒状态。");
@@ -972,8 +972,11 @@ const phone=(()=>{
     read();
     return value=>{
       if(allowed===value)return;
+      const changed=allowed!==undefined;
       allowed=value;
       if(enabled===false)show(false);
+      // The Android service can stop independently after a grant denial.
+      if(changed&&enabled!==undefined&&!changing)read();
     };
   }
   return {init,settings,syncSettings,syncConnection,cameraProblem,controls:sync,tool,savedTool,syncApprovalSheet,syncToolSheet,updates,cancel,coverComposer,afterDictation,consumeRecordedDraft,recording:()=>!!dictation,nextTag};

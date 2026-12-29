@@ -1470,6 +1470,14 @@ function draw(view,settled){
   restoreInteraction?.();
   reconcileFlow(events);
   if(mobile)phone.syncToolSheet(events,current);
+  if(view===snapshot&&!pages.resuming&&!view.readFailed&&current?.state!=="history"&&questionDrafts.size){
+    // Another client may have resolved a blocking question while this task
+    // was closed. Only an authorized snapshot can retire the saved answer.
+    for(const [key,draft] of questionDrafts){
+      if(draft.blocking&&draft.scope===answerScope(current)&&sameDraftThread(draft.ref,current)&&
+         !view.pending?.some(q=>q.request===draft.request))questionDrafts.delete(key);
+    }
+  }
   syncOutgoing(events);header();decisions(view.pending||[],prompt,view.waiting_on,replies);
   activeReply=q?document.querySelector("#decisions .replyCard,#messages .replyCard"):null;
   if(held)held();
@@ -1761,7 +1769,9 @@ function questionFields(parent,questions,changed,{blocking=false}={}){
     if(!fields.some(f=>f.picked.length||f.text))return;
     // The editor can remain visible through an unrelated grant update.
     // Store only an answer that is still editable under the current grant.
-    questionDrafts.set(key(),{blocking,scope:answerScope(current),ref:current.thread_ref||null,fields,reply:parent.pendingReply?.()});
+    const history=current.state==="history"?current:null;
+    questionDrafts.set(key(),{blocking,history,managed:current.managed&&current.session,request:parent.dataset.request,
+      scope:answerScope(current),ref:current.thread_ref||null,fields,reply:parent.pendingReply?.()});
     if(questionDrafts.size>16)questionDrafts.delete(questionDrafts.keys().next().value);
   };
   for(const item of questions){

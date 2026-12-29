@@ -801,6 +801,9 @@ class Device:
             # The external reply had opened the history reader. Only the original
             # managed task will be in the verified list after reconnecting.
             await page.evaluate("""()=>{
+                // Another idle task will be disconnected while this phone is away.
+                roster=[...roster,{...current,session:"task-away",title:"临时任务",managed:true,state:"idle"}];
+                saveDraft("task-away","断开前的草稿");
                 current={...current,state:"history",session:"log-external"};
                 return recheckGrant();
             }""")
@@ -846,6 +849,12 @@ class Device:
             await self.scope_gate.abort()
             self.scope_gate=None
         await page.locator("#close").click()
+        await expect(page.locator("#text")).to_have_value(draft)
+        await page.get_by_role("button",name="查看已断开任务的草稿").click()
+        await expect(page.locator("#dialogBody .bubble")).to_have_text("断开前的草稿")
+        await page.get_by_role("button",name="丢弃草稿").click()
+        await page.get_by_role("button",name="确认丢弃").click()
+        await expect(page.locator("#taskCheck")).to_be_hidden()
         await expect(page.locator("#text")).to_have_value(draft)
         await page.locator("#text").fill("")
 

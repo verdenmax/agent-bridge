@@ -724,7 +724,7 @@ window.bridgeBack=()=>{
   if(mobile&&phone.recording()){phone.cancel();return true;}
   if(cancelHistoryModels())return true;
   if(pairingRequest){withdrawPairing();return true;}
-  return false;
+  return !!mobile&&computers.backFromScan();
 };
 $("agentToggle").onclick=()=>openAgents();
 $("agentsClose").onclick=closeAgents;
@@ -1580,6 +1580,7 @@ function interruptedDraft(error){
   typingOffline=!box.disabled&&editing&&(checking||connectionInterrupted(error))?version:null;
 }
 function controls(){
+  if(mobile&&$("modal").open)computers.syncSwitch();
   if($("modal").open)$("startTask")?.syncConnection();
   $("taskFolder").hidden=!current||!projectFiles();
   $("taskFolder").disabled=!online;
@@ -1826,22 +1827,29 @@ function keepFirstDraft(session,text){
   else saveDraft(session,text);
 }
 // Only the client that closed a binding receives the verified history
-// destination. Offer other desktop tabs a copy, never guess from a title.
+// destination. Offer a copy, never guess from a title.
 const closedDrafts=new Map();
-function observeClosedDrafts(list){
-  if(mobile||!roster.length&&!closedDrafts.size)return;
-  const remaining=new Set(list.map(row=>row.session));
-  let changed=false;
-  for(const key of remaining)if(closedDrafts.delete(key))changed=true;
+function rememberIdleDrafts(saved,remaining,read){
   for(const {session,title,engine,managed,state} of roster){
-    if(!managed||state!=="idle"||session===closing||remaining.has(session))continue;
-    const text=current?.session===session?firstDraft||$("text").value:drafts.get(session)?.text;
+    if(!managed||state!=="idle"||session===closing||remaining?.has(session))continue;
+    const text=read(session);
     if(!text)continue;
     const label=names[engine]+" · "+(title||"未命名任务")+" · "+short(session);
-    closedDrafts.set(session,{text,label});
-    changed=true;
+    saved.set(session,{text,label});
   }
-  if(changed)updateTaskChecks();
+}
+function observeClosedDrafts(list){
+  if(mobile&&(!catalog?.workspace||!catalog.write||computers.sealed()))return;
+  if(!roster.length&&!closedDrafts.size&&!questionDrafts.size)return;
+  const remaining=new Set(list.map(row=>row.session));
+  const before=closedDrafts.size;
+  for(const key of remaining)closedDrafts.delete(key);
+  rememberIdleDrafts(closedDrafts,remaining,session=>current?.session===session?
+    firstDraft||$("text").value:drafts.get(session)?.text);
+  if(before!==closedDrafts.size)updateTaskChecks();
+  for(const [key,draft] of questionDrafts){
+    if(draft.blocking&&draft.managed&&!remaining.has(draft.managed))questionDrafts.delete(key);
+  }
 }
 const projectError="请检查电脑上的项目绝对路径，确认目录存在且可访问。";
 function updateTaskChecks(){
@@ -1863,7 +1871,8 @@ function taskChecks(){
     showReceipt(report,r);
   }
   const title=closedDrafts.size?(entries.length?"核对任务与草稿":"已断开任务的草稿"):"核对新任务";
-  if(closedDrafts.size)entries.push(el("p","断开的任务仅在本页保留文字。刷新或关闭页面前，请复制需要的内容。"));
+  if(closedDrafts.size)entries.push(el("p",mobile?"请在退出应用前复制断开任务的草稿。":
+    "断开的任务仅在本页保留文字。刷新或关闭页面前，请复制需要的内容。"));
   for(const [key,draft] of closedDrafts){
     entries.push(messageRow({role:"user",text:draft.text},null,draft.label),
       button("丢弃草稿","quiet danger",()=>{
@@ -4311,7 +4320,10 @@ function applyScope(data,full=false,request=++scopeRead){
   if(lostWrite||lostDecide||replaced||previous&&previous.grant_revision!==data.grant_revision){
     // A normal follow-up only needs write access. A blocking question
     // additionally needs decision access. Neither depends on file/sandbox.
-    if(lostWrite||replaced){questionDrafts.clear();++answerRevision;}
+    if(lostWrite||replaced){
+      questionDrafts.clear();++answerRevision;
+      closedDrafts.clear();updateTaskChecks();
+    }
     else if(lostDecide){
       for(const [key,draft] of questionDrafts)if(draft.blocking)questionDrafts.delete(key);
     }
