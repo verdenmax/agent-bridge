@@ -1568,7 +1568,11 @@ function taskChecks(){
   // Rechecking access before opening a confirmed task can also report
   // unrelated file or approval changes. Keep the original receipt visible.
   if(entries.length)editorModal(scope=>scope.workspace&&scope.write,title,...entries);
-  else dismiss();
+  else{
+    dismiss();
+    // Release the discarded text and confirmation handler with the last draft.
+    $("dialogBody").replaceChildren();
+  }
 }
 $("taskCheck").onclick=taskChecks;
 function recoverCreation(r,out){

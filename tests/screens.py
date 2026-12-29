@@ -472,7 +472,8 @@ async def check_composer(page):
     assert await page.evaluate(Path(__file__).with_name("menu_contract.js").read_text(encoding="utf-8"))
     assert await page.evaluate(Path(__file__).with_name("math_contract.js").read_text(encoding="utf-8"))
     await page.evaluate("""async()=>{
-      const saved=[current,snapshot,$("text").value,catalog,rpc,refresh,selected,online];
+      const saved=[current,snapshot,$("text").value,catalog,rpc,refresh,selected,online,historyModels];
+      const models=modelOptions;
       try{
         current={...current,session:"card",engine:"codex",state:"active",actions:["steer","interrupt"]};
         online=true;current.thread_ref="card-thread";
@@ -1098,13 +1099,18 @@ async def check_composer(page):
         }
       }finally{
         unconfirmed.delete(attempts.get("card"));attempts.delete("card");
-        [current,snapshot,$("text").value,catalog,rpc,refresh,selected,online]=saved;
+        // Revalidating /before above can also replace the scoped model list.
+        [current,snapshot,$("text").value,catalog,rpc,refresh,selected,online,historyModels]=saved;
+        installModels(models);
         deferredQuestions.clear();answeredFollowups.clear();renderFiles();resetPages();draw(snapshot);resize();
       }
     }""")
     # Exercise the same capability transition as an externally steered Codex turn.
     positions=await page.evaluate("""async()=>{
-      const original=[current,snapshot,liveSettings,$("text").value,$("model").value,$("reviewer").value];
+      const original=[current,snapshot,liveSettings,$("text").value,$("model").value,$("reviewer").value,catalog];
+      // The approval menu scenario has a decision grant, independent of the
+      // phone's actual grant after the previous revocation exercise.
+      catalog={...catalog,decide:true};
       const pending=new Option("Next","next-model");
       const prior=attempts.get(current.session);
       const sample=()=>{
@@ -1230,7 +1236,7 @@ async def check_composer(page):
         throw Error("pending model did not recheck write access");
       pending.remove();
       if(prior)attempts.set(current.session,prior);else attempts.delete(current.session);
-      [current,snapshot,liveSettings,$("text").value,$("model").value,$("reviewer").value]=original;
+      [current,snapshot,liveSettings,$("text").value,$("model").value,$("reviewer").value,catalog]=original;
       controls();return [idle,busy,typing];
     }""")
     idle,busy,typing=positions
@@ -2645,6 +2651,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.get_by_role("button",name="确认丢弃").click()
         await expect(pc.locator("#taskCheck")).to_be_hidden()
         assert not await pc.evaluate("key=>drafts.has(key)",session)
+        await expect(pc.locator("#dialogBody")).to_be_empty()
         # Same catalog contract as a Windows machine. Missing tools should never
         # discard the prompt or prevent selecting another installed harness.
         saved_default=dict(harness="codex",model="retired",effort="high")
