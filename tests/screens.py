@@ -1077,11 +1077,11 @@ async def offline_history(b,link):
                 const r=await window.osTransport(raw);window.bridgeResult(JSON.parse(raw).id,r);
             }}""")
             await app.goto(link.split("#")[0])
-            async def open_log():
+            async def open_log(expected="Cached message 169."):
                 await app.wait_for_function("()=>online&&catalog?.grant_revision")
                 await app.locator("#switcher").click()
                 await app.locator("#dialogBody .log").first.click()
-                await expect(app.locator("#messages")).to_contain_text("Cached message 169.")
+                await expect(app.locator("#messages")).to_contain_text(expected)
             await open_log()
             assert not files and "event_base" not in requests[-1][0]
             await app.locator("#switcher").click()
@@ -1089,15 +1089,15 @@ async def offline_history(b,link):
             await app.locator("#offlineReading").click()
             await app.get_by_text("开启离线阅读",exact=True).click()
             await app.locator("#close").click()
-            await app.wait_for_function("()=>!$('localHistory').hidden")
+            async with asyncio.timeout(6):
+                while not json.loads(files.get(-1,'{"rows":[]}'))["rows"]:await asyncio.sleep(.05)
             await app.evaluate("loadEarlier()")
             async with asyncio.timeout(8):
                 while len(json.loads(files.get(-1,'{"rows":[]}'))["rows"])<2:await asyncio.sleep(.05)
             assert not any('"pending"' in data or '"actions"' in data for data in files.values())
             offline=True
             await app.reload()
-            await app.locator("#localHistory").click()
-            await app.locator(".cacheReader .settingsItem").first.click()
+            await app.locator("#localHistory .settingsItem").first.click()
             await expect(app.locator(".cacheReader")).to_contain_text("Cached message 169.")
             await app.get_by_text("加载更早的记录",exact=True).click()
             await expect(app.locator(".cacheReader")).to_contain_text("Cached message 0.")
@@ -1111,6 +1111,16 @@ async def offline_history(b,link):
             await app.evaluate("readHistory()")
             await expect(app.locator("#messages")).to_contain_text("Updated message 169.")
             assert "reused_events" not in requests[-1][1]["data"]
+            # Losing one cached page on disk must not cost a whole conversation.
+            async with asyncio.timeout(5):
+                while not any("Updated message" in data for data in files.values()):await asyncio.sleep(.05)
+            head=next(r for r in json.loads(files[-1])["rows"] if r["before"] is None)
+            files[head["slot"]]="corrupt"
+            await app.reload()
+            await open_log("Updated message 169.")
+            assert requests[-1][0]["event_base"]=="0"
+            await app.evaluate("loadEarlier()")
+            assert requests[-1][1]["data"]["reused_events"]>0
             await b.call("revoke",peer)
             await app.evaluate("refresh({verifyScope:true})")
             await expect(app.locator("#welcome")).to_be_visible()

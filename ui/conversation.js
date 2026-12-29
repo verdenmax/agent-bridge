@@ -1432,7 +1432,7 @@ function messageRow(e,thread,status,replies){
   row.setAttribute("aria-label",label);
   if(e.role==="peer")wrap.append(el("div",label,"who"));
   const footer=messageFooter(e,agent);
-  if(thread&&e.text&&!e.followup)messageActions.bind(bubble,footer,()=>e.text,e.truncated);
+  if(thread?.session&&e.text&&!e.followup)messageActions.bind(bubble,footer,()=>e.text,e.truncated);
   if(status)footer.prepend(el("span",status));
   const files=messageFiles.cards(e,thread,refs);
   if(files&&!agent)wrap.append(files);

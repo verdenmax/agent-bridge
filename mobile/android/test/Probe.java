@@ -202,7 +202,7 @@ public final class Probe extends Instrumentation {
             // The test APK only drives the embedded UI. Production Iroh carries the conversation.
             js("native({action:'appInfo'}).then(info=>window.checkedVersion=info.version)");
             until("window.checkedVersion?.startsWith('v')",15);
-            for(String name:new String[]{"menu_contract.js","math_contract.js"}){
+            for(String name:new String[]{"menu_contract.js","math_contract.js","cache_contract.js"}){
                 try(BufferedReader script=new BufferedReader(new InputStreamReader(
                         getContext().getAssets().open(name),"UTF-8"))){
                     StringBuilder source=new StringBuilder();

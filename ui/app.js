@@ -564,7 +564,7 @@ function dismiss(){
   pickers.close();
   phoneAccess.cancel();
   closeReaderDialog($("modal"));
-  if(dialogSession!==null||$("pairInput")||$("modal").classList.contains("fileBrowser")){
+  if(dialogSession!==null||$("pairInput")||$("modal").classList.contains("fileBrowser")||$("dialogBody").querySelector(".cacheReader")){
     parentPage(null);
     dialogSession=null;
     $("dialogBody").replaceChildren();
@@ -1969,7 +1969,6 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
 $("new").onclick=$("create").onclick=()=>taskDialog();
 
 $("showSessions").onclick=$("switcher").onclick=()=>workspaceMenu();
-$("localHistory").onclick=()=>historyCache.list();
 $("commands").onclick=()=>commandMenu();
 $("model").onchange=()=>{
   efforts($("effort"),modelOptions,$("model").value);controls();
