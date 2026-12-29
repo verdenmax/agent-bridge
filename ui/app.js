@@ -4567,7 +4567,7 @@ function titleError(value){
   if(/[\x00-\x1f\x7f-\x9f]/.test(value))return "会话名称不能包含控制字符";
   return "";
 }
-// Both the open picker and its optional tour step track these same changes.
+// Changes here invalidate the open picker, including a guided visit.
 function commandMenuState(){
   return json([online,sessionReady()&&closing!==current?.session,!!snapshot?.active_turn,current?.actions,!!current?.pinned]);
 }

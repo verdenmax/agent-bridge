@@ -315,6 +315,14 @@ class Device:
             await page.locator(selector).click()
         await tap("task","#commands")
         await expect(page.locator("#choicePanel")).to_be_visible()
+        # Two watches can invalidate the menu and restore the same actions
+        # within a single layout frame. Rebuild the step without navigating.
+        await page.evaluate("""()=>{
+          const previous=current;
+          current={...current,state:"active",actions:["steer","interrupt"]};controls();
+          current=previous;controls();
+        }""")
+        await expect(page.locator("#choicePanel #tour")).to_be_visible()
         # An external turn changes the picker while this step is being read.
         # Refresh the live idle row afterwards and keep the lesson both ways.
         await page.evaluate("""()=>{
