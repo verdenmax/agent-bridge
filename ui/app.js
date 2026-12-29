@@ -1529,8 +1529,9 @@ function taskChecks(){
 $("taskCheck").onclick=taskChecks;
 function recoverCreation(r,out){
   const {text,origin}=r.creation;
-  out.append(button("重新编辑","quiet",()=>taskDialog(false,text,origin,r)),
-    button("丢弃草稿","quiet danger",()=>{
+  if(catalog?.workspace&&catalog.write)
+    out.append(button("重新编辑","quiet",()=>taskDialog(false,text,origin,r)));
+  out.append(button("丢弃草稿","quiet danger",()=>{
       modal("丢弃这份新任务草稿？",el("p",text),button("取消","quiet",taskChecks),
         confirmation("确认丢弃","border danger",()=>{releaseCreation(r);taskChecks();}));
     }));
@@ -2693,6 +2694,8 @@ async function submit(op,reply){
   function checkDraft(){
     if(version!==guard)throw Error("会话已切换");
     if(writeAtStart!==writeRevision||mobile&&catalog?.write===false)throw Error("上次发送时写入权限已变更");
+    if(files.some(file=>fromProject.has(file)&&(!projectFiles()||!selected.includes(file))))
+      throw Error("上次发送时项目文件权限已变更");
     if(resumeGrant&&resumeGrant!==grantKey(catalog))throw Error("STALE_GRANT");
     if(!sessionReady())throw Error(online?"会话正在同步":"OFFLINE");
     if(op!=="send"&&(snapshot.active_turn!==turn||!has(op)))throw Error("STALE_TURN");
@@ -2706,8 +2709,6 @@ async function submit(op,reply){
     if(permission&&(!has(args.permission?"permission":"reviewer")||$("reviewer").value!==permission))
       throw Error("上次发送时审批选项已变更");
     if(files.length&&!has("upload"))throw Error("上次发送时无法上传附件");
-    if(files.some(file=>fromProject.has(file)&&(!projectFiles()||!selected.includes(file))))
-      throw Error("上次发送时项目文件权限已变更");
   }
   // Check the whole batch locally before binding history or uploading a first byte.
   const uploads=[];
