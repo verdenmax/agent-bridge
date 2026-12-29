@@ -1500,7 +1500,7 @@ function controls(){
   if(mobile)$("create").hidden=!online||!catalog?.workspace||!catalog.write;
   if(!current){
     $("draftError").hidden=$("writerNotice").hidden=true;
-    if(pages.local)status(!online?"离线只读":pages.local.missing?"本机只读":"同步中","off");
+    if(pages.local&&!pages.local.prompt)status(!online?"离线只读":pages.local.missing?"本机只读":"同步中","off");
     else status(online?"":isConnecting()?"同步中":"离线",online?"":"off");
     if(mobile&&historyCache.refresh())return;
     const missingTask=mobile&&catalog&&!catalog.workspace;
@@ -2472,9 +2472,11 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
       watchError="正在重新核对原会话";
     }
     online=false;lastList="";renderList();
-    for(const panel of historyPanels())panel.redraw();
+    // controls() refreshes the local drawer once. A failed poll should
+    // not rebuild a large offline directory at every step of recovery.
+    for(const panel of historyPanels())if(!drawer?.local||drawer.panel!==panel)panel.redraw();
     quota.tick();
-    if(mobile){scopeRequest=null;phone.syncConnection();syncLocalDrawer();}
+    if(mobile){scopeRequest=null;phone.syncConnection();if(current)syncLocalDrawer();}
     controls();
     if(pending||!mobile||current||!pages.local)
       banner(pending?"正在核对新的设备权限…":failure(e).replace(/。$/,"")+"，正在重试…","list");
@@ -5027,7 +5029,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     const promoted=new Set(atTop()?topTasks({observed,matches:visible,pins}).map(threadKey):[]);
     // Opening an old search result can put the current task beyond page one.
     // Show it once while the unfiltered drawer hasn't reached its normal row.
-    if(!compact&&next!=null&&!q.value.trim()&&!project.value&&sort.value==="recent"&&
+    if(!local&&!compact&&next!=null&&!q.value.trim()&&!project.value&&sort.value==="recent"&&
       current?.state==="history"&&snapshot&&!snapshot.readFailed){
       const key=threadKey(current);
       if(!promoted.has(key)&&!rows.some(row=>threadKey(row)===key))
@@ -5136,7 +5138,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     if(pendingIndex())load(0,afterFirstPage?initialDepth:0);
     else if(isConnecting())load();
   }
-  function localPage(keepTop){
+  function localPage(keepTop,depth=60){
     const items=historyCache.tasks();
     projects=[...new Set(items.map(r=>r.project).filter(Boolean))];
     groupBy=sort.value;
@@ -5148,10 +5150,13 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
         groupBy==="title"?compare(taskTitle(a),taskTitle(b)):recent;
       return Number(!!b.pinned)-Number(!!a.pinned)||order||recent||compare(a.session,b.session);
     });
-    total=rows.length;loading=false;paint(keepTop);
+    total=rows.length;
+    rows=rows.slice(0,Math.max(60,depth));
+    next=rows.length<total?rows.length:null;
+    loading=false;paint(keepTop);
   }
   async function load(offset=0,depth=offset?0:pageDepth()||filtersState?.depth||0,keepTop=false){
-    if(local)return localPage(keepTop);
+    if(local)return localPage(keepTop,offset?offset+60:depth);
     if(!mounted()||document.hidden&&pendingIndex())return;
     clearTimeout(timer);
     const generation=++seq,read=++activityRead,revision=observationRevision,seen=historyTitleRead();
@@ -5264,7 +5269,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     if(redraw||activeRows.length)paint(true);
   }
   // The first roster refresh also releases an index that finished first.
-  const redraw=()=>local?localPage(true):opening&&!loading?paint(false):drawRows();
+  const redraw=()=>local?localPage(true,rows.length):opening&&!loading?paint(false):drawRows();
   const filter=()=>({query:q.value,project:project.value,sort:sort.value,depth:pendingKeys?0:pageDepth()});
   root.panel={root,search:q,start,load,resume,highlight,redraw,activity,observed,matches:visible,pins,folder,filter,
     marker:session=>markers.get(session),project:()=>project.value};

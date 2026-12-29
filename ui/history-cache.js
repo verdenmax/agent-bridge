@@ -3,7 +3,7 @@
 // The native shell stores projected events and their display index.
 // Never restore a snapshot, grant or RPC from the phone.
 const historyCache=(()=>{
-  const directoryLimit=120,slots=48,days=30,retention=days*86400000,limit=300*1024,hotPages=4;
+  const directoryLimit=120,slots=1024,days=30,retention=days*86400000,limit=300*1024,hotPages=4;
   const bytes=new TextEncoder();
   function disk(peer,op,slot=-1,data){
     // Native page operations are idempotent. A single transient failure
@@ -23,15 +23,86 @@ const historyCache=(()=>{
     queue=job.catch(()=>{});
     return job;
   }
+  // Each encrypted record has a 300 KiB plaintext budget.
+  // Keep small/legacy indexes inline. Larger ones have a small atomic root
+  // (LRU order + block IDs). Stable slot groups avoid rewriting every block
+  // on each visit. Negative IDs below -1 belong only to index blocks.
+  const blockWidth=64,blockLimit=64;
+  function indexSnapshot(book){
+    const {grant,until,rows}=book;
+    if(rows.length<=blockWidth){
+      const data=json(book);
+      if(bytes.encode(data).length<=limit)return {data};
+    }
+    const groups=new Map(),blocks=[];
+    // The observation sequence is process-local. Resetting it at startup
+    // must not dirty every block on the next visit.
+    for(const {seq,...row} of rows){
+      const group=Math.floor(row.slot/blockWidth);
+      if(!groups.has(group))groups.set(group,[]);
+      groups.get(group).push(row);
+    }
+    function split(group){
+      const raw=json({grant,until,rows:group});
+      if(bytes.encode(raw).length<=limit){blocks.push(raw);return;}
+      if(group.length===1)throw Error("DEVICE_STORAGE");
+      const middle=Math.floor(group.length/2);
+      split(group.slice(0,middle));split(group.slice(middle));
+    }
+    for(const group of groups.values())split(group.sort((a,b)=>a.slot-b.slot));
+    if(blocks.length>blockLimit)throw Error("DEVICE_STORAGE");
+    return {grant,until,order:rows.map(r=>r.slot),blocks};
+  }
+  async function saveIndex(s,book,snapshot){
+    // Never overwrite blocks reachable from the last committed root, even
+    // when an OS write fails or the app closes halfway through a change.
+    const old=s.blocks||new Map(),next=new Map(),reserved=new Set(old.values());
+    let id=-2;
+    for(const raw of snapshot.blocks||[]){
+      let slot=old.get(raw);
+      if(slot===undefined){
+        while(reserved.has(id))id--;
+        slot=id--;
+        await disk(s.peer,"write",slot,raw);
+        if(s.book!==book)return;
+      }
+      next.set(raw,slot);
+    }
+    const {grant,until,order}=snapshot;
+    await disk(s.peer,"write",-1,snapshot.data||json({grant,until,order,parts:[...next.values()]}));
+    if(s.book!==book)return;
+    s.blocks=next;
+    for(const [raw,slot] of old)if(!next.has(raw))await disk(s.peer,"write",slot,"");
+  }
+  async function expandIndex(s,root){
+    const {grant,until,parts,order}=root;
+    if(!Array.isArray(order)||order.length>slots||new Set(order).size!==order.length||
+       !Array.isArray(parts)||parts.length>blockLimit||new Set(parts).size!==parts.length||
+       parts.some(id=>!Number.isInteger(id)||id> -2||id< -1-2*blockLimit))throw Error("DEVICE_STORAGE");
+    const pages=new Map(),blocks=new Map();
+    for(const id of parts){
+      const raw=await disk(s.peer,"read",id),part=JSON.parse(raw);
+      if(part?.grant!==grant||part.until!==until||!Array.isArray(part.rows)||part.rows.length>blockWidth)
+        throw Error("DEVICE_STORAGE");
+      blocks.set(raw,id);
+      for(const row of part.rows)pages.set(row.slot,row);
+    }
+    if(pages.size!==order.length||order.some(id=>!pages.has(id)))throw Error("DEVICE_STORAGE");
+    // A concurrent device change must not adopt stale block identities.
+    return {book:{grant,until,rows:order.map(id=>pages.get(id))},blocks};
+  }
   // Freeze each publication when enqueued. Later pages may still be waiting
   // for their body write when an earlier publication reaches the OS.
   function publish(s,retired=[],page){
-    const book=s.book,data=json(book);
+    const book=s.book;
+    let snapshot;
+    try{snapshot=indexSnapshot(book);}
+    catch{s.error="保存失败";return;}
     serial(async()=>{
       if(s.book!==book||s.error)return;
       if(page)await disk(s.peer,"write",page.slot,page.body);
       if(s.book!==book)return;
-      await disk(s.peer,"write",-1,data);
+      await saveIndex(s,book,snapshot);
       // Shortened slices can still be referenced by the last committed
       // index. Reclaim them only after its replacement is durable.
       for(const slot of retired)await disk(s.peer,"write",slot,"");
@@ -68,7 +139,7 @@ const historyCache=(()=>{
       const key=identity(item),title=item.title&&cacheTitle(item.title);
       const {updated,pinned}=item;
       s.known.delete(key.session);
-      s.known.set(key.session,{...key,title,updated,pinned});
+      s.known.set(key.session,{...key,title,updated,pinned,origin:item.state==="history"?"history":undefined});
       if(s.known.size>directoryLimit)s.known.delete(s.known.keys().next().value);
       if(book?.grant!==s.grant||!validTime(book.until))continue;
       for(const row of book.rows)if(same(row,key)){
@@ -88,7 +159,10 @@ const historyCache=(()=>{
     if($("cacheAction")&&state)syncPolicy(state);
     if(!state||$("shell").hidden)return false;
     if(!online)syncLocalDrawer();
-    if(current||pages.local)return !!pages.local;
+    const local=pages.local;
+    if(local?.prompt)syncPlainText(local.prompt,!online?"联网后可查看消息":local.missing?
+      "暂时找不到此会话，正在重试…":"正在读取会话…");
+    if(current||local)return !!local;
     if(online)return false;
     const count=heads().length,visible=count>0,copies=!$("savedFileList").hidden;
     if(!visible&&!copies&&isConnecting())return false;
@@ -143,7 +217,7 @@ const historyCache=(()=>{
     const s=state?.peer===peer?state:null;
     if(s){
       clearTimeout(expiry);
-      s.book=null;s.hot.clear();s.known.clear();s.busy="正在清空…";s.error=null;
+      s.book=null;s.blocks=null;s.hot.clear();s.known.clear();s.busy="正在清空…";s.error=null;
       const epoch=++s.epoch;
       clearView();refresh();
       return serial(clear).finally(()=>{
@@ -178,9 +252,19 @@ const historyCache=(()=>{
   // reached from a head. Clean up old indexes when mounting them as well.
   function prune(s,stale=[]){
     const book=s.book;
-    const rows=book.rows.filter(r=>!stale.includes(r)),keep=new Set();
+    const expired=new Set(stale),rows=book.rows.filter(r=>!expired.has(r)),keep=new Set();
+    const byCursor=new Map(),retained=new Set(rows);
+    for(const row of rows)if(row.before!=null){
+      if(!byCursor.has(row.session))byCursor.set(row.session,new Map());
+      byCursor.get(row.session).set(row.before,row);
+    }
     for(const head of rows)if(head.before===null){
-      for(let row=head;row&&!keep.has(row);row=previous(rows,row)||candidate(rows,row))keep.add(row);
+      let row=head;
+      while(row&&!keep.has(row)){
+        keep.add(row);
+        const older=byCursor.get(row.session)?.get(row.next),pending=awaiting.get(row);
+        row=older&&same(row,older)?older:retained.has(pending)?pending:null;
+      }
     }
     const removed=book.rows.filter(r=>!keep.has(r));
     if(!removed.length)return [];
@@ -200,7 +284,7 @@ const historyCache=(()=>{
     clearTimeout(expiry);
     if(!s.book){
       if(s.grant&&validTime(s.until))expiry=setTimeout(()=>expire(s),Math.min(s.until-Date.now(),3600000));
-      else if(s.known.size){s.known.clear();refresh();}
+      else if(s.known.size){s.known.clear();if(pages.local?.prompt)clearView();refresh();}
       return;
     }
     const left=s.book.until-Date.now();
@@ -220,7 +304,10 @@ const historyCache=(()=>{
     const policy=data?.event_cache;
     const until=policy?.expires===null?Number.MAX_SAFE_INTEGER:policy?.expires*1000;
     const grant=policy?.version===1&&validTime(until)&&data.grant_revision;
-    if(grant!==state.grant)state.known.clear();
+    if(grant!==state.grant){
+      state.known.clear();
+      if(pages.local?.prompt&&pages.local.grant!==grant)clearView();
+    }
     state.grant=grant||null;state.until=until;
     if(!state.book)expire(state);
     if(state.error==="读取失败"&&!state.busy&&!state.saving&&state.enabled){
@@ -260,11 +347,22 @@ const historyCache=(()=>{
       if(s!==state||s.epoch!==epoch||raw==null)return;
       // Older versions invalidated the chat index with an empty string.
       if(raw===""){erase(peer).catch(()=>{});return;}
-      const book=JSON.parse(raw);
-      if(!book||book.clear||!book.grant||!validTime(book.until)||!Array.isArray(book.rows)||book.rows.length>slots||
+      let book=JSON.parse(raw);
+      if(!book||book.clear||!book.grant||!validTime(book.until)||
         s.grant!==undefined&&(s.grant!==book.grant||book.until>s.until)){
         erase(peer,book?.clear===true&&book.includeFiles===true).catch(()=>{});return;
       }
+      if(book.parts){
+        const expanded=await expandIndex(s,book);
+        book=expanded.book;
+        if(s!==state||s.epoch!==epoch)return;
+        if(!validTime(book.until)||s.grant!==undefined&&(s.grant!==book.grant||book.until>s.until)){
+          erase(peer).catch(()=>{});return;
+        }
+        s.blocks=expanded.blocks;
+      }else s.blocks=null;
+      if(!Array.isArray(book.rows)||book.rows.length>slots||new Set(book.rows.map(r=>r.slot)).size!==book.rows.length||
+        book.rows.some(r=>!Number.isInteger(r.slot)||r.slot<0||r.slot>=slots))throw Error("DEVICE_STORAGE");
       for(const item of book.rows)item.seq=0;
       s.book=book;retire(s,[]);expire(s);
     }).catch(()=>{
@@ -389,8 +487,12 @@ const historyCache=(()=>{
     publish(s);refresh();
   }
   function availableSlot(rows,meta,rejoining=false){
-    if(rows.length<slots)
-      return Array.from({length:slots},(_,i)=>i).find(i=>!rows.some(r=>r.slot===i));
+    if(rows.length<slots){
+      const taken=new Set(rows.map(r=>r.slot));
+      let first=0;
+      while(taken.has(first))first++;
+      return first;
+    }
     // Older pages are reached through their newer neighbour. Evict only
     // the end of another chain so every remaining page stays reachable.
     // A normal page-back cannot evict the page that links to it. When
@@ -429,7 +531,7 @@ const historyCache=(()=>{
       let slot=old.slot;
       if(page===old){
         // Subsequent one-event shifts can extend the already saved prefix
-        // instead of using one of the 48 slots for every incoming message.
+        // instead of using one of the slots for every incoming message.
         const prior=previous(book.rows,page),known=prior?.take&&s.hot.get(prior.slot);
         if(known&&known.row===prior&&fresh(prior)&&
             json(known.events.slice(prior.take,prior.take+at))===json(data.slice(0,at))){
@@ -551,29 +653,43 @@ const historyCache=(()=>{
     if(/^(codex|claude)-/.test(row.session))return "原终端";
     return "旧版副本";
   }
-  function sourceLabel(row,items){
-    const title=visibleTaskName(row.title);
-    const siblings=items.filter(r=>r.session!==row.session&&r.project===row.project&&r.engine===row.engine&&
-      (row.thread&&r.thread===row.thread||title===visibleTaskName(r.title)));
-    if(!siblings.length)return "";
-    const source=sourceName(row);
-    const same=siblings.filter(r=>sourceName(r)===source);
-    if(!same.length)return source;
-    return source+" "+sessionMarkers([row,...same]).get(row.session);
+  function sourceLabels(items){
+    // Group collisions once, even when all 1024 pages are different tasks.
+    const groups=new Map(),labels=new Map(),ambiguous=new Set();
+    for(const row of items){
+      for(const [kind,value] of [["title",visibleTaskName(row.title)],["thread",row.thread]]){
+        if(kind==="thread"&&!value)continue;
+        const key=json([row.project,row.engine,kind,value]);
+        if(!groups.has(key))groups.set(key,[]);
+        groups.get(key).push(row);
+      }
+    }
+    for(const group of groups.values())if(group.length>1){
+      const seen=new Map();
+      for(const row of group){
+        const source=sourceName(row);
+        labels.set(row,source);
+        if(seen.has(source)){ambiguous.add(row);ambiguous.add(seen.get(source));}
+        seen.set(source,row);
+      }
+    }
+    const markers=sessionMarkers([...ambiguous]);
+    for(const row of ambiguous)labels.set(row,labels.get(row)+" "+markers.get(row.session));
+    return labels;
   }
   // Supply the same task panel with presentation rows, never RPC targets.
   // Only distinct saved sources may occupy two rows for the same thread.
   function tasks(){
-    const s=state,items=heads();
-    function display(r,available){
+    const s=state,items=heads(),labels=sourceLabels(items);
+    function display(r){
       return {engine:r.engine,session:r.session,project:r.project,thread_ref:r.thread,title:r.title||names[r.engine],
-        updated:r.updated||r.time,pinned:r.pinned,local:true,available,source:available?sourceLabel(r,items):""};
+        updated:r.updated||r.time,pinned:r.pinned,local:true,source:labels.get(r)||""};
     }
-    const rows=items.map(r=>display(r,true));
-    if(!s?.grant||!validTime(s.until)||!s.enabled)return rows;
+    const rows=items.map(display);
+    if(!s?.known.size||!s.grant||!validTime(s.until)||!s.enabled)return rows;
     const seen=new Set(rows.map(threadKey));
     for(const r of s.known.values()){
-      const row=display(r,false),key=threadKey(row);
+      const row=display(r),key=threadKey(row);
       if(!seen.has(key)){rows.push(row);seen.add(key);}
     }
     return rows;
@@ -582,11 +698,19 @@ const historyCache=(()=>{
     return {engine,offline:{session,project}};
   }
   function present(row,events){
-    pages.local={row,events,displayed:new Set([row]),book:state.book};
-    const thread=offlineThread(row);
-    $("messages").replaceChildren(...messageNodes(events,{},{thread}));
-    if(!events.length)$("messages").append(el("p","暂无消息","center welcomePrompt"));
-    updateCursor(row);
+    const local=pages.local={row,events,displayed:new Set(events?[row]:[]),book:state.book,
+      grant:state.book?.grant||state.grant};
+    if(events){
+      const thread=offlineThread(row);
+      $("messages").replaceChildren(...messageNodes(events,{},{thread}));
+      if(!events.length)$("messages").append(el("p","暂无消息","center welcomePrompt"));
+      updateCursor(row);
+    }else{
+      // A roster title may survive an outage, never its permissions.
+      local.prompt=el("p","","center connectionPrompt");
+      local.prompt.setAttribute("role","status");
+      $("messages").replaceChildren(local.prompt);
+    }
     $("scroll").hidden=false;
     $("empty").hidden=true;
     header();controls();end();
@@ -643,21 +767,22 @@ const historyCache=(()=>{
     const row=heads().find(r=>same(r,key));
     if(current&&same(key,identity(current))&&snapshot&&!snapshot.readFailed||
         pages.local&&same(pages.local.row,key))return dismiss();
-    if(!row)return flash("请连接电脑后查看此会话。");
-    const events=await read(s,row);
+    const events=row?await read(s,row):null;
     if(s!==state||choice!==s.choice||id!==version||dialog!==sheetPage||!$("modal").open)return;
-    if(!events)return flash("本机记录暂不可用，请连接电脑后查看。");
-    if(online||!heads().includes(row))return flash("会话已更新，请重新选择。");
+    const hint=s.known.get(key.session);
+    const valid=row?heads().includes(row):hint&&same(hint,key)&&validTime(s.until);
+    if(online||!valid)return flash("会话已更新，请重新选择。");
     cancelNotice();dismiss();
     select(null,{browsing:true});
-    present(row,events);visit(s,row);
+    present(row||hint,events);
+    if(events)visit(s,row);
   }
   // A reconnect must identify the exact saved source in a fresh, authorized
   // list. Neither a display alias nor a matching title can choose a writer.
   async function reconnect(list){
     const local=pages.local,s=state;
     if(!local||current||!online||local.checking||computers.sealed()||!s?.grant||
-       s.book!==local.book||local.book.grant!==s.grant||!validTime(s.until))return;
+       s.book!==local.book||local.grant!==s.grant||!validTime(s.until))return;
     const {row}=local,revision=observationRevision;
     const match=r=>same(identity(r),row);
     let verified=list.find(match);
@@ -669,7 +794,7 @@ const historyCache=(()=>{
         verified=page.items.find(match);
       }
       if(pages.local!==local||current||!online||revision!==observationRevision||s!==state||
-         s.book!==local.book||s.grant!==local.book.grant||!validTime(s.until)||!fresh(row))return;
+         s.book!==local.book||s.grant!==local.grant||!validTime(s.until)||!local.prompt&&!fresh(row))return;
       if(!verified||verified.grant_revision&&verified.grant_revision!==s.grant){
         local.missing=true;local.retryAt=Date.now()+16000;
         controls();return;
@@ -691,6 +816,7 @@ const historyCache=(()=>{
     local.gap?.remove();
     delete pages.local;
     pages.busy=pages.failed=false;
+    if(local.prompt)return;
     const offset=tail.findIndex(e=>e.position!=null&&e.position===events[0]?.position);
     const overlap=local.row.version===view.event_version||offset>=0&&continuesPage(tail,offset,events);
     if(!overlap||view.before==null||view.grant_revision!==local.book.grant||!same(identity(current),local.row)){

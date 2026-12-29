@@ -21,7 +21,7 @@ import org.json.JSONObject;
 // Called on the serial local-state executor. The bridge accepts no paths.
 final class HistoryCache {
     private static final String ALIAS="bridge.history.v1";
-    private static final int LIMIT=300*1024, SLOTS=48;
+    private static final int LIMIT=300*1024, SLOTS=1024, INDEX_BLOCKS=128;
     private static SecretKey key() throws Exception {
         KeyStore keys=KeyStore.getInstance("AndroidKeyStore");
         keys.load(null);
@@ -39,7 +39,7 @@ final class HistoryCache {
         if(!peer.matches("[a-f0-9]{64}"))throw new IOException();
         boolean files="fileCache".equals(request.optString("action"));
         String prefix=(files?"files-1-":"history-1-")+peer+"-";
-        if(files&&(op.equals("prune")||op.equals("clear"))){
+        if(op.equals("clear")||(files&&op.equals("prune"))){
             HashSet<String> keep=new HashSet<>();
             if(op.equals("prune")){
                 JSONArray tokens=request.getJSONArray("keep");
@@ -55,16 +55,9 @@ final class HistoryCache {
             }
             return true;
         }
-        if(op.equals("clear")){
-            for(int i=-1;i<SLOTS;i++){
-                Files.deleteIfExists(new File(root,prefix+i).toPath());
-                Files.deleteIfExists(new File(root,prefix+i+".tmp").toPath());
-            }
-            return true;
-        }
         int slot=request.getInt("slot");
         boolean part=files&&slot>=0;
-        if(slot < -1 || slot>=(files?342:SLOTS))throw new IOException();
+        if(slot < (files?-1:-1-INDEX_BLOCKS) || slot>=(files?342:SLOTS))throw new IOException();
         String token=part?request.getString("token"):"";
         if(part&&!token.matches("[a-f0-9]{32}"))throw new IOException();
         File file=new File(root,prefix+(part?token+"-":"")+slot);

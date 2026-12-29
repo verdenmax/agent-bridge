@@ -1767,6 +1767,29 @@ async def check_acp_history(b, link, browser):
         await page.close()
 
 
+def nearly_full_cache(files,seed):
+    """Seed the native store next to the boundary without launching 1023 engines."""
+    book=json.loads(seed[-1])
+    sample=next(r for r in book["rows"] if r["before"] is None)
+    body=seed[sample["slot"]]
+    root=dict(grant=book["grant"],until=book["until"])
+    order=list(range(1023))
+    parts=[]
+    files.clear()
+    for start in range(0,len(order),64):
+        rows=[]
+        for slot in order[start:start+64]:
+            item=dict(sample,session=f"log-{slot:032x}",thread=f"sample-{slot}",slot=slot,next=None,
+                      title=f"离线任务 {slot:04d} "+"历史"*64)
+            item.pop("seq",None)
+            files[slot]=body
+            rows.append(item)
+        parts.append(-2-len(parts))
+        files[parts[-1]]=json.dumps(dict(root,rows=rows),ensure_ascii=False,separators=(",",":"))
+    files[-1]=json.dumps(dict(root,parts=parts,order=order))
+    return parts
+
+
 async def offline_history(b,link):
     """Real host and mobile transport. Only the OS page store is substituted."""
     folder=b.project/".codex"/"sessions"
@@ -1803,6 +1826,7 @@ async def offline_history(b,link):
     note=b.project/"offline.txt"
     note.write_text("first revision\n"+"离线阅读"*18000)
     files,requests,errors={},[],[]
+    body_reads=[]
     saved=target
     offline=fail_clear=fail_index=fail_copies=False
     async def native(raw):
@@ -1830,12 +1854,16 @@ async def offline_history(b,link):
             if v["op"]=="clear":
                 if fail_clear:return dict(ok=False,error="DEVICE_STORAGE")
                 files.clear()
+            if v["op"]=="read" and slot>=0:body_reads.append(slot)
             if v["op"]=="write":
+                assert -129<=slot<1024 and len(v["data"].encode())<=300*1024
                 # A cold start may occur after any single native operation.
                 # A still-published page must survive until its index changes.
-                if slot>=0 and not v["data"] and files.get(-1):
-                    if any(row["slot"]==slot for row in json.loads(files[-1])["rows"]):
-                        errors.append("removed a page still used by the saved index")
+                if files.get(-1):
+                    root=json.loads(files[-1])
+                    if slot in root.get("parts",[]):errors.append("overwrote a published index block")
+                    used=root.get("order") or [row["slot"] for row in root.get("rows",[])]
+                    if not v["data"] and slot in used:errors.append("removed a published page")
                 files[slot]=v["data"]
             return dict(ok=True,data=files.get(slot) if v["op"]=="read" else True)
         if action=="takeTour":return dict(ok=True,data=False)
@@ -1961,7 +1989,7 @@ async def offline_history(b,link):
             await app.locator("#offlineReading").click()
             fail_index=False
             await app.get_by_role("button",name="重新读取本机记录").click()
-            await expect(app.locator("#cacheUsage")).to_contain_text("已保存 1 个会话")
+            await expect(app.locator("#cacheUsage")).to_have_text(re.compile(r"已保存 1 个会话 · 已用 [1-9]\d*/1024 页"))
             await expect(app.get_by_role("button",name="离线历史",exact=True)).to_have_count(0)
             await app.locator("#close").click()
             await app.locator("#showSessions").click()
@@ -2200,9 +2228,7 @@ async def offline_history(b,link):
             offline=True
             await app.evaluate("refresh()")
             await expect(search).to_have_value("task")
-            await expect(other).to_contain_text("需联网")
-            await other.click()
-            await expect(app.locator("#modal .toast")).to_contain_text("请连接电脑")
+            await expect(other).not_to_contain_text("需联网")
             assert "Another task" not in files[-1]
             await search.fill("")
             await expect(app.locator("#dialogBody .entry").first).to_have_attribute("data-session",session)
@@ -2216,12 +2242,23 @@ async def offline_history(b,link):
             assert len(requests)==reads
             await app.locator("#switcher").click()
             await search.fill("Another")
+            await other.click()
+            await expect(app.locator("#modal")).to_be_hidden()
+            await expect(app.locator("#sessionTitle")).to_have_text("Another task")
+            await expect(app.locator("#messages")).to_have_text("联网后可查看消息")
+            await expect(app.locator("#footer")).to_be_hidden()
+            await expect(app.locator("#previous")).to_be_empty()
+            assert len(requests)==reads and "Another task" not in files[-1]
+            # Reconnect with the drawer open. Keep the filter and resolve
+            # only the selected task, without a second tap or a draft send.
+            await app.locator("#switcher").click()
+            await search.fill("Another")
             offline=False
             await app.evaluate("refresh()")
             await expect(other).not_to_contain_text("需联网")
             await expect(search).to_have_value("Another")
-            await other.click()
             await expect(app.locator("#messages")).to_contain_text("Another task")
+            await app.locator("#close").click()
             await expect(text).to_have_value("")
             await app.wait_for_function("()=>!refreshing")
             offline=True
@@ -2244,6 +2281,41 @@ async def offline_history(b,link):
             await expect(send).to_be_enabled()
             assert writes==["create"]
             await app.evaluate("setPin(current,false)")
+            # Fill the last slot, then fetch one more real page. Only the
+            # affected index block may change. Reopen from disk without RPCs.
+            offline=True
+            await app.reload()
+            await expect(app.locator("#showSessions")).to_be_visible()
+            parts=nearly_full_cache(files,pages)
+            offline=False
+            await app.reload()
+            await open_log(f"Cached message {count-1}.")
+            async with asyncio.timeout(8):
+                while len(json.loads(files[-1]).get("order",[]))!=1024:await asyncio.sleep(.05)
+            root=json.loads(files[-1])
+            assert root["order"][0]==1023 and len(set(parts)-set(root["parts"]))==1
+            await app.evaluate("loadEarlier()")
+            async with asyncio.timeout(8):
+                while json.loads(files[-1])["order"][0]==1023:await asyncio.sleep(.05)
+            assert len(json.loads(files[-1])["order"])==1024
+            offline=True
+            body_reads.clear()
+            await app.reload()
+            await expect(app.locator("#emptyTitle")).to_contain_text("1023 个会话")
+            await app.locator("#showSessions").click()
+            await expect(app.locator("#dialogBody .entry")).to_have_count(60)
+            await app.locator("#dialogBody .more").click()
+            await expect(app.locator("#dialogBody .entry")).to_have_count(120)
+            await search.fill("离线任务 1022")
+            await expect(app.locator("#dialogBody .entry")).to_have_count(0)
+            assert not body_reads
+            await search.fill("离线任务 0000")
+            await app.locator("#dialogBody .entry").first.click()
+            await expect(app.locator("#messages")).to_contain_text("Cached message 169.")
+            assert body_reads==[0]
+            offline=False
+            await app.reload()
+            await open_log(f"Cached message {count-1}.")
             # Turning storage off clears all pages and survives a cold start.
             fail_clear=True
             await toggle("关闭并清空","重试清空")
