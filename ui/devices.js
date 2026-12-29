@@ -190,7 +190,7 @@ const computers=(()=>{
       // Finish canceling that edit before snapshotting the outgoing device.
       phone.cancel();
       const text=new Map(drafts);
-      if(current)saveDraft(current.session,firstDraft||$("text").value,withdrawnReview,text);
+      if(current)saveEditorDraft(current.session,firstDraft||$("text").value,text);
       // Deliberate computer switches discard answers with confirmation.
       // An interrupted grant read can resume only the identical grant.
       if(interrupted&&catalog?.grant_revision)keepAnswers();

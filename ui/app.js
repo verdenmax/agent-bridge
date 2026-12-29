@@ -9,6 +9,7 @@ function el(tag, text, cls) {
   if (cls) node.className = cls;
   return node;
 }
+const shieldPath="M12 2l8 3v6q0 7-8 11-8-4-8-11V5z";
 const paths = {
   keyboard:"M4 5h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V7q0-2 2-2ZM6 9h.2M10 9h.2M14 9h.2M18 9h.2M6 12h.2M10 12h.2M14 12h.2M18 12h.2M8 15h8",
   external:"M14 4h6v6m0-6L10 14m0-9H5v14h14v-5",
@@ -17,7 +18,7 @@ const paths = {
   document:"M5 3h9l5 5v13H5zM14 3v6h5M9 13h6M9 17h4",
   download:"M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4",
   bolt:"M13 2 4 14h7l-1 8 10-12h-8z",check:"M4 12l5 5L20 6",mic:"M9 6a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zM5 11a7 7 0 0 0 14 0M12 18v3",
-  shield:"M12 2l8 3v6q0 7-8 11-8-4-8-11V5zM8.5 12l2.5 2.5L16 9",
+  shield:shieldPath+"M8.5 12l2.5 2.5L16 9",shieldAuto:shieldPath+"M13.5 6.5l-5 6h7l-5 5",
   settings:"M8 6h13M3 6h1M15 12h6M3 12h8M10 18h11M3 18h3M8 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0M15 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0M10 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0",
   code:"M7 7l-5 5 5 5m10-10 5 5-5 5M14 5l-4 14",
   globe:"M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12h20M12 2a15 15 0 0 0 0 20 15 15 0 0 0 0-20",
@@ -1498,6 +1499,14 @@ function saveDraft(session,text,warning="",store=drafts){
   if(text)store.set(session,{text,warning});
   else store.delete(session);
 }
+function saveEditorDraft(session,text,store=drafts){
+  const mode=$("reviewer"),attempt=attempts.get(current.session);
+  // During a send the selector still belongs to the outgoing message.
+  // A fork, a disconnect or a separate answer leaves this draft unsent.
+  const sending=busy.has(current.session)&&attempt?.outgoing?.reviewLabel&&!attempt.accepted;
+  const warning=withdrawnReview||(!sending&&mode.value&&text.trim()?mode.selectedOptions[0].text:"");
+  saveDraft(session,text,warning,store);
+}
 function withdrawReviewer(){
   const menu=$("reviewer");
   if(!menu.value)return;
@@ -1550,12 +1559,17 @@ function syncPickers(ready,lock){
   const label=observed.permission||[review?"待确认":pending?"下轮":"",title,(!requested||retained)&&observed.sandbox].filter(Boolean).join(" · ");
   if(policy.title!==label){
     policy.title=label;policy.setAttribute("aria-label","权限管理 · "+label);
-    policy.classList.toggle("auto",!retained&&who==="auto_review");
+    const auto=!retained&&who==="auto_review";
+    if(policy.classList.contains("auto")!==auto){
+      policy.classList.toggle("auto",auto);
+      policy.querySelector("path").setAttribute("d",auto?paths.shieldAuto:paths.shield);
+    }
     policy.classList.toggle("fullAccess",who==="full_access");
     const text=policy.querySelector("span");
     if(text)syncPlainText(text,label);else policy.append(el("span",label));
   }
 
+  policy.classList.toggle("nextReview",!!pending&&!review);
   policy.classList.toggle("awaitingSettings",!!review);
   trigger.classList.toggle("awaitingSettings",!!model);
   if(historyModels?.read||retryModelRead()&&!$("model").value){
@@ -2347,7 +2361,7 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
     // A pending upload or fork owns its files until that operation settles.
     if((row||browsing)&&row?.session!==current.session&&selected.length&&!mainDraftBusy(current.session))
       flash("返回时请重选附件",$("shell"));
-    saveDraft(current.session,draft,withdrawnReview);
+    saveEditorDraft(current.session,draft);
     const linked=current.state==="history"&&attempts.get(current.session);
     if(linked?.draftSource===current.session&&linked.session!==closing)moveHistoryDraft(linked);
     else if(draft&&!(linked?.resume&&(linked.check||linked.resumeTarget))){
@@ -2362,7 +2376,7 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
         const earlier=drafts.get(next.session)?.text;
         if(earlier&&earlier!==draft)keepUnsentForSession(next.session,earlier);
         drafts.delete(current.session);
-        saveDraft(next.session,draft,withdrawnReview);
+        saveEditorDraft(next.session,draft);
       }else if(current.state==="history"&&current.thread_ref&&current.can_resume&&
         ["codex","claude"].includes(current.engine)&&!connected(current)&&!linked&&!busy.has(current.session)&&
         online&&catalog?.write&&!watchError&&snapshot?.observation&&!snapshot.resume_error){
@@ -3612,7 +3626,7 @@ function openRejectedResume(linked,source,rejectedModel,returnToDraft=false){
   select({...linked,title:linked.title||source.title},{resuming:!!source.thread_ref&&!!snapshot?.events.length});
   if(files.length&&has("upload")){selected=files;renderFiles();}
   if(choice)showDraftChoice({model:choice,effort:level,rejectedSelection:rejectedModel});
-  if(policy)$("reviewer").value=policy;
+  if(policy){$("reviewer").value=policy;withdrawnReview="";}
   if(returnToDraft)keyboardTask=version;
   controls();
 }
@@ -6076,7 +6090,7 @@ async function branchChat(confirmed){
     if(!child.session||!child.actions)throw Error(child.detail||"STALE_BINDING");
     // A fork carries only an editable local draft.
     const files=selected.slice();
-    saveDraft(child.session,$("text").value,withdrawnReview);
+    saveEditorDraft(child.session,$("text").value);
     select(child);
     if(files.length&&child.actions.includes("upload")){selected=files;renderFiles();}
     resize();
@@ -6450,7 +6464,7 @@ function confirmDisconnect(row,valid){
       // than its saved draft. Never switch away from an unrelated task.
       if(current?.session===session){
         if(matched){
-          saveDraft(history.session,$("text").value,withdrawnReview);
+          saveEditorDraft(history.session,$("text").value);
           await openTask(history,{keepDialog:true});
         }else select(null);
       }else if(source===session&&matched)moveDraft(session,history.session);

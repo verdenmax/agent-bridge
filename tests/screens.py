@@ -2174,8 +2174,12 @@ async def check_composer(page):
         if(!$("choicePanel").textContent.includes("Approve for me · 不发起审批 · 只读沙箱"))
           throw Error("missing reviewer in policy details");
         pickers.close();
-        current=idle;selected=[];renderFiles();liveSettings=previous;
+        current=idle;selected=[];renderFiles();liveSettings=previous;controls();
+        const shield=()=>policy.querySelector("path").getAttribute("d"),manual=shield();
+        const badge=()=>getComputedStyle(policy,"::after").content;
         mode.dataset.intent="permission";mode.value="auto_review";controls();
+        if(shield()===manual||!policy.querySelector("span").offsetWidth&&!badge().includes("下轮"))
+          throw Error("icon-only control hid the next approval choice");
         stream(id,()=>watching);
         const name=picker.firstChild;
         await submit("send");
@@ -2185,7 +2189,8 @@ async def check_composer(page):
         current={...idle,state:"active",actions:["history","stream","upload","steer","interrupt"]};
         watch(id,()=>watching);await Promise.resolve();
         release({...previous,parts:[]});await Promise.resolve();watching=false;
-        if(picker.firstChild!==name||picker.title!=="GPT-5.4 · High"||policy.title!=="Approve for me")
+        if(picker.firstChild!==name||picker.title!=="GPT-5.4 · High"||policy.title!=="Approve for me"||
+           shield()===manual||badge().includes("下轮"))
           throw Error("late stream overwrote the native reading");
         // Full access can start and end between two identical watch readings.
         liveOptions({...observed,sandbox:"dangerFullAccess",approval_policy:"never"});
@@ -3688,6 +3693,17 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await links.first.press("Enter")
         await expect(pc.locator("#text")).to_have_value("继续原会话")
         await expect(pc.locator("#text")).to_be_focused()
+        # A draft can outlive its one-shot choice. The host still uses automatic review.
+        await expect(pc.locator("#reviewer")).to_have_value("")
+        await expect(pc.locator("#draftError")).to_contain_text("由我审批")
+        await expect(pc.locator("#send")).to_be_disabled()
+        await pc.keyboard.press("Enter")
+        await pc.locator("#policy").click()
+        keep=pc.locator("#choicePanel button").filter(has_text="沿用当前权限")
+        await expect(keep).to_contain_text("Approve for me")
+        await keep.click()
+        await expect(pc.locator("#send")).to_be_enabled()
+        await expect(pc.locator("#text")).to_have_value("继续原会话")
         # System colors remove the usual border color and focus shadow.
         await pc.emulate_media(forced_colors="active")
         for field in ("#filter","#text"):
