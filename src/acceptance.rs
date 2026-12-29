@@ -74,6 +74,16 @@ async fn eng_instance_identity() {
     let dir = tempdir().unwrap();
     let root = crate::platform::canonical_project(dir.path()).unwrap();
     let cfg = Config {
+        #[cfg(unix)]
+        installations: {
+            use std::os::unix::fs::PermissionsExt;
+            let bin = root.join("bin");
+            fs::create_dir(&bin).unwrap();
+            let exe = bin.join("claude");
+            fs::write(&exe, b"#!/bin/sh\nexit 1\n").unwrap();
+            fs::set_permissions(exe, fs::Permissions::from_mode(0o700)).unwrap();
+            crate::platform::Installations([bin].into()).into()
+        },
         #[cfg(windows)]
         installations: {
             // Exercise Windows preflight without a global PATH mutation or a real CLI.

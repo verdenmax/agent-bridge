@@ -1087,10 +1087,14 @@ async function stream(session,active){
 }
 $("modelPicker").onclick=async()=>{
   if(retryModelRead()){
-    const id=version;
+    if(loadingModelsFor===version)return;
+    const id=version,page=sheetPage,revision=observationRevision,focus=document.activeElement;
     await retryMissingModels();
-    if(version!==id||!sessionReady()||$("modelPicker").disabled)return;
-    if(retryModelRead()&&!$("model").value)return flash("仍无法读取模型，请稍后重试。");
+    // A delayed read may update the catalog without taking focus from a new editor.
+    if(version!==id||sheetPage!==page||revision!==observationRevision||focus!==document.activeElement||
+       !sessionReady()||$("modelPicker").disabled)return;
+    if(retryModelRead()&&(!$("model").value||snapshot?.model_choice_required))
+      return flash("仍无法读取模型，请稍后重试。");
   }
   const id=version,rows=modelOptions,seen=sessionSettings(),allowed=has("send_with_model");
   // If the capability disappeared, offer only the action that clears the override.
@@ -1195,7 +1199,7 @@ function interruptedDraft(error){
   typingOffline=box===document.activeElement&&!box.disabled&&connectionInterrupted(error)?version:null;
 }
 function controls(){
-
+  if($("modal").open)$("startTask")?.syncConnection();
   $("taskFolder").hidden=!current||!projectFiles();
   $("taskFolder").disabled=!online;
   $("sessionMeta").classList.toggle("folderLink",!mobile&&!$("taskFolder").hidden&&online);
@@ -1300,7 +1304,8 @@ function controls(){
     message="上一轮未完成，可以继续发送。";
   }
   const reviewModel=!active&&modelNeedsReview()&&!commandLine($("text").value);
-  if(ready&&sendable&&reviewModel)message="所选模型或推理强度暂不可用，请重新选择或使用默认设置。";
+  if(ready&&sendable&&reviewModel)message=retryModelRead()?"请点模型按钮，重新读取可用选项。":
+    "所选模型或推理强度暂不可用，请重新选择或使用默认设置。";
   if(projectFilesRemoved)message+=(message?" ":"")+"文件权限已变更，草稿中的项目附件已移除。";
   // Replacing an unchanged alert on each keystroke also clears a text selection.
   syncPlainText($("draftError"),message);
@@ -1730,7 +1735,8 @@ function installModels(rows){
 }
 // A cold catalog probe can start a CLI. Retry only on an explicit user action.
 function retryModelRead(){
-  return modelReadFailed===version&&has("models")&&!modelOptions.length&&current.state!=="history"&&!snapshot?.active_turn;
+  return modelReadFailed===version&&has("models")&&has("send_with_model")&&!modelOptions.length&&
+    current.state!=="history"&&!snapshot?.active_turn;
 }
 function retryMissingModels(){
   if(has("models")&&current.state!=="history"&&!modelOptions.length&&!firstDraft)
@@ -1744,7 +1750,7 @@ async function models(session,id){
   try{
     const list=await rpc("models",{session});
     if(id!==version||!has("models")||requested!==snapshot?.model_revision)return;
-    modelReadFailed=undefined;
+    if(list.models.length)modelReadFailed=undefined;
     catalogModel=list.current||"";
     installModels(list.models.map(id=>list.options?.find(m=>m.id===id)||{id,efforts:[]}));
     controls();
@@ -2617,6 +2623,7 @@ async function submit(op,reply){
       finish();return;
     }
   }
+  const offered=modelOptions;
   try{
     if(guard!==version)return;
     if(desktopBusy(current)){r.message="本轮正在执行，未发送，草稿已保留";return;}
@@ -2652,12 +2659,19 @@ async function submit(op,reply){
     }
   }catch(e){
     if(["DENIED","BAD_INPUT","BAD_FIELD","BAD_ATTACHMENT","BAD_MODEL","BAD_EFFORT","BAD_PERMISSION","ID_CONFLICT","READ_ONLY","BUSY"].includes(e.message)){
-      r.message=r.outgoing&&e.message==="BUSY"?busySend:failure(e);r.failed=true;
+      r.message=r.outgoing&&e.message==="BUSY"?busySend:failure(e);r.failed=true;r.rejection=e.message;
     }else{r.message=checkReason(e);r.check=true;}
   }finally{
-    dispatching.delete(r);finish();
-    if(linked&&guard===version&&writeAtStart===writeRevision&&r.generation===cycle&&
-        ["BAD_MODEL","BAD_EFFORT"].includes(r.rejection)&&(!resumeGrant||resumeGrant===grantKey(catalog))){
+    dispatching.delete(r);
+    const rejectedModel=guard===version&&writeAtStart===writeRevision&&r.generation===cycle&&
+      ["BAD_MODEL","BAD_EFFORT"].includes(r.rejection);
+    // Some hosts have no model revision. Retire only the list that allowed
+    // this selection. A newer negotiated catalog may already be visible.
+    if(!linked&&rejectedModel&&args.model&&offered===modelOptions&&has("models")){
+      installModels([]);modelReadFailed=version;
+    }
+    finish();
+    if(linked&&rejectedModel&&(!resumeGrant||resumeGrant===grantKey(catalog))){
       // Resume succeeded. The verified binding now owns the authoritative
       // model list. Follow it with the restored draft, without resubmitting.
       const files=selected,choice=$("model").value,level=$("effort").value,policy=$("reviewer").value;
@@ -2719,13 +2733,17 @@ function layout(){
   sync();
   return ()=>apply(0);
 }
-const installSources={native:"Windows 原生",npm:"npm",desktop:"桌面应用",configured:"指定路径",wrapper:"启动脚本"};
+const installSources={path:"系统路径",native:"Windows 原生",npm:"npm",desktop:"桌面应用",configured:"指定路径",wrapper:"启动脚本"};
 function installationText(name,info){
   if(info.selected)return "当前选用 · "+installSources[info.selected];
   if(info.status==="denied")return errors.HARNESS_DENIED;
   if(info.sources.includes("configured"))return errors.HARNESS_BAD_PATH;
   if(info.sources.includes("desktop"))return errors.HARNESS_DESKTOP_ONLY;
   if(info.status==="incomplete")return errors.HARNESS_WRAPPER_ONLY;
+  if(info.platform==="unix"){
+    const cli=name==="antigravity"?"agy":name;
+    return "电脑上未找到 "+cli+"。请安装 "+names[name]+" CLI，或切换引擎。";
+  }
   const cli={codex:"codex.exe",claude:"claude.exe",antigravity:"agy.exe"}[name];
   return "未找到 "+cli+"。请安装 Windows 版 "+names[name]+" CLI。若装在 WSL 中，请在对应发行版内启动 Bridge。";
 }
@@ -3521,7 +3539,9 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     const updateAction=()=>{
       const info=installed?.[h.value];
       missing.hidden=!unavailable;
-      go.disabled=!missing.hidden||(!settings&&!!info&&!info.selected);
+      go.disabled=!online||!missing.hidden||(!settings&&!!info&&!info.selected);
+      if(!form.disabled)syncPlainText(go,online?pending.textContent:isConnecting()?"正在同步任务列表…":
+        settings?"离线，暂时无法保存":"离线，暂时无法创建");
     };
     // Remember explicit choices only inside this form, including a return
     // to engine defaults. setModels rechecks them against the latest catalog.
@@ -3538,9 +3558,11 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       // catalog before the first connection is normal.
       const empty=h.value==="codex"&&m.disabled;
       const retry=empty||unavailable||rejected||info&&!info.selected;
-      installHint.replaceChildren();installHint.hidden=!info&&!retry;
+      const explain=info&&(!info.selected||info.platform!=="unix");
+      if(info&&!info.selected)section.open=true;
+      installHint.replaceChildren();installHint.hidden=!explain&&!retry;
       updateAction();
-      if(info)installHint.append(el("span",installationText(h.value,info)));
+      if(explain)installHint.append(el("span",installationText(h.value,info)));
       else if(empty&&!unavailable)installHint.append(el("span","未读到 Codex 模型列表，可使用引擎默认值。"));
       if(retry){
         installHint.append(button("重新检测","quiet",async()=>{
@@ -3554,7 +3576,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
             // saved defaults, which may even belong to a different engine.
             setModels(unavailable||selection());
           }catch(e){if(open())throw e;}
-          finally{form.disabled=false;}
+          finally{form.disabled=false;updateAction();}
         }));
       }
     };
@@ -3651,6 +3673,8 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       await refresh();
     }
     const go=button(pending.textContent,"primary wide",async()=>{
+      // A known outage must not turn a local draft into an uncertain write.
+      if(!online)return;
       form.disabled=true;
       report.replaceChildren();
       go.textContent=settings?"正在保存…":"正在创建任务…";
@@ -3658,15 +3682,17 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       try{await commit();}
       catch(e){
         if(!open())return;
-        if(["BAD_MODEL","BAD_EFFORT","CODEX_MODELS_FAILED","CODEX_MODELS_TIMEOUT"].includes(e.message)){
+        if(e.message.startsWith("HARNESS_")||["BAD_MODEL","BAD_EFFORT","CODEX_MODELS_FAILED","CODEX_MODELS_TIMEOUT"].includes(e.message)){
           section.open=true;
           showAvailability(true);
         }
         throw e;
       }
-      finally{form.disabled=go.hidden;go.textContent=pending.textContent;}
-    });
+      finally{form.disabled=go.hidden;updateAction();}
+    },{keepFocus:true});
     go.id="startTask";
+    go.syncConnection=updateAction;
+    go.setAttribute("aria-live","polite");
     setModels();
     fields.replaceChildren(...(project?.nodes||[]),top,section,missing,installHint);
     pending.replaceWith(go);

@@ -24,13 +24,21 @@ pub struct Config {
     pub codex: PathBuf,
     pub claude: PathBuf,
     pub agy: PathBuf,
-    #[cfg(windows)]
     pub installations: std::sync::Arc<crate::platform::Installations>,
 }
 impl Config {
-    #[cfg(windows)]
+    fn configured_agy(&self) -> PathBuf {
+        #[cfg(unix)]
+        if self.agy.parent().is_some_and(|p| !p.as_os_str().is_empty()) {
+            return self.project.join(&self.agy);
+        }
+        self.agy.clone()
+    }
     pub async fn engine_report(&self, local: bool) -> Result<Value> {
-        let items = self.installations.read(&self.agy, None).await?;
+        let items = self
+            .installations
+            .read(&self.configured_agy(), None)
+            .await?;
         Ok(Value::Object(
             items
                 .iter()
@@ -38,17 +46,10 @@ impl Config {
                 .collect(),
         ))
     }
-    #[cfg(windows)]
     pub async fn program(&self, name: &str) -> Result<PathBuf> {
-        self.installations.program(&self.agy, name).await
-    }
-    #[cfg(unix)]
-    pub async fn program(&self, name: &str) -> Result<PathBuf> {
-        match name {
-            "codex" | "claude" => Ok(name.into()),
-            "antigravity" => Ok(self.agy.clone()),
-            _ => bail!("BAD_HARNESS"),
-        }
+        self.installations
+            .program(&self.configured_agy(), name)
+            .await
     }
 }
 // All CLI launches, including catalog probes and local joins, get the same

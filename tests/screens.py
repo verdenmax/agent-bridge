@@ -229,6 +229,37 @@ async def check_live_pages(pc,append):
     }""")
 
 
+async def check_editor_reconnect(page):
+    # Drop the roster after discovery. The editable form must not allocate an
+    # uncertain receipt for a request known to be offline, or submit on recovery.
+    await page.wait_for_function("()=>online&&!refreshing")
+    await page.evaluate("""async()=>{
+      const original=rpc,go=$("startTask"),harness=$("harness"),writes=[];
+      const {disabled,textContent}=go,engine=harness.value;
+      let offline=true;
+      rpc=async(op,args)=>{
+        if(op==="list"&&offline)throw Error("OFFLINE");
+        if(["create","configure"].includes(op)){writes.push(op);throw Error("OFFLINE");}
+        return original(op,args);
+      };
+      try{
+        await refresh({writerCheck:true});
+        if(online||!go.disabled||!go.textContent.includes("离线")||harness.matches(":disabled")||
+           $("prompt")?.matches(":disabled"))throw Error("offline editor");
+        harness.value=engine==="codex"?"claude":"codex";
+        harness.dispatchEvent(new Event("change"));
+        if(!go.disabled)throw Error("offline engine selection");
+        go.click();
+        harness.value=engine;
+        harness.dispatchEvent(new Event("change"));
+        offline=false;
+        await refresh({writerCheck:true});
+        if(!online||go.disabled!==disabled||go.textContent!==textContent||writes.length)
+          throw Error("editor reconnect");
+      }finally{rpc=original;}
+    }""")
+
+
 async def check_default_save(pc):
     # The host commits, the owner closes the editor, then delivery fails.
     saved,release=asyncio.Event(),asyncio.Event()
@@ -244,6 +275,7 @@ async def check_default_save(pc):
         await pc.locator("#settings").click()
         await pc.locator("#defaults").click()
         await pc.locator("#harness").select_option("claude")
+        await check_editor_reconnect(pc)
         await pc.locator("#startTask").click()
         await asyncio.wait_for(saved.wait(),5)
         await pc.locator("#close").click()
@@ -982,18 +1014,36 @@ async def check_composer(page):
         rpc=op=>{
           if(op==="watch")return Promise.resolve({snapshot:{events:[],model_revision:"next"}});
           if(op!=="models")throw Error(op);
-          if(++reads===1)return new Promise(resolve=>{release=resolve;});
-          if(reads===2)return Promise.reject(Error("DISCONNECTED"));
-          return Promise.resolve({models:["future"]});
+          if(++reads===2)return Promise.reject(Error("DISCONNECTED"));
+          return new Promise(resolve=>{release=resolve;});
         };
         const cold=models(id,version);
         watching=true;watch(id,()=>watching);await Promise.resolve();watching=false;
         release({models:["stale"]});await cold;await Promise.resolve();
         if(reads!==2||modelOptions.length||!retryModelRead()||!$("send").disabled||picker.disabled)
           throw Error("stale negotiated models");
-        await retryMissingModels();
+        const retry=picker.onclick();
+        modal("新建任务",el("textarea"));release({models:["future"]});await retry;
+        if($("choicePanel").open)throw Error("late model picker covered a new editor");
+        dismiss();
         if(reads!==3||modelOptions[0]?.id!=="future"||model.value!=="old"||level.value!=="high"||
           $("text").value!=="keep"||!$("send").disabled)throw Error("lost draft on model retry");
+        // Codex may reject a retired model without publishing a model revision.
+        current={...idle,actions:[...idle.actions,"models"]};
+        liveSettings=null;snapshot={events:[]};
+        model.value="future";model.onchange();
+        rpc=async op=>{
+          if(op==="send"){writes.push(op);return {state:"rejected",detail:"BAD_MODEL"};}
+          if(op==="models"){++reads;return {models:["next"]};}
+          throw Error(op);
+        };
+        await submit("send");
+        if(reads!==3||!retryModelRead()||!$("send").disabled||$("text").value!=="keep"||model.value!=="future")
+          throw Error("rejected model was still sendable");
+        await picker.onclick();
+        if(reads!==4||writes.length!==3||!$("choicePanel").querySelector('[data-model="next"]')||!$("send").disabled)
+          throw Error("model retry did not refresh only the catalog");
+        pickers.close();
       }finally{
         watching=false;attempts.delete(id);
         [current,snapshot,liveSettings,catalog,rpc,refresh,modelOptions,selected,online,streamReady,watchError,$("text").value]=saved;
@@ -1848,6 +1898,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#new").click()
         await expect(pc.locator("#dialogBody")).to_contain_text("retired")
         await expect(pc.locator("#startTask")).to_be_disabled()
+        await check_editor_reconnect(pc)
         retry_models=pc.get_by_role("button",name="重新检测",exact=True)
         await expect(retry_models).to_be_visible()
         await pc.get_by_role("button",name="使用引擎默认值",exact=True).click()
@@ -1882,9 +1933,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#prompt").fill("保留草稿")
         await expect(pc.locator(".installHint")).to_contain_text("桌面应用")
         await expect(pc.locator("#startTask")).to_be_disabled()
-        await pc.locator(".taskOptions summary").click()
+        await expect(pc.locator("#harness")).to_be_visible()
         await pc.locator("#harness").select_option("claude")
         await expect(pc.locator("#startTask")).to_be_enabled()
+        await check_editor_reconnect(pc)
         await expect(pc.locator("#prompt")).to_have_value("保留草稿")
         await pc.locator("#harness").select_option("codex")
         await expect(pc.locator("#taskPicker")).to_have_attribute("title","引擎默认")
@@ -4475,6 +4527,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#prompt").evaluate("e=>e.setSelectionRange(2,4)")
         await app.get_by_role("button",name="重新读取任务选项").click()
         await expect(app.locator("#taskProject")).to_have_value(other_project)
+        await check_editor_reconnect(app)
         assert await app.locator("#prompt").evaluate("e=>e.selectionStart===2&&e.selectionEnd===4")
         await expect(app.locator("#taskProject option:checked")).to_have_text(other_label)
         await expect(app.locator("#selectedProject")).to_have_text(other_project)

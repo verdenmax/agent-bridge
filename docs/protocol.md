@@ -6,7 +6,7 @@
 
 电脑端 actions 在 Windows 声明 engine_check 和 check_wsl。两者都是机主本地 action，无参数，手机无权发起。engine_check 重新读取安装位置，按引擎返回 status、selected、sources 和 path。check_wsl 返回 items 和 partial，每项包含 distribution 与 harnesses。空数组表示常用路径没有命中，null 代表发行版未检查成功。WSL 的检查可能启动发行版。
 
-Windows 允许新建任务的完整 catalog 增加 installations，复用 engine_check 的返回结构，去掉 path。轻量 scope_only 不做安装探测。status 为 found、not_found、incomplete 或 denied。selected 可为 native、npm、desktop、configured 或 null。wrapper 只作为来源证据。已配对设备不能指定程序路径。新建时后台独立复核，程序缺失、仅有脚本、仅有桌面应用、路径指定错误、权限不足、其他启动失败分别使用 HARNESS_UNAVAILABLE、HARNESS_WRAPPER_ONLY、HARNESS_DESKTOP_ONLY、HARNESS_BAD_PATH、HARNESS_DENIED、HARNESS_START_FAILED。
+允许新建任务的完整 catalog 返回 installations，省略程序路径。Windows 复用 engine_check 的诊断结构。Unix 的条目标有 platform=unix，selected 为 path、configured 或 null。轻量 scope_only 不做安装探测。status 为 found、not_found、incomplete 或 denied。Windows 的 selected 可为 native、npm、desktop、configured 或 null。wrapper 只作为来源证据。已配对设备不能指定程序路径。新建时后台独立复核，程序缺失、仅有脚本、仅有桌面应用、路径指定错误、权限不足、其他启动失败分别使用 HARNESS_UNAVAILABLE、HARNESS_WRAPPER_ONLY、HARNESS_DESKTOP_ONLY、HARNESS_BAD_PATH、HARNESS_DENIED、HARNESS_START_FAILED。
 
 ## 传输
 

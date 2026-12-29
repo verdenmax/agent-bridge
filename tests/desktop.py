@@ -64,7 +64,6 @@ if sys.stdin.readline():
         await asyncio.sleep(.02)
     assert history["stop_reason"]=="completed" and not history.get("model_choice_required"),history
     assert history["settings"]["model"]=="opus[1m]"
-    binary.unlink()
 
 
 async def workspace(b,root,session,other,peer,remote):
@@ -74,6 +73,21 @@ async def workspace(b,root,session,other,peer,remote):
     assert not {"grant","shutdown","address"} & actions.keys()
     catalog=await b.call("action",stdin=b'{"op":"catalog"}')
     assert catalog["defaults"]["harness"]=="codex"
+    # No CLI must not leave a phantom managed conversation. Distinguish
+    # missing from non-executable, and notice installation without a restart.
+    cli=root/"bin"/"claude"
+    before={row["session"] for row in await b.call("list")}
+    for status,error in [("not_found","HARNESS_UNAVAILABLE"),("denied","HARNESS_DENIED")]:
+        item=(await b.call("catalog"))["installations"]["claude"]
+        assert item["status"]==status and not item["selected"] and "path" not in item
+        op=("create","--harness","claude","--id","install-"+status)
+        rejected=await b.call(*op)
+        assert (rejected["state"],rejected["detail"])==("rejected",error),rejected
+        assert rejected==await b.call("status",op[-1])==await b.call(*op)
+        cli.write_text("#!/bin/sh\nexit 1\n")
+    assert before=={row["session"] for row in await b.call("list")}
+    cli.chmod(0o700)
+    assert (await b.call("catalog"))["installations"]["claude"]["selected"]=="path"
     model,=catalog["harnesses"]["codex"]
     assert model["id"]=="gpt-5.5" and model["efforts"]==["low","medium","high","xhigh"]
     await remote("quota","codex",error="DENIED")
@@ -226,6 +240,8 @@ async def workspace(b,root,session,other,peer,remote):
     assert "Foreign" in str(await remote("transcript",foreign["session"]))
     assert (await remote("create","--id","there","--resume",foreign["session"]))["session"]==outside["session"]
     await b.call("grant",peer,session,"--write","--workspace")
+    info=(await remote("catalog"))["installations"]["claude"]
+    assert info["selected"]=="path" and "path" not in info
     await b.call("close",outside["session"])
     key=local["session"]
     view=await remote("transcript",key)

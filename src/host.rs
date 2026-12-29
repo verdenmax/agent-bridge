@@ -350,7 +350,6 @@ impl Host {
         let defaults = self.db.preferences(a, None).await?;
         let selection = task::Selection::new(&defaults, op)?;
         // Saving a preference never requires the engine to be installed.
-        #[cfg(windows)]
         if matches!(op, Op::Create { .. }) {
             cfg.program(selection.engine).await?;
         }
@@ -395,7 +394,6 @@ impl Host {
         let result = json!({"workspace":true,"write":a.write,"decide":a.decide,"sandbox":a.sandbox,"files":a.files,"machine":a.machine(),"project":base.project,"projects":projects,
             "defaults":defaults,
             "harnesses":harnesses});
-        #[cfg(windows)]
         if a.write {
             let mut result = result;
             result["installations"] = base.engine_report(false).await?;
