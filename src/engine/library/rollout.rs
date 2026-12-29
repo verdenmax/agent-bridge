@@ -318,6 +318,19 @@ async fn compressed_history() -> Result<()> {
     fs::remove_file(&packed)?;
     view.origin.verify().await?;
 
+    // A second native move must not discard the alias established above.
+    let moved = archived.join(plain.file_name().unwrap());
+    fs::rename(&plain, &moved)?;
+    let entries = library.entries(&cfg, true).await?;
+    assert_eq!(entries[&moved].key, key);
+    assert_eq!(
+        view.origin.verify().await.unwrap_err().to_string(),
+        "ARCHIVED"
+    );
+    fs::rename(&moved, &plain)?;
+    assert_eq!(library.entries(&cfg, true).await?[&plain].key, key);
+    view.origin.verify().await?;
+
     // A different transcript with matching name, UUID and cwd cannot inherit the binding.
     fs::remove_file(&plain)?;
     fs::write(&packed, &bytes)?;

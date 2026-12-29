@@ -651,6 +651,34 @@ fn archive_stamp(codex: &Path) -> Option<std::time::SystemTime> {
         .ok()
 }
 impl Index {
+    // Compression can give a file an alias different from its inode-derived
+    // key. Carry that alias across a subsequent native archive move, but
+    // never across ambiguous links, UUID matches or a change of file.
+    fn archive_moves(&mut self, old: &Index) {
+        let mut removed = HashMap::new();
+        for row in old.entries.values() {
+            if row.engine == "codex" && !self.entries.contains_key(&row.path) {
+                removed
+                    .entry((row.version.dev, row.version.ino))
+                    .and_modify(|candidate| *candidate = None)
+                    .or_insert(Some(row));
+            }
+        }
+        if removed.is_empty() {
+            return;
+        }
+        for row in Arc::make_mut(&mut self.entries).values_mut() {
+            if row.engine == "codex"
+                && !old.entries.contains_key(&row.path)
+                && let Some(Some(previous)) = removed.get(&(row.version.dev, row.version.ino))
+                && row.archived != previous.archived
+                && row.path.file_name() == previous.path.file_name()
+                && row.same_file(previous)
+            {
+                row.summary.key = previous.key.clone();
+            }
+        }
+    }
     // A native rename touches only session_index.jsonl. Never discover or
     // authorize a session from that account-wide file. An ambiguous ID must
     // not carry a private name from one project into another.
@@ -828,6 +856,7 @@ impl Library {
             {
                 return old;
             }
+            index.archive_moves(&old);
             // Names are optional metadata. Failure must not hide readable threads.
             let _ = index.names(&names);
             Arc::new(index)
