@@ -569,6 +569,7 @@ async def check_default_save(pc):
     try:
         await pc.locator("#settings").click()
         await pc.locator("#defaults").click()
+        await expect(pc.locator("#startTask")).to_be_disabled()
         await pc.locator("#harness").select_option("claude")
         await check_editor_reconnect(pc)
         await pc.locator("#startTask").click()
@@ -586,6 +587,15 @@ async def check_default_save(pc):
     await pc.get_by_role("button",name="放弃修改并退出").click()
     await pc.locator("#settings").click()
     await pc.locator("#defaults").click()
+    await pc.locator("#harness").select_option("codex")
+    # A different writer saves after the snapshot. Keep this client's edit
+    # visible until the user explicitly asks for that writer's version.
+    await pc.evaluate('()=>rpc("configure",{harness:"claude",model:"haiku"})')
+    await pc.locator("#startTask").click()
+    await expect(pc.locator("#startTask")).to_be_disabled()
+    await expect(pc.locator("#harness")).to_have_value("codex")
+    await pc.locator(".taskReceipt button").click()
+    await expect(pc.locator("#taskModel")).to_have_value("haiku")
     await pc.locator("#harness").select_option("codex")
     await pc.locator("#startTask").click()
     await expect(pc.locator("#modal")).to_be_hidden()
@@ -3227,6 +3237,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         }""")
         await expect(pc.locator("#startTask")).to_be_enabled()
         await pc.locator("#close").click()
+        await pc.get_by_role("button",name="放弃修改并退出").click()
         await pc.evaluate("""()=>{
           catalog.defaults={harness:"codex"};
           // A catalog default can differ from the model configured for the project.

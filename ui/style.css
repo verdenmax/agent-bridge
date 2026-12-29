@@ -941,8 +941,12 @@ body:not(.mobile) #agents[open]{
 .mobile #modal :is(.installHint,.defaultWarning) button{min-height:48px}
 .mobile #modal .row select,.mobile #modal .taskPicker{min-height:48px;font-size:16px}
 .mobile #modal #taskProject{max-width:calc(100% - 2em - 12px)}
-.mobile #modal .taskPicker{height:auto;flex-wrap:wrap;gap:0 5px}
-.mobile .taskPicker small{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+#modal .taskPicker{height:auto;min-height:34px;flex-wrap:wrap;gap:0 5px}
+.taskPicker small{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+@media(max-width:390px){
+  #modal .row:has(.taskPicker){flex-wrap:wrap;gap:5px}
+  #modal .taskPicker{max-width:100%;margin-left:auto}
+}
 .mobile :is(.primary,.border){box-shadow:none}
 .mobile .border{border-color:var(--line)}
 /* Keep press feedback on the original button. A native highlight may linger

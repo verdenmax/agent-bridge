@@ -115,6 +115,7 @@ Object.assign(errors,{
   CORRUPT_HISTORY:"会话记录损坏或缺少有效标识，无法继续。",
   AMBIGUOUS_HISTORY:"存在多份相同标识的记录，无法确定原会话。",
   STALE_GRANT:"设备权限已更改或失效，请重新核对后再修改。",
+  STALE_DEFAULTS:"其他窗口或设备已更改默认设置，请重新读取后再修改。",
   BAD_GRANT:"请明确授权工作区后再连接。",
   OFFLINE_OR_BUSY:"引擎暂不可用，请稍后重试。"
 });
@@ -501,18 +502,19 @@ function back(){leaveDialog(modalBack||dismiss,modalBack?$("dialogBack"):$("clos
 function leaveDialog(leave,trigger){
   // A pending creation owns its text already. Only guard a user exit
   // from an editable draft, never a forced close on a scope change.
-  const prompt=$("prompt");
-  if(!prompt?.value.trim()||prompt.value===prompt.defaultValue||$("startTask")?.hidden)return leave();
+  const prompt=$("prompt"),settings=$("dialogBody").querySelector(".taskDefaults");
+  const dirty=settings?.changed?.()&&!settings.closest("fieldset")?.disabled;
+  if(!dirty&&(!prompt?.value.trim()||prompt.value===prompt.defaultValue||$("startTask")?.hidden))return leave();
   // Tapping Back may move focus to the button before this handler runs.
   // Keep subsequent typing in the last text field, including a manual path.
-  const field=prompt.lastEditor?.isConnected&&!prompt.lastEditor.hidden?prompt.lastEditor:prompt;
+  const field=dirty?$("harness"):prompt.lastEditor?.isConnected&&!prompt.lastEditor.hidden?prompt.lastEditor:prompt;
   const {selectionStart,selectionEnd,selectionDirection}=field;
   const resume=()=>{
     field.focus();
-    field.setSelectionRange(selectionStart,selectionEnd,selectionDirection);
+    if(!dirty)field.setSelectionRange(selectionStart,selectionEnd,selectionDirection);
   };
   pickers.actions(trigger,[[["rename","继续编辑",resume],["stop","放弃修改并退出",leave]]],
-    ()=>prompt.isConnected&&$("modal").open,"要放弃未保存的任务内容吗？");
+    ()=>inDialog(field),dirty?"要放弃未保存的默认设置吗？":"要放弃未保存的任务内容吗？");
   guardRepeat($("choicePanel").querySelector(".danger"));
 }
 function presentDialog(dialog){
@@ -3998,6 +4000,18 @@ function invalidateTaskCatalog(){
   if(catalogRequest)catalogRequest.expired=true;
 }
 let scopeRead=0,appliedScope=0,watchScopeRevision=0,writeRevision=0;
+function matchesDefaults(spec,value){
+  return !!value&&["harness","model","effort"].every(key=>(value[key]||"")===spec[key]);
+}
+function reportDefaultsError(error){
+  const message="默认设置未保存。"+failure(error);
+  const editor=$("modal").open&&$("dialogBody").querySelector(".taskSetup,.taskDefaults");
+  if(editor){
+    const warning=el("p",message,"problem");
+    warning.setAttribute("role","alert");editor.before(warning);
+  }else if($("modal").open)flash(message);
+  else banner(message,"defaults");
+}
 async function saveDefaults(spec){
   if(defaultsWrite?.generation===cycle)throw Error("BUSY");
   const generation=cycle,promise=rpc("configure",spec);
@@ -4018,21 +4032,30 @@ async function saveDefaults(spec){
 // A form owns a snapshot. Only refresh future forms in the background,
 // never replace this draft or a user-selected project while they type.
 async function taskCatalog(){
-  if(catalogAt===null||!catalog?.workspace||!catalog.write||!catalog.harnesses||!catalog.defaults)return loadCatalog();
-  // The other client can change defaults while this one is idle. Reuse
-  // discovery, but take the defaults from a fresh, lightweight scope read.
-  const generation=cycle;
-  await readScope();
+  const cold=catalogAt===null||!catalog?.workspace||!catalog.write||!catalog.harnesses||!catalog.defaults;
+  if(cold&&!reusableCatalog())return loadCatalog();
+  // Reuse model discovery, but a scope read started before this editor
+  // opened may predate a save on another client. Read both in parallel.
+  const generation=cycle,previous=catalog?.defaults;
+  await Promise.all([cold&&catalogRequest.promise,queryScope()]);
   if(generation!==cycle||!catalog?.workspace||!catalog.write)throw Error("DENIED");
   if(catalogAt===null||!catalog.harnesses||!catalog.defaults)return loadCatalog();
+  const saved=catalog.defaults;
+  if(saved.model&&!matchesDefaults(saved,previous)){
+    const row=catalog.harnesses[saved.harness]?.find(m=>m.id===saved.model);
+    if(!row||saved.effort&&!row.efforts?.includes(saved.effort))return loadCatalog(false);
+  }
   if(performance.now()-catalogAt>=30000){
     loadCatalog().catch(err=>{if(mobile&&generation===cycle&&err.message==="DENIED")recheckGrant();});
   }
   return catalog;
 }
+function reusableCatalog(){
+  return catalogRequest?.generation===cycle&&!catalogRequest.expired&&catalogRequest.revision===defaultsRevision&&
+    catalogRequest.observation===observationRevision;
+}
 function loadCatalog(share=true){
-  if(share&&catalogRequest?.generation===cycle&&!catalogRequest.expired&&catalogRequest.revision===defaultsRevision&&
-    catalogRequest.observation===observationRevision)return catalogRequest.promise;
+  if(share&&reusableCatalog())return catalogRequest.promise;
   const request={generation:cycle,revision:defaultsRevision,observation:observationRevision};
   request.promise=readCatalog(request).finally(()=>{
     if(catalogRequest===request)catalogRequest=null;
@@ -4345,16 +4368,17 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     const missing=el("div",null,"defaultWarning");
     missing.setAttribute("role","alert");
     const selection=()=>({harness:h.value,model:m.value,effort:e.value});
+    if(settings)fields.changed=()=>!unavailable&&!matchesDefaults(selection(),defaults);
     const installationErrors=new Map(),modelErrors=new Map();
     const relativePath=path=>project?.manual?.()&&path.trim()&&!/^(?:\/|[a-z]:[\\/]|\\\\)/i.test(path);
-    let unavailable,lastModelError,scoped,probe="",probeError="",read=0;
+    let unavailable,lastModelError,scoped,probe="",probeError="",read=0,conflict=false;
     const updateAction=()=>{
       const info=installed?.[h.value];
       missing.hidden=!unavailable;
       // Blurring the manual path starts discovery just before a tap lands.
       // The engine default can be submitted while its catalog is loading.
       const checking=probe==="loading"||probe==="editing";
-      go.disabled=!online||!missing.hidden||(checking||probeError===projectError)&&!!preferred().model||
+      go.disabled=!online||conflict||!missing.hidden||settings&&!fields.changed()||(checking||probeError===projectError)&&!!preferred().model||
         (!settings&&(installationErrors.has(h.value)||!!info&&!info.selected));
       const label=checking?(preferred().model?"等待读取模型":"使用引擎默认值创建"):pending.textContent;
       if(!form.disabled)syncPlainText(go,label+(online?"":"（等待连接）"));
@@ -4557,8 +4581,24 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       if(!online)throw Error("OFFLINE");
       const generation=cycle,spec=selection();
       if(settings){
-        await saveDefaults(spec);
-        if(generation===cycle&&open())dismiss();
+        if(defaults.revision)spec.if_revision=defaults.revision;
+        try{await saveDefaults(spec);}
+        catch(error){
+          if(generation!==cycle)return;
+          if(!connectionInterrupted(error)&&error.name!=="SyntaxError"){
+            if(open())throw error;
+            return reportDefaultsError(error);
+          }
+          // Unknown delivery. Only read back, never repeat the write.
+          if(!open())return;
+          const verified=await queryScope().catch(()=>null);
+          if(generation!==cycle||!open())return;
+          if(!matchesDefaults(spec,verified?.defaults)){
+            if(verified?.defaults?.revision&&verified.defaults.revision!==defaults.revision)throw Error("STALE_DEFAULTS");
+            throw Error("没有收到保存确认。请重新核对默认设置。");
+          }
+        }
+        if(generation===cycle){recovered("defaults");if(open())dismiss();}
         return;
       }
       // Keep the source draft until creation is confirmed, even if the form closes.
@@ -4624,6 +4664,12 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       try{await commit(text,path);}
       catch(e){
         if(!open())return;
+        if(settings&&e.message==="STALE_DEFAULTS"){
+          conflict=true;
+          retry=button("重新读取","quiet",()=>taskDialog(true));
+          report.append(el("p",failure(e)),retry);
+          return;
+        }
         if(rejectedOption(e.message)){
           retry=invalid||installHint.querySelector("button")||go;
           return;
