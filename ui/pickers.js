@@ -161,7 +161,7 @@ const pickers=(()=>{
       const fallback=selection(rows,{value:""},null,observed);
       const description=fallback.id?[fallback.name,strength(fallback.level)].filter(Boolean).join(" · "):
         observed?"沿用当前会话的设置":"由引擎根据项目设置决定";
-      const choices=rows.some(m=>m.reset)&&requireChoice?
+      const choices=requireChoice?
         []:[row(rows.some(m=>m.reset)?"沿用当前会话":"默认",description,()=>{choose("");close();},!model.value)];
       for(const m of rows){
         const option=row(displayName(m.id,m.name),null,()=>{

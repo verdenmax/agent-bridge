@@ -107,6 +107,28 @@ async def check_history_reply(b,pc):
     await expect(pc.locator("#send")).to_be_enabled()
     await expect(pc.locator("#text")).to_have_value("保留草稿")
     assert await pc.evaluate("current.session")==session
+    # A task first seen in the live group must return to this search when it ends.
+    query=pc.locator("#filter")
+    await query.fill("新建后完成")
+    await expect(pc.locator("#recent")).to_contain_text("没有匹配的会话")
+    log=b.project/".codex"/"sessions"/"late-search.jsonl"
+    log.parent.mkdir(parents=True,exist_ok=True)
+    def record(kind,**payload):
+        with log.open("a") as f:
+            print(json.dumps(dict(type=kind,payload=payload,timestamp=datetime.datetime.now(datetime.timezone.utc).isoformat())),file=f)
+    record("session_meta",id="31000000-0000-4000-8000-000000000052",cwd=str(b.project),source="vscode")
+    record("event_msg",type="user_message",message="新建后完成")
+    record("event_msg",type="task_started",turn_id="search")
+    await b.call("create","--resume","log-missing","--id","index-search-start")
+    await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+    await expect(pc.locator("#roster .taskSpinner")).to_be_visible()
+    record("response_item",type="message",role="assistant",content=[{"text":"完成答复"}])
+    record("event_msg",type="task_complete",turn_id="search")
+    await b.call("create","--resume","log-missing","--id","index-search-end")
+    await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+    await expect(pc.locator("#recent .taskUnread")).to_be_visible()
+    await expect(query).to_be_focused()
+    await expect(pc.locator("#text")).to_have_value("保留草稿")
 
 
 async def check_surface(page, selector, *, dark=False):
@@ -296,7 +318,7 @@ async def check_editor_reconnect(page):
       };
       try{
         await refresh({writerCheck:true});
-        if(online||!go.disabled||!go.textContent.includes("离线")||harness.matches(":disabled")||
+        if(online||!go.disabled||!go.textContent.includes("等待连接")||harness.matches(":disabled")||
            $("prompt")?.matches(":disabled"))throw Error("offline editor");
         harness.value=engine==="codex"?"claude":"codex";
         harness.dispatchEvent(new Event("change"));
@@ -318,6 +340,12 @@ async def check_project_models(b,link,browser):
     other.mkdir()
     marker=other/"alternate-model"
     marker.touch()
+    folder=b.project/".codex"/"sessions"
+    folder.mkdir(parents=True,exist_ok=True)
+    (folder/"other.jsonl").write_text("".join(json.dumps(dict(type=kind,payload=data))+"\n" for kind,data in [
+        ("session_meta",dict(id="10000000-0000-4000-8000-000000000111",cwd=str(other))),
+        ("event_msg",dict(type="user_message",message="跨项目续聊")),
+        ("turn_context",dict(model="gpt-5.7",effort="high"))]))
     await b.call("create","--id","register-other","--project",str(other))
     page=await browser.new_page()
     requests=[]
@@ -337,6 +365,22 @@ async def check_project_models(b,link,browser):
         await expect(page.locator("#harness")).to_be_visible()
         await page.locator("#close").click()
         await page.evaluate("loadCatalog()")
+        # Opening a log must not probe its CLI or borrow the startup project's models.
+        requests.clear()
+        await page.locator("#recent").get_by_text("跨项目续聊",exact=True).click()
+        await page.locator("#text").fill("保留草稿")
+        picker=page.locator("#modelPicker")
+        await expect(picker).to_have_attribute("title","GPT-5.7 · High")
+        assert not requests
+        await picker.click()
+        await page.locator("#choicePanel .pickerModel").click()
+        await expect(page.locator("#choicePanel [data-model]")).to_have_attribute("data-model","gpt-5.7")
+        await page.keyboard.press("Escape")
+        await page.keyboard.press("Escape")
+        await page.evaluate("refresh()")
+        assert await page.evaluate("modelOptions.map(m=>m.id)")==["gpt-5.7"]
+        assert requests==[{"op":"catalog","project":str(other)}]
+        await expect(page.locator("#text")).to_have_value("保留草稿")
         await page.locator("#new").click()
         project,model,go=map(page.locator,("#taskProject","#taskModel","#startTask"))
         await expect(project).to_have_value(str(other))
