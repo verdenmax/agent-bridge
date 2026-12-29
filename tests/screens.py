@@ -5743,8 +5743,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         decisions=[]
         list_offline=True
         resolving,release_reply=asyncio.Event(),asyncio.Event()
+        release_watch=asyncio.Event()
         async def offline_approval(route):
             req=route.request.post_data_json
+            if req["op"]=="watch":await release_watch.wait()
             if list_offline and req["op"]=="list":return await route.abort()
             if req["op"] in ("resolve","status"): decisions.append((req["op"],req["id"]))
             if req["op"]=="resolve":
@@ -5758,8 +5760,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # while the mouse is held must still require a fresh click.
         await pc.evaluate("refresh({writerCheck:true})")
         async with hold_disabled(pc,allow):
-            list_offline=False
-            await pc.evaluate("refresh({writerCheck:true})")
+            try:
+                list_offline=False
+                await pc.evaluate("refresh({writerCheck:true})")
+                # The recovered roster cannot confirm a specific decision.
+                await expect(allow).to_be_disabled()
+            finally:
+                release_watch.set()
         assert await allow.is_enabled() and not decisions
         await allow.click()
         await asyncio.wait_for(resolving.wait(),5)

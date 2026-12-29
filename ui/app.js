@@ -407,7 +407,8 @@ document.addEventListener("mousedown",event=>{
   // Suppress the native focus change as well as the click. Otherwise Enter
   // can submit the form after a rejected double click moved focus to Save.
   if(event.target.closest?.("#composer")&&repeatedVoiceCancel(event)||
-     event.target.closest?.("#startTask")&&lastSurfaceTap?.editingTask&&
+     (event.target.closest?.("#startTask")&&lastSurfaceTap?.editingTask||
+      event.target.closest?.(".decision .row button")&&lastSurfaceTap?.decision)&&
        (lastSurfaceTap.held||repeatTap(lastSurfaceTap,event)))event.preventDefault();
 });
 // WebKit may synthesize a click after canceling a hidden target.
@@ -2481,6 +2482,12 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
     if(draftTarget&&!list.some(row=>row.session===draftTarget))
       delete resumed.draftSource;
     const reconnect=!online||verifyScope;
+    if(!online&&current&&current.state!=="history"&&snapshot?.pending?.length){
+      // The list can recover while a watch from before the outage is
+      // still in flight. Only a fresh read may re-enable these decisions.
+      ++watchScopeRevision;
+      watchError="正在重新核对待处理请求";
+    }
     openingRoster=null;
     // The list may have read pins before a newer index or pin receipt.
     // Retain the new pin alone. State, actions and grants belong to this list.

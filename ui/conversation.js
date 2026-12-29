@@ -2045,6 +2045,9 @@ function decisions(items,followup,waiting,replies){
       const repeatedTap=e=>repeatDecision(e)&&!(action==="answer"&&correctedTap===lastDecisionTap);
       let repeated;
       b.onpointerdown=e=>{repeated=repeatedTap(e);};
+      // A discarded double click must not leave Enter aimed at the
+      // next request that appeared under the pointer.
+      b.onmousedown=e=>{if(repeated||repeatedTap(e))e.preventDefault();};
       b.onpointercancel=()=>{repeated=false;};
       b.onclick=e=>{
         // Count a long press from contact, even if released after the guard.
@@ -2343,7 +2346,7 @@ function toolRecord(session,before,call,raw){
   }
   const toggle=button(raw?"返回脱敏视图":"查看原始数据","quiet",()=>{
     if(raw)return toolRecord(session,before,call,false);
-    sessionModal("确认查看原始数据",el("p","可能含密钥、文件内容和个人信息。请确认周围环境安全。"),button("仅本次查看","primary wide",()=>toolRecord(session,before,call,true)));
+    sessionModal("确认查看原始数据",el("p","可能含密钥、文件内容和个人信息。请确认周围环境安全。"),confirmation("仅本次查看","primary wide",()=>toolRecord(session,before,call,true)));
   });
   toggle.hidden=!raw;actions.append(more,toggle);
   sessionModal(raw?"原始工具记录":"工具记录",el("p",raw?"当前页的原始记录，可能包含敏感内容":"已遮挡部分敏感字段。命令输出仍可能包含隐私。"),content,actions);
