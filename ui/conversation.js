@@ -725,10 +725,17 @@ function tableCells(line){
 }
 // A deliberately small block renderer. Tool and model content never become HTML.
 function renderResponse(node,text,thread,cwd,refs,quoted=false){
-  const inline=(element,value)=>messageFiles.inline(element,value,thread,cwd,refs);
+  const inline=(element,value,more)=>messageFiles.inline(element,value,thread,cwd,refs,more);
   const fenceStart=/^[ \t]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)?(~{3,}|`{3,})(.*)$/;
   const lines=text.split(/\r\n?|\n/);
   let i=0;
+  // An unfinished Markdown link may continue on a soft break in its paragraph.
+  function continuation(){
+    const next=lines[i+1];
+    if(!next?.trim()||fenceStart.test(next)||/^\s*(?:>|#{1,6}\s|[-*+]\s|\d+[.)]\s|\$\$|\\\[)/.test(next))return;
+    if(next.includes("|")&&lines[i+2]?.includes("--"))return;
+    return lines[++i];
+  }
   function display(root,line){
     const block=replyMath.block(lines,i,line);
     if(!block)return false;
@@ -787,7 +794,7 @@ function renderResponse(node,text,thread,cwd,refs,quoted=false){
       const list=el("ul");
       do{
         const li=el("li"),item=lines[i].replace(/^\s*[-*] /,"");
-        if(!display(li,item))inline(li,item);
+        if(!display(li,item))inline(li,item,continuation);
         list.append(li);
       }
       while(/^\s*[-*] /.test(lines[i+1])&&!fenceStart.test(lines[i+1])&&++i);
@@ -799,7 +806,7 @@ function renderResponse(node,text,thread,cwd,refs,quoted=false){
       renderResponse(quote,body.join("\n"),thread,cwd,refs,true);
       node.append(quote);continue;
     }
-    inline(node,line);
+    inline(node,line,continuation);
     if(i+1<lines.length)node.append("\n");
   }
 }

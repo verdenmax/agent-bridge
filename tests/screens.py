@@ -4434,13 +4434,32 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
               return link.isSameNode(row.querySelector(".fileLink"))&&buttons.length===2&&
                 buttons[0]===opener&&buttons[1].title.includes("广州");
             }""")
+            # Reference labels and soft-wrapped links must not turn example
+            # paths into live previews, even before the next chunk arrives.
+            assert await page.evaluate(r"""()=>{
+              const thread={engine:"codex",project:"/work"},shape={role:"assistant"};
+              let row;
+              const parts=["参考 [`src/a.js`][note]、![图片 `src/b.png`][] 和 [换行\n`src/c.js`",
+                "](https://example.invalid/doc) 以及 [示例](\n`src/d.js`\n)",
+                "\n[1][多行\n`src/e.js`](docs/example.md)\n\n[note]: docs/other.md"];
+              for(const part of parts){
+                const text=(row?.message.text||"")+part;
+                row=assistantRow(row,shape,text,thread);
+                if(row.querySelector(".fileOpen,.fileLink")||row.querySelector(".bubble").textContent!==text)return false;
+              }
+              row=assistantRow(row,shape,row.message.text+"\n\n[1][本地](docs/readme.md#L8)",thread);
+              return [".fileLink",".fileOpen"].every(selector=>{
+                const links=row.querySelectorAll(selector);
+                return links.length===1&&links[0].title==="docs/readme.md · 第 8 行";
+              });
+            }""")
             # Keep one card per real path even when it occurs more than once.
             assert await page.evaluate(r"""()=>{
               const thread={engine:"codex",project:"/work"};
               const text="- 生成结果\n  - 先看日志\n    ```sh\n    cat docs/log.txt\n    ```\n"+
                 "> ```md\n> [example](docs/a.md)\n> ```\n\n    ![](x.png)\n\n"+
                 "```md\r\n[示例](docs/example.md)\r\n```\r\n"+
-                "`./scripts/check.sh src/main.ts` `./bin/export --format csv reports/orders.csv` "+
+                "`./scripts/check.sh src/main.ts` `./bin/runner ./src/app.js` `./bin/export --format csv reports/orders.csv` "+
                 "`cat docs/a.md` `data/*.csv` `订单.xlsx` [表格](订单.xlsx) `trace.log` [目录](data/)"+
                 " `Next.js` `console.log` `./node.js` `Node.js`";
               const row=messageRow({role:"assistant",text},thread);
