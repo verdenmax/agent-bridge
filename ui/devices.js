@@ -21,7 +21,7 @@ function grantSummary(data){
 // The address book belongs to this installation. Only one route enters a transport request.
 const computers=(()=>{
   // Until storage returns successfully an unknown book must never become an empty one.
-  let book,saving,saveProblem;
+  let book,saving,saveProblem,removing;
   const scratch=new Map();
   const idOf=entry=>entry.target.to.id;
   const find=id=>book.entries.find(e=>idOf(e)===id);
@@ -49,7 +49,7 @@ const computers=(()=>{
       ()=>inDialog(trigger),"回答尚未提交");
     guardRepeat($("choicePanel").querySelector(".danger"));
   }
-  async function persist(entries,active,preferred,{paired=false}={}){
+  async function persist(entries,active,preferred,{paired=false,forgetId}={}){
     if(!book)throw Error("DEVICE_STORAGE");
     if(saving)throw Error("BUSY");
     if(entries.length&&![active,preferred].every(id=>entries.some(e=>idOf(e)===id)))throw Error("STALE_BINDING");
@@ -57,6 +57,7 @@ const computers=(()=>{
     if(changed||paired)checkSwitch();
     const progress=changed&&!paired&&book.active&&(entries.length?"正在切换电脑…":"正在断开连接…");
     const generation=cycle;
+    removing=forgetId;
     saving=writeBook({entries,active,preferred},paired,progress);
     if(progress&&!$("shell").hidden)manage({progress});
     try{await saving;recovered("computer");}
@@ -66,7 +67,7 @@ const computers=(()=>{
       if(generation===cycle&&!$("shell").hidden&&!$("modal").open)
         banner((progress?"当前仍是「"+title()+"」。":"")+failure(e),"computer");
       throw e;
-    }finally{saving=null;}
+    }finally{saving=null;removing=null;}
   }
   async function writeBook(next,paired,progress){
     const keepAlerts=next.active===book.active&&!paired;
@@ -90,6 +91,12 @@ const computers=(()=>{
       $("welcomeTitle").textContent="正在保存电脑列表…";
     }
     try{
+      // Keep the route available for retry until both stores acknowledge
+      // removal. Do not leave the old workspace on a failed cleanup.
+      if(removing){
+        try{await historyCache.erase(removing,true);}
+        catch{throw Error("未能清空本机离线记录或文件，已保留这台电脑。请检查手机存储后重试。");}
+      }
       if(next.entries.length)await native({action:"save",target:next,routeOnly:keepAlerts});
       else await native({action:"forget"});
       if(progress){
@@ -244,7 +251,7 @@ const computers=(()=>{
   // encrypted pages. Clearing a grant must not undo an explicit opt-out.
   function offlineReading(id){
     const entry=find(id);
-    return !!entry&&entry.offlineReading!==false;
+    return !!entry&&entry.offlineReading!==false&&id!==removing;
   }
   async function setOfflineReading(id,enabled){
     const entry=find(id);
@@ -266,9 +273,7 @@ const computers=(()=>{
     const active=id!==book.active?book.active:id===book.preferred?remaining:book.preferred;
     const preferred=id===book.preferred?active:book.preferred;
     const changed=active!==book.active;
-    await persist(entries,active,preferred);
-    await historyCache.erase(id).catch(()=>{});
-    await offlineFiles.erase(id);
+    await persist(entries,active,preferred,{forgetId:id});
     taskReplies.forget(id);
     scratch.delete(id);
     if(!entries.length)landing();

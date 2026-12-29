@@ -36,6 +36,7 @@ class Device:
     def __init__(self, page):
         self.page = page
         self.copies=FileStore()
+        self.history=FileStore()
         self.voice = {}
         self.voice_failure = None
         self.steps = []
@@ -68,6 +69,7 @@ class Device:
             return {"ok":True,"data":self.tour_offers==1}
         if action in self.unsupported:return {"ok":False,"error":"UNSUPPORTED"}
         if action=="fileCache":return self.copies.call(req)
+        if action=="historyCache":return self.history.call(req)
         body=req.get("body",{})
         if (body.get("scope_only") and self.scope_offline) or (body.get("op")=="list" and self.list_offline):
             return {"ok":False,"error":"OFFLINE"}
@@ -721,8 +723,20 @@ class Device:
         confirm=page.get_by_text("确认忘记",exact=True)
         await confirm.scroll_into_view_if_needed()
         await expect(confirm).to_be_in_viewport(ratio=1)
+        # A failed local deletion must not drop the route or strand the
+        # user on a transition screen. Retry without rescanning.
+        selected=store["target"]["active"]
+        self.unsupported.add("fileCache")
+        try:
+            await confirm.click()
+            await page.set_viewport_size(viewport)
+            await expect(page.locator("#dialogError")).to_contain_text("已保留这台电脑")
+            assert store["target"]["active"]==selected and len(store["target"]["entries"])==2
+        finally:
+            self.unsupported.remove("fileCache")
+        await page.get_by_role("button",name="管理 "+name,exact=True).click()
+        await page.get_by_text("忘记这台电脑",exact=True).click()
         await confirm.click()
-        await page.set_viewport_size(viewport)
         await expect(page.locator("#modal")).to_be_hidden()
         assert len(store["target"]["entries"])==1
         assert store["target"]["active"]==store["target"]["preferred"]

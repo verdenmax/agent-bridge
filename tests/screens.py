@@ -1569,6 +1569,14 @@ async def offline_history(b,link):
             await app.get_by_role("button",name="离线文件",exact=True).click()
             await app.locator("#dialogBody .settingsItem").filter(has_text="offline.txt").click()
             await expect(app.locator("#fileBody pre")).to_contain_text("final revision")
+            # Authorization removed the chat pages, not received files.
+            # A cold start with only files must still show the home panel.
+            offline=True
+            await app.reload()
+            await expect(app.locator("#savedFileList")).to_be_visible()
+            await expect(app.locator("#localHistory")).to_be_hidden()
+            await app.locator("#savedFileList").click()
+            await expect(app.locator("#dialogBody")).to_contain_text("offline.txt")
             assert not errors,errors
             print("PASS UI28")
         finally:

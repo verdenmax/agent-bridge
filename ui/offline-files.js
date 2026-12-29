@@ -32,13 +32,13 @@ const offlineFiles=(()=>{
     currentStore=null;
     refresh();
   }
-  function mount(peer){
-    const s=currentStore={peer,rows:[],epoch:0,enabled:computers.offlineReading(peer)};
+  function mount(peer,changed){
+    const s=currentStore={peer,changed,rows:[],epoch:0,enabled:computers.offlineReading(peer)};
     if(!s.enabled)return;
     s.ready=serial(async()=>{
       const rows=await load(s);
       if(currentStore!==s||s.epoch)return;
-      s.rows=rows;refresh();
+      s.rows=rows;s.changed();
       // Collect an interrupted replacement only after reading the published index.
       await prune(s).catch(()=>{});
     }).catch(()=>{s.failed=true;});
@@ -46,9 +46,13 @@ const offlineFiles=(()=>{
   function erase(peer){
     const s=currentStore;
     if(s?.peer===peer){
-      s.epoch++;s.rows=[];s.failed=false;refresh();
+      s.epoch++;s.rows=[];s.failed=false;s.changed();
     }
-    return serial(()=>disk(peer,"clear"));
+    return serial(async()=>{
+      // Invalidate the index even if the OS can only delete some chunks.
+      await disk(peer,"write",{data:"[]"}).catch(()=>{});
+      await disk(peer,"clear");
+    });
   }
   function enabled(value){
     if(currentStore)currentStore.enabled=value;
@@ -77,7 +81,7 @@ const offlineFiles=(()=>{
   // Do not stall the preview on the phone's key store or filesystem.
   function received(f,key,stamp,blob){
     const s=currentStore;
-    if(!s?.enabled||s.failed||target?.to.id!==s.peer||!stamp||!f.name||
+    if(!s?.enabled||s.failed||!computers.offlineReading(s.peer)||target?.to.id!==s.peer||!stamp||!f.name||
       blob.size>filePreview.fileLimit||(!f.path&&!f.id))return;
     const epoch=s.epoch,limited=!!(f.path&&catalog?.file_policy?.preview_only);
     const live=()=>s===currentStore&&s.epoch===epoch&&s.enabled&&!s.failed;
@@ -103,7 +107,7 @@ const offlineFiles=(()=>{
       const evicted=rows.length<=s.rows.length;
       await commit(s,rows);
       if(!live())return;
-      refresh();
+      s.changed();
       if(evicted)await prune(s);
     }).catch(()=>{
       if(live()){

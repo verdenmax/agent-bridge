@@ -11,7 +11,7 @@ const historyCache=(()=>{
   const fresh=record=>validTime(record.time+retention)&&record.time<=Date.now()+60000;
   let state,expiry,homeKey,queue=Promise.resolve();
   // A failed OS deletion must not reopen that index on a device switch.
-  const uncleared=new Set();
+  const uncleared=new Map();
   // A clear must run after outstanding writes and before the next mount.
   function serial(fn){
     const job=queue.then(fn);
@@ -65,16 +65,16 @@ const historyCache=(()=>{
       home.replaceChildren();
       if(showHome)rows(home,items);
     }
-    if(!home.hidden&&!visible&&!current&&!online){
-      $("emptyTitle").textContent="暂无离线记录";
-      $("emptyBody").textContent="联网后可重新打开会话。";
-    }
     home.hidden=!showHome;
-    if(showHome){
-      $("empty").hidden=false;
-      $("emptyTitle").textContent="最近查看";
-      $("emptyBody").textContent=computers.title()+" · 本机只读";
-    }
+    // Either store can finish first. A file-only device must not be left
+    // with an accessible button nested inside a hidden welcome panel.
+    if(!state||current||online||$("shell").hidden)return;
+    const files=!$("savedFileList").hidden;
+    if(!visible&&!files&&(isConnecting()||state.busy))return;
+    $("empty").hidden=false;
+    $("emptyTitle").textContent=visible?"最近查看":files?"本机文件":"暂无离线记录";
+    $("emptyBody").textContent=visible||files?computers.title()+" · 本机只读":
+      state.error?"离线记录"+state.error+"，请在设置中检查离线阅读。":"联网后可重新打开会话。";
   }
   function clearView(){
     $("cachePreview")?.remove();
@@ -92,7 +92,10 @@ const historyCache=(()=>{
     rpc(current.state==="history"?"transcript":"watch",{session:current.session}).catch(()=>{});
   }
   function erase(peer,includeFiles=false){
-    uncleared.add(peer);
+    // A retry after a failed "forget" must also remove files even if
+    // offline reading remains enabled for that computer.
+    includeFiles||=uncleared.get(peer)===true;
+    uncleared.set(peer,includeFiles);
     const s=state?.peer===peer?state:null;
     if(s){
       clearTimeout(expiry);
@@ -112,7 +115,7 @@ const historyCache=(()=>{
     async function clear(){
       // Replace the index before deletion so a cold start cannot open old
       // pages. A partial deletion may remove the index before a page fails.
-      const mark=()=>disk(peer,"write",-1,json({clear:true})).catch(()=>{});
+      const mark=()=>disk(peer,"write",-1,json({clear:true,includeFiles})).catch(()=>{});
       await mark();
       try{
         const clearing=[disk(peer,"clear")];
@@ -120,7 +123,7 @@ const historyCache=(()=>{
         const failure=(await Promise.allSettled(clearing)).find(r=>r.status==="rejected");
         if(failure)throw failure.reason;
       }
-      catch(e){uncleared.add(peer);await mark();throw e;}
+      catch(e){uncleared.set(peer,includeFiles);await mark();throw e;}
       uncleared.delete(peer);
     }
   }
@@ -181,7 +184,7 @@ const historyCache=(()=>{
       const book=JSON.parse(raw);
       if(!book||book.clear||!book.grant||!validTime(book.until)||!Array.isArray(book.rows)||book.rows.length>slots||
         s.grant!==undefined&&(s.grant!==book.grant||book.until>s.until)){
-        erase(peer).catch(()=>{});return;
+        erase(peer,book?.clear===true&&book.includeFiles===true).catch(()=>{});return;
       }
       for(const item of book.rows)item.seq=0;
       s.book=book;retire(s,[]);expire(s);
@@ -358,7 +361,7 @@ const historyCache=(()=>{
     if(!s?.enabled||!s.grant||!row||row.session!==args.session)
       return call(args);
     await s.ready;
-    if(s!==state||!s.enabled||s.error||s.busy||!s.grant||!validTime(s.until))return call(args);
+    if(s!==state||!s.enabled||!computers.offlineReading(s.peer)||s.error||s.busy||!s.grant||!validTime(s.until))return call(args);
     // A fresh pairing needs no setup write. Save the index with the first
     // authorized page, after the local preference and host scope are known.
     const book=s.book??={grant:s.grant,until:s.until,rows:[]};
