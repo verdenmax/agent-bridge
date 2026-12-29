@@ -665,6 +665,7 @@ impl Origin {
 // absent. The driver's own events, including failures, stay in memory.
 pub(super) struct Extension {
     pub next: Origin,
+    pub observed: Option<Value>,
     pub rename: Option<String>,
     pub events: Vec<Value>,
     pub reply_at: Option<u64>,
@@ -697,13 +698,20 @@ impl Origin {
         };
         let entry = self.entry.current(&entries)?;
         let renamed = entry.native_name != self.entry.native_name;
-        if !writing && !renamed && entry.version == self.entry.version {
+        if !writing
+            && !renamed
+            && entry.version == self.entry.version
+            && entry.path == self.entry.path
+        {
             return Ok(None);
         }
         let mut next = self.clone();
         tokio::task::spawn_blocking(move || {
             let fresh = verify_identity(&entry)?;
-            check_source(&fresh, &entries)?;
+            // Archiving blocks writes. A bound reader can still follow a
+            // native rename and refresh its proof after the file moved.
+            check_record(&fresh, &entries)?;
+            ensure!(!writing || !fresh.archived, "ARCHIVED");
             // An external writer can rename during a turn. Publish metadata
             // now, keeping the byte boundary until the turn has finished.
             if fresh.desktop_running() {
@@ -714,6 +722,7 @@ impl Origin {
                 next.entry.summary.native_name = entry.native_name.clone();
                 return Ok(Some(Extension {
                     next,
+                    observed: None,
                     rename: Some(entry.title().to_owned()),
                     events: Vec::new(),
                     reply_at: None,
@@ -728,16 +737,22 @@ impl Origin {
             let mut pages = vec![];
             let mut before = None;
             let mut partial = false;
-            if end == next.end && writing {
-                // Revalidate the tail even for an in-place, same-size rewrite.
+            if writing || (end <= BLOCK && entry.version != next.entry.version) {
+                // Appending valid bytes cannot repair damage just before the
+                // old boundary. Use the same bounded check as a fresh resume.
+                // For small changed files also retain the new format proof.
                 let page = read_window(&mut files, &entry, None)?;
                 ensure!(page["resume_error"].is_null(), "CORRUPT_HISTORY");
             }
             // At most one complete in-memory scrollback (12 × 96 events).
+            let mut observed = None;
             if end > next.end {
                 for _ in 0..12 {
                     let mut page = read_since(&mut files, &entry, before, from)?;
                     ensure!(page["resume_error"].is_null(), "CORRUPT_HISTORY");
+                    if observed.is_none() && page["engine_settings"]["model"].is_string() {
+                        observed = Some(page["engine_settings"].take());
+                    }
                     let events = page["events"].take();
                     pages.push(serde_json::from_value::<Vec<Value>>(events)?);
                     before = page["before"].as_u64();
@@ -757,6 +772,7 @@ impl Origin {
             next.end = end;
             Ok(Some(Extension {
                 next,
+                observed,
                 rename,
                 events,
                 reply_at,
@@ -901,6 +917,11 @@ impl Index {
                 && let Some(packed) = old.entries.get(&rollout::sibling(&path))
                 && packed.same_source(&e)
             {
+                // On a round trip the returning file may still have the original
+                // inode. Never let that alias bypass the prefix check.
+                if e.key == packed.key {
+                    e.summary.key = binding("log", &uuid::Uuid::new_v4().to_string(), &e.native);
+                }
                 pending.insert(path.clone(), packed.clone());
             }
             Arc::make_mut(&mut self.entries).insert(path, e);
@@ -1570,6 +1591,7 @@ impl Library {
                     ));
                     if let Some(Some(since)) = &watch
                         && *since == cursor
+                        && unchanged_parents(&entry, &data)
                     {
                         return Ok(json!({"cursor":cursor}));
                     }
@@ -1619,6 +1641,23 @@ fn check_source(entry: &Entry, entries: &Entries) -> Result<()> {
     check_record(entry, entries)?;
     ensure!(!entry.archived, "ARCHIVED");
     Ok(())
+}
+// A child's own stamp cannot attest to the frozen prefixes it displays.
+fn unchanged_parents<'a>(mut row: &'a Entry, entries: &'a Entries) -> bool {
+    for _ in 0..64 {
+        let Some(base) = &row.base else { return true };
+        let Some(parent) = base.parent(entries) else {
+            return false;
+        };
+        if parent.project != row.project
+            || check_record(parent, entries).is_err()
+            || !base.confirmed(parent)
+        {
+            return false;
+        }
+        row = parent;
+    }
+    false
 }
 fn check_record(entry: &Entry, entries: &Entries) -> Result<()> {
     ensure!(!entry.subagent, "READ_ONLY");

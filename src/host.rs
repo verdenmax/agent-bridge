@@ -557,6 +557,7 @@ impl Host {
             Managed::Acp(m)
         } else {
             let engine = spec["harness"].as_str().context("BAD_HARNESS")?;
+            let mut parent_binding = None;
             let source_ref = if let Some(key) = live {
                 let info = self
                     .list(a)
@@ -569,16 +570,29 @@ impl Host {
                     info.engine == engine && info.actions.contains(&"fork"),
                     "UNSUPPORTED"
                 );
+                if info.managed {
+                    parent_binding = Some(
+                        self.managed
+                            .lock()
+                            .await
+                            .get(key)
+                            .cloned()
+                            .context("STALE_BINDING")?,
+                    );
+                }
                 Some(info.thread_ref.context("STALE_BINDING")?)
             } else {
                 None
             };
             let origin = if let Some(key) = source {
-                Some(
-                    self.library
-                        .fork(&cfg, key, engine, source_ref.as_deref())
-                        .await?,
-                )
+                let origin = self
+                    .library
+                    .fork(&cfg, key, engine, source_ref.as_deref())
+                    .await?;
+                if let Some(parent) = parent_binding {
+                    parent.refresh(Some(&origin)).await?;
+                }
+                Some(origin)
             } else {
                 None
             };

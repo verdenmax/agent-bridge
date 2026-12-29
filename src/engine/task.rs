@@ -367,6 +367,11 @@ impl Task {
         {
             return Ok(());
         }
+        if let Some(settings) = update.observed {
+            // Native observations update the display only, never the next send policy.
+            s.observed = settings;
+            self.live.reset();
+        }
         if let Some(name) = update.rename {
             s.name = Some(name);
         }

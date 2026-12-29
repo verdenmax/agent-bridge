@@ -278,6 +278,13 @@ async def workspace(b,root,session,other,peer,remote):
     archived.rename(path)
     idle=next(row for row in await remote("list") if row["session"]==bound["session"])
     assert {"send","fork"}<=set(idle["actions"])
+    moved=path.with_suffix(".temporary")
+    path.rename(moved)
+    path.write_text(data)
+    refused=await remote("create","--fork",bound["session"],"--id","replaced-parent")
+    assert refused["detail"]=="STALE_BINDING",refused
+    path.unlink()
+    moved.rename(path)
     with path.open("a") as f: f.write("{incomplete\n")
     assert (await remote("create","--resume",key,"--id","damaged"))["detail"]=="CORRUPT_HISTORY"
     late=await remote("send",bound["session"],"do not launch","--id","late-damage")

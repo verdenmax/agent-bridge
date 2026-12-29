@@ -108,6 +108,15 @@ impl Bookmark {
         rows.values()
             .find(|p| p.engine == "codex" && p.native == self.parent)
     }
+    pub fn confirmed(&self, row: &Entry) -> bool {
+        let Ok(current) = path_stamp(&row.path) else {
+            return false;
+        };
+        self.proof
+            .lock()
+            .unwrap()
+            .is_some_and(|(saved, _)| saved == current)
+    }
     pub fn check(&self, log: &mut Log, stamp: Stamp) -> Result<u64> {
         ensure!(self.end > 0 && self.end <= log.len, "CORRUPT_HISTORY");
         let mut proof = self.proof.lock().unwrap();
@@ -394,6 +403,18 @@ async fn compressed_history() -> Result<()> {
         .await?;
     assert_eq!(restored["events"], branch["events"]);
     fs::write(&plain, data.replace("prompt 119", "prompt xxx"))?;
+    let unchanged = Op::Watch {
+        session: entries[&child].key.clone(),
+        since: Some(restored["observation"].as_str().unwrap().to_owned()),
+        event_base: None,
+        settled: false,
+    };
+    assert!(
+        library
+            .run(&cfg, &unchanged, None, true, Pins::default())
+            .await
+            .is_err()
+    );
     assert!(
         library
             .run(&cfg, &request, None, true, Pins::default())
@@ -454,6 +475,37 @@ async fn compressed_history() -> Result<()> {
             .is_err()
     );
     assert!(view.origin.verify().await.is_err());
+
+    // A valid append must not let an existing binding skip damaged history.
+    fs::remove_file(&packed)?;
+    fs::write(&plain, &data[..freeze])?;
+    let library = Library::default();
+    let key = library.entries(&cfg, true).await?[&plain].key.clone();
+    let origin = library.conversation(&cfg, &key, true).await?.origin;
+    let malformed = data[..freeze].replacen(r#""prompt 119""#, "invalid-json", 1);
+    fs::write(&plain, format!("{malformed}{added}\n"))?;
+    assert!(matches!(origin.extension(true).await,Err(e) if e.to_string()=="CORRUPT_HISTORY"));
+    let context = json!({"type":"turn_context","payload":{"model":"native-after","effort":"high"}});
+    let extended = format!("{}{context}\n{added}\n", &data[..freeze]);
+    fs::write(&plain, &extended)?;
+    library.entries(&cfg, true).await?;
+    let changed = origin.extension(false).await?.unwrap();
+    assert_eq!(changed.observed.unwrap()["model"], "native-after");
+    let extended_origin = changed.next;
+    fs::write(&packed, zstd::encode_all(extended.as_bytes(), 1)?)?;
+    fs::remove_file(&plain)?;
+    extended_origin.verify().await?;
+
+    // Return to the very same packed inode after native append. Its
+    // physical key collides with the inherited one, but its bytes are stale.
+    let library = Library::default();
+    let key = library.entries(&cfg, true).await?[&packed].key.clone();
+    library.conversation(&cfg, &key, true).await?;
+    fs::write(&plain, format!("{extended}{added}\n"))?;
+    library.conversation(&cfg, &key, true).await?;
+    fs::remove_file(&plain)?;
+    assert_ne!(library.entries(&cfg, true).await?[&packed].key, key);
+    assert!(library.conversation(&cfg, &key, true).await.is_err());
 
     // A tab opened before native compression keeps its key and bookmarks.
     // A same-size replacement cannot acquire the draft through its UUID.
