@@ -180,6 +180,8 @@ bridge-formula .katex-display>.katex{font-size:1.22em;width:max-content;min-widt
 .bubble h3,.bubble h4{font-size:1.08em;line-height:1.5;margin:7px 0}
 .bubble h4{font-size:1em}
 .bubble ul{margin:3px 0;padding-left:1.4em}
+.bubble ol{margin:3px 0;padding-left:2em}
+.bubble ol[start]:not([start="1"]){padding-left:0;list-style-position:inside}
 .bubble blockquote{margin:6px 0;color:#565a72;padding-left:12px;border-left:3px solid #c7c3f8}
 .snippet{overflow:hidden;background:var(--bg);border:1px solid var(--line);border-radius:12px;margin:9px 0}
 .snippet>div{display:flex;justify-content:space-between;align-items:center;padding:4px 13px;color:var(--muted);font-size:12px;background:var(--chip)}

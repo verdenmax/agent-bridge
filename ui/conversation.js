@@ -763,10 +763,6 @@ function renderResponse(node,text,thread,cwd,refs,quoted=false){
       bar.append(copy);
       block.append(bar,pre);node.append(block);continue;
     }
-    if(display(node,line)){
-      if(i+1<lines.length)node.append("\n");
-      continue;
-    }
     if(line.includes("|")&&lines[i+1]?.includes("|")&&lines[i+1].includes("--")&&
        tableCells(lines[i+1]).every(s=>/^:?-{2,}:?$/.test(s))){
       const wrap=el("div",null,"markdownTable"),table=el("table");
@@ -780,16 +776,21 @@ function renderResponse(node,text,thread,cwd,refs,quoted=false){
       wrap.append(table);node.append(wrap);continue;
     }
     if(heading){
-      const title=el(heading[1].length<3?"h3":"h4");inline(title,heading[2]);node.append(title);continue;
+      const title=el(heading[1].length<3?"h3":"h4");
+      if(!display(title,heading[2]))inline(title,heading[2]);
+      node.append(title);continue;
     }
-    if(/^\s*[-*] /.test(line)){
-      const list=el("ul");
+    const ordered=line.match(/^\s*(\d{1,9})[.)][ \t]+/);
+    const marker=ordered?/^\s*\d{1,9}[.)][ \t]+/:/^\s*[-+*][ \t]+/;
+    if(marker.test(line)){
+      const list=el(ordered?"ol":"ul");
+      if(ordered)list.start=Number(ordered[1]);
       do{
-        const li=el("li"),item=lines[i].replace(/^\s*[-*] /,"");
+        const li=el("li"),item=lines[i].replace(marker,"");
         if(!display(li,item))inline(li,item);
         list.append(li);
       }
-      while(/^\s*[-*] /.test(lines[i+1])&&!fenceStart.test(lines[i+1])&&++i);
+      while(marker.test(lines[i+1])&&!fenceStart.test(lines[i+1])&&++i);
       node.append(list);continue;
     }
     if(!quoted&&/^ {0,3}>/.test(line)){
@@ -798,7 +799,7 @@ function renderResponse(node,text,thread,cwd,refs,quoted=false){
       renderResponse(quote,body.join("\n"),thread,cwd,refs,true);
       node.append(quote);continue;
     }
-    inline(node,line);
+    if(!display(node,line))inline(node,line);
     if(i+1<lines.length)node.append("\n");
   }
 }

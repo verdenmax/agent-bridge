@@ -53,9 +53,26 @@ const replyMath=(()=>{
     const source=sourceAt(text,at,open);
     if(source)return formula(source,open);
   }
+  function introduction(line){
+    if(/^\s*(?:\\\[|\$\$)/.test(line)||!/(?:\\\[|\$\$)/.test(line))return "";
+    // Keep the original Markdown for inline rendering. A colon in code or a
+    // preceding equation is literal, and a table cell cannot start a block.
+    const parts=/``[^\n]*?``|`[^`\n]+`|`+|\\[\\$(\[|]|\$\$?|\||\[|[:：](?:\*\*)?\s*(?=\\\[|\$\$)/g;
+    const end=line.trimEnd().length;
+    let match;
+    while((match=parts.exec(line))){
+      const [token]=match;
+      if(/^[:：]/.test(token))return line.slice(0,parts.lastIndex);
+      if(token==="|"||token==="["||/^`+$/.test(token))break;
+      if((token==="$$"||token==="\\[")&&/\s/.test(line[match.index-1])&&parts.lastIndex===end)
+        return line.slice(0,match.index);
+      const source=sourceAt(line,match.index,token);
+      if(source)parts.lastIndex=match.index+source.length;
+    }
+    return "";
+  }
   function block(lines,i,line){
-    // A display may follow a short introduction on the same line.
-    const prefix=line.match(/^[^`\\$>#[|*-]+[:：]\s*(?=\\\[|\$\$)/)?.[0]||"";
+    const prefix=introduction(line);
     const first=line.slice(prefix.length).trimStart(),open=first.match(/^(\\\[|\$\$)/)?.[0];
     if(!open)return;
     const end=delimiters.get(open);

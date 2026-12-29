@@ -201,6 +201,11 @@ const messageFiles=(()=>{
       const [token]=match;
       if(token.startsWith("\\")||token.startsWith("$")){
         const math=replyMath.inline(text,match.index,token);
+        // A partial TeX span may contain a Markdown-looking path. Keep it
+        // literal until its closing delimiter arrives, just like a link label.
+        if(!math&&(token==="\\("||token==="\\["||token.startsWith("$")&&text[parts.lastIndex]==="\\")){
+          plain(text.slice(pos,match.index));node.append(text.slice(match.index));return;
+        }
         if(!math)continue;
         plain(text.slice(pos,match.index));
         node.append(math);

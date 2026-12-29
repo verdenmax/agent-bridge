@@ -38,6 +38,34 @@
        !result.textContent.includes("单价 $5，数量")||!result.textContent.includes("$HOME/dir/$USER")||
        !result.textContent.includes("证毕。\n下一段")||result.querySelector(".fileLink,.replyFiles"))
       throw Error("formula boundaries changed inline text, table columns or file actions");
+    const incomplete=assistantRow(null,{role:"assistant"},"尚未收到 \\(\\text{[示例](src/raw.md)}",thread);
+    if(incomplete.querySelector(".fileLink,.replyFiles"))throw Error("unfinished inline math leaked a file");
+    const numbered=assistantRow(null,{role:"assistant"},'1. $$\n\\text{[示例](src/raw.md)}\n$$\n'+
+      '2. 结合公式 $$\n|x|=1\n$$\n3. 正常 [下载](src/result.md)。',thread);
+    host.replaceChildren(numbered);
+    if(numbered.querySelectorAll('ol li math').length!==2||numbered.querySelectorAll('.fileLink').length!==1||
+        !numbered.querySelector('li:last-child .fileLink'))throw Error("ordered display confused files or later items");
+    const intro="**Q-learning** 取 $x$ 和 `max`：\\[\n\\text{示例 [路径](src/raw.md)}";
+    const waiting=assistantRow(null,{role:"assistant"},intro,thread);
+    host.replaceChildren(waiting);
+    const variable=waiting.querySelector("math");
+    if(!variable||waiting.querySelector("strong")?.textContent!=="Q-learning"||
+       waiting.querySelector("code")?.textContent!=="max"||!waiting.textContent.includes("[路径](src/raw.md)")||
+       waiting.querySelector(".fileLink,.replyFiles"))throw Error("unfinished display leaked a file or lost its introduction");
+    const complete=intro+"\n\\]，证毕。\n- **第二项：** $$\ny=1\n$$\n"+
+      "> 根据 \\(z\\) 得：\\[\n> z=0\n> \\]\n"+
+      "`示例：$$`\n**列**：$$|示例\n--|--\n一|`示例：\\[`\n~~~tex\n**原样**：$$\nz\n$$\n~~~";
+    assistantRow(waiting,{role:"assistant"},complete,thread);
+    if(variable!==waiting.querySelector("math")||waiting.querySelectorAll(".katex-display").length!==3||
+       !waiting.querySelector("li strong")||!waiting.querySelector("li math")||
+       waiting.querySelectorAll("blockquote math").length!==2||!waiting.textContent.includes("证毕。")||
+       waiting.querySelectorAll("td").length!==2||!waiting.querySelector("td code")||
+       !waiting.querySelector(".snippet pre")?.textContent.includes("**原样**：$$")||
+       waiting.querySelector(".fileLink,.replyFiles"))throw Error("display consumed leading Markdown or a literal example");
+    const heading=assistantRow(null,{role:"assistant"},"## **分数**：\\[\n\\frac{1}{2}\n\\]\n下一段",thread);
+    host.replaceChildren(heading);
+    if(!heading.querySelector("h3 mfrac")||heading.querySelector("h3 strong")?.textContent!=="分数"||
+       !heading.querySelector(".bubble")?.textContent.endsWith("下一段"))throw Error("display lost its heading");
   }finally{host.remove();}
   return true;
 })()
