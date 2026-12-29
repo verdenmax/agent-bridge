@@ -353,9 +353,8 @@ const phone=(()=>{
     const sheet=previous&&e.pageEnd!=null&&activeSheet();
     if(e.record&&sheet?.source===row&&sheet.session===session&&!sheet.approval)
       recordButton($("dialogBody"),session,e);
-    row.replaceChildren(icon(view.icon),el("span",view.label));
+    syncToolLabel(row,view);
     row.className="activity "+(e.status||"unknown");
-    row.title=view.label;
     return row;
   }
   // Saved pages can copy projected fields, but never navigate or fetch records.
@@ -378,6 +377,7 @@ const phone=(()=>{
     const child=childLink(e,thread,body,source);
     if(child)parts.push(child);
     parts.push(...toolPreview(e,view,body,{linkQueries:true}));
+    if(e.status==="unreported")parts.push(el("p","本轮已中断，未收到这次调用的结果。","drawerHint"));
     if(e.record)parts.push(recordButton(body,session,e));
     else if(!parts.length)parts.push(el("p","没有可查看的详情。请检查电脑端工作区权限。"));
     if(body){
@@ -408,9 +408,11 @@ const phone=(()=>{
     const group=sheet.source.closest(".steps");
     if(group)group.open=true;
     const old=sheet.event;
-    if(old.status!=="running"||!old.id||old.pageEnd!=null)return;
+    if(!["running","unreported"].includes(old.status)||!old.id||old.pageEnd!=null)return;
     const next=events.find(e=>e.kind==="tool"&&e.id===old.id&&e.turn===old.turn&&e.position===old.position);
-    if(next&&json(next)!==json(old))updateSheet(next);
+    // The rendered call also knows whether its group ended in an interruption.
+    const shown=next?.status==="running"&&sheet.source.toolEvent?.status==="unreported"?sheet.source.toolEvent:next;
+    if(shown&&json(shown)!==json(old))updateSheet(shown);
   }
   function syncApprovalSheet(cards){
     const sheet=activeSheet();

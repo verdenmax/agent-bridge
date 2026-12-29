@@ -2137,10 +2137,14 @@ const callKey=e=>json([e.turn,e.id,e.position]);
 function toolGroup(group,expanded,live,thread,settled,previous,step=(_e,_i,_key,build)=>build()){
   const folded=previous?.classList.contains("steps")?previous:null;
   const stack=folded?.lastElementChild||previous||el("div",null,"activityLog"),tools=[],rows=[];
+  const interrupted=turnInterrupted(group.at(-1));
   let changed=false;
   for(let i=0;i<group.length;i++){
-    const e=group[i];
+    let e=group[i];
     if(e.role!=="system"){
+      // The archive has a call but no result. Do not infer a failed command
+      // or change the source event used for receipts and later snapshots.
+      if(interrupted&&e.status==="running")e={...e,status:"unreported"};
       tools.push(e);
       const key=callKey(e);
       rows.push(step(e,i,["tool",key],old=>{
@@ -2164,7 +2168,6 @@ function toolGroup(group,expanded,live,thread,settled,previous,step=(_e,_i,_key,
   else if(folded&&!changed)return folded;
   if(!tools.length||group.length===1)return stack;
   const key="steps-"+callKey(tools[0]);
-  const interrupted=turnInterrupted(group.at(-1));
   // The transient stream can clear before the final snapshot. Keep the user's choice.
   if(live&&!interrupted&&!settled?.has(key))return stack;
   const list=folded||el("details",null,"steps"),title=folded?.firstElementChild||el("summary");
@@ -2197,7 +2200,7 @@ function decodeTool(value){
 function describeTool(e){
   const input=decodeTool(e.input), args=decodeTool(input?.arguments)??input;
   const action=input?.action||args, name=e.name||"工具调用";
-  const status=({running:"正在",failed:"失败 · ",denied:"已拒绝 · ",done:"已"})[e.status]||"";
+  const status=({running:"正在",failed:"失败 · ",denied:"已拒绝 · ",done:"已",unreported:"未返回结果 · "})[e.status]||"";
   // A clipped JSON fragment is neither a shell command nor a search query.
   const fragment=e.truncated&&typeof args==="string"&&(args===e.input||args===input?.arguments);
   const command=args?.cmd??args?.command??(typeof args==="string"?args:"");
@@ -2287,14 +2290,25 @@ function toolPreview(e,view,owner,{linkQueries=false}={}){
   }
   return parts;
 }
+// Progress often changes only the output. Preserve the pressed label and
+// icon through subsequent updates to the same tool.
+function syncToolLabel(bar,view){
+  if(bar.toolIcon!==view.icon){
+    bar.toolIcon=view.icon;
+    bar.replaceChildren(icon(view.icon),el("span"));
+  }
+  if(bar.title!==view.label)bar.title=view.label;
+  syncPlainText(bar.lastElementChild,view.label);
+}
 function toolCard(event,open,thread=current,previous){
   const session=thread.session;
   if(thread.offline)return phone.savedTool(event);
   if(mobile)return phone.tool(event,session,thread,previous);
   const box=previous||el("details",null,"record"),bar=box.firstElementChild||el("summary",null,"tool");
   if(!previous){box.dataset.id=callKey(event);box.open=open;}
-  const description=describeTool(event);bar.title=description.label;
-  bar.replaceChildren(icon(description.icon),el("span",description.label),el("small",({running:"执行中",done:"已完成",failed:"失败",denied:"已拒绝"})[event.status]||"未知",event.status));
+  const description=describeTool(event);
+  syncToolLabel(bar,description);
+  bar.lastElementChild.className=event.status||"unknown";
   const parts=[bar];
   const files=messageFiles.tool(event,thread,box);
   if(files)parts.push(files);

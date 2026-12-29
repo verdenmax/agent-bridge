@@ -243,7 +243,11 @@ async def check_spawn_return(page):
       return mobile;
     }""")
     source=page.locator("#messages .activity" if mobile else "#messages .record>summary").first
-    await source.press("Enter")
+    # New output can arrive between pressing the call and releasing it.
+    await source.evaluate("""node=>node.addEventListener("pointerdown",()=>{
+      sampleSteps[0].output="pending worker";draw({events:sampleSteps,active_turn:"turn"});
+    },{once:true})""")
+    await source.click()
     link=page.locator("#dialogBody [data-agent-ref]" if mobile else "#messages [data-agent-ref]")
     await link.press("Enter")
     await expect(page.locator("#agentDialog")).to_contain_text("Verified by worker")
@@ -292,13 +296,17 @@ async def check_tool_interrupt(page):
       const tool={kind:"tool",id:"first",name:"read",status:"done"};
       const stop={role:"system",text:"本轮已中断"},compact={role:"system",text:"已压缩上下文"};
       const render=(...events)=>messageNodes(events,{active_turn:"next"},{thread});
-      const [group,next,...extra]=render(tool,{...tool,id:"second",status:"failed"},compact,stop,tool);
+      const pending={...tool,id:"waiting",status:"running"};
+      const [group,next,...extra]=render(pending,{...tool,id:"second",status:"failed"},compact,stop,tool);
       if(extra.length||!group.matches(".steps:not([open])")||!next?.matches(".activityLog"))
         throw Error("interruption must end the previous group");
       const title=group.querySelector("summary").textContent;
       if(!["2 个工具步骤","1 步未成功","已中断"].every(text=>title.includes(text)))
         throw Error("incorrect interrupted summary: "+title);
       group.open=true;
+      const labels=[...group.querySelectorAll(".record>.tool,.activity")].map(n=>n.textContent);
+      if(!labels[0].includes("未返回结果")||labels[0].includes("正在")||pending.status!=="running"||
+         labels[1].split("失败").length!==2)throw Error("contradictory tool status: "+labels);
       if(group.querySelector(".compaction")?.textContent!==compact.text||
          group.querySelector(".activityLog").lastElementChild.textContent!==stop.text)
         throw Error("lost progress or interruption");
