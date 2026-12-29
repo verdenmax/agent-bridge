@@ -1743,7 +1743,10 @@ function receipt(){
   showReceipt(out,shown);
   if(r?.unsent)out.append(button("查看未发送的消息","quiet",()=>{
     r.unsentViewed=true;
-    sessionModal("未发送的消息",...r.unsent.map(({text})=>messageRow({role:"user",text},null)));
+    sessionModal("未发送的消息",...r.unsent.flatMap(({text,notice})=>[
+      ...(text?.trim()?[messageRow({role:"user",text},null)]:[]),
+      ...(notice?[el("p",notice,"problem")]:[])
+    ]));
   }));
   if(r?.firstUnsent)out.append(button("查看未发送的首条消息","quiet",()=>{
     r.firstViewed=true;
@@ -1878,6 +1881,9 @@ function recoverCreation(r,out){
         confirmation("确认丢弃","border danger",()=>{releaseCreation(r);taskChecks();}));
     }));
 }
+function missingFiles(count){
+  return count?"原消息的 "+count+" 个附件未保留，重发前请重新选择。":"";
+}
 function showReceipt(out,r,onSettled){
   const inCard=out.classList.contains("replyStatus"),keepFocus=inCard||!!r?.creation;
   const refocus=keepFocus&&out.contains(document.activeElement);
@@ -1905,8 +1911,7 @@ function showReceipt(out,r,onSettled){
   // Interrupt has no outgoing bubble. Name the request even after changing turns.
   const prefix=out===$("receipt")&&r?.op==="interrupt"?r.label+" · ":"";
   const message=r?.message?prefix+r.message:"";
-  const missing=r?.missingAttachments&&!r.check?
-    "原消息的 "+r.missingAttachments+" 个附件未保留，重发前请重新选择。":"";
+  const missing=r?.check?"":missingFiles(r?.missingAttachments);
   const removed=!missing&&r?.removedProjects&&!r.check&&!r.accepted?
     "上次发送时已移除 "+r.removedProjects+" 个项目附件。":"";
   out.replaceChildren([message,missing,removed].filter(Boolean).join(" · "));
@@ -2137,8 +2142,11 @@ function restoreDraftModel(row,text){
      !sameDraftThread(choice.ref,row)||catalog?.write===false)return;
   // installModels reconciles these values against the new catalog.
   // Until that succeeds modelNeedsReview keeps Send disabled.
-  $("model").add(new Option(choice.model,choice.model,false,true));
-  if(choice.effort)$("effort").add(new Option(choice.effort,choice.effort,false,true));
+  showDraftChoice(choice);
+}
+function showDraftChoice({model,effort}){
+  $("model").add(new Option(model,model,false,true));
+  if(effort)$("effort").add(new Option(effort,effort,false,true));
 }
 function select(row,{initialText="",initialModels,createdAtRevision,resuming=false}={}){
   $("sentNotice")?.remove();
@@ -2914,14 +2922,17 @@ function syncOutgoing(events){
   if(!draft||draft.visible)return showOutgoing();
   showOutgoing(draft,r.check?"待核对":r.accepted?"已提交，正在同步…":r.message);
 }
-function keepUnsent(r,text,followup){
-  if(!text)return;
-  r.unsent=[...(r.unsentViewed?[]:r.unsent||[]),{text,followup}];
+function keepUnsent(r,text,followup,receipt){
+  // A newer command can own the visible receipt when an earlier status
+  // arrives. Keep only the refusal and count, never the original files.
+  const notice=[receipt?.failed&&receipt.message,missingFiles(receipt?.missingAttachments)].filter(Boolean).join(" · ");
+  if(!text?.trim()&&!notice)return;
+  r.unsent=[...(r.unsentViewed?[]:r.unsent||[]),{text,followup,notice}];
   r.unsentViewed=false;
 }
-function keepUnsentForSession(session,text,followup){
+function keepUnsentForSession(session,text,followup,sourceReceipt){
   const record=attempts.get(session)||{};
-  keepUnsent(record,text,followup);
+  keepUnsent(record,text,followup,sourceReceipt);
   attempts.set(session,record);
   if(current?.session===session)receipt();
 }
@@ -2962,6 +2973,13 @@ function restoreDraft(session,{text,warning},owner){
   }else if(here){$("text").value=text;withdrawnReview=warning;resize();}
   else saveDraft(session,text,warning);
 }
+const modelRejected=r=>["BAD_MODEL","BAD_EFFORT"].includes(r.rejection);
+function retireOfferedModels(offered){
+  // A fresher watch or another binding may have replaced this catalog.
+  if(offered!==modelOptions||!has("models"))return false;
+  installModels([]);modelReadFailed=version;
+  return true;
+}
 function finishOutgoing(r,late=false){
   const draft=r.outgoing;
   if(!draft||r.generation!==cycle)return;
@@ -2980,15 +2998,18 @@ function finishOutgoing(r,late=false){
       // with the original receipt, independent of the main draft.
       keepUnsent(attempts.get(r.session)||r,draft.text,r.followup);
     }else if(here&&!editing){
+      const choice=draft.pendingChoice;
+      if(choice&&modelRejected(r)&&choice.guard===version&&choice.writeAtStart===writeRevision&&
+         has("send_with_model")&&retireOfferedModels(choice.offered))showDraftChoice(choice);
       if(draft.warning)withdrawnReview=draft.warning;
       $("text").value=draft.text;resize();
     }else if(!here&&editing&&historyDraftBinding(current)?.session===r.session){
       // The history editor owns this thread's draft even before leaving it.
-      keepUnsentForSession(r.session,draft.text);
+      keepUnsentForSession(r.session,draft.text,null,r);
     }else if(!here&&attempts.get(r.session)===r&&!drafts.get(r.session))saveDraft(r.session,draft.text,draft.warning);
-    else if(draft.text){
-      // A late status result can belong to a receipt that is no longer shown.
-      keepUnsent(attempts.get(r.session)||r,draft.text);
+    else{
+      // File-only messages also need a recovery entry.
+      keepUnsent(attempts.get(r.session)||r,draft.text,null,r);
     }
   }else releaseEcho(r);
   if(here){
@@ -3270,11 +3291,11 @@ async function submit(op,reply){
   }finally{
     dispatching.delete(r);
     const sameDraft=guard===version&&writeAtStart===writeRevision&&r.generation===cycle;
-    const rejectedModel=sameDraft&&["BAD_MODEL","BAD_EFFORT"].includes(r.rejection);
-    // Some hosts have no model revision. Retire only the list that allowed
-    // this selection. A newer negotiated catalog may already be visible.
-    if(!linked&&rejectedModel&&args.model&&offered===modelOptions&&has("models")){
-      installModels([]);modelReadFailed=version;
+    const rejectedModel=sameDraft&&modelRejected(r);
+    if(!linked&&sameDraft&&args.model){
+      if(rejectedModel)retireOfferedModels(offered);
+      else if(r.check&&r.outgoing)
+        r.outgoing.pendingChoice={model:args.model,effort:args.effort,offered,guard,writeAtStart};
     }
     finish();
     // A refused ACP request may still announce a new permission mode.
@@ -3286,10 +3307,7 @@ async function submit(op,reply){
       selected=[];
       select({...linked,title:linked.title||source.title},{resuming:!!source.thread_ref&&!!snapshot?.events.length});
       if(files.length&&has("upload")){selected=files;renderFiles();}
-      if(choice){
-        $("model").add(new Option(choice,choice,false,true));
-        if(level)$("effort").add(new Option(level,level,false,true));
-      }
+      if(choice)showDraftChoice({model:choice,effort:level});
       if(policy)$("reviewer").value=policy;
       if(returnToDraft)keyboardTask=version;
       controls();
@@ -5826,7 +5844,10 @@ function confirmDisconnect(row,valid){
 }
 function consumeCommandDraft(session,draft){
   if(!draft)return;
-  if(current?.session===session&&$("text").value===draft){$("text").value="";resize();}
+  if(current?.session===session&&$("text").value===draft){
+    if(mobile&&phone.recording())phone.consumeRecordedDraft();
+    else{$("text").value="";resize();}
+  }
   if(drafts.get(session)?.text===draft)drafts.delete(session);
 }
 function titleError(value){

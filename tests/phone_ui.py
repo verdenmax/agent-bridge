@@ -1258,10 +1258,13 @@ class Device:
         # does, and a late transcription error must not take the keyboard.
         await page.evaluate("()=>{++observationRevision;refreshing={client:agentClient};}")
         try:
-            await box.fill("待替换的草稿")
+            await box.fill("/new 独立任务")
             await box.evaluate("el=>el.select()")
             await page.locator("#mic").click()
             await expect(page.locator("#hearing")).to_have_text("请核对")
+            # A delayed creation receipt must not remove the selected text
+            # before the recognizer has replaced it.
+            await page.evaluate('consumeCommandDraft(current.session,"/new 独立任务")')
             await page.evaluate("""()=>decisions([{kind:"question",request:"during-voice",
               title:"补充说明",questions:[{question:"文件名",options:[{label:"初稿"}]}]}])""")
             await expect(page.locator("#finishVoice")).to_be_enabled()

@@ -903,6 +903,16 @@ async def check_composer(page):
           pickers.close();messageFiles.close();attempts.delete("card");
         }
         catalog=grant;
+        // A later successful write must not hide an attachment-only refusal.
+        const older={session:"card",id:"file",generation:cycle,check:true,
+          outgoing:{text:"",files:1,dispatched:true}};
+        attempts.set("card",{id:"new",accepted:true});
+        response={state:"rejected",detail:"BAD_ATTACHMENT"};
+        await checkReceipt(older);
+        const notice=attempts.get("card").unsent?.[0]?.notice;
+        if(!notice?.includes("1 个附件未保留")||!notice.includes(errors.BAD_ATTACHMENT)||selected.length)
+          throw Error("lost an earlier attachment-only refusal");
+        attempts.delete("card");
         calls.length=0;
         // Reopen the task while a decision is travelling. The first watch
         // can carry a stale card alongside an unrelated new request.
@@ -1702,19 +1712,24 @@ async def check_composer(page):
         // Codex may reject a retired model without publishing a model revision.
         current={...idle,actions:[...idle.actions,"models"]};
         liveSettings=null;snapshot={events:[]};
-        model.value="future";model.onchange();
-        rpc=async op=>{
-          if(op==="send"){writes.push(op);return {state:"rejected",detail:"BAD_MODEL"};}
-          if(op==="models"){++reads;return {models:["next"]};}
-          throw Error(op);
-        };
-        await submit("send");
-        if(reads!==3||!retryModelRead()||!$("send").disabled||$("text").value!=="keep"||model.value!=="future")
-          throw Error("rejected model was still sendable");
-        await picker.onclick();
-        if(reads!==4||writes.length!==3||!$("choicePanel").querySelector('[data-model="next"]')||!$("send").disabled)
-          throw Error("model retry did not refresh only the catalog");
-        pickers.close();
+        for(const late of [false,true]){
+          installModels([{id:"future"}]);model.value="future";model.onchange();
+          const before=reads,prior=writes.length;
+          rpc=async op=>{
+            if(op==="send"){writes.push(op);if(late)return {state:"unknown"};}
+            if(op==="send"||op==="status")return {state:"rejected",detail:"BAD_MODEL"};
+            if(op==="models"){++reads;return {models:["next"]};}
+            throw Error(op);
+          };
+          await submit("send");
+          if(late)await checkReceipt(attempts.get(id));
+          if(reads!==before||!retryModelRead()||!$("send").disabled||$("text").value!=="keep"||model.value!=="future")
+            throw Error("rejected model was still sendable");
+          await picker.onclick();
+          if(reads!==before+1||writes.length!==prior+1||!$("choicePanel").querySelector('[data-model="next"]')||!$("send").disabled)
+            throw Error("model retry did not refresh only the catalog");
+          pickers.close();
+        }
       }finally{
         watching=false;attempts.delete(id);
         [current,snapshot,liveSettings,catalog,rpc,refresh,modelOptions,selected,online,streamReady,watchError,$("text").value]=saved;

@@ -54,6 +54,11 @@ const phone=(()=>{
       // Keep the unchanged suffix at the same distance below the editor.
       // A long replacement can otherwise leave the new caret off screen.
       box.scrollTop=ctx.end===ctx.draft.length?box.scrollHeight:box.scrollHeight-box.clientHeight-ctx.below;
+    }else if(ctx.consumed&&ctx.id===version&&$("text").value===ctx.draft){
+      // The command completed during dictation. On cancel or failure the
+      // old command is gone, and retry starts in the now-empty editor.
+      ctx.draft=$("text").value="";
+      ctx.start=ctx.end=0;resize();
     }else if(current)controls();
     ctx.refreshMenu?.();
   }
@@ -85,6 +90,9 @@ const phone=(()=>{
   }
   // Showing a menu can synchronously cancel a microphone that wasn't ready.
   // Otherwise update only the menu opened during this transcription.
+  function consumeRecordedDraft(){
+    if(dictation&&dictation.id===version)dictation.consumed=true;
+  }
   function afterDictation(refresh){
     if(dictation)dictation.refreshMenu=refresh;
     else refresh();
@@ -939,5 +947,5 @@ const phone=(()=>{
       if(enabled===false)show(false);
     };
   }
-  return {init,settings,syncSettings,syncConnection,cameraProblem,controls:sync,tool,savedTool,syncApprovalSheet,syncToolSheet,updates,cancel,coverComposer,afterDictation,recording:()=>!!dictation,nextTag};
+  return {init,settings,syncSettings,syncConnection,cameraProblem,controls:sync,tool,savedTool,syncApprovalSheet,syncToolSheet,updates,cancel,coverComposer,afterDictation,consumeRecordedDraft,recording:()=>!!dictation,nextTag};
 })();
