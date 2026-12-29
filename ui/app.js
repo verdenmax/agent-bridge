@@ -1957,10 +1957,10 @@ async function watch(session,active,initialText=""){
 function reconcileReviewer(row){
   const menu=$("reviewer");
   if(!menu.value||row.actions.includes(menu.dataset.intent||"reviewer"))return;
-  // While a turn is stopping Codex can temporarily offer only history
-  // and models. This list says nothing about the next turn's grants.
+  // A managed review can stream and stop without accepting input.
+  // Keep the next choice until input returns or the device loses its grant.
   const paused=row.state==="active"||row.readonly_reason==="WRITER_BUSY";
-  if(paused&&!row.actions.some(a=>["stream","reviewer","send"].includes(a)))return;
+  if(paused&&!row.actions.some(a=>["steer","reviewer","send"].includes(a)))return;
   menu.value="";
 }
 async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={}){

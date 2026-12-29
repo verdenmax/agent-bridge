@@ -1036,6 +1036,8 @@ async def check_composer(page):
       controls();
       if(plus.dispatchEvent(new KeyboardEvent("keyup",{key:" ",bubbles:true,cancelable:true})))
         throw Error("plus changed action during a press");
+      reconcileReviewer({...current,actions:["history","models","fork","interrupt","stream"]});
+      if($("reviewer").value!=="auto_review")throw Error("peer review discarded our next policy");
       reconcileReviewer(current);
       if($("reviewer").value!=="auto_review")throw Error("stopping a peer turn discarded our next policy");
       $("text").focus();
