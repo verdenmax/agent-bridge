@@ -370,6 +370,25 @@ async def workspace(b,root,session,other,peer,remote):
     call,notice=previous["events"]
     assert len(latest["events"])==95 and call["id"]==tool_id
     assert notice["notice"]=="turn_aborted" and not notice.get("turn_boundary")
+    # Cutting inside the same interrupted group would make the earlier
+    # unanswered call look active again. Exercise the second page as well.
+    waiting_call=log("response_item",type="function_call",call_id="waiting",name="read",arguments="{}")
+    failed_call=log("response_item",type="function_call",call_id="failed",name="read",arguments="{}")
+    failed_call+=log("response_item",type="function_call_output",call_id="failed",output={"is_error":True})
+    # The continued scan for turn metadata must ignore blank lines.
+    interrupted=data+"\n"+waiting_call+failed_call+stop
+    path.write_text(interrupted+tail*94)
+    assert len((await remote("transcript",key))["events"])==94
+    path.write_text(interrupted+tail*190)
+    latest=await remote("transcript",key)
+    middle=await remote("transcript",key,"--before",str(latest["before"]))
+    assert (len(latest["events"]),len(middle["events"]))==(96,94)
+    before=str(middle["before"])
+    call,waiting,failed,notice=(await remote("transcript",key,"--before",before))["events"]
+    assert call["id"]==tool_id and waiting["status"]=="running" and failed["status"]=="failed"
+    assert notice["notice"]=="turn_aborted"
+    raw=(await remote("tool-detail",key,failed["id"],"--before",before,"--raw"))["text"]
+    assert [frame["call_id"] for frame in json.loads(raw)]==["failed","failed"]
     # A silent turn has no visible user line to separate it from the old call.
     path.write_text(data+log("event_msg",type="task_started",turn_id="second")+
                     log("event_msg",type="turn_aborted",turn_id="second"))

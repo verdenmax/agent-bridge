@@ -2148,6 +2148,7 @@ fn read_since(
     let mut calls = BTreeSet::new();
     let mut tools = ArchiveCalls::default();
     let mut tool_edge = None;
+    let mut older_tool = false;
     let mut skipped = false;
     let mut malformed = false;
     let mut settings = EngineSettings::default();
@@ -2207,6 +2208,10 @@ fn read_since(
             malformed = true;
             skipped = true;
         }
+        if page_full {
+            // Blank or malformed metadata lines cannot move a settled cut.
+            continue;
+        }
         // Measure visible rows, not wire fragments. The matching call and result
         // share one slot even when they land exactly at the page boundary.
         let mut added = 0;
@@ -2219,7 +2224,8 @@ fn read_since(
             }
             added += 1;
         }
-        if page_full || (count > 0 && count + added > 96 + tools.pairs.len()) {
+        if count > 0 && count + added > 96 + tools.pairs.len() {
+            older_tool = rows.last().is_some_and(|row| row["kind"] == "tool");
             if before.is_some() || context_seen {
                 break;
             }
@@ -2257,17 +2263,22 @@ fn read_since(
     {
         blocks.truncate(kept);
         cursor = edge;
+        older_tool = true;
     }
-    // A trailing interruption belongs to the older tools. Preserve their
-    // byte cursor when the normal page cut would leave the notice on its own.
+    // An interruption closes the entire run of calls. If the page cuts
+    // between calls, move the visible fragment with its notice. Blocks are
+    // newest first; keep at least one to advance past overlong groups.
     if cursor > floor
-        && blocks.len() > 1
-        && let Some((end, rows)) = blocks.last()
+        && let Some(kept) = blocks.iter().rposition(|(_, rows)| {
+            !older_tool || rows[0]["kind"] != "tool" || rows[0]["turn_boundary"] == true
+        })
+        && kept > 0
+        && let (end, rows) = &blocks[kept]
         && rows[0]["notice"] == "turn_aborted"
         && rows[0]["turn_boundary"] != true
     {
         cursor = *end;
-        blocks.pop();
+        blocks.truncate(kept);
     }
     if cursor <= floor {
         cursor = 0;
