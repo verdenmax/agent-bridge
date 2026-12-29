@@ -5347,7 +5347,6 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(file_links).to_have_text(["查看计划","示例"])
             plan_link=file_links.first
             await expect(page.locator("#messages .me .fileCard")).to_have_count(2)
-            await expect(page.locator("#messages .me .fileCard img")).to_have_count(1)
             await expect(page.locator("#messages")).not_to_contain_text("only-in-preview")
             await expect(page.locator("#outgoing")).not_to_be_visible()
             if page is app:
@@ -5357,9 +5356,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await reply_cards(page,name,capture)
             if page is app:
                 await expect(app.locator("#messages .replyFile").last).to_be_in_viewport(ratio=1)
-                sent_photo=app.locator("#messages .me .fileCard").first
-                await sent_photo.scroll_into_view_if_needed()
-                await expect(sent_photo).to_be_in_viewport(ratio=1)
+            # A short-lived row above a long, fast reply may never have
+            # intersected the viewport. Only visible thumbnails are fetched.
+            sent_photo=page.locator("#messages .me .fileCard").first
+            await sent_photo.scroll_into_view_if_needed()
+            await expect(sent_photo).to_be_in_viewport(ratio=1)
+            await expect(page.locator("#messages .me .fileCard img")).to_have_count(1)
             await capture(page,name+"-attachments")
             # The link owns the hold even inside a message with its own menu.
             if page is app:
