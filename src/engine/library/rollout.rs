@@ -58,6 +58,58 @@ impl Prefix {
     }
 }
 
+// A paginated fork freezes only the referenced prefix of its parent. Keep
+// one digest per observed boundary, independent of later parent activity.
+pub(super) struct Bookmark {
+    parent: String,
+    end: u64,
+    proof: std::sync::Mutex<Option<(Stamp, [u8; 32])>>,
+}
+impl Bookmark {
+    pub fn new(parent: String, end: u64) -> Self {
+        Self {
+            parent,
+            end,
+            proof: Default::default(),
+        }
+    }
+    pub fn identity(&self) -> (&str, u64) {
+        (&self.parent, self.end)
+    }
+    pub fn parent<'a>(&self, rows: &'a Entries) -> Option<&'a Entry> {
+        rows.values()
+            .find(|p| p.engine == "codex" && p.native == self.parent)
+    }
+    pub fn check(&self, log: &mut Log, stamp: Stamp) -> Result<u64> {
+        ensure!(self.end > 0 && self.end <= log.len, "CORRUPT_HISTORY");
+        let mut proof = self.proof.lock().unwrap();
+        if proof.is_some_and(|(checked, _)| checked == stamp) {
+            return Ok(self.end);
+        }
+        log.file.rewind()?;
+        let mut hash = Sha256::new();
+        {
+            let mut input = reader(&mut log.file, log.compressed)?;
+            let size = self.end - 1;
+            ensure!(
+                io::copy(&mut input.by_ref().take(size), &mut hash)? == size,
+                "CORRUPT_HISTORY"
+            );
+            let mut last = [0];
+            input.read_exact(&mut last)?;
+            ensure!(last == [b'\n'], "CORRUPT_HISTORY");
+            hash.update(last);
+        }
+        let digest: [u8; 32] = hash.finalize().into();
+        ensure!(
+            file_stamp(&log.file)? == stamp && proof.is_none_or(|(_, old)| old == digest),
+            "STALE_BINDING"
+        );
+        *proof = Some((stamp, digest));
+        Ok(self.end)
+    }
+}
+
 pub(super) struct Log {
     file: File,
     compressed: bool,
@@ -292,8 +344,22 @@ async fn compressed_history() -> Result<()> {
         let page = tokio::time::timeout(Duration::from_secs(5), read).await??;
         assert_eq!(page["events"][0]["text"], "native continuation");
     }
-    fs::remove_file(&child)?;
     fs::remove_file(&other)?;
+    // Restoring and extending a parent cannot change a branch's frozen text.
+    let request = transcript(&entries[&child].key);
+    let restored = library
+        .run(&cfg, &request, None, true, Pins::default())
+        .await?;
+    assert_eq!(restored["events"], branch["events"]);
+    fs::write(&plain, data.replace("prompt 119", "prompt xxx"))?;
+    assert!(
+        library
+            .run(&cfg, &request, None, true, Pins::default())
+            .await
+            .is_err()
+    );
+    fs::write(&plain, format!("{data}{added}\n"))?;
+    fs::remove_file(&child)?;
     let current = library
         .run(&cfg, &transcript(&key), None, true, Pins::default())
         .await?;

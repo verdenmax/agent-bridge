@@ -20,7 +20,7 @@ const RECORD_LIMIT: u64 = 3 * BLOCK;
 struct Entry {
     summary: Summary,
     inherited: Option<u64>,
-    base: Option<(String, u64)>,
+    base: Option<Arc<rollout::Bookmark>>,
     path: PathBuf,
     version: Stamp,
     prefix: Arc<rollout::Prefix>,
@@ -33,7 +33,12 @@ impl Entry {
             && self.subagent == other.subagent
             && self.parent == other.parent
             && self.inherited == other.inherited
-            && self.base == other.base
+            && self.base.as_deref().map(rollout::Bookmark::identity)
+                == other.base.as_deref().map(rollout::Bookmark::identity)
+    }
+    fn inherit(&mut self, previous: &Self) {
+        self.summary.key.clone_from(&previous.key);
+        self.base.clone_from(&previous.base);
     }
     fn same_file(&self, other: &Self) -> bool {
         self.version.dev == other.version.dev
@@ -448,7 +453,7 @@ fn indexed(
                 // Subagents above deliberately expose only their own work.
                 if forked && !p["history_base"].is_null() {
                     let bookmark = &p["history_base"];
-                    base = Some((
+                    base = Some(Arc::new(rollout::Bookmark::new(
                         bookmark["thread_id"]
                             .as_str()
                             .context("CORRUPT_HISTORY")?
@@ -456,7 +461,7 @@ fn indexed(
                         bookmark["end_byte_offset"]
                             .as_u64()
                             .context("CORRUPT_HISTORY")?,
-                    ));
+                    )));
                 }
                 // The creator may change or be absent. Observe every visible root
                 // with its own lifecycle evidence, including application-defined features.
@@ -608,7 +613,10 @@ impl Origin {
     pub async fn older(&self, before: u64) -> Result<Value> {
         let entries = self
             .library
-            .entries(&self.config, rollout::packed(&self.entry.path))
+            .entries(
+                &self.config,
+                rollout::packed(&self.entry.path) || self.entry.base.is_some(),
+            )
             .await?;
         let entry = self.entry.current(&entries)?;
         tokio::task::spawn_blocking(move || {
@@ -829,7 +837,7 @@ impl Index {
         if let Some(mut e) = entry {
             if let Some(previous) = old.entries.get(&path) {
                 if e.same_file(previous) {
-                    e.summary.key = previous.key.clone();
+                    e.inherit(previous);
                 }
             } else if engine == "codex"
                 && !rollout::packed(&path)
@@ -860,11 +868,11 @@ impl Verifying {
             && !self.pending.contains_key(&entry.path))
         .then(|| (self.rows.clone(), self.names))
     }
-    fn verified_keys(&self) -> Vec<(PathBuf, String)> {
+    fn verified_files(&self) -> Vec<(PathBuf, Entry)> {
         self.pending
             .iter()
             .filter(|(path, old)| old.prefix.matches(&self.rows[*path]).unwrap_or(false))
-            .map(|(path, old)| (path.clone(), old.key.clone()))
+            .map(|(path, old)| (path.clone(), old.clone()))
             .collect()
     }
 }
@@ -966,11 +974,11 @@ impl Library {
                     pending,
                 });
                 verifying.send_replace(Arc::downgrade(&snapshot));
-                let matches = snapshot.verified_keys();
+                let matches = snapshot.verified_files();
                 drop(snapshot);
-                for (path, key) in matches {
+                for (path, previous) in matches {
                     if let Some(entry) = Arc::make_mut(&mut index.entries).get_mut(&path) {
-                        entry.summary.key = key;
+                        entry.inherit(&previous);
                     }
                 }
                 if path_stamp(&names).ok() != index.names_stamp {
@@ -1409,10 +1417,18 @@ impl Library {
                     .context("NO_HISTORY")?
                     .clone();
                 ensure!(allowed(&entry), "DENIED");
-                if rollout::packed(&entry.path) {
-                    let path = entry.path.clone();
-                    if !tokio::task::spawn_blocking(move || rollout::candidate(&path, true)).await?
-                    {
+                if rollout::packed(&entry.path) || entry.base.is_some() {
+                    let root = entry.clone();
+                    let rows = data.clone();
+                    let restored = tokio::task::spawn_blocking(move || {
+                        std::iter::successors(Some(&root), |row| row.base.as_ref()?.parent(&rows))
+                            .take(64)
+                            .any(|row| {
+                                rollout::packed(&row.path) && !rollout::candidate(&row.path, true)
+                            })
+                    })
+                    .await?;
+                    if restored {
                         // Only an indexed, prefix-verified sibling may retain the old key.
                         data = self.entries(cfg, true).await?;
                         entry = entry.current(&data)?;
@@ -1542,7 +1558,7 @@ fn history_files(e: &Entry, entries: &Entries) -> Result<Vec<HistoryFile>> {
     let mut files = vec![];
     let mut seen = BTreeSet::new();
     let mut row = e;
-    let mut boundary = None;
+    let mut boundary: Option<&rollout::Bookmark> = None;
     loop {
         ensure!(
             files.len() < 64 && seen.insert(&row.native),
@@ -1562,31 +1578,25 @@ fn history_files(e: &Entry, entries: &Entries) -> Result<Vec<HistoryFile>> {
             if boundary.is_some() { 0 } else { BLOCK },
             (meta == row.version).then_some(row.prefix.as_ref()),
         )?;
-        let end = boundary.unwrap_or(f.len);
-        if boundary.is_some() {
-            ensure!(end > 0 && end <= f.len, "CORRUPT_HISTORY");
-            let mut last = vec![];
-            f.append(end - 1, end, &mut last)?;
-            ensure!(last == b"\n", "CORRUPT_HISTORY");
-        }
+        let end = match boundary {
+            Some(bookmark) => bookmark.check(&mut f, meta)?,
+            None => f.len,
+        };
         files.push(HistoryFile {
             file: f,
             len: end,
             inherited_scope: boundary.map(|_| row.pin().scoped),
         });
-        let Some((parent, offset)) = &row.base else {
+        let Some(bookmark) = &row.base else {
             break;
         };
-        row = entries
-            .values()
-            .find(|p| p.engine == "codex" && &p.native == parent)
-            .context("MISSING_HISTORY_BASE")?;
+        row = bookmark.parent(entries).context("MISSING_HISTORY_BASE")?;
         ensure!(
             row.project == e.project && !row.subagent,
             "MISSING_HISTORY_BASE"
         );
         check_source(&verify_identity(row)?, entries)?;
-        boundary = Some(*offset);
+        boundary = Some(bookmark);
     }
     files.reverse();
     Ok(files)
