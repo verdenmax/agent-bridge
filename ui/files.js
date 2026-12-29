@@ -153,11 +153,13 @@ const messageFiles=(()=>{
   }
   // Message nodes can outlive an individual file grant. Update only their
   // host-path controls, leaving embedded files, text selections and tool state alone.
+  const inScope=f=>catalog?.files&&(f.root||withinFileScope(f.project)&&
+    (catalog.machine||!f.project||catalog.project===f.project))&&
+    (catalog.file_policy?.hidden||!f.path.split("/").some(p=>p.startsWith(".")));
   function syncReference(control,f=control.fileReference){
     if(!control.fileReference)bindMenu(control,f,()=>!control.disabled&&!control.closest("dialog:not([open])"));
     control.fileReference=f;
-    control.disabled=!catalog?.files||!withinFileScope(f.project)||
-      (!catalog.file_policy?.hidden&&f.path.split("/").some(p=>p.startsWith(".")));
+    control.disabled=!inScope(f);
   }
   function syncReferences(){
     fileSnapshots.clear();
@@ -567,7 +569,10 @@ const messageFiles=(()=>{
       const save=button("","fileSave",()=>open(f,"save"));
       guardDownload(save);
       save.title=filePreview.saveLabel()+" "+target;save.setAttribute("aria-label",save.title);
-      if(f.path)save.classList.add("projectSave");
+      if(f.path){
+        save.classList.add("projectSave");
+        save.hidden=displays.limited(f);
+      }
       save.append(icon("download"));box.append(save);
       if(preview)displays.attach(box,f,shortFolder||folder);
     }
@@ -914,11 +919,13 @@ const messageFiles=(()=>{
   }
   function bindMenu(row,f,live){
     const available=()=>live()&&row.isConnected;
+    // Fresh directory metadata supersedes a limit learned from a message.
+    const limitedFile=()=>Number.isInteger(f.size)?overLimit(f.size):displays.limited(f);
     messageActions.bindHold(row,at=>{
       if(!available())return;
       // A touch hold opens the menu before the file receives a native click.
       row.focus({preventScroll:true});
-      const limited=overLimit(f.size);
+      const limited=limitedFile();
       const items=[["document",limited?"文件信息":"预览",()=>open(f)],["copy","复制路径",async()=>{
         await copyText(f.path,row);
         if(available())flash("已复制相对路径");
@@ -936,7 +943,7 @@ const messageFiles=(()=>{
         if(mobile)items.push(["share","分享文件",()=>open(f,"share")]);
       }
       const valid=()=>{
-        if(!available()||limited!==overLimit(f.size)||reference&&!permitted())return false;
+        if(!available()||limited!==limitedFile()||reference&&!permitted())return false;
         const next=quoteAllowed(f);
         if(reference&&refresh&&ready!==next){
           ready=next;
@@ -999,16 +1006,26 @@ const messageFiles=(()=>{
         status.textContent="无法读取本机副本。请在联网后重新打开原文件。";
         return;
       }
-      if(f.path)displays.refresh(f,{unavailable:e.message==="FILE_TOO_LARGE"?"超出预览上限":"暂时无法预览"});
       if(f.path&&e.message==="FILE_TOO_LARGE"){
+        // A file may have grown since the directory was read. Retire a
+        // stale small size until the directory or the file is opened again.
+        if(!overLimit(f.size))delete f.size;
+        displays.refresh(f,{tooLarge:true});
         status.textContent=[failure(e),origin,f.path].filter(Boolean).join(" · ");
         pathActions();
         body.append(actions,result);
         observeInfo();
         return;
       }
+      if(f.path)displays.refresh(f,{unavailable:"暂时无法预览"});
       status.textContent=e.message==="DENIED"?
         (f.path?"无法读取文件，可能已移动、删除或不在授权范围内。":"无法读取附件，请检查会话权限。"):failure(e);
+      // Identify same-named files using only the relative path already
+      // available to the caller. Never include the host's directory on failure.
+      if(f.path&&f.path!==f.name&&inScope(f)){
+        status.textContent+="\n"+f.path;
+        observeInfo();
+      }
       if(f.local&&origin)status.textContent+=" · "+origin;
       if(!overLimit(f.local?.size)&&!["DENIED","FILE_TOO_LARGE","FILE_EXPIRED"].includes(e.message))
         body.append(button("重试","border",()=>{if(live())open(f,intent);}));

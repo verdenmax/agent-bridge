@@ -3,6 +3,8 @@ import asyncio
 import base64
 import io
 import zipfile
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from playwright.async_api import expect
 
 
@@ -86,6 +88,50 @@ async def reply_cards(page,client,capture):
             }""")
         else:
             await expect(hit).to_have_text("UI preview safe <script>demo</script>")
+
+
+async def reply_file_limits(page,project):
+    """A limit learned from a reply must follow its path, never a basename."""
+    with TemporaryDirectory(dir=project) as directory:
+        other=Path(directory)/"plan.md"
+        path=other.relative_to(project).as_posix()
+        with other.open("wb") as stream:stream.truncate(64*1024*1024+1)
+        await page.evaluate("""path=>{
+          const row=messageRow({role:"assistant",text:"[原稿](plan.md) 和 [第二份]("+path+")"},current);
+          row.id="limitProbe";
+          row.style.cssText="position:fixed;inset:0;z-index:100;background:var(--surface)";
+          document.body.append(row);
+          row.querySelector(".replyFile:last-child .fileSave").focus();
+        }""",path)
+        row=page.locator("#limitProbe")
+        cards=row.locator(".replyFile")
+        menu=page.locator("#choicePanel")
+        viewer=page.locator("#fileViewer")
+        try:
+            await expect(cards.last).to_contain_text("超出预览上限")
+            await expect(cards.last.locator(".fileSave")).to_be_hidden()
+            await expect(cards.last.locator(".fileOpen")).to_be_focused()
+            await expect(cards.first.locator(".fileSave")).to_be_visible()
+            await row.locator(".fileLink").last.press("Shift+F10")
+            await expect(menu.locator("button")).to_have_text(["文件信息","复制路径","引用路径"])
+            await menu.get_by_text("文件信息",exact=True).click()
+            await expect(viewer).to_contain_text("超过 64 MiB")
+            await page.locator("#fileClose").click()
+            other.write_text("# 新版说明")
+            await cards.last.locator(".fileOpen").click()
+            await expect(viewer).to_contain_text("新版说明")
+            await expect(viewer.locator(".fileActions .primary")).to_be_visible()
+            await page.locator("#fileClose").click()
+            await expect(cards.last.locator(".fileSave")).to_be_visible()
+            await expect(cards.last.locator(".fileExcerpt")).to_contain_text("新版说明")
+            other.unlink()
+            await row.locator(".fileLink").last.click()
+            await expect(viewer).to_contain_text("无法读取文件")
+            await expect(viewer).to_contain_text(path)
+            await expect(viewer).not_to_contain_text(str(project))
+            await page.locator("#fileClose").click()
+        finally:
+            await row.evaluate("row=>row.remove()")
 
 
 async def preview_contract(pc,app,device,capture):

@@ -8,6 +8,20 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
   const code=filePreview.codeNames;
   const text=/\.(?:txt|log|md|markdown|mdown|mkd|htm[l]?|[ct]sv)$/i;
   const pending=new Set();
+  // A message has no authoritative file size. Remember an observed limit
+  // only in this view. Opening the file again always asks the host.
+  const oversized=new Set();
+  const limited=f=>oversized.size>0&&!!f.path&&oversized.has(fileSnapshots.key(f));
+  function syncLimits(){
+    for(const save of document.querySelectorAll(".projectSave")){
+      const open=save.previousElementSibling;
+      if(!open?.fileReference)continue;
+      const hidden=limited(open.fileReference);
+      if(hidden&&document.activeElement===save)open.focus({preventScroll:true});
+      save.hidden=hidden;
+    }
+    pickers.check();
+  }
   function symbol(mark,f){
     const name=f.name;
     let kind="plain",sign="document";
@@ -145,6 +159,10 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
         info("未获文件权限",null,true);
         return;
       }
+      if(limited(f)){
+        info("超出预览上限",null,true);
+        return;
+      }
       if(snapshot?.unavailable){
         info(snapshot.unavailable,null,true);
         return;
@@ -189,7 +207,10 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
         }catch(e){
           if(!live())return;
           if(connectionInterrupted(e))box.dataset.retryPreview="";
-          if(e.message==="FILE_TOO_LARGE")info("超出预览上限",null,true);
+          if(e.message==="FILE_TOO_LARGE")update(box,live,()=>{
+            if(f.path)refresh(f,{tooLarge:true});
+            else info("超出预览上限",null,true);
+          });
           if(e.message==="DENIED")update(box,live,()=>{
             // A path in prose may be an example or a file yet to be created.
             // Its original link remains the retry target.
@@ -204,8 +225,8 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
       });
     }
     box.syncFile=sync;
-    if(f.path)box.planRefresh=(ref,snapshot)=>{
-      if(!sampled||ref.path!==f.path||ref.project!==f.project||ref.fileSession!==f.fileSession||
+    if(f.path)box.planRefresh=(ref,snapshot,limitChanged)=>{
+      if(!sampled&&!limitChanged||ref.path!==f.path||ref.project!==f.project||ref.fileSession!==f.fileSession||
         ref.root!==f.root||version&&version===snapshot.version)return;
       const rect=box.getBoundingClientRect();
       const shown=rect.width&&rect.bottom>0&&rect.top<innerHeight;
@@ -216,13 +237,20 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
   function refresh(f,snapshot){
     // The full viewer has already authorized and fetched this version. Do
     // not transfer it again, or keep the full file pinned to a hidden row.
-    if(!f.path||fileDisplay.compact())return;
+    if(!f.path)return;
+    const limitChanged=!snapshot.unavailable&&limited(f)!==!!snapshot.tooLarge;
+    if(limitChanged){
+      const key=fileSnapshots.key(f);
+      if(snapshot.tooLarge)oversized.add(key);else oversized.delete(key);
+      syncLimits();
+    }
+    if(fileDisplay.compact()&&!limitChanged)return;
     const {blob,size}=snapshot;
     if(blob&&size>32768)snapshot.blob=blob.slice(0,documents.test(f.name)||images.test(f.name)?
       (size<=filePreview.cardLimit?size:32768):32768);
     const changes=[];
     for(const box of document.querySelectorAll(".replyFile")){
-      const change=box.planRefresh?.(f,snapshot);
+      const change=box.planRefresh?.(f,snapshot,limitChanged);
       if(change)changes.push(change);
     }
     if(changes.length)batch(()=>{for(const change of changes)change();});
@@ -240,6 +268,7 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
     for(const apply of restore)apply?.();
   }
   function syncDisplay(onlyPaths=false){
+    if(onlyPaths&&oversized.size){oversized.clear();syncLimits();}
     batch(()=>{
       for(const card of document.querySelectorAll(".replyFile")){
         if(!onlyPaths||card.querySelector(".projectSave"))card.syncFile();
@@ -247,6 +276,7 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
     });
   }
   function reset(){
+    oversized.clear();
     clearTimeout(press?.timer);
     press=null;
     for(const task of pending)task.abort();
@@ -256,5 +286,5 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
     // Retry only interrupted reads, through the usual visibility queue.
     for(const card of document.querySelectorAll(".replyFile[data-retry-preview]"))card.syncFile();
   }
-  return {attach,syncDisplay,refresh,reset,pressedAnchor,reconnect};
+  return {attach,syncDisplay,refresh,reset,pressedAnchor,reconnect,limited};
 }

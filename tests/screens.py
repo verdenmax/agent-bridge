@@ -16,7 +16,7 @@ from playwright.async_api import async_playwright, expect
 import zxingcpp
 from clients import Phone, main
 from phone_ui import Device, FileStore, agent_contract, touch_targets
-from file_preview import download_once,preview_contract,reply_cards
+from file_preview import download_once,preview_contract,reply_cards,reply_file_limits
 
 
 async def hold_key(page,key):
@@ -5325,6 +5325,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         assert device_ui.exports.pop(broken.name)==broken.read_bytes()
         await app.locator("#fileClose").click()
         await app.get_by_label("文件排序").select_option("modified")
+        # The refreshed directory sees the smaller file even if its earlier
+        # preview was too large. Its menu must follow the updated listing.
+        await expect(row).to_contain_text("3 B")
+        await row.press("Shift+F10")
+        await expect(app.locator("#choicePanel")).to_contain_text("保存到设备")
+        await app.keyboard.press("Escape")
         # A delayed directory read can cross a change of approval authority.
         started,release=store["deny_search"]=asyncio.Event(),asyncio.Event()
         await app.get_by_label("搜索当前目录").fill("plan.md")
@@ -6076,6 +6082,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                     ["./交付 1.txt","docs/交付 1.txt"],["src/main.rs","docs/src/main.rs"],
                     [r".\目录 B\复核 2.txt","docs/目录 B/复核 2.txt"]]
             # Adjacent project cards may save different files with the same basename.
+            await reply_file_limits(page,b.project)
             assert await page.evaluate("""()=>{
               const thread={engine:"codex",project:"/work"},paths=["初稿  A/说明.txt","终稿 B/说明.txt"];
               const tool=messageFiles.tool({name:"fileChange",input:JSON.stringify({changes:paths.map(path=>({path}))})},thread);
