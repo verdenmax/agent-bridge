@@ -6310,6 +6310,9 @@ async function setPin(row,pinned){
 // A rejected first send can leave the log selected with a new, idle binding.
 function disconnectTarget(row){
   if(!row||mobile||!online||snapshot?.active_turn||busy.has(row.session)||attempts.get(row.session)?.check)return;
+  // A failed watch leaves the previous idle actions in the roster. An
+  // explicitly offline engine, however, still needs its cleanup action.
+  if(!sessionReady()&&!taskOffline(row))return;
   const handle=row.state==="history"?connected(row):row;
   if(handle?.managed&&handle.actions.includes("close")&&!busy.has(handle.session)&&!attempts.get(handle.session)?.check)return handle;
 }
@@ -6319,9 +6322,12 @@ function confirmDisconnect(row,valid){
     "仅移除 Bridge 的续聊入口。已有历史会保留，原终端不受影响。";
   const extra=row.pinned?"这条会话已置顶，断开后仍会置顶。":"";
   const warning=selected.length||$("text").value.trim()?"请先保存未发送的草稿和附件。":"";
-  const notice=el("p",note+extra+warning);
+  const notice=el("p",note+extra+warning,"sessionInfo");
+  const available=()=>valid()&&disconnectTarget(current)?.session===session;
+  // Retire a pending confirmation on loss of readiness, never a close in flight.
+  notice.sync=()=>{if(closing!==session&&!available())dismiss();};
   sessionModal("断开 Bridge 连接",notice,confirmation("确认断开","border wide",async()=>{
-    if(!valid()||disconnectTarget(current)?.session!==session)throw Error("STALE_BINDING");
+    if(!inDialog(notice)||!available())throw Error("STALE_BINDING");
     if(closing)throw Error("BUSY");
     const source=current.session,linked=attempts.get(source),generation=cycle;
     // Close may start in a log while its separate live row is still selectable.

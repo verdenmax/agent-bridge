@@ -1947,6 +1947,35 @@ async def check_composer(page):
           if((await unchanged).cursor!=="next")throw Error("title change lost idle cursor");
         }finally{agentClient=real;current=idle;}
         snapshot={events:[],engine_settings:previous};liveSettings=previous;
+        // An interrupted watch is different from an engine reported offline.
+        // A press spanning the outage must not revive the old confirmation.
+        if(!mobile){
+          const panel=$("choicePanel"),call=rpc,draft=$("text").value;
+          const disconnect=()=>{
+            $("commands").click();
+            return [...panel.querySelectorAll(".actionRow")].find(b=>b.textContent.includes("断开 Bridge 连接"));
+          };
+          try{
+            rpc=async op=>{writes.push(op);throw Error("STALE_BINDING");};
+            current={...idle,actions:["history","send","close"]};controls();
+            if(!disconnect())throw Error("missing idle disconnect");
+            watchError="OFFLINE";controls();
+            if(panel.open||disconnect())throw Error("disconnect available during a failed watch");
+            watchError="";controls();
+            disconnect().click();
+            const confirm=$("dialogBody").querySelector("button");
+            watchError="OFFLINE";controls();
+            if($("modal").open)throw Error("disconnect confirmation survived watch failure");
+            watchError="";controls();
+            await confirm.onclick();
+            if(writes.length||$("text").value!==draft||!disconnect())throw Error("stale disconnect after recovery");
+            pickers.close();
+            current={...current,engine:"antigravity",state:"offline",actions:["history","close"]};controls();
+            if(!disconnect())throw Error("offline engine cannot be disconnected");
+          }finally{
+            pickers.close();rpc=call;current=idle;watchError="";controls();
+          }
+        }
         // A refused first send leaves the log open. A writer lock on the
         // resumed binding hides its approval actions until the next list.
         const priorRoster=roster,priorHistory=historyModels;
