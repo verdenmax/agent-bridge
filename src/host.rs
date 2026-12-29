@@ -384,8 +384,13 @@ impl Host {
         };
         selection.resolve(cfg, acp.as_deref()).await
     }
+    async fn installations(&self, cfg: &Config, local: bool) -> Result<Value> {
+        let report = cfg.engine_report(local).await?;
+        self.quotas.observe_installations(&report);
+        Ok(report)
+    }
     pub async fn engine_check(&self) -> Result<Value> {
-        let report = self.cfg.engine_report(true).await?;
+        let report = self.installations(&self.cfg, true).await?;
         self.quotas.recheck_installations();
         Ok(report)
     }
@@ -415,7 +420,7 @@ impl Host {
         // Refresh before the stdio probe. A lower-priority Windows CLI may
         // still be cached and launchable after another one is installed.
         if a.write {
-            result["installations"] = base.engine_report(false).await?;
+            result["installations"] = self.installations(&base, false).await?;
         }
         for h in task::ENGINES {
             result["harnesses"][h] = json!(task::models(&base, h, &acp).await?);
@@ -884,7 +889,7 @@ impl Host {
                     ensure!(!*scope_only, "BAD_INPUT");
                     ensure!(a.workspace && a.write, "DENIED");
                     let cfg = self.select_project(&a, Some(path))?;
-                    scope["installations"] = cfg.engine_report(false).await?;
+                    scope["installations"] = self.installations(&cfg, false).await?;
                     let models = task::models(&cfg, "codex", &[]).await?;
                     scope["model_project"] = json!(path);
                     scope["harnesses"] = json!({"codex":models});

@@ -64,7 +64,7 @@ const pending=new Map(), drafts=new Map(), attempts=new Map(), previews=new Map(
 const unconfirmed=new Set();
 const names = {claude:"Claude Code",codex:"Codex",antigravity:"Antigravity"};
 const errors={STALE_ADMIN:"管理服务已变化，本次未操作。请重新打开「网络与中继」核对。",BAD_INVITE:"邀请无效、已兑换或已过期",DEVICE_LIMIT:"中继设备名额已满，请先在电脑上移除旧手机",ALREADY_JOINED:"此设备已加入其他成员，请先解除原绑定",RELAY_OFFLINE:"中继未响应或身份校验失败，请检查邀请来源和网络",RELAY_UNAVAILABLE:"中继暂不可用，请检查是否已暂停、过期或额度不足。",REQUIRES_DIRECT:"请在直连模式下配置自建中继",DIRECT_FAILED:"未能建立 P2P 直连，未转发消息。请尝试同一 Wi-Fi 或更换网络。",DENIED:"没有权限，或电脑已撤销授权",OFFLINE:"暂时连不上电脑",STALE_BINDING:"原会话已结束，请重新选择",EXPIRED:"二维码已失效，请在电脑上重新生成",CLAIMED:"二维码已被使用，请重新生成",BAD_TICKET:"无法识别配对信息",MISMATCH:"设备或会话不匹配",BAD_FRAME:"内容过长或格式无效",BAD_INPUT:"请检查消息长度与内容",BUSY:"当前会话正在处理请求",STALE_TURN:"这一轮已结束，请检查最新状态",NOT_FOUND:"未查到该命令，请先核对原终端",READ_ONLY:"当前仅允许查看",NETWORK_DISABLED:"请用 --network direct 或 relay 启动服务",AUTH_REQUIRED:"请先在电脑上登录 Antigravity",NO_HISTORY:"正在等待第一条消息",CAMERA:"无法访问相机，请允许相机权限或粘贴配对信息。",CANCELLED:"已取消",PEER_REFUSED:"Claude Code 拒绝接收协作消息"};
-Object.assign(errors,{NOTIFICATIONS:"请在 Android 系统设置中允许 Agent Bridge 发送通知",STALE_REQUEST:"此请求已处理或已失效",BAD_DECISION:"请检查每个问题的答案",BAD_MODEL:"该引擎当前没有这个模型，请重新选择",BAD_EFFORT:"该模型不支持此推理强度",HARNESS_UNAVAILABLE:"电脑未找到可启动的 CLI。请检查安装位置，安装后重新打开 Bridge。",
+Object.assign(errors,{NOTIFICATIONS:"请在 Android 系统设置中允许 Agent Bridge 发送通知",STALE_REQUEST:"此请求已处理或已失效",BAD_DECISION:"请检查每个问题的答案",BAD_MODEL:"该引擎当前没有这个模型，请重新选择",BAD_EFFORT:"该模型不支持此推理强度",HARNESS_UNAVAILABLE:"电脑未找到可启动的 CLI。请检查安装位置，安装后点「重新检测」。",
   HARNESS_DENIED:"系统拒绝启动引擎，请检查程序权限和系统安全策略。",
   HARNESS_START_FAILED:"无法启动引擎，请检查可执行文件、系统架构和运行环境。",
   HARNESS_BAD_PATH:"配置的 CLI 路径无效，请在电脑上检查程序位置。",
@@ -446,6 +446,11 @@ document.addEventListener("click",event=>{
   if(repeatedVoiceCancel(event)&&event.target.closest("#composer")){
     event.preventDefault();event.stopImmediatePropagation();return;
   }
+  // Clearing long installation paths can move the WSL check under Retry.
+  if(lastSurfaceTap?.checkingEngines&&control?.id==="checkWsl"&&
+     (lastSurfaceTap.held||repeatTap(lastSurfaceTap,event))){
+    event.preventDefault();event.stopImmediatePropagation();return;
+  }
   // A fast update check can put a download or release link under Retry.
   if(lastSurfaceTap?.checkingUpdate&&event.target.closest?.(".desktopRelease a,.releaseFoot a")&&
      (lastSurfaceTap.held||repeatTap(lastSurfaceTap,event))){
@@ -489,6 +494,7 @@ document.addEventListener("click",event=>{
     event.preventDefault();event.stopImmediatePropagation();return;
   }
   lastSurfaceTap={layer,page:sheetPage,guided,adding:control?.classList.contains("addComputer"),
+    checkingEngines:control?.id==="recheckEngines",
     checkingUpdate:control?.matches("#desktopUpdate,#recheckUpdate"),
     editingTask:!!control?.closest(".taskSetup,.taskDefaults,.taskReceipt,#startTask"),
     composer,back,removing,submission,paging:control?.matches(".more"),decision:!!control?.closest(".decision"),
@@ -1957,7 +1963,7 @@ async function checkReceipt(r,onSettled){
       }
       if(r.creation){
         if(r.accepted){
-          consumeNewCommand(r.creation.origin);
+          consumeNewCommand(r.creation);
           r.createdSession=result.detail;
           keepFirstDraft(result.detail,r.creation.text);
         }else if(r.failed&&!onSettled?.(r))unconfirmed.add(r);
@@ -3017,7 +3023,10 @@ function finishOutgoing(r,late=false){
     syncOutgoing();
   }
 }
-function consumeNewCommand(origin){
+function consumeNewCommand({origin,spec}){
+  // A first ACP connection can supply negotiated options that were
+  // unavailable to the editor. Refresh only the next form.
+  if(spec?.harness==="antigravity")invalidateTaskCatalog();
   if(origin)consumeCommandDraft(origin.session,origin.draft);
 }
 // Local commands never enter a turn, including steering and redirection.
@@ -3362,14 +3371,14 @@ function layout(){
 }
 const installSources={path:"系统路径",native:"Windows 原生",npm:"npm",desktop:"桌面应用",configured:"指定路径",wrapper:"启动脚本"};
 function installationText(name,info,standalone=true){
-  if(info.selected)return "当前选用 · "+installSources[info.selected];
+  if(info.selected)return "已找到 CLI · "+installSources[info.selected];
   if(info.status==="denied")return errors.HARNESS_DENIED;
   if(info.sources.includes("configured"))return errors.HARNESS_BAD_PATH;
   if(info.sources.includes("desktop"))return errors.HARNESS_DESKTOP_ONLY;
   if(info.status==="incomplete")return errors.HARNESS_WRAPPER_ONLY;
   if(info.platform==="unix"){
     const cli=name==="antigravity"?"agy":name;
-    return "电脑上未找到 "+cli+"。请安装 "+names[name]+" CLI，或切换引擎。";
+    return "电脑上未找到 "+cli+"。请安装 "+names[name]+" CLI。";
   }
   const cli={codex:"codex.exe",claude:"claude.exe",antigravity:"agy.exe"}[name];
   return "未找到 "+cli+"。请安装 Windows 版 "+names[name]+" CLI。"+(standalone?"若装在 WSL 中，请在对应发行版内启动 Bridge。":"");
@@ -3428,6 +3437,7 @@ function engineSettings(){
     $("dialogBody").scrollTop=0;
     try{await inspect();}catch(e){if(active())list.textContent=failure(e);}
   });
+  retry.id="recheckEngines";scan.id="checkWsl";
   modal("引擎检测",el("p","仅检查这台电脑上的 CLI 安装位置。登录状态和模型可用性在使用时确认。"),list,retry,
     ...(about?.windows?[el("p","若引擎装在 WSL 中，请在对应发行版内启动 Bridge。检查可能启动已停止的发行版。","wslNotice"),scan,wsl]:[]));
   parentPage(desktopSettings);
@@ -3683,7 +3693,11 @@ function desktopSettings(event){
   const devicesButton=entry("devices","已配对设备","devices",phoneAccess.devices);
   const refreshButton=button("刷新任务列表","settingsItem",async()=>{
     const id=version;
-    await Promise.all([refresh(),sidebar?.load(),loadCatalog()]);
+    // The task list is independent of the installation scan. Only the
+    // full catalog must wait for that scan to invalidate the old options.
+    const catalogRefresh=checkingInstallations?
+      checkingInstallations.catch(()=>{}).then(()=>loadCatalog()):loadCatalog();
+    await Promise.all([refresh(),sidebar?.load(),catalogRefresh]);
     if(id===version)retryMissingModels();
     if(refreshButton.isConnected)dismiss();
   });refreshButton.id="refresh";refreshButton.prepend(icon("refresh"));
@@ -4302,7 +4316,7 @@ function applyScope(data,full=false,request=++scopeRead){
 async function readCatalog(pending){
   const id=cycle, revision=defaultsRevision, request=++scopeRead, data=await rpc("catalog");
   if(id!==cycle)throw Error("DENIED");
-  if(pending.expired)throw Error("CANCELLED");
+  if(pending.expired)return loadCatalog();
   // Scope reads can update defaults without updating model discovery.
   const discovered=data.defaults;
   if(revision!==defaultsRevision&&data.workspace){
@@ -4521,6 +4535,10 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       if(empty&&!probeError&&!issue&&(!info||info.selected)){
         text+=(text?"。":"")+"未读到 Codex 模型列表"+(unavailable?"。":"，可使用引擎默认值。");
       }
+      if(issue||info&&!info.selected){
+        const available=Object.keys(options).filter(key=>key!==h.value&&installed?.[key]?.selected);
+        if(available.length)text+=" 也可切换到 "+available.map(key=>names[key]).join("、")+"。";
+      }
       if(text){
         const hint=el("span",text);
         if(issue)hint.setAttribute("role","alert");
@@ -4530,6 +4548,9 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       if(retry&&(!differentProject()||data.model_project)){
         installHint.append(button("重新检测","quiet",async()=>{
           if(!online)return;
+          if(differentProject()&&relativePath(project.value())){
+            rejectedOption("PROJECT_UNAVAILABLE");invalid?.focus();return;
+          }
           if(invalid===projectInput())markInvalid(null);
           if(!invalid)$("dialogError").textContent="";
           const restore=holdFocus(),byProject=differentProject()&&project.value().trim();
@@ -4539,6 +4560,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
             const latest=await loadCatalog();
             if(!open()||!latest.workspace||!latest.write)return;
             data=latest;installed=data.installations;scoped=null;installationErrors.clear();modelErrors.clear();
+            quota.recheckInstallations();
             syncModels();
           }catch(e){if(open())throw e;}
           finally{
@@ -4604,6 +4626,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
             installed={...installed,codex:result.installations.codex};
             installationErrors.delete("codex");
           }
+          if(force)quota.recheckInstallations();
           modelErrors.delete("codex");
         }catch(err){
           if(!active())return;
@@ -4647,7 +4670,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       if(code?.startsWith("HARNESS_")&&errors[code]){
         invalidateTaskCatalog();
         installationErrors.set(h.value,errors[code]);
-      }else if(["BAD_MODEL","BAD_EFFORT","AGY_MODE_CHANGED","CODEX_MODELS_FAILED","CODEX_MODELS_TIMEOUT"].includes(code)){
+      }else if(errors[code]&&(/^(AGY|CODEX|CLAUDE)_/.test(code)||["BAD_MODEL","BAD_EFFORT","AUTH_REQUIRED"].includes(code))){
         modelErrors.set(h.value,errors[code]);
       }else return false;
       section.open=true;
@@ -4723,7 +4746,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
           if(promptTop)prompt.scrollTop=promptTop;
         }
       }
-      consumeNewCommand(origin);
+      consumeNewCommand(attempt.creation);
       if(!open()){
         // Closing the editor stops the automatic first send, even if create succeeded.
         keepFirstDraft(row.session,text);

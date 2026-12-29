@@ -478,9 +478,13 @@ async def check_project_models(b,link,browser):
         await page.goto(link)
         await page.wait_for_function("()=>online&&catalog?.workspace&&current")
         # A deferred model read must not hide why the engine cannot start.
-        await page.evaluate("catalog.installations.codex={status:'not_found',sources:[],platform:'unix'}")
+        await page.evaluate("""()=>{
+          catalog.installations.codex={status:'not_found',sources:[],platform:'unix'};
+          catalog.installations.antigravity={status:'found',sources:['path'],selected:'path',platform:'unix'};
+        }""")
         await page.locator("#new").click()
         await expect(page.locator(".installHint")).to_contain_text("未找到 codex")
+        await expect(page.locator(".installHint")).to_contain_text("Antigravity")
         await expect(page.locator("#harness")).to_be_visible()
         await page.locator("#close").click()
         await page.evaluate("loadCatalog()")
@@ -3468,6 +3472,14 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#dialogBody")).to_contain_text("Ubuntu · Codex")
         assert scans==["engine_check","check_wsl"]
         await capture(pc,"windows-engines")
+        # The short pending view can place Check WSL beneath the second tap.
+        await pc.evaluate("""()=>{
+          const tap=id=>$(id).dispatchEvent(new MouseEvent("click",
+            {detail:1,clientX:241,clientY:242,bubbles:true,cancelable:true}));
+          tap("recheckEngines");tap("checkWsl");
+        }""")
+        await expect(pc.locator(".detectedEngine")).to_contain_text("npm")
+        assert scans==["engine_check","check_wsl","engine_check"]
         await pc.keyboard.press("Escape")
         await expect(pc.locator("#engineCheck")).to_be_visible()
         await pc.locator("#close").click()

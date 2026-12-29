@@ -18,6 +18,7 @@ type Sample = Option<(Instant, Value)>;
 struct Slot {
     sample: Mutex<Sample>,
     recheck: AtomicBool,
+    detected: AtomicBool,
 }
 impl Slot {
     async fn lock(&self) -> tokio::sync::MutexGuard<'_, Sample> {
@@ -58,6 +59,17 @@ impl Quotas {
     pub fn recheck_installations(&self) {
         for entry in &self.0 {
             entry.recheck.store(true, Ordering::Relaxed);
+        }
+    }
+
+    // A form can discover a new CLI without an explicit owner scan. Only
+    // the transition to available invalidates a failed quota observation.
+    pub fn observe_installations(&self, report: &Value) {
+        for (entry, engine) in self.0.iter().zip(task::ENGINES) {
+            let found = report[engine]["selected"].is_string();
+            if !entry.detected.swap(found, Ordering::Relaxed) && found {
+                entry.recheck.store(true, Ordering::Relaxed);
+            }
         }
     }
 
@@ -461,6 +473,12 @@ async fn installation_scan_retires_even_a_late_failed_probe() {
     let [live, missing, slow] = &quotas.0;
     *live.lock().await = Some((Instant::now(), json!({"status":"ok"})));
     *missing.lock().await = Some((Instant::now(), json!({"status":"missing"})));
+    let installed = json!({"claude":{"selected":"path"}});
+    quotas.observe_installations(&installed);
+    assert!(missing.lock().await.is_none());
+    *missing.lock().await = Some((Instant::now(), json!({"status":"unavailable"})));
+    quotas.observe_installations(&installed);
+    assert!(missing.lock().await.is_some());
     let mut pending = slow.lock().await;
     quotas.recheck_installations();
     *pending = Some((
