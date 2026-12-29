@@ -107,7 +107,9 @@ for line in sys.stdin:
         child = "00000000-0000-4000-8000-000000000009"
         header = {"type":"session_meta","payload":{"id":child,"forked_from_id":parent,"cwd":str(cwd)}}
         source.with_name("branch.jsonl").write_text(json.dumps(header)+chr(10)+source.read_text())
-        result = {"thread":{"id":child,"forkedFromId":parent,"cwd":str(cwd),"status":{"type":"idle"}}}
+        # A successful fork can precede publication of the child's index entry.
+        result = {"thread":{"id":child,"forkedFromId":parent,"cwd":str(cwd),
+                            "name":"原生分支名称","status":{"type":"idle"}}}
     else:
         assert req["method"] == "model/list"
         from pathlib import Path

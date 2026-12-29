@@ -569,7 +569,11 @@ impl Task {
     }
     // Fork immediately, before accepting a prompt. The new binding, including
     // scrollback, must point at the child's own persisted rollout.
-    pub async fn materialize_branch(self, library: &library::Library) -> Result<Self> {
+    pub async fn materialize_branch(
+        self,
+        library: &library::Library,
+        parent_title: Option<&str>,
+    ) -> Result<Self> {
         if self.engine != "codex" || self.fork.is_none() {
             return Ok(self);
         }
@@ -592,7 +596,16 @@ impl Task {
         if let Some(source) = &self.fork
             && !prior.origin.named()
         {
-            prior.title = format!("分支 · {}", source.title().trim_start_matches("分支 · "));
+            // The index may still be waiting for the native child name or
+            // the most recent rename accepted on its verified parent.
+            let parent = parent_title.unwrap_or_else(|| source.title());
+            prior.title = self
+                .state
+                .lock()
+                .await
+                .name
+                .take()
+                .unwrap_or_else(|| format!("分支 · {}", parent.trim_start_matches("分支 · ")));
         }
         // The copied log can end in the parent's turn_context. This unpublished
         // child's feed contains only the validated thread/fork settings.

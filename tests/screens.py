@@ -5821,12 +5821,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
             await expect(pc.locator("#forkWriter")).to_be_visible(timeout=9000)
             await pc.locator("#forkWriter").dblclick()
-            await expect(pc.locator("#sessionTitle")).to_contain_text("分支")
+            await expect(pc.locator("#sessionTitle")).to_have_text("原生分支名称")
             await expect(pc.locator("#text")).to_have_value("branch draft")
             await expect(pc.locator("#send")).to_be_enabled()
             await expect(pc.locator("#messages")).to_contain_text("Start 0")
             await expect(pc.locator("#writerNotice")).to_be_hidden()
-            branches=[r for r in await b.call("list") if r.get("title","").startswith("分支")]
+            branches=[r for r in await b.call("list") if r.get("title")=="原生分支名称"]
             assert len(branches)==1 and "branch draft" not in str(await b.call("history",branches[0]["session"]))
         # Searching invalidates the old cursor. Inserting a task between pages
         # must not duplicate the boundary or omit the new task.
