@@ -1308,9 +1308,16 @@ async def offline_history(b,link):
             await expect(app.locator("#messages")).to_contain_text("Cached message 171.")
             await app.locator(".cacheReader .settingsItem").first.click()
             await expect(app.locator(".cacheReader")).to_contain_text("Cached message 171.")
+            # A native rename can arrive while this reader is already open.
+            # Preserve the whole label, including an emoji across the old cut.
+            renamed="外部改名"+"月"*115+"🚲重点"
+            with names.open("a") as out:
+                print(json.dumps({"id":"00000000-0000-4000-8000-000000001111","thread_name":renamed}),file=out)
+            await app.evaluate("readHistory()")
+            await expect(app.locator("#dialogTitle")).to_have_text("离线 · "+renamed)
             offline=True
             await app.reload()
-            await app.locator("#localHistory .settingsItem").filter(has_text="外部改名").first.click()
+            await app.locator("#localHistory .settingsItem").filter(has_text=renamed).first.click()
             more=app.get_by_text("加载更早的记录",exact=True)
             await expect(app.locator(".cacheReader")).to_contain_text("Cached message 171.")
             for _ in range(2):

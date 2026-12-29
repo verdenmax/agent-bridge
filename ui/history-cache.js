@@ -32,6 +32,9 @@ const historyCache=(()=>{
   const identity=({session,engine,thread_ref,project})=>({session,engine,thread:thread_ref,project});
   const same=(a,b)=>a.session===b.session&&a.engine===b.engine&&a.thread===b.thread&&a.project===b.project;
   const previous=(rows,row)=>row.next==null?null:rows.find(r=>same(r,row)&&r.before===row.next);
+  // A valid 500-byte rename fits in 500 UTF-16 units. Avoid leaving
+  // a high surrogate at the end of longer fallback message previews.
+  const cacheTitle=title=>title.slice(0,500).replace(/[\uD800-\uDBFF]$/,"");
   // A roster can learn about a rename after the last changed watch. Preserve
   // the original page age, order and version when updating the label alone.
   function titles(list){
@@ -40,7 +43,7 @@ const historyCache=(()=>{
     let changed=false;
     for(const item of list){
       if(!item.title||item.grant_revision&&item.grant_revision!==book.grant)continue;
-      const key=identity(item),title=item.title.slice(0,120);
+      const key=identity(item),title=cacheTitle(item.title);
       for(const row of book.rows)if(same(row,key)&&row.title!==title){
         row.title=title;changed=true;
       }
@@ -62,6 +65,9 @@ const historyCache=(()=>{
       const labels=projects(items);
       for(const b of buttons)b.sync?.(items,labels);
     }
+    const reading=$("dialogBody").querySelector(".cacheReader")?.reading;
+    const entry=reading&&items.find(r=>same(r,reading));
+    if(entry)syncPlainText($("dialogTitle"),"离线 · "+entry.title);
     const key=showHome&&json(items.map(r=>[r.session,r.project,r.time,r.title]));
     if(key!==homeKey){
       homeKey=key;
@@ -381,7 +387,7 @@ const historyCache=(()=>{
       if(!latest||latest.seq<=seq){
         const title=page.name||current.title||page.events.find(e=>e.role==="user")?.text||names[row.engine];
         const origin=row.state==="history"?"history":row.managed?"managed":"terminal";
-        remember(s,book,{...key,origin,before,next:page.before??null,title:title.slice(0,120),seq},page.events,page.event_version);
+        remember(s,book,{...key,origin,before,next:page.before??null,title:cacheTitle(title),seq},page.events,page.event_version);
       }
     }
     return result;
@@ -461,6 +467,7 @@ const historyCache=(()=>{
     const s=state,root=el("div",null,"cacheReader"),more=button("加载更早的记录","quiet wide",older);
     const project=projects(heads()).get(first.project);
     root.append(el("p",["本机只读",project,new Date(first.time).toLocaleString()].filter(Boolean).join(" · "),"drawerHint"),more);
+    root.reading=first;
     settingsModal("离线 · "+first.title,root);parentPage(back||dismiss);
     let row=first,take=first.take;
     async function older(){

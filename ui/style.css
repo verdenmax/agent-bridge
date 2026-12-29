@@ -785,7 +785,7 @@ body:not(.mobile) #agents[open]{
 #modal.navDrawer .dialogTop:before{display:none}
 #dialogTitle{flex:1;min-width:0;overflow-wrap:anywhere}
 .mobile #dialogTitle{font-size:19px;font-weight:550}
-#modal.navDrawer #dialogTitle{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#modal.navDrawer #dialogTitle,#modal:has(.cacheReader) #dialogTitle{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #modal.navDrawer #dialogBody{
   flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 var(--gutter) 14px;scrollbar-width:thin
 }
