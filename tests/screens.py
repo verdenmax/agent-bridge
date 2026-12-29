@@ -1065,11 +1065,15 @@ async def check_composer(page):
             if(Math.abs(distance(mark(pending)))>36||pending.querySelector(".fileLink,.fileOpen")||
               pending.firstElementChild.textContent.includes("已截断")!==mobile)
               throw Error("temporary math changed reading position or exposed a file");
-            await tick(stream,{parts:[{...first,text}]});
+            const streamed=mobile?text+"\\n"+plain.repeat(3):text;
+            await tick(stream,{parts:[{...first,text:streamed}]});
             if(Math.abs(distance(mark($("flow"))))>36||!mobile&&selection.toString()!==needle)
               throw Error("initial watch lost its reading position when stream connected");
+            const record={...older,position:3,text,truncated:mobile,message_ref:first.message_ref};
+            await tick(watch,{snapshot:{events:[...prior.events,record]}});
+            if(Math.abs(distance(mark($("messages").lastElementChild)))>36)
+              throw Error("a shorter final projection lost the visible paragraph");
             selection.removeAllRanges();end();
-            await tick(watch,{snapshot:{events:[...prior.events,{...older,position:3,text,message_ref:first.message_ref}]}});
             await tick(stream,{parts:[]});
           }
           // When the reader is looking at math itself there may be no text caret.

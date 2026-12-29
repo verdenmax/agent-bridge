@@ -1562,7 +1562,10 @@ function replyHandoff(settled,following){
   for(const row of [...pane.children]){
     const record=settled.get(row.partKey),live=row.lastElementChild;
     if(!record||!live.firstChild)continue;
-    const apply=replyReading(live,record.text,following);
+    // The final authorized projection can be shorter than the stream. Map
+    // the old offsets, then restore only endpoints found in the visible body.
+    const source=record.truncated&&live.replySource?.startsWith(record.text)?live.replySource:record.text;
+    const apply=replyReading(live,source,following);
     if(apply)restore.push(()=>apply(echoRows.get(record)?.querySelector(".bubble")));
   }
   for(const row of [...pane.children])if(settled.has(row.partKey))row.remove();
