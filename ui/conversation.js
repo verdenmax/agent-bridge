@@ -1569,6 +1569,26 @@ function replyHandoff(settled,following){
   pane.hidden=!pane.childElementCount;
   return ()=>{for(const apply of restore)apply();};
 }
+// A managed watch can deliver the first preview before the stream connects.
+// Measure it before draw removes the row and the browser clamps scrollTop.
+// Without a message reference only the same turn's stream or the new record
+// immediately after the last published position can inherit its selection.
+function watchHandoff(items,following,stream=false){
+  const prior=pages.tail?.at(-1);
+  if(!prior?.streaming||!current?.managed)return;
+  const row=echoRows.get(prior),turn=row?.watchTurn;
+  if(!turn||!row.isConnected)return;
+  const previous=pages.tail.at(-2)?.position;
+  const matches=items.filter((item,i)=>item.role==="assistant"&&!item.streaming&&
+    (!item.turn||item.turn===turn)&&item.text?.startsWith(prior.text)&&
+    (!prior.message_ref||item.message_ref===prior.message_ref)&&
+    (stream?item.turn===turn:prior.position!=null?item.position===prior.position:
+      previous!=null&&items[i-1]?.position===previous));
+  if(matches.length!==1)return;
+  const item=matches[0],restore=replyReading(row.lastElementChild,item.text,following);
+  if(restore)return rows=>restore(stream?rows[items.indexOf(item)].lastElementChild:
+    echoRows.get(item)?.querySelector(".bubble"));
+}
 function draw(view,settled){
   if(view.reply_at)taskReplies.observe([{...current,reply_at:view.reply_at,reply_ref:view.reply_ref}]);
   const events=view.events.filter(e=>!e.streaming||!liveAssistant);
@@ -1583,6 +1603,7 @@ function draw(view,settled){
       Array.from($("previous").children).find(r=>r.readPosition===node.readPosition)):
     pages.resuming?resumePosition(container):transcriptAnchor(container);
   if(local)historyCache.handoff(view,events);
+  const preview=!liveAssistant&&watchHandoff(events,bottom);
   const handoff=settled&&replyHandoff(settled,bottom);
   if(pages.resuming)resetPages();
   let displaced;
@@ -1638,6 +1659,7 @@ function draw(view,settled){
   else if(bottom)end();
   else{restore?.();$("latest").hidden=false;}
   handoff?.();
+  if(preview)preview();
   // Moving an async question between the transcript and the request panel
   // detaches its controls. Keep typing in that same field, never a replacement.
   if(editing?.isConnected&&editing!==document.activeElement){
@@ -1731,7 +1753,16 @@ function messageNodes(events,view,{thread=current,container=document.createDocum
       out.push(row(e,i,[e.role,e.turn,e.position??e.id??e.timestamp],previous=>transcriptNote(e,previous)));
       continue;
     }
-    if(e.role==="assistant"&&e.text&&!e.followup&&!e.truncated){
+    if(liveWindow&&thread.managed&&view.active_turn&&e.streaming&&e.role==="assistant"&&e.text&&
+       !e.followup&&!e.truncated&&(!e.turn||e.turn===view.active_turn)){
+      const {text,...shape}=e;
+      out.push(row(e,i,[shape,view.active_turn],previous=>{
+        const node=previous||deltaRow("正在回复");
+        node.watchTurn=view.active_turn;
+        syncAssistantStream(node.lastElementChild,text);
+        return node;
+      }));
+    }else if(e.role==="assistant"&&e.text&&!e.followup&&!e.truncated){
       const {text,...shape}=e;
       out.push(row(e,i,shape,previous=>assistantRow(previous,shape,text,thread)));
     }else{
@@ -1763,6 +1794,11 @@ function assistantRow(previous,shape,text,thread){
   message.text=text;
   return previous;
 }
+function deltaRow(label){
+  const row=el("section",null,"delta");
+  row.append(el("b",label),el("pre"));
+  return row;
+}
 // Keep the plain stream fast. When math closes, reuse the final renderer but
 // with no project context: transient text can never offer a file action.
 function syncAssistantStream(parent,text,afterRows){
@@ -1771,7 +1807,7 @@ function syncAssistantStream(parent,text,afterRows){
     const next=document.createDocumentFragment();
     renderResponse(next,text);
     if(next.querySelector("bridge-formula")){
-      const first=parent.firstChild&&!parent.firstElementChild&&$("flow").contains(parent);
+      const first=parent.firstChild&&!parent.firstElementChild&&parent.isConnected;
       const restore=first?replyReading(parent,text,nearEnd()):null;
       parent.replySource=text;
       extendResponse(parent,next);

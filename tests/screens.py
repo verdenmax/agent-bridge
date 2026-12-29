@@ -1052,6 +1052,23 @@ async def check_composer(page):
             selection.removeAllRanges();end();
             await tick(stream,{parts:[]});
           }
+          // The first watch may precede the first stream on a slow connection.
+          {
+            current={...current,managed:true};
+            const text=equation+"\\n[example](src/demo.md)";
+            const preview={role:"assistant",streaming:true,text};
+            await tick(watch,{snapshot:{...prior,events:[...prior.events,preview]}});
+            const pending=$("messages").lastElementChild,range=mark(pending);
+            if(pending.querySelector(".fileLink,.fileOpen"))throw Error("temporary watch exposed a project file");
+            reader.scrollTop+=distance(range);rememberReading(reader,pages,false);
+            if(!mobile)selection.addRange(range);
+            await tick(stream,{parts:[{...first,text}]});
+            if(Math.abs(distance(mark($("flow"))))>36||!mobile&&selection.toString()!==needle)
+              throw Error("initial watch lost its reading position when stream connected");
+            selection.removeAllRanges();end();
+            await tick(watch,{snapshot:{events:[...prior.events,{...older,position:3,text,message_ref:first.message_ref}]}});
+            await tick(stream,{parts:[]});
+          }
           // When the reader is looking at math itself there may be no text caret.
           const centered=equation+"\\n"+plain;
           snapshot=prior;draw(snapshot);end();

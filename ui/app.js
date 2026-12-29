@@ -1259,18 +1259,18 @@ function renderFlow(parts,trackReplies=false){
   const held=messageFiles.pressedAnchor(bottom&&end);
   liveAssistant=parts.some(p=>p.role==="assistant"&&p.text?.trim());
   flowHadReply=liveAssistant||flowHadReply&&parts.length>0;
-  if(was!==liveAssistant&&snapshot?.events.some(e=>e.streaming||e.kind==="tool"))draw(snapshot);
   // Keep the stream's complete append baseline, but don't reinsert a command
   // already shown in history on every new chunk of the assistant's reply.
   const visible=flowHadReply?parts.filter(p=>!toolPart(p)||!toolInHistory(snapshot?.events,p.id,p.text)):parts;
+  const preview=!was&&liveAssistant&&watchHandoff(visible,bottom,true);
+  if(was!==liveAssistant&&snapshot?.events.some(e=>e.streaming||e.kind==="tool"))draw(snapshot);
   pane.hidden=!visible.length;
   const prior=new Map(Array.from(pane.children,row=>[row.partKey,row]));
   const rows=visible.map(item=>{
-    const key=json([item.role,item.message_ref||item.id]),row=prior.get(key)||el("section",null,"delta");
+    const key=json([item.role,item.message_ref||item.id]),row=prior.get(key)||deltaRow("");
     if(!row.partKey){
       row.partKey=key;
       if(toolPart(item))row.dataset.tool=item.id;
-      row.append(el("b"),el("pre"));
     }
     return row;
   });
@@ -1294,6 +1294,7 @@ function renderFlow(parts,trackReplies=false){
     // A formula can close in the same update that removes an earlier row.
     for(const apply of afterRows)apply();
   }
+  if(preview)preview(rows);
 }
 function mergeParts(prior,items){
   return items.map(p=>{
