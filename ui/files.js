@@ -915,14 +915,30 @@ const messageFiles=(()=>{
         await copyText(f.path,row);
         if(available())flash("已复制相对路径");
       }]];
-      const reference=quoteAllowed(f),waiting=mobile&&phone.recording();
-      if(reference)items.push(()=>canQuote(f)?["paste","引用路径",()=>quote(f)]:["paste","引用路径（转写中）",null]);
+      // The directory may recover before the conversation watch. Keep
+      // Copy and Preview stable while the same draft becomes writable.
+      const permitted=()=>!!taskPath(f)&&catalog?.write!==false;
+      const reference=permitted()&&(!sessionReady()||!$("text").disabled);
+      const waiting=mobile&&phone.recording();
+      let ready=quoteAllowed(f),refresh;
+      if(reference)items.push(()=>["paste",mobile&&phone.recording()?"引用路径（转写中）":"引用路径",
+        canQuote(f)?()=>quote(f):null]);
       if(!limited&&!catalog.file_policy?.preview_only){
         items.push(["download",filePreview.saveLabel(),()=>open(f,"save")]);
         if(mobile)items.push(["share","分享文件",()=>open(f,"share")]);
       }
-      const valid=()=>available()&&reference===quoteAllowed(f)&&limited===overLimit(f.size);
-      const refresh=pickers.actions(row,[items],valid,"文件操作",null,at);
+      const valid=()=>{
+        if(!available()||limited!==overLimit(f.size)||reference&&!permitted())return false;
+        const next=quoteAllowed(f);
+        if(reference&&refresh&&ready!==next){
+          ready=next;
+          // Refresh only the dynamic action, after the current validity
+          // check has finished. The picker ignores an already closed menu.
+          queueMicrotask(refresh);
+        }
+        return true;
+      };
+      refresh=pickers.actions(row,[items],valid,"文件操作",null,at);
       if(waiting&&reference)phone.afterDictation(refresh);
     });
   }

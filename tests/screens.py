@@ -4993,8 +4993,22 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(row).to_contain_text("超过 64 MiB")
         # With size already known, do not read even if the file has since shrunk.
         large.write_bytes(b"new")
+        await app.wait_for_function("()=>sessionReady()&&!$('text').disabled")
         await row.click(button="right")
         await expect(app.locator("#choicePanel button")).to_have_text(["文件信息","复制路径","引用路径"])
+        # The conversation can reconnect after the file list. Lose and
+        # restore readiness without closing the reader's open context menu.
+        await app.evaluate("""async()=>{
+          const previous=watchError,first=$("choicePanel").querySelector("button");
+          try{
+            watchError="OFFLINE";controls();await Promise.resolve();
+            if(!first.isConnected||!$("choicePanel").querySelector("button:last-child").disabled)
+              throw Error("reading a file should survive a paused conversation");
+          }finally{watchError=previous;controls();}
+          await Promise.resolve();
+          if(!first.isConnected||$("choicePanel").querySelector("button:last-child").disabled)
+            throw Error("reconnecting closed the menu or left the action disabled");
+        }""")
         await app.locator("#choicePanel").get_by_text("文件信息",exact=True).click()
         await expect(viewer).to_contain_text("超过 64 MiB")
         await expect(viewer.locator(".fileActions button:visible")).to_have_text(["引用路径","复制路径"])
