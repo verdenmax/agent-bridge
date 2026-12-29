@@ -62,7 +62,7 @@ const computers=(()=>{
       ()=>inDialog(trigger),"回答尚未提交");
     guardRepeat($("choicePanel").querySelector(".danger"));
   }
-  async function persist(entries,active,preferred,{paired=false,forgetId}={}){
+  async function persist(entries,active,preferred,{paired=false,forgetId,editor}={}){
     if(!book)throw Error("DEVICE_STORAGE");
     if(saving)throw Error("BUSY");
     if(entries.length&&![active,preferred].every(id=>entries.some(e=>idOf(e)===id)))throw Error("STALE_BINDING");
@@ -75,10 +75,17 @@ const computers=(()=>{
     if(progress&&!$("shell").hidden)manage({progress});
     try{await saving;recovered("computer");}
     catch(e){
-      // Closing a local editor does not cancel its write. Its original
-      // button can no longer report a failure on the conversation.
-      if(generation===cycle&&!$("shell").hidden&&!$("modal").open)
-        banner((progress?"当前仍是「"+title()+"」。":"")+failure(e),"computer");
+      // The original button and the waiting list each report their own
+      // failure. If the user left both, keep the new view and its feedback.
+      if(generation===cycle&&!$("shell").hidden){
+        const message=(progress?"当前仍是「"+title()+"」。":"")+failure(e);
+        if(!$("modal").open)banner(message,"computer");
+        else if(editor&&!inDialog(editor)&&!$("deviceSaving")){
+          const status=$("dialogError");
+          if(!status.textContent)status.textContent=message;
+          else if(!status.textContent.includes(message))flash(message);
+        }
+      }
       throw e;
     }finally{saving=null;removing=null;}
   }
@@ -300,7 +307,7 @@ const computers=(()=>{
     const active=id!==book.active?book.active:id===book.preferred?remaining:book.preferred;
     const preferred=id===book.preferred?active:book.preferred;
     const changed=active!==book.active;
-    await persist(entries,active,preferred,{forgetId:id});
+    await persist(entries,active,preferred,{forgetId:id,editor:origin});
     taskReplies.forget(id);
     scratch.delete(id);
     if(!entries.length)landing();
@@ -321,7 +328,7 @@ const computers=(()=>{
       if(!value)throw Error("请填写电脑名称");
       const entries=value===name(entry)?book.entries:book.entries.map(e=>idOf(e)===id?{...e,name:value}:e);
       field.readOnly=true;sync();
-      try{await persist(entries,book.active,preferred);}
+      try{await persist(entries,book.active,preferred,{editor:field});}
       finally{field.readOnly=false;sync();}
       if(inDialog(field))done();
     }
@@ -361,6 +368,7 @@ const computers=(()=>{
     // Returning from a native save must not expose editors for the old book.
     if(saving){
       const progress=visit?.progress,waiting=el("p",progress||"正在保存电脑列表…");
+      waiting.id="deviceSaving";
       waiting.setAttribute("role","status");
       // Reserve the list's height without rendering stale device actions.
       if(visit?.height){

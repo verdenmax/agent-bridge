@@ -637,6 +637,22 @@ class Device:
         await expect(page.locator(".deviceRow").last).to_contain_text("工作电脑")
         await page.locator(".deviceEdit").last.click()
         await expect(page.get_by_text("保存",exact=True)).to_be_disabled()
+        # Leaving both the editor and the waiting list must not hide a failed write.
+        self.save_gate,self.save_error=asyncio.Event(),"DEVICE_STORAGE"
+        try:
+            await page.get_by_text("设为默认电脑",exact=True).click()
+            await page.locator("#dialogBack").click()
+            await page.locator("#dialogBack").click()
+            await page.locator("#computerPicker").focus()
+            self.save_gate.set()
+            await expect(page.locator("#dialogError")).to_contain_text("电脑列表")
+            await expect(page.locator("#computerPicker")).to_be_focused()
+            assert store["target"]["preferred"]==first
+        finally:
+            self.save_gate.set()
+            self.save_gate=self.save_error=None
+        await page.locator("#computerPicker").click()
+        await page.locator(".deviceEdit").last.click()
         await page.get_by_label("电脑名称").fill("工作电脑二")
         self.save_gate=asyncio.Event()
         try:
