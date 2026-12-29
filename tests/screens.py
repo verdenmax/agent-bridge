@@ -1605,11 +1605,21 @@ async def check_composer(page):
         controls();send.click();await submit("send");
         if(!send.disabled||writes.length||mode.value||$("text").value!=="one"||selected[0]!==file||
            !$("draftError").textContent.includes("由我审批"))throw Error("revived an invalid preset");
+        // Emptying just the text does not discard a draft with an attachment.
+        $("text").value="";$("text").dispatchEvent(new Event("input"));
+        if(!send.disabled||!withdrawnReview)throw Error("attachment lost its permission warning");
+        $("text").value="one";
         policy.click();
         const keep=[...$("choicePanel").querySelectorAll("button")].find(b=>b.textContent.includes("沿用当前权限"));
         if(!keep?.textContent.includes("完全访问"))throw Error("missing fallback policy");
         keep.click();
         if(send.disabled||mode.value||writes.length)throw Error("keeping permissions dispatched the draft");
+        selected=[];withdrawnReview="由我审批";$("text").value="";
+        $("text").dispatchEvent(new InputEvent("input",{isComposing:true}));
+        if(!withdrawnReview)throw Error("composition lost a permission warning");
+        $("text").dispatchEvent(new Event("input"));
+        if(withdrawnReview)throw Error("discarded draft still blocked a new message");
+        $("text").value="one";selected=[file];
         current={...idle,actions:idle.actions.filter(key=>key!=="permission")};
         mode.dataset.intent="reviewer";mode.value="user";controls();
         if(!policy.title.includes("仍为完全访问"))throw Error("reviewer selection masked full access");
@@ -2347,7 +2357,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             {"type":"response_item","payload":{"type":"function_call_output","call_id":"two","output":"child second\n"*100}},
             {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"text":"Verified by worker [结果](worker.md#L1)"}]}}
         ]))+"\n")
-        for i in range(24):
+        for i in range(62):
             (folder/f"reporter-{i}.jsonl").write_text("\n".join(map(json.dumps,[
                 {"type":"session_meta","payload":{"id":f"31000000-0000-4000-8000-{i:012d}","cwd":str(b.project),
                   "thread_source":"subagent","agent_path":f"/root/test_runner/reporter_{i}","parent_thread_id":worker_id}},
@@ -2355,7 +2365,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             ]))+"\n")
         async def nested_row(page):
             await page.locator("#agentBranch").click()
-            row=page.locator("#dialogBody .agentRow").nth(12)
+            rows=page.locator("#dialogBody .agentRow")
+            await page.locator("#dialogBody .more").click()
+            await expect(rows).to_have_count(62)
+            row=rows.nth(12)
             await expect(row).to_contain_text("reporter")
             top=await row.evaluate("""n=>{
               n.scrollIntoView({block:"center"});

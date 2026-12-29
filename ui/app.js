@@ -423,8 +423,9 @@ document.addEventListener("click",event=>{
   // A rejected tap or double-click can still focus the task that moved
   // under the pointer. Enter must not open that task.
   function resetTaskFocus(){
-    if(control!==document.activeElement||!control?.matches(".entry[data-session],.more"))return;
+    if(control!==document.activeElement||!control?.matches(".entry[data-session],.agentRow,.more"))return;
     if($("dialogBody").contains(control))$("dialogTitle").focus({preventScroll:true});
+    else if($("agentRows").contains(control))$("agentsTitle").focus({preventScroll:true});
     else if($("sessionPane").contains(control))$("sessionPane").focus({preventScroll:true});
   }
   // A mouse or pen can also click a button that was disabled on contact,
@@ -473,7 +474,7 @@ document.addEventListener("click",event=>{
   const deciding=control?.matches(".decision .row button");
   // Loading or retrying a page can place a task under the same finger
   // or mouse on the desktop rail, where there is no dialog to change.
-  const pageRow=last?.paging&&control?.matches(".entry[data-session]");
+  const pageRow=last?.paging&&control?.matches(".entry[data-session],.agentRow");
   // A successful retry can move Create or Save under the pointer.
   const repeatTask=last?.editingTask&&control?.id==="startTask";
   // Removing one attachment or directory can put another under the same finger.
@@ -490,7 +491,7 @@ document.addEventListener("click",event=>{
   lastSurfaceTap={layer,page:sheetPage,guided,adding:control?.classList.contains("addComputer"),
     checkingUpdate:control?.matches("#desktopUpdate,#recheckUpdate"),
     editingTask:!!control?.closest(".taskSetup,.taskDefaults,.taskReceipt,#startTask"),
-    composer,back,removing,submission,paging:control?.matches(".results .more"),decision:!!control?.closest(".decision"),
+    composer,back,removing,submission,paging:control?.matches(".more"),decision:!!control?.closest(".decision"),
     x:event.clientX,y:event.clientY,time:event.timeStamp};
 },true);
 let modalBack,editorAllowed,draftDialog=false,dialogSession=null,drawerVisit;
@@ -522,7 +523,7 @@ function leaveDialog(leave,trigger){
 function presentDialog(dialog){
   // The live transcript can fold or follow a new reply behind the dialog.
   const origin=document.activeElement,scroll=$("scroll");
-  const action=origin?.matches(".fileLink,.fileOpen,.fileSave,.activity,.toolRecord,[data-agent-ref]");
+  const action=origin?.matches(".messageMore,.fileLink,.fileOpen,.fileSave,.activity,.toolRecord,[data-agent-ref]");
   if(dialog.matches("#modal,#agentDialog,#fileViewer")&&action&&scroll.contains(origin)){
     const relativeTop=()=>origin.getBoundingClientRect().top-scroll.getBoundingClientRect().top;
     const offset=relativeTop();
@@ -2585,8 +2586,16 @@ const fitDraft=(()=>{
 function resize(){
   controls();fitDraft();
 }
-$("text").oninput=()=>{
-  if(!$("text").value&&!selected.length)projectFilesRemoved=false;
+// A withdrawn choice protects this draft. Partial edits, IME composition
+// and an attachment still in the tray do not discard the original intent.
+function clearEmptyDraftWarnings(){
+  if(!$("text").value&&!selected.length){
+    projectFilesRemoved=false;
+    withdrawnReview="";
+  }
+}
+$("text").oninput=event=>{
+  if(!event?.isComposing)clearEmptyDraftWarnings();
   recovered("action");recovered("voice");resize();
 };
 $("text").onkeydown=e=>{
@@ -2684,7 +2693,8 @@ function renderFiles(){
       if(busy.has(current.session))return;
       const index=selected.indexOf(file);
       projectFilesRemoved=false;
-      selected=selected.filter(f=>f!==file);renderFiles();
+      selected=selected.filter(f=>f!==file);
+      clearEmptyDraftWarnings();renderFiles();
       // Keyboard and accessibility activations have no pointer click count.
       if(!event.detail){
         const neighbor=tray.children[index]||tray.lastElementChild;

@@ -12,7 +12,7 @@ const pickers=(()=>{
     panel().close();panel().replaceChildren();
     // A resize can move the opener outside the editor or transcript.
     // Never steal focus from a follow-up dialog or editor.
-    if(origin.matches("#taskPicker,.fileLink,.fileOpen,.fileSave,.fileEntry"))queueMicrotask(()=>{
+    if(origin.matches("#taskPicker,.messageMore,.fileLink,.fileOpen,.fileSave,.fileEntry"))queueMicrotask(()=>{
       if(!panel().open&&document.activeElement===origin)
         origin.scrollIntoView({block:"nearest",inline:"nearest"});
     });
