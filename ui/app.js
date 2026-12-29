@@ -1679,6 +1679,17 @@ function controls(){
   if(mobile)phone.controls(sendable||waiting||draftOnly,lock&&!write?.outgoing);
   messageFiles.sync();receipt();focusOpenedTask();
 }
+const missingFilesNote=count=>"原消息的 "+count+" 个附件未保留，重发前请重新选择。";
+function unsentRow({text,missing},label){
+  if(!missing)return messageRow({role:"user",text},null,label);
+  // Keep the warning out of the copyable text. File-only sends have no
+  // original message to copy and must not produce a blank bubble.
+  const notice=missing.reason+" · "+missingFilesNote(missing.count);
+  if(!text.trim())return el("p",[label,notice].filter(Boolean).join(" · "),"problem");
+  const row=messageRow({role:"user",text},null,label);
+  row.querySelector(".messageFooter").before(el("p",notice,"problem"));
+  return row;
+}
 let receiptKey;
 function receipt(){
   const r=attempts.get(current?.session);
@@ -1698,7 +1709,7 @@ function receipt(){
   showReceipt(out,shown);
   if(r?.unsent)out.append(button("查看未发送的消息","quiet",()=>{
     r.unsentViewed=true;
-    sessionModal("未发送的消息",...r.unsent.map(({text})=>messageRow({role:"user",text},null)));
+    sessionModal("未发送的消息",...r.unsent.map(item=>unsentRow(item)));
   }));
   if(r?.firstUnsent)out.append(button("查看未发送的首条消息","quiet",()=>{
     r.firstViewed=true;
@@ -1765,29 +1776,32 @@ function keepFirstDraft(session,text){
 // Only the client that closed a binding receives the verified history
 // destination. Offer other desktop tabs a copy, never guess from a title.
 const closedDrafts=new Map();
-function unviewedTexts(record){
-  const texts=record?.unsent&&!record.unsentViewed?record.unsent.map(item=>item.text):[];
-  if(record?.firstUnsent&&!record.firstViewed)texts.push(record.firstUnsent);
-  return texts;
+function unviewedDrafts(record){
+  const items=new Map();
+  // Two file batches may both have empty text. Their notices identify
+  // distinct failures, even when the log and binding share the same receipt.
+  if(record?.unsent&&!record.unsentViewed)
+    for(const {text,missing} of record.unsent)items.set(missing||text,{text,missing});
+  if(record?.firstUnsent&&!record.firstViewed)items.set(record.firstUnsent,{text:record.firstUnsent});
+  return items;
 }
 function preserveClosedDrafts({session,title,engine},history){
-  const record=attempts.get(session),texts=new Set(unviewedTexts(record));
+  const record=attempts.get(session),items=unviewedDrafts(record);
   if(history){
-    // A resumed binding and its log may already share the same receipt.
-    // Keep only unseen text, never transfer a command or answer a question.
-    for(const text of unviewedTexts(attempts.get(history.session)))texts.delete(text);
-    for(const text of texts)keepUnsentForSession(history.session,text);
+    // Transfer no files, commands or interactive answers.
+    for(const key of unviewedDrafts(attempts.get(history.session)).keys())items.delete(key);
+    for(const {text,missing} of items.values())keepUnsentForSession(history.session,text,undefined,missing);
     return;
   }
   const draft=current?.session===session?firstDraft||$("text").value:drafts.get(session)?.text;
-  if(draft)texts.add(draft);
+  if(draft)items.set(draft,{text:draft});
   const label=names[engine]+" · "+(title||"未命名任务")+" · "+short(session);
-  const closed={label,texts};
+  const closed={label,items};
   // A different tab can close an idle binding before a rejection reaches us.
   // The in-flight message becomes recoverable only after definite failure.
   if(record?.outgoing&&!record.accepted)record.outgoing.closed=closed;
   for(const prior of unconfirmed)if(prior.session===session&&prior.outgoing)prior.outgoing.closed=closed;
-  if(texts.size)closedDrafts.set(session,closed);
+  if(items.size)closedDrafts.set(session,closed);
 }
 function observeClosedDrafts(list){
   if(mobile||!roster.length&&!closedDrafts.size)return;
@@ -1831,15 +1845,15 @@ function taskChecks(){
   }
   const title=closedDrafts.size?(entries.length?"核对任务与草稿":"已断开任务的草稿"):"核对新任务";
   if(closedDrafts.size)entries.push(el("p","断开的任务仅在本页保留文字。刷新或关闭页面前，请复制需要的内容。"));
-  for(const [key,draft] of closedDrafts)for(const text of draft.texts){
-    entries.push(messageRow({role:"user",text},null,draft.label),
+  for(const [key,draft] of closedDrafts)for(const [id,item] of draft.items){
+    entries.push(unsentRow(item,draft.label),
       button("丢弃草稿","quiet danger",()=>{
-        modal("丢弃这份草稿？",el("p",text),button("取消","quiet",taskChecks),
+        modal("丢弃这份草稿？",item.missing?unsentRow(item):el("p",item.text),button("取消","quiet",taskChecks),
           confirmation("确认丢弃","border danger",()=>{
             if(closedDrafts.get(key)===draft){
-              draft.texts.delete(text);
-              if(!draft.texts.size)closedDrafts.delete(key);
-              if(drafts.get(key)?.text===text)drafts.delete(key);
+              draft.items.delete(id);
+              if(!draft.items.size)closedDrafts.delete(key);
+              if(!item.missing&&drafts.get(key)?.text===item.text)drafts.delete(key);
             }
             updateTaskChecks();taskChecks();
           }));
@@ -1891,8 +1905,7 @@ function showReceipt(out,r,onSettled){
   // Interrupt has no outgoing bubble. Name the request even after changing turns.
   const prefix=out===$("receipt")&&r?.op==="interrupt"?r.label+" · ":"";
   const message=r?.message?prefix+r.message:"";
-  const missing=r?.missingAttachments&&!r.check?
-    "原消息的 "+r.missingAttachments+" 个附件未保留，重发前请重新选择。":"";
+  const missing=r?.missingAttachments&&!r.check?missingFilesNote(r.missingAttachments):"";
   const removed=!missing&&r?.removedProjects&&!r.check&&!r.accepted?
     "上次发送时已移除 "+r.removedProjects+" 个项目附件。":"";
   out.replaceChildren([message,missing,removed].filter(Boolean).join(" · "));
@@ -2911,14 +2924,14 @@ function syncOutgoing(events){
   if(!draft||draft.visible)return showOutgoing();
   showOutgoing(draft,r.check?"待核对":r.accepted?"已提交，正在同步…":r.message);
 }
-function keepUnsent(r,text,followup){
-  if(!text)return;
-  r.unsent=[...(r.unsentViewed?[]:r.unsent||[]),{text,followup}];
+function keepUnsent(r,text,followup,missing){
+  if(!text&&!missing)return;
+  r.unsent=[...(r.unsentViewed?[]:r.unsent||[]),{text,followup,missing}];
   r.unsentViewed=false;
 }
-function keepUnsentForSession(session,text,followup){
+function keepUnsentForSession(session,text,followup,missing){
   const record=attempts.get(session)||{};
-  keepUnsent(record,text,followup);
+  keepUnsent(record,text,followup,missing);
   attempts.set(session,record);
   if(current?.session===session)receipt();
 }
@@ -2976,8 +2989,9 @@ function finishOutgoing(r,late=false){
     // A resume receipt can replace the status later. Keep only the count
     // with the receipt, without retaining files or inspecting a new draft.
     if(draft.files&&(late||editing||!here))r.missingAttachments=draft.files;
-    if(!here&&draft.closed&&draft.text&&!roster.some(row=>row.session===r.session)){
-      draft.closed.texts.add(draft.text);
+    const missing=r.missingAttachments?{count:r.missingAttachments,reason:r.failed&&r.message||"消息未发送"}:null;
+    if(!here&&draft.closed&&(draft.text||missing)&&!roster.some(row=>row.session===r.session)){
+      draft.closed.items.set(missing||draft.text,{text:draft.text,missing});
       closedDrafts.set(r.session,draft.closed);
       updateTaskChecks();
     }else if(r.followup){
@@ -2989,11 +3003,11 @@ function finishOutgoing(r,late=false){
       $("text").value=draft.text;resize();
     }else if(!here&&editing&&historyDraftBinding(current)?.session===r.session){
       // The history editor owns this thread's draft even before leaving it.
-      keepUnsentForSession(r.session,draft.text);
+      keepUnsentForSession(r.session,draft.text,undefined,missing);
     }else if(!here&&attempts.get(r.session)===r&&!drafts.get(r.session))saveDraft(r.session,draft.text,draft.warning);
-    else if(draft.text){
+    else{
       // A late status result can belong to a receipt that is no longer shown.
-      keepUnsent(attempts.get(r.session)||r,draft.text);
+      keepUnsent(attempts.get(r.session)||r,draft.text,undefined,missing);
     }
   }else releaseEcho(r);
   if(here){

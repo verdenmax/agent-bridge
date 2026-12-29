@@ -1016,6 +1016,43 @@ async def check_composer(page):
         }
         catalog=grant;
         calls.length=0;
+        // A previous send can settle after the status sheet is closed.
+        // Preserve the refusal with its message, even for files without text.
+        {
+          const session=current.session,history={session:"log-before-attachments"};
+          const next=new File(["new"],"new.txt"),latest={session,id:"newer"};
+          selected=[next];write("继续写草稿");setAttempt(session,latest);
+          for(const [id,text,files,state] of [["ok","",3,"accepted"],["only","",2,"rejected"],["note","请对照",1,"rejected"]]){
+            const prior={session,id,generation:cycle,op:"send",check:true,
+              outgoing:{dispatched:true,text,files,caption:"["+files+" 个附件] "+text}};
+            const before=latest.unsent?.length;
+            unconfirmed.add(prior);receipt();
+            response={state:"unknown"};await checkReceipt(prior);
+            if(!unconfirmed.has(prior)||latest.unsent?.length!==before)throw Error("unresolved attachment declared unsent");
+            response={state,detail:state==="rejected"?"BUSY":"accepted-turn"};
+            $("receipt").querySelector("button:last-child").click();
+            $("dialogBody").querySelector("button").click();
+            dismiss();await prior.checking;
+            if(unconfirmed.has(prior)||calls.length!==2||calls.some(c=>c.op!=="status"||c.id!==id)||
+               $("text").value!=="继续写草稿"||selected.length!==1||selected[0]!==next)
+              throw Error("attachment check replaced or replayed a draft");
+            calls.length=0;
+            if(state==="accepted"&&latest.unsent?.length)throw Error("accepted attachment restored");
+          }
+          setAttempt(session,{session,id:"later"});receipt();
+          preserveClosedDrafts(current,history);
+          preserveClosedDrafts(current,history);
+          if(attempts.get(history.session)?.unsent?.length!==2)throw Error("lost or duplicated rejected files on disconnect");
+          $("receipt").querySelector("button").click();
+          const body=$("dialogBody");
+          if(body.querySelectorAll(".bubble").length!==1||body.querySelector(".bubble").textContent!=="请对照"||
+             body.querySelectorAll(".copyAnswer").length!==1||
+             ![1,2].every(n=>body.textContent.includes(n+" 个附件未保留"))||
+             body.textContent.includes("3 个附件")||!body.textContent.includes("正忙"))
+            throw Error("lost attachment feedback or mixed it into the original text");
+          dismiss();
+          attempts.delete(history.session);attempts.delete(session);selected=[];write("");
+        }
         // Reopen the task while a decision is travelling. The first watch
         // can carry a stale card alongside an unrelated new request.
         {
