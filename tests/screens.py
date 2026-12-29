@@ -219,6 +219,16 @@ async def check_running_order(page):
         panel.observed=()=>[];
         const stream=draw({...legacy,updated:200},{...old,updated:300},{...cli,updated:400});
         const restart=draw(cli,{...old,turn_started_at:40},legacy);
+        // The short code belongs to this list, never the native title or task order.
+        const left={...old,session:"task-12345678a",title:"相同标题"};
+        const right={...left,session:"task-12345678b"};
+        const other={...left,session:"task-12345678c",project:"/other"};
+        draw(left,right,other);
+        const tags=()=>[...list.querySelectorAll(".taskCode")].map(n=>n.textContent).join(" ");
+        if(tags()!=="#12345678a #12345678b"||list.querySelector('[data-session="task-12345678a"] b').textContent!==left.title)
+          throw Error("ambiguous task labels");
+        draw(left,{...right,title:"已改名"},other);
+        if(tags())throw Error("obsolete task label");
         return [first,stream,restart];
       }finally{
         Object.assign(panel,{pins,observed,matches});roster=previous;renderList();

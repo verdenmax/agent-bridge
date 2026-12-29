@@ -36,6 +36,7 @@ function replaceTaskRows(list,nodes,priorAnchor){
     priorAnchor||readingAnchor(pane.querySelectorAll(".entry,.agentRow"),pane,true):null;
   const key=n=>n.dataset.thread||n.dataset.session;
   const seen=more?new Set([...list.querySelectorAll("[data-session]")].map(key)):null;
+  labelTaskRows(nodes);
   updateRows(list,nodes);
   if(!owned)return;
   function restorePosition(next){
@@ -596,6 +597,48 @@ function highlightTask(b,selected){
   b.classList.toggle("selected",selected);
   if(selected)b.setAttribute("aria-current","true");else b.removeAttribute("aria-current");
 }
+// Use only the public binding ID for these display hints. A duplicated
+// title has no bearing on the selected task, search, or command routing.
+function visibleTaskName(title){
+  return (title||"").normalize("NFC").trim().replace(/\s+/g," ");
+}
+function sessionCodes(ids){
+  const tail=id=>id.slice(id.lastIndexOf("-")+1);
+  const keys=ids.map(tail);
+  const useFull=new Set(keys).size!==keys.length;
+  const sorted=ids.map((id,i)=>({id,key:useFull?id:keys[i]})).sort((a,b)=>a.key<b.key?-1:a.key>b.key?1:0);
+  const codes=new Map();
+  sorted.forEach(({id,key},i)=>{
+    let size=8;
+    // Equal prefixes are contiguous. A long list of repeated titles
+    // needs only two comparisons per prefix, not a scan per task.
+    const shared=n=>sorted[n]?.key.startsWith(key.slice(0,size));
+    while(size<key.length&&(shared(i-1)||shared(i+1)))size++;
+    codes.set(id,"#"+key.slice(0,size));
+  });
+  return codes;
+}
+function labelTaskRows(nodes){
+  const groups=new Map();
+  for(const b of nodes){
+    if(!b.taskGroup)continue;
+    if(!groups.has(b.taskGroup))groups.set(b.taskGroup,[]);
+    groups.get(b.taskGroup).push(b);
+  }
+  for(const group of groups.values()){
+    const codes=group.length>1?sessionCodes(group.map(b=>b.task.session)):null;
+    for(const b of group){
+      const code=codes?.get(b.task.session);
+      if(code===b.taskCode?.textContent)continue;
+      if(!code){b.taskCode.remove();b.taskCode=null;continue;}
+      if(!b.taskCode){
+        b.taskCode=el("span",null,"taskCode");
+        b.querySelector("div").append(b.taskCode);
+      }
+      b.taskCode.textContent=code;
+    }
+  }
+}
 function taskEntries(list){
   const previous=new Map(Array.from(list.children,b=>[b.dataset.session,b]));
   return (r,project=folderName(r.project),logSource)=>{
@@ -610,6 +653,7 @@ function taskEntries(list){
     const label=json([title,state,source,r.project,project,time,displayedDay,displayedZone,pinned]);
     if(b.taskLabel!==label){
       b.taskLabel=label;
+      b.taskGroup=json([r.engine,r.project,source,visibleTaskName(title)]);
       // WebKit also keeps the hit-tested text node during a press.
       const info=[state,source,project||(!log&&names[r.engine]),clockLabel(time)].filter(Boolean).join(" · ");
       for(const [tag,text] of [["b",title],["small",info]]){
