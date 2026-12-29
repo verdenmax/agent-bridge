@@ -7,16 +7,26 @@ const quota=(()=>{
   const allowed=()=>!mobile||catalog?.machine===true;
   const format=n=>n.toLocaleString("zh-CN",{maximumFractionDigits:2});
   const percent=n=>n>0&&n<1?"<1%":n<100&&n>99?">99%":Math.round(n)+"%";
-  const messages={missing:"未安装对应的 CLI",sign_in:"请先在电脑上登录",no_plan:"当前账户未提供套餐额度",unavailable:"暂时无法读取额度",offline:"暂时连不上电脑",denied:"需要整台电脑的查看权限"};
+  const messages={updating:"正在刷新额度…",missing:"未安装对应的 CLI",sign_in:"请先在电脑上登录",no_plan:"当前账户未提供套餐额度",unavailable:"暂时无法读取额度",offline:"暂时连不上电脑",denied:"需要整台电脑的查看权限"};
   const liveErrors={timeout:"实时查询超时",missing:"未找到可用的 Codex 引擎",launch:"无法启动 Codex 引擎",
     forbidden:"Codex 未允许此账户查询额度",
     unsupported:"此版本的 Codex 不支持额度查询",empty:"Codex 未返回有效额度",unavailable:"实时查询暂不可用"};
+  // A five-hour limit can reset while the weekly window is still valid.
+  // Suppress only the expired observations while the next read is in flight.
+  function usable(data,now=Date.now()){
+    if(data?.observed&&(data.observed+86400)*1000<=now)return null;
+    if(data?.status!=="ok")return data;
+    const windows=data.windows.filter(w=>!w.resets||w.resets*1000>now);
+    if(windows.length===data.windows.length)return data;
+    return windows.length||data.unlimited||Number.isFinite(data.credits)?{...data,windows}:null;
+  }
   function fetchQuota(harness){
     const old=cache.get(harness);
     if(old&&old.until>Date.now())return old.promise;
     // Start the client lifetime after receipt, so a slow probe cannot
     // refresh just before the host cache expires and miss another cycle.
-    const next={until:Infinity,view:old?.view};
+    const next={until:Infinity,view:usable(old?.view)};
+    if(old?.view!==next.view&&harness===selected())paint(next.view);
     next.promise=rpc("quota",{harness}).catch(e=>{
       next.retry=true;
       const offline=networkFailure(e)||["OFFLINE","DIRECT_FAILED","RELAY_OFFLINE"].includes(e.message);
@@ -24,16 +34,16 @@ const quota=(()=>{
     }).then(data=>{
       const now=Date.now();
       next.until=now+(next.retry?5000:45000);
-      if(data.status==="ok"){
-        // A reset or a day-old local sample can expire before the normal refresh.
-        const ends=data.windows.map(w=>w.resets).filter(Number.isFinite);
-        if(Number.isFinite(data.observed))ends.push(data.observed+86401);
-        const expires=Math.min(...ends)*1000;
-        next.until=Math.min(next.until,expires>now?expires:now+5000);
-      }
-      next.view=data;
-      if(cache.get(harness)===next&&harness===selected())paint(data);
-      return data;
+      // Reopening a second viewer must not start a fresh 45s lease for
+      // a cached host failure. Leave a floor for clock skew.
+      if((data.live_error||["missing","unavailable"].includes(data.status))&&data.checked)
+        next.until=Math.min(next.until,Math.max(now+5000,(data.checked+46)*1000));
+      // A response can cross the reset while in transit. Check again on the next heartbeat.
+      for(const w of data.windows||[])if(w.resets)next.until=Math.min(next.until,w.resets*1000);
+      if(data.observed)next.until=Math.min(next.until,(data.observed+86400)*1000);
+      next.view=usable(data,now)||{status:"unavailable"};
+      if(cache.get(harness)===next&&harness===selected())paint(next.view);
+      return next.view;
     });
     cache.set(harness,next);
     return next.promise;
@@ -54,7 +64,7 @@ const quota=(()=>{
   }
   function sync(){
     const key=selected();
-    paint(allowed()?cache.get(key)?.view:null);
+    paint(allowed()?usable(cache.get(key)?.view):null);
     if(allowed()&&!$("modal").matches("[open].quotaPage")&&(!mobile||$("modal").matches("[open].navDrawer")))fetchQuota(key);
     // Either scope discovery or the first successful read after an outage
     // can supply the initial grant. Only fill the still-open waiting page.
@@ -62,12 +72,29 @@ const quota=(()=>{
     if(waiting)populate(waiting.parentElement);
   }
   function render(node,data){
+    const list=node.parentElement,body=$("dialogBody");
+    // A retry may still be holding its previous offline view.
+    if(data.status==="offline"&&list&&[...list.children].every(row=>{
+      const entry=cache.get(row.dataset.harness);
+      return entry?.view?.status==="offline"&&entry.until!==Infinity;
+    })){
+      list.replaceChildren(el("p",messages.offline,"quotaOffline"));
+      return;
+    }
+    // A slower card above the last one can grow after the user scrolled down.
+    const atEnd=body.scrollTop>0&&body.scrollTop+body.clientHeight>=body.scrollHeight-1;
+    renderCard(node,data);
+    if(atEnd)body.scrollTop=body.scrollHeight;
+  }
+  function renderCard(node,data){
     const head=node.querySelector("h3");
     head.querySelector("small")?.remove();
     if(data.plan)head.append(el("small",data.plan[0].toUpperCase()+data.plan.slice(1)+" 套餐"));
     node.replaceChildren(head);
     const problem=liveErrors[data.live_error];
-    if(data.status!=="ok"){
+    if(data.status==="limited"){
+      node.append(el("p","当前套餐额度已受限"));
+    }else if(data.status!=="ok"){
       node.append(el("p",problem||messages[data.status]||messages.unavailable));return;
     }
     function line(label,value,time){
@@ -76,11 +103,11 @@ const quota=(()=>{
       if(time)row.append(el("small",clockLabel(time,true)+" 重置"));
       node.append(row);
     }
-    for(const w of data.windows){
+    for(const w of data.status==="ok"?data.windows:[]){
       const value=Number.isFinite(w.remaining)?percent(w.remaining):format(w.count);
       line(w.label,"剩余 "+value,w.resets);
     }
-    if(data.unlimited||Number.isFinite(data.credits))line("额度",data.unlimited?"不限量":format(data.credits));
+    if(data.status==="ok"&&(data.unlimited||Number.isFinite(data.credits)))line("额度",data.unlimited?"不限量":format(data.credits));
     if(data.observed){
       node.append(el("p","来自本地记录 · "+clockLabel(data.observed,true)+(problem?" · "+problem:"")));
     }else if(data.checked&&["shared","standalone"].includes(data.source)){
@@ -116,17 +143,33 @@ const quota=(()=>{
     return node;
   }
   function update(node){
-    const id=cycle,key=node.dataset.harness,read=fetchQuota(key);
+    const id=cycle,key=node.dataset.harness,old=cache.get(key)?.view,read=fetchQuota(key);
+    const pending=cache.get(key)?.view;
+    if(old!==pending)render(node,pending||{status:"updating"});
     read.then(data=>{
       if(id===cycle&&cache.get(key)?.promise===read&&inDialog(node)&&allowed())render(node,data);
     });
   }
-  // The visible roster already has a foreground heartbeat. Keep the
-  // current values in place while refreshing, including on mobile.
+  const visibleCard=key=>document.querySelector(`#modal[open].quotaPage section[data-harness="${key}"]`);
+  // Keep valid windows during an outage without starting any network reads.
+  function expire(){
+    for(const [key,entry] of cache){
+      const value=usable(entry.view);
+      if(value===entry.view)continue;
+      entry.view=value||{status:"offline"};
+      if(key===selected())paint(entry.view);
+      const row=visibleCard(key);
+      if(row)render(row,entry.view);
+    }
+  }
+  // The visible roster already has a foreground heartbeat.
   function tick(){
     if(document.hidden||!allowed())return;
+    if(!online)return expire();
     const panel=document.querySelector("#modal[open].quotaPage");
     if(panel){
+      const offline=panel.querySelector(".quotaOffline");
+      if(offline&&[...cache.values()].every(entry=>entry.until<=Date.now()))populate(offline.parentElement);
       for(const node of panel.querySelectorAll("section[data-harness]")){
         const entry=cache.get(node.dataset.harness);
         if(!entry||entry.until<=Date.now())update(node);
@@ -139,7 +182,13 @@ const quota=(()=>{
     for(const [key,entry] of cache)entry.promise.then(data=>{
       if(data.status!=="offline"||!online||cache.get(key)!==entry)return;
       cache.delete(key);
-      const row=document.querySelector(`#modal[open].quotaPage section[data-harness="${key}"]`);
+      const offline=document.querySelector("#modal[open].quotaPage .quotaOffline");
+      if(offline&&allowed()){
+        cache.clear();
+        populate(offline.parentElement);
+        return;
+      }
+      const row=visibleCard(key);
       if(row&&allowed())row.replaceWith(card(key));
       else if(key===selected())sync();
     });
@@ -154,5 +203,16 @@ const quota=(()=>{
       if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)dismiss();
     });
   }
-  return {init,sync,tick,reconnect,reset:()=>{cache.clear();paint(null);}};
+  function recheckInstallations(){
+    // A read begun before detection may finish afterwards. Only retire
+    // that exact failed read, without overlapping it or dropping a good one.
+    for(const [key,entry] of cache)entry.promise.then(data=>{
+      if(cache.get(key)!==entry||(!data.live_error&&!["missing","unavailable"].includes(data.status)))return;
+      cache.delete(key);
+      const row=visibleCard(key);
+      if(row&&allowed())update(row);
+      else if(key===selected())sync();
+    });
+  }
+  return {init,sync,tick,reconnect,recheckInstallations,reset:()=>{cache.clear();paint(null);}};
 })();

@@ -31,8 +31,8 @@
 | `serve` | --project，--agy 和 --ui 可选 | 本机启动，--project 为新任务回退目录，默认当前目录，单状态目录独占锁 |
 | `actions` | 无 | 本机发现与网页共用的动作及参数 |
 | `action` | 标准输入中的一个 JSON 对象 | 仅本机，走相同动作处理器，禁止 --to |
-| `quota` | harness | 只读账户额度，限本机或整机授权。参数为 codex、claude 或 antigravity。返回套餐、剩余窗口、重置时间和可用余额。Codex 的 source 分 shared、standalone、history。checked 是查询时间，observed 是历史样本时间，均为 Unix 秒。可选 live_error 仅提供归类后的失败原因 |
-| `catalog` | 可选 --scope-only 或 --project | 查询授权范围。工作区默认还返回项目、默认设置和引擎选项。传 scope_only=true 跳过项目扫描与模型查询，有工作区写权限时同时返回当前默认设置 |
+| `quota` | harness | 只读账户额度，限本机或整机授权。参数为 codex、claude 或 antigravity。返回套餐、剩余窗口、重置时间和可用余额。Codex 的 source 分 shared、standalone、history。checked 是查询时间，observed 是历史样本时间，均为 Unix 秒。status 为 limited 时引擎明确限制套餐用量，不能从余额或重置时间推测恢复。no_plan 表示没有可查的套餐。可选 live_error 仅提供归类后的失败原因 |
+| `catalog` | 可选 --scope-only | 查询授权范围。工作区默认还返回项目、默认设置和引擎选项。传 scope_only=true 跳过项目扫描与模型查询，有工作区写权限时同时返回当前默认设置 |
 | `pin` | session、pinned 布尔值 | 工作区写权限，设定或取消当前电脑的会话置顶。CLI 传 --pinned true 或 false，不会执行引擎命令。|
 | `configure` | harness，可选 model、effort | 需工作区写权限，保存当前授权范围的默认选项 |
 | `create` | id，project、harness、model、effort、fork 可选，或仅 id 和 resume | 需工作区写权限。fork 创建同项目分支，resume 接入或恢复原会话 |
@@ -87,6 +87,8 @@
 1. library 返回不透明的 log 引用、same_project 与 can_resume 初筛。thread_ref 仅供工作区关联运行项，禁止直接发言。
 2. transcript 接受 log 引用，不接入进程。检查 resume_error，包括 CORRUPT_HISTORY、AMBIGUOUS_HISTORY、STALE_BINDING 和 PROJECT_UNAVAILABLE。预检通过仍可能在发送时被引擎拒绝。
 3. 发送时通过本地 action 或设备操作提交 `{"op":"create","id":"bind-1","resume":"log-…"}`。禁止混传 fork 或引擎选项。检查返回的 session 和 actions，再以新的命令 ID 调用 send。本机和获整机写权限的设备可以跨项目接续，项目写权限只限授权目录。失败不自动改走分支。详见[任务](components/tasks.md)。
+
+Codex 的 transcript 与日志 watch 快照带 can_resume、can_fork。客户端据此更新选中项，仍要检查授权、占用和 resume_error。归档会话返回 ARCHIVED，需先在 Codex 取消归档，Bridge 不会隐式取消归档。
 
 Codex 主线程的历史页和日志 watch 快照通过 name 返回与 library.title 一致的显示名称。名称变化会更新该任务的 observation，其他任务改名不会改变它的游标。不要用显示名称查找写入目标。详情见[会话名称](components/codex.md#会话名称)。
 

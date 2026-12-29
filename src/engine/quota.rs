@@ -3,6 +3,7 @@
 use super::*;
 use std::{
     process::Stdio,
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 use tokio::{
@@ -12,7 +13,27 @@ use tokio::{
     time::timeout,
 };
 
-type Slot = Mutex<Option<(Instant, Value)>>;
+type Sample = Option<(Instant, Value)>;
+#[derive(Default)]
+struct Slot {
+    sample: Mutex<Sample>,
+    recheck: AtomicBool,
+}
+impl Slot {
+    async fn lock(&self) -> tokio::sync::MutexGuard<'_, Sample> {
+        let mut sample = self.sample.lock().await;
+        // Consume the flag only after any earlier probe has published its
+        // result. A scan during this read applies to the next reader.
+        if self.recheck.swap(false, Ordering::Relaxed)
+            && let Some((_, view)) = sample.as_ref()
+            && (view["live_error"].is_string()
+                || matches!(view["status"].as_str(), Some("missing" | "unavailable")))
+        {
+            *sample = None;
+        }
+        sample
+    }
+}
 #[derive(Default)]
 pub struct Quotas([Slot; 3]);
 
@@ -20,7 +41,7 @@ fn seconds() -> i64 {
     (now_millis() / 1000) as i64
 }
 fn recent(observed: Option<i64>, now: i64) -> bool {
-    observed.is_none_or(|at| (now - 86400..=now + 60).contains(&at))
+    observed.is_none_or(|at| at > now - 86400 && at <= now + 60)
 }
 fn current(view: &Value, now: i64) -> bool {
     recent(view["observed"].as_i64(), now)
@@ -32,6 +53,15 @@ fn current(view: &Value, now: i64) -> bool {
 }
 
 impl Quotas {
+    // Explicit installation discovery may repair a failed live route. Keep
+    // successful observations, and never queue detection behind a slow probe.
+    #[cfg(any(windows, test))]
+    pub fn recheck_installations(&self) {
+        for entry in &self.0 {
+            entry.recheck.store(true, Ordering::Relaxed);
+        }
+    }
+
     pub async fn read(
         &self,
         cfg: &Config,
@@ -74,6 +104,7 @@ async fn probe(cfg: &Config, library: &library::Library, engine: &str) -> Result
         "codex" => {
             // The desktop package can run a private stdio server even when
             // no shared control socket exists. Reserve time for both routes.
+            let started = Instant::now();
             let shared = timeout(Duration::from_secs(2), codex::quota(cfg)).await;
             if let Ok(Ok(data)) = &shared
                 && let Some(mut view) = live_codex(data, seconds())
@@ -81,16 +112,17 @@ async fn probe(cfg: &Config, library: &library::Library, engine: &str) -> Result
                 view["source"] = json!("shared");
                 return Ok(view);
             }
-            let reason = match timeout(Duration::from_secs(4), task::standalone_quota(cfg)).await {
-                Ok(Ok(data)) => {
+            let reason = match task::standalone_quota(cfg).await {
+                Ok(data) => {
                     if let Some(mut view) = live_codex(&data, seconds()) {
                         view["source"] = json!("standalone");
                         return Ok(view);
                     }
                     "empty"
                 }
-                Err(_) => "timeout",
-                Ok(Err(err)) => match err.to_string().as_str() {
+                Err(err) => match err.to_string().as_str() {
+                    "TIMEOUT" => "timeout",
+                    "NO_PLAN" => return Ok(json!({"status":"no_plan"})),
                     "CODEX_AUTH_REQUIRED" => return Ok(json!({"status":"sign_in"})),
                     "CODEX_QUOTA_DENIED" => "forbidden",
                     "HARNESS_UNAVAILABLE" | "HARNESS_DESKTOP_ONLY" => "missing",
@@ -113,7 +145,12 @@ async fn probe(cfg: &Config, library: &library::Library, engine: &str) -> Result
             let mut view = json!({"status":"unavailable"});
             let history =
                 library.codex_limits(cfg, |at, limits| codex_report(limits, Some(at), seconds()));
-            if let Ok(Ok(Some(sample))) = timeout(Duration::from_millis(1500), history).await {
+            let budget = Duration::from_millis(7750)
+                .saturating_sub(started.elapsed())
+                .min(Duration::from_millis(1500));
+            if !budget.is_zero()
+                && let Ok(Ok(Some(sample))) = timeout(budget, history).await
+            {
                 view = sample;
                 view["source"] = json!("history");
             }
@@ -230,6 +267,9 @@ fn plan(v: &Value) -> Option<String> {
             | "pro"
             | "prolite"
             | "pro_lite"
+            | "promax"
+            | "edu_plus"
+            | "edu_pro"
             | "team"
             | "business"
             | "edu"
@@ -273,27 +313,33 @@ impl Report {
 
 fn live_codex(data: &Value, now: i64) -> Option<Value> {
     // Prefer the named bucket. Other metered products have unrelated limits.
-    [&data["rateLimitsByLimitId"]["codex"], &data["rateLimits"]]
+    let view = [&data["rateLimitsByLimitId"]["codex"], &data["rateLimits"]]
         .into_iter()
-        .find_map(|limits| codex_report(limits, None, now))
+        .find_map(|limits| codex_report(limits, None, now));
+    if data["ordinaryUsageAllowed"] == false {
+        // This signal covers the account, even when no bucket is available.
+        let mut view = view.unwrap_or_else(|| json!({}));
+        view["status"] = json!("limited");
+        return Some(view);
+    }
+    view
 }
 
-fn codex_report(v: &Value, observed: Option<i64>, now: i64) -> Option<Value> {
-    // Older snapshots omit the ID. Never relabel an explicitly different product.
+pub(super) fn codex_report(v: &Value, observed: Option<i64>, now: i64) -> Option<Value> {
     if !v.is_object()
-        || !recent(observed, now)
         || ["limitId", "limit_id"]
             .iter()
             .any(|key| !v[key].is_null() && v[key] != "codex")
+        || !recent(observed, now)
     {
         return None;
     }
     let mut r = Report::default();
     for (key, fallback) in [("primary", "主要限额"), ("secondary", "次要限额")] {
         let w = &v[key];
-        let reset = w.get("resetsAt").unwrap_or(&w["resets_at"]);
-        let at = stamp(reset);
-        if !reset.is_null() && at.is_none() {
+        let raw = w.get("resetsAt").unwrap_or(&w["resets_at"]);
+        let reset = stamp(raw);
+        if !raw.is_null() && reset.is_none() {
             continue;
         }
         let label = match w
@@ -308,12 +354,18 @@ fn codex_report(v: &Value, observed: Option<i64>, now: i64) -> Option<Value> {
             _ => fallback.into(),
         };
         let pct = number(w.get("usedPercent").unwrap_or(&w["used_percent"])).map(|p| 100.0 - p);
-        r.add(&label, pct, None, at, now);
+        r.add(&label, pct, None, reset, now);
     }
-    r.balance = number(&v["credits"]["balance"]);
+    if v["credits"]["hasCredits"] != false && v["credits"]["has_credits"] != false {
+        r.balance = number(&v["credits"]["balance"]);
+    }
     r.unlimited = v["credits"]["unlimited"] == true;
     let mut view = r.view(plan(v.get("planType").unwrap_or(&v["plan_type"])));
     view["observed"] = json!(observed);
+    if v["spendControlReached"] == true || v["spend_control_reached"] == true {
+        view["status"] = json!("limited");
+        return Some(view);
+    }
     (view["status"] == "ok").then_some(view)
 }
 
@@ -381,6 +433,48 @@ fn agy_view(v: &Value, now: i64) -> Value {
         }
     }
     r.view(plan(&data["plan"]))
+}
+
+#[test]
+fn codex_quota_tracks_the_correct_bucket_and_reset() {
+    let other = json!({"limitId":"code_review","primary":{"usedPercent":93}});
+    assert!(live_codex(&json!({"rateLimits":other}), 10).is_none());
+    let data = json!({"rateLimits":other, "rateLimitsByLimitId":{"codex":{
+        "primary":{"usedPercent":99,"resetsAt":25},
+        "secondary":{"usedPercent":24,"resetsAt":100},
+        "credits":{"hasCredits":false,"balance":"10"}}}});
+    let first = live_codex(&data, 10).unwrap();
+    assert_eq!(first["windows"].as_array().unwrap().len(), 2);
+    assert!(first["credits"].is_null() && current(&first, 24) && !current(&first, 25));
+    let next = live_codex(&data, 25).unwrap();
+    assert_eq!(next["windows"][0]["remaining"], 76.0);
+    assert!(live_codex(&data, 100).is_none());
+    let mut denied = data;
+    denied["ordinaryUsageAllowed"] = json!(false);
+    for now in [10, 100] {
+        assert_eq!(live_codex(&denied, now).unwrap()["status"], "limited");
+    }
+}
+
+#[tokio::test]
+async fn installation_scan_retires_even_a_late_failed_probe() {
+    let quotas = Quotas::default();
+    let [live, missing, slow] = &quotas.0;
+    *live.lock().await = Some((Instant::now(), json!({"status":"ok"})));
+    *missing.lock().await = Some((Instant::now(), json!({"status":"missing"})));
+    let mut pending = slow.lock().await;
+    quotas.recheck_installations();
+    *pending = Some((
+        Instant::now(),
+        json!({"source":"history","live_error":"launch"}),
+    ));
+    drop(pending);
+    assert!(live.lock().await.is_some());
+    assert!(missing.lock().await.is_none());
+    assert!(slow.lock().await.is_none());
+    // A failure from the new installation is cached as usual.
+    *slow.lock().await = Some((Instant::now(), json!({"status":"missing"})));
+    assert!(slow.lock().await.is_some());
 }
 
 #[test]

@@ -74,7 +74,7 @@ Object.assign(errors,{
   NO_READER:"无法朗读，请检查系统语音引擎和语言包。",
   WRITER_BUSY:"其他应用仍占用此对话，暂时无法发送。",
   CODEX_START_FAILED:"无法启动 Codex 通信服务，消息未发送。",
-  CODEX_EXITED:"Codex 进程提前退出，消息未发送。请在电脑终端运行 codex 检查启动提示。",
+  CODEX_EXITED:"Codex 进程提前退出，消息未发送。请在电脑上检查 Codex 能否正常启动。",
   CODEX_OPEN_TIMEOUT:"Codex 在 18 秒内未能建立会话，消息未发送。请检查电脑上的 Codex 能否正常启动。",
   CODEX_OUTPUT_CLOSED:"Codex 在启动时关闭了输出，消息未发送。",
   BAD_PERMISSION:"当前会话没有这种权限模式，请重新选择。",
@@ -105,6 +105,7 @@ Object.assign(errors,{
   AGY_UNSUPPORTED_PROTOCOL:"Antigravity 的 ACP 协议不兼容，请检查 agy 版本。",
   PROJECT_UNAVAILABLE:"原项目目录已不存在或路径已改变，无法继续。",
   MISSING_HISTORY_BASE:"找不到此分支的原始对话，或原始对话不在当前项目。",
+  ARCHIVED:"已归档，仅可查看。请在 Codex 中取消归档。",
   CORRUPT_HISTORY:"会话记录损坏或缺少有效标识，无法继续。",
   AMBIGUOUS_HISTORY:"存在多份相同标识的记录，无法确定原会话。",
   STALE_GRANT:"设备权限已更改或失效，请重新核对后再修改。",
@@ -127,6 +128,7 @@ const movedProject="原终端已切换项目，请在任务列表中重新选择
 function resumeFailure(reason){
   if(reason==="BUSY")return busySend;
   if(reason==="WRITER_BUSY")return "上次发送时对话被其他应用占用，消息未发送";
+  if(reason==="ARCHIVED")return "上次发送时对话已归档，消息未发送";
   if(reason==="NO_HISTORY")return "找不到原会话，请刷新列表";
   return "接续失败 · "+(errors[reason]||reason||"消息未发送");
 }
@@ -1265,7 +1267,7 @@ function controls(){
     $("emptyTitle").textContent=missingTask?"暂未找到已配对的任务":readOnly?"查看对话":"继续对话，或开始新任务";
     $("emptyBody").textContent=missingTask?"正在自动重试。若任务已结束，请在电脑上重新选择会话并配对。":
       readOnly?"从任务菜单选择对话，当前设备仅可查看。":
-      mobile||!sidebar?"从左上角选择任务，或新建一个任务。":"从会话列表选择历史记录，发送下一条消息时会自动连接原任务。";
+      mobile||!sidebar?"从左上角选择任务，或新建一个任务。":"点击左侧「新建任务」开始，或选择已有会话继续对话。";
     if(mobile)historyCache.refresh();
     status(online?"":isConnecting()?"同步中":"离线",online?"":"off");return;
   }
@@ -1695,7 +1697,8 @@ function record(r,res,queried=false){
 let firstDraft="",watchError="",awaitingResume=false;
 function failedWatch(err){
   interruptedDraft(err);
-  watchError=failure(err);
+  watchError=current?.state==="history"&&err.message==="NO_HISTORY"?
+    "找不到原会话，请刷新任务列表":failure(err);
   showWatchError();
 }
 function showWatchError(){
@@ -1736,7 +1739,11 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
     const linked=current.state==="history"&&attempts.get(current.session);
     if(linked?.draftSource===current.session&&linked.session!==closing)moveHistoryDraft(linked);
     else if(draft&&!(linked?.resume&&(linked.check||linked.resumeTarget))){
-      const next=row&&threadKey(row)===threadKey(current)?row:historyDraftBinding(current);
+      // History-to-history migration requires the host to have verified
+      // the file transition and retained its key. A matching UUID alone
+      // cannot transfer a draft to a replacement transcript.
+      const sameThread=row&&threadKey(row)===threadKey(current);
+      const next=sameThread?(current.state==="history"&&row.state==="history"?null:row):historyDraftBinding(current);
       if(next&&next.project===current.project&&next.session!==current.session){
         // A late rejection may already have restored the older text there.
         // Keep that message in the receipt, even if another send is pending.
@@ -1753,7 +1760,7 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
   // Retiring the old page on an error does not constitute a successful read.
   awaitingResume=resuming;
   $("cachePreview")?.remove();
-  current=row;snapshot=null;watchError="";modelOptions=[];$("effort").replaceChildren();
+  current=row;snapshot=null;observing=null;watchError="";modelOptions=[];$("effort").replaceChildren();
   taskReplies.opened(row);
   streamReady=false;resetFiles();renderFlow([]);$("reviewer").value="";withdrawnReview="";liveSettings=null;catalogModel="";
   decisions([]);
@@ -2040,6 +2047,7 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
     }
     if(current?.state==="history"){
       selectedHistoryPin();
+      if(reconnect&&(!snapshot&&watchError||snapshot?.retryRead))readHistory();
       // An explicit writer check reads the selected log itself after this list.
       if(!writerCheck)refreshDesktop();
       if(snapshot)historyOptions(current,snapshot);
@@ -2071,8 +2079,15 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
     const pending=denied||e.message==="STALE_GRANT";
     openingRoster=pending?cycle:null;
     interruptedDraft(e);
+    if(current?.state==="history"&&!snapshot?.readFailed){
+      // A recovered roster cannot tell whether the selected log was archived.
+      // Retire earlier probes while keeping the visible page and focused draft.
+      ++historyRevision;observing=checkingWriter=null;
+      watchError="正在重新核对原会话";
+    }
     online=false;lastList="";renderList();
     for(const panel of historyPanels())panel.redraw();
+    quota.tick();
     if(mobile){scopeRequest=null;phone.syncConnection();}
     controls();banner(pending?"正在核对新的设备权限…":failure(e).replace(/。$/,"")+"，正在重试…","list");
     if(denied){
@@ -2701,6 +2716,7 @@ async function submit(op,reply){
       if(version===guard&&e.message==="WRITER_BUSY"){markOccupied(r);return;}
       // Keep the outcome on the originating attempt even after the user leaves.
       // Only controls() for that task may display it.
+      r.rejection=e.message;
       r.problem=resumeFailure(e.message);
       r.message="";
       return;
@@ -2835,7 +2851,7 @@ function layout(){
   return ()=>apply(0);
 }
 const installSources={path:"系统路径",native:"Windows 原生",npm:"npm",desktop:"桌面应用",configured:"指定路径",wrapper:"启动脚本"};
-function installationText(name,info){
+function installationText(name,info,standalone=true){
   if(info.selected)return "当前选用 · "+installSources[info.selected];
   if(info.status==="denied")return errors.HARNESS_DENIED;
   if(info.sources.includes("configured"))return errors.HARNESS_BAD_PATH;
@@ -2846,7 +2862,7 @@ function installationText(name,info){
     return "电脑上未找到 "+cli+"。请安装 "+names[name]+" CLI，或切换引擎。";
   }
   const cli={codex:"codex.exe",claude:"claude.exe",antigravity:"agy.exe"}[name];
-  return "未找到 "+cli+"。请安装 Windows 版 "+names[name]+" CLI。若装在 WSL 中，请在对应发行版内启动 Bridge。";
+  return "未找到 "+cli+"。请安装 Windows 版 "+names[name]+" CLI。"+(standalone?"若装在 WSL 中，请在对应发行版内启动 Bridge。":"");
 }
 // Only the owner can see executable paths or explicitly start a WSL check.
 function engineSettings(){
@@ -2854,13 +2870,14 @@ function engineSettings(){
   const active=()=>$("modal").open&&list.isConnected;
   async function inspect(){
     const result=await rpc("engine_check");
+    quota.recheckInstallations();
+    invalidateTaskCatalog();
     if(!active())return;
-    if(catalog)catalog={...catalog,harnesses:null};
     list.replaceChildren();
-    for(const [name,info] of Object.entries(result)){
+    for(const [name,info] of Object.entries(result).sort(([,a],[,b])=>Number(!!b.selected)-Number(!!a.selected))){
       const item=el("section",null,"detectedEngine"),title=el("b",names[name]);
       title.prepend(badge(name));
-      item.append(title,el("p",installationText(name,info)));
+      item.append(title,el("p",installationText(name,info,false)));
       if(info.path)item.append(el("code",info.path));
       const extra=info.sources.filter(k=>k!==info.selected&&k!=="wrapper").map(k=>installSources[k]);
       if(extra.length&&info.selected)item.append(el("p","同时检测到"+extra.join("、")));
@@ -2881,6 +2898,7 @@ function engineSettings(){
       if(report.partial)wsl.append(el("p","仅检查前 8 个发行版。"));
       if(report.items.some(r=>r.harnesses?.length))wsl.append(el("p","请在对应发行版内启动 Bridge，使用 Linux 项目路径。"));
     }catch(e){wsl.textContent=failure(e);}
+    if(active())wsl.scrollIntoView({block:"nearest"});
   });
   list.setAttribute("aria-live","polite");wsl.setAttribute("role","status");
   const retry=button("重新检测","border wide",async()=>{
@@ -2888,7 +2906,7 @@ function engineSettings(){
     try{await inspect();}catch(e){if(active())list.textContent=failure(e);}
   });
   modal("引擎检测",list,retry,
-    el("p","WSL 与 Windows 分开运行。检查可能启动已停止的发行版。","wslNotice"),scan,wsl);
+    el("p","若引擎装在 WSL 中，请在对应发行版内启动 Bridge。检查可能启动已停止的发行版。","wslNotice"),scan,wsl);
   parentPage(desktopSettings);
   retry.click();
 }
@@ -3353,6 +3371,11 @@ function restartObservations(){
   // Ignore late grants from the previous foreground or route.
   if(mobile)appliedScope=++scopeRead;
   if(document.hidden||$("shell").hidden)return;
+  if(current?.state==="history"&&snapshot&&!snapshot.readFailed){
+    if($("text")===document.activeElement&&!$("text").disabled)typingOffline=version;
+    watchError="正在重新核对原会话";
+    controls();
+  }
   nextActivity=0;
   // A first index held for the roster can predate a foreground or route
   // change. Refresh its own filters before publishing the new roster.
@@ -3360,12 +3383,18 @@ function restartObservations(){
   // Non-Codex tasks may have no capability that reflects approval changes.
   refresh({verifyScope:true});
   if(current?.state==="history"){
-    if(!snapshot)readHistory();
+    if(online&&!snapshot&&!watchError)readHistory();
   }else if(current)observeSession(current);
 }
 
 // Workspace actions are discovered on the host. Never infer grants from a saved device.
 let catalogRequest,catalogAt=0,defaultsRevision=0,defaultsWrite;
+function invalidateTaskCatalog(){
+  // Keep the last model list for open history drafts. A new editor must
+  // wait for discovery started after the installation check.
+  catalogAt=null;
+  if(catalogRequest)catalogRequest.expired=true;
+}
 let scopeRead=0,appliedScope=0,decisionRevision=0,writeRevision=0;
 async function saveDefaults(spec){
   if(defaultsWrite?.generation===cycle)throw Error("BUSY");
@@ -3387,27 +3416,27 @@ async function saveDefaults(spec){
 // A form owns a snapshot. Only refresh future forms in the background,
 // never replace this draft or a user-selected project while they type.
 async function taskCatalog(){
-  if(!catalog?.workspace||!catalog.write||!catalog.harnesses||!catalog.defaults)return loadCatalog();
+  if(catalogAt===null||!catalog?.workspace||!catalog.write||!catalog.harnesses||!catalog.defaults)return loadCatalog();
   // The other client can change defaults while this one is idle. Reuse
   // discovery, but take the defaults from a fresh, lightweight scope read.
   const generation=cycle;
   await readScope();
   if(generation!==cycle||!catalog?.workspace||!catalog.write)throw Error("DENIED");
-  if(!catalog.harnesses||!catalog.defaults)return loadCatalog();
+  if(catalogAt===null||!catalog.harnesses||!catalog.defaults)return loadCatalog();
   if(performance.now()-catalogAt>=30000){
     loadCatalog().catch(err=>{if(mobile&&generation===cycle&&err.message==="DENIED")recheckGrant();});
   }
   return catalog;
 }
 function loadCatalog(share=true){
-  if(share&&catalogRequest?.generation===cycle&&catalogRequest.revision===defaultsRevision&&
+  if(share&&catalogRequest?.generation===cycle&&!catalogRequest.expired&&catalogRequest.revision===defaultsRevision&&
     catalogRequest.observation===observationRevision)return catalogRequest.promise;
-  const generation=cycle;
-  const promise=readCatalog().finally(()=>{
-    if(catalogRequest?.promise===promise)catalogRequest=null;
+  const request={generation:cycle,revision:defaultsRevision,observation:observationRevision};
+  request.promise=readCatalog(request).finally(()=>{
+    if(catalogRequest===request)catalogRequest=null;
   });
-  catalogRequest={generation,promise,revision:defaultsRevision,observation:observationRevision};
-  return promise;
+  catalogRequest=request;
+  return request.promise;
 }
 // Approval changes rotate location IDs, but do not invalidate a task draft
 // when the actual set of authorized folders is unchanged.
@@ -3474,7 +3503,7 @@ function applyScope(data,full=false,request=++scopeRead){
     // Computer locations use revision-bound root IDs and must be reopened.
     const taskFiles=dialogSession===version&&$("modal").matches("[open].fileBrowser")&&!lostFiles&&projectFiles();
     if(taskFiles&&lostWrite)pickers.close();
-    const navigation=mobile&&(taskFiles||$("modal").matches("[open]:is(.navDrawer,.settingsPage)"));
+    const navigation=mobile&&(taskFiles||$("modal").matches("[open]:is(.navDrawer,.settingsPage,.quotaPage)"));
     if(replaced){
       replaceWorkspace();
       // Replacing the workspace retires its in-flight list as well.
@@ -3538,9 +3567,10 @@ function applyScope(data,full=false,request=++scopeRead){
   tour.ready();
   return data;
 }
-async function readCatalog(){
+async function readCatalog(pending){
   const id=cycle, revision=defaultsRevision, request=++scopeRead, data=await rpc("catalog");
   if(id!==cycle)throw Error("DENIED");
+  if(pending.expired)throw Error("CANCELLED");
   if(revision!==defaultsRevision&&data.workspace){
     if(!catalog?.defaults)return loadCatalog();
     data.defaults=catalog.defaults;
@@ -3684,21 +3714,23 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     const missing=el("div",null,"defaultWarning");
     missing.setAttribute("role","alert");
     const selection=()=>({harness:h.value,model:m.value,effort:e.value});
-    let unavailable,scoped,probe="",probeError="",read=0;
+    const installationErrors=new Map(),modelErrors=new Map();
+    let unavailable,lastModelError,scoped,probe="",probeError="",read=0;
     const updateAction=()=>{
       const info=installed?.[h.value];
       missing.hidden=!unavailable;
       go.disabled=!online||!missing.hidden||probe==="loading"||probe==="editing"&&!!preferred().model||
-        (!settings&&!!info&&!info.selected);
-      if(!form.disabled)syncPlainText(go,online?pending.textContent:isConnecting()?"正在同步任务列表…":
-        settings?"离线，暂时无法保存":"离线，暂时无法创建");
+        (!settings&&(installationErrors.has(h.value)||!!info&&!info.selected));
+      if(!form.disabled)syncPlainText(go,pending.textContent+(online?"":"（等待连接）"));
+      const detect=installHint.querySelector("button");
+      if(detect)detect.disabled=!online;
     };
     // Remember explicit choices only inside this form, including a return
     // to engine defaults. setModels rechecks them against the latest catalog.
     const choices=new Map();
     const preferred=()=>choices.get(h.value)||(defaults.harness===h.value?defaults:{});
     const differentProject=()=>project&&h.value==="codex"&&project.value()!==data.project;
-    const chosen=()=>{choices.set(h.value,selection());unavailable=null;showAvailability();summary();};
+    const chosen=()=>{choices.set(h.value,selection());unavailable=null;modelErrors.delete(h.value);showAvailability();summary();};
     // Disabling the fieldset or rebuilding its controls can drop focus onto
     // the page. The title stays put unless the user moves on during the read.
     function holdFocus(){
@@ -3713,27 +3745,39 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       pickers.models(trigger,rows,m,e,null,chosen,()=>h.value===key&&rows===options[key]&&open()&&section.open&&!form.disabled);
     };
     const installHint=el("div",null,"installHint");
-    const showAvailability=(rejected=false)=>{
+    const showAvailability=()=>{
+      const info=installed?.[h.value],issue=installationErrors.get(h.value);
+      // Follow the rejected choice across engine switches without replacing
+      // unrelated feedback about the project, prompt or connection.
+      const rejected=modelErrors.get(h.value),error=$("dialogError");
+      if(!error.textContent||error.textContent===lastModelError)error.textContent=rejected||"";
+      lastModelError=rejected;
       if(probe){
         installHint.hidden=probe==="deferred";
         installHint.textContent=probe==="loading"?"正在读取项目的 Codex 模型…":
           probe==="editing"?"填好目录后，移出输入框即可读取模型。":"";
         updateAction();return;
       }
-      const info=installed?.[h.value];
       // Discovery can succeed with an empty Codex list. An empty ACP
       // catalog before the first connection is normal.
       const empty=h.value==="codex"&&m.disabled;
-      const retry=empty||unavailable||rejected||info&&!info.selected;
+      const retry=issue||empty||unavailable||rejected||info&&!info.selected;
+      installHint.replaceChildren();installHint.hidden=!info&&!retry;
+      if(issue||info&&!info.selected)section.open=true;
       const explain=info&&(!info.selected||info.platform!=="unix");
-      if(info&&!info.selected)section.open=true;
-      installHint.replaceChildren();installHint.hidden=!explain&&!retry;
-      updateAction();
-      if(probeError)installHint.append(el("span",probeError));
-      else if(explain)installHint.append(el("span",installationText(h.value,info)));
-      else if(empty&&!unavailable)installHint.append(el("span","未读到 Codex 模型列表，可使用引擎默认值。"));
+      let text=probeError||issue||(explain?installationText(h.value,info):"");
+      if(empty&&!probeError&&!issue&&(!info||info.selected)){
+        text+=(text?"。":"")+"未读到 Codex 模型列表"+(unavailable?"。":"，可使用引擎默认值。");
+      }
+      if(text){
+        const hint=el("span",text);
+        if(issue)hint.setAttribute("role","alert");
+        installHint.append(hint);
+      }
+      installHint.hidden=!text&&!retry;
       if(retry&&(!differentProject()||data.model_project)){
         installHint.append(button("重新检测","quiet",async()=>{
+          if(!online)return;
           $("dialogError").textContent="";
           const restore=holdFocus(),byProject=differentProject()&&project.value().trim();
           try{
@@ -3741,7 +3785,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
             form.disabled=true;
             const latest=await loadCatalog();
             if(!open()||!latest.workspace||!latest.write)return;
-            data=latest;scoped=null;
+            data=latest;scoped=null;installationErrors.clear();modelErrors.clear();
             syncModels();
           }catch(e){if(open())throw e;}
           finally{
@@ -3750,6 +3794,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
           }
         },{keepFocus:true}));
       }
+      updateAction();
     };
     const setModels=saved=>{
       const rows=options[h.value]||[];
@@ -3798,6 +3843,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
           if(grantKey(result)!==grantKey(catalog))throw Error("STALE_GRANT");
           if(result.model_project!==path||!Array.isArray(result.harnesses?.codex))throw Error("BAD_FIELD");
           scoped=result;
+          installationErrors.delete("codex");modelErrors.delete("codex");
         }catch(err){
           if(!active())return;
           scoped=null;probe="";probeError=failure(err);
@@ -3826,6 +3872,17 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       invalid=field;
       field?.setAttribute("aria-invalid","true");
       field?.setAttribute("aria-errormessage","dialogError");
+    }
+    function rejectedOption(code){
+      if(code?.startsWith("HARNESS_")&&errors[code]){
+        invalidateTaskCatalog();
+        installationErrors.set(h.value,errors[code]);
+      }else if(["BAD_MODEL","BAD_EFFORT","AGY_MODE_CHANGED","CODEX_MODELS_FAILED","CODEX_MODELS_TIMEOUT"].includes(code)){
+        modelErrors.set(h.value,errors[code]);
+      }else return false;
+      section.open=true;
+      showAvailability();
+      return true;
     }
     function validate(text,path){
       const message=commandLine(text)?"请在会话中使用命令。也可以清空内容，先创建空任务。":
@@ -3862,8 +3919,9 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
           updateTaskChecks();
           if(!open())return;
           go.hidden=true;
-          showReceipt(report,attempt,()=>{
+          showReceipt(report,attempt,receipt=>{
             if(!open())return false;
+            if(rejectedOption(receipt.rejection))receipt.message="";
             form.disabled=false;go.hidden=false;updateAction();
             return true;
           });
@@ -3902,14 +3960,14 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       report.replaceChildren();
       go.textContent=settings?"正在保存…":"正在创建任务…";
       $("dialogError").textContent="";
+      if(modelErrors.delete(h.value))showAvailability();
       try{await commit(text,path);}
       catch(e){
         if(!open())return;
         if(e.message==="PROJECT_UNAVAILABLE")markInvalid(projectInput());
-        if(e.message.startsWith("HARNESS_")||["BAD_MODEL","BAD_EFFORT","AGY_MODE_CHANGED","CODEX_MODELS_FAILED","CODEX_MODELS_TIMEOUT"].includes(e.message)){
-          section.open=true;
-          showAvailability(true);
-          retry=installHint.querySelector("button");
+        if(rejectedOption(e.message)){
+          retry=installHint.querySelector("button")||go;
+          return;
         }
         retry=retry||invalid||go;
         throw e;
@@ -4482,6 +4540,13 @@ function historyPanel(search,filtersState,initial=filtersState){
 // Observe a selected Desktop log without attaching to its engine. A metadata
 // cursor avoids downloading the visible window until the source changes.
 let nextActivity=0,observing,activityRead=0,appliedActivity=0;
+let historyRevision=0;
+function historyReadGuard(){
+  const id=version,revision=observationRevision,connection=historyRevision;
+  const generation=cycle,client=agentClient;
+  return ()=>id!==version||revision!==observationRevision||connection!==historyRevision||
+    generation!==cycle||client!==agentClient;
+}
 // The account index may lag a completed watch by one cache interval. Use the
 // newer observation for both the promoted row and its ordinary history entry.
 let rechecked=null,checkingWriter=null,branching=null;
@@ -4505,9 +4570,8 @@ function canBranch(row){
     (row.can_fork||row.actions.includes("fork"))&&(!mobile||catalog.machine||row.same_project||row.state!=="history");
 }
 $("retryWriter").onclick=async()=>{
-  const id=version,row=current,revision=observationRevision;
+  const id=version,row=current,stale=historyReadGuard();
   if(!row||checkingWriter===id||busy.has(row.session))return;
-  const stale=()=>id!==version||revision!==observationRevision;
   checkingWriter=id;controls();
   let observed;
   try{
@@ -4626,6 +4690,10 @@ function historyRow(row){
   return ended>=row.updated?{...row,desktop_running:false,updated:ended}:row;
 }
 function observeDesktop(row,page){
+  const attempt=attempts.get(row.session);
+  if(["ARCHIVED","PROJECT_UNAVAILABLE","AMBIGUOUS_HISTORY"].includes(attempt?.rejection)&&
+      page.can_resume&&!page.resume_error)delete attempt.problem;
+  for(const key of ["can_resume","can_fork"])if(typeof page[key]==="boolean")row[key]=page[key];
   if(page.name&&page.name!==row.title){
     row.title=page.name;
     // A selected log may be outside the recent activity page.
@@ -4645,8 +4713,7 @@ function observeDesktop(row,page){
 }
 async function refreshDesktop(){
   if(!catalog?.workspace||(!historyPanels().length&&current?.state!=="history"&&!idleTask(current)))return;
-  const generation=cycle,id=version,row=current,client=agentClient,revision=observationRevision;
-  const stale=()=>id!==version||generation!==cycle||client!==agentClient||revision!==observationRevision;
+  const id=version,row=current,stale=historyReadGuard();
   let page,observed;
   try{
     if(Date.now()>=nextActivity){
@@ -4664,10 +4731,7 @@ async function refreshDesktop(){
     }
     if(id!==version||row?.state!=="history"||!snapshot||snapshot.readFailed||observing===id)return;
     const newerReply=row.reply_at>(snapshot.reply_at||0);
-    // Claude can lose or regain its project or unique log without a reply.
-    // Recheck its cursor only on the slower activity poll.
-    const recheck=page&&row.engine==="claude";
-    if(!newerReply&&!recheck&&row.engine!=="codex"&&!snapshot.desktop_running&&!page?.desktop_active?.includes(row.session))return;
+    if(!watchError&&!newerReply&&row.engine!=="codex"&&!snapshot.desktop_running&&!page)return;
     observing=id;observed=snapshot;
     const change=await rpc("watch",{session:row.session,since:watchError?undefined:observed.observation});
     if(stale()||snapshot!==observed||!change.snapshot)return;
@@ -4680,7 +4744,7 @@ async function refreshDesktop(){
     // transcript recheck can also have replaced the observed page meanwhile.
     if(observed&&snapshot===observed){failedWatch(err);controls();}
     if(mobile&&err.message==="DENIED")await recheckGrant();
-  }finally{if(observed&&observing===id&&revision===observationRevision)observing=null;}
+  }finally{if(observed&&observing===id&&!stale())observing=null;}
 }
 function library(){
   const panel=historyPanel();modal("会话",panel.root);return panel.start();
@@ -4717,6 +4781,7 @@ async function openTask(row,{keepDialog=false}={}){
       end();
       if(next.state==="history"&&current.reply_at>(snapshot?.reply_at||0))refreshDesktop();
     }
+    if(next.state==="history"&&(watchError||snapshot?.resume_error))return readHistory();
     return retryMissingModels();
   }
   if(!mobile&&compactWindow.matches)railFilter.reveal=next.session;
@@ -4727,8 +4792,7 @@ async function openTask(row,{keepDialog=false}={}){
 // A foreground or route change supersedes even the first page. Keep the
 // selected task and its draft while replacing just the interrupted read.
 async function readHistory(){
-  const id=version,revision=observationRevision;
-  const stale=()=>id!==version||revision!==observationRevision;
+  const stale=historyReadGuard();
   let page;
   try{page=await rpc("transcript",{session:current.session});}
   catch(err){
@@ -4742,10 +4806,10 @@ async function readHistory(){
       if(owner===cycle)refresh();
       return;
     }
-    page={events:[],resume_error:err.message||"UNAVAILABLE",readFailed:true};
+    page={events:[],resume_error:err.message||"UNAVAILABLE",readFailed:true,retryRead:connectionInterrupted(err)};
   }
   if(stale())return;
-  snapshot=page;
+  watchError="";recovered("watch");snapshot=page;
   observeDesktop(current,page);
   historyOptions(current,page);
   draw(snapshot);resize();end();
@@ -4778,27 +4842,40 @@ const pinning=new Set(),pinKey=session=>json([target?.to?.id,session]);
 async function setPin(row,pinned){
   const generation=cycle,session=row.session,key=pinKey(session);
   if(pinning.has(key))return;
+  const binding=pinBinding(row),matches=item=>item?.session===session&&pinBinding(item)===binding;
+  const activity=appliedActivity,listed=rosterRead;
   pinning.add(key);
   try{
     const result=await rpc("pin",{session,pinned});
     if(generation!==cycle)return;
     if(result.pinned!==pinned)throw Error("STALE_BINDING");
-    // Do not apply a pending activity poll from before this acknowledged write.
-    appliedActivity=++activityRead;
-    syncRosterPins([{...row,pinned}],appliedActivity);
-    if(current?.session===session&&pinBinding(current)===pinBinding(row)){
-      current.pinned=pinned;
-      recovered("pin:"+pinned);
+    // A read during the write can predate its commit or observe another
+    // device's later change. Only that race needs a fresh read after the ack.
+    const read=++activityRead;
+    let confirmed=pinned;
+    if(activity!==appliedActivity||listed!==rosterRead){
+      const rows=row.state==="history"?(await rpc("library",{query:session})).items:await rpc("list");
+      if(generation!==cycle||read<appliedActivity)return;
+      // An intervening roster without this log's binding says nothing about its pin.
+      if(read<rosterRead&&(row.state!=="history"||roster.some(item=>pinBinding(item)===binding)))return;
+      confirmed=rows.find(matches)?.pinned;
+      if(typeof confirmed!=="boolean")return;
+    }
+    appliedActivity=read;
+    syncRosterPins([{...row,pinned:confirmed}],read);
+    if(matches(current)){
+      current.pinned=confirmed;
+      recovered("pin:"+confirmed);
     }
     await Promise.all([refresh(),sidebar?.load(),drawer?.panel?.load()]);
-    if(generation===cycle&&current?.session===session&&pinBinding(current)===pinBinding(row)){
+    if(generation===cycle&&matches(current)&&current.pinned===pinned){
       if(pinned&&sidebar)$("sessionPane").scrollTop=0;
       flash(pinned?"已置顶":"已取消置顶");
     }
   }catch(e){
-    if(generation!==cycle||current?.session!==session)return;
+    if(generation!==cycle||!matches(current))return;
     if(!networkFailure(e)&&!["OFFLINE","DIRECT_FAILED","FRAME_TOO_LARGE"].includes(e.message))throw e;
-    banner(failure(e)+"，请重新打开或刷新任务列表核对。","pin:"+pinned);
+    banner("暂时无法确认置顶状态，请重新打开或刷新任务列表核对。","pin:"+pinned);
   }finally{pinning.delete(key);}
 }
 // A rejected first send can leave the log selected with a new, idle binding.

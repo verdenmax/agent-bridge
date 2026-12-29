@@ -259,7 +259,24 @@ impl Host {
             let _ = m.refresh(None).await;
             out.push(m.info().await)
         }
+        let mut archived = None;
         for item in &mut out {
+            if item.managed
+                && item.engine == "codex"
+                && item.state == "idle"
+                && let Some(reference) = &item.thread_ref
+            {
+                if archived.is_none() {
+                    archived = Some(self.library.archived_threads(&self.cfg).await);
+                }
+                let project = self.config_for(&item.session).project;
+                if archived.as_ref().is_some_and(|keys| {
+                    keys.contains(&pin_key(&project.to_string_lossy(), reference))
+                }) {
+                    item.readonly_reason = Some("ARCHIVED");
+                    item.actions.retain(|a| matches!(*a, "history" | "models"));
+                }
+            }
             self.capabilities(item, a).await;
         }
         Ok(out)
@@ -369,7 +386,9 @@ impl Host {
     }
     #[cfg(windows)]
     pub async fn engine_check(&self) -> Result<Value> {
-        self.cfg.engine_report(true).await
+        let report = self.cfg.engine_report(true).await?;
+        self.quotas.recheck_installations();
+        Ok(report)
     }
 
     async fn catalog(&self, a: &Access) -> Result<Value> {
@@ -534,6 +553,7 @@ impl Host {
             Managed::Acp(m)
         } else {
             let engine = spec["harness"].as_str().context("BAD_HARNESS")?;
+            let mut parent_binding = None;
             let source_ref = if let Some(key) = live {
                 let info = self
                     .list(a)
@@ -541,20 +561,34 @@ impl Host {
                     .into_iter()
                     .find(|item| item.session == key)
                     .context("STALE_BINDING")?;
+                ensure!(info.readonly_reason != Some("ARCHIVED"), "ARCHIVED");
                 ensure!(
                     info.engine == engine && info.actions.contains(&"fork"),
                     "UNSUPPORTED"
                 );
+                if info.managed {
+                    parent_binding = Some(
+                        self.managed
+                            .lock()
+                            .await
+                            .get(key)
+                            .cloned()
+                            .context("STALE_BINDING")?,
+                    );
+                }
                 Some(info.thread_ref.context("STALE_BINDING")?)
             } else {
                 None
             };
             let origin = if let Some(key) = source {
-                Some(
-                    self.library
-                        .fork(&cfg, key, engine, source_ref.as_deref())
-                        .await?,
-                )
+                let origin = self
+                    .library
+                    .fork(&cfg, key, engine, source_ref.as_deref())
+                    .await?;
+                if let Some(parent) = parent_binding {
+                    parent.refresh(Some(&origin)).await?;
+                }
+                Some(origin)
             } else {
                 None
             };
@@ -912,7 +946,10 @@ impl Host {
                             },
                             a.project(),
                             a.machine(),
-                            Pins::default(),
+                            Pins {
+                                writable: a.write,
+                                ..Pins::default()
+                            },
                         )
                         .await?
                 } else if before.is_some() {
@@ -962,7 +999,10 @@ impl Host {
                             &op,
                             a.project(),
                             a.machine(),
-                            Pins::default(),
+                            Pins {
+                                writable: a.write,
+                                ..Pins::default()
+                            },
                         )
                         .await?
                 } else {
@@ -1068,7 +1108,10 @@ impl Host {
                         &op,
                         a.project(),
                         a.machine(),
-                        Pins::default(),
+                        Pins {
+                            writable: a.write,
+                            ..Pins::default()
+                        },
                     )
                     .await?;
                 if result["events"].is_array() {
@@ -1410,6 +1453,7 @@ impl Host {
                         | "READ_ONLY"
                         | "STALE_REQUEST"
                         | "CORRUPT_HISTORY"
+                        | "ARCHIVED"
                         | "AMBIGUOUS_HISTORY"
                         | "PROJECT_UNAVAILABLE"
                         | "NO_HISTORY"

@@ -1417,7 +1417,10 @@ async def offline_history(b,link):
     phone=Phone()
     target=dict(v=1,to=await b.call("address"),relay=False)
     peer=phone.native(dict(action="identity"))["data"]
-    await b.call("grant",peer,"--machine","--persistent","--files")
+    writes=[]
+    watch_gate=None
+    arrived=asyncio.Event()
+    await b.call("grant",peer,"--machine","--persistent","--write","--files")
     copies,transfers=FileStore(),[]
     shared=bytearray()
     note=b.project/"offline.txt"
@@ -1453,8 +1456,13 @@ async def offline_history(b,link):
         if action=="rpc":
             if v["body"]["op"]=="file_chunk":transfers.append(v["body"].get("length"))
             if offline:return dict(ok=False,error="OFFLINE")
+            op=v["body"]["op"]
+            if op=="watch" and watch_gate:
+                arrived.set()
+                await watch_gate.wait()
+            if op in ("create","send"):writes.append(op)
             result=await asyncio.to_thread(phone.native,v)
-            if v["body"]["op"]=="transcript":requests.append((v["body"],result))
+            if op=="transcript":requests.append((v["body"],result))
             return result
         return dict(ok=False,error="UNSUPPORTED")
     async with async_playwright() as pw:
@@ -1536,6 +1544,77 @@ async def offline_history(b,link):
             await open_log()
             page=requests[-1][1]["data"]
             assert page["reused_events"] and not page["events"]
+            # An occupied engine can reply with no body. Its placeholder
+            # must not replace the last complete page with an empty one.
+            await app.evaluate("""()=>historyCache.request("transcript",{session:current.session},
+              async()=>({events:[],writer_busy:true,event_version:"0:"+"0".repeat(64),
+                grant_revision:catalog.grant_revision}))""")
+            await app.evaluate("readHistory()")
+            assert requests[-1][1]["data"]["reused_events"]>0
+            # A list can recover before the selected log. Cached events can
+            # match exactly even though the host archived it in the meantime.
+            text,send=app.locator("#text"),app.locator("#send")
+            await text.fill("离线前")
+            await expect(send).to_be_enabled()
+            await app.wait_for_function("()=>!refreshing&&!observing")
+            offline=True
+            await app.evaluate("refresh()")
+            await expect(app.locator("#live")).to_have_text("离线")
+            await text.fill("离线期间编辑")
+            archived=folder.parent/"archived_sessions"/log.name
+            archived.parent.mkdir()
+            log.rename(archived)
+            watch_gate=asyncio.Event()
+            offline=False
+            try:
+                await app.evaluate("refresh()")
+                await asyncio.wait_for(arrived.wait(),6)
+                assert await app.evaluate("()=>online")
+                await expect(send).to_be_disabled()
+                await expect(text).to_be_focused()
+                await text.fill("核对期间编辑")
+            finally:
+                watch_gate.set()
+                watch_gate=None
+            await expect(app.locator("#draftError")).to_contain_text("已归档")
+            await expect(send).to_be_disabled()
+            archived.rename(log)
+            await app.evaluate("refreshDesktop()")
+            await expect(send).to_be_enabled()
+            await expect(text).to_have_value("核对期间编辑")
+            assert not writes
+            # Foreground/route changes also supersede the selected history,
+            # even without a failed list request. Do not dismiss the keyboard.
+            arrived.clear()
+            watch_gate=asyncio.Event()
+            try:
+                await text.focus()
+                await app.evaluate("restartObservations()")
+                await asyncio.wait_for(arrived.wait(),6)
+                await expect(send).to_be_disabled()
+                await expect(text).to_be_focused()
+            finally:
+                watch_gate.set()
+                watch_gate=None
+            await expect(send).to_be_enabled()
+            # An archive can also beat a deliberate resume between two reads.
+            watch_gate=asyncio.Event()
+            try:
+                log.rename(archived)
+                await send.click()
+                await expect(app.locator("#draftError")).to_contain_text("已归档")
+                assert writes==["create"]
+            finally:
+                watch_gate.set()
+                watch_gate=None
+            await app.evaluate("refreshDesktop()")
+            await expect(send).to_be_disabled()
+            archived.rename(log)
+            await app.evaluate("refreshDesktop()")
+            await expect(send).to_be_enabled()
+            await expect(app.locator("#draftError")).to_be_hidden()
+            await expect(text).to_have_value("核对期间编辑")
+            assert writes==["create"]
             await open_file("first revision")
             assert transfers and all(n==0 for n in transfers),transfers
             note.write_text(note.read_text().replace("first","final"))
@@ -1580,22 +1659,48 @@ async def offline_history(b,link):
             await expect(app.locator("#messages")).to_contain_text("Cached message 171.")
             await app.locator(".cacheReader .settingsItem").first.click()
             await expect(app.locator(".cacheReader")).to_contain_text("Cached message 171.")
-            offline=True
-            await app.reload()
-            await app.locator("#localHistory .settingsItem").filter(has_text="外部改名").first.click()
-            more=app.get_by_text("加载更早的记录",exact=True)
-            await expect(app.locator(".cacheReader")).to_contain_text("Cached message 171.")
-            for _ in range(2):
-                if await more.is_visible():await more.click()
-            reader=await app.locator(".cacheReader").inner_text()
-            assert list(map(int,re.findall(r"message (\d+)\.",reader)))==list(range(172))
-            offline=False
-            await app.reload()
-            await open_log("Cached message 171.")
+            async def cold_reader(count):
+                nonlocal offline
+                offline=True
+                await app.reload()
+                await app.locator("#localHistory .settingsItem").filter(has_text="外部改名").first.click()
+                more=app.get_by_text("加载更早的记录",exact=True)
+                latest=f"Cached message {count-1}."
+                await expect(app.locator(".cacheReader")).to_contain_text(latest)
+                for _ in range(2):
+                    if await more.is_visible():await more.click()
+                await expect(more).to_be_hidden()
+                reader=await app.locator(".cacheReader").inner_text()
+                ids=list(map(int,re.findall(r"message (\d+)\.",reader)))
+                assert ids==list(range(count)),(count,len(ids),ids[:2],ids[-2:])
+                offline=False
+                await app.reload()
+                await open_log(latest)
+            await cold_reader(172)
             await app.evaluate("loadEarlier()")
             assert requests[-1][0]["event_base"]=="0"
             async with asyncio.timeout(5):
                 while len(json.loads(files[-1])["rows"])!=2:await asyncio.sleep(.05)
+            # Cold starts leave several displaced slices. Reading just one
+            # earlier page must still leave the oldest messages reachable.
+            async def wait_for_page():
+                version=requests[-1][1]["data"]["event_version"]
+                async with asyncio.timeout(5):
+                    while not any(r["version"]==version for r in json.loads(files[-1])["rows"]):
+                        await asyncio.sleep(.05)
+            for start in (172,202,232):
+                await app.reload()
+                with log.open("a") as out:
+                    for i in range(start,start+30):print(message(i),file=out)
+                await open_log(f"Cached message {start+29}.")
+                await wait_for_page()
+            await app.reload()
+            await open_log("Cached message 261.")
+            await app.evaluate("loadEarlier()")
+            assert requests[-1][0]["event_base"]=="0"
+            await wait_for_page()
+            await cold_reader(262)
+            assert requests[-1][1]["data"]["reused_events"]>0
             # Turning storage off clears all pages and survives a cold start.
             fail_clear=True
             await toggle("关闭并清空","重试清空")
@@ -1609,7 +1714,7 @@ async def offline_history(b,link):
             await toggle("重试清空","开启离线阅读")
             assert not files and not stored
             await app.reload()
-            await open_log("Cached message 171.")
+            await open_log("Cached message 261.")
             assert not files and "event_base" not in requests[-1][0]
             await open_file("final revision")
             assert not stored
@@ -1684,11 +1789,13 @@ async def screens(b, link):
         with (folder/"rollout-0.jsonl").open("a") as log: log.write(json.dumps(sample)+"\n")
         usage=b.project/"bin"/"claude"
         usage.write_text("""#!/usr/bin/env python3
-import sys,json
+import sys,json,time
 req=json.loads(sys.stdin.read())
 assert req["type"]=="control_request" and req["request"]=={"subtype":"get_usage","skip_behaviors":True}
+limits={key:{"utilization":13,"resets_at":int(time.time())+3600} for key in
+        ("five_hour","seven_day","seven_day_opus","seven_day_sonnet","seven_day_oauth_apps","extra_usage")}
 print(json.dumps({"type":"control_response","response":{"request_id":req["request_id"],"subtype":"success",
-    "response":{"subscription_type":"max","rate_limits_available":True,"rate_limits":{"five_hour":{"utilization":13}},
+    "response":{"subscription_type":"max","rate_limits_available":True,"rate_limits":limits,
                 "behaviors":"never return me"}}}))
 """)
         usage.chmod(0o700)
@@ -1973,6 +2080,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         names_file.unlink()
         await expect(pc.locator("#sessionTitle")).to_have_text("Start 0",timeout=12000)
         await expect(links.filter(has_text="Start 0")).to_have_count(1)
+        # The native app can archive and unarchive while this tab owns a draft.
+        live_log=folder/"rollout-0.jsonl"
+        frozen=b.project/".codex"/"archived_sessions"/live_log.name
+        frozen.parent.mkdir(exist_ok=True)
+        live_log.rename(frozen)
+        await expect(pc.get_by_text("请在 Codex 中取消归档",exact=False).first).to_be_visible(timeout=12000)
+        await expect(pc.locator("#send")).to_be_disabled()
+        frozen.rename(live_log)
+        await expect(pc.locator("#send")).to_be_enabled(timeout=12000)
+        await expect(pc.locator("#text")).to_have_value("继续原会话")
         await expect(pc.locator("#sessionMeta")).to_contain_text(str(b.project))
         await expect(pc.locator("#live")).to_be_hidden()
         await expect(pc.locator("#messages time")).to_have_count(1)
@@ -2502,10 +2619,24 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#defaults").click()
         await expect(pc.locator("#startTask")).to_be_disabled()
         await pc.unroute("**/rpc",retired)
+        # Reconnecting restores discovery, not a stale default's eligibility to save.
+        assert await pc.evaluate("""()=>{
+          const retry=document.querySelector(".installHint button"),save=$("startTask");
+          try{
+            online=false;controls();
+            if(!retry.disabled||!save.disabled)return false;
+            online=true;controls();
+            return !retry.disabled&&save.disabled;
+          }finally{online=true;controls();}
+        }""")
         await pc.locator("#taskPicker").click()
         await pc.locator('[data-model="haiku"]').click()
         await expect(pc.locator("#taskModel")).to_have_value("haiku")
         await expect(pc.locator("#taskEffort")).to_have_value("")
+        assert await pc.evaluate("""()=>{
+          try{online=false;controls();return $("startTask").disabled;}
+          finally{online=true;controls();}
+        }""")
         await expect(pc.locator("#startTask")).to_be_enabled()
         await pc.locator("#close").click()
         await pc.evaluate("""()=>{
@@ -2552,10 +2683,15 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#effortRange").press("End")
         await pc.keyboard.press("Escape")
         missing=True
+        rejection="BAD_EFFORT"
+        delayed_creates=[]
         async def refreshed(route):
             request=route.request.post_data_json
-            if request["op"]=="create":
-                return await route.fulfill(json={"ok":True,"data":{"state":"rejected","detail":"BAD_EFFORT"}})
+            if request["op"]=="create" and rejection=="CODEX_MODELS_TIMEOUT":
+                delayed_creates.append(request["id"])
+                return await route.fulfill(json={"ok":True,"data":{"state":"unknown","detail":"TIMEOUT"}})
+            if request["op"]=="create" or request["op"]=="status" and request["id"] in delayed_creates:
+                return await route.fulfill(json={"ok":True,"data":{"state":"rejected","detail":rejection}})
             if request["op"]!="catalog" or request.get("scope_only"):
                 return await route.continue_()
             result=await route.fetch()
@@ -2569,6 +2705,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await retry_models.click()
         await expect(pc.locator(".defaultWarning")).to_contain_text("gpt-5.5")
         await expect(retry_models).to_be_focused()
+        await expect(pc.locator(".installHint")).to_contain_text("未读到 Codex 模型列表")
         await expect(pc.locator("#startTask")).to_be_disabled()
         missing=False
         await retry_models.click()
@@ -2586,6 +2723,45 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(retry_models).to_be_focused()
         await expect(pc.locator("#prompt")).to_have_value(long_draft)
         assert await pc.locator("#prompt").evaluate("e=>e.scrollTop===112&&e.selectionStart===25&&e.selectionEnd===29")
+        # A rejection belongs to the engine and selection that caused it.
+        await pc.locator("#harness").select_option("claude")
+        await expect(pc.locator("#dialogError")).to_be_empty()
+        await expect(retry_models).not_to_be_visible()
+        await pc.locator("#harness").select_option("codex")
+        await expect(pc.locator("#dialogError")).to_contain_text("不支持此推理强度")
+        await expect(retry_models).to_be_enabled()
+        await pc.locator("#taskPicker").click()
+        await pc.locator("#effortRange").press("Home")
+        await pc.keyboard.press("Escape")
+        await expect(pc.locator("#dialogError")).to_be_empty()
+        await expect(retry_models).not_to_be_visible()
+        await pc.locator("#taskPicker").click()
+        await pc.locator("#effortRange").press("End")
+        await pc.keyboard.press("Escape")
+        # A rejection learned from a later receipt uses the same recovery UI.
+        rejection="CODEX_MODELS_TIMEOUT"
+        await pc.locator("#startTask").click()
+        await pc.locator("#dialogBody").get_by_text("查询状态",exact=True).click()
+        await expect(pc.locator("#dialogError")).to_contain_text("读取 Codex 模型列表超时")
+        assert len(delayed_creates)==1
+        # The CLI disappeared after discovery. Only a fresh catalog can
+        # retire this engine's failure, even when switching away and back.
+        rejection="HARNESS_DESKTOP_ONLY"
+        await retry_models.click()
+        await expect(pc.locator("#dialogError")).to_be_empty()
+        await expect(retry_models).not_to_be_visible()
+        await pc.locator("#startTask").click()
+        await expect(pc.locator(".installHint")).to_contain_text("没有找到可用的 Codex CLI")
+        await expect(pc.locator("#startTask")).to_be_disabled()
+        await pc.locator("#harness").select_option("claude")
+        await expect(pc.locator("#modal")).not_to_contain_text("Codex CLI")
+        await expect(pc.locator("#startTask")).to_be_enabled()
+        await pc.locator("#harness").select_option("codex")
+        await expect(pc.locator("#startTask")).to_be_disabled()
+        await retry_models.click()
+        await expect(pc.locator("#startTask")).to_be_enabled()
+        await expect(pc.locator("#prompt")).to_have_value(long_draft)
+        await expect(pc.locator("#taskEffort")).to_have_value("xhigh")
         await pc.unroute("**/rpc",refreshed)
         await pc.locator("#close").click()
         await pc.get_by_role("button",name="放弃修改并退出").click()
@@ -2608,6 +2784,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 return await route.continue_()
             await route.fulfill(json={"ok":True,"data":data})
         await pc.route("**/rpc",engine_check)
+        await links.filter(has_text="Start 0").click()
+        await pc.locator("#text").fill("检测后继续编辑")
+        await pc.locator("#modelPicker").click()
+        await pc.locator("#effortRange").press("End")
+        await pc.keyboard.press("Escape")
         await pc.locator("#settings").click()
         await pc.locator("#engineCheck").click()
         try:
@@ -2622,6 +2803,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.keyboard.press("Escape")
         await expect(pc.locator("#engineCheck")).to_be_visible()
         await pc.locator("#close").click()
+        # A normal roster poll must not revoke an open history draft's model.
+        await pc.evaluate("refresh({writerCheck:true})")
+        await expect(pc.locator("#send")).to_be_enabled()
+        await expect(pc.locator("#text")).to_have_value("检测后继续编辑")
+        await pc.locator("#text").fill("继续原会话")
         await pc.unroute("**/rpc",engine_check)
         await pc.evaluate("delete about.windows; delete catalog.installations")
         await check_default_save(pc)
@@ -3134,6 +3320,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 resetting.set()
                 await release_reset.wait()
             result=await asyncio.to_thread(phone.native,v)
+            if op=="pin" and (gate:=store.get("pin_gate")):
+                started,release,writes=gate
+                writes.append(v["body"]["pinned"])
+                started.set()
+                await release.wait()
             if op=="file_chunk" and "plan_reads" in store and v["body"]["path"]=="plan.md" and result.get("ok"):
                 store["plan_reads"].append(len(base64.b64decode(result["data"]["data"])))
             if op=="file_chunk" and "zip_reads" in store and result.get("ok") and v["body"]["path"]==package.name:
@@ -3147,7 +3338,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             if op=="upload" and v["body"]["name"]=="plan.md":
                 held_upload.set()
                 await release_upload.wait()
-            if op=="attachment" and delay_image and result.get("ok") and result["data"].get("next"):
+            if op=="attachment" and delay_image and result.get("ok") and result["data"].get("next") and result["data"].get("data"):
                 held_image.set()
                 await release_image.wait()
             if op=="watch" and result.get("ok") and (result["data"].get("snapshot") or {}).get("pending") and not hold_approval.is_set():
@@ -4251,6 +4442,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                         if content==longer:store["interrupt_plan"]=True
                         await plan_link.click()
                         if content==longer:
+                            # The phone has the previous revision, but this transfer
+                            # already received part of a newer one. Keep its retry.
+                            await expect(app.locator("#fileBody .fileInfo")).to_contain_text("暂时连不上电脑")
+                            assert 0<sum(reads)<plan.stat().st_size,reads
                             await app.locator("#fileViewer").get_by_role("button",name="重试").click()
                         await expect(app.locator("#fileViewer mark")).to_have_text(content.splitlines()[1])
                         await app.locator("#fileClose").click()
@@ -4813,8 +5008,22 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator(".taskOptions summary").click()
         await expect(app.locator("#harness")).to_have_value("codex")
         await capture(app,"task")
+        # A known outage must not turn a local draft into an uncertain creation.
+        device_ui.list_offline=True
+        try:
+            await app.evaluate("refresh({writerCheck:true})")
+            await expect(app.locator("#startTask")).to_be_disabled()
+            await expect(app.locator("#startTask")).to_contain_text("等待连接")
+            await app.locator("#prompt").fill("保留正在写的任务")
+            await app.locator("#harness").select_option("antigravity")
+            await expect(app.locator("#startTask")).to_be_disabled()
+        finally:
+            device_ui.list_offline=False
+        await app.evaluate("refresh({writerCheck:true})")
+        await expect(app.locator("#startTask")).to_be_enabled()
+        await expect(app.locator("#harness")).to_have_value("antigravity")
+        await expect(app.locator("#prompt")).to_have_value("保留正在写的任务")
         # Narrowing file access must not erase an unrelated, writable task.
-        await app.locator("#prompt").fill("保留正在写的任务")
         await app.locator("#harness").select_option("claude")
         await change_scope(True,files=False)
         await app.evaluate("queryScope()")
@@ -4828,6 +5037,26 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#switcher").click()
         await expect(app.locator("#dialogBody .log")).to_have_count(2)
         await capture(app,"phone-list")
+        async def check_quota_layout(page):
+            # A long report must stay inside its own card in stacked and landscape layouts.
+            await expect(page.locator('.quotaList [data-harness="claude"] .quotaLine small')).to_have_count(6)
+            original=page.viewport_size
+            sizes=[(320,568),(640,360),(844,390)] if page is app else [(690,480)]
+            try:
+                for width,height in [(original["width"],original["height"]),*sizes]:
+                    await page.set_viewport_size({"width":width,"height":height})
+                    last=page.locator(".quotaList .quotaLine").last
+                    await last.scroll_into_view_if_needed()
+                    await expect(last).to_be_in_viewport(ratio=.99)
+                    await expect(page.locator("#close")).to_be_in_viewport(ratio=.99)
+                    overflow=await page.locator(".quotaList section").evaluate_all("""cards=>cards
+                      .filter(card=>card.scrollHeight>card.clientHeight+1||card.scrollWidth>card.clientWidth+1)
+                      .map(card=>card.dataset.harness)""")
+                    assert not overflow,(width,height,overflow)
+            finally:
+                await page.set_viewport_size(original)
+                await page.locator("#dialogBody").evaluate("body=>body.scrollTop=0")
+
         for page,selector,tag in [(pc,"aside","desktop"),(app,"#modal","phone")]:
             if page is app:
                 await app.locator("#historyOrder").select_option("title")
@@ -4847,41 +5076,86 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             if page is pc:
                 assert await pc.evaluate("Math.abs($('close').getBoundingClientRect().top-quotaClose)<1")
             await capture(page,tag+"-quota")
+            await check_quota_layout(page)
             # A still-open card must advance when the cache expires. A slow
             # replacement must not clear the previous value or duplicate its plan.
             await page.wait_for_function("()=>!refreshing")
             await page.evaluate("""async ()=>{
-              const now=Date.now,call=rpc;
-              let finish;
+              const now=Date.now,call=rpc,body=$("dialogBody");
+              let finish,offline=false,offlineReads=0,short=true;
               try{
-                rpc=(op,body)=>op==="quota"&&body.harness==="codex"
-                  ?new Promise(resolve=>{finish=resolve}):call(op,body);
+                rpc=(op,args)=>{
+                  if(offline&&op==="list")return Promise.reject(Error("OFFLINE"));
+                  if(op!=="quota")return call(op,args);
+                  if(offline)offlineReads++;
+                  if(args.harness==="codex")return new Promise(resolve=>{finish=resolve});
+                  if(args.harness==="claude"&&short)return Promise.resolve({status:"ok",
+                    windows:[{label:"5 小时限额",remaining:28,resets:Date.now()/1000+5}]});
+                  return call(op,args);
+                };
                 Date.now=()=>now()+46000;
                 await refresh();
                 if(!finish||!document.querySelector(".quotaList").textContent.includes("剩余 43%"))
                   throw Error("quota heartbeat did not retain its card");
-                finish({status:"ok",plan:"pro",source:"standalone",checked:now()/1000,
-                  windows:[{label:"每周限额",remaining:41,resets:now()/1000+20}]});
+                // A detection completed while the old quota lookup was in flight.
+                // A late missing result must trigger exactly one replacement.
+                const pending=finish;
+                quota.recheckInstallations();
+                if(finish!==pending)throw Error("overlapping quota lookup");
+                pending({status:"missing"});
+                await new Promise(requestAnimationFrame);
+                if(finish===pending)throw Error("stale quota result after detection");
+                const weekly={label:"每周限额",remaining:41};
+                const sample={status:"ok",plan:"pro",source:"standalone",checked:Date.now()/1000};
+                finish({...sample,windows:[{label:"5 小时限额",remaining:0,resets:sample.checked+5},weekly]});
+                await new Promise(requestAnimationFrame);
+                const card=document.querySelector('.quotaList [data-harness="codex"]');
+                if(!card.textContent.includes("剩余 0%"))throw Error("active window missing");
+                finish=null;short=false;offline=true;
+                Date.now=()=>now()+52000;
+                await refresh({writerCheck:true});
+                if(offlineReads||online||card.textContent.includes("剩余 0%")||!card.textContent.includes("剩余 41%"))
+                  throw Error("offline heartbeat must expire only reset windows without new reads");
+                // Keep the last card in view when the six-line report above it arrives.
+                body.style.maxHeight="240px";
+                body.scrollTop=body.scrollHeight;
+                offline=false;
+                await refresh({writerCheck:true});
+                if(!finish)throw Error("expired quota not queried on reconnect");
+                finish({...sample,windows:[weekly]});
               }finally{Date.now=now;rpc=call;}
+            }""")
+            await expect(page.locator('.quotaList [data-harness="claude"] .quotaLine')).to_have_count(6)
+            assert await page.locator("#dialogBody").evaluate("""body=>{
+              const atEnd=body.scrollTop>0&&body.scrollTop+body.clientHeight>=body.scrollHeight-1;
+              body.style.maxHeight="";body.scrollTop=0;
+              return atEnd;
             }""")
             await expect(page.locator(".quotaList")).to_contain_text("剩余 41%")
             await expect(page.locator(".quotaList")).to_contain_text("独立引擎实时查询")
             await expect(page.locator(".quotaList")).not_to_contain_text("来自本地记录")
             await expect(page.locator('.quotaList [data-harness="codex"] h3 small')).to_have_count(1)
-            # A known reset beats the normal 45-second refresh interval.
-            await page.wait_for_function("()=>!refreshing")
+            # A total outage needs one explanation. Recovery repopulates every card.
             await page.evaluate("""async ()=>{
-              const now=Date.now,call=rpc;
+              const call=rpc;
               try{
-                rpc=(op,body)=>op==="quota"&&body.harness==="codex"
-                  ?Promise.resolve({status:"ok",windows:[{label:"每周限额",remaining:98}]})
-                  :call(op,body);
-                Date.now=()=>now()+25000;
-                await refresh();
-              }finally{Date.now=now;rpc=call;}
+                rpc=(op,args)=>op==="quota"?Promise.reject(Error("OFFLINE")):call(op,args);
+                quota.reset();quota.tick();
+                await new Promise(requestAnimationFrame);
+                if(document.querySelector(".quotaList").textContent!=="暂时连不上电脑")
+                  throw Error("duplicate connection errors");
+              }finally{rpc=call;}
+              quota.reconnect();
             }""")
-            await expect(page.locator('.quotaList [data-harness="codex"]')).to_contain_text("剩余 98%")
+            await expect(page.locator(".quotaList section")).to_have_count(3)
+            await expect(page.locator(".quotaList")).to_contain_text("剩余 87%")
             if page is app:
+                # The grant that matters here is machine scope, not file access.
+                await change_scope(True,files=False)
+                await app.evaluate("queryScope()")
+                await expect(app.locator(".quotaList")).to_be_visible()
+                await change_scope(True)
+                await app.evaluate("queryScope()")
                 # Restoring a drawer must use the reconnected grant without
                 # another tap, preserving the original filter and return focus.
                 await app.wait_for_function("()=>!scopeRequest&&!refreshing")
@@ -4889,9 +5163,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 try:
                     await app.locator("#dialogBack").click()
                     await expect(app.locator("#dialogBody")).to_contain_text("暂时连不上电脑")
-                    await touch_targets(app,"#dialogBody button:visible")
                     await app.evaluate("refresh()")
                     await app.wait_for_function("()=>!online&&!refreshing")
+                    # The sliding transform can round a 48 px target down in
+                    # getBoundingClientRect. Measure the settled offline drawer.
+                    await expect(app.locator("#dialogBody .readRetry")).to_be_visible()
+                    await app.locator("#modal").evaluate("d=>Promise.all(d.getAnimations().map(a=>a.finished))")
+                    await touch_targets(app,"#dialogBody button:visible")
                 finally:
                     device_ui.scope_offline=device_ui.list_offline=False
                 await app.evaluate("refresh()")
@@ -5139,6 +5417,25 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator("#choicePanel")).to_be_hidden()
         await app.locator("#commands").click()
         await expect(app.locator("#choicePanel .actionRow").first).to_have_text("置顶")
+        # The host commits the phone pin, then the desktop unpins the same
+        # log. Both reads reach the closed drawer before the first receipt.
+        await expect(app.locator(".toast")).to_have_count(0)
+        started,release,writes=store["pin_gate"]=asyncio.Event(),asyncio.Event(),[]
+        try:
+            await app.locator("#choicePanel").get_by_text("置顶",exact=True).click()
+            await asyncio.wait_for(started.wait(),5)
+            await app.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+            assert await app.evaluate("current.pinned")
+            await b.call("pin",phone_log,"--pinned","false")
+            await app.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+            assert not await app.evaluate("current.pinned")
+        finally:
+            release.set()
+        await app.wait_for_function("()=>!pinning.size")
+        del store["pin_gate"]
+        assert writes==[True] and not await app.locator(".toast").count()
+        await app.locator("#commands").click()
+        await expect(app.locator("#choicePanel .actionRow").first).to_have_text("置顶")
         await app.keyboard.press("Escape")
         await b.call("pin",phone_log,"--pinned","true")
         await app.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
@@ -5195,9 +5492,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(reader.locator(".fileOpen").first).to_be_visible()
         await change_scope(True,files=False)
         await app.evaluate("queryScope()")
-        # Exercise recovery between payload chunks, even after a thumbnail
-        # has already saved the entire attachment for offline use.
-        await app.evaluate("async()=>{fileSnapshots.clear();await offlineFiles.erase(target.to.id)}")
+        # The thumbnail has already delivered this image to the phone. Start
+        # cold to exercise a real second chunk, not a zero-byte version check.
+        await app.evaluate("async()=>{await offlineFiles.erase(target.to.id);fileSnapshots.clear()}")
         delay_image=True
         await reader.locator(".fileOpen").first.click()
         try:
@@ -5618,17 +5915,34 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#filter").fill("分析输入记录")
         await expect(pc.locator("#recent .results")).to_be_empty()
         await expect(pc.locator("#recent .caption")).to_be_hidden()
-        with active_file.open("a") as f:
-            f.write(event("response_item",type="message",role="assistant",content=[{"text":history_line(0)}]))
-            f.write(json.dumps(dict(type="event_msg",timestamp=datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                                    payload=dict(type="task_complete",turn_id="first")))+"\n")
-        await b.call("create","--resume","log-missing","--id","index-reply")
-        await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop();sidebar.redraw();renderList()}")
-        idle_dot=idle_row.get_by_role("img",name="有未读回复")
-        await expect(idle_dot).to_be_visible()
-        # An approval still belongs to the live binding, even with a newer unread log.
-        assert await idle_row.evaluate("row=>taskReplies.source({...row.task,pending_count:1}).session===row.dataset.session")
-        await idle_row.click()
+        # Force the activity result to win the race. If the managed watch
+        # has already shown the reply, it is correctly marked as read.
+        await pc.evaluate("""session=>{
+          const call=rpc;
+          let release;
+          const gate=new Promise(resolve=>{release=resolve});
+          window.releaseBinding=()=>{rpc=call;release();delete window.bindingWaiting;delete window.releaseBinding;};
+          rpc=async(op,args)=>{
+            if(op==="watch"&&args.session===session){window.bindingWaiting=true;await gate;}
+            else if(op==="list")await gate;
+            return call(op,args);
+          };
+        }""",idle["session"])
+        try:
+            await pc.wait_for_function("()=>window.bindingWaiting",timeout=8000)
+            with active_file.open("a") as f:
+                f.write(event("response_item",type="message",role="assistant",content=[{"text":history_line(0)}]))
+                f.write(json.dumps(dict(type="event_msg",timestamp=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                                        payload=dict(type="task_complete",turn_id="first")))+"\n")
+            await b.call("create","--resume","log-missing","--id","index-reply")
+            await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop();sidebar.redraw();renderList()}")
+            idle_dot=idle_row.get_by_role("img",name="有未读回复")
+            await expect(idle_dot).to_be_visible()
+            # An approval still belongs to the live binding, even with a newer unread log.
+            assert await idle_row.evaluate("row=>taskReplies.source({...row.task,pending_count:1}).session===row.dataset.session")
+            await idle_row.click()
+        finally:
+            await pc.evaluate("releaseBinding()")
         await expect(pc.locator("#messages")).to_contain_text(history_line(0))
         assert await pc.evaluate("current.session")==origin["session"]
         await expect(pc.locator("#text")).to_have_value("最初的草稿")
