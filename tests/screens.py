@@ -1484,6 +1484,22 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         assert other_label in await links.filter(has_text="Start 1").locator("small").inner_text()
         assert await pc.locator("#sideProject").evaluate(
             "(s,path)=>[...s.options].find(o=>o.value===path).label",other_project)==other_label.replace(" ","\u00a0")
+        # An attached terminal can move to the selected project, while Codex
+        # still indexes its thread under the original directory. Search the
+        # real archive cold and keep the live binding as the sole result.
+        assert await pc.evaluate("""async ([project,original])=>{
+            const saved=roster,log=[...namesByThread.values()].find(r=>r.project===original);
+            const moved={...log,title:"工作终端",session:"terminal",state:"idle",managed:false,project,actions:[]};
+            try{
+                namesByThread.delete(threadKey(log));
+                roster=[moved];$("sideProject").value=project;$("filter").value=log.title;
+                await sidebar.load();
+                return [...$("sessionPane").querySelectorAll(".entry")].map(el=>el.dataset.session);
+            }finally{
+                roster=saved;$("sideProject").value=$("filter").value="";
+                await sidebar.load();
+            }
+        }""",[str(b.project),other_project])==["terminal"]
         await capture(pc,"empty-session")
         bar=pc.locator("#splitter")
         x=int(await bar.get_attribute("aria-valuenow"))

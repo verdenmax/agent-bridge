@@ -1857,7 +1857,7 @@ function reconcileReviewer(row){
 }
 async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={}){
   if(document.hidden||(!writerCheck&&refreshing?.client===agentClient)||(mobile&&!target))return;
-  const today=refreshCalendar();
+  const today=refreshCalendar(),seenName=snapshot?.name;
   const c=cycle,id=version,client=agentClient,request={client,read:++activityRead};
   const resumed=current?.state==="history"&&attempts.get(current.session);
   const draftTarget=resumed?.draftSource&&resumed.session;
@@ -1907,8 +1907,12 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
     if(mobile&&!computers.sealed())$("pendingRoster")?.dispatchEvent(new CustomEvent("verified",{detail:grant}));
     if(reconnect&&grant)phone.syncConnection(grant);
     taskReplies.observe(list);
-    if(mobile)historyCache.titles(list);
     const next=list.find(r=>r.session===current?.session);
+    // A watch can report a rename while the preceding roster is in flight.
+    // Keep the title only for the same binding, never its older controls.
+    if(id===version&&next?.engine==="codex"&&snapshot?.name&&next.title===seenName&&snapshot.name!==seenName&&
+       next.project===current.project&&threadKey(next)===threadKey(current))next.title=snapshot.name;
+    if(mobile)historyCache.titles(list);
     if(pages.resuming&&next&&(!next.actions.includes("history")||next.project!==current.project||threadKey(next)!==threadKey(current))){
       select(null);return;
     }
@@ -3903,6 +3907,7 @@ function recentPins(page,read){
   const value=session=>values.has(session)?values.get(session):complete?false:undefined;
   return {read,value,pinned:page.items.filter(row=>row.pinned)};
 }
+const aliasVersions=new WeakMap();
 // One account index for the desktop rail and the phone drawer. Server sorts before pagination.
 function historyPanel(search,filtersState,initial=filtersState){
   const compact=!!search, root=el("section",null,"historyPanel"),filters=el("div",null,"historyFilters");
@@ -3949,8 +3954,9 @@ function historyPanel(search,filtersState,initial=filtersState){
     const log=aliases?namesByThread.get(threadKey(row)):null;
     // A moved log remains searchable by its separate archive title. Within
     // one Codex project, an explicit live title supersedes the cached name.
-    const alias=row.engine==="codex"&&log?.project===row.project?null:log?.title;
-    return [row.engine,names[row.engine],row.session,aliases?taskTitle(row):row.title,log?.session,alias,row.project]
+    const stale=row.engine==="codex"&&log&&namesRevision!=null&&aliasVersions.get(log)!==namesRevision;
+    const alias=stale||row.engine==="codex"&&log?.project===row.project?null:log?.title;
+    return [row.engine,names[row.engine],row.session,aliases&&!stale?taskTitle(row):row.title,log?.session,alias,row.project]
       .some(s=>s?.toLowerCase().includes(term));
   }
   function changedPins(items,previous){
@@ -3992,7 +3998,7 @@ function historyPanel(search,filtersState,initial=filtersState){
     const days=(Date.UTC(now.getFullYear(),now.getMonth(),now.getDate())-Date.UTC(then.getFullYear(),then.getMonth(),then.getDate()))/86400000;
     return days<=0?"今天":days===1?"昨天":days<7?"过去 7 天":days<30?"过去 30 天":then.getFullYear()+" 年 "+(then.getMonth()+1)+" 月";
   }
-  function rememberLogs(items){
+  function rememberLogs(items,revision){
     // Recent activity can advance a reply while search or paging keeps
     // older rows on screen. Redrawing those rows must not undo the update.
     for(const row of items){
@@ -4001,7 +4007,33 @@ function historyPanel(search,filtersState,initial=filtersState){
       if(prior&&(prior.updated>row.updated||
         prior.updated===row.updated&&prior.reply_at>(row.reply_at||0)))continue;
       namesByThread.set(key,row);
+      if(revision!=null)aliasVersions.set(row,revision);
     }
+  }
+  // The selected project belongs to the live binding. Its archived alias
+  // can still be indexed under the original directory. Check one search page
+  // across authorized projects without importing pins, activity or controls.
+  let aliasRead=0,moreAliases;
+  async function movedAliases(offset=0){
+    const query=q.value.trim(),revision=namesRevision,view=observationRevision,read=++aliasRead;
+    if(!query||!project.value||revision==null||!atTop())return;
+    const pending=row=>{
+      if(row.engine!=="codex"||row.project!==project.value||!row.thread_ref||matches(row,false))return false;
+      const log=namesByThread.get(threadKey(row));
+      return !log||log.project!==row.project&&aliasVersions.get(log)!==revision;
+    };
+    if(!roster.some(pending))return;
+    let page;
+    try{page=await rpc("library",{query,offset});}
+    catch{return;}
+    if(read!==aliasRead||!mounted()||!atTop()||view!==observationRevision||
+      page.names_revision!==revision||namesRevision!==revision)return;
+    const keys=new Set(roster.filter(pending).map(threadKey));
+    rememberLogs(page.items.filter(r=>keys.has(threadKey(r))&&!r.subagent),revision);
+    const next=page.next;
+    moreAliases=next>offset&&roster.some(pending)?
+      pageButton("继续按历史名称查找",()=>movedAliases(next),true):null;
+    paint(true);
   }
   function drawRows(){
     if(opening){
@@ -4067,6 +4099,7 @@ function historyPanel(search,filtersState,initial=filtersState){
       else more.removeAttribute("aria-disabled");
       nodes.push(more);
     }
+    else if(moreAliases)nodes.push(moreAliases);
     // Pinned, running and connected results already appear above the filters.
     // Keep the filters usable even when there is no second group to label.
     if(!loading)caption.hidden=!nodes.length;
@@ -4118,6 +4151,7 @@ function historyPanel(search,filtersState,initial=filtersState){
     const generation=++seq,read=++activityRead,revision=observationRevision;
     const active=()=>seq===generation&&mounted()&&(!pendingIndex()||revision===observationRevision);
     const filter={project:project.value,query:q.value.trim(),sort:sort.value};
+    if(!offset){++aliasRead;moreAliases=null;}
     firstRead=atTop()&&!offset&&depth<=60&&!filter.query&&!filter.project&&filter.sort==="recent"?read:0;
     loading=true;loadError="";
     if(!rows.length)drawRows();
@@ -4138,7 +4172,7 @@ function historyPanel(search,filtersState,initial=filtersState){
       syncRosterPins([...fetched,...(page.desktop_tasks||[])],read);
       if(selected&&read>=appliedActivity&&fetched.includes(selected))selectedHistoryPin(selected.pinned,read);
       rows=page.items;next=page.next;total=page.total;namesRevision=page.names_revision;
-      syncActivity(page);rememberLogs(rows);
+      syncActivity(page);rememberLogs(rows,page.names_revision);
       if(filtersState&&(!mobile||!filter.query&&!filter.project&&filter.sort==="recent"))filtersState.depth=rows.length;
       const observed=trackDesktop(page,read,!!filter.query||!!filter.project);
       activeRows=observed??tasks;
@@ -4151,11 +4185,13 @@ function historyPanel(search,filtersState,initial=filtersState){
       loadError=failure(err);
     }
     loading=false;paint(keepTop);
+    if(!loadError&&!offset)await movedAliases();
   }
   function reset(debounce){
     if(drawer?.panel?.root===root)drawer.restoring=null;
     if(filtersState&&!mobile)Object.assign(filtersState,{query:q.value,project:project.value,sort:sort.value,depth:0,top:0});
     ++seq;clearTimeout(timer);
+    ++aliasRead;moreAliases=null;
     afterFirstPage=null;retry=null;
     pane.scrollTop=0;
     pendingKeys=new Set(Array.from((compact?pane:root).querySelectorAll(".entry[data-thread]"),b=>b.dataset.thread));
@@ -4185,7 +4221,7 @@ function historyPanel(search,filtersState,initial=filtersState){
     });
   }
   function activity(page,tasks,latestPins=recentPins(page,appliedActivity)){
-    syncActivity(page);rememberLogs(page.items);
+    syncActivity(page);rememberLogs(page.items,page.names_revision);
     let redraw=!!activeRows.length;
     const recent=sort.value==="recent";
     // The poll is unfiltered and recent-first. Keep the selected history
