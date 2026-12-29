@@ -350,20 +350,22 @@ async def check_composer(page):
             const range=mark($("flow"));
             reader.scrollTop+=distance(range);rememberReading(reader,pages,false);
             if(!mobile){selection.removeAllRanges();selection.addRange(range);}
-            if(text===plain){
+            const reconnect=text===plain||text.startsWith("$k^2$");
+            if(reconnect){
               current={...current,managed:true};
               const before=snapshot,partial={role:"assistant",streaming:true,text:text+"\\nmore"};
               const row=$("flow").firstElementChild;
               await tick(stream,Error("OFFLINE"));
               await tick(watch,{snapshot:{...before,events:[...before.events,partial]}});
-              if($("flow").firstElementChild!==row||row.lastElementChild.textContent!==partial.text)
+              if($("flow").firstElementChild!==row||row.lastElementChild.replySource!==partial.text||
+                 (text!==plain&&!row.querySelector("math")))
                 throw Error("watch replaced a readable stream during reconnect");
               await tick(stream,{parts:[{...first,text:partial.text}]});
               if(!$("messages").lastElementChild.classList.contains("me")||Math.abs(distance(range))>2)
                 throw Error("stream restart displaced or duplicated the partial reply");
               snapshot=before;
             }
-            const record={...older,text:text===plain?text+"\\nmore":text,position:3,message_ref:first.message_ref};
+            const record={...older,text:reconnect?text+"\\nmore":text,position:3,message_ref:first.message_ref};
             await tick(watch,{snapshot:{events:[...snapshot.events,record]}});check(false);
             const row=$("messages").lastElementChild;
             if(Math.abs(distance(mark(row)))>36||$("latest").hidden||
@@ -1334,6 +1336,17 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#close").click()
         await expect(pc.locator("#reviewer")).to_have_value("")
         await expect(pc.locator("#sessionTitle")).to_have_text("Start 0")
+        # Native renames change only the name index. No activity, user message
+        # or manual refresh should be needed to replace the open history title.
+        names_file=b.project/".codex"/"session_index.jsonl"
+        names_file.write_text(json.dumps({"id":"00000000-0000-4000-8000-000000000000",
+                                         "thread_name":"CLI 改名","updated_at":"2026-01-02T04:00:00Z"})+"\n")
+        await expect(pc.locator("#sessionTitle")).to_have_text("CLI 改名",timeout=12000)
+        await expect(links.filter(has_text="CLI 改名")).to_have_count(1)
+        await expect(pc.locator("#text")).to_have_value("继续原会话")
+        names_file.unlink()
+        await expect(pc.locator("#sessionTitle")).to_have_text("Start 0",timeout=12000)
+        await expect(links.filter(has_text="Start 0")).to_have_count(1)
         await expect(pc.locator("#sessionMeta")).to_contain_text(str(b.project))
         await expect(pc.locator("#live")).to_be_hidden()
         await expect(pc.locator("#messages time")).to_have_count(1)
