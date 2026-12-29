@@ -1434,16 +1434,31 @@ async def check_composer(page):
         liveSettings={...previous,sandbox:"dangerFullAccess",approval_policy:"never"};
         // The outgoing upload can outlive its editor. On failure, only the
         // recovered draft should inherit the warning from its revoked preset.
-        const delayed={session:id,op:"send",generation:cycle,outgoing:{text:"upload",files:1}};
+        const delayed={session:id,op:"send",generation:cycle,outgoing:{text:"upload",files:1,reviewLabel:"由我审批"}};
         attempts.set(id,delayed);busy.add(id);mode.value="user";
         try{
-          withdrawReviewer();
-          current={...idle,session:"other-editor"};withdrawnReview="";
+          if(!mobile)withdrawReviewer();
+          current={...idle,session:"other-editor"};withdrawnReview="";mode.value="";
+          if(mobile){
+            applyScope({...grant,sandbox:false});
+            applyScope(grant,true);
+          }
           finishOutgoing(delayed,true);
           if(drafts.get(id)?.warning!=="由我审批"||withdrawnReview)
             throw Error("upload lost or misdirected a withdrawn permission warning");
+          // An independent answer must not consume the main draft's model.
+          current=idle;
+          for(const action of [{op:"send",followup:"another"},{op:"interrupt"}]){
+            attempts.set(id,action);dispatching.set(action,()=>{});
+            try{
+              keepDraftModel(current,"one");
+              if(draftModels.get(id)?.model!==observed.model)throw Error("independent action replaced a draft model");
+            }finally{dispatching.delete(action);}
+            keepDraftModel(current,"one");
+            if(draftModels.has(id))throw Error("stale receipt hid a new submission");
+          }
         }finally{
-          current=idle;busy.delete(id);attempts.delete(id);drafts.delete(id);withdrawnReview="";
+          current=idle;busy.delete(id);attempts.delete(id);drafts.delete(id);draftModels.delete(id);withdrawnReview="";
         }
         mode.value="user";controls();
         send.dispatchEvent(new KeyboardEvent("keydown",{key:" ",bubbles:true}));

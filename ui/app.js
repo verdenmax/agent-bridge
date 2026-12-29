@@ -1967,11 +1967,17 @@ function historyDraftBinding(row){
 // Keep explicit model overrides with the exact unsent message. Never move
 // an override to a resumed task, a different project or a new grant.
 const draftModels=new Map();
+function mainDraftBusy(session){
+  if(!busy.has(session))return false;
+  // An independent reply or stop never consumes the draft. A stale receipt
+  // must not exempt a subsequent upload or fork on the same session.
+  const pending=attempts.get(session);
+  return !(dispatching.has(pending)&&(pending.followup||pending.op==="interrupt"));
+}
 function keepDraftModel(row,text){
   const model=$("model").value,effort=$("effort").value;
   draftModels.delete(row.session);
-  // An independent reply never consumes the main editor or its settings.
-  if(!text||!model||catalog?.write===false||busy.has(row.session)&&!attempts.get(row.session)?.followup)return;
+  if(!text||!model||catalog?.write===false||mainDraftBusy(row.session))return;
   draftModels.set(row.session,{text,model,effort,thread:threadKey(row),project:row.project});
   if(draftModels.size>16)draftModels.delete(draftModels.keys().next().value);
 }
@@ -2008,7 +2014,7 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
     const draft=firstDraft||$("text").value;
     if(row&&!resuming)keepDraftModel(current,draft);
     // A pending upload or fork owns its files until that operation settles.
-    if(row&&row.session!==current.session&&selected.length&&!busy.has(current.session))
+    if(row&&row.session!==current.session&&selected.length&&!mainDraftBusy(current.session))
       flash("返回时请重选附件",$("shell"));
     saveDraft(current.session,draft,withdrawnReview);
     const linked=current.state==="history"&&attempts.get(current.session);
@@ -2939,6 +2945,7 @@ async function submit(op,reply){
     if(files.length)r.message="正在检查附件…";
     const caption=files.length?"["+files.length+" 个附件] "+text:text;
     r.outgoing={text,caption,files:files.length,local:files,afterFlow:!$("flow").hidden};
+    if(args.permission||args.reviewer)r.outgoing.reviewLabel=$("reviewer").selectedOptions[0].text;
     if(!reply){projectFilesRemoved=false;drafts.delete(session);$("text").value="";$("attachments").hidden=true;}
     syncOutgoing();resize();end();
   }else{syncOutgoing();controls();}
@@ -3851,6 +3858,11 @@ function applyScope(data,full=false,request=++scopeRead){
       syncOutgoing();
     }
     if(lostWrite||lostSandbox||lostDecide){
+      // A pending upload may belong to a different editor by now. Keep
+      // only the display label on drafts that have not reached the engine.
+      for(const {outgoing} of attempts.values()){
+        if(outgoing?.reviewLabel&&!outgoing.dispatched)outgoing.warning=outgoing.reviewLabel;
+      }
       withdrawReviewer();awaitingSettings=null;
     }
     // Remove privileged requests without discarding an ordinary message

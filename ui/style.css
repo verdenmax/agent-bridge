@@ -1698,7 +1698,7 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 .cacheRows .settingsItem b{font-size:16px;font-weight:550}
 .copyList .settingsItem :is(b,small){white-space:pre-wrap;overflow-wrap:anywhere}
 .cacheRows .settingsItem .copyFolder{white-space:pre-wrap;overflow-wrap:anywhere}
-.cacheRows .settingsItem small{color:var(--secondary);margin-top:4px}
+.cacheRows .settingsItem small{color:var(--secondary);margin-top:4px;white-space:normal;overflow-wrap:anywhere}
 .cacheRows .settingsItem>svg:last-child{transform:rotate(-90deg);color:var(--secondary)}
 .cacheReader .drawerHint,#cachePreview .drawerHint{color:var(--secondary);font-size:14px;margin:10px 0;overflow-wrap:anywhere}
 .cacheItems .bubble{white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
