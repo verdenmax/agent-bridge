@@ -969,6 +969,16 @@ async def check_composer(page):
       const busy=sample();
       commandMenu("rename");
       const title=$("dialogBody").querySelector(".rename");
+      // An untouched editor must not write an old title over a peer's rename.
+      const heading=$("sessionTitle"),oldHeading=heading.textContent,real=rpc;
+      let wrote=false;
+      try{
+        rpc=async(op,args)=>{if(op!=="control")return real(op,args);wrote=true;};
+        heading.textContent="另一端已改名";
+        await $("dialogBody").querySelector(".primary").onclick();
+        if(wrote||title.value!==heading.textContent||!$("dialogError").textContent)
+          throw Error("restored an old native name");
+      }finally{rpc=real;heading.textContent=oldHeading;}
       // A held shortcut reaches the newly focused editor before release.
       title.value="原会话名称";title.select();
       for(const repeat of [true,false]){

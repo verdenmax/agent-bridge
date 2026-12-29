@@ -4884,6 +4884,7 @@ function commandMenu(chosen,arg="",draft=""){
     const same=r=>r.control===chosen&&(r.session===session||r.thread===threadKey(row));
     if([...dispatching.keys()].some(same))return flash(name+"正在提交，请等待结果。");
     const prior=["review","compact"].includes(chosen)&&[...unconfirmed].find(r=>r.check&&same(r));
+    let prefilled=chosen==="rename"&&!arg;
     input.value=arg||$("sessionTitle").textContent;input.className="rename";
     input.setAttribute("aria-label","会话名称");
     const confirm=button(prior?"仍要再次执行":"确认",prior?"border danger wide":"primary wide",async()=>{
@@ -4894,6 +4895,11 @@ function commandMenu(chosen,arg="",draft=""){
       if(!has(chosen))throw Error(snapshot?.active_turn||["active","busy"].includes(current.state)?
         "当前任务正在执行，请等本轮结束后再试。":"当前会话的可用操作已变化，请重新打开会话菜单。");
       if(chosen==="mode"&&!snapshot?.modes?.includes(arg))throw Error("STALE_BINDING");
+      // Do not restore an untouched old title over a newer native name.
+      if(prefilled&&input.value!==$("sessionTitle").textContent){
+        input.value=$("sessionTitle").textContent;input.focus();input.select();
+        throw Error("会话名称已更新，请核对后再修改。");
+      }
       const argument=chosen==="rename"?input.value.trim():chosen==="mode"?arg:undefined;
       const invalid=chosen==="rename"&&titleError(argument);
       if(invalid){input.focus();throw Error(invalid);}
@@ -4952,7 +4958,7 @@ function commandMenu(chosen,arg="",draft=""){
     }
     if(chosen==="rename"){
       sessionEditor(scope=>scope.write,name,...body,input,confirm);
-      input.oninput=()=>{$("dialogError").textContent=titleError(input.value.trim());};
+      input.oninput=()=>{prefilled=false;$("dialogError").textContent=titleError(input.value.trim());};
       input.onkeydown=e=>{
         // The held R shortcut can outlive the menu and replace the selected title.
         if(!e.isComposing&&e.repeat&&e.key.toUpperCase()==="R"&&input.selectionStart!==input.selectionEnd)return e.preventDefault();
