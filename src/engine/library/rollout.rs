@@ -165,7 +165,6 @@ async fn compressed_history() -> Result<()> {
         claude: project.join(".claude"),
         agy: project.join("absent"),
         project,
-        #[cfg(windows)]
         installations: Default::default(),
     };
     let dir = cfg.codex.join("sessions/2026/01/01");
