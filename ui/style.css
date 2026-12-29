@@ -1561,6 +1561,12 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 .fileEntry small{margin-top:3px;font-weight:400;color:var(--muted)}
 #modal .filePane .locationLabel{margin:12px 8px 7px;font-size:13px;color:var(--muted)}
 .fileStatus{text-align:center;padding-bottom:12px;color:var(--muted)}
+.fileScroll>.fileStatus:has(.readRetry){
+  position:sticky;bottom:0;background:var(--surface);border-top:1px solid var(--line);
+  display:flex;align-items:center;justify-content:center;gap:8px;padding:4px;
+}
+.fileScroll>.fileStatus:has(.readRetry) p{margin:0}
+.fileScroll>.fileStatus .readRetry{flex:none;width:auto;margin:0}
 #modal:has(.fileGrantOptions:not([hidden])){width:min(510px,94vw)}
 .fileGrantOptions{border:1px solid var(--line);border-radius:16px;padding:6px 12px;margin-block:8px}
 .fileGrantOptions .row{margin-top:9px}
@@ -1577,6 +1583,7 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 }
 /* The keyboard can shrink the full-screen browser without changing media queries. */
 @container phoneFiles (max-height:240px){
+  .fileScroll>.fileStatus:has(.readRetry){position:static}
   .mobile #modal.fileBrowser .dialogTop{padding-top:0;margin:0}
   .fileToolbar{display:flex;flex-wrap:nowrap;align-items:center;gap:8px;padding-block:4px}
   .fileTrail{margin-bottom:0}

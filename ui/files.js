@@ -1571,7 +1571,8 @@ function fileBrowser({session,project,back,choose}={}){
     const nearEnd=()=>scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<180;
     async function load(after){
       const request=++seq,trigger=foot.querySelector("button");
-      const atTrigger=()=>trigger&&document.activeElement===trigger&&nearEnd();
+      const atTrigger=()=>trigger&&document.activeElement===trigger&&
+        (nearEnd()||visit&&scroll.scrollTop===(visit.restoredTop||0));
       loading=true;next=null;
       // Tabbing to the button also scrolls it into view and can start the read.
       if(trigger){
@@ -1675,7 +1676,7 @@ function fileBrowser({session,project,back,choose}={}){
         if(pick&&["DENIED","PROJECT_UNAVAILABLE"].includes(e.message))pick.disabled=true;
         const retry=atTrigger()||(visit&&document.activeElement===$("dialogTitle")&&!scroll.scrollTop);
         error(foot,e,()=>load(visit?undefined:after),checked);
-        if(retry)foot.querySelector("button")?.focus();
+        if(retry)foot.querySelector("button")?.focus({preventScroll:!!visit});
       }finally{if(request===seq)loading=false;}
     }
     function filter(debounce){
