@@ -6284,8 +6284,13 @@ function historyOptions(row,page){
   }
 }
 function flash(text,host=$("modal").open?$("modal"):$("agentDialog").open?$("agentDialog"):document.body){
+  // Body and shell share one notification position, even across a task switch.
+  const surface=host===document.body||host===$("shell");
+  const slots=surface?document.querySelectorAll("body>.toast,#shell>.toast"):host.querySelectorAll(":scope>.toast");
+  for(const prior of slots)prior.remove();
   const tip=el("div",text,"toast");tip.setAttribute("role","status");
-  host.append(tip);setTimeout(()=>tip.remove(),1400);
+  host.append(tip);
+  setTimeout(()=>tip.remove(),text.length>14?3200:1400);
   return tip;
 }
 // A delayed pin can outlive a device switch. Only block the same host and task.

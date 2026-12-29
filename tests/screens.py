@@ -3510,6 +3510,15 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 await expect(page.locator("#send")).to_be_disabled()
                 await expect(page.locator("#text")).to_be_enabled()
                 await expect(page.locator("#writerMessage")).to_contain_text("未检测到执行")
+                # Fast successive notices must not cover retry or branch.
+                assert await page.evaluate("""()=>{
+                  flash("已复制",$("shell"));
+                  const tip=flash(errors.CODEX_MODELS_FAILED);
+                  try{
+                    return document.querySelectorAll("body>.toast,#shell>.toast").length===1&&
+                      tip.getBoundingClientRect().bottom<=$("writerNotice").getBoundingClientRect().top;
+                  }finally{tip.remove();}
+                }""")
                 await capture(page,label+"-occupied")
                 if label=="phone":
                     original=page.viewport_size
