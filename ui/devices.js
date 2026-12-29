@@ -72,12 +72,16 @@ const computers=(()=>{
     removing=forgetId;
     saving=writeBook({entries,active,preferred},paired,progress);
     if(progress&&!$("shell").hidden)manage({progress});
+    const page=sheetPage;
     try{await saving;recovered("computer");}
     catch(e){
       // Closing a local editor does not cancel its write. Its original
       // button can no longer report a failure on the conversation.
-      if(generation===cycle&&!$("shell").hidden&&!$("modal").open)
-        banner((progress?"当前仍是「"+title()+"」。":"")+failure(e),"computer");
+      if(generation===cycle&&!$("shell").hidden){
+        const message=(progress?"当前仍是「"+title()+"」。":"")+failure(e);
+        if(!$("modal").open)banner(message,"computer");
+        else if(page!==sheetPage)flash(message);
+      }
       throw e;
     }finally{saving=null;removing=null;}
   }
@@ -513,7 +517,7 @@ const phoneAccess=(()=>{
         for(const input of enabled)input.disabled=false;
         save.textContent="保存权限";
         $("dialogError").textContent=error;
-        (path.disabled?folders.lastElementChild:path).focus();
+        if(!document.activeElement?.matches("#dialogBack,#close"))(path.disabled?folders.lastElementChild:path).focus();
       }
     });
     function changed(){
@@ -569,8 +573,8 @@ const phoneAccess=(()=>{
       const list=await rpc("devices");
       if(!inDialog(loading))return;
       let target;
-      const lines=list.map(r=>{
-        const location=action=>({peer:r.peer,action,top:$("dialogBody").scrollTop});
+      const lines=list.map((r,index)=>{
+        const location=action=>({peer:r.peer,action,index,top:$("dialogBody").scrollTop});
         const row=el("div",null,"row grantRow"),info=el("div"),{files,extra}=grantSummary(r);
         info.append(el("b",phoneLabel(r.peer)),
           el("p",deviceRange(r)+" · "+(r.interrupt?"读写及中断":r.write?"可读写":"只读"),"grantRange"),
@@ -585,7 +589,9 @@ const phoneAccess=(()=>{
             cancel.disabled=true;
             await change("revoke",{peer:r.peer,if_revision:r.revision},confirm,restore);
           });
-          modal("撤销设备权限？",info.cloneNode(true),el("p","该手机将无法继续访问这台电脑。恢复访问需要重新配对。"),cancel,guardRepeat(confirm));
+          const targetInfo=info.cloneNode(true);targetInfo.id="revokeDevice";
+          confirm.setAttribute("aria-describedby",targetInfo.id);
+          modal("撤销设备权限？",targetInfo,el("p","该手机将无法继续访问这台电脑。恢复访问需要重新配对。"),cancel,guardRepeat(confirm));
           parentPage(back);
         });
         const edit=button("权限","quiet",()=>editScope(r,location("edit")));
@@ -595,7 +601,12 @@ const phoneAccess=(()=>{
       });
       if(lines.length){
         loading.replaceWith(...lines);
-        if(restore)restoreSetting(target,restore.top);
+        if(restore&&document.activeElement===$("dialogTitle")){
+          // A removed device has no action to restore. Focus its neighbour's
+          // non-destructive editor rather than a different revoke button.
+          target??=lines[Math.min(restore.index,lines.length-1)].querySelector(".quiet");
+          restoreSetting(target,restore.top);
+        }
       }else{
         const pair=button("全局配对手机","primary wide",()=>start(true,devices));
         pair.id="pairComputer";

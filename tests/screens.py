@@ -2437,6 +2437,15 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         x=int(await bar.get_attribute("aria-valuenow"))
         await bar.press("ArrowRight")
         await expect(bar).to_have_attribute("aria-valuenow",str(x+16))
+        size=pc.viewport_size
+        await pc.locator("#settings").click()
+        reset=pc.get_by_role("button",name="恢复默认侧栏宽度")
+        await expect(reset).to_be_visible()
+        await pc.set_viewport_size({"width":390,"height":640})
+        await expect(reset).to_be_hidden()
+        await pc.set_viewport_size(size)
+        await expect(reset).to_be_visible()
+        await pc.locator("#close").click()
         # The task list and QR can both be ready before the project catalog.
         projects_ready=asyncio.Event()
         async def slow_projects(route):
@@ -4593,7 +4602,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#dialogError")).to_contain_text("未保存")
         await expect(manual).to_be_focused()
         await expect(pc.locator("#fileExport")).not_to_be_checked()
-        await pc.get_by_text("移除",exact=True).last.click()
+        # After a removal the previous directory can take the exact same
+        # position. Two taps at that position may delete only one row.
+        await pc.locator(".fileGrantOptions").evaluate("""options=>{
+          const tap=()=>[...options.querySelectorAll(".row button.quiet")].at(-1)
+            .dispatchEvent(new MouseEvent("click",{detail:1,clientX:145,clientY:92,cancelable:true}));
+          tap();tap();
+        }""")
         await expect(pc.locator(".fileGrantOptions .row").filter(has_text=str(extra_root))).to_be_focused()
         await capture(pc,"desktop-file-access")
         await pc.get_by_text("保存权限",exact=True).click()

@@ -476,8 +476,8 @@ document.addEventListener("click",event=>{
   const pageRow=last?.paging&&control?.matches(".entry[data-session]");
   // A successful retry can move Create or Save under the pointer.
   const repeatTask=last?.editingTask&&control?.id==="startTask";
-  // Removing one attachment can put another under the same finger.
-  const removing=control?.matches("#attachments .chip button.quiet");
+  // Removing one attachment or directory can put another under the same finger.
+  const removing=control?.matches("#attachments .chip button.quiet,.fileGrantOptions .row button.quiet");
   // A fast rejection can put the same submission back under the finger.
   // Editing its field already clears lastSurfaceTap.
   const submission=mobile&&control?.matches("[data-control]");
@@ -702,6 +702,8 @@ function navigateEscape(e,goBack){
 }
 $("fileViewer").addEventListener("keydown",e=>navigateEscape(e,messageFiles.back));
 $("modal").addEventListener("keydown",e=>{
+  // WebKit can send Escape to the underlying form during a Tab wrap.
+  if($("choicePanel").open)return;
   if(modalBack||$("modal").matches(".fileBrowser,.taskEditor"))navigateEscape(e,back);
 });
 window.bridgeBack=()=>{
@@ -857,17 +859,39 @@ const taskReplies=(()=>{
 // page depth until the computer or workspace changes.
 const railFilter={query:"",project:"",sort:"recent"};
 const compactWindow=matchMedia("(max-width: 760px), (max-height: 340px)");
+// The drawer and the sidebar have different headers and row heights. Keep
+// one visible task, without walking the full list on every scroll.
+function rememberRail(pane){
+  const top=pane.scrollTop;
+  if(top<=0){railFilter.position=null;return;}
+  const rect=pane.getBoundingClientRect();
+  const middle=rect.top+rect.height/2;
+  const row=document.elementFromPoint(rect.left+rect.width/2,middle)?.closest(".entry[data-thread]");
+  const visible=pane.contains(row);
+  railFilter.position={top,thread:visible?row.dataset.thread:null,
+    offset:visible?row.getBoundingClientRect().top-middle:0};
+}
+function restoreRail(pane,position){
+  const row=position.thread&&pane.querySelector('.entry[data-thread="'+CSS.escape(position.thread)+'"]');
+  if(!row){pane.scrollTop=position.top;return;}
+  const rect=pane.getBoundingClientRect();
+  pane.scrollTop+=row.getBoundingClientRect().top-rect.top-rect.height/2-position.offset;
+}
 $("sessionPane").onscroll=()=>{
-  if(sidebar&&!compactWindow.matches)railFilter.top=$("sessionPane").scrollTop;
+  if(sidebar&&!compactWindow.matches)rememberRail($("sessionPane"));
 };
+$("dialogBody").addEventListener("scroll",()=>{
+  if(!mobile&&drawer?.panel&&!drawer.restoring&&compactWindow.matches)rememberRail($("dialogBody"));
+});
 // Only follow keyboard navigation. A visible focus ring may survive a wheel
 // scroll or touch pan while the reader is deliberately looking elsewhere.
-let taskKeys=false;
+let taskKeys=false,dialogKeys=false;
 document.addEventListener("keydown",e=>{
+  if(!consumedKey(e))dialogKeys=true;
   taskKeys=!consumedKey(e)&&(["Tab","ArrowDown","ArrowUp"].includes(e.key)||
     e.target instanceof HTMLElement&&e.target.matches(".historyFilters select,.historyPanel .more"));
 },true);
-for(const type of ["pointerdown","wheel"])document.addEventListener(type,()=>{taskKeys=false;},{capture:true,passive:true});
+for(const type of ["pointerdown","wheel"])document.addEventListener(type,()=>{taskKeys=dialogKeys=false;},{capture:true,passive:true});
 function taskControl(pane){
   // WebKit can retain pointer focus styling even after an explicit arrow key.
   const active=document.activeElement;
@@ -884,14 +908,23 @@ function revealTaskControl(pane){
   taskControl(pane)?.scrollIntoView({block:"nearest",inline:"nearest"});
 }
 const taskLayout=new ResizeObserver(changes=>{
-  for(const {target} of changes)revealTaskControl(target);
+  for(const {target} of changes){
+    const control=document.activeElement;
+    if(dialogKeys&&target===$("dialogBody")&&!drawer&&target.contains(control)&&control.matches("button,input,select,textarea,a,summary")){
+      control.scrollIntoView({block:"nearest",inline:"nearest"});
+    }else revealTaskControl(target);
+  }
 });
 taskLayout.observe($("sessionPane"));
 taskLayout.observe($("dialogBody"));
 // Never transfer a press to a neighbour when the original row disappeared.
 function restoreTaskControl(pane,anchor,selector){
   if(!taskKeys||document.activeElement!==anchor||pane.scrollTop)return;
-  const item=pane.querySelector(selector);
+  let item=pane.querySelector(selector);
+  if(!item&&selector.startsWith(".entry[")){
+    const boundary=pane.querySelector(".historyPanel .more");
+    if(boundary?.pageOffset!=null)item=boundary;
+  }
   if(!item)return;
   item.focus({preventScroll:true,focusVisible:true});
   revealTaskControl(pane);
@@ -904,9 +937,12 @@ function mountSidebar(selector){
   $("roster").replaceChildren();
   $("count").hidden=true;
   if(sidebar){
-    const panel=sidebar,top=railFilter.top,reveal=railFilter.reveal;
+    const panel=sidebar,position=railFilter.position,reveal=railFilter.reveal;
     delete railFilter.reveal;
     const pane=$("sessionPane");
+    // WebKit can retain the old scroll offset on the loading placeholder.
+    // Start at zero so a later scroll really means the user moved on.
+    pane.scrollTop=0;
     if(selector){
       pane.focus({preventScroll:true});
       openingFocus={anchor:pane,selector};
@@ -918,12 +954,17 @@ function mountSidebar(selector){
       if(selector)return restoreTaskControl(pane,pane,selector);
       const chosen=reveal&&reveal===current?.session&&pane.querySelector(".entry.selected");
       if(chosen)chosen.scrollIntoView({block:"nearest"});
-      else if(top)pane.scrollTop=top;
+      else if(position)restoreRail(pane,position);
     });
   }
 }
 function focusFilter(field,range){
   field.focus({preventScroll:true});
+  const pane=$("dialogBody");
+  if(inDialog(field)&&pane.contains(field)&&getComputedStyle(field.parentElement).position==="static"){
+    const rect=field.getBoundingClientRect(),viewport=pane.getBoundingClientRect();
+    if(rect.top<viewport.top||rect.bottom>viewport.bottom)pane.scrollTop=0;
+  }
   if(range)field.setSelectionRange(...range);
 }
 compactWindow.addEventListener("change",()=>{
@@ -937,6 +978,7 @@ compactWindow.addEventListener("change",()=>{
   openingFocus=null;
   if($("modal").classList.contains("navDrawer"))dismiss();
   mountSidebar(selector);controls();
+  if($("resetRail"))$("resetRail").hidden=!sidebar;
   if(sidebar){if(range)focusFilter(sidebar.search,range);}
   else if(range||selector){
     $("switcher").focus({preventScroll:true});
@@ -3385,7 +3427,6 @@ const fileDisplay=(()=>{
     if(!panel)return;
     const focused=body.contains(control)&&control.matches("button:focus-visible");
     if(temporary&&panel.retry&&(!focused||panel.contains(control)))revealRetry(panel);
-    if(focused)control.scrollIntoView({block:"nearest",inline:"nearest"});
   }).observe(body);
   const key=mobile?"phone.fileDisplay":"console.fileDisplay";
   let compact=ios?window.bridgeCompactFiles===true:stored(),temporary=false,revision=0;
@@ -3616,6 +3657,7 @@ function desktopSettings(event){
     if(refreshButton.isConnected)dismiss();
   });refreshButton.id="refresh";refreshButton.prepend(icon("refresh"));
   const reset=button("恢复默认侧栏宽度","settingsItem",()=>{desktopLayout.reset();dismiss();});
+  reset.id="resetRail";reset.hidden=!sidebar;
   reset.prepend(icon("menu"));
   const mode=el("small");mode.id="desktopMode";
   const network=el("span");network.append("设备与连接",mode);
@@ -3626,7 +3668,7 @@ function desktopSettings(event){
     desktopUpdates.header(subpage("desktopUpdate",desktopUpdates.open)),
     settingGroup("任务与引擎",defaults,checks,refreshButton),
     settingGroup(network,computer,devicesButton,...(["off","relay"].includes(about?.network)?[]:[service])),
-    settingGroup("此浏览器",sendKeys.row(),...(sidebar&&desktopLayout.custom()?[reset]:[])),
+    settingGroup("此浏览器",sendKeys.row(),...(desktopLayout.custom()?[reset]:[])),
     fileDisplay.options(),guide);
   drawerParent("#disconnect");
   syncPairButtons();
@@ -4279,7 +4321,7 @@ function projectField(data,preferred,manual=false){
   if(manual){control.value="";other.value=preferred;}
   control.onchange=()=>{
     path.textContent=control.value;
-    path.hidden=!control.value||control.value===labels.get(control.value);
+    path.hidden=!control.value;
     other.hidden=!!control.value;
     if(!other.hidden)other.focus();
   };
@@ -4829,6 +4871,7 @@ async function fillDrawer(top,focusSearch,range,visit,grant){
       if(panel)visit.anchor?.();
       $("modal").querySelector(visit.trigger)?.focus({preventScroll:true});
     }
+    const position=!mobile&&railFilter.position;
     const selector=openingFocus?.top===top&&openingFocus.selector;
     drawer={count,list,panel,restoring:panel&&visit};
     const files=button("电脑文件","sideButton drawerFiles",()=>computerFiles()?fileBrowser({back:drawerBack(".drawerFiles")}):browse());
@@ -4867,7 +4910,8 @@ async function fillDrawer(top,focusSearch,range,visit,grant){
         if(drawer.restoring)restoreTrigger();
         drawer.restoring=null;
       }else if(!focusSearch&&!body.scrollTop&&!body.contains(document.activeElement)){
-        body.querySelector(".entry.selected")?.scrollIntoView({block:"nearest"});
+        if(position)restoreRail(body,position);
+        else body.querySelector(".entry.selected")?.scrollIntoView({block:"nearest"});
       }
     });
   }catch(err){
@@ -5028,7 +5072,11 @@ function historyPanel(search,filtersState,initial=filtersState){
       return typeof pinned==="boolean"&&row.pinned!==pinned?{...row,pinned}:row;
     });
   }
+  let supplemental;
   const highlight=()=>{
+    // A selected task beyond this page is temporary. Retire its row and
+    // disambiguation labels together when the user selects another task.
+    if(supplemental&&supplemental!==current?.session)return drawRows();
     for(const b of list.querySelectorAll(".log"))highlightTask(b,b.dataset.session===current?.session);
   };
   function group(r){
@@ -5083,8 +5131,7 @@ function historyPanel(search,filtersState,initial=filtersState){
       if(!list.firstChild)list.append(el("p","正在读取任务…","drawerHint"));
       return;
     }
-    markers=taskMarkers(rows);
-    const nodes=[],live=bindings(roster),taskEntry=taskEntries(list,markers);
+    const nodes=[],live=bindings(roster);
     const paths=[...new Set([...projects,...roster.map(r=>r.project).filter(Boolean),...(project.value?[project.value]:[])])].sort();
     if(projectList!==json(paths)){
       projectList=json(paths);labels=projectLabels(paths);
@@ -5100,13 +5147,17 @@ function historyPanel(search,filtersState,initial=filtersState){
     if(compact){header();}
     const promoted=new Set(atTop()?topTasks({observed,matches:visible,pins}).map(threadKey):[]);
     // Opening an old search result can put the current task beyond page one.
-    // Show it once while the unfiltered drawer hasn't reached its normal row.
-    if(!compact&&next!=null&&!q.value.trim()&&!project.value&&sort.value==="recent"&&
+    // Show it once while an unfiltered task list has not reached its row.
+    let extra;
+    if(next!=null&&!q.value.trim()&&!project.value&&sort.value==="recent"&&
       current?.state==="history"&&snapshot&&!snapshot.readFailed){
       const key=threadKey(current);
-      if(!promoted.has(key)&&!rows.some(row=>threadKey(row)===key))
-        nodes.push(taskEntry(current,folder(current.project)));
+      if(!promoted.has(key)&&!rows.some(row=>threadKey(row)===key))extra=current;
     }
+    supplemental=extra?.session;
+    markers=taskMarkers(extra?[extra,...rows]:rows);
+    const taskEntry=taskEntries(list,markers);
+    if(extra)nodes.push(taskEntry(extra,folder(extra.project),extra));
     const headings=list.querySelectorAll(".period");
     let previous="",shown=total,period=0;
     // The live title can precede the Codex search index. A history search
@@ -5221,7 +5272,7 @@ function historyPanel(search,filtersState,initial=filtersState){
     loading=true;loadError="";
     if(!rows.length)drawRows();
     try{
-      const page=await libraryRange(filter,active,depth,offset?{items:rows,next:offset,total,names_revision:namesRevision}:null);
+      const page=await libraryRange(filter,active,depth,offset?{items:rows,next:offset,total,names_revision:namesRevision,items_revision:itemsRevision}:null);
       if(!page||!active())return;
       // The rows can predate a poll that already observed a pin on another device.
       const tasks=page.desktop_tasks||page.items.filter(r=>r.desktop_running);
@@ -5256,7 +5307,7 @@ function historyPanel(search,filtersState,initial=filtersState){
   }
   function reset(debounce){
     if(drawer?.panel?.root===root)drawer.restoring=null;
-    if(filtersState&&!mobile)Object.assign(filtersState,{query:q.value,project:project.value,sort:sort.value,depth:0,top:0});
+    if(filtersState&&!mobile)Object.assign(filtersState,{query:q.value,project:project.value,sort:sort.value,depth:0,position:null});
     ++seq;clearTimeout(timer);
     ++aliasRead;moreAliases=null;
     afterFirstPage=null;retry=null;
@@ -5609,7 +5660,7 @@ async function openTask(row,{keepDialog=false}={}){
     if(next.state==="history"&&(watchError||snapshot?.resume_error))return readHistory();
     return retryMissingModels();
   }
-  if(!mobile&&compactWindow.matches)railFilter.reveal=next.session;
+  if(!mobile&&compactWindow.matches){railFilter.reveal=next.session;railFilter.position=null;}
   if(next.state!=="history")return select(next);
   select({...row,actions:["transcript"]});
   return readHistory();
@@ -5637,6 +5688,7 @@ async function readHistory(){
   watchError="";recovered("watch");snapshot=page;
   observeDesktop(current,page);
   historyOptions(current,page);
+  sidebar?.redraw();
   draw(snapshot);resize();end();
 }
 function historyOptions(row,page){

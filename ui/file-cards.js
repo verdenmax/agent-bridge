@@ -122,6 +122,10 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
       operation=null;
       unschedule(box);
     }
+    // Once the user has focused a suggested file, its card can be the
+    // return target of a preview or menu. Keep an explicit retry there.
+    let referenced=!f.implicit;
+    if(!referenced)box.addEventListener("focusin",()=>{referenced=true;},{once:true});
     let version,sampled=false;
     function sync(snapshot){
       cancel();
@@ -180,7 +184,7 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
           if(e.message==="DENIED")update(box,live,()=>{
             // A path in prose may be an example or a file yet to be created.
             // Its original link remains the retry target.
-            if(f.implicit)box.hidden=true;
+            if(!referenced)box.hidden=true;
             else info("暂时无法读取",null,true);
           });
           // A hint can precede a write or outlive the file. Keep an explicit retry.

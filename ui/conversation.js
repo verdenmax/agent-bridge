@@ -6,6 +6,7 @@
 async function libraryRange(filter,active,depth,previous=null,rebuild=true){
   const rows=new Map(previous?.items.map(r=>[r.session,r]));
   let cursor=previous?.next??0,total=previous?.total,names=previous?.names_revision,page;
+  let revision=previous?.items_revision;
   do{
     page=await rpc("library",{...filter,offset:cursor});
     if(!active())return;
@@ -13,12 +14,19 @@ async function libraryRange(filter,active,depth,previous=null,rebuild=true){
       if(!rebuild)throw Error("会话列表正在变化，请重新加载。");
       return libraryRange(filter,active,Math.max(depth,cursor+page.items.length),null,false);
     }
+    // An update within an earlier page can change the ordering without
+    // changing names, totals or the next page's membership. Re-read once.
+    // Keep the first revision if activity continues during that read so the
+    // next poll can reconcile again without blocking pagination.
+    if(cursor&&rebuild&&revision!=null&&page.items_revision!==revision)
+      return libraryRange(filter,active,Math.max(depth,cursor+page.items.length),null,false);
+    revision??=page.items_revision;
     total=page.total;names=page.names_revision;
     for(const r of page.items)rows.set(r.session,r);
     if(page.next==null||page.next<=cursor)break;
     cursor=page.next;
   }while(cursor<depth);
-  return {...page,items:[...rows.values()]};
+  return {...page,items_revision:revision,items:[...rows.values()]};
 }
 function replaceTaskRows(list,nodes,priorAnchor){
   const focused=document.activeElement;
