@@ -126,6 +126,7 @@ const movedProject="原终端已切换项目，请在任务列表中重新选择
 function resumeFailure(reason){
   if(reason==="BUSY")return busySend;
   if(reason==="WRITER_BUSY")return "上次发送时对话被其他应用占用，消息未发送";
+  if(reason==="ARCHIVED")return "上次发送时对话已归档，消息未发送";
   if(reason==="NO_HISTORY")return "找不到原会话，请刷新列表";
   return "接续失败 · "+(errors[reason]||reason||"消息未发送");
 }
@@ -1674,7 +1675,7 @@ function select(row,{initialText="",createdAtRevision,resuming=false}={}){
   // Retiring the old page on an error does not constitute a successful read.
   awaitingResume=resuming;
   $("cachePreview")?.remove();
-  current=row;snapshot=null;watchError="";modelOptions=[];$("effort").replaceChildren();
+  current=row;snapshot=null;observing=null;watchError="";modelOptions=[];$("effort").replaceChildren();
   taskReplies.opened(row);
   streamReady=false;resetFiles();renderFlow([]);$("reviewer").value="";liveSettings=null;catalogModel="";
   decisions([]);
@@ -1934,6 +1935,7 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
     }
     if(current?.state==="history"){
       selectedHistoryPin();
+      if(reconnect&&!snapshot&&watchError)readHistory();
       // An explicit writer check reads the selected log itself after this list.
       if(!writerCheck)refreshDesktop();
       if(snapshot)historyOptions(current,snapshot);
@@ -1965,6 +1967,12 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
     const pending=e.message==="STALE_GRANT";
     openingRoster=pending?cycle:null;
     interruptedDraft(e);
+    if(current?.state==="history"&&!snapshot?.readFailed){
+      // A recovered roster cannot tell whether the selected log was archived.
+      // Retire earlier probes while keeping the visible page and focused draft.
+      ++historyRevision;observing=checkingWriter=null;
+      watchError="正在重新核对原会话";
+    }
     online=false;lastList="";renderList();sidebar?.redraw();drawer?.panel?.redraw();
     quota.tick();
     if(mobile){scopeRequest=null;phone.syncConnection();}
@@ -2584,6 +2592,7 @@ async function submit(op,reply){
       if(version===guard&&e.message==="WRITER_BUSY"){markOccupied(r);return;}
       // Keep the outcome on the originating attempt even after the user leaves.
       // Only controls() for that task may display it.
+      r.rejection=e.message;
       r.problem=resumeFailure(e.message);
       r.message="";
       return;
@@ -3197,7 +3206,7 @@ function restartObservations(){
   // Non-Codex tasks may have no capability that reflects approval changes.
   refresh({verifyScope:true});
   if(current?.state==="history"){
-    if(!snapshot)readHistory();
+    if(!snapshot&&!watchError)readHistory();
   }else if(current)observeSession(current);
 }
 
@@ -4217,6 +4226,13 @@ function historyPanel(search,filtersState,initial=filtersState){
 // Observe a selected Desktop log without attaching to its engine. A metadata
 // cursor avoids downloading the visible window until the source changes.
 let nextActivity=0,observing,activityRead=0,appliedActivity=0;
+let historyRevision=0;
+function historyReadGuard(){
+  const id=version,revision=observationRevision,connection=historyRevision;
+  const generation=cycle,client=agentClient;
+  return ()=>id!==version||revision!==observationRevision||connection!==historyRevision||
+    generation!==cycle||client!==agentClient;
+}
 // The account index may lag a completed watch by one cache interval. Use the
 // newer observation for both the promoted row and its ordinary history entry.
 let rechecked=null,checkingWriter=null,branching=null;
@@ -4240,9 +4256,8 @@ function canBranch(row){
     (row.can_fork||row.actions.includes("fork"))&&(!mobile||catalog.machine||row.same_project||row.state!=="history");
 }
 $("retryWriter").onclick=async()=>{
-  const id=version,row=current,revision=observationRevision;
+  const id=version,row=current,stale=historyReadGuard();
   if(!row||checkingWriter===id||busy.has(row.session))return;
-  const stale=()=>id!==version||revision!==observationRevision;
   checkingWriter=id;controls();
   let observed;
   try{
@@ -4355,6 +4370,8 @@ function historyRow(row){
   return ended>=row.updated?{...row,desktop_running:false,updated:ended}:row;
 }
 function observeDesktop(row,page){
+  const attempt=attempts.get(row.session);
+  if(attempt?.rejection==="ARCHIVED"&&page.can_resume&&!page.resume_error)delete attempt.problem;
   for(const key of ["can_resume","can_fork"])if(typeof page[key]==="boolean")row[key]=page[key];
   if(page.name&&page.name!==row.title){
     row.title=page.name;
@@ -4375,8 +4392,7 @@ function observeDesktop(row,page){
 async function refreshDesktop(){
   const panel=drawer?.panel||sidebar;
   if(!catalog?.workspace||(!panel&&current?.state!=="history"&&!idleTask(current)))return;
-  const generation=cycle,id=version,row=current,client=agentClient,revision=observationRevision;
-  const stale=()=>id!==version||generation!==cycle||client!==agentClient||revision!==observationRevision;
+  const id=version,row=current,stale=historyReadGuard();
   let page,observed;
   try{
     if(Date.now()>=nextActivity){
@@ -4394,7 +4410,7 @@ async function refreshDesktop(){
     }
     if(id!==version||row?.state!=="history"||!snapshot||snapshot.readFailed||observing===id)return;
     const newerReply=row.reply_at>(snapshot.reply_at||0);
-    if(!newerReply&&row.engine!=="codex"&&!snapshot.desktop_running&&!page?.desktop_active?.includes(row.session))return;
+    if(!watchError&&!newerReply&&row.engine!=="codex"&&!snapshot.desktop_running&&!page?.desktop_active?.includes(row.session))return;
     observing=id;observed=snapshot;
     const change=await rpc("watch",{session:row.session,since:watchError?undefined:observed.observation});
     if(stale()||snapshot!==observed||!change.snapshot)return;
@@ -4407,7 +4423,7 @@ async function refreshDesktop(){
     // transcript recheck can also have replaced the observed page meanwhile.
     if(observed&&snapshot===observed){failedWatch(err);controls();}
     if(mobile&&err.message==="DENIED")await recheckGrant();
-  }finally{if(observed&&observing===id&&revision===observationRevision)observing=null;}
+  }finally{if(observed&&observing===id&&!stale())observing=null;}
 }
 function library(){
   const panel=historyPanel();modal("会话",panel.root);return panel.load();
@@ -4454,8 +4470,7 @@ async function openTask(row,{keepDialog=false}={}){
 // A foreground or route change supersedes even the first page. Keep the
 // selected task and its draft while replacing just the interrupted read.
 async function readHistory(){
-  const id=version,revision=observationRevision;
-  const stale=()=>id!==version||revision!==observationRevision;
+  const stale=historyReadGuard();
   let page;
   try{page=await rpc("transcript",{session:current.session});}
   catch(err){
@@ -4472,7 +4487,7 @@ async function readHistory(){
     page={events:[],resume_error:err.message||"UNAVAILABLE",readFailed:true};
   }
   if(stale())return;
-  snapshot=page;
+  watchError="";recovered("watch");snapshot=page;
   observeDesktop(current,page);
   historyOptions(current,page);
   draw(snapshot);resize();end();
@@ -4504,27 +4519,40 @@ const pinning=new Set(),pinKey=session=>json([target?.to?.id,session]);
 async function setPin(row,pinned){
   const generation=cycle,session=row.session,key=pinKey(session);
   if(pinning.has(key))return;
+  const binding=pinBinding(row),matches=item=>item?.session===session&&pinBinding(item)===binding;
+  const activity=appliedActivity,listed=rosterRead;
   pinning.add(key);
   try{
     const result=await rpc("pin",{session,pinned});
     if(generation!==cycle)return;
     if(result.pinned!==pinned)throw Error("STALE_BINDING");
-    // Do not apply a pending activity poll from before this acknowledged write.
-    appliedActivity=++activityRead;
-    syncRosterPins([{...row,pinned}],appliedActivity);
-    if(current?.session===session&&pinBinding(current)===pinBinding(row)){
-      current.pinned=pinned;
-      recovered("pin:"+pinned);
+    // A read during the write can predate its commit or observe another
+    // device's later change. Only that race needs a fresh read after the ack.
+    const read=++activityRead;
+    let confirmed=pinned;
+    if(activity!==appliedActivity||listed!==rosterRead){
+      const rows=row.state==="history"?(await rpc("library",{query:session})).items:await rpc("list");
+      if(generation!==cycle||read<appliedActivity)return;
+      // An intervening roster without this log's binding says nothing about its pin.
+      if(read<rosterRead&&(row.state!=="history"||roster.some(item=>pinBinding(item)===binding)))return;
+      confirmed=rows.find(matches)?.pinned;
+      if(typeof confirmed!=="boolean")return;
+    }
+    appliedActivity=read;
+    syncRosterPins([{...row,pinned:confirmed}],read);
+    if(matches(current)){
+      current.pinned=confirmed;
+      recovered("pin:"+confirmed);
     }
     await Promise.all([refresh(),sidebar?.load(),drawer?.panel?.load()]);
-    if(generation===cycle&&current?.session===session&&pinBinding(current)===pinBinding(row)){
+    if(generation===cycle&&matches(current)&&current.pinned===pinned){
       if(pinned&&sidebar)$("sessionPane").scrollTop=0;
       flash(pinned?"已置顶":"已取消置顶");
     }
   }catch(e){
-    if(generation!==cycle||current?.session!==session)return;
+    if(generation!==cycle||!matches(current))return;
     if(!networkFailure(e)&&!["OFFLINE","DIRECT_FAILED","FRAME_TOO_LARGE"].includes(e.message))throw e;
-    banner(failure(e)+"，请重新打开或刷新任务列表核对。","pin:"+pinned);
+    banner("暂时无法确认置顶状态，请重新打开或刷新任务列表核对。","pin:"+pinned);
   }finally{pinning.delete(key);}
 }
 // A rejected first send can leave the log selected with a new, idle binding.

@@ -1083,7 +1083,10 @@ async def offline_history(b,link):
     phone=Phone()
     target=dict(v=1,to=await b.call("address"),relay=False)
     peer=phone.native(dict(action="identity"))["data"]
-    await b.call("grant",peer,"--machine","--persistent")
+    writes=[]
+    watch_gate=None
+    arrived=asyncio.Event()
+    await b.call("grant",peer,"--machine","--persistent","--write")
     files,requests,errors={},[],[]
     offline=False
     async def native(raw):
@@ -1099,8 +1102,13 @@ async def offline_history(b,link):
         if action=="takeTour":return dict(ok=True,data=False)
         if action=="rpc":
             if offline:return dict(ok=False,error="OFFLINE")
+            op=v["body"]["op"]
+            if op=="watch" and watch_gate:
+                arrived.set()
+                await watch_gate.wait()
+            if op in ("create","send"):writes.append(op)
             result=await asyncio.to_thread(phone.native,v)
-            if v["body"]["op"]=="transcript":requests.append((v["body"],result))
+            if op=="transcript":requests.append((v["body"],result))
             return result
         return dict(ok=False,error="UNSUPPORTED")
     async with async_playwright() as pw:
@@ -1152,6 +1160,56 @@ async def offline_history(b,link):
             await open_log()
             page=requests[-1][1]["data"]
             assert page["reused_events"] and not page["events"]
+            # A list can recover before the selected log. Cached events can
+            # match exactly even though the host archived it in the meantime.
+            text,send=app.locator("#text"),app.locator("#send")
+            await text.fill("离线前")
+            await expect(send).to_be_enabled()
+            await app.wait_for_function("()=>!refreshing&&!observing")
+            offline=True
+            await app.evaluate("refresh()")
+            await expect(app.locator("#live")).to_have_text("离线")
+            await text.fill("离线期间编辑")
+            archived=folder.parent/"archived_sessions"/log.name
+            archived.parent.mkdir()
+            log.rename(archived)
+            watch_gate=asyncio.Event()
+            offline=False
+            try:
+                await app.evaluate("refresh()")
+                await asyncio.wait_for(arrived.wait(),6)
+                assert await app.evaluate("()=>online")
+                await expect(send).to_be_disabled()
+                await expect(text).to_be_focused()
+                await text.fill("核对期间编辑")
+            finally:
+                watch_gate.set()
+                watch_gate=None
+            await expect(app.locator("#draftError")).to_contain_text("已归档")
+            await expect(send).to_be_disabled()
+            archived.rename(log)
+            await app.evaluate("refreshDesktop()")
+            await expect(send).to_be_enabled()
+            await expect(text).to_have_value("核对期间编辑")
+            assert not writes
+            # An archive can also beat a deliberate resume between two reads.
+            watch_gate=asyncio.Event()
+            try:
+                log.rename(archived)
+                await send.click()
+                await expect(app.locator("#draftError")).to_contain_text("已归档")
+                assert writes==["create"]
+            finally:
+                watch_gate.set()
+                watch_gate=None
+            await app.evaluate("refreshDesktop()")
+            await expect(send).to_be_disabled()
+            archived.rename(log)
+            await app.evaluate("refreshDesktop()")
+            await expect(send).to_be_enabled()
+            await expect(app.locator("#draftError")).to_be_hidden()
+            await expect(text).to_have_value("核对期间编辑")
+            assert writes==["create"]
             log.write_text(log.read_text().replace("Cached message 169.","Updated message 169."))
             await app.evaluate("readHistory()")
             await expect(app.locator("#messages")).to_contain_text("Updated message 169.")
@@ -2678,6 +2736,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 resetting.set()
                 await release_reset.wait()
             result=await asyncio.to_thread(phone.native,v)
+            if op=="pin" and (gate:=store.get("pin_gate")):
+                started,release,writes=gate
+                writes.append(v["body"]["pinned"])
+                started.set()
+                await release.wait()
             if op=="file_chunk" and "plan_reads" in store and v["body"]["path"]=="plan.md" and result.get("ok"):
                 store["plan_reads"].append(len(base64.b64decode(result["data"]["data"])))
             if op=="file_chunk" and "zip_reads" in store and result.get("ok") and v["body"]["path"]==package.name:
@@ -4665,6 +4728,25 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await b.call("pin",phone_log,"--pinned","false")
         await app.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
         await expect(app.locator("#choicePanel")).to_be_hidden()
+        await app.locator("#commands").click()
+        await expect(app.locator("#choicePanel .actionRow").first).to_have_text("置顶")
+        # The host commits the phone pin, then the desktop unpins the same
+        # log. Both reads reach the closed drawer before the first receipt.
+        await expect(app.locator(".toast")).to_have_count(0)
+        started,release,writes=store["pin_gate"]=asyncio.Event(),asyncio.Event(),[]
+        try:
+            await app.locator("#choicePanel").get_by_text("置顶",exact=True).click()
+            await asyncio.wait_for(started.wait(),5)
+            await app.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+            assert await app.evaluate("current.pinned")
+            await b.call("pin",phone_log,"--pinned","false")
+            await app.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+            assert not await app.evaluate("current.pinned")
+        finally:
+            release.set()
+        await app.wait_for_function("()=>!pinning.size")
+        del store["pin_gate"]
+        assert writes==[True] and not await app.locator(".toast").count()
         await app.locator("#commands").click()
         await expect(app.locator("#choicePanel .actionRow").first).to_have_text("置顶")
         await app.keyboard.press("Escape")
