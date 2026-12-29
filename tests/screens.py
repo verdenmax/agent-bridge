@@ -829,7 +829,10 @@ async def check_composer(page):
           if(!needsScope([{...row,actions:["history","models"]}]))throw Error("missed possible write withdrawal");
           revoke();await reading;
           const taskCalls=calls.filter(call=>call.session===current.session);
-          if(firstDraft||taskCalls.length!==1||taskCalls[0].op!=="watch"||$("text").value!=="new task")
+          // A changed grant retires the read and can start a fresh watch.
+          // Neither request may send the draft or assume the old cursor.
+          if(firstDraft||!taskCalls.length||taskCalls.length>2||taskCalls.some(c=>c.op!=="watch"||c.since!=null)||
+             $("text").value!=="new task")
             throw Error("revived an earlier first send");
         }
       }finally{
