@@ -3188,7 +3188,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # discard the prompt or prevent selecting another installed harness.
         saved_default=dict(harness="codex",model="retired",effort="high")
         async def retired(route):
-            if not route.request.post_data_json.get("scope_only"):
+            # Both lightweight reads and a fresh engine discovery must see
+            # the same saved value, even after the model has been retired.
+            if route.request.post_data_json["op"]!="catalog":
                 return await route.continue_()
             payload=await (await route.fetch()).json()
             payload["data"]["defaults"]=saved_default

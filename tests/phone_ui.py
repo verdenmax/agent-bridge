@@ -864,6 +864,10 @@ class Device:
         await expect(page.locator("#startTask")).to_be_enabled()
         await expect(page.locator("#harness")).to_have_value("claude")
         await page.locator("#dialogBack").click()
+        await page.get_by_role("button",name="继续编辑").click()
+        await expect(page.locator("#harness")).to_have_value("claude")
+        await page.locator("#dialogBack").click()
+        await page.get_by_role("button",name="放弃修改并退出").click()
         await self.offline_settings()
         # These pages use local state. A narrower project grant shouldn't
         # dismiss them or redirect navigation back to the top of settings.

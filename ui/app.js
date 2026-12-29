@@ -116,6 +116,7 @@ Object.assign(errors,{
   AMBIGUOUS_HISTORY:"存在多份相同标识的记录，无法确定原会话。",
   STALE_GRANT:"设备权限已更改或失效，请重新核对后再修改。",
   STALE_DEFAULTS:"其他窗口或设备已更改默认设置，请重新读取后再修改。",
+  DEFAULTS_UNCONFIRMED:"没有收到保存确认，请核对默认设置。",
   BAD_GRANT:"请明确授权工作区后再连接。",
   OFFLINE_OR_BUSY:"引擎暂不可用，请稍后重试。"
 });
@@ -503,13 +504,14 @@ function leaveDialog(leave,trigger){
   // A pending creation owns its text already. Only guard a user exit
   // from an editable draft, never a forced close on a scope change.
   const prompt=$("prompt"),settings=$("dialogBody").querySelector(".taskDefaults");
-  const dirty=settings?.changed?.()&&!settings.closest("fieldset")?.disabled;
+  const dirty=settings?.changed?.()&&!settings.saving;
   if(!dirty&&(!prompt?.value.trim()||prompt.value===prompt.defaultValue||$("startTask")?.hidden))return leave();
   // Tapping Back may move focus to the button before this handler runs.
   // Keep subsequent typing in the last text field, including a manual path.
   const field=dirty?$("harness"):prompt.lastEditor?.isConnected&&!prompt.lastEditor.hidden?prompt.lastEditor:prompt;
   const {selectionStart,selectionEnd,selectionDirection}=field;
   const resume=()=>{
+    if(dirty&&field.matches(":disabled"))return $("dialogTitle").focus();
     field.focus();
     if(!dirty)field.setSelectionRange(selectionStart,selectionEnd,selectionDirection);
   };
@@ -3992,7 +3994,7 @@ function restartObservations(){
 }
 
 // Workspace actions are discovered on the host. Never infer grants from a saved device.
-let catalogRequest,catalogAt=0,defaultsRevision=0,defaultsWrite;
+let catalogRequest,catalogAt=0,catalogDefaults,defaultsRevision=0,defaultsWrite;
 function invalidateTaskCatalog(){
   // Keep the last model list for open history drafts. A new editor must
   // wait for discovery started after the installation check.
@@ -4004,7 +4006,7 @@ function matchesDefaults(spec,value){
   return !!value&&["harness","model","effort"].every(key=>(value[key]||"")===spec[key]);
 }
 function reportDefaultsError(error){
-  const message="默认设置未保存。"+failure(error);
+  const message=(error.message==="DEFAULTS_UNCONFIRMED"?"":"默认设置未保存。")+failure(error);
   const editor=$("modal").open&&$("dialogBody").querySelector(".taskSetup,.taskDefaults");
   if(editor){
     const warning=el("p",message,"problem");
@@ -4012,9 +4014,24 @@ function reportDefaultsError(error){
   }else if($("modal").open)flash(message);
   else banner(message,"defaults");
 }
+async function writeDefaults(spec,generation){
+  try{return await rpc("configure",spec);}
+  catch(error){
+    if(generation!==cycle)return;
+    if(!connectionInterrupted(error)&&error.name!=="SyntaxError")throw error;
+    // Even after the editor closes, verify delivery before allowing a new
+    // form to use these defaults. A lost reply never causes a second write.
+    const verified=await queryScope().catch(()=>null);
+    if(generation!==cycle)return;
+    if(matchesDefaults(spec,verified?.defaults))return verified.defaults;
+    if(verified?.defaults?.revision&&spec.if_revision&&verified.defaults.revision!==spec.if_revision)
+      throw Error("STALE_DEFAULTS");
+    throw Error("DEFAULTS_UNCONFIRMED");
+  }
+}
 async function saveDefaults(spec){
   if(defaultsWrite?.generation===cycle)throw Error("BUSY");
-  const generation=cycle,promise=rpc("configure",spec);
+  const generation=cycle,promise=writeDefaults(spec,generation);
   defaultsWrite={generation,promise};
   let saved;
   try{saved=await promise;}
@@ -4036,12 +4053,12 @@ async function taskCatalog(){
   if(cold&&!reusableCatalog())return loadCatalog();
   // Reuse model discovery, but a scope read started before this editor
   // opened may predate a save on another client. Read both in parallel.
-  const generation=cycle,previous=catalog?.defaults;
+  const generation=cycle;
   await Promise.all([cold&&catalogRequest.promise,queryScope()]);
   if(generation!==cycle||!catalog?.workspace||!catalog.write)throw Error("DENIED");
   if(catalogAt===null||!catalog.harnesses||!catalog.defaults)return loadCatalog();
   const saved=catalog.defaults;
-  if(saved.model&&!matchesDefaults(saved,previous)){
+  if(saved.model&&!matchesDefaults(saved,catalogDefaults)){
     const row=catalog.harnesses[saved.harness]?.find(m=>m.id===saved.model);
     if(!row||saved.effort&&!row.efforts?.includes(saved.effort))return loadCatalog(false);
   }
@@ -4213,12 +4230,14 @@ async function readCatalog(pending){
   const id=cycle, revision=defaultsRevision, request=++scopeRead, data=await rpc("catalog");
   if(id!==cycle)throw Error("DENIED");
   if(pending.expired)throw Error("CANCELLED");
+  // Scope reads can update defaults without updating model discovery.
+  const discovered=data.defaults;
   if(revision!==defaultsRevision&&data.workspace){
     if(!catalog?.defaults)return loadCatalog();
     data.defaults=catalog.defaults;
   }
   const latest=applyScope(data,true,request);
-  if(latest===data){catalogAt=performance.now();subagents();}
+  if(latest===data){catalogAt=performance.now();catalogDefaults=discovered;subagents();}
   else if(latest.workspace&&latest.write&&!latest.harnesses)throw Error("STALE_GRANT");
   return latest;
 }
@@ -4368,7 +4387,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     const missing=el("div",null,"defaultWarning");
     missing.setAttribute("role","alert");
     const selection=()=>({harness:h.value,model:m.value,effort:e.value});
-    if(settings)fields.changed=()=>!unavailable&&!matchesDefaults(selection(),defaults);
+    if(settings)fields.changed=()=>!matchesDefaults(unavailable||selection(),defaults);
     const installationErrors=new Map(),modelErrors=new Map();
     const relativePath=path=>project?.manual?.()&&path.trim()&&!/^(?:\/|[a-z]:[\\/]|\\\\)/i.test(path);
     let unavailable,lastModelError,scoped,probe="",probeError="",read=0,conflict=false;
@@ -4581,22 +4600,13 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       if(!online)throw Error("OFFLINE");
       const generation=cycle,spec=selection();
       if(settings){
+        fields.saving=true;
         if(defaults.revision)spec.if_revision=defaults.revision;
         try{await saveDefaults(spec);}
         catch(error){
           if(generation!==cycle)return;
-          if(!connectionInterrupted(error)&&error.name!=="SyntaxError"){
-            if(open())throw error;
-            return reportDefaultsError(error);
-          }
-          // Unknown delivery. Only read back, never repeat the write.
-          if(!open())return;
-          const verified=await queryScope().catch(()=>null);
-          if(generation!==cycle||!open())return;
-          if(!matchesDefaults(spec,verified?.defaults)){
-            if(verified?.defaults?.revision&&verified.defaults.revision!==defaults.revision)throw Error("STALE_DEFAULTS");
-            throw Error("没有收到保存确认。请重新核对默认设置。");
-          }
+          if(open())throw error;
+          return reportDefaultsError(error);
         }
         if(generation===cycle){recovered("defaults");if(open())dismiss();}
         return;
@@ -4677,7 +4687,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
         retry=invalid||go;
         throw e;
       }
-      finally{form.disabled=go.hidden;updateAction();restore(retry);}
+      finally{fields.saving=false;form.disabled=go.hidden;updateAction();restore(retry);}
     },{keepFocus:true});
     go.id="startTask";
     go.syncConnection=updateAction;
