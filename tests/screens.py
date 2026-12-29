@@ -4460,7 +4460,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#text").fill(command)
         await pc.locator("#text").press("Enter")
         await expect(pc.locator("#prompt")).to_have_value("写给新任务的内容")
+        # Both the original slash command and a listed path can be recovered.
+        await pc.locator("#taskProject").select_option("")
+        await pc.locator("#projectPath").fill(str(b.project))
         await pc.keyboard.press("Escape")
+        await expect(pc.locator("#modal")).to_be_hidden()
         await expect(pc.locator("#text")).to_have_value(command)
         await pc.locator("#text").press("Enter")
         await pc.locator("#taskProject").select_option("")
@@ -4482,6 +4486,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         path=str(b.project/"no  such project ")
         await pc.locator("#projectPath").fill(path)
         await expect(pc.locator("#dialogError")).to_be_empty()
+        await pc.keyboard.press("Escape")
+        await pc.get_by_role("button",name="继续编辑").click()
+        await expect(pc.locator("#projectPath")).to_be_focused()
+        await expect(pc.locator("#projectPath")).to_have_value(path)
         for blocked in ("/review","/NEW：不要发送","/rename:Title","/?"):
             await pc.locator("#prompt").fill(blocked)
             await pc.locator("#startTask").click()
@@ -7250,6 +7258,15 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(manual_path).to_be_focused()
         await expect(app.locator("#prompt")).to_have_value("保留项目和内容")
         await expect(app.locator("#projectPath")).to_be_visible()
+        # The first message is optional. The manual path can be the only draft.
+        await app.locator("#prompt").fill("")
+        await manual_path.focus()
+        await manual_path.evaluate("n=>n.setSelectionRange(5,12)")
+        assert await app.evaluate("bridgeBack()")
+        await app.get_by_role("button",name="继续编辑").click()
+        await expect(manual_path).to_be_focused()
+        await app.keyboard.insert_text("reports")
+        await expect(manual_path).to_have_value("/tmp/reports")
         await app.evaluate("bridgeBack()")
         await app.get_by_role("button",name="放弃修改并退出").click()
         await expect(app.locator("#projectFilter")).to_have_value(other_project)
@@ -7398,7 +7415,26 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
           return body.top<=top&&top+parseFloat(getComputedStyle(p).fontSize)<=Math.min(body.bottom,innerHeight)&&
             document.elementFromPoint(r.x+r.width/2,top+8)===p;
         }""")
+        # Closing the keyboard restores taller lines without changing width.
+        # Keep the last line visible unless the reader has scrolled away.
+        await app.locator("#prompt").fill("逐条核对\n"*20+"最后一项")
+        await app.locator("#prompt").evaluate("""p=>{
+          p.setSelectionRange(p.value.length-2,p.value.length);
+          p.scrollTop=p.scrollHeight;
+        }""")
+        await app.set_viewport_size({"width":672,"height":326})
+        await app.wait_for_function("""()=>{
+          const p=$("prompt");
+          return !document.body.classList.contains("shortViewport")&&document.activeElement===p&&
+            p.selectionStart===p.value.length-2&&p.selectionEnd===p.value.length&&
+            p.scrollTop>0&&p.scrollHeight-p.clientHeight-p.scrollTop<=1;
+        }""")
+        await app.locator("#prompt").evaluate("""async p=>{
+          p.scrollTop=0;
+          await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+        }""")
         await app.set_viewport_size(original_size)
+        await expect(app.locator("#prompt")).to_have_js_property("scrollTop",0)
         await app.locator("#prompt").fill("")
         await app.locator("#startTask").click()
         await expect(app.locator("#modal")).not_to_be_visible(timeout=12000)

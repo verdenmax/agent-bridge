@@ -529,22 +529,23 @@ function parentPage(action){
 $("dialogBack").onclick=back;
 function back(){leaveDialog(modalBack||dismiss,modalBack?$("dialogBack"):$("close"));}
 function leaveDialog(leave,trigger){
-  // A pending creation owns its text already. Only guard a user exit
-  // from an editable draft, never a forced close on a scope change.
-  const prompt=$("prompt"),settings=$("dialogBody").querySelector(".taskDefaults");
-  const dirty=settings?.changed?.()&&!settings.saving;
-  if(!dirty&&(!prompt?.value.trim()||prompt.value===prompt.defaultValue||$("startTask")?.hidden))return leave();
+  // A pending creation owns both the text and the project, even for an
+  // empty task. Forced closes on a scope change never pass through here.
+  const prompt=$("prompt"),fields=$("dialogBody").querySelector(".taskDefaults,.taskSetup");
+  if(!fields||fields.saving||$("startTask")?.hidden)return leave();
+  const edited=prompt?.value.trim()&&prompt.value!==prompt.defaultValue;
+  if(!edited&&!fields.changed?.())return leave();
   // Tapping Back may move focus to the button before this handler runs.
   // Keep subsequent typing in the last text field, including a manual path.
-  const field=dirty?$("harness"):prompt.lastEditor?.isConnected&&!prompt.lastEditor.hidden?prompt.lastEditor:prompt;
+  const field=!prompt?$("harness"):prompt.lastEditor?.isConnected&&!prompt.lastEditor.hidden?prompt.lastEditor:prompt;
   const {selectionStart,selectionEnd,selectionDirection}=field;
   const resume=()=>{
-    if(dirty&&field.matches(":disabled"))return $("dialogTitle").focus();
+    if(!prompt&&field.matches(":disabled"))return $("dialogTitle").focus();
     field.focus();
-    if(!dirty)field.setSelectionRange(selectionStart,selectionEnd,selectionDirection);
+    if(prompt)field.setSelectionRange(selectionStart,selectionEnd,selectionDirection);
   };
   pickers.actions(trigger,[[["rename","继续编辑",resume],["stop","放弃修改并退出",leave]]],
-    ()=>inDialog(field),dirty?"要放弃未保存的默认设置吗？":"要放弃未保存的任务内容吗？");
+    ()=>inDialog(field),prompt?"要放弃未保存的任务内容吗？":"要放弃未保存的默认设置吗？");
   guardRepeat($("choicePanel").querySelector(".danger"));
 }
 function presentDialog(dialog){
@@ -1103,16 +1104,19 @@ function caretNearEnd(field){
 // A keyboard or a narrower window can hide the selected last line
 // inside a textarea. Follow the end only when it was already in view.
 {
-  let width,height,following=false;
+  let width,height,line,following=false;
   function remember(field){
     width=field.clientWidth;height=field.clientHeight;
-    const line=parseFloat(getComputedStyle(field).lineHeight)||0;
+    line=parseFloat(getComputedStyle(field).lineHeight)||0;
     following=field.scrollHeight-field.scrollTop<=height+line;
   }
   const size=new ResizeObserver(([{target:field}])=>{
     if(field!==document.activeElement||!field.clientHeight)return;
+    // Closing a landscape keyboard restores taller lines in the task
+    // prompt. Its contents can grow faster than the editor itself.
     if(following&&caretNearEnd(field)&&
-       (field.clientHeight<height||field.clientWidth!==width))field.scrollTop=field.scrollHeight;
+       (field.clientHeight<height||field.clientWidth!==width||
+        parseFloat(getComputedStyle(field).lineHeight)>line))field.scrollTop=field.scrollHeight;
     remember(field);
   });
   document.addEventListener("focusin",({target})=>{
@@ -4745,6 +4749,8 @@ function projectField(data,preferred,manual=false){
   };
   control.onchange();
   return {nodes:[field("项目",control),path,other],value:()=>control.value||other.value,manual:()=>!control.value,
+    // A listed destination or the original failed draft can be reopened.
+    changed:saved=>!control.value&&other.value.trim()&&other.value!==saved&&!paths.includes(other.value),
     watch(update){
       control.addEventListener("change",()=>update());
       let editing=false;
@@ -4859,6 +4865,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     missing.setAttribute("role","alert");
     const selection=()=>({harness:h.value,model:m.value,effort:e.value});
     if(settings)fields.changed=()=>!matchesDefaults(unavailable||selection(),defaults);
+    else fields.changed=()=>project.changed?.(unconfirmed.has(recovery)?recovery.creation.project:null);
     const installationErrors=new Map(),modelErrors=new Map();
     const relativePath=path=>project?.manual?.()&&path.trim()&&!/^(?:\/|[a-z]:[\\/]|\\\\)/i.test(path);
     let unavailable,lastModelError,scoped,probe="",probeError="",read=0,conflict=false;
@@ -5121,8 +5128,8 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     async function commit(text,path){
       if(!online)throw Error("OFFLINE");
       const generation=cycle,spec=selection();
+      fields.saving=true;
       if(settings){
-        fields.saving=true;
         if(defaults.revision)spec.if_revision=defaults.revision;
         try{await saveDefaults(spec);}
         catch(error){
