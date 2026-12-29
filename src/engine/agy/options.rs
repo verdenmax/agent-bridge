@@ -14,10 +14,11 @@ pub(super) struct Options {
 }
 
 fn select<'a>(options: &'a Value, key: &str) -> Option<&'a Value> {
-    options
-        .as_array()?
-        .iter()
-        .find(|v| v["id"] == key && v["type"] == "select")
+    // Neither a catalog nor an acknowledgement can choose between two
+    // definitions of the same option. Count all types before trusting one.
+    let mut rows = options.as_array()?.iter().filter(|v| v["id"] == key);
+    let row = rows.next()?;
+    (rows.next().is_none() && row["type"] == "select").then_some(row)
 }
 
 fn choices(config: &Value) -> Vec<&Value> {
@@ -56,12 +57,13 @@ impl Options {
         let modern = select(configs, "model");
         let (current, entries, key) = if let Some(model) = modern {
             (value(&model["currentValue"]), choices(model), "value")
-        } else if !self.modern
-            && v.get("models").is_none()
-            && configs
-                .as_array()
-                .is_some_and(|rows| rows.iter().all(|row| row["id"] != "model"))
+        } else if configs
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|row| row["id"] == "model"))
         {
+            // An ambiguous model option cannot authorize a legacy fallback.
+            (None, vec![], "value")
+        } else if !self.modern && v.get("models").is_none() && configs.is_array() {
             // A legacy model catalog is separate from configOptions. A mode
             // update can replace the latter without withdrawing the former.
             (self.current.clone(), self.models.iter().collect(), "id")
@@ -97,7 +99,9 @@ impl Options {
             if let Some(name) = entry["name"].as_str().filter(|n| !n.trim().is_empty()) {
                 row["name"] = json!(clean(name).chars().take(120).collect::<String>());
             }
-            if current.as_ref() == Some(&id) {
+            // Legacy set_model cannot confirm a requested effort. Still show
+            // an observed thought_level in settings, never offer it for writes.
+            if modern.is_some() && current.as_ref() == Some(&id) {
                 row["efforts"] = json!(levels);
             }
             models.push(row);
@@ -165,14 +169,22 @@ impl Metadata {
             );
             if !self.options.modern {
                 ensure!(effort.is_empty(), "BAD_EFFORT");
-                self.configure(
-                    p,
-                    id,
-                    "session/set_model",
-                    json!({"sessionId":id,"modelId":model}),
-                )
-                .await?;
-                self.options.current = Some(model.into());
+                let ack = self
+                    .configure(
+                        p,
+                        id,
+                        "session/set_model",
+                        json!({"sessionId":id,"modelId":model}),
+                    )
+                    .await?;
+                ensure!(ack.is_object() || ack.is_null(), "BAD_ACP");
+                // An empty legacy acknowledgement confirms the request unless
+                // the agent supplied a newer catalog naming a different model.
+                if !self.options.modern {
+                    self.options.current = Some(model.into());
+                }
+                self.options.merge_session(&ack);
+                ensure!(self.options.current.as_deref() == Some(model), "BAD_ACP");
             } else if self.options.current.as_deref() != Some(model) {
                 self.change(p, id, "model", model).await?;
             }

@@ -167,6 +167,8 @@ Codex 的 send 可选 `permission`，与仅切换审批人的 `reviewer` 互斥�
 
 受管 Claude 和 ACP 的 history 与 watch 快照可带 `model_revision`。这是当前模型选项的变化标记。标记发生改变时重新读取 `models`，丢弃此前尚在途的旧目录。缺少该字段的主机仍可按原有方式读取。模型标记不代表授权。
 
+受管 Antigravity 的追加指令收到迟到的拒绝或丢失回执时，历史中的原用户行可带 `delivery: rejected` 或 `delivery: unknown`。该字段描述引擎的后续处理，原派发回执仍为 `submitted`。字段缺失不保证已被接受。客户端不要把状态文字拼进原文或自动重发。
+
 受管 Claude 的已保存选项失效时，快照返回 `model_choice_required: true`。客户端需让用户明确选择目录中的模型，或选择带 `reset: true` 的 `default` 项，下一次发送省略模型与强度。保留草稿，不能自行改选。若新进程的目录再次变化，`BAD_MODEL`、`BAD_EFFORT` 表示派发前拒绝。ACP 拒绝所选权限模式时用 `BAD_PERMISSION`。
 
 list 中的 state 和 actions 分别表达运行状态与可用操作。协议协商以当前连接为准。缺少可选能力时移除相关操作。共享 Codex 的服务方法缺失可能在第一次调用后才可确认。客户端仍必须依据 actions 和授权决定可用操作。

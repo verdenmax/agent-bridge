@@ -120,10 +120,7 @@ pub(super) async fn replay(pipe: &mut Pipe, cfg: &Config, id: &str) -> Result<Vi
             },
         )
         .await?;
-    ensure!(
-        data.is_object() && data.get("sessionId").is_none_or(|r| r == id),
-        "STALE_BINDING"
-    );
+    check_restore(&data, id)?;
     view.replaying = false;
     view.active = None;
     view.events.replying = false;

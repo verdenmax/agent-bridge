@@ -576,7 +576,10 @@ async def acp_receipts(b,remote,root):
         op=("steer",key,turn,text,"--id","steer-"+text)
         receipt=await remote(*op)
         assert receipt["state"]=="submitted" and receipt==await remote(*op)
-    done=await b.until(key,lambda s:not s["active_turn"] and "未接受" in str(s["events"]))
+        if text=="uncertain":
+            state=await b.until(key,lambda s:s["events"][-1]["text"]=="partial")
+            assert state["active_turn"]==turn and state["events"][-2]["delivery"]=="unknown"
+    done=await b.until(key,lambda s:not s["active_turn"] and s["events"][-1].get("delivery")=="rejected")
     assert done["stop_reason"]=="end_turn" and not done["offline"]
     op=("send",key,"obsolete-model","--model","b","--id","obsolete")
     refused=await remote(*op)
@@ -586,16 +589,18 @@ async def acp_receipts(b,remote,root):
     assert not state["offline"] and state["name"]=="Updated" and state["stop_reason"]=="end_turn"
     assert (await remote("models",key))["models"]==["a","c"]
     assert "rename" in next(r for r in await remote("list") if r["session"]==key)["actions"]
-    notices=[e["text"] for e in state["events"] if e.get("role")=="system"]
-    assert len(notices)==3 and "未能确认" in notices[0] and "uncertain" in notices[0]
-    assert "未接受" in notices[1] and "late" in notices[1]
-    assert "未接受" in notices[2] and "deferred" in notices[2]
+    assert [(e["text"],e["delivery"]) for e in state["events"] if "delivery" in e]==[
+        ("deferred","rejected"),("uncertain","unknown"),("late","rejected")]
     assert calls.read_text().splitlines()[-4:]==["wait a","deferred a","uncertain a","late a"]
     await b.call("close",key)
     gate.unlink()
 
 async def acp_options(b,remote,root):
     gate=root/"acp-startup"
+    # Configuration announcements cannot establish a binding on their own.
+    gate.write_text("invalid-resume")
+    await b.call("new","--resume","invalid-resume",error="STALE_BINDING")
+
     gate.write_text("options")
     key=(await b.call("new"))["session"]
     models=await remote("models",key)
@@ -647,11 +652,34 @@ async def acp_options(b,remote,root):
     await b.until(key,lambda s:not s["active_turn"] and "retry-model b high default" in str(s))
     await b.call("close",key)
 
+    # A missing or ambiguous setting receipt cannot confirm a permission change.
+    # On send we still know the message itself never reached the agent.
+    for case in ("duplicate-model","duplicate-thought_level","conflicting-legacy","duplicate-mode","lost-mode"):
+        gate.write_text(case)
+        key=(await b.call("new"))["session"]
+        if case.endswith("-mode"):
+            op=("control",key,"mode","--argument","auto")
+            expected=("unknown","UNKNOWN_RESULT")
+        else:
+            op=("send",key,case,"--model","b")
+            if case=="duplicate-thought_level":op+=("--effort","high")
+            expected=("rejected","AGY_MODEL_UNCONFIRMED")
+        receipt=await b.call(*op,"--id",case)
+        assert (receipt["state"],receipt["detail"])==expected,receipt
+        assert receipt==await b.call("status",case)==await b.call(*op,"--id",case)
+        state=await b.until(key,lambda s:s["offline"])
+        assert not state["events"] and not any(state["engine_settings"].values())
+        assert case not in (root/"calls").read_text()
+        await b.call("close",key)
+    assert (root/"modes").read_text().splitlines()==["auto"]
+
     # Both the mode receipt and a later update omit the separate legacy catalog.
     gate.write_text("legacy-mode")
     key=(await b.call("new"))["session"]
     before=await remote("models",key)
     assert before["current"]=="a" and before["models"]==["a","b"]
+    assert all(not m["efforts"] for m in before["options"])
+    assert (await remote("history",key))["engine_settings"]["effort"]=="low"
     await b.call("control",key,"mode","--argument","plan","--id","legacy-plan")
     assert await remote("models",key)==before
     await remote("send",key,"mixed","--model","b","--id","legacy-send")

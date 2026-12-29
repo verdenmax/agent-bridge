@@ -310,6 +310,11 @@ async def check_composer(page):
       try{
         current={...current,session:"card",engine:"codex",state:"active",actions:["steer","interrupt"]};
         online=true;current.thread_ref="card-thread";
+        for(const delivery of ["rejected","unknown"]){
+          const node=messageRow({role:"user",text:"keep",delivery},current);
+          if(node.querySelector(".bubble").textContent!=="keep"||!node.querySelector('[role="status"]'))
+            throw Error("delivery must be visible outside message text");
+        }
         const calls=[];
         let response;
         refresh=()=>{};

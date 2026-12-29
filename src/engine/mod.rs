@@ -225,6 +225,13 @@ impl Timeline {
         };
         row.get("name").filter(|s| s.is_string())
     }
+    fn next_position(&self) -> u64 {
+        self.first + self.tail.len() as u64
+    }
+    fn live_row(&mut self, position: u64) -> Option<&mut Value> {
+        let index = usize::try_from(position.checked_sub(self.first)?).ok()?;
+        self.tail.get_mut(index)
+    }
     pub(crate) fn append(&mut self, event: Value) {
         if event["role"] == "assistant" && event["text"].as_str().is_some_and(|s| !s.is_empty()) {
             self.replying = true;
@@ -271,13 +278,10 @@ impl Timeline {
         before: Option<u64>,
     ) -> Result<Value> {
         let start = self.first - self.older.len() as u64;
-        let mut end = self.first + self.tail.len() as u64;
+        let mut end = self.next_position();
         if let Some(at) = before {
             end = at.checked_sub(MEMORY_BASE).context("BAD_CURSOR")?;
-            ensure!(
-                end > start && end <= self.first + self.tail.len() as u64,
-                "BAD_CURSOR"
-            );
+            ensure!(end > start && end <= self.next_position(), "BAD_CURSOR");
         }
         let begin = start.max(
             end.saturating_sub(if streaming.is_empty() || before.is_some() {

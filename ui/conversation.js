@@ -1396,6 +1396,11 @@ function messageRow(e,thread,status,replies){
   if(files&&!agent)wrap.append(files);
   if(agent||bubble.hasChildNodes()||!files)wrap.append(bubble);
   if(files&&agent)wrap.append(files);
+  if(e.role==="user"&&["rejected","unknown"].includes(e.delivery)){
+    const message=e.delivery==="rejected"?"引擎未接受这条追加指令":"未能确认是否送达，请先核对会话";
+    const notice=el("small",message,"problem");
+    notice.setAttribute("role","status");wrap.append(notice);
+  }
   wrap.append(footer);
   row.append(wrap);return row;
 }

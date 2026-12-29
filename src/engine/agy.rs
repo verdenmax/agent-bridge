@@ -14,6 +14,16 @@ use tokio::{
 use uuid::Uuid;
 
 const MAX_STEERS: usize = 16;
+#[derive(Serialize)]
+#[serde(rename_all = "lowercase")]
+enum DeliveryFailure {
+    Rejected,
+    Unknown,
+}
+struct Steer {
+    position: u64,
+    label: String,
+}
 struct Pipe {
     input: ChildStdin,
     out: BufReader<ChildStdout>,
@@ -22,8 +32,8 @@ struct Pipe {
     frame: Vec<u8>,
     // A second prompt may be acknowledged during a later settings RPC.
     // Keep only a short, user-visible label for each outstanding request.
-    steering: BTreeMap<u64, String>,
-    notices: Vec<Value>,
+    steering: BTreeMap<u64, Steer>,
+    notices: Vec<(Steer, DeliveryFailure)>,
 }
 // None is an explicit refusal, distinct from an invalid acknowledgement.
 fn rpc_result(v: &Value) -> Result<Option<&Value>> {
@@ -44,6 +54,14 @@ fn prompt_result(v: &Value) -> Result<Option<&str>> {
         })
         .transpose()
 }
+// Load and resume may omit the requested ID, but both require an object.
+fn check_restore(data: &Value, id: &str) -> Result<()> {
+    ensure!(
+        data.is_object() && data.get("sessionId").is_none_or(|r| r == id),
+        "STALE_BINDING"
+    );
+    Ok(())
+}
 async fn put(w: &mut ChildStdin, v: Value) -> Result<()> {
     w.write_all(format!("{v}\n").as_bytes()).await?;
     w.flush().await?;
@@ -60,13 +78,13 @@ pub(super) fn cancelled(frame: &Value) -> Value {
     json!({"id":frame["id"],"jsonrpc":"2.0","result":result})
 }
 impl Pipe {
-    fn track(&mut self, n: u64, event: &Value) {
+    fn track(&mut self, n: u64, position: u64, event: &Value) {
         // Only an older turn can be evicted. Missing acknowledgements must
         // not exhaust every later turn's allowance.
         if self.steering.len() == MAX_STEERS
             && let Some((_, old)) = self.steering.pop_first()
         {
-            self.notice(&old, false);
+            self.notices.push((old, DeliveryFailure::Unknown));
         }
         let text = event["text"].as_str().unwrap_or_default().trim();
         let mut label: String = text.chars().take(32).collect();
@@ -75,23 +93,30 @@ impl Pipe {
         } else if label.len() < text.len() {
             label.push('…');
         }
-        self.steering.insert(n, label);
-    }
-    fn notice(&mut self, label: &str, refused: bool) {
-        let text = if refused {
-            format!("Antigravity 未接受追加指令「{label}」。")
-        } else {
-            format!("未能确认 Antigravity 是否接受了追加指令「{label}」，请先核对会话。")
-        };
-        self.notices.push(received(text_event("system", &text)));
+        self.steering.insert(n, Steer { position, label });
     }
     fn publish(&mut self, view: &mut View) {
-        // Don't split a newer assistant message or reset its live feed.
-        if view.streaming.is_none() {
-            for event in self.notices.drain(..) {
-                view.events.append(event);
+        // Mark the original row, even between chunks or while waiting for a
+        // decision. Never split an assistant message to insert a notice.
+        self.notices.retain(|(sent, failure)| {
+            if let Some(row) = view.events.live_row(sent.position) {
+                row["delivery"] = json!(failure);
+                return false;
             }
-        }
+            // An old page may have been evicted or frozen on another client.
+            if view.streaming.is_some() {
+                return true;
+            }
+            let label = &sent.label;
+            let text = match failure {
+                DeliveryFailure::Rejected => format!("Antigravity 未接受追加指令「{label}」。"),
+                DeliveryFailure::Unknown => {
+                    format!("未能确认 Antigravity 是否接受了追加指令「{label}」，请先核对会话。")
+                }
+            };
+            view.events.append(received(text_event("system", &text)));
+            false
+        });
     }
     async fn read(&mut self) -> Result<Option<Value>> {
         let v = read_frame(&mut self.out, &mut self.frame, 8 << 20)
@@ -111,13 +136,13 @@ impl Pipe {
                     && v.get("error").is_none(),
                 "BAD_ACP"
             );
-        } else if let Some(label) = v["id"].as_u64().and_then(|n| self.steering.remove(&n)) {
+        } else if let Some(sent) = v["id"].as_u64().and_then(|n| self.steering.remove(&n)) {
             // Consume once, including while waiting for a synchronous RPC.
             // Never change the active turn, its stream or its decisions here.
             match prompt_result(&v) {
                 Ok(Some(_)) => (),
-                Ok(None) => self.notice(&label, true),
-                Err(_) => self.notice(&label, false),
+                Ok(None) => self.notices.push((sent, DeliveryFailure::Rejected)),
+                Err(_) => self.notices.push((sent, DeliveryFailure::Unknown)),
             }
             return Ok(None);
         }
@@ -213,11 +238,6 @@ impl Pipe {
                     }
                     bail!("NATIVE_REJECTED")
                 };
-                // Accept an empty acknowledgement, never a flag or diagnostic
-                // in place of the ACP response to a model change.
-                if method == "session/set_model" {
-                    ensure!(result.is_object() || result.is_null(), "BAD_ACP");
-                }
                 return Ok(result.clone());
             }
         }
@@ -545,10 +565,7 @@ impl Managed {
         let id = match start {
             Start::Load(expected) => expected,
             Start::Resume(expected) => {
-                ensure!(
-                    v.get("sessionId").is_none() || returned == Some(expected),
-                    "STALE_BINDING"
-                );
+                check_restore(&v, expected)?;
                 expected
             }
             Start::Fork(parent) => {
@@ -584,9 +601,11 @@ impl Managed {
             requests.clear(None).await;
             let mut v = shared.lock().await;
             v.settle();
-            for label in std::mem::take(&mut p.steering).into_values() {
-                p.notice(&label, false);
-            }
+            p.notices.extend(
+                std::mem::take(&mut p.steering)
+                    .into_values()
+                    .map(|sent| (sent, DeliveryFailure::Unknown)),
+            );
             p.publish(&mut v);
             v.dead = true;
             if v.active.take().is_some() {
@@ -759,7 +778,14 @@ async fn drive(
                             }
                             _=>{
                                 state.meta.options=Options::default();
-                                let _=reply.send(Err(anyhow::anyhow!("AGY_MODEL_UNCONFIRMED")));
+                                // A mode change is the operation itself. A model
+                                // change precedes a prompt we have not sent.
+                                let reason=if matches!(op,Op::Control{..}) {
+                                    "UNKNOWN_RESULT"
+                                } else {
+                                    "AGY_MODEL_UNCONFIRMED"
+                                };
+                                let _=reply.send(Err(anyhow::anyhow!(reason)));
                                 return Ok(())
                             }
                         }
@@ -789,8 +815,10 @@ async fn drive(
                         drop(state);
                         let n=p.request("session/prompt",json!({"sessionId":id,"prompt":files::prompt(&op,false)})).await?;
                         let event=received(files::outgoing(&op));
-                        p.track(n,&event);
-                        view.lock().await.append(event);
+                        let mut state=view.lock().await;
+                        let position=state.events.next_position();
+                        p.track(n,position,&event);
+                        state.append(event);
                         let _=reply.send(Ok(json!({"state":"submitted","detail":turn})));
                     }
                     Op::Cancel{..} | Op::Interrupt{..} =>{

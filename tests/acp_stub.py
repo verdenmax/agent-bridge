@@ -36,7 +36,7 @@ def config():
     def select(key,current,values):
         return dict(id=key,type="select",currentValue=current,options=[dict(value=v,name=v) for v in values])
     permission=select("mode",access,["default","plan","auto"])
-    if mode=="legacy-mode":return [permission]
+    if mode=="legacy-mode":return [permission,select("thought_level",strength,["low","high"])]
     result=[select("model",model,["a","b"]),permission]
     if model=="b" or mode=="model-drift":result.append(select("thought_level",strength,["low","high"]))
     return result
@@ -104,6 +104,11 @@ for line in sys.stdin:
                 sid=p["sessionId"]
         elif "sessionId" in p:
             sid=p["sessionId"]
+        if mode=="invalid-resume":
+            assert method=="session/resume"
+            event("config_option_update",configOptions=config())
+            output(id=key,result=False)
+            continue
         if mode=="interleaved":
             for used in range(1,21):
                 event("usage_update",used=used,size=500)
@@ -112,7 +117,7 @@ for line in sys.stdin:
                 update=dict(sessionUpdate="config_option_update",configOptions=[])))
             output(id=key,result=dict(sessionId=sid))
             continue
-        if mode in ("options","model-drift"):
+        if mode in ("options","model-drift","lost-mode") or mode.startswith("duplicate-"):
             event("available_commands_update",availableCommands=[dict(name="compact"),dict(name="unrelated")])
             output(id=key,result=dict(sessionId=sid,configOptions=config()))
             continue
@@ -123,6 +128,10 @@ for line in sys.stdin:
     elif method=="session/set_config_option":
         choice=next(r for r in config() if r["id"]==p["configId"])
         assert p["sessionId"]==sid and p["value"] in [o["value"] for o in choice["options"]]
+        if mode=="duplicate-"+p["configId"]:
+            # The first row echoes the selection. The second reports the unchanged value.
+            output(id=key,result=dict(configOptions=[dict(choice,currentValue=p["value"]),*config()]))
+            continue
         if mode=="interleaved":
             # A previous turn's steer arrives during an unrelated settings RPC.
             for _ in range(2):
@@ -137,6 +146,10 @@ for line in sys.stdin:
             output(id=key,error=dict(code=-32602,message="model disappeared"))
             continue
         if p["configId"]=="mode":access=p["value"]
+        if mode=="lost-mode":
+            with (home/"modes").open("a") as f:print(access,file=f)
+            event("config_option_update",configOptions=config())
+            sys.exit()
         if p["configId"]=="model":model=p["value"]
         if p["configId"]=="thought_level":
             strength=p["value"]
@@ -144,6 +157,9 @@ for line in sys.stdin:
         output(id=key,result=dict(configOptions=config()))
     elif method == "session/set_model":
         if mode=="lost-model": sys.exit(1)
+        if mode=="conflicting-legacy":
+            output(id=key,result=dict(models=dict(currentModelId=model)))
+            continue
         if mode=="invalid-model-reply":
             output(id=key,result=False)
             continue
@@ -163,7 +179,9 @@ for line in sys.stdin:
             if label=="deferred":
                 deferred=key
             elif label=="uncertain":
+                event("agent_message_chunk",content=dict(text="part"))
                 output(id=key,result=dict(stopReason="end_turn"),error=dict(code=-32602,message="conflict"))
+                event("agent_message_chunk",content=dict(text="ial"))
             else:
                 assert label=="late"
                 output(id=prompt,result=dict(stopReason="end_turn"))
