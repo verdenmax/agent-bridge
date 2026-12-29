@@ -3069,11 +3069,16 @@ function finishOutgoing(r,late=false){
       $("text").value=draft.text;resize();
       // An archive can still list the model the resumed engine refused.
       // Reuse the verified live binding, only for this untouched draft.
-      if(refused&&choice.resumed&&current.state==="history"&&r.draftSource===current.session&&
-         attempts.get(r.session)===r&&(!choice.resumeGrant||choice.resumeGrant===grantKey(catalog))){
-        const live=roster.find(row=>row.session===r.session&&row.managed&&row.engine===current.engine&&
-          row.project===current.project&&sameDraftThread(current.thread_ref||null,row)&&row.actions.includes("models"));
-        if(live)openRejectedResume(live,current,true);
+      if(refused&&choice.binding&&current.state==="history"&&r.draftSource===current.session&&
+         !document.querySelector("dialog[open]")&&attempts.get(r.session)===r&&
+         (!choice.resumeGrant||choice.resumeGrant===grantKey(catalog))){
+        // The resume response itself verifies this binding until the first
+        // newer roster. A newer list that omits the row always wins.
+        const live=roster.find(row=>row.session===r.session)||
+          (choice.listed===rosterRead&&choice.binding);
+        if(live?.managed&&live.session===r.session&&live.engine===current.engine&&live.project===current.project&&
+           sameDraftThread(current.thread_ref||null,live)&&live.actions.includes("models"))
+          openRejectedResume(live,current,true);
       }
     }else if(!here&&editing&&historyDraftBinding(current)?.session===r.session){
       // The history editor owns this thread's draft even before leaving it.
@@ -3235,7 +3240,7 @@ async function submit(op,reply){
     if(returnToDraft&&guard===version)keyboardTask=version;
     controls();
   }
-  let linked=null;
+  let linked=null,listed;
   // Validation, binding and uploading yield to other clients. A removed project
   // file or permission must not silently return after the grant is restored.
   function checkDraft(){
@@ -3296,7 +3301,7 @@ async function submit(op,reply){
       if(files.length&&!row.actions.includes("upload"))throw Error("原会话当前不支持上传附件");
       if(args.model&&!row.actions.includes("send_with_model"))throw Error("BAD_MODEL");
       if((args.reviewer&&!row.actions.includes("reviewer"))||(args.permission&&!row.actions.includes("permission")))throw Error("DENIED");
-      session=args.session=row.session;linked=row;
+      session=args.session=row.session;linked=row;listed=rosterRead;
       busy.add(session);setAttempt(session,r);
     }catch(e){
       if(r.generation!==cycle)return;
@@ -3372,7 +3377,7 @@ async function submit(op,reply){
       if(!linked&&rejectedModel&&retireOfferedModels(offered))rejectedSelection=true;
       else if(r.check&&r.outgoing)
         r.outgoing.pendingChoice={model:args.model,effort:args.effort,offered,guard,writeAtStart,grant,
-          resumed:!!linked,resumeGrant};
+          binding:linked,listed,resumeGrant};
     }
     finish();
     // A refused ACP request may still announce a new permission mode.
