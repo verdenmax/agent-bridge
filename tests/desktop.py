@@ -736,6 +736,23 @@ async def workspace(b,root,session,other,peer,remote):
 async def acp_receipts(b,remote,root):
     gate=root/"acp-startup"
     calls=root/"calls"
+    # An error after the prompt was written is a turn outcome, not a new
+    # receipt. Only a safe explanation belongs in the shared transcript.
+    gate.write_text("1.6.4")
+    key=(await b.call("new"))["session"]
+    for case,hint in (("prompt-login","登录"),("prompt-sign-in","登录"),
+                      ("prompt-unsupported","不支持"),("prompt-refused","未能完成")):
+        op=("send",key,case,"--id",case)
+        receipt=await remote(*op)
+        state=await b.until(key,lambda s:not s["active_turn"])
+        assert state["stop_reason"]=="error" and not state["offline"] and not state.get("reply_at")
+        note=state["events"][-1]
+        assert note["role"]=="system" and hint in note["text"] and "private diagnostic" not in str(state)
+        assert receipt["state"]=="submitted" and receipt==await remote("status",case)==await remote(*op)
+        assert calls.read_text().splitlines().count(case+" a")==1
+    await remote("send",key,"after-refusal","--id","after-refusal")
+    assert (await b.until(key,lambda s:s["stop_reason"]=="end_turn"))["reply_at"]
+    await b.call("close",key)
     for case in ("invalid-prompt-version","conflicting-prompt"):
         gate.write_text(case)
         key=(await b.call("new"))["session"]
@@ -891,16 +908,23 @@ async def acp_negotiation(b,remote,root):
 
     # Model selection does not authorize switching out of plan mode. Keep the
     # new observation, block all prompts and require an explicit confirmation.
-    for field in ("model","thought_level","refused"):
+    for field in ("model","thought_level","refused","control"):
         case="mode-drift-"+field
         gate.write_text(case)
         key=(await b.call("new"))["session"]
         await b.call("control",key,"mode","--argument","plan","--id",case+"-plan")
         selection=("--model","b","--effort","high")
-        op=("send",key,"unsent",*selection,"--id",case)
-        receipt=await remote(*op)
-        assert (receipt["state"],receipt["detail"])==("rejected","AGY_MODE_CHANGED")
-        assert receipt==await remote("status",case)==await remote(*op)
+        if field=="control":
+            # Asking for default did not authorize the auto mode announced
+            # alongside the refusal. Preserve the original refusal receipt.
+            op=("control",key,"mode","--argument","default","--id",case)
+            call,reason=b.call,"NATIVE_REJECTED"
+        else:
+            op=("send",key,"unsent",*selection,"--id",case)
+            call,reason=remote,"AGY_MODE_CHANGED"
+        receipt=await call(*op)
+        assert (receipt["state"],receipt["detail"])==("rejected",reason)
+        assert receipt==await call("status",case)==await call(*op)
         state=await remote("history",key)
         assert state["mode_confirmation_required"] and state["engine_settings"]["permission_mode"]=="auto"
         if field=="model":assert state["engine_settings"]["effort"]=="low"

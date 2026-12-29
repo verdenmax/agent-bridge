@@ -219,6 +219,11 @@ impl Metadata {
             self.mode_changed = true;
             bail!("AGY_MODE_CHANGED");
         }
+        // A refused switch can still report a different mode. Keep the
+        // refusal, but require an acknowledged choice before another prompt.
+        if key == "mode" && response.is_err() && previous_mode != self.options.mode {
+            self.mode_changed = true;
+        }
         response.map(|_| ())
     }
     pub async fn apply(&mut self, p: &mut Pipe, id: &str, model: &str, effort: &str) -> Result<()> {

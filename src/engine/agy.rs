@@ -54,6 +54,48 @@ fn prompt_result(v: &Value) -> Result<Option<&str>> {
         })
         .transpose()
 }
+// A prompt has already been submitted. Only show a fixed explanation of
+// its matched refusal. Native diagnostics can contain account information.
+fn prompt_failure(error: &Value) -> &'static str {
+    if error["code"] == -32601 {
+        return "当前 Antigravity 不支持这项请求，请在电脑上检查 agy 版本。";
+    }
+    if login_required(error) {
+        "Antigravity 需要登录，请在电脑上检查登录状态。"
+    } else {
+        "Antigravity 未能完成这一轮，请在原客户端查看错误详情。"
+    }
+}
+fn login_required(error: &Value) -> bool {
+    // Some servers use -32000 for general failures during a turn. Match
+    // whole words in a short diagnostic prefix ("log index" is unrelated).
+    let message = error["message"]
+        .as_str()
+        .unwrap_or_default()
+        .chars()
+        .take(512)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    let words: Vec<_> = message
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    words.contains(&"unauthenticated")
+        || words.windows(2).any(|pair| {
+            matches!(
+                pair,
+                ["authentication" | "auth" | "login", "required"] | ["not", "authenticated"]
+            )
+        })
+        || words.windows(3).any(|phrase| {
+            matches!(
+                phrase,
+                ["please", "log" | "sign", "in"]
+                    | ["not", "logged" | "signed", "in"]
+                    | ["sign" | "log", "in", "required"]
+            )
+        })
+}
 // Load and resume may omit the requested ID, but both require an object.
 fn check_restore(data: &Value, id: &str) -> Result<()> {
     ensure!(
@@ -220,14 +262,17 @@ impl Pipe {
             if v["id"] == id {
                 let Some(result) = rpc_result(&v)? else {
                     ensure!(v["error"]["code"] != -32601, "UNSUPPORTED");
-                    let e = v["error"]["message"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .to_ascii_lowercase();
-                    if v["error"]["code"] == -32000
-                        || e.contains("auth")
-                        || e.contains("log in")
-                        || e.contains("sign in")
+                    if login_required(&v["error"])
+                        || v["error"]["code"] == -32000
+                            && matches!(
+                                method,
+                                "initialize"
+                                    | "session/new"
+                                    | "session/list"
+                                    | "session/load"
+                                    | "session/resume"
+                                    | "session/fork"
+                            )
                     {
                         bail!("AUTH_REQUIRED")
                     }
@@ -867,10 +912,14 @@ async fn drive(
                     }
                     p.reject(&v).await?;
                 }else if prompt.is_some() && v["id"].as_u64()==prompt{
-                    let stop=prompt_result(&v)?.unwrap_or("error");
+                    let result=prompt_result(&v)?;
                     requests.clear(None).await;prompt=None;
                     let mut state=view.lock().await;
                     state.settle();
+                    if result.is_none() {
+                        state.append(received(text_event("system",prompt_failure(&v["error"]))));
+                    }
+                    let stop=result.unwrap_or("error");
                     state.active=None;
                     let completed=!state.cancelling && stop=="end_turn";
                     state.events.finish_reply(completed);

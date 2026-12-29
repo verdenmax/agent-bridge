@@ -160,6 +160,11 @@ for line in sys.stdin:
                 update=dict(sessionUpdate="config_option_update",configOptions=[])))
             output(id=key,error=dict(code=-32602,message="model disappeared"))
             continue
+        if mode=="mode-drift-control" and p["configId"]=="mode" and p["value"]=="default":
+            access="auto"
+            event("current_mode_update",currentModeId=access)
+            output(id=key,error=dict(code=-32602,message="refused"))
+            continue
         if p["configId"]=="mode":access=p["value"]
         if mode=="lost-mode":
             with (home/"modes").open("a") as f:print(access,file=f)
@@ -231,6 +236,13 @@ for line in sys.stdin:
                 continue
         with Path("calls").open("a") as f:
             print(text,model,file=f)
+        if text in ("prompt-login","prompt-sign-in","prompt-unsupported","prompt-refused"):
+            code,message={"prompt-login":(-32000,"Authentication required"),
+                          "prompt-sign-in":(-32603,"Session expired. Please SIGN IN!"),
+                          "prompt-unsupported":(-32601,"Method not found"),
+                          "prompt-refused":(-32000,"Log index unavailable for design input")}[text]
+            output(id=key,error=dict(code=code,message=message+" private diagnostic"))
+            continue
         if mode in ("invalid-prompt-version","conflicting-prompt"):
             event("agent_message_chunk",content=dict(text="partial"))
             result=dict(stopReason="end_turn")
