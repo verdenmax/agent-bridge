@@ -1427,7 +1427,8 @@ function draw(view,settled){
   // Measure the individual step before messageNodes moves it.
   const local=pages.local;
   const restore=bottom?null:local?readingAnchor(container.children,$("scroll"),false,node=>
-    ()=>Array.from(container.children).find(r=>r.readPosition===node.readPosition)):
+    ()=>Array.from(container.children).find(r=>r.readPosition===node.readPosition)||
+      Array.from($("previous").children).find(r=>r.readPosition===node.readPosition)):
     pages.resuming?resumePosition(container):transcriptAnchor(container);
   if(local)historyCache.handoff(view,events);
   const handoff=settled&&replyHandoff(settled,bottom);

@@ -582,9 +582,8 @@ const historyCache=(()=>{
     return {engine,offline:{session,project}};
   }
   function present(row,events){
-    const local=pages.local={row,displayed:new Set([row]),book:state.book};
+    pages.local={row,events,displayed:new Set([row]),book:state.book};
     const thread=offlineThread(row);
-    pages.tail=events;
     $("messages").replaceChildren(...messageNodes(events,{},{thread}));
     if(!events.length)$("messages").append(el("p","暂无消息","center welcomePrompt"));
     updateCursor(row);
@@ -598,10 +597,10 @@ const historyCache=(()=>{
     local.previous=previous(entries(),row);
     pages.cursor=local.previous?.before;
     pageControl();
-    if(row.gap&&!local.previous){
-      const gap=el("p","记录有变化，请联网后重新加载更早的消息","center");
+    if(row.next!=null&&!local.previous){
+      local.gap=el("p",row.gap?"记录有变化，请联网后重新加载更早的消息":"更早的消息需联网查看","center");
       $("previous").hidden=false;
-      $("previous").prepend(gap);
+      $("previous").prepend(local.gap);
     }
   }
   // Also serve a cached cursor if the connection drops while reading a
@@ -639,12 +638,14 @@ const historyCache=(()=>{
   }
   async function open(item){
     const s=state,id=version,dialog=sheetPage,key=identity(item);
+    if(!s)return;
+    const choice=s.choice={};
     const row=heads().find(r=>same(r,key));
     if(current&&same(key,identity(current))&&snapshot&&!snapshot.readFailed||
         pages.local&&same(pages.local.row,key))return dismiss();
     if(!row)return flash("请连接电脑后查看此会话。");
     const events=await read(s,row);
-    if(s!==state||id!==version||dialog!==sheetPage||!$("modal").open)return;
+    if(s!==state||choice!==s.choice||id!==version||dialog!==sheetPage||!$("modal").open)return;
     if(!events)return flash("本机记录暂不可用，请连接电脑后查看。");
     if(online||!heads().includes(row))return flash("会话已更新，请重新选择。");
     cancelNotice();dismiss();
@@ -686,22 +687,28 @@ const historyCache=(()=>{
   // Older visible rows stay local-only until the next navigation. Bound
   // their lifetime even after the live window replaces its cached head.
   function handoff(view,events){
-    const local=pages.local,tail=pages.tail;
+    const local=pages.local,tail=local.events;
+    local.gap?.remove();
     delete pages.local;
     pages.busy=pages.failed=false;
     const offset=tail.findIndex(e=>e.position!=null&&e.position===events[0]?.position);
     const overlap=local.row.version===view.event_version||offset>=0&&continuesPage(tail,offset,events);
-    if(!overlap||view.grant_revision!==local.book.grant||!same(identity(current),local.row)){
+    if(!overlap||view.before==null||view.grant_revision!==local.book.grant||!same(identity(current),local.row)){
       $("previous").replaceChildren();$("previous").hidden=true;
-      pages.tail=null;
       return;
     }
-    if(local.displayed.size>1){
+    // Never pass cached events to frozenRows, whose callers own live tool
+    // and file handles. A displaced prefix remains read-only and expires.
+    if(offset>0){
+      const displaced=messageNodes(tail.slice(0,offset),{},{thread:offlineThread(local.row)});
+      $("previous").append(...displaced);
+    }
+    $("previous").hidden=!$("previous").childElementCount;
+    if(local.displayed.size>1||offset>0){
       pages.savedPrefix={displayed:local.displayed};
       pages.cursor=local.cursor;
       pages.paging=true;
     }
   }
   return {mount,detach,scope,erase,request,policy,refresh,titles,allowFiles,tasks,open,older,reconnect,handoff};
-
 })();

@@ -2230,8 +2230,16 @@ async def offline_history(b,link):
             await saved_task.click()
             await expect(app.locator("#messages")).to_contain_text(f"Cached message {count-1}.")
             await expect(app.locator("#footer")).to_be_hidden()
+            # A new reply displaces one message from the cached window.
+            # Its old first row must remain visible exactly once.
+            displaced=await app.locator("#messages .msg .bubble").first.inner_text()
+            with log.open("a") as output:print(message(count),file=output)
+            count+=1
             offline=False
             await app.evaluate("refresh()")
+            await expect(app.locator("#messages")).to_contain_text(f"Cached message {count-1}.")
+            await expect(app.locator("#scroll").get_by_text(displaced,exact=True)).to_have_count(1)
+            await expect(app.locator("#previous").get_by_text(displaced,exact=True)).to_be_visible()
             await expect(text).to_have_value("切换会话前的草稿")
             await expect(send).to_be_enabled()
             assert writes==["create"]
