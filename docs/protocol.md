@@ -179,6 +179,8 @@ Codex 的 send 可选 `permission`，与仅切换审批人的 `reviewer` 互斥�
 
 受管 Claude 的已保存选项失效时，快照返回 `model_choice_required: true`。客户端需让用户明确选择目录中的模型，或选择带 `reset: true` 的 `default` 项，下一次发送省略模型与强度。保留草稿，不能自行改选。若新进程的目录再次变化，`BAD_MODEL`、`BAD_EFFORT` 表示派发前拒绝。ACP 拒绝所选权限模式时用 `BAD_PERMISSION`。
 
+受管 Claude 派发后发现会话编号冲突，或无法确认正常结束时，普通轮次的 `stop_reason` 为 `failed`，不推进 `reply_at`。原命令回执仍为 `submitted`，请核对会话中的系统提示，不能自动重发。中断另按[中断回执](components/claude.md)判断。
+
 list 中的 state 和 actions 分别表达运行状态与可用操作。协议协商以当前连接为准。缺少可选能力时移除相关操作。共享 Codex 的服务方法缺失可能在第一次调用后才可确认。客户端仍必须依据 actions 和授权决定可用操作。
 
 `list` 和 `library` 的执行中摘要可带 `turn_started_at`，表示本轮开始的 Unix 毫秒时间。受管会话记录本轮派发时间，原生会话可提供 Codex 日志的开始事件时间或 Claude Code 的 `promptedAt`。未知或结束时省略。工具和流式输出可以推进 `updated`，不改变本轮开始时间。此字段只用于展示，不能代替 `active_turn`。
