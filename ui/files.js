@@ -880,14 +880,21 @@ const messageFiles=(()=>{
         (f.path?"无法读取文件，可能已移动、删除或不在授权范围内。":"无法读取附件，请检查会话权限。"):failure(e);
       if(!overLimit(f.local?.size)&&!["DENIED","FILE_TOO_LARGE","FILE_EXPIRED"].includes(e.message))
         body.append(button("重试","border",()=>{if(live())open(f,intent);}));
-      if(interrupted&&offlineFiles.lookup(fileSnapshots.key(f)))
-        body.append(button("查看本机副本","border",()=>{if(live())offlineFiles.openIfSaved(f);}));
+      if(interrupted)offerCopy(body);
     });
-    function report(message){
+    function offerCopy(container){
+      if(!remote||!offlineFiles.lookup(fileSnapshots.key(f)))return;
+      container.append(button("查看本机副本","border",()=>{
+        if(live()&&!offlineFiles.openIfSaved(f))throw Error("此副本已移除，请重新打开离线文件。");
+      }));
+    }
+    function report(message,error){
       lineObserver?.disconnect();
-      result.textContent=message;
+      const line=el("span",message);
+      result.replaceChildren(line);
+      if(error&&connectionInterrupted(error))offerCopy(result);
       body.scrollTop=body.scrollHeight;
-      return ()=>{if(live()&&result.textContent===message)result.textContent="";};
+      return ()=>{if(live()&&line.parentNode===result)result.replaceChildren();};
     }
     // A path remains useful even if the host cannot transfer the file.
     function pathActions(blob,mime,image){
@@ -969,12 +976,12 @@ const messageFiles=(()=>{
       let archive;
       if(!parent&&mime==="application/zip"){
         const input=blob?byteSource({local:blob,name:f.name}):source;
-        archive={...folder,source:input,inspect,size:listedSize,reopen:()=>{if(live())open(f);},show(name,member,kind,position){
+        archive={...folder,source:input,inspect,size:listedSize,offerCopy,reopen:()=>{if(live())open(f);},show(name,member,kind,position){
           if(!live())return;
           const restricted=projectPreview;
           // Member paths are display-only. Return to the same pinned directory.
           open({name,local:memoryFile(member,name,"")},"preview",{
-            restricted,saved:f.saved,kind,label:[originLabel,f.name,position.path].filter(Boolean).join(" / "),
+            restricted,saved:f.saved,kind,label:[originLabel,f.path||f.saved?.row.path||f.name,position.path].filter(Boolean).join(" / "),
             restore:()=>open(f,"preview",null,{...position,source:input})
           });
         }};
@@ -1015,15 +1022,17 @@ const messageFiles=(()=>{
         const control=button("",kind==="save"?"primary":"border",async()=>{
           clearExportError?.();
           for(const b of exports)if(b!==control)b.disabled=true;
+          if(mobile)preview.transferring(true);
           control.setAttribute("aria-busy","true");
           try{
             await run(progress);
             if(kind==="save"&&intent==="save"&&live())close();
           }catch(e){
             if(live()&&e.name!=="AbortError"&&e.message!=="CANCELLED")clearExportError=report(e.message==="BUSY"?
-              "文件仍在传输，请稍后重试。":failure(e));
+              "文件仍在传输，请稍后重试。":failure(e),e);
           }finally{
             for(const b of exports)b.disabled=false;
+            if(mobile&&live())preview.transferring(false);
             control.removeAttribute("aria-busy");progress(control.getAttribute("aria-label"));
           }
         },{keepFocus:true});

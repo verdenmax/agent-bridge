@@ -122,7 +122,7 @@ const offlineFiles=(()=>{
         return touch(s,prior);
       }
       const row={token:nonce(),key,stamp,name:f.name,size:blob.size,time:now,used:now,limited,
-        path:f.path||"",rootLabel:f.rootLabel||"",mime:f.mime||""};
+        path:f.path||"",rootLabel:f.rootLabel||"",project:f.path?f.project:undefined,mime:f.mime||""};
       const rows=[row,...s.rows.filter(r=>r.key!==key)];
       while(rows.length>maxItems||total(rows)>capacity)rows.pop();
       // Long project paths can hit the native index limit before the count limit.
@@ -185,16 +185,19 @@ const offlineFiles=(()=>{
     try{return await read(s.peer,row,()=>live()&&lookup(row.key)===row,start,end);}
     catch{return undefined;}
   }
-  function show(peer,row,f={}){
+  function projects(s){
+    return projectLabels(new Set(s.rows.map(row=>row.project).filter(Boolean)));
+  }
+  function show(s,row,f={}){
     // Equal bytes can be named differently, e.g. a Markdown file and its
     // plain text copy. The tapped message owns the name and viewer hint.
     messageFiles.open({name:f.name||row.name,mime:f.mime||row.mime,line:f.line,
-      rootLabel:row.rootLabel,saved:{peer,row}});
+      rootLabel:row.rootLabel||projects(s).get(row.project),saved:{peer:s.peer,row}});
   }
   function openIfSaved(f){
     const row=lookup(fileSnapshots.key(f));
     if(!row)return false;
-    show(currentStore.peer,row,f);
+    show(currentStore,row,f);
     return true;
   }
   function list(s,back){
@@ -208,17 +211,18 @@ const offlineFiles=(()=>{
       });
       body.append(el("p","暂时无法读取离线文件。请先重试，清空会删除本机副本。"),retry);
     }else body.append(el("p",s.rows.length+" 个文件 · "+usage+" / 512 MiB · 本机副本","drawerHint"));
+    const labels=projects(s);
     for(const row of s.rows){
       const label=el("span");
       label.append(el("b",row.name));
-      const directory=[row.rootLabel,row.path.slice(0,-row.name.length)].filter(Boolean).join(" / ");
+      const directory=[row.rootLabel||labels.get(row.project),row.path.slice(0,-row.name.length)].filter(Boolean).join(" / ");
       if(directory)label.append(el("small",directory,"copyFolder"));
       const stamp=new Date(row.time).toLocaleString("zh-CN",{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
       label.append(el("small",[row.path?"项目文件":"消息附件",messageFiles.size(row.size),stamp].join(" · ")));
       const b=button("","settingsItem",()=>{
         const latest=s.rows.find(item=>item.key===row.key);
         if(!latest)throw Error("此副本已移除，请重新打开离线文件。");
-        show(s.peer,latest);
+        show(s,latest);
       });
       b.append(icon("document"),label,icon("chevron"));
       body.append(b);
@@ -252,7 +256,8 @@ const offlineFiles=(()=>{
       holder.available=!!row;
       const name=label||f.name||"附件";
       if(!row){
-        holder.replaceChildren(inline?name:el("small",name+" · 未保存到本机"));
+        const title=f.path&&name!==f.path?name+"（"+f.path+"）":name;
+        holder.replaceChildren(el("small",title+" · 未保存到本机"));
         return;
       }
       const b=button(inline?name:name+" · 本机副本",inline?"fileLink":"sideButton",()=>openIfSaved(f));
