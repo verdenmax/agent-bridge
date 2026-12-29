@@ -56,10 +56,12 @@ impl Options {
         };
         let levels = select(configs, "thought_level");
         let effort = levels.and_then(|c| value(&c["currentValue"]));
+        let mut seen_levels = std::collections::HashSet::new();
         let levels: Vec<_> = levels
             .into_iter()
             .flat_map(choices)
             .filter_map(|v| value(&v["value"]))
+            .filter(|level| seen_levels.insert(level.clone()))
             .take(32)
             .collect();
         let mut models = vec![];
@@ -80,11 +82,13 @@ impl Options {
             models.push(row);
         }
         let mode = select(configs, "mode");
+        let mut seen_modes = std::collections::HashSet::new();
         let modes = mode
             .into_iter()
             .flat_map(choices)
             .filter_map(|v| value(&v["value"]))
             .filter(|s| matches!(s.as_str(), "default" | "auto" | "plan" | "accept-edits"))
+            .filter(|mode| seen_modes.insert(mode.clone()))
             .take(4)
             .collect();
         Self {

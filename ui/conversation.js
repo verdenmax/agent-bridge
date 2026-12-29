@@ -708,18 +708,23 @@ function header(){
 // Split only on structural pipes. A literal or a probability such as P(A|B)
 // must reach the inline renderer as one cell.
 function tableCells(line){
-  const text=line.trim(),cells=[],tokens=/\\[\\$(\[|]|\$\$?|``[^\n]*?``|`[^`\n]+`|\|/g;
+  const text=line.trim(),cells=[],tokens=/\\[\\$(\[|]|\$\$?|``[^\n]*?``|`[^`\n]+`|\[|\|/g;
   let start=0,match;
   while((match=tokens.exec(text))){
     const [token]=match;
     if(token==="|"){
       if(match.index)cells.push(text.slice(start,match.index).trim());
       start=tokens.lastIndex;
+    }else if(token==="["){
+      const last=messageFiles.referenceEnd(text,match.index);
+      if(last<0)break;
+      tokens.lastIndex=last+1;
     }else{
       const source=replyMath.sourceAt(text,match.index,token);
       if(source)tokens.lastIndex=match.index+source.length;
     }
   }
+  if(!start)return;
   if(start<text.length)cells.push(text.slice(start).trim());
   return cells;
 }
@@ -770,37 +775,39 @@ function renderResponse(node,text,thread,cwd,refs,depth=0){
       bar.append(copy);
       block.append(bar,pre);node.append(block);continue;
     }
-    if(display(node,line)){
-      if(i+1<lines.length)node.append("\n");
-      continue;
-    }
-    if(line.includes("|")&&lines[i+1]?.includes("|")&&lines[i+1].includes("--")&&
-       tableCells(lines[i+1]).every(s=>/^:?-{2,}:?$/.test(s))){
+    const header=line.includes("|")&&lines[i+1]?.includes("|")&&lines[i+1].includes("--")&&
+      tableCells(lines[i+1])?.every(s=>/^:?-{2,}:?$/.test(s))&&tableCells(line);
+    if(header){
       const wrap=el("div",null,"markdownTable"),table=el("table");
-      const add=(line,tag)=>{
+      const add=(cells,tag)=>{
         const row=el("tr");
-        for(const s of tableCells(line)){const cell=el(tag);inline(cell,s);row.append(cell);}
+        for(const s of cells){const cell=el(tag);inline(cell,s);row.append(cell);}
         table.append(row);
       };
-      add(line,"th");i++;
-      while(lines[i+1]?.includes("|"))add(lines[++i],"td");
+      add(header,"th");i++;
+      while(lines[i+1]?.includes("|")){
+        const cells=tableCells(lines[i+1]);
+        if(!cells)break;
+        add(cells,"td");i++;
+      }
       wrap.append(table);node.append(wrap);continue;
     }
     if(heading){
-      const title=el(heading[1].length<3?"h3":"h4");inline(title,heading[2]);node.append(title);continue;
+      const title=el(heading[1].length<3?"h3":"h4");
+      if(!display(title,heading[2]))inline(title,heading[2]);
+      node.append(title);continue;
     }
-    const marker=line.match(/^\s*(\d{1,9}[.)]|[-*+]) /);
-    if(marker){
-      const numbered=marker[1].length>1;
-      const pattern=numbered?/^\s*\d{1,9}[.)] /:/^\s*[-*+] /;
-      const list=el(numbered?"ol":"ul");
-      if(numbered)list.start=parseInt(marker[1],10);
+    const ordered=line.match(/^\s*(\d{1,9})[.)][ \t]+/);
+    const marker=ordered?/^\s*\d{1,9}[.)][ \t]+/:/^\s*[-+*][ \t]+/;
+    if(marker.test(line)){
+      const list=el(ordered?"ol":"ul");
+      if(ordered)list.start=Number(ordered[1]);
       do{
-        const li=el("li"),item=lines[i].replace(pattern,"");
+        const li=el("li"),item=lines[i].replace(marker,"");
         if(!display(li,item))inline(li,item);
         list.append(li);
       }
-      while(pattern.test(lines[i+1])&&!fenceStart.test(lines[i+1])&&++i);
+      while(marker.test(lines[i+1])&&!fenceStart.test(lines[i+1])&&++i);
       node.append(list);continue;
     }
     if(depth<8&&/^ {0,3}>/.test(line)){
@@ -811,7 +818,7 @@ function renderResponse(node,text,thread,cwd,refs,depth=0){
       renderResponse(quote,body.join("\n"),thread,cwd,refs,depth+1);
       node.append(quote);continue;
     }
-    inline(node,line);
+    if(!display(node,line))inline(node,line);
     if(i+1<lines.length)node.append("\n");
   }
 }
@@ -820,16 +827,20 @@ const copyDenied="浏览器未允许复制，请检查剪贴板权限";
 // a later copy through the synchronous fallback.
 let copyAttempt=0;
 function beginCopy(){return ++copyAttempt;}
+// System selection commands also replace the clipboard. Do not recover
+// an older permission denial over a newer copy, cut or background visit.
+for(const type of ["copy","cut"])document.addEventListener(type,beginCopy,true);
+document.addEventListener("visibilitychange",()=>{if(document.hidden)beginCopy();});
 const staleCopy=Error("复制已取消");
 async function copyText(text,parent){
   // Only discard a prior clipboard error in the same reading surface.
   const dialog=parent?.closest("dialog");
   if(!dialog&&$("banner").textContent===copyDenied)banner("");
   if(dialog===$("modal")&&$("dialogError").textContent===copyDenied)$("dialogError").textContent="";
-  const attempt=beginCopy();
+  const attempt=beginCopy(),page=sheetPage;
   function check(){
     const dialog=document.activeElement?.closest("dialog");
-    if(attempt!==copyAttempt||document.hidden||!parent?.isConnected||
+    if(attempt!==copyAttempt||page!==sheetPage||document.hidden||!parent?.isConnected||
        parent.closest("[hidden],dialog:not([open])")||dialog&&!dialog.contains(parent))throw staleCopy;
   }
   try{await navigator.clipboard.writeText(text);}
@@ -1472,7 +1483,8 @@ function extendResponse(parent,next){
           extendResponse(pre,part.lastChild);
           old.querySelector("button").textContent="复制";
         }
-      }else if(old.matches(".markdownTable,table,tr,th,td,ul,li,h3,h4,blockquote,code,strong")){
+      }else if(old.matches(".markdownTable,table,tr,th,td,ul,li,h3,h4,blockquote,code,strong")||
+          old.localName==="ol"&&old.start===part.start){
         extendResponse(old,part);
       }else break;
     }
@@ -1609,9 +1621,7 @@ function followupCard(q,thread){
   };
   bar.append(button("稍后回复","quiet deferReply",defer));
   const send=el("button","发送回答","primary");
-  // The controller can compare a late rejection to the answer still on
-  // screen without holding a reference to the form after a session switch.
-  body.answerText=()=>answers.flatMap(({value},i)=>value.trim()?["「"+q.questions[i].question+"」"+value]:[]).join("\n");
+  const answerText=()=>answers.flatMap(({value},i)=>value.trim()?["「"+q.questions[i].question+"」"+value]:[]).join("\n");
   function warn(message){
     status.textContent=message;
     status.scrollIntoView({block:"center"});
@@ -1619,7 +1629,7 @@ function followupCard(q,thread){
   send.onclick=event=>{
     if(!body.isConnected||send.disabled||thread.session!==current?.session)return;
     if(event.detail&&repeatDecision(event))return;
-    const answer=body.answerText();
+    const answer=answerText();
     if(!answer)return warn("请先选择或输入回答。");
     if(!fitsMessage(answer))return warn("回答过长，请精简到 32 KiB 以内。");
     if(event.detail)lastDecisionTap={x:event.clientX,y:event.clientY,time:event.timeStamp};
@@ -1652,12 +1662,16 @@ function syncReply(r){
   const card=[...$("decisions").children].find(node=>node.dataset.request===r.request);
   if(!card)return;
   const restore=answerAnchor(),editable=["BAD_DECISION","BAD_INPUT"].includes(r.rejection);
+  // A long form can end at the bottom of the viewport. Follow its error
+  // or status action only while the user is still looking at that request.
+  const report=card.querySelector(".replyStatus"),focus=document.activeElement;
+  const reveal=(r.check||r.rejection)&&(focus===document.body||card.contains(focus))&&
+    readingAnchor([card.querySelector("fieldset"),report],$("decisions"));
   card.toggleAttribute("data-correctable",editable);
   for(const field of card.querySelectorAll("button.choice,input,textarea,.row button"))field.disabled=!editable;
-  const status=card.querySelector(".replyStatus");
-  showReceipt(status,r);
-  restore?.();
-  if(editable)status.scrollIntoView({block:"nearest"});
+  showReceipt(report,r);
+  if(restore)restore();
+  else if(reveal)(report.querySelector("button")||report).scrollIntoView({block:"nearest"});
 }
 // A request may precede its tool event. Refresh only that part of the card
 // so a new snapshot never replaces the answer or the focused approval button.
@@ -1843,6 +1857,12 @@ function showOutgoing(draft,status){
   }
   for(const prior of pages.submitted||[])append(prior,"已提交，正在同步…");
   if(draft)append(draft,status);
+  // A message written during a reply goes below the text already visible.
+  // When the reply starts after the send, preserve the usual question-first order.
+  const flow=$("flow");
+  if(rows.at(-1)?.draft.afterFlow){
+    if(pane.nextElementSibling===flow)flow.after(pane);
+  }else if(flow.nextElementSibling===pane)flow.before(pane);
   if(!rows.length){pane.hidden=true;pane.replaceChildren();return;}
   if(previous.length===rows.length&&rows.every((n,i)=>n===previous[i]))return;
   // WebKit clamps scrollTop while replacing the draft with its checked copies.
@@ -1894,8 +1914,8 @@ function toolGroup(group,expanded,live,thread,settled,previous,step=(_e,_i,_key,
   list.dataset.id=key;
   if(!folded){list.open=expanded.has(key);list.append(title,stack);}
   const failed=tools.filter(e=>["failed","denied"].includes(e.status)).length;
-  const view=phone.describe(tools[0]);
-  const description=tools.every(e=>phone.describe(e).command!==undefined)?"运行了 "+tools.length+" 条命令":"使用了 "+tools.length+" 个工具步骤";
+  const view=describeTool(tools[0]);
+  const description=tools.every(e=>describeTool(e).command!==undefined)?"运行了 "+tools.length+" 条命令":"使用了 "+tools.length+" 个工具步骤";
   const label=json([view.icon,description,failed]);
   if(title.stepKey!==label){
     title.stepKey=label;
@@ -1911,32 +1931,113 @@ function recordButton(parent,session,event){
   link.recordArgs=[session,event.pageEnd,event.id,false];
   return link;
 }
+// Project only already-authorized, redacted fields. Full records still require tool_detail.
+function decodeTool(value){
+  if(typeof value!=="string")return value;
+  try{return JSON.parse(value);}catch{return value;}
+}
+function describeTool(e){
+  const input=decodeTool(e.input), args=decodeTool(input?.arguments)??input;
+  const action=input?.action||args, name=e.name||"工具调用";
+  const status=({running:"正在",failed:"失败 · ",denied:"已拒绝 · ",done:"已"})[e.status]||"";
+  // A clipped JSON fragment is neither a shell command nor a search query.
+  const fragment=e.truncated&&typeof args==="string"&&(args===e.input||args===input?.arguments);
+  const command=args?.cmd??args?.command??(typeof args==="string"?args:"");
+  if(/^(commandExecution|exec_command|shell_command|shell|bash|run_command|terminal)$/i.test(name)){
+    const argv=Array.isArray(command);
+    const value=fragment?"":argv?JSON.stringify(command):typeof command==="string"?command:"";
+    return {title:"执行一次命令",icon:"code",label:status+"运行 "+(value||"命令"),command:value,argv};
+  }
+  if(/^(web_?search(_call)?|search_web|web_?fetch|open_url)$/i.test(name)){
+    const list=[action?.query,action?.url,...(Array.isArray(action?.queries)?action.queries:[]),input?.query,typeof args==="string"?args:null];
+    const queries=fragment?[]:[...new Set(list.filter(v=>typeof v==="string"&&v.trim()))];
+    return {title:"网页搜索",icon:"globe",label:status+"在网页中搜索 "+(queries[0]||""),queries};
+  }
+  return {title:name,icon:"tool",label:status+"调用 "+name};
+}
+// Both shells render the same redacted fields. Keep links, selections and
+// copy buttons alive while output streams into the neighbouring rows.
+function toolBlock(box,key,value,label,{syntax=false,link=false}={}){
+  const text=typeof value==="string"?value:JSON.stringify(value,null,2);
+  const prior=box.querySelector('[data-part="'+key+'"]');
+  if(prior?.firstElementChild.textContent===text&&prior.dataset.label===label)return prior;
+  let url;
+  if(link){
+    try{
+      const parsed=new URL(text);
+      if(["https:","http:"].includes(parsed.protocol)&&!parsed.username&&!parsed.password)url=parsed.href;
+    }catch{}
+  }
+  const row=prior||el("div",null,"part");
+  let code=row.firstElementChild;
+  if(url)code=button(text,"queryLink",()=>native({action:"openLink",url}));
+  else{
+    if(!code?.matches("pre"))code=el("pre",null,key);
+    if(syntax){
+      const tokens=text.match(/^(\s*\S+)(\s+-\S+)?([\s\S]*)$/);
+      if(tokens)code.replaceChildren(el("em",tokens[1]),el("strong",tokens[2]||""),tokens[3]);
+      else code.textContent=text;
+    }else syncPlainText(code,text);
+  }
+  row.dataset.label=label;row.dataset.part=key;
+  const copy=row.lastElementChild||button("","quiet copyPart",async()=>{
+    const source=row.firstElementChild.textContent;
+    await copyText(source,row);
+    if(source!==row.firstElementChild.textContent)return flash("已复制点击时的内容");
+    copy.replaceChildren(icon("check"));setTimeout(()=>copy.replaceChildren(icon("copy")),1200);
+  },{keepFocus:true});
+  copy.setAttribute("aria-label","复制"+label);
+  copy.replaceChildren(icon("copy"));
+  updateRows(row,[code,copy]);
+  return row;
+}
+function toolPreview(e,view,owner,{linkQueries=false}={}){
+  const parts=[],blocks=[],box=owner?.querySelector(":scope > .callBox")||el("div",null,"callBox");
+  if(e.truncated)parts.push(owner?.querySelector(".previewLimit")||el("p","预览已截断。","previewLimit"));
+  if(view.queries?.length){
+    for(const q of view.queries)blocks.push(toolBlock(box,"query"+blocks.length,q,"查询",{link:linkQueries}));
+  }else if(view.command){
+    blocks.push(toolBlock(box,"command",view.command,view.argv?"参数列表":"命令",{syntax:!view.argv}));
+  }else if(e.input)blocks.push(toolBlock(box,"input",e.input,e.truncated?"可见输入":"输入"));
+  if(e.output)blocks.push(toolBlock(box,"output",e.output,e.truncated?"可见输出":"输出"));
+  updateRows(box,blocks);
+  if(blocks.length)parts.push(box);
+  const extra=(view.command||view.queries?.length)&&e.input!==view.command&&e.input;
+  if(e.meta||extra){
+    const meta=owner?.querySelector(":scope > .callMeta")||el("details",null,"callMeta");
+    const lines=[meta.firstElementChild||el("summary","执行信息")];
+    for(const [key,text] of [["meta",e.meta],["input",extra]])if(text){
+      const line=meta.querySelector("pre."+key)||el("pre",null,key);
+      syncPlainText(line,text);
+      lines.push(line);
+    }
+    updateRows(meta,lines);
+    parts.push(meta);
+  }
+  return parts;
+}
 function toolCard(event,open,thread=current,previous){
   const session=thread.session;
   if(mobile)return phone.tool(event,session,thread,previous);
   const box=previous||el("details",null,"record"),bar=box.firstElementChild||el("summary",null,"tool");
   if(!previous){box.dataset.id=callKey(event);box.open=open;}
-  const description=phone.describe(event);bar.title=description.label;
+  const description=describeTool(event);bar.title=description.label;
   bar.replaceChildren(icon(description.icon),el("span",description.label),el("small",({running:"执行中",done:"已完成",failed:"失败",denied:"已拒绝"})[event.status]||"未知",event.status));
   const parts=[bar];
   const files=messageFiles.tool(event,thread,box);
   if(files)parts.push(files);
   const child=childLink(event,thread,box);
   if(child)parts.push(child);
-  for(const [key,label] of [["input","输入"],["output","输出"],["meta","执行信息"]]){
-    if(!event[key])continue;
-    const block=box.querySelector("pre."+key)||el("pre",null,key);
-    syncPlainText(block,event[key]);
-    parts.push(el("small",label),block);
-  }
-  if(event.truncated)parts.push(el("small","预览已截断。"));
+  parts.push(...toolPreview(event,description,box));
   if(event.record)parts.push(recordButton(box,session,event));
-  else if(!event.input&&!event.output&&!event.meta)parts.push(el("small","当前授权或引擎未提供详情。"));
+  else if(parts.length===1)parts.push(el("small","当前授权或引擎未提供详情。"));
   updateRows(box,parts);
   return box;
 }
 function toolRecord(session,before,call,raw){
   const content=el("pre","", "source"),actions=el("div",null,"recordActions");
+  content.tabIndex=0;
+  content.setAttribute("aria-label",raw?"原始工具记录正文":"工具记录正文");
   const binding=version;
   const active=()=>binding===version&&current&&inDialog(content);
   let offset=0,revision;
@@ -1951,8 +2052,14 @@ function toolRecord(session,before,call,raw){
         offset=0;
         throw Error("工具记录已更新，请重试以读取最新版本");
       }
-      if(!offset)content.replaceChildren();
+      const first=!offset;
+      if(first)content.replaceChildren();
       revision=page.revision;offset=page.next;content.append(page.text);
+      if(first){
+        content.scrollTop=0;
+        if(document.activeElement===$("dialogTitle")&&$("dialogTitle").matches(":focus-visible"))
+          content.focus({preventScroll:true});
+      }
       const keyboard=more.matches(":focus-visible");
       more.hidden=offset==null;more.textContent="加载更多";toggle.hidden=false;
       if(keyboard){

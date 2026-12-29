@@ -144,11 +144,11 @@ const tour=(()=>{
     const [page,id,title,text,action,custom]=step;
     session.page=page;
     // The first watch or a turn on another device can invalidate the menu.
-    // Rebuild only for changed actions on this task. A replay can start with
-    // an existing request. A new request interrupts the guide in decisions().
+    // A turn can start and finish before layout runs. Follow the picker's
+    // invalidation, not the final set of actions. Explicit closes stay closed.
     if(page==="actions"&&sessionReady()&&pages.chat()&&!document.hidden&&
-       shown($("commands"))&&session.menu!==commandMenuState()){
-      session.menu=commandMenuState();
+       shown($("commands"))&&session.menu!==pickers.revision()){
+      session.menu=pickers.revision();
       commandMenu();
     }
     const host=pages[page]();
@@ -168,7 +168,7 @@ const tour=(()=>{
       },
       opening:()=>{
         session.page=(topic.steps[index+1]||session.queue[1]?.steps[0])?.[0];
-        if(session.page==="actions")session.menu=commandMenuState();
+        if(session.page==="actions")session.menu=pickers.revision();
       },
       valid:()=>session===run&&session.cycle===cycle&&session.task===current?.session&&pages[page]()===host&&(!topic.when||topic.when()),
       advance,skipTopic,refresh:()=>show(session,index)

@@ -1,7 +1,7 @@
 "use strict";
 // Guide: docs/components/clients.md. A picker changes local intent only. No engine calls here.
 const pickers=(()=>{
-  let anchor,valid,back,point;
+  let anchor,valid,back,point,invalidations=0;
   const panel=()=>document.getElementById("choicePanel");
   const strength=v=>({minimal:"Minimal",low:"Low",medium:"Medium",high:"High",xhigh:"Extra High",max:"Max",none:"Off"})[v]||v;
   function close(){
@@ -21,7 +21,10 @@ const pickers=(()=>{
     if(back&&check())back();else close();
   }
   function check(){
-    if(anchor&&(!anchor.isConnected||anchor.disabled||anchor.hidden||!valid()))close();
+    if(anchor&&(!anchor.isConnected||anchor.disabled||anchor.hidden||!valid())){
+      invalidations++;
+      close();
+    }
     return !!anchor;
   }
   function position(){
@@ -315,5 +318,5 @@ const pickers=(()=>{
       position();
     };
   }
-  return {init,close,cancel,check,models,permissions,label,strength,actions,displayName};
+  return {init,close,cancel,check,models,permissions,label,strength,actions,displayName,revision:()=>invalidations};
 })();

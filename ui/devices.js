@@ -37,11 +37,7 @@ const computers=(()=>{
     const code=id.slice(0,length);
     return compact?code+" · "+title:title+" · "+code;
   }
-  function sourceName(peer,compact=false){
-    const entry=find(peer);
-    return entry?label(entry,compact):"电脑 · "+peer.slice(0,6);
-  }
-  const title=(compact=false)=>sourceName(book.active,compact);
+  const title=(compact=false,id=book.active)=>label(find(id),compact);
   function route({v,relay,to,rendezvous,fallback,service}){
     return {v,relay,to:{id:to.id,addrs:to.addrs},...(v===2?{rendezvous,fallback}:v===3?{service}:{})};
   }
@@ -134,6 +130,11 @@ const computers=(()=>{
       const scope={session:singleSession};
       if(catalog)scope.grant=boundary();
       else scope.roster=firstList(roster);
+      // A newer reply can open the log behind an idle managed task. Switching
+      // computers skips select(), which normally returns its draft to that task.
+      const live=historyDraftBinding(current),receipt=attempts.get(current?.session);
+      if(live&&text.get(current.session)&&!(receipt?.resume&&(receipt.check||receipt.resumeTarget)))
+        scope.history={source:current.session,session:live.session,key:pinBinding(live)};
       // Keep the receipt ID and caption. Release device files and project
       // data cached under the previous grant.
       const frozen=new Map();
@@ -166,9 +167,9 @@ const computers=(()=>{
     const same=scope.roster
       ?scope.roster===firstList(list)&&list.every(row=>!!row.workspace===catalog.workspace)
       :scope.grant===boundary()&&scope.session===singleSession;
-    if(same)restore(previous);
+    if(same)restore(previous,list);
   }
-  function restore(previous){
+  function restore(previous,list){
     for(const [k,v] of previous.attempts){
       v.generation=cycle;
       if(!attempts.has(k))attempts.set(k,v);
@@ -181,6 +182,13 @@ const computers=(()=>{
         saved.check=true;saved.message="请核对新任务的创建结果。";
       }
       unconfirmed.add(saved);
+    }
+    // Match the original project, engine, thread and binding in the new list.
+    // Restore the current edit first so an earlier draft remains in the receipt.
+    const link=previous.scope.history;
+    if(link&&list.some(row=>row.managed&&row.session===link.session&&pinBinding(row)===link.key)){
+      restoreDraft(link.session,previous.drafts.get(link.source));
+      previous.drafts.delete(link.source);
     }
     // The history drawer can open a conversation before the live list arrives.
     for(const [session,text] of previous.drafts)if(text)restoreDraft(session,text);
@@ -374,7 +382,7 @@ const computers=(()=>{
     action.append(icon("devices"),label,icon("chevron"));
     return action;
   }
-  return {boot,remember,updateRoute,offlineReading,setOfflineReading,title,sourceName,shortcut,sealed,suspended,verified,loaded:()=>!!book,hasEntries:()=>!!book?.entries.length};
+  return {boot,remember,updateRoute,offlineReading,setOfflineReading,title,shortcut,sealed,suspended,verified,loaded:()=>!!book,hasEntries:()=>!!book?.entries.length};
 })();
 
 // Owner only. The one-time ticket belongs to the current pairing dialog.

@@ -336,6 +336,14 @@ class Device:
             await page.locator(selector).click()
         await tap("task","#commands")
         await expect(page.locator("#choicePanel")).to_be_visible()
+        # Two watches can invalidate the menu and restore the same actions
+        # within a single layout frame. Rebuild the step without navigating.
+        await page.evaluate("""()=>{
+          const previous=current;
+          current={...current,state:"active",actions:["steer","interrupt"]};controls();
+          current=previous;controls();
+        }""")
+        await expect(page.locator("#choicePanel #tour")).to_be_visible()
         # An external turn changes the picker while this step is being read.
         # Refresh the live idle row afterwards and keep the lesson both ways.
         await page.evaluate("""()=>{
@@ -687,7 +695,12 @@ class Device:
         await page.wait_for_function("()=>!scopeRequest&&!catalogRequest")
         self.scope_offline=True
         try:
-            await page.evaluate("recheckGrant()")
+            # The external reply had opened the history reader. Only the original
+            # managed task will be in the verified list after reconnecting.
+            await page.evaluate("""()=>{
+                current={...current,state:"history",session:"log-external"};
+                return recheckGrant();
+            }""")
             await expect(page.locator("#shell")).to_be_hidden()
             await expect(page.locator("#text")).to_have_value("")
         finally:
@@ -1119,7 +1132,8 @@ class Device:
           BridgeNative.post=raw=>{
             const {action,id,token}=JSON.parse(raw);
             if(action==="dictate"){
-              touchTest.finish=()=>bridgeResult(id,{ok:true,data:"转写"});
+              touchTest.answer=data=>bridgeResult(id,{ok:true,data});
+              touchTest.finish=()=>touchTest.answer("转写");
               voicePreview(token,"转写");
             }else if(action==="finishVoice")bridgeResult(id,{ok:true,data:true});
             else return touchTest.post(raw);
@@ -1165,12 +1179,40 @@ class Device:
             await page.evaluate("touchTest.finish()")
             await menu.get_by_text("引用路径",exact=True).tap()
             await expect(page.locator("#text")).to_have_value("草稿转写转写转写转写 @plan.md ")
+            # Finishing a local edit does not need a live connection. Preserve
+            # the words at the new insertion point and never dispatch on recovery.
+            await self.local_voice_edit()
         finally:
             await page.evaluate("""()=>{
               pickers.close();phone.cancel();touchTest.row.remove();
               ({current,snapshot,submit,post:BridgeNative.post,draft:$("text").value}=touchTest);
               delete window.touchTest;resize();
             }""")
+
+    async def local_voice_edit(self):
+        page=self.page
+        box=page.locator("#text")
+        draft="原文\n"*54
+        await box.fill(draft)
+        start=draft.index("原文",90)
+        old=await box.evaluate("""(e,start)=>{
+          e.focus();e.setSelectionRange(start,start+2);
+          e.scrollTop=e.scrollHeight/2;
+          return e.scrollTop;
+        }""",start)
+        await page.locator("#mic").tap()
+        await page.locator("#finishVoice").press("Enter")
+        try:
+            await page.evaluate("()=>{failedWatch(Error('OFFLINE'));controls();}")
+            await expect(page.locator("#dictation")).to_be_visible()
+            result="分段转写\n"*9+"结尾"
+            await page.evaluate("text=>touchTest.answer(text)",result)
+            await expect(box).to_have_value(draft[:start]+result+draft[start+2:])
+            assert await box.evaluate("(e,old)=>e.scrollTop>old+100",old)
+            await expect(page.locator("#send")).to_be_disabled()
+        finally:
+            await page.evaluate("()=>{watchError='';recovered('watch');controls();}")
+        assert await page.evaluate("touchTest.writes")==["send"]
 
     async def message_actions(self,capture):
         page=self.page
@@ -1187,6 +1229,12 @@ class Device:
         await page.wait_for_timeout(550)
         await expect(panel).to_be_hidden()
         await bubble.dispatch_event("pointerdown",touch)
+        # A permission error can cover the held row before the timer fires.
+        await page.evaluate("sessionModal('语音输入',el('p','麦克风权限未开启'))")
+        await page.wait_for_timeout(550)
+        await expect(panel).to_be_hidden()
+        await page.locator("#close").click()
+        await bubble.dispatch_event("pointerdown",touch)
         # A compatibility mouse event may reuse the touch ID in a WebView.
         await bubble.dispatch_event("pointermove",dict(pointerType="mouse",isPrimary=True,pointerId=1,clientX=10,clientY=50))
         await expect(panel.locator(".actionRow")).to_have_text(["复制","选择文本","朗读","分享"])
@@ -1202,6 +1250,15 @@ class Device:
         await field.evaluate("e=>e.setSelectionRange(1,3)")
         copy=page.get_by_text("复制所选",exact=True)
         await expect(copy).to_be_in_viewport(ratio=1)
+        await page.set_viewport_size({"width":568,"height":185})
+        await expect(copy).to_be_in_viewport(ratio=1)
+        await page.set_viewport_size({"width":320,"height":250})
+        await page.evaluate("document.documentElement.style.webkitTextSizeAdjust='150%'")
+        try:
+            await expect(copy).to_be_in_viewport(ratio=1)
+            await expect(field).to_be_in_viewport(ratio=1)
+        finally:
+            await page.evaluate("document.documentElement.style.webkitTextSizeAdjust=''")
         await copy.click()
         await page.set_viewport_size(viewport)
         assert await page.evaluate("navigator.clipboard.readText()")=="编辑"
@@ -1229,6 +1286,16 @@ class Device:
             await field.fill("等待复制时继续编辑")
             await page.evaluate("copies[3].ok()")
             await expect(field).to_have_value("等待复制时继续编辑")
+            # A newer system copy also supersedes the old button's fallback.
+            await field.evaluate("e=>e.setSelectionRange(0,2)")
+            await copy.click()
+            await field.evaluate("""e=>{
+              e.focus();e.setSelectionRange(3,5);
+              e.addEventListener("copy",event=>event.preventDefault(),{once:true});
+            }""")
+            await page.keyboard.press("Control+c")
+            await page.evaluate("copies[4].no()")
+            assert await page.evaluate("copies.length===5&&!copies.fallback")
         finally:
             await page.evaluate("delete navigator.clipboard.writeText;delete document.execCommand;delete window.copies")
         await page.locator("#close").click()
@@ -1240,6 +1307,18 @@ class Device:
         # and separate touch targets while speech is in progress.
         await page.set_viewport_size({"width":320,"height":680})
         await touch_targets(page,"header .readStop")
+        await page.evaluate("document.documentElement.style.webkitTextSizeAdjust='200%'")
+        try:
+            # The 48px touch target can exceed two lines at desktop font sizes.
+            # Check the line box budget independently from the touch minimum.
+            assert await page.locator("header .readStop").evaluate("""el=>{
+              const style=getComputedStyle(el);
+              const limit=Math.max(parseFloat(style.minHeight),2*parseFloat(style.lineHeight));
+              return el.clientHeight<=limit+1&&
+                el.scrollWidth<=el.clientWidth+1&&el.scrollHeight<=el.clientHeight+1;
+            }""")
+        finally:
+            await page.evaluate("document.documentElement.style.webkitTextSizeAdjust=''")
         assert await page.evaluate("""()=>{
           const live=$("live"),agents=$("agentToggle"),before=[live.hidden,live.textContent,agents.hidden];
           try{
@@ -1411,7 +1490,8 @@ class Device:
         await buttons.nth(1).click()
         await expect(page.locator("#dialogTitle")).to_have_text("网页搜索")
         await expect(page.locator(".queryLink")).to_have_count(1)
-        await expect(page.locator("#dialogBody")).to_contain_text("developer.android.com")
+        await expect(page.get_by_label("复制查询",exact=True)).to_have_count(1)
+        await expect(page.locator(".queryLink")).to_contain_text("developer.android.com/")
         assert (await page.locator("#dialogBody").inner_text()).count("developer.android.com")==1
         await capture(page,"phone-search")
         await page.locator(".queryLink").click()
@@ -1421,6 +1501,16 @@ class Device:
         await buttons.last.click()
         assert not await page.locator(".queryLink").count()
         await page.locator("#close").click()
+        # A saved search can be read and copied, even if it originally had
+        # a live record. Neither the external link nor the lookup is available.
+        await buttons.nth(1).evaluate("""row=>{
+          const saved=phone.savedTool({...row.toolEvent,record:true});
+          $("sample").append(saved);saved.open=true;
+        }""")
+        saved=page.locator("#sample .savedTool")
+        await expect(saved.locator(".callBox")).to_contain_text("developer.android.com/")
+        await expect(saved.get_by_label("复制查询",exact=True)).to_have_count(1)
+        await expect(saved.locator(".queryLink,.toolRecord")).to_have_count(0)
         await page.evaluate("$('sample').remove()")
         await page.emulate_media(color_scheme="light")
 

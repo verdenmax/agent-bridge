@@ -22,12 +22,29 @@
        ![...document.fonts].some(f=>f.family==="KaTeX_Main"&&f.status==="loaded"))
       throw Error("offline math or fonts missing");
     if(!wide||wide.scrollWidth<=wide.clientWidth||body.scrollWidth>body.clientWidth+1)throw Error("wide formula escaped");
+    // The numerator, denominator and line must scale with their glyphs.
+    const fraction=body.querySelector(".katex-display .mfrac");
+    const metrics=()=>fraction.getBoundingClientRect().height/parseFloat(getComputedStyle(fraction).fontSize);
+    const before=metrics();
+    host.style.webkitTextSizeAdjust="175%";
+    if(!before||Math.abs(metrics()/before-1)>.12)throw Error("large text compressed the fraction");
+    host.style.webkitTextSizeAdjust="";
     wide.scrollLeft=35;
     const more=text+"\n~~~tex\n$x$\n~~~\n`\\(k\\)` 价格 $10 到 $20。\\$5 \\(\\unknown{x}\\)";
     assistantRow(row,{role:"assistant"},more+"\n\\(\\href{https://example.org}{x}\\)",thread);
     if(!wide.isConnected||!wide.scrollLeft||body.querySelectorAll("math").length!==4||
        !body.textContent.includes("\\unknown")||body.querySelector("a,img,.fileLink")||
        !row.message.text.startsWith(more))throw Error("lost reading position, raw source or literal text");
+    const step="1. 展开：$$"+"x+".repeat(50)+"1$$";
+    host.replaceChildren(live);
+    syncAssistantStream(live,step);
+    const scrolled=live.querySelector("ol .katex-display");
+    scrolled.scrollLeft=35;
+    syncAssistantStream(live,step+"\n2. 验算 $x=0$。");
+    if(!scrolled.isConnected||!scrolled.scrollLeft||live.querySelectorAll("li math").length!==2)
+      throw Error("ordered list lost the preceding equation");
+    syncAssistantStream(live,"3."+step.slice(2));
+    if(live.querySelector("ol").start!==3)throw Error("ordered list kept a stale start");
     const mixed="单价 $5，数量$x$，cd $HOME/dir/$USER\n"+
       "|运算|示例|\n|--|--|\n|$P(A|B)$|$2 + \\text{ src/t.md }$|\n"+
       "得：\\[\nx=1\n\\]，证毕。\n下一段\n- $$\ny=1\n$$\n\\[\n\\text{[示例](src/raw.md)}";
@@ -45,6 +62,43 @@
     if(tagged.querySelectorAll("math").length!==3||tagged.querySelector(".fileLink,.replyFiles")||
        !tagged.textContent.includes("单价 $5，折扣率")||!tagged.querySelector("ol li math"))
       throw Error("formula in a labelled block or numbered list parsed as a file");
+    const incomplete=assistantRow(null,{role:"assistant"},"尚未收到 \\(\\text{[示例](src/raw.md)}",thread);
+    if(incomplete.querySelector(".fileLink,.replyFiles"))throw Error("unfinished inline math leaked a file");
+    const numbered=assistantRow(null,{role:"assistant"},'1. $$\n\\text{[示例](src/raw.md)}\n$$\n'+
+      '2. 结合公式 $$\n|x|=1\n$$\n3. 正常 [下载](src/result.md)。',thread);
+    host.replaceChildren(numbered);
+    if(numbered.querySelectorAll('ol li math').length!==2||numbered.querySelectorAll('.fileLink').length!==1||
+        !numbered.querySelector('li:last-child .fileLink'))throw Error("ordered display confused files or later items");
+    const intro="**Q-learning** 取 $x$ 和 `max`：\\[\n\\text{示例 [路径](src/raw.md)}";
+    const waiting=assistantRow(null,{role:"assistant"},intro,thread);
+    host.replaceChildren(waiting);
+    const variable=waiting.querySelector("math");
+    if(!variable||waiting.querySelector("strong")?.textContent!=="Q-learning"||
+       waiting.querySelector("code")?.textContent!=="max"||!waiting.textContent.includes("[路径](src/raw.md)")||
+       waiting.querySelector(".fileLink,.replyFiles"))throw Error("unfinished display leaked a file or lost its introduction");
+    const complete=intro+"\n\\]，证毕。\n- **第二项：** $$\ny=1\n$$\n"+
+      "> 根据 \\(z\\) 得：\\[\n> z=0\n> \\]\n"+
+      "`示例：$$`\n**列**：$$|示例\n--|--\n一|`示例：\\[`\n~~~tex\n**原样**：$$\nz\n$$\n~~~";
+    assistantRow(waiting,{role:"assistant"},complete,thread);
+    if(variable!==waiting.querySelector("math")||waiting.querySelectorAll(".katex-display").length!==3||
+       !waiting.querySelector("li strong")||!waiting.querySelector("li math")||
+       waiting.querySelectorAll("blockquote math").length!==2||!waiting.textContent.includes("证毕。")||
+       waiting.querySelectorAll("td").length!==2||!waiting.querySelector("td code")||
+       !waiting.querySelector(".snippet pre")?.textContent.includes("**原样**：$$")||
+       waiting.querySelector(".fileLink,.replyFiles"))throw Error("display consumed leading Markdown or a literal example");
+    const adjacent=assistantRow(null,{role:"assistant"},"|项目|价格|参数|\n|--|--|--|\n"+
+      "|[书|纸](https://example.org)|$5|$\\beta$|\n|画|$9|$\\text{[图](src/raw.md)}$|\n"+
+      "按 $P(A|B)$，参见 [样本](src/example.md)，在区间 [0,1] 上：\\[\n"+
+      "f(x)=\\text{[源](src/raw.md)}\n\\]\n定价 $10/件，若$\\beta=1$。",thread);
+    host.replaceChildren(adjacent);
+    if(adjacent.querySelectorAll("td").length!==6||adjacent.querySelectorAll("math").length!==5||
+       !adjacent.querySelector(".katex-display")||adjacent.querySelectorAll(".fileLink").length!==1||
+       adjacent.querySelector(".fileLink")?.title!=="src/example.md"||!adjacent.textContent.includes("定价 $10/件，若"))
+      throw Error("a price, reference or table swallowed the following equation");
+    const heading=assistantRow(null,{role:"assistant"},"## **分数**：\\[\n\\frac{1}{2}\n\\]\n下一段",thread);
+    host.replaceChildren(heading);
+    if(!heading.querySelector("h3 mfrac")||heading.querySelector("h3 strong")?.textContent!=="分数"||
+       !heading.querySelector(".bubble")?.textContent.endsWith("下一段"))throw Error("display lost its heading");
   }finally{host.remove();}
   return true;
 })()

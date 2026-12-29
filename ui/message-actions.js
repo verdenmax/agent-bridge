@@ -56,8 +56,11 @@ const messageActions=(()=>{
       if(interactive(event))return;
       clearHold();
       if(event.pointerType==="mouse"||!event.isPrimary)return;
-      const at=point(event);
-      hold={id:event.pointerId,type:event.pointerType,target:event.target,at,timer:setTimeout(()=>invoke(at),480)};
+      const at=point(event),page=sheetPage;
+      // A permission error can open another dialog under a stationary finger.
+      hold={id:event.pointerId,type:event.pointerType,target:event.target,at,timer:setTimeout(()=>{
+        if(page===sheetPage)invoke(at);else clearHold();
+      },480)};
     };
     // A WebView can emit a compatibility mouse move during a touch hold.
     const ownsHold=event=>hold&&event.pointerId===hold.id&&event.pointerType===hold.type;
@@ -91,7 +94,7 @@ const messageActions=(()=>{
     field.oninput=field.onselect=field.onkeyup=field.onmouseup=field.onselectionchange=sync;
     const bar=el("div",null,"row messageEditActions");
     bar.append(all,reset,copy);
-    sessionEditor(()=>true,"选择文本",el("p","仅编辑这份副本，原消息保持不变。"),field,bar);
+    sessionEditor(()=>true,"选择文本",el("p","修改不影响原消息。"),field,bar);
     field.scrollTop=0;sync();
   }
 

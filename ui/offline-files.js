@@ -11,9 +11,8 @@ const offlineFiles=(()=>{
     queue=job.catch(()=>{});
     return job;
   }
-  const available=s=>!!(s?.enabled&&!s.clearing&&(s.rows.length||s.failed));
   function refresh(){
-    const have=available(currentStore);
+    const have=!!(currentStore?.enabled&&!currentStore.clearing&&(currentStore.rows.length||currentStore.failed));
     for(const b of document.querySelectorAll(".offlineCopies"))b.hidden=!have;
     const home=$("savedFileList");
     home.hidden=!(have&&!current&&!online&&!$("shell").hidden);
@@ -21,7 +20,7 @@ const offlineFiles=(()=>{
   }
   function changed(){
     historyCache.refresh();
-    $("dialogBody").querySelector(".copyList")?.sync?.();
+    $("copyList")?.sync();
     for(const el of document.querySelectorAll(".savedFileReference"))el.sync?.();
   }
   // Replacing a file must not remove the remaining parts beneath a viewer.
@@ -41,8 +40,7 @@ const offlineFiles=(()=>{
       r.size>filePreview.fileLimit||typeof r.name!=="string"||typeof r.key!=="string"||
       typeof r.path!=="string"||!Number.isFinite(r.time)))
       throw Error("DEVICE_STORAGE");
-    // Early file indexes kept the project only inside the identity tuple.
-    for(const row of rows)if(row.path&&!row.project)
+    for(const row of rows)if(row.path&&!row.project&&!row.rootLabel)
       row.project=fileSnapshots.projectOf(row.key);
     return rows;
   }
@@ -52,7 +50,7 @@ const offlineFiles=(()=>{
   }
   function mount(peer){
     const s=currentStore={peer,rows:[],epoch:0,enabled:computers.offlineReading(peer)};
-    if(s.enabled)restore(s);
+    if(s.enabled)s.ready=restore(s);
   }
   function restore(s){
     const epoch=s.epoch;
@@ -70,8 +68,8 @@ const offlineFiles=(()=>{
       }
     });
   }
-  async function erase(peer,store){
-    const s=currentStore?.peer===peer?currentStore:store;
+  async function erase(peer){
+    const s=currentStore?.peer===peer?currentStore:null;
     if(s){s.epoch++;s.clearing=true;refresh();}
     try{
       await serial(()=>disk(peer,"clear"));
@@ -92,6 +90,12 @@ const offlineFiles=(()=>{
   function lookup(key){
     const s=currentStore;
     return s?.enabled&&!s.clearing?s.rows.find(r=>r.key===key):undefined;
+  }
+  async function saved(key){
+    const s=currentStore;
+    if(!s?.enabled||s.clearing)return;
+    await s.ready;
+    if(s===currentStore)return lookup(key);
   }
   function encode(bytes){
     if(bytes.toBase64)return bytes.toBase64();
@@ -127,7 +131,7 @@ const offlineFiles=(()=>{
         return touch(s,prior);
       }
       const row={token:nonce(),key,stamp,name:f.name,size:blob.size,time:now,used:now,limited,
-        path:f.path||"",rootLabel:f.rootLabel||"",project:f.path?f.project:undefined,mime:f.mime||""};
+        path:f.path||"",rootLabel:f.rootLabel||"",project:f.path&&!f.root?f.project:undefined,mime:f.mime||""};
       const rows=[row,...s.rows.filter(r=>r.key!==key)];
       while(rows.length>maxItems||total(rows)>capacity)rows.pop();
       // Long project paths can hit the native index limit before the count limit.
@@ -190,76 +194,124 @@ const offlineFiles=(()=>{
     try{return await read(s.peer,row,()=>live()&&lookup(row.key)===row,start,end);}
     catch{return undefined;}
   }
-  function projects(s){
-    return projectLabels(new Set(s.rows.map(row=>row.project).filter(Boolean)));
-  }
-  function show(s,row,f={}){
+  function show(peer,row,f={}){
     // Equal bytes can be named differently, e.g. a Markdown file and its
     // plain text copy. The tapped message owns the name and viewer hint.
     messageFiles.open({name:f.name||row.name,mime:f.mime||row.mime,line:f.line,
-      rootLabel:row.rootLabel||projects(s).get(row.project),saved:{peer:s.peer,row}});
+      rootLabel:f.rootLabel||row.rootLabel,saved:{peer,row}});
   }
   function openIfSaved(f){
     const row=lookup(fileSnapshots.key(f));
     if(!row)return false;
-    show(currentStore,row,f);
+    show(currentStore.peer,row,f);
     return true;
   }
+  // Display labels never participate in the lookup of a stored file.
+  // Resolve the project first, then distinguish tasks sharing the same path.
+  function copyOrigins(rows){
+    const projects=projectLabels(new Set(rows.map(r=>r.project).filter(Boolean)));
+    const groups=new Map(),origins=new Map();
+    for(const row of rows){
+      const path=row.path||"/"+row.name;
+      if(!groups.has(path))groups.set(path,[]);
+      groups.get(path).push(row);
+    }
+    for(const group of groups.values()){
+
+      // Reading a copy moves it to the top. Number ambiguous attachments
+      // by receipt time, so opening one does not exchange their labels.
+      group.sort((a,b)=>a.time-b.time||a.key.localeCompare(b.key));
+      const ids=group.map(r=>short(fileSnapshots.copySession(r.key)||""));
+      group.forEach((row,i)=>{
+        const label=row.rootLabel||projects.get(row.project);
+        const duplicate=group.some(r=>r!==row&&r.project===row.project&&r.rootLabel===row.rootLabel);
+        const id=ids[i],unique=id&&ids.indexOf(id)===ids.lastIndexOf(id);
+        const hint=duplicate&&(unique?"任务 #"+id:"副本 "+(i+1));
+        origins.set(row,[label,hint].filter(Boolean).join(" · "));
+      });
+    }
+    return origins;
+  }
+  function syncList(body,s){
+    const caption=el("p","","drawerHint");
+    body.id="copyList";body.append(caption);
+    // A background preview can publish a replacement while this list is open.
+    // Keep the button in place and resolve its current version at activation.
+    let shown;
+    body.sync=()=>{
+      if(shown===s.rows)return;
+      shown=s.rows;
+      caption.textContent=shown.length+" 个文件 · "+messageFiles.size(total(shown))+" / 512 MiB · 本机副本";
+      const existing=new Map([...body.querySelectorAll("button")].map(b=>[b.row.key,b]));
+      const origins=copyOrigins(shown);
+      let after=caption;
+      for(const row of shown){
+        let b=existing.get(row.key);
+        if(!b){
+          b=button("","settingsItem",()=>show(s.peer,b.row,{rootLabel:b.origin}));
+          b.append(icon("document"),el("span"),icon("chevron"));
+        }
+        existing.delete(row.key);
+        const origin=origins.get(row);
+        if(b.row!==row||b.origin!==origin){
+          b.row=row;b.origin=origin;
+          const label=b.querySelector("span");
+          label.replaceChildren(el("b",row.name));
+          const directory=[origin||row.rootLabel,row.path.slice(0,-row.name.length)].filter(Boolean).join(" / ");
+          if(directory)label.append(el("small",directory,"copyFolder"));
+          const stamp=new Date(row.time).toLocaleString("zh-CN",{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
+          label.append(el("small",[row.path?"项目文件":"消息附件",messageFiles.size(row.size),stamp].join(" · ")));
+        }
+        if(after.nextElementSibling!==b)after.after(b);
+        after=b;
+      }
+      for(const b of existing.values())b.remove();
+    };
+    body.sync();
+  }
   function list(s,back){
-    if(!available(s)||!computers.offlineReading(s.peer))return;
-    const computer=computers.sourceName(s.peer);
+    if(!s?.enabled||!computers.offlineReading(s.peer))return;
+    if(s.removing){
+      settingsModal("离线文件",s.removing);
+      s.removing.back=back;parentPage(back);
+      return;
+    }
     const body=el("div",null,"cacheRows copyList");
+    const computer=computers.title(false,s.peer);
+    body.append(el("p",computer,"drawerHint"));
+
     if(s.failed){
       const retry=button("重新读取","border wide",async()=>{
         await restore(s);
         if(inDialog(retry))list(s,back);
       });
-      body.append(el("p",computer,"computerName"),el("p","暂时无法读取离线文件。请先重试，清空会删除本机副本。"),retry);
-    }else{
-      const usage=el("p","","drawerHint"),buttons=new Map();
-      body.sync=()=>{
-        const labels=projects(s),items=[usage];
-        syncPlainText(usage,computer+" · "+s.rows.length+" 个文件 · "+messageFiles.size(total(s.rows))+" / 512 MiB");
-        for(const row of s.rows){
-          const key=row.key;
-          let b=buttons.get(key);
-          if(!b){
-            b=button("","settingsItem",()=>{
-              const latest=s.rows.find(item=>item.key===key);
-              if(!latest)throw Error("此副本已移除，请重新打开离线文件。");
-              show(s,latest);
-            });
-            b.label=el("span");
-            b.append(icon("document"),b.label,icon("chevron"));
-          }
-          const directory=[row.rootLabel||labels.get(row.project),row.path.slice(0,-row.name.length)].filter(Boolean).join(" / ");
-          if(b.token!==row.token||b.directory!==directory){
-            b.token=row.token;b.directory=directory;
-            b.label.replaceChildren(el("b",row.name));
-            if(directory)b.label.append(el("small",directory,"copyFolder"));
-            const stamp=new Date(row.time).toLocaleString("zh-CN",{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
-            b.label.append(el("small",[row.path?"项目文件":"消息附件",messageFiles.size(row.size),stamp].join(" · ")));
-          }
-          buttons.set(key,b);items.push(b);
-        }
-        updateRows(body,items);
-        for(const [key,b] of buttons)if(!b.isConnected&&b.parentNode!==body)buttons.delete(key);
-      };
-      body.sync();
-    }
+      body.append(el("p","暂时无法读取离线文件。请先重试，清空会删除本机副本。"),retry);
+    }else syncList(body,s);
     const clear=button("清空离线文件","quiet danger wide",()=>{
-      const cancel=()=>s.clearing?back():list(s,back);
-      const skip=button("取消","quiet wide",cancel);
+      const cancel=()=>list(s,back);
+      const cancelButton=button("取消","quiet wide",cancel);
       const ok=button("确认清空","border danger wide",async()=>{
-        skip.disabled=true;ok.textContent="正在清空…";
+        const owner=cycle,waiting=s.removing=el("p","正在清空「"+computer+"」的文件副本…");
+        waiting.setAttribute("role","status");
+        cancelButton.disabled=true;ok.textContent="正在清空…";
         try{
-          await erase(s.peer,s);
+          await erase(s.peer);
+          if(s.detached){s.rows=[];s.failed=false;}
           if(inDialog(ok))back();
+          else if(inDialog(waiting))waiting.back();
+        }catch(e){
+          if(inDialog(ok))throw e;
+          if(inDialog(waiting)){
+            s.removing=null;list(s,waiting.back);
+            $("dialogError").textContent=failure(e);
+          }else if(owner===cycle)flash("「"+computer+"」"+failure(e));
         }finally{
-          skip.disabled=false;ok.textContent="确认清空";
+          s.removing=null;cancelButton.disabled=false;ok.textContent="确认清空";
         }
       });
-      settingsModal("清空离线文件？",el("p","仅移除「"+computer+"」在这部手机上的文件副本。电脑原件和对话记录都会保留。"),ok,skip);
+      const detail=el("p","仅移除「"+computer+"」在手机上的文件副本。电脑原件和对话记录都会保留。");
+      detail.id="clearCopyDetails";ok.setAttribute("aria-describedby",detail.id);
+      settingsModal("清空离线文件？",detail,guardRepeat(ok),cancelButton);
       parentPage(cancel);
     });
     settingsModal("离线文件",body,...(s.rows.length||s.failed?[clear]:[]));
@@ -269,7 +321,7 @@ const offlineFiles=(()=>{
     const s=peer&&currentStore?.peer!==peer?
       {peer,rows:[],epoch:0,detached:true,enabled:computers.offlineReading(peer)}:currentStore;
     const b=button("离线文件","sideButton",()=>list(s,back));
-    b.prepend(icon("folder"));b.hidden=!available(s);
+    b.prepend(icon("folder"));b.hidden=!s?.enabled||s.clearing||!(s.rows.length||s.failed);
     if(!peer||s===currentStore)b.classList.add("offlineCopies");
     else if(s.enabled)restore(s).then(()=>{b.hidden=!computers.offlineReading(peer)||!(s.rows.length||s.failed);});
     return b;
@@ -280,10 +332,9 @@ const offlineFiles=(()=>{
       const row=lookup(key);
       if(holder.firstChild&&!!row===holder.available)return;
       holder.available=!!row;
-      const name=label||f.name||"附件";
+      const name=label||f.path||f.name||"附件";
       if(!row){
-        const title=f.path&&name!==f.path?name+"（"+f.path+"）":name;
-        holder.replaceChildren(el("small",title+" · 未保存到本机"));
+        holder.replaceChildren(inline?name:el("small",name+" · 未保存到本机"));
         return;
       }
       const b=button(inline?name:name+" · 本机副本",inline?"fileLink":"sideButton",()=>openIfSaved(f));
@@ -294,5 +345,5 @@ const offlineFiles=(()=>{
     holder.sync();
     return holder;
   }
-  return {mount,detach,erase,enabled,refresh,lookup,writer,verified,openIfSaved,read,shortcut,reference};
+  return {mount,detach,erase,enabled,refresh,lookup,saved,writer,verified,openIfSaved,read,shortcut,reference};
 })();

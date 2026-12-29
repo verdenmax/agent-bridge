@@ -30,22 +30,14 @@ const historyCache=(()=>{
   function publish(s){
     const book=s.book;
     serial(publication(s)).catch(()=>{
-      if(s===state&&s.book===book){s.error=true;refresh();}
+      if(s===state&&s.book===book){s.error="save";refresh();}
     });
   }
   function entries(){
     return validTime(state?.book?.until)?state.book.rows.filter(fresh):[];
   }
   function heads(){
-    // Group only the visible shortcuts. Never combine pages or RPC cursors.
-    const seen=new Set();
-    return entries().filter(row=>{
-      if(row.before!==null)return false;
-      if(!row.thread)return true;
-      const key=json([row.engine,row.project,row.thread]);
-      if(seen.has(key))return false;
-      seen.add(key);return true;
-    });
+    return entries().filter(r=>r.before===null);
   }
   const identity=({session,engine,thread_ref,project})=>({session,engine,thread:thread_ref,project});
   const same=(a,b)=>a.session===b.session&&a.engine===b.engine&&a.thread===b.thread&&a.project===b.project;
@@ -55,6 +47,9 @@ const historyCache=(()=>{
   // traversed by the reader until a cursor or positioned overlap matches.
   const awaiting=new WeakMap();
   const candidate=(rows,row)=>rows.includes(awaiting.get(row))?awaiting.get(row):null;
+  // A valid 500-byte rename fits in 500 UTF-16 units. Avoid leaving
+  // a high surrogate at the end of longer fallback message previews.
+  const cacheTitle=title=>title.slice(0,500).replace(/[\uD800-\uDBFF]$/,"");
   // A roster can learn about a rename after the last changed watch. Preserve
   // the original page age, order and version when updating the label alone.
   function titles(list){
@@ -63,7 +58,7 @@ const historyCache=(()=>{
     let changed=false;
     for(const item of list){
       if(!item.title||item.grant_revision&&item.grant_revision!==book.grant)continue;
-      const key=identity(item),title=item.title.slice(0,120);
+      const key=identity(item),title=cacheTitle(item.title);
       for(const row of book.rows)if(same(row,key)&&row.title!==title){
         row.title=title;changed=true;
       }
@@ -76,8 +71,8 @@ const historyCache=(()=>{
     const items=heads(),visible=items.length>0;
     for(const b of document.querySelectorAll(".cachedHistory"))b.hidden=!visible;
     const status=$("cacheStatus");
-    if(status)status.textContent=state?.loading?"正在读取…":state?.error?"读取或保存失败":!state?.enabled?"已关闭":
-      state.grant===null?"电脑端暂不支持":`已用 ${entries().length}/${slots} 页`;
+    if(status)status.textContent=state?.loading?"正在读取…":state?.error?(state.enabled?"读取或保存失败":"清空失败"):!state?.enabled?"已关闭":
+      state.grant===null?"离线会话不可用":`已用 ${entries().length}/${slots} 页`;
     const offline=state&&!current&&!online&&!$("shell").hidden;
     const showHome=offline&&visible;
     $("cachePolicy")?.sync();
@@ -86,6 +81,9 @@ const historyCache=(()=>{
       const labels=projects(items);
       for(const b of buttons)b.sync?.(items,labels);
     }
+    const reading=$("dialogBody").querySelector(".cacheReader")?.reading;
+    const entry=reading&&items.find(r=>same(r,reading));
+    if(entry)syncPlainText($("dialogTitle"),"离线 · "+entry.title);
     const key=showHome&&json(items.map(r=>[r.session,r.project,r.time,r.title]));
     if(key!==homeKey){
       homeKey=key;
@@ -104,7 +102,7 @@ const historyCache=(()=>{
     return true;
   }
   function clearView(stale){
-    const affected=node=>node&&(!stale||stale.some(r=>node.localPage&&same(node.localPage,r)));
+    const affected=node=>node&&(!stale||stale.some(r=>node.reading&&same(node.reading,r)));
     const preview=$("cachePreview");
     if(affected(preview))preview.remove();
     if(affected($("dialogBody").querySelector(".cacheReader"))){
@@ -155,7 +153,7 @@ const historyCache=(()=>{
     serial(async()=>{
       if(s.book!==book)return;
       for(const r of removed)await disk(s.peer,"write",r.slot,"");
-    }).catch(()=>{s.error=true;});
+    }).catch(()=>{s.error="save";});
     return true;
   }
   function retire(s,stale){
@@ -181,7 +179,7 @@ const historyCache=(()=>{
     const until=policy?.expires===null?Number.MAX_SAFE_INTEGER:policy?.expires*1000;
     const grant=policy?.version===1&&validTime(until)&&data.grant_revision;
     state.grant=grant||null;state.until=until;
-    if(state.unread&&!state.loading&&state.enabled){
+    if(state.error==="index"&&!state.loading&&state.enabled){
       restore(state);
     }else if(state.book&&(state.book.grant!==grant||state.book.until>until))
       erase(state.peer).catch(()=>{});
@@ -192,18 +190,18 @@ const historyCache=(()=>{
     const s=state={peer,enabled:computers.offlineReading(peer),hot:new Map(),epoch:0,reads:0};
     if(!s.enabled){
       // Finish a removal interrupted by closing the app after opting out.
-      s.ready=clearAll(peer).catch(()=>{if(s===state){s.error=true;refresh();}});
+      s.ready=clearAll(peer).catch(()=>{if(s===state){s.error="clear";refresh();}});
       return;
     }
     restore(s);
   }
   function restore(s){
     const {peer,epoch}=s,waitingForScope=s.grant===undefined;
-    s.loading=true;s.unread=false;
+    s.loading=true;
     return s.ready=serial(async()=>{
       const raw=await disk(peer,"read");
       if(s!==state||s.epoch!==epoch)return;
-      s.error=false;
+      s.error=null;
       if(raw===""){await disk(peer,"clear");return;}
       if(!raw)return;
       const book=JSON.parse(raw);
@@ -215,7 +213,7 @@ const historyCache=(()=>{
       s.book=book;retire(s,[]);expire(s);
     }).catch(()=>{
       if(s!==state||s.epoch!==epoch)return;
-      s.error=s.unread=true;
+      s.error="index";
       // The scope update may have raced the failed read. Apply its retry
       // once, just as if it arrived immediately after the read failed.
       if(waitingForScope&&s.grant!==undefined&&s.enabled)return restore(s);
@@ -223,10 +221,17 @@ const historyCache=(()=>{
       if(s===state){s.loading=false;refresh();}
     });
   }
+  function syncPage(){
+    // Refresh only the visible conversation, never prefetch other pages.
+    if(current&&online){
+      restartObservations();
+      if(current.state==="history"&&snapshot)readHistory();
+    }
+  }
   function policy(back){
     const s=state;
     if(!s)return;
-    const mode=()=>s.error?"error":s.enabled?s.grant===null?"unsupported":"on":s.grant&&validTime(s.until)?"off":"waiting";
+    const mode=()=>s.error||(s.enabled?s.grant===null?"unsupported":"on":s.grant&&validTime(s.until)?"off":"waiting");
     const initial=mode(),on=s.enabled;
     const intro=el("p",`仅限「${computers.title()}」。加密保存看过的消息和工具记录，各会话共用 ${slots} 页。每页最多 128 条，超过 ${limit/1024} KiB 的页会跳过。`);
     const copies=el("p","完整收到的附件和文件会保存到本机，最多 512 MiB。断网或电脑撤权后仍能查看。空间不足时优先移除较早使用的副本。");
@@ -239,7 +244,7 @@ const historyCache=(()=>{
         if(on||s.error){
           await computers.setOfflineReading(s.peer,false);
           try{await clearAll(s.peer);}
-          catch(e){s.error=true;refresh();throw e;}
+          catch(e){s.error="clear";refresh();throw e;}
         }else{
           if(!s.grant||!validTime(s.until))throw Error("请先连接已更新的电脑端。");
           await s.ready;
@@ -247,15 +252,17 @@ const historyCache=(()=>{
           await computers.setOfflineReading(s.peer,true);
           if(s!==state)return;
           enable(s.peer,true);
-          // Only refresh the visible page. No background transcript crawl.
-          if(current&&online){
-            restartObservations();
-            if(current.state==="history"&&snapshot)readHistory();
-          }
+          syncPage();
         }
         if(state!==s)return;
-        s.error=false;refresh();
+        s.error=null;refresh();
         if(inDialog(action))policy(back);
+      }catch(e){
+        if(state===s&&!inDialog(action)){
+          flash(s.enabled?"未能关闭离线阅读，当前仍会保存本机副本。":
+            s.error?"离线阅读已关闭，未能清空全部副本。":"未能开启离线阅读。");
+        }
+        throw e;
       }finally{action.busy=action.disabled=false;action.sync();}
     });
     action.id="cachePolicy";
@@ -264,10 +271,24 @@ const historyCache=(()=>{
     };
     const list=shortcut(()=>policy(back));
     settingsModal("离线阅读",intro,el("p",`会话最多保留 ${days} 天，授权提前过期时停止显示。`),privacy,list,copies,offlineFiles.shortcut(()=>policy(back)),action);
+    if(s.error&&on){
+      if(s.error==="index"){
+        const retry=button("重新读取离线历史","border wide",async()=>{
+          if(s!==state||s.loading||!s.enabled||s.error!=="index"||action.busy)return;
+          action.disabled=true;
+          try{
+            await restore(s);
+            if(s===state&&s.enabled&&!s.error)syncPage();
+          }finally{action.disabled=false;}
+        });
+        action.before(el("p","暂时无法读取离线历史。请先重试，关闭并清空会删除消息记录和文件副本。","problem"),retry);
+      }else action.before(el("p","部分记录未能保存。请检查手机存储后重新打开应用。","problem"));
+    }
     if(s.error&&!on)action.before(el("p","离线阅读已关闭，部分数据未能清除。请检查手机存储后重试。","problem"));
     if(!s.error&&(s.grant===null||initial==="waiting")){
       action.disabled=!on;
-      action.after(el("p",s.grant===null?"当前电脑端不支持离线阅读，更新后可同步。":"请先连接电脑，再开启离线阅读。"));
+      const unsupported=on?"当前电脑端不支持保存会话记录，已收到的文件仍可离线查看。关闭后需先更新电脑端才能重新开启。":"请更新电脑端后再开启离线阅读。";
+      action.after(el("p",s.grant===null?unsupported:"请先连接电脑，再开启离线阅读。"));
     }
     parentPage(back);
   }
@@ -310,7 +331,7 @@ const historyCache=(()=>{
       await disk(s.peer,"write",row.slot,body);
       await publish();
       if(replaced!==null&&s.book===book)await disk(s.peer,"write",replaced,"");
-    }).catch(()=>{if(s===state&&s.book===book){s.error=true;refresh();}});
+    }).catch(()=>{if(s===state&&s.book===book){s.error="save";refresh();}});
     expire(s);refresh();
   }
   // Only a deliberate visit promotes a saved page. A watch, list poll or
@@ -466,7 +487,8 @@ const historyCache=(()=>{
       const latest=book.rows.find(r=>r.session===row.session&&r.before===before);
       if(!latest||latest.seq<=seq){
         const title=page.name||current.title||page.events.find(e=>e.role==="user")?.text||names[row.engine];
-        remember(s,book,{...key,before,next:page.before??null,title:title.slice(0,120),seq},page.events,page.event_version);
+        const origin=row.state==="history"?"history":row.managed?"managed":"terminal";
+        remember(s,book,{...key,origin,before,next:page.before??null,title:cacheTitle(title),seq},page.events,page.event_version);
       }
     }
     return result;
@@ -477,6 +499,30 @@ const historyCache=(()=>{
     return link;
   }
   const projects=items=>projectLabels(new Set(items.map(item=>item.project).filter(Boolean)));
+  // Earlier mobile indexes stored the public session key without its origin.
+  // Use the host's key families only as display hints, never as authority.
+  function sourceName(row){
+    if(row.origin)return ({history:"历史记录",managed:"受管会话",terminal:"原终端"})[row.origin];
+    if(row.session.startsWith("log-"))return "历史记录";
+    if(/^(task|agy)-/.test(row.session))return "受管会话";
+    if(/^(codex|claude)-/.test(row.session))return "原终端";
+    return "旧版副本";
+  }
+  function sourceLabel(row,items){
+    const visible=r=>(r.title||"").normalize("NFC").trim().replace(/\s+/g," ");
+    const siblings=items.filter(r=>r.session!==row.session&&r.project===row.project&&r.engine===row.engine&&
+      (row.thread&&r.thread===row.thread||visible(row)===visible(r)));
+    if(!siblings.length)return "";
+    const source=sourceName(row);
+    const same=siblings.filter(r=>sourceName(r)===source);
+    if(!same.length)return source;
+    let size=8;
+    const tail=r=>r.session.slice(r.session.lastIndexOf("-")+1);
+    const key=same.some(r=>tail(r)===tail(row))?r=>r.session:tail;
+    const id=key(row);
+    while(size<id.length&&same.some(r=>key(r).startsWith(id.slice(0,size))))size++;
+    return source+" #"+id.slice(0,size);
+  }
   function rows(root,items,back){
     const labels=projects(items);
     for(const row of items){
@@ -495,9 +541,11 @@ const historyCache=(()=>{
         const path=labels.get(row.project)||"";
         if(folder.textContent!==path)folder.textContent=path;
         folder.hidden=!path;
-        if(b.savedAt===latest.time)return;
-        b.savedAt=latest.time;
-        time.textContent=names[row.engine]+" · "+new Date(latest.time).toLocaleString("zh-CN",{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
+        const source=sourceLabel(latest,items);
+        if(b.savedAt===latest.time&&b.source===source)return;
+        b.savedAt=latest.time;b.source=source;
+        time.textContent=[names[row.engine],source,new Date(latest.time).toLocaleString("zh-CN",
+          {month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"})].filter(Boolean).join(" · ");
       };
       b.sync(items,labels);
       b.append(badge(row.engine),label,icon("chevron"));root.append(b);
@@ -533,15 +581,15 @@ const historyCache=(()=>{
   }
   function preview(row,events){
     if($("cachePreview"))return;
-    const box=el("div");box.id="cachePreview";box.localPage=row;
+    const box=el("div");box.id="cachePreview";box.reading=row;
     box.append(el("p","本机记录 · 正在核对最新消息","drawerHint"),render(events,row));
     $("messages").before(box);end();
   }
   async function show(first,back){
     const s=state,root=el("div",null,"cacheReader"),more=button("加载更早的记录","quiet wide",older);
-    root.localPage=first;
-    const project=projects(heads()).get(first.project);
-    root.append(el("p",["本机只读",project,new Date(first.time).toLocaleString()].filter(Boolean).join(" · "),"drawerHint"),more);
+    const items=heads(),project=projects(items).get(first.project);
+    root.append(el("p",["本机只读",project,sourceLabel(first,items),new Date(first.time).toLocaleString()].filter(Boolean).join(" · "),"drawerHint"),more);
+    root.reading=first;
     settingsModal("离线 · "+first.title,root);parentPage(back||dismiss);
     let row=first,take=first.take;
     async function older(){

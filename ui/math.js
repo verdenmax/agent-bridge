@@ -48,15 +48,42 @@ const replyMath=(()=>{
     // Currency ranges, shell variables and literal examples are not TeX.
     if(open==="$"&&/^\d[\d,.]*[，。；：、！？]/.test(body))return;
     if(open==="$"&&(/\s$/.test(body)||/[\w$]/.test(text[stop+1]||"")||body.includes("`")))return;
+    // In compact tables and Chinese prose a price can directly precede
+    // the next equation, e.g. |$5|$\beta$| or $10/件，若$\beta=1$.
+    if(open==="$"&&/^\d/.test(body)&&(/^\d[\d,.]*\|$/.test(body)||
+       text[stop+1]==="\\"&&/[|，。、；：！？]/.test(body)))return;
     return text.slice(at,stop+end.length);
   }
   function inline(text,at,open){
     const source=sourceAt(text,at,open);
     if(source)return formula(source,open);
   }
+  function introduction(line){
+    if(/^\s*(?:\\\[|\$\$)/.test(line)||!/(?:\\\[|\$\$)/.test(line))return "";
+    // Keep the original Markdown for inline rendering. A colon in code or a
+    // preceding equation is literal, and a table cell cannot start a block.
+    const parts=/``[^\n]*?``|`[^`\n]+`|`+|\\[\\$(\[|]|\$\$?|\||\[|[:：](?:\*\*)?\s*(?=\\\[|\$\$)/g;
+    const end=line.trimEnd().length;
+    let match;
+    while((match=parts.exec(line))){
+      const [token]=match;
+      if(/^[:：]/.test(token))return line.slice(0,parts.lastIndex);
+      if(token==="["){
+        const last=messageFiles.referenceEnd(line,match.index);
+        if(last<0)break;
+        parts.lastIndex=last+1;
+        continue;
+      }
+      if(token==="|"||/^`+$/.test(token))break;
+      if((token==="$$"||token==="\\[")&&/\s/.test(line[match.index-1])&&parts.lastIndex===end)
+        return line.slice(0,match.index);
+      const source=sourceAt(line,match.index,token);
+      if(source)parts.lastIndex=match.index+source.length;
+    }
+    return "";
+  }
   function block(lines,i,line){
-    // A display may follow a short introduction on the same line.
-    const prefix=line.match(/^(?:[^`\\$>#[|*-]+|\*\*[^*\n]+\*\*)[:：]\s*(?=\\\[|\$\$)/)?.[0]||"";
+    const prefix=introduction(line);
     const first=line.slice(prefix.length).trimStart(),open=first.match(/^(\\\[|\$\$)/)?.[0];
     if(!open)return;
     const end=delimiters.get(open);

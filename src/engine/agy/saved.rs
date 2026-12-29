@@ -67,12 +67,10 @@ pub(crate) async fn directory(cfg: &Config) -> Result<Vec<Saved>> {
             let title = clean(
                 row["title"]
                     .as_str()
-                    .filter(|s| !s.trim().is_empty())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
                     .unwrap_or("Antigravity"),
-            )
-            .chars()
-            .take(110)
-            .collect();
+            );
             let key = binding("log-agy", &project.to_string_lossy(), id);
             entries.insert(
                 id.to_owned(),

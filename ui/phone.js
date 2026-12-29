@@ -28,12 +28,12 @@ const phone=(()=>{
       el("p",help),...actions);
   }
   let dictation=null;
-  function sync(ready,active,lock,sendable){
+  function sync(ready,active,lock,sendable,localDraft){
     $("mic").hidden=!sendable;
     $("mic").disabled=!ready||lock;
     $("send").disabled||=!!dictation;
     $("redirect").disabled||=!!dictation;
-    if(dictation&&(!sendable||!ready))cancel();
+    if(dictation&&(!sendable||!ready&&!localDraft))cancel();
   }
   function stopUI(transcript){
     const ctx=dictation;
@@ -49,7 +49,9 @@ const phone=(()=>{
       if(selection?.anchorNode===$("composer"))selection.removeAllRanges();
       box.setRangeText(transcript,ctx.start,ctx.end,"end");
       resize();
-      if(ctx.end===ctx.draft.length)box.scrollTop=box.scrollHeight;
+      // Keep the unchanged suffix at the same distance below the editor.
+      // A long replacement can otherwise leave the new caret off screen.
+      box.scrollTop=ctx.end===ctx.draft.length?box.scrollHeight:box.scrollHeight-box.clientHeight-ctx.below;
     }else if(current)controls();
     ctx.refreshMenu?.();
   }
@@ -126,7 +128,8 @@ const phone=(()=>{
     if(dictation||!current||$("mic").disabled||$("mic").hidden)return;
     recovered("voice");messageActions.stop();
     const box=$("text");
-    const ctx={token:nonce(),system,offline,id:version,draft:box.value,start:box.selectionStart,end:box.selectionEnd};
+    const ctx={token:nonce(),system,offline,id:version,draft:box.value,start:box.selectionStart,end:box.selectionEnd,
+      below:box.scrollHeight-box.clientHeight-box.scrollTop};
     dictation=ctx;
     $("composer").classList.add("listening");$("dictation").hidden=false;
     $("voiceState").textContent="正在启动麦克风…";$("finishVoice").disabled=true;
@@ -193,6 +196,7 @@ const phone=(()=>{
       const clipped=viewport.scale===1&&viewport.height>0&&viewport.height<innerHeight-1;
       const h=clipped?Math.floor(viewport.height)+"px":"";
       const top=clipped?Math.round(viewport.offsetTop)+"px":"";
+      document.body.classList.toggle("shortViewport",(clipped?viewport.height:innerHeight)<=292);
       if(style.height!==h||style.top!==top){
         const follow=current&&nearEnd();
         style.height=h;style.top=top;
@@ -230,7 +234,12 @@ const phone=(()=>{
       if(top<0)footer.scrollTop+=Math.floor(top);
       else if(bottom>0)footer.scrollTop+=Math.min(Math.floor(top),Math.ceil(bottom)+3);
     }
-    const observer=new ResizeObserver(fit);
+    const hearing=$("hearing");
+    const observer=new ResizeObserver(entries=>{
+      if(dictation&&entries.some(e=>e.target===hearing))hearing.scrollTop=hearing.scrollHeight;
+      fit();
+    });
+    observer.observe(hearing);
     observer.observe(footer);observer.observe($("composer"));observer.observe($("dictation"));
     text.addEventListener("focus",()=>requestAnimationFrame(fit));
   }
@@ -328,56 +337,9 @@ const phone=(()=>{
     },{passive:true});
   }
 
-  // Project only already-authorized, redacted fields. Full records still require tool_detail.
-  function decode(value){
-    if(typeof value!=="string")return value;
-    try{return JSON.parse(value);}catch{return value;}
-  }
-  function describe(e){
-    const input=decode(e.input), args=decode(input?.arguments)??input;
-    const action=input?.action||args, name=e.name||"工具调用";
-    const status=({running:"正在",failed:"失败 · ",denied:"已拒绝 · ",done:"已"})[e.status]||"";
-    const command=args?.cmd??args?.command??(typeof args==="string"?args:"");
-    if(/^(commandExecution|exec_command|shell_command|shell|bash|run_command|terminal)$/i.test(name)){
-      const value=Array.isArray(command)?command.join(" "):String(command);
-      return {title:"执行一次命令",icon:"code",label:status+"运行 "+value,command:value};
-    }
-    if(/^(web_?search(_call)?|search_web|web_?fetch|open_url)$/i.test(name)){
-      const list=[action?.query,action?.url,...(Array.isArray(action?.queries)?action.queries:[]),input?.query,typeof args==="string"?args:null];
-      const queries=[...new Set(list.filter(v=>typeof v==="string"&&v.trim()))];
-      return {title:"网页搜索",icon:"globe",label:status+"在网页中搜索 "+(queries[0]||""),queries};
-    }
-    return {title:name,icon:"tool",label:status+"调用 "+name};
-  }
-  function block(box,key,value,label,syntax=false,link){
-    const prior=box.querySelector('[data-part="'+key+'"]');
-    const row=prior||el("div",null,"part"),code=row.firstElementChild||el("pre");
-    const text=typeof value==="string"?value:JSON.stringify(value,null,2);
-    if(prior&&code.textContent===text)return prior;
-    if(link)code.replaceChildren(link);
-    else if(syntax){
-      const tokens=text.match(/^(\s*\S+)(\s+-\S+)?([\s\S]*)$/);
-      if(tokens)code.replaceChildren(el("em",tokens[1]),el("strong",tokens[2]||""),tokens[3]);
-      else code.textContent=text;
-    }else syncPlainText(code,text);
-    if(prior){
-      prior.lastElementChild.replaceChildren(icon("copy"));
-      return prior;
-    }
-    row.dataset.part=key;
-    row.append(code);
-    const copy=button("","quiet copyPart",async()=>{
-      copy.replaceChildren(icon("copy"));
-      const source=code.textContent;
-      await copyText(source,row);
-      if(source!==code.textContent)return flash("已复制点击时的内容");
-      copy.replaceChildren(icon("check"));setTimeout(()=>copy.replaceChildren(icon("copy")),1200);
-    },{keepFocus:true});
-    copy.setAttribute("aria-label","复制"+label);copy.append(icon("copy"));row.append(copy);return row;
-  }
   const sheets=new WeakMap();
   function tool(e,session=current.session,thread=current,previous){
-    const view=describe(e),row=previous||button("","activity",()=>{
+    const view=describeTool(e),row=previous||button("","activity",()=>{
       details(row.toolEvent,session,thread,row.closest("#decisions .decision"),row);
     });
     row.toolEvent=e;
@@ -391,54 +353,26 @@ const phone=(()=>{
     row.title=view.label;
     return row;
   }
-  // Saved pages contain already projected text. Share rendering and copy
-  // controls, while keeping record lookup and navigation on the live path.
-  function toolContent(e,view,body,offline=false){
-    const parts=[],blocks=[],box=body?.querySelector(".callBox")||el("div",null,"callBox");
-    if(view.queries?.length){
-      for(const q of view.queries){
-        let url,link;
-        try{url=new URL(q);}catch{}
-        if(!offline&&url&&["https:","http:"].includes(url.protocol)&&!url.username&&!url.password)
-          link=button(q,"queryLink",()=>native({action:"openLink",url:url.href}));
-        blocks.push(block(box,"query"+blocks.length,q,"查询",false,link));
-      }
-    }else if(view.command)blocks.push(block(box,"command",view.command,"命令",true));
-    else if(e.input)blocks.push(block(box,"input",e.input,"输入"));
-    if(e.output)blocks.push(block(box,"output",e.output,"输出"));
-    updateRows(box,blocks);
-    if(blocks.length)parts.push(box);
-    const extraInput=!!(view.command||view.queries?.length)&&e.input;
-    if(e.meta||extraInput){
-      const meta=body?.querySelector(".callMeta")||el("details",null,"callMeta");
-      const lines=[meta.firstElementChild||el("summary","执行信息")];
-      for(const [key,text] of [["meta",e.meta],["input",extraInput]])if(text){
-        const line=meta.querySelector("pre."+key)||el("pre",null,key);
-        syncPlainText(line,text);
-        lines.push(line);
-      }
-      updateRows(meta,lines);
-      parts.push(meta);
-    }
-    if(e.truncated)parts.push(el("p","预览已截断。"));
-    return parts;
-  }
+  // Saved pages can copy projected fields, but never navigate or fetch records.
   function savedTool(e){
-    const view=describe(e),row=el("details",null,"savedTool");
+    const view=describeTool(e),row=el("details",null,"savedTool");
     row.append(el("summary",view.label));
     row.ontoggle=()=>{
       if(!row.open||row.childElementCount!==1)return;
-      const parts=toolContent(e,view,null,true);
+      const parts=toolPreview(e,view);
       if(e.record||!parts.length)parts.push(el("p","完整记录需联网后在原会话中查看。","drawerHint"));
       row.append(...parts);
     };
     return row;
   }
   function details(e,session,thread,approval,source,body){
-    const view=describe(e);
-    const parts=[messageFiles.tool(e,thread,body),childLink(e,thread,body,source)].filter(Boolean);
-    const content=toolContent(e,view,body);
-    parts.push(...content);
+    const view=describeTool(e);
+    const parts=[];
+    const files=messageFiles.tool(e,thread,body);
+    if(files)parts.push(files);
+    const child=childLink(e,thread,body,source);
+    if(child)parts.push(child);
+    parts.push(...toolPreview(e,view,body,{linkQueries:true}));
     if(e.record)parts.push(recordButton(body,session,e));
     else if(!parts.length)parts.push(el("p","没有可查看的详情。请检查电脑端工作区权限。"));
     if(body){
@@ -456,8 +390,12 @@ const phone=(()=>{
   }
   function updateSheet(event,approval){
     const body=$("dialogBody"),top=body.scrollTop;
+    // Output can grow above an expanded metadata section while it is being read.
+    const meta=body.querySelector(".callMeta[open]"),rect=meta?.getBoundingClientRect();
+    const held=rect&&rect.top<body.getBoundingClientRect().bottom&&rect.bottom>body.getBoundingClientRect().top;
     details(event,current.session,current,approval,activeSheet().source,body);
-    body.scrollTop=top;
+    if(held&&meta.isConnected)body.scrollTop+=meta.getBoundingClientRect().top-rect.top;
+    else body.scrollTop=top;
   }
   function syncToolSheet(events,thread){
     const sheet=activeSheet();
@@ -1009,5 +947,5 @@ const phone=(()=>{
       if(enabled===false)show(false);
     };
   }
-  return {init,settings,syncSettings,syncConnection,cameraProblem,controls:sync,tool,savedTool,describe,syncApprovalSheet,syncToolSheet,updates,cancel,coverComposer,afterDictation,recording:()=>!!dictation,nextTag};
+  return {init,settings,syncSettings,syncConnection,cameraProblem,controls:sync,tool,savedTool,syncApprovalSheet,syncToolSheet,updates,cancel,coverComposer,afterDictation,recording:()=>!!dictation,nextTag};
 })();
