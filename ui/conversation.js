@@ -6,6 +6,7 @@
 async function libraryRange(filter,active,depth,previous=null,rebuild=true){
   const rows=new Map(previous?.items.map(r=>[r.session,r]));
   let cursor=previous?.next??0,total=previous?.total,names=previous?.names_revision,page;
+  let revision=previous?.items_revision,mixed=false;
   do{
     page=await rpc("library",{...filter,offset:cursor});
     if(!active())return;
@@ -13,12 +14,16 @@ async function libraryRange(filter,active,depth,previous=null,rebuild=true){
       if(!rebuild)throw Error("会话列表正在变化，请重新加载。");
       return libraryRange(filter,active,Math.max(depth,cursor+page.items.length),null,false);
     }
+    // A reply can reorder the first page without changing its membership.
+    // Allow scrolling during streaming, but let the next poll refresh the range.
+    if(cursor&&revision!==page.items_revision)mixed=true;
+    revision=page.items_revision;
     total=page.total;names=page.names_revision;
     for(const r of page.items)rows.set(r.session,r);
     if(page.next==null||page.next<=cursor)break;
     cursor=page.next;
   }while(cursor<depth);
-  return {...page,items:[...rows.values()]};
+  return {...page,items:[...rows.values()],mixed};
 }
 function replaceTaskRows(list,nodes,priorAnchor){
   const focused=document.activeElement;

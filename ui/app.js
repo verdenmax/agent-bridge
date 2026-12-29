@@ -5173,7 +5173,8 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     loading=true;loadError="";
     if(!rows.length)drawRows();
     try{
-      const page=await libraryRange(filter,active,depth,offset?{items:rows,next:offset,total,names_revision:namesRevision}:null);
+      const previous=offset?{items:rows,next:offset,total,names_revision:namesRevision,items_revision:itemsRevision}:null;
+      const page=await libraryRange(filter,active,depth,previous);
       if(!page||!active())return;
       // The rows can predate a poll that already observed a pin on another device.
       const tasks=page.desktop_tasks||page.items.filter(r=>r.desktop_running);
@@ -5190,7 +5191,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
       syncRosterPins([...fetched,...(page.desktop_tasks||[])],read);
       if(selected&&read>=appliedActivity&&fetched.includes(selected))selectedHistoryPin(selected.pinned,read);
       rows=page.items;next=page.next;total=page.total;namesRevision=page.names_revision;
-      itemsRevision=page.items_revision;
+      itemsRevision=page.mixed?null:page.items_revision;
       syncActivity(page);rememberLogs(rows,page.names_revision);rememberLogs(tasks,page.names_revision);
       if(filtersState&&(!mobile||!filter.query&&!filter.project&&filter.sort==="recent"))filtersState.depth=rows.length;
       const observed=trackDesktop(page,read,seen,!!filter.query||!!filter.project,fetched);

@@ -7068,6 +7068,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # resending that row. No background poll should be necessary.
         with first_page_task.open("a") as f:
             f.write(event("event_msg",type="task_complete",turn_id="page-one"))
+        # An unnamed rollout moves inside page one while page two is requested.
+        # No key crosses the boundary and the native name revision stays put.
+        task(60,"分页任务 00a")
         await b.call("create","--resume","log-missing","--id","page-stopped")
         # A passive refresh must not scroll back to the focused paging button.
         assert await more.evaluate("""b=>{
@@ -7081,6 +7084,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await more.click()
         await expect(links).to_have_count(62)
         await expect(links.locator(".taskSpinner")).to_have_count(0)
+        await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+        await expect(links.first).to_contain_text("分页任务 00a")
+        await expect(links).to_have_count(62)
         await search.fill("分页任务 62")
         await expect(more).to_be_hidden()
         await expect(links).to_have_count(1)
@@ -7105,7 +7111,6 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(more).to_be_focused()
         await expect(more).to_be_in_viewport()
         # Previously visible rows move in both directions across the boundary.
-        task(60,"分页任务 00a")
         task(59,"分页任务 61a")
         task(0)
         await b.call("create","--resume","log-missing","--id","page-insert")
