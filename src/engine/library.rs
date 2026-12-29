@@ -156,6 +156,9 @@ impl Summary {
             "can_resume": self.resumable(), "same_project": local, "pinned": pinned,
             "can_pin": writable && !self.subagent && (machine || local)
         });
+        if self.archived {
+            row["archived"] = json!(true);
+        }
         if let Some(at) = self.turn_start()
             && self.desktop_running()
         {
@@ -1504,6 +1507,7 @@ impl Library {
                     .map(|e| e.project.as_str())
                     .collect::<BTreeSet<_>>();
                 let q = query.as_deref().unwrap_or("").trim().to_lowercase();
+                let marker = q.strip_prefix('#').filter(|id| id.len() >= 8);
                 let mut selected = all()
                     .filter(|e| allowed(e))
                     .filter(|e| match parent {
@@ -1524,6 +1528,13 @@ impl Library {
                             .is_none_or(|p| p.is_empty() || *p == e.project)
                             && (q.is_empty()
                                 || e.key.contains(&q)
+                                || marker.is_some_and(|id| {
+                                    e.key.starts_with(id)
+                                        || e.key
+                                            .rsplit('-')
+                                            .next()
+                                            .is_some_and(|s| s.starts_with(id))
+                                })
                                 || e.engine.contains(&q)
                                 || (e.engine == "claude" && "claude code".contains(&q))
                                 || e.title().to_lowercase().contains(&q)
@@ -1586,7 +1597,7 @@ impl Library {
                 if parent.is_none() {
                     let mut items = all()
                         .filter(|e| allowed(e))
-                        .map(|e| (&e.key, e.stamp, e.title()))
+                        .map(|e| (&e.key, e.stamp, e.title(), e.archived))
                         .collect::<Vec<_>>();
                     items.sort_unstable();
                     result["items_revision"] = json!(digest(serde_json::to_vec(&items)?));

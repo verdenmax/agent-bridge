@@ -36,7 +36,6 @@ function replaceTaskRows(list,nodes,priorAnchor){
     priorAnchor||readingAnchor(pane.querySelectorAll(".entry,.agentRow"),pane,true):null;
   const key=n=>n.dataset.thread||n.dataset.session;
   const seen=more?new Set([...list.querySelectorAll("[data-session]")].map(key)):null;
-  labelTaskRows(nodes);
   updateRows(list,nodes);
   if(!owned)return;
   function restorePosition(next){
@@ -588,7 +587,9 @@ function taskButton(r,log){
   b.onclick=()=>openTask(b.task);
   b.dataset.session=r.session;b.dataset.thread=threadKey(r);
   const body=el("div");
-  body.append(el("b"),el("small"));
+  const info=el("small");
+  info.append(el("span",null,"taskInfo"),el("span",null,"taskWhen"));
+  body.append(el("b"),info);
   b.append(badge(r.engine),body);
   return b;
 }
@@ -602,44 +603,43 @@ function highlightTask(b,selected){
 function visibleTaskName(title){
   return (title||"").normalize("NFC").trim().replace(/\s+/g," ");
 }
-function sessionCodes(ids){
-  const tail=id=>id.slice(id.lastIndexOf("-")+1);
-  const keys=ids.map(tail);
-  const useFull=new Set(keys).size!==keys.length;
-  const sorted=ids.map((id,i)=>({id,key:useFull?id:keys[i]})).sort((a,b)=>a.key<b.key?-1:a.key>b.key?1:0);
-  const codes=new Map();
-  sorted.forEach(({id,key},i)=>{
+// A title and a minute (or date) can describe more than one task. Only
+// ambiguous rows need an identifier. Saved copies use the same suffix.
+function sessionMarkers(rows,markers=new Map()){
+  const tails=rows.map(r=>r.session.slice(r.session.lastIndexOf("-")+1));
+  const ids=new Set(tails).size===rows.length?tails:rows.map(r=>r.session);
+  // Only neighbours in sorted order can share the longest prefix.
+  const sorted=[...ids].sort(),labels=new Map();
+  sorted.forEach((id,i)=>{
     let size=8;
-    // Equal prefixes are contiguous. A long list of repeated titles
-    // needs only two comparisons per prefix, not a scan per task.
-    const shared=n=>sorted[n]?.key.startsWith(key.slice(0,size));
-    while(size<key.length&&(shared(i-1)||shared(i+1)))size++;
-    codes.set(id,"#"+key.slice(0,size));
-  });
-  return codes;
-}
-function labelTaskRows(nodes){
-  const groups=new Map();
-  for(const b of nodes){
-    if(!b.taskGroup)continue;
-    if(!groups.has(b.taskGroup))groups.set(b.taskGroup,[]);
-    groups.get(b.taskGroup).push(b);
-  }
-  for(const group of groups.values()){
-    const codes=group.length>1?sessionCodes(group.map(b=>b.task.session)):null;
-    for(const b of group){
-      const code=codes?.get(b.task.session);
-      if(code===b.taskCode?.textContent)continue;
-      if(!code){b.taskCode.remove();b.taskCode=null;continue;}
-      if(!b.taskCode){
-        b.taskCode=el("span",null,"taskCode");
-        b.querySelector("div").append(b.taskCode);
-      }
-      b.taskCode.textContent=code;
+    while(size<id.length){
+      const prefix=id.slice(0,size);
+      if(!sorted[i-1]?.startsWith(prefix)&&!sorted[i+1]?.startsWith(prefix))break;
+      size++;
     }
-  }
+    labels.set(id,"#"+id.slice(0,size));
+  });
+  rows.forEach((r,i)=>markers.set(r.session,labels.get(ids[i])));
+  return markers;
 }
-function taskEntries(list){
+function taskMarkers(rows){
+  function duplicates(items,key){
+    const groups=new Map();
+    for(const r of items){
+      const k=key(r);
+      if(!groups.has(k))groups.set(k,[]);
+      groups.get(k).push(r);
+    }
+    return [...groups.values()].filter(group=>group.length>1);
+  }
+  // Only format the clock labels of names that would otherwise collide.
+  const markers=new Map();
+  const name=r=>json([visibleTaskName(taskTitle(r)),r.engine,r.project]);
+  for(const group of duplicates(rows,name))
+    for(const peers of duplicates(group,r=>clockLabel(taskTime(r))))sessionMarkers(peers,markers);
+  return markers;
+}
+function taskEntries(list,markers,panel){
   const previous=new Map(Array.from(list.children,b=>[b.dataset.session,b]));
   return (r,project=folderName(r.project),logSource)=>{
     const key=threadKey(r),log=!!logSource;
@@ -648,20 +648,29 @@ function taskEntries(list){
       b=taskButton(r,log);
     b.task=r;
     const title=log?r.title:taskTitle(r),time=log?r.updated:taskTime(r);
-    const state=log?"":r.readonly_reason==="WRITER_BUSY"?"其他应用占用":r.desktop_running?"运行中 · 仅查看":taskOffline(r)?"离线":r.pending_count?"待处理":r.state!=="history"&&!actionable(r)?"仅查看":"";
+    const state=r.archived?"已归档":log?"":r.readonly_reason==="WRITER_BUSY"?"其他应用占用":r.desktop_running?"运行中 · 仅查看":taskOffline(r)?"离线":r.pending_count?"待处理":r.state!=="history"&&!actionable(r)?"仅查看":"";
     const source=log?"":connectionSource(r),pinned=r.pinned;
-    const label=json([title,state,source,r.project,project,time,displayedDay,displayedZone,pinned]);
+    const marker=panel?.marker(r.session)||markers.get(r.session);
+    const label=json([marker,title,state,source,r.project,project,time,displayedDay,displayedZone,pinned]);
     if(b.taskLabel!==label){
       b.taskLabel=label;
-      b.taskGroup=json([r.engine,r.project,source,visibleTaskName(title)]);
+      // Give a collision marker its own line if the title needs the width.
+      if(marker){
+        if(!b.taskCode){
+          b.taskCode=el("span",null,"taskCode");
+          b.querySelector("div").append(b.taskCode);
+        }
+        if(b.taskCode.textContent!==marker)b.taskCode.textContent=marker;
+      }else if(b.taskCode){b.taskCode.remove();b.taskCode=null;}
       // WebKit also keeps the hit-tested text node during a press.
-      const info=[state,source,project||(!log&&names[r.engine]),clockLabel(time)].filter(Boolean).join(" · ");
-      for(const [tag,text] of [["b",title],["small",info]]){
+      const info=[state,source,project||(!log&&names[r.engine])].filter(Boolean).join(" · ");
+      const stamp=clockLabel(time);
+      for(const [tag,text] of [["b",title],[".taskInfo",info],[".taskWhen",stamp&&info?" · "+stamp:stamp]]){
         const field=b.querySelector(tag);
         if(!field.firstChild)field.textContent=text;
         else if(field.firstChild.data!==text)field.firstChild.data=text;
       }
-      b.title=log?title+" · "+r.project:[title,names[r.engine],source,r.project,clockLabel(time,true)].filter(Boolean).join(" · ");
+      b.title=(log?[title,marker,r.project]:[title,marker,names[r.engine],source,r.project,clockLabel(time,true)]).filter(Boolean).join(" · ");
       const mark=b.querySelector(".pinMark");
       if(pinned&&!mark){
         const pin=el("i",null,"pinMark");
@@ -726,14 +735,14 @@ function renderList(priorAnchor){
   const pending=mobile&&!drawer&&$("pendingRoster");
   if(pending&&inDialog(pending)&&computers.sealed())syncPlainText(pending,emptyRosterLabel(true));
   if(drawer){
-    const rows=topTasks(drawer.panel),entry=taskEntries(drawer.list);
+    const rows=topTasks(drawer.panel),entry=taskEntries(drawer.list,taskMarkers(rows),drawer.panel);
     const missing=!drawer.panel&&!rows.length;
     syncPlainText(drawer.count,missing?emptyRosterLabel():liveLabel(rows));
     replaceTaskRows(drawer.list,rows.map(r=>entry(r,drawer.panel?.folder(r.project))),priorAnchor);
   }
   if(!sidebar)return;
   sidebar.highlight();
-  const rows=topTasks(sidebar),entry=taskEntries($("roster"));
+  const rows=topTasks(sidebar),entry=taskEntries($("roster"),taskMarkers(rows),sidebar);
   syncPlainText($("count"),liveLabel(rows));$("count").hidden=!$("count").textContent;
   replaceTaskRows($("roster"),rows.map(r=>entry(r,sidebar.folder(r.project))),priorAnchor);
 }
@@ -761,8 +770,7 @@ function tableCells(line){
       start=tokens.lastIndex;
     }else if(token==="["){
       const last=messageFiles.referenceEnd(text,match.index);
-      if(last<0)break;
-      tokens.lastIndex=last+1;
+      if(last>=0)tokens.lastIndex=last+1;
     }else{
       const source=replyMath.sourceAt(text,match.index,token);
       if(source)tokens.lastIndex=match.index+source.length;
@@ -942,7 +950,7 @@ function rememberReading(view,state,following){
   const bounds=view.getBoundingClientRect(),y=bounds.top+height/2;
   const x=bounds.left+width/2;
   for(const dy of [0,-24,24]){
-    const row=document.elementFromPoint(x,y+dy)?.closest("li,tr,.bubble p,.snippet,.msg,.note,.record,.activityLog,.delta pre");
+    const row=document.elementFromPoint(x,y+dy)?.closest("li,tr,.bubble p,.snippet,.msg,.note,.record,.activityLog,.delta pre,.savedTool");
     if(!row||!view.contains(row))continue;
     const rect=row.getBoundingClientRect();
     if(!rect.height)continue;

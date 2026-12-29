@@ -933,6 +933,20 @@ new ResizeObserver(()=>{
   const view=$("agentMessages");
   if(childReading&&reflowing(view,childReading))reflowReader(view,childReading);
 }).observe($("agentMessages"));
+// The sheet is reused by other pages. Store the anchor on the active
+// transcript so navigation drops it along with the rendered messages.
+if(mobile){
+  const body=$("dialogBody");
+  const reader=()=>$("modal").open&&body.firstElementChild?.offlineReader;
+  body.addEventListener("scroll",()=>{
+    const state=reader();
+    if(state&&!reflowing(body,state))rememberReading(body,state,atTail(body));
+  },{passive:true});
+  new ResizeObserver(()=>{
+    const state=reader();
+    if(state&&reflowing(body,state))reflowReader(body,state);
+  }).observe(body);
+}
 // Native tabbing can stop underneath the sticky reply actions. The keyboard
 // can also shrink the panel after focus was already placed.
 function revealDecisionField(){
@@ -1458,9 +1472,9 @@ function controls(){
   if(occupied){
     const running=desktopBusy(current)||history&&snapshot.desktop_running;
     syncPlainText($("writerTitle"),running?"其他应用正在执行此对话":"其他应用仍占用此对话");
-    const state=running?"":rechecked===version?"仍被占用，未检测到执行。":"未检测到执行，写入权尚未释放。";
+    const state=running?"":rechecked===version?"仍被占用，未检测到执行。":"未检测到执行。";
     const message=current.engine==="antigravity"?"请在原 Antigravity 客户端关闭此对话后重试。":
-      state+"请在 Codex App 或其他客户端关闭此对话后重试。";
+      "请在原客户端关闭此对话后重试。"+state;
     syncPlainText($("writerMessage"),message);
     $("retryWriter").disabled=lock||checkingWriter===version;
     $("forkWriter").hidden=!canBranch(current);
@@ -1924,6 +1938,25 @@ function historyDraftBinding(row){
   const live=connected(row);
   if(live?.managed&&live.project===row.project)return live;
 }
+// Keep explicit model overrides with the exact unsent message. Never move
+// an override to a resumed task, a different project or a new grant.
+const draftModels=new Map();
+function keepDraftModel(row,text){
+  const model=$("model").value,effort=$("effort").value;
+  draftModels.delete(row.session);
+  if(!text||!model||catalog?.write===false||busy.has(row.session))return;
+  draftModels.set(row.session,{text,model,effort,thread:threadKey(row),project:row.project});
+  if(draftModels.size>16)draftModels.delete(draftModels.keys().next().value);
+}
+function restoreDraftModel(row,text){
+  const choice=draftModels.get(row.session);
+  draftModels.delete(row.session);
+  if(!choice||choice.text!==text||choice.thread!==threadKey(row)||choice.project!==row.project||catalog?.write===false)return;
+  // installModels reconciles these values against the new catalog.
+  // Until that succeeds modelNeedsReview keeps Send disabled.
+  $("model").add(new Option(choice.model,choice.model,false,true));
+  if(choice.effort)$("effort").add(new Option(choice.effort,choice.effort,false,true));
+}
 function select(row,{initialText="",initialModels,createdAtRevision,resuming=false}={}){
   $("sentNotice")?.remove();
   noticeSession=null;
@@ -1946,6 +1979,7 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
   if(current){
     if(row&&catalog?.write!==false)keepAnswers();
     const draft=firstDraft||$("text").value;
+    if(row&&!resuming)keepDraftModel(current,draft);
     // A pending upload or fork owns its files until that operation settles.
     if(row&&row.session!==current.session&&selected.length&&!busy.has(current.session))
       flash("返回时请重选附件",$("shell"));
@@ -1987,6 +2021,7 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
   $("text").value=saved?.text||"";
   withdrawnReview=saved?.warning||"";
   $("model").replaceChildren(new Option("默认模型",""));
+  if(row&&!initialText&&!resuming)restoreDraftModel(row,$("text").value);
   syncOutgoing();
   $("footer").hidden=$("scroll").hidden=!row;
   $("empty").hidden=!!row;
@@ -3287,7 +3322,7 @@ function clearWorkspaceMemory(){
   singleSession=null;
   railFilter.depth=0;
   closedDrafts.clear();$("taskCheck").hidden=true;
-  drafts.clear();questionDrafts.clear();deferredQuestions.clear();answeredFollowups.clear();previews.clear();namesByThread.clear();
+  drafts.clear();draftModels.clear();questionDrafts.clear();deferredQuestions.clear();answeredFollowups.clear();previews.clear();namesByThread.clear();
   attempts.clear();unconfirmed.clear();desktopEnds.clear();desktopRefs.clear();desktopStarts.clear();
 }
 function replaceWorkspace(){
@@ -3739,8 +3774,10 @@ function applyScope(data,full=false,request=++scopeRead){
   if(filesChanged)messageFiles.syncReferences();
   const lostSandbox=previous?.sandbox&&!data.sandbox;
   const lostWrite=previous?.write&&!data.write;
-  if(lostWrite||lostDecide||replaced||previous&&previous.grant_revision!==data.grant_revision)
+  if(lostWrite||lostDecide||replaced||previous&&previous.grant_revision!==data.grant_revision){
     questionDrafts.clear();
+    draftModels.clear();
+  }
   // A later grant cannot revive an earlier first send, resume or upload.
   if(lostWrite){
     recovered("rename");
@@ -4541,6 +4578,10 @@ function historyPanel(search,filtersState,initial=filtersState){
     const term=q.value.trim().toLowerCase();
     if(!term)return true;
     const log=aliases?namesByThread.get(threadKey(row)):null;
+    if(term.startsWith("#")&&term.length>=9){
+      const id=term.slice(1);
+      if([row.session,log?.session].some(s=>s&&(s.startsWith(id)||s.startsWith(id,s.lastIndexOf("-")+1))))return true;
+    }
     // A moved log remains searchable by its separate archive title. Within
     // one Codex project, an explicit live title supersedes the cached name.
     const stale=row.engine==="codex"&&log&&namesRevision!=null&&aliasVersions.get(log)!==namesRevision;
@@ -4634,6 +4675,7 @@ function historyPanel(search,filtersState,initial=filtersState){
       pageButton("继续按历史名称查找",()=>movedAliases(next),true):null;
     paint(true);
   }
+  let markers=new Map();
   function drawRows(){
     if(opening){
       if(!compact)caption.hidden=filters.hidden=true;
@@ -4641,7 +4683,8 @@ function historyPanel(search,filtersState,initial=filtersState){
       return;
     }
     filters.hidden=false;
-    const nodes=[],live=bindings(roster),taskEntry=taskEntries(list);
+    markers=taskMarkers(rows);
+    const nodes=[],live=bindings(roster),taskEntry=taskEntries(list,markers);
     const paths=[...new Set([...projects,...roster.map(r=>r.project).filter(Boolean),...(project.value?[project.value]:[])])].sort();
     if(projectList!==json(paths)){
       projectList=json(paths);labels=projectLabels(paths);
@@ -4860,7 +4903,8 @@ function historyPanel(search,filtersState,initial=filtersState){
   // The first roster refresh also releases an index that finished first.
   const redraw=()=>opening&&!loading?paint(false):drawRows();
   const filter=()=>({query:q.value,project:project.value,sort:sort.value,depth:pendingKeys?0:pageDepth()});
-  root.panel={root,search:q,start,load,resume,highlight,redraw,activity,observed,matches:visible,pins,folder,filter,project:()=>project.value};
+  root.panel={root,search:q,start,load,resume,highlight,redraw,activity,observed,matches:visible,pins,folder,filter,
+    marker:session=>markers.get(session),project:()=>project.value};
   return root.panel;
 }
 // Observe a selected Desktop log without attaching to its engine. A metadata
@@ -5050,8 +5094,11 @@ function observeDesktop(row,page){
   if(["ARCHIVED","PROJECT_UNAVAILABLE","AMBIGUOUS_HISTORY"].includes(attempt?.rejection)&&
       page.can_resume&&!page.resume_error)delete attempt.problem;
   for(const key of ["can_resume","can_fork"])if(typeof page[key]==="boolean")row[key]=page[key];
-  if(page.name&&page.name!==row.title){
-    row.title=page.name;
+  const archived=page.resume_error==="ARCHIVED";
+  if(page.name&&page.name!==row.title||row.engine==="codex"&&!!row.archived!==archived&&
+    (archived||page.can_resume)){
+    if(page.name)row.title=page.name;
+    if(archived||page.can_resume)row.archived=archived;
     // A selected log may be outside the recent activity page.
     sidebar?.load(0,undefined,true);
     drawer?.panel?.load(0,undefined,true);

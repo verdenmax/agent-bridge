@@ -1666,7 +1666,13 @@ async def offline_history(b,link):
             if v["op"]=="clear":
                 if fail_clear:return dict(ok=False,error="DEVICE_STORAGE")
                 files.clear()
-            if v["op"]=="write":files[slot]=v["data"]
+            if v["op"]=="write":
+                # A cold start may occur after any single native operation.
+                # A still-published page must survive until its index changes.
+                if slot>=0 and not v["data"] and files.get(-1):
+                    if any(row["slot"]==slot for row in json.loads(files[-1])["rows"]):
+                        errors.append("removed a page still used by the saved index")
+                files[slot]=v["data"]
             return dict(ok=True,data=files.get(slot) if v["op"]=="read" else True)
         if action=="takeTour":return dict(ok=True,data=False)
         if action=="rpc":
@@ -2430,9 +2436,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         frozen.parent.mkdir(exist_ok=True)
         live_log.rename(frozen)
         await expect(pc.get_by_text("请在 Codex 中取消归档",exact=False).first).to_be_visible(timeout=12000)
+        await expect(links.filter(has_text="Start 0")).to_contain_text("已归档")
         await expect(pc.locator("#send")).to_be_disabled()
         frozen.rename(live_log)
         await expect(pc.locator("#send")).to_be_enabled(timeout=12000)
+        await expect(links.filter(has_text="Start 0")).not_to_contain_text("已归档")
         await expect(pc.locator("#text")).to_have_value("继续原会话")
         await expect(pc.locator("#sessionMeta")).to_contain_text(str(b.project))
         await expect(pc.locator("#live")).to_be_hidden()
@@ -3176,6 +3184,14 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.evaluate("refresh({writerCheck:true})")
         await expect(pc.locator("#send")).to_be_enabled()
         await expect(pc.locator("#text")).to_have_value("检测后继续编辑")
+        intent=await pc.evaluate("[$('model').value,$('effort').value]")
+        assert all(intent)
+        await links.filter(has_text="Start 1").click()
+        await expect(pc.locator("#model")).to_have_value("")
+        await links.filter(has_text="Start 0").click()
+        await expect(pc.locator("#send")).to_be_enabled()
+        await expect(pc.locator("#text")).to_have_value("检测后继续编辑")
+        assert await pc.evaluate("[$('model').value,$('effort').value]")==intent
         await pc.locator("#text").fill("继续原会话")
         await pc.unroute("**/rpc",engine_check)
         await pc.evaluate("delete about.windows; delete catalog.installations")
@@ -5008,6 +5024,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 {engine:"codex",project:"C:/work"});
               return [...row.querySelectorAll(".replyFiles .fileOpen")].map(b=>b.title);
             }""")==["src/main.rs · 第 9 行","img/p.png","src/util.rs · 第 3 行","报告.markdown","数据.tsv","图.webp"]
+            # Literal half-open intervals and a link still streaming must not swallow adjacent cells.
+            assert await page.evaluate("""()=>tableCells("| [09:00, 10:00) | [说明](src/ | 甲 |")""")==[
+                "[09:00, 10:00)","[说明](src/","甲"]
             assert await page.evaluate("""()=>{
               const text='[原件]( 报告.txt ) [前空格]( < 报告.txt> ) [后空格](<报告.txt > "标题") ![](< 图.png >) ` 样本/设计.txt`';
               const row=messageRow({role:"assistant",text},{engine:"codex",project:"/work"});

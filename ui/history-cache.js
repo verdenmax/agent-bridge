@@ -25,13 +25,17 @@ const historyCache=(()=>{
   }
   // Freeze each publication when enqueued. Later pages may still be waiting
   // for their body write when an earlier publication reaches the OS.
-  function publication(s){
+  function publish(s,retired=[],page){
     const book=s.book,data=json(book);
-    return ()=>s.book===book&&!s.error&&disk(s.peer,"write",-1,data);
-  }
-  function publish(s){
-    const book=s.book;
-    serial(publication(s)).catch(()=>{
+    serial(async()=>{
+      if(s.book!==book||s.error)return;
+      if(page)await disk(s.peer,"write",page.slot,page.body);
+      if(s.book!==book)return;
+      await disk(s.peer,"write",-1,data);
+      // Shortened slices can still be referenced by the last committed
+      // index. Reclaim them only after its replacement is durable.
+      for(const slot of retired)await disk(s.peer,"write",slot,"");
+    }).catch(()=>{
       if(s===state&&s.book===book){s.error="保存失败";refresh();}
     });
   }
@@ -83,9 +87,11 @@ const historyCache=(()=>{
       const labels=projects(items);
       for(const b of buttons)b.sync?.(items,labels);
     }
-    const reading=$("dialogBody").querySelector(".cacheReader")?.reading;
-    const entry=reading&&items.find(r=>same(r,reading));
-    if(entry)syncPlainText($("dialogTitle"),"离线 · "+entry.title);
+    const reader=$("dialogBody").querySelector(".cacheReader");
+    if(reader?.reading){
+      const entry=items.find(r=>same(r,reader.reading));
+      if(entry)reader.sync(entry,items);
+    }
     const key=showHome&&json(items.map(r=>[r.session,r.project,r.time,r.title]));
     if(key!==homeKey){
       homeKey=key;
@@ -164,18 +170,15 @@ const historyCache=(()=>{
       for(let row=head;row&&!keep.has(row);row=previous(rows,row)||candidate(rows,row))keep.add(row);
     }
     const removed=book.rows.filter(r=>!keep.has(r));
-    if(!removed.length)return false;
+    if(!removed.length)return [];
     book.rows=rows.filter(r=>keep.has(r));
     for(const r of removed)s.hot.delete(r.slot);
-    serial(async()=>{
-      if(s.book!==book)return;
-      for(const r of removed)await disk(s.peer,"write",r.slot,"");
-    }).catch(()=>{if(s===state&&s.book===book){s.error="保存失败";refresh();}});
-    return true;
+    return removed.map(r=>r.slot);
   }
   function retire(s,stale){
-    if(!prune(s,stale))return;
-    publish(s);
+    const removed=prune(s,stale);
+    if(!removed.length)return;
+    publish(s,removed);
     if(stale.length)clearView(stale);
     refresh();
   }
@@ -332,17 +335,11 @@ const historyCache=(()=>{
       row.slot=availableSlot(book.rows,row);
     }
     rows.unshift(row);book.rows=rows;
-    prune(s);
+    const removed=prune(s);
+    if(replaced!==null)removed.push(replaced);
     // The renderer may reconcile a streamed reply in-place.
     touch(s,row,JSON.parse(body).events);
-    const publish=publication(s);
-    // Queue each page with its matching index. A watch never waits for disk.
-    serial(async()=>{
-      if(s.book!==book||s.error)return;
-      await disk(s.peer,"write",row.slot,body);
-      await publish();
-      if(replaced!==null&&s.book===book)await disk(s.peer,"write",replaced,"");
-    }).catch(()=>{if(s===state&&s.book===book){s.error="保存失败";refresh();}});
+    publish(s,removed,{slot:row.slot,body});
     expire(s);refresh();
   }
   // Only a deliberate visit promotes a saved page. A watch, list poll or
@@ -437,7 +434,9 @@ const historyCache=(()=>{
       else if(!previous(book.rows,meta)){
         const moved=bridge(s,book,old,meta,events);
         if(moved!=null)slot=moved;
-        else if(old.gap||previous(book.rows,old)){
+        else{
+          // Its previous page may still be in flight on the first swipe.
+          // Preserve this boundary even if it is the only saved page.
           meta.gap=true;
           const spare=availableSlot(book.rows,meta,true);
           if(spare!=null&&spare!==old.slot){
@@ -527,7 +526,7 @@ const historyCache=(()=>{
     const source=sourceName(row);
     const same=siblings.filter(r=>sourceName(r)===source);
     if(!same.length)return source;
-    return source+" "+sessionCodes([row,...same].map(r=>r.session)).get(row.session);
+    return source+" "+sessionMarkers([row,...same]).get(row.session);
   }
   function rows(root,items,back){
     const labels=projects(items);
@@ -593,10 +592,16 @@ const historyCache=(()=>{
   }
   async function show(first,back){
     const s=state,root=el("div",null,"cacheReader"),more=button("加载更早的记录","quiet wide",older);
-    const items=heads(),project=projects(items).get(first.project);
-    root.append(el("p",["本机只读",project,sourceLabel(first,items),new Date(first.time).toLocaleString()].filter(Boolean).join(" · "),"drawerHint"),more);
+    const hint=el("p",null,"drawerHint"),savedAt=new Date(first.time).toLocaleString();
+    root.append(hint,more);
     root.reading=first;
+    root.sync=(entry,items)=>{
+      syncPlainText($("dialogTitle"),"离线 · "+entry.title);
+      const project=projects(items).get(entry.project);
+      syncPlainText(hint,["本机只读",project,sourceLabel(entry,items),savedAt].filter(Boolean).join(" · "));
+    };
     settingsModal("离线 · "+first.title,root);parentPage(back||dismiss);
+    root.sync(first,heads());
     let row=first,take=first.take;
     async function older(){
       more.disabled=true;
@@ -613,6 +618,7 @@ const historyCache=(()=>{
       if(!row&&gap)more.textContent="记录有变化，请联网后重新加载更早的消息";
       else{more.hidden=!row;more.disabled=false;}
       body.scrollTop=initial?body.scrollHeight:top+body.scrollHeight-height;
+      root.offlineReader??={width:body.clientWidth,height:body.clientHeight,following:true};
     }
     await older();
   }
