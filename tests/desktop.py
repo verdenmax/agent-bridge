@@ -202,6 +202,31 @@ async def workspace(b,root,session,other,peer,remote):
     assert outside["session"] not in str(await remote("list"))
     await remote("history",outside["session"],error="DENIED")
     await remote("send",outside["session"],"blocked","--id","other-project",error="DENIED")
+    # The original Claude client may append after an idle resume. The
+    # managed reader follows only complete turns, including a last line
+    # longer than the cheap 64 KiB library activity scan.
+    bound=outside["session"]
+    previous=await b.call("watch",bound)
+    log_path=cfg/(native+".jsonl")
+    answer="revised report "+"x"*70000
+    def external(text,**fields):
+        return json.dumps(dict(type="assistant",sessionId=native,cwd=str(elsewhere),
+                        timestamp="2026-01-01T00:00:00Z",**fields,
+                        message=dict(model="opus",content=text,stop_reason="end_turn")))
+    with log_path.open("a") as f:
+        print(external("side reply",isSidechain=True),file=f)
+        f.write(external(answer))
+    await b.call("create","--id","refresh-claude-partial","--resume","log-absent")
+    assert (await b.call("history",bound))["events"]==previous["snapshot"]["events"]
+    with log_path.open("a") as f:
+        f.write("\n")
+        print(json.dumps(dict(type="user",sessionId=native,message=dict(content="unfinished"))),file=f)
+    await b.call("create","--id","refresh-claude-complete","--resume","log-absent")
+    latest=(await b.call("watch",bound,"--since",previous["cursor"]))["snapshot"]
+    assert [e.get("text") for e in latest["events"]]==["Foreign",answer]
+    assert latest["engine_settings"]["model"]=="opus" and latest["reply_at"]==1767225600000
+    assert next(row for row in await b.call("list") if row["session"]==bound)["reply_at"]==latest["reply_at"]
+    await remote("history",bound,error="DENIED")
     await b.call("grant",peer,"--project",str(elsewhere),"--write","--files")
     await remote("files","--session",local["session"],error="DENIED")
     await remote("transcript",local["session"],error="DENIED")
@@ -210,6 +235,7 @@ async def workspace(b,root,session,other,peer,remote):
     await remote("tool-detail",local["session"],owner_tool,"--raw",error="DENIED")
     assert "Foreign" in str(await remote("transcript",foreign["session"]))
     assert (await remote("create","--id","there","--resume",foreign["session"]))["session"]==outside["session"]
+    assert [e.get("text") for e in (await remote("history",bound))["events"]]==["Foreign",answer]
     await b.call("grant",peer,session,"--write","--workspace")
     await b.call("close",outside["session"])
     key=local["session"]

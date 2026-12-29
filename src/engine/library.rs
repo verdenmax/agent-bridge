@@ -230,7 +230,15 @@ fn claude_turn(mut file: File, size: u64, native: &str) -> Result<ObservedTurn> 
     }
     let mut tail = Vec::new();
     reader.read_to_end(&mut tail)?;
+    Ok(claude_completion(&tail, size, native).map_or(ObservedTurn::Unknown, |(_, turn)| turn))
+}
+// An end_turn attests to the prefix ending on its own complete line,
+// never to later partial output, metadata, or another thread's turn.
+fn claude_completion(tail: &[u8], size: u64, native: &str) -> Option<(u64, ObservedTurn)> {
+    let mut cursor = size;
     for line in tail.split_inclusive(|b| *b == b'\n').rev() {
+        let end = cursor;
+        cursor -= line.len() as u64;
         if !line.ends_with(b"\n") {
             continue;
         }
@@ -241,10 +249,10 @@ fn claude_turn(mut file: File, size: u64, native: &str) -> Result<ObservedTurn> 
             continue;
         }
         if v["type"] == "assistant" && v["message"]["stop_reason"] == "end_turn" {
-            return Ok(completed(&v));
+            return Some((end, completed(&v)));
         }
     }
-    Ok(ObservedTurn::Unknown)
+    None
 }
 fn observed_turn(
     mut file: Log,
@@ -731,7 +739,7 @@ impl Origin {
             }
             let mut files = history_files(&entry, &entries)?;
             let (current, parents) = files.split_last().context("CORRUPT_HISTORY")?;
-            let end = current.len;
+            let mut end = current.len;
             ensure!(end >= next.end, "STALE_BINDING");
             let from = parents.iter().map(|part| part.len).sum::<u64>() + next.end;
             let mut pages = vec![];
@@ -743,6 +751,24 @@ impl Origin {
                 // For small changed files also retain the new format proof.
                 let page = read_window(&mut files, &entry, None)?;
                 ensure!(page["resume_error"].is_null(), "CORRUPT_HISTORY");
+            }
+            // The general Claude index scans only 64 KiB. For a changed
+            // binding, check a bounded suffix of the new bytes so a long
+            // final message can still complete the observed turn.
+            let mut turn = fresh.summary.turn;
+            if entry.engine == "claude" && end > next.end {
+                let current = files.last_mut().context("CORRUPT_HISTORY")?;
+                let start = end.saturating_sub(RECORD_LIMIT + 1).max(next.end);
+                let mut tail = Vec::new();
+                current.file.append(start, end, &mut tail)?;
+                let lines = if start == next.end {
+                    &tail[..]
+                } else {
+                    tail.splitn(2, |c| *c == b'\n').nth(1).unwrap_or_default()
+                };
+                (end, turn) = claude_completion(lines, end, &entry.native)
+                    .unwrap_or((next.end, ObservedTurn::Unknown));
+                current.len = end;
             }
             // At most one complete in-memory scrollback (12 × 96 events).
             let mut observed = None;
@@ -763,7 +789,7 @@ impl Origin {
                 }
             }
             let events = pages.into_iter().rev().flatten().collect();
-            let reply_at = match &fresh.turn {
+            let reply_at = match &turn {
                 ObservedTurn::Completed { at, .. } if end > next.end => *at,
                 _ => None,
             };
@@ -1199,8 +1225,17 @@ impl Library {
         native: &str,
         machine: bool,
     ) -> Result<Conversation> {
+        self.managed_history(cfg, "codex", native, machine).await
+    }
+    pub(super) async fn managed_history(
+        &self,
+        cfg: &Config,
+        engine: &str,
+        native: &str,
+        machine: bool,
+    ) -> Result<Conversation> {
         self.matching(cfg, (!machine).then_some("STALE_BINDING"), |e| {
-            e.engine == "codex" && e.native == native
+            e.engine == engine && e.native == native
         })
         .await
     }
@@ -1227,7 +1262,24 @@ impl Library {
             config.project = PathBuf::from(&entry.project);
             let mut files = history_files(&entry, &data)?;
             let page = read_window(&mut files, &entry, None)?;
-            let end = files.last().context("CORRUPT_HISTORY")?.len;
+            let last = files.last_mut().context("CORRUPT_HISTORY")?;
+            let mut end = last.len;
+            // The Claude reader skips unterminated input. Keep its first
+            // byte in the next refresh instead of consuming half a JSON line.
+            if entry.engine == "claude" && end > 0 {
+                let mut tail = Vec::new();
+                last.file.append(end - 1, end, &mut tail)?;
+                if tail != b"\n" {
+                    tail.clear();
+                    let start = end.saturating_sub(RECORD_LIMIT + 1);
+                    last.file.append(start, end, &mut tail)?;
+                    let at = tail
+                        .iter()
+                        .rposition(|c| *c == b'\n')
+                        .context("CORRUPT_HISTORY")?;
+                    end = start + at as u64 + 1;
+                }
+            }
             ensure!(page["resume_error"].is_null(), "CORRUPT_HISTORY");
             Ok(Conversation {
                 running: fresh.desktop_running(),
@@ -2033,7 +2085,7 @@ fn read_since(
                 continue;
             }
             if engine == "claude" {
-                if v["sessionId"] == native {
+                if v["sessionId"] == native && v["isSidechain"] != true {
                     tools.claude(&v, next, &mut rows)
                 }
             } else {

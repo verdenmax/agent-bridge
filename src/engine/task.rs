@@ -350,13 +350,6 @@ impl Task {
             }
             origin.clone()
         };
-        if self.engine != "codex" {
-            return if writing {
-                origin.verify().await
-            } else {
-                Ok(())
-            };
-        }
         let Some(update) = origin.extension(writing).await? else {
             return Ok(());
         };
@@ -385,9 +378,6 @@ impl Task {
     }
 
     async fn checkpoint(&self, library: &library::Library) {
-        if self.engine != "codex" {
-            return;
-        }
         let (native, prior) = {
             let s = self.state.lock().await;
             (s.native.clone(), s.origin.clone())
@@ -397,7 +387,10 @@ impl Task {
             return;
         }
         let Some(native) = native else { return };
-        let Ok(view) = library.codex_history(&self.cfg, &native, false).await else {
+        let Ok(view) = library
+            .managed_history(&self.cfg, self.engine, &native, false)
+            .await
+        else {
             return;
         };
         if prior
