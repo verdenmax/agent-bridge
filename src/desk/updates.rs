@@ -91,19 +91,24 @@ fn offer(input: &[u8], mut info: Value) -> Result<Value> {
         .filter(|r| !r.draft)
         .filter_map(|r| Some((version(&r.tag_name)?, r)))
         .max_by_key(|(v, _)| *v)
-        .context("UPDATE_INVALID")?;
+        .context("UPDATE_EMPTY")?;
     info["latest"] = json!(release.tag_name);
     info["available"] = json!(latest > installed);
     info["release"] = json!(format!("{REPOSITORY}/tag/{}", release.tag_name));
-    if latest > installed
-        && let Some(asset) = info["package"]
+    if latest > installed {
+        let asset = info["package"]
             .as_str()
-            .and_then(|name| release.asset(name))
-        && let Some(sums) = release.asset("SHA256SUMS.txt")
-    {
-        info["download"] = json!(asset.browser_download_url);
-        info["size"] = json!(asset.size);
-        info["checksums"] = json!(sums.browser_download_url);
+            .and_then(|name| release.asset(name));
+        match (asset, release.asset("SHA256SUMS.txt")) {
+            (Some(file), Some(sums)) => {
+                info["download"] = json!(file.browser_download_url);
+                info["size"] = json!(file.size);
+                info["checksums"] = json!(sums.browser_download_url);
+            }
+            (None, _) if info["package"].is_null() => info["issue"] = json!("UPDATE_PLATFORM"),
+            (None, _) => info["issue"] = json!("UPDATE_PACKAGE"),
+            (_, None) => info["issue"] = json!("UPDATE_MANIFEST"),
+        }
     }
     Ok(info)
 }
@@ -129,7 +134,16 @@ pub(super) async fn check() -> Result<Value> {
         .context("UPDATE_NETWORK")?;
     match response.status().as_u16() {
         200 => (),
-        403 | 429 => bail!("UPDATE_LIMIT"),
+        429 => bail!("UPDATE_LIMIT"),
+        403 if response
+            .headers()
+            .get("x-ratelimit-remaining")
+            .is_some_and(|v| v == "0")
+            || response.headers().contains_key("retry-after") =>
+        {
+            bail!("UPDATE_LIMIT")
+        }
+        403 => bail!("UPDATE_DENIED"),
         _ => bail!("UPDATE_SERVICE"),
     }
     let mut bytes = Vec::new();
@@ -180,8 +194,15 @@ fn desktop_release_contract() {
     for current in ["v0.1.0", "v0.2.0-beta.1"] {
         assert_eq!(check(&feed, json!({"version":current}))["available"], false);
     }
-    assert!(offer(b"[]", installed.clone()).is_err());
-    assert!(offer(b"{}", installed.clone()).is_err());
+    assert_eq!(
+        offer(b"[]", installed.clone()).unwrap_err().to_string(),
+        "UPDATE_EMPTY"
+    );
+    assert_eq!(
+        offer(b"{}", installed.clone()).unwrap_err().to_string(),
+        "UPDATE_INVALID"
+    );
+    assert_eq!(check(&feed, installed.clone())["issue"], "UPDATE_PLATFORM");
     let files = [
         ("windows", "x86_64", false, "Windows-x64.zip"),
         ("macos", "aarch64", false, "macOS-universal.zip"),
@@ -199,13 +220,18 @@ fn desktop_release_contract() {
         let assets = &mut feed[2]["assets"];
         *assets = json!([asset(name), asset("SHA256SUMS.txt")]);
         assert_eq!(check(&feed, info.clone())["size"], 123);
+        feed[2]["assets"] = json!([asset(name)]);
+        let incomplete = check(&feed, info.clone());
+        assert_eq!(incomplete["issue"], "UPDATE_MANIFEST");
+        assert!(incomplete.get("download").is_none());
         for bad in [
-            json!([asset(name)]),
             json!([asset(name), asset(name), asset("SHA256SUMS.txt")]),
             json!([asset("other"), asset("SHA256SUMS.txt")]),
         ] {
             feed[2]["assets"] = bad;
-            assert!(check(&feed, info.clone()).get("download").is_none());
+            let incomplete = check(&feed, info.clone());
+            assert_eq!(incomplete["issue"], "UPDATE_PACKAGE");
+            assert!(incomplete.get("download").is_none());
         }
         feed[2]["assets"] = json!([asset(name), asset("SHA256SUMS.txt")]);
         feed[2]["assets"][0]["browser_download_url"] = json!("https://example.org/download");

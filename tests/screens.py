@@ -74,7 +74,9 @@ async def check_web_settings(pc, capture):
             return await route.fulfill(json={"ok":False,"error":"UPDATE_LIMIT"})
         update=dict(latest=latest,version="v99.0.0-beta.9",available=True,package=package,
                     release=f"{releases}/tag/{latest}")
-        if n==3:
+        if n==2:
+            update.update(issue="UPDATE_MANIFEST")
+        elif n==3:
             update.update(size=1048576,download=root+package,checksums=root+"SHA256SUMS.txt")
         elif n==4:
             update.update(version=latest,available=False)
@@ -109,7 +111,7 @@ async def check_web_settings(pc, capture):
         await expect(status).to_contain_text("限制")
         await expect(releases_link).to_be_focused()
         await retry.click()
-        await expect(status).to_contain_text("暂未找到")
+        await expect(status).to_contain_text("校验清单")
         await expect(status.locator("a")).to_have_attribute("href",f"{releases}/tag/{latest}")
         await expect(releases_link).to_have_attribute("href",releases)
         await retry.click()

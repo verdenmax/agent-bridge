@@ -3694,6 +3694,8 @@ const updateProblems={
   UPDATE_INVALID:"无法核对 GitHub 发布信息，请直接查看发布页。",
   UPDATE_EMPTY:"发布列表中还没有可识别的版本，请直接查看 GitHub 发布页。",
   UPDATE_MANIFEST:"该版本暂未提供校验清单。请稍后重试或查看 GitHub 发布页。",
+  UPDATE_PLATFORM:"此系统或处理器架构暂无对应的电脑端安装包。",
+  UPDATE_PACKAGE:"此版本的电脑端安装包缺失或无法核对，请稍后重试或查看发布页。",
   UPDATE_VERSION:"无法识别本机版本，请手动核对发布页。"
 };
 // One in-flight lookup per tab. A closed dialog is never replaced by a late response.
@@ -3729,7 +3731,7 @@ const desktopUpdates=(()=>{
       if(!available){
         status.textContent="已检查 GitHub 上的正式版和 Beta 版。";
       }else if(!download){
-        status.textContent="暂未找到适合这台电脑的完整更新包。";
+        status.textContent=updateProblems[result.issue]||"暂未找到适合这台电脑的完整更新包。";
       }else{
         status.textContent="下载后请核对校验值。等受管任务结束，再退出并替换电脑端程序，保留原状态目录。";
         const link=githubLink("下载更新 · "+(size/1048576).toFixed(1)+" MiB",download,"primary");
