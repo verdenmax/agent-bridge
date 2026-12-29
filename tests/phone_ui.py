@@ -482,6 +482,40 @@ class Device:
         await page.locator("#disconnect").click()
         await page.locator(".computers").click()
 
+    async def foreground(self,visibility):
+        page=self.page
+        draft,send=page.locator("#text"),page.locator("#send")
+        await draft.fill("回到手机")
+        await expect(send).to_be_enabled()
+        for first_watch,part in ((False,"继续"),(True,"输入")):
+            # An old decision stands in for a request already handled on the
+            # computer. A fresh snapshot must remove it, even if grants lag.
+            await visibility(page,True)
+            gate=asyncio.Event()
+            if first_watch:self.scope_gate=gate
+            else:self.watch_gate=gate
+            try:
+                await page.evaluate("""()=>decisions([{kind:"approval",request:"before-hide",
+                  title:"等待核对",decisions:["deny","approve"]}])""")
+                approval=page.locator('#decisions [data-request="before-hide"] .primary')
+                await visibility(page,False)
+                if first_watch:
+                    await expect(approval).to_have_count(0)
+                else:
+                    await page.wait_for_function("()=>!refreshing")
+                    await expect(approval).to_be_disabled()
+                await expect(page.locator("#live")).to_have_text("同步中")
+                await expect(send).to_be_disabled()
+                await expect(draft).to_be_focused()
+                await page.keyboard.insert_text(part)
+            finally:
+                gate.set()
+                self.scope_gate=self.watch_gate=None
+            await expect(send).to_be_enabled()
+            await expect(approval).to_have_count(0)
+        await expect(draft).to_have_value("回到手机继续输入")
+        await draft.fill("")
+
     async def failed_switch(self):
         page=self.page
         # Reuse the authorized session for the post-create first watch.

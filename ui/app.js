@@ -1570,8 +1570,21 @@ function confirmReviewer(choice,presets){
 // A managed engine can go offline before the roster catches up.
 const taskOffline=(row=current)=>row?.state==="offline"||
   snapshot?.offline===true&&row?.session===current?.session;
-function sessionReady(){
+function sessionReadable(){
   return !!(current&&online&&!watchError&&snapshot&&!taskOffline());
+}
+// On foregrounding, a stale follow-up would dispatch as a normal message
+// even if another client answered it. Both reads must cover the same grant.
+let foregroundCheck;
+function confirmForeground(source){
+  if(foregroundCheck?.version!==version)return false;
+  foregroundCheck[source]=watchScopeRevision;
+  if(foregroundCheck.list!==watchScopeRevision||foregroundCheck.watch!==watchScopeRevision)return false;
+  foregroundCheck=null;
+  return true;
+}
+function sessionReady(){
+  return sessionReadable()&&foregroundCheck?.version!==version;
 }
 function syncPairButtons(){
   const pair=$("pair"),computer=$("pairComputer");
@@ -1654,7 +1667,7 @@ function controls(){
   const waiting=occupied||!!snapshot&&!!issue&&(history?!resumeIssue(current,snapshot,true):external);
   const blockedIssue=waiting?"":issue;
   $("composer").classList.toggle("blocked",!!blockedIssue&&!!snapshot);
-  const ready=sessionReady();
+  const ready=sessionReady(),readable=sessionReadable();
   // A subscription changes the action list even when the terminal is
   // waiting on exactly the same question and watch has no new snapshot.
   if(snapshot?.waiting_on&&!snapshot.pending?.length)decisions([],null,snapshot.waiting_on);
@@ -1687,7 +1700,7 @@ function controls(){
   // adjacent policy target in place without keeping a file action alive.
   attach.classList.toggle("reserveSlot",attach.hidden&&(!mobile||catalog?.write)&&executing(current)&&
     (current.engine==="codex"||current.managed&&current.engine==="claude"));
-  attach.disabled=attach.hidden||lock||!!fileCheck||!ready;
+  attach.disabled=attach.hidden||lock||!!fileCheck||!readable;
   attach.onclick=canUpload?attachmentOptions:()=>browse();
   attach.title=canUpload?(canBrowse?"添加附件或浏览项目":"添加附件"):"浏览项目文件";
   const count=!$("attachments").hidden&&selected.length;
@@ -1696,7 +1709,7 @@ function controls(){
   const canStop=active&&has("interrupt");
   // The roster and the turn snapshot arrive independently. Between them keep
   // the disabled send target in place. Neither read alone authorizes a write.
-  const syncingTurn=mobile&&ready&&!history&&!issue&&!sendable&&!canStop&&
+  const syncingTurn=mobile&&readable&&!history&&!issue&&!sendable&&!canStop&&
     active!==executing(current)&&(has("send")||has("steer")||has("interrupt"));
   if(activeReply?.isConnected){
     const q=snapshot&&latestFollowup(snapshot.events||[]);
@@ -1710,14 +1723,14 @@ function controls(){
   const blocked=errors[current.readonly_reason]||(active||executing(current)?"当前轮次正在运行":"此会话为只读");
   // Never briefly disable a focused draft while reconciling a read-only turn.
   const localDraft=typingOffline===version&&snapshot&&!taskOffline()&&(!mobile||catalog?.write);
-  $("text").disabled=!ready&&!localDraft||(history||issue?!!blockedIssue||lock:!sendable&&!draftOnly);
-  if(ready||$("text").disabled)typingOffline=null;
+  $("text").disabled=!readable&&!localDraft||(history||issue?!!blockedIssue||lock:!sendable&&!draftOnly);
+  if(readable||$("text").disabled)typingOffline=null;
   let message="";
   if(history||issue){
     $("text").placeholder=!snapshot?"正在检查原会话…":blockedIssue?"":lock?"正在连接原会话…":"继续对话…";
     message=ready&&!lock&&issue===bindingPending?issue:blockedIssue||attempts.get(current.session)?.problem||"";
   }else{
-    $("text").placeholder=taskOffline()?"会话已离线":!ready?"等待连接…":syncingTurn?"发送消息…":
+    $("text").placeholder=taskOffline()?"会话已离线":!readable?"等待连接…":syncingTurn?"发送消息…":
       draftOnly?"写下草稿，本轮结束后可发送…":!sendable?blocked:
       active&&has("steer")?"追加到当前轮次…":has("send_peer")?(active?"协作消息将排队发送…":"发送协作消息…"):"发送消息…";
     if(ready&&!sendable&&current.readonly_reason==="ARCHIVED"&&($("text").value||count))message=errors.ARCHIVED;
@@ -1749,7 +1762,7 @@ function controls(){
   $("send").disabled=!ready||lock||!!fileCheck||!sendable||reviewModel||reviewPolicy||(!selected.length&&!$("text").value.trim());
   $("redirect").hidden=!(active&&has("redirect"));$("redirect").disabled=$("send").disabled;
   const hasInput=!!($("text").value.trim()||selected.length);
-  $("send").hidden=(!sendable&&ready&&!waiting&&!syncingTurn)||(canStop&&!hasInput);
+  $("send").hidden=(!sendable&&readable&&!waiting&&!syncingTurn)||(canStop&&!hasInput);
   const action=active&&has("steer")?"追加指令":has("send_peer")?(active?"排队发送协作消息":"发送协作消息"):"发送";
   $("send").setAttribute("aria-label",action);
   if(mobile)$("send").title=action;else sendKeys.updateTitle();
@@ -2506,7 +2519,8 @@ async function watch(session,active,initialText=""){
       }
       // A delayed watch cannot clear a list outage or enable writes offline.
       backoff=900;
-      if(data.snapshot||watchError||checking){watchError="";recovered("watch");controls();}
+      const confirmed=confirmForeground("watch");
+      if(data.snapshot||watchError||checking||confirmed){watchError="";recovered("watch");controls();}
       if(mobile&&data.snapshot)tour.ready();
       if(first&&initialWrite===firstSendKey()&&!document.hidden&&data.snapshot&&!snapshot.active_turn&&
         has("send")&&!$("send").disabled&&$("text").value===first&&!selected.length)submit("send");
@@ -2528,7 +2542,9 @@ async function watch(session,active,initialText=""){
       }
       // A single engine read cannot describe the connection to the whole host.
       since=undefined;
-      if(e.message==="NO_HISTORY"&&!awaitingResume){watchError="";snapshot={events:[]};draw(snapshot);recovered("watch");}
+      if(e.message==="NO_HISTORY"&&!awaitingResume){
+        watchError="";snapshot={events:[]};draw(snapshot);recovered("watch");confirmForeground("watch");
+      }
       else failedWatch(e);
       controls();
       if(mobile&&e.message==="NO_HISTORY")tour.ready();
@@ -2685,6 +2701,7 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
     if(!next&&current)select(null);
     else if(!current&&!reading&&list.length&&(single||!taskReplies.unread(threadKey(list[0]))))select(list[0]);
     else if(next){
+      confirmForeground("list");
       const load=!has("models")&&next.actions.includes("models");
       reconcileReviewer(next);
       if(!next.title&&current.title)next.title=current.title;
@@ -4340,16 +4357,20 @@ async function boot(){
   document.addEventListener("visibilitychange",()=>{
     if(hidden===document.hidden)return;
     hidden=document.hidden;
-    restartObservations();
+    restartObservations(!hidden);
   });
 }
 // A route change and a return from the background both supersede old reads.
 // Never restart a command or auto-send a first draft on this path.
-function restartObservations(){
+function restartObservations(foreground=false){
   ++observationRevision;refreshing=false;observing=null;checkingWriter=null;scopeRequest=null;
   // Ignore late grants from the previous foreground or route.
   if(mobile)appliedScope=++scopeRead;
   if(document.hidden||$("shell").hidden)return;
+  if(foreground&&current&&current.state!=="history"){
+    foregroundCheck={version};
+    controls();
+  }
   if(current?.state==="history"&&snapshot&&!snapshot.readFailed){
     if($("text")===document.activeElement&&!$("text").disabled)typingOffline=version;
     watchError="正在重新核对原会话";

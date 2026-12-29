@@ -4944,6 +4944,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.get_by_text("used a",exact=True).wait_for()
         assert device_ui.tour_offers==1
         await expect(app.locator("#tour")).to_have_count(0)
+        await device_ui.foreground(visibility)
 
         async def second_host(_, url):
             other = await view(1000,720)
@@ -6199,6 +6200,26 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#dialogBody")).to_contain_text("局域网直连")
         await pc.locator("#close").click()
         await expect(pc.locator("#text")).to_have_value("ask")
+        # Returning to a tab with a valid old snapshot must still wait for
+        # the new watch. The list can succeed before a stale prompt disappears.
+        await expect(pc.locator("#send")).to_be_enabled()
+        await visibility(pc,True)
+        resumed_watch,allow_watch=asyncio.Event(),asyncio.Event()
+        async def delay_resume(route):
+            if route.request.post_data_json["op"]=="watch":
+                resumed_watch.set()
+                await allow_watch.wait()
+            await route.continue_()
+        await pc.route("**/rpc",delay_resume)
+        try:
+            await visibility(pc,False)
+            await asyncio.wait_for(resumed_watch.wait(),6)
+            await pc.wait_for_function("()=>online&&!refreshing")
+            await expect(pc.locator("#send")).to_be_disabled()
+            await expect(pc.locator("#text")).to_be_editable()
+        finally:
+            allow_watch.set()
+            await pc.unroute("**/rpc",delay_resume)
         await pc.locator("#send").click()
         # This real watch left the host before the decision grant changed.
         # Let it reach the WebView after the newer scope response.
