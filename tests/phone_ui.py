@@ -1411,6 +1411,8 @@ class Device:
         await buttons.nth(1).click()
         await expect(page.locator("#dialogTitle")).to_have_text("网页搜索")
         await expect(page.locator(".queryLink")).to_have_count(1)
+        await expect(page.locator("#dialogBody")).to_contain_text("developer.android.com")
+        assert (await page.locator("#dialogBody").inner_text()).count("developer.android.com")==1
         await capture(page,"phone-search")
         await page.locator(".queryLink").click()
         await expect(page.locator(".queryLink")).to_be_enabled()

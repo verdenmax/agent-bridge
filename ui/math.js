@@ -46,6 +46,7 @@ const replyMath=(()=>{
     const body=text.slice(start,stop);
     if(!body.trim())return;
     // Currency ranges, shell variables and literal examples are not TeX.
+    if(open==="$"&&/^\d[\d,.]*[，。；：、！？]/.test(body))return;
     if(open==="$"&&(/\s$/.test(body)||/[\w$]/.test(text[stop+1]||"")||body.includes("`")))return;
     return text.slice(at,stop+end.length);
   }
@@ -55,7 +56,7 @@ const replyMath=(()=>{
   }
   function block(lines,i,line){
     // A display may follow a short introduction on the same line.
-    const prefix=line.match(/^[^`\\$>#[|*-]+[:：]\s*(?=\\\[|\$\$)/)?.[0]||"";
+    const prefix=line.match(/^(?:[^`\\$>#[|*-]+|\*\*[^*\n]+\*\*)[:：]\s*(?=\\\[|\$\$)/)?.[0]||"";
     const first=line.slice(prefix.length).trimStart(),open=first.match(/^(\\\[|\$\$)/)?.[0];
     if(!open)return;
     const end=delimiters.get(open);

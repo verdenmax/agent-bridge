@@ -349,12 +349,13 @@ const phone=(()=>{
     }
     return {title:name,icon:"tool",label:status+"调用 "+name};
   }
-  function block(box,key,value,label,syntax=false){
+  function block(box,key,value,label,syntax=false,link){
     const prior=box.querySelector('[data-part="'+key+'"]');
     const row=prior||el("div",null,"part"),code=row.firstElementChild||el("pre");
     const text=typeof value==="string"?value:JSON.stringify(value,null,2);
     if(prior&&code.textContent===text)return prior;
-    if(syntax){
+    if(link)code.replaceChildren(link);
+    else if(syntax){
       const tokens=text.match(/^(\s*\S+)(\s+-\S+)?([\s\S]*)$/);
       if(tokens)code.replaceChildren(el("em",tokens[1]),el("strong",tokens[2]||""),tokens[3]);
       else code.textContent=text;
@@ -390,22 +391,17 @@ const phone=(()=>{
     row.title=view.label;
     return row;
   }
-  function details(e,session,thread,approval,source,body){
-    const view=describe(e);
+  // Saved pages contain already projected text. Share rendering and copy
+  // controls, while keeping record lookup and navigation on the live path.
+  function toolContent(e,view,body,offline=false){
     const parts=[],blocks=[],box=body?.querySelector(".callBox")||el("div",null,"callBox");
-    const files=messageFiles.tool(e,thread,body);
-    if(files)parts.push(files);
-    const child=childLink(e,thread,body,source);
-    if(child)parts.push(child);
     if(view.queries?.length){
       for(const q of view.queries){
-        const label=el("div",null,"queryText");label.append(el("b","查询"));
-        let url;
+        let url,link;
         try{url=new URL(q);}catch{}
-        if(url&&["https:","http:"].includes(url.protocol)&&!url.username&&!url.password){
-          const link=button(q,"queryLink",()=>native({action:"openLink",url:url.href}));label.append(link);
-        }else label.append(el("span",q));
-        parts.push(label);blocks.push(block(box,"query"+blocks.length,q,"查询"));
+        if(!offline&&url&&["https:","http:"].includes(url.protocol)&&!url.username&&!url.password)
+          link=button(q,"queryLink",()=>native({action:"openLink",url:url.href}));
+        blocks.push(block(box,"query"+blocks.length,q,"查询",false,link));
       }
     }else if(view.command)blocks.push(block(box,"command",view.command,"命令",true));
     else if(e.input)blocks.push(block(box,"input",e.input,"输入"));
@@ -425,8 +421,26 @@ const phone=(()=>{
       parts.push(meta);
     }
     if(e.truncated)parts.push(el("p","预览已截断。"));
+    return parts;
+  }
+  function savedTool(e){
+    const view=describe(e),row=el("details",null,"savedTool");
+    row.append(el("summary",view.label));
+    row.ontoggle=()=>{
+      if(!row.open||row.childElementCount!==1)return;
+      const parts=toolContent(e,view,null,true);
+      if(e.record||!parts.length)parts.push(el("p","完整记录需联网后在原会话中查看。","drawerHint"));
+      row.append(...parts);
+    };
+    return row;
+  }
+  function details(e,session,thread,approval,source,body){
+    const view=describe(e);
+    const parts=[messageFiles.tool(e,thread,body),childLink(e,thread,body,source)].filter(Boolean);
+    const content=toolContent(e,view,body);
+    parts.push(...content);
     if(e.record)parts.push(recordButton(body,session,e));
-    else if(!blocks.length)parts.push(el("p","没有可查看的详情。请检查电脑端工作区权限。"));
+    else if(!parts.length)parts.push(el("p","没有可查看的详情。请检查电脑端工作区权限。"));
     if(body){
       $("dialogTitle").textContent=view.title;
       updateRows(body,parts);
@@ -995,5 +1009,5 @@ const phone=(()=>{
       if(enabled===false)show(false);
     };
   }
-  return {init,settings,syncSettings,syncConnection,cameraProblem,controls:sync,tool,describe,syncApprovalSheet,syncToolSheet,updates,cancel,coverComposer,afterDictation,recording:()=>!!dictation,nextTag};
+  return {init,settings,syncSettings,syncConnection,cameraProblem,controls:sync,tool,savedTool,describe,syncApprovalSheet,syncToolSheet,updates,cancel,coverComposer,afterDictation,recording:()=>!!dictation,nextTag};
 })();

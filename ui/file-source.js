@@ -50,6 +50,12 @@ const fileSnapshots=(()=>{
     if(start===0&&blob.size===size)return blob;
   }
   const identity=f=>JSON.stringify(f.path?["file",f.fileSession,f.root,f.project,f.path]:["attachment",f.session,f.id]);
+  function projectOf(key){
+    try{
+      const parts=JSON.parse(key);
+      if(parts[0]==="file"&&typeof parts[3]==="string")return parts[3];
+    }catch{} // The display label is optional in earlier indexes.
+  }
   function source(f,request,zipHeader){
     const key=identity(f);
     let total,stamp;
@@ -177,5 +183,5 @@ const fileSnapshots=(()=>{
       smallFile:(cap,live,progress)=>read(0,undefined,live,progress,false,{cap,whole:true}),
       get size(){return total;},get version(){return stamp;}};
   }
-  return {source,clear,key:identity,decode};
+  return {source,clear,key:identity,projectOf,decode};
 })();

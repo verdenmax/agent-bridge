@@ -547,6 +547,11 @@ async def check_composer(page):
         $("text").value="original";box.querySelector(".primary").click();
         choose.click();
         if(box.textContent.includes("请先选择"))throw Error("stale answer warning");
+        keepAnswers();
+        const returned=followupCard(event.followup,current);
+        if(returned.querySelector("textarea").value!=="Second"||
+           returned.querySelector('[aria-pressed="true"]')?.textContent!=="Second")
+          throw Error("reopening a question lost the selected answer");
         const editing=box.querySelector("textarea");
         editing.focus();editing.setSelectionRange(1,4);
         if(mobile){
@@ -1078,9 +1083,16 @@ async def offline_history(b,link):
         hint=" [查看材料](offline.txt#L1)" if i==169 else ""
         return json.dumps({"type":"response_item","payload":{"type":"message",
             "role":"assistant" if i else "user","content":[{"text":f"Cached message {i}."+hint}]}})
+    def trace():
+        for i in range(170):
+            if i==169:
+                for part in [dict(type="function_call",name="exec_command",arguments='{"cmd":"pwd"}'),
+                             dict(type="function_call_output",output="local tool result")]:
+                    yield json.dumps(dict(type="response_item",payload=dict(part,call_id="local")))
+            yield message(i)
     log.write_text(json.dumps({"type":"session_meta","payload":{
         "cwd":str(b.project),"id":"00000000-0000-4000-8000-000000001111"}})+"\n"+
-        "\n".join(message(i) for i in range(170))+"\n")
+        "\n".join(trace())+"\n")
     phone=Phone()
     target=dict(v=1,to=await b.call("address"),relay=False)
     peer=phone.native(dict(action="identity"))["data"]
@@ -1185,6 +1197,10 @@ async def offline_history(b,link):
             await expect(app.locator("#localHistory .settingsItem").first).to_contain_text(b.project.name)
             await app.locator("#localHistory .settingsItem").first.click()
             await expect(app.locator(".cacheReader")).to_contain_text("Cached message 169.")
+            tool=app.locator(".cacheReader .savedTool")
+            await tool.locator("summary").click()
+            await expect(tool.locator(".callBox")).to_contain_text("local tool result")
+            await expect(tool.locator(".callBox")).to_contain_text("pwd")
             await app.locator(".cacheReader").get_by_role("button",name="查看材料").click()
             await app.locator("#fileViewer").get_by_role("button",name="分享文件").click()
             async with asyncio.timeout(6):
@@ -1243,27 +1259,44 @@ async def offline_history(b,link):
             await expect(app.locator("#messages")).to_contain_text("Cached message 171.")
             await app.locator(".cacheReader .settingsItem").first.click()
             await expect(app.locator(".cacheReader")).to_contain_text("Cached message 171.")
-            offline=True
-            await app.reload()
-            await app.locator("#localHistory .settingsItem").filter(has_text="外部改名").first.click()
-            more=app.get_by_text("加载更早的记录",exact=True)
-            await expect(app.locator(".cacheReader")).to_contain_text("Cached message 171.")
-            for _ in range(2):
-                if await more.is_visible():await more.click()
-            reader=await app.locator(".cacheReader").inner_text()
-            assert list(map(int,re.findall(r"message (\d+)\.",reader)))==list(range(172))
-            offline=False
-            await app.reload()
-            await open_log("Cached message 171.")
+            async def verify_offline(count):
+                nonlocal offline
+                offline=True
+                await app.reload()
+                await app.locator("#localHistory .settingsItem").filter(has_text="外部改名").first.click()
+                more=app.get_by_text("加载更早的记录",exact=True)
+                reader=app.locator(".cacheReader")
+                await expect(reader).to_contain_text(f"Cached message {count-1}.")
+                async with asyncio.timeout(6):
+                    while await more.is_visible():await more.click()
+                assert list(map(int,re.findall(r"message (\d+)\.",await reader.inner_text())))==list(range(count))
+                offline=False
+                await app.reload()
+                await open_log(f"Cached message {count-1}.")
+            await verify_offline(172)
             await app.evaluate("loadEarlier()")
             assert requests[-1][0]["event_base"]=="0"
             async with asyncio.timeout(5):
                 while len(json.loads(files[-1])["rows"])!=2:await asyncio.sleep(.05)
+            # A whole new window displaces the previous head. Reading across
+            # the gap must bring back the original prefix after a cold start.
+            count=172+await app.evaluate("snapshot.events.length")+1
+            with log.open("a") as out:
+                for i in range(172,count):print(message(i),file=out)
+            await app.evaluate("readHistory()")
+            await expect(app.locator("#messages")).to_contain_text(f"Cached message {count-1}.")
+            async with asyncio.timeout(6):
+                while True:
+                    rows=json.loads(files[-1])["rows"]
+                    if any(r.get("before") and "Cached message 172." in files[r["slot"]] for r in rows):
+                        break
+                    await asyncio.sleep(.05)
+            await verify_offline(count)
             # Turning storage off clears all pages and survives a cold start.
             await toggle("关闭并清空","开启离线阅读")
             assert not files and not stored
             await app.reload()
-            await open_log("Cached message 171.")
+            await open_log(f"Cached message {count-1}.")
             assert not files and "event_base" not in requests[-1][0]
             await open_file("final revision")
             assert not stored
@@ -1861,6 +1894,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             gate.unlink(missing_ok=True)
         await expect(pc.locator("#writerNotice")).to_be_hidden(timeout=9000)
         await expect(pc.locator("#text")).to_have_value("继续原会话")
+        await expect(pc.locator("#receipt")).to_contain_text("消息未发送")
         await expect(pc.locator("#send")).to_be_enabled()
         assert not await b.call("list")
         await pc.locator("#filter").fill("Start 1")
@@ -3136,6 +3170,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.evaluate("""()=>{
           Object.defineProperty(navigator,"clipboard",{value:null,configurable:true});
           const node=document.createElement('div');
+          const sample=document.createElement('div');
+          renderResponse(sample,"> ~~~sh\\n> > report.log\\n> >>> print(1)\\n> ~~~\\n\\n    a\\n\\n    b");
+          const copied=Array.from(sample.querySelectorAll("pre"),pre=>pre.textContent);
+          if(json(copied)!==json(["> report.log\\n>>> print(1)","a\\n\\nb"]))throw Error("changed code example");
           const table="键 | 值\\n-- | --\\nA | 1\\n",code="~~~js\\nlet answer";
           renderResponse(node,table);
           sessionModal("代码",node);

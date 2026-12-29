@@ -5,7 +5,12 @@
 const historyCache=(()=>{
   const slots=48,days=30,retention=days*86400000,limit=300*1024,hotPages=4;
   const bytes=new TextEncoder();
-  const disk=(peer,op,slot=-1,data)=>native({action:"historyCache",peer,op,slot,data});
+  function disk(peer,op,slot=-1,data){
+    // Native page operations are idempotent. A single transient failure
+    // during an app transition need not disable the cache for this visit.
+    const run=()=>native({action:"historyCache",peer,op,slot,data});
+    return run().catch(run);
+  }
   const stamp=/^\d+:[a-f0-9]{64}$/;
   const validTime=until=>Number.isFinite(until)&&until>Date.now();
   const fresh=record=>validTime(record.time+retention)&&record.time<=Date.now()+60000;
@@ -16,10 +21,15 @@ const historyCache=(()=>{
     queue=job.catch(()=>{});
     return job;
   }
-  const index=s=>disk(s.peer,"write",-1,json(s.book));
+  // Freeze each publication when enqueued. Later pages may still be waiting
+  // for their body write when an earlier publication reaches the OS.
+  function publication(s){
+    const book=s.book,data=json(book);
+    return ()=>s.book===book&&!s.error&&disk(s.peer,"write",-1,data);
+  }
   function publish(s){
     const book=s.book;
-    serial(()=>s.book===book&&index(s)).catch(()=>{
+    serial(publication(s)).catch(()=>{
       if(s===state&&s.book===book){s.error=true;refresh();}
     });
   }
@@ -32,6 +42,11 @@ const historyCache=(()=>{
   const identity=({session,engine,thread_ref,project})=>({session,engine,thread:thread_ref,project});
   const same=(a,b)=>a.session===b.session&&a.engine===b.engine&&a.thread===b.thread&&a.project===b.project;
   const previous=(rows,row)=>row.next==null?null:rows.find(r=>same(r,row)&&r.before===row.next);
+  // A jump of at least one window has no overlap yet. Keep the old tail
+  // provisionally until the viewer fetches the missing interval. It is never
+  // traversed by the reader until a cursor or positioned overlap matches.
+  const awaiting=new WeakMap();
+  const candidate=(rows,row)=>rows.includes(awaiting.get(row))?awaiting.get(row):null;
   // A roster can learn about a rename after the last changed watch. Preserve
   // the original page age, order and version when updating the label alone.
   function titles(list){
@@ -80,9 +95,11 @@ const historyCache=(()=>{
       $("emptyBody").textContent=computers.title()+" · 本机只读";
     }
   }
-  function clearView(){
-    $("cachePreview")?.remove();
-    if($("dialogBody").querySelector(".cacheReader")){
+  function clearView(stale){
+    const affected=node=>node&&(!stale||stale.some(r=>node.localPage&&same(node.localPage,r)));
+    const preview=$("cachePreview");
+    if(affected(preview))preview.remove();
+    if(affected($("dialogBody").querySelector(".cacheReader"))){
       dismiss();$("dialogBody").replaceChildren();
     }
   }
@@ -95,7 +112,12 @@ const historyCache=(()=>{
       state.book=null;state.hot.clear();state.epoch++;
       clearView();refresh();
     }
-    return serial(()=>disk(peer,"clear"));
+    return serial(async()=>{
+      // Invalidate the entry point first. If cleanup is interrupted, a cold
+      // start sees the empty index and finishes removing only chat pages.
+      await disk(peer,"write",-1,"").catch(()=>{});
+      return disk(peer,"clear");
+    });
   }
   // Stop both producers before the first native clear. A switch can detach
   // this store while the OS is working, so always address the original peer.
@@ -116,7 +138,7 @@ const historyCache=(()=>{
     const book=s.book;
     const rows=book.rows.filter(r=>!stale.includes(r)),keep=new Set();
     for(const head of rows)if(head.before===null){
-      for(let row=head;row&&!keep.has(row);row=previous(rows,row))keep.add(row);
+      for(let row=head;row&&!keep.has(row);row=previous(rows,row)||candidate(rows,row))keep.add(row);
     }
     const removed=book.rows.filter(r=>!keep.has(r));
     if(!removed.length)return false;
@@ -131,7 +153,7 @@ const historyCache=(()=>{
   function retire(s,stale){
     if(!prune(s,stale))return;
     publish(s);
-    if(stale.length)clearView();
+    if(stale.length)clearView(stale);
     refresh();
   }
   function expire(s){
@@ -151,7 +173,9 @@ const historyCache=(()=>{
     const until=policy?.expires===null?Number.MAX_SAFE_INTEGER:policy?.expires*1000;
     const grant=policy?.version===1&&validTime(until)&&data.grant_revision;
     state.grant=grant||null;state.until=until;
-    if(state.book&&(state.book.grant!==grant||state.book.until>until))
+    if(state.unread&&!state.loading&&state.enabled){
+      restore(state);
+    }else if(state.book&&(state.book.grant!==grant||state.book.until>until))
       erase(state.peer).catch(()=>{});
     else refresh();
   }
@@ -163,10 +187,17 @@ const historyCache=(()=>{
       s.ready=clearAll(peer).catch(()=>{if(s===state){s.error=true;refresh();}});
       return;
     }
-    s.loading=true;
+    restore(s);
+  }
+  function restore(s){
+    const {peer,epoch}=s;
+    s.loading=true;s.unread=false;
     s.ready=serial(async()=>{
       const raw=await disk(peer,"read");
-      if(s!==state||s.epoch||!raw)return;
+      if(s!==state||s.epoch!==epoch)return;
+      s.error=false;
+      if(raw===""){await disk(peer,"clear");return;}
+      if(!raw)return;
       const book=JSON.parse(raw);
       if(!book.grant||!validTime(book.until)||!Array.isArray(book.rows)||book.rows.length>slots||
         s.grant!==undefined&&(s.grant!==book.grant||book.until>s.until)){
@@ -174,7 +205,9 @@ const historyCache=(()=>{
       }
       for(const item of book.rows)item.seq=0;
       s.book=book;retire(s,[]);expire(s);
-    }).catch(()=>{s.error=true;}).finally(()=>{
+    }).catch(()=>{
+      if(s===state&&s.epoch===epoch)s.error=s.unread=true;
+    }).finally(()=>{
       if(s===state){s.loading=false;refresh();}
     });
   }
@@ -251,11 +284,12 @@ const historyCache=(()=>{
     prune(s);
     // The renderer may reconcile a streamed reply in-place.
     touch(s,row,JSON.parse(body).events);
-    // Coalesce rapid observations and don't serialize a disk write into a watch.
+    const publish=publication(s);
+    // Queue each page with its matching index. A watch never waits for disk.
     serial(async()=>{
-      if(s.book!==book||!book.rows.includes(row))return;
+      if(s.book!==book||s.error)return;
       await disk(s.peer,"write",row.slot,body);
-      if(s.book===book)await index(s);
+      await publish();
     }).catch(()=>{if(s===state&&s.book===book){s.error=true;refresh();}});
     expire(s);refresh();
   }
@@ -267,12 +301,15 @@ const historyCache=(()=>{
     s.book.rows=[row,...rows.filter(r=>r!==row)];
     publish(s);refresh();
   }
-  function availableSlot(rows,meta){
+  function availableSlot(rows,meta,rejoining=false){
     if(rows.length<slots)
       return Array.from({length:slots},(_,i)=>i).find(i=>!rows.some(r=>r.slot===i));
     // Older pages are reached through their newer neighbour. Evict only
     // the end of another chain so every remaining page stays reachable.
-    return rows.findLast(r=>(meta.before===null||!same(r,meta))&&!previous(rows,r))?.slot;
+    // A normal page-back cannot evict the page that links to it. When
+    // joining a displaced window, its oldest tail is eligible for eviction.
+    return rows.findLast(r=>(rejoining||meta.before===null||!same(r,meta))&&
+      !previous(rows,r)&&!candidate(rows,r))?.slot;
   }
   // A sliding window can displace the first few events of a saved page.
   // Only join at a verified overlap of positioned, identical events. Reuse
@@ -299,7 +336,7 @@ const historyCache=(()=>{
           prior.take+=at;prior.before=meta.next;
           return slot;
         }
-        slot=availableSlot(book.rows,meta);
+        slot=availableSlot(book.rows,meta,true);
         if(slot==null||slot===old.slot)return;
       }
       page.take=at;page.before=meta.next;
@@ -307,10 +344,13 @@ const historyCache=(()=>{
     }
   }
   function remember(s,book,meta,events,version){
-    const old=book.rows.find(item=>item.session===meta.session&&item.before===meta.before);
+    const parent=meta.before==null?null:book.rows.find(r=>same(r,meta)&&r.next===meta.before);
+    if(meta.before!==null&&!parent)return;
+    const old=book.rows.find(item=>same(item,meta)&&item.before===meta.before)||
+      (parent&&candidate(book.rows,parent));
     const matches=old&&same(old,meta)&&fresh(old);
     const unchanged=matches&&!old.take&&old.version===version;
-    if(unchanged&&s.hot.get(old.slot)?.row===old&&old.next===meta.next){
+    if(unchanged&&old.before===meta.before&&s.hot.get(old.slot)?.row===old&&old.next===meta.next){
       old.seq=meta.seq;
       if(old.title!==meta.title){
         old.title=meta.title;
@@ -319,7 +359,6 @@ const historyCache=(()=>{
       }
       return;
     }
-    if(meta.before!==null&&!book.rows.some(r=>same(r,meta)&&r.next===meta.before))return;
     const body=json({version,events});
     if(body.length>limit||bytes.encode(body).length>limit){
       if(old)retire(s,[old]);
@@ -327,15 +366,24 @@ const historyCache=(()=>{
     }
     let slot=old?.slot??availableSlot(book.rows,meta);
     if(slot==null)return;
+    let hold;
     if(matches&&meta.next!=null){
-      if(old.next===meta.next)meta.gap=old.gap;
+      if(old.next===meta.next){meta.gap=old.gap;hold=candidate(book.rows,old);}
       else if(!previous(book.rows,meta)){
         const moved=bridge(s,book,old,meta,events);
         if(moved!=null)slot=moved;
-        else if(old.gap||previous(book.rows,old))meta.gap=true;
+        else if(old.gap||previous(book.rows,old)){
+          meta.gap=true;
+          const spare=availableSlot(book.rows,meta,true);
+          if(spare!=null&&spare!==old.slot){
+            old.before=undefined;hold=old;slot=spare;
+          }
+        }
       }
     }
-    write(s,book,{...meta,slot,version,time:unchanged?old.time:Date.now()},body);
+    const row={...meta,slot,version,time:unchanged?old.time:Date.now()};
+    if(hold)awaiting.set(row,hold);
+    write(s,book,row,body);
   }
   // The server compares an ordered prefix of already projected events.
   // Reassemble it before exposing the response to any live consumer.
@@ -354,7 +402,9 @@ const historyCache=(()=>{
     // A locally shortened page is not a server-issued base for its new cursor.
     const old=entries().find(item=>item.before===before&&same(item,key));
     const saved=old?.take?null:await read(s,old);
-    const active=()=>s===state&&s.book===book&&view===version&&revision===observationRevision&&
+    // Older pages are pinned to their cursor across route/foreground changes.
+    // A live watch must still belong to the latest observation.
+    const active=()=>s===state&&s.book===book&&view===version&&(before!==null||revision===observationRevision)&&
       current&&same(key,identity(current));
     if(!active())return call(args);
     if(saved&&!snapshot&&before===null&&!pages.resuming){
@@ -363,7 +413,9 @@ const historyCache=(()=>{
     }
     // Only an explicit page-back may span a saved prefix and its neighbour.
     // Check those slots alongside the authorized request, never on a watch.
-    const boundary=old?.take&&before!=null&&Promise.all([read(s,old),read(s,previous(book.rows,old))]);
+    const parent=before!=null&&book.rows.find(r=>same(r,key)&&r.next===before);
+    const edge=parent&&(old?.take?old:candidate(book.rows,parent));
+    const boundary=edge&&Promise.all([read(s,edge),read(s,previous(book.rows,edge))]);
     const result=await call({...args,event_base:saved?old.version:"0"});
     const page=op==="watch"?result.snapshot:result;
     if(!Array.isArray(page?.events))return result;
@@ -429,7 +481,7 @@ const historyCache=(()=>{
     const root=el("div",null,"cacheItems");
     for(const event of events){
       if(event.kind==="tool"){
-        root.append(el("p",event.name||"工具调用","drawerHint"));continue;
+        root.append(phone.savedTool(event));continue;
       }
       if(event.role==="assistant"||event.role==="user"||event.role==="peer"){
         // Only the local resolver sees the original identity. Do not supply
@@ -440,18 +492,20 @@ const historyCache=(()=>{
           const f=part?.path?messageFiles.projectRef(part.path,{session,project},event.cwd):{...part,session};
           root.append(f&&!part?.unavailable?offlineFiles.reference(f):el("small","附件未保存到本机"));
         }
-      }else if(event.text)root.append(el("p",event.text,"drawerHint"));
+      }else if(["system","summary","plan"].includes(event.role))root.append(transcriptNote(event));
+      else if(event.text)root.append(el("p",event.text,"drawerHint"));
     }
     return root;
   }
   function preview(row,events){
     if($("cachePreview"))return;
-    const box=el("div");box.id="cachePreview";
+    const box=el("div");box.id="cachePreview";box.localPage=row;
     box.append(el("p","本机记录 · 正在核对最新消息","drawerHint"),render(events,row));
     $("messages").before(box);end();
   }
   async function show(first,back){
     const s=state,root=el("div",null,"cacheReader"),more=button("加载更早的记录","quiet wide",older);
+    root.localPage=first;
     const project=projects(heads()).get(first.project);
     root.append(el("p",["本机只读",project,new Date(first.time).toLocaleString()].filter(Boolean).join(" · "),"drawerHint"),more);
     settingsModal("离线 · "+first.title,root);parentPage(back||dismiss);

@@ -20,6 +20,7 @@ const offlineFiles=(()=>{
   }
   function changed(){
     historyCache.refresh();
+    $("dialogBody").querySelector(".copyList")?.sync?.();
     for(const el of document.querySelectorAll(".savedFileReference"))el.sync?.();
   }
   // Replacing a file must not remove the remaining parts beneath a viewer.
@@ -39,6 +40,9 @@ const offlineFiles=(()=>{
       r.size>filePreview.fileLimit||typeof r.name!=="string"||typeof r.key!=="string"||
       typeof r.path!=="string"||!Number.isFinite(r.time)))
       throw Error("DEVICE_STORAGE");
+    // Early file indexes kept the project only inside the identity tuple.
+    for(const row of rows)if(row.path&&!row.project)
+      row.project=fileSnapshots.projectOf(row.key);
     return rows;
   }
   function detach(){
@@ -203,29 +207,43 @@ const offlineFiles=(()=>{
   function list(s,back){
     if(!s?.enabled||!computers.offlineReading(s.peer))return;
     const body=el("div",null,"cacheRows copyList");
-    const usage=messageFiles.size(total(s.rows));
     if(s.failed){
       const retry=button("重新读取","border wide",async()=>{
         await restore(s);
         if(inDialog(retry))list(s,back);
       });
       body.append(el("p","暂时无法读取离线文件。请先重试，清空会删除本机副本。"),retry);
-    }else body.append(el("p",s.rows.length+" 个文件 · "+usage+" / 512 MiB · 本机副本","drawerHint"));
-    const labels=projects(s);
-    for(const row of s.rows){
-      const label=el("span");
-      label.append(el("b",row.name));
-      const directory=[row.rootLabel||labels.get(row.project),row.path.slice(0,-row.name.length)].filter(Boolean).join(" / ");
-      if(directory)label.append(el("small",directory,"copyFolder"));
-      const stamp=new Date(row.time).toLocaleString("zh-CN",{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
-      label.append(el("small",[row.path?"项目文件":"消息附件",messageFiles.size(row.size),stamp].join(" · ")));
-      const b=button("","settingsItem",()=>{
-        const latest=s.rows.find(item=>item.key===row.key);
-        if(!latest)throw Error("此副本已移除，请重新打开离线文件。");
-        show(s,latest);
-      });
-      b.append(icon("document"),label,icon("chevron"));
-      body.append(b);
+    }else{
+      const usage=el("p","","drawerHint"),buttons=new Map();
+      body.sync=()=>{
+        const labels=projects(s),items=[usage];
+        usage.textContent=s.rows.length+" 个文件 · "+messageFiles.size(total(s.rows))+" / 512 MiB · 本机副本";
+        for(const row of s.rows){
+          const key=row.key;
+          let b=buttons.get(key);
+          if(!b){
+            b=button("","settingsItem",()=>{
+              const latest=s.rows.find(item=>item.key===key);
+              if(!latest)throw Error("此副本已移除，请重新打开离线文件。");
+              show(s,latest);
+            });
+            b.label=el("span");
+            b.append(icon("document"),b.label,icon("chevron"));
+          }
+          const directory=[row.rootLabel||labels.get(row.project),row.path.slice(0,-row.name.length)].filter(Boolean).join(" / ");
+          if(b.token!==row.token||b.directory!==directory){
+            b.token=row.token;b.directory=directory;
+            b.label.replaceChildren(el("b",row.name));
+            if(directory)b.label.append(el("small",directory,"copyFolder"));
+            const stamp=new Date(row.time).toLocaleString("zh-CN",{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
+            b.label.append(el("small",[row.path?"项目文件":"消息附件",messageFiles.size(row.size),stamp].join(" · ")));
+          }
+          buttons.set(key,b);items.push(b);
+        }
+        updateRows(body,items);
+        for(const [key,b] of buttons)if(!b.isConnected&&b.parentNode!==body)buttons.delete(key);
+      };
+      body.sync();
     }
     const clear=button("清空离线文件","quiet danger wide",()=>{
       const cancel=()=>list(s,back);

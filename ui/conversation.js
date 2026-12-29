@@ -724,7 +724,7 @@ function tableCells(line){
   return cells;
 }
 // A deliberately small block renderer. Tool and model content never become HTML.
-function renderResponse(node,text,thread,cwd,refs,quoted=false){
+function renderResponse(node,text,thread,cwd,refs,depth=0){
   const inline=(element,value)=>messageFiles.inline(element,value,thread,cwd,refs);
   const fenceStart=/^[ \t]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)?(~{3,}|`{3,})(.*)$/;
   const lines=text.split(/\r\n?|\n/);
@@ -747,7 +747,14 @@ function renderResponse(node,text,thread,cwd,refs,quoted=false){
     if(fence||indent.test(line)&&(!i||!lines[i-1].trim())){
       const language=fence?.[2].trim(),code=[];
       if(!fence){
-        do{code.push(lines[i].replace(indent,""));}while(indent.test(lines[i+1])&&++i);
+        for(;;){
+          code.push(lines[i].replace(indent,""));
+          let next=i+1;
+          while(next<lines.length&&!lines[next].trim())next++;
+          if(!indent.test(lines[next]))break;
+          while(i+1<next){i++;code.push(lines[i].replace(indent,""));}
+          i=next;
+        }
       }else{
         const end=new RegExp("^[ \t]*"+fence[1][0]+"{"+fence[1].length+",}[ \\t]*$");
         while(++i<lines.length&&!end.test(lines[i]))code.push(lines[i]);
@@ -782,20 +789,26 @@ function renderResponse(node,text,thread,cwd,refs,quoted=false){
     if(heading){
       const title=el(heading[1].length<3?"h3":"h4");inline(title,heading[2]);node.append(title);continue;
     }
-    if(/^\s*[-*] /.test(line)){
-      const list=el("ul");
+    const marker=line.match(/^\s*(\d{1,9}[.)]|[-*+]) /);
+    if(marker){
+      const numbered=marker[1].length>1;
+      const pattern=numbered?/^\s*\d{1,9}[.)] /:/^\s*[-*+] /;
+      const list=el(numbered?"ol":"ul");
+      if(numbered)list.start=parseInt(marker[1],10);
       do{
-        const li=el("li"),item=lines[i].replace(/^\s*[-*] /,"");
+        const li=el("li"),item=lines[i].replace(pattern,"");
         if(!display(li,item))inline(li,item);
         list.append(li);
       }
-      while(/^\s*[-*] /.test(lines[i+1])&&!fenceStart.test(lines[i+1])&&++i);
+      while(pattern.test(lines[i+1])&&!fenceStart.test(lines[i+1])&&++i);
       node.append(list);continue;
     }
-    if(!quoted&&/^ {0,3}>/.test(line)){
+    if(depth<8&&/^ {0,3}>/.test(line)){
       const quote=el("blockquote"),body=[];
-      do{body.push(lines[i].replace(/^(?: {0,3}> ?)+/,""));}while(/^ {0,3}>/.test(lines[i+1])&&++i);
-      renderResponse(quote,body.join("\n"),thread,cwd,refs,true);
+      // Parse one container at a time so a '>' inside a fenced example
+      // stays part of the code and of the text copied to the clipboard.
+      do{body.push(lines[i].replace(/^ {0,3}> ?/,""));}while(/^ {0,3}>/.test(lines[i+1])&&++i);
+      renderResponse(quote,body.join("\n"),thread,cwd,refs,depth+1);
       node.append(quote);continue;
     }
     inline(node,line);
@@ -1294,6 +1307,15 @@ function draw(view,settled){
   }
   pages.top=$("scroll").scrollTop;
 }
+function transcriptNote(e,previous){
+  const note=previous||el("details",null,"note");
+  if(!previous){
+    note.open=e.role!=="summary";
+    note.append(el("summary",({system:"系统提示",summary:"思考摘要",plan:"执行计划"})[e.role]),el("pre"));
+  }
+  syncPlainText(note.lastElementChild,e.text||"");
+  return note;
+}
 function messageNodes(events,view,{thread=current,container=document.createDocumentFragment(),liveWindow=false,prior=liveWindow?pages.rows:null,replies}={}){
   const out=[];
   // Scope reuse to one page and one binding. Use position when available.
@@ -1346,15 +1368,7 @@ function messageNodes(events,view,{thread=current,container=document.createDocum
       continue;
     }
     if(["system","summary","plan"].includes(e.role)){
-      out.push(row(e,i,[e.role,e.turn,e.position??e.id??e.timestamp],previous=>{
-        const note=previous||el("details",null,"note");
-        if(!previous){
-          note.open=e.role!=="summary";
-          note.append(el("summary",({system:"系统提示",summary:"思考摘要",plan:"执行计划"})[e.role]),el("pre"));
-        }
-        syncPlainText(note.lastElementChild,e.text||"");
-        return note;
-      }));
+      out.push(row(e,i,[e.role,e.turn,e.position??e.id??e.timestamp],previous=>transcriptNote(e,previous)));
       continue;
     }
     if(e.role==="assistant"&&e.text&&!e.followup&&!e.truncated){
@@ -1503,6 +1517,13 @@ function messageRow(e,thread,status,replies){
 
 let decisionKey="",activeReply,answerErrorId=0;
 const deferredQuestions=new Set();
+// A local visit may move the card between the transcript and the composer.
+// Store only editable answers, never approvals, buttons or submission state.
+const questionDrafts=new Map();
+function keepAnswers(){
+  for(const card of document.querySelectorAll("#decisions .decision,#messages .replyCard"))
+    card.keepAnswers?.();
+}
 function latestFollowup(events){
   return events.findLast(e=>e.followup||e.role==="user"||e.role==="peer")?.followup;
 }
@@ -1510,6 +1531,18 @@ function latestFollowup(events){
 // sends a normal message. Never manufacture a decision from chat text.
 function questionFields(parent,questions,changed,{blocking=false}={}){
   const answers=[];
+  const key=json([current?.session,current?.thread_ref,current?.project,catalog?.grant_revision,
+    blocking,parent.dataset.request,questions]);
+  const saved=questionDrafts.get(key);
+  questionDrafts.delete(key);
+  parent.keepAnswers=()=>{
+    if(blocking&&mobile&&!catalog?.decide)return;
+    if(blocking&&[...unconfirmed].some(r=>r.session===current.session&&r.request===parent.dataset.request))return;
+    const fields=answers.map(input=>input.draft());
+    if(!fields.some(f=>f.picked.length||f.text))return;
+    questionDrafts.set(key,fields);
+    if(questionDrafts.size>16)questionDrafts.delete(questionDrafts.keys().next().value);
+  };
   for(const item of questions){
     const body=el("div",null,"answerField");
     parent.append(body);
@@ -1530,7 +1563,12 @@ function questionFields(parent,questions,changed,{blocking=false}={}){
     }
     body.append(el("p",title));
     if(item.description)body.append(el("small",item.description));
-    const picked=new Set(),choices=[];
+    const previous=saved?.[answers.length],picked=new Set(previous?.picked),choices=[];
+    input.draft=()=>({picked:[...picked],text:array?"":input.value});
+    if(previous){
+      if(array&&picked.size)input.value=json([...picked]);
+      else if(!array)input.value=previous.text;
+    }
     function sync(){for(const b of choices)b.setAttribute("aria-pressed",String(picked.has(b.dataset.value)));}
     for(const opt of item.options||[]){
       const value=opt.value??opt.label;
@@ -1616,8 +1654,10 @@ function syncReply(r){
   const restore=answerAnchor(),editable=["BAD_DECISION","BAD_INPUT"].includes(r.rejection);
   card.toggleAttribute("data-correctable",editable);
   for(const field of card.querySelectorAll("button.choice,input,textarea,.row button"))field.disabled=!editable;
-  showReceipt(card.querySelector(".replyStatus"),r);
+  const status=card.querySelector(".replyStatus");
+  showReceipt(status,r);
   restore?.();
+  if(editable)status.scrollIntoView({block:"nearest"});
 }
 // A request may precede its tool event. Refresh only that part of the card
 // so a new snapshot never replaces the answer or the focused approval button.

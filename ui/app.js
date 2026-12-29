@@ -816,7 +816,11 @@ new ResizeObserver(()=>{
 // can also shrink the panel after focus was already placed.
 function revealDecisionField(){
   const field=document.activeElement;
-  if(field?.closest("#decisions .answerField"))field.scrollIntoView({block:"nearest"});
+  const group=field?.closest("#decisions .answerField");
+  if(!group)return;
+  const error=group.querySelector(".answerError");
+  field.scrollIntoView({block:"nearest"});
+  if(error)error.scrollIntoView({block:"nearest"});
 }
 $("decisions").addEventListener("focusin",e=>{
   if(e.target.matches(":focus-visible"))requestAnimationFrame(revealDecisionField);
@@ -1335,7 +1339,8 @@ function receipt(){
     !(a.request&&snapshot?.pending?.some(q=>q.request===a.request))):[];
   // A watch tick must not replace a focused button, even mid-click.
   // A manual query can finish before watch. Show its result immediately.
-  const shown=r?.outgoing&&!r.check&&!r.accepted?null:r;
+  const occupied=r?.rejection==="WRITER_BUSY"&&!$("writerNotice").hidden;
+  const shown=occupied||r?.outgoing&&!r.check&&!r.accepted?null:r;
   const key=json([version,r?.id,shown?.message,shown?.failed,shown?.check,r?.unsent?.length,!!r?.firstUnsent,prior.map(a=>a.id)]);
   if(receiptKey===key)return;
   receiptKey=key;
@@ -1645,6 +1650,7 @@ function select(row,{initialText="",createdAtRevision,resuming=false}={}){
   messageFiles.reset({keepFiles:!!row});
   const id=++version;
   if(current){
+    if(row&&catalog?.write!==false)keepAnswers();
     const draft=firstDraft||$("text").value;
     // A pending upload or fork owns its files until that operation settles.
     if(row&&row.session!==current.session&&selected.length&&!busy.has(current.session))
@@ -2865,7 +2871,7 @@ function clearWorkspaceMemory(){
   singleSession=null;
   railFilter.depth=0;
   $("taskCheck").hidden=true;
-  drafts.clear();deferredQuestions.clear();answeredFollowups.clear();previews.clear();namesByThread.clear();
+  drafts.clear();questionDrafts.clear();deferredQuestions.clear();answeredFollowups.clear();previews.clear();namesByThread.clear();
   attempts.clear();unconfirmed.clear();desktopEnds.clear();desktopRefs.clear();desktopStarts.clear();
 }
 function replaceWorkspace(){
@@ -3296,6 +3302,8 @@ function applyScope(data,full=false,request=++scopeRead){
   if(filesChanged)messageFiles.syncReferences();
   const lostSandbox=previous?.sandbox&&!data.sandbox;
   const lostWrite=previous?.write&&!data.write;
+  if(lostWrite||lostDecide||replaced||previous&&previous.grant_revision!==data.grant_revision)
+    questionDrafts.clear();
   // A later grant cannot revive an earlier first send, resume or upload.
   if(lostWrite){
     ++writeRevision;fileCheck=null;clearPicker();clearModelChoice();
@@ -3504,7 +3512,8 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       const info=installed?.[h.value];
       missing.hidden=!unavailable;
       go.disabled=!online||!missing.hidden||(!settings&&!!info&&!info.selected);
-      if(!form.disabled)go.textContent=online?pending.textContent:"等待重新连接";
+      const label=online?pending.textContent:"等待重新连接";
+      if(!form.disabled&&go.textContent!==label)go.textContent=label;
     };
     // Remember explicit choices only inside this form, including a return
     // to engine defaults. setModels rechecks them against the latest catalog.
@@ -4211,7 +4220,10 @@ function writerBusy(row,page){
   return !!page.writer_busy||live?.readonly_reason==="WRITER_BUSY";
 }
 function markOccupied(r){
-  r.message="";delete r.problem;
+  // A writer may release immediately. The failed send still needs a receipt
+  // after the retry/branch panel disappears. Never replay it automatically.
+  r.failed=true;r.rejection="WRITER_BUSY";r.message=resumeFailure(r.rejection);
+  delete r.problem;
   if(current.state==="history"){
     snapshot.writer_busy=true;
     delete snapshot.observation; // Force a fresh probe even if the file did not change.
