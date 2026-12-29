@@ -961,6 +961,13 @@ async def check_composer(page):
       const busy=sample();
       commandMenu("rename");
       const title=$("dialogBody").querySelector(".rename");
+      // A held shortcut reaches the newly focused editor before release.
+      title.value="原会话名称";title.select();
+      for(const repeat of [true,false]){
+        const key=new KeyboardEvent("keydown",{key:"r",repeat,cancelable:true});
+        title.dispatchEvent(key);
+        if(key.defaultPrevented!==repeat)throw Error("rename shortcut replaced the selection or blocked new input");
+      }
       title.value="题".repeat(167);title.dispatchEvent(new Event("input"));
       if(title.maxLength===500||!$("dialogError").textContent.includes("500 字节"))throw Error("name truncated");
       title.value="题".repeat(166)+"AB";title.dispatchEvent(new Event("input"));
@@ -5252,12 +5259,14 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator("#projectFilter")).to_have_value(other_project)
         # With the keyboard open, sticky controls must leave the focused
         # search result visible to both keyboard and touch users.
-        await app.set_viewport_size({"width":640,"height":160})
         search=app.get_by_role("searchbox")
         await search.fill("Start 1")
         match=app.locator("#dialogBody .results .log")
         await expect(match).to_have_count(1)
         await search.press("ArrowDown")
+        await expect(match).to_be_focused()
+        await app.set_viewport_size({"width":640,"height":160})
+        await expect(match).to_be_in_viewport(ratio=.95)
         await expect(match).to_be_focused()
         # The sliding transform can round a 48px box down to 47.99998 mid-frame.
         await app.locator("#modal").evaluate("el=>Promise.allSettled(el.getAnimations().map(a=>a.finished))")
@@ -5968,7 +5977,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#dialogBody .log")).to_have_count(62)
         assert abs(await reading.evaluate("row=>row.getBoundingClientRect().top")-offset)<=1
         await b.call("pin",last_log,"--pinned","false")
-        # Only a focused search should follow the user into the other layout.
+        # Bring the selection across the breakpoint before the first page arrives.
         query=pc.get_by_role("searchbox")
         await query.focus()
         await query.evaluate("input=>input.setSelectionRange(2,4,'backward')")
@@ -5977,6 +5986,19 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(pc.locator("aside")).to_be_visible(visible=width>760)
             await expect(query).to_be_focused()
             assert await query.evaluate("input=>[input.selectionStart,input.selectionEnd]")==[2,4]
+        # A keyboard user should still see the exact row Enter would open.
+        task=pc.locator("#dialogBody .entry[data-session]").nth(7)
+        await expect(task).to_be_visible()
+        for _ in range(8):
+            await pc.keyboard.press("ArrowDown")
+        await expect(task).to_be_focused()
+        session=await task.get_attribute("data-session")
+        for width,height in [(700,285),(1250,730),(1250,382),(700,730)]:
+            await pc.set_viewport_size({"width":width,"height":height})
+            pane="#sessionPane" if width>760 else "#dialogBody"
+            row=pc.locator(f'{pane} .entry[data-session="{session}"]')
+            await expect(row).to_be_focused()
+            await expect(row).to_be_in_viewport(ratio=.95)
         await pc.locator("#projectFilter").select_option(other_project)
         await pc.locator("#dialogBody").get_by_text("新建任务",exact=True).click()
         await expect(pc.locator("#taskProject")).to_have_value(other_project)

@@ -640,7 +640,7 @@ function status(label,cls="",compact=label){
   syncPlainText(live,text);
   if(live.className!==style)live.className=style;
 }
-let sidebar,drawer,openingSearch,openingRoster;
+let sidebar,drawer,openingFocus,openingRoster;
 const isConnecting=()=>openingRoster===cycle;
 // Read positions are local presentation state. Never use a read to subscribe,
 // attach to another engine or fetch the transcripts of inactive tasks.
@@ -756,7 +756,43 @@ const compactWindow=matchMedia("(max-width: 760px), (max-height: 340px)");
 $("sessionPane").onscroll=()=>{
   if(sidebar&&!compactWindow.matches)railFilter.top=$("sessionPane").scrollTop;
 };
-function mountSidebar(){
+// Only follow keyboard navigation. A visible focus ring may survive a wheel
+// scroll or touch pan while the reader is deliberately looking elsewhere.
+let taskKeys=false;
+document.addEventListener("keydown",e=>{
+  taskKeys=!e.isComposing&&(["Tab","ArrowDown","ArrowUp"].includes(e.key)||
+    e.target instanceof HTMLElement&&e.target.matches(".historyFilters select,.historyPanel .more"));
+},true);
+for(const type of ["pointerdown","wheel"])document.addEventListener(type,()=>{taskKeys=false;},{capture:true,passive:true});
+function taskControl(pane){
+  // WebKit can retain pointer focus styling even after an explicit arrow key.
+  const active=document.activeElement;
+  if(taskKeys&&pane.contains(active)&&active.matches(".entry[data-session],.historyPanel .more,.historyFilters select"))
+    return active;
+}
+function taskSelector(item){
+  if(!item)return;
+  if(item.dataset.session)return `.entry[data-session="${CSS.escape(item.dataset.session)}"]`;
+  if(item.matches(".more"))return ".historyPanel .more";
+  return item.matches("#sideProject,#projectFilter")?"#sideProject,#projectFilter":"#sideOrder,#historyOrder";
+}
+function revealTaskControl(pane){
+  taskControl(pane)?.scrollIntoView({block:"nearest",inline:"nearest"});
+}
+const taskLayout=new ResizeObserver(changes=>{
+  for(const {target} of changes)revealTaskControl(target);
+});
+taskLayout.observe($("sessionPane"));
+taskLayout.observe($("dialogBody"));
+// Never transfer a press to a neighbour when the original row disappeared.
+function restoreTaskControl(pane,anchor,selector){
+  if(!taskKeys||document.activeElement!==anchor||pane.scrollTop)return;
+  const item=pane.querySelector(selector);
+  if(!item)return;
+  item.focus({preventScroll:true,focusVisible:true});
+  revealTaskControl(pane);
+}
+function mountSidebar(selector){
   if(mobile)return;
   $("shell").classList.toggle("compact",compactWindow.matches);
   sidebar=compactWindow.matches?null:historyPanel($("filter"),railFilter);
@@ -766,9 +802,16 @@ function mountSidebar(){
   if(sidebar){
     const panel=sidebar,top=railFilter.top,reveal=railFilter.reveal;
     delete railFilter.reveal;
+    const pane=$("sessionPane");
+    if(selector){
+      pane.focus({preventScroll:true});
+      openingFocus={anchor:pane,selector};
+    }
     panel.start(()=>{
-      const pane=$("sessionPane");
-      if(sidebar!==panel||pane.scrollTop)return;
+      if(sidebar!==panel)return;
+      openingFocus=null;
+      if(pane.scrollTop)return;
+      if(selector)return restoreTaskControl(pane,pane,selector);
       const chosen=reveal&&reveal===current?.session&&pane.querySelector(".entry.selected");
       if(chosen)chosen.scrollIntoView({block:"nearest"});
       else if(top)pane.scrollTop=top;
@@ -783,13 +826,18 @@ compactWindow.addEventListener("change",()=>{
   if(mobile||$("shell").hidden)return;
   const field=drawer?.panel?.search||sidebar?.search;
   // A fast resize back to the rail can preempt the drawer's scope read.
-  const range=field&&field===document.activeElement?[field.selectionStart,field.selectionEnd,field.selectionDirection]:
-    openingSearch&&inDialog(openingSearch.top)?openingSearch.range:null;
+  const waiting=openingFocus?.anchor===document.activeElement&&(!openingFocus.top||inDialog(openingFocus.top))?openingFocus:null;
+  const range=field&&field===document.activeElement?[field.selectionStart,field.selectionEnd,field.selectionDirection]:waiting?.range;
+  const item=taskControl($("sessionPane"))||(drawer&&taskControl($("dialogBody")));
+  const selector=taskSelector(item)||taskKeys&&waiting?.selector;
+  openingFocus=null;
   if($("modal").classList.contains("navDrawer"))dismiss();
-  mountSidebar();controls();
-  if(!range)return;
-  if(sidebar)focusFilter(sidebar.search,range);
-  else workspaceMenu(true,range);
+  mountSidebar(selector);controls();
+  if(sidebar){if(range)focusFilter(sidebar.search,range);}
+  else if(range||selector){
+    $("switcher").focus({preventScroll:true});
+    workspaceMenu(!!range,range,null,selector);
+  }
 });
 function nearEnd(){
   const s=$("scroll");
@@ -2086,7 +2134,7 @@ function navigateTasks(e){
   const rows=[...list.querySelectorAll(selector)];
   const i=rows.indexOf(e.target)+(e.key==="ArrowDown"?1:-1);
   const next=i<0?search:rows[i];
-  if(next){e.preventDefault();next.focus();}
+  if(next){e.preventDefault();next.focus({focusVisible:true});}
 }
 document.onkeydown=e=>{
   if(e.defaultPrevented||e.isComposing||!(e.target instanceof HTMLElement))return;
@@ -3831,7 +3879,7 @@ function drawerBack(trigger){
 function drawerParent(trigger){
   if(drawerVisit)parentPage(drawerBack(trigger));
 }
-async function workspaceMenu(focusSearch=false,range=null,visit=null){
+async function workspaceMenu(focusSearch=false,range=null,visit=null,selector=null){
   const top=el("p","正在读取工作区…","drawerHint");
   modal(mobile?computers.title(true):"会话与历史",top);
   if(mobile)top.after(historyCache.shortcut(drawerBack(".cachedHistory")),offlineFiles.shortcut(drawerBack(".offlineCopies")));
@@ -3839,7 +3887,7 @@ async function workspaceMenu(focusSearch=false,range=null,visit=null){
   // tap on usage or settings must still have a valid route back to the drawer.
   drawerVisit=visit?.cycle===cycle?visit:{cycle,top:0};
   $("modal").classList.add("navDrawer");quota.sync();
-  openingSearch=range?{top,range}:null;
+  openingFocus=range||selector?{top,range,selector,anchor:$("dialogTitle")}:null;
   // Keep device settings available, but don't let a new task or history
   // draft enter a workspace whose previous receipts are still locked.
   if(mobile&&computers.sealed()){
@@ -3876,7 +3924,8 @@ async function fillDrawer(top,focusSearch,range,visit,grant){
       if(panel)visit.anchor?.();
       $("modal").querySelector(visit.trigger)?.focus({preventScroll:true});
     }
-    openingSearch=null;drawer={count,list,panel,restoring:panel&&visit};
+    const selector=openingFocus?.top===top&&openingFocus.selector;
+    drawer={count,list,panel,restoring:panel&&visit};
     const files=button("电脑文件","sideButton drawerFiles",()=>computerFiles()?fileBrowser({back:drawerBack(".drawerFiles")}):browse());
     files.id="drawerFiles";
     files.prepend(icon("folder"));
@@ -3904,9 +3953,11 @@ async function fillDrawer(top,focusSearch,range,visit,grant){
     };
     drawer.syncAccess();
     body.replaceChildren(panel.root);
-    if(focusSearch&&(!grant||document.activeElement===$("dialogTitle")))focusFilter(panel.search,range);
+    if(focusSearch&&document.activeElement===$("dialogTitle"))focusFilter(panel.search,range);
     return panel.start(()=>{
       if(drawer?.panel!==panel)return;
+      openingFocus=null;
+      if(selector)return restoreTaskControl(body,$("dialogTitle"),selector);
       if(visit){
         if(drawer.restoring)restoreTrigger();
         drawer.restoring=null;
@@ -4192,9 +4243,11 @@ function historyPanel(search,filtersState,initial=filtersState){
     const liveFocus=focused&&!list.contains(document.activeElement)&&pane.scrollTop;
     const anchor=liveFocus||top>0&&top+pane.clientHeight<pane.scrollHeight-1?
       readingAnchor(pane.querySelectorAll(".entry"),pane,true):null;
+    const filtering=pendingKeys&&filters.contains(document.activeElement);
     if(!loading){pendingKeys=null;opening=false;}
     drawRows();if(atTop())renderList(liveFocus?anchor:null);
     if(top){pane.scrollTop=top;anchor?.();}
+    if(filtering)revealTaskControl(pane);
     // Restore on the winning paint, even if a poll superseded the original
     // request. A failed first read keeps this position for an explicit retry.
     if(afterFirstPage&&!loading&&!loadError){
@@ -4806,6 +4859,8 @@ function commandMenu(chosen,arg="",draft=""){
       sessionEditor(scope=>scope.write,name,...body,input,confirm);
       input.oninput=()=>{$("dialogError").textContent=titleError(input.value.trim());};
       input.onkeydown=e=>{
+        // The held R shortcut can outlive the menu and replace the selected title.
+        if(!e.isComposing&&e.repeat&&e.key.toUpperCase()==="R"&&input.selectionStart!==input.selectionEnd)return e.preventDefault();
         if(e.key!=="Enter"||e.isComposing)return;
         e.preventDefault();
         if(!e.repeat&&!input.readOnly)confirm.click();
@@ -4861,7 +4916,8 @@ function commandMenu(chosen,arg="",draft=""){
     const {modelText,reviewText,permission}=sessionSettings();
     const labels=[row.project,when?"更新于 "+when:"",names[row.engine],connectionSource(row.state==="history"?connected(row)||row:row),
       has("receiving")?"正在接收审批 · 由发起端管理":"",modelText||"模型未确认",reviewText,permission,snapshot?.stop_reason].filter(Boolean);
-    syncPlainText(info,labels.join(" · "));
+    // Touch users cannot hover a clipped heading to distinguish similar names.
+    syncPlainText(info,[snapshot?.name||taskTitle(row),labels.join(" · ")].filter(Boolean).join("\n"));
     syncPlainText(help,commandHelp(row,commands));
     usage.toggleAttribute("hidden",!snapshot?.usage);
     if(snapshot?.usage)syncPlainText(usage.lastChild,JSON.stringify(snapshot.usage,null,2));

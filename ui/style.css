@@ -530,7 +530,14 @@ bridge-formula .katex-display>.katex{font-size:1.22em;width:max-content;min-widt
   margin-inline:6px;flex:none;width:8px;height:8px;border-radius:50%;background:#087ff5;
 }
 @media(prefers-color-scheme:dark){.mobile .taskUnread{background:#2496ff}}
+/* Keep a complete focus ring even against a clipped list edge. */
+.entry[data-session]:focus-visible{outline-offset:-3px}
 @media(forced-colors:active){
+  .entry[data-session][aria-current=true]{position:relative}
+  .entry[data-session][aria-current=true]::before{
+    content:"";position:absolute;inset-block:24%;inset-inline-start:5px;
+    border-inline-start:3px solid Highlight;forced-color-adjust:none
+  }
   .taskUnread{background:Highlight;forced-color-adjust:none}
   .search input:focus-visible,#text:focus-visible{outline:2px solid Highlight;outline-offset:2px}
 }
