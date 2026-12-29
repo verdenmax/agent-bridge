@@ -60,7 +60,7 @@ let roster=[], lastList="", refreshing=false, pairGeneration=0, closing=null, si
 const pending=new Map(), drafts=new Map(), attempts=new Map(), previews=new Map(), busy=new Set();
 const unconfirmed=new Set();
 const names = {claude:"Claude Code",codex:"Codex",antigravity:"Antigravity"};
-const errors={STALE_ADMIN:"管理服务已变化，本次未操作。请重新打开「网络与中继」核对。",BAD_INVITE:"邀请无效、已兑换或已过期",DEVICE_LIMIT:"中继设备名额已满，请先在电脑上移除旧手机",ALREADY_JOINED:"此设备已加入其他成员，请先解除原绑定",RELAY_OFFLINE:"中继未响应或身份校验失败，请检查邀请来源和网络",RELAY_UNAVAILABLE:"中继暂不可用，请检查是否已暂停、过期或额度不足。",REQUIRES_DIRECT:"请在直连模式下配置自建中继",DIRECT_FAILED:"未能建立 P2P 直连，未转发消息。请尝试同一 Wi-Fi 或更换网络。",DENIED:"没有权限，或电脑已撤销授权",OFFLINE:"暂时连不上电脑",STALE_BINDING:"原会话已结束，请重新选择",EXPIRED:"二维码已失效，请在电脑上重新生成",CLAIMED:"二维码已被使用，请重新生成",BAD_TICKET:"无法识别配对信息",MISMATCH:"设备或会话不匹配",BAD_FRAME:"内容过长或格式无效",BAD_INPUT:"请检查消息长度与内容",BUSY:"当前会话正在处理请求",STALE_TURN:"这一轮已结束，请检查最新状态",NOT_FOUND:"未查到该命令，请先核对原终端",READ_ONLY:"当前仅允许查看",NETWORK_DISABLED:"请用 --network direct 或 relay 启动服务",AUTH_REQUIRED:"请先在电脑上登录 Antigravity",NO_HISTORY:"正在等待第一条消息",CAMERA:"无法访问相机，请允许相机权限或粘贴配对信息。",CANCELLED:"已取消",PEER_REFUSED:"Claude Code 拒绝接收协作消息"};
+const errors={STALE_ADMIN:"管理服务已变化，本次未操作。请重新打开「网络与中继」核对。",BAD_INVITE:"邀请无效、已兑换或已过期",DEVICE_LIMIT:"中继设备名额已满，请先在电脑上移除旧手机",ALREADY_JOINED:"此设备已加入其他成员，请先解除原绑定",RELAY_CONNECT:"无法建立可信的中继连接，请检查网络并从电脑重新扫码",RELAY_OFFLINE:"中继未响应或身份校验失败，请检查邀请来源和网络",RELAY_UNAVAILABLE:"中继暂不可用，请检查是否已暂停、过期或额度不足。",REQUIRES_DIRECT:"请在直连模式下配置自建中继",DIRECT_FAILED:"未能建立 P2P 直连，未转发消息。请尝试同一 Wi-Fi 或更换网络。",DENIED:"没有权限，或电脑已撤销授权",OFFLINE:"暂时连不上电脑",STALE_BINDING:"原会话已结束，请重新选择",EXPIRED:"二维码已失效，请在电脑上重新生成",CLAIMED:"二维码已被使用，请重新生成",BAD_TICKET:"无法识别配对信息",MISMATCH:"设备或会话不匹配",BAD_FRAME:"内容过长或格式无效",BAD_INPUT:"请检查消息长度与内容",BUSY:"当前会话正在处理请求",STALE_TURN:"这一轮已结束，请检查最新状态",NOT_FOUND:"未查到该命令，请先核对原终端",READ_ONLY:"当前仅允许查看",NETWORK_DISABLED:"请用 --network direct 或 relay 启动服务",AUTH_REQUIRED:"请先在电脑上登录 Antigravity",NO_HISTORY:"正在等待第一条消息",CAMERA:"无法访问相机，请允许相机权限或粘贴配对信息。",CANCELLED:"已取消",PEER_REFUSED:"Claude Code 拒绝接收协作消息"};
 Object.assign(errors,{NOTIFICATIONS:"请在 Android 系统设置中允许 Agent Bridge 发送通知",STALE_REQUEST:"此请求已处理或已失效",BAD_DECISION:"请检查每个问题的答案",BAD_MODEL:"该引擎当前没有这个模型，请重新选择",BAD_EFFORT:"该模型不支持此推理强度",HARNESS_UNAVAILABLE:"电脑未找到可启动的 CLI。请检查安装位置，安装后重新打开 Bridge。",
   HARNESS_DENIED:"系统拒绝启动引擎，请检查程序权限和系统安全策略。",
   HARNESS_START_FAILED:"无法启动引擎，请检查可执行文件、系统架构和运行环境。",
@@ -3721,26 +3721,31 @@ function enter(){
 function pairTicket(raw){
   let data;try{data=JSON.parse(raw);}catch{throw Error("BAD_TICKET");}
   const present=s=>typeof s==="string"&&s.trim();
-  if(!present(data?.to?.id)||!Array.isArray(data.to.addrs)||![1,2,3].includes(data.v)||
+  if(!present(data?.to?.id)||!Array.isArray(data.to.addrs)||![1,2,3,4].includes(data.v)||
      typeof data.token!=="string"||!/^[0-9a-f]{32}$/.test(data.token)||typeof data.relay!=="boolean")throw Error("BAD_TICKET");
   if(data.v===2&&(data.relay||!present(data.rendezvous)))throw Error("BAD_TICKET");
   if(data.fallback!==undefined&&(data.v!==2||data.fallback!=="forward"))throw Error("BAD_TICKET");
-  if(data.v===3&&(!present(data.service?.addr)||!present(data.service.ca)||data.relay||
-     typeof data.entry!=="string"||!/^[0-9a-f]{64}$/.test(data.entry)))throw Error("BAD_TICKET");
+  if(hostedVersion(data.v)){
+    const service=data.service;
+    if(!present(service?.addr)||Object.keys(service).length!==2||data.relay||data.rendezvous!==undefined||
+       typeof data.entry!=="string"||!/^[0-9a-f]{64}$/.test(data.entry))throw Error("BAD_TICKET");
+    if(data.v===3?!present(service.ca):typeof service.ca_sha256!=="string"||
+       !/^[A-Za-z0-9_-]{43}$/.test(service.ca_sha256))throw Error("BAD_TICKET");
+  }else if(data.service!==undefined||data.entry!==undefined)throw Error("BAD_TICKET");
   return data;
 }
 async function connect(data){
   const seq=++pairGeneration;
   try{
     const {to,v,token,relay}=data;
-    bindDevice(v===3?{v,to,relay,service:data.service}:v===2?{to,v,relay,rendezvous:data.rendezvous,fallback:data.fallback}:{to,v,relay});
+    bindDevice(hostedVersion(v)?{v,to,relay,service:data.service}:v===2?{to,v,relay,rendezvous:data.rendezvous,fallback:data.fallback}:{to,v,relay});
     $("scan").hidden=true;$("welcomeError").textContent="";$("welcomeTitle").textContent="正在连接…";
     $("savedDevices").hidden=true;
     $("paste").querySelector("span").textContent="取消配对";
     $("welcomeText").textContent="正在向电脑请求配对，请保持电脑在线。";
     // A lost reply is ambiguous. A definitive rejection must never trigger
     // withdrawal, even if the user cancelled while waiting for the code.
-    const claim=rpc("pair_claim",{token,...(v===3?{entry:data.entry}:{})}).catch(e=>{
+    const claim=rpc("pair_claim",{token,...(hostedVersion(v)?{entry:data.entry}:{})}).catch(e=>{
       if(networkFailure(e)||["OFFLINE","RELAY_OFFLINE","DIRECT_FAILED"].includes(e.message))return null;
       throw e;
     });

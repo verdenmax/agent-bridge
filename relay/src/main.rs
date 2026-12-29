@@ -126,11 +126,18 @@ async fn main() -> Result<()> {
     let url: RelayUrl = format!("https://{}/", config.addr).parse()?;
     let urls = RelayUrls::new([url])?;
     let cert = fs::read(state.join("server.der"))?;
+    // Both TCP and QUIC send the same leaf and public CA. Existing v3
+    // clients already have this root. No keys or ledger entries change.
+    let ca = B64.decode(&config.ca)?;
+    ensure!(!ca.is_empty() && ca.len() <= 1536, "invalid relay root");
     let key = fs::read(state.join("identity.key"))?;
     let tls = rustls::ServerConfig::builder_with_provider(iroh_relay::tls::default_provider())
         .with_protocol_versions(&[&rustls::version::TLS13])?
         .with_no_client_auth()
-        .with_single_cert(vec![cert.into()], PrivatePkcs8KeyDer::from(key).into())?;
+        .with_single_cert(
+            vec![cert.into(), ca.into()],
+            PrivatePkcs8KeyDer::from(key).into(),
+        )?;
     let mut discovery = ServerConfig::default();
     let mut quic = QuicConfig::new(bind);
     quic.server_config = Some(tls.clone());

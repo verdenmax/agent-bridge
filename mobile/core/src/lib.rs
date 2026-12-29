@@ -209,10 +209,15 @@ fn connection_path(
     }
 }
 
-fn target_address(target: &Value) -> Result<(EndpointAddr, Option<SocketAddrV4>)> {
-    if target["v"] == 3 {
-        let profile: bridge_relay_client::Profile =
-            serde_json::from_value(target["service"].clone()).context("BAD_TICKET")?;
+enum Route {
+    Standard,
+    Direct(SocketAddrV4),
+    Hosted(bridge_relay_client::Profile),
+}
+
+fn target_address(target: &Value) -> Result<(EndpointAddr, Route)> {
+    if matches!(target["v"].as_u64(), Some(3 | 4)) {
+        let profile = bridge_relay_client::Profile::from_target(target)?;
         let addr: EndpointAddr =
             serde_json::from_value(target["to"].clone()).context("BAD_TICKET")?;
         ensure!(
@@ -228,8 +233,9 @@ fn target_address(target: &Value) -> Result<(EndpointAddr, Option<SocketAddrV4>)
                     }),
             "BAD_TICKET"
         );
-        return Ok((addr.with_relay_url(profile.url()?), None));
+        return Ok((addr.with_relay_url(profile.url()?), Route::Hosted(profile)));
     }
+    ensure!(target.get("service").is_none(), "BAD_TICKET");
     let strict = target["v"] == 2;
     ensure!(target["v"] == 1 || strict, "BAD_TICKET");
     let addr: EndpointAddr = serde_json::from_value(target["to"].clone()).context("BAD_TICKET")?;
@@ -261,9 +267,9 @@ fn target_address(target: &Value) -> Result<(EndpointAddr, Option<SocketAddrV4>)
                     }),
             "BAD_TICKET"
         );
-        Some(server)
+        Route::Direct(server)
     } else {
-        None
+        Route::Standard
     };
     Ok((addr, server))
 }
@@ -279,18 +285,16 @@ async fn call(key: SecretKey, raw: &[u8]) -> Result<Value> {
         return Ok(json!({"ok":true,"data":true}));
     }
     ensure!(req["action"] == "rpc", "BAD_FRAME");
-    // Include v3 admission and usage requests in the same cancellation scope
+    // Include hosted admission and usage requests in the same cancellation scope
     // as the host dial. A late relay reply must not start a new host request.
     routes::dispatch(key, req).await
 }
 
 async fn rpc(key: SecretKey, req: &Value) -> Result<Value> {
     let target = &req["target"];
-    let (addr, server) = target_address(target)?;
+    let (addr, route) = target_address(target)?;
     let mut clean = req["body"].clone();
-    if target["v"] == 3 {
-        let relay: bridge_relay_client::Profile =
-            serde_json::from_value(target["service"].clone()).context("BAD_TICKET")?;
+    if let Route::Hosted(relay) = &route {
         if clean["op"] == "pair_claim" {
             let token = clean
                 .as_object_mut()
@@ -344,7 +348,7 @@ async fn rpc(key: SecretKey, req: &Value) -> Result<Value> {
     );
     let data = serde_json::to_vec(body)?;
     ensure!(data.len() <= 64 * 1024, "BAD_FRAME");
-    routes::request(key, target, addr, server, body, &data).await
+    routes::request(key, target, addr, route, body, &data).await
 }
 fn process(seed: &[u8], raw: &[u8]) -> String {
     let run = || -> Result<Value> {
@@ -363,8 +367,10 @@ fn process(seed: &[u8], raw: &[u8]) -> String {
         .unwrap_or_else(|e| {
             let message = e.to_string();
             let code = match message.as_str() {
-                "RELAY_OFFLINE" | "DEVICE_LIMIT" | "ALREADY_JOINED" | "CLAIMED" | "BAD_TICKET"
-                | "BAD_FRAME" | "DENIED" | "DIRECT_FAILED" => message.as_str(),
+                "RELAY_CONNECT" | "RELAY_OFFLINE" | "DEVICE_LIMIT" | "ALREADY_JOINED"
+                | "CLAIMED" | "BAD_TICKET" | "BAD_FRAME" | "DENIED" | "DIRECT_FAILED" => {
+                    message.as_str()
+                }
                 _ => "OFFLINE",
             };
             json!({"ok":false,"error":code})

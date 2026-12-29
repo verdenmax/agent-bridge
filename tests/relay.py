@@ -1,5 +1,7 @@
 """Two isolated installations, real pinned WebSockets, Iroh and the native phone ABI."""
 import asyncio
+import base64
+import hashlib
 import re
 import json
 import io
@@ -23,10 +25,42 @@ async def action(host, op, error=None, **fields):
     return await host.call("action", stdin=json.dumps(dict(op=op, **fields)).encode(), error=error)
 
 
-async def pair(host, *, legacy=False):
+def pinned(service):
+    digest = hashlib.sha256(base64.urlsafe_b64decode(service["ca"]+"==")).digest()
+    return dict(addr=service["addr"], ca_sha256=base64.urlsafe_b64encode(digest).decode().rstrip("="))
+
+
+def check_formats(compact, full):
+    assert compact["v"] == 4 and full["v"] == 3
+    assert compact == dict(full, v=4, service=pinned(full["service"]))
+
+
+async def check_trust(qr, full):
+    # A rejected attempt must not reserve the entry for the wrong phone.
+    other = Phone()
+    service = qr["service"]
+    for invalid in (dict(qr, v=3), dict(full, v=4), dict(qr, relay=True),
+                    dict(qr, service=dict(service, ca=full["service"]["ca"])),
+                    dict(qr, service=dict(service, ca_sha256=service["ca_sha256"][:-1]))):
+        other.target = invalid
+        await other.call("relay_usage", error="BAD_TICKET")
+    other.target = dict(qr, service=dict(service, ca_sha256="A"*43))
+    await other.call("pair_claim", token=qr["token"], entry=qr["entry"], error="RELAY_CONNECT")
+
+
+async def pair(host, *, legacy=False, compat=False):
     phone = Phone()
-    qr = decode(await action(host, "pair_start", workspace=True))
-    assert qr["v"] == (1 if legacy else 3) and not qr["relay"]
+    issued = await action(host, "pair_start", workspace=True)
+    qr = decode(issued)
+    assert qr["v"] == (1 if legacy else 4) and not qr["relay"]
+    if not legacy:
+        full = decode(issued["compat"])
+        check_formats(qr, full)
+        assert issued["size"] < issued["compat"]["size"]
+        if compat:
+            qr = full
+        else:
+            await check_trust(qr, full)
     token = qr.pop("token")
     extra = {}
     if not legacy:
@@ -46,8 +80,8 @@ async def pair(host, *, legacy=False):
 
 
 async def cancel_handshake(phone):
-    # Accept TCP and hold the TLS handshake open. A normal transport timeout
-    # reports RELAY_OFFLINE, so cancellation can be checked without a tight clock.
+    # A v4 connection timeout reports RELAY_CONNECT. Explicit cancellation
+    # must return OFFLINE without waiting for that timeout.
     incoming = asyncio.Queue()
     listener = await asyncio.start_server(lambda r, w: incoming.put_nowait((r, w)), "127.0.0.1", 0)
     async with listener:
@@ -203,6 +237,18 @@ async def screens(admin, guest):
         # Dense relay codes need uniform modules on the actual display, including the quiet zone.
         pixels, displayed = await canvas.evaluate("c=>[c.width,c.getBoundingClientRect().width*devicePixelRatio]")
         assert pixels % modules == 0 and pixels >= 3 * modules and abs(pixels - displayed) < 0.5
+        await other.evaluate("""Object.defineProperty(navigator,"clipboard",{
+            value:{writeText:async text=>{window.copied=text}}, configurable:true})""")
+        await other.get_by_role("button", name="旧版手机兼容码").click()
+        compatible = zxingcpp.read_barcode(Image.open(io.BytesIO(await canvas.screenshot())))
+        assert compatible
+        check_formats(json.loads(barcode.text), json.loads(compatible.text))
+        await other.get_by_role("button", name="复制配对信息").click()
+        assert json.loads(await other.evaluate("window.copied")) == json.loads(compatible.text)
+        await other.get_by_role("button", name="返回精简码").click()
+        await other.get_by_role("button", name="复制配对信息").click()
+        assert json.loads(await other.evaluate("window.copied")) == json.loads(barcode.text)
+        await other.evaluate("delete navigator.clipboard;delete window.copied")
         original = other.viewport_size
         await other.set_viewport_size({"width":1280,"height":680})
         await canvas.click()
@@ -223,11 +269,17 @@ async def screens(admin, guest):
         app.set_default_timeout(14000)
         phone = Phone()
         saved = {}
+        bad = json.loads(barcode.text)
+        bad["service"]["ca_sha256"] = "A"*43
+        scans = iter((json.dumps(bad), barcode.text))
+        requests = []
         async def native(raw):
             req = json.loads(raw)
             op = req["action"]
             if op == "scan":
-                return {"ok": True, "data": barcode.text}
+                return {"ok": True, "data": next(scans)}
+            if op == "rpc":
+                requests.append(req["body"]["op"])
             if op == "save":
                 saved.update(req["target"])
             if op in ("save","load","notifications","noticeTarget"):
@@ -238,10 +290,14 @@ async def screens(admin, guest):
             window.bridgeResult(JSON.parse(s).id,await window.osTransport(s))}""")
         await app.goto(url)
         await app.locator("#scan").click()
+        await expect(app.locator("#welcomeError")).to_contain_text("可信的中继连接")
+        assert requests == ["pair_claim"] and not saved
+        await app.locator("#scan").click()
         await other.get_by_text("确认连接", exact=True).click()
         await expect(app.locator("#shell")).to_be_visible()
         target = saved["entries"][0]["target"]
-        assert set(target) == {"v","to","service","relay"} and target["v"] == 3
+        assert set(target) == {"v","to","service","relay"} and target["v"] == 4
+        assert target["service"] == json.loads(barcode.text)["service"]
         await app.evaluate("phone.settings()")
         await app.get_by_text("连接详情",exact=True).click()
         await expect(app.locator(".connectionInfo .relaySummary")).to_contain_text("有效")
@@ -271,19 +327,21 @@ async def test(root):
         personal = await pair(main, legacy=True)
         device_id = await main.call("identity")
         a, b = [await desktop(s) for s in ("a", "b")]
-        args = (SERVER, "--state", root/"relay")
-        async def setup(*cmd):
-            p = await asyncio.create_subprocess_exec(*args, *cmd, env=env, stdout=asyncio.subprocess.PIPE)
+        async def setup(*cmd, state=root/"relay"):
+            p = await asyncio.create_subprocess_exec(SERVER, "--state", state, *cmd, env=env, stdout=asyncio.subprocess.PIPE)
             result, _ = await p.communicate()
             assert p.returncode == 0
             return result.decode().strip()
         await setup("init", "--owner", await owner.call("identity"), "--public", addr)
         profile = await setup("profile")
-        server = await asyncio.create_subprocess_exec(*args, "serve", "--bind", addr,
-                "--budget", str(1 << 29), "--bps", "20000000", env=env, stderr=asyncio.subprocess.PIPE)
-        stack.push_async_callback(stop_child, server)
-        ready = await asyncio.wait_for(server.stderr.readline(), 10)
-        assert b"ready" in ready, ready
+        async def serve(state):
+            proc = await asyncio.create_subprocess_exec(SERVER, "--state", state, "serve", "--bind", addr,
+                    "--budget", str(1 << 29), "--bps", "20000000", env=env, stderr=asyncio.subprocess.PIPE)
+            stack.push_async_callback(stop_child, proc)
+            ready = await asyncio.wait_for(proc.stderr.readline(), 10)
+            assert b"ready" in ready, ready
+            return proc
+        server = await serve(root/"relay")
         initial = (await action(owner, "relay_info"))["admin_revision"]
         joined = await action(owner, "relay_join", code=profile, if_admin_revision=initial)
         assert joined["admin_revision"] != initial
@@ -310,7 +368,7 @@ async def test(root):
         await action(b, "relay_join", code=one["code"], error="BAD_INVITE")
         await action(a, "relay_manage", request=dict(op="overview"), error="DENIED")
         assert await existing.call("list") == []
-        phone_a, phone_b = await pair(a), await pair(b)
+        phone_a, phone_b = await pair(a, compat=True), await pair(b)
         await cancel_handshake(phone_b)
         rows = (await manage("overview"))["members"]
         assert len(rows) == 2 and all(m["count"] == 1 and m["used"] > 0 for m in rows)
@@ -346,6 +404,23 @@ async def test(root):
         server.terminate()
         assert await asyncio.wait_for(server.wait(), 8) == 0
         assert await existing.call("list") == []
+        # The advertised root matches the pin in both cases. The leaf must
+        # still identify the ticket's IP and have been issued by that root.
+        original = json.loads((root/"relay"/"service.json").read_text())
+        for reason in ("wrong-ip", "wrong-issuer"):
+            state = root/reason
+            public = addr.replace("127.0.0.1", "127.0.0.2") if reason == "wrong-ip" else addr
+            await setup("init", "--owner", original["owner"], "--public", public, state=state)
+            config = state/"service.json"
+            service = json.loads(config.read_text())
+            service["addr"] = addr
+            if reason == "wrong-issuer":
+                service["ca"] = original["ca"]
+            config.write_text(json.dumps(service))
+            server = await serve(state)
+            phone_b.target = dict(phone_b.target, service=pinned(service))
+            await phone_b.call("relay_usage", error="RELAY_CONNECT")
+            await stop_child(server)
         print("PASS RELAY01")
 
 

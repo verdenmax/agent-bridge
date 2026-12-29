@@ -217,4 +217,4 @@ auto 票据及 direct_target 增加 `"fallback":"forward"`，仍要求 relay=fal
 
 探测帧全为固定二进制，带 16 字节随机数。ABQ2 带机主公钥前缀，ABC2 发挑战，ABR2 原样证明可回包。协调端沿机主管理通道送 ABN2，电脑以 ABH2 和独立票据登记，ABD2 给手机回送观察地址，ABP2 双向探测，电脑返回 ABA2 确认收到手机探测。协调模块不解析业务 RPC。协调帧不包含用户名称、会话、文件或审批。版本 1 的 relay、forward、LAN 保留各自语义。
 
-[多用户中继协议](components/relay.md) 是独立的连接层扩展。v3 手机配置只信任指定服务。relay_manage、relay_join 等动作仅经本机 action 暴露，远端 RPC 不接受管理动作。
+[多用户中继协议](components/relay.md) 是独立的连接层扩展。v3 和 v4 手机配置均只信任指定服务。配对票据含 `v`、`relay=false`、`to`、`entry`、`token` 和 `service`。v3 的 `service` 含 `addr` 与 `ca`，v4 含 `addr` 与 `ca_sha256`，后者是根证书 DER 的 SHA-256，32 字节按无填充 Base64URL 编为 43 个字符。版本与字段必须匹配。机主 `pair_start` 返回 v4 时另附 `compat`，包含 v3 的 `ticket`、`size` 和 `bits`。两者共用同一入场券、配对令牌和截止时间，扫码或复制时只取当前 `ticket`。relay_manage、relay_join 等动作仅经本机 action 暴露，远端 RPC 不接受管理动作。

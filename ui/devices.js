@@ -3,6 +3,7 @@
 // The public prefix identifies a row for the owner. Keep the six-digit
 // pairing check and full grant identity independent of this display label.
 const phoneLabel=peer=>"手机 · "+peer.slice(0,8);
+const hostedVersion=v=>v===3||v===4;
 function localPhoneLabel(){
   const label=el("small",null,"phoneLabel");
   native({action:"identity"}).then(peer=>{
@@ -50,7 +51,7 @@ const computers=(()=>{
     return node;
   }
   function route({v,relay,to,rendezvous,fallback,service}){
-    return {v,relay,to:{id:to.id,addrs:to.addrs},...(v===2?{rendezvous,fallback}:v===3?{service}:{})};
+    return {v,relay,to:{id:to.id,addrs:to.addrs},...(v===2?{rendezvous,fallback}:hostedVersion(v)?{service}:{})};
   }
   function checkSwitch(){
     if(busy.size||dispatching.size)throw Error("正在提交操作，收到回执后再切换电脑。");
@@ -741,10 +742,25 @@ const phoneAccess=(()=>{
       hint.append(zoom);
       canvas.onclick=()=>{if(!zoom.hidden)zoom.click();};
       const info=el("p",null,"center");
-      const copy=copyCodeButton("复制配对信息","quiet wide",json(q.ticket),"已复制，请勿转发");
-      modal("配对手机",el("p",label+" · "+(q.ticket.v===3?"自建中继 · P2P 优先":about.network==="auto"?"P2P 优先 · 失败时由自有服务器转发":about.network==="p2p"?"仅 P2P 直连 · 需要新版手机端":about.network==="forward"?"自有服务器转发 · 可跨网络":q.ticket.relay?"允许公共中继":"直连 · 请连接同一局域网")),
+      // The two renderings share a single entry, approval and expiry.
+      let shown=q;
+      const copyTicket=()=>copyCodeButton("复制配对信息","quiet wide",json(shown.ticket),"已复制，请勿转发");
+      let copy=copyTicket();
+      if(q.compat){
+        const format=button("旧版手机兼容码","quiet pairFormat",()=>{
+          shown=shown===q?q.compat:q;
+          format.textContent=shown===q?"旧版手机兼容码":"返回精简码";
+          const next=copyTicket();
+          copy.replaceWith(next);
+          copy=next;
+          canvas.width=0;
+          redraw();
+        });
+        hint.append(format);
+      }
+      modal("配对手机",el("p",label+" · "+(hostedVersion(q.ticket.v)?"自建中继 · P2P 优先":about.network==="auto"?"P2P 优先 · 失败时由自有服务器转发":about.network==="p2p"?"仅 P2P 直连 · 需要新版手机端":about.network==="forward"?"自有服务器转发 · 可跨网络":q.ticket.relay?"允许公共中继":"直连 · 请连接同一局域网")),
         canvas,hint,info,copy);
-      redraw=()=>drawTicket(canvas,zoom,q);
+      redraw=()=>drawTicket(canvas,zoom,shown);
       redraw();
       window.addEventListener("resize",redraw);
       const end=Date.now()+q.ttl*1000;

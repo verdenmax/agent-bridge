@@ -13,6 +13,11 @@ use std::{
 };
 use tokio::{sync::Mutex, task::AbortHandle};
 
+pub struct RelayTicket {
+    pub target: Value,
+    pub compatibility_root: Option<Profile>,
+}
+
 struct Joined {
     revision: String,
     profile: Profile,
@@ -142,7 +147,7 @@ impl Relay {
                     "joined":member.is_some(),
                     "separate_admin":self.admin_key.is_some(),
                     "revision":member.as_ref().map(|m|&m.revision),
-                    "address":member.as_ref().map(|m|m.profile.addr)}),
+                    "address":member.as_ref().map(|m|m.profile.addr())}),
                 )
             }
             Some("relay_join" | "relay_preview") => {
@@ -159,7 +164,7 @@ impl Relay {
                         admin.revision = uuid::Uuid::new_v4().to_string();
                     }
                     return Ok(
-                        json!({"owner":true,"address":profile.addr,"admin_revision":admin.revision}),
+                        json!({"owner":true,"address":profile.addr(),"admin_revision":admin.revision}),
                     );
                 }
                 let mut member = self.member.lock().await;
@@ -173,7 +178,7 @@ impl Relay {
                         json!({"op":if preview{"preview"}else{"redeem"},"token":token}),
                     )
                     .await?;
-                result["address"] = json!(profile.addr);
+                result["address"] = json!(profile.addr());
                 if !preview && member.is_none() {
                     let joined = self.start(profile.clone()).await?;
                     self.save(MEMBER, &profile)?;
@@ -248,7 +253,7 @@ impl Relay {
             .clone();
         profile.request(&self.key, body).await
     }
-    pub async fn ticket(&self) -> Result<Option<Value>> {
+    pub async fn ticket(&self) -> Result<Option<RelayTicket>> {
         let member = self.member.lock().await;
         let Some(m) = member.as_ref() else {
             return Ok(None);
@@ -266,8 +271,16 @@ impl Relay {
         {
             to = to.with_ip_addr(*a);
         }
-        Ok(Some(
-            json!({"v":3,"relay":false,"to":to,"service":m.profile,"entry":entry["token"]}),
-        ))
+        // The authenticated ticket response advertises whether this relay
+        // supplies the root on both transports. Always derive trust locally.
+        let (v, service, compatibility_root) = if entry["qr_v4"] == true {
+            (4, m.profile.pinned()?, Some(m.profile.clone()))
+        } else {
+            (3, m.profile.clone(), None)
+        };
+        Ok(Some(RelayTicket {
+            target: json!({"v":v,"relay":false,"to":to,"service":service,"entry":entry["token"]}),
+            compatibility_root,
+        }))
     }
 }

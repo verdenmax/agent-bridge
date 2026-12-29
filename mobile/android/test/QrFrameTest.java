@@ -10,10 +10,10 @@ import java.util.Arrays;
 import java.util.Collections;
 
 public final class QrFrameTest {
-    // A relay-sized code projected at a slight angle between sensor pixels.
-    // The default detector misses this sampling phase from the first edge.
-    private static void tiltedRelay()throws Exception{
-        char[] payload=new char[970];
+    // Exercise both relay formats between sensor pixels. The dense v3 code
+    // requires the extra sampling pass at this angle.
+    private static void tiltedRelay(int length)throws Exception{
+        char[] payload=new char[length];
         Arrays.fill(payload,'a');
         String ticket="test-"+new String(payload);
         BitMatrix code=new QRCodeWriter().encode(ticket,BarcodeFormat.QR_CODE,1,1,
@@ -66,7 +66,8 @@ public final class QrFrameTest {
     }
     public static void main(String[] args)throws Exception{
         progress();
-        tiltedRelay();
+        tiltedRelay(970);
+        tiltedRelay(435);
         int w=1920,h=1080,side=600;
         byte[] frame=new byte[w*h*3/2];
         if(!QrFrame.dark(frame,w*h))throw new AssertionError("black preview");

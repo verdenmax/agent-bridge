@@ -102,7 +102,7 @@ body:not(.mobile) #modal.taskEditor{width:min(680px,94vw);padding:26px 30px 28px
 /* A QR code must fit in one view, including its white margin. */
 #modal:has(#dialogBody>canvas){width:min(490px,94vw)}
 #dialogBody:has(>canvas)>p{text-align:center;text-wrap:balance}
-.pairZoom{margin:6px auto 0;color:var(--accent)}
+.pairZoom,.pairFormat{margin:6px auto 0;color:var(--accent)}
 @media(max-height:600px),(min-width:760px){
   #modal:has(#dialogBody>canvas){padding:12px 18px;width:min(790px,94vw)}
   #modal:has(#dialogBody>canvas.qrLarge){width:min(980px,94vw);max-height:94dvh;--code-column:min(70%,94dvh - 78px)}
