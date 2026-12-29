@@ -145,7 +145,12 @@ async def protocol(b, link):
                 assert res.status == 403
         await local("grant", error="DENIED")
         await local("shutdown", error="DENIED")
-        assert (await local("about"))["network"] == "direct"
+        about = await local("about")
+        assert about["network"]=="direct" and about["version"].startswith("v") and about["platform"]
+        assert {"check_update","engine_check"} <= (await local("actions")).keys()
+        for op in ("check_update","engine_check"):
+            await local(op,error="BAD_FIELD",url="https://example.invalid/")
+        assert {"codex","claude","antigravity"} == (await local("engine_check")).keys()
         assert not await local("list")
         await local("pair_start",error="BAD_SESSION")
         await local("pair_start",workspace=True,session="invalid",error="BAD_SESSION")
@@ -193,6 +198,8 @@ async def protocol(b, link):
         # Both application errors must leave the phone able to read chunks.
         await b.call("scope",peer,"--workspace","--files")
         await phone.call("files",after=3,error="BAD_FIELD")
+        for op in ("check_update","engine_check"):
+            await phone.call(op,error="DENIED")
         path = "records.txt"
         (b.project/path).write_bytes(b"\x1e" * (1 << 20))
         for call in (local, phone.call):

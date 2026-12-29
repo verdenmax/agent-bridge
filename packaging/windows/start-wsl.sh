@@ -15,4 +15,4 @@ trap 'unlink "$copy"' EXIT
 install -m 700 "$AB_FOLDER/agent-bridge-$arch" "$copy"
 cd -- "${AB_PROJECT:-$HOME}"
 export PATH="$HOME/.local/bin:$PATH"
-"$copy" --network "$AB_MODE" serve --ui --project "$PWD"
+BRIDGE_WSL_PACKAGE=1 "$copy" --network "$AB_MODE" serve --ui --project "$PWD"
