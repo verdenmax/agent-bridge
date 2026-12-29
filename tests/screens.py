@@ -3104,6 +3104,9 @@ async def offline_history(b,link):
             await app.wait_for_function("()=>drawer?.local")
             await expect(batch).to_have_count(121)
             assert await batch.evaluate_all("rows=>rows.every(b=>b.task.local&&!b.task.actions)")
+            await app.locator("#modal .quotaRing").click()
+            await app.locator("#dialogBack").click()
+            await expect(batch).to_have_count(121)
             await app.locator("#close").click()
             await b.call("close",live)
             # A live stream may still be waiting on the host. A reload

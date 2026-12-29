@@ -146,7 +146,7 @@ const historyCache=(()=>{
     if(rows.size)return {directory:s.known,rows};
   }
   function retained(s){
-    const held=drawer?.held;
+    const held=drawerVisit?.held;
     return held?.directory===s.known?held.rows:null;
   }
   // Unopened titles belong only to this verified visit. Persist display
@@ -191,7 +191,7 @@ const historyCache=(()=>{
   }
   function forgetDirectory(s){
     s.known=new Map();s.indexed=false;
-    if(drawer)drawer.held=null;
+    if(drawerVisit)drawerVisit.held=null;
     // A drawer awaiting its grant has not joined the polling panels yet.
     // Remove only its presentation rows, even if that request never returns.
     for(const b of document.querySelectorAll("#modal.navDrawer .entry"))if(b.task?.preview)b.remove();

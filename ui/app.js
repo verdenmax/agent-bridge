@@ -660,7 +660,8 @@ function modal(title,...children) {
     const pending=drawer.restoring,body=$("dialogBody");
     const anchor=pending?.anchor||(body.scrollTop>0&&drawer.panel?
       readingAnchor(body.querySelectorAll(".entry"),body,true,drawerReadingRef):null);
-    drawerVisit={cycle,filter:pending?.filter||drawer.panel?.filter(),top:pending?.top??body.scrollTop,anchor};
+    drawerVisit={cycle,filter:pending?.filter||drawer.panel?.filter(),top:pending?.top??body.scrollTop,
+      anchor,held:drawerRows(body)};
   }
   editorAllowed=null;draftDialog=false;
   dialogSession=null;
@@ -5394,6 +5395,12 @@ function drawerBack(trigger){
 function drawerParent(trigger){
   if(drawerVisit)parentPage(drawerBack(trigger));
 }
+// Settings and usage are pages of the same visit. They may be open
+// when the connection drops, after the task buttons have unmounted.
+function drawerRows(body){
+  if(!mobile||!drawerVisit||!drawer?.panel)return;
+  return drawerVisit.held??=historyCache.retain(body.querySelectorAll(".entry"));
+}
 // Reuse the same search, filters and task rows across an outage. Never
 // consult the last live roster for actions in a local-only drawer.
 function syncLocalDrawer(){
@@ -5402,10 +5409,9 @@ function syncLocalDrawer(){
   if(online&&!drawer?.local||!online&&!historyCache.tasks().length)return;
   const body=$("dialogBody"),range=filterRange();
   const trigger=document.activeElement?.matches("#disconnect,.quotaRing")?drawerVisit?.trigger:null;
-  const entries=body.querySelectorAll(".entry");
   const visit=drawer?{cycle,trigger,filter:drawer.panel?.filter(),top:body.scrollTop,
-    held:drawer.held||(!online&&drawer.panel&&historyCache.retain(entries)),
-    anchor:readingAnchor(entries,body,true,drawerReadingRef)}:drawerVisit;
+    held:drawerRows(body),
+    anchor:readingAnchor(body.querySelectorAll(".entry"),body,true,drawerReadingRef)}:drawerVisit;
   workspaceMenu(!!range,range,visit,taskSelector(taskControl(body)),online?catalog:null);
 }
 async function workspaceMenu(focusSearch=false,range=null,visit=null,selector=null,verifiedGrant=null){
@@ -5470,7 +5476,7 @@ async function fillDrawer({top,tools,offline,panel,visit,local},grant){
     }
     const position=!mobile&&railFilter.position;
     const selector=openingFocus?.top===top&&openingFocus.selector;
-    drawer={count,list,panel,local,held:visit?.held,restoring:panel&&visit};
+    drawer={count,list,panel,local,restoring:panel&&visit};
     const files=button("电脑文件","sideButton drawerFiles",()=>computerFiles()?fileBrowser({back:drawerBack(".drawerFiles")}):browse());
     files.id="drawerFiles";
     files.prepend(icon("folder"));
@@ -5885,7 +5891,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
       readingAnchor(pane.querySelectorAll(".entry"),pane,true):null;
     const filtering=pendingKeys&&(filters.contains(document.activeElement)||document.activeElement===sort);
     if(!loading){pendingKeys=null;opening=false;}
-    if(!local&&!loading&&!loadError&&drawer?.panel===panel)drawer.held=null;
+    if(!local&&!loading&&!loadError&&drawer?.panel===panel&&drawerVisit)drawerVisit.held=null;
     drawRows();if(atTop())renderList(liveFocus?anchor:null);
     if(paging?.pageOffset!=null&&paging===list.lastElementChild)pane.scrollTop=pane.scrollHeight;
     else if(top){pane.scrollTop=top;anchor?.();}
