@@ -887,6 +887,20 @@ new ResizeObserver(()=>{
   const view=$("agentMessages");
   if(childReading&&reflowing(view,childReading))reflowReader(view,childReading);
 }).observe($("agentMessages"));
+// The sheet is reused by other pages. Store the anchor on the active
+// transcript so navigation drops it along with the rendered messages.
+if(mobile){
+  const body=$("dialogBody");
+  const reader=()=>$("modal").open&&body.firstElementChild?.offlineReader;
+  body.addEventListener("scroll",()=>{
+    const state=reader();
+    if(state&&!reflowing(body,state))rememberReading(body,state,atTail(body));
+  },{passive:true});
+  new ResizeObserver(()=>{
+    const state=reader();
+    if(state&&reflowing(body,state))reflowReader(body,state);
+  }).observe(body);
+}
 // Native tabbing can stop underneath the sticky reply actions. The keyboard
 // can also shrink the panel after focus was already placed.
 function revealDecisionField(){
@@ -1322,9 +1336,9 @@ function controls(){
   if(occupied){
     const running=desktopBusy(current)||history&&snapshot.desktop_running;
     syncPlainText($("writerTitle"),running?"其他应用正在执行此对话":"其他应用仍占用此对话");
-    const state=running?"":rechecked===version?"仍被占用，未检测到执行。":"未检测到执行，写入权尚未释放。";
+    const state=running?"":rechecked===version?"仍被占用，未检测到执行。":"未检测到执行。";
     const message=current.engine==="antigravity"?"请在原 Antigravity 客户端关闭此对话后重试。":
-      state+"请在 Codex App 或其他客户端关闭此对话后重试。";
+      "请在原客户端关闭此对话后重试。"+state;
     syncPlainText($("writerMessage"),message);
     $("retryWriter").disabled=lock||checkingWriter===version;
     $("forkWriter").hidden=!canBranch(current);

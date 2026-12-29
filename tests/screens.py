@@ -1226,7 +1226,13 @@ async def offline_history(b,link):
             if fail_index and slot==-1 and v["op"]=="read":
                 return dict(ok=False,error="DEVICE_STORAGE")
             if v["op"]=="clear":files.clear()
-            if v["op"]=="write":files[slot]=v["data"]
+            if v["op"]=="write":
+                # A cold start may occur after any single native operation.
+                # A still-published page must survive until its index changes.
+                if slot>=0 and not v["data"] and files.get(-1):
+                    if any(row["slot"]==slot for row in json.loads(files[-1])["rows"]):
+                        errors.append("removed a page still used by the saved index")
+                files[slot]=v["data"]
             return dict(ok=True,data=files.get(slot) if v["op"]=="read" else True)
         if action=="takeTour":return dict(ok=True,data=False)
         if action=="rpc":

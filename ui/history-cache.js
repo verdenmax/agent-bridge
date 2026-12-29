@@ -23,13 +23,17 @@ const historyCache=(()=>{
   }
   // Freeze each publication when enqueued. Later pages may still be waiting
   // for their body write when an earlier publication reaches the OS.
-  function publication(s){
+  function publish(s,retired=[],page){
     const book=s.book,data=json(book);
-    return ()=>s.book===book&&!s.error&&disk(s.peer,"write",-1,data);
-  }
-  function publish(s){
-    const book=s.book;
-    serial(publication(s)).catch(()=>{
+    serial(async()=>{
+      if(s.book!==book||s.error)return;
+      if(page)await disk(s.peer,"write",page.slot,page.body);
+      if(s.book!==book)return;
+      await disk(s.peer,"write",-1,data);
+      // Shortened slices can still be referenced by the last committed
+      // index. Reclaim them only after its replacement is durable.
+      for(const slot of retired)await disk(s.peer,"write",slot,"");
+    }).catch(()=>{
       if(s===state&&s.book===book){s.error="save";refresh();}
     });
   }
@@ -147,18 +151,15 @@ const historyCache=(()=>{
       for(let row=head;row&&!keep.has(row);row=previous(rows,row)||candidate(rows,row))keep.add(row);
     }
     const removed=book.rows.filter(r=>!keep.has(r));
-    if(!removed.length)return false;
+    if(!removed.length)return [];
     book.rows=rows.filter(r=>keep.has(r));
     for(const r of removed)s.hot.delete(r.slot);
-    serial(async()=>{
-      if(s.book!==book)return;
-      for(const r of removed)await disk(s.peer,"write",r.slot,"");
-    }).catch(()=>{s.error="save";});
-    return true;
+    return removed.map(r=>r.slot);
   }
   function retire(s,stale){
-    if(!prune(s,stale))return;
-    publish(s);
+    const removed=prune(s,stale);
+    if(!removed.length)return;
+    publish(s,removed);
     if(stale.length)clearView(stale);
     refresh();
   }
@@ -321,17 +322,11 @@ const historyCache=(()=>{
       row.slot=availableSlot(book.rows,row);
     }
     rows.unshift(row);book.rows=rows;
-    prune(s);
+    const removed=prune(s);
+    if(replaced!==null)removed.push(replaced);
     // The renderer may reconcile a streamed reply in-place.
     touch(s,row,JSON.parse(body).events);
-    const publish=publication(s);
-    // Queue each page with its matching index. A watch never waits for disk.
-    serial(async()=>{
-      if(s.book!==book||s.error)return;
-      await disk(s.peer,"write",row.slot,body);
-      await publish();
-      if(replaced!==null&&s.book===book)await disk(s.peer,"write",replaced,"");
-    }).catch(()=>{if(s===state&&s.book===book){s.error="save";refresh();}});
+    publish(s,removed,{slot:row.slot,body});
     expire(s);refresh();
   }
   // Only a deliberate visit promotes a saved page. A watch, list poll or
@@ -426,7 +421,9 @@ const historyCache=(()=>{
       else if(!previous(book.rows,meta)){
         const moved=bridge(s,book,old,meta,events);
         if(moved!=null)slot=moved;
-        else if(old.gap||previous(book.rows,old)){
+        else{
+          // Its previous page may still be in flight on the first swipe.
+          // Preserve this boundary even if it is the only saved page.
           meta.gap=true;
           const spare=availableSlot(book.rows,meta,true);
           if(spare!=null&&spare!==old.slot){
@@ -607,6 +604,7 @@ const historyCache=(()=>{
       if(!row&&gap)more.textContent="记录有变化，请联网后重新加载更早的消息";
       else{more.hidden=!row;more.disabled=false;}
       body.scrollTop=initial?body.scrollHeight:top+body.scrollHeight-height;
+      root.offlineReader??={width:body.clientWidth,height:body.clientHeight,following:true};
     }
     await older();
   }

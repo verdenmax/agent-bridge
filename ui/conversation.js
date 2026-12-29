@@ -890,7 +890,7 @@ function rememberReading(view,state,following){
   const bounds=view.getBoundingClientRect(),y=bounds.top+height/2;
   const x=bounds.left+width/2;
   for(const dy of [0,-24,24]){
-    const row=document.elementFromPoint(x,y+dy)?.closest("li,tr,.bubble p,.snippet,.msg,.note,.record,.activityLog,.delta pre");
+    const row=document.elementFromPoint(x,y+dy)?.closest("li,tr,.bubble p,.snippet,.msg,.note,.record,.activityLog,.delta pre,.savedTool");
     if(!row||!view.contains(row))continue;
     const rect=row.getBoundingClientRect();
     if(!rect.height)continue;
