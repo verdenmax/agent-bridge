@@ -2126,6 +2126,13 @@ async def offline_history(b,link):
             await expect(app.locator("#localHistory")).to_be_hidden()
             await app.locator("#savedFileList").click()
             await expect(app.locator("#dialogBody")).to_contain_text("offline.txt")
+            # In contrast to losing a chat grant, an interrupted explicit
+            # forget must finish both local deletions after a process restart.
+            files[-1]=json.dumps(dict(clear=True,includeFiles=True))
+            await app.reload()
+            async with asyncio.timeout(6):
+                while files or stored:await asyncio.sleep(.05)
+            await expect(app.locator("#savedFileList")).to_be_hidden()
             assert not errors,errors
             print("PASS UI28")
         finally:

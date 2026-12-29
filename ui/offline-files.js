@@ -52,8 +52,11 @@ const offlineFiles=(()=>{
     const s=currentStore={peer,rows:[],epoch:0,enabled:computers.offlineReading(peer)};
     if(s.enabled)s.ready=restore(s);
   }
-  function restore(s){
+  async function restore(s){
     const epoch=s.epoch;
+    // Wait outside the file queue. A pending clear in the history queue can
+    // itself need this queue to finish deleting files.
+    if(!await historyCache.allowFiles(s.peer)||s.epoch!==epoch)return;
     return serial(async()=>{
       let rows;
       try{rows=await load(s);}
@@ -140,7 +143,8 @@ const offlineFiles=(()=>{
     const epoch=s.epoch,limited=!!(f.path&&catalog?.file_policy?.preview_only);
     const live=()=>s===currentStore&&s.epoch===epoch&&s.enabled&&!s.failed&&!s.clearing;
     return (stamp,blob)=>{
-      if(stamp&&blob.size<=filePreview.fileLimit&&live())received(s,f,key,stamp,blob,limited,live);
+      if(stamp&&blob.size<=filePreview.fileLimit&&live())
+        Promise.resolve(s.ready).then(()=>{if(live())received(s,f,key,stamp,blob,limited,live);});
     };
   }
   function received(s,f,key,stamp,blob,limited,live){
@@ -148,6 +152,14 @@ const offlineFiles=(()=>{
       if(!live())return;
       const prior=lookup(key),now=Date.now();
       if(prior?.stamp===stamp&&prior.limited===limited&&prior.size===blob.size){
+        if(f.root&&f.rootLabel&&prior.rootLabel!==f.rootLabel){
+          // A matching version can predate named custom roots. Keep the
+          // generation and original receipt time, updating only the index.
+          const next={...prior,rootLabel:f.rootLabel,used:now};
+          await commit(s,[next,...s.rows.filter(r=>r!==prior)]);
+          if(live())changed();
+          return;
+        }
         return touch(s,prior);
       }
       const row={token:nonce(),key,stamp,name:f.name,size:blob.size,time:now,used:now,limited,
@@ -265,6 +277,7 @@ const offlineFiles=(()=>{
       shown=s.rows;
       const focused=body.contains(document.activeElement)&&document.activeElement.matches(".settingsItem:focus-visible")?
         document.activeElement:null;
+      const position=focused?.getBoundingClientRect(),viewport=focused&&$("dialogBody").getBoundingClientRect();
       caption.textContent=shown.length+" 个文件 · "+messageFiles.size(total(shown))+" / 512 MiB · 本机副本";
       const existing=new Map([...body.querySelectorAll("button")].map(b=>[b.row.key,b]));
       const origins=copyOrigins(shown);
@@ -297,8 +310,11 @@ const offlineFiles=(()=>{
       for(const b of existing.values())b.remove();
       // Publishing a new version can move its existing button. Inserting
       // that node in an earlier position can drop keyboard focus.
-      if(focused&&inDialog(focused)&&document.activeElement!==focused)
-        restoreSetting(focused,$("dialogBody").scrollTop);
+      if(focused&&inDialog(focused)&&document.activeElement!==focused){
+        if(position.top<viewport.bottom&&position.bottom>viewport.top)
+          restoreSetting(focused,$("dialogBody").scrollTop);
+        else focused.focus({preventScroll:true});
+      }
     };
     body.sync();
   }

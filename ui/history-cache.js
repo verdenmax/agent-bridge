@@ -126,6 +126,15 @@ const historyCache=(()=>{
     if(!s.enabled||s.saving||!s.grant||!validTime(s.until)||!current||!online||document.hidden)return;
     rpc(current.state==="history"?"transcript":"watch",{session:current.session}).catch(()=>{});
   }
+  // Called inside the history queue. A newer revocation or pairing can
+  // arrive before the previous launch's interrupted deletion was mounted.
+  async function retiringFiles(peer){
+    if(uncleared.get(peer)===true)return true;
+    try{
+      const book=JSON.parse(await disk(peer,"read"));
+      return book?.clear===true&&book.includeFiles===true;
+    }catch{return false;}
+  }
   function erase(peer,includeFiles=false){
     // A retry after a failed "forget" must also remove files even if
     // offline reading remains enabled for that computer.
@@ -148,15 +157,18 @@ const historyCache=(()=>{
     }
     return serial(clear);
     async function clear(){
+      if(!includeFiles&&await retiringFiles(peer)){
+        includeFiles=true;
+        uncleared.set(peer,true);
+      }
       // Replace the index before deletion so a cold start cannot open old
       // pages. A partial deletion may remove the index before a page fails.
       const mark=()=>disk(peer,"write",-1,json({clear:true,includeFiles})).catch(()=>{});
       await mark();
       try{
-        const clearing=[disk(peer,"clear")];
-        if(includeFiles)clearing.push(offlineFiles.erase(peer,true));
-        const failure=(await Promise.allSettled(clearing)).find(r=>r.status==="rejected");
-        if(failure)throw failure.reason;
+        // Keep the intent durable until the other store has acknowledged it.
+        if(includeFiles)await offlineFiles.erase(peer,true);
+        await disk(peer,"clear");
       }
       catch(e){uncleared.set(peer,includeFiles);await mark();throw e;}
       uncleared.delete(peer);
@@ -190,7 +202,12 @@ const historyCache=(()=>{
     if(left<=0){erase(s.peer).catch(()=>{});return;}
     const stale=s.book.rows.filter(row=>!fresh(row));
     if(stale.length)retire(s,stale);
-    const oldest=Math.min(...s.book.rows.map(r=>r.time+retention-Date.now()));
+    // A replacement in the index does not replace text already on screen.
+    const reader=$("modal").open&&$("dialogBody").querySelector(".cacheReader");
+    const visible=[...reader?.displayed||[],$("cachePreview")?.reading].filter(Boolean);
+    const expired=visible.filter(r=>!fresh(r));
+    if(expired.length)clearView(expired);
+    const oldest=Math.min(...[...s.book.rows,...visible.filter(fresh)].map(r=>r.time+retention-Date.now()));
     expiry=setTimeout(()=>expire(s),Math.min(left,oldest,3600000));
   }
   document.addEventListener("visibilitychange",()=>{if(!document.hidden&&state)expire(state);});
@@ -210,6 +227,19 @@ const historyCache=(()=>{
     detach();
     const s=state={peer,enabled:computers.offlineReading(peer),hot:new Map(),epoch:0,reads:0};
     loadIndex(s);
+  }
+  // Only an explicit interrupted forget/opt-out retires received files.
+  // A missing history grant, damaged chat index or unreachable host cannot.
+  async function allowFiles(peer){
+    if(state?.peer===peer){
+      await state.ready;
+      return uncleared.get(peer)!==true;
+    }
+    return serial(async()=>{
+      if(!await retiringFiles(peer))return true;
+      erase(peer,true).catch(()=>{});
+      return false;
+    });
   }
   function loadIndex(s){
     const {peer,epoch}=s,waitingForScope=s.grant===undefined;
@@ -639,5 +669,5 @@ const historyCache=(()=>{
     }
     await older();
   }
-  return {mount,detach,scope,erase,request,shortcut,policy,refresh,titles};
+  return {mount,detach,scope,erase,request,shortcut,policy,refresh,titles,allowFiles};
 })();

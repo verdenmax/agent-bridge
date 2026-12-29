@@ -3472,8 +3472,8 @@ window.bridgeNotice=async()=>{
   }catch{/* Older shells do not have a notice inbox. */}
 };
 function enter(){
-  if(mobile)offlineFiles.mount(target.to.id);
   if(mobile)historyCache.mount(target.to.id);
+  if(mobile)offlineFiles.mount(target.to.id);
   pairingRequest=null;
   taskReplies.start();
   $("taskFolder").hidden=$("computerFiles").hidden=true;
