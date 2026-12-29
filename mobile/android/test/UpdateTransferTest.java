@@ -31,6 +31,16 @@ public final class UpdateTransferTest {
         byte[] full="abcdef".getBytes();
         try{
             check(UpdateTransfer.text(n->reply(200,null,-1,"list"),4).equals("list"));
+            for(int status:new int[]{403,404,429,503}){
+                try{
+                    UpdateTransfer.text(n->reply(status,null,-1,"unavailable"),32);
+                    throw new AssertionError("accepted HTTP error");
+                }catch(UpdateTransfer.HttpFailure e){
+                    check(e.reason(true).equals(status==403?"UPDATE_DENIED":status==404?"UPDATE_MANIFEST":
+                        status==429?"UPDATE_LIMIT":"UPDATE_SERVICE"));
+                    if(status==404)check(e.reason(false).equals("UPDATE_SERVICE"));
+                }
+            }
             try{
                 UpdateTransfer.text(n->reply(200,null,8,"list"),8);
                 throw new AssertionError("truncated manifest");

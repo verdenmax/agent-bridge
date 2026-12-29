@@ -442,9 +442,10 @@ const phone=(()=>{
     return false;
   }
   function nextTag(xml,installed){
-    if(typeof xml!=="string"||xml.length>1048576||/<!DOCTYPE/i.test(xml)||!numbers(installed))throw Error("UPDATE_FAILED");
+    if(!numbers(installed))throw Error("UPDATE_VERSION");
+    if(typeof xml!=="string"||xml.length>1048576||/<!DOCTYPE/i.test(xml))throw Error("UPDATE_INVALID");
     const doc=new DOMParser().parseFromString(xml,"application/xml");
-    if(doc.documentElement.localName!=="feed"||doc.querySelector("parsererror"))throw Error("UPDATE_FAILED");
+    if(doc.documentElement.localName!=="feed"||doc.querySelector("parsererror"))throw Error("UPDATE_INVALID");
     const prefix=releases+"/tag/";
     let latest=installed,seen=false;
     for(const link of doc.querySelectorAll("entry > link[rel='alternate']")){
@@ -454,11 +455,26 @@ const phone=(()=>{
       if(!numbers(tag))continue;
       seen=true;if(newer(tag,latest))latest=tag;
     }
-    if(!seen)throw Error("UPDATE_FAILED");
+    if(!seen)throw Error("UPDATE_EMPTY");
     return latest===installed?null:latest;
   }
   // The OS update belongs to the application, not to a settings page or computer.
-  let updateDownload;
+  let updateDownload,updateCheck;
+  // Reopening a page must not put a second request behind a slow check
+  // on Android's single update worker. Sharing ends before any download.
+  function checkVersion(version){
+    if(updateCheck?.version===version)return updateCheck.promise;
+    async function read(){
+      const tag=nextTag(await native({action:"releases"}),version);
+      const asset=ios?null:await native({action:"checkAsset",tag:tag||version});
+      return {tag,asset};
+    }
+    const promise=read().finally(()=>{
+      if(updateCheck?.promise===promise)updateCheck=null;
+    });
+    updateCheck={version,promise};
+    return promise;
+  }
   function byteSize(bytes){
     if(bytes>=1048576)return (bytes/1048576).toFixed(1)+" MiB";
     if(bytes>=1024)return (bytes/1024).toFixed(1)+" KiB";
@@ -486,7 +502,9 @@ const phone=(()=>{
     const actions=el("div"),meter=downloadMeter(),card=el("section",null,"releaseCard");
     const mark=el("span",null,"releaseMark");mark.append(icon("download"));
     card.append(mark,info,status,meter.panel);
-    const visit=launchButton("查看 GitHub 发布页","quiet wide",{action:"openLink",url:releases});
+    const link={action:"openLink",url:releases};
+    const visit=launchButton("查看 GitHub 发布页","quiet wide",link);
+    visit.id="phoneReleases";
     status.setAttribute("role","status");status.tabIndex=-1;
     function revealStatus(){
       if(inDialog(status)&&document.activeElement!==visit)status.scrollIntoView({block:"nearest"});
@@ -506,22 +524,22 @@ const phone=(()=>{
       if(!app?.version||!app.name)throw Error("BAD_FRAME");
       info.textContent=app.name+" · "+app.version;
       const retry=button("检查更新","primary wide",async()=>{
-        status.textContent="正在检查 GitHub…";
+        status.textContent="正在检查 GitHub…";link.url=releases;
+        revealStatus();
         try{
-          const tag=nextTag(await native({action:"releases"}),app.version);
+          const {tag,asset}=await checkVersion(app.version);
           if(!active())return;
-          if(!tag){
-            if(!ios)await native({action:"checkAsset",tag:app.version});
-            status.textContent="没有发现更新的版本。";return;
-          }
+          if(!tag){status.textContent="没有发现更新的版本。";return;}
+          link.url=releases+"/tag/"+tag;
           if(ios){status.textContent="发现 "+tag+"。iPhone 需通过原签名分发渠道安装，请查看发布说明。";return;}
-          const asset=await native({action:"checkAsset",tag});
-          if(!active())return;
           if(!asset){status.textContent=tag+" 暂未提供适合此安装渠道的 APK。";return;}
           if(asset==="verified")return ready(tag);
           available(tag,asset.partial);
-        }catch(e){status.textContent=e.message==="OFFLINE"?errors.UPDATE_FAILED:failure(e);}
+        }catch(e){
+          if(active())status.textContent=updateProblems[e.message]||(e.message==="OFFLINE"?errors.UPDATE_FAILED:failure(e));
+        }finally{revealStatus();}
       },{keepFocus:true});
+      retry.id="phoneRecheck";
       function available(tag,partial,message){
         status.textContent=message||(partial>0?tag+" 已下载 "+byteSize(partial)+"，可以继续。":
           "发现 "+tag+"，下载后将校验安装包和签名。");

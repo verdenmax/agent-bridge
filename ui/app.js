@@ -452,7 +452,7 @@ document.addEventListener("click",event=>{
     event.preventDefault();event.stopImmediatePropagation();return;
   }
   // A fast update check can put a download or release link under Retry.
-  if(lastSurfaceTap?.checkingUpdate&&event.target.closest?.(".desktopRelease a,.releaseFoot a")&&
+  if(lastSurfaceTap?.checkingUpdate&&event.target.closest?.(".desktopRelease a,.releaseFoot a,#phoneRecheck,#phoneReleases")&&
      (lastSurfaceTap.held||repeatTap(lastSurfaceTap,event))){
     event.preventDefault();event.stopImmediatePropagation();return;
   }
@@ -495,7 +495,7 @@ document.addEventListener("click",event=>{
   }
   lastSurfaceTap={layer,page:sheetPage,guided,adding:control?.classList.contains("addComputer"),
     checkingEngines:control?.id==="recheckEngines",
-    checkingUpdate:control?.matches("#desktopUpdate,#recheckUpdate"),
+    checkingUpdate:control?.matches("#desktopUpdate,#recheckUpdate,#phoneRecheck"),
     editingTask:!!control?.closest(".taskSetup,.taskDefaults,.taskReceipt,#startTask"),
     composer,back,removing,submission,paging:control?.matches(".more"),decision:!!control?.closest(".decision"),
     x:event.clientX,y:event.clientY,time:event.timeStamp};
@@ -3598,6 +3598,16 @@ function buildLabel(){
   const arch=({x86_64:"x64",aarch64:"ARM64"})[about?.arch]||about?.arch;
   return [about?.version||"版本未知",[platform,arch].filter(Boolean).join(" ")].filter(Boolean).join(" · ");
 }
+const updateProblems={
+  UPDATE_NETWORK:"无法连接 GitHub，请检查网络后重试。",
+  UPDATE_SERVICE:"GitHub 暂时不可用，请稍后重试。",
+  UPDATE_LIMIT:"GitHub 暂时限制了请求，请稍后重试或直接查看发布页。",
+  UPDATE_DENIED:"GitHub 拒绝了请求，请稍后重试或直接查看发布页。",
+  UPDATE_INVALID:"无法核对 GitHub 发布信息，请直接查看发布页。",
+  UPDATE_EMPTY:"发布列表中还没有可识别的版本，请直接查看 GitHub 发布页。",
+  UPDATE_MANIFEST:"该版本暂未提供校验清单。请稍后重试或查看 GitHub 发布页。",
+  UPDATE_VERSION:"无法识别本机版本，请手动核对发布页。"
+};
 // One in-flight lookup per tab. A closed dialog is never replaced by a late response.
 const desktopUpdates=(()=>{
   const releases="https://github.com/verdenmax/agent-bridge/releases";
@@ -3615,6 +3625,8 @@ const desktopUpdates=(()=>{
     const card=el("section",null,"desktopRelease"),heading=el("h3"),mark=el("i");
     const status=el("p"),details=el("div",null,"releaseLinks");
     heading.setAttribute("role","status");heading.tabIndex=-1;
+    status.id="releaseStatus";heading.setAttribute("aria-describedby",status.id);
+    readingBlock(card,"版本与检查结果");
     const again=button("重新检查","border",()=>lookup(performance.now()),{keepFocus:true});
     again.id="recheckUpdate";
     const visit=githubLink("GitHub 发布页",releases);
@@ -3652,16 +3664,11 @@ const desktopUpdates=(()=>{
         if(!inDialog(card))return;
         mark.replaceChildren(icon("info"));
         heading.textContent="未能检查更新";
-        status.textContent=({
-          UPDATE_NETWORK:"无法连接 GitHub，请检查电脑网络后重试。",
-          UPDATE_SERVICE:"GitHub 暂时不可用，请稍后重试。",
-          UPDATE_LIMIT:"GitHub 暂时限制了请求，请稍后重试或直接查看发布页。",
-          UPDATE_INVALID:"无法核对 GitHub 发布信息，请直接查看发布页。",
-          UPDATE_VERSION:"无法识别本机版本，请手动核对发布页。"
-        })[error.message]||"请确认电脑端服务仍在运行，然后重试。";
+        status.textContent=updateProblems[error.message]||"请确认电脑端服务仍在运行，然后重试。";
       }finally{
         again.disabled=false;
         if(inDialog(card)){
+          readingBlock(card);
           if(tapped!==undefined)guardRepeat(again,tapped);
           if([document.body,$("dialogTitle"),again].includes(document.activeElement))heading.focus();
         }

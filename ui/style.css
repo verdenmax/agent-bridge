@@ -1778,6 +1778,12 @@ body:not(.mobile) .settingsPage a:focus-visible{outline:2px solid var(--accent);
 .desktopRelease i svg{width:23px;height:23px}
 .desktopRelease h3{margin:10px auto 1px;font-size:17px;line-height:1.5;outline:0}
 .desktopRelease p+p{margin-top:12px;line-height:1.6}
+@media (max-height:380px){
+  .desktopRelease{padding:10px 14px}
+  .desktopRelease i,.mobile .releaseCard .releaseMark{display:none}
+  .desktopRelease h3,.desktopRelease p+p{margin-top:0}
+  .mobile #dialogBody .releaseCard{min-height:0;padding-block:12px}
+}
 .releaseLinks:not(:empty){display:flex;flex-direction:column;align-items:center;gap:7px;margin-top:17px}
 .releaseLinks small{font-size:12px;color:var(--secondary)}
 .releaseLinks a.primary{display:flex;align-items:center;gap:8px;padding:10px 19px;text-decoration:none;border-radius:11px;font-weight:500}

@@ -448,8 +448,14 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
                     let session=URLSession(configuration:config)
                     defer { session.invalidateAndCancel() }
                     let (stream,response)=try await session.bytes(from:url)
-                    guard response.url == url, (response as? HTTPURLResponse)?.statusCode == 200 else {
+                    guard response.url == url, let http=response as? HTTPURLResponse else {
                         throw URLError(.badServerResponse)
+                    }
+                    guard http.statusCode == 200 else {
+                        let reason=http.statusCode == 429 ? "UPDATE_LIMIT" :
+                            http.statusCode == 403 ? "UPDATE_DENIED" : "UPDATE_SERVICE"
+                        self?.deliver(id,["ok":false,"error":reason])
+                        return
                     }
                     var data=Data()
                     for try await byte in stream {

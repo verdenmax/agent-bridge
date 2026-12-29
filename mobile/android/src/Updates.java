@@ -75,6 +75,7 @@ final class Updates {
             }catch(SecurityException e){host.result(id,false,"SIGNATURE");}
             catch(IllegalArgumentException e){host.result(id,false,"BAD_UPDATE");}
             catch(UpdateTransfer.StorageFailure e){host.result(id,false,"UPDATE_STORAGE");}
+            catch(UpdateTransfer.HttpFailure e){host.result(id,false,e.reason(op.equals("checkAsset")));}
             catch(Exception e){host.result(id,false,"UPDATE_FAILED");}
         });}catch(RejectedExecutionException e){host.result(id,false,"CANCELLED");}
     }

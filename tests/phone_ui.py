@@ -49,6 +49,7 @@ class Device:
         self.speech_error = None
         self.update_errors = {}
         self.download_gate = None
+        self.check_gate = None
         self.partial = 0
         self.camera_granted = False
         self.settings_failure = False
@@ -131,6 +132,10 @@ class Device:
             self.steps.append((action,req["tag"]))
             if action in self.update_errors:
                 return {"ok":False,"error":self.update_errors[action]}
+            if action=="checkAsset" and self.check_gate:
+                started,release=self.check_gate
+                started.set()
+                await asyncio.wait_for(release.wait(),10)
             if action=="downloadUpdate" and self.download_gate:
                 await asyncio.wait_for(self.download_gate.wait(),10)
             value = {"paused":True,"partial":self.partial} if self.partial else True
@@ -227,9 +232,20 @@ class Device:
         await expect(page.locator("#dialogBody")).not_to_contain_text("正在读取")
         await page.locator("#close").click()
         self.unsupported.clear()
-        await repeat_tap("查看 GitHub 发布页")
-        await repeat_tap("下载更新")
-        await page.locator("#welcomeSettings").click()
+        # The Android worker is serialized. Re-entry during manifest lookup
+        # must observe the same result without enqueueing a second check.
+        started,release=self.check_gate=asyncio.Event(),asyncio.Event()
+        try:
+            await page.locator("#welcomeSettings").click()
+            await asyncio.wait_for(started.wait(),6)
+            await page.locator("#close").click()
+            await repeat_tap("查看 GitHub 发布页")
+            await repeat_tap("下载更新")
+            await page.locator("#welcomeSettings").click()
+            await expect(page.locator("#phoneRecheck")).to_have_attribute("aria-disabled","true")
+        finally:
+            release.set()
+            self.check_gate=None
         download = page.get_by_text("下载更新",exact=True)
         await download.wait_for()
         assert self.steps == [("checkAsset","v0.1.0-beta.10")]
@@ -312,6 +328,8 @@ class Device:
         await page.locator("#close").click()
         await page.evaluate("""() => {
             const feed=tag=>'<feed><entry><link rel="alternate" href="https://github.com/verdenmax/agent-bridge/releases/tag/'+tag+'"/></entry></feed>';
+            try{phone.nextTag('<feed/>','v1.0.0');throw Error('accepted empty feed');}
+            catch(e){if(e.message!=="UPDATE_EMPTY")throw e;}
             if(phone.nextTag(feed('v1.0.0-beta.9'),'v1.0.0')||
                 phone.nextTag(feed('v1.0.0'),'v1.0.0-beta.99')!=='v1.0.0')throw Error('ordering');
             for(const input of [feed('../v8.0.0'),'<!DOCTYPE feed><feed/>','<html/>']){

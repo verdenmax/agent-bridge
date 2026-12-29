@@ -85,6 +85,17 @@ final class UpdateTransfer {
         }
         throw new IOException();
     }
+    // Only the status code crosses into the local UI, never a response body.
+    static final class HttpFailure extends IOException {
+        final int status;
+        HttpFailure(int status){this.status=status;}
+        String reason(boolean manifest){
+            if(status==429)return "UPDATE_LIMIT";
+            if(status==403)return "UPDATE_DENIED";
+            if(status==404&&manifest)return "UPDATE_MANIFEST";
+            return "UPDATE_SERVICE";
+        }
+    }
     static String text(String address,int limit)throws IOException{
         return text(offset->connect(address,offset),limit);
     }
@@ -92,8 +103,10 @@ final class UpdateTransfer {
         long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(25);
         HttpURLConnection c=source.open(0);
         try{
+            int status=c.getResponseCode();
+            if(status!=200)throw new HttpFailure(status);
             long length=c.getContentLengthLong();
-            if(c.getResponseCode()!=200||length>limit)throw new IOException();
+            if(length>limit)throw new IOException();
             try(InputStream in=c.getInputStream()){
                 ByteArrayOutputStream out=new ByteArrayOutputStream();
                 byte[] buf=new byte[16384];
