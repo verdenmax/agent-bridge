@@ -1762,13 +1762,22 @@ function updateTaskChecks(){
 function releaseCreation(r){
   unconfirmed.delete(r);updateTaskChecks();
 }
+function creationSummary({project,label,text}){
+  const group=el("div",null,"creationSummary");
+  const path=catalog?.workspace&&(catalog.machine||catalog.project===project)?project:"";
+  group.setAttribute("role","group");
+  group.setAttribute("aria-label",[label,path].filter(Boolean).join(" · "));
+  if(path)group.append(el("b",path,"fixedProject"));
+  if(label)group.append(el("p",label));
+  group.append(el("p",text||"空任务","creationText"));
+  return group;
+}
 function taskChecks(){
   const entries=[];
   for(const r of unconfirmed){
     if(!r.creation||!(r.check||r.failed))continue;
-    const report=el("div",null,"problem");
-    const {project,text}=r.creation;
-    entries.push(el("b",project,"fixedProject"),el("p",text),report);
+    const group=creationSummary(r.creation),report=el("div",null,"problem");
+    group.append(report);entries.push(group);
     showReceipt(report,r);
   }
   const title=closedDrafts.size?(entries.length?"核对任务与草稿":"已断开任务的草稿"):"核对新任务";
@@ -1801,7 +1810,7 @@ function recoverCreation(r,out){
   if(catalog?.workspace&&catalog.write)
     out.append(button("重新编辑","quiet",()=>taskDialog(false,text,origin,r)));
   out.append(button("丢弃草稿","quiet danger",()=>{
-      modal("丢弃这份新任务草稿？",el("p",text),button("取消","quiet",taskChecks),
+      modal("丢弃这份新任务草稿？",creationSummary(r.creation),button("取消","quiet",taskChecks),
         confirmation("确认丢弃","border danger",()=>{releaseCreation(r);taskChecks();}));
     }));
 }
@@ -4299,10 +4308,11 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     if(!h.value)throw Error("默认引擎已不可用，请重新检测电脑上的引擎。");
     const trigger=el("button",null,"taskPicker");trigger.type="button";trigger.id="taskPicker";
     m.hidden=e.hidden=true;
+    const modelLabel=()=>names[h.value]+" · "+trigger.title;
     const summary=()=>{
       trigger.disabled=m.disabled;
       pickers.label(trigger,options[h.value]||[],m,e);
-      title.textContent=section.open?"引擎与模型":names[h.value]+"  ·  "+trigger.title;
+      title.textContent=section.open?"引擎与模型":modelLabel();
     };
     // A summary is not disabled by its enclosing fieldset.
     title.onclick=event=>{if(form.disabled)event.preventDefault();};
@@ -4430,6 +4440,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       options={...options,codex:[]};
       if(force||scoped?.model_project!==path||grantKey(scoped)!==grantKey(catalog)){
         // Keep installation failures visible even before a model list is needed.
+        if(!force&&installationErrors.has("codex"))return setModels({});
         if(!force&&installed?.codex&&!installed.codex.selected)return setModels(saved);
         if(relativePath(path)){probe="deferred";return setModels({});}
         if(!path.trim()||editing||!force&&!section.open&&!saved.model){
@@ -4456,7 +4467,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
             installed={...installed,codex:result.installations.codex};
             installationErrors.delete("codex");
           }
-          modelErrors.delete("codex");
+          if(force)modelErrors.delete("codex");
         }catch(err){
           if(!active())return;
           scoped=null;probe="";probeError=failure(err);
@@ -4474,7 +4485,12 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       setModels(saved);
     }
     h.onchange=()=>syncModels();
-    project?.watch?.(syncModels);
+    project?.watch?.(editing=>{
+      // Only an edited project or an explicit check retires a restored
+      // Codex rejection. Opening the draft reads the same project's list.
+      modelErrors.delete("codex");
+      syncModels(editing);
+    });
     m.onchange=()=>{efforts(e,options[h.value],m.value);chosen();};e.onchange=chosen;
     section.append(title,field("引擎",h),field("模型与强度",trigger),m,e);trigger.parentElement.hidden=m.disabled;
     const report=el("div",null,"problem taskReceipt");
@@ -4531,7 +4547,8 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       }
       // Keep the source draft until creation is confirmed, even if the form closes.
       const revision=firstSendKey();
-      const attempt={id:nonce(),op:"create",creation:{text,project:path,manual:project.manual?.(),origin,spec}};
+      const creation={text,project:path,manual:project.manual?.(),origin,spec,label:modelLabel()};
+      const attempt={id:nonce(),op:"create",creation};
       if(recovery){releaseCreation(recovery);prompt.defaultValue="";}
       unconfirmed.add(attempt);
       const preview=text&&messageRow({role:"user",text},null,"正在创建任务…");
@@ -4559,7 +4576,8 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       }catch(e){
         if(generation!==cycle)return;
         if(open())throw e;
-        attempt.failed=true;attempt.message=e.message==="PROJECT_UNAVAILABLE"?projectError:failure(e);
+        attempt.failed=true;attempt.rejection=e.message;
+        attempt.message=e.message==="PROJECT_UNAVAILABLE"?projectError:failure(e);
         updateTaskChecks();return;
       }finally{
         if(!attempt.check&&!attempt.failed)unconfirmed.delete(attempt);
@@ -4604,10 +4622,11 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     go.id="startTask";
     go.syncConnection=updateAction;
     go.setAttribute("aria-live","polite");
-    syncModels();
     fields.replaceChildren(...(project?.nodes||[]),top,section,missing,installHint);
     pending.replaceWith(go);
     form.after(report);
+    if(recovery?.failed)rejectedOption(recovery.rejection);
+    syncModels();
   }
 }
 function needsScope(list){

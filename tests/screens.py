@@ -658,6 +658,58 @@ async def check_default_save(pc):
     await expect(pc.locator("#modal")).to_be_hidden()
 
 
+async def check_creation_recovery(page):
+    # A rejection learned after closing the editor must still require detection.
+    created,checked=[],[]
+    async def refuse(route):
+        req=route.request.post_data_json
+        if req["op"]=="create":
+            created.append(req["id"])
+            data=dict(state="unknown",detail="TIMEOUT")
+        elif req["op"]=="status" and req["id"] in created:
+            checked.append(req["id"])
+            data=dict(state="rejected",detail="HARNESS_UNAVAILABLE")
+        else:return await route.fallback()
+        await route.fulfill(json=dict(ok=True,data=data))
+    await page.route("**/rpc",refuse)
+    try:
+        await page.locator("#new").click()
+        await page.locator(".taskOptions summary").click()
+        await page.locator("#taskPicker").click()
+        await page.locator('[data-model="gpt-5.5"]').click()
+        await page.locator("#effortRange").press("End")
+        await page.keyboard.press("Escape")
+        label=await page.locator("#taskPicker").get_attribute("title")
+        go=page.locator("#startTask")
+        await go.press("Enter")
+        await expect(page.locator(".taskReceipt button")).to_have_text("查询状态")
+        await page.locator("#close").click()
+        await page.locator("#taskCheck").click()
+        summary=page.locator("#dialogBody .creationSummary")
+        await expect(summary).to_contain_text("Codex · "+label)
+        await expect(summary.locator(".creationText")).to_have_text("空任务")
+        await expect(summary.locator("button")).to_have_text("查询状态")
+        await summary.locator("button").press("Enter")
+        await page.get_by_role("button",name="重新编辑").click()
+        await expect(go).to_be_disabled()
+        await expect(page.locator(".installHint")).to_contain_text("电脑未找到")
+        await page.locator("#harness").select_option("claude")
+        await expect(go).to_be_enabled()
+        await page.locator("#harness").select_option("codex")
+        await expect(go).to_be_disabled()
+        await page.get_by_role("button",name="重新检测").click()
+        await expect(go).to_be_enabled()
+        await expect(page.locator("#taskPicker")).to_have_attribute("title",label)
+        assert len(created)==1 and checked==created
+        await page.locator("#close").click()
+        await page.locator("#taskCheck").click()
+        await page.get_by_role("button",name="丢弃草稿").click()
+        await page.get_by_role("button",name="确认丢弃").click()
+        await expect(page.locator("#taskCheck")).to_be_hidden()
+    finally:
+        await page.unroute("**/rpc",refuse)
+
+
 async def check_model_labels(page):
     labels=page.locator("#modelPicker :is(span,small)")
     await expect(labels).to_have_text(["GPT-5.5","High"])
@@ -3642,6 +3694,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.unroute("**/rpc",engine_check)
         await pc.evaluate("delete about.windows; delete catalog.installations")
         await check_default_save(pc)
+        await check_creation_recovery(pc)
         # Zooming out can replace the drawer while its child dialog stays open.
         size=pc.viewport_size
         for opener,entry in (("#drawerQuota","aside .quotaRing"),(".drawerTools button","#new")):
@@ -3906,6 +3959,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             release.set()
         await pc.locator("#taskCheck").click()
         assert await pc.locator("#dialogBody .fixedProject").inner_text()==path
+        assert await pc.locator("#dialogBody .creationText").inner_text()==full
+        await expect(pc.locator(".creationSummary")).to_contain_text("Antigravity")
         await expect(pc.locator("#dialogBody .receiptIssue")).to_contain_text("绝对路径")
         await pc.get_by_role("button",name="重新编辑").click()
         await expect(pc.locator("#prompt")).to_have_value(full)
@@ -3913,9 +3968,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#taskProject")).to_have_value("")
         await expect(pc.locator("#projectPath")).to_be_editable()
         await expect(pc.locator("#projectPath")).to_have_value(path)
+        await expect(pc.locator("#projectPath")).to_have_attribute("aria-invalid","true")
         await pc.keyboard.press("Escape")
         await pc.locator("#taskCheck").click()
         await pc.get_by_role("button",name="丢弃草稿").click()
+        assert await pc.locator("#dialogBody .fixedProject").inner_text()==path
+        assert await pc.locator("#dialogBody .creationText").inner_text()==full
         await pc.get_by_role("button",name="确认丢弃").click()
         await expect(pc.locator("#taskCheck")).to_be_hidden()
         await pc.unroute("**/rpc",delay_creation)

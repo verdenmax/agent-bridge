@@ -550,7 +550,8 @@ bridge-formula .katex-display>.katex>.katex-html>.katex-tag{position:static;floa
   .grantRow>div{width:100%}
   .grantRow button{flex:1}
 }
-.fixedProject,.sessionInfo{white-space:break-spaces;overflow-wrap:anywhere}
+.fixedProject,.sessionInfo,.creationText{white-space:break-spaces;overflow-wrap:anywhere}
+.creationSummary+.creationSummary{border-top:1px solid var(--stroke);margin-top:12px;padding-top:12px}
 #count{padding:15px 5px 6px;font-weight:500;font-size:12px;color:var(--muted)}
 #roster .entry{padding:10px 8px;gap:9px}
 .entry div{flex:1}
