@@ -48,8 +48,9 @@ const historyCache=(()=>{
     if(changed){publish(s);refresh();}
   }
   function refresh(){
+    const home=$("localHistory"),hadCopies=!$("savedFileList").hidden;
     offlineFiles.refresh();
-    const items=heads(),visible=items.length>0,home=$("localHistory");
+    const items=heads(),visible=items.length>0;
     for(const b of document.querySelectorAll(".cachedHistory"))b.hidden=!visible;
     const status=$("cacheStatus");
     if(status)status.textContent=state?.loading?"正在读取…":state?.error?"读取或保存失败":!state?.enabled?"已关闭":
@@ -63,14 +64,15 @@ const historyCache=(()=>{
       home.replaceChildren();
       if(showHome)rows(home,items);
     }
-    if(!home.hidden&&!visible&&!current&&!online){
+    const copies=!$("savedFileList").hidden;
+    if((!home.hidden||hadCopies)&&!copies&&!visible&&!current&&!online){
       $("emptyTitle").textContent="暂无离线记录";
       $("emptyBody").textContent="联网后可重新打开会话。";
     }
     home.hidden=!showHome;
-    if(showHome){
+    if(showHome||copies){
       $("empty").hidden=false;
-      $("emptyTitle").textContent="最近查看";
+      $("emptyTitle").textContent=showHome?"最近查看":"已保存到手机";
       $("emptyBody").textContent=computers.title()+" · 本机只读";
     }
   }
@@ -393,12 +395,13 @@ const historyCache=(()=>{
         root.append(el("p",event.name||"工具调用","drawerHint"));continue;
       }
       if(event.role==="assistant"||event.role==="user"||event.role==="peer"){
-        // No session, files or controls. Keep Markdown, math, time and copy.
+        // Only the local resolver sees the original identity. Do not supply
+        // a live session, remote file cards or conversation actions.
         const {attachments,...message}=event;
-        root.append(messageRow(message,{engine}));
+        root.append(messageRow(message,{engine,offline:{session,project}}));
         for(const part of attachments||[]){
           const f=part?.path?messageFiles.projectRef(part.path,{session,project},event.cwd):{...part,session};
-          root.append(f&&!part?.unavailable?offlineFiles.attachment(f):el("small","附件未保存到本机"));
+          root.append(f&&!part?.unavailable?offlineFiles.reference(f):el("small","附件未保存到本机"));
         }
       }else if(event.text)root.append(el("p",event.text,"drawerHint"));
     }
