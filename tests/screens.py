@@ -1220,6 +1220,9 @@ async def check_composer(page):
         response={state:"unknown"};box.querySelector(".primary").click();await Promise.resolve();
         snapshot.waiting_on="approval";draw(snapshot);controls();
         if(!$("messages").querySelector(".replyCard textarea").disabled)throw Error("unlocked unconfirmed answer");
+        snapshot.events.push({role:"user",text:"answered elsewhere"});draw(snapshot);
+        if(attempts.get("card").unsent?.length)throw Error("pending answer duplicated as unsent");
+        snapshot.events.pop();
         draw({events:[]});delete snapshot.waiting_on;draw(snapshot);controls();
         response={state:"rejected",detail:"BUSY"};await checkReceipt(attempts.get("card"));
         if(calls.length!==6||calls[5].op!=="status"||calls[5].id!==calls[4].id||
@@ -1253,6 +1256,23 @@ async def check_composer(page):
         snapshot.events.push(ask("fifth"));draw(snapshot);draw(snapshot);
         if(savedAnswers()!=="「Notes」first|「Next」in progress|「Next」while away"||
            box.querySelector("textarea").value||calls.length!==beforeCalls)throw Error("lost an offscreen answer");
+        // A message from another client closes the question without a replacement.
+        // Preserve only the local, unsubmitted text, including a deferred editor
+        // or a question answered while this task was in the background.
+        for(const [role,visit] of [["user","editing"],["peer","deferred"],["user","away"]]){
+          const before=savedAnswers();
+          snapshot.events.push(ask(visit));draw(snapshot);controls();
+          box.querySelector("textarea").value=visit;
+          if(visit==="deferred")box.querySelector(".deferReply").click();
+          if(visit==="away"){
+            keepAnswers();draw({events:[]});
+            if(savedAnswers()!==before)throw Error("empty transition retired the answer");
+          }
+          snapshot.events.push({role,text:"answered elsewhere"});draw(snapshot);draw(snapshot);controls();
+          if(!box.hidden||$("messages").querySelector(".replyCard")||savedAnswers()!==before+"|「Next」"+visit||
+             calls.length!==beforeCalls||$("text").value!=="original")
+            throw Error("lost or replayed a draft after a remote reply: "+visit);
+        }
         draw({events:[{kind:"text",role:"assistant",text:"Choose - First - Second"}]});
         if($("messages").querySelector(".replyCard")||!box.hidden)throw Error("forged controls");
         // The approval's tool can arrive after editing has already started

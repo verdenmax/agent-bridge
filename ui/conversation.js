@@ -1523,9 +1523,13 @@ function draw(view,settled){
     else if(at>0)displaced=frozenRows(pages.tail.slice(0,at),view.before,container,pages.rows);
   }
   pages.tail=events;
-  const latest=latestFollowup(events);
-  // A later async question retires this editor without a user action.
-  if(latest&&activeReply?.isConnected&&catalog?.write!==false)activeReply.retireFor?.(latest);
+  const last=lastReplyEvent(events),latest=last?.followup;
+  // A later question or a message from another client can retire the editor.
+  // An empty read while switching tasks says nothing about the old question.
+  if(last&&current&&catalog?.write!==false){
+    if(activeReply?.isConnected)activeReply.retireFor?.(latest);
+    if(questionDrafts.size)retireSavedAnswers(current,latest);
+  }
   const q=latest&&!answeredFollowups.has(followupKey(current,latest))?latest:null;
   const prompt=q&&current.state!=="history"&&!view.pending?.length&&!view.waiting_on&&catalog?.write!==false&&
     !deferredQuestions.has(json([current.session,q.id]))?q:null;
@@ -1800,9 +1804,10 @@ function keepAnswers(){
   for(const card of document.querySelectorAll("#decisions .decision,#messages .replyCard"))
     card.keepAnswers?.();
 }
-function latestFollowup(events){
-  return events.findLast(e=>e.followup||e.role==="user"||e.role==="peer")?.followup;
+function lastReplyEvent(events){
+  return events.findLast(e=>e.followup||e.role==="user"||e.role==="peer");
 }
+const latestFollowup=events=>lastReplyEvent(events)?.followup;
 function answerLimit(item,array){
   const limit=n=>Number.isSafeInteger(n)&&n>=0?n:null;
   const min=limit(array?item.minItems:item.minLength)||0,max=limit(array?item.maxItems:item.maxLength);
@@ -1813,8 +1818,7 @@ function answerLimit(item,array){
 function answerScope(row){
   return json([row.session,row.engine,row.project,catalog?.grant_revision]);
 }
-// A newer follow-up can replace a visible card or arrive while another
-// task is selected. Both paths leave delivery recovery to the receipt.
+// For a submitted answer the receipt already owns delivery recovery.
 function recoverAnswer(session,{key,text}){
   const r=attempts.get(session);
   if(!text||answeredFollowups.has(key)||r?.followup===key&&(r.outgoing||r.accepted)||
@@ -1896,13 +1900,15 @@ function questionFields(parent,questions,changed,{blocking=false}={}){
   }
   return answers;
 }
-function followupCard(q,thread){
+function retireSavedAnswers(thread,next){
   const scope=answerScope(thread);
   for(const [key,{reply,ref}] of questionDrafts){
-    if(!reply||reply.scope!==scope||reply.id===q.id||!sameDraftThread(ref,thread))continue;
+    if(!reply||reply.scope!==scope||reply.id===next?.id||!sameDraftThread(ref,thread))continue;
     questionDrafts.delete(key);
     recoverAnswer(thread.session,reply);
   }
+}
+function followupCard(q,thread){
   const body=el("section",null,"decision replyCard");
   body.dataset.request=json([thread.session,q.id]);
   const title=el("b","回复提问");
@@ -1928,7 +1934,7 @@ function followupCard(q,thread){
   // current binding just as the sender does, including a newly supplied ID.
   body.pendingReply=()=>({scope:answerScope(current),id:q.id,key:followupKey(current,q),text:answerText()});
   body.retireFor=next=>{
-    if(next.id===q.id||thread.session!==current?.session||answerScope(current)!==answerScope(thread)||
+    if(next?.id===q.id||thread.session!==current?.session||answerScope(current)!==answerScope(thread)||
        !sameDraftThread(thread.thread_ref||null,current))return;
     recoverAnswer(thread.session,body.pendingReply());
   };
