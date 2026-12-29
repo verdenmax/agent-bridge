@@ -507,7 +507,7 @@ async def check_composer(page):
             trigger.click();
           }
           await sending;
-          if(!$(menu?"choicePanel":"fileViewer").open||$("text").value||attempts.get("card").unsent?.at(-1)!==text)
+          if(!$(menu?"choicePanel":"fileViewer").open||$("text").value||attempts.get("card").unsent?.at(-1)?.text!==text)
             throw Error("previous instruction mixed into a new file reference");
           pickers.close();messageFiles.close();attempts.delete("card");
         }
@@ -671,8 +671,22 @@ async def check_composer(page):
         draw({events:[]});delete snapshot.waiting_on;draw(snapshot);controls();
         response={state:"rejected",detail:"BUSY"};await checkReceipt(attempts.get("card"));
         if(calls.length!==6||calls[5].op!=="status"||calls[5].id!==calls[4].id||
-           attempts.get("card").unsent?.[0]!=="「Notes」first"||box.querySelector("textarea").value||
+           attempts.get("card").unsent?.[0]?.text!=="「Notes」first"||box.querySelector("textarea").value||
            $("text").value!=="original")throw Error("lost rejected answer after reopening");
+        // An immediate rejection can also precede a replacement question.
+        snapshot.events.push({...event,followup:{id:"second",questions:[{question:"Notes"}]}});
+        draw(snapshot);controls();
+        box.querySelector("textarea").value="second";
+        box.querySelector(".primary").click();await Promise.resolve();
+        snapshot.events.push({role:"user",text:"answered elsewhere"});draw(snapshot);controls();
+        const savedAnswers=()=>attempts.get("card").unsent?.map(item=>item.text).join("|");
+        if(!box.hidden||savedAnswers()!=="「Notes」first|「Notes」second"||!$("receipt").querySelector("button"))
+          throw Error("watch discarded a rejected answer");
+        snapshot.events.pop();draw(snapshot);controls();
+        box.querySelector("textarea").value="corrected";
+        response={state:"submitted"};box.querySelector(".primary").click();await Promise.resolve();
+        if(savedAnswers()!=="「Notes」first"||!box.hidden||$("text").value!=="original"||selected[0]!==file)
+          throw Error("retry retained its rejected copy or cleared another message");
         draw({events:[{kind:"text",role:"assistant",text:"Choose - First - Second"}]});
         if($("messages").querySelector(".replyCard")||!box.hidden)throw Error("forged controls");
         // The approval's tool can arrive after editing has already started
@@ -5098,7 +5112,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             attempts.set(session,r);
             try{
                 finishOutgoing(r,true);
-                return r.unsent;
+                return r.unsent.map(item=>item.text);
             }finally{
                 if(prior)attempts.set(session,prior);else attempts.delete(session);
             }

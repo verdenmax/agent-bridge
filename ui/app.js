@@ -1341,7 +1341,7 @@ function receipt(){
   showReceipt(out,shown);
   if(r?.unsent)out.append(button("查看未发送的消息","quiet",()=>{
     r.unsentViewed=true;
-    sessionModal("未发送的消息",...r.unsent.map(text=>messageRow({role:"user",text},null)));
+    sessionModal("未发送的消息",...r.unsent.map(({text})=>messageRow({role:"user",text},null)));
   }));
   if(r?.firstUnsent)out.append(button("查看未发送的首条消息","quiet",()=>{
     r.firstViewed=true;
@@ -1385,7 +1385,11 @@ function setAttempt(session,r){
     if(submitted.length>12)submitted.shift();
     delete prior.outgoing;
   }
-  if(prior?.unsent&&!prior.unsentViewed)r.unsent=prior.unsent;
+  if(prior?.unsent&&!prior.unsentViewed){
+    // A retry owns the latest answer. Preserve every unrelated unsent message.
+    const saved=r.followup?prior.unsent.filter(item=>item.followup!==r.followup):prior.unsent;
+    if(saved.length)r.unsent=saved;
+  }
   if(prior?.firstUnsent&&!prior.firstViewed)r.firstUnsent=prior.firstUnsent;
   attempts.set(session,r);
 }
@@ -2306,9 +2310,9 @@ function syncOutgoing(events){
   if(!draft||draft.visible)return showOutgoing();
   showOutgoing(draft,r.check?"待核对":r.accepted?"已提交，正在同步…":r.message);
 }
-function keepUnsent(r,text){
+function keepUnsent(r,text,followup){
   if(!text)return;
-  r.unsent=[...(r.unsentViewed?[]:r.unsent||[]),text];
+  r.unsent=[...(r.unsentViewed?[]:r.unsent||[]),{text,followup}];
   r.unsentViewed=false;
 }
 function keepUnsentForSession(session,text){
@@ -2365,9 +2369,9 @@ function finishOutgoing(r,late=false){
     // message. After switching views or checking status they can belong to a new one.
     const editing=late?editingDraft():startedNextDraft();
     if(r.followup){
-      // The form owns its answers, even after a late rejection. Never restore into the composer.
-      if(!here||!currentFollowup(r)||!activeReply?.isConnected||activeReply.answerText()!==draft.text)
-        keepUnsent(attempts.get(r.session)||r,draft.text);
+      // The next watch may retire this form after rejection. Keep its answer
+      // with the original receipt, independent of the main draft.
+      keepUnsent(attempts.get(r.session)||r,draft.text,r.followup);
     }else if(here&&!editing){
       $("text").value=draft.text;resize();
     }else if(!here&&editing&&historyDraftBinding(current)?.session===r.session){

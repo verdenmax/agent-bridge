@@ -1571,9 +1571,7 @@ function followupCard(q,thread){
   };
   bar.append(button("稍后回复","quiet deferReply",defer));
   const send=el("button","发送回答","primary");
-  // The controller can compare a late rejection to the answer still on
-  // screen without holding a reference to the form after a session switch.
-  body.answerText=()=>answers.flatMap(({value},i)=>value.trim()?["「"+q.questions[i].question+"」"+value]:[]).join("\n");
+  const answerText=()=>answers.flatMap(({value},i)=>value.trim()?["「"+q.questions[i].question+"」"+value]:[]).join("\n");
   function warn(message){
     status.textContent=message;
     status.scrollIntoView({block:"center"});
@@ -1581,7 +1579,7 @@ function followupCard(q,thread){
   send.onclick=event=>{
     if(!body.isConnected||send.disabled||thread.session!==current?.session)return;
     if(event.detail&&repeatDecision(event))return;
-    const answer=body.answerText();
+    const answer=answerText();
     if(!answer)return warn("请先选择或输入回答。");
     if(!fitsMessage(answer))return warn("回答过长，请精简到 32 KiB 以内。");
     if(event.detail)lastDecisionTap={x:event.clientX,y:event.clientY,time:event.timeStamp};
