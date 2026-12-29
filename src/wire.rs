@@ -221,6 +221,10 @@ pub enum Op {
         session: String,
         #[arg(long)]
         before: Option<u64>,
+        /// Request event prefix reuse. Pass "0" for the initial page.
+        #[arg(long)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        event_base: Option<String>,
     },
     /// Explicitly enable or disable workspace access for a paired device.
     Scope {
@@ -265,6 +269,9 @@ pub enum Op {
         session: String,
         #[arg(long)]
         since: Option<String>,
+        #[arg(long)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        event_base: Option<String>,
     },
     Models {
         session: String,
@@ -616,6 +623,17 @@ impl Op {
                 "BAD_MODEL"
             );
         }
+        if let Self::Watch {
+            event_base: Some(base),
+            ..
+        }
+        | Self::Transcript {
+            event_base: Some(base),
+            ..
+        } = self
+        {
+            ensure!(base.len() <= 76, "BAD_CURSOR");
+        }
         if let Self::Watch { since: Some(s), .. } = self {
             ensure!(
                 s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()),
@@ -654,6 +672,33 @@ pub(crate) fn identifier(s: &str) -> bool {
 }
 pub fn digest(data: impl AsRef<[u8]>) -> String {
     format!("{:x}", Sha256::digest(data.as_ref()))
+}
+
+// Called only after authorization, projection and attachment issuance. Control
+// state and pagination always travel fresh, even for a fully reusable page.
+pub fn page_delta(page: &mut Value, base: &str, grant: &str, session: &str, before: Option<u64>) {
+    let Some(events) = page.get_mut("events").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let stamp = |slice: &[Value]| {
+        let hash = digest(serde_json::to_vec(&(grant, session, before, slice)).unwrap());
+        format!("{}:{hash}", slice.len())
+    };
+    let version = stamp(events);
+    let count = if base == version {
+        events.len()
+    } else {
+        base.split_once(':')
+            .and_then(|(n, _)| n.parse::<usize>().ok())
+            .filter(|&n| n > 0 && n < events.len() && stamp(&events[..n]) == base)
+            .unwrap_or(0)
+    };
+    if count > 0 {
+        events.drain(..count);
+        page["reused_events"] = json!(count);
+    }
+    page["event_version"] = json!(version);
+    page["grant_revision"] = json!(digest(grant));
 }
 // Project identity remains authoritative for scoped grants and media metadata.
 // Whole-machine readers can additionally match the engine's directory-independent reference.

@@ -32,6 +32,7 @@ pub struct Access {
     pub write: bool,
     pub interrupt: bool,
     pub revision: String,
+    pub expires: Option<i64>,
     pub workspace: bool,
     pub scope_root: String,
     pub decide: bool,
@@ -53,6 +54,7 @@ impl Access {
             write: true,
             interrupt: true,
             revision: String::new(),
+            expires: None,
             workspace: true,
             scope_root: String::new(),
             decide: true,
@@ -446,10 +448,12 @@ impl Store {
         let project = self.1.clone();
         self.db(move |db| {
             db.query_row(
-                "SELECT NULLIF(session,''),writable,rev,can_interrupt,workspace,decide,can_files,scope_root,can_sandbox,file_policy FROM grants WHERE peer=? AND until_ts>? AND (session<>'' OR workspace=? OR scope_root<>'')",
+                "SELECT NULLIF(session,''),writable,rev,can_interrupt,workspace,decide,can_files,scope_root,can_sandbox,file_policy,until_ts FROM grants WHERE peer=? AND until_ts>? AND (session<>'' OR workspace=? OR scope_root<>'')",
                 params![peer, now(),project],
                 |r| {
+                    let until:i64=r.get(10)?;
                     Ok(Access {
+                        expires:(until!=UNTIL_REVOKED).then_some(until),
                         peer: peer.clone(),
                         session: r.get(0)?,
                         write: r.get(1)?,

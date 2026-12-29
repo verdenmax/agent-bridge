@@ -689,9 +689,17 @@ impl Host {
             );
         }
         let visible = match &op {
-            Op::History { session }
-            | Op::Watch { session, .. }
-            | Op::Transcript { session, .. } => Some(session.clone()),
+            Op::History { session } => Some((session.clone(), None, None)),
+            Op::Watch {
+                session,
+                event_base,
+                ..
+            } => Some((session.clone(), event_base.clone(), None)),
+            Op::Transcript {
+                session,
+                before,
+                event_base,
+            } => Some((session.clone(), event_base.clone(), *before)),
             _ => None,
         };
         let mut v = match &op {
@@ -875,6 +883,7 @@ impl Host {
                             &Op::Transcript {
                                 session: session.clone(),
                                 before: *before,
+                                event_base: None,
                             },
                             a.project(),
                             a.machine(),
@@ -887,6 +896,7 @@ impl Host {
                         &Op::Transcript {
                             session: session.clone(),
                             before: *before,
+                            event_base: None,
                         },
                         "",
                     )
@@ -1047,6 +1057,7 @@ impl Host {
                 session,
                 since,
                 settled,
+                ..
             } => {
                 let mut out = json!({"cursor":since});
                 let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
@@ -1101,6 +1112,7 @@ impl Host {
             v["attachment_ranges"] = json!(true);
             if a.peer != LOCAL {
                 v["grant_revision"] = json!(digest(&a.revision));
+                v["event_cache"] = json!({"version":1,"expires":a.expires});
             }
         }
         if catalog && a.files {
@@ -1116,13 +1128,16 @@ impl Host {
         if grant_changed {
             self.uploads.reclaim_retired(&self.db).await;
         }
-        if let Some(session) = visible {
+        if let Some((session, event_base, before)) = visible {
             let page = if v["snapshot"].is_object() {
-                &v["snapshot"]
+                &mut v["snapshot"]
             } else {
-                &v
+                &mut v
             };
             self.issued.show(&a, &session, page);
+            if let Some(base) = event_base {
+                page_delta(page, &base, &a.revision, &session, before);
+            }
         }
         // An engine can already have accepted a write when its grant changes.
         // Withhold the entire reply without presenting a pre-dispatch denial.
