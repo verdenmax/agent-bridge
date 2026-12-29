@@ -350,7 +350,7 @@ async def check_running_order(page):
         const restart=draw(cli,{...old,turn_started_at:40},legacy);
         // The managed task can finish between two native activity reads.
         // An idle transition should recheck the log once, not on every poll.
-        const active={...cli,session:"task-sample"},sampleIdle={...active,state:"sampleIdle"};
+        const active={...cli,session:"task-sample"},sampleIdle={...active,state:"idle"};
         const previousRead=nextActivity;
         try{
           nextActivity=123;
@@ -1207,6 +1207,14 @@ async def check_composer(page):
         const savedAnswers=()=>attempts.get("card").unsent?.map(item=>item.text).join("|");
         if(!box.hidden||savedAnswers()!=="「Notes」first|「Notes」second"||!$("receipt").querySelector("button"))
           throw Error("watch discarded a rejected answer");
+        // A peer may close the task while both rejected cards are gone.
+        const detached=new Map(),savedRoster=roster;
+        try{
+          roster=[current];
+          rememberManagedDrafts(detached,new Set(),()=>null);
+          if([...detached.values()].map(item=>item.text).join("|")!==savedAnswers())
+            throw Error("closed task stranded rejected replies in its old receipt");
+        }finally{roster=savedRoster;}
         snapshot.events.pop();draw(snapshot);controls();
         box.querySelector("textarea").value="corrected";
         response={state:"submitted"};box.querySelector(".primary").click();await Promise.resolve();

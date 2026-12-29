@@ -251,7 +251,7 @@ const computers=(()=>{
     // alone does not hide a text draft. Only show genuinely missing tasks.
     if(catalog.workspace&&catalog.write&&previous.closed.size){
       const present=new Set(list.map(row=>row.session));
-      for(const [key,item] of previous.closed)if(!present.has(key))closedDrafts.set(key,item);
+      for(const [key,item] of previous.closed)if(!present.has(item.session||key))closedDrafts.set(key,item);
     }
     for(const [k,v] of previous.attempts){
       v.generation=cycle;

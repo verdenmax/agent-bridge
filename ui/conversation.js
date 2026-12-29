@@ -1779,7 +1779,7 @@ function recoverAnswer(session,{key,text},keep=keepUnsentForSession){
   const r=attempts.get(session);
   if(!text||answeredFollowups.has(key)||r?.followup===key&&(r.outgoing||r.accepted)||
      [...unconfirmed].some(item=>item.followup===key)||
-     r?.unsent?.some(item=>item.followup===key&&item.text===text))return;
+     keep===keepUnsentForSession&&r?.unsent?.some(item=>item.followup===key&&item.text===text))return;
   keep(session,text,key);
 }
 // A blocking question belongs to its live request. A non-blocking question

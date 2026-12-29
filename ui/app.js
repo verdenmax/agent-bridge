@@ -1846,10 +1846,19 @@ function rememberManagedDrafts(saved,remaining,read){
   // The last observed turn may finish and disconnect between two reads.
   for(const {session,title,engine,managed} of roster){
     if(!managed||session===closing||remaining?.has(session))continue;
-    const text=read(session);
-    if(!text)continue;
-    const label=names[engine]+" · "+(title||"未命名任务")+" · "+short(session);
-    saved.set(session,{text,label});
+    const text=read(session),receipt=attempts.get(session);
+    if(text){
+      const label=names[engine]+" · "+(title||"未命名任务")+" · "+short(session);
+      saved.set(session,{text,label});
+    }
+    // A rejected answer can outlive its card. The old receipt is no longer
+    // reachable once another client closes this binding.
+    if(!receipt?.unsentViewed)for(const item of receipt?.unsent||[]){
+      if(!item.followup)continue;
+      recoverAnswer(session,{key:item.followup,text:item.text},(_,text,key)=>{
+        saved.set(key,{session,text,label:"未发送的回答 · "+(title||"未命名任务")+" · "+short(session)});
+      });
+    }
   }
 }
 function observeClosedDrafts(list){
@@ -1857,7 +1866,7 @@ function observeClosedDrafts(list){
   if(!roster.length&&!closedDrafts.size&&!questionDrafts.size)return;
   const remaining=new Set(list.map(row=>row.session));
   const before=closedDrafts.size;
-  for(const key of remaining)closedDrafts.delete(key);
+  for(const [key,item] of closedDrafts)if(remaining.has(item.session||key))closedDrafts.delete(key);
   rememberManagedDrafts(closedDrafts,remaining,session=>current?.session===session?
     firstDraft||$("text").value:drafts.get(session)?.text);
   if(current?.managed&&!remaining.has(current.session)&&current.session!==closing)keepAnswers();
@@ -1866,7 +1875,7 @@ function observeClosedDrafts(list){
     questionDrafts.delete(key);
     if(draft.reply)recoverAnswer(draft.managed,draft.reply,(session,text,id)=>{
       const label="未发送的回答 · "+(draft.title||"未命名任务")+" · "+short(session);
-      closedDrafts.set(id,{text,label});
+      closedDrafts.set(id,{session,text,label});
     });
   }
   if(before!==closedDrafts.size)updateTaskChecks();
