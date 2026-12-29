@@ -52,6 +52,7 @@ class Device:
         self.check_gate = None
         self.partial = 0
         self.camera_granted = False
+        self.scan_reply = None
         self.settings_failure = False
         self.save_gate = None
         self.save_error = None
@@ -69,6 +70,8 @@ class Device:
             self.tour_offers+=1
             return {"ok":True,"data":self.tour_offers==1}
         if action in self.unsupported:return {"ok":False,"error":"UNSUPPORTED"}
+        if action=="scan" and self.scan_reply:
+            return {"ok":True,"data":await self.scan_reply}
         if action=="historyCache":return self.history.call(req)
         if action=="fileCache":return self.copies.call(req)
         body=req.get("body",{})
@@ -689,6 +692,21 @@ class Device:
           }finally{Storage.prototype.setItem=put;}
         }""")
         await page.get_by_text("添加电脑",exact=True).click()
+        # Back can reopen the saved list before the camera callback arrives.
+        # The second host must not receive a claim until we choose to connect.
+        self.scan_reply=asyncio.get_running_loop().create_future()
+        try:
+            await page.locator("#scan").click()
+            await expect(page.locator("#scan")).to_be_disabled()
+            assert await page.evaluate("bridgeBack()")
+            await expect(page.locator(".deviceSelect")).to_be_visible()
+        finally:
+            self.scan_reply.set_result(invitation)
+        await page.wait_for_function("()=>!pending.size")
+        self.scan_reply=None
+        assert await page.evaluate("()=>!pairingRequest&&!target")
+        await page.get_by_text("添加电脑",exact=True).click()
+        await expect(page.locator("#scan")).to_be_enabled()
         await page.locator("#paste").click()
         await page.locator("#modal textarea").fill(invitation)
         await page.get_by_text("连接",exact=True).click()

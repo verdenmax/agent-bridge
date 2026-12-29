@@ -753,7 +753,8 @@ window.bridgeBack=()=>{
   if(mobile&&phone.recording()){phone.cancel();return true;}
   if(cancelHistoryModels())return true;
   if(pairingRequest){withdrawPairing();return true;}
-  return !!mobile&&computers.backFromScan();
+  if(mobile&&computers.backFromScan()){retireScan();return true;}
+  return false;
 };
 $("agentToggle").onclick=()=>openAgents();
 $("agentsClose").onclick=closeAgents;
@@ -4286,15 +4287,14 @@ async function connect(data){
   }
 }
 // A camera callback can reach the page after the native view has closed.
-// Opening any other welcome action supersedes the scan, even if that
-// action is dismissed before the result arrives.
+// Another welcome action or Back to the saved list supersedes the scan,
+// even if the user dismisses that page before the result arrives.
 let scanning;
-for(const id of ["paste","savedDevices","welcomeSettings"]){
-  $(id).addEventListener("click",()=>{
-    if(scanning!==pairGeneration)return;
-    ++pairGeneration;scanning=null;$("scan").disabled=false;
-  });
+function retireScan(){
+  if(scanning!==pairGeneration)return;
+  ++pairGeneration;scanning=null;$("scan").disabled=false;
 }
+for(const id of ["paste","savedDevices","welcomeSettings"])$(id).addEventListener("click",retireScan);
 $("scan").onclick=async()=>{
   const seq=++pairGeneration;
   $("welcomeError").textContent="";
