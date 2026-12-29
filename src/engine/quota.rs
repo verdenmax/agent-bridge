@@ -32,6 +32,21 @@ fn current(view: &Value, now: i64) -> bool {
 }
 
 impl Quotas {
+    // Explicit installation discovery may repair a failed live route. Keep
+    // successful observations, and never queue detection behind a slow probe.
+    #[cfg(any(windows, test))]
+    pub fn recheck_installations(&self) {
+        for entry in &self.0 {
+            if let Ok(mut slot) = entry.try_lock()
+                && let Some((_, view)) = slot.as_ref()
+                && (view["live_error"].is_string()
+                    || matches!(view["status"].as_str(), Some("missing" | "unavailable")))
+            {
+                *slot = None;
+            }
+        }
+    }
+
     pub async fn read(
         &self,
         cfg: &Config,
@@ -73,6 +88,7 @@ async fn probe(cfg: &Config, library: &library::Library, engine: &str) -> Result
         "codex" => {
             // The desktop package can run a private stdio server even when
             // no shared control socket exists. Reserve time for both routes.
+            let started = Instant::now();
             let shared = timeout(Duration::from_secs(2), codex::quota(cfg)).await;
             if let Ok(Ok(data)) = &shared
                 && let Some(mut view) = live_codex(data, seconds())
@@ -80,16 +96,16 @@ async fn probe(cfg: &Config, library: &library::Library, engine: &str) -> Result
                 view["source"] = json!("shared");
                 return Ok(view);
             }
-            let reason = match timeout(Duration::from_secs(4), task::standalone_quota(cfg)).await {
-                Ok(Ok(data)) => {
+            let reason = match task::standalone_quota(cfg).await {
+                Ok(data) => {
                     if let Some(mut view) = live_codex(&data, seconds()) {
                         view["source"] = json!("standalone");
                         return Ok(view);
                     }
                     "empty"
                 }
-                Err(_) => "timeout",
-                Ok(Err(err)) => match err.to_string().as_str() {
+                Err(err) => match err.to_string().as_str() {
+                    "TIMEOUT" => "timeout",
                     "NO_PLAN" => return Ok(json!({"status":"no_plan"})),
                     "CODEX_AUTH_REQUIRED" => return Ok(json!({"status":"sign_in"})),
                     "CODEX_QUOTA_DENIED" => "forbidden",
@@ -113,7 +129,12 @@ async fn probe(cfg: &Config, library: &library::Library, engine: &str) -> Result
             let mut view = json!({"status":"unavailable"});
             let history =
                 library.codex_limits(cfg, |at, limits| codex_report(limits, Some(at), seconds()));
-            if let Ok(Ok(Some(sample))) = timeout(Duration::from_millis(1500), history).await {
+            let budget = Duration::from_millis(7750)
+                .saturating_sub(started.elapsed())
+                .min(Duration::from_millis(1500));
+            if !budget.is_zero()
+                && let Ok(Ok(Some(sample))) = timeout(budget, history).await
+            {
                 view = sample;
                 view["source"] = json!("history");
             }
@@ -406,6 +427,22 @@ fn codex_quota_tracks_the_correct_bucket_and_reset() {
     let next = live_codex(&data, 25).unwrap();
     assert_eq!(next["windows"][0]["remaining"], 76.0);
     assert!(live_codex(&data, 100).is_none());
+    let slots = Quotas::default();
+    for (slot, view) in slots.0.iter().zip([
+        first.clone(),
+        json!({"status":"missing"}),
+        json!({"source":"history","live_error":"launch"}),
+    ]) {
+        *slot.try_lock().unwrap() = Some((Instant::now(), view));
+    }
+    slots.recheck_installations();
+    assert_eq!(slots.0[0].try_lock().unwrap().as_ref().unwrap().1, first);
+    assert!(
+        slots.0[1..]
+            .iter()
+            .all(|slot| slot.try_lock().unwrap().is_none())
+    );
+
     let mut denied = data;
     denied["ordinaryUsageAllowed"] = json!(false);
     for now in [10, 100] {

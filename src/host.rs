@@ -382,7 +382,9 @@ impl Host {
     }
     #[cfg(windows)]
     pub async fn engine_check(&self) -> Result<Value> {
-        self.cfg.engine_report(true).await
+        let report = self.cfg.engine_report(true).await?;
+        self.quotas.recheck_installations();
+        Ok(report)
     }
 
     async fn catalog(&self, a: &Access) -> Result<Value> {

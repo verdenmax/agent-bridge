@@ -14,8 +14,8 @@ const quota=(()=>{
   // A five-hour limit can reset while the weekly window is still valid.
   // Suppress only the expired observations while the next read is in flight.
   function usable(data,now=Date.now()){
+    if(data?.observed&&(data.observed+86400)*1000<=now)return null;
     if(data?.status!=="ok")return data;
-    if(data.observed&&(data.observed+86400)*1000<=now)return null;
     const windows=data.windows.filter(w=>!w.resets||w.resets*1000>now);
     if(windows.length===data.windows.length)return data;
     return windows.length||data.unlimited||Number.isFinite(data.credits)?{...data,windows}:null;
@@ -34,6 +34,10 @@ const quota=(()=>{
     }).then(data=>{
       const now=Date.now();
       next.until=now+(next.retry?5000:45000);
+      // Reopening a second viewer must not start a fresh 45s lease for
+      // a cached host failure. Leave a floor for clock skew.
+      if((data.live_error||["missing","unavailable"].includes(data.status))&&data.checked)
+        next.until=Math.min(next.until,Math.max(now+5000,(data.checked+46)*1000));
       // A response can cross the reset while in transit. Check again on the next heartbeat.
       for(const w of data.windows||[])if(w.resets)next.until=Math.min(next.until,w.resets*1000);
       if(data.observed)next.until=Math.min(next.until,(data.observed+86400)*1000);
@@ -199,5 +203,11 @@ const quota=(()=>{
       if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)dismiss();
     });
   }
-  return {init,sync,tick,reconnect,reset:()=>{cache.clear();paint(null);}};
+  function recheckInstallations(){
+    for(const [key,{view}] of cache){
+      if(view?.live_error||["missing","unavailable"].includes(view?.status))cache.delete(key);
+    }
+    sync();
+  }
+  return {init,sync,tick,reconnect,recheckInstallations,reset:()=>{cache.clear();paint(null);}};
 })();

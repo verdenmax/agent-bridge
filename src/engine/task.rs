@@ -1253,8 +1253,16 @@ async fn codex_models(cfg: &Config) -> Result<Vec<Value>> {
 pub(super) async fn standalone_quota(cfg: &Config) -> Result<Value> {
     // A moved or deleted project cannot invalidate an account-level query.
     let home = PathBuf::from(crate::platform::home());
-    standalone_read(cfg, &home, async |w, r| {
-        let report = stdio_call(w, r, 2, "account/rateLimits/read", json!({})).await;
+    // Only the primary read must finish in four seconds. Its result must
+    // survive a slow account classification or a child slow to exit on EOF.
+    let deadline = Instant::now() + Duration::from_secs(4);
+    let request = standalone_read(cfg, &home, async |w, r| {
+        let report = timeout_at(
+            deadline,
+            stdio_call(w, r, 2, "account/rateLimits/read", json!({})),
+        )
+        .await
+        .context("TIMEOUT")?;
         // An API-only provider has no subscription quota. Only distinguish
         // this on authentication refusal, and never request a token refresh.
         if let Err(err) = &report
@@ -1270,8 +1278,10 @@ pub(super) async fn standalone_quota(cfg: &Config) -> Result<Value> {
             bail!("NO_PLAN");
         }
         report
-    })
-    .await
+    });
+    timeout_at(deadline + Duration::from_secs(1), request)
+        .await
+        .context("TIMEOUT")?
 }
 
 async fn standalone_read<T>(

@@ -2704,6 +2704,7 @@ function engineSettings(){
   const active=()=>$("modal").open&&list.isConnected;
   async function inspect(){
     const result=await rpc("engine_check");
+    quota.recheckInstallations();
     if(!active())return;
     invalidateTaskCatalog();
     list.replaceChildren();
