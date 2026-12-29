@@ -1650,7 +1650,11 @@ function select(row,{initialText="",createdAtRevision,resuming=false}={}){
     const linked=current.state==="history"&&attempts.get(current.session);
     if(linked?.draftSource===current.session&&linked.session!==closing)moveHistoryDraft(linked);
     else if(draft&&!(linked?.resume&&(linked.check||linked.resumeTarget))){
-      const next=row&&threadKey(row)===threadKey(current)?row:historyDraftBinding(current);
+      // History-to-history migration requires the host to have verified
+      // the file transition and retained its key. A matching UUID alone
+      // cannot transfer a draft to a replacement transcript.
+      const sameThread=row&&threadKey(row)===threadKey(current);
+      const next=sameThread?(current.state==="history"&&row.state==="history"?null:row):historyDraftBinding(current);
       if(next&&next.project===current.project&&next.session!==current.session){
         // A late rejection may already have restored the older text there.
         // Keep that message in the receipt, even if another send is pending.

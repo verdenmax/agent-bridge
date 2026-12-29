@@ -606,11 +606,11 @@ impl Origin {
         &self.entry.native
     }
     pub async fn older(&self, before: u64) -> Result<Value> {
-        let entries = self
+        let entries = self.library.entries(&self.config, false).await?;
+        let (entry, entries) = self
             .library
-            .entries(&self.config, rollout::packed(&self.entry.path))
+            .selected(&self.config, entries, &self.entry)
             .await?;
-        let entry = self.entry.current(&entries)?;
         tokio::task::spawn_blocking(move || {
             let page = read_page(&entry, Some(before), &entries)?;
             verify_page(&entry, Some(before))?;
@@ -728,12 +728,11 @@ impl Index {
                     e.summary.key = previous.key.clone();
                 }
             } else if engine == "codex"
-                && !rollout::packed(&path)
-                && let Some(packed) = old.entries.get(&path.with_extension("jsonl.zst"))
-                && packed.same_source(&e)
-                && packed.prefix.matches(&e).unwrap_or(false)
+                && let Some(previous) = old.entries.get(&rollout::sibling(&path))
+                && previous.same_source(&e)
+                && previous.prefix.matches(&e).unwrap_or(false)
             {
-                e.summary.key = packed.key.clone();
+                e.summary.key = previous.key.clone();
             }
             Arc::make_mut(&mut self.entries).insert(path, e);
         }
@@ -836,6 +835,34 @@ impl Library {
         .await?;
         *slot = Some((Instant::now(), data.clone()));
         Ok(data.entries.clone())
+    }
+    // Compression and native restoration can both happen between two
+    // observations. Recheck only the selected source before serving a cached
+    // cursor. Re-indexing alone never authorizes a different session key.
+    async fn selected(
+        &self,
+        cfg: &Config,
+        mut entries: Arc<Entries>,
+        original: &Entry,
+    ) -> Result<(Entry, Arc<Entries>)> {
+        let entry = original.current(&entries)?;
+        if entry.engine == "codex" {
+            let packed = rollout::packed(&entry.path);
+            let plain = if packed {
+                rollout::sibling(&entry.path)
+            } else {
+                entry.path.clone()
+            };
+            let changed = match tokio::fs::symlink_metadata(plain).await {
+                Ok(_) => packed,
+                Err(err) => !packed && err.kind() == std::io::ErrorKind::NotFound,
+            };
+            if changed {
+                entries = self.entries(cfg, true).await?;
+                return Ok((entry.current(&entries)?, entries));
+            }
+        }
+        Ok((entry, entries))
     }
     // A list projection is advisory. The write path always checks the
     // current source again before a turn starts or a fork is created.
@@ -1047,6 +1074,7 @@ impl Library {
             .context("NO_HISTORY")?
             .clone();
         ensure!(machine || Path::new(&row.project) == cfg.project, "DENIED");
+        let (row, _) = self.selected(cfg, entries, &row).await?;
         tokio::task::spawn_blocking(move || {
             let fresh = verify_identity(&row)?;
             ensure!(!fresh.subagent, "READ_ONLY");
@@ -1229,19 +1257,7 @@ impl Library {
                     .context("NO_HISTORY")?
                     .clone();
                 ensure!(allowed(&entry), "DENIED");
-                // A different client may have resumed a cold rollout between
-                // two watch reads. Don't wait for the full directory cache to
-                // expire, or keep serving its old cursor after the first append.
-                let (entry, data) = if rollout::packed(&entry.path)
-                    && tokio::fs::symlink_metadata(entry.path.with_extension(""))
-                        .await
-                        .is_ok()
-                {
-                    let updated = self.entries(cfg, true).await?;
-                    (entry.current(&updated)?, updated)
-                } else {
-                    (entry, data)
-                };
+                let (entry, data) = self.selected(cfg, data, &entry).await?;
                 let (before, watch) = match op {
                     Op::Transcript { before, .. } => (*before, None),
                     Op::Watch { since, .. } => (None, Some(since.clone())),
@@ -1615,6 +1631,15 @@ fn read_window(files: &mut [HistoryFile], entry: &Entry, before: Option<u64>) ->
             break;
         }
         start = end.saturating_sub(RECORD_LIMIT).max(floor);
+    }
+    // For an ordinary file use only bytes already in the latest page, never
+    // a frozen ancestor or a partial tail. No extra full-file read on open.
+    if before.is_none() && entry.engine == "codex" {
+        entry.prefix.remember(
+            &files.last().context("CORRUPT_HISTORY")?.file,
+            entry.version,
+            &data,
+        )?;
     }
     // After the visible page fills, metadata lookup can still reach the
     // left edge of the byte window. Only the pagination cursor freezes.

@@ -1,7 +1,6 @@
 //! Guide: docs/components/tasks.md
 //! Files stay in their native representation. All cursors refer to decoded JSONL.
 use super::*;
-use sha2::{Digest, Sha256};
 use std::sync::OnceLock;
 use std::{collections::VecDeque, io};
 
@@ -10,6 +9,9 @@ pub(super) fn packed(path: &Path) -> bool {
         && Path::new(path.file_stem().unwrap_or_default())
             .extension()
             .is_some_and(|s| s == "jsonl")
+}
+pub(super) fn sibling(path: &Path) -> PathBuf {
+    path.with_extension(if packed(path) { "" } else { "jsonl.zst" })
 }
 
 pub(super) fn candidate(path: &Path, codex: bool) -> bool {
@@ -39,22 +41,47 @@ pub(super) fn reader(file: &mut File, compressed: bool) -> Result<Box<dyn Read +
 // requested tail in memory. An earlier random read can replay from the start
 // without extracting plaintext into the user's profile or a temporary file.
 const MAX_DECODED: u64 = 1 << 30;
-// Only a fully decoded file can authenticate its plain successor. A native
-// resume may append immediately, so compare the exact original prefix.
+// A native resume may append immediately. Compression in the other
+// direction must preserve every byte, including the exact length.
 #[derive(Default)]
-pub(super) struct Prefix(OnceLock<(u64, [u8; 32])>);
+pub(super) struct Prefix(OnceLock<(u64, blake3::Hash)>);
 impl Prefix {
+    pub fn remember(&self, file: &Log, stamp: Stamp, data: &[u8]) -> Result<()> {
+        if !file.compressed
+            && self.0.get().is_none()
+            && file.len <= data.len() as u64
+            && file_stamp(&file.file)? == stamp
+        {
+            let contents = &data[data.len() - file.len as usize..];
+            let _ = self.0.set((file.len, blake3::hash(contents)));
+        }
+        Ok(())
+    }
     pub fn matches(&self, entry: &Entry) -> Result<bool> {
         let Some((size, digest)) = self.0.get() else {
             return Ok(false);
         };
         let mut file = checked(&entry.path)?;
-        if file_stamp(&file)? != entry.version || entry.version.len < *size {
+        if file_stamp(&file)? != entry.version {
             return Ok(false);
         }
-        let mut hash = Sha256::new();
+        if packed(&entry.path) {
+            let decoded = Log::open(file, &entry.path, entry.version.len, 0, Some(&entry.prefix))?;
+            return Ok(decoded.len == *size
+                && entry.prefix.0.get() == self.0.get()
+                && file_stamp(&decoded.file)? == entry.version);
+        }
+        if entry.version.len < *size {
+            return Ok(false);
+        }
+        let mut hash = blake3::Hasher::new();
         let count = io::copy(&mut file.by_ref().take(*size), &mut hash)?;
-        Ok(count == *size && hash.finalize().as_slice() == digest)
+        let same =
+            count == *size && hash.finalize() == *digest && file_stamp(&file)? == entry.version;
+        if same && count == entry.version.len {
+            let _ = entry.prefix.0.set((*size, *digest));
+        }
+        Ok(same)
     }
 }
 
@@ -79,7 +106,9 @@ impl Log {
         if compressed {
             file.rewind()?;
             len = 0;
-            let mut hash = proof.filter(|p| p.0.get().is_none()).map(|_| Sha256::new());
+            let mut hash = proof
+                .filter(|p| p.0.get().is_none())
+                .map(|_| blake3::Hasher::new());
             let mut input = reader(&mut file, true)?;
             let mut buf = [0; 64 * 1024];
             loop {
@@ -98,7 +127,7 @@ impl Log {
             }
             ensure!(len > 0, "CORRUPT_HISTORY");
             if let (Some(proof), Some(hash)) = (proof, hash) {
-                let _ = proof.0.set((len, hash.finalize().into()));
+                let _ = proof.0.set((len, hash.finalize()));
             }
         }
         Ok(Self {
@@ -291,5 +320,38 @@ async fn compressed_history() -> Result<()> {
         .await?;
     fs::write(&plain, data.replace("prompt 0", "prompt x"))?;
     assert!(view.origin.verify().await.is_err());
+
+    // A tab opened before native compression keeps its key and bookmarks.
+    // A same-size replacement cannot acquire the draft through its UUID.
+    fs::remove_file(&packed)?;
+    for different in [false, true] {
+        let library = Library::default();
+        let small = &data[..freeze];
+        fs::write(&plain, small)?;
+        let key = library.entries(&cfg, true).await?[&plain].key.clone();
+        let view = library.conversation(&cfg, &key, true).await?;
+        let before = view.page["before"].as_u64().unwrap();
+        let text = if different {
+            small.replace("prompt 0", "prompt x")
+        } else {
+            small.to_owned()
+        };
+        fs::write(&packed, zstd::encode_all(text.as_bytes(), 1)?)?;
+        fs::remove_file(&plain)?;
+        let result = library.pin_identity(&cfg, &key, true).await;
+        if different {
+            assert!(result.is_err());
+            assert!(view.origin.verify().await.is_err());
+        } else {
+            result?;
+            assert!(
+                view.origin.older(before).await?["events"]
+                    .to_string()
+                    .contains("prompt 0")
+            );
+            view.origin.verify().await?;
+        }
+        fs::remove_file(&packed)?;
+    }
     Ok(())
 }
