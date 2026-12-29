@@ -792,6 +792,12 @@ impl Task {
         if let Some(preset) = &options.preset {
             ensure!(preset.confirmed(&result), "CODEX_PERMISSION_UNCONFIRMED");
         }
+        if let Some(reviewer) = settings["reviewer"].as_str() {
+            ensure!(
+                codex::reviewer_compatible(&result, reviewer),
+                "CODEX_PERMISSION_UNCONFIRMED"
+            );
+        }
         if matches!(options.purpose, Opening::Turn) {
             if native.is_none()
                 && let Some(name) = t["name"].as_str().and_then(codex::thread_name)

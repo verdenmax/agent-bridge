@@ -24,7 +24,7 @@ Codex 可能添加环境和项目提示。若末尾正文恰好使用同样的�
 
 驻留服务的 systemError 表示前一轮出错。发起新轮、压缩或审查时，加入前后都应为 idle 或 systemError，旧版审查特例见上文。任一次报告 systemError 都要核对最新一轮，只允许 failed、completed 或 interrupted。此时最新轮次缺失、状态未知或仍在执行时不发新消息。active 只接受符合当前轮次的操作，notLoaded 不进入列表，未知状态保留只读。禁止由失败回执或历史记录推断主机离线。
 
-共享终端用 turn/start 请求权限，重新读取已加载线程的实际设置。受管进程每轮重启，显式选择必须同时传给 thread/start 或 thread/resume 的 sandbox 和 turn/start 的 sandboxPolicy。先核对打开结果的沙箱和审批策略，拒绝不符的回读，再发消息。不得从本地选择伪造确认，也不得把临时的完全访问选项复制到新任务。见[设备授权边界](../security.md)。
+共享终端用 turn/start 请求权限，重新读取已加载线程的实际设置。受管进程每轮重启，显式选择必须同时传给 thread/start 或 thread/resume 的 sandbox 和 turn/start 的 sandboxPolicy。先核对打开结果的沙箱和审批策略。受限沙箱若报告网络开关，必须是布尔值 false。若返回审批人，原生名称 guardian_subagent 等同于 auto_review，其他值必须与本次请求一致。兼容省略可选字段的版本，拒绝冲突或类型不符的回读后不发正文。不得从本地选择伪造确认，也不得把临时的完全访问选项复制到新任务。见[设备授权边界](../security.md)。
 
 Windows 只有在显式选择「由我审批」或「Approve for me」时调用 `windowsSandbox/readiness`。ready 允许请求工作区写入。notConfigured 或 updateRequired 时，两条路径均使用只读沙箱，关闭网络并保留按需审批。未知结果拒绝派发。Bridge 不修改系统配置，也不执行沙箱安装。完全访问必须显式授权，不能用来补偿沙箱缺失。参见 [Codex Windows 沙箱](https://learn.chatgpt.com/docs/windows/windows-sandbox)和[上游模式选择](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/config/src/config_toml.rs#L874-L887)。
 

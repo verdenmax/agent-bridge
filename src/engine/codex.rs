@@ -1306,8 +1306,22 @@ impl Preset {
     pub fn confirmed(&self, result: &Value) -> bool {
         result["sandbox"]["type"] == self.policy
             && result["approvalPolicy"] == self.approval
-            && (self.policy == "dangerFullAccess" || result["sandbox"]["networkAccess"] != true)
+            && (self.policy == "dangerFullAccess"
+                || ["networkAccess", "network_access"]
+                    .iter()
+                    .all(|key| result["sandbox"].get(key).is_none_or(|v| v == false)))
     }
+}
+// Some app servers omit the reviewer on open. If echoed, every spelling
+// must agree with the requested reviewer before the first user payload.
+pub(crate) fn reviewer_compatible(result: &Value, requested: &str) -> bool {
+    ["approvalsReviewer", "approvals_reviewer"]
+        .iter()
+        .all(|key| {
+            result.get(key).is_none_or(|v| {
+                v == requested || (requested == "auto_review" && v == "guardian_subagent")
+            })
+        })
 }
 pub(super) fn settings(v: &Value) -> EngineSettings {
     EngineSettings {

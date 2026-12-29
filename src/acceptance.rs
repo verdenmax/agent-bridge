@@ -963,7 +963,22 @@ async fn persistent_device_requires_explicit_opt_in_and_can_be_revoked() {
         assert_eq!(params["sandboxPolicy"]["type"], sandbox);
         assert_eq!(params["approvalPolicy"], policy);
         assert_eq!(params["approvalsReviewer"], reviewer);
+        let mut opened = json!({"sandbox":params["sandboxPolicy"],"approvalPolicy":policy});
+        assert!(preset.confirmed(&opened));
+        use crate::engine::codex::reviewer_compatible;
+        assert!(reviewer_compatible(&opened, reviewer));
+        opened["approvalsReviewer"] = json!(reviewer);
+        assert!(reviewer_compatible(&opened, reviewer));
+        opened["approvals_reviewer"] = json!("guardian_subagent");
+        assert_eq!(
+            reviewer_compatible(&opened, reviewer),
+            reviewer == "auto_review"
+        );
         if profile != "full_access" {
+            for network in [json!(true), json!("true"), Value::Null] {
+                opened["sandbox"]["networkAccess"] = network;
+                assert!(!preset.confirmed(&opened));
+            }
             for status in ["ready", "notConfigured", "updateRequired"] {
                 let mut p = Preset::new(profile);
                 p.check_windows(&json!({"status":status})).unwrap();
