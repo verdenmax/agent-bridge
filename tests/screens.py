@@ -468,7 +468,7 @@ async def check_tool_interrupt(page):
 
 async def check_running_order(page):
     """Running rows keep their start time. Finished rows follow the latest message."""
-    order=await page.evaluate("""()=>{
+    order=await page.evaluate("""async()=>{
       const previous=roster,panel=mobile?drawer.panel:sidebar,list=mobile?drawer.list:$("roster");
       const {pins,observed,matches}=panel;
       const row=(session,at,updated)=>({session,title:session,engine:"codex",actions:[],
@@ -536,6 +536,20 @@ async def check_running_order(page):
         draw({...left,title:common+"东区"},{...right,title:common+"西区"});
         const ends=[...list.querySelectorAll(".splitTitle span:last-child")].map(el=>el.textContent);
         if(ends.sort().join(" ")!=="东区 西区")throw Error("indistinguishable truncated task names");
+        // The last pin can return to an unloaded history page on either device.
+        const more=pageButton("加载更多",()=>{}),focus=document.activeElement;
+        more.pageOffset=60;
+        panel.root.querySelector(".results").append(more);
+        try{
+          for(const move of [false,true]){
+            panel.pins=()=>[pin];draw(left);
+            list.firstElementChild.focus();
+            panel.pins=()=>[];draw(left);
+            if(move)panel.search.focus();
+            await Promise.resolve();
+            if(document.activeElement!==(move?panel.search:more))throw Error("lost focus on unpin");
+          }
+        }finally{more.remove();focus.focus({preventScroll:true});}
         return [first,stream,restart,finished,shuffled,external,moved];
       }finally{
         Object.assign(panel,{pins,observed,matches});roster=previous;renderList();
@@ -7884,6 +7898,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(links).to_have_count(59)
         await expect(more).to_be_focused()
         await expect(more).to_be_in_viewport()
+        # Unpinning moves this filtered result back beyond the first page.
+        await pc.locator("#roster .entry:has(.pinMark)").focus()
         await b.call("pin",last_log,"--pinned","false")
         await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
         await expect(pc.locator("#roster .pinMark")).to_have_count(0)

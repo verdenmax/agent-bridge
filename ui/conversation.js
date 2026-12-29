@@ -84,8 +84,9 @@ function replaceTaskRows(list,nodes,priorAnchor){
     if(!restore(nodes)&&thread&&pane)queueMicrotask(()=>{
       if(document.activeElement!==document.body||!pane.isConnected)return;
       if(restore([...pane.querySelectorAll(".entry[data-session]")]))return;
-      // A newly pinned task can push the focused result onto the next page.
-      const boundary=list.querySelector(".more");
+      // Pinning can evict a history row. Unpinning can evict a live-list
+      // row. Both return through the same history pagination button.
+      const boundary=list.querySelector(".more")||pane.querySelector(".historyPanel .more");
       if(boundary?.pageOffset==null)return;
       boundary.focus({preventScroll:true});
       if(inView)boundary.scrollIntoView({block:"nearest"});
