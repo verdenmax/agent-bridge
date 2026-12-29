@@ -1892,6 +1892,7 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
     if(mobile&&!computers.sealed())$("pendingRoster")?.dispatchEvent(new CustomEvent("verified",{detail:grant}));
     if(reconnect&&grant)phone.syncConnection(grant);
     taskReplies.observe(list);
+    if(mobile)historyCache.titles(list);
     const next=list.find(r=>r.session===current?.session);
     if(pages.resuming&&next&&(!next.actions.includes("history")||next.project!==current.project||threadKey(next)!==threadKey(current))){
       select(null);return;
@@ -3736,7 +3737,7 @@ function drawerParent(trigger){
 async function workspaceMenu(focusSearch=false,range=null,visit=null){
   const top=el("p","正在读取工作区…","drawerHint");
   modal(mobile?computers.title(true):"会话与历史",top);
-  if(mobile)top.after(historyCache.shortcut(()=>workspaceMenu()));
+  if(mobile)top.after(historyCache.shortcut(drawerBack(".cachedHistory")));
   // The footer is interactive before the scope and task list arrive. A fast
   // tap on usage or settings must still have a valid route back to the drawer.
   drawerVisit=visit?.cycle===cycle?visit:{cycle,top:0};
@@ -3790,7 +3791,7 @@ async function fillDrawer(top,focusSearch,range,visit,grant){
     if(!panel){
       renderList();
       top.textContent="仅限已配对的任务。需要更多项目时请在电脑端重新配对。";
-      body.replaceChildren(top,files,historyCache.shortcut(()=>workspaceMenu()),count,list);
+      body.replaceChildren(top,files,historyCache.shortcut(drawerBack(".cachedHistory")),count,list);
       restoreTrigger();
       return;
     }
@@ -3799,7 +3800,7 @@ async function fillDrawer(top,focusSearch,range,visit,grant){
     const syncFiles=drawer.syncAccess;
     tools.append(panel.search,create);
     top.textContent=data.machine?"":data.project;top.hidden=!top.textContent;
-    panel.root.prepend(tools,top,files,historyCache.shortcut(()=>workspaceMenu()),count,list);
+    panel.root.prepend(tools,top,files,historyCache.shortcut(drawerBack(".cachedHistory")),count,list);
     drawer.syncAccess=()=>{
       create.hidden=!catalog?.write;
       syncFiles();
@@ -4297,6 +4298,7 @@ function trackDesktop(page,read,filtered=false){
   }
   appliedActivity=read;
   taskReplies.observe(page.items);
+  if(mobile)historyCache.titles(page.items);
   // Even a filtered index can report a finished turn in the open log.
   // Do not infer freshness from the unread flag or another binding of this thread.
   if(current?.state==="history"){

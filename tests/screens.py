@@ -1180,11 +1180,44 @@ async def offline_history(b,link):
             assert requests[-1][1]["data"]["reused_events"]>0
             await app.evaluate("loadEarlier()")
             assert requests[-1][0]["event_base"]=="0"
+            # While the offline chooser is open the live window advances. The
+            # chosen head must follow the new version and keep the unseen prefix.
+            await app.locator("#switcher").click()
+            await app.locator("#dialogBody .cachedHistory").click()
+            stamp=next(r["time"] for r in json.loads(files[-1])["rows"] if r["before"] is None)
+            names=folder.parent/"session_index.jsonl"
+            names.write_text(json.dumps({"id":"00000000-0000-4000-8000-000000001111",
+                                         "thread_name":"外部改名"})+"\n")
+            await app.evaluate("readHistory()")
+            await expect(app.locator(".cacheReader .settingsItem").first).to_contain_text("外部改名")
+            assert stamp==next(r["time"] for r in json.loads(files[-1])["rows"] if r["before"] is None)
+            with log.open("a") as out:
+                for i in (170,171):print(message(i),file=out)
+            await app.evaluate("readHistory()")
+            await expect(app.locator("#messages")).to_contain_text("Cached message 171.")
+            await app.locator(".cacheReader .settingsItem").first.click()
+            await expect(app.locator(".cacheReader")).to_contain_text("Cached message 171.")
+            offline=True
+            await app.reload()
+            await app.locator("#localHistory .settingsItem").filter(has_text="外部改名").first.click()
+            more=app.get_by_text("加载更早的记录",exact=True)
+            await expect(app.locator(".cacheReader")).to_contain_text("Cached message 171.")
+            for _ in range(2):
+                if await more.is_visible():await more.click()
+            reader=await app.locator(".cacheReader").inner_text()
+            assert list(map(int,re.findall(r"message (\d+)\.",reader)))==list(range(172))
+            offline=False
+            await app.reload()
+            await open_log("Cached message 171.")
+            await app.evaluate("loadEarlier()")
+            assert requests[-1][0]["event_base"]=="0"
+            async with asyncio.timeout(5):
+                while len(json.loads(files[-1])["rows"])!=2:await asyncio.sleep(.05)
             # Turning storage off clears all pages and survives a cold start.
             await toggle("关闭并清空","开启离线阅读")
             assert not files
             await app.reload()
-            await open_log("Updated message 169.")
+            await open_log("Cached message 171.")
             assert not files and "event_base" not in requests[-1][0]
             await toggle("开启离线阅读","关闭并清空")
             async with asyncio.timeout(6):
