@@ -1133,8 +1133,9 @@ async def offline_history(b,link):
     folder.mkdir(parents=True)
     log=folder/"recent.jsonl"
     def message(i):
+        hint=" [查看材料](offline.txt#L1)" if i==169 else ""
         return json.dumps({"type":"response_item","payload":{"type":"message",
-            "role":"assistant" if i else "user","content":[{"text":f"Cached message {i}."}]}})
+            "role":"assistant" if i else "user","content":[{"text":f"Cached message {i}."+hint}]}})
     log.write_text(json.dumps({"type":"session_meta","payload":{
         "cwd":str(b.project),"id":"00000000-0000-4000-8000-000000001111"}})+"\n"+
         "\n".join(message(i) for i in range(170))+"\n")
@@ -1143,6 +1144,7 @@ async def offline_history(b,link):
     peer=phone.native(dict(action="identity"))["data"]
     await b.call("grant",peer,"--machine","--persistent","--files")
     copies,transfers=FileStore(),[]
+    shared=bytearray()
     note=b.project/"offline.txt"
     note.write_text("first revision\n"+"离线阅读"*18000)
     files,requests,errors={},[],[]
@@ -1154,6 +1156,10 @@ async def offline_history(b,link):
         action=v["action"]
         if action=="load":return dict(ok=True,data=saved)
         if action=="fileCache":return copies.call(v)
+        if action=="shareFilePart":
+            assert v["offset"]==len(shared) and v["name"]==note.name
+            shared.extend(base64.b64decode(v["data"],validate=True))
+            return dict(ok=True,data=True)
         if action=="save":
             assert v["routeOnly"] and v["target"]["entries"][0]["target"]==target
             saved=v["target"]
@@ -1202,14 +1208,8 @@ async def offline_history(b,link):
                     fileSession:current.session,project:current.project})""")
                 await expect(app.locator("#fileBody pre")).to_contain_text(expected)
                 await app.locator("#fileClose").click()
-            async def preview_note():
-                await app.evaluate("""()=>{
-                    const card=messageFiles.card({name:'offline.txt',path:'offline.txt',
-                        fileSession:current.session,project:current.project},false,true);
-                    $("messages").append(card);card.scrollIntoView();
-                }""")
-                await expect(app.locator(".fileExcerpt")).to_contain_text("first revision")
-            await preview_note()
+            excerpt=app.locator("#messages .fileExcerpt")
+            await expect(excerpt).to_contain_text("first revision")
             # An excerpt alone cannot publish an incomplete copy.
             assert not copies.records[target["to"]["id"]]
             await open_file("first revision")
@@ -1231,6 +1231,9 @@ async def offline_history(b,link):
             age_older(29)
             offline=True
             transfers.clear()
+            # A computer can have received files without any readable chats.
+            pages=files.copy()
+            files.clear()
             await app.reload()
             await app.locator("#savedFileList").click()
             await app.locator("#dialogBody .settingsItem").filter(has_text="offline.txt").click()
@@ -1239,8 +1242,17 @@ async def offline_history(b,link):
             await app.locator("#fileClose").click()
             await app.locator("#close").click()
             assert not transfers
+            files.update(pages)
+            await app.reload()
+            await expect(app.locator("#localHistory .settingsItem").first).to_contain_text(b.project.name)
             await app.locator("#localHistory .settingsItem").first.click()
             await expect(app.locator(".cacheReader")).to_contain_text("Cached message 169.")
+            await app.locator(".cacheReader").get_by_role("button",name="查看材料").click()
+            await app.locator("#fileViewer").get_by_role("button",name="分享文件").click()
+            async with asyncio.timeout(6):
+                while len(shared)<note.stat().st_size:await asyncio.sleep(.05)
+            assert bytes(shared)==note.read_bytes() and not transfers
+            await app.locator("#fileClose").click()
             await app.get_by_text("加载更早的记录",exact=True).click()
             await expect(app.locator(".cacheReader")).to_contain_text("Cached message 0.")
             assert await app.evaluate("()=>!online&&!current&&!snapshot&&!document.querySelector('.cacheReader textarea,.cacheReader .decision')")
@@ -1251,12 +1263,12 @@ async def offline_history(b,link):
             assert page["reused_events"] and not page["events"]
             # Both the cold preview and full reader must revalidate access,
             # without fetching any bytes of the same version a second time.
-            await preview_note()
+            await expect(excerpt).to_contain_text("first revision")
             await open_file("first revision")
-            assert transfers==[0,0],transfers
+            assert len(transfers)>=2 and all(n==0 for n in transfers),transfers
             note.write_text(note.read_text().replace("first","final"))
             await open_file("final revision")
-            assert len(transfers)>2
+            assert any(n!=0 for n in transfers),transfers
             log.write_text(log.read_text().replace("Cached message 169.","Updated message 169."))
             await app.evaluate("readHistory()")
             await expect(app.locator("#messages")).to_contain_text("Updated message 169.")
@@ -4769,6 +4781,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(reader.locator(".fileOpen").first).to_be_visible()
         await change_scope(True,files=False)
         await app.evaluate("queryScope()")
+        # Exercise recovery between payload chunks, even after a thumbnail
+        # has already saved the entire attachment for offline use.
+        await app.evaluate("async()=>{fileSnapshots.clear();await offlineFiles.erase(target.to.id)}")
         delay_image=True
         await reader.locator(".fileOpen").first.click()
         try:

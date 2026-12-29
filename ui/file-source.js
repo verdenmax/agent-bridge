@@ -47,15 +47,17 @@ const fileSnapshots=(()=>{
     entry.ranges.set(start,blob);entry.bytes+=blob.size;
     entries.set(key,entry);used+=entry.bytes;
     while(entries.size>48||used>filePreview.fileLimit)discard(entries.keys().next().value);
-    if(!start&&blob.size===size)return blob;
+    if(start===0&&blob.size===size)return blob;
   }
   const identity=f=>JSON.stringify(f.path?["file",f.fileSession,f.root,f.project,f.path]:["attachment",f.session,f.id]);
   function source(f,request,zipHeader){
-    const key=identity(f),copies=mobile&&offlineFiles.transfer();
+    // Prefix and tail belong to one reader, including across a manual clear.
+    const key=identity(f),save=mobile&&offlineFiles.writer(f,key);
     let total,stamp;
     // A visible excerpt, a second mention and a tap can race for the same
     // bytes. Join only the transfer, never a caller's permission or failure.
     async function read(start,length,live,...options){
+      const owner={live};
       while(pending.get(key)?.live()){
         await waitFor(pending.get(key),live);
         if(!live())throw Error("CANCELLED");
@@ -64,7 +66,6 @@ const fileSnapshots=(()=>{
       // A reader closed mid-transfer can still be awaiting its last RPC.
       // Save only the chunks it already verified before replacing it.
       pending.get(key)?.checkpoint?.();
-      const owner={live};
       owner.transfer=fill(start,length,owner,...options);
       pending.set(key,owner);
       try{return await owner.transfer;}
@@ -105,16 +106,16 @@ const fileSnapshots=(()=>{
         await get(0,0);
         return new Blob();
       }
-      // Only ask the key store for missing ranges. A thumbnail or ZIP index
-      // needs just the chunks it overlaps, even after a cold start.
-      const covered=cached&&[...cached.ranges].some(([pos,b])=>
-        pos<=start&&pos+b.size>=Math.min(cached.size,goal??Infinity));
-      const local=ranges&&copies&&!covered&&await copies.lookup(key);
-      const verify=local?.stamp&&(!whole||local.size<=cap);
+      // A saved copy may fill the range only after the host confirms its
+      // current version. Partial previews must not load a large file from disk.
+      const local=mobile&&ranges&&await offlineFiles.saved(key);
+      const last=local&&Math.min(goal??local.size,local.size);
+      const verify=local&&last>start&&!(cached&&[...cached.ranges].some(
+        ([pos,part])=>pos<=start&&pos+part.size>=last));
       if(verify){
         await get(0,0);
-        if(local.stamp===stamp&&local.size===total){
-          const blob=await offlineFiles.verified(local,live,start,Math.min(total,goal??Infinity));
+        if(local.stamp===stamp&&local.size===total&&(!whole||total<=cap)){
+          const blob=await offlineFiles.verified(local,live,start,last);
           if(!live())throw Error("CANCELLED");
           if(blob)cached={stamp,size:total,ranges:new Map([[start,blob]])};
         }
@@ -161,8 +162,7 @@ const fileSnapshots=(()=>{
       const blob=assemble();
       if(pending.get(key)===owner){
         const complete=ranges&&remember(key,stamp,total,start,blob);
-        if(copies&&(complete||!start&&blob.size===total))
-          copies.received(f,key,stamp,complete||blob);
+        if(save&&(complete||!start&&blob.size===total))save(stamp,complete||blob);
       }
       return blob;
     }
@@ -177,5 +177,5 @@ const fileSnapshots=(()=>{
       smallFile:(cap,live,progress)=>read(0,undefined,live,progress,false,{cap,whole:true}),
       get size(){return total;},get version(){return stamp;}};
   }
-  return {source,clear,key:identity};
+  return {source,clear,key:identity,decode};
 })();
