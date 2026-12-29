@@ -799,7 +799,7 @@ const messageFiles=(()=>{
       else scale(zoom>1?1:2);
     };
     frame.onkeydown=e=>{
-      if(e.key!=="Enter"&&e.key!==" ")return;
+      if(consumedKey(e)||e.key!=="Enter"&&e.key!==" ")return;
       e.preventDefault();if(!e.repeat)frame.click();
     };
     updateLabel();
@@ -1450,7 +1450,7 @@ function fileBrowser({session,project,back,choose}={}){
     }
     search.oninput=()=>filter(true);
     search.onkeydown=e=>{
-      if(e.key!=="Escape"||e.isComposing||!search.value)return;
+      if(e.key!=="Escape"||consumedKey(e)||!search.value)return;
       e.preventDefault();search.value="";filter(false);
     };
     sort.onchange=()=>filter(false);

@@ -390,7 +390,7 @@ const filePreview=(()=>{
           field.setAttribute("aria-invalid",go.disabled);
         };
         editor.onkeydown=e=>{
-          if(e.isComposing)return;
+          if(consumedKey(e))return;
           if(e.key==="Enter"&&e.target===field){e.preventDefault();go.click();}
         };
         editor.append(field,el("span","/ "+doc.numPages),go,cancel);
@@ -398,7 +398,7 @@ const filePreview=(()=>{
         field.focus({preventScroll:true});field.select();
       }
       frame.onkeydown=e=>{
-        if(preview.cancelEdit||e.altKey||e.metaKey||e.ctrlKey||e.shiftKey||e.isComposing)return;
+        if(preview.cancelEdit||e.altKey||e.metaKey||e.ctrlKey||e.shiftKey||consumedKey(e))return;
         if(e.key==="PageDown"&&frame.scrollTop+frame.clientHeight>=frame.scrollHeight-1){
           e.preventDefault();next.click();
         }else if(e.key==="PageUp"&&frame.scrollTop<=1){

@@ -1,4 +1,7 @@
 "use strict";
+// Some IMEs deliver the final keydown after compositionend. Leave that
+// event, and any key already consumed by an editor, to its original owner.
+function consumedKey(e){return e.defaultPrevented||e.isComposing||e.keyCode===229;}
 const $ = id => document.getElementById(id);
 function el(tag, text, cls) {
   const node = document.createElement(tag);
@@ -683,7 +686,7 @@ $("fileViewer").oncancel=e=>{
 // Chromium can mark consecutive native cancel events non-cancelable.
 // Let nested editors handle Escape before navigating up one level.
 function navigateEscape(e,goBack){
-  if(e.key!=="Escape"||e.defaultPrevented||e.isComposing)return;
+  if(e.key!=="Escape"||consumedKey(e))return;
   e.preventDefault();
   if(!e.repeat)goBack();
 }
@@ -714,7 +717,7 @@ $("agentClose").onclick=closeChild;
 $("agentBranch").onclick=()=>childList();
 $("agentBack").onclick=backChild;
 $("agentDialog").onkeydown=e=>{
-  if(e.key!=="Escape"||e.defaultPrevented||e.isComposing||!childReading?.up)return;
+  if(e.key!=="Escape"||consumedKey(e)||!childReading?.up)return;
   e.preventDefault();
   if(!e.repeat)backChild();
 };
@@ -851,7 +854,7 @@ $("sessionPane").onscroll=()=>{
 // scroll or touch pan while the reader is deliberately looking elsewhere.
 let taskKeys=false;
 document.addEventListener("keydown",e=>{
-  taskKeys=!e.isComposing&&(["Tab","ArrowDown","ArrowUp"].includes(e.key)||
+  taskKeys=!consumedKey(e)&&(["Tab","ArrowDown","ArrowUp"].includes(e.key)||
     e.target instanceof HTMLElement&&e.target.matches(".historyFilters select,.historyPanel .more"));
 },true);
 for(const type of ["pointerdown","wheel"])document.addEventListener(type,()=>{taskKeys=false;},{capture:true,passive:true});
@@ -1494,7 +1497,10 @@ function interruptedDraft(error){
   // A watch can be refused while the phone still has write access, e.g.
   // during a file grant update. Keep only local typing until scope is known.
   const checking=mobile&&["DENIED","STALE_GRANT"].includes(error.message);
-  typingOffline=!box.disabled&&(mobile||box===document.activeElement)&&(checking||connectionInterrupted(error))?version:null;
+  // A second failed poll can arrive while Settings or a file reader has
+  // focus. The draft stays editable only for the same view and prior access.
+  const editing=mobile||box===document.activeElement||typingOffline===version||!!box.value;
+  typingOffline=!box.disabled&&editing&&(checking||connectionInterrupted(error))?version:null;
 }
 function controls(){
   if($("modal").open)$("startTask")?.syncConnection();
@@ -2526,7 +2532,7 @@ $("text").oninput=()=>{
   recovered("action");recovered("voice");resize();
 };
 $("text").onkeydown=e=>{
-  if(!mobile&&e.key==="Enter"&&!e.shiftKey&&!e.altKey&&!e.isComposing&&sendKeys.matches(e)){
+  if(!mobile&&e.key==="Enter"&&!e.shiftKey&&!e.altKey&&!consumedKey(e)&&sendKeys.matches(e)){
     e.preventDefault();
     if(!e.repeat&&sessionReady())$("send").click();
   }
@@ -2571,7 +2577,7 @@ function navigateTasks(e){
   if(next){e.preventDefault();next.focus({focusVisible:true});}
 }
 document.onkeydown=e=>{
-  if(e.defaultPrevented||e.isComposing||!(e.target instanceof HTMLElement))return;
+  if(consumedKey(e)||!(e.target instanceof HTMLElement))return;
   if(e.key==="Escape"&&!e.target.closest("dialog[open]")&&cancelHistoryModels())return e.preventDefault();
   // A held key can follow focus into a new menu, or back to an approval
   // button when a dialog closes. Only a fresh press can activate it.
@@ -3252,6 +3258,7 @@ function layout(){
   bar.onlostpointercapture=()=>{shell.classList.remove("dragging");apply(width);};
   bar.ondblclick=()=>apply(0);
   bar.onkeydown=e=>{
+    if(consumedKey(e))return;
     const x=Number(bar.getAttribute("aria-valuenow"));
     const positions={ArrowLeft:x-16,ArrowRight:x+16,Home:min,End:max(),Enter:0};
     if(Object.hasOwn(positions,e.key)){e.preventDefault();apply(positions[e.key]===0?0:Math.max(min,Math.min(max(),positions[e.key])));}
@@ -3438,7 +3445,11 @@ const sendKeys=(()=>{
   function read(){
     try{return localStorage.getItem(key)==="modifier";}catch{return false;}
   }
-  let modifier=!mobile&&read();
+  let modifier=!mobile&&read(),temporary=false;
+  function reflect(select){
+    select.value=modifier?"modifier":"enter";
+    select.closest("label").querySelector("small").textContent=temporary?"未能保存，仅本页生效。":"";
+  }
   const shortcut=/Mac|iPhone|iPad/.test(navigator.platform)?"⌘ + Enter":"Ctrl + Enter";
   function updateTitle(){
     const send=$("send"),title=(send.getAttribute("aria-label")||"发送")+" · "+(modifier?shortcut:"Enter");
@@ -3446,7 +3457,7 @@ const sendKeys=(()=>{
   }
   function sync(){
     const select=$("sendKey");
-    if(select)select.value=modifier?"modifier":"enter";
+    if(select)reflect(select);
     $("send").setAttribute("aria-keyshortcuts",modifier?"Control+Enter Meta+Enter":"Enter");
     updateTitle();
   }
@@ -3454,7 +3465,7 @@ const sendKeys=(()=>{
     sync();
     window.addEventListener("storage",event=>{
       if(event.key!==key&&event.key!==null)return;
-      modifier=read();sync();
+      modifier=read();temporary=false;sync();
     });
   }
   function row(){
@@ -3464,14 +3475,16 @@ const sendKeys=(()=>{
     select.id="sendKey";select.setAttribute("aria-label","发送快捷键");
     select.add(new Option("Enter","enter"));
     select.add(new Option(shortcut,"modifier"));
-    select.value=modifier?"modifier":"enter";
+    hint.id="sendKeyHint";select.setAttribute("aria-describedby",hint.id);
+    label.append(icon("keyboard"),text,select);
+    reflect(select);
     select.onchange=()=>{
       modifier=select.value==="modifier";
+      try{localStorage.setItem(key,select.value);temporary=false;}
+      catch{temporary=true;}
       sync();
-      try{localStorage.setItem(key,select.value);hint.textContent="";}
-      catch{hint.textContent="浏览器未允许保存，仅本页生效。";}
+      label.scrollIntoView({block:"nearest"});
     };
-    label.append(icon("keyboard"),text,select);
     return label;
   }
   return {row,updateTitle,matches:event=>!modifier||event.ctrlKey||event.metaKey};
@@ -5193,7 +5206,7 @@ function historyPanel(search,filtersState,initial=filtersState){
   }
   q.oninput=()=>reset(true);
   q.onkeydown=e=>{
-    if(e.key!=="Escape"||e.isComposing||!q.value)return;
+    if(e.key!=="Escape"||consumedKey(e)||!q.value)return;
     e.preventDefault();q.value="";reset(false);
   };
   sort.onchange=project.onchange=()=>reset(false);
@@ -5804,8 +5817,9 @@ function commandMenu(chosen,arg="",draft=""){
       input.oninput=()=>{prefilled=false;$("dialogError").textContent=titleError(input.value.trim());};
       input.onkeydown=e=>{
         // The held R shortcut can outlive the menu and replace the selected title.
-        if(!e.isComposing&&e.repeat&&e.key.toUpperCase()==="R"&&input.selectionStart!==input.selectionEnd)return e.preventDefault();
-        if(e.key!=="Enter"||e.isComposing)return;
+        if(consumedKey(e))return;
+        if(e.repeat&&e.key.toUpperCase()==="R"&&input.selectionStart!==input.selectionEnd)return e.preventDefault();
+        if(e.key!=="Enter")return;
         e.preventDefault();
         if(!e.repeat&&!input.readOnly)confirm.click();
       };

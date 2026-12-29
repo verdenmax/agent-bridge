@@ -295,7 +295,7 @@ const phone=(()=>{
     $("mic").onclick=()=>record();
     $("finishVoice").onclick=finish;$("cancelVoice").onclick=cancel;
     document.addEventListener("keydown",e=>{
-      if(e.key!=="Escape"||!dictation||e.isComposing||e.defaultPrevented||document.querySelector("dialog[open]"))return;
+      if(e.key!=="Escape"||!dictation||consumedKey(e)||document.querySelector("dialog[open]"))return;
       e.preventDefault();cancel();
     });
     $("welcomeSettings").hidden=false;$("welcomeSettings").onclick=()=>updates();

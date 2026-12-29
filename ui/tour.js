@@ -244,6 +244,7 @@ const tour=(()=>{
       if(!changing&&!card.contains(e.target)&&!hit(e)&&alive())card.focus({preventScroll:true});
     }
     function keys(e){
+      if(consumedKey(e))return;
       if(e.key==="Escape"){e.preventDefault();e.stopImmediatePropagation();stop(true);return;}
       if(e.key==="Tab"){
         e.preventDefault();

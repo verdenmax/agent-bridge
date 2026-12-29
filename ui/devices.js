@@ -333,7 +333,7 @@ const computers=(()=>{
       prefer.textContent=changed?"保存并设为默认电脑":"设为默认电脑";
     }
     field.oninput=sync;
-    field.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing)save.click();};
+    field.onkeydown=e=>{if(e.key==="Enter"&&!consumedKey(e))save.click();};
     const options=id===book.preferred?[]:[prefer];
     options.push(offlineFiles.shortcut(()=>edit(entry,field.value,visit),id));
     options.push(button("忘记这台电脑","quiet danger wide",()=>{
@@ -489,7 +489,7 @@ const phoneAccess=(()=>{
         folders.children[existing].focus();
       }else (path.disabled?folders.lastElementChild:picked?add:path).focus();
     }
-    path.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing){e.preventDefault();insert.click();}};
+    path.onkeydown=e=>{if(e.key==="Enter"&&!consumedKey(e)){e.preventDefault();insert.click();}};
     path.oninput=changed;
     const pathRow=el("div",null,"row");pathRow.append(path,insert);
     const locations=el("div");locations.append(folders,add,pathRow);

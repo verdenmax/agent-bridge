@@ -127,6 +127,17 @@ async def check_web_settings(pc, capture):
         await expect(draft).to_have_value("保留草稿\n")
         # Exercise the selected shortcut without dispatching an engine turn.
         await draft.fill("/history")
+        # Some IMEs release Enter after compositionend. Nor may a cancelled
+        # key reach the send path. The next intentional chord still works.
+        await draft.evaluate("""field=>{
+            for(const flags of [{isComposing:true},{keyCode:229},{cancel:true}]){
+                const key=new KeyboardEvent("keydown",{key:"Enter",ctrlKey:true,bubbles:true,cancelable:true,...flags});
+                if(flags.cancel)key.preventDefault();
+                field.dispatchEvent(key);
+            }
+        }""")
+        await expect(draft).to_have_value("/history")
+        await expect(pc.locator("#modal")).to_be_hidden()
         await draft.press("Control+Enter")
         await expect(pc.locator("#modal .historyPanel")).to_be_visible()
         await pc.locator("#close").click()

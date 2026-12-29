@@ -45,7 +45,7 @@ const messageActions=(()=>{
     };
     // Some WebViews do not translate a keyboard menu request to contextmenu.
     bubble.addEventListener("keydown",event=>{
-      if(event.target!==bubble||event.altKey||event.ctrlKey||event.metaKey||event.isComposing)return;
+      if(event.target!==bubble||event.altKey||event.ctrlKey||event.metaKey||consumedKey(event))return;
       if(event.key!=="ContextMenu"&&!(event.shiftKey&&event.key==="F10"))return;
       event.preventDefault();
       if(!event.repeat)invoke();

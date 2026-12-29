@@ -66,6 +66,7 @@ const pickers=(()=>{
       if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)close();
     };
     box.onkeydown=e=>{
+      if(consumedKey(e))return;
       if(!e.ctrlKey&&!e.metaKey&&!e.altKey&&e.key.length===1){
         const action=Array.from(box.querySelectorAll("button[data-key]")).find(b=>b.dataset.key===e.key.toUpperCase());
         if(action){e.preventDefault();action.click();return;}
