@@ -74,6 +74,20 @@ async def check_history_reply(b,pc):
     await expect(pc.locator("#messages")).to_contain_text("外部终端已回复")
     await expect(pc.locator("#text")).to_have_value("保留草稿")
     await expect(pc.locator("#sessionPane .selected .taskUnread")).to_have_count(0)
+    # A duplicate affects continuation even without a new Claude reply.
+    duplicate=log.parent.with_name("duplicate")/log.name
+    duplicate.parent.mkdir(exist_ok=True)
+    shutil.copyfile(log,duplicate)
+    await b.call("create","--resume","log-missing","--id","index-duplicate-claude")
+    await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+    await expect(pc.locator("#draftError")).to_contain_text("存在多份相同标识")
+    await expect(pc.locator("#send")).to_be_disabled()
+    duplicate.unlink()
+    await b.call("create","--resume","log-missing","--id","index-unique-claude")
+    await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+    await expect(pc.locator("#send")).to_be_enabled()
+    await expect(pc.locator("#text")).to_have_value("保留草稿")
+    assert await pc.evaluate("current.session")==session
 
 
 async def check_surface(page, selector, *, dark=False):
@@ -5585,6 +5599,25 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.evaluate("controls()")
         await expect(pc.locator("#text")).to_be_focused()
         await expect(pc.locator("#send")).to_be_visible()
+        await expect(pc.locator("#send")).to_be_disabled()
+        # Archiving and restoring the very same file changes observation
+        # without changing its mtime. Check the rail before reopening the log.
+        archived=b.project/".codex"/"archived_sessions"/active_file.name
+        archived.parent.mkdir(exist_ok=True)
+        active_file.rename(archived)
+        await b.call("create","--resume","log-missing","--id","index-archived")
+        await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+        await expect(idle_row).to_be_visible()
+        await expect(pc.locator("#send")).to_be_enabled()
+        await pc.locator("#recent").get_by_text("检查项目 1 的测试结果",exact=True).click()
+        archived.rename(active_file)
+        await b.call("create","--resume","log-missing","--id","index-restored")
+        await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+        await expect(active).to_have_attribute("data-session",origin["session"])
+        await expect(active.locator(".taskSpinner")).to_be_visible()
+        await expect(idle_row).to_have_count(0)
+        await active.click()
+        await expect(pc.locator("#text")).to_have_value("等本轮结束后再发")
         await expect(pc.locator("#send")).to_be_disabled()
         # A running history must leave the model and effort readable even
         # with the status, attachment and permission controls all visible.

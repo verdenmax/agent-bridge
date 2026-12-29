@@ -4564,7 +4564,12 @@ function trackDesktop(page,read,filtered=false){
   }
   // A filter change or remount can hide a running log without ending it.
   // Keep only its start estimate until we actually observe the end.
-  for(const row of tasks)if(historyRow(row).desktop_running){
+  for(const row of tasks){
+    // Restoring an archived file can restart observation without changing
+    // mtime. Only a read begun after the stop can confirm that same stamp.
+    const ended=desktopEnds.get(row.session);
+    if(ended&&read>ended.read&&row.updated===ended.updated)desktopEnds.delete(row.session);
+    if(!historyRow(row).desktop_running)continue;
     if(row.thread_ref)desktopRefs.set(row.thread_ref,row.session);
     desktopStarts.set(row.session,row.turn_started_at||desktopStarts.get(row.session)||row.updated||Date.now());
   }
@@ -4572,7 +4577,7 @@ function trackDesktop(page,read,filtered=false){
   return tasks;
 }
 function historyRow(row){
-  const ended=desktopEnds.get(row.session);
+  const ended=desktopEnds.get(row.session)?.updated;
   return ended>=row.updated?{...row,desktop_running:false,updated:ended}:row;
 }
 function observeDesktop(row,page){
@@ -4588,7 +4593,7 @@ function observeDesktop(row,page){
   if(row.desktop_running){desktopEnds.delete(row.session);if(row.thread_ref)desktopRefs.set(row.thread_ref,row.session);}
   if(ended){
     clearActivity(row);
-    desktopEnds.set(row.session,row.updated);
+    desktopEnds.set(row.session,{updated:row.updated,read:activityRead});
     for(const panel of historyPanels())panel.redraw();
     renderList();
   }
@@ -4614,7 +4619,10 @@ async function refreshDesktop(){
     }
     if(id!==version||row?.state!=="history"||!snapshot||snapshot.readFailed||observing===id)return;
     const newerReply=row.reply_at>(snapshot.reply_at||0);
-    if(!newerReply&&row.engine!=="codex"&&!snapshot.desktop_running&&!page?.desktop_active?.includes(row.session))return;
+    // Claude can lose or regain its project or unique log without a reply.
+    // Recheck its cursor only on the slower activity poll.
+    const recheck=page&&row.engine==="claude";
+    if(!newerReply&&!recheck&&row.engine!=="codex"&&!snapshot.desktop_running&&!page?.desktop_active?.includes(row.session))return;
     observing=id;observed=snapshot;
     const change=await rpc("watch",{session:row.session,since:watchError?undefined:observed.observation});
     if(stale()||snapshot!==observed||!change.snapshot)return;
