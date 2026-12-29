@@ -1085,6 +1085,14 @@ const messageFiles=(()=>{
         const summary=(full?[...detail,path]:detail).join(" · ");
         if(status.textContent!==summary)status.textContent=summary;
       };
+      if(saved){
+        status.classList.add("peerCaption");
+        status.syncName=()=>{
+          if(!live())return;
+          detail[1]=computers.title(false,saved.peer);
+          describe();
+        };
+      }
       const view=el("div",null,"documentView");
       body.append(view);
       preview=filePreview.mount({view,blob,text,mime,archive,canExport,name:f.name,line,live,report,

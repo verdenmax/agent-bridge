@@ -1088,6 +1088,10 @@ async def check_composer(page):
             if(Math.abs(y-$("close").getBoundingClientRect().top)>1)throw Error("live tool moved Close");
           }else source.open=true;
           const view=mobile?$("dialogBody"):source,output=view.querySelector("pre");
+          if(!mobile){
+            await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+            if(output.tabIndex!==0)throw Error("tool output is outside keyboard navigation");
+          }
           const action=view.querySelector(mobile?".copyPart":".toolRecord");
           action.focus({preventScroll:true});
           const scroller=mobile?view:output;
@@ -1708,13 +1712,14 @@ async def offline_history(b,link):
     note.write_text("first revision\n"+"离线阅读"*18000)
     files,requests,errors={},[],[]
     saved=target
-    offline=fail_clear=fail_index=False
+    offline=fail_clear=fail_index=fail_copies=False
     async def native(raw):
         nonlocal saved
         v=json.loads(raw)
         action=v["action"]
         if action=="load":return dict(ok=True,data=saved)
         if action=="fileCache":
+            if fail_copies and v["op"]=="read":return dict(ok=False,error="DEVICE_STORAGE")
             if fail_clear and v["op"]=="clear":return dict(ok=False,error="DEVICE_STORAGE")
             return copies.call(v)
         if action=="shareFilePart":
@@ -2134,11 +2139,14 @@ async def offline_history(b,link):
             assert json.loads(stored[None,-1])[0]["name"]=="offline.txt"
             # Authorization removed the chat pages, not received files.
             # A cold start with only files must still show the home panel.
-            offline=True
+            offline=fail_copies=True
             await app.reload()
             await expect(app.locator("#savedFileList")).to_be_visible()
             await expect(app.locator("#localHistory")).to_be_hidden()
+            await expect(app.locator("#emptyTitle")).to_have_text("暂时无法读取离线文件")
             await app.locator("#savedFileList").click()
+            fail_copies=False
+            await app.get_by_role("button",name="重新读取",exact=True).click()
             await expect(app.locator("#dialogBody")).to_contain_text("offline.txt")
             # In contrast to losing a chat grant, an interrupted explicit
             # forget must finish both local deletions after a process restart.
@@ -2285,7 +2293,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # real archive cold and keep the live binding as the sole result.
         assert await pc.evaluate("""async ([project,original])=>{
             const saved=roster,log=[...namesByThread.values()].find(r=>r.project===original);
-            const moved={...log,title:"工作终端",session:"terminal",state:"idle",managed:false,project,actions:[]};
+            const moved={...log,updated:undefined,title:"工作终端",session:"terminal",state:"idle",managed:false,project,actions:[]};
             try{
                 // A live same-project rename wins while the title index lags.
                 roster=[{...moved,project:original,managed:true}];$("filter").value=log.title;
@@ -2300,13 +2308,18 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 const panel=historyPanel(null,null,{project,query:log.title,sort:"recent"});
                 modal("会话",panel.root);
                 await panel.start();
-                return [rail,found(panel.root)];
+                const filtered=found(panel.root);
+                $("projectFilter").value="";
+                await panel.load();
+                const period=panel.root.querySelector(".period");
+                if(!period||period.textContent.includes("NaN"))throw Error("invalid task grouping date");
+                return [rail,filtered,found(panel.root)];
             }finally{
                 if($("modal").open)dismiss();
                 roster=saved;$("sideProject").value=$("filter").value="";
                 await sidebar.load();
             }
-        }""",[str(b.project),other_project])==[["terminal"],["terminal"]]
+        }""",[str(b.project),other_project])==[["terminal"]]*3
         await capture(pc,"empty-session")
         bar=pc.locator("#splitter")
         x=int(await bar.get_attribute("aria-valuenow"))

@@ -4766,7 +4766,8 @@ function historyPanel(search,filtersState,initial=filtersState){
   function group(r){
     if(groupBy==="project")return r.project;
     if(groupBy==="title")return "";
-    const now=new Date(),then=new Date(r.updated);
+    const now=new Date(),then=clockInstant(taskTime(r));
+    if(!Number.isFinite(then.valueOf()))return "";
     const days=(Date.UTC(now.getFullYear(),now.getMonth(),now.getDate())-Date.UTC(then.getFullYear(),then.getMonth(),then.getDate()))/86400000;
     return days<=0?"今天":days===1?"昨天":days<7?"过去 7 天":days<30?"过去 30 天":then.getFullYear()+" 年 "+(then.getMonth()+1)+" 月";
   }

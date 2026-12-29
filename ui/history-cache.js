@@ -73,7 +73,7 @@ const historyCache=(()=>{
   }
   function refresh(){
     const home=$("localHistory");
-    offlineFiles.refresh();
+    const copiesFailed=offlineFiles.refresh();
     const items=heads(),visible=items.length>0;
     for(const b of document.querySelectorAll(".cachedHistory"))b.hidden=!visible;
     const status=$("cacheStatus");
@@ -105,7 +105,7 @@ const historyCache=(()=>{
     if(!offline||!visible&&!copies&&isConnecting())return false;
     $("empty").hidden=false;
     const reason=state.busy||state.error||(!state.enabled?"离线阅读已关闭":"暂无离线记录");
-    syncPlainText($("emptyTitle"),visible?"最近查看":copies?"已保存到手机":reason);
+    syncPlainText($("emptyTitle"),visible?"最近查看":copiesFailed?"暂时无法读取离线文件":copies?"已保存到手机":reason);
     const hint=visible||copies?"本机只读":state.error?"请在设置中检查离线阅读。":"可从左上角菜单的设置中切换电脑";
     syncPlainText($("emptyBody"),computers.title()+" · "+hint);
     return true;
@@ -295,7 +295,7 @@ const historyCache=(()=>{
   function policy(back){
     const s=state;
     if(!s)return;
-    const intro=el("p",`仅限「${computers.title()}」。加密保存看过的消息和工具记录，各会话共用 ${slots} 页。每页最多 128 条，超过 ${limit/1024} KiB 的页会跳过。`);
+    const intro=computers.caption(s.peer,name=>`仅限「${name}」。加密保存看过的消息和工具记录，各会话共用 ${slots} 页。每页最多 128 条，超过 ${limit/1024} KiB 的页会跳过。`);
     const copies=el("p","完整收到的附件和文件会保存到本机，最多 512 MiB。断网或电脑撤权后仍能查看。空间不足时优先移除较早使用的副本。");
     const privacy=el("p","离线只能阅读，不能发言或审批。离线期间无法获知电脑撤权，重新连接核实后会清除失效记录。");
     const action=button("","wide",async()=>{

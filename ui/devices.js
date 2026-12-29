@@ -38,6 +38,17 @@ const computers=(()=>{
     return compact?code+" · "+title:title+" · "+code;
   }
   const title=(compact=false,id=book.active)=>label(find(id),compact);
+  // A rename may finish after the editor closed. Keep the destination
+  // fixed by public ID while refreshing its name in the visible sheet.
+  function caption(peer,format,style){
+    const node=el("p",null,style);
+    node.classList.add("peerCaption");
+    node.syncName=()=>{
+      if(find(peer))syncPlainText(node,format(title(false,peer)));
+    };
+    node.syncName();
+    return node;
+  }
   function route({v,relay,to,rendezvous,fallback,service}){
     return {v,relay,to:{id:to.id,addrs:to.addrs},...(v===2?{rendezvous,fallback}:v===3?{service}:{})};
   }
@@ -108,6 +119,7 @@ const computers=(()=>{
       }
       book=next;
       $("savedDevices").hidden=!next.entries.length;
+      if(keepAlerts)for(const node of document.querySelectorAll("dialog[open] .peerCaption"))node.syncName?.();
       // The editor can close and another view can open during the native
       // write. Update only its label, preserving navigation and scroll.
       if(keepAlerts&&book.active&&!online)historyCache.refresh();
@@ -398,7 +410,7 @@ const computers=(()=>{
     action.append(icon("devices"),label,icon("chevron"));
     return action;
   }
-  return {boot,remember,updateRoute,offlineReading,setOfflineReading,title,shortcut,sealed,suspended,verified,loaded:()=>!!book,hasEntries:()=>!!book?.entries.length};
+  return {boot,remember,updateRoute,offlineReading,setOfflineReading,title,caption,shortcut,sealed,suspended,verified,loaded:()=>!!book,hasEntries:()=>!!book?.entries.length};
 })();
 
 // Owner only. The one-time ticket belongs to the current pairing dialog.

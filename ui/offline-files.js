@@ -17,6 +17,7 @@ const offlineFiles=(()=>{
     const home=$("savedFileList");
     home.hidden=!(have&&!current&&!online&&!$("shell").hidden);
     home.onclick=()=>list(currentStore,dismiss);
+    return have&&currentStore.failed;
   }
   function changed(){
     historyCache.refresh();
@@ -325,8 +326,7 @@ const offlineFiles=(()=>{
       return;
     }
     const body=el("div",null,"cacheRows copyList");
-    const computer=computers.title(false,s.peer);
-    body.append(el("p",computer,"drawerHint"));
+    body.append(computers.caption(s.peer,name=>name,"drawerHint"));
 
     if(s.failed){
       const retry=button("重新读取","border wide",async()=>{
@@ -340,7 +340,8 @@ const offlineFiles=(()=>{
       const cancel=()=>list(s,back,position);
       const cancelButton=button("取消","quiet wide",cancel);
       const ok=button("确认清空","border danger wide",async()=>{
-        const owner=cycle,waiting=s.removing=el("p","正在清空「"+computer+"」的文件副本…");
+        const owner=cycle,computer=computers.title(false,s.peer);
+        const waiting=s.removing=computers.caption(s.peer,name=>"正在清空「"+name+"」的文件副本…");
         waiting.setAttribute("role","status");
         cancelButton.disabled=true;ok.textContent="正在清空…";
         try{
@@ -358,7 +359,7 @@ const offlineFiles=(()=>{
           s.removing=null;cancelButton.disabled=false;ok.textContent="确认清空";
         }
       });
-      const detail=el("p","仅移除「"+computer+"」在手机上的文件副本。电脑原件和对话记录都会保留。");
+      const detail=computers.caption(s.peer,name=>"仅移除「"+name+"」在手机上的文件副本。电脑原件和对话记录都会保留。");
       detail.id="clearCopyDetails";ok.setAttribute("aria-describedby",detail.id);
       settingsModal("清空离线文件？",detail,guardRepeat(ok),cancelButton);
       parentPage(cancel);
@@ -380,11 +381,12 @@ const offlineFiles=(()=>{
     const inline=label!==undefined,key=fileSnapshots.key(f),holder=el("span",null,"savedFileReference");
     holder.sync=()=>{
       const row=lookup(key);
-      if(holder.firstChild&&!!row===holder.available)return;
-      holder.available=!!row;
+      const status=row?"本机副本":currentStore?.failed?"暂时无法读取离线文件":"未保存到本机";
+      if(holder.firstChild&&status===holder.status)return;
+      holder.status=status;
       const name=label||f.path||f.name||"附件";
       if(!row){
-        holder.replaceChildren(inline?name:el("small",name+" · 未保存到本机"));
+        holder.replaceChildren(inline?name:el("small",name+" · "+status));
         return;
       }
       const b=button(inline?name:name+" · 本机副本",inline?"fileLink":"sideButton",()=>openIfSaved(f));

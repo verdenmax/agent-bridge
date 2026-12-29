@@ -2177,6 +2177,15 @@ function describeTool(e){
   }
   return {title:name,icon:"tool",label:status+"调用 "+name};
 }
+// WebKit skips scrollable code blocks during Tab navigation. Expose only
+// overflowing blocks, including ones first measured inside a closed call.
+const toolScrollAreas=new ResizeObserver(entries=>{
+  for(const {target} of entries){
+    const scrollable=target.scrollHeight>target.clientHeight||target.scrollWidth>target.clientWidth;
+    if(scrollable)target.tabIndex=0;
+    else target.removeAttribute("tabindex");
+  }
+});
 // Both shells render the same redacted fields. Keep links, selections and
 // copy buttons alive while output streams into the neighbouring rows.
 function toolBlock(box,key,value,label,{syntax=false,link=false}={}){
@@ -2194,7 +2203,11 @@ function toolBlock(box,key,value,label,{syntax=false,link=false}={}){
   let code=row.firstElementChild;
   if(url)code=button(text,"queryLink",()=>native({action:"openLink",url}));
   else{
-    if(!code?.matches("pre"))code=el("pre",null,key);
+    if(!code?.matches("pre")){
+      code=el("pre",null,key);
+      toolScrollAreas.observe(code);
+    }
+    code.setAttribute("aria-label",label);
     if(syntax){
       const tokens=text.match(/^(\s*\S+)(\s+-\S+)?([\s\S]*)$/);
       if(tokens)code.replaceChildren(el("em",tokens[1]),el("strong",tokens[2]||""),tokens[3]);
