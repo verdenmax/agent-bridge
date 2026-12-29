@@ -432,7 +432,7 @@ const phoneAccess=(()=>{
   }
   // Leaving a confirmation does not cancel a write. Any reopened device list
   // must wait for that write before it can offer another permission edit.
-  let changing;
+  let changing,unseenChange="";
   async function change(op,params,source,restore){
     if(changing)return;
     const label=op==="revoke"?"正在撤销权限…":"正在保存权限…";
@@ -445,10 +445,17 @@ const phoneAccess=(()=>{
         invalidFolders=params.file_mode==="custom"&&["BAD_GRANT","PROJECT_UNAVAILABLE"].includes(e.message);
         return invalidFolders?"未保存。请检查目录是否存在、可访问且不在受保护的位置。":failure(e);
       });
-    changing={label,done};
+    const write=changing={label,done};
     const note=await done;
     changing=null;
-    if(!inDialog(source))return;
+    if(!inDialog(source)){
+      if(note&&!(write.reader&&inDialog(write.reader))){
+        unseenChange=phoneLabel(params.peer)+" · "+note;
+        if($("modal").open)flash(unseenChange);
+        else banner(unseenChange,"devices");
+      }
+      return;
+    }
     // Only a definite input rejection can be corrected against this revision.
     if(invalidFolders)return note;
     await devices(note,restore);
@@ -489,10 +496,10 @@ const phoneAccess=(()=>{
       if(existing<0){roots.push(value);folders.append(folderRow(value));}
       path.value="";
       if(picked)show();else changed();
-      if(existing>=0){
-        $("dialogError").textContent="此目录已添加。";
-        folders.children[existing].focus();
-      }else (path.disabled?folders.lastElementChild:picked?add:path).focus();
+      if(existing>=0)$("dialogError").textContent="此目录已添加。";
+      const target=existing>=0?folders.children[existing]:path.disabled?folders.lastElementChild:picked?add:path;
+      target.focus({preventScroll:true});
+      target.scrollIntoView({block:"nearest"});
     }
     path.onkeydown=e=>{if(e.key==="Enter"&&!consumedKey(e)){e.preventDefault();insert.click();}};
     path.oninput=changed;
@@ -557,6 +564,7 @@ const phoneAccess=(()=>{
     parentPage(desktopSettings);
     try{
       if(pending){
+        pending.reader=loading;
         note=await pending.done;
         if(!inDialog(loading))return;
         loading.textContent="正在读取设备…";
@@ -569,7 +577,9 @@ const phoneAccess=(()=>{
         if(results.some(r=>r.status==="rejected"))note="请核对刚才配对的手机和授权范围。";
         loading.textContent="正在读取设备…";
       }
-      $("dialogError").textContent=note;
+      $("dialogError").textContent=note||unseenChange;
+      unseenChange="";
+      recovered("devices");
       const list=await rpc("devices");
       if(!inDialog(loading))return;
       let target;

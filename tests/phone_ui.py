@@ -1022,9 +1022,12 @@ class Device:
             Object.defineProperty(view,"offsetTop",{configurable:true,value:24});
             await resize();
             const r=field.getBoundingClientRect(),s=$("scroll").getBoundingClientRect();
-            return $("messages").contains(field)&&field===document.activeElement&&field.selectionEnd===2&&
+            const visible=$("messages").contains(field)&&field===document.activeElement&&field.selectionEnd===2&&
               r.top>=s.top-1&&r.bottom<=s.bottom+1&&s.bottom<=view.height+view.offsetTop&&
               field===document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+            // Do not leave this synthetic answer in the real task's outbox.
+            field.value="";
+            return visible;
           }finally{
             delete view.height;delete view.offsetTop;await resize();
             draw(snapshot);controls();refreshing=false;observeSession(current);
