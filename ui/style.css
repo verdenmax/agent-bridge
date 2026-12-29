@@ -249,7 +249,7 @@ bridge-formula .katex-display>.katex>.katex-html>.katex-tag{position:static;floa
 .steps{margin:8px 0 16px 42px}
 .steps>summary,.record>.tool{display:flex;align-items:center;gap:7px;list-style:none;font:14px/1.6 system-ui;color:#686868}
 .steps>summary::-webkit-details-marker,.record>.tool::-webkit-details-marker{display:none}
-.steps>summary:after{content:"›";font-size:18px}
+.steps>summary:after{content:"›";font-size:18px;position:absolute;right:0;width:1em;line-height:1;text-align:center;overflow:hidden}
 .steps[open]>summary:after{transform:rotate(90deg)}
 .steps .record{margin:5px 0 5px 6px}
 .steps .failed{color:#a73224}
@@ -677,9 +677,15 @@ header .readStop{margin-left:auto}
 .activityLog .record{padding:0;margin:5px 0;max-width:100%}
 .activityLog .record[open]{padding:10px}
 .activityLog .tool{background:transparent;border:none;border-radius:0;padding:4px 0}
-.activityLog .tool span,.steps>summary span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-width:0}
-.activityLog svg,.steps>summary svg,.steps>summary small{flex:none}
-.steps>summary{cursor:pointer;max-width:100%;width:fit-content;padding:5px 0}
+.activityLog svg{flex:none}
+.activityLog .tool span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-width:0}
+/* Keep the count and outcome readable at large font sizes. The icon and
+   disclosure arrow stay on the edges even when the labels need two rows. */
+.steps>summary{
+  position:relative;cursor:pointer;max-width:100%;width:fit-content;
+  flex-wrap:wrap;row-gap:0;overflow-wrap:anywhere;padding:5px 1.5em 5px 25px
+}
+.steps>summary>svg{position:absolute;left:0}
 /* A progress update may replace the hit-tested text between press and release. */
 .steps>summary>*,.record>.tool>*,.activityLog .activity>*{pointer-events:none}
 .steps>.activityLog{margin:6px 0 4px 8px;padding-left:14px;border-left:1px solid var(--line)}
