@@ -49,6 +49,8 @@ LIB01 用同 ID 的 Claude 与归档 Codex 检查跨引擎隔离、损坏尾行�
 | 0.179.0 | LAB_CODEX_SERVER | `python3 tests/codex.py --updated-server` |
 | 0.180.0 | LAB_CODEX_SERVER_180 | `python3 tests/codex.py --server-180` |
 
+在临时 HOME 启动全新服务时，预装指定服务与终端自动启动服务各自最多等待 25 秒。服务启动后再核对版本、运行实际操作。单项操作的时限和整组时限保持独立。
+
 每条命令各运行三次，先按表执行，再分别加 `--tool` 和 `--interrupt`。升级组合的编号带 @0.179.0 或 @0.180.0 后缀。完整桌面工作流通过 `TEST_UPDATED_CODEX=1 bash ci/bootstrap.sh` 下载并校验两个升级包，本地运行完整套件也要设置两个服务路径。
 
 ### 完整运行
