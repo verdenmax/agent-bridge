@@ -39,6 +39,8 @@ const phone=(()=>{
   }
   function stopUI(transcript){
     const ctx=dictation;
+    const restore=!ctx.covered&&!document.hidden&&$("dictation").querySelector(":focus-visible");
+    if(transcript)guardVoiceResult();
     stopMeter();
     dictation=null;
     $("composer").classList.remove("listening");$("dictation").hidden=true;
@@ -55,6 +57,7 @@ const phone=(()=>{
       // A long replacement can otherwise leave the new caret off screen.
       box.scrollTop=ctx.end===ctx.draft.length?box.scrollHeight:box.scrollHeight-box.clientHeight-ctx.below;
     }else if(current)controls();
+    if(restore)$("mic").focus({preventScroll:true});
     ctx.refreshMenu?.();
   }
   function cancel(){
@@ -66,6 +69,7 @@ const phone=(()=>{
   function finish(){
     if(!dictation)return;
     stopMeter();
+    if(!dictation.covered&&$("finishVoice").matches(":focus-visible"))$("cancelVoice").focus({preventScroll:true});
     $("finishVoice").disabled=true;$("voiceState").textContent="正在转写…";
     const ctx=dictation;
     ctx.finishing=true;
@@ -105,7 +109,8 @@ const phone=(()=>{
       box.setSelectionRange(ctx.start,ctx.end);
     }
     const retry=(label,system,offline)=>button(label,"border wide",()=>{
-      returnToDraft(true);record(system,offline);
+      const keyboard=document.activeElement.matches("button:focus-visible");
+      returnToDraft(true);record(system,offline,keyboard);
     });
     if(code==="SPEECH_PERMISSION"){
       items.push(launchButton("打开应用权限设置","border wide",{action:ios?"systemSettings":"microphoneSettings"}));
@@ -129,7 +134,7 @@ const phone=(()=>{
     }),el("p","也可以使用输入法自带的麦克风。"));
     composerModal("语音输入",...items);
   }
-  async function record(system=false,offline=false){
+  async function record(system=false,offline=false,keyboard=$("mic").matches(":focus-visible")){
     if(dictation||!current||$("mic").disabled||$("mic").hidden)return;
     recovered("voice");messageActions.stop();
     const box=$("text");
@@ -139,6 +144,9 @@ const phone=(()=>{
     $("composer").classList.add("listening");$("dictation").hidden=false;
     $("voiceState").textContent="正在启动麦克风…";$("finishVoice").disabled=true;
     box.blur();controls();
+    // Finish is disabled until the native recorder is ready. Start at
+    // Cancel so the next Tab reaches Finish without passing Stop.
+    if(keyboard)$("cancelVoice").focus({preventScroll:true});
     try{
       const result=await native({action:"dictate",token:ctx.token,...(system?{system:true}:offline?{offline:true}:{})});
       if(dictation!==ctx||ctx.id!==version)return;

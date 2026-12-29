@@ -1338,8 +1338,36 @@ class Device:
         menu=page.locator("#choicePanel")
         trigger=page.locator("#touchMessage .messageMore")
         try:
+            # Hiding a focused microphone must not put Stop next in Tab order.
+            await mic.press("Enter")
+            await expect(page.locator("#cancelVoice")).to_be_focused()
+            await page.keyboard.press("Tab")
+            await expect(finish).to_be_focused()
+            await page.keyboard.press("Enter")
+            await page.evaluate("touchTest.finish()")
+            await expect(mic).to_be_focused()
             await page.locator("#text").fill("草稿")
             for running in (True,False):
+                # A final transcript can arrive just before contact, either
+                # automatically or long after the first tap on Finish.
+                draft=await page.locator("#text").input_value()
+                await mic.tap()
+                await expect(page.locator("#cancelVoice")).not_to_be_focused()
+                rect=await finish.bounding_box()
+                point=rect["x"]+rect["width"]/2,rect["y"]+rect["height"]/2
+                if running:
+                    await page.locator("#stop").focus()
+                else:
+                    await finish.tap()
+                    await page.wait_for_timeout(550)
+                await page.evaluate("touchTest.finish()")
+                await expect(page.locator("#text")).to_have_value(draft+"转写")
+                target=page.locator("#stop" if running else "#send")
+                if running:await expect(target).to_be_focused()
+                assert await target.evaluate("(b,p)=>b.contains(document.elementFromPoint(...p))",point)
+                await page.touchscreen.tap(*point)
+                assert await page.evaluate("touchTest.writes")==[]
+                await page.locator("#text").fill(draft)
                 await mic.tap()
                 await finish.evaluate("b=>b.addEventListener('touchstart',touchTest.finish,{once:true})")
                 await finish.tap()
@@ -1351,7 +1379,8 @@ class Device:
                     },{once:true})""")
                     await page.locator("#send").tap()
             assert await page.evaluate("touchTest.writes")==[]
-            await page.locator("#send").tap()
+            # Keyboard activation has no ambiguous touch coordinates.
+            await page.locator("#send").press("Enter")
             assert await page.evaluate("touchTest.writes")==["send"]
             await mic.tap()
             await trigger.tap()
@@ -1381,7 +1410,8 @@ class Device:
             await page.evaluate("""()=>{
               pickers.close();phone.cancel();touchTest.row.remove();
               ({current,snapshot,submit,post:BridgeNative.post,draft:$("text").value}=touchTest);
-              delete window.touchTest;resize();
+              delete window.touchTest;
+              $("text").dispatchEvent(new Event("input",{bubbles:true}));
             }""")
 
     async def local_voice_edit(self):

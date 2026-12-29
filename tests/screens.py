@@ -5913,6 +5913,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
           decisions([]);decisions(snapshot.pending);
         },{once:true})""")
         await app.touchscreen.tap(*point)
+        # A removed button can suppress the first click entirely. The same
+        # finger's second tap must not approve the newly exposed card.
+        assert await approval.evaluate("(b,xy)=>document.elementFromPoint(...xy)===b",point)
+        await app.touchscreen.tap(*point)
         await expect(approval).to_be_enabled()
         for retire in (False,True):
             await app.locator("#commands").tap()

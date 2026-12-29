@@ -310,7 +310,9 @@ function copyCodeButton(label,style,value,done="已复制"){
 // A confirmation can appear underneath the finger that opened it in split view.
 const repeatWindow=500;
 function repeatTap(prior,{clientX:x,clientY:y,timeStamp:time}){
-  return prior&&time-prior.time<repeatWindow&&Math.hypot(x-prior.x,y-prior.y)<24;
+  if(!prior||time-prior.time>=repeatWindow)return false;
+  if(prior.rects)return prior.rects.some(r=>x>=r.left&&x<r.right&&y>=r.top&&y<r.bottom);
+  return Math.hypot(x-prior.x,y-prior.y)<24;
 }
 function guardRepeat(node,tapped=performance.now()){
   const remaining=repeatWindow-(performance.now()-tapped);
@@ -389,19 +391,37 @@ document.addEventListener("pointerdown",event=>{
   const button=event.target.closest?.("button");
   pressedSurface={layer:inputLayer(event.target),page:sheetPage,mouse:event.pointerType==="mouse",
     touch:event.pointerType==="touch",command:pressCommand(button)};
-  if(event.isPrimary&&button&&!button.matches(":disabled")&&!button.closest('[aria-disabled="true"]'))
+  if(event.isPrimary&&button&&!button.matches(":disabled")&&!button.closest('[aria-disabled="true"]')){
     pressedButtons.set(button,pressedSurface);
+    if(button.closest(".decision"))
+      pressedSurface.decision={pointer:event.pointerId,x:event.clientX,y:event.clientY};
+  }
   if(lastSurfaceTap)lastSurfaceTap.held=repeatTap(lastSurfaceTap,event);
+  if(lastSurfaceTap?.voice)lastSurfaceTap.voice.held=repeatTap(lastSurfaceTap.voice,event);
 },true);
-// A second tap on Cancel can select the draft before the compatibility click.
-function repeatedVoiceCancel(event){
+// A decision answered elsewhere can disappear during contact. The browser
+// may emit no click at all, so guard the original position from release.
+document.addEventListener("pointerup",event=>{
+  const held=pressedSurface?.decision;
+  if(!event.isTrusted||!held||held.pointer!==event.pointerId||
+     pressedButtons.get(event.target.closest?.("button"))===pressedSurface)return;
+  lastSurfaceTap={layer:pressedSurface.layer,decision:true,x:held.x,y:held.y,time:event.timeStamp};
+},true);
+// Recognition may finish automatically, or well after a tap on Finish.
+// Protect the disappearing controls without retiring a recent sheet tap.
+function guardVoiceResult(){
+  const rects=[$("finishVoice"),$("cancelVoice")].map(b=>b.getBoundingClientRect());
+  lastSurfaceTap={...lastSurfaceTap,voice:{rects,time:performance.now()}};
+}
+function repeatedVoiceTap(event){
   const last=lastSurfaceTap;
-  return last?.composer==="cancelVoice"&&(last.held||repeatTap(last,event));
+  return last?.composer==="cancelVoice"&&(last.held||repeatTap(last,event))||
+    last?.voice?.held||repeatTap(last?.voice,event);
 }
 document.addEventListener("mousedown",event=>{
   // Suppress the native focus change as well as the click. Otherwise Enter
   // can submit the form after a rejected double click moved focus to Save.
-  if(event.target.closest?.("#composer")&&repeatedVoiceCancel(event)||
+  if(event.target.closest?.("#composer")&&repeatedVoiceTap(event)||
      event.target.closest?.("#startTask")&&lastSurfaceTap?.editingTask&&
        (lastSurfaceTap.held||repeatTap(lastSurfaceTap,event)))event.preventDefault();
 });
@@ -436,8 +456,8 @@ document.addEventListener("click",event=>{
       lastSurfaceTap={...pressed,x:event.clientX,y:event.clientY,time:event.timeStamp};
     event.preventDefault();event.stopImmediatePropagation();return;
   }
-  // At idle the attachment picker takes the same spot as Cancel.
-  if(repeatedVoiceCancel(event)&&event.target.closest("#composer")){
+  // Finish can reveal Send or Stop. Cancel can reveal the attachment picker.
+  if(repeatedVoiceTap(event)&&event.target.closest("#composer")){
     event.preventDefault();event.stopImmediatePropagation();return;
   }
   if(!control&&event.target!==dialog){lastSurfaceTap=null;return;}
