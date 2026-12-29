@@ -118,14 +118,11 @@ pub(super) async fn replay(pipe: &mut Pipe, cfg: &Config, id: &str) -> Result<Vi
             },
         )
         .await?;
-    ensure!(
-        data.is_object() && data.get("sessionId").is_none_or(|r| r == id),
-        "STALE_BINDING"
-    );
+    check_restore(&data, id)?;
     view.replaying = false;
     view.active = None;
     view.events.replying = false;
-    view.options = Options::read(&data);
+    view.meta.options.merge_session(&data);
     Ok(view)
 }
 
@@ -136,7 +133,7 @@ pub(crate) async fn transcript(cfg: &Config, record: &Saved, before: Option<u64>
     let view = replay(&mut pipe, cfg, &record.id).await?;
     let mut page = view.page(before)?;
     if before.is_none() {
-        page["model_options"] = json!(view.options.models);
+        page["model_options"] = json!(view.meta.options.models);
         page["can_upload"] = json!(init.images);
     }
     Ok(page)

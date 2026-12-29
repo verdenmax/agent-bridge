@@ -21,7 +21,7 @@ function grantSummary(data){
 // The address book belongs to this installation. Only one route enters a transport request.
 const computers=(()=>{
   // Until storage returns successfully an unknown book must never become an empty one.
-  let book,saving,saveProblem;
+  let book,saving,saveProblem,removing;
   const scratch=new Map();
   const idOf=entry=>entry.target.to.id;
   const find=id=>book.entries.find(e=>idOf(e)===id);
@@ -44,26 +44,43 @@ const computers=(()=>{
   function checkSwitch(){
     if(busy.size||dispatching.size)throw Error("正在提交操作，收到回执后再切换电脑。");
   }
-  async function persist(entries,active,preferred,{paired=false,remove,origin}={}){
+  function confirmExit(trigger,label,leave){
+    if(!hasAnswerDraft())return leave();
+    pickers.actions(trigger,[[["rename","返回继续回答",dismiss],["stop",label,leave]]],
+      ()=>inDialog(trigger),"回答尚未提交");
+    guardRepeat($("choicePanel").querySelector(".danger"));
+  }
+  async function persist(entries,active,preferred,{paired=false,forgetId}={}){
     if(!book)throw Error("DEVICE_STORAGE");
     if(saving)throw Error("BUSY");
     if(entries.length&&![active,preferred].every(id=>entries.some(e=>idOf(e)===id)))throw Error("STALE_BINDING");
-    saving=writeBook({entries,active,preferred},paired,remove);
-    try{await saving;}
+    const changed=active!==book.active;
+    if(changed||paired)checkSwitch();
+    const progress=changed&&!paired&&book.active&&(entries.length?"正在切换电脑…":"正在断开连接…");
+    const generation=cycle;
+    removing=forgetId;
+    saving=writeBook({entries,active,preferred},paired,progress);
+    if(progress&&!$("shell").hidden)manage({progress});
+    try{await saving;recovered("computer");}
     catch(e){
-      // Backing out of the editor leaves no inline target for a late failure.
-      if(origin&&!inDialog(origin)&&!document.querySelector("#modal[open] .savingDevices")&&$("welcome").hidden)
-        flash(failure(e));
+      // Closing a local editor does not cancel its write. Its original
+      // button can no longer report a failure on the conversation.
+      if(generation===cycle&&!$("shell").hidden&&!$("modal").open)
+        banner((progress?"当前仍是「"+title()+"」。":"")+failure(e),"computer");
       throw e;
-    }finally{saving=null;}
+    }finally{saving=null;removing=null;}
   }
-  async function writeBook(next,paired,remove){
-    const changed=next.active!==book.active,keepAlerts=!changed&&!paired;
-    if(!keepAlerts)checkSwitch();
+  async function writeBook(next,paired,progress){
+    const keepAlerts=next.active===book.active&&!paired;
     // The OS save is asynchronous. Closing its dialog must not re-enable
     // dispatch against the outgoing computer while the route is changing.
-    const switching=changed&&!paired&&!!book.active;
-    if(switching)$("shell").inert=true;
+    if(progress){
+      $("deviceStatus").textContent=progress;
+      $("shell").inert=true;
+      // A first watch may finish before the OS save. Keep that prompt as
+      // a draft even if the switch ultimately fails.
+      ++writeRevision;
+    }
     // The saved-device list also opens over the pairing screen. Closing it
     // during a write must not start a claim that the completed switch drops.
     const welcome=!paired&&!$("welcome").hidden;
@@ -75,30 +92,31 @@ const computers=(()=>{
       $("welcomeTitle").textContent="正在保存电脑列表…";
     }
     try{
-      // Retain the computer and its retry path if storage is unavailable.
-      // Once its entry disappears we cannot address its local copies again.
-      if(remove)await historyCache.clearAll(remove);
+      // Keep the route available for retry until both stores acknowledge
+      // removal. Do not leave the old workspace on a failed cleanup.
+      if(removing){
+        try{await historyCache.erase(removing,true);}
+        catch{throw Error("未能清空本机离线记录或文件，已保留这台电脑。请检查手机存储后重试。");}
+      }
       if(next.entries.length)await native({action:"save",target:next,routeOnly:keepAlerts});
       else await native({action:"forget"});
-      if(switching){
+      if(progress){
         leave();
         // Stop presenting the old host before cancelling its pending dials and watches.
         landing();$("welcome").hidden=true;
-        $("deviceStatus").textContent=next.entries.length?"正在切换电脑…":"正在断开连接…";
         await native({action:"disconnect"}).catch(()=>{});
       }
       book=next;
       $("savedDevices").hidden=!next.entries.length;
-      if(keepAlerts&&book.active&&!online)historyCache.refresh();
       // The editor can close and another view can open during the native
       // write. Update only its label, preserving navigation and scroll.
+      if(keepAlerts&&book.active&&!online)historyCache.refresh();
       if(keepAlerts&&book.active&&$("modal").open){
         if($("modal").classList.contains("navDrawer"))$("dialogTitle").textContent=title(true);
         const caption=$("dialogBody").querySelector(".computerName");
         if(caption)caption.textContent=title();
       }
     }catch(e){
-      if(remove)historyCache.enable(remove,offlineReading(remove));
       if(welcome){
         const note=$("welcomeError"),message=failure(e);
         if(!note.textContent.includes(message)){
@@ -109,7 +127,7 @@ const computers=(()=>{
       throw e;
     }finally{
       if(welcome&&!$("welcome").hidden)pairingControls(false);
-      if(switching)$("shell").inert=false;
+      if(progress)$("shell").inert=false;
     }
   }
   // A single-task grant does not expose a project in its catalog.
@@ -247,7 +265,7 @@ const computers=(()=>{
   // encrypted pages. Clearing a grant must not undo an explicit opt-out.
   function offlineReading(id){
     const entry=find(id);
-    return !!entry&&entry.offlineReading!==false;
+    return !!entry&&entry.offlineReading!==false&&id!==removing;
   }
   async function setOfflineReading(id,enabled){
     const entry=find(id);
@@ -256,11 +274,11 @@ const computers=(()=>{
     const entries=book.entries.map(e=>e===entry?{...e,offlineReading:enabled}:e);
     await persist(entries,id,book.preferred);
   }
-  async function choose(entry,origin){
+  async function choose(entry){
     if(saving)throw Error("BUSY");
     const id=idOf(entry);
     if(id===target?.to.id&&!$("shell").hidden){dismiss();return;}
-    if(id!==book.active||!book.preferred)await persist(book.entries,id,book.preferred||id,{origin});
+    if(id!==book.active||!book.preferred)await persist(book.entries,id,book.preferred||id);
     open();
   }
   async function forget(entry,origin){
@@ -269,7 +287,7 @@ const computers=(()=>{
     const active=id!==book.active?book.active:id===book.preferred?remaining:book.preferred;
     const preferred=id===book.preferred?active:book.preferred;
     const changed=active!==book.active;
-    await persist(entries,active,preferred,{remove:id,origin});
+    await persist(entries,active,preferred,{forgetId:id});
     taskReplies.forget(id);
     scratch.delete(id);
     if(!entries.length)landing();
@@ -290,7 +308,7 @@ const computers=(()=>{
       if(!value)throw Error("请填写电脑名称");
       const entries=value===name(entry)?book.entries:book.entries.map(e=>idOf(e)===id?{...e,name:value}:e);
       field.readOnly=true;sync();
-      try{await persist(entries,book.active,preferred,{origin:field});}
+      try{await persist(entries,book.active,preferred);}
       finally{field.readOnly=false;sync();}
       if(inDialog(field))done();
     }
@@ -316,6 +334,7 @@ const computers=(()=>{
       });
       // A long name (including its distinguishing ID) must scroll with the body.
       const detail=el("p","从本机移除「"+label(entry)+"」和它的离线记录及文件。若要撤销授权，请在电脑上打开「已配对设备」。");
+      if(id===target?.to.id&&hasAnswerDraft())detail.append("当前未提交的回答也会丢失。");
       detail.id="forgetDetails";confirm.setAttribute("aria-describedby",detail.id);
       editorModal(()=>true,"忘记这台电脑？",detail,guardRepeat(confirm),back);
       parentPage(cancel);
@@ -328,7 +347,7 @@ const computers=(()=>{
   async function manage(visit){
     // Returning from a native save must not expose editors for the old book.
     if(saving){
-      const waiting=el("p","正在保存电脑列表…","savingDevices");
+      const progress=visit?.progress,waiting=el("p",progress||"正在保存电脑列表…");
       waiting.setAttribute("role","status");
       // Reserve the list's height without rendering stale device actions.
       if(visit?.height){
@@ -336,7 +355,7 @@ const computers=(()=>{
         waiting.style.minHeight=visit.height+"px";
       }
       settingsModal("我的电脑",waiting);
-      if(!$("shell").hidden)parentPage(phone.settings);
+      if(!progress&&!$("shell").hidden)parentPage(phone.settings);
       const error=await saving.then(()=>"",failure);
       if(!inDialog(waiting))return;
       manage(visit);$("dialogError").textContent=error;
@@ -347,7 +366,8 @@ const computers=(()=>{
     for(const entry of book.entries){
       const id=idOf(entry),here=!$("shell").hidden&&id===book.active;
       const row=el("div",null,"deviceRow"),copy=el("span");
-      const action=button("","quiet deviceSelect",()=>choose(entry,action));
+      const action=button("","quiet deviceSelect",()=>here?choose(entry):
+        confirmExit(action,"放弃回答并切换电脑",()=>choose(entry)));
       const detail=[here?"当前电脑":"",id===book.preferred?"默认电脑":""].filter(Boolean);
       const display=label(entry);
       copy.append(el("b",display),el("small",chooseDefault?"设为默认并连接":detail.join(" · ")||"切换到此电脑"));
@@ -358,11 +378,11 @@ const computers=(()=>{
       more.setAttribute("aria-label","管理 "+display);more.append(icon("more"));
       row.append(action);if(!chooseDefault)row.append(more);list.append(row);
     }
-    const add=button("添加电脑","quiet addComputer",()=>{
+    const add=button("添加电脑","quiet addComputer",()=>confirmExit(add,"放弃回答并添加电脑",()=>{
       if(saving)throw Error("BUSY");
       checkSwitch();
       leave();return leaveForPairing();
-    });
+    }));
     add.prepend(icon("plus"));
     const reminder=el("p","切换或添加电脑后，返回时请重选草稿附件。");
     reminder.id="deviceDraftHint";reminder.hidden=$("attachments").hidden;

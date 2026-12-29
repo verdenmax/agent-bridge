@@ -362,7 +362,10 @@ pub(super) fn settings(v: &Value, out: &mut EngineSettings) {
         return;
     }
     if v["type"] == "assistant"
-        && let Some(model) = setting(&v["message"]["model"])
+        && let Some(model) = v["message"]["model"]
+            .as_str()
+            .filter(|id| model_id(id))
+            .map(str::to_owned)
     {
         out.model = Some(model);
         out.effort = setting(&v["perTurnEffort"]).or_else(|| setting(&v["effort"]));

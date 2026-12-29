@@ -28,12 +28,14 @@ const phone=(()=>{
       el("p",help),...actions);
   }
   let dictation=null;
-  function sync(ready,active,lock,sendable,localDraft){
-    $("mic").hidden=!sendable;
-    $("mic").disabled=!ready||lock;
+  function sync(available,locked){
+    // A local transcript has the same lifetime as the editable text.
+    const editable=!$("text").disabled;
+    $("mic").hidden=!available;
+    $("mic").disabled=!editable||locked;
     $("send").disabled||=!!dictation;
     $("redirect").disabled||=!!dictation;
-    if(dictation&&(!sendable||!ready&&!localDraft))cancel();
+    if(dictation&&(!available||!editable))cancel();
   }
   function stopUI(transcript){
     const ctx=dictation;
@@ -95,11 +97,15 @@ const phone=(()=>{
       banner(failure(Error(code)),"voice");return;
     }
     const items=[el("p",failure(Error(code)))];
-    const valid=()=>ctx.id===version&&$("text").value===ctx.draft;
-    const retry=(label,system,offline)=>button(label,"border wide",()=>{
+    function returnToDraft(voice){
+      const box=$("text");
+      if(ctx.id!==version||box.value!==ctx.draft)throw Error("草稿已变化，请返回对话核对。");
+      if(box.disabled||voice&&($("mic").disabled||$("mic").hidden))throw Error("暂时无法输入，请稍后重试。");
       dismiss();
-      if(!valid())return;
-      $("text").setSelectionRange(ctx.start,ctx.end);record(system,offline);
+      box.setSelectionRange(ctx.start,ctx.end);
+    }
+    const retry=(label,system,offline)=>button(label,"border wide",()=>{
+      returnToDraft(true);record(system,offline);
     });
     if(code==="SPEECH_PERMISSION"){
       items.push(launchButton("打开应用权限设置","border wide",{action:ios?"systemSettings":"microphoneSettings"}));
@@ -119,10 +125,9 @@ const phone=(()=>{
       }
     }
     items.push(button("用键盘输入","primary wide",()=>{
-      dismiss();
-      if(valid())$("text").focus();
+      returnToDraft(false);$("text").focus();
     }),el("p","也可以使用输入法自带的麦克风。"));
-    sessionModal("语音输入",...items);
+    composerModal("语音输入",...items);
   }
   async function record(system=false,offline=false){
     if(dictation||!current||$("mic").disabled||$("mic").hidden)return;
@@ -867,7 +872,8 @@ const phone=(()=>{
           if(focused)defaults.focus({preventScroll:true});
         }
       }else{
-        access.lastChild.textContent=value?"当前授权不包含新任务设置。":isConnecting()?"正在核对电脑权限…":"暂时无法核对电脑权限。";
+        access.lastChild.textContent=value?"当前授权不包含新任务设置。":
+          isConnecting()?"正在核对电脑权限…":"暂时无法核对电脑权限。";
         if(!access.isConnected){
           const focused=document.activeElement===options.firstElementChild;
           options.firstElementChild.replaceWith(access);
@@ -888,13 +894,15 @@ const phone=(()=>{
     const state=settingStatus("bell","正在检查后台提醒…"),panel=el("div");
     const off=settingStatus("bell","后台审批提醒已关闭。"),help=el("div",null,"noticeHelp");
     const note="切换电脑后需重新开启。",hint=el("p",note);
-    help.append(hint,el("p","已有 Codex 终端还需开启「接收审批与提问」。"));
+    const codex="已有 Codex 终端还需开启「接收审批与提问」。",detail=el("p",codex);
+    help.append(hint,detail);
     let enabled,revision=0,changing=false,allowed=false;
     const unconfirmed="暂时无法确认本机提醒状态，请重新打开设置核对。";
     function show(value){
       if(typeof value!=="boolean")throw Error("暂时无法读取后台提醒状态。");
       enabled=value;
-      hint.textContent=note;
+      hint.textContent=enabled||allowed?note:"请在电脑上核对手机授权。";
+      detail.textContent=enabled||allowed?codex:"允许发送消息和处理审批后，可在这里开启提醒。";
       if($("dialogError").textContent===unconfirmed)$("dialogError").textContent="";
       if(!enabled&&!allowed){panel.replaceWith(off);return;}
       if(!panel.isConnected)off.replaceWith(panel);

@@ -6,7 +6,7 @@
 
 电脑端 actions 在 Windows 声明 engine_check 和 check_wsl。两者都是机主本地 action，无参数，手机无权发起。engine_check 重新读取安装位置，按引擎返回 status、selected、sources 和 path。check_wsl 返回 items 和 partial，每项包含 distribution 与 harnesses。空数组表示常用路径没有命中，null 代表发行版未检查成功。WSL 的检查可能启动发行版。
 
-Windows 允许新建任务的完整 catalog 增加 installations，复用 engine_check 的返回结构，去掉 path。轻量 scope_only 不做安装探测。status 为 found、not_found、incomplete 或 denied。selected 可为 native、npm、desktop、configured 或 null。wrapper 只作为来源证据。已配对设备不能指定程序路径。新建时后台独立复核，程序缺失、仅有脚本、仅有桌面应用、路径指定错误、权限不足、其他启动失败分别使用 HARNESS_UNAVAILABLE、HARNESS_WRAPPER_ONLY、HARNESS_DESKTOP_ONLY、HARNESS_BAD_PATH、HARNESS_DENIED、HARNESS_START_FAILED。
+允许新建任务的完整 catalog 返回 installations，省略程序路径。Windows 复用 engine_check 的诊断结构。Unix 的条目标有 platform=unix，selected 为 path、configured 或 null。轻量 scope_only 不做安装探测。status 为 found、not_found、incomplete 或 denied。Windows 的 selected 可为 native、npm、desktop、configured 或 null。wrapper 只作为来源证据。已配对设备不能指定程序路径。新建时后台独立复核，程序缺失、仅有脚本、仅有桌面应用、路径指定错误、权限不足、其他启动失败分别使用 HARNESS_UNAVAILABLE、HARNESS_WRAPPER_ONLY、HARNESS_DESKTOP_ONLY、HARNESS_BAD_PATH、HARNESS_DENIED、HARNESS_START_FAILED。
 
 ## 传输
 
@@ -64,7 +64,7 @@ Windows 允许新建任务的完整 catalog 增加 installations，复用 engine
 | `interrupt` | session，turn，id | 仅本机或同时有写入和中断权限的同目标设备。turn 必须是观察到的 active_turn，过期拒绝，按 id 去重 |
 | `status` | id | 查询同设备提交。远端授权必须仍然有效且目标一致 |
 | `new` | resume 可选 | 本机创建受管 Antigravity 会话，或指定原生 ID 恢复。已受管的同一原生会话返回 BUSY。不能传桥接 session 引用 |
-| `probe` | 无 | 本机启动短时 agy ACP 握手，不创建会话。version 是 ACP 自报版本，managed 表示 Bridge 接受该版本，resume 和 fork 同时要求对应原生能力。history 表示当前版本支持列表及回放，steer 表示支持轮中追加。登录状态单独核对 |
+| `probe` | 无 | 本机启动短时 agy ACP 握手，不创建会话。version 是 ACP 自报版本，managed 表示当前连接通过协议握手，resume 和 fork 同时要求对应原生能力。history 表示当前连接支持列表及回放，steer 表示支持轮中追加。登录状态单独核对 |
 | `cancel` | session | 仅本机请求取消受管 ACP 当前轮，最终结果看 history |
 | `close` | session | 仅本机断开 Bridge 管理的空闲或失联绑定，成功返回 closed 为 true。唯一匹配到历史时附带 history 行。拒绝关闭原终端或活动任务 |
 | `address` | 无 | 本机输出 Iroh 地址对象。可用 CLI 全局 --qr 渲染 |
@@ -110,6 +110,8 @@ transcript 最新窗口及受管任务 history 的 engine_settings 可包含 mod
 
 只有原申请公钥可用 `pair_withdraw` 取消待确认的配对。取消先于确认时，返回 `withdrawn=true`，控制台 `pair_check` 也得到此标记并关闭票据，旧确认无效。确认已开始则返回 CLAIMED，已有同一设备的成功回执则返回 `approved=true`。两者均不改变授权。
 
+工作区的完整 `catalog` 用 `model_project` 标明 Codex 模型目录所对应的项目。新建任务切换目录时，可单独传 `project` 查询。该请求需要工作区写权限，与 `scope_only=true` 互斥。主机按创建任务的规则检查目标目录，不扫描项目列表，只在 `harnesses.codex` 返回该项目的模型选项。响应中的 `model_project` 为目标目录，`project` 和 `defaults` 仍按当前授权返回。
+
 Antigravity 冷启动时，如果只有已保存的默认模型，catalog 在对应条目中返回 `saved: true`。它只用于回显偏好。客户端不能当作实时能力证明，主机在新会话内再次验证。
 
 Codex 和受管 Antigravity 的 stream.parts 中，助手文字可携带 turn 和 message_ref。history 与 watch.snapshot 的对应事件携带相同的 message_ref。它只在同一会话内关联一轮中的一条助手消息，不能用于发送、审批、翻页或授权。旧客户端可忽略这两个可选字段。缺少标识时不要按正文在整份历史中去重。
@@ -142,6 +144,7 @@ watch 校验 since 为 64 位十六进制串。运行实例对完整授权视图
 | rejected | HARNESS_UNAVAILABLE、HARNESS_DENIED、HARNESS_START_FAILED | 未找到程序、无权启动、启动失败 |
 | rejected | BAD_PERMISSION | Antigravity 当前会话没有所选执行模式，未向引擎提交变更 |
 | rejected | CODEX_PREFLIGHT_FAILED、CLAUDE_INBOX_UNAVAILABLE、AGY_MODEL_UNCONFIRMED | 会话预检、收件箱连接或发言前的模型切换失败。未发送正文，已请求的模型切换可能生效 |
+| rejected | AGY_MODE_CHANGED | 设置或后续通知使原权限模式失效或无法确认。未发本次正文。现有连接需重新确认模式 |
 | rejected | CODEX_EXITED、CODEX_OUTPUT_CLOSED、CODEX_IO_FAILED、CODEX_OPEN_TIMEOUT | 启动后提前退出、输出关闭、通信错误、建立会话超时 |
 | rejected | CODEX_INVALID_RESPONSE、CODEX_TRUNCATED、CODEX_OVERSIZE、CODEX_NO_THREAD、CODEX_INVALID_THREAD | 启动响应格式、完整性、大小或线程信息不符合协议 |
 | rejected | CODEX_INIT_REFUSED、CODEX_THREAD_REFUSED、CODEX_AUTH_REQUIRED、CODEX_MODEL_UNAVAILABLE、WRITER_BUSY | 引擎明确拒绝初始化、打开会话、身份、模型或写入 |
@@ -176,6 +179,14 @@ Codex 的 send 可选 `permission`，与仅切换审批人的 `reviewer` 互斥�
 
 受管 Claude 和 ACP 的 history 与 watch 快照可带 `model_revision`。这是当前模型选项的变化标记。标记发生改变时重新读取 `models`，丢弃此前尚在途的旧目录。缺少该字段的主机仍可按原有方式读取。模型标记不代表授权。
 
+受管 Antigravity 需要重新确认模式时，列表带 `readonly_reason: "AGY_MODE_CHANGED"`，快照带 `mode_confirmation_required: true`。仅当 actions 仍含 mode 时可用 `control mode` 重新确认。没有切换权的设备直接调用会收到 `DENIED`。确认不会重发被拒的消息。
+
+受管 Antigravity 的追加指令收到迟到的拒绝或丢失回执时，历史中的原用户行可带 `delivery: rejected` 或 `delivery: unknown`。该字段描述引擎的后续处理，原派发回执仍为 `submitted`。字段缺失不保证已被接受。客户端不要把状态文字拼进原文或自动重发。
+
+受管 Claude 的已保存选项失效时，快照返回 `model_choice_required: true`。客户端需让用户明确选择目录中的模型，或选择带 `reset: true` 的 `default` 项，下一次发送省略模型与强度。保留草稿，不能自行改选。若新进程的目录再次变化，`BAD_MODEL`、`BAD_EFFORT` 表示派发前拒绝。ACP 拒绝所选权限模式时用 `BAD_PERMISSION`。
+
+受管 Claude 派发后发现会话编号冲突，或无法确认正常结束时，普通轮次的 `stop_reason` 为 `failed`，不推进 `reply_at`。原命令回执仍为 `submitted`，请核对会话中的系统提示，不能自动重发。中断另按[中断回执](components/claude.md)判断。
+
 list 中的 state 和 actions 分别表达运行状态与可用操作。协议协商以当前连接为准。缺少可选能力时移除相关操作。共享 Codex 的服务方法缺失可能在第一次调用后才可确认。客户端仍必须依据 actions 和授权决定可用操作。
 
 `list` 和 `library` 的执行中摘要可带 `turn_started_at`，表示本轮开始的 Unix 毫秒时间。受管会话记录本轮派发时间，原生会话可提供 Codex 日志的开始事件时间或 Claude Code 的 `promptedAt`。未知或结束时省略。工具和流式输出可以推进 `updated`，不改变本轮开始时间。此字段只用于展示，不能代替 `active_turn`。
@@ -188,7 +199,7 @@ library 的 names_revision 只比较当前授权范围内的 Codex 显式名称�
 
 library 的单项与 transcript 可带 desktop_running。library 的 desktop_active 是当前授权及筛选范围内、分页前具有活动线索的历史 session 键，便于刷新已加载的其他页。desktop_tasks 按置顶优先、轮次开始时间倒序取其中最多 60 条摘要，独立于历史页排序。状态仍为 history，不提供 active_turn，也不代表可以发送、追加或中断。缺少这些可选字段时沿用旧版行为。
 
-工作区可以对获准的 log 使用 watch。首次查询可传 transcript.observation 作为 since，未变化只返回 cursor，变更后再返回经权限过滤的 snapshot。游标只用来比较日志版本。
+工作区可以对获准的 log 使用 watch。首次查询可传 transcript.observation 作为 since，未变化只返回 cursor，变更后再返回经权限过滤的 snapshot。Codex 和 Claude 的比较包括原生记录的可接续状态。分支还核对父记录，游标不能用于授权。
 
 ### 按需翻页
 

@@ -172,6 +172,10 @@ pub enum Op {
         #[arg(long)]
         #[serde(default)]
         scope_only: bool,
+        /// Read Codex options for a new task without changing the defaults scope.
+        #[arg(long, conflicts_with = "scope_only")]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        project: Option<String>,
     },
     /// Set defaults for this authority. Omitted model/effort use the native defaults.
     Configure {
@@ -616,11 +620,14 @@ impl Op {
         }
         if let Self::Configure { model, effort, .. } | Self::Create { model, effort, .. } = self {
             ensure!(
-                [model, effort]
-                    .into_iter()
-                    .flatten()
-                    .all(|s| s.is_empty() || identifier(s)),
+                model.as_deref().is_none_or(|s| s.is_empty() || model_id(s)),
                 "BAD_MODEL"
+            );
+            ensure!(
+                effort
+                    .as_deref()
+                    .is_none_or(|s| s.is_empty() || identifier(s)),
+                "BAD_EFFORT"
             );
         }
         if let Self::Watch {
@@ -656,13 +663,22 @@ impl Op {
             );
         }
         if let Self::Send { model: Some(m), .. } = self {
-            ensure!(identifier(m), "BAD_MODEL")
+            ensure!(model_id(m), "BAD_MODEL")
         }
         if let Self::New { resume: Some(id) } = self {
             ensure!(identifier(id), "BAD_SESSION")
         }
         Ok(())
     }
+}
+// A model alias can include a context window, e.g. opus[1m]. Keep the
+// command, attachment, turn and session identifier grammar separate.
+pub(crate) fn model_id(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 160
+        && !s.starts_with('-')
+        && s.bytes()
+            .all(|x| x.is_ascii_alphanumeric() || b"-_.:/[]".contains(&x))
 }
 pub(crate) fn identifier(s: &str) -> bool {
     !s.is_empty()

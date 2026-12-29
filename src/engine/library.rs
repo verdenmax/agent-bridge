@@ -109,8 +109,8 @@ enum ObservedTurn {
 // must not overwrite the acknowledged value with our own old name.
 #[derive(Clone, PartialEq, Eq)]
 struct NativeName {
+    edits: usize,
     text: String,
-    offset: u64,
 }
 impl Summary {
     fn title(&self) -> &str {
@@ -680,6 +680,10 @@ pub(super) struct Extension {
     pub partial: bool,
 }
 impl Origin {
+    pub(super) fn edits(&self) -> usize {
+        self.entry.native_name.as_ref().map_or(0, |n| n.edits)
+    }
+
     // After our own turn the in-memory events already cover these bytes.
     // A different file (including materialized zstd) requires fresh discovery.
     pub(super) fn after_turn(&self) -> Option<Self> {
@@ -696,7 +700,11 @@ impl Origin {
         Some(next)
     }
 
-    pub(super) async fn extension(&self, writing: bool) -> Result<Option<Extension>> {
+    pub(super) async fn extension(
+        &self,
+        writing: bool,
+        late: Option<String>,
+    ) -> Result<Option<Extension>> {
         let entries = if writing {
             self.library.entries(&self.config, true).await?
         } else {
@@ -704,8 +712,16 @@ impl Origin {
                 .view_entries(&self.config, &self.entry.key)
                 .await?
         };
-        let entry = self.entry.current(&entries)?;
-        let renamed = entry.native_name != self.entry.native_name;
+        let mut entry = self.entry.current(&entries)?;
+        // A missing or ambiguous index supplies no new name. Preserve this
+        // binding's last observation without writing into the shared index.
+        if entry.native_name.is_none() {
+            entry
+                .summary
+                .native_name
+                .clone_from(&self.entry.native_name);
+        }
+        let renamed = late.is_some() || entry.native_name != self.entry.native_name;
         if !writing
             && !renamed
             && entry.version == self.entry.version
@@ -723,7 +739,7 @@ impl Origin {
             // An external writer can rename during a turn. Publish metadata
             // now, keeping the byte boundary until the turn has finished.
             if fresh.desktop_running() {
-                ensure!(!writing, "BUSY");
+                ensure!(!writing && late.is_none(), "BUSY");
                 if !renamed {
                     return Ok(None);
                 }
@@ -731,14 +747,17 @@ impl Origin {
                 return Ok(Some(Extension {
                     next,
                     observed: None,
-                    rename: Some(entry.title().to_owned()),
+                    rename: entry.native_name.as_ref().map(|n| n.text.clone()),
                     events: Vec::new(),
                     reply_at: None,
                     partial: false,
                 }));
             }
             let mut files = history_files(&entry, &entries)?;
-            let (current, parents) = files.split_last().context("CORRUPT_HISTORY")?;
+            let (current, parents) = files.split_last_mut().context("CORRUPT_HISTORY")?;
+            if let Some(turn) = late {
+                next.end = current.after_turn(&turn)?;
+            }
             let mut end = current.len;
             ensure!(end >= next.end, "STALE_BINDING");
             let from = parents.iter().map(|part| part.len).sum::<u64>() + next.end;
@@ -793,7 +812,11 @@ impl Origin {
                 ObservedTurn::Completed { at, .. } if end > next.end => *at,
                 _ => None,
             };
-            let rename = renamed.then(|| entry.title().to_owned());
+            let rename = entry
+                .native_name
+                .as_ref()
+                .filter(|_| renamed)
+                .map(|n| n.text.clone());
             next.entry = entry;
             next.end = end;
             Ok(Some(Extension {
@@ -876,7 +899,6 @@ impl Index {
         // A bounded line buffer also lets us skip malformed or oversized
         // records without losing the rest of a long-lived account index.
         let mut input = BufReader::new(file.take(stamp.len));
-        let mut offset = 0;
         let mut line = Vec::new();
         loop {
             line.clear();
@@ -887,9 +909,8 @@ impl Index {
             if read == 0 {
                 break;
             }
-            offset += read as u64;
             if !line.ends_with(b"\n") && read == 64 * 1024 {
-                offset += input.skip_until(b'\n')? as u64;
+                input.skip_until(b'\n')?;
                 continue;
             }
             let Ok(row) = serde_json::from_slice::<Value>(&line) else {
@@ -904,7 +925,8 @@ impl Index {
             if let Some(Some(target)) = targets.get_mut(&id)
                 && let Some(name) = row["thread_name"].as_str().and_then(codex::thread_name)
             {
-                **target = Some(NativeName { text: name, offset });
+                let edits = target.as_ref().map_or(1, |n| n.edits + 1);
+                **target = Some(NativeName { text: name, edits });
             }
         }
         self.names_stamp = Some(stamp);
@@ -938,6 +960,11 @@ impl Index {
             if let Some(previous) = old.entries.get(&path) {
                 if e.same_file(previous) {
                     e.inherit(previous);
+                    // A watch may already have read this exact new version before
+                    // the periodic index caught up. Never reuse a stale digest.
+                    if previous.prefix.confirmed(e.version) {
+                        e.prefix.clone_from(&previous.prefix);
+                    }
                 }
             } else if engine == "codex"
                 && let Some(packed) = old.entries.get(&rollout::sibling(&path))
@@ -1764,8 +1791,40 @@ fn verify_project(entry: &Entry) -> Result<()> {
 }
 struct HistoryFile {
     file: Log,
+    stamp: Stamp,
     len: u64,
     inherited_scope: Option<String>,
+}
+
+impl HistoryFile {
+    // The first rollout may become visible only after the driver exits.
+    // On explicit resume import only rows following our own completion.
+    fn after_turn(&mut self, turn: &str) -> Result<u64> {
+        let start = self.len.saturating_sub(BLOCK);
+        let mut tail = Vec::new();
+        self.file.append(start, self.len, &mut tail)?;
+        let mut at = start;
+        let mut found = None;
+        for line in tail.split_inclusive(|b| *b == b'\n') {
+            let partial = at == start && start > 0;
+            at += line.len() as u64;
+            if partial || !line.ends_with(b"\n") {
+                continue;
+            }
+            if let Ok(record) = serde_json::from_slice::<Value>(line)
+                && record["type"] == "event_msg"
+                && record["payload"]["turn_id"] == turn
+                && matches!(
+                    record["payload"]["type"].as_str(),
+                    Some("task_complete" | "turn_complete")
+                )
+            {
+                ensure!(found.is_none(), "AMBIGUOUS_HISTORY");
+                found = Some(at);
+            }
+        }
+        found.context("STALE_BINDING")
+    }
 }
 
 // Build a logical byte stream from verified, same-project prefixes. Never resolve
@@ -1800,6 +1859,7 @@ fn history_files(e: &Entry, entries: &Entries) -> Result<Vec<HistoryFile>> {
         };
         files.push(HistoryFile {
             file: f,
+            stamp: meta,
             len: end,
             inherited_scope: boundary.map(|_| row.pin().scoped),
         });
@@ -2023,11 +2083,8 @@ fn read_since(
     // For an ordinary file use only bytes already in the latest page, never
     // a frozen ancestor or a partial tail. No extra full-file read on open.
     if before.is_none() && entry.engine == "codex" {
-        entry.prefix.remember(
-            &files.last().context("CORRUPT_HISTORY")?.file,
-            entry.version,
-            &data,
-        )?;
+        let current = files.last().context("CORRUPT_HISTORY")?;
+        entry.prefix.remember(&current.file, current.stamp, &data)?;
     }
     // After the visible page fills, metadata lookup can still reach the
     // left edge of the byte window. Only the pagination cursor freezes.

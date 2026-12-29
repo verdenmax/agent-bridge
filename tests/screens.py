@@ -6,6 +6,7 @@ import io
 import zipfile
 import json
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 import shutil
 import re
@@ -24,6 +25,24 @@ async def hold_key(page,key):
         await page.keyboard.down(key)
     finally:
         await page.keyboard.up(key)
+
+
+@asynccontextmanager
+async def hold_disabled(page,button):
+    # Chromium can emit a click when a disabled button becomes enabled
+    # between mouse down and up. Keep both events on the same control.
+    await expect(button).to_be_disabled()
+    await button.scroll_into_view_if_needed()
+    rect=await button.bounding_box()
+    point=(rect["x"]+rect["width"]/2,rect["y"]+rect["height"]/2)
+    await page.mouse.move(*point)
+    await page.mouse.down()
+    try:
+        yield
+        await expect(button).to_be_enabled()
+        assert await button.evaluate("(b,xy)=>b.contains(document.elementFromPoint(...xy))",point)
+    finally:
+        await page.mouse.up()
 
 
 async def visibility(page,hidden):
@@ -50,10 +69,65 @@ async def check_history_reply(b,pc):
     await pc.locator("#recent").get_by_text("Passive task",exact=True).click()
     await expect(pc.locator("#messages")).to_contain_text("Passive task")
     await pc.locator("#text").fill("保留草稿")
+    # /history is independent of the rail. Keep this reader open through
+    # a pin and reply from another client without consuming the draft.
+    session=await pc.evaluate("current.session")
+    await pc.evaluate("library()")
+    search=pc.locator("#modal input[type=search]")
+    await search.fill("Passive task")
+    match=pc.locator("#modal .entry")
+    await expect(pc.locator("#modal .caption span")).to_have_text("1")
+    await expect(match).to_have_count(1)
+    await b.call("pin",session,"--pinned","true")
     append("assistant",content="外部终端已回复",stop_reason="end_turn")
     await b.call("create","--resume","log-missing","--id","index-result")
     await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+    await expect(match.locator(".pinMark")).to_be_visible()
+    await expect(match.locator(".taskUnread")).to_be_visible()
+    await expect(search).to_be_focused()
+    await b.call("pin",session,"--pinned","false")
+    await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+    await expect(match.locator(".pinMark")).to_have_count(0)
+    await expect(search).to_have_value("Passive task")
+    await pc.locator("#close").click()
     await expect(pc.locator("#messages")).to_contain_text("外部终端已回复")
+    await expect(pc.locator("#text")).to_have_value("保留草稿")
+    await expect(pc.locator("#sessionPane .selected .taskUnread")).to_have_count(0)
+    # A duplicate affects continuation even without a new Claude reply.
+    duplicate=log.parent.with_name("duplicate")/log.name
+    duplicate.parent.mkdir(exist_ok=True)
+    shutil.copyfile(log,duplicate)
+    await b.call("create","--resume","log-missing","--id","index-duplicate-claude")
+    await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+    await expect(pc.locator("#draftError")).to_contain_text("存在多份相同标识")
+    await expect(pc.locator("#send")).to_be_disabled()
+    duplicate.unlink()
+    await b.call("create","--resume","log-missing","--id","index-unique-claude")
+    await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+    await expect(pc.locator("#send")).to_be_enabled()
+    await expect(pc.locator("#text")).to_have_value("保留草稿")
+    assert await pc.evaluate("current.session")==session
+    # A task first seen in the live group must return to this search when it ends.
+    query=pc.locator("#filter")
+    await query.fill("新建后完成")
+    await expect(pc.locator("#recent")).to_contain_text("没有匹配的会话")
+    log=b.project/".codex"/"sessions"/"late-search.jsonl"
+    log.parent.mkdir(parents=True,exist_ok=True)
+    def record(kind,**payload):
+        with log.open("a") as f:
+            print(json.dumps(dict(type=kind,payload=payload,timestamp=datetime.datetime.now(datetime.timezone.utc).isoformat())),file=f)
+    record("session_meta",id="31000000-0000-4000-8000-000000000052",cwd=str(b.project),source="vscode")
+    record("event_msg",type="user_message",message="新建后完成")
+    record("event_msg",type="task_started",turn_id="search")
+    await b.call("create","--resume","log-missing","--id","index-search-start")
+    await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+    await expect(pc.locator("#roster .taskSpinner")).to_be_visible()
+    record("response_item",type="message",role="assistant",content=[{"text":"完成答复"}])
+    record("event_msg",type="task_complete",turn_id="search")
+    await b.call("create","--resume","log-missing","--id","index-search-end")
+    await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+    await expect(pc.locator("#recent .taskUnread")).to_be_visible()
+    await expect(query).to_be_focused()
     await expect(pc.locator("#text")).to_have_value("保留草稿")
 
 
@@ -229,6 +303,128 @@ async def check_live_pages(pc,append):
     }""")
 
 
+async def check_editor_reconnect(page):
+    # Drop the roster after discovery. The editable form must not allocate an
+    # uncertain receipt for a request known to be offline, or submit on recovery.
+    await page.wait_for_function("()=>online&&!refreshing")
+    await page.evaluate("""async()=>{
+      const original=rpc,go=$("startTask"),harness=$("harness"),writes=[];
+      const {disabled,textContent}=go,engine=harness.value;
+      let offline=true;
+      rpc=async(op,args)=>{
+        if(op==="list"&&offline)throw Error("OFFLINE");
+        if(["create","configure"].includes(op)){writes.push(op);throw Error("OFFLINE");}
+        return original(op,args);
+      };
+      try{
+        await refresh({writerCheck:true});
+        if(online||!go.disabled||!go.textContent.includes("等待连接")||harness.matches(":disabled")||
+           $("prompt")?.matches(":disabled"))throw Error("offline editor");
+        harness.value=engine==="codex"?"claude":"codex";
+        harness.dispatchEvent(new Event("change"));
+        if(!go.disabled)throw Error("offline engine selection");
+        go.click();
+        harness.value=engine;
+        harness.dispatchEvent(new Event("change"));
+        offline=false;
+        await refresh({writerCheck:true});
+        if(!online||go.disabled!==disabled||go.textContent!==textContent||writes.length)
+          throw Error("editor reconnect");
+      }finally{rpc=original;}
+    }""")
+
+
+async def check_project_models(b,link,browser):
+    # Two valid project directories expose disjoint Codex model lists.
+    other=b.project/"other  project "
+    other.mkdir()
+    marker=other/"alternate-model"
+    marker.touch()
+    folder=b.project/".codex"/"sessions"
+    folder.mkdir(parents=True,exist_ok=True)
+    (folder/"other.jsonl").write_text("".join(json.dumps(dict(type=kind,payload=data))+"\n" for kind,data in [
+        ("session_meta",dict(id="10000000-0000-4000-8000-000000000111",cwd=str(other))),
+        ("event_msg",dict(type="user_message",message="跨项目续聊")),
+        ("turn_context",dict(model="gpt-5.7",effort="high"))]))
+    await b.call("create","--id","register-other","--project",str(other))
+    page=await browser.new_page()
+    requests=[]
+    def capture(request):
+        if request.url.endswith("/rpc"):
+            body=request.post_data_json
+            if body["op"] in ("catalog","create","send") and not body.get("scope_only"):
+                requests.append(body)
+    page.on("request",capture)
+    try:
+        await page.goto(link)
+        await page.wait_for_function("()=>online&&catalog?.workspace&&current")
+        # A deferred model read must not hide why the engine cannot start.
+        await page.evaluate("catalog.installations.codex={status:'not_found',sources:[],platform:'unix'}")
+        await page.locator("#new").click()
+        await expect(page.locator(".installHint")).to_contain_text("未找到 codex")
+        await expect(page.locator("#harness")).to_be_visible()
+        await page.locator("#close").click()
+        await page.evaluate("loadCatalog()")
+        # Opening a log must not probe its CLI or borrow the startup project's models.
+        requests.clear()
+        await page.locator("#recent").get_by_text("跨项目续聊",exact=True).click()
+        await page.locator("#text").fill("保留草稿")
+        picker=page.locator("#modelPicker")
+        await expect(picker).to_have_attribute("title","GPT-5.7 · High")
+        assert not requests
+        await picker.click()
+        await page.locator("#choicePanel .pickerModel").click()
+        await expect(page.locator("#choicePanel [data-model]")).to_have_attribute("data-model","gpt-5.7")
+        await page.keyboard.press("Escape")
+        await page.keyboard.press("Escape")
+        await page.evaluate("refresh()")
+        assert await page.evaluate("modelOptions.map(m=>m.id)")==["gpt-5.7"]
+        assert requests==[{"op":"catalog","project":str(other)}]
+        await expect(page.locator("#text")).to_have_value("保留草稿")
+        await page.locator("#new").click()
+        project,model,go=map(page.locator,("#taskProject","#taskModel","#startTask"))
+        await expect(project).to_have_value(str(other))
+        requests.clear()
+        await project.select_option("")
+        path=page.locator("#projectPath")
+        await path.fill(str(other.parent))
+        await path.fill(str(other))
+        await page.locator("#prompt").fill("first turn")
+        assert not requests
+        await page.locator(".taskOptions summary").click()
+        await page.locator("#taskPicker").click()
+        await page.locator('[data-model="gpt-5.7"]').click()
+        await page.locator("#effortRange").press("End")
+        await page.keyboard.press("Escape")
+        await project.select_option(str(b.project))
+        await expect(page.locator(".defaultWarning")).to_contain_text("gpt-5.7")
+        await expect(go).to_be_disabled()
+        await project.select_option(str(other))
+        await expect(model).to_have_value("gpt-5.7")
+        await expect(page.locator("#taskEffort")).to_have_value("xhigh")
+        assert requests==[{"op":"catalog","project":str(other)}]
+        # A rejection must refresh the selected directory and preserve the
+        # explicit choice until that model is advertised again.
+        marker.unlink()
+        await go.click()
+        retry=page.get_by_role("button",name="重新检测")
+        await retry.click()
+        await expect(page.locator(".defaultWarning")).to_be_visible()
+        await expect(go).to_be_disabled()
+        marker.touch()
+        await retry.click()
+        await expect(model).to_have_value("gpt-5.7")
+        assert [r["project"] for r in requests]==[str(other)]*4
+        assert await page.evaluate("catalog.harnesses.codex.map(m=>m.id)")==["gpt-5.5"]
+        (other/"startup").write_text("exit")
+        async with page.expect_request(lambda r:r.url.endswith("/rpc") and r.post_data_json["op"]=="send"):
+            await go.click()
+        assert await page.evaluate("modelOptions.map(m=>m.id)")==["gpt-5.7"]
+        assert [r["op"] for r in requests]==["catalog","create","catalog","catalog","create","send"]
+    finally:
+        await page.close()
+
+
 async def check_default_save(pc):
     # The host commits, the owner closes the editor, then delivery fails.
     saved,release=asyncio.Event(),asyncio.Event()
@@ -244,6 +440,7 @@ async def check_default_save(pc):
         await pc.locator("#settings").click()
         await pc.locator("#defaults").click()
         await pc.locator("#harness").select_option("claude")
+        await check_editor_reconnect(pc)
         await pc.locator("#startTask").click()
         await asyncio.wait_for(saved.wait(),5)
         await pc.locator("#close").click()
@@ -275,10 +472,16 @@ async def check_composer(page):
     assert await page.evaluate(Path(__file__).with_name("menu_contract.js").read_text(encoding="utf-8"))
     assert await page.evaluate(Path(__file__).with_name("math_contract.js").read_text(encoding="utf-8"))
     await page.evaluate("""async()=>{
-      const saved=[current,snapshot,$("text").value,catalog,rpc,refresh,selected,online];
+      const saved=[current,snapshot,$("text").value,catalog,rpc,refresh,selected,online,historyModels];
+      const models=modelOptions;
       try{
         current={...current,session:"card",engine:"codex",state:"active",actions:["steer","interrupt"]};
         online=true;current.thread_ref="card-thread";
+        for(const delivery of ["rejected","unknown"]){
+          const node=messageRow({role:"user",text:"keep",delivery},current);
+          if(node.querySelector(".bubble").textContent!=="keep"||!node.querySelector('[role="status"]'))
+            throw Error("delivery must be visible outside message text");
+        }
         const calls=[];
         let response;
         refresh=()=>{};
@@ -344,12 +547,25 @@ async def check_composer(page):
             throw Error("missing reading marker");
           };
           const distance=range=>range.getBoundingClientRect().top-reader.getBoundingClientRect().top-reader.clientHeight/2;
-          for(const text of [plain,"$k^2$\\n"+plain,"- "+lines.join("\\n- "),"~~~js\\n"+plain+"\\n~~~"]){
+          const formula="$$"+"x+".repeat(60)+"1$$";
+          const equation=lines.map((s,i)=>i%5?s:"### "+s).join("\\n")+"\\n"+formula;
+          const quoted=["> ~~~js",...lines.map(s=>"> "+s),"> ~~~","$x$"].join("\\r\\n");
+          for(const text of [plain,"$k^2$\\n"+plain,"- "+lines.join("\\n- "),"~~~js\\n"+plain+"\\n~~~",equation,quoted]){
             snapshot={...prior,events:[{...older,text},prior.events[1]]};draw(snapshot);end();
-            await tick(stream,{parts:[{...first,text}]});
+            const command={role:"command",id:"earlier",text:"step\\n".repeat(16)};
+            const closing=text===equation||text===quoted;
+            const initial={...first,text:closing?text.slice(0,-1):text};
+            await tick(stream,{parts:[command,initial]});
             const range=mark($("flow"));
             reader.scrollTop+=distance(range);rememberReading(reader,pages,false);
             if(!mobile){selection.removeAllRanges();selection.addRange(range);}
+            // The previous command can leave the feed while the reply is still growing.
+            await tick(stream,{parts:[{...first,text}]});
+            if(closing){
+              // Closing the first formula turns the whole plain stream into Markdown.
+              if(Math.abs(distance(mark($("flow"))))>36||!mobile&&selection.toString()!==needle)
+                throw Error("first equation displaced the reader or cleared a selection");
+            }else if(Math.abs(distance(range))>2)throw Error("command removal displaced the streamed reply");
             const reconnect=text===plain||text.startsWith("$k^2$");
             if(reconnect){
               current={...current,managed:true};
@@ -374,6 +590,31 @@ async def check_composer(page):
             selection.removeAllRanges();end();
             await tick(stream,{parts:[]});
           }
+          // When the reader is looking at math itself there may be no text caret.
+          const centered=equation+"\\n"+plain;
+          snapshot=prior;draw(snapshot);end();
+          await tick(stream,{parts:[{...first,text:centered}]});
+          const wide=$("flow").querySelector(".katex-display");
+          reader.scrollTop+=distance(wide)+wide.clientHeight/2;
+          rememberReading(reader,pages,false);
+          wide.scrollLeft=60;
+          const top=distance(wide),fraction=wide.scrollLeft/(wide.scrollWidth-wide.clientWidth);
+          if(!wide.scrollLeft)throw Error("equation is too short to scroll");
+          await tick(watch,{snapshot:{events:[...prior.events,{...older,text:centered,position:3,message_ref:first.message_ref}]}});
+          const settled=$("messages").lastElementChild.querySelector(".katex-display");
+          if(Math.abs(distance(settled)-top)>3||Math.abs(settled.scrollLeft-fraction*(settled.scrollWidth-settled.clientWidth))>1)
+            throw Error("lost reading position in streamed formula");
+          await tick(stream,{parts:[]});
+          // The long opening paragraphs wrap much more than the short lines
+          // being read. Their share of the message height changes on resize.
+          const mixed=lines.map((s,i)=>i<24?"more words ".repeat(16):s).join("\\n");
+          draw({events:[{...older,text:mixed}]});
+          const marker=mark($("messages")),width=reader.style.width;
+          reader.scrollTop+=distance(marker)+8;rememberReading(reader,pages,false);
+          try{
+            reader.style.width="60%";reflowReader(reader,pages);
+            if(Math.abs(distance(marker))>36)throw Error("lost the long reply's reading position");
+          }finally{reader.style.width=width;end();}
           // The first complete formula formats the preceding plain stream.
           // Two identical equations still have independent horizontal offsets.
           {
@@ -545,6 +786,32 @@ async def check_composer(page):
                !panel.querySelector('[data-request="other"] .primary:enabled'))
               throw Error("stale watch reopened a submitted decision or hid another request");
           }
+          if(mobile){
+            const question={kind:"question",request:"denied",title:"Pick",questions:[{question:"Color"}]};
+            const other={...first,request:"uncertain"};
+            snapshot={events:[],active_turn:"turn",pending:[question,other]};draw(snapshot);controls();
+            const field=$("decisions").querySelector("textarea"),call=rpc;
+            field.value="blue";
+            let grant;
+            calls.length=0;
+            try{
+              rpc=(op,args)=>op==="catalog"?new Promise(resolve=>grant=resolve):call(op,args);
+              response=Error("RECEIPT_WITHHELD");
+              await resolveDecision(current.session,other,"approve",[]);
+              response=Error("DENIED");
+              await resolveDecision(current.session,question,"answer",[field.value]);
+              await tick(watch,{snapshot});
+              if(!field.disabled)throw Error("answer reopened before a fresh grant");
+              grant(catalog);await Promise.resolve();
+              if(!field.disabled)throw Error("grant alone reopened an old request");
+              await tick(watch,{snapshot});
+              if(field.disabled||!field.isConnected||field.value!=="blue"||
+                 !$("decisions").querySelector('[data-request="uncertain"] .primary:disabled')||
+                 calls.filter(c=>c.op==="resolve").length!==2)throw Error("grant recovery replayed or lost a decision");
+              response={state:"submitted"};
+              await checkReceipt([...unconfirmed].find(r=>r.request===other.request));
+            }finally{rpc=call;}
+          }
           catalog=savedGrant;calls.length=0;
         }
         const event={kind:"text",role:"assistant",text:"Choose",followup:{id:"test-live",questions:[
@@ -625,6 +892,9 @@ async def check_composer(page):
           await tick(watch,Error("OFFLINE"));
           if(document.activeElement!==draft||draft.disabled||!$("send").disabled||!$("stop").disabled)
             throw Error("network interruption dropped focus or allowed actions");
+          const warning=$("banner").firstChild;
+          await tick(watch,Error("OFFLINE"));
+          if(!warning||warning!==$("banner").firstChild)throw Error("poll repeated a connection alert");
           draft.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}));
           await tick(watch,{snapshot});
           if(document.activeElement!==draft||draft.selectionStart!==1||draft.selectionEnd!==3||
@@ -895,13 +1165,18 @@ async def check_composer(page):
         }
       }finally{
         unconfirmed.delete(attempts.get("card"));attempts.delete("card");
-        [current,snapshot,$("text").value,catalog,rpc,refresh,selected,online]=saved;
+        // Revalidating /before above can also replace the scoped model list.
+        [current,snapshot,$("text").value,catalog,rpc,refresh,selected,online,historyModels]=saved;
+        installModels(models);
         deferredQuestions.clear();answeredFollowups.clear();renderFiles();resetPages();draw(snapshot);resize();
       }
     }""")
     # Exercise the same capability transition as an externally steered Codex turn.
     positions=await page.evaluate("""async()=>{
-      const original=[current,snapshot,liveSettings,$("text").value,$("model").value,$("reviewer").value];
+      const original=[current,snapshot,liveSettings,$("text").value,$("model").value,$("reviewer").value,catalog];
+      // The approval menu scenario has a decision grant, independent of the
+      // phone's actual grant after the previous revocation exercise.
+      catalog={...catalog,decide:true};
       const pending=new Option("Next","next-model");
       const prior=attempts.get(current.session);
       const sample=()=>{
@@ -1044,15 +1319,23 @@ async def check_composer(page):
       snapshot.active_turn=null;controls();
       if(document.activeElement!==$("text")||$("text").disabled||!$("send").disabled)
         throw Error("lost editing focus or enabled sending before the list caught up");
-      reconcileReviewer({...current,state:"idle",actions:["history","send"]});
+      current={...current,state:"idle",actions:["history","send"]};
+      reconcileReviewer(current);controls();
       if($("reviewer").value)throw Error("an unavailable reviewer remained selected");
+      if(!$("draftError").textContent.includes("Approve for me"))throw Error("silent policy fallback");
+      $("policy").click();
+      const keep=[...$("choicePanel").querySelectorAll("button")].find(b=>b.textContent.includes("沿用当前权限"));
+      if(!keep||$("choicePanel").querySelector("[role=radio]"))throw Error("permission recovery without approval access");
+      keep.click();
+      if($("choicePanel").open||$("reviewer").value||$("text").value!=="继续")
+        throw Error("keeping permissions changed the draft");
       // A read-only list can be the only indication of a grant change.
       if(mobile&&!needsScope([{session:current.session,actions:["history","models"],
         workspace:catalog.workspace,files:catalog.files,file_revision:catalog.file_policy?.revision}]))
         throw Error("pending model did not recheck write access");
       pending.remove();
       if(prior)attempts.set(current.session,prior);else attempts.delete(current.session);
-      [current,snapshot,liveSettings,$("text").value,$("model").value,$("reviewer").value]=original;
+      [current,snapshot,liveSettings,$("text").value,$("model").value,$("reviewer").value,catalog]=original;
       controls();return [idle,busy,typing];
     }""")
     idle,busy,typing=positions
@@ -1095,6 +1378,49 @@ async def check_composer(page):
           if(op==="watch")return Promise.resolve({snapshot:{events:[],active_turn:"turn",engine_settings:observed}});
           writes.push({op,...args});return Promise.resolve({state:"submitted",detail:"turn"});
         };
+        // Losing a preset must never turn a request for approval into
+        // an ordinary send under the still-active full-access policy.
+        const grant=catalog,send=$("send"),file=new File(["draft"],"choice.txt");
+        selected=[file];renderFiles();
+        liveSettings={...previous,sandbox:"dangerFullAccess",approval_policy:"never"};
+        mode.value="user";controls();
+        send.dispatchEvent(new KeyboardEvent("keydown",{key:" ",bubbles:true}));
+        if(mobile)applyScope({...grant,sandbox:false});
+        current={...idle,actions:idle.actions.filter(key=>key!=="permission")};
+        reconcileReviewer(current);controls();
+        if(send.dispatchEvent(new KeyboardEvent("keyup",{key:" ",bubbles:true,cancelable:true})))
+          throw Error("policy changed during a press");
+        current=idle;
+        if(mobile)applyScope(grant,true);
+        controls();send.click();await submit("send");
+        if(!send.disabled||writes.length||mode.value||$("text").value!=="one"||selected[0]!==file||
+           !$("draftError").textContent.includes("由我审批"))throw Error("revived an invalid preset");
+        policy.click();
+        const keep=[...$("choicePanel").querySelectorAll("button")].find(b=>b.textContent.includes("沿用当前权限"));
+        if(!keep?.textContent.includes("完全访问"))throw Error("missing fallback policy");
+        keep.click();
+        if(send.disabled||mode.value||writes.length)throw Error("keeping permissions dispatched the draft");
+        current={...idle,actions:idle.actions.filter(key=>key!=="permission")};
+        mode.dataset.intent="reviewer";mode.value="user";controls();
+        if(!policy.title.includes("仍为完全访问"))throw Error("reviewer selection masked full access");
+        policy.click();$("choicePanel").querySelector("[role=radio]").click();
+        if(!$("dialogBody").textContent.includes("完全访问")||!$("dialogBody").textContent.includes("不发起审批"))
+          throw Error("reviewer confirmation hid the retained policy");
+        dismiss();
+        liveOptions({sandbox:null,approval_policy:"never"});
+        if(!policy.title.includes("仍不发起审批")||policy.title.includes("完全访问"))throw Error("assumed unknown sandbox");
+        mode.value="";controls();
+        if(policy.title!=="不发起审批"||!policy.getAttribute("aria-label").includes("不发起审批"))
+          throw Error("reviewer masked disabled approvals");
+        liveOptions({sandbox:"readOnly",approval_policy:"never",reviewer:"auto_review"});
+        if(policy.title!=="不发起审批 · 只读沙箱"||policy.classList.contains("auto"))
+          throw Error("lost read-only policy");
+        policy.click();
+        if(!$("choicePanel").textContent.includes("Approve for me · 不发起审批 · 只读沙箱"))
+          throw Error("missing reviewer in policy details");
+        pickers.close();
+        current=idle;selected=[];renderFiles();liveSettings=previous;
+        mode.dataset.intent="permission";mode.value="auto_review";controls();
         stream(id,()=>watching);
         const name=picker.firstChild;
         await submit("send");
@@ -1128,15 +1454,41 @@ async def check_composer(page):
         current={...idle,engine:"claude",actions:["history","models","send","send_with_model"]};
         let reads=0;
         snapshot={events:[]};
+        installModels([{id:"old",efforts:["high"]}]);
+        model.value="old";model.onchange();level.value="high";$("text").value="keep";
         rpc=op=>{
           if(op==="watch")return Promise.resolve({snapshot:{events:[],model_revision:"next"}});
           if(op!=="models")throw Error(op);
-          return ++reads===1?new Promise(resolve=>{release=resolve;}):Promise.resolve({models:["future"]});
+          if(++reads===2)return Promise.reject(Error("DISCONNECTED"));
+          return new Promise(resolve=>{release=resolve;});
         };
         const cold=models(id,version);
         watching=true;watch(id,()=>watching);await Promise.resolve();watching=false;
         release({models:["stale"]});await cold;await Promise.resolve();
-        if(reads!==2||modelOptions[0]?.id!=="future")throw Error("stale negotiated models");
+        if(reads!==2||modelOptions.length||!retryModelRead()||!$("send").disabled||picker.disabled)
+          throw Error("stale negotiated models");
+        const retry=picker.onclick();
+        modal("新建任务",el("textarea"));release({models:["future"]});await retry;
+        if($("choicePanel").open)throw Error("late model picker covered a new editor");
+        dismiss();
+        if(reads!==3||modelOptions[0]?.id!=="future"||model.value!=="old"||level.value!=="high"||
+          $("text").value!=="keep"||!$("send").disabled)throw Error("lost draft on model retry");
+        // Codex may reject a retired model without publishing a model revision.
+        current={...idle,actions:[...idle.actions,"models"]};
+        liveSettings=null;snapshot={events:[]};
+        model.value="future";model.onchange();
+        rpc=async op=>{
+          if(op==="send"){writes.push(op);return {state:"rejected",detail:"BAD_MODEL"};}
+          if(op==="models"){++reads;return {models:["next"]};}
+          throw Error(op);
+        };
+        await submit("send");
+        if(reads!==3||!retryModelRead()||!$("send").disabled||$("text").value!=="keep"||model.value!=="future")
+          throw Error("rejected model was still sendable");
+        await picker.onclick();
+        if(reads!==4||writes.length!==3||!$("choicePanel").querySelector('[data-model="next"]')||!$("send").disabled)
+          throw Error("model retry did not refresh only the catalog");
+        pickers.close();
       }finally{
         watching=false;attempts.delete(id);
         [current,snapshot,liveSettings,catalog,rpc,refresh,modelOptions,selected,online,streamReady,watchError,$("text").value]=saved;
@@ -1195,6 +1547,37 @@ async def check_acp_history(b, link, browser):
         await page.locator("#send").click()
         await expect(page.locator("#messages")).to_contain_text("used a",timeout=11000)
         assert (root/"calls").read_text().splitlines()==["from-history a"]
+        # A setter can implicitly replace the current permission mode. The
+        # checked option still needs an explicit confirmation in that case.
+        (root/"acp-startup").write_text("mode-drift-model")
+        changed=(await b.call("new"))["session"]
+        await page.locator(f'[data-session="{changed}"]:visible').first.click(timeout=10000)
+        await page.locator("#text").fill("check permissions")
+        await page.locator("#modelPicker").click()
+        await page.locator('#choicePanel [data-model="b"]').click()
+        await page.locator("#send").click()
+        await expect(page.locator("#draftError")).to_contain_text("重新确认")
+        await expect(page.locator("#text")).to_have_value("check permissions")
+        await expect(page.locator("#send")).to_be_disabled()
+        await expect(page.locator("#policy")).to_have_attribute("title","自动模式")
+        await page.locator("#policy").click()
+        await page.locator('#choicePanel [aria-checked="true"]').click()
+        await page.locator("#modal").get_by_text("确认",exact=True).click()
+        await expect(page.locator("#send")).to_be_enabled()
+        assert (root/"calls").read_text().splitlines()==["from-history a"]
+        await page.locator("#send").click()
+        await expect(page.locator("#messages")).to_contain_text("used b")
+        assert (root/"calls").read_text().splitlines()==["from-history a","check permissions b"]
+        # A passive change can prevent steering but must not disable Stop.
+        (root/"acp-startup").write_text("mode-drift-live")
+        active=(await b.call("new"))["session"]
+        await page.locator(f'[data-session="{active}"]:visible').first.click(timeout=10000)
+        await page.locator("#text").fill("wait")
+        await page.locator("#send").click()
+        await expect(page.locator("#draftError")).to_contain_text("停止后重新确认")
+        await page.locator("#stop").press("Enter")
+        await expect(page.locator("#draftError")).to_contain_text("权限按钮重新确认")
+        assert (await b.call("history",active))["stop_reason"]=="cancelled"
     finally:
         await page.close()
 
@@ -1231,14 +1614,15 @@ async def offline_history(b,link):
     note.write_text("first revision\n"+"离线阅读"*18000)
     files,requests,errors={},[],[]
     saved=target
-    offline=False
-    fail_index=False
+    offline=fail_clear=fail_index=False
     async def native(raw):
         nonlocal saved
         v=json.loads(raw)
         action=v["action"]
         if action=="load":return dict(ok=True,data=saved)
-        if action=="fileCache":return copies.call(v)
+        if action=="fileCache":
+            if fail_clear and v["op"]=="clear":return dict(ok=False,error="DEVICE_STORAGE")
+            return copies.call(v)
         if action=="shareFilePart":
             assert v["offset"]==len(shared) and v["name"]==note.name
             shared.extend(base64.b64decode(v["data"],validate=True))
@@ -1252,7 +1636,9 @@ async def offline_history(b,link):
             slot=v.get("slot",-1)
             if fail_index and slot==-1 and v["op"]=="read":
                 return dict(ok=False,error="DEVICE_STORAGE")
-            if v["op"]=="clear":files.clear()
+            if v["op"]=="clear":
+                if fail_clear:return dict(ok=False,error="DEVICE_STORAGE")
+                files.clear()
             if v["op"]=="write":files[slot]=v["data"]
             return dict(ok=True,data=files.get(slot) if v["op"]=="read" else True)
         if action=="takeTour":return dict(ok=True,data=False)
@@ -1578,7 +1964,16 @@ async def offline_history(b,link):
                     await asyncio.sleep(.05)
             await cold_reader(count)
             # Turning storage off clears all pages and survives a cold start.
-            await toggle("关闭并清空","开启离线阅读")
+            fail_clear=True
+            await toggle("关闭并清空","重试清空")
+            assert files and json.loads(stored[None,-1])==[]
+            # Simulate a process exit after the preference write, before
+            # deletion succeeds. Old messages must not be mounted on restart.
+            await app.reload()
+            await open_log(f"Cached message {count-1}.")
+            assert not json.loads(files[-1]).get("rows")
+            fail_clear=False
+            await toggle("重试清空","开启离线阅读")
             assert not files and not stored
             offline=True
             await app.reload()
@@ -1625,6 +2020,14 @@ async def offline_history(b,link):
             await app.locator("#dialogBody .settingsItem").filter(has_text="offline.txt").click()
             await expect(app.locator("#fileBody pre")).to_contain_text("final revision")
             await expect(app.locator("#fileBody .fileInfo")).to_contain_text(computer)
+            # Authorization removed the chat pages, not received files.
+            # A cold start with only files must still show the home panel.
+            offline=True
+            await app.reload()
+            await expect(app.locator("#savedFileList")).to_be_visible()
+            await expect(app.locator("#localHistory")).to_be_hidden()
+            await app.locator("#savedFileList").click()
+            await expect(app.locator("#dialogBody")).to_contain_text("offline.txt")
             assert not errors,errors
             print("PASS UI28")
         finally:
@@ -1640,6 +2043,7 @@ async def screens(b, link):
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(ignore_default_args=["--hide-scrollbars"], executable_path=shutil.which("chromium") or shutil.which("google-chrome"))
         await main(lambda host,url:check_acp_history(host,url,browser))
+        await main(lambda host,url:check_project_models(host,url,browser))
         async def view(w,h,*,touch=False):
             page = await browser.new_page(viewport={"width":w,"height":h},has_touch=touch)
             page.on("pageerror",lambda e:errors.append(str(e)))
@@ -2134,20 +2538,22 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#text")).to_have_value("继续原会话")
         # A selected log has a separate watch from both the roster and the
         # history index. Its own read must recover before resuming a draft.
+        log_offline=True
         async def interrupt_log(route):
-            if route.request.post_data_json["op"]=="watch":return await route.abort()
+            if log_offline and route.request.post_data_json["op"]=="watch":return await route.abort()
             await route.continue_()
         await pc.route("**/rpc",interrupt_log)
         try:
             await pc.wait_for_function("()=>observing!==version")
             await pc.evaluate("refreshDesktop()")
             await expect(pc.locator("#live")).to_have_text("同步中")
-            await expect(pc.locator("#send")).to_be_disabled()
             await expect(pc.locator("#pair")).to_be_enabled()
             await expect(pc.locator("#text")).to_have_value("继续原会话")
+            async with hold_disabled(pc,pc.locator("#send")):
+                log_offline=False
+                await pc.evaluate("refreshDesktop()")
         finally:
             await pc.unroute("**/rpc",interrupt_log)
-        await pc.evaluate("refreshDesktop()")
         await expect(pc.locator("#send")).to_be_enabled()
         await expect(pc.locator("#text")).to_have_value("继续原会话")
         lockfile=b.project/".codex"/"thread-writer-locks"/(parent+".lock")
@@ -2318,11 +2724,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#policy").click()
         await pc.locator("#choicePanel .fullAccess").click()
         await pc.get_by_text("下一轮使用",exact=True).click()
-        await pc.locator("#attach").click()
-        async with pc.expect_file_chooser() as choose:
-            await pc.get_by_text("添加图片或文件",exact=True).click()
-        await (await choose.value).set_files({"name":"one.txt","mimeType":"text/plain","buffer":b"once"})
-        await expect(pc.locator("#attachments .chip")).to_have_count(1)
+        async def attach_note(name):
+            await pc.locator("#attach").click()
+            async with pc.expect_file_chooser() as choose:
+                await pc.get_by_text("添加图片或文件",exact=True).click()
+            await (await choose.value).set_files({"name":name,"mimeType":"text/plain","buffer":b"once"})
+            await expect(pc.locator("#attachments .chip")).to_contain_text(name)
+        await attach_note("one.txt")
         await pc.locator("#text").fill("只用一次")
         await pc.locator("#send").click()
         await expect(pc.locator("#receipt")).to_contain_text("查询状态")
@@ -2342,6 +2750,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#text")).to_have_value("继续原会话")
         # Even without text, the next attachment is a separate draft. A late
         # rejection cannot silently combine it with a previous instruction.
+        await attach_note("previous.txt")
         await pc.locator("#send").click()
         await expect(pc.locator("#receipt")).to_contain_text("查询状态")
         await pc.locator("#attach").click()
@@ -2350,6 +2759,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # Reconcile while the system file chooser still owns the next attachment.
         await pc.locator("#receipt").get_by_text("查询状态").click()
         await expect(pc.locator("#receipt")).to_contain_text("上次发送时会话正忙，消息未发送")
+        await expect(pc.locator("#receipt")).to_contain_text("原消息的 1 个附件未保留")
         local_draft=b.project/"next.txt"
         local_draft.write_text("next")
         await (await choose.value).set_files(str(local_draft))
@@ -2382,6 +2792,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 await pc.locator("#receipt").get_by_text("查询状态").click()
                 await pc.locator("#dialogBody").get_by_text("查询状态").click()
                 await expect(pc.locator("#dialogBody")).to_contain_text("消息尚未发送")
+                await expect(pc.locator("#dialogBody")).to_contain_text("原消息的 1 个附件未保留")
                 await pc.locator("#close").click()
                 await expect(pc.locator("#text")).to_have_value("继续原会话")
             await pc.locator("#commands").click()
@@ -2439,6 +2850,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await route.abort()
         await pc.route("**/rpc",delay_binding)
         try:
+            await attach_note("resume.txt")
             await pc.locator("#send").click()
             await asyncio.wait_for(bound.wait(),10)
             await links.filter(has_text="Start 1").click()
@@ -2498,6 +2910,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await b.call("close",session)
         await pc.evaluate("refresh()")
         await expect(pc.locator("#roster .entry")).to_have_count(0)
+        # Another tab closed the binding. Its receipt cannot choose a new
+        # destination for the draft on this page.
+        await pc.get_by_role("button",name="查看已断开任务的草稿").click()
+        await expect(pc.locator("#dialogBody .bubble")).to_have_text("首次启动草稿")
+        await expect(pc.locator("#dialogBody").get_by_role("button",name="复制消息")).to_be_visible()
+        await pc.get_by_role("button",name="丢弃草稿").click()
+        await pc.get_by_role("button",name="确认丢弃").click()
+        await expect(pc.locator("#taskCheck")).to_be_hidden()
+        assert not await pc.evaluate("key=>drafts.has(key)",session)
+        await expect(pc.locator("#dialogBody")).to_be_empty()
         # Same catalog contract as a Windows machine. Missing tools should never
         # discard the prompt or prevent selecting another installed harness.
         saved_default=dict(harness="codex",model="retired",effort="high")
@@ -2511,9 +2933,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#new").click()
         await expect(pc.locator("#dialogBody")).to_contain_text("retired")
         await expect(pc.locator("#startTask")).to_be_disabled()
+        await check_editor_reconnect(pc)
         retry_models=pc.get_by_role("button",name="重新检测",exact=True)
         await expect(retry_models).to_be_visible()
-        await pc.get_by_role("button",name="使用引擎默认值",exact=True).click()
+        # Clearing the warning can put Create at the exact same coordinates.
+        # Keep both taps in one event loop turn, independent of CI load.
+        await pc.get_by_role("button",name="使用引擎默认值",exact=True).evaluate("""reset=>{
+          const tap=target=>target.dispatchEvent(new MouseEvent("click",{detail:1,clientX:200,clientY:140,cancelable:true}));
+          tap(reset);
+          if($("startTask").disabled||tap($("startTask")))throw Error("repeat activated Create");
+        }""")
         await expect(pc.locator("#startTask")).to_be_enabled()
         await expect(retry_models).not_to_be_visible()
         await pc.locator("#close").click()
@@ -2559,9 +2988,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#prompt").fill("保留草稿")
         await expect(pc.locator(".installHint")).to_contain_text("桌面应用")
         await expect(pc.locator("#startTask")).to_be_disabled()
-        await pc.locator(".taskOptions summary").click()
+        await expect(pc.locator("#harness")).to_be_visible()
         await pc.locator("#harness").select_option("claude")
         await expect(pc.locator("#startTask")).to_be_enabled()
+        await check_editor_reconnect(pc)
         await expect(pc.locator("#prompt")).to_have_value("保留草稿")
         await pc.locator("#harness").select_option("codex")
         await expect(pc.locator("#taskPicker")).to_have_attribute("title","引擎默认")
@@ -2591,7 +3021,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         delayed_creates=[]
         async def refreshed(route):
             request=route.request.post_data_json
-            if request["op"]=="create" and rejection=="CODEX_MODELS_TIMEOUT":
+            if request["op"]=="create" and rejection in ("CODEX_MODELS_TIMEOUT","PROJECT_UNAVAILABLE"):
                 delayed_creates.append(request["id"])
                 return await route.fulfill(json={"ok":True,"data":{"state":"unknown","detail":"TIMEOUT"}})
             if request["op"]=="create" or request["op"]=="status" and request["id"] in delayed_creates:
@@ -2608,6 +3038,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.route("**/rpc",refreshed)
         await retry_models.click()
         await expect(pc.locator(".defaultWarning")).to_contain_text("gpt-5.5")
+        await expect(retry_models).to_be_focused()
         await expect(pc.locator(".installHint")).to_contain_text("未读到 Codex 模型列表")
         await expect(pc.locator("#startTask")).to_be_disabled()
         missing=False
@@ -2623,6 +3054,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#startTask").click()
         await expect(pc.locator("#dialogError")).to_contain_text("不支持此推理强度")
         await expect(retry_models).to_be_enabled()
+        await expect(retry_models).to_be_focused()
         await expect(pc.locator("#prompt")).to_have_value(long_draft)
         assert await pc.locator("#prompt").evaluate("e=>e.scrollTop===112&&e.selectionStart===25&&e.selectionEnd===29")
         # A rejection belongs to the engine and selection that caused it.
@@ -2646,13 +3078,21 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#dialogBody").get_by_text("查询状态",exact=True).click()
         await expect(pc.locator("#dialogError")).to_contain_text("读取 Codex 模型列表超时")
         assert len(delayed_creates)==1
+        await expect(retry_models).to_be_focused()
         # The CLI disappeared after discovery. Only a fresh catalog can
         # retire this engine's failure, even when switching away and back.
-        rejection="HARNESS_DESKTOP_ONLY"
         await retry_models.click()
         await expect(pc.locator("#dialogError")).to_be_empty()
         await expect(retry_models).not_to_be_visible()
-        await pc.locator("#startTask").click()
+        rejection="PROJECT_UNAVAILABLE"
+        await pc.locator("#startTask").press("Enter")
+        await pc.locator("#dialogBody").get_by_text("查询状态",exact=True).press("Enter")
+        await expect(pc.locator("#taskProject")).to_be_focused()
+        await expect(pc.locator("#taskProject")).to_have_attribute("aria-errormessage","dialogError")
+        await pc.locator("#taskProject").select_option(index=0)
+        await expect(pc.locator("#dialogError")).to_be_empty()
+        rejection="HARNESS_DESKTOP_ONLY"
+        await pc.locator("#startTask").press("Enter")
         await expect(pc.locator(".installHint")).to_contain_text("没有找到可用的 Codex CLI")
         await expect(pc.locator("#startTask")).to_be_disabled()
         await pc.locator("#harness").select_option("claude")
@@ -2713,6 +3153,17 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.unroute("**/rpc",engine_check)
         await pc.evaluate("delete about.windows; delete catalog.installations")
         await check_default_save(pc)
+        # Zooming out can replace the drawer while its child dialog stays open.
+        size=pc.viewport_size
+        for opener,entry in (("#drawerQuota","aside .quotaRing"),(".drawerTools button","#new")):
+            await pc.set_viewport_size({"width":640,"height":360})
+            await expect(pc.locator("#switcher")).to_be_visible()
+            await pc.locator("#switcher").press("Enter")
+            await pc.locator(opener).press("Enter")
+            await pc.set_viewport_size(size)
+            await expect(pc.locator(entry)).to_be_visible()
+            await pc.keyboard.press("Escape")
+            await expect(pc.locator(entry)).to_be_focused()
         # A slow first discovery must not block editing. Reopening a warm form
         # must not rediscover the engines or lose defaults.
         requests=[]
@@ -2764,8 +3215,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await capture(pc,"desktop-model-list")
         await pc.locator('[data-model="sonnet"]').click()
         await check_surface(pc,"#choicePanel")
+        await pc.emulate_media(forced_colors="active")
+        await expect(pc.locator("#effortRange")).to_have_css("appearance","auto")
         await pc.locator("#effortRange").press("Home")
         await expect(pc.locator("#taskEffort")).to_have_value("low")
+        await pc.emulate_media(forced_colors="none")
         await pc.locator("#effortRange").press("End")
         await expect(pc.locator("#taskEffort")).to_have_value("high")
         await pc.locator(".pickerModel").click()
@@ -2781,7 +3235,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # Comparing engines must not reset a choice or transfer it between engines.
         await pc.locator("#taskPicker").click()
         await pc.locator("#effortRange").press("End")
+        await pc.set_viewport_size({"width":320,"height":240})
+        await expect(pc.locator("#effortRange")).to_be_in_viewport(ratio=1)
         await pc.keyboard.press("Escape")
+        await expect(pc.locator("#taskPicker")).to_be_focused()
+        await expect(pc.locator("#taskPicker")).to_be_in_viewport(ratio=1)
+        await pc.set_viewport_size(size)
         await pc.locator("#harness").select_option("codex")
         await expect(pc.locator("#taskModel")).to_have_value("")
         await pc.locator("#harness").select_option("claude")
@@ -2906,9 +3365,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#taskProject").select_option("")
         size=pc.viewport_size
         await pc.set_viewport_size({"width":790,"height":340})
-        await pc.locator("#startTask").click()
+        await pc.locator("#startTask").press("Enter")
         await expect(pc.locator("#dialogError")).to_have_text("请选择项目目录")
-        for control in ("#close","#dialogError"):
+        await expect(pc.locator("#projectPath")).to_be_focused()
+        await expect(pc.locator("#projectPath")).to_have_attribute("aria-errormessage","dialogError")
+        for control in ("#close","#dialogError","#projectPath"):
             await expect(pc.locator(control)).to_be_in_viewport(ratio=1)
         await pc.set_viewport_size(size)
         # Repeated and trailing spaces can distinguish real project directories.
@@ -2918,10 +3379,14 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#prompt").fill("/review")
         await pc.locator("#startTask").click()
         await expect(pc.locator("#dialogError")).to_contain_text("会话中使用命令")
+        await expect(pc.locator("#prompt")).to_be_focused()
+        await expect(pc.locator("#prompt")).to_have_attribute("aria-invalid","true")
         await pc.locator("#prompt").fill("写给新任务的内容")
         await expect(pc.locator("#dialogError")).to_be_empty()
-        await pc.locator("#startTask").click()
+        await expect(pc.locator("#modal [aria-invalid=true]")).to_have_count(0)
+        await pc.locator("#startTask").press("Enter")
         await expect(pc.locator("#dialogError")).not_to_be_empty()
+        await expect(pc.locator("#projectPath")).to_be_focused()
         # A rejection after closing must recover the *edited* prompt and its
         # task options independently of the original slash command.
         full="补充的任务说明\n    check()"
@@ -2934,6 +3399,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await route.continue_()
         await pc.route("**/rpc",delay_creation)
         try:
+            # A late rejection cannot pull focus away from Close.
+            await pc.locator("#startTask").press("Enter")
+            await pc.locator("#close").focus()
+            release.set()
+            await expect(pc.locator("#dialogError")).not_to_be_empty()
+            await expect(pc.locator("#close")).to_be_focused()
+            release.clear()
             await pc.locator("#startTask").click()
             await pc.keyboard.press("Escape")
         finally:
@@ -2960,6 +3432,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
           // from the actual ACP peer until its real snapshot is restored below.
           ++observationRevision;
           const events=Array.from({length:8},(_,i)=>({kind:"tool",id:"cmd"+i,name:"commandExecution",input:JSON.stringify({command:"git status "+i}),output:"result "+i,status:i===7?"running":i===5?"failed":"done"}));
+          // Grouping moves the live stack, including each nested output scroller.
+          const pair=events.slice(0,2).map((e,i)=>({...e,id:"scroll"+i,output:"line\\n".repeat(100)}));
+          draw({events:pair,active_turn:"synthetic"});
+          const record=$("messages").querySelector(".record"),output=record.querySelector(".output");
+          record.open=true;record.querySelector("summary").focus();output.scrollTop=500;
+          draw({events:pair});
+          if(!output.closest(".steps[open]")||output.scrollTop!==500)throw Error("grouping reset tool output");
           events.splice(5,0,...[5,6].map(position=>({role:"system",position,text:"已压缩上下文"})));
           events.unshift({role:"system",position:0,text:"本轮已中断"});
           window.demoView={active_turn:"synthetic",events};draw(demoView);
@@ -3143,6 +3622,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 store.clear()
                 return {"ok":True}
             op=v.get("body",{}).get("op")
+            if op=="list" and store.get("deny_lists"):
+                return {"ok":False,"error":"DENIED"}
             if op=="attachment" and store.pop("expired_attachment",False):
                 return {"ok":False,"error":"DENIED"}
             if op=="files" and store.pop("offline_directory",False):
@@ -3605,7 +4086,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             if(!value||!selected.isConnected||selection.toString()!==value)throw Error("lost "+selector);
           }
           const prefix=table+"B | 2\\n"+code;
+          grow(table+"B | 2\\n~~~js\\n","td");
+          const copy=node.querySelector(".snippet button");
+          if(!copy.disabled)throw Error("empty code could overwrite the clipboard");
           grow(prefix,"td");
+          if(!copy.isConnected||copy.disabled)throw Error("code copy did not become available");
           grow(prefix+" = 42;\\n~~~","pre");
           if(node.querySelectorAll("tr").length!==3||node.querySelectorAll("pre").length!==1)
             throw Error("missing table row or nested code block");
@@ -3901,7 +4386,23 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await app.locator("#fileClose").click()
             await app.locator("#dialogBack").click()
             await expect(location).to_be_focused()
-        await app.locator("#close").click()
+        # An approval change rotates location IDs, but still permits project files.
+        await custom_grant(False)
+        await expect(app.locator("#modal")).to_be_hidden()
+        access_notice=app.locator("#fileAccessNotice")
+        await expect(access_notice).to_have_text("授权已更新，请重新打开「电脑文件」")
+        await app.locator("#taskFolder").press("Enter")
+        await app.locator('.fileEntry[title="plan.md"]').press("Enter")
+        await expect(viewer.locator(".filePreview")).to_contain_text("概要")
+        await change_scope(False,files=False)
+        await app.evaluate("queryScope()")
+        await expect(viewer).to_be_hidden()
+        await expect(app.locator("#modal")).to_be_hidden()
+        await expect(app.locator("#taskFolder")).to_be_hidden()
+        await expect(app.locator("#commands")).to_be_focused()
+        await expect(access_notice).to_have_text("电脑已关闭文件浏览权限")
+        await custom_grant(True)
+        await expect(access_notice).to_have_count(0)
         # Withhold the upload receipt while the project file grant is revoked
         # and restored. Never send a file that has left the draft.
         before_upload=len(phone_sends)
@@ -4025,9 +4526,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#taskFolder").press("Enter")
         await app.get_by_text("plan.md",exact=True).click()
         await app.get_by_text("作为附件添加",exact=True).click()
-        # Changing decision authority alone leaves a valid project draft intact.
+        # Rechecking a changed grant must not blur the local editor.
+        await app.locator("#text").focus()
         for enabled in (False,True):
             await custom_grant(enabled)
+            await expect(app.locator("#text")).to_be_focused()
             await expect(app.locator("#attachments .chip b")).to_have_text(["明细.txt","plan.md"])
         local_note=b.project/"本机.txt"
         local_note.write_text("原始内容")
@@ -4058,6 +4561,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.wait_for_function("()=>!busy.size")
         assert len(phone_sends)==before_upload
         await expect(app.locator("#text")).to_have_value("草稿中的项目文件")
+        await expect(app.locator("#receipt")).to_contain_text("已移除 2 个项目附件")
         await expect(app.locator("#attachments .chip b")).to_have_text(["本机.txt"])
         await app.get_by_label("移除 本机.txt").click()
         # A root copy and a local namesake must remain distinguishable even at equal size.
@@ -4087,6 +4591,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await app.evaluate("queryScope()")
         finally:
             await app.keyboard.up("Space")
+        await app.locator("#text").press("End")
+        await app.keyboard.insert_text("。")
+        await app.keyboard.press("Backspace")
         await expect(app.locator("#draftError")).to_contain_text("项目附件已移除")
         await change_scope(True)
         await app.evaluate("queryScope()")
@@ -4164,16 +4671,24 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator("#attachments .chip")).to_have_count(2)
         # The old receipt must not tell the user to replace the new local files.
         await expect(app.locator("#receipt")).to_contain_text(re.compile("上次发送.*项目文件权限.*消息未发送"))
-        # Re-granting write access during local file preparation must not
-        # restart a Send authorized by an earlier grant.
-        await app.evaluate("""async()=>{
-          const saved=catalog,delivery=submit("send");
-          try{applyScope({...saved,write:false});}
-          finally{applyScope(saved,true);}
+        # A file-only draft needs read-only guidance. Hidden files in a
+        # pending message do not. Restoring write access must not resume Send.
+        assert await app.evaluate("""async()=>{
+          const saved=catalog;
+          function checkHint(){
+            try{
+              applyScope({...saved,write:false});
+              return !$("draftError").hidden&&$("draftError").textContent.includes("草稿已保留");
+            }finally{applyScope(saved,true);}
+          }
+          const draft=!$("text").value&&checkHint();
+          const delivery=submit("send"),pending=checkHint();
           await delivery;
+          return draft&&!pending;
         }""")
         assert len(phone_sends)==before_upload
         await expect(app.locator("#receipt")).to_contain_text("写入权限已变更")
+        await expect(app.locator("#receipt")).not_to_contain_text("附件未保留")
         await expect(app.locator("#attachments .chip")).to_have_count(2)
         # A rejected pick must leave the existing upload queue intact.
         await app.locator("#attach").click()
@@ -4485,13 +5000,32 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
               return link.isSameNode(row.querySelector(".fileLink"))&&buttons.length===2&&
                 buttons[0]===opener&&buttons[1].title.includes("广州");
             }""")
+            # Reference labels and soft-wrapped links must not turn example
+            # paths into live previews, even before the next chunk arrives.
+            assert await page.evaluate(r"""()=>{
+              const thread={engine:"codex",project:"/work"},shape={role:"assistant"};
+              let row;
+              const parts=["参考 [`src/a.js`][note]、![图片 `src/b.png`][] 和 [换行\n`src/c.js`",
+                "](https://example.invalid/doc) 以及 [示例](\n`src/d.js`\n)",
+                "\n[1][多行\n`src/e.js`](docs/example.md)\n\n[note]: docs/other.md"];
+              for(const part of parts){
+                const text=(row?.message.text||"")+part;
+                row=assistantRow(row,shape,text,thread);
+                if(row.querySelector(".fileOpen,.fileLink")||row.querySelector(".bubble").textContent!==text)return false;
+              }
+              row=assistantRow(row,shape,row.message.text+"\n\n[1][本地](docs/readme.md#L8)",thread);
+              return [".fileLink",".fileOpen"].every(selector=>{
+                const links=row.querySelectorAll(selector);
+                return links.length===1&&links[0].title==="docs/readme.md · 第 8 行";
+              });
+            }""")
             # Keep one card per real path even when it occurs more than once.
             assert await page.evaluate(r"""()=>{
               const thread={engine:"codex",project:"/work"};
               const text="- 生成结果\n  - 先看日志\n    ```sh\n    cat docs/log.txt\n    ```\n"+
                 "> ```md\n> [example](docs/a.md)\n> ```\n\n    ![](x.png)\n\n"+
                 "```md\r\n[示例](docs/example.md)\r\n```\r\n"+
-                "`./scripts/check.sh src/main.ts` `./bin/export --format csv reports/orders.csv` "+
+                "`./scripts/check.sh src/main.ts` `./bin/runner ./src/app.js` `./bin/export --format csv reports/orders.csv` "+
                 "`cat docs/a.md` `data/*.csv` `订单.xlsx` [表格](订单.xlsx) `trace.log` [目录](data/)"+
                 " `Next.js` `console.log` `./node.js` `Node.js`";
               const row=messageRow({role:"assistant",text},thread);
@@ -4735,6 +5269,20 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await capture(app,"decision")
         await touch_targets(app,"#decisions button:visible")
         approval=app.get_by_text("允许本次",exact=True)
+        # A denied list can precede a slow grant recheck. The previous
+        # approval stays visible, but cannot be submitted in that interval.
+        store["deny_lists"]=True
+        started,release=store["grant_gate"]=asyncio.Event(),asyncio.Event()
+        checking=asyncio.create_task(app.evaluate("refresh({writerCheck:true})"))
+        try:
+            await asyncio.wait_for(started.wait(),6)
+            await expect(approval).to_be_disabled()
+            assert not await app.evaluate("sessionReady()")
+        finally:
+            del store["deny_lists"],store["grant_gate"]
+            release.set()
+            await checking
+        await expect(approval).to_be_enabled()
         # A tap outside the title menu can land directly above Approve.
         # Cover both a quick second tap and a menu retired during contact.
         await approval.scroll_into_view_if_needed()
@@ -4777,9 +5325,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # A lost desktop approval cannot be retried as a fresh command. The
         # still-pending request is answered once over the real phone transport.
         decisions=[]
+        list_offline=True
         resolving,release_reply=asyncio.Event(),asyncio.Event()
         async def offline_approval(route):
             req=route.request.post_data_json
+            if list_offline and req["op"]=="list":return await route.abort()
             if req["op"] in ("resolve","status"): decisions.append((req["op"],req["id"]))
             if req["op"]=="resolve":
                 resolving.set()
@@ -4788,6 +5338,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await route.continue_()
         await pc.route("**/rpc",offline_approval)
         allow=pc.get_by_text("允许本次",exact=True)
+        # The approval is disabled through its fieldset. Reconnecting
+        # while the mouse is held must still require a fresh click.
+        await pc.evaluate("refresh({writerCheck:true})")
+        async with hold_disabled(pc,allow):
+            list_offline=False
+            await pc.evaluate("refresh({writerCheck:true})")
+        assert await allow.is_enabled() and not decisions
         await allow.click()
         await asyncio.wait_for(resolving.wait(),5)
         try:
@@ -5249,6 +5806,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#policy").click()
         await expect(app.locator("#choicePanel")).to_contain_text("按需请求")
         await expect(app.locator("#choicePanel [role=radio]")).to_have_count(3)
+        await expect(app.locator("#choicePanel")).not_to_contain_text("没有审批和回答问题的权限")
         await expect(app.locator("#choicePanel .fullAccess")).to_be_disabled()
         await check_surface(app,"#choicePanel",dark=True)
         await capture(app,"approval-options")
@@ -5348,6 +5906,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#policy").click()
         await expect(app.locator("#choicePanel")).to_contain_text("按需请求")
         await expect(app.locator("#choicePanel [role=radio]")).to_have_count(0)
+        await expect(app.locator("#choicePanel")).to_contain_text("没有审批和回答问题的权限")
         await app.keyboard.press("Escape")
         await change_scope(True)
         # Another edit can invalidate the recheck itself. The paired client
@@ -5385,6 +5944,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#prompt").evaluate("e=>e.setSelectionRange(2,4)")
         await app.get_by_role("button",name="重新读取任务选项").click()
         await expect(app.locator("#taskProject")).to_have_value(other_project)
+        await check_editor_reconnect(app)
         assert await app.locator("#prompt").evaluate("e=>e.selectionStart===2&&e.selectionEnd===4")
         await expect(app.locator("#taskProject option:checked")).to_have_text(other_label)
         await expect(app.locator("#selectedProject")).to_have_text(other_project)
@@ -5445,6 +6005,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # The sliding transform can round a 48px box down to 47.99998 mid-frame.
         await app.locator("#modal").evaluate("el=>Promise.allSettled(el.getAnimations().map(a=>a.finished))")
         await touch_targets(app,".drawerTools input,.drawerTools button,#close,#drawerQuota,#disconnect")
+        # A narrow split view may not have space for sticky search and a row.
+        await app.set_viewport_size({"width":320,"height":96})
+        await search.press("ArrowDown")
+        await expect(match).to_be_focused()
         await match.tap()
         await app.set_viewport_size(portrait)
         await expect(app.locator("#messages")).to_contain_text("Start 1")
@@ -5713,6 +6277,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
           }finally{release(previous);rpc=call;nextActivity=next;}
         }""",idle["session"])
         await expect(idle_row.locator(".pinMark")).to_have_count(1)
+        # A resumed idle binding can outlive an external rename. The live
+        # row and open snapshot must follow it without losing the draft.
+        for title in ("另一端重命名","分析输入记录"):
+            names_file.write_text(json.dumps({"id":"10000000-0000-4000-8000-000000000017",
+                                               "thread_name":title})+"\n")
+            await expect(idle_row.locator("b")).to_have_text(title,timeout=12000)
+            await expect(pc.locator("#sessionTitle")).to_have_text(title,timeout=12000)
+            await expect(idle_row.locator(".pinMark")).to_have_count(1)
+            await expect(pc.locator("#text")).to_have_value("最初的草稿")
+        names_file.unlink()
         await b.call("pin",origin["session"],"--pinned","false")
         await pc.evaluate("sidebar.load()")
         await expect(idle_row.locator(".pinMark")).to_have_count(0)
@@ -5846,6 +6420,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
               }finally{nextActivity=next;}
             }""",[idle["session"],pinned])
             await expect(active.locator(".pinMark")).to_have_count(int(pinned))
+        # The idle binding is searchable by its own ID, but the external
+        # turn still owns the running indicator and the reader.
+        await pc.locator("#filter").fill(idle["session"])
+        await expect(pc.locator("#recent .caption")).to_be_hidden()
+        await expect(active).to_have_attribute("data-session",origin["session"])
+        await expect(active.locator(".taskSpinner")).to_be_visible()
+        await pc.evaluate("library()")
+        await expect(pc.locator("#modal .entry").filter(has_text="分析输入记录").locator(".taskSpinner")).to_be_visible()
+        await pc.keyboard.press("Escape")
+        await expect(pc.locator("#filter")).to_have_value(idle["session"])
         await pc.locator("#filter").fill("分析输入记录")
         await expect(pc.locator("#sessionPane .entry").filter(has_text="分析输入记录")).to_have_count(1)
         # A narrower query cannot clear an unrelated busy task. A later
@@ -5888,6 +6472,29 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.evaluate("controls()")
         await expect(pc.locator("#text")).to_be_focused()
         await expect(pc.locator("#send")).to_be_visible()
+        await expect(pc.locator("#send")).to_be_disabled()
+        # Archiving and restoring the very same file changes observation
+        # without changing its mtime. Check the rail before reopening the log.
+        archived=b.project/".codex"/"archived_sessions"/active_file.name
+        archived.parent.mkdir(exist_ok=True)
+        active_file.rename(archived)
+        await b.call("create","--resume","log-missing","--id","index-archived")
+        await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+        await expect(idle_row).to_be_visible()
+        # The old turn no longer runs, but archiving also withdrew write
+        # access from its idle binding. Preserve the draft for restoration.
+        await expect(pc.locator("#draftError")).to_contain_text("已归档")
+        await expect(pc.locator("#send")).to_be_disabled()
+        await expect(pc.locator("#text")).to_have_value("等本轮结束后再发")
+        await pc.locator("#recent").get_by_text("检查项目 1 的测试结果",exact=True).click()
+        archived.rename(active_file)
+        await b.call("create","--resume","log-missing","--id","index-restored")
+        await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+        await expect(active).to_have_attribute("data-session",origin["session"])
+        await expect(active.locator(".taskSpinner")).to_be_visible()
+        await expect(idle_row).to_have_count(0)
+        await active.click()
+        await expect(pc.locator("#text")).to_have_value("等本轮结束后再发")
         await expect(pc.locator("#send")).to_be_disabled()
         # A running history must leave the model and effort readable even
         # with the status, attachment and permission controls all visible.

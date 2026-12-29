@@ -606,7 +606,7 @@ function taskEntries(list){
     b.task=r;
     const title=log?r.title:taskTitle(r),time=log?r.updated:taskTime(r);
     const state=log?"":r.readonly_reason==="WRITER_BUSY"?"其他应用占用":r.desktop_running?"运行中 · 仅查看":taskOffline(r)?"离线":r.pending_count?"待处理":r.state!=="history"&&!actionable(r)?"仅查看":"";
-    const source=log?"":connectionSource(r),pinned=!log&&r.pinned;
+    const source=log?"":connectionSource(r),pinned=r.pinned;
     const label=json([title,state,source,r.project,project,time,displayedDay,displayedZone,pinned]);
     if(b.taskLabel!==label){
       b.taskLabel=label;
@@ -730,10 +730,17 @@ function tableCells(line){
 }
 // A deliberately small block renderer. Tool and model content never become HTML.
 function renderResponse(node,text,thread,cwd,refs,depth=0){
-  const inline=(element,value)=>messageFiles.inline(element,value,thread,cwd,refs);
+  const inline=(element,value,more)=>messageFiles.inline(element,value,thread,cwd,refs,more);
   const fenceStart=/^[ \t]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)?(~{3,}|`{3,})(.*)$/;
   const lines=text.split(/\r\n?|\n/);
   let i=0;
+  // An unfinished Markdown link may continue on a soft break in its paragraph.
+  function continuation(){
+    const next=lines[i+1];
+    if(!next?.trim()||fenceStart.test(next)||/^\s*(?:>|#{1,6}\s|[-*+]\s|\d+[.)]\s|\$\$|\\\[)/.test(next))return;
+    if(next.includes("|")&&lines[i+2]?.includes("--"))return;
+    return lines[++i];
+  }
   function display(root,line){
     const block=replyMath.block(lines,i,line);
     if(!block)return false;
@@ -772,6 +779,7 @@ function renderResponse(node,text,thread,cwd,refs,depth=0){
         await copyText(source,bar);
         if(pre.textContent===source)copy.textContent="已复制";
       },{keepFocus:true});
+      copy.disabled=!pre.textContent;
       bar.append(copy);
       block.append(bar,pre);node.append(block);continue;
     }
@@ -804,7 +812,7 @@ function renderResponse(node,text,thread,cwd,refs,depth=0){
       if(ordered)list.start=Number(ordered[1]);
       do{
         const li=el("li"),item=lines[i].replace(marker,"");
-        if(!display(li,item))inline(li,item);
+        if(!display(li,item))inline(li,item,continuation);
         list.append(li);
       }
       while(marker.test(lines[i+1])&&!fenceStart.test(lines[i+1])&&++i);
@@ -818,7 +826,7 @@ function renderResponse(node,text,thread,cwd,refs,depth=0){
       renderResponse(quote,body.join("\n"),thread,cwd,refs,depth+1);
       node.append(quote);continue;
     }
-    if(!display(node,line))inline(node,line);
+    if(!display(node,line))inline(node,line,continuation);
     if(i+1<lines.length)node.append("\n");
   }
 }
@@ -894,7 +902,9 @@ function rememberReading(view,state,following){
     if(!row||!view.contains(row))continue;
     const rect=row.getBoundingClientRect();
     if(!rect.height)continue;
-    const point=row.closest(".delta")&&streamPoint(row,x,y+dy);
+    // Short rows already have a stable visual anchor. Only hit-test the
+    // precise character in a live fragment or an oversized message.
+    const point=(row.closest(".delta")||rect.height>height&&row.closest(".msg"))&&readingPoint(row,x,y+dy);
     state.anchor={row,offset:(y-rect.top)/rect.height,point};
     return;
   }
@@ -1076,7 +1086,14 @@ function readingInteraction(container){
   const picked=selection&&!selection.isCollapsed&&(container.contains(anchorNode)||container.contains(focusNode));
   const refocus=container.contains(focused)?readingRef(focused):null;
   const expanded=container.querySelectorAll(".steps[open] > .activityLog > :last-child");
-  if(!picked&&!refocus&&!expanded.length)return;
+  // Reparenting can also reset the nested scroll position of an open
+  // desktop tool. The phone reads its output in a separate sheet.
+  const scrolled=[];
+  if(!mobile)for(const block of container.querySelectorAll(".record[open] pre")){
+    const top=block.scrollTop;
+    if(top)scrolled.push([block,top]);
+  }
+  if(!picked&&!refocus&&!expanded.length&&!scrolled.length)return;
   function reveal(node){
     const group=node.parentElement?.closest(".activityLog")?.closest(".steps");
     if(group&&!group.open)group.open=true;
@@ -1092,6 +1109,7 @@ function readingInteraction(container){
       reveal(anchorNode);reveal(focusNode);
       selection.setBaseAndExtent(anchorNode,anchorOffset,focusNode,focusOffset);
     }
+    for(const [block,top] of scrolled)if(block.isConnected&&block.scrollTop!==top)block.scrollTop=top;
   };
 }
 function frozenRows(events,before,container,prior){
@@ -1157,9 +1175,9 @@ function bridgeGap(before,container){
     }
   }
 }
-// Keep the precise character while a long stream grows or wraps. The fallback
+// Keep the precise character while a long reply grows or wraps. The fallback
 // below uses a relative offset on engines without caret hit testing.
-function streamPoint(root,x,y){
+function readingPoint(root,x,y){
   const caret=document.caretPositionFromPoint?.(x,y)||document.caretRangeFromPoint?.(x,y);
   const text=caret?.offsetNode||caret?.startContainer;
   if(text?.nodeType!==Node.TEXT_NODE||!root.contains(text))return;
@@ -1182,56 +1200,84 @@ function* replyRuns(root,source){
       const raw=node.source||node.data;
       if(!raw)continue;
       const start=source.indexOf(raw,from);
+      // Quoted or indented code loses a prefix on each line. Fences also
+      // normalize CRLF. Map those lines back to the single rendered text node.
+      if(start<0&&node.nodeType===Node.TEXT_NODE&&parent.matches(".snippet pre")){
+        let base=0;
+        for(const line of raw.split("\n")){
+          const at=line?source.indexOf(line,from):-1;
+          if(at>=0){
+            from=at+line.length;
+            yield {node,start:at,end:from,base};
+          }
+          base+=line.length+1;
+        }
+        continue;
+      }
       if(start<0)continue;
       from=start+raw.length;
-      if(node.nodeType===Node.TEXT_NODE)yield {node,start,end:from};
+      if(node.nodeType===Node.TEXT_NODE)yield {node,start,end:from,base:0};
     }
   }
   yield* visit(root);
 }
-// Formatting the first equation can reflow the entire stream, just like
-// replacing it with the final reply. Map the reader through source offsets.
-function replyReading(live,source,following){
-  const same=source?.startsWith(live.replySource),selection=getSelection();
-  const picked=same&&!mobile&&selection&&!selection.isCollapsed&&
-    live.contains(selection.anchorNode)&&live.contains(selection.focusNode);
-  // Stream and transcript can have different font sizes and widths.
-  // Inside a cell the whole table may scroll instead of the formula.
-  const scrolled=[],targets=root=>root.querySelectorAll(".markdownTable,bridge-formula");
+// A caret on typeset math may hit generated HTML or no text at all. Keep
+// the central formula itself as an anchor, plus each horizontal scroll.
+function formulaReading(live,center){
+  const saved=[];
+  // A table owns the horizontal scroll of all of its cells.
+  const targets=".markdownTable,bridge-formula";
   const viewport=node=>node?.localName==="bridge-formula"?node.firstElementChild:node;
-  if(same&&live.firstElementChild)targets(live).forEach((node,i)=>{
+  live.querySelectorAll(targets).forEach((node,i)=>{
     const box=viewport(node);
-    if(!box?.scrollLeft)return;
+    if(!box||!box.scrollLeft&&node!==center)return;
     const width=box.scrollWidth-box.clientWidth;
-    if(width>0)scrolled.push({i,raw:node.source,fraction:box.scrollLeft/width});
+    saved.push({i,source:node.source,fraction:width>0?box.scrollLeft/width:0,active:node===center});
   });
-  if(following&&!picked&&!scrolled.length)return;
-  const view=$("scroll"),bounds=view.getBoundingClientRect(),rect=live.getBoundingClientRect();
+  if(!saved.length)return;
+  return body=>{
+    const formulas=body.querySelectorAll(targets);
+    let anchor;
+    for(const {i,source,fraction,active} of saved){
+      const node=formulas[i],box=viewport(node);
+      if(!box||node.source!==source)continue;
+      if(fraction)box.scrollLeft=fraction*(box.scrollWidth-box.clientWidth);
+      if(active)anchor=box;
+    }
+    return anchor;
+  };
+}
+// The first complete formula can turn a single plain text node into Markdown
+// mid-stream. Preserve the same source offsets as the final watch handoff.
+function replyReading(live,source,following){
+  const view=$("scroll"),selection=getSelection();
+  const matching=source?.startsWith(live.replySource);
+  const picked=matching&&!mobile&&selection&&!selection.isCollapsed&&
+    live.contains(selection.anchorNode)&&live.contains(selection.focusNode);
+  if(following&&!picked&&!live.firstElementChild)return;
+  const bounds=view.getBoundingClientRect(),rect=live.getBoundingClientRect();
   const x=bounds.left+bounds.width/2,y=bounds.top+bounds.height/2;
   const reading=!following&&rect.top<=y&&y<rect.bottom;
-  if(!reading&&!picked&&!scrolled.length)return;
-  const point=reading&&streamPoint(live,x,y);
+  const center=reading&&matching&&live.firstElementChild&&document.elementFromPoint(x,y)?.closest("bridge-formula");
+  const formulas=matching&&live.firstElementChild?formulaReading(live,center):null;
+  if(!reading&&!picked&&!formulas)return;
+  const point=reading&&matching&&!center?.firstElementChild&&readingPoint(live,x,y);
   function at(target,offset){
-    if(!target||!same)return;
-    for(const {node,start} of replyRuns(live,source))if(node===target)return start+offset;
+    for(const {node,start,end,base} of replyRuns(live,source))
+      if(node===target&&offset>=base&&offset-base<=end-start)return start+offset-base;
   }
   const anchorOffset=picked&&at(selection.anchorNode,selection.anchorOffset);
   const focusOffset=picked&&at(selection.focusNode,selection.focusOffset);
   const index=point&&at(point.startContainer,point.startOffset);
-  const offset=point?point.getBoundingClientRect().top-bounds.top:0;
+  const anchor=center?.firstElementChild||point;
+  const offset=anchor?anchor.getBoundingClientRect().top-bounds.top:0;
   return body=>{
     if(!body?.isConnected)return;
-    if(scrolled.length){
-      const nodes=targets(body);
-      for(const {i,raw,fraction} of scrolled){
-        const node=nodes[i],box=viewport(node);
-        if(box&&node.source===raw)box.scrollLeft=fraction*(box.scrollWidth-box.clientWidth);
-      }
-    }
+    const formula=formulas?.(body);
     function locate(index,last=false){
       if(index==null)return;
-      for(const {node,start,end} of replyRuns(body,source))
-        if(start<=index&&(index<end||last&&index===end))return [node,index-start];
+      for(const {node,start,end,base} of replyRuns(body,source))
+        if(start<=index&&(index<end||last&&index===end))return [node,base+index-start];
     }
     if(picked){
       const a=locate(anchorOffset,anchorOffset>focusOffset),b=locate(focusOffset,focusOffset>anchorOffset);
@@ -1240,7 +1286,8 @@ function replyReading(live,source,following){
     if(!reading)return;
     const target=point&&locate(index),range=document.createRange();
     if(target)range.setStart(...target);
-    const box=target&&range.getBoundingClientRect(),next=body.getBoundingClientRect();
+    const box=formula?.getBoundingClientRect()||target&&range.getBoundingClientRect();
+    const next=body.getBoundingClientRect();
     const top=box?.height?box.top-offset:next.top+next.height*(y-rect.top)/rect.height-view.clientHeight/2;
     view.scrollTop+=top-view.getBoundingClientRect().top;
   };
@@ -1418,7 +1465,7 @@ function assistantRow(previous,shape,text,thread){
 }
 // Keep the plain stream fast. When math closes, reuse the final renderer but
 // with no project context: transient text can never offer a file action.
-function syncAssistantStream(parent,text){
+function syncAssistantStream(parent,text,afterRows){
   if(parent.replySource===text)return;
   if(/\\[)\]]|\$[^$\n]*\$/.test(text)){
     const next=document.createDocumentFragment();
@@ -1428,7 +1475,8 @@ function syncAssistantStream(parent,text){
       const restore=first?replyReading(parent,text,nearEnd()):null;
       parent.replySource=text;
       extendResponse(parent,next);
-      restore?.(parent);
+      if(restore&&afterRows)afterRows.push(()=>restore(parent));
+      else restore?.(parent);
       return;
     }
   }
@@ -1483,7 +1531,8 @@ function extendResponse(parent,next){
         if(old.firstChild.firstChild.data!==part.firstChild.firstChild.data)break;
         if(source!==pre.textContent){
           extendResponse(pre,part.lastChild);
-          old.querySelector("button").textContent="复制";
+          const copy=old.querySelector("button");
+          copy.disabled=!source;copy.textContent="复制";
         }
       }else if(old.matches(".markdownTable,table,tr,th,td,ul,li,h3,h4,blockquote,code,strong")||
           old.localName==="ol"&&old.start===part.start){
@@ -1525,6 +1574,11 @@ function messageRow(e,thread,status,replies){
   if(files&&!agent)wrap.append(files);
   if(agent||bubble.hasChildNodes()||!files)wrap.append(bubble);
   if(files&&agent)wrap.append(files);
+  if(e.role==="user"&&["rejected","unknown"].includes(e.delivery)){
+    const message=e.delivery==="rejected"?"引擎未接受这条追加指令":"未能确认是否送达，请先核对会话";
+    const notice=el("small",message,"problem");
+    notice.setAttribute("role","status");wrap.append(notice);
+  }
   wrap.append(footer);
   row.append(wrap);return row;
 }
@@ -1663,7 +1717,7 @@ function syncReply(r){
   if(current?.session!==r.session)return;
   const card=[...$("decisions").children].find(node=>node.dataset.request===r.request);
   if(!card)return;
-  const restore=answerAnchor(),editable=["BAD_DECISION","BAD_INPUT"].includes(r.rejection);
+  const restore=answerAnchor(),editable=r.editable||["BAD_DECISION","BAD_INPUT"].includes(r.rejection);
   // A long form can end at the bottom of the viewport. Follow its error
   // or status action only while the user is still looking at that request.
   const report=card.querySelector(".replyStatus"),focus=document.activeElement;

@@ -45,21 +45,43 @@ const MAX_DECODED: u64 = 1 << 30;
 // A native resume may append immediately. Compression in the other
 // direction must preserve every byte, including the exact length.
 #[derive(Default)]
-pub(super) struct Prefix(OnceLock<(u64, blake3::Hash)>);
+pub(super) struct Prefix {
+    packed: OnceLock<(u64, blake3::Hash)>,
+    plain: std::sync::Mutex<Option<(Stamp, blake3::Hash)>>,
+}
 impl Prefix {
+    pub fn confirmed(&self, stamp: Stamp) -> bool {
+        self.plain
+            .lock()
+            .unwrap()
+            .is_some_and(|(seen, _)| seen == stamp)
+    }
     pub fn remember(&self, file: &Log, stamp: Stamp, data: &[u8]) -> Result<()> {
-        if !file.compressed
-            && self.0.get().is_none()
-            && file.len <= data.len() as u64
-            && file_stamp(&file.file)? == stamp
-        {
+        if file.compressed || self.confirmed(stamp) {
+            return Ok(());
+        }
+        let digest = (file.len <= data.len() as u64).then(|| {
             let contents = &data[data.len() - file.len as usize..];
-            let _ = self.0.set((file.len, blake3::hash(contents)));
+            blake3::hash(contents)
+        });
+        // A newer reader can finish first. Recheck the open file while
+        // publishing and retire the old proof even for a partial new page.
+        let mut slot = self.plain.lock().unwrap();
+        if file_stamp(&file.file)? == stamp && !slot.is_some_and(|(seen, _)| seen == stamp) {
+            *slot = digest.map(|hash| (stamp, hash));
         }
         Ok(())
     }
     pub fn matches(&self, entry: &Entry) -> Result<bool> {
-        let Some((size, digest)) = self.0.get() else {
+        let source = if packed(&entry.path) {
+            self.plain
+                .lock()
+                .unwrap()
+                .map(|(stamp, hash)| (stamp.len, hash))
+        } else {
+            self.packed.get().copied()
+        };
+        let Some((size, digest)) = source else {
             return Ok(false);
         };
         let mut file = checked(&entry.path)?;
@@ -68,19 +90,19 @@ impl Prefix {
         }
         if packed(&entry.path) {
             let decoded = Log::open(file, &entry.path, entry.version.len, 0, Some(&entry.prefix))?;
-            return Ok(decoded.len == *size
-                && entry.prefix.0.get() == self.0.get()
+            return Ok(decoded.len == size
+                && entry.prefix.packed.get().copied() == source
                 && file_stamp(&decoded.file)? == entry.version);
         }
-        if entry.version.len < *size {
+        if entry.version.len < size {
             return Ok(false);
         }
         let mut hash = blake3::Hasher::new();
-        let count = io::copy(&mut file.by_ref().take(*size), &mut hash)?;
+        let count = io::copy(&mut file.by_ref().take(size), &mut hash)?;
         let same =
-            count == *size && hash.finalize() == *digest && file_stamp(&file)? == entry.version;
+            count == size && hash.finalize() == digest && file_stamp(&file)? == entry.version;
         if same && count == entry.version.len {
-            let _ = entry.prefix.0.set((*size, *digest));
+            *entry.prefix.plain.lock().unwrap() = Some((entry.version, digest));
         }
         Ok(same)
     }
@@ -169,7 +191,7 @@ impl Log {
             file.rewind()?;
             len = 0;
             let mut hash = proof
-                .filter(|p| p.0.get().is_none())
+                .filter(|p| p.packed.get().is_none())
                 .map(|_| blake3::Hasher::new());
             let mut input = reader(&mut file, true)?;
             let mut buf = [0; 64 * 1024];
@@ -189,7 +211,7 @@ impl Log {
             }
             ensure!(len > 0, "CORRUPT_HISTORY");
             if let (Some(proof), Some(hash)) = (proof, hash) {
-                let _ = proof.0.set((len, hash.finalize()));
+                let _ = proof.packed.set((len, hash.finalize()));
             }
         }
         Ok(Self {
@@ -256,7 +278,6 @@ async fn compressed_history() -> Result<()> {
         claude: project.join(".claude"),
         agy: project.join("absent"),
         project,
-        #[cfg(windows)]
         installations: Default::default(),
     };
     let dir = cfg.codex.join("sessions/2026/01/01");
@@ -402,6 +423,16 @@ async fn compressed_history() -> Result<()> {
         .run(&cfg, &request, None, true, Pins::default())
         .await?;
     assert_eq!(restored["events"], branch["events"]);
+    let watch = Op::Watch {
+        settled: false,
+        session: entries[&child].key.clone(),
+        since: restored["observation"].as_str().map(str::to_string),
+        event_base: None,
+    };
+    let heartbeat = library
+        .run(&cfg, &watch, None, true, Pins::default())
+        .await?;
+    assert_eq!(heartbeat, json!({"cursor":restored["observation"]}));
     fs::write(&plain, data.replace("prompt 119", "prompt xxx"))?;
     let unchanged = Op::Watch {
         session: entries[&child].key.clone(),
@@ -412,6 +443,12 @@ async fn compressed_history() -> Result<()> {
     assert!(
         library
             .run(&cfg, &unchanged, None, true, Pins::default())
+            .await
+            .is_err()
+    );
+    assert!(
+        library
+            .run(&cfg, &watch, None, true, Pins::default())
             .await
             .is_err()
     );
@@ -484,12 +521,14 @@ async fn compressed_history() -> Result<()> {
     let origin = library.conversation(&cfg, &key, true).await?.origin;
     let malformed = data[..freeze].replacen(r#""prompt 119""#, "invalid-json", 1);
     fs::write(&plain, format!("{malformed}{added}\n"))?;
-    assert!(matches!(origin.extension(true).await,Err(e) if e.to_string()=="CORRUPT_HISTORY"));
+    assert!(
+        matches!(origin.extension(true, None).await,Err(e) if e.to_string()=="CORRUPT_HISTORY")
+    );
     let context = json!({"type":"turn_context","payload":{"model":"native-after","effort":"high"}});
     let extended = format!("{}{context}\n{added}\n", &data[..freeze]);
     fs::write(&plain, &extended)?;
     library.entries(&cfg, true).await?;
-    let changed = origin.extension(false).await?.unwrap();
+    let changed = origin.extension(false, None).await?.unwrap();
     assert_eq!(changed.observed.unwrap()["model"], "native-after");
     let extended_origin = changed.next;
     fs::write(&packed, zstd::encode_all(extended.as_bytes(), 1)?)?;
@@ -538,6 +577,46 @@ async fn compressed_history() -> Result<()> {
             view.origin.verify().await?;
         }
         fs::remove_file(&packed)?;
+    }
+    // An open watch can read an external reply before the next index
+    // refresh. Both immediate and later compression must use the last
+    // fully observed bytes, never just the original shorter transcript.
+    for refresh in [false, true] {
+        for stale in [false, true] {
+            let library = Library::default();
+            let small = &data[..freeze];
+            fs::write(&plain, small)?;
+            let key = library.entries(&cfg, true).await?[&plain].key.clone();
+            let initial = library
+                .run(&cfg, &transcript(&key), None, true, Pins::default())
+                .await?;
+            let watch = Op::Watch {
+                session: key.clone(),
+                since: Some(initial["observation"].as_str().unwrap().to_owned()),
+                event_base: None,
+                settled: false,
+            };
+            let full = format!("{small}{added}\n");
+            fs::write(&plain, &full)?;
+            let latest = library
+                .run(&cfg, &watch, None, true, Pins::default())
+                .await?;
+            assert!(latest["events"].to_string().contains("native continuation"));
+            if refresh {
+                library.entries(&cfg, true).await?;
+            }
+            let incoming = if stale { small } else { full.as_str() };
+            fs::write(&packed, zstd::encode_all(incoming.as_bytes(), 1)?)?;
+            fs::remove_file(&plain)?;
+            assert_eq!(
+                library
+                    .run(&cfg, &watch, None, true, Pins::default())
+                    .await
+                    .is_ok(),
+                !stale
+            );
+            fs::remove_file(&packed)?;
+        }
     }
     Ok(())
 }

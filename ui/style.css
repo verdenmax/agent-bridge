@@ -57,7 +57,7 @@ body:not(.mobile) #modal.taskEditor{width:min(680px,94vw);padding:26px 30px 28px
 .taskDefaults{min-height:14rem}
 .taskLoading,.taskSetup>.fixedProject:first-child{margin-top:16px}
 .taskLoading{animation:drawer-hint 90ms 180ms backwards}
-#modal.taskEditor #prompt:focus{border-color:var(--accent)}
+#modal.taskEditor #prompt:focus-visible{outline-offset:-2px}
 #modal.taskEditor #taskProject{max-width:84%}
 /* Keep close and error feedback visible even in short windows. */
 #modal[open]:not(.navDrawer){display:flex;flex-direction:column;overflow:hidden}
@@ -310,9 +310,11 @@ bridge-formula .katex-display>.katex>.katex-html>.katex-tag{position:static;floa
 .pairArt{display:none}
 /* At startup and during a device switch neither pairing nor the old shell is usable. */
 #deviceStatus{display:none}
-.mobile #welcome[hidden]~#shell[hidden]~#deviceStatus{
-  display:grid;place-content:center;height:100%;background:var(--canvas);color:var(--muted)
+.mobile #welcome[hidden]~#shell:is([hidden],[inert])~#deviceStatus{
+  position:fixed;inset:0;z-index:5;display:grid;place-content:center;background:var(--canvas);color:var(--muted)
 }
+/* While the sheet is open its own status announces the same operation. */
+.mobile #shell[inert]~#deviceStatus:has(~#modal[open]){display:none}
 .mobile #welcome{
   --pair-accent:#574be5;--pair-panel:var(--canvas);--pair-wash:#eeedff;
   background:var(--pair-panel);padding:4px clamp(20px,6vw,34px) 0
@@ -492,7 +494,7 @@ bridge-formula .katex-display>.katex>.katex-html>.katex-tag{position:static;floa
 #modelPicker small:empty,.taskPicker small:empty,.mobile #policy span{display:none}
 #modelPicker[aria-expanded=true],#policy[aria-expanded=true],.taskPicker[aria-expanded=true]{background:var(--chip-hover)}
 @media(hover:hover){#policy:hover,#modelPicker:hover,.taskPicker:hover{background:var(--chip-hover)}}
-.taskPicker{max-width:66%}
+.taskPicker{max-width:66%;scroll-margin-block:4px}
 .mobile #modelPicker{font-size:13px;flex-shrink:1;min-width:0;max-width:none;padding:5px 8px}
 #choicePanel{scroll-padding-block:6px;--range:#1185fc;position:fixed;inset:auto;margin:0;width:min(310px,100vw - 24px);max-width:calc(var(--menu-width,100vw) - 24px);box-sizing:border-box;padding:6px;border-radius:20px;color:var(--ink);background:var(--surface);border:1px solid var(--stroke);box-shadow:0 10px 35px #10122522;overflow:auto;overscroll-behavior:contain}
 .mobile #choicePanel{max-width:calc(var(--menu-width,100vw) - var(--gutter) * 2)}
@@ -554,6 +556,10 @@ bridge-formula .katex-display>.katex>.katex-html>.katex-tag{position:static;floa
   }
   .taskUnread{background:Highlight;forced-color-adjust:none}
   .search input:focus-visible,#text:focus-visible{outline:2px solid Highlight;outline-offset:2px}
+  /* System colors remove the custom track gradient and thumb shadow. */
+  #choicePanel #effortRange{appearance:auto}
+  #effortRange::-webkit-slider-thumb{all:revert}
+  #effortRange::-moz-range-thumb{all:revert}
 }
 .taskSpinner{
   margin-inline:3px;flex:none;width:14px;height:14px;border-radius:50%;
@@ -973,6 +979,12 @@ body:not(.mobile) #agents[open]{
   #modal.navDrawer .drawerTools .primary{padding-inline:6px}
   #modal.navDrawer #dialogBody:has(.drawerTools){scroll-padding-top:0}
 }
+/* At smaller widths the search cannot share the header. Let it scroll
+   with the results so that a keyboard never hides the only usable row. */
+@container taskDrawer (max-height:163px) and (width < 350px){
+  #modal.navDrawer .drawerTools{position:static}
+  #modal.navDrawer #dialogBody:has(.drawerTools){scroll-padding-top:0}
+}
 body:not(.mobile) #modal.quotaPage{
   position:fixed;margin:0;inset:auto auto 74px 18px;height:35rem;max-height:calc(100dvh - 98px);
   width:min(365px,100vw - 36px);padding:14px 20px 18px;border:1px solid var(--stroke);
@@ -1060,6 +1072,24 @@ body:not(.mobile) .quotaList section{padding-top:9px}
   .mobile #scroll:has(.answerField :focus){min-height:max(52px,18cqh)}
   .mobile #messages .answerField textarea{max-height:18cqh}
   .mobile #scroll:has(.answerField :focus)+.latestAnchor{visibility:hidden}
+}
+/* Large text must leave room for both 48px action rows while rotating. */
+@container phoneScreen (max-height:210px){
+  .mobile #commands{flex-direction:row;align-items:center;gap:6px}
+  .mobile #commands>span{min-width:0}
+  .mobile #sessionTitle{line-height:1.2}
+  .mobile #sessionMeta{max-width:42%}
+  /* followDraft already keeps both rows in view as attachment text grows. */
+  .mobile #footer:has(#text:focus,.listening){overflow-anchor:none}
+  /* If three touch rows and one line of feedback cannot fit, let the
+     whole view scroll as well as the contents of a long notice. */
+  .mobile main{overflow-y:auto}
+  .mobile #banner{flex:none;padding-block:0;line-height:1.2;max-height:1.2em;overflow:auto}
+  .mobile #banner:not([hidden])~#scroll:not(:has(.answerField :focus)){min-height:0}
+}
+@container phoneScreen (max-height:210px) and (max-width:420px){
+  .mobile #heading:has(.agentToggle:not([hidden])){flex-basis:132px}
+  .mobile #heading:has(.agentToggle:not([hidden])) #sessionMeta{display:none}
 }
 /* Two 48px rows must also fit before the keyboard finishes closing. */
 @container phoneScreen (max-height:181px){
@@ -1173,12 +1203,22 @@ body:not(.mobile) #modal:has(.messageEdit,.sharePreview){width:min(620px,96vw)}
 }
 .mobile #modal .messageEditActions{margin-top:0;flex:none}
 .mobile #modal .messageEditActions button{padding-inline:clamp(1px,10vw - 27px,12px)}
-.mobile.shortViewport #modal:has(.messageEdit){padding-block:10px 6px}
-.mobile.shortViewport #modal:has(.messageEdit) .dialogTop{padding-top:0;margin-bottom:2px}
+.mobile:where(.shortViewport) #modal:has(.messageEdit){padding-block:10px 6px}
+.mobile:where(.shortViewport) #modal:has(.messageEdit) .dialogTop{padding-top:0;margin-bottom:2px}
 .mobile.shortViewport #modal:has(.messageEdit) .dialogTop:before{top:-6px}
-.mobile.shortViewport #modal #dialogBody:has(.messageEdit)>p{display:none}
-.mobile.shortViewport #modal textarea.messageEdit{padding:4px 8px}
+.mobile.shortViewport #modal #dialogBody:has(.messageEdit)>p{position:absolute;height:1px;clip-path:inset(50%)}
+.mobile:where(.shortViewport) #modal textarea.messageEdit{padding:4px 8px}
 .mobile.shortViewport #modal .messageEditActions{gap:3px}
+/* The sheet is outside #shell. Measure the panned keyboard viewport only
+   while editing a copy, so neither the draft nor the drawer changes size. */
+body.mobile:has(>#modal[open] .messageEdit){container:copyScreen / size}
+@container copyScreen (height<230px){
+  .mobile #modal:has(.messageEdit){padding-block:clamp(4px,100cqh - 140px,8px) clamp(0px,100cqh - 152px,4px)}
+  .mobile #modal:has(.messageEdit) .dialogTop{padding-top:0;margin-bottom:0}
+  .mobile #modal #dialogBody:has(.messageEdit){gap:clamp(0px,100cqh - 152px,6px)}
+  .mobile #modal textarea.messageEdit{min-height:32px;padding-block:2px;line-height:1.15;outline-offset:-2px}
+  .mobile .messageEditActions button{line-height:1.2}
+}
 .messageEditActions{gap:6px;justify-content:flex-start}
 .messageEditActions button{min-height:44px}
 .messageEditActions .primary{margin-left:auto;border-radius:24px}

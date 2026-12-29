@@ -37,6 +37,52 @@ pub fn engine_path() -> OsString {
     std::env::join_paths(dirs).expect("absolute PATH components")
 }
 
+// Directory order is fixed by the service environment. Recheck the actual
+// files on every launch and inventory read, including after an installation.
+pub struct Installations(pub std::sync::Arc<[PathBuf]>);
+
+impl Default for Installations {
+    fn default() -> Self {
+        Self(std::env::split_paths(&engine_path()).collect())
+    }
+}
+
+impl Installations {
+    pub async fn read(
+        &self,
+        agy: &Path,
+        required: Option<&str>,
+    ) -> Result<std::sync::Arc<engines::Inventory>> {
+        let paths = self.0.clone();
+        let agy = agy.to_owned();
+        let required = required.map(str::to_owned);
+        Ok(tokio::task::spawn_blocking(move || {
+            let engines = engines::COMMANDS
+                .into_iter()
+                .filter(|(name, _)| required.as_deref().is_none_or(|id| id == *name))
+                .map(|(name, command)| {
+                    let path = if name == "antigravity" {
+                        agy.as_path()
+                    } else {
+                        Path::new(command)
+                    };
+                    (name, engines::Engine::unix(path, &paths))
+                })
+                .collect();
+            std::sync::Arc::new(engines)
+        })
+        .await?)
+    }
+
+    pub async fn program(&self, agy: &Path, name: &str) -> Result<PathBuf> {
+        self.read(agy, Some(name))
+            .await?
+            .get(name)
+            .context("BAD_HARNESS")?
+            .program()
+    }
+}
+
 pub fn default_state() -> PathBuf {
     crate::dir("XDG_STATE_HOME", ".local/state").join("agent-bridge")
 }

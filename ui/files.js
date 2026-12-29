@@ -56,7 +56,8 @@ const messageFiles=(()=>{
     visible?.disconnect();removals.disconnect();
   }
   function closeProject(){
-    if(projectPreview)close();
+    if(!projectPreview)return false;
+    close();return true;
   }
   const locator=/(?:#L|:)([1-9]\d{0,7})(?:(?:C|:)\d+)?(?:-L?\d+(?:[C:]\d+)?)?/i;
   const lineSuffix=new RegExp(locator.source+"$","i");
@@ -114,14 +115,21 @@ const messageFiles=(()=>{
     groupPath.lastIndex=i;
     return groupPath.test(text);
   }
-  function closing(text,start){
+  function closing(text,start,extend){
     const open=text[start],label=open==="[",close=label?"]":")";
     // Quoted titles, code spans and <destinations> can themselves contain
     // unpaired brackets. Windows drive paths use backslashes as separators.
     const literal=label?/`[^`\n]*`/y:new RegExp("<[^>\\n]*>|"+title.source,"y");
     const windows=!label&&drive.test(text.slice(start+1,start+4));
     let depth=1;
-    for(let i=start+1;i<text.length&&(!label||i-start<=2049);i++){
+    for(let i=start+1;!label||i-start<=2049;i++){
+      if(i>=text.length){
+        // Bound lookahead across lines even for an unclosed destination.
+        if(i-start>2049)return -1;
+        const next=extend?.();
+        if(!next)break;
+        text=next;
+      }
       literal.lastIndex=i;
       if(literal.test(text)){i=literal.lastIndex-1;continue;}
       if(text[i]==="\\"&&!windows&&(label||!groupAt(text,i))){i++;continue;}
@@ -184,7 +192,7 @@ const messageFiles=(()=>{
       // A script, interpreter or flag before another filename is a
       // command. Keep ordinary spaces in paths such as ./初稿 A/文件.md.
       const program=args[1].split(/[\\/]/).at(-1);
-      return !/^[a-z][\w.+-]*$/i.test(args[1])&&!/^--?\S/.test(args[2])&&
+      return !/^[a-z][\w.+-]*$/i.test(args[1])&&!/^(?:--?\S|\.{1,2}[\\/])/.test(args[2])&&
         !/^(?:python[\d.]*|node|bash|sh|pwsh|.+\.(?:[cm]?[jt]s|py|sh|ps1|exe|bat|cmd))$/i.test(program);
     }
     return !/\s/.test(path)&&(filePreview.codeNames.test(path)||
@@ -203,8 +211,14 @@ const messageFiles=(()=>{
     }
     return -1;
   }
-  function inline(node,text,thread,cwd,refs){
+  function inline(node,text,thread,cwd,refs,more){
     const link=thread?.offline?offlineFiles.reference:onlineLink;
+    function extend(){
+      const line=more?.();
+      if(!line)return;
+      text+="\n"+line;
+      return text;
+    }
     function record(f,implicit=false){
       const old=refs?.get(f.path);
       if(refs&&(!old||f.line&&!old.line)){
@@ -257,17 +271,31 @@ const messageFiles=(()=>{
         node.append(math);
         parts.lastIndex=match.index+math.source.length;
       }else if(token.endsWith("[")){
-        const end=closing(text,parts.lastIndex-1);
+        const end=closing(text,parts.lastIndex-1,extend);
         // During append, a label may still acquire an external destination.
         // Leave it literal until the next character resolves the ambiguity.
         if(end<0||end===text.length-1){
           plain(text.slice(pos,match.index));node.append(text.slice(match.index));return;
         }
-        if(text[end+1]!=="(")continue;
-        const through=closing(text,end+1);
+        // Reference links and definitions are literal. A filename inside
+        // either label says nothing about the actual destination.
+        if(text[end+1]===":"&&!text.slice(0,match.index).trim()){
+          node.append(text.slice(pos));return;
+        }
+        if(text[end+1]!=="("){
+          const reference=/^[ \t]*\[/.exec(text.slice(end+1));
+          if(!reference)continue;
+          const tail=closing(text,end+reference[0].length,extend);
+          // In "[1][file](path)" the second label owns its own destination.
+          const stop=tail<0?text.length:text[tail+1]==="("?end+1:tail+1;
+          plain(text.slice(pos,match.index));node.append(text.slice(match.index,stop));
+          pos=parts.lastIndex=stop;continue;
+        }
+        const through=closing(text,end+1,extend);
         plain(text.slice(pos,match.index));
         if(through<0){node.append(text.slice(match.index));return;}
-        const f=text[match.index-1]!=="\\"&&ref(destination(text.slice(end+2,through)),"link");
+        const singleLine=!text.slice(match.index,through).includes("\n");
+        const f=singleLine&&text[match.index-1]!=="\\"&&ref(destination(text.slice(end+2,through)),"link");
         const label=text.slice(parts.lastIndex,end).replace(/^(`|\*\*)(.+)\1$/,"$2");
         if(!f)node.append(text.slice(match.index,through+1));
         else if(thread?.offline||token!=="!["||label.trim()&&(match.index||through+1<text.length||node.matches?.("li,td,th")))

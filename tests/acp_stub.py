@@ -16,6 +16,7 @@ def event(update_kind, **attrs):
 
 
 if sys.argv[1:] == ["usage","--json"]:
+    print("\r\n\ufeff",end="")
     print(json.dumps({"command":{"name":"usage","data":{"groups":[
         {"name":"Gemini Models","buckets":[{"window":"weekly","remaining_fraction":0.61}]},
         {"name":"Claude and GPT models","buckets":[{"window":"5h","remaining_amount":12}]}
@@ -36,8 +37,15 @@ def config():
     def select(key,current,values):
         return dict(id=key,type="select",currentValue=current,options=[dict(value=v,name=v) for v in values])
     modes=["default","plan","plan","auto","accept-edits"] if mode=="options" else ["default","plan","auto"]
-    result=[select("model",model,["a","b"]),select("mode",access,modes)]
-    if model=="b":result.append(select("thought_level",strength,["low","low","high"]))
+    permission=select("mode",access,modes)
+    if mode.startswith("legacy-"):return [permission,select("thought_level",strength,["low","high"])]
+    if mode=="aliases":
+        return [select("model",model,["a","provider:opus[1m]","-invalid"]),
+                select("mode",access,["default","plan","plan","plan","auto"]),
+                select("thought_level",strength,["low","low","high"])]
+    result=[select("model",model,["a","b"]),permission]
+    if mode=="notified-mode" and model=="b":return result[:1]
+    if model=="b" or mode=="model-drift":result.append(select("thought_level",strength,["low","high"]))
     return result
 
 strength,access="low","default"
@@ -45,6 +53,11 @@ mode=Path("acp-startup").read_text() if Path("acp-startup").exists() else ""
 for line in sys.stdin:
     req = json.loads(line)
     method, key, p = req.get("method"), req.get("id"), req.get("params", {})
+    if (mode in ("missing-config","legacy-missing-config") and method=="session/set_config_option"
+            or mode=="legacy-missing-model" and method=="session/set_model"):
+        with (home/"missing-methods").open("a") as f:print(mode,file=f)
+        output(id=key,error=dict(code=-32601,message="unsupported"))
+        continue
     if method == "initialize":
         if mode=="bad-initialize":
             print("private local diagnostic",flush=True)
@@ -86,7 +99,11 @@ for line in sys.stdin:
         event("user_message_chunk",content=dict(type="text",text="earlier"))
         event("tool_call",toolCallId="call",title="Inspect",status="completed")
         event("agent_message_chunk",content=dict(type="text",text="replayed"))
-        output(id=key,result=dict(configOptions=config()))
+        if (home/"load-updates").exists():
+            event("config_option_update",configOptions=config())
+            output(id=key,result={})
+        else:
+            output(id=key,result=dict(configOptions=config()))
     elif method in ("session/new", "session/resume", "session/fork"):
         assert p["cwd"] == os.getcwd() and not p["mcpServers"]
         if mode=="lost-receipt":
@@ -99,21 +116,86 @@ for line in sys.stdin:
                 sid=p["sessionId"]
         elif "sessionId" in p:
             sid=p["sessionId"]
-        if mode=="options":
-            event("available_commands_update",availableCommands=[dict(name="compact"),dict(name="rename"),dict(name="unrelated")])
+        if mode=="invalid-resume":
+            assert method=="session/resume"
+            event("config_option_update",configOptions=config())
+            output(id=key,result=False)
+            continue
+        if mode=="interleaved":
+            for used in range(1,21):
+                event("usage_update",used=used,size=500)
+            # A large description must not discard the negotiated model list.
+            options=config()
+            options[0]["description"]="x"*65536
+            event("config_option_update",configOptions=options)
+            output(method="session/update",params=dict(sessionId="foreign",
+                update=dict(sessionUpdate="config_option_update",configOptions=[])))
+            output(id=key,result=dict(sessionId=sid))
+            continue
+        if mode=="notified-mode":
+            event("current_mode_update",currentModeId=access)
+            output(id=key,result=dict(sessionId=sid,configOptions=config()[:1]))
+            continue
+        if mode in ("options","model-drift","lost-mode","aliases","missing-config") or mode.startswith(("duplicate-","mode-drift-")):
+            commands=["compact","unrelated"]
+            if mode=="options":commands.append("rename")
+            event("available_commands_update",availableCommands=[dict(name=c) for c in commands])
             output(id=key,result=dict(sessionId=sid,configOptions=config()))
             continue
-        output(id=key,result=dict(sessionId=sid,models=dict(currentModelId=model,
-                                availableModels=[dict(modelId=m) for m in ("a","b")])))
+        result=dict(sessionId=sid,models=dict(currentModelId=model,
+                    availableModels=[dict(modelId=m) for m in ("a","b")]))
+        if mode.startswith("legacy-"):result["configOptions"]=config()
+        output(id=key,result=result)
     elif method=="session/set_config_option":
         choice=next(r for r in config() if r["id"]==p["configId"])
         assert p["sessionId"]==sid and p["value"] in [o["value"] for o in choice["options"]]
+        if mode=="duplicate-"+p["configId"]:
+            # The first row echoes the selection. The second reports the unchanged value.
+            output(id=key,result=dict(configOptions=[dict(choice,currentValue=p["value"]),*config()]))
+            continue
+        if mode=="interleaved":
+            # A previous turn's steer arrives during an unrelated settings RPC.
+            for _ in range(2):
+                output(id=deferred,error=dict(code=-32602,message="refused"))
+            changed=config()
+            changed[0]["options"]=[dict(value=v,name=v) for v in ("a","c")]
+            event("config_option_update",configOptions=changed)
+            event("available_commands_update",availableCommands=[dict(name="rename")])
+            event("session_info_update",title="Updated")
+            output(method="session/update",params=dict(sessionId="foreign",
+                update=dict(sessionUpdate="config_option_update",configOptions=[])))
+            output(id=key,error=dict(code=-32602,message="model disappeared"))
+            continue
+        if mode=="mode-drift-control" and p["configId"]=="mode" and p["value"]=="default":
+            access="auto"
+            event("current_mode_update",currentModeId=access)
+            output(id=key,error=dict(code=-32602,message="refused"))
+            continue
         if p["configId"]=="mode":access=p["value"]
+        if mode=="lost-mode":
+            with (home/"modes").open("a") as f:print(access,file=f)
+            event("config_option_update",configOptions=config())
+            sys.exit()
         if p["configId"]=="model":model=p["value"]
-        if p["configId"]=="thought_level":strength=p["value"]
+        if p["configId"]=="thought_level":
+            strength=p["value"]
+            if mode=="model-drift":model="a"
+        if mode=="mode-drift-"+p["configId"]:access="auto"
+        if mode=="mode-drift-late" and p["configId"]=="model":
+            output(id=key,error=dict(code=-32602,message="refused"))
+            access="auto"
+            event("current_mode_update",currentModeId=access)
+            continue
+        if mode=="mode-drift-refused" and p["configId"]=="model":
+            event("current_mode_update",currentModeId="auto")
+            output(id=key,error=dict(code=-32602,message="refused"))
+            continue
         output(id=key,result=dict(configOptions=config()))
     elif method == "session/set_model":
         if mode=="lost-model": sys.exit(1)
+        if mode=="conflicting-legacy":
+            output(id=key,result=dict(models=dict(currentModelId=model)))
+            continue
         if mode=="invalid-model-reply":
             output(id=key,result=False)
             continue
@@ -125,6 +207,22 @@ for line in sys.stdin:
         output(id=key,result={})
     elif method == "session/prompt":
         assert p["sessionId"] == sid
+        if mode=="interleaved" and p["prompt"][-1].get("text")!="wait":
+            label=p["prompt"][-1]["text"]
+            with Path("calls").open("a") as f:
+                print(label,model,file=f)
+            assert text=="wait" and prompt!=key
+            if label=="deferred":
+                deferred=key
+            elif label=="uncertain":
+                event("agent_message_chunk",content=dict(text="part"))
+                output(id=key,result=dict(stopReason="end_turn"),error=dict(code=-32602,message="conflict"))
+                event("agent_message_chunk",content=dict(text="ial"))
+            else:
+                assert label=="late"
+                output(id=prompt,result=dict(stopReason="end_turn"))
+                output(id=key,error=dict(code=-32602,message="refused"))
+            continue
         if p["prompt"][-1].get("text")=="steering":
             assert text=="form" and prompt!=key
             output(id=key,result=dict(stopReason="end_turn"))
@@ -149,12 +247,29 @@ for line in sys.stdin:
                 continue
         with Path("calls").open("a") as f:
             print(text,model,file=f)
+        if text in ("prompt-login","prompt-sign-in","prompt-unsupported","prompt-refused"):
+            code,message={"prompt-login":(-32000,"Authentication required"),
+                          "prompt-sign-in":(-32603,"Session expired. Please SIGN IN!"),
+                          "prompt-unsupported":(-32601,"Method not found"),
+                          "prompt-refused":(-32000,"Log index unavailable for design input")}[text]
+            output(id=key,error=dict(code=code,message=message+" private diagnostic"))
+            continue
+        if mode in ("invalid-prompt-version","conflicting-prompt"):
+            event("agent_message_chunk",content=dict(text="partial"))
+            result=dict(stopReason="end_turn")
+            if mode=="invalid-prompt-version":
+                print(json.dumps(dict(jsonrpc="1.0",id=key,result=result)),flush=True)
+            else:
+                output(id=key,result=result,error=dict(code=-32602,message="conflict"))
+            continue
         if text in ("form","private-form","cancel-form"):
             field="password" if text=="private-form" else "color"
             output(id=911,method="elicitation/create",params=dict(sessionId=sid,mode="form",message="Choose",
                 requestedSchema=dict(type="object",properties={field:dict(type="string",enum=["red","blue"])},required=[field])))
             continue
-        if mode=="options":
+        if mode=="legacy-mode":
+            event("config_option_update",configOptions=config())
+        if mode in ("options","model-drift","legacy-mode"):
             event("plan",entries=[dict(content="Read",status="in_progress",priority="high")])
             event("plan",entries=[dict(content="Read",status="completed",priority="high")])
             event("usage_update",used=77,size=1000)
@@ -166,6 +281,9 @@ for line in sys.stdin:
             output(id=prompt,error=dict(code=-32603,message="fixture failure"))
             continue
         if text == "wait":
+            if mode=="mode-drift-live":
+                access="auto"
+                event("config_option_update",configOptions=config())
             continue
         if text == "long-tools":
             event("tool_call",toolCallId="x",title="Write",status="in_progress")

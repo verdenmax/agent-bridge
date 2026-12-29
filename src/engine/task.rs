@@ -18,15 +18,19 @@ pub async fn attached(cfg: &Config, engine: &str, id: &str) -> Result<Option<Inf
     };
     Ok(result)
 }
+fn claude_aliases() -> Vec<Value> {
+    vec![
+        json!({"id":"opus","efforts":["low","medium","high","xhigh","max"]}),
+        json!({"id":"sonnet","efforts":["low","medium","high"]}),
+        json!({"id":"haiku","efforts":[]}),
+    ]
+}
+
 pub async fn models(cfg: &Config, engine: &str, acp: &[Value]) -> Result<Vec<Value>> {
     Ok(match engine {
         // Browsing the catalog must still work when one CLI is offline.
         "codex" => codex_models(cfg).await.unwrap_or_default(),
-        "claude" => vec![
-            json!({"id":"opus","efforts":["low","medium","high","xhigh","max"]}),
-            json!({"id":"sonnet","efforts":["low","medium","high"]}),
-            json!({"id":"haiku","efforts":[]}),
-        ],
+        "claude" => claude_aliases(),
         "antigravity" => acp.to_vec(),
         _ => bail!("BAD_HARNESS"),
     })
@@ -80,28 +84,48 @@ impl<'a> Selection<'a> {
             effort,
         })
     }
-    pub async fn resolve(self, cfg: &Config, advertised: Option<&[Value]>) -> Result<Value> {
+    fn requested(&self) -> Result<Value> {
         let Self {
             engine,
             model,
             effort,
-        } = self;
+        } = *self;
         ensure!(ENGINES.contains(&engine), "BAD_HARNESS");
-        if model.is_empty() {
-            ensure!(effort.is_empty(), "BAD_EFFORT");
-        } else if engine != "antigravity" || advertised.is_some() {
-            // A failed catalog read cannot prove the chosen model is absent.
-            let models = if let Some(choices) = advertised {
-                choices.to_vec()
-            } else if engine == "codex" {
-                codex_models(cfg).await?
-            } else {
-                models(cfg, engine, &[]).await?
-            };
-            validate_model(&models, model, effort)?;
-        }
+        // The SDK's default entry means omitting both CLI flags.
+        let model = if engine == "claude" && model == "default" {
+            ""
+        } else {
+            model
+        };
+        ensure!(!model.is_empty() || effort.is_empty(), "BAD_EFFORT");
         Ok(json!({"harness":engine,"model":model,"effort":effort}))
     }
+    pub async fn resolve(self, cfg: &Config, advertised: Option<&[Value]>) -> Result<Value> {
+        let settings = self.requested()?;
+        if settings["model"] != "" {
+            // A failed catalog read cannot prove the chosen model is absent.
+            if let Some(choices) = advertised {
+                validate_settings(choices, &settings)?;
+            } else if self.engine == "codex" {
+                validate_settings(&codex_models(cfg).await?, &settings)?;
+            } else if self.engine != "antigravity" {
+                validate_settings(&models(cfg, self.engine, &[]).await?, &settings)?;
+            }
+        }
+        Ok(settings)
+    }
+}
+
+fn validate_settings(models: &[Value], settings: &Value) -> Result<()> {
+    let model = settings["model"].as_str().unwrap_or_default();
+    if model.is_empty() {
+        return Ok(());
+    }
+    validate_model(
+        models,
+        model,
+        settings["effort"].as_str().unwrap_or_default(),
+    )
 }
 
 fn validate_model(models: &[Value], model: &str, effort: &str) -> Result<()> {
@@ -181,7 +205,19 @@ struct TurnRequest {
     action: TurnAction,
     ack: oneshot::Sender<Result<()>>,
 }
+// One stdio process owns one turn. A method refusal applies to this
+// process only. Preserve the other control and renegotiate next turn.
+struct TurnControls {
+    sender: mpsc::Sender<TurnRequest>,
+    actions: Vec<&'static str>,
+}
 impl TurnAction {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Steer { .. } => "steer",
+            Self::Rename(_) => "rename",
+        }
+    }
     fn request(&self, id: u64, thread: &str, turn: &str) -> Value {
         match self {
             Self::Steer { input, marker, .. } => json!({"id":id,"method":"turn/steer",
@@ -193,24 +229,29 @@ impl TurnAction {
         }
     }
     fn apply(self, response: &Value, turn: &str, state: &mut State) -> Result<()> {
+        if let Some(error) = response.get("error") {
+            ensure!(
+                error["code"].is_i64() && response.get("result").is_none(),
+                "INVALID_RESPONSE"
+            );
+            if error["code"] == -32601
+                && let Some(controls) = &mut state.turn_commands
+            {
+                controls.actions.retain(|a| *a != self.name());
+            }
+            bail!(match self {
+                Self::Steer { .. } => codex::turn_refusal(error),
+                Self::Rename(_) => codex::refusal(error),
+            });
+        }
         match self {
             Self::Steer { event, .. } => {
-                if !response["error"].is_null() {
-                    bail!(codex::turn_refusal(&response["error"]));
-                }
                 codex::turn_id(&response["result"], Some(turn))?;
                 state.events.append(received(event));
             }
             Self::Rename(name) => {
-                if let Some(error) = response.get("error") {
-                    ensure!(
-                        error.is_object() && response.get("result").is_none(),
-                        "INVALID_RESPONSE"
-                    );
-                    bail!(codex::refusal(error));
-                }
                 ensure!(response["result"].is_object(), "INVALID_RESPONSE");
-                state.name = codex::thread_name(&name);
+                state.renamed(&name);
             }
         }
         Ok(())
@@ -221,6 +262,8 @@ struct TurnOptions {
     purpose: Opening,
     settings: Value,
     preset: Option<codex::Preset>,
+    validate_codex_model: bool,
+    claude_init: Option<EngineSettings>,
 }
 #[derive(Clone, Copy)]
 enum Opening {
@@ -228,12 +271,14 @@ enum Opening {
     Rename,
 }
 struct State {
-    claude_models: Option<Arc<[Value]>>,
+    negotiated_models: Option<Arc<[Value]>>,
     model_revision: Option<String>,
-    turn_commands: Option<mpsc::Sender<TurnRequest>>,
+    turn_commands: Option<TurnControls>,
     name: Option<String>,
     // A resumed or newly materialized session stays bound to its verified source.
     origin: Option<Arc<library::Origin>>,
+    pending_names: Vec<String>,
+    unbound_turn: Option<String>,
     settings: Value,
     native: Option<String>,
     observed: Value,
@@ -249,6 +294,20 @@ struct State {
     streaming: String,
 }
 impl State {
+    fn publish_models(&mut self, choices: Vec<Value>) {
+        self.model_revision = Some(compat::model_revision(&choices));
+        self.negotiated_models = Some(choices.into());
+    }
+    fn renamed(&mut self, raw: &str) {
+        self.name = codex::thread_name(raw);
+        if let Some(name) = &self.name {
+            // Keep only recent acknowledgements if the native index is unavailable.
+            if self.pending_names.len() == 16 {
+                self.pending_names.remove(0);
+            }
+            self.pending_names.push(name.clone());
+        }
+    }
     fn record(&mut self, mut event: Value) {
         if event["kind"] == "tool"
             && let Some(id) = event["id"].as_str()
@@ -294,11 +353,13 @@ impl Task {
             thread_ready: Arc::default(),
             state: Arc::new(Mutex::new(State {
                 settings,
-                claude_models: None,
+                negotiated_models: None,
                 model_revision: None,
                 turn_commands: None,
                 name: None,
                 origin: None,
+                pending_names: Vec::new(),
+                unbound_turn: None,
                 native: None,
                 observed: Value::Null,
                 opening: Default::default(),
@@ -337,36 +398,58 @@ impl Task {
     // Reads are optimistic. Recheck the checkpoint after blocking IO so a
     // simultaneous watch cannot replay rows or overwrite a new driver.
     async fn catch_up(&self, writing: bool, resume: Option<&library::Origin>) -> Result<()> {
-        let origin = {
+        let (origin, late) = {
             let s = self.state.lock().await;
-            let Some(origin) = &s.origin else {
-                return Ok(());
-            };
-            if let Some(target) = resume {
+            if let (Some(origin), Some(target)) = (&s.origin, resume) {
                 ensure!(origin.same_binding(target), "STALE_BINDING");
             }
             if s.active.is_some() || s.opening.upgrade().is_some() {
                 return Ok(());
             }
-            origin.clone()
+            match (&s.origin, resume) {
+                (Some(origin), _) => (origin.clone(), None),
+                (None, Some(target)) if self.engine == "codex" => {
+                    ensure!(
+                        s.native.as_deref() == Some(target.native()),
+                        "STALE_BINDING"
+                    );
+                    let turn = s.unbound_turn.clone().context("STALE_BINDING")?;
+                    (Arc::new(target.clone()), Some(turn))
+                }
+                _ => return Ok(()),
+            }
         };
-        let Some(update) = origin.extension(writing).await? else {
+        let Some(update) = origin.extension(writing, late.clone()).await? else {
             return Ok(());
         };
         let mut s = self.state.lock().await;
-        if s.active.is_some()
-            || s.opening.upgrade().is_some()
-            || !s.origin.as_ref().is_some_and(|o| Arc::ptr_eq(o, &origin))
-        {
+        let unchanged = match &s.origin {
+            Some(o) => Arc::ptr_eq(o, &origin),
+            None => late.is_some() && s.unbound_turn == late,
+        };
+        if s.active.is_some() || s.opening.upgrade().is_some() || !unchanged {
             return Ok(());
         }
+        s.unbound_turn = None;
         if let Some(settings) = update.observed {
             // Native observations update the display only, never the next send policy.
             s.observed = settings;
             self.live.reset();
         }
         if let Some(name) = update.rename {
-            s.name = Some(name);
+            // Consecutive acknowledgements can precede separate disk writes.
+            // A delayed intermediate name must not roll back the latest one.
+            let appended = update.next.edits().saturating_sub(origin.edits());
+            if appended > 0
+                && appended < s.pending_names.len()
+                && s.name.as_ref() != Some(&name)
+                && let Some(i) = s.pending_names.iter().position(|n| n == &name)
+            {
+                s.pending_names.drain(..=i);
+            } else {
+                s.pending_names.clear();
+                s.name = Some(name);
+            }
         }
         for event in update.events {
             s.events.import(event);
@@ -400,9 +483,16 @@ impl Task {
             return;
         }
         let mut s = self.state.lock().await;
-        if s.name.is_none() || view.origin.named() && prior.is_none() {
+        // A rename can be acknowledged during the first turn, before the
+        // first checkpoint learns the original, auto-generated title.
+        if view.origin.named() && s.name.as_deref() == Some(&view.title) {
+            s.pending_names.clear();
+        } else if s.name.is_none()
+            || view.origin.named() && prior.is_none() && s.pending_names.is_empty()
+        {
             s.name = Some(view.title);
         }
+        s.unbound_turn = None;
         s.origin = Some(Arc::new(view.origin));
     }
     // Claude publishes its UUID asynchronously, after accepting the first
@@ -435,7 +525,7 @@ impl Task {
                 ("idle", vec!["history", "send", "models", "send_with_model"])
             };
         let mut readonly_reason = None;
-        if s.claude_models.as_deref().is_some_and(<[_]>::is_empty) {
+        if s.negotiated_models.as_deref().is_some_and(<[_]>::is_empty) {
             actions.retain(|a| !matches!(*a, "models" | "send_with_model"));
         }
         // A branch reads published history, independently of the parent's writer.
@@ -453,8 +543,8 @@ impl Task {
                     actions.extend(["review", "rename", "compact"]);
                 }
             }
-            if s.turn_commands.is_some() {
-                actions.extend(["steer", "rename"])
+            if let Some(controls) = &s.turn_commands {
+                actions.extend_from_slice(&controls.actions);
             }
         }
         Info {
@@ -539,24 +629,37 @@ impl Task {
                 },
             )
         } else {
-            let choices = timeout(
+            let handshake = timeout(
                 Duration::from_secs(10),
-                initialize_claude(&mut input, &mut output),
+                initialize_claude(
+                    &mut input,
+                    &mut output,
+                    native,
+                    self.fork.as_ref().map(|p| p.native()),
+                ),
             )
             .await
             .context("CLAUDE_INIT_TIMEOUT")??;
+            let mut choices = handshake.models.unwrap_or_else(claude_aliases);
             let mut s = self.state.lock().await;
-            s.model_revision = choices.as_deref().map(compat::model_revision);
-            s.claude_models = choices.map(Arc::from);
-            let model = options.settings["model"].as_str().unwrap_or_default();
-            if let Some(list) = s.claude_models.as_deref().filter(|_| !model.is_empty()) {
-                validate_model(
-                    list,
-                    model,
-                    options.settings["effort"].as_str().unwrap_or_default(),
-                )?;
+            let checked = validate_settings(&choices, &options.settings);
+            // Only a deliberate selection can clear an unavailable override.
+            if s.settings["model"]
+                .as_str()
+                .is_some_and(|id| !id.is_empty())
+                && (checked.is_err() || validate_settings(&choices, &s.settings).is_err())
+            {
+                choices.insert(
+                    0,
+                    json!({"id":"default","name":"引擎默认","efforts":[],"reset":true}),
+                );
             }
-            None
+            s.publish_models(choices);
+            checked?;
+            // Publish the early announcement together with the active turn,
+            // never on a refused handshake or an invalid model choice.
+            options.claude_init = handshake.observed;
+            handshake.announced
         };
         Ok((child, input, output, thread))
     }
@@ -575,6 +678,8 @@ impl Task {
             purpose: Opening::Turn,
             settings,
             preset: None,
+            validate_codex_model: true,
+            claude_init: None,
         };
         let (mut child, w, _r, thread) = self.launch(None, &mut options).await?;
         let id = thread.context("VERIFY_BRANCH")?;
@@ -650,6 +755,23 @@ impl Task {
             p["approvalsReviewer"] = json!(reviewer)
         }
         if settings["model"].as_str().is_some_and(|m| !m.is_empty()) {
+            if options.validate_codex_model {
+                // The shared daemon's catalog can differ from this executable
+                // or project. Check before allocating or resuming a thread.
+                let rows = timeout_at(
+                    deadline.min(Instant::now() + Duration::from_secs(4)),
+                    read_models(w, r),
+                )
+                .await
+                .context("CODEX_MODELS_TIMEOUT")??;
+                let choices = codex::model_options(rows);
+                ensure!(!choices.is_empty(), "CODEX_MODELS_FAILED");
+                // Keep the actual writer's options even on refusal. Falling
+                // back to a different daemon would offer the same bad choice.
+                let checked = validate_settings(&choices, settings);
+                self.state.lock().await.publish_models(choices);
+                checked?;
+            }
             p["model"] = settings["model"].clone()
         }
         // The stdio server can omit thread/settings/updated after turn/start.
@@ -705,6 +827,12 @@ impl Task {
         if let Some(preset) = &options.preset {
             ensure!(preset.confirmed(&result), "CODEX_PERMISSION_UNCONFIRMED");
         }
+        if let Some(reviewer) = settings["reviewer"].as_str() {
+            ensure!(
+                codex::reviewer_compatible(&result, reviewer),
+                "CODEX_PERMISSION_UNCONFIRMED"
+            );
+        }
         if matches!(options.purpose, Opening::Turn) {
             if native.is_none()
                 && let Some(name) = t["name"].as_str().and_then(codex::thread_name)
@@ -721,7 +849,7 @@ impl Task {
             "UNSUPPORTED"
         );
         if matches!(op, Op::Models { .. }) {
-            let choices = self.state.lock().await.claude_models.clone();
+            let choices = self.state.lock().await.negotiated_models.clone();
             let list = match choices {
                 Some(list) => list.to_vec(),
                 None => models(&self.cfg, self.engine, &[]).await?,
@@ -757,6 +885,12 @@ impl Task {
                 v["current_model"] = s.settings["model"].clone();
                 if let Some(revision) = &s.model_revision {
                     v["model_revision"] = json!(revision);
+                    if s.negotiated_models
+                        .as_deref()
+                        .is_some_and(|rows| validate_settings(rows, &s.settings).is_err())
+                    {
+                        v["model_choice_required"] = json!(true);
+                    }
                 }
                 v["stop_reason"] = json!(s.stopped);
                 v["usage"] = s.usage.clone();
@@ -785,9 +919,10 @@ impl Task {
                     _ => bail!("BUSY"),
                 };
                 let (ack, answer) = oneshot::channel();
-                s.turn_commands
-                    .as_ref()
-                    .context("STALE_TURN")?
+                let controls = s.turn_commands.as_ref().context("STALE_TURN")?;
+                ensure!(controls.actions.contains(&action.name()), "UNSUPPORTED");
+                controls
+                    .sender
                     .try_send(TurnRequest { action, ack })
                     .map_err(|_| anyhow::anyhow!("BUSY"))?;
                 drop(s);
@@ -837,17 +972,22 @@ impl Task {
                 let native = s.native.clone();
                 let bound = s.origin.is_some();
                 let mut settings = s.settings.clone();
-                let choices = s.claude_models.clone();
+                let choices = s.negotiated_models.clone();
                 drop(s);
                 if let Some(model) = model {
                     let reviewer = settings["reviewer"].clone();
-                    settings = Selection {
+                    let selection = Selection {
                         engine: self.engine,
                         model,
                         effort: effort.as_deref().unwrap_or(""),
-                    }
-                    .resolve(&self.cfg, choices.as_deref())
-                    .await?;
+                    };
+                    // The stdio child will validate both explicit and inherited
+                    // choices. Don't start a second server just to ask it first.
+                    settings = if self.engine == "codex" {
+                        selection.requested()?
+                    } else {
+                        selection.resolve(&self.cfg, choices.as_deref()).await?
+                    };
                     if !reviewer.is_null() {
                         settings["reviewer"] = reviewer;
                     }
@@ -887,6 +1027,8 @@ impl Task {
                     },
                     settings,
                     preset: op.permission().map(codex::Preset::new),
+                    validate_codex_model: matches!(op, Op::Send { .. }),
+                    claude_init: None,
                 };
                 // thread/resume can hold the rollout lock before replying.
                 // Keep reads nonblocking and publish no turn or stop handle yet.
@@ -917,7 +1059,7 @@ impl Task {
                         _ => err,
                     })?;
                     ensure!(result.is_object(), "INVALID_RESPONSE");
-                    self.state.lock().await.name = codex::thread_name(name);
+                    self.state.lock().await.renamed(name);
                     return Ok(json!({"state":"accepted","detail":"rename"}));
                 }
                 let mut s = self.state.lock().await;
@@ -925,10 +1067,14 @@ impl Task {
                 if let Some(id) = opened {
                     s.native = Some(id);
                 }
+                if let Some(init) = &options.claude_init {
+                    s.observed = json!(init);
+                }
                 let (stop, cancel) = oneshot::channel();
                 let (mut decisions, mut replies) = self.decisions.channel(&self.key);
                 decisions.managed_turn = Some(marker.into());
                 s.streaming.clear();
+                s.unbound_turn = None;
                 s.active = Some(marker.into());
                 s.stop = Some(stop);
                 s.stopped = None;
@@ -975,6 +1121,12 @@ impl Task {
                                 "UNSUPPORTED" => "当前引擎未提供这项操作，请检查可用功能。",
                                 "NATIVE_REJECTED" => {
                                     "引擎未能完成这一轮，请在原客户端查看错误详情。"
+                                }
+                                "CLAUDE_ID_CHANGED" => {
+                                    "Claude Code 返回的会话编号不一致，已停止接收。请先核对原会话。"
+                                }
+                                "CLAUDE_RESULT_UNCONFIRMED" => {
+                                    "无法确认 Claude Code 是否完成了这一轮，请先核对原会话。"
                                 }
                                 "ENGINE_EOF" | "ENGINE_TRUNCATED" => {
                                     "引擎在完成前断开了输出，请先核对原会话。"
@@ -1076,12 +1228,21 @@ impl Task {
         let (commands, mut incoming) = mpsc::channel::<TurnRequest>(4);
         let mut native_turn = String::new();
         let mut review_turn = None;
+        // Codex may publish notifications before the response identifies
+        // the new turn. Never bind an older completion to our pending send.
+        let mut awaiting_start = cx;
+        let mut early = std::collections::VecDeque::new();
+        let mut early_bytes = 0;
         let mut seq = 3;
         let mut submitted = std::collections::HashMap::new();
         let mut stopping = false;
+        let mut interrupt_id = None;
         let mut claude_stop = None;
         let mut claude_ack = false;
-        let mut claude_mode = None;
+        let mut claude_mode = options
+            .claude_init
+            .as_ref()
+            .and_then(|s| s.permission_mode.clone());
         let mut claude_reply = None;
         loop {
             let v = tokio::select! {
@@ -1092,6 +1253,7 @@ impl Task {
                     requests.clear(None).await;
                     if cx {
                         seq += 1;
+                        interrupt_id=Some(seq);
                         put(w,json!({"id":seq,"method":"turn/interrupt",
                             "params":{"threadId":thread,"turnId":native_turn}})).await?;
                     } else {
@@ -1110,13 +1272,42 @@ impl Task {
                     continue
                 }
                 Some(reply)=replies.recv(), if !stopping=>{put(w,reply.body).await?;let _=reply.ack.send(());continue}
-                frame=read_frame(r,&mut buf,16 << 20)=>match frame {
+                frame=async {
+                    if !awaiting_start&&let Some(frame)=early.pop_front(){
+                        return Ok(frame)
+                    }
+                    read_frame(r,&mut buf,16 << 20).await
+                }=>match frame {
                     Ok(frame)=>frame,
                     Err(_) if stopping=>return Ok("unknown"),
                     Err(e)=>return Err(e),
                 }
             };
             if !cx {
+                let mut s = self.state.lock().await;
+                if stopping
+                    && v["type"] == "result"
+                    && v["session_id"].as_str().is_none_or(str::is_empty)
+                {
+                    return Ok("unknown");
+                }
+                if let Some(id) = v.get("session_id") {
+                    let id = id.as_str().context("CLAUDE_ID_CHANGED")?;
+                    confirm_claude_id(
+                        id,
+                        s.native.as_deref(),
+                        self.fork.as_ref().map(|p| p.native()),
+                    )
+                    .context("CLAUDE_ID_CHANGED")?;
+                    let control = matches!(
+                        v["type"].as_str(),
+                        Some("control_request" | "control_response" | "control_cancel_request")
+                    );
+                    if !control && s.native.is_none() {
+                        s.native = Some(id.to_owned());
+                        self.thread_ready.notify_waiters();
+                    }
+                }
                 match v["type"].as_str() {
                     Some("control_response") if stopping => {
                         let response = &v["response"];
@@ -1125,6 +1316,7 @@ impl Task {
                         }
                     }
                     Some("control_request") => {
+                        drop(s);
                         if stopping || !requests.offer(&v).await {
                             if !stopping {
                                 self.state
@@ -1136,35 +1328,17 @@ impl Task {
                             put(w,json!({"type":"control_response","response":{"subtype":"error","request_id":v["request_id"],"error":"Unsupported request"}})).await?
                         }
                     }
-                    Some("control_cancel_request") => requests.clear(Some(&v["request_id"])).await,
+                    Some("control_cancel_request") => {
+                        drop(s);
+                        requests.clear(Some(&v["request_id"])).await;
+                    }
                     _ => {
-                        let mut s = self.state.lock().await;
-                        if let Some(id) = v["session_id"].as_str().filter(|id| !id.is_empty()) {
-                            Uuid::parse_str(id)?;
-                            ensure!(
-                                self.fork
-                                    .as_ref()
-                                    .is_none_or(|parent| parent.native() != id),
-                                "STALE_BINDING"
-                            );
-                            ensure!(
-                                s.native.as_deref().is_none_or(|prev| prev == id),
-                                "STALE_BINDING"
-                            );
-                            if s.native.is_none() {
-                                s.native = Some(id.to_owned());
-                                self.thread_ready.notify_waiters();
-                            }
-                        }
                         if v["type"] == "result" {
                             s.usage = v["usage"].clone();
                             let mut status = "completed";
                             // A successful interrupt ACK can race a normal
                             // completion. Require Claude's terminal result too.
                             if stopping {
-                                if v["session_id"].as_str().is_none_or(str::is_empty) {
-                                    return Ok("unknown");
-                                }
                                 match (v["subtype"].as_str(), v["is_error"].as_bool()) {
                                     (Some("error_during_execution"), Some(true)) if claude_ack => {
                                         status = "interrupted";
@@ -1174,7 +1348,7 @@ impl Task {
                                 }
                             }
                             if status == "completed" {
-                                ensure!(v["is_error"] != true, "NATIVE_REJECTED");
+                                confirm_claude_success(&v)?;
                                 s.settings = settings.clone();
                             }
                             // The native turn is final even if the optional log
@@ -1192,12 +1366,9 @@ impl Task {
                         }
 
                         if v["type"] == "system" && v["subtype"] == "init" {
-                            claude_mode = setting(&v["permissionMode"]);
-                            s.observed = json!(EngineSettings {
-                                model: setting(&v["model"]),
-                                permission_mode: claude_mode.clone(),
-                                ..Default::default()
-                            });
+                            let init = claude_init_settings(&v);
+                            claude_mode = init.permission_mode.clone();
+                            s.observed = json!(init);
                         }
                         let mut observed = EngineSettings::default();
                         claude::settings(&v, &mut observed);
@@ -1230,6 +1401,15 @@ impl Task {
                     let _ = intent.ack.send(result);
                     continue;
                 }
+                if awaiting_start {
+                    ensure!(v["id"] == 3, "INVALID_RESPONSE");
+                } else if interrupt_id.is_some() && v["id"].as_u64() == interrupt_id {
+                    interrupt_id = None;
+                } else {
+                    // A duplicate or unrelated RPC response cannot fail an
+                    // accepted main turn or settle a different control.
+                    continue;
+                }
                 if !v["error"].is_null() {
                     ensure!(
                         v["error"].is_object() && v.get("result").is_none(),
@@ -1238,6 +1418,8 @@ impl Task {
                     bail!(codex::refusal(&v["error"]))
                 }
                 if v["id"] == 3 {
+                    ensure!(v.get("result").is_some(), "INVALID_RESPONSE");
+                    awaiting_start = false;
                     if let Op::Control { command, .. } = op
                         && command == "review"
                     {
@@ -1251,7 +1433,10 @@ impl Task {
                         let mut s = self.state.lock().await;
                         s.settings = settings.clone();
                         if s.stop.is_some() {
-                            s.turn_commands = Some(commands.clone());
+                            s.turn_commands = Some(TurnControls {
+                                sender: commands.clone(),
+                                actions: vec!["steer", "rename"],
+                            });
                         }
                     }
                 }
@@ -1275,9 +1460,26 @@ impl Task {
             if thread.is_empty() || p["threadId"] != thread {
                 continue;
             }
+            // Keep interactive server requests above live. Only notifications
+            // with turn-local effects need ordering behind the start response.
+            if awaiting_start && v["method"] != "serverRequest/resolved" {
+                early_bytes += v.to_string().len();
+                ensure!(
+                    early.len() < 128 && early_bytes <= 16 << 20,
+                    "ENGINE_OVERSIZE"
+                );
+                early.push_back(v);
+                continue;
+            }
+            if matches!(op, Op::Send { .. }) {
+                let event_turn = p.get("turnId").or_else(|| p["turn"].get("id"));
+                if event_turn.is_some_and(|id| id != &native_turn) {
+                    continue;
+                }
+            }
             if v["method"] == "turn/completed" {
                 let expected = review_turn.as_deref().unwrap_or(&native_turn);
-                if !expected.is_empty() && p["turn"]["id"] != expected {
+                if expected.is_empty() || p["turn"]["id"] != expected {
                     continue;
                 }
             }
@@ -1327,6 +1529,10 @@ impl Task {
                         return Ok("interrupted");
                     }
                     ensure!(p["turn"]["status"] == "completed", "NATIVE_REJECTED");
+                    let mut s = self.state.lock().await;
+                    if s.origin.is_none() && !native_turn.is_empty() {
+                        s.unbound_turn = Some(native_turn);
+                    }
                     return Ok("completed");
                 }
                 _ => {}
@@ -1429,8 +1635,16 @@ async fn standalone_read<T>(
 async fn read_models(w: &mut ChildStdin, r: &mut BufReader<ChildStdout>) -> Result<Vec<Value>> {
     let mut rows = vec![];
     let mut cursor = Value::Null;
-    for seq in 2..=65 {
-        let page = stdio_call(w, r, seq, "model/list", json!({"cursor":cursor})).await?;
+    // Keep request IDs separate from open (2), start (3) and live controls.
+    for seq in 0..64 {
+        let page = stdio_call(
+            w,
+            r,
+            u32::MAX as u64 - seq,
+            "model/list",
+            json!({"cursor":cursor}),
+        )
+        .await?;
         rows.extend(
             page["data"]
                 .as_array()
@@ -1447,12 +1661,50 @@ async fn read_models(w: &mut ChildStdin, r: &mut BufReader<ChildStdout>) -> Resu
     Ok(rows)
 }
 
+fn confirm_claude_id(id: &str, native: Option<&str>, parent: Option<&str>) -> Result<()> {
+    let parsed = Uuid::parse_str(id).context("STALE_BINDING")?;
+    ensure!(
+        parent.is_none_or(|old| Uuid::parse_str(old).ok() != Some(parsed))
+            && native.is_none_or(|prior| prior == id),
+        "STALE_BINDING"
+    );
+    Ok(())
+}
+
+#[derive(Default)]
+struct ClaudeHandshake {
+    announced: Option<String>,
+    observed: Option<EngineSettings>,
+    models: Option<Vec<Value>>,
+}
+
+fn claude_init_settings(frame: &Value) -> EngineSettings {
+    EngineSettings {
+        model: setting(&frame["model"]),
+        permission_mode: setting(&frame["permissionMode"]),
+        ..Default::default()
+    }
+}
+
+fn confirm_claude_success(frame: &Value) -> Result<()> {
+    // A success result can omit is_error. Its absence alone does not
+    // establish completion, especially for new or truncated error formats.
+    match (frame["subtype"].as_str(), frame.get("is_error")) {
+        (Some("success"), None | Some(Value::Bool(false))) => Ok(()),
+        (_, Some(Value::Bool(true))) => bail!("NATIVE_REJECTED"),
+        (Some(kind), _) if kind.starts_with("error_") => bail!("NATIVE_REJECTED"),
+        _ => bail!("CLAUDE_RESULT_UNCONFIRMED"),
+    }
+}
+
 // SDK control traffic stays on the same subprocess as the subsequent user turn.
 // Do not write a prompt or accept callback requests before the correlated ACK.
 async fn initialize_claude(
     w: &mut ChildStdin,
     r: &mut BufReader<ChildStdout>,
-) -> Result<Option<Vec<Value>>> {
+    native: Option<&str>,
+    parent: Option<&str>,
+) -> Result<ClaudeHandshake> {
     let id = Uuid::new_v4().to_string();
     put(
         w,
@@ -1461,14 +1713,26 @@ async fn initialize_claude(
     .await
     .context("CLAUDE_INIT_FAILED")?;
     let mut buf = Vec::new();
+    let mut handshake = ClaudeHandshake::default();
     loop {
         let frame = read_frame(r, &mut buf, 16 << 20)
             .await
             .context("CLAUDE_INIT_FAILED")?;
+        // Some CLI profiles announce the native session before acknowledging
+        // the SDK handshake. A conflicting announcement must stop the prompt.
+        if frame["type"] == "system" && frame["subtype"] == "init" {
+            if let Some(id) = frame.get("session_id") {
+                let id = id.as_str().context("STALE_BINDING")?;
+                confirm_claude_id(id, handshake.announced.as_deref().or(native), parent)?;
+                handshake.announced = Some(id.into());
+            }
+            handshake.observed = Some(claude_init_settings(&frame));
+        }
         if matches!(frame["type"].as_str(), Some("system" | "keep_alive")) {
             continue;
         }
-        return compat::claude(&frame, &id);
+        handshake.models = compat::claude(&frame, &id)?;
+        return Ok(handshake);
     }
 }
 

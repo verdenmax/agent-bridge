@@ -63,6 +63,10 @@ for line in sys.stdin:
         from pathlib import Path
         case=Path("startup").read_text()
         with Path("opened").open("a") as out:print(case,file=out)
+        if case in ("early-completion","late-failure","live-controls"):
+            thread={"id":"00000000-0000-4000-8000-000000000097","cwd":req["params"]["cwd"],"status":{"type":"idle"}}
+            print(json.dumps({"id":req["id"],"result":{"thread":thread}}),flush=True)
+            continue
         if case in ("refuse-permission","unknown-state"):
             if case=="refuse-permission":
                 assert req["params"]["sandbox"]=="danger-full-access" and req["params"]["approvalPolicy"]=="never"
@@ -83,12 +87,40 @@ for line in sys.stdin:
         raise AssertionError(case)
     elif req["method"] == "turn/start":
         from pathlib import Path
-        Path("unexpected-turn").touch()
-        sys.exit(1)
+        if case not in ("early-completion","late-failure","live-controls"):
+            Path("unexpected-turn").touch()
+            sys.exit(1)
+        def notify(method,**payload):
+            print(json.dumps({"method":method,"params":{"threadId":thread["id"],**payload}}),flush=True)
+        # Old output and an old completion may precede the start receipt.
+        for turn in ("previous","current"):
+            notify("item/completed",turnId=turn,item={"type":"agentMessage","text":turn})
+            if turn=="previous" or case=="early-completion":
+                notify("turn/completed",turn={"id":turn,"status":"completed"})
+        print(json.dumps({"id":req["id"],"result":{"turn":{"id":"current"}}}),flush=True)
+        if case=="late-failure":
+            notify("turn/completed",turn={"id":"current","status":"failed"})
+        continue
+    elif req["method"] == "turn/steer":
+        assert case=="live-controls" and req["params"]["expectedTurnId"]=="current"
+        refused={"id":req["id"],"error":{"code":-32601,"message":"unsupported"}}
+        for _ in range(2):print(json.dumps(refused),flush=True)
+        continue
+    elif req["method"] == "thread/name/set" and not Path("hold-name-index").exists():
+        assert case=="live-controls"
+        print(json.dumps({"id":req["id"],"result":{},"error":{"code":-32601}}),flush=True)
+        notify("turn/completed",turn={"id":"current","status":"completed"})
+        continue
     elif req["method"] == "thread/resume":
         assert req["params"]["excludeTurns"]
         # The UI can inspect the real lock between preflight and the reply.
         from pathlib import Path
+        if Path("hold-name-index").exists():
+            p=req["params"]
+            assert set(p)=={"threadId","cwd","excludeTurns"}
+            thread={"id":p["threadId"],"cwd":p["cwd"],"status":{"type":"idle"}}
+            print(json.dumps({"id":req["id"],"result":{"thread":thread}}),flush=True)
+            continue
         gate=Path("hold-resume")
         if gate.exists():
             import time
@@ -98,6 +130,10 @@ for line in sys.stdin:
         print(json.dumps({"id":req["id"],"error":{"code":-32600,
             "message":"thread private-native-id already has an active writer"}}),flush=True)
         continue
+    elif req["method"] == "thread/name/set":
+        assert Path("hold-name-index").exists() and req["params"]["threadId"]==thread["id"]
+        # The test controls when the acknowledged edit reaches session_index.
+        result={}
     elif req["method"] == "thread/fork":
         from pathlib import Path
         cwd = Path(req["params"]["cwd"])
@@ -116,7 +152,8 @@ for line in sys.stdin:
         if Path("bad-model-page").exists():
             print(json.dumps({"id":req["id"],"result":{"data":None}}),flush=True)
             continue
-        result = {"data": [{"id": "gpt-5.5", "defaultReasoningEffort": "medium",
+        model = "gpt-5.7" if Path("alternate-model").exists() else "gpt-5.5"
+        result = {"data": [{"id": model, "defaultReasoningEffort": "medium",
                             "supportedReasoningEfforts": [{"reasoningEffort": level}
                                 for level in ("low", "medium", "high", "xhigh")]}], "nextCursor": None}
     print(json.dumps({"id": req["id"], "result": result}), flush=True)

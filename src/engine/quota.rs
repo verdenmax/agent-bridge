@@ -84,8 +84,9 @@ impl Quotas {
             Ok(Ok(view)) => view,
             Ok(Err(e)) if e.to_string() == "AUTH_REQUIRED" => json!({"status":"sign_in"}),
             Ok(Err(e))
-                if e.downcast_ref::<std::io::Error>()
-                    .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound) =>
+                if e.to_string() == "HARNESS_UNAVAILABLE"
+                    || e.downcast_ref::<std::io::Error>()
+                        .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound) =>
             {
                 json!({"status":"missing"})
             }
@@ -180,7 +181,7 @@ async fn probe(cfg: &Config, library: &library::Library, engine: &str) -> Result
             let raw = run(c, request).await?;
             let result = raw
                 .split(|&b| b == b'\n')
-                .filter_map(|l| serde_json::from_slice::<Value>(l).ok())
+                .filter_map(|line| quota_json(line).ok())
                 .find(|v| {
                     v["type"] == "control_response"
                         && v["response"]["request_id"] == "quota"
@@ -193,10 +194,16 @@ async fn probe(cfg: &Config, library: &library::Library, engine: &str) -> Result
             let mut c = engine_command(cfg.program("antigravity").await?);
             c.args(["usage", "--json"]);
             let raw = run(c, &[]).await?;
-            Ok(agy_view(&serde_json::from_slice(&raw)?, seconds()))
+            Ok(agy_view(&quota_json(&raw)?, seconds()))
         }
         _ => bail!("BAD_INPUT"),
     }
+}
+
+// Windows launchers may prefix a JSON document or SDK frame with CRLF and a BOM.
+fn quota_json(raw: &[u8]) -> serde_json::Result<Value> {
+    let raw = raw.trim_ascii_start();
+    serde_json::from_slice(raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(raw))
 }
 
 async fn run(mut c: Command, request: &[u8]) -> Result<Vec<u8>> {

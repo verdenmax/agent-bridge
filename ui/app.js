@@ -77,12 +77,14 @@ Object.assign(errors,{
   CODEX_EXITED:"Codex 进程提前退出，消息未发送。请在电脑上检查 Codex 能否正常启动。",
   CODEX_OPEN_TIMEOUT:"Codex 在 18 秒内未能建立会话，消息未发送。请检查电脑上的 Codex 能否正常启动。",
   CODEX_OUTPUT_CLOSED:"Codex 在启动时关闭了输出，消息未发送。",
+  BAD_PERMISSION:"当前会话没有这种权限模式，请重新选择。",
   CLAUDE_INIT_FAILED:"Claude Code 启动时通信中断，消息未发送。请检查电脑上的 CLI。",
   CLAUDE_INIT_TIMEOUT:"Claude Code 初始化超时，消息未发送。请稍后重试。",
   CLAUDE_UNSUPPORTED_PROTOCOL:"Claude Code 没有确认控制协议，消息未发送。请检查 CLI。",
   CLAUDE_INBOX_UNAVAILABLE:"无法连接 Claude Code 的消息收件箱，消息尚未发送。请检查原终端。",
   BAD_PERMISSION:"当前会话不支持所选权限模式，请重新选择。",
   AGY_MODEL_UNCONFIRMED:"Antigravity 未确认配置变更。消息尚未发送，请重新连接后核对设置。",
+  AGY_MODE_CHANGED:"Antigravity 的权限模式已变化或无法确认。消息未发送，请核对权限。",
   CODEX_PREFLIGHT_FAILED:"读取 Codex 会话状态失败，本次操作尚未发送。请稍后重试。",
   CODEX_IO_FAILED:"无法与 Codex 启动进程通信，消息未发送。",
   CODEX_HISTORY_OVERSIZE:"单条历史记录过大，无法继续向前翻页。可以在原终端查看，不影响发送新消息。",
@@ -149,7 +151,9 @@ const has=action=>current?.actions.includes(action)&&
   !(mobile&&action==="permission"&&!catalog?.sandbox)&&
   !(mobile&&action==="mode"&&!(catalog?.workspace&&catalog.machine&&catalog.write&&catalog.decide&&catalog.sandbox))&&
   !(mobile&&catalog?.decide===false&&["reviewer","permission","observe","detach","receiving"].includes(action));
-const liveSendable=()=>has("send_peer")||has(snapshot?.active_turn?"steer":"send");
+const modeCheck=()=>current?.engine==="antigravity"&&
+  (current.readonly_reason==="AGY_MODE_CHANGED"||!!snapshot?.mode_confirmation_required);
+const liveSendable=()=>!modeCheck()&&(has("send_peer")||has(snapshot?.active_turn?"steer":"send"));
 const json = value=>JSON.stringify(value);
 // A delayed device-directory reply tells us nothing about the remote computer.
 const localTimeout={
@@ -345,9 +349,15 @@ function pressCommand(button){
   // or a different turn starts. They do not include the main draft's files.
   if(button?.matches(".replyCard .primary"))
     return json([version,snapshot?.active_turn,button.closest(".replyCard").dataset.request,sendAction()]);
-  if(button?.matches("#send,#stop,#redirect"))
+  if(button?.matches("#send,#stop,#redirect")){
+    const mode=$("reviewer"),selectedModel=$("model").value;
+    const inherited=!selectedModel&&button.id==="send"&&!snapshot?.active_turn?sessionSettings():null;
+    const options=button.id==="send"&&!snapshot?.active_turn?
+      [mode.dataset.intent,mode.value,mode.dataset.detail,selectedModel,$("effort").value,
+        inherited?.model,inherited?.effort]:null;
     return json([version,snapshot?.active_turn,button.id,button.id==="send"?sendAction():null,
-      button.id==="stop"?null:selected.map(attachmentId)]);
+      button.id==="stop"?null:selected.map(attachmentId),options]);
+  }
 }
 document.addEventListener("input",()=>{lastSurfaceTap=null;},true);
 document.addEventListener("keydown",e=>{
@@ -380,8 +390,12 @@ function repeatedVoiceCancel(event){
   const last=lastSurfaceTap;
   return last?.composer==="cancelVoice"&&(last.held||repeatTap(last,event));
 }
-$("composer").addEventListener("mousedown",event=>{
-  if(repeatedVoiceCancel(event))event.preventDefault();
+document.addEventListener("mousedown",event=>{
+  // Suppress the native focus change as well as the click. Otherwise Enter
+  // can submit the form after a rejected double click moved focus to Save.
+  if(event.target.closest?.("#composer")&&repeatedVoiceCancel(event)||
+     event.target.closest?.("#startTask")&&lastSurfaceTap?.editingTask&&
+       (lastSurfaceTap.held||repeatTap(lastSurfaceTap,event)))event.preventDefault();
 });
 // WebKit may synthesize a click after canceling a hidden target.
 document.addEventListener("pointercancel",()=>{if(pressedSurface)pressedSurface.cancelled=true;},true);
@@ -400,8 +414,10 @@ document.addEventListener("click",event=>{
     if($("dialogBody").contains(control))$("dialogTitle").focus({preventScroll:true});
     else if($("sessionPane").contains(control))$("sessionPane").focus({preventScroll:true});
   }
-  if(pressed&&(pressed.command!==pressCommand(control)||
-      pressed.touch&&(pressed.cancelled||control&&pressedButtons.get(control)!==pressed))){
+  // A mouse or pen can also click a button that was disabled on contact,
+  // including approvals inside a disabled fieldset during reconnection.
+  if(pressed&&(pressed.command!==pressCommand(control)||pressed.touch&&pressed.cancelled||
+      control&&pressedButtons.get(control)!==pressed)){
     if(pressed.touch)resetTaskFocus();
     event.preventDefault();event.stopImmediatePropagation();return;
   }
@@ -440,18 +456,21 @@ document.addEventListener("click",event=>{
   // Loading or retrying a page can place a task under the same finger
   // or mouse on the desktop rail, where there is no dialog to change.
   const pageRow=last?.paging&&control?.matches(".entry[data-session]");
+  // A successful retry can move Create or Save under the pointer.
+  const repeatTask=last?.editingTask&&control?.id==="startTask";
   // Removing one attachment can put another under the same finger.
   const removing=control?.matches("#attachments .chip button.quiet");
   // A fast rejection can put the same submission back under the finger.
   // Editing its field already clears lastSurfaceTap.
-  const submission=mobile&&control?.matches("#startTask,[data-control]");
+  const submission=mobile&&control?.matches("[data-control]");
   if(last&&!reopen&&(last.guided||last.layer!==layer||layer&&last.page!==sheetPage&&!navigate||
-     pageRow||repeatCommand||submission&&last.submission||deciding&&last.decision||removing&&last.removing)&&
+     pageRow||repeatCommand||repeatTask||submission&&last.submission||deciding&&last.decision||removing&&last.removing)&&
      (last.held||repeatTap(last,event))){
     resetTaskFocus();
     event.preventDefault();event.stopImmediatePropagation();return;
   }
   lastSurfaceTap={layer,page:sheetPage,guided,adding:control?.classList.contains("addComputer"),
+    editingTask:!!control?.closest(".taskSetup,.taskDefaults,.taskReceipt,#startTask"),
     composer,back,removing,submission,paging:control?.matches(".results .more"),decision:!!control?.closest(".decision"),
     x:event.clientX,y:event.clientY,time:event.timeStamp};
 },true);
@@ -511,16 +530,14 @@ function presentDialog(dialog){
       const view=origin.closest("#agentMessages");
       if(view&&childReading)rememberReading(view,childReading,atTail(view));
     });
-  }else if(!mobile&&dialog===$("modal")&&origin?.matches("aside button,#switcher")){
+  }else if(!mobile&&dialog===$("modal")&&origin?.matches("aside button,#switcher,#create")){
     // A resize can hide the opener before the browser restores focus.
     dialog.restoreMessage=()=>{
       const active=document.activeElement;
       if(active!==document.body&&!dialog.contains(active))return;
-      if(!sidebar&&origin!==$("switcher"))$("switcher").focus({preventScroll:true});
-      else if(sidebar&&origin===$("switcher")&&dialog.querySelector(".filePane[data-locations]"))
-        $("computerFiles").focus({preventScroll:true});
-      else if(sidebar&&origin===$("switcher")&&dialog.querySelector(".fileDisplayOptions"))
-        $("settings").focus({preventScroll:true});
+      const entry=!sidebar?$("switcher"):dialog.matches(".quotaPage")?document.querySelector("aside .quotaRing"):
+        dialog.matches(".taskEditor")?$("new"):dialog.querySelector(".filePane[data-locations]")?$("computerFiles"):$("settings");
+      entry.focus({preventScroll:true});
     };
   }
   if(dialog===$("fileViewer")&&action){
@@ -648,6 +665,7 @@ window.bridgeBack=()=>{
   if($("agentDialog").open){backChild();return true;}
   if($("agents").open){closeAgents();return true;}
   if(mobile&&phone.recording()){phone.cancel();return true;}
+  if(cancelHistoryModels())return true;
   if(pairingRequest){withdrawPairing();return true;}
   return false;
 };
@@ -1036,21 +1054,35 @@ function renderFlow(parts,trackReplies=false){
   const visible=flowHadReply?parts.filter(p=>!toolPart(p)||!toolInHistory(snapshot?.events,p.id,p.text)):parts;
   pane.hidden=!visible.length;
   const prior=new Map(Array.from(pane.children,row=>[row.partKey,row]));
-  updateRows(pane,visible.map(item=>{
-    const label=({assistant:"正在回复",summary:"思考摘要",command:"命令输出",patch:"文件变更",plan:"执行计划"})[item.role];
+  const rows=visible.map(item=>{
     const key=json([item.role,item.message_ref||item.id]),row=prior.get(key)||el("section",null,"delta");
     if(!row.partKey){
       row.partKey=key;
       if(toolPart(item))row.dataset.tool=item.id;
       row.append(el("b"),el("pre"));
     }
-    syncPlainText(row.firstElementChild,label+(item.clipped?" · 最近片段":""));
-    if(item.role==="assistant")syncAssistantStream(row.lastElementChild,item.text);
-    else syncPlainText(row.lastElementChild,item.text);
     return row;
-  }));
+  });
+  // A preceding command can grow or leave the feed while a later reply
+  // is being read. Appending to the last row needs no extra measurement.
+  const restore=!bottom&&!held&&rows.some((row,i)=>row.isConnected&&
+    (row!==pane.children[i]||i+1<rows.length&&row.lastElementChild.textContent!==visible[i].text))&&readingAnchor(rows);
+  const afterRows=restore?[]:null;
+  rows.forEach((row,i)=>{
+    const item=visible[i];
+    const label=({assistant:"正在回复",summary:"思考摘要",command:"命令输出",patch:"文件变更",plan:"执行计划"})[item.role];
+    syncPlainText(row.firstElementChild,label+(item.clipped?" · 最近片段":""));
+    if(item.role==="assistant")syncAssistantStream(row.lastElementChild,item.text,afterRows);
+    else syncPlainText(row.lastElementChild,item.text);
+  });
+  updateRows(pane,rows);
   if(held)held();
   else if(bottom)end();
+  else if(restore){
+    restore();
+    // A formula can close in the same update that removes an earlier row.
+    for(const apply of afterRows)apply();
+  }
 }
 function mergeParts(prior,items){
   return items.map(p=>{
@@ -1083,6 +1115,11 @@ const acpModes={
   "accept-edits":["接受编辑","允许在工作区内直接编辑文件。"],
   auto:["自动模式","由 Antigravity 判断安全操作，对高风险操作请求确认。"]
 };
+function catalogModels(row){
+  // A provider can give the same model ID a different name in another project.
+  if(row?.state==="history"&&row.engine==="codex"&&row.project&&row.project!==(catalog?.model_project??catalog?.project))return [];
+  return catalog?.harnesses?.[row?.engine]??[];
+}
 function sessionSettings(){
   const saved=snapshot?.engine_settings||{}, configured=snapshot?.settings||{};
   const native=liveSettings?{...saved,...liveSettings}:saved;
@@ -1091,7 +1128,7 @@ function sessionSettings(){
   const sameModel=!model||model===configured.model;
   const effort=native.effort||(sameModel&&configured.effort)||"";
   const entry=modelOptions.find(m=>m.id===model);
-  const modelName=entry?.name||catalog?.harnesses?.[current?.engine]?.find(m=>m.id===model)?.name;
+  const modelName=entry?.name||catalogModels(current).find(m=>m.id===model)?.name;
   const fallback=entry?.default_effort;
   const strength=effort||(fallback?"模型默认强度 "+pickers.strength(fallback):"");
   const modelText=[model,strength].filter(Boolean).join(" · ");
@@ -1100,9 +1137,12 @@ function sessionSettings(){
   const reviewer=full?"full_access":who==="user"?"user":["auto_review","guardian_subagent"].includes(who)?"auto_review":"";
   const policy=({"on-request":"按需请求","on-failure":"失败时询问",untrusted:"非可信操作时询问",never:"不发起审批"})[native.approval_policy];
   const sandbox=["readOnly","read-only"].includes(native.sandbox)?"只读沙箱":"";
+  const noApproval=native.approval_policy==="never"?[full?"完全访问":"",policy,sandbox].filter(Boolean).join(" · "):"";
   const reviewText=[reviewer==="full_access"?"完全访问":reviewer==="user"?"由我审批":reviewer?"Approve for me":"",policy,sandbox].filter(Boolean).join(" · ");
-  const permission=current?.engine==="antigravity"?acpModes[native.permission_mode]?.[0]:({default:"默认权限",auto:"自动模式",plan:"计划模式",acceptEdits:"接受编辑",bypassPermissions:"跳过权限检查",dontAsk:"不询问"})[native.permission_mode];
-  return {model,modelName,effort,modelText,reviewText,reviewer,permission,strength,sandbox};
+  const permission=current?.engine==="antigravity"?native.permission_mode&&
+    (Object.hasOwn(acpModes,native.permission_mode)?acpModes[native.permission_mode][0]:"未知权限模式"):
+    ({default:"默认权限",auto:"自动模式",plan:"计划模式",acceptEdits:"接受编辑",bypassPermissions:"跳过权限检查",dontAsk:"不询问"})[native.permission_mode];
+  return {model,modelName,effort,modelText,reviewText,reviewer,permission,strength,sandbox,noApproval};
 }
 function showSettings(){
   const {modelText,reviewText,reviewer,permission}=sessionSettings();
@@ -1190,7 +1230,40 @@ async function stream(session,active){
     }
   }
 }
-$("modelPicker").onclick=()=>{
+// A project catalog may start a CLI. Reading a log alone never probes it.
+let historyModels;
+function cancelHistoryModels(){
+  if(!historyModels?.read)return false;
+  historyModels.read=null;controls();return true;
+}
+$("modelPicker").onclick=async()=>{
+  const scope=historyModels&&!historyModels.options?historyModels:null;
+  if(scope||retryModelRead()){
+    if(scope?.read||loadingModelsFor===version)return;
+    const id=version,page=sheetPage,revision=observationRevision,focus=document.activeElement;
+    const active=()=>version===id&&sheetPage===page&&revision===observationRevision&&focus===document.activeElement&&
+      sessionReady()&&!$("modelPicker").disabled;
+    if(scope){
+      const read=scope.read={revision,page,focus};
+      const pending=()=>historyModels===scope&&scope.read===read;
+      controls();
+      try{
+        const data=await projectCatalog(scope.project);
+        if(!pending()||!active())return;
+        if(!data.harnesses.codex.length)throw Error("CODEX_MODELS_FAILED");
+        scope.options=data.harnesses.codex;
+        historyOptions(current,snapshot);
+      }catch(err){
+        if(!pending()||!active())return;
+        if(mobile&&["DENIED","STALE_GRANT"].includes(err.message))recheckGrant();
+        return flash(failure(err));
+      }finally{if(pending())cancelHistoryModels();}
+    }else await retryMissingModels();
+    // A delayed read must not take focus from a new editor.
+    if(!active())return;
+    if(retryModelRead()&&(!$("model").value||snapshot?.model_choice_required))
+      return flash("仍无法读取模型，请稍后重试。");
+  }
   const id=version,rows=modelOptions,seen=sessionSettings(),allowed=has("send_with_model");
   // If the capability disappeared, offer only the action that clears the override.
   pickers.models($("modelPicker"),allowed?rows:[],$("model"),$("effort"),seen,controls,()=>{
@@ -1198,16 +1271,26 @@ $("modelPicker").onclick=()=>{
     const latest=sessionSettings();
     return version===id&&rows===modelOptions&&allowed===has("send_with_model")&&!$("modelPicker").hidden&&
       !$("modelPicker").disabled&&seen.model===latest.model&&seen.effort===latest.effort;
-  },modelNeedsReview());
+  },modelNeedsReview(),!!snapshot?.model_choice_required);
 };
+// Keep only the label for an unavailable choice. Restoring a grant must
+// neither reselect it nor silently send the draft with the engine's policy.
+let withdrawnReview="";
+function withdrawReviewer(){
+  const menu=$("reviewer");
+  if(!menu.value)return;
+  withdrawnReview=menu.selectedOptions[0].text;
+  menu.value="";
+}
 $("policy").onclick=()=>{
   const id=version,mode=$("reviewer");
   const state=()=>({edit:!mode.hidden&&!mode.disabled,presets:!!has("permission"),
     modes:has("mode")&&!mode.disabled&&!snapshot?.active_turn?snapshot?.modes:null,activeMode:snapshot?.engine_settings?.permission_mode,
+    confirmMode:modeCheck(),noDecide:mobile&&catalog?.decide===false,
     subscribe:has("observe")?"observe":has("detach")?"detach":null,receiving:has("receiving"),
-    reviewer:mode.dataset.active,detail:mode.options[0].text,pending:mode.value});
+    reviewer:mode.dataset.active,detail:mode.options[0].text,pending:mode.value,withdrawn:withdrawnReview});
   const captured=state();
-  pickers.permissions($("policy"),mode,captured,confirmReviewer,commandMenu,controls,
+  pickers.permissions($("policy"),mode,captured,confirmReviewer,commandMenu,()=>{withdrawnReview="";controls();},
     ()=>version===id&&json(state())===json(captured));
 };
 function syncPickers(ready,lock){
@@ -1221,19 +1304,28 @@ function syncPickers(ready,lock){
   const sent=requestedSettings(observed);
   const model=sent?.model&&(sent.sending||!$("model").value)?sent:null;
   const review=sent?.reviewer&&(sent.sending||!mode.value)?sent.reviewer:"";
-  policy.hidden=!review&&!$("hint").classList.contains("executionHint")&&!mode.dataset.detail&&!["reviewer","mode","observe","detach","receiving"].some(has);
+  policy.hidden=!review&&!withdrawnReview&&!$("hint").classList.contains("executionHint")&&!mode.dataset.detail&&!["reviewer","mode","observe","detach","receiving"].some(has);
   policy.disabled=!ready||lock;
-  const canSelect=!snapshot?.active_turn&&(!!$("model").value||has("send_with_model")&&modelOptions.length>0);
+  const canSelect=retryModelRead()||!snapshot?.active_turn&&(!!historyModels||!!$("model").value||has("send_with_model")&&modelOptions.length>0);
   trigger.hidden=!model&&!observed.model&&!observed.effort&&(!canSelect||!snapshot);
   trigger.disabled=!ready||lock||!canSelect;
+  const read=historyModels?.read;
+  if(read&&(trigger.disabled||read.revision!==observationRevision||read.page!==sheetPage||read.focus!==document.activeElement))
+    historyModels.read=null;
   // An override is for our next message. Another device can start a different turn first.
   const pending=!mode.hidden&&mode.value;
-  const who=review||pending||mode.dataset.active;
-  const title=who==="full_access"?"完全访问":who==="user"?"由我审批":who==="auto_review"?"Approve for me":"审批方式";
-  const label=observed.permission||(review?"待确认 · "+title:pending?"下轮 · "+title:[title,observed.sandbox].filter(Boolean).join(" · "));
+  // A configured reviewer does not mean the engine will ask. Only a
+  // permission preset requests a new policy alongside the reviewer.
+  const requested=review||pending;
+  const retained=observed.noApproval&&(!requested||mode.dataset.intent==="reviewer");
+  const who=retained?observed.reviewer:requested||mode.dataset.active;
+  const title=who==="full_access"?(retained&&requested?"仍为完全访问":"完全访问"):
+    retained?(requested?"仍不发起审批":"不发起审批"):
+    who==="user"?"由我审批":who==="auto_review"?"Approve for me":"审批方式";
+  const label=observed.permission||[review?"待确认":pending?"下轮":"",title,(!requested||retained)&&observed.sandbox].filter(Boolean).join(" · ");
   if(policy.title!==label){
     policy.title=label;policy.setAttribute("aria-label","权限管理 · "+label);
-    policy.classList.toggle("auto",who==="auto_review");
+    policy.classList.toggle("auto",!retained&&who==="auto_review");
     policy.classList.toggle("fullAccess",who==="full_access");
     const text=policy.querySelector("span");
     if(text)syncPlainText(text,label);else policy.append(el("span",label));
@@ -1241,7 +1333,10 @@ function syncPickers(ready,lock){
 
   policy.classList.toggle("awaitingSettings",!!review);
   trigger.classList.toggle("awaitingSettings",!!model);
-  pickers.label(trigger,modelOptions,model?{value:model.model}:canSelect?$("model"):{value:""},
+  if(historyModels?.read||retryModelRead()&&!$("model").value){
+    trigger.title=historyModels?.read?"正在读取模型…":"重新读取模型";
+    syncPlainText(trigger,trigger.title);
+  }else pickers.label(trigger,modelOptions,model?{value:model.model}:canSelect?$("model"):{value:""},
     model?{value:model.effort}:$("effort"),observed,!!model);
   const description=(model?"已请求模型":canSelect?"选择模型和推理强度":"当前模型")+" · "+trigger.title;
   if(trigger.getAttribute("aria-label")!==description)trigger.setAttribute("aria-label",description);
@@ -1250,14 +1345,17 @@ function syncPickers(ready,lock){
 function confirmReviewer(choice,presets){
   const id=version,full=choice==="full_access";
   if(full&&!presets)return;
+  const retained=!presets&&sessionSettings().noApproval;
   composerModal(full?"完全访问":choice==="user"?"由我审批":"Approve for me",
-    el("p",full?"Codex 将可直接联网、读取和修改电脑上的任意文件，不再请求批准。":choice==="user"?"由你决定需要审批的请求。"+(has("observe")?"要在此处回答，请开启「接收审批与提问」。":""):"由 Codex 审查工具请求，仍可能需要人工决定。"),
-    ...(!full?[el("p",presets?"按需请求审批。Windows 沙箱未配置或需要更新时，仅允许只读访问，否则请求工作区写入。":"仅切换审批人，保留现有沙箱和审批策略。")]:[]),
+    el("p",retained?"当前权限 · "+retained:full?"Codex 将可直接联网、读取和修改电脑上的任意文件，不再请求批准。":choice==="user"?"由你决定需要审批的请求。"+(has("observe")?"要在此处回答，请开启「接收审批与提问」。":""):"由 Codex 审查工具请求，仍可能需要人工决定。"),
+    ...(!full?[el("p",presets?"按需请求审批。Windows 沙箱未配置或需要更新时，仅允许只读访问，否则请求工作区写入。":retained?
+      "只切换审批人，下一条消息仍按当前策略执行。如需开启审批，请在电脑上更改会话权限。":"仅切换审批人，保留现有沙箱和审批策略。")]:[]),
     el("p","随下一条新消息请求切换，也可能影响电脑上这个会话的后续轮次。"),
     confirmation("下一轮使用","primary wide",()=>{
       const menu=$("reviewer");
       if(id!==version||menu.disabled||menu.hidden||!has("reviewer")||presets!==!!has("permission"))throw Error("STALE_BINDING");
-      menu.dataset.intent=presets?"permission":"reviewer";menu.value=choice;controls();dismiss();
+      if(!presets&&retained!==sessionSettings().noApproval)throw Error("审批策略已变化，请重新选择。");
+      withdrawnReview="";menu.dataset.intent=presets?"permission":"reviewer";menu.value=choice;controls();dismiss();
     }));
 }
 // A managed engine can go offline before the roster catches up.
@@ -1283,17 +1381,18 @@ function syncPairButtons(){
   mode.replaceChildren(label);
   if(online)refreshMode(label).then(syncPairButtons,()=>{label.textContent="连接方式 · 暂时无法读取";});
 }
-// A transport interruption must not blur a draft the user is typing.
-// Keep editing local to this view. Commands still require sessionReady().
+// Dictation blurs the editor and can open a retry sheet. Keep this phone's
+// editable draft through transport retries, never the authority to send.
 let typingOffline;
 function interruptedDraft(error){
   const box=$("text");
-  // A local transcription can still be finishing when a watch times out.
-  const editing=box===document.activeElement||mobile&&phone.recording();
-  typingOffline=editing&&!box.disabled&&connectionInterrupted(error)?version:null;
+  // A watch can be refused while the phone still has write access, e.g.
+  // during a file grant update. Keep only local typing until scope is known.
+  const checking=mobile&&["DENIED","STALE_GRANT"].includes(error.message);
+  typingOffline=!box.disabled&&(mobile||box===document.activeElement)&&(checking||connectionInterrupted(error))?version:null;
 }
 function controls(){
-  if($("modal").open)$("startTask")?.sync();
+  if($("modal").open)$("startTask")?.syncConnection();
   $("taskFolder").hidden=!current||!projectFiles();
   $("taskFolder").disabled=!online;
   $("sessionMeta").classList.toggle("folderLink",!mobile&&!$("taskFolder").hidden&&online);
@@ -1400,23 +1499,26 @@ function controls(){
     $("text").placeholder=taskOffline()?"会话已离线":!ready?"等待连接…":syncingTurn?"发送消息…":
       draftOnly?"写下草稿，本轮结束后可发送…":!sendable?blocked:
       active&&has("steer")?"追加到当前轮次…":has("send_peer")?(active?"协作消息将排队发送…":"发送协作消息…"):"发送消息…";
-    if(ready&&!sendable&&$("text").value){
-      // A draft hides the disabled input's placeholder.
-      if(current.readonly_reason==="ARCHIVED")message=errors.ARCHIVED;
-      else if(mobile&&catalog?.write===false)message="当前设备仅可查看，草稿已保留。请在电脑上授予发送权限。";
-    }
+    if(ready&&!sendable&&current.readonly_reason==="ARCHIVED"&&($("text").value||count))message=errors.ARCHIVED;
+    else if(ready&&mobile&&catalog?.write===false&&!sendable&&($("text").value||count))
+      message="当前设备仅可查看，草稿已保留。请在电脑上授予发送权限。";
+    else if(ready&&modeCheck())message=active?"权限模式已变化，请等待本轮结束或停止后重新确认。":has("mode")?
+      "权限模式已变化，请点权限按钮重新确认后再发送。":"权限模式已变化，请在电脑上核对权限。若无法切换模式，请重新连接。";
   }
   if(typingOffline===version)$("text").placeholder="正在重连，可继续写草稿…";
   if(ready&&!active&&sendable&&(snapshot.last_turn?.status==="failed"||snapshot.stop_reason==="error")){
     message="上一轮未完成，可以继续发送。";
   }
   const reviewModel=!active&&modelNeedsReview()&&!commandLine($("text").value);
-  if(ready&&sendable&&reviewModel)message="所选模型或推理强度暂不可用，请重新选择或使用默认设置。";
+  const reviewPolicy=withdrawnReview&&!commandLine($("text").value);
+  if(ready&&sendable&&reviewModel)message=retryModelRead()?"请点模型按钮，重新读取可用选项。":
+    snapshot?.model_choice_required?"当前模型或推理强度已不可用，请重新选择。":"所选模型或推理强度暂不可用，请重新选择或使用默认设置。";
+  if(ready&&sendable&&reviewPolicy)message="下轮「"+withdrawnReview+"」已失效，请点权限按钮重新选择或沿用当前权限。";
   if(projectFilesRemoved)message+=(message?" ":"")+"文件权限已变更，草稿中的项目附件已移除。";
   // Replacing an unchanged alert on each keystroke also clears a text selection.
   syncPlainText($("draftError"),message);
   $("draftError").toggleAttribute("hidden",!snapshot||!message);
-  $("send").disabled=!ready||lock||!!fileCheck||!sendable||reviewModel||(!selected.length&&!$("text").value.trim());
+  $("send").disabled=!ready||lock||!!fileCheck||!sendable||reviewModel||reviewPolicy||(!selected.length&&!$("text").value.trim());
   $("redirect").hidden=!(active&&has("redirect"));$("redirect").disabled=$("send").disabled;
   const hasInput=!!($("text").value.trim()||selected.length);
   $("send").hidden=(!sendable&&ready&&!waiting&&!syncingTurn)||(canStop&&!hasInput);
@@ -1438,7 +1540,7 @@ function controls(){
   syncPlainText($("hint"),running?"执行中":has("send_peer")?(active?"发送将排队":"协作消息"):(active&&has("steer")?"追加指令":""));
   showSettings();syncPickers(ready,lock);
   if(dialogSession===version)$("dialogBody").querySelector(".sessionInfo")?.sync();
-  if(mobile)phone.controls(ready,active,lock,sendable||waiting||draftOnly,localDraft);
+  if(mobile)phone.controls(sendable||waiting||draftOnly,lock&&!write?.outgoing);
   messageFiles.sync();receipt();focusOpenedTask();
 }
 let receiptKey;
@@ -1453,7 +1555,8 @@ function receipt(){
   // A manual query can finish before watch. Show its result immediately.
   const occupied=r?.rejection==="WRITER_BUSY"&&!$("writerNotice").hidden;
   const shown=occupied||r?.outgoing&&!r.check&&!r.accepted&&!echoAboveFlow(r.outgoing)?null:r;
-  const key=json([version,r?.id,shown?.message,shown?.failed,shown?.check,r?.unsent?.length,!!r?.firstUnsent,prior.map(a=>a.id)]);
+  const key=json([version,r?.id,shown?.message,shown?.failed,shown?.check,shown?.missingAttachments,shown?.removedProjects,
+    r?.unsent?.length,!!r?.firstUnsent,prior.map(a=>a.id)]);
   if(receiptKey===key)return;
   receiptKey=key;
   showReceipt(out,shown);
@@ -1479,13 +1582,13 @@ function receipt(){
 // A task path can start a new draft from the directory or the conversation.
 // A preview of the outgoing attachment still belongs to the in-flight one.
 function startedNextDraft(){
-  return !!$("text").value||draftDialog&&$("modal").open||messageFiles.choosingPath();
+  return !!$("text").value||draftDialog&&$("modal").open||messageFiles.choosingPath()||
+    mobile&&phone.recording();
 }
 function editingDraft(){
   // A picker can already belong to the next message before it returns a value.
   return firstDraft||startedNextDraft()||selected.length||$("model").value||$("reviewer").value||
-    fileCheck||$("picker").onchange||$("fileViewer").open||$("choicePanel").open||
-    mobile&&phone.recording();
+    fileCheck||$("picker").onchange||$("fileViewer").open||$("choicePanel").open;
 }
 function setAttempt(session,r){
   // Keep unread text available without adding it to the next action's payload.
@@ -1523,10 +1626,29 @@ function keepFirstDraft(session,text){
   }else if(here){$("text").value=text;resize();}
   else drafts.set(session,text);
 }
+// Only the client that closed a binding receives the verified history
+// destination. Offer other desktop tabs a copy, never guess from a title.
+const closedDrafts=new Map();
+function observeClosedDrafts(list){
+  if(mobile||!roster.length&&!closedDrafts.size)return;
+  const remaining=new Set(list.map(row=>row.session));
+  let changed=false;
+  for(const key of remaining)if(closedDrafts.delete(key))changed=true;
+  for(const {session,title,engine,managed,state} of roster){
+    if(!managed||state!=="idle"||session===closing||remaining.has(session))continue;
+    const text=current?.session===session?firstDraft||$("text").value:drafts.get(session);
+    if(!text)continue;
+    const label=names[engine]+" · "+(title||"未命名任务")+" · "+short(session);
+    closedDrafts.set(session,{text,label});
+    changed=true;
+  }
+  if(changed)updateTaskChecks();
+}
 function updateTaskChecks(){
   const records=[...unconfirmed].filter(r=>r.creation&&(r.check||r.failed));
-  $("taskCheck").hidden=!records.length;
-  $("taskCheck").textContent=records.some(r=>r.check)?"核对新任务":"新任务创建失败 · 查看草稿";
+  $("taskCheck").hidden=!records.length&&!closedDrafts.size;
+  $("taskCheck").textContent=closedDrafts.size?(records.length?"核对任务与草稿":"查看已断开任务的草稿"):
+    records.some(r=>r.check)?"核对新任务":"新任务创建失败 · 查看草稿";
 }
 function releaseCreation(r){
   unconfirmed.delete(r);updateTaskChecks();
@@ -1540,16 +1662,36 @@ function taskChecks(){
     entries.push(el("b",project,"fixedProject"),el("p",text),report);
     showReceipt(report,r);
   }
+  const title=closedDrafts.size?(entries.length?"核对任务与草稿":"已断开任务的草稿"):"核对新任务";
+  if(closedDrafts.size)entries.push(el("p","断开的任务仅在本页保留文字。刷新或关闭页面前，请复制需要的内容。"));
+  for(const [key,draft] of closedDrafts){
+    entries.push(messageRow({role:"user",text:draft.text},null,draft.label),
+      button("丢弃草稿","quiet danger",()=>{
+        modal("丢弃这份草稿？",el("p",draft.text),button("取消","quiet",taskChecks),
+          confirmation("确认丢弃","border danger",()=>{
+            if(closedDrafts.get(key)===draft){
+              closedDrafts.delete(key);
+              if(drafts.get(key)===draft.text)drafts.delete(key);
+            }
+            updateTaskChecks();taskChecks();
+          }));
+      }));
+  }
   // Rechecking access before opening a confirmed task can also report
   // unrelated file or approval changes. Keep the original receipt visible.
-  if(entries.length)editorModal(scope=>scope.workspace&&scope.write,"核对新任务",...entries);
-  else dismiss();
+  if(entries.length)editorModal(scope=>scope.workspace&&scope.write,title,...entries);
+  else{
+    dismiss();
+    // Release the discarded text and confirmation handler with the last draft.
+    $("dialogBody").replaceChildren();
+  }
 }
 $("taskCheck").onclick=taskChecks;
 function recoverCreation(r,out){
   const {text,origin}=r.creation;
-  out.append(button("重新编辑","quiet",()=>taskDialog(false,text,origin,r)),
-    button("丢弃草稿","quiet danger",()=>{
+  if(catalog?.workspace&&catalog.write)
+    out.append(button("重新编辑","quiet",()=>taskDialog(false,text,origin,r)));
+  out.append(button("丢弃草稿","quiet danger",()=>{
       modal("丢弃这份新任务草稿？",el("p",text),button("取消","quiet",taskChecks),
         confirmation("确认丢弃","border danger",()=>{releaseCreation(r);taskChecks();}));
     }));
@@ -1578,10 +1720,15 @@ function showReceipt(out,r,onSettled){
   }
   // Interrupt has no outgoing bubble. Name the request even after changing turns.
   const prefix=out===$("receipt")&&r?.op==="interrupt"?r.label+" · ":"";
-  out.replaceChildren(r?.message?prefix+r.message:"");
+  const message=r?.message?prefix+r.message:"";
+  const missing=r?.missingAttachments&&!r.check?
+    "原消息的 "+r.missingAttachments+" 个附件未保留，重发前请重新选择。":"";
+  const removed=!missing&&r?.removedProjects&&!r.check&&!r.accepted?
+    "上次发送时已移除 "+r.removedProjects+" 个项目附件。":"";
+  out.replaceChildren([message,missing,removed].filter(Boolean).join(" · "));
   if(r?.creation&&r.failed&&!onSettled)recoverCreation(r,out);
   if(!r?.check)return;
-  const query=button("查询状态","quiet",follow,{keepFocus:inCard});
+  const query=button("查询状态","quiet",follow,{keepFocus:inCard||!!(r.creation&&onSettled)});
   if(r.control==="rename")query.setAttribute("aria-description",r.label);
   out.append(query);
   // A newly opened view joins the read. The original control stays
@@ -1628,7 +1775,7 @@ async function checkReceipt(r,onSettled){
     if(r.outgoing)finishOutgoing(r,true);
   }catch(e){if(generation!==cycle)return;r.message=failure(e);}
   finally{r.checking=null;}
-  if(r.request)syncReply(r);
+  if(r.request)finishDecision(r);
   if(r.fork)controls();
   if(currentFollowup(r)){
     if(r.accepted)draw(snapshot);
@@ -1684,8 +1831,18 @@ async function resolveDecision(session,{request,kind},decision,answers){
     r.message=failure(err);r.rejection=err.message;
   }
   if(generation!==cycle)return;
-  if(!r.check)unconfirmed.delete(r);
-  syncReply(r);receipt();
+  finishDecision(r);receipt();
+}
+function finishDecision(r){
+  // A changed grant can reject the queued command before dispatch. Keep the
+  // card locked until a new grant and a later watch both confirm this request.
+  if(mobile&&!r.check&&r.rejection==="DENIED"){
+    r.deniedAt=scopeRead;
+    r.message="正在重新核对审批权限…";
+    unconfirmed.add(r);
+    recheckGrant();
+  }else if(!r.check)unconfirmed.delete(r);
+  syncReply(r);
 }
 function rememberAction(row,label,r){
   Object.assign(r,{session:row.session,thread:threadKey(row),label});
@@ -1753,7 +1910,7 @@ function historyDraftBinding(row){
   const live=connected(row);
   if(live?.managed&&live.project===row.project)return live;
 }
-function select(row,{initialText="",createdAtRevision,resuming=false}={}){
+function select(row,{initialText="",initialModels,createdAtRevision,resuming=false}={}){
   $("sentNotice")?.remove();
   noticeSession=null;
   messageActions.stop();
@@ -1803,9 +1960,9 @@ function select(row,{initialText="",createdAtRevision,resuming=false}={}){
   // Retiring the old page on an error does not constitute a successful read.
   awaitingResume=resuming;
   $("cachePreview")?.remove();
-  current=row;snapshot=null;observing=null;watchError="";modelOptions=[];$("effort").replaceChildren();
+  current=row;snapshot=null;observing=null;watchError="";historyModels=null;modelOptions=[];$("effort").replaceChildren();
   taskReplies.opened(row);
-  streamReady=false;resetFiles();renderFlow([]);$("reviewer").value="";liveSettings=null;catalogModel="";
+  streamReady=false;resetFiles();renderFlow([]);$("reviewer").value="";withdrawnReview="";liveSettings=null;catalogModel="";
   decisions([]);
   if(resuming)holdHistory();
   else{
@@ -1822,14 +1979,19 @@ function select(row,{initialText="",createdAtRevision,resuming=false}={}){
   if(row&&row.state!=="history"){
     // The new-task form just read the available models. Starting a second
     // app-server for this menu can race the first turn on a cold Windows host.
-    const known=initialText&&row.engine==="codex"&&catalog?.harnesses?.codex;
-    if(known)installModels(known);else models(row.session,id);
+    if(initialText&&row.engine==="codex"){
+      if(initialModels?.length)installModels(initialModels);
+      else modelReadFailed=id; // No confirmed list for this project. Allow a manual retry.
+    }else models(row.session,id);
     // A background/foreground round trip invalidates the initial send even
     // when the create acknowledgement arrives after the page is visible again.
-    observeSession(row,createdAtRevision===observationRevision?initialText:"");
+    observeSession(row,createdAtRevision===firstSendKey()?initialText:"");
   }
 }
-let observationRevision=0;
+let observationRevision=0,rosterInterruptions=0;
+// Consent to send a new task's first prompt belongs to the uninterrupted
+// creation flow. A list outage need not cancel unrelated session watches.
+const firstSendKey=()=>[observationRevision,writeRevision,rosterInterruptions].join("/");
 function observeSession(row,initialText=""){
   const id=version,revision=observationRevision;
   const active=()=>id===version&&revision===observationRevision;
@@ -1841,7 +2003,7 @@ function clearModelChoice(){
 }
 function modelNeedsReview(){
   const id=$("model").value,level=$("effort").value;
-  if(!id)return false;
+  if(!id)return !!snapshot?.model_choice_required;
   const row=modelOptions.find(m=>m.id===id);
   return !has("send_with_model")||!row||!!level&&!row.efforts?.includes(level);
 }
@@ -1858,11 +2020,15 @@ function installModels(rows){
   if(level&&!$("effort").value)$("effort").add(new Option(level,level,false,true));
 }
 // A cold catalog probe can start a CLI. Retry only on an explicit user action.
+function retryModelRead(){
+  return modelReadFailed===version&&has("models")&&has("send_with_model")&&!modelOptions.length&&
+    current.state!=="history"&&!snapshot?.active_turn;
+}
 function retryMissingModels(){
   if(has("models")&&current.state!=="history"&&!modelOptions.length&&!firstDraft)
     return models(current.session,version);
 }
-let loadingModelsFor;
+let loadingModelsFor,modelReadFailed;
 async function models(session,id){
   if(!has("models")||loadingModelsFor===id)return;
   loadingModelsFor=id;
@@ -1870,10 +2036,16 @@ async function models(session,id){
   try{
     const list=await rpc("models",{session});
     if(id!==version||!has("models")||requested!==snapshot?.model_revision)return;
+    if(list.models.length)modelReadFailed=undefined;
     catalogModel=list.current||"";
     installModels(list.models.map(id=>list.options?.find(m=>m.id===id)||{id,efforts:[]}));
     controls();
-  }catch{/* The engine may not expose a catalog while busy. */}
+  }catch{
+    if(id===version&&requested===snapshot?.model_revision&&!modelOptions.length){
+      modelReadFailed=id;
+      controls();
+    }
+  }
   finally{
     if(loadingModelsFor===id){
       loadingModelsFor=undefined;
@@ -1883,7 +2055,7 @@ async function models(session,id){
 }
 async function watch(session,active,initialText=""){
   let since,backoff=900,permission=watchScopeRevision;
-  const initialWrite=writeRevision;
+  const initialWrite=firstSendKey();
   function releaseDraft(){
     if(!firstDraft||!active())return;
     if(!$("text").value)$("text").value=firstDraft;
@@ -1924,23 +2096,34 @@ async function watch(session,active,initialText=""){
         if(current.managed&&current.engine==="codex"&&priorSettings===liveSettings&&observed?.model&&
           !sameReading(observed,liveSettings||snapshot?.engine_settings))
           liveSettings={...observed};
-        const changedOptions=data.snapshot.model_revision!==snapshot?.model_revision||
+        const changedCatalog=data.snapshot.model_revision!==snapshot?.model_revision;
+        const acpChange=current.engine==="antigravity"&&snapshot&&
+          (changedCatalog||data.snapshot.mode_confirmation_required!==snapshot.mode_confirmation_required);
+        const changedOptions=changedCatalog||
           current.engine==="antigravity"&&observed?.model&&
             (observed.model!==snapshot?.engine_settings?.model||observed.effort!==snapshot?.engine_settings?.effort);
         snapshot=data.snapshot;since=data.cursor;awaitingResume=false;
+        // An outdated list cannot validate a draft. Keep the requested value
+        // until the new catalog confirms it or the user explicitly clears it.
+        if(changedCatalog){catalogModel="";installModels([]);}
         if(changedOptions)models(session,version);
         if(mobile&&catalog?.decide===false)delete snapshot.pending;
         else if(resolving?.length&&snapshot.pending?.length)
           snapshot.pending=snapshot.pending.filter(q=>!resolving.some(r=>r.accepted&&r.request===q.request));
         draw(snapshot,settled);
+        if(resolving)for(const r of resolving)if(r.verifyPending){
+          unconfirmed.delete(r);
+          if(catalog?.write&&catalog.decide&&snapshot.pending?.some(q=>q.request===r.request))
+            syncReply({...r,editable:true,message:"已重新核对权限，请确认后再提交。"});
+        }
         if(availability)renderList();
-        if(changed||availability)refresh();
+        if(changed||availability||acpChange)refresh();
       }
       // A delayed watch cannot clear a list outage or enable writes offline.
       backoff=900;
       if(data.snapshot||watchError||checking){watchError="";recovered("watch");controls();}
       if(mobile&&data.snapshot)tour.ready();
-      if(first&&initialWrite===writeRevision&&!document.hidden&&data.snapshot&&!snapshot.active_turn&&
+      if(first&&initialWrite===firstSendKey()&&!document.hidden&&data.snapshot&&!snapshot.active_turn&&
         has("send")&&!$("send").disabled&&$("text").value===first&&!selected.length)submit("send");
       await delay(data.snapshot?280:100);
     }catch(e){
@@ -1953,6 +2136,7 @@ async function watch(session,active,initialText=""){
       if(client!==agentClient){since=undefined;continue;}
       if(["DENIED","NO_HISTORY","STALE_BINDING"].includes(e.message)){streamReady=false;renderFlow([]);}
       if(mobile&&e.message==="DENIED"){
+        interruptedDraft(e);watchError=errors.DENIED;controls();
         await recheckGrant();
         if(!active())return;
         since=undefined;await refresh();await delay(backoff);continue;
@@ -1970,11 +2154,12 @@ async function watch(session,active,initialText=""){
 function reconcileReviewer(row){
   const menu=$("reviewer");
   if(!menu.value||row.actions.includes(menu.dataset.intent||"reviewer"))return;
-  // A managed review can stream and stop without accepting input.
-  // Keep the next choice until input returns or the device loses its grant.
-  const paused=row.state==="active"||row.readonly_reason==="WRITER_BUSY";
+  // Observation may continue when a shared thread temporarily cannot accept
+  // a turn. Actual grant changes are handled independently by refresh.
+  const paused=row.state==="active"||row.readonly_reason==="WRITER_BUSY"||
+    row.engine==="codex"&&row.actions.includes("stream");
   if(paused&&!row.actions.some(a=>["steer","reviewer","send"].includes(a)))return;
-  menu.value="";
+  withdrawReviewer();
 }
 async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={}){
   if(document.hidden||(!writerCheck&&refreshing?.client===agentClient)||(mobile&&!target))return;
@@ -2022,6 +2207,7 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
     // Retain the new pin alone. State, actions and grants belong to this list.
     rosterRead=request.read;
     if(request.pins)applyRosterPins(list,request.pins);
+    observeClosedDrafts(list);
     online=true;recovered("list");roster=trackRunning(list,roster);subagents();
     if(reconnect)quota.reconnect();
     quota.tick();
@@ -2061,7 +2247,8 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
     if(lastList!==key){
       lastList=key;
       for(const r of attempts.values())if(r.resumeTarget)matchResume(r);
-      renderList();sidebar?.redraw();drawer?.panel?.redraw();
+      renderList();
+      for(const panel of historyPanels())panel.redraw();
     }
     if(current&&!next&&(current.state==="history"||terminal(current))){
       const live=connected(current);
@@ -2102,11 +2289,12 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
   }catch(e){
     if(stale())return;
     if(pages.resuming&&!connectionInterrupted(e))resetPages();
-    if(mobile&&e.message==="DENIED"){await recheckGrant();return;}
+    const denied=mobile&&e.message==="DENIED";
     // A second scope change waits for the next poll with writes paused.
     // It does not establish a network failure.
-    const pending=e.message==="STALE_GRANT";
+    const pending=denied||e.message==="STALE_GRANT";
     openingRoster=pending?cycle:null;
+    if(online)++rosterInterruptions;
     interruptedDraft(e);
     if(current?.state==="history"&&!snapshot?.readFailed){
       // A recovered roster cannot tell whether the selected log was archived.
@@ -2114,10 +2302,18 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
       ++historyRevision;observing=checkingWriter=null;
       watchError="正在重新核对原会话";
     }
-    online=false;lastList="";renderList();sidebar?.redraw();drawer?.panel?.redraw();
+    online=false;lastList="";renderList();
+    for(const panel of historyPanels())panel.redraw();
     quota.tick();
     if(mobile){scopeRequest=null;phone.syncConnection();}
     controls();banner(pending?"正在核对新的设备权限…":failure(e).replace(/。$/,"")+"，正在重试…","list");
+    if(denied){
+      await recheckGrant();
+      if(!stale()&&retryGrant){
+        refreshing=false;
+        return refresh({writerCheck,verifyScope,retryGrant:false});
+      }
+    }
   }finally{if(refreshing===request){refreshing=false;tour.ready();}}
 }
 
@@ -2159,7 +2355,10 @@ const fitDraft=(()=>{
 function resize(){
   controls();fitDraft();
 }
-$("text").oninput=()=>{projectFilesRemoved=false;recovered("action");recovered("voice");resize();};
+$("text").oninput=()=>{
+  if(!$("text").value&&!selected.length)projectFilesRemoved=false;
+  recovered("action");recovered("voice");resize();
+};
 $("text").onkeydown=e=>{
   if(!mobile&&e.key==="Enter"&&!e.shiftKey&&!e.isComposing){
     e.preventDefault();
@@ -2207,6 +2406,7 @@ function navigateTasks(e){
 }
 document.onkeydown=e=>{
   if(e.defaultPrevented||e.isComposing||!(e.target instanceof HTMLElement))return;
+  if(e.key==="Escape"&&!e.target.closest("dialog[open]")&&cancelHistoryModels())return e.preventDefault();
   // A held key can follow focus into a new menu, or back to an approval
   // button when a dialog closes. Only a fresh press can activate it.
   if(e.repeat&&(e.key==="Enter"&&e.target instanceof HTMLButtonElement||
@@ -2529,6 +2729,9 @@ function finishOutgoing(r,late=false){
     // On an immediate rejection the file and options still belong to this
     // message. After switching views or checking status they can belong to a new one.
     const editing=late?editingDraft():startedNextDraft();
+    // A resume receipt can replace the status later. Keep only the count
+    // with the receipt, without retaining files or inspecting a new draft.
+    if(draft.files&&(late||editing||!here))r.missingAttachments=draft.files;
     if(r.followup){
       // The next watch may retire this form after rejection. Keep its answer
       // with the original receipt, independent of the main draft.
@@ -2619,7 +2822,7 @@ function sendFollowup(q,text){
 }
 async function submit(op,reply){
   if(!sessionReady()||busy.has(current.session)||desktopBusy(current)||writerBusy(current,snapshot))return;
-  if(op!=="interrupt"&&(fileCheck||mobile&&phone.recording()))return;
+  if(op!=="interrupt"&&(modeCheck()||fileCheck||mobile&&phone.recording()))return;
   const source=current;
   let session=source.session;
   const turn=snapshot.active_turn;
@@ -2628,6 +2831,7 @@ async function submit(op,reply){
     banner("请输入消息，长度不超过 32 KiB。");return;
   }
   if(!reply&&op!=="interrupt"&&localCommand(text))return;
+  if(!reply&&op!=="interrupt"&&withdrawnReview)return;
   if(!reply&&op==="send"&&!turn&&modelNeedsReview())return;
   if(source.state==="history"&&resumeIssue(source,snapshot))return;
   const files=!reply&&op!=="interrupt"?selected.slice():[];
@@ -2669,7 +2873,7 @@ async function submit(op,reply){
     const newerDraft=startedNextDraft();
     if(!reply&&guard===version&&r.outgoing&&(newerDraft||r.outgoing.dispatched&&(r.accepted||r.check))){
       if(files.length)resetFiles();
-      if(args.permission||args.reviewer)$("reviewer").value="";
+      if(args.permission||args.reviewer){$("reviewer").value="";withdrawnReview="";}
       if(args.model===$("model").value)clearModelChoice();
     }
     finishOutgoing(r,guard!==version);
@@ -2683,6 +2887,8 @@ async function submit(op,reply){
   function checkDraft(){
     if(version!==guard)throw Error("会话已切换");
     if(writeAtStart!==writeRevision||mobile&&catalog?.write===false)throw Error("上次发送时写入权限已变更");
+    if(files.some(file=>fromProject.has(file)&&(!projectFiles()||!selected.includes(file))))
+      throw Error("上次发送时项目文件权限已变更");
     if(resumeGrant&&resumeGrant!==grantKey(catalog))throw Error("STALE_GRANT");
     if(!sessionReady())throw Error(online?"会话正在同步":"OFFLINE");
     if(op!=="send"&&(snapshot.active_turn!==turn||!has(op)))throw Error("STALE_TURN");
@@ -2696,8 +2902,6 @@ async function submit(op,reply){
     if(permission&&(!has(args.permission?"permission":"reviewer")||$("reviewer").value!==permission))
       throw Error("上次发送时审批选项已变更");
     if(files.length&&!has("upload"))throw Error("上次发送时无法上传附件");
-    if(files.some(file=>fromProject.has(file)&&(!projectFiles()||!selected.includes(file))))
-      throw Error("上次发送时项目文件权限已变更");
   }
   // Check the whole batch locally before binding history or uploading a first byte.
   const uploads=[];
@@ -2767,6 +2971,7 @@ async function submit(op,reply){
       finish();return;
     }
   }
+  const offered=modelOptions;
   try{
     if(guard!==version)return;
     if(desktopBusy(current)){r.message="本轮正在执行，未发送，草稿已保留";return;}
@@ -2801,10 +3006,38 @@ async function submit(op,reply){
       sidebar?.load();
     }
   }catch(e){
-    if(["DENIED","BAD_INPUT","BAD_FIELD","BAD_ATTACHMENT","ID_CONFLICT","READ_ONLY","BUSY"].includes(e.message)){
-      r.message=r.outgoing&&e.message==="BUSY"?busySend:failure(e);r.failed=true;
+    if(["DENIED","BAD_INPUT","BAD_FIELD","BAD_ATTACHMENT","BAD_MODEL","BAD_EFFORT","BAD_PERMISSION","ID_CONFLICT","READ_ONLY","BUSY"].includes(e.message)){
+      r.message=r.outgoing&&e.message==="BUSY"?busySend:failure(e);r.failed=true;r.rejection=e.message;
     }else{r.message=checkReason(e);r.check=true;}
-  }finally{dispatching.delete(r);finish();if(r.generation===cycle)refresh();}
+  }finally{
+    dispatching.delete(r);
+    const sameDraft=guard===version&&writeAtStart===writeRevision&&r.generation===cycle;
+    const rejectedModel=sameDraft&&["BAD_MODEL","BAD_EFFORT"].includes(r.rejection);
+    // Some hosts have no model revision. Retire only the list that allowed
+    // this selection. A newer negotiated catalog may already be visible.
+    if(!linked&&rejectedModel&&args.model&&offered===modelOptions&&has("models")){
+      installModels([]);modelReadFailed=version;
+    }
+    finish();
+    // A refused ACP request may still announce a new permission mode.
+    // Only the resumed binding can show or confirm it. Never resubmit.
+    const rejectedAcp=linked?.engine==="antigravity"&&sameDraft&&r.failed&&!r.check&&
+      !["DENIED","WRITER_BUSY","STALE_BINDING"].includes(r.rejection);
+    if(linked&&(rejectedModel||rejectedAcp)&&(!resumeGrant||resumeGrant===grantKey(catalog))){
+      const files=selected,choice=$("model").value,level=$("effort").value,policy=$("reviewer").value;
+      selected=[];
+      select({...linked,title:linked.title||source.title},{resuming:!!source.thread_ref&&!!snapshot?.events.length});
+      if(files.length&&has("upload")){selected=files;renderFiles();}
+      if(choice){
+        $("model").add(new Option(choice,choice,false,true));
+        if(level)$("effort").add(new Option(level,level,false,true));
+      }
+      if(policy)$("reviewer").value=policy;
+      if(returnToDraft)keyboardTask=version;
+      controls();
+    }
+    if(r.generation===cycle)refresh();
+  }
 }
 function sendAction(){return snapshot?.active_turn&&has("steer")?"steer":"send";}
 $("send").onclick=()=>submit(sendAction());
@@ -2850,13 +3083,17 @@ function layout(){
   sync();
   return ()=>apply(0);
 }
-const installSources={native:"Windows 原生",npm:"npm",desktop:"桌面应用",configured:"指定路径",wrapper:"启动脚本"};
+const installSources={path:"系统路径",native:"Windows 原生",npm:"npm",desktop:"桌面应用",configured:"指定路径",wrapper:"启动脚本"};
 function installationText(name,info,standalone=true){
   if(info.selected)return "当前选用 · "+installSources[info.selected];
   if(info.status==="denied")return errors.HARNESS_DENIED;
   if(info.sources.includes("configured"))return errors.HARNESS_BAD_PATH;
   if(info.sources.includes("desktop"))return errors.HARNESS_DESKTOP_ONLY;
   if(info.status==="incomplete")return errors.HARNESS_WRAPPER_ONLY;
+  if(info.platform==="unix"){
+    const cli=name==="antigravity"?"agy":name;
+    return "电脑上未找到 "+cli+"。请安装 "+names[name]+" CLI，或切换引擎。";
+  }
   const cli={codex:"codex.exe",claude:"claude.exe",antigravity:"agy.exe"}[name];
   return "未找到 "+cli+"。请安装 Windows 版 "+names[name]+" CLI。"+(standalone?"若装在 WSL 中，请在对应发行版内启动 Bridge。":"");
 }
@@ -3032,7 +3269,7 @@ function clearWorkspaceMemory(){
   dispatching.clear();
   singleSession=null;
   railFilter.depth=0;
-  $("taskCheck").hidden=true;
+  closedDrafts.clear();$("taskCheck").hidden=true;
   drafts.clear();questionDrafts.clear();deferredQuestions.clear();answeredFollowups.clear();previews.clear();namesByThread.clear();
   attempts.clear();unconfirmed.clear();desktopEnds.clear();desktopRefs.clear();desktopStarts.clear();
 }
@@ -3062,10 +3299,10 @@ function landing(error=""){
   pairingRequest=null;
   if(mobile)phone.cancel();
   messageFiles.reset();++version;++cycle;++pairGeneration;busy.clear();quota.reset();
-  refreshing=false;awaitingSettings=null;liveSettings=null;catalogModel="";modelOptions=[];catalogAt=0;
+  refreshing=false;awaitingSettings=null;liveSettings=null;catalogModel="";historyModels=null;modelOptions=[];catalogAt=0;
   $("switcher").classList.remove("waiting");
   $("footer").hidden=$("scroll").hidden=$("empty").hidden=true;
-  $("reviewer").value="";$("receipt").replaceChildren();
+  $("reviewer").value="";withdrawnReview="";$("receipt").replaceChildren();
   banner("");status("");
   if($("modal").open)dismiss();
   nextActivity=0;drawer=null;noticeSession=null;bindDevice(null);current=null;online=false;snapshot=null;roster=[];lastList="";
@@ -3375,7 +3612,7 @@ function restartObservations(){
   nextActivity=0;
   // A first index held for the roster can predate a foreground or route
   // change. Refresh its own filters before publishing the new roster.
-  (drawer?.panel||sidebar)?.resume();
+  for(const panel of historyPanels())panel.resume();
   // Non-Codex tasks may have no capability that reflects approval changes.
   refresh({verifyScope:true});
   if(current?.state==="history"){
@@ -3461,6 +3698,14 @@ function applyScope(data,full=false,request=++scopeRead){
     if(pages.resuming)resetPages();
     ++watchScopeRevision;
   }
+  if(mobile&&request===appliedScope)for(const r of unconfirmed){
+    if(r.deniedAt==null||request<=r.deniedAt)continue;
+    if(!data.write||!data.decide||current?.session!==r.session){unconfirmed.delete(r);continue;}
+    // Retire an older watch even when only an unrelated permission changed.
+    delete r.deniedAt;
+    r.verifyPending=true;
+    ++watchScopeRevision;
+  }
   const replaced=previous&&(previous.workspace!==data.workspace||!!previous.machine!==!!data.machine||
     (data.workspace&&previous.project!==data.project));
   // Both clients keep file previews. Re-reading unchanged engine options
@@ -3488,7 +3733,8 @@ function applyScope(data,full=false,request=++scopeRead){
   }
   // Losing access to project paths must not detach lazy thumbnails from
   // an otherwise readable conversation. select() resets them on replacement.
-  if(lostFiles||staleRoots)messageFiles.closeProject();
+  const closedPreview=(lostFiles||staleRoots)&&messageFiles.closeProject();
+  const closingBrowser=lostFiles&&$("modal").matches("[open].fileBrowser");
   if(replaced||lostWrite||lostFiles||staleRoots||lostDecide||lostSandbox){
     // Navigation stays useful when a capability disappears. Its actions
     // follow the grant; an actual change of workspace still clears the view.
@@ -3509,7 +3755,10 @@ function applyScope(data,full=false,request=++scopeRead){
     if(lostFiles){
       for(const attempt of new Set([...attempts.values(),...unconfirmed])){
         const draft=attempt.outgoing;
-        if(draft?.local)draft.local=draft.local.filter(file=>!fromProject.has(file));
+        if(!draft?.local)continue;
+        const before=draft.local.length;
+        draft.local=draft.local.filter(file=>!fromProject.has(file));
+        if(before>draft.local.length)attempt.removedProjects=before-draft.local.length;
       }
       for(const d of pages.submitted||[])if(d.local)d.local=d.local.filter(file=>!fromProject.has(file));
       if(selected.some(file=>fromProject.has(file))){
@@ -3520,7 +3769,7 @@ function applyScope(data,full=false,request=++scopeRead){
       syncOutgoing();
     }
     if(lostWrite||lostSandbox||lostDecide){
-      $("reviewer").value="";awaitingSettings=null;
+      withdrawReviewer();awaitingSettings=null;
     }
     // Remove privileged requests without discarding an ordinary message
     // answer that is still writable under the new grant.
@@ -3543,6 +3792,20 @@ function applyScope(data,full=false,request=++scopeRead){
   if(current?.state==="history"&&snapshot)historyOptions(current,snapshot);
   if(snapshot&&(lostDecide||previous&&previous.write!==data.write))draw(snapshot);
   controls();
+  // Changing approval alone rotates computer locations. Explain why a
+  // visible file view closed without implying that file access was revoked.
+  if(filesChanged||staleRoots||replaced)$("fileAccessNotice")?.remove();
+  if(previous&&!replaced&&(closedPreview||closingBrowser||staleRoots)){
+    const focus=document.activeElement;
+    if(focus===document.body||focus?.hidden)
+      $(current&&!staleRoots?"commands":"switcher").focus({preventScroll:true});
+    const message=!data.files?"电脑已关闭文件浏览权限":
+      !lostFiles?"授权已更新，请重新打开「电脑文件」":
+      staleRoots&&!computerFiles()?"文件浏览范围已改为仅任务目录":
+      !staleRoots&&current&&!projectFiles()?"当前任务目录已不在授权范围内":
+      "文件权限已更改，请重新打开"+(staleRoots?"「电脑文件」":closedPreview?"文件":"目录");
+    flash(message).id="fileAccessNotice";
+  }
   tour.ready();
   return data;
 }
@@ -3558,6 +3821,12 @@ async function readCatalog(pending){
   if(latest===data){catalogAt=performance.now();subagents();}
   else if(latest.workspace&&latest.write&&!latest.harnesses)throw Error("STALE_GRANT");
   return latest;
+}
+async function projectCatalog(project){
+  const result=await rpc("catalog",{project});
+  if(!catalog||grantKey(result)!==grantKey(catalog))throw Error("STALE_GRANT");
+  if(result.model_project!==project||!Array.isArray(result.harnesses?.codex))throw Error("BAD_FIELD");
+  return result;
 }
 function field(label,control){
   const row=el("label",label,"row");row.append(control);return row;
@@ -3596,7 +3865,12 @@ function projectField(data,preferred,manual=false){
     if(!other.hidden)other.focus();
   };
   control.onchange();
-  return {nodes:[field("项目",control),path,other],value:()=>control.value||other.value,manual:()=>!control.value};
+  return {nodes:[field("项目",control),path,other],value:()=>control.value||other.value,manual:()=>!control.value,
+    watch(update){
+      control.addEventListener("change",()=>update());
+      other.oninput=()=>update(true);
+      other.onchange=()=>update();
+    }};
 }
 // Resolve the destination once. A retry may outlive both the drawer and the
 // previously selected task. The fresh catalog still decides the allowed scope.
@@ -3681,17 +3955,20 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     };
     // A summary is not disabled by its enclosing fieldset.
     title.onclick=event=>{if(form.disabled)event.preventDefault();};
-    section.ontoggle=summary;
+    section.ontoggle=()=>{
+      summary();
+      if(section.open&&probe==="deferred")syncModels();
+    };
     const missing=el("div",null,"defaultWarning");
     missing.setAttribute("role","alert");
     const selection=()=>({harness:h.value,model:m.value,effort:e.value});
-    let unavailable,lastModelError;
     const installationErrors=new Map(),modelErrors=new Map();
+    let unavailable,lastModelError,scoped,probe="",probeError="",read=0;
     const updateAction=()=>{
       const info=installed?.[h.value];
       missing.hidden=!unavailable;
-      // Keep local edits available. A pending submission owns its own lock and receipt.
-      go.disabled=!online||!missing.hidden||(!settings&&(installationErrors.has(h.value)||!!info&&!info.selected));
+      go.disabled=!online||!missing.hidden||probe==="loading"||probe==="editing"&&!!preferred().model||
+        (!settings&&(installationErrors.has(h.value)||!!info&&!info.selected));
       if(!form.disabled)syncPlainText(go,pending.textContent+(online?"":"（等待连接）"));
       const detect=installHint.querySelector("button");
       if(detect)detect.disabled=!online;
@@ -3699,13 +3976,21 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     // Remember explicit choices only inside this form, including a return
     // to engine defaults. setModels rechecks them against the latest catalog.
     const choices=new Map();
-    const chosen=()=>{
-      choices.set(h.value,selection());unavailable=null;modelErrors.delete(h.value);
-      showAvailability();summary();
-    };
+    const preferred=()=>choices.get(h.value)||(defaults.harness===h.value?defaults:{});
+    const differentProject=()=>project&&h.value==="codex"&&project.value()!==data.project;
+    const chosen=()=>{choices.set(h.value,selection());unavailable=null;modelErrors.delete(h.value);showAvailability();summary();};
+    // Disabling the fieldset or rebuilding its controls can drop focus onto
+    // the page. The title stays put unless the user moves on during the read.
+    function holdFocus(){
+      const heading=$("dialogTitle"),inside=form.contains(document.activeElement);
+      if(inside)heading.focus({preventScroll:true});
+      return target=>{
+        if(inside&&open()&&!document.hidden&&document.activeElement===heading)target?.focus();
+      };
+    }
     trigger.onclick=()=>{
-      const key=h.value;
-      pickers.models(trigger,options[key],m,e,null,chosen,()=>h.value===key&&open()&&section.open&&!form.disabled);
+      const key=h.value,rows=options[key];
+      pickers.models(trigger,rows,m,e,null,chosen,()=>h.value===key&&rows===options[key]&&open()&&section.open&&!form.disabled);
     };
     const installHint=el("div",null,"installHint");
     const showAvailability=()=>{
@@ -3715,13 +4000,21 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       const rejected=modelErrors.get(h.value),error=$("dialogError");
       if(!error.textContent||error.textContent===lastModelError)error.textContent=rejected||"";
       lastModelError=rejected;
+      if(probe){
+        installHint.hidden=probe==="deferred";
+        installHint.textContent=probe==="loading"?"正在读取项目的 Codex 模型…":
+          probe==="editing"?"填好目录后，移出输入框即可读取模型。":"";
+        updateAction();return;
+      }
       // Discovery can succeed with an empty Codex list. An empty ACP
       // catalog before the first connection is normal.
       const empty=h.value==="codex"&&m.disabled;
       const retry=issue||empty||unavailable||rejected||info&&!info.selected;
-      installHint.replaceChildren();installHint.hidden=!info&&!retry;
-      let text=issue||(info?installationText(h.value,info):"");
-      if(empty&&!issue&&(!info||info.selected)){
+      installHint.replaceChildren();
+      if(issue||info&&!info.selected)section.open=true;
+      const explain=info&&(!info.selected||info.platform!=="unix");
+      let text=probeError||issue||(explain?installationText(h.value,info):"");
+      if(empty&&!probeError&&!issue&&(!info||info.selected)){
         text+=(text?"。":"")+"未读到 Codex 模型列表"+(unavailable?"。":"，可使用引擎默认值。");
       }
       if(text){
@@ -3729,26 +4022,29 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
         if(issue)hint.setAttribute("role","alert");
         installHint.append(hint);
       }
-      if(retry){
+      installHint.hidden=!text&&!retry;
+      if(retry&&(!differentProject()||data.model_project)){
         installHint.append(button("重新检测","quiet",async()=>{
           if(!online)return;
           $("dialogError").textContent="";
-          form.disabled=true;
+          const restore=holdFocus(),byProject=differentProject()&&project.value().trim();
           try{
+            if(byProject)return await syncModels(false,true);
+            form.disabled=true;
             const latest=await loadCatalog();
             if(!open()||!latest.workspace||!latest.write)return;
-            options=latest.harnesses;installed=latest.installations;
-            installationErrors.clear();modelErrors.clear();
-            // A temporary empty catalog must not replace this choice with the
-            // saved defaults, which may even belong to a different engine.
-            setModels(unavailable||selection());
+            data=latest;installed=data.installations;scoped=null;installationErrors.clear();modelErrors.clear();
+            syncModels();
           }catch(e){if(open())throw e;}
-          finally{form.disabled=false;updateAction();}
+          finally{
+            if(!byProject){form.disabled=false;updateAction();}
+            restore(installHint.querySelector("button")||(section.open&&!trigger.disabled?trigger:title));
+          }
         },{keepFocus:true}));
       }
       updateAction();
     };
-    const setModels=(saved=defaults.harness===h.value?defaults:{})=>{
+    const setModels=saved=>{
       const rows=options[h.value]||[];
       m.replaceChildren(new Option("使用引擎默认值",""),...rows.map(x=>new Option(x.id,x.id)));
       m.disabled=!rows.length;
@@ -3767,36 +4063,99 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       top.textContent=scope+tip;
       top.hidden=!top.textContent;trigger.parentElement?.toggleAttribute("hidden",!rows.length);showAvailability();
     };
-    h.onchange=()=>setModels(choices.get(h.value));
+    // Project probes belong to this form. Never install a target project's
+    // options as the computer's defaults or reuse the previous path's models.
+    async function syncModels(editing=false,force=false){
+      const request=++read,saved=preferred();
+      options=data.harnesses;probe=probeError="";
+      if(!differentProject())return setModels(saved);
+      const path=project.value();
+      options={...options,codex:[]};
+      if(force||scoped?.model_project!==path||grantKey(scoped)!==grantKey(catalog)){
+        // Keep installation failures visible even before a model list is needed.
+        if(!force&&installed?.codex&&!installed.codex.selected)return setModels(saved);
+        if(!path.trim()||editing||!force&&!section.open&&!saved.model){
+          probe=editing&&path.trim()&&(saved.model||section.open)?"editing":"deferred";
+          return setModels({});
+        }
+        if(!data.model_project){
+          probeError="电脑端暂不支持按项目读取模型，可使用引擎默认值。";
+          return setModels(saved);
+        }
+        probe="loading";setModels({});
+        const generation=cycle;
+        const active=()=>request===read&&generation===cycle&&open();
+        try{
+          const result=await projectCatalog(path);
+          if(!active())return;
+          scoped=result;
+          // Installation is machine-wide. Only the model list is project-specific.
+          if(result.installations?.codex){
+            if(json(installed?.codex)!==json(result.installations.codex))invalidateTaskCatalog();
+            installed={...installed,codex:result.installations.codex};
+            installationErrors.delete("codex");
+          }
+          modelErrors.delete("codex");
+        }catch(err){
+          if(!active())return;
+          scoped=null;probe="";probeError=failure(err);
+          if(mobile&&["DENIED","STALE_GRANT"].includes(err.message))recheckGrant();
+          return setModels(saved);
+        }
+        probe="";
+      }
+      options.codex=scoped.harnesses.codex;
+      setModels(saved);
+    }
+    h.onchange=()=>syncModels();
+    project?.watch?.(syncModels);
     m.onchange=()=>{efforts(e,options[h.value],m.value);chosen();};e.onchange=chosen;
     section.append(title,field("引擎",h),field("模型与强度",trigger),m,e);trigger.parentElement.hidden=m.disabled;
-    const report=el("div",null,"problem");
-    // Revalidate only feedback that originated in this form. Edits must
-    // not clear errors returned by the host or an interrupted request.
-    let validation="";
-    function validate(text,path){
-      if(commandLine(text))return "请在会话中使用命令。也可以清空内容，先创建空任务。";
-      if(!fitsMessage(text))return "任务内容超过 32 KiB，请分段发送。";
-      return path.trim()?"":"请选择项目目录";
+    const report=el("div",null,"problem taskReceipt");
+    // Retire feedback only for the field that changed. An interrupted
+    // request or another field's error still needs attention.
+    const projectInput=()=>form.querySelector("#projectPath:not([hidden])")||form.querySelector("#taskProject");
+    let validation="",invalid;
+    function markInvalid(field){
+      if(invalid===field)return;
+      invalid?.removeAttribute("aria-invalid");
+      invalid?.removeAttribute("aria-errormessage");
+      invalid=field;
+      field?.setAttribute("aria-invalid","true");
+      field?.setAttribute("aria-errormessage","dialogError");
     }
     function rejectedOption(code){
+      if(code==="PROJECT_UNAVAILABLE"&&projectInput()){
+        markInvalid(projectInput());
+        $("dialogError").textContent=errors[code];
+        return true;
+      }
       if(code?.startsWith("HARNESS_")&&errors[code]){
         invalidateTaskCatalog();
         installationErrors.set(h.value,errors[code]);
-      }else if(["BAD_MODEL","BAD_EFFORT","CODEX_MODELS_FAILED","CODEX_MODELS_TIMEOUT"].includes(code)){
+      }else if(["BAD_MODEL","BAD_EFFORT","AGY_MODE_CHANGED","CODEX_MODELS_FAILED","CODEX_MODELS_TIMEOUT"].includes(code)){
         modelErrors.set(h.value,errors[code]);
       }else return false;
       section.open=true;
       showAvailability();
       return true;
     }
-    form.oninput=()=>{
-      if(validation&&$("dialogError").textContent===validation){
-        validation=validate(taskText(prompt.value),project.value());
-        $("dialogError").textContent=validation;
+    function validate(text,path){
+      const message=commandLine(text)?"请在会话中使用命令。也可以清空内容，先创建空任务。":
+        !fitsMessage(text)?"任务内容超过 32 KiB，请分段发送。":"";
+      validation=message||(!path.trim()?"请选择项目目录":"");
+      markInvalid(message?prompt:validation?projectInput():null);
+      syncPlainText($("dialogError"),validation);
+      return validation;
+    }
+    form.oninput=({target})=>{
+      if(validation&&$("dialogError").textContent===validation)validate(taskText(prompt.value),project.value());
+      else if(invalid&&(target===invalid||target.id==="taskProject")){
+        if($("dialogError").textContent===errors.PROJECT_UNAVAILABLE)$("dialogError").textContent="";
+        markInvalid(null);
       }
     };
-    async function commit(){
+    async function commit(text,path){
       if(!online)throw Error("OFFLINE");
       const generation=cycle,spec=selection();
       if(settings){
@@ -3804,11 +4163,8 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
         if(generation===cycle&&open())dismiss();
         return;
       }
-      const text=taskText(prompt.value),path=project.value();
-      validation=validate(text,path);
-      if(validation)throw Error(validation);
       // Keep the source draft until creation is confirmed, even if the form closes.
-      const revision=observationRevision;
+      const revision=firstSendKey();
       const attempt={id:nonce(),op:"create",creation:{text,project:path,manual:project.manual?.(),origin,spec}};
       if(recovery){releaseCreation(recovery);prompt.defaultValue="";}
       unconfirmed.add(attempt);
@@ -3827,6 +4183,8 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
             if(!open())return false;
             if(rejectedOption(receipt.rejection))receipt.message="";
             form.disabled=false;go.hidden=false;updateAction();
+            if(report.contains(document.activeElement)&&!document.hidden)
+              (invalid||installHint.querySelector("button")||go).focus();
             return true;
           });
         },attempt.id);
@@ -3850,24 +4208,37 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
         keepFirstDraft(row.session,text);
         await refresh();return;
       }
-      dismiss();select(row,{initialText:text,createdAtRevision:revision});
+      dismiss();select(row,{initialText:text,initialModels:options.codex,createdAtRevision:revision});
       await refresh();
     }
     const go=button(pending.textContent,"primary wide",async()=>{
+      // A known outage must not turn a local draft into an uncertain write.
       if(!online)return;
+      const text=taskText(prompt.value),path=project?.value();
+      if(!settings&&validate(text,path)){invalid?.focus();return;}
+      const restore=holdFocus();
+      let retry;
       form.disabled=true;
       report.replaceChildren();
       go.textContent=settings?"正在保存…":"正在创建任务…";
       $("dialogError").textContent="";
       if(modelErrors.delete(h.value))showAvailability();
-      try{await commit();}
+      try{await commit(text,path);}
       catch(e){
-        if(open()&&!rejectedOption(e.message))throw e;
+        if(!open())return;
+        if(rejectedOption(e.message)){
+          retry=invalid||installHint.querySelector("button")||go;
+          return;
+        }
+        retry=invalid||go;
+        throw e;
       }
-      finally{form.disabled=go.hidden;updateAction();}
+      finally{form.disabled=go.hidden;updateAction();restore(retry);}
     },{keepFocus:true});
-    go.id="startTask";go.sync=updateAction;
-    setModels();
+    go.id="startTask";
+    go.syncConnection=updateAction;
+    go.setAttribute("aria-live","polite");
+    syncModels();
     fields.replaceChildren(...(project?.nodes||[]),top,section,missing,installHint);
     pending.replaceWith(go);
     form.after(report);
@@ -4103,7 +4474,13 @@ function recentPins(page,read){
   return {read,value,pinned:page.items.filter(row=>row.pinned)};
 }
 const aliasVersions=new WeakMap();
-// One account index for the desktop rail and the phone drawer. Server sorts before pagination.
+// /history can cover a still-mounted rail. Both consume the same activity
+// poll, but each owns its filters and cursor. Dismissed dialogs retain DOM.
+function historyPanels(){
+  const dialog=$("modal").open&&$("dialogBody").querySelector(".historyPanel");
+  return [sidebar,dialog?.panel].filter(Boolean);
+}
+// One account index for the rail, drawer and /history. Server sorts before pagination.
 function historyPanel(search,filtersState,initial=filtersState){
   const compact=!!search, root=el("section",null,"historyPanel"),filters=el("div",null,"historyFilters");
   const q=search||el("input"),project=el("select"),sort=el("select"),list=el("div",null,"results");
@@ -4151,8 +4528,10 @@ function historyPanel(search,filtersState,initial=filtersState){
     // one Codex project, an explicit live title supersedes the cached name.
     const stale=row.engine==="codex"&&log&&namesRevision!=null&&aliasVersions.get(log)!==namesRevision;
     const alias=stale||row.engine==="codex"&&log?.project===row.project?null:log?.title;
-    return [row.engine,names[row.engine],row.session,aliases&&!stale?taskTitle(row):row.title,log?.session,alias,row.project]
-      .some(s=>s?.toLowerCase().includes(term));
+    if([row.engine,names[row.engine],row.session,aliases&&!stale?taskTitle(row):row.title,log?.session,alias,row.project]
+      .some(s=>s?.toLowerCase().includes(term)))return true;
+    const live=aliases&&row.desktop_running&&connected(row);
+    return idleTask(live)&&live.project===row.project&&matches(live,false);
   }
   function changedPins(items,previous){
     if(!pinPoll)return false;
@@ -4174,6 +4553,14 @@ function historyPanel(search,filtersState,initial=filtersState){
   function observed(){
     if(!atTop())return [];
     const tasks=activeRows.map(historyRow).filter(r=>r.desktop_running&&matches(r));
+    // A task-ID search cannot return its log from the host. Keep the
+    // running reader while this exact log is still confirmed active.
+    if(q.value.trim())for(const live of roster){
+      if(!idleTask(live)||!matches(live,false))continue;
+      const log=namesByThread.get(threadKey(live));
+      if(!log||log.project!==live.project||desktopRefs.get(live.thread_ref)!==log.session)continue;
+      if(historyRow(log).desktop_running&&!tasks.some(r=>r.session===log.session))tasks.push(log);
+    }
     if(!tasks.length||!roster.length)return tasks;
     // An external running log wins over an idle managed binding. Its
     // activity can still predate the binding's last confirmed pin.
@@ -4276,7 +4663,8 @@ function historyPanel(search,filtersState,initial=filtersState){
         nodes.push(heading);
       }
       previous=label;
-      nodes.push(taskEntry(r,folder(r.project),r===binding?null:binding||r));
+      const source=binding&&priority(binding)>=priority(r)?binding:r;
+      nodes.push(taskEntry(r,folder(r.project),r===binding?null:source));
     }
     if(loadError)nodes.push(el("p",loadError),pageButton("重试",()=>{
       // The retry button will be removed. Keep a pending return anchored to
@@ -4337,7 +4725,7 @@ function historyPanel(search,filtersState,initial=filtersState){
   }
   // Refresh an unfinished visit at its saved depth. A new filter starts
   // on page one. Neither can rely on the unfiltered activity poll.
-  const pendingIndex=()=>atTop()&&(pendingKeys||afterFirstPage&&loading);
+  const pendingIndex=()=>pendingKeys||afterFirstPage&&loading;
   function resume(){
     if(pendingIndex())load(0,afterFirstPage?initialDepth:0);
     else if(isConnecting())load();
@@ -4371,7 +4759,7 @@ function historyPanel(search,filtersState,initial=filtersState){
       if(selected&&read>=appliedActivity&&fetched.includes(selected))selectedHistoryPin(selected.pinned,read);
       rows=page.items;next=page.next;total=page.total;namesRevision=page.names_revision;
       itemsRevision=page.items_revision;
-      syncActivity(page);rememberLogs(rows,page.names_revision);
+      syncActivity(page);rememberLogs(rows,page.names_revision);rememberLogs(tasks,page.names_revision);
       if(filtersState&&(!mobile||!filter.query&&!filter.project&&filter.sort==="recent"))filtersState.depth=rows.length;
       const observed=trackDesktop(page,read,!!filter.query||!!filter.project);
       activeRows=observed??tasks;
@@ -4420,14 +4808,19 @@ function historyPanel(search,filtersState,initial=filtersState){
     });
   }
   function activity(page,tasks,latestPins=recentPins(page,appliedActivity)){
-    syncActivity(page);rememberLogs(page.items,page.names_revision);
-    let redraw=!!activeRows.length;
+    syncActivity(page);rememberLogs(page.items,page.names_revision);rememberLogs(tasks,page.names_revision);
+    let redraw=!!activeRows.length||!!q.value.trim()&&roster.some(r=>idleTask(r)&&matches(r,false));
     const recent=sort.value==="recent";
+    const active=new Set(page.desktop_active);
+    // A newly observed task can finish before its log was ever in this
+    // search. Refresh its history position once, as it leaves the live group.
+    const finished=recent&&!loading&&activeRows.some(row=>!active.has(row.session)&&
+      matches(row,false)&&!rows.some(item=>item.session===row.session));
     // The poll is unfiltered and recent-first. Keep the selected history
     // order while retaining native start times across all repaints.
     if(recent)activeRows=tasks;
     const previous=pinPoll;
-    pinPoll={...latestPins,tasks,active:new Set(page.desktop_active),names:page.names_revision,itemsRevision:page.items_revision};
+    pinPoll={...latestPins,tasks,active,names:page.names_revision,itemsRevision:page.items_revision};
     // The activity query can replace only the same, unfiltered first page.
     // Retire a slower request so its failure cannot cover the newer rows.
     const restored=firstRead&&latestPins.read>firstRead;
@@ -4435,7 +4828,7 @@ function historyPanel(search,filtersState,initial=filtersState){
     // A CLI rename can change search membership and title order without
     // changing the rollout timestamp. Re-query retained or filtered pages.
     const titles=new Map(page.items.map(r=>[r.session,r.title]));
-    const changed=!loading&&(changedPins(rows,previous)||namesRevision!==page.names_revision||itemsRevision!==page.items_revision||
+    const changed=!loading&&(finished||changedPins(rows,previous)||namesRevision!==page.names_revision||itemsRevision!==page.items_revision||
       page.names_revision==null&&!!q.value.trim()||
       rows.some(r=>titles.has(r.session)&&titles.get(r.session)!==r.title));
     if(!loading&&(retry?.depth>60||!recent&&activityChanged(activeRows,pinPoll)))return load(0,pageDepth(),true);
@@ -4443,14 +4836,15 @@ function historyPanel(search,filtersState,initial=filtersState){
       !q.value.trim()&&!project.value&&sort.value==="recent"&&(restored||rows.length<=60)){
       redraw||=next!==page.next||total!==page.total||json(projects)!==json(page.projects)||json(rows)!==json(page.items);
       groupBy="recent";retry=null;namesRevision=page.names_revision;itemsRevision=page.items_revision;
-      rows=page.items;next=page.next;total=page.total;projects=page.projects;loadError="";
+      rows=page.items.slice();next=page.next;total=page.total;projects=page.projects;loadError="";
     }else if(changed)return load(0,pageDepth(),true);
     if(redraw||activeRows.length)paint(true);
   }
   // The first roster refresh also releases an index that finished first.
   const redraw=()=>opening&&!loading?paint(false):drawRows();
   const filter=()=>({query:q.value,project:project.value,sort:sort.value,depth:pendingKeys?0:pageDepth()});
-  return {root,search:q,start,load,resume,highlight,redraw,activity,observed,matches:visible,pins,folder,filter,project:()=>project.value};
+  root.panel={root,search:q,start,load,resume,highlight,redraw,activity,observed,matches:visible,pins,folder,filter,project:()=>project.value};
+  return root.panel;
 }
 // Observe a selected Desktop log without attaching to its engine. A metadata
 // cursor avoids downloading the visible window until the source changes.
@@ -4605,7 +4999,12 @@ function trackDesktop(page,read,filtered=false){
   }
   // A filter change or remount can hide a running log without ending it.
   // Keep only its start estimate until we actually observe the end.
-  for(const row of tasks)if(historyRow(row).desktop_running){
+  for(const row of tasks){
+    // Restoring an archived file can restart observation without changing
+    // mtime. Only a read begun after the stop can confirm that same stamp.
+    const ended=desktopEnds.get(row.session);
+    if(ended&&read>ended.read&&row.updated===ended.updated)desktopEnds.delete(row.session);
+    if(!historyRow(row).desktop_running)continue;
     if(row.thread_ref)desktopRefs.set(row.thread_ref,row.session);
     desktopStarts.set(row.session,row.turn_started_at||desktopStarts.get(row.session)||row.updated||Date.now());
   }
@@ -4613,7 +5012,7 @@ function trackDesktop(page,read,filtered=false){
   return tasks;
 }
 function historyRow(row){
-  const ended=desktopEnds.get(row.session);
+  const ended=desktopEnds.get(row.session)?.updated;
   return ended>=row.updated?{...row,desktop_running:false,updated:ended}:row;
 }
 function observeDesktop(row,page){
@@ -4633,13 +5032,13 @@ function observeDesktop(row,page){
   if(row.desktop_running){desktopEnds.delete(row.session);if(row.thread_ref)desktopRefs.set(row.thread_ref,row.session);}
   if(ended){
     clearActivity(row);
-    desktopEnds.set(row.session,row.updated);
-    sidebar?.redraw();drawer?.panel?.redraw();renderList();
+    desktopEnds.set(row.session,{updated:row.updated,read:activityRead});
+    for(const panel of historyPanels())panel.redraw();
+    renderList();
   }
 }
 async function refreshDesktop(){
-  const panel=drawer?.panel||sidebar;
-  if(!catalog?.workspace||(!panel&&current?.state!=="history"&&!idleTask(current)))return;
+  if(!catalog?.workspace||(!historyPanels().length&&current?.state!=="history"&&!idleTask(current)))return;
   const id=version,row=current,stale=historyReadGuard();
   const permission=watchScopeRevision;
   const outdated=()=>permission!==watchScopeRevision||stale();
@@ -4655,7 +5054,7 @@ async function refreshDesktop(){
         syncRosterPins([...page.items,...(page.desktop_tasks||[])],read);
         const pins=recentPins(page,read);
         if(row?.state==="history")selectedHistoryPin(pins.value(row.session),read);
-        sidebar?.activity(page,tasks,pins);drawer?.panel?.activity(page,tasks,pins);
+        for(const panel of historyPanels())panel.activity(page,tasks,pins);
       }
     }
     if(id!==version||row?.state!=="history"||!snapshot||snapshot.readFailed||observing===id)return;
@@ -4676,7 +5075,7 @@ async function refreshDesktop(){
   }finally{if(observed&&observing===id&&!stale())observing=null;}
 }
 function library(){
-  const panel=historyPanel();modal("会话",panel.root);return panel.load();
+  const panel=historyPanel();modal("会话",panel.root);return panel.start();
 }
 function resumeIssue(row,page,ignoreActivity=false){
   if(row.subagent)return "子 Agent 的工作记录仅供查看。";
@@ -4754,8 +5153,20 @@ function historyOptions(row,page){
     if(permits("permission")&&(!mobile||catalog?.sandbox))caps.push("permission");
   }
   current.actions=caps;
-  const opts=page.model_options??catalog?.harnesses?.[row.engine]??[];
-  if(available&&permits("send_with_model")){
+  if(available)reconcileReviewer(current);
+  const choose=available&&permits("send_with_model");
+  // Keep other projects' options local to this reader and grant, including
+  // across watch updates. Never put them in the computer's default catalog.
+  if(choose&&row.engine==="codex"&&!page.model_options&&catalog?.write&&catalog.model_project&&
+     row.project&&row.project!==catalog.model_project){
+    const grant=grantKey(catalog);
+    if(historyModels?.grant!==grant||historyModels.project!==row.project)historyModels={grant,project:row.project};
+  }else{
+    if(historyModels&&!choose)installModels([]);
+    historyModels=null;
+  }
+  if(choose){
+    const opts=page.model_options??historyModels?.options??catalogModels(row);
     if(opts.length)current.actions.push("send_with_model");
     installModels(opts);
   }
