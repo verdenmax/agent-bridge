@@ -526,7 +526,7 @@ async fn native_interactions_round_trip() {
     use crate::engine::decision::Decisions;
     let schema = json!({"type":"object","required":["enabled","count","items"],"properties":{
         "enabled":{"type":"boolean"},"count":{"type":"integer","minimum":1,"maximum":3},
-        "items":{"type":"array","items":{"type":"string","enum":["a","b"]}}
+        "items":{"type":"array","minItems":1,"maxItems":1,"items":{"type":"string","enum":["a","b"]}}
     }});
     let form = json!({"action":"accept","content":{"enabled":true,"count":2,"items":["a"]}});
     let hub = Decisions::default();
@@ -645,7 +645,14 @@ async fn native_interactions_round_trip() {
             assert_eq!(hub.list("s").await, posted);
         }
         if values.as_array().unwrap().len() == 3 {
-            assert!(hub.resolve(&op(json!(["5", "true", "[]"]))).await.is_err());
+            assert_eq!(posted[0]["questions"][2]["minItems"], 1);
+            assert_eq!(posted[0]["questions"][2]["maxItems"], 1);
+            assert!(hub.resolve(&op(json!(["2", "true", "[]"]))).await.is_err());
+            assert!(
+                hub.resolve(&op(json!(["5", "true", "[\"a\"]"])))
+                    .await
+                    .is_err()
+            );
             assert_eq!(hub.list("s").await, posted);
         }
         let op = op(values);

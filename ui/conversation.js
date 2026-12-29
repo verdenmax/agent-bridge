@@ -1624,12 +1624,22 @@ const deferredQuestions=new Set();
 // A local visit may move the card between the transcript and the composer.
 // Store only editable answers, never approvals, buttons or submission state.
 const questionDrafts=new Map();
+// A late refusal can arrive while the user is reading a different task.
+// Remember only that this live request needs attention, never submitted values.
+const refusedAnswers=new Set();
 function keepAnswers(){
   for(const card of document.querySelectorAll("#decisions .decision,#messages .replyCard"))
     card.keepAnswers?.();
 }
 function latestFollowup(events){
   return events.findLast(e=>e.followup||e.role==="user"||e.role==="peer")?.followup;
+}
+function answerLimit(item,array){
+  const limit=n=>Number.isSafeInteger(n)&&n>=0?n:null;
+  const min=limit(array?item.minItems:item.minLength)||0,max=limit(array?item.maxItems:item.maxLength);
+  if(!min&&max===null)return;
+  const range=min===max?min:max===null?"至少 "+min:!min?"最多 "+max:min+"–"+max;
+  return {min,max,hint:(array?"选择 ":"填写 ")+range+(array?" 项":" 个字符")};
 }
 // A blocking question belongs to its live request. A non-blocking question
 // sends a normal message. Never manufacture a decision from chat text.
@@ -1660,7 +1670,9 @@ function questionFields(parent,questions,changed,{blocking=false}={}){
       input.required=blocking&&!item.optional;
     }
     input.setAttribute("aria-label",item.question);
-    const title=item.multiSelect?item.question+(item.optional?"（选填，可多选）":"（可多选）"):item.question;
+    const limit=blocking&&answerLimit(item,array);
+    const hint=limit?.hint||(item.multiSelect?"可多选":"");
+    const title=hint?item.question+"（"+(item.optional?"选填，":"")+hint+"）":item.question;
     if(item.options?.length){
       body.setAttribute("role","group");
       body.setAttribute("aria-label",title);
@@ -1668,6 +1680,11 @@ function questionFields(parent,questions,changed,{blocking=false}={}){
     body.append(el("p",title));
     if(item.description)body.append(el("small",item.description));
     const previous=saved?.[answers.length],picked=new Set(previous?.picked),choices=[];
+    if(limit)input.limitIssue=()=>{
+      if(item.optional&&!input.value.trim())return false;
+      const count=array?picked.size:[...input.value].length;
+      return (count<limit.min||limit.max!==null&&count>limit.max)&&limit.hint;
+    };
     input.draft=()=>({picked:[...picked],text:array?"":input.value});
     if(previous){
       if(array&&picked.size)input.value=json([...picked]);
@@ -1817,23 +1834,31 @@ function decisions(items,followup,waiting,replies){
   for(const q of items){
     if(existing.has(q.request)){rows.push(existing.get(q.request));continue;}
     const session=current.session,body=el("section",null,"decision");
+    const answerKey=json([session,q.request]);
     body.dataset.request=q.request;
     body.append(el("b",q.title));
     if(q.reason)body.append(el("p",q.reason));
     const question=q.kind==="question";
     const alert=el("div","","problem replyStatus");
     alert.setAttribute("role","status");
+    if(question&&refusedAnswers.has(answerKey)){
+      body.setAttribute("data-correctable","");
+      alert.textContent="上次回答未通过校验，请重新填写。";
+    }
     function checkAnswer(input,index){
       const field=input.parentElement,prior=field.querySelector(".answerError");
       const target=input.type==="hidden"?field:input;
-      const issue=input.required&&!input.value.trim()?"请填写第 "+(index+1)+" 项回答。":
-        !fitsBytes(input.value,4096)?"第 "+(index+1)+" 项回答超过 4 KiB，请精简后再提交。":"";
+      const number="第 "+(index+1)+" 项";
+      const fits=fitsBytes(input.value,4096),limit=fits&&input.limitIssue?.();
+      const issue=input.required&&!input.value.trim()?"请填写"+number+"回答。":
+        limit?number+"请"+limit+"。":
+        !fits?number+"回答超过 4 KiB，请精简后再提交。":"";
       if(issue){
         const warning=prior||el("div","","problem answerError");
         if(!prior){
           warning.id="answerError"+(++answerErrorId);
           warning.setAttribute("role","alert");
-          field.append(warning);
+          field.insertBefore(warning,input.type==="hidden"?field.querySelector(".choice"):null);
           target.setAttribute("aria-invalid","true");
           target.setAttribute("aria-describedby",warning.id);
         }
@@ -1846,6 +1871,7 @@ function decisions(items,followup,waiting,replies){
     let submittedTap,correctedTap;
     const answers=question?questionFields(body,q.questions,input=>{
       if(body.hasAttribute("data-correctable")){
+        refusedAnswers.delete(answerKey);
         body.removeAttribute("data-correctable");
         correctedTap=submittedTap;alert.textContent="";
       }
@@ -1864,8 +1890,9 @@ function decisions(items,followup,waiting,replies){
         if(invalid){
           // Array answers use a hidden input. Bring the choices into view
           // without transferring focus to an invisible field.
-          if(invalid.type!=="hidden")invalid.focus({preventScroll:true});
-          invalid.parentElement.querySelector(".answerError").scrollIntoView({block:"end"});
+          const target=invalid.type==="hidden"?invalid.parentElement.querySelector(".choice"):invalid;
+          target?.focus({preventScroll:true});
+          invalid.parentElement.querySelector(".answerError").scrollIntoView({block:invalid.type==="hidden"?"start":"end"});
           return;
         }
       }

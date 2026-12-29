@@ -1246,8 +1246,12 @@ $("modelPicker").onclick=async()=>{
         historyOptions(current,snapshot);
       }catch(err){
         if(!pending()||!active())return;
-        if(mobile&&["DENIED","STALE_GRANT"].includes(err.message))recheckGrant();
-        return flash(failure(err));
+        const changed=["DENIED","STALE_GRANT"].includes(err.message);
+        if(mobile&&changed)recheckGrant();
+        flash(failure(err));
+        // A failed probe still permits explicitly removing a local override.
+        // The picker has no project options and must not borrow another project's catalog.
+        if(changed||!$("model").value||snapshot?.model_choice_required)return;
       }finally{if(pending())cancelHistoryModels();}
     }else await retryMissingModels();
     // A delayed read must not take focus from a new editor.
@@ -1501,11 +1505,16 @@ function controls(){
   }
   const reviewModel=!active&&modelNeedsReview()&&!commandLine($("text").value);
   const reviewPolicy=withdrawnReview&&!commandLine($("text").value);
-  if(ready&&sendable&&reviewModel)message=retryModelRead()?"请点模型按钮，重新读取可用选项。":
+  const verifyProject=ready&&sendable&&reviewModel&&historyModels&&!historyModels.options&&!snapshot?.model_choice_required;
+  if(ready&&sendable&&reviewModel)message=verifyProject?
+    (historyModels.read?"正在核对此项目的模型选项…":"请点模型按钮，核对此项目的草稿选项。"):
+    retryModelRead()?"请点模型按钮，重新读取可用选项。":
     snapshot?.model_choice_required?"当前模型或推理强度已不可用，请重新选择。":"所选模型或推理强度暂不可用，请重新选择或使用默认设置。";
   if(ready&&sendable&&reviewPolicy)message="下轮「"+withdrawnReview+"」已失效，请点权限按钮重新选择或沿用当前权限。";
   if(projectFilesRemoved)message+=(message?" ":"")+"文件权限已变更，草稿中的项目附件已移除。";
   // Replacing an unchanged alert on each keystroke also clears a text selection.
+  const role=verifyProject&&!reviewPolicy&&!projectFilesRemoved?"status":"alert";
+  if($("draftError").getAttribute("role")!==role)$("draftError").setAttribute("role",role);
   syncPlainText($("draftError"),message);
   $("draftError").toggleAttribute("hidden",!snapshot||!message);
   $("send").disabled=!ready||lock||!!fileCheck||!sendable||reviewModel||reviewPolicy||(!selected.length&&!$("text").value.trim());
@@ -1809,6 +1818,11 @@ async function resolveDecision(session,{request,kind},decision,answers){
   if(current?.session!==session||[...unconfirmed].some(r=>r.session===session&&r.request===request))return;
   const generation=cycle;
   const r={session,request,label:kind==="question"?"回答问题":"审批操作",message:"正在提交…"};
+  if(decision==="answer"){
+    r.answerKey=json([session,request]);
+    r.answerScope=catalog?.grant_revision;
+    refusedAnswers.delete(r.answerKey);
+  }
   unconfirmed.add(r);syncReply(r);
   try{
     const result=await command("resolve",{session,request,decision,answers},receipt=>Object.assign(r,receipt));
@@ -1823,6 +1837,11 @@ async function resolveDecision(session,{request,kind},decision,answers){
   finishDecision(r);receipt();
 }
 function finishDecision(r){
+  if(r.answerKey&&!r.check&&["BAD_DECISION","BAD_INPUT"].includes(r.rejection)&&
+      r.answerScope===catalog?.grant_revision&&(!mobile||catalog?.write&&catalog.decide)){
+    refusedAnswers.add(r.answerKey);
+    if(refusedAnswers.size>16)refusedAnswers.delete(refusedAnswers.values().next().value);
+  }
   // A changed grant can reject the queued command before dispatch. Keep the
   // card locked until a new grant and a later watch both confirm this request.
   if(mobile&&!r.check&&r.rejection==="DENIED"){
@@ -3278,7 +3297,7 @@ function clearWorkspaceMemory(){
   singleSession=null;
   railFilter.depth=0;
   closedDrafts.clear();$("taskCheck").hidden=true;
-  drafts.clear();draftModels.clear();questionDrafts.clear();deferredQuestions.clear();answeredFollowups.clear();previews.clear();namesByThread.clear();
+  drafts.clear();draftModels.clear();questionDrafts.clear();refusedAnswers.clear();deferredQuestions.clear();answeredFollowups.clear();previews.clear();namesByThread.clear();
   attempts.clear();unconfirmed.clear();desktopEnds.clear();desktopRefs.clear();desktopStarts.clear();
 }
 function replaceWorkspace(){
@@ -3732,6 +3751,7 @@ function applyScope(data,full=false,request=++scopeRead){
   const lostWrite=previous?.write&&!data.write;
   if(lostWrite||lostDecide||replaced||previous&&previous.grant_revision!==data.grant_revision){
     questionDrafts.clear();
+    refusedAnswers.clear();
     draftModels.clear();
   }
   // A later grant cannot revive an earlier first send, resume or upload.

@@ -70,8 +70,7 @@ const replyMath=(()=>{
       if(/^[:：]/.test(token))return line.slice(0,parts.lastIndex);
       if(token==="["){
         const last=messageFiles.referenceEnd(line,match.index);
-        if(last<0)break;
-        parts.lastIndex=last+1;
+        if(last>=0)parts.lastIndex=last+1;
         continue;
       }
       if(token==="|"||/^`+$/.test(token))break;

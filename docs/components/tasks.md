@@ -72,6 +72,8 @@ Windows 本地盘符路径可能带有扩展前缀。新建任务、文件预览
 | Codex 与 Claude 的 MCP 表单 | 校验文本、数字、布尔、枚举和枚举数组 | 由 [表单适配器](../../src/engine/forms.rs) 按原字段和类型组织答案 |
 | Antigravity ACP | 单次许可和非敏感表单提问 | 选原生 allow_once 或 reject_once，缺少单次拒绝时取消。表单按原字段返回 accept、decline 或 cancel |
 
+MCP 和 ACP 表单把字符串字符数及数组选项数的上下限交给输入控件。选填项空白时省略，必填数组的空集合按原始数量限制判断。主机在回答时仍用完整的原始约束校验，不采信客户端校验结果。
+
 需要审批权的操作由 [决策通道](../../src/engine/decision.rs) 持有。共享终端要事先主动订阅，退出、撤权或原端已决时丢弃过期请求。只取得日志、审批状态或异步问题的场景不提供批准按钮。Claude Peer Inbox 与独立图形客户端不保证把原有交互交给 Bridge。未开放的外部登录、凭据、证明、动态工具和长期许可不自动代答。受管通道遇到不支持的交互会提示用户。MCP 表单只接受日常非敏感字段，用户不应填写密钥或个人凭据。
 
 协议对照见 [Codex App Server](https://developers.openai.com/codex/app-server/)、[Claude Code 用户输入](https://code.claude.com/docs/en/agent-sdk/user-input) 与 [ACP 权限请求](https://agentclientprotocol.com/protocol/tool-calls)。升级时同时检查原生请求清单、消息内嵌字段和历史记录格式。
