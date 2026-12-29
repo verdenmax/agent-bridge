@@ -1699,6 +1699,11 @@ async def offline_history(b,link):
     log.write_text(json.dumps({"type":"session_meta","payload":{
         "cwd":str(b.project),"id":"00000000-0000-4000-8000-000000001111"}})+"\n"+
         "\n".join(trace())+"\n")
+    extra=folder/"second.jsonl"
+    extra.write_text(json.dumps({"type":"session_meta","payload":{
+        "cwd":str(b.project),"id":"00000000-0000-4000-8000-000000002222"}})+"\n"+
+        message(0).replace("Cached message 0.","Another task")+"\n")
+    os.utime(extra,(1600000000,1600000000))
     phone=Phone()
     target=dict(v=1,to=await b.call("address"),relay=False)
     peer=phone.native(dict(action="identity"))["data"]
@@ -1773,8 +1778,9 @@ async def offline_history(b,link):
             async def open_log(expected="Cached message 169."):
                 await app.wait_for_function("()=>online&&catalog?.grant_revision")
                 await app.locator("#switcher").click()
-                await app.locator("#dialogBody .log").first.click()
+                await app.locator("#dialogBody .entry").filter(has_not_text="Another task").first.click()
                 await expect(app.locator("#messages")).to_contain_text(expected)
+                await app.wait_for_function("()=>current?.state==='history'&&!!snapshot&&!pages.local")
             async def toggle(label,after):
                 await app.locator("#switcher").click()
                 await app.locator("#disconnect").click()
@@ -1783,6 +1789,8 @@ async def offline_history(b,link):
                 await expect(app.get_by_text(after,exact=True)).to_be_visible()
                 await app.locator("#close").click()
             await open_log()
+            session=await app.evaluate("current.session")
+            saved_task=app.locator(f'#dialogBody .entry[data-session="{session}"]')
             assert requests[-1][0]["event_base"]=="0"
             async def open_file(expected):
                 await app.evaluate("""()=>messageFiles.open({name:'offline.txt',path:'offline.txt',
@@ -1865,31 +1873,50 @@ async def offline_history(b,link):
             await app.locator("#disconnect").click()
             await app.locator("#offlineReading").click()
             fail_index=False
-            await app.get_by_role("button",name="重新读取离线历史").click()
-            await expect(app.locator("#dialogBody .cachedHistory")).to_be_visible()
+            await app.get_by_role("button",name="重新读取本机记录").click()
+            await expect(app.locator("#cacheUsage")).to_contain_text("已保存 1 个会话")
+            await expect(app.get_by_role("button",name="离线历史",exact=True)).to_have_count(0)
             await app.locator("#close").click()
-            await expect(app.locator("#localHistory .settingsItem").first).to_contain_text(b.project.name)
-            await app.locator("#localHistory .settingsItem").first.click()
-            await expect(app.locator(".cacheReader")).to_contain_text("Cached message 169.")
-            tool=app.locator(".cacheReader .savedTool")
+            await app.locator("#showSessions").click()
+            await expect(app.get_by_role("button",name="离线历史",exact=True)).to_have_count(0)
+            await expect(saved_task).to_contain_text(b.project.name)
+            search=app.get_by_role("searchbox")
+            await search.fill("没有这个会话")
+            await expect(saved_task).to_have_count(0)
+            await search.fill("Cached")
+            await app.locator("#projectFilter").select_option(str(b.project))
+            await app.locator("#historyOrder").select_option("title")
+            await saved_task.click()
+            await expect(app.locator("#modal")).to_be_hidden()
+            await expect(app.locator("#live")).to_have_text("离线只读")
+            await expect(app.locator("#messages")).to_contain_text("Cached message 169.")
+            tool=app.locator("#messages .savedTool")
             await tool.locator("summary").click()
             await expect(tool.locator(".callBox")).to_contain_text("local tool result")
             await expect(tool.locator(".callBox")).to_contain_text("pwd")
-            await app.locator(".cacheReader").get_by_role("button",name="查看材料").click()
+            await app.locator("#messages").get_by_role("button",name="查看材料").click()
             await app.locator("#fileViewer").get_by_role("button",name="分享文件").click()
             async with asyncio.timeout(6):
                 while len(shared)<note.stat().st_size:await asyncio.sleep(.05)
             assert bytes(shared)==note.read_bytes() and not transfers
             await app.locator("#fileClose").click()
-            await app.get_by_text("加载更早的记录",exact=True).press("Enter")
-            await expect(app.locator(".cacheReader")).to_contain_text("Cached message 0.")
-            await expect(app.locator(".cacheItems :focus")).to_be_in_viewport()
-            assert await app.evaluate("()=>!online&&!current&&!snapshot&&!document.querySelector('.cacheReader textarea,.cacheReader .decision')")
+            await app.locator("#earlier").press("Enter")
+            await expect(app.locator("#previous")).to_contain_text("Cached message 0.")
+            await expect(app.locator("#previous :focus")).to_be_in_viewport()
+            await expect(app.locator("#footer")).to_be_hidden()
+            assert await app.evaluate("()=>!online&&!current&&!snapshot&&!document.querySelector('#scroll .decision')")
+            # Reconnect at the older page, without visiting another screen.
+            anchor=app.get_by_text("Cached message 12.",exact=True)
+            await anchor.evaluate("e=>e.scrollIntoView({block:'center'})")
+            await app.wait_for_function("()=>!pages.following&&!refreshing")
             offline=False
-            await app.reload()
-            await open_log()
+            await app.evaluate("refresh()")
+            await app.wait_for_function("id=>online&&current?.session===id&&!!snapshot",arg=session)
+            await expect(anchor).to_be_in_viewport()
+            assert not writes
             page=requests[-1][1]["data"]
             assert page["reused_events"] and not page["events"]
+            await app.locator("#latest").click()
             # Both the cold preview and full reader must revalidate access,
             # without fetching any bytes of the same version a second time.
             await expect(excerpt).to_contain_text("first revision")
@@ -1991,42 +2018,44 @@ async def offline_history(b,link):
             assert requests[-1][1]["data"]["reused_events"]>0
             await app.evaluate("loadEarlier()")
             assert requests[-1][0]["event_base"]=="0"
-            # While the offline chooser is open the live window advances. The
-            # chosen head must follow the new version and keep the unseen prefix.
+            # While the task drawer is open the live window advances. A
+            # subsequent offline visit must see the rename and newest head.
             await app.locator("#switcher").click()
-            await app.locator("#dialogBody .cachedHistory").click()
             stamp=next(r["time"] for r in json.loads(files[-1])["rows"] if r["before"] is None)
             names=folder.parent/"session_index.jsonl"
             names.write_text(json.dumps({"id":"00000000-0000-4000-8000-000000001111",
                                          "thread_name":"外部改名"})+"\n")
             await app.evaluate("readHistory()")
-            await expect(app.locator(".cacheReader .settingsItem").first).to_contain_text("外部改名")
+            await expect(saved_task).to_contain_text("外部改名")
             assert stamp==next(r["time"] for r in json.loads(files[-1])["rows"] if r["before"] is None)
             with log.open("a") as out:
                 for i in (170,171):print(message(i),file=out)
             await app.evaluate("readHistory()")
             await expect(app.locator("#messages")).to_contain_text("Cached message 171.")
-            await app.locator(".cacheReader .settingsItem").first.click()
-            await expect(app.locator(".cacheReader")).to_contain_text("Cached message 171.")
-            # A native rename can arrive while this reader is already open.
+            await saved_task.click()
             # Preserve the whole label, including an emoji across the old cut.
             renamed="外部改名"+"月"*115+"🚲重点"
             with names.open("a") as out:
                 print(json.dumps({"id":"00000000-0000-4000-8000-000000001111","thread_name":renamed}),file=out)
             await app.evaluate("readHistory()")
-            await expect(app.locator("#dialogTitle")).to_have_text("离线 · "+renamed)
+            await expect(app.locator("#sessionTitle")).to_have_text(renamed)
             async def cold_reader(count):
                 nonlocal offline
                 offline=True
                 await app.reload()
-                await app.locator("#localHistory .settingsItem").filter(has_text=renamed).first.click()
-                more=app.get_by_text("加载更早的记录",exact=True)
+                await app.locator("#switcher").click()
+                await saved_task.filter(has_text=renamed).click()
+                await expect(app.locator("#sessionTitle")).to_have_text(renamed)
+                more=app.locator("#earlier")
                 latest=f"Cached message {count-1}."
-                await expect(app.locator(".cacheReader")).to_contain_text(latest)
+                await expect(app.locator("#messages")).to_contain_text(latest)
                 async with asyncio.timeout(6):
-                    while await more.is_visible():await more.click()
+                    while await more.is_visible():
+                        before=await app.locator("#previous .msg").count()
+                        await app.locator("#scroll").evaluate("e=>e.scrollTop=0")
+                        await app.wait_for_function("n=>document.querySelectorAll('#previous .msg').length>n",arg=before)
                 await expect(more).to_be_hidden()
-                reader=await app.locator(".cacheReader").inner_text()
+                reader=await app.locator("#scroll").inner_text()
                 ids=list(map(int,re.findall(r"message (\d+)\.",reader)))
                 assert ids==list(range(count)),(count,len(ids),ids[:2],ids[-2:])
                 offline=False
@@ -2072,6 +2101,54 @@ async def offline_history(b,link):
                         break
                     await asyncio.sleep(.05)
             await cold_reader(count)
+            # Drop the network while the ordinary task list is already open.
+            # Unvisited titles may survive this visit, but never a cold start.
+            await text.fill("切换会话前的草稿")
+            await app.evaluate("setPin(current,true)")
+            await app.locator("#switcher").click()
+            other=app.locator("#dialogBody .entry").filter(has_text="Another task")
+            await expect(other).to_be_visible()
+            await search.fill("task")
+            await app.wait_for_function("()=>!refreshing")
+            offline=True
+            await app.evaluate("refresh()")
+            await expect(search).to_have_value("task")
+            await expect(other).to_contain_text("需联网")
+            await other.click()
+            await expect(app.locator("#modal .toast")).to_contain_text("请连接电脑")
+            assert "Another task" not in files[-1]
+            await search.fill("")
+            await expect(app.locator("#dialogBody .entry").first).to_have_attribute("data-session",session)
+            await expect(saved_task.locator(".pinMark")).to_be_visible()
+            await saved_task.click()
+            await expect(text).to_have_value("切换会话前的草稿")
+            await expect(send).to_be_disabled()
+            reads=len(requests)
+            await app.locator("#scroll").evaluate("e=>e.scrollTop=0")
+            await expect(app.locator("#previous .msg").first).to_be_visible()
+            assert len(requests)==reads
+            await app.locator("#switcher").click()
+            await search.fill("Another")
+            offline=False
+            await app.evaluate("refresh()")
+            await expect(other).not_to_contain_text("需联网")
+            await expect(search).to_have_value("Another")
+            await other.click()
+            await expect(app.locator("#messages")).to_contain_text("Another task")
+            await expect(text).to_have_value("")
+            await app.wait_for_function("()=>!refreshing")
+            offline=True
+            await app.evaluate("refresh()")
+            await app.locator("#switcher").click()
+            await saved_task.click()
+            await expect(app.locator("#messages")).to_contain_text(f"Cached message {count-1}.")
+            await expect(app.locator("#footer")).to_be_hidden()
+            offline=False
+            await app.evaluate("refresh()")
+            await expect(text).to_have_value("切换会话前的草稿")
+            await expect(send).to_be_enabled()
+            assert writes==["create"]
+            await app.evaluate("setPin(current,false)")
             # Turning storage off clears all pages and survives a cold start.
             fail_clear=True
             await toggle("关闭并清空","重试清空")
@@ -2117,9 +2194,18 @@ async def offline_history(b,link):
             await app.keyboard.press("Escape")
             await app.wait_for_function("id=>current?.session===id",arg=live)
             await b.call("close",live)
+            # Read the original log from local storage during revocation.
+            # No stale transcript or controls survive the first verified denial.
+            offline=True
+            await app.reload()
+            await app.locator("#switcher").click()
+            await saved_task.click()
+            await expect(app.locator("#messages")).to_contain_text(f"Cached message {count-1}.")
             await b.call("revoke",peer)
+            offline=False
             await app.evaluate("refresh({verifyScope:true})")
             await expect(app.locator("#welcome")).to_be_visible()
+            await expect(app.locator("#messages")).to_be_empty()
             async with asyncio.timeout(6):
                 while files:await asyncio.sleep(.05)
             # Opening a saved copy from the device manager is a real cache
@@ -2142,7 +2228,7 @@ async def offline_history(b,link):
             offline=fail_copies=True
             await app.reload()
             await expect(app.locator("#savedFileList")).to_be_visible()
-            await expect(app.locator("#localHistory")).to_be_hidden()
+            await expect(app.locator("#messages")).to_be_empty()
             await expect(app.locator("#emptyTitle")).to_have_text("暂时无法读取离线文件")
             await app.locator("#savedFileList").click()
             fail_copies=False

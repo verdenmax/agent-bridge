@@ -629,14 +629,14 @@ function composerModal(...args){
 }
 function dismiss(){
   const reading=mobile&&!current&&online&&roster.length&&$("modal").open&&
-    $("dialogBody").querySelector(".cacheReader,.copyList");
+    $("dialogBody").querySelector(".copyList");
   messageActions.cancelShare();
   editorAllowed=null;draftDialog=false;
   drawer=null;drawerVisit=null;
   pickers.close();
   phoneAccess.cancel();
   closeReaderDialog($("modal"));
-  if(dialogSession!==null||$("pairInput")||$("modal").classList.contains("fileBrowser")||$("dialogBody").querySelector(".cacheReader")){
+  if(dialogSession!==null||$("pairInput")||$("modal").classList.contains("fileBrowser")){
     parentPage(null);
     dialogSession=null;
     $("dialogBody").replaceChildren();
@@ -939,7 +939,7 @@ $("latest").onclick=()=>{
 // Keep following the last line while the viewport or composer changes size.
 // When the user is reading earlier messages, never pull them back down.
 new ResizeObserver(()=>{
-  if(!current||$("scroll").hidden)return;
+  if($("scroll").hidden)return;
   reflowReader($("scroll"),pages);
   $("latest").hidden=pages.following;
   if(pages.following)taskReplies.visible();
@@ -949,30 +949,21 @@ new ResizeObserver(()=>{
   const view=$("agentMessages");
   if(childReading&&reflowing(view,childReading))reflowReader(view,childReading);
 }).observe($("agentMessages"));
-// The sheet is reused by other pages. Store the anchor on the active
-// transcript so navigation drops it along with the rendered messages.
-function watchOfflineRows(body){
-  const reader=()=>body.id==="dialogBody"&&$("modal").open&&body.firstElementChild?.offlineReader;
-  const focusedRow=()=>document.activeElement?.matches(".cacheRows .settingsItem:focus-visible")&&
+// The received file list remains a sheet. The transcript always uses #scroll.
+if(mobile){
+  const body=$("dialogBody"),screen={};
+  const focusedRow=()=>document.activeElement?.matches(".copyList .settingsItem:focus-visible")&&
     body.contains(document.activeElement)?document.activeElement:null;
-  const screen={};
   let followRow=false;
   body.addEventListener("focusin",()=>{followRow=!!focusedRow();});
   body.addEventListener("scroll",()=>{
-    const state=reader();
-    if(state&&!reflowing(body,state))rememberReading(body,state,atTail(body));
-    // Manual scrolling away is intentional. A rotation can also move the
-    // focused row out of view, before the resize callback runs.
-    if(!state&&!reflowing(body,screen))followRow=visibleWithin(focusedRow(),body);
+    if(!reflowing(body,screen))followRow=visibleWithin(focusedRow(),body);
   },{passive:true});
   new ResizeObserver(()=>{
-    const state=reader();
-    if(state&&reflowing(body,state))reflowReader(body,state);
-    else if(followRow)focusedRow()?.scrollIntoView({block:"nearest"});
+    if(followRow)focusedRow()?.scrollIntoView({block:"nearest"});
     screen.width=body.clientWidth;screen.height=body.clientHeight;
   }).observe(body);
 }
-if(mobile)for(const view of [$("dialogBody"),$("empty")])watchOfflineRows(view);
 // A keyboard or a narrower window can hide the selected last line
 // inside a textarea. Follow the end only when it was already in view.
 {
@@ -1489,9 +1480,11 @@ function controls(){
   const history=current?.state==="history";
   syncPairButtons();
   $("showSessions").hidden=!!current||!!sidebar||!catalog?.workspace;
+  if(mobile)$("create").hidden=!online||!catalog?.workspace||!catalog.write;
   if(!current){
     $("draftError").hidden=$("writerNotice").hidden=true;
-    status(online?"":isConnecting()?"同步中":"离线",online?"":"off");
+    if(pages.local)status(!online?"离线只读":pages.local.missing?"本机只读":"同步中","off");
+    else status(online?"":isConnecting()?"同步中":"离线",online?"":"off");
     if(mobile&&historyCache.refresh())return;
     const missingTask=mobile&&catalog&&!catalog.workspace;
     if(missingTask&&roster.length){
@@ -2054,7 +2047,7 @@ function restoreDraftModel(row,text){
   $("model").add(new Option(choice.model,choice.model,false,true));
   if(choice.effort)$("effort").add(new Option(choice.effort,choice.effort,false,true));
 }
-function select(row,{initialText="",initialModels,createdAtRevision,resuming=false}={}){
+function select(row,{initialText="",initialModels,createdAtRevision,resuming=false,browsing=false,rejoining=false}={}){
   $("sentNotice")?.remove();
   noticeSession=null;
   messageActions.stop();
@@ -2074,11 +2067,11 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
   messageFiles.reset({keepFiles:!!row});
   const id=++version;
   if(current){
-    if(row&&catalog?.write!==false)keepAnswers();
+    if((row||browsing)&&catalog?.write!==false)keepAnswers();
     const draft=firstDraft||$("text").value;
-    if(row&&!resuming)keepDraftModel(current,draft);
+    if((row||browsing)&&!resuming)keepDraftModel(current,draft);
     // A pending upload or fork owns its files until that operation settles.
-    if(row&&row.session!==current.session&&selected.length&&!mainDraftBusy(current.session))
+    if((row||browsing)&&row?.session!==current.session&&selected.length&&!mainDraftBusy(current.session))
       flash("返回时请重选附件",$("shell"));
     saveDraft(current.session,draft,withdrawnReview);
     const linked=current.state==="history"&&attempts.get(current.session);
@@ -2104,13 +2097,12 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
   awaitingSettings=null;
   // Retiring the old page on an error does not constitute a successful read.
   awaitingResume=resuming;
-  $("cachePreview")?.remove();
   current=row;snapshot=null;observing=null;watchError="";historyModels=null;modelOptions=[];$("effort").replaceChildren();
   taskReplies.opened(row);
   streamReady=false;resetFiles();renderFlow([]);$("reviewer").value="";withdrawnReview="";liveSettings=null;catalogModel="";
   decisions([]);
   if(resuming)holdHistory();
-  else{
+  else if(!rejoining){
     resetPages();$("messages").replaceChildren();$("latest").hidden=true;
   }
   firstDraft=initialText;
@@ -2357,10 +2349,14 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
     if(request.pins)applyRosterPins(list,request.pins);
     observeClosedDrafts(list);
     online=true;recovered("list");roster=trackRunning(list,roster);subagents();
-    if(reconnect)quota.reconnect();
+    if(reconnect){
+      quota.reconnect();
+      if(pages.needsConnection){pages.needsConnection=false;pages.failed=false;pageControl();}
+    }
     quota.tick();
     if(mobile&&!computers.sealed())$("pendingRoster")?.dispatchEvent(new CustomEvent("verified",{detail:grant}));
     if(reconnect&&grant)phone.syncConnection(grant);
+    if(mobile&&drawer?.local)syncLocalDrawer();
     taskReplies.observe(list);
     const next=list.find(r=>r.session===current?.session);
     // A watch can report a rename while the preceding roster is in flight.
@@ -2407,7 +2403,9 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
     }
     if(current?.state==="history"){
       selectedHistoryPin();
-      if(reconnect&&(!snapshot&&watchError||snapshot?.retryRead))readHistory();
+      if(!snapshot&&watchError&&(reconnect||pages.local)||reconnect&&snapshot?.retryRead){
+        watchError="";readHistory();
+      }
       // An explicit writer check reads the selected log itself after this list.
       if(!writerCheck)refreshDesktop();
       if(snapshot)historyOptions(current,snapshot);
@@ -2418,10 +2416,15 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
     // A single-task grant opens its only conversation directly. The workspace
     // must not acknowledge the first unread task merely by restoring the list.
     const single=mobile&&catalog?.workspace===false;
-    // During a cold reconnect an offline reader can be open before the
-    // first task exists. Let the next poll select it after the reader closes.
+    // A cold-start reader has no writer. Resolve that exact source before
+    // the default first task can take its place or restore another draft.
+    if(mobile&&!current&&pages.local){
+      historyCache.reconnect(list);
+      if(!writerCheck)refreshDesktop();
+      controls();return true;
+    }
     const reading=!current&&mobile&&($("fileViewer").open||
-      $("modal").open&&$("dialogBody").querySelector(".cacheReader,.copyList"));
+      $("modal").open&&$("dialogBody").querySelector(".copyList"));
     if(!next&&current)select(null);
     else if(!current&&!reading&&list.length&&(single||!taskReplies.unread(threadKey(list[0]))))select(list[0]);
     else if(next){
@@ -2453,8 +2456,10 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
     online=false;lastList="";renderList();
     for(const panel of historyPanels())panel.redraw();
     quota.tick();
-    if(mobile){scopeRequest=null;phone.syncConnection();}
-    controls();banner(pending?"正在核对新的设备权限…":failure(e).replace(/。$/,"")+"，正在重试…","list");
+    if(mobile){scopeRequest=null;phone.syncConnection();syncLocalDrawer();}
+    controls();
+    if(pending||!mobile||current||!pages.local)
+      banner(pending?"正在核对新的设备权限…":failure(e).replace(/。$/,"")+"，正在重试…","list");
     if(denied){
       await recheckGrant();
       if(!stale()&&retryGrant){
@@ -4516,15 +4521,31 @@ function drawerBack(trigger){
 function drawerParent(trigger){
   if(drawerVisit)parentPage(drawerBack(trigger));
 }
-async function workspaceMenu(focusSearch=false,range=null,visit=null,selector=null){
+// Reuse the same search, filters and task rows across an outage. Never
+// consult the last live roster for actions in a local-only drawer.
+function syncLocalDrawer(){
+  if(!$("modal").matches("[open].navDrawer"))return;
+  if(!online&&drawer?.local)return drawer.panel.redraw();
+  if(online&&!drawer?.local||!online&&!historyCache.tasks().length)return;
+  const search=drawer?.panel?.search,body=$("dialogBody");
+  const range=search&&search===document.activeElement?[search.selectionStart,search.selectionEnd,search.selectionDirection]:null;
+  const trigger=document.activeElement?.matches("#disconnect,.quotaRing")?drawerVisit?.trigger:null;
+  const visit=drawer?{cycle,trigger,filter:drawer.panel?.filter(),top:body.scrollTop,
+    anchor:readingAnchor(body.querySelectorAll(".entry"),body,true,drawerReadingRef)}:drawerVisit;
+  workspaceMenu(!!range,range,visit,taskSelector(taskControl(body)),online?catalog:null);
+}
+async function workspaceMenu(focusSearch=false,range=null,visit=null,selector=null,verifiedGrant=null){
   const top=el("p","正在读取工作区…","drawerHint");
   modal(mobile?computers.title(true):"会话与历史",top);
-  if(mobile)top.after(historyCache.shortcut(drawerBack(".cachedHistory")),offlineFiles.shortcut(drawerBack(".offlineCopies")));
+  if(mobile)top.after(offlineFiles.shortcut(drawerBack(".offlineCopies")));
   // The footer is interactive before the scope and task list arrive. A fast
   // tap on usage or settings must still have a valid route back to the drawer.
   drawerVisit=visit?.cycle===cycle?visit:{cycle,top:0};
   $("modal").classList.add("navDrawer");quota.sync();
   openingFocus=range||selector?{top,range,selector,anchor:$("dialogTitle")}:null;
+  if(mobile&&!online&&historyCache.tasks().length)
+    return fillDrawer(top,focusSearch,range,visit,null,true);
+  if(verifiedGrant)return fillDrawer(top,focusSearch,range,visit,verifiedGrant);
   // Keep device settings available, but don't let a new task or history
   // draft enter a workspace whose previous receipts are still locked.
   if(mobile&&computers.sealed()){
@@ -4546,35 +4567,35 @@ async function workspaceMenu(focusSearch=false,range=null,visit=null,selector=nu
   }
   return fillDrawer(top,focusSearch,range,visit);
 }
-async function fillDrawer(top,focusSearch,range,visit,grant){
+async function fillDrawer(top,focusSearch,range,visit,grant,local=false){
   try{
-    const data=await (grant||readScope());
+    const data=local?null:await (grant||readScope());
     if(!inDialog(top)||drawer)return;
     top.classList.remove("connectionPath","drawerHint");
     const body=$("dialogBody");
     if(body.contains(document.activeElement))$("dialogTitle").focus({preventScroll:true});
     if(visit?.cycle!==cycle)visit=null;
-    const count=el("p"),list=el("div",null,"liveTasks"),panel=data.workspace?historyPanel(null,railFilter,visit?.filter):null;
+    const count=el("p"),list=el("div",null,"liveTasks"),panel=local||data.workspace?historyPanel(null,railFilter,visit?.filter,local):null;
     function restoreTrigger(){
       if(!visit||document.activeElement!==$("dialogTitle")||body.scrollTop)return;
       body.scrollTop=visit.top;
       if(panel)visit.anchor?.();
-      $("modal").querySelector(visit.trigger)?.focus({preventScroll:true});
+      if(visit.trigger)$("modal").querySelector(visit.trigger)?.focus({preventScroll:true});
     }
     const selector=openingFocus?.top===top&&openingFocus.selector;
-    drawer={count,list,panel,restoring:panel&&visit};
+    drawer={count,list,panel,local,restoring:panel&&visit};
     const files=button("电脑文件","sideButton drawerFiles",()=>computerFiles()?fileBrowser({back:drawerBack(".drawerFiles")}):browse());
     files.id="drawerFiles";
     files.prepend(icon("folder"));
     drawer.syncAccess=()=>{
-      files.hidden=!computerFiles()&&(!!current||!projectFiles());
+      files.hidden=local||!computerFiles()&&(!!current||!projectFiles());
       files.lastChild.textContent=computerFiles()?"电脑文件":"浏览项目文件";
     };
     drawer.syncAccess();
     if(!panel){
       renderList();
       top.textContent="仅限已配对的任务。需要更多项目时请在电脑端重新配对。";
-      body.replaceChildren(top,files,historyCache.shortcut(drawerBack(".cachedHistory")),offlineFiles.shortcut(drawerBack(".offlineCopies")),count,list);
+      body.replaceChildren(top,files,offlineFiles.shortcut(drawerBack(".offlineCopies")),count,list);
       restoreTrigger();
       return;
     }
@@ -4582,10 +4603,16 @@ async function fillDrawer(top,focusSearch,range,visit,grant){
     const create=button("新建任务","primary",()=>taskDialog());
     const syncFiles=drawer.syncAccess;
     tools.append(panel.search,create);
-    top.textContent=data.machine?"":data.project;top.hidden=!top.textContent;
-    panel.root.prepend(tools,top,files,historyCache.shortcut(drawerBack(".cachedHistory")),offlineFiles.shortcut(drawerBack(".offlineCopies")),count,list);
+    top.textContent=local?(computers.sealed()?"连接中断，正在核实权限。":"暂时连不上电脑，仅可阅读本机记录。"):
+      data.machine?"":data.project;
+    top.hidden=!top.textContent;
+    if(local){
+      top.classList.add("drawerHint","localNotice");
+      top.append(button("重试","quiet readRetry",()=>refresh({verifyScope:true})));
+    }
+    panel.root.prepend(tools,top,files,offlineFiles.shortcut(drawerBack(".offlineCopies")),count,list);
     drawer.syncAccess=()=>{
-      create.hidden=!catalog?.write;
+      create.hidden=local||!catalog?.write;
       syncFiles();
     };
     drawer.syncAccess();
@@ -4667,7 +4694,7 @@ function historyPanels(){
   return [sidebar,dialog?.panel].filter(Boolean);
 }
 // One account index for the rail, drawer and /history. Server sorts before pagination.
-function historyPanel(search,filtersState,initial=filtersState){
+function historyPanel(search,filtersState,initial=filtersState,local=false){
   const compact=!!search, root=el("section",null,"historyPanel"),filters=el("div",null,"historyFilters");
   const q=search||el("input"),project=el("select"),sort=el("select"),list=el("div",null,"results");
   const count=el("span","…"),caption=el("div","历史会话","caption");
@@ -4690,7 +4717,7 @@ function historyPanel(search,filtersState,initial=filtersState){
   let projects=[],projectList="",labels=new Map(),pinPoll,groupBy=sort.value,namesRevision,itemsRevision;
   const pane=compact?$("sessionPane"):$("dialogBody");
   const folder=path=>labels.get(path)||folderName(path);
-  const atTop=()=>compact||drawer?.panel?.root===root;
+  const atTop=()=>!local&&(compact||drawer?.panel?.root===root);
   const mounted=()=>compact?root.isConnected:inDialog(root);
   // Pending is a preview of the last published result. Keep matching rows
   // under the pointer, never insert a new binding ahead of an unknown pin.
@@ -4706,6 +4733,7 @@ function historyPanel(search,filtersState,initial=filtersState){
   }
   const visible=row=>(!pendingKeys||pendingKeys.has(threadKey(row)))&&matches(row);
   function matches(row,aliases=true){
+    if(local)aliases=false;
     if(project.value&&project.value!==row.project)return false;
     const term=q.value.trim().toLowerCase();
     if(!term)return true;
@@ -4761,7 +4789,7 @@ function historyPanel(search,filtersState,initial=filtersState){
     });
   }
   const highlight=()=>{
-    for(const b of list.querySelectorAll(".log"))highlightTask(b,b.dataset.session===current?.session);
+    for(const b of list.querySelectorAll(".log"))highlightTask(b,b.dataset.session===(current?.session||pages.local?.row.session));
   };
   function group(r){
     if(groupBy==="project")return r.project;
@@ -4816,8 +4844,8 @@ function historyPanel(search,filtersState,initial=filtersState){
       return;
     }
     markers=taskMarkers(rows);
-    const nodes=[],live=bindings(roster),taskEntry=taskEntries(list,markers);
-    const paths=[...new Set([...projects,...roster.map(r=>r.project).filter(Boolean),...(project.value?[project.value]:[])])].sort();
+    const nodes=[],live=bindings(local?[]:roster),taskEntry=taskEntries(list,markers);
+    const paths=[...new Set([...projects,...(local?[]:roster.map(r=>r.project).filter(Boolean)),...(project.value?[project.value]:[])])].sort();
     if(projectList!==json(paths)){
       projectList=json(paths);labels=projectLabels(paths);
       const value=project.value;
@@ -4913,7 +4941,7 @@ function historyPanel(search,filtersState,initial=filtersState){
   function paint(keepTop){
     // The index can arrive before the very first list, including on a
     // computer switch. Don't show history where a live pin may still land.
-    if(opening&&isConnecting())return;
+    if(!local&&opening&&isConnecting())return;
     // Moving a row between lists can briefly shrink a scrolled pane.
     // Focused rows have their own position restoration in replaceTaskRows.
     const focused=pane.contains(document.activeElement)&&document.activeElement.matches(".entry,.more");
@@ -4942,7 +4970,22 @@ function historyPanel(search,filtersState,initial=filtersState){
     if(pendingIndex())load(0,afterFirstPage?initialDepth:0);
     else if(isConnecting())load();
   }
+  function localPage(keepTop){
+    const items=historyCache.tasks();
+    projects=[...new Set(items.map(r=>r.project).filter(Boolean))];
+    groupBy=sort.value;
+    const compare=(a,b)=>a<b?-1:a>b?1:0;
+    const time=r=>clockInstant(r.updated).valueOf()||0;
+    rows=items.filter(row=>matches(row,false)).sort((a,b)=>{
+      const recent=time(b)-time(a);
+      const order=groupBy==="oldest"?-recent:groupBy==="project"?compare(a.project,b.project):
+        groupBy==="title"?compare(taskTitle(a),taskTitle(b)):recent;
+      return Number(!!b.pinned)-Number(!!a.pinned)||order||recent||compare(a.session,b.session);
+    });
+    total=rows.length;loading=false;paint(keepTop);
+  }
   async function load(offset=0,depth=offset?0:pageDepth()||filtersState?.depth||0,keepTop=false){
+    if(local)return localPage(keepTop);
     if(!mounted()||document.hidden&&pendingIndex())return;
     clearTimeout(timer);
     const generation=++seq,read=++activityRead,revision=observationRevision,seen=historyTitleRead();
@@ -4993,6 +5036,7 @@ function historyPanel(search,filtersState,initial=filtersState){
     ++aliasRead;moreAliases=null;
     afterFirstPage=null;retry=null;
     pane.scrollTop=0;
+    if(local)return localPage(false);
     pendingKeys=new Set(Array.from((compact?pane:root).querySelectorAll(".entry[data-thread]"),b=>b.dataset.thread));
     // Include the visible selection from beyond page one in the same
     // provisional results. Activity updates must not mutate the open task.
@@ -5020,6 +5064,7 @@ function historyPanel(search,filtersState,initial=filtersState){
     });
   }
   function activity(page,tasks,latestPins=recentPins(page,appliedActivity)){
+    if(local)return;
     syncActivity(page);rememberLogs(page.items,page.names_revision);rememberLogs(tasks,page.names_revision);
     let redraw=!!activeRows.length||!!q.value.trim()&&roster.some(r=>idleTask(r)&&matches(r,false));
     const recent=sort.value==="recent";
@@ -5053,7 +5098,7 @@ function historyPanel(search,filtersState,initial=filtersState){
     if(redraw||activeRows.length)paint(true);
   }
   // The first roster refresh also releases an index that finished first.
-  const redraw=()=>opening&&!loading?paint(false):drawRows();
+  const redraw=()=>local?localPage(true):opening&&!loading?paint(false):drawRows();
   const filter=()=>({query:q.value,project:project.value,sort:sort.value,depth:pendingKeys?0:pageDepth()});
   root.panel={root,search:q,start,load,resume,highlight,redraw,activity,observed,matches:visible,pins,folder,filter,
     marker:session=>markers.get(session),project:()=>project.value};
@@ -5326,6 +5371,7 @@ function resumeIssue(row,page,ignoreActivity=false){
   return "";
 }
 async function openTask(row,{keepDialog=false}={}){
+  if(mobile&&(row.local||!online&&!keepDialog))return historyCache.open(row);
   cancelNotice();
   if(!keepDialog&&$("modal").open)dismiss();
   row=taskReplies.source(row);
@@ -5363,13 +5409,18 @@ async function readHistory(){
       if(owner===cycle)refresh();
       return;
     }
+    if(pages.local&&connectionInterrupted(err)){
+      watchError=failure(err);controls();return;
+    }
     page={events:[],resume_error:err.message||"UNAVAILABLE",readFailed:true,retryRead:connectionInterrupted(err)};
   }
   if(stale())return;
   watchError="";recovered("watch");snapshot=page;
   observeDesktop(current,page);
   historyOptions(current,page);
-  draw(snapshot);resize();end();
+  const reading=!!pages.local;
+  draw(snapshot);resize();
+  if(!reading)end();
 }
 function historyOptions(row,page){
   const caps=["transcript"];
@@ -5431,6 +5482,7 @@ async function setPin(row,pinned){
     }
     appliedActivity=read;
     syncRosterPins([{...row,pinned:confirmed}],read);
+    if(mobile)historyCache.titles([{...row,pinned:confirmed}]);
     if(matches(current)){
       current.pinned=confirmed;
       recovered("pin:"+confirmed);

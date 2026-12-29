@@ -827,7 +827,7 @@ body:not(.mobile) #agents[open]{
 #modal.navDrawer .dialogTop:before{display:none}
 #dialogTitle{flex:1;min-width:0;overflow-wrap:anywhere}
 .mobile #dialogTitle{font-size:19px;font-weight:550}
-#modal.navDrawer #dialogTitle,#modal:has(.cacheReader) #dialogTitle{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#modal.navDrawer #dialogTitle{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #modal.navDrawer #dialogBody{
   flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 var(--gutter) 14px;scrollbar-width:thin
 }
@@ -1690,10 +1690,9 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 .mobile .savedFileReference .sideButton{width:100%;min-width:0;margin:0;white-space:normal;overflow-wrap:anywhere;text-align:start}
 .mobile .savedFileReference :is(.sideButton,small){overflow-wrap:anywhere;color:var(--ink)}
 .mobile .savedFileReference .sideButton>svg{flex:none}
-.mobile #empty:has(:is(#localHistory,#savedFileList):not([hidden])){justify-content:safe center;padding-block:12px}
-.mobile #empty:has(:is(#localHistory,#savedFileList):not([hidden])) .illustration{display:none}
-#localHistory{width:min(100%,440px)}
-.mobile :is(#modal,#empty) .cacheRows .settingsItem{width:100%;display:flex;align-items:center;padding:12px 4px;gap:14px;text-align:left}
+.mobile #empty:has(#savedFileList:not([hidden])){justify-content:safe center;padding-block:12px}
+.mobile #empty:has(#savedFileList:not([hidden])) .illustration{display:none}
+.mobile #modal .cacheRows .settingsItem{width:100%;display:flex;align-items:center;padding:12px 4px;gap:14px;text-align:left}
 .cacheRows .settingsItem span{flex:1;min-width:0}
 .cacheRows .settingsItem :is(b,small){display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cacheRows .settingsItem b{font-size:16px;font-weight:550}
@@ -1704,5 +1703,9 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 .cacheRows .settingsItem .copyFolder{white-space:pre-wrap;overflow-wrap:anywhere}
 .cacheRows .settingsItem small{color:var(--secondary);margin-top:4px;white-space:normal;overflow-wrap:anywhere}
 .cacheRows .settingsItem>svg:last-child{transform:rotate(-90deg);color:var(--secondary)}
-.cacheReader .drawerHint,#cachePreview .drawerHint{color:var(--secondary);font-size:14px;margin:10px 0;overflow-wrap:anywhere}
-.cacheItems .bubble{white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+.savedTool .drawerHint{color:var(--secondary);font-size:14px;margin:10px 0;overflow-wrap:anywhere}
+.mobile #commands:disabled{opacity:1;cursor:default}
+.mobile #commands:disabled i{display:none}
+.mobile .localNotice{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.mobile .localNotice .readRetry{flex:none;min-width:48px;min-height:48px}
+.mobile #empty:has(#showSessions:not([hidden])) #savedFileList{margin-top:6px}

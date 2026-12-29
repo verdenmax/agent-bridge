@@ -688,8 +688,10 @@ function taskEntries(list,markers,panel){
       b=taskButton(r,log);
     b.task=r;
     const title=log?r.title:taskTitle(r),time=log?r.updated:taskTime(r);
-    const state=r.archived?"已归档":log?"":r.readonly_reason==="WRITER_BUSY"?"其他应用占用":r.desktop_running?"运行中 · 仅查看":taskOffline(r)?"离线":r.pending_count?"待处理":r.state!=="history"&&!actionable(r)?"仅查看":"";
-    const source=log?"":connectionSource(r),pinned=r.pinned;
+    const state=r.local?(r.available?"":"需联网"):r.archived?"已归档":log?"":
+      r.readonly_reason==="WRITER_BUSY"?"其他应用占用":r.desktop_running?"运行中 · 仅查看":
+      taskOffline(r)?"离线":r.pending_count?"待处理":r.state!=="history"&&!actionable(r)?"仅查看":"";
+    const source=r.local?r.source:log?"":connectionSource(r),pinned=r.pinned;
     const shared=panel?.marker(r.session),local=markers.get(r.session);
     const marker=shared?.code||local?.code,place=shared?.place||local?.place;
     const cut=local?.cut||shared?.cut;
@@ -781,10 +783,10 @@ function emptyRosterLabel(verifying=false){
   return online?"暂未找到已配对的任务，正在自动重试…":"连接中断，正在重试…";
 }
 function renderList(priorAnchor){
-  // A drawer with unverified drafts has no task rows yet, even after an outage.
+  // A local drawer owns its presentation rows until the live grant is verified.
   const pending=mobile&&!drawer&&$("pendingRoster");
   if(pending&&inDialog(pending)&&computers.sealed())syncPlainText(pending,emptyRosterLabel(true));
-  if(drawer){
+  if(drawer&&!drawer.local){
     const rows=topTasks(drawer.panel),entry=taskEntries(drawer.list,taskMarkers(rows),drawer.panel);
     const missing=!drawer.panel&&!rows.length;
     syncPlainText(drawer.count,missing?emptyRosterLabel():liveLabel(rows));
@@ -797,14 +799,16 @@ function renderList(priorAnchor){
   replaceTaskRows($("roster"),rows.map(r=>entry(r,sidebar.folder(r.project))),priorAnchor);
 }
 function header(){
-  $("commands").hidden=!current;$("homeTitle").hidden=!!current;
+  const row=current||pages.local?.row;
+  $("commands").hidden=!row;$("homeTitle").hidden=!!row;
+  $("commands").disabled=!!row&&!current;
   const meta=$("sessionMeta");
-  if(!current){meta.textContent=$("sessionTitle").textContent=meta.title=$("commands").title="";return;}
-  const title=snapshot?.name||taskTitle(current);
+  if(!row){meta.textContent=$("sessionTitle").textContent=meta.title=$("commands").title="";return;}
+  const title=snapshot?.name||taskTitle(row);
   syncPlainText($("sessionTitle"),title);
   if($("commands").title!==title)$("commands").title=title;
-  syncPlainText(meta,[names[current.engine],current.project].filter(Boolean).join("  ·  "));
-  const details=[meta.textContent,clockLabel(taskTime(current),true)].filter(Boolean).join(" · ");
+  syncPlainText(meta,[names[row.engine],row.project].filter(Boolean).join("  ·  "));
+  const details=[meta.textContent,clockLabel(taskTime(row)||row.time,true)].filter(Boolean).join(" · ");
   if(meta.title!==details)meta.title=details;
 }
 
@@ -1082,8 +1086,8 @@ function resetPages(){
 function pageControl(){
   const b=$("earlier");
   b.hidden=pages.cursor==null;
-  b.setAttribute("aria-disabled",String(!!pages.busy));
-  b.textContent=pages.failed?"加载失败，点击重试":pages.busy?"正在加载…":"加载更早的消息";
+  b.setAttribute("aria-disabled",String(!!pages.busy||!!pages.needsConnection));
+  b.textContent=pages.needsConnection?"更早的消息需联网查看":pages.failed?"加载失败，点击重试":pages.busy?"正在加载…":"加载更早的消息";
 }
 // Prepending a page moves the loading button off screen. Carry keyboard
 // focus to the adjacent record, without moving a pointer reader's viewport.
@@ -1102,6 +1106,8 @@ function prependRows(rows){
   $("previous").prepend(...rows);
 }
 async function loadEarlier(){
+  if(pages.needsConnection)return;
+  if(mobile&&(pages.local||!online))return historyCache.older();
   const state=pages, before=state.cursor;
   if(state.busy||before==null||!current||!snapshot)return;
   // Pin the cursor from the first request through a retry. Displaced rows
@@ -1412,7 +1418,6 @@ function replyHandoff(settled,following){
   return ()=>{for(const apply of restore)apply();};
 }
 function draw(view,settled){
-  $("cachePreview")?.remove();
   if(view.reply_at)taskReplies.observe([{...current,reply_at:view.reply_at,reply_ref:view.reply_ref}]);
   const events=view.events.filter(e=>!e.streaming||!liveAssistant);
   const bottom=nearEnd(),container=$("messages"),restoreInteraction=readingInteraction(container);
@@ -1420,7 +1425,11 @@ function draw(view,settled){
   const editing=document.activeElement?.closest(".replyCard .answerField :is(textarea,.choice)");
   // Grouping can temporarily detach the live stack and clamp scrollTop.
   // Measure the individual step before messageNodes moves it.
-  const restore=bottom?null:pages.resuming?resumePosition(container):transcriptAnchor(container);
+  const local=pages.local;
+  const restore=bottom?null:local?readingAnchor(container.children,$("scroll"),false,node=>
+    ()=>Array.from(container.children).find(r=>r.readPosition===node.readPosition)):
+    pages.resuming?resumePosition(container):transcriptAnchor(container);
+  if(local)historyCache.handoff(view,events);
   const handoff=settled&&replyHandoff(settled,bottom);
   if(pages.resuming)resetPages();
   let displaced;
@@ -1490,9 +1499,14 @@ function messageNodes(events,view,{thread=current,container=document.createDocum
   const rows=new Map();
   const scope=liveWindow||prior?json([thread.session,thread.engine]):null;
   function row(event,index,content,render){
-    if(!scope)return render();
+    if(!scope){
+      const node=render();
+      if(thread.offline)node.readPosition=event.position??index;
+      return node;
+    }
     const key=json([scope,event.position??index,content]);
     const node=render(prior?.get(key));
+    if(mobile)node.readPosition=event.position??index;
     prior?.delete(key);
     rows.set(key,node);
     return node;
@@ -2253,6 +2267,7 @@ function toolPreview(e,view,owner,{linkQueries=false}={}){
 }
 function toolCard(event,open,thread=current,previous){
   const session=thread.session;
+  if(thread.offline)return phone.savedTool(event);
   if(mobile)return phone.tool(event,session,thread,previous);
   const box=previous||el("details",null,"record"),bar=box.firstElementChild||el("summary",null,"tool");
   if(!previous){box.dataset.id=callKey(event);box.open=open;}

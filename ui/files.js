@@ -550,7 +550,15 @@ const messageFiles=(()=>{
     return box;
   }
   function cards(e,thread,refs,prior){
-    if(thread?.offline)return null;
+    if(thread?.offline){
+      if(!e.attachments?.length)return null;
+      const list=el("div",null,"fileCards");
+      for(const part of e.attachments){
+        const f=part?.path?projectRef(part.path,thread.offline,e.cwd):{...part,session:thread.offline.session};
+        list.append(f&&!part?.unavailable?offlineFiles.reference(f):el("small","附件未保存到本机"));
+      }
+      return list;
+    }
     const preview=!!refs;
     const list=prior||el("div",null,preview?"fileCards replyFiles":"fileCards");
     const files=[],seen=new Set();
