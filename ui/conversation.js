@@ -1537,6 +1537,11 @@ function messageNodes(events,view,{thread=current,container=document.createDocum
         turn??=next.turn;
         group.push(events[++i]);
       }
+      // A native interruption can lack a turn ID. Consume it only as a
+      // terminator, never as a bridge to the next turn's tools.
+      const end=events[i+1];
+      if(turnInterrupted(end)&&(!turn||!end.turn||turn===end.turn)&&group.some(item=>item.kind==="tool"))
+        group.push(events[++i]);
       const tail=i===events.length-1;
       // External logs can report progress without an app-server turn handle.
       const active=view.active_turn?(!turn||turn===view.active_turn):
@@ -2117,10 +2122,11 @@ function showOutgoing(draft,status){
   else if(scroll)scroll.scrollTop=top;
 }
 
-// Only this specific progress event may join tools. Errors and decisions stay separate.
+// Only compaction may connect two calls. Errors and decisions stay separate.
 function activity(e){
   return e?.kind==="tool"||e?.role==="system"&&e.text==="已压缩上下文";
 }
+const turnInterrupted=e=>e?.role==="system"&&e.text==="本轮已中断";
 const callKey=e=>json([e.turn,e.id,e.position]);
 // Keep original records on the host. Expanded cards request pages lazily.
 function toolGroup(group,expanded,live,thread,settled,previous,step=(_e,_i,_key,build)=>build()){
@@ -2138,12 +2144,13 @@ function toolGroup(group,expanded,live,thread,settled,previous,step=(_e,_i,_key,
       }));
     }else{
       const start=i;
-      while(group[i+1]?.role==="system")i++;
+      while(group[i+1]?.role==="system"&&group[i+1].text===e.text)i++;
       const text=e.text+(i>start?" × "+(i-start+1):"");
       rows.push(step(e,start,text,old=>{
         if(old)return old;
-        const line=el("div",null,"compaction");
-        line.append(icon("compact"),el("span",text));
+        const stopped=turnInterrupted(e);
+        const line=el("div",null,stopped?"turnEnd":"compaction");
+        line.append(icon(stopped?"stop":"compact"),el("span",text));
         return line;
       }));
     }
@@ -2152,19 +2159,21 @@ function toolGroup(group,expanded,live,thread,settled,previous,step=(_e,_i,_key,
   else if(folded&&!changed)return folded;
   if(!tools.length||group.length===1)return stack;
   const key="steps-"+callKey(tools[0]);
+  const interrupted=turnInterrupted(group.at(-1));
   // The transient stream can clear before the final snapshot. Keep the user's choice.
-  if(live&&!settled?.has(key))return stack;
+  if(live&&!interrupted&&!settled?.has(key))return stack;
   const list=folded||el("details",null,"steps"),title=folded?.firstElementChild||el("summary");
   list.dataset.id=key;
   if(!folded){list.open=expanded.has(key);list.append(title,stack);}
   const failed=tools.filter(e=>["failed","denied"].includes(e.status)).length;
   const view=describeTool(tools[0]);
   const description=tools.every(e=>describeTool(e).command!==undefined)?"运行了 "+tools.length+" 条命令":"使用了 "+tools.length+" 个工具步骤";
-  const label=json([view.icon,description,failed]);
+  const label=json([view.icon,description,failed,interrupted]);
   if(title.stepKey!==label){
     title.stepKey=label;
     title.replaceChildren(icon(view.icon),el("span",description));
     if(failed)title.append(el("small",failed+" 步未成功","failed"));
+    if(interrupted)title.append(el("small","已中断","interrupted"));
   }
   return list;
 }

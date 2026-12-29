@@ -285,6 +285,29 @@ def history_line(index):
     return f"History line {index}"+suffix
 
 
+async def check_tool_interrupt(page):
+    """An interruption closes its preceding tools, even in a log without turn IDs."""
+    await page.evaluate("""()=>{
+      const thread={session:"sample",engine:"codex"};
+      const tool={kind:"tool",id:"first",name:"read",status:"done"};
+      const stop={role:"system",text:"本轮已中断"},compact={role:"system",text:"已压缩上下文"};
+      const render=(...events)=>messageNodes(events,{active_turn:"next"},{thread});
+      const [group,next,...extra]=render(tool,{...tool,id:"second",status:"failed"},compact,stop,tool);
+      if(extra.length||!group.matches(".steps:not([open])")||!next?.matches(".activityLog"))
+        throw Error("interruption must end the previous group");
+      const title=group.querySelector("summary").textContent;
+      if(!["2 个工具步骤","1 步未成功","已中断"].every(text=>title.includes(text)))
+        throw Error("incorrect interrupted summary: "+title);
+      group.open=true;
+      if(group.querySelector(".compaction")?.textContent!==compact.text||
+         group.querySelector(".activityLog").lastElementChild.textContent!==stop.text)
+        throw Error("lost progress or interruption");
+      for(const rows of [render(stop,tool),render({...tool,turn:"a"},{...stop,turn:"b"}),
+                         render(tool,{...stop,text:"需要确认"}),render(compact,stop)]){
+        if(rows.length!==2||!rows.some(node=>node.matches(".note[open]")))throw Error("hidden system note");
+      }
+    }""")
+
 async def check_running_order(page):
     """Running rows keep their start time. Finished rows follow the latest message."""
     order=await page.evaluate("""()=>{
@@ -6465,6 +6488,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator("#dialogBody .entry:not(.log)").first).to_be_visible()
         for page in (pc,app):
             await check_running_order(page)
+            await check_tool_interrupt(page)
         running=pc.locator("#roster").get_by_role("img",name="正在执行")
         await expect(running).to_have_count(0)
         await pc.locator("#text").fill("wait")
