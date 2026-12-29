@@ -1486,7 +1486,13 @@ function syncPairButtons(){
   if(!computer||!inDialog(computer))return;
   computer.disabled=pair.disabled;
   computer.title=pair.disabled?pair.title:"所有项目与历史，默认只读";
+  const reason=$("pairUnavailable");
+  if(reason){
+    reason.hidden=!pair.disabled;
+    if(pair.disabled)reason.textContent=pair.title;
+  }
   const mode=$("desktopMode");
+  if(!mode)return;
   const state=isConnecting()?"pending":String(online);
   if(mode.dataset.online===state)return;
   mode.dataset.online=state;
@@ -3597,7 +3603,7 @@ function desktopSettings(event){
   }
   const defaults=entry("defaults","新任务默认设置","layers",()=>taskDialog(true));
   const checks=entry("engineCheck","引擎检测","code",engineSettings);
-  const computer=entry("pairComputer","全局配对手机","scan",()=>phoneAccess.start(true));
+  const computer=entry("pairComputer","全局配对手机","scan",()=>phoneAccess.start(true,desktopSettings));
   const devicesButton=entry("devices","已配对设备","devices",phoneAccess.devices);
   const refreshButton=button("刷新任务列表","settingsItem",async()=>{
     const id=version;

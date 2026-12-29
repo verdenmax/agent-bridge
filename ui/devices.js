@@ -417,10 +417,11 @@ const computers=(()=>{
 // Keep it separate from the phone's persistent computer list above.
 const phoneAccess=(()=>{
   let ticket,issuing;
+  const confirming=new Set();
   function cancel(){
     if(!ticket)return;
-    const {token}=ticket;ticket=null;
-    rpc("pair_cancel",{token}).catch(()=>{});
+    const {token,confirming}=ticket;ticket=null;
+    if(!confirming)rpc("pair_cancel",{token}).catch(()=>{});
   }
   function check(id, enabled=false){
     const node=el("input");node.type="checkbox";node.id=id;node.checked=enabled;return node;
@@ -428,7 +429,7 @@ const phoneAccess=(()=>{
   // Leaving a confirmation does not cancel a write. Any reopened device list
   // must wait for that write before it can offer another permission edit.
   let changing;
-  async function change(op,params,source){
+  async function change(op,params,source,restore){
     if(changing)return;
     const label=op==="revoke"?"正在撤销权限…":"正在保存权限…";
     source.textContent=label;
@@ -446,13 +447,13 @@ const phoneAccess=(()=>{
     if(!inDialog(source))return;
     // Only a definite input rejection can be corrected against this revision.
     if(invalidFolders)return note;
-    await devices(note);
+    await devices(note,restore);
   }
   function deviceRange(r){
     if(r.session)return (r.workspace?"旧版工作区和":"")+"任务 #"+short(r.session);
     return r.machine?"整台电脑":r.project||"旧版工作区";
   }
-  function editScope(r){
+  function editScope(r,restore){
     const files=check("fileGrant",r.files),decide=check("scopeDecide",r.decide);
     decide.disabled=!r.write;
     const sandbox=check("scopeSandbox",r.sandbox),policy=r.file_policy||{};
@@ -507,7 +508,7 @@ const phoneAccess=(()=>{
         ...config(),decide:decide.checked,sandbox:sandbox.checked};
       const enabled=$("dialogBody").querySelectorAll(":is(input,select,button):enabled");
       for(const input of enabled)input.disabled=true;
-      const error=await change("scope",params,save);
+      const error=await change("scope",params,save,restore);
       if(error){
         for(const input of enabled)input.disabled=false;
         save.textContent="保存权限";
@@ -540,13 +541,13 @@ const phoneAccess=(()=>{
         field("允许审批和回答问题",decide),el("p",r.write?"仅能处理授权范围内仍在等待的请求。":"只读设备无法审批。重新配对可授予写权限。"),
         ...(r.machine&&r.write?[field("允许切换 Codex 沙箱",sandbox),
           el("p","包括完全访问，允许不经审批联网、读写任意文件。可能影响电脑上的后续轮次。")]:[]),save);
-      parentPage(devices);changed();
+      parentPage(()=>devices("",restore));changed();
     }
     show();
   }
-  async function devices(note=""){
+  async function devices(note="",restore){
     const pending=changing;
-    const loading=el("p",pending?.label||"正在读取设备…");
+    const loading=el("p",pending?.label||(confirming.size?"正在确认配对…":"正在读取设备…"));
     loading.setAttribute("role","status");
     modal("已配对设备",loading);
     parentPage(desktopSettings);
@@ -556,10 +557,20 @@ const phoneAccess=(()=>{
         if(!inDialog(loading))return;
         loading.textContent="正在读取设备…";
       }
+      // Closing a submitted pairing cannot revoke it. A list opened in the
+      // meantime should reflect the committed result, never a pre-write read.
+      if(confirming.size){
+        const results=await Promise.allSettled(confirming);
+        if(!inDialog(loading))return;
+        if(results.some(r=>r.status==="rejected"))note="请核对刚才配对的手机和授权范围。";
+        loading.textContent="正在读取设备…";
+      }
       $("dialogError").textContent=note;
       const list=await rpc("devices");
       if(!inDialog(loading))return;
+      let target;
       const lines=list.map(r=>{
+        const location=action=>({peer:r.peer,action,top:$("dialogBody").scrollTop});
         const row=el("div",null,"row grantRow"),info=el("div"),{files,extra}=grantSummary(r);
         info.append(el("b",phoneLabel(r.peer)),
           el("p",deviceRange(r)+" · "+(r.interrupt?"读写及中断":r.write?"可读写":"只读"),"grantRange"),
@@ -567,37 +578,52 @@ const phoneAccess=(()=>{
         if(r.files)info.append(el("p","文件 · "+files));
         if(extra)info.append(el("p",extra));
         const revoke=button("撤销","border danger",()=>{
-          const cancel=button("取消","quiet wide cancel",devices);
+          const restore=location("revoke"),back=()=>devices("",restore);
+          const cancel=button("取消","quiet wide cancel",back);
           const confirm=button("确认撤销","border danger wide",async()=>{
             if(!r.revision)throw Error("STALE_GRANT");
             cancel.disabled=true;
-            await change("revoke",{peer:r.peer,if_revision:r.revision},confirm);
+            await change("revoke",{peer:r.peer,if_revision:r.revision},confirm,restore);
           });
           modal("撤销设备权限？",info.cloneNode(true),el("p","该手机将无法继续访问这台电脑。恢复访问需要重新配对。"),cancel,guardRepeat(confirm));
-          parentPage(devices);
+          parentPage(back);
         });
-        const edit=button("权限","quiet",()=>editScope(r));
+        const edit=button("权限","quiet",()=>editScope(r,location("edit")));
+        if(restore?.peer===r.peer)target=restore.action==="revoke"?revoke:edit;
         for(const b of [edit,revoke])b.setAttribute("aria-label",b.textContent+" · 手机 "+r.peer.slice(0,8));
         row.append(info,edit,revoke);return row;
       });
-      const tip=about?.network==="off"?"电脑服务未开启网络连接，暂时无法配对。":"点击右上角的「配对手机」即可开始。";
-      loading.replaceWith(...(lines.length?lines:[el("p","暂无已授权的设备。"+tip)]));
+      if(lines.length){
+        loading.replaceWith(...lines);
+        if(restore)restoreSetting(target,restore.top);
+      }else{
+        const pair=button("全局配对手机","primary wide",()=>start(true,devices));
+        pair.id="pairComputer";
+        const reason=el("p");reason.id="pairUnavailable";
+        loading.replaceWith(el("p","暂无已授权的设备。"),pair,reason);
+        syncPairButtons();
+      }
       return true;
     }catch(e){
       if(inDialog(loading))loading.replaceWith(el("p",failure(e)),button("重试","quiet",devices));
     }
   }
   const pairInterrupted=e=>networkFailure(e)||e instanceof SyntaxError||e.message==="OFFLINE";
-  function checkPairedDevice(peer){
+  // A pairing can start directly or inside one of several settings pages.
+  function pairingPage(back,...content){
+    modal(...content);
+    if(back)parentPage(()=>{cancel();back();});
+  }
+  function checkPairedDevice(peer,back){
     ticket=null;
-    modal("请核对配对结果",el("p",phoneLabel(peer)+" 的授权可能已生效。请先在「已配对设备」核对权限，必要时撤销。"),
+    pairingPage(back,"请核对配对结果",el("p",phoneLabel(peer)+" 的授权可能已生效。请先在「已配对设备」核对权限，必要时撤销。"),
       button("查看设备","primary wide",devices));
   }
-  function pairingError(error,machine){
+  function pairingError(error,machine,back){
     // Confirmation may consume the ticket even on refusal. Retire polling
     // before presenting the cause, so EXPIRED cannot overwrite it.
-    dismiss();
-    modal("配对手机",el("p",failure(error),"problem"),button("重新生成","border wide",()=>start(machine)));
+    cancel();
+    pairingPage(back,"配对手机",el("p",failure(error),"problem"),button("重新生成","border wide",()=>start(machine,back)));
   }
   function confirmDevice(q,peer,code){
     const workspace=check("workspace",q.machine),files=check("fileGrant");
@@ -644,10 +670,12 @@ const phoneAccess=(()=>{
       q.confirming=form.disabled=true;
       let grant;
       try{
-        grant=await rpc("pair_confirm",{machine,project,token:q.token,session:q.session,peer,workspace:workspace.checked,files:files.checked,decide:decide.checked,write:write.checked,interrupt:interrupt.checked,persistent:ttl.value==="persistent",seconds:ttl.value==="persistent"?3600:Number(ttl.value)});
+        const request=rpc("pair_confirm",{machine,project,token:q.token,session:q.session,peer,workspace:workspace.checked,files:files.checked,decide:decide.checked,write:write.checked,interrupt:interrupt.checked,persistent:ttl.value==="persistent",seconds:ttl.value==="persistent"?3600:Number(ttl.value)});
+        confirming.add(request);
+        try{grant=await request;}finally{confirming.delete(request);}
       }catch(e){
         if(ticket!==q||!inDialog(form))return;
-        if(!pairInterrupted(e)&&e.message!=="CLAIMED")return pairingError(e,q.machine);
+        if(!pairInterrupted(e)&&e.message!=="CLAIMED")return pairingError(e,q.machine,q.back);
         // Only read back this ticket. An existing grant for the same device
         // could predate this request and is not evidence of its success.
         const receipt=await rpc("pair_check",{token:q.token}).catch(()=>null);
@@ -655,15 +683,15 @@ const phoneAccess=(()=>{
         if(receipt?.approved&&receipt.peer===peer)grant=receipt;
         else if(receipt?.peer===peer&&receipt.code===code)
           throw Error("电脑仍在等待确认，请核对数字和权限后再次确认。");
-        else if(receipt?.withdrawn)return pairingError(Error("手机已取消此次配对。"),q.machine);
-        else return checkPairedDevice(peer);
+        else if(receipt?.withdrawn)return pairingError(Error("手机已取消此次配对。"),q.machine,q.back);
+        else return checkPairedDevice(peer,q.back);
       }finally{q.confirming=form.disabled=false;}
       if(ticket!==q||!inDialog(form))return;
       ticket=null;
       // The phone still has to poll this receipt and save its connection.
       const manage=button("查看设备","quiet wide",devices);
-      if(grant?.relay_synced===false){modal("电脑已授权，中继待同步",targetLabel,el("p","若手机不能直连，请在「已配对设备」中撤销后重新扫码。"),manage);return;}
-      modal("电脑已授权",targetLabel,el("p","请在手机上确认连接结果。"),button("完成","primary wide",dismiss),manage);
+      if(grant?.relay_synced===false){pairingPage(q.back,"电脑已授权，中继待同步",targetLabel,el("p","若手机不能直连，请在「已配对设备」中撤销后重新扫码。"),manage);return;}
+      pairingPage(q.back,"电脑已授权",targetLabel,el("p","请在手机上确认连接结果。"),button("完成","primary wide",dismiss),manage);
     });
     // A fast scan can beat engine discovery. Never default a normal pairing
     // to the whole computer just because its project list is still pending.
@@ -682,14 +710,14 @@ const phoneAccess=(()=>{
       confirm);
     q.connection=el("p");
     q.connection.setAttribute("role","status");
-    modal("确认是你的手机",form,q.connection);
+    pairingPage(q.back,"确认是你的手机",form,q.connection);
   }
-  async function start(machine){
+  async function start(machine,back){
     const session=!machine&&current&&!["offline","history"].includes(current.state)?current.session:undefined;
     const project=current?.project||railFilter.project||catalog?.project;
     const label=machine?"整台电脑 · 所有项目与历史":session?"当前任务 · "+taskTitle(current):"扫码后在电脑上选择授权范围";
     const loading=el("p","正在生成一次性二维码…");
-    modal("配对手机",loading);
+    pairingPage(back,"配对手机",loading);
     let q;
     try{
       // Issuing a ticket invalidates its predecessor on the host. A slow
@@ -697,7 +725,7 @@ const phoneAccess=(()=>{
       if(issuing)await issuing.catch(()=>{});
       if(!inDialog(loading))return;
       issuing=rpc("pair_start",session?{session}:{workspace:true});
-      try{q={...await issuing,session,label,project,machine};}
+      try{q={...await issuing,session,label,project,machine,back};}
       finally{issuing=null;}
       if(!inDialog(loading)){rpc("pair_cancel",{token:q.token}).catch(()=>{});return;}
       ticket=q;
@@ -708,7 +736,7 @@ const phoneAccess=(()=>{
       const info=el("p",null,"center");
       const copy=copyCodeButton("复制配对信息","quiet wide",json(q.ticket),"已复制，请勿转发");
       canvas.style.width="min(100%,"+n*Math.max(3,Math.floor(334/n))+"px)";
-      modal("配对手机",el("p",label+" · "+(q.ticket.v===3?"自建中继 · P2P 优先":about.network==="auto"?"P2P 优先 · 失败时由自有服务器转发":about.network==="p2p"?"仅 P2P 直连 · 需要新版手机端":about.network==="forward"?"自有服务器转发 · 可跨网络":q.ticket.relay?"允许公共中继":"直连 · 请连接同一局域网")),
+      pairingPage(back,"配对手机",el("p",label+" · "+(q.ticket.v===3?"自建中继 · P2P 优先":about.network==="auto"?"P2P 优先 · 失败时由自有服务器转发":about.network==="p2p"?"仅 P2P 直连 · 需要新版手机端":about.network==="forward"?"自有服务器转发 · 可跨网络":q.ticket.relay?"允许公共中继":"直连 · 请连接同一局域网")),
         canvas,el("p","用手机 Agent Bridge 的「扫码配对」扫描。识别失败时可粘贴下方配对信息。","center"),info,copy);
       const end=Date.now()+q.ttl*1000;
       while(ticket===q){
@@ -729,7 +757,7 @@ const phoneAccess=(()=>{
         if(ticket!==q)return;
         if(q.confirming)continue;
         if(q.connection)q.connection.textContent="";
-        if(result.approved)return checkPairedDevice(result.peer);
+        if(result.approved)return checkPairedDevice(result.peer,back);
         if(result.withdrawn)throw Error("手机已取消此次配对。");
         if(result.peer&&!q.presented){
           q.presented=true;
@@ -739,7 +767,7 @@ const phoneAccess=(()=>{
       }
     }catch(e){
       if(q?ticket!==q:!inDialog(loading))return;
-      pairingError(e,machine);
+      pairingError(e,machine,back);
     }
   }
   return {start,devices,cancel};
