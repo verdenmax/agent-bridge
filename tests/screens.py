@@ -703,6 +703,22 @@ async def check_composer(page):
           draw(snapshot);
           if(Math.abs(offset()-top)>1||document.activeElement!==field||field.selectionStart!==1||field.selectionEnd!==3)
             throw Error("late tool moved the answer");
+          // A rejected answer or a missing receipt appears below the buttons.
+          // Keep it visible unless the reader has moved on to another request.
+          const reply={session:current.session,request:"after",message:"请检查每个问题的答案"};
+          const report=box.lastElementChild.querySelector(".replyStatus");
+          box.lastElementChild.querySelector(".primary").focus();box.scrollTop=box.scrollHeight;
+          syncReply({...reply,rejection:"BAD_DECISION"});
+          if(report.getBoundingClientRect().bottom>box.getBoundingClientRect().bottom+1)
+            throw Error("answer error clipped below the action");
+          syncReply({...reply,check:true});
+          const query=report.querySelector("button");
+          if(query.getBoundingClientRect().bottom>box.getBoundingClientRect().bottom+1)
+            throw Error("status button clipped below the action");
+          query.focus();box.scrollTop=0;
+          syncReply({...reply,check:true});
+          if(box.scrollTop||document.activeElement!==report.querySelector("button"))
+            throw Error("late status displaced the reader or lost query focus");
         }
         // Never offer an incomplete JSON fragment as a shell command. An
         // argument vector must preserve spaces and empty arguments on copy.

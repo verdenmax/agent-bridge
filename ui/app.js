@@ -1474,7 +1474,7 @@ function showReceipt(out,r,onSettled){
   // A newly opened view joins the read. The original control stays
   // focused through a keyboard check unless the user has moved on.
   if(r.checking){query.disabled=true;follow();}
-  else if(refocus)query.focus();
+  else if(refocus)query.focus({preventScroll:true});
   async function follow(){
     const generation=cycle;
     if(r.check&&!r.checking)r.checking=checkReceipt(r,onSettled);

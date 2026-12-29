@@ -1613,10 +1613,16 @@ function syncReply(r){
   const card=[...$("decisions").children].find(node=>node.dataset.request===r.request);
   if(!card)return;
   const restore=answerAnchor(),editable=["BAD_DECISION","BAD_INPUT"].includes(r.rejection);
+  // A long form can end at the bottom of the viewport. Follow its error
+  // or status action only while the user is still looking at that request.
+  const report=card.querySelector(".replyStatus"),focus=document.activeElement;
+  const reveal=(r.check||r.rejection)&&(focus===document.body||card.contains(focus))&&
+    readingAnchor([card.querySelector("fieldset"),report],$("decisions"));
   card.toggleAttribute("data-correctable",editable);
   for(const field of card.querySelectorAll("button.choice,input,textarea,.row button"))field.disabled=!editable;
-  showReceipt(card.querySelector(".replyStatus"),r);
-  restore?.();
+  showReceipt(report,r);
+  if(restore)restore();
+  else if(reveal)(report.querySelector("button")||report).scrollIntoView({block:"nearest"});
 }
 // A request may precede its tool event. Refresh only that part of the card
 // so a new snapshot never replaces the answer or the focused approval button.
