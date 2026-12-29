@@ -572,7 +572,10 @@ async def workspace(b,root,session,other,peer,remote):
     (elsewhere/"history.txt").write_text("other project")
     assert (await remote("read-file","history.txt","--session",foreign["session"]))["text"]=="other project"
     await remote("files","--project",str(root.parent),error="DENIED")
-    await remote("configure","claude","--model","sonnet","--effort","high")
+    revision=base["defaults"]["revision"]
+    saved=await remote("configure","claude","--model","sonnet","--effort","high","--if-revision",revision)
+    assert saved["revision"]!=revision
+    await remote("configure","codex","--if-revision",revision,error="STALE_DEFAULTS")
     new=await remote("create","--id","else","--project",str(elsewhere))
     assert new["project"]==str(elsewhere)
     assert (await remote("history",new["session"]))["settings"]["model"]=="sonnet"

@@ -289,26 +289,62 @@ impl Store {
         })
         .await
     }
-    pub async fn preferences(&self, a: &Access, settings: Option<Value>) -> Result<Value> {
-        let project = if a.machine() {
+    fn preference_key(&self, a: &Access) -> String {
+        if a.machine() {
             "@machine".to_owned()
         } else if let Some(root) = a.project() {
             digest(root.as_os_str().as_encoded_bytes())
         } else {
             self.1.clone()
+        }
+    }
+    fn with_revision(project: &str, mut settings: Value) -> Value {
+        settings["revision"] = json!(digest(format!("{project}:{settings}")));
+        settings
+    }
+    fn effective_preferences(db: &Connection, project: &str) -> Result<Value> {
+        let row: Option<String> = db
+            .query_row(
+                "SELECT settings FROM preferences WHERE project=?1 OR project='@machine'
+             ORDER BY project=?1 DESC LIMIT 1",
+                [project],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let settings = match row {
+            Some(v) => serde_json::from_str(&v)?,
+            None => json!({"harness":"codex","model":"","effort":""}),
         };
+        Ok(Self::with_revision(project, settings))
+    }
+    pub async fn preferences(&self, a: &Access) -> Result<Value> {
+        let project = self.preference_key(a);
+        self.db(move |db| Self::effective_preferences(db, &project))
+            .await
+    }
+    pub async fn configure(
+        &self,
+        a: &Access,
+        settings: Value,
+        expected: Option<String>,
+    ) -> Result<Value> {
+        let project = self.preference_key(a);
         let a = a.clone();
-        self.db(move|db|{
-            if let Some(value)=settings{
-                let tx=db.transaction()?;
-                Self::check_workspace_write(&tx,&a)?;
-                tx.execute("INSERT OR REPLACE INTO preferences VALUES(?,?)",params![project,value.to_string()])?;
-                tx.commit()?;
-                return Ok(value);
+        self.db(move |db| {
+            let tx = db.transaction()?;
+            Self::check_workspace_write(&tx, &a)?;
+            if let Some(revision) = expected {
+                let current = Self::effective_preferences(&tx, &project)?;
+                ensure!(current["revision"] == revision, "STALE_DEFAULTS");
             }
-            let row: Option<String> = db.query_row("SELECT settings FROM preferences WHERE project=?1 OR project='@machine' ORDER BY project=?1 DESC LIMIT 1",[project],|r|r.get(0)).optional()?;
-            Ok(match row {Some(v)=>serde_json::from_str(&v)?, None=>json!({"harness":"codex","model":"","effort":""})})
-        }).await
+            tx.execute(
+                "INSERT OR REPLACE INTO preferences VALUES(?,?)",
+                params![project, settings.to_string()],
+            )?;
+            tx.commit()?;
+            Ok(Self::with_revision(&project, settings))
+        })
+        .await
     }
     pub async fn scope(
         &self,

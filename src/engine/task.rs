@@ -49,6 +49,7 @@ impl<'a> Selection<'a> {
                 harness,
                 model,
                 effort,
+                ..
             } => (harness.as_str(), model, effort),
             Op::Create {
                 harness,

@@ -369,7 +369,7 @@ impl Host {
         options.into_values().collect()
     }
     async fn settings(&self, a: &Access, cfg: &Config, op: &Op) -> Result<Value> {
-        let defaults = self.db.preferences(a, None).await?;
+        let defaults = self.db.preferences(a).await?;
         let selection = task::Selection::new(&defaults, op)?;
         // Saving a preference never requires the engine to be installed.
         if matches!(op, Op::Create { .. }) {
@@ -408,7 +408,7 @@ impl Host {
                     .map(|r| r.cfg.project.clone()),
             );
         }
-        let defaults = self.db.preferences(a, None).await?;
+        let defaults = self.db.preferences(a).await?;
         let acp = self.acp_models(a, &defaults).await;
         let mut result = json!({"workspace":true,"write":a.write,"decide":a.decide,"sandbox":a.sandbox,"files":a.files,"machine":a.machine(),"project":base.project,"projects":projects,
             "defaults":defaults,"model_project":base.project,"harnesses":{}});
@@ -891,13 +891,13 @@ impl Host {
                 }
                 // Neither a scope refresh nor a model probe changes the defaults scope.
                 if a.workspace && a.write {
-                    scope["defaults"] = self.db.preferences(&a, None).await?;
+                    scope["defaults"] = self.db.preferences(&a).await?;
                 }
                 scope
             }
-            Op::Configure { .. } => {
+            Op::Configure { if_revision, .. } => {
                 let settings = self.settings(&a, &self.base_config(&a), &op).await?;
-                self.db.preferences(&a, Some(settings)).await?
+                self.db.configure(&a, settings, if_revision.clone()).await?
             }
             Op::Scope {
                 file_mode,

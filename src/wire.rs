@@ -184,6 +184,10 @@ pub enum Op {
         model: Option<String>,
         #[arg(long)]
         effort: Option<String>,
+        /// Require the defaults revision returned by catalog for this workspace.
+        #[arg(long)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        if_revision: Option<String>,
     },
     /// Allocate one task. Supply an idempotency key, then send to its session.
     Create {

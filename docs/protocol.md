@@ -34,7 +34,7 @@
 | `quota` | harness | 只读账户额度，限本机或整机授权。参数为 codex、claude 或 antigravity。返回套餐、剩余窗口、重置时间和可用余额。Codex 的 source 分 shared、standalone、history。checked 是查询时间，observed 是历史样本时间，均为 Unix 秒。status 为 limited 时引擎明确限制套餐用量，不能从余额或重置时间推测恢复。no_plan 表示没有可查的套餐。可选 live_error 仅提供归类后的失败原因 |
 | `catalog` | 可选 --scope-only | 查询授权范围。工作区默认还返回项目、默认设置和引擎选项。传 scope_only=true 跳过项目扫描与模型查询，有工作区写权限时同时返回当前默认设置 |
 | `pin` | session、pinned 布尔值 | 工作区写权限，设定或取消当前电脑的会话置顶。CLI 传 --pinned true 或 false，不会执行引擎命令。|
-| `configure` | harness，可选 model、effort | 需工作区写权限，保存当前授权范围的默认选项 |
+| `configure` | harness，可选 model、effort、if_revision | 保存当前授权范围的默认选项，需工作区写权限。编辑已有值时传入 `catalog.defaults.revision`，如已变化则返回 `STALE_DEFAULTS` 并保留新值。旧主机未返回修订号时省略该字段 |
 | `create` | id，project、harness、model、effort、fork 可选，或仅 id 和 resume | 需工作区写权限。fork 创建同项目分支，resume 接入或恢复原会话 |
 | `library` | project、query、sort、offset、parent 可选 | 需工作区，按目录筛选，全量排序后每页 60 条。sort 支持 recent、oldest、title、project。query 按浏览器上限接受 256 个 UTF-16 码元，可匹配标题、项目、引擎名称和可见会话 ID |
 | `transcript` | session，before 和 event_base 可选 | 单会话可读该运行绑定的历史页。读取 log 需工作区授权。before 取上次返回值 |
