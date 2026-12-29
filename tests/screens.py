@@ -2652,7 +2652,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await check_editor_reconnect(pc)
         retry_models=pc.get_by_role("button",name="重新检测",exact=True)
         await expect(retry_models).to_be_visible()
-        await pc.get_by_role("button",name="使用引擎默认值",exact=True).click()
+        # Clearing the warning can put Create at the exact same coordinates.
+        # Keep both taps in one event loop turn, independent of CI load.
+        await pc.get_by_role("button",name="使用引擎默认值",exact=True).evaluate("""reset=>{
+          const tap=target=>target.dispatchEvent(new MouseEvent("click",{detail:1,clientX:200,clientY:140,cancelable:true}));
+          tap(reset);
+          if($("startTask").disabled||tap($("startTask")))throw Error("repeat activated Create");
+        }""")
         await expect(pc.locator("#startTask")).to_be_enabled()
         await expect(retry_models).not_to_be_visible()
         await pc.locator("#close").click()
@@ -2731,7 +2737,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         delayed_creates=[]
         async def refreshed(route):
             request=route.request.post_data_json
-            if request["op"]=="create" and rejection=="CODEX_MODELS_TIMEOUT":
+            if request["op"]=="create" and rejection in ("CODEX_MODELS_TIMEOUT","PROJECT_UNAVAILABLE"):
                 delayed_creates.append(request["id"])
                 return await route.fulfill(json={"ok":True,"data":{"state":"unknown","detail":"TIMEOUT"}})
             if request["op"]=="create" or request["op"]=="status" and request["id"] in delayed_creates:
@@ -2788,13 +2794,21 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#dialogBody").get_by_text("查询状态",exact=True).click()
         await expect(pc.locator("#dialogError")).to_contain_text("读取 Codex 模型列表超时")
         assert len(delayed_creates)==1
+        await expect(retry_models).to_be_focused()
         # The CLI disappeared after discovery. Only a fresh catalog can
         # retire this engine's failure, even when switching away and back.
-        rejection="HARNESS_DESKTOP_ONLY"
         await retry_models.click()
         await expect(pc.locator("#dialogError")).to_be_empty()
         await expect(retry_models).not_to_be_visible()
-        await pc.locator("#startTask").click()
+        rejection="PROJECT_UNAVAILABLE"
+        await pc.locator("#startTask").press("Enter")
+        await pc.locator("#dialogBody").get_by_text("查询状态",exact=True).press("Enter")
+        await expect(pc.locator("#taskProject")).to_be_focused()
+        await expect(pc.locator("#taskProject")).to_have_attribute("aria-errormessage","dialogError")
+        await pc.locator("#taskProject").select_option(index=0)
+        await expect(pc.locator("#dialogError")).to_be_empty()
+        rejection="HARNESS_DESKTOP_ONLY"
+        await pc.locator("#startTask").press("Enter")
         await expect(pc.locator(".installHint")).to_contain_text("没有找到可用的 Codex CLI")
         await expect(pc.locator("#startTask")).to_be_disabled()
         await pc.locator("#harness").select_option("claude")

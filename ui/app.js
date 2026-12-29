@@ -365,8 +365,12 @@ function repeatedVoiceCancel(event){
   const last=lastSurfaceTap;
   return last?.composer==="cancelVoice"&&(last.held||repeatTap(last,event));
 }
-$("composer").addEventListener("mousedown",event=>{
-  if(repeatedVoiceCancel(event))event.preventDefault();
+document.addEventListener("mousedown",event=>{
+  // Suppress the native focus change as well as the click. Otherwise Enter
+  // can submit the form after a rejected double click moved focus to Save.
+  if(event.target.closest?.("#composer")&&repeatedVoiceCancel(event)||
+     event.target.closest?.("#startTask")&&lastSurfaceTap?.editingTask&&
+       (lastSurfaceTap.held||repeatTap(lastSurfaceTap,event)))event.preventDefault();
 });
 // WebKit may synthesize a click after canceling a hidden target.
 document.addEventListener("pointercancel",()=>{if(pressedSurface)pressedSurface.cancelled=true;},true);
@@ -427,15 +431,18 @@ document.addEventListener("click",event=>{
   // Loading or retrying a page can place a task under the same finger
   // or mouse on the desktop rail, where there is no dialog to change.
   const pageRow=last?.paging&&control?.matches(".entry[data-session]");
+  // A successful retry can move Create or Save under the pointer.
+  const repeatTask=last?.editingTask&&control?.id==="startTask";
   // Removing one attachment can put another under the same finger.
   const removing=control?.matches("#attachments .chip button.quiet");
   if(last&&!reopen&&(last.guided||last.layer!==layer||layer&&last.page!==sheetPage&&!navigate||
-     pageRow||repeatCommand||deciding&&last.decision||removing&&last.removing)&&
+     pageRow||repeatCommand||repeatTask||deciding&&last.decision||removing&&last.removing)&&
      (last.held||repeatTap(last,event))){
     resetTaskFocus();
     event.preventDefault();event.stopImmediatePropagation();return;
   }
   lastSurfaceTap={layer,page:sheetPage,guided,adding:control?.classList.contains("addComputer"),
+    editingTask:!!control?.closest(".taskSetup,.taskDefaults,.taskReceipt,#startTask"),
     composer,back,removing,paging:control?.matches(".results .more"),decision:!!control?.closest(".decision"),
     x:event.clientX,y:event.clientY,time:event.timeStamp};
 },true);
@@ -1566,7 +1573,7 @@ function showReceipt(out,r,onSettled){
   out.replaceChildren([message,missing].filter(Boolean).join(" · "));
   if(r?.creation&&r.failed&&!onSettled)recoverCreation(r,out);
   if(!r?.check)return;
-  const query=button("查询状态","quiet",follow,{keepFocus:inCard});
+  const query=button("查询状态","quiet",follow,{keepFocus:inCard||!!(r.creation&&onSettled)});
   out.append(query);
   // A newly opened view joins the read. The original control stays
   // focused through a keyboard check unless the user has moved on.
@@ -3909,9 +3916,9 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     project?.watch?.(syncModels);
     m.onchange=()=>{efforts(e,options[h.value],m.value);chosen();};e.onchange=chosen;
     section.append(title,field("引擎",h),field("模型与强度",trigger),m,e);trigger.parentElement.hidden=m.disabled;
-    const report=el("div",null,"problem");
-    // Revalidate only feedback that originated in this form. Edits must
-    // not clear errors returned by the host or an interrupted request.
+    const report=el("div",null,"problem taskReceipt");
+    // Retire feedback only for the field that changed. An interrupted
+    // request or another field's error still needs attention.
     const projectInput=()=>form.querySelector("#projectPath:not([hidden])")||form.querySelector("#taskProject");
     let validation="",invalid;
     function markInvalid(field){
@@ -3923,6 +3930,11 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       field?.setAttribute("aria-errormessage","dialogError");
     }
     function rejectedOption(code){
+      if(code==="PROJECT_UNAVAILABLE"&&projectInput()){
+        markInvalid(projectInput());
+        $("dialogError").textContent=errors[code];
+        return true;
+      }
       if(code?.startsWith("HARNESS_")&&errors[code]){
         invalidateTaskCatalog();
         installationErrors.set(h.value,errors[code]);
@@ -3943,7 +3955,10 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     }
     form.oninput=({target})=>{
       if(validation&&$("dialogError").textContent===validation)validate(taskText(prompt.value),project.value());
-      else if(invalid&&(target===invalid||target.id==="taskProject"))markInvalid(null);
+      else if(invalid&&(target===invalid||target.id==="taskProject")){
+        if($("dialogError").textContent===errors.PROJECT_UNAVAILABLE)$("dialogError").textContent="";
+        markInvalid(null);
+      }
     };
     async function commit(text,path){
       const generation=cycle,spec=selection();
@@ -3972,6 +3987,8 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
             if(!open())return false;
             if(rejectedOption(receipt.rejection))receipt.message="";
             form.disabled=false;go.hidden=false;updateAction();
+            if(report.contains(document.activeElement)&&!document.hidden)
+              (invalid||installHint.querySelector("button")||go).focus();
             return true;
           });
         },attempt.id);
@@ -4013,12 +4030,11 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       try{await commit(text,path);}
       catch(e){
         if(!open())return;
-        if(e.message==="PROJECT_UNAVAILABLE")markInvalid(projectInput());
         if(rejectedOption(e.message)){
-          retry=installHint.querySelector("button")||go;
+          retry=invalid||installHint.querySelector("button")||go;
           return;
         }
-        retry=retry||invalid||go;
+        retry=invalid||go;
         throw e;
       }
       finally{form.disabled=go.hidden;updateAction();restore(retry);}
