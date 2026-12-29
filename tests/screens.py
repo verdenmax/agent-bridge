@@ -1182,6 +1182,7 @@ async def offline_history(b,link):
             assert not transfers
             files.update(pages)
             await app.reload()
+            await expect(app.locator("#localHistory .settingsItem").first).to_contain_text(b.project.name)
             await app.locator("#localHistory .settingsItem").first.click()
             await expect(app.locator(".cacheReader")).to_contain_text("Cached message 169.")
             await app.locator(".cacheReader").get_by_role("button",name="查看材料").click()
@@ -4715,6 +4716,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(reader.locator(".fileOpen").first).to_be_visible()
         await change_scope(True,files=False)
         await app.evaluate("queryScope()")
+        # Exercise recovery between payload chunks, even after a thumbnail
+        # has already saved the entire attachment for offline use.
+        await app.evaluate("async()=>{fileSnapshots.clear();await offlineFiles.erase(target.to.id)}")
         delay_image=True
         await reader.locator(".fileOpen").first.click()
         try:

@@ -451,6 +451,7 @@ bridge-formula .katex-display>.katex{font-size:1.22em;width:max-content;min-widt
 #composer.blocked #text:placeholder-shown{min-height:0;height:1.6em}
 #composer.blocked .toolbar:not(:has(button:not([hidden]))){display:none}
 #empty #showSessions{margin-top:10px}
+#empty #emptyBody{max-width:min(100%,340px);overflow-wrap:anywhere}
 #sessionPane #roster:not(:empty){border-bottom:1px solid var(--line);padding:0 0 8px}
 
 
@@ -1599,15 +1600,15 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 /* Read-only, local pages never inherit composer or file-action controls. */
 .mobile :is(.cachedHistory,.offlineCopies,#savedFileList){min-height:48px}
 .mobile .savedFileReference .sideButton{width:100%;min-width:0;min-height:48px;margin:0;white-space:normal;overflow-wrap:anywhere;text-align:start}
-.mobile #empty:has(#localHistory:not([hidden])){justify-content:safe center;padding-block:12px}
-.mobile #empty:has(#localHistory:not([hidden])) .illustration{display:none}
+.mobile #empty:has(:is(#localHistory,#savedFileList):not([hidden])){justify-content:safe center;padding-block:12px}
+.mobile #empty:has(:is(#localHistory,#savedFileList):not([hidden])) .illustration{display:none}
 #localHistory{width:min(100%,440px)}
 .mobile :is(#modal,#empty) .cacheRows .settingsItem{width:100%;display:flex;align-items:center;padding:12px 4px;gap:14px;text-align:left}
 .cacheRows .settingsItem span{flex:1;min-width:0}
 .cacheRows .settingsItem :is(b,small){display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cacheRows .settingsItem b{font-size:16px;font-weight:550}
 .copyList .settingsItem :is(b,small){white-space:normal;overflow-wrap:anywhere}
-.copyList .settingsItem .copyFolder{white-space:pre-wrap}
+.cacheRows .settingsItem .copyFolder{white-space:pre-wrap;overflow-wrap:anywhere}
 .cacheRows .settingsItem small{color:var(--secondary);margin-top:4px}
 .cacheRows .settingsItem>svg:last-child{transform:rotate(-90deg);color:var(--secondary)}
 .cacheReader .drawerHint,#cachePreview .drawerHint{color:var(--secondary);font-size:14px;margin:10px 0;overflow-wrap:anywhere}

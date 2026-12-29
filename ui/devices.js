@@ -26,10 +26,11 @@ const computers=(()=>{
   const idOf=entry=>entry.target.to.id;
   const find=id=>book.entries.find(e=>idOf(e)===id);
   const name=entry=>entry?.name||"电脑 · "+idOf(entry).slice(0,6);
+  const visibleName=entry=>name(entry).normalize("NFC").trim().replace(/\s+/g," ");
   // A short public ID disambiguates identical labels without changing a nickname.
   function label(entry,compact=false){
-    const title=name(entry),id=idOf(entry);
-    const others=book.entries.filter(e=>idOf(e)!==id&&name(e)===title);
+    const title=name(entry),id=idOf(entry),rendered=visibleName(entry);
+    const others=book.entries.filter(e=>idOf(e)!==id&&visibleName(e)===rendered);
     if(!others.length)return title;
     let length=6;
     while(length<id.length&&others.some(e=>idOf(e).startsWith(id.slice(0,length))))length++;
@@ -43,14 +44,20 @@ const computers=(()=>{
   function checkSwitch(){
     if(busy.size||dispatching.size)throw Error("正在提交操作，收到回执后再切换电脑。");
   }
-  async function persist(entries,active,preferred,{paired=false}={}){
+  async function persist(entries,active,preferred,{paired=false,remove,origin}={}){
     if(!book)throw Error("DEVICE_STORAGE");
     if(saving)throw Error("BUSY");
     if(entries.length&&![active,preferred].every(id=>entries.some(e=>idOf(e)===id)))throw Error("STALE_BINDING");
-    saving=writeBook({entries,active,preferred},paired);
-    try{await saving;}finally{saving=null;}
+    saving=writeBook({entries,active,preferred},paired,remove);
+    try{await saving;}
+    catch(e){
+      // Backing out of the editor leaves no inline target for a late failure.
+      if(origin&&!inDialog(origin)&&!document.querySelector("#modal[open] .savingDevices")&&$("welcome").hidden)
+        flash(failure(e));
+      throw e;
+    }finally{saving=null;}
   }
-  async function writeBook(next,paired){
+  async function writeBook(next,paired,remove){
     const changed=next.active!==book.active,keepAlerts=!changed&&!paired;
     if(!keepAlerts)checkSwitch();
     // The OS save is asynchronous. Closing its dialog must not re-enable
@@ -68,6 +75,9 @@ const computers=(()=>{
       $("welcomeTitle").textContent="正在保存电脑列表…";
     }
     try{
+      // Retain the computer and its retry path if storage is unavailable.
+      // Once its entry disappears we cannot address its local copies again.
+      if(remove)await historyCache.clearAll(remove);
       if(next.entries.length)await native({action:"save",target:next,routeOnly:keepAlerts});
       else await native({action:"forget"});
       if(switching){
@@ -79,6 +89,7 @@ const computers=(()=>{
       }
       book=next;
       $("savedDevices").hidden=!next.entries.length;
+      if(keepAlerts&&book.active&&!online)historyCache.refresh();
       // The editor can close and another view can open during the native
       // write. Update only its label, preserving navigation and scroll.
       if(keepAlerts&&book.active&&$("modal").open){
@@ -87,6 +98,7 @@ const computers=(()=>{
         if(caption)caption.textContent=title();
       }
     }catch(e){
+      if(remove)historyCache.enable(remove,offlineReading(remove));
       if(welcome){
         const note=$("welcomeError"),message=failure(e);
         if(!note.textContent.includes(message)){
@@ -232,11 +244,11 @@ const computers=(()=>{
     const entries=book.entries.map(e=>e===entry?{...e,offlineReading:enabled}:e);
     await persist(entries,id,book.preferred);
   }
-  async function choose(entry){
+  async function choose(entry,origin){
     if(saving)throw Error("BUSY");
     const id=idOf(entry);
     if(id===target?.to.id&&!$("shell").hidden){dismiss();return;}
-    if(id!==book.active||!book.preferred)await persist(book.entries,id,book.preferred||id);
+    if(id!==book.active||!book.preferred)await persist(book.entries,id,book.preferred||id,{origin});
     open();
   }
   async function forget(entry,origin){
@@ -245,9 +257,7 @@ const computers=(()=>{
     const active=id!==book.active?book.active:id===book.preferred?remaining:book.preferred;
     const preferred=id===book.preferred?active:book.preferred;
     const changed=active!==book.active;
-    await persist(entries,active,preferred);
-    await historyCache.erase(id).catch(()=>{});
-    await offlineFiles.erase(id);
+    await persist(entries,active,preferred,{remove:id,origin});
     taskReplies.forget(id);
     scratch.delete(id);
     if(!entries.length)landing();
@@ -263,23 +273,24 @@ const computers=(()=>{
     field.setAttribute("aria-label","电脑名称");field.autocomplete="off";
     const done=()=>manage(visit);
     async function apply(preferred){
+      if(field.readOnly)return;
       const value=field.value.trim();
       if(!value)throw Error("请填写电脑名称");
       const entries=value===name(entry)?book.entries:book.entries.map(e=>idOf(e)===id?{...e,name:value}:e);
-      field.readOnly=true;
-      try{await persist(entries,book.active,preferred);}
-      finally{field.readOnly=false;}
+      field.readOnly=true;sync();
+      try{await persist(entries,book.active,preferred,{origin:field});}
+      finally{field.readOnly=false;sync();}
       if(inDialog(field))done();
     }
     const save=button("保存","primary wide",()=>apply(book.preferred));
     const prefer=button("设为默认电脑","border wide",()=>apply(id));
     function sync(){
       const value=field.value.trim(),changed=value!==name(entry);
-      save.disabled=!value||!changed;
-      prefer.disabled=!value;
+      save.disabled=field.readOnly||!value||!changed;
+      for(const b of options)b.disabled=field.readOnly||b===prefer&&!value;
       prefer.textContent=changed?"保存并设为默认电脑":"设为默认电脑";
     }
-    field.oninput=sync;sync();
+    field.oninput=sync;
     field.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing)save.click();};
     const options=id===book.preferred?[]:[prefer];
     options.push(offlineFiles.shortcut(()=>edit(entry,field.value,visit),id));
@@ -297,6 +308,7 @@ const computers=(()=>{
       editorModal(()=>true,"忘记这台电脑？",detail,guardRepeat(confirm),back);
       parentPage(cancel);
     }));
+    sync();
     const detail=label(entry);
     editorModal(()=>true,"管理电脑",el("p",detail===name(entry)?"电脑名称仅在本机显示":detail),field,save,...options);
     parentPage(done);
@@ -304,7 +316,7 @@ const computers=(()=>{
   async function manage(visit){
     // Returning from a native save must not expose editors for the old book.
     if(saving){
-      const waiting=el("p","正在保存电脑列表…");
+      const waiting=el("p","正在保存电脑列表…","savingDevices");
       waiting.setAttribute("role","status");
       // Reserve the list's height without rendering stale device actions.
       if(visit?.height){
@@ -323,7 +335,7 @@ const computers=(()=>{
     for(const entry of book.entries){
       const id=idOf(entry),here=!$("shell").hidden&&id===book.active;
       const row=el("div",null,"deviceRow"),copy=el("span");
-      const action=button("","quiet deviceSelect",()=>choose(entry));
+      const action=button("","quiet deviceSelect",()=>choose(entry,action));
       const detail=[here?"当前电脑":"",id===book.preferred?"默认电脑":""].filter(Boolean);
       const display=label(entry);
       copy.append(el("b",display),el("small",chooseDefault?"设为默认并连接":detail.join(" · ")||"切换到此电脑"));

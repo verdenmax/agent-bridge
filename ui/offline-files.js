@@ -12,7 +12,7 @@ const offlineFiles=(()=>{
     return job;
   }
   function refresh(){
-    const have=!!currentStore?.rows.length;
+    const have=!!(currentStore?.enabled&&(currentStore.rows.length||currentStore.failed));
     for(const b of document.querySelectorAll(".offlineCopies"))b.hidden=!have;
     const home=$("savedFileList");
     home.hidden=!(have&&!current&&!online&&!$("shell").hidden);
@@ -36,7 +36,8 @@ const offlineFiles=(()=>{
     const rows=raw?JSON.parse(raw):[];
     if(!Array.isArray(rows)||rows.length>maxItems||rows.some(r=>
       !/^[0-9a-f]{32}$/.test(r.token)||!Number.isInteger(r.size)||r.size<0||
-      r.size>filePreview.fileLimit||typeof r.name!=="string"||typeof r.key!=="string"))
+      r.size>filePreview.fileLimit||typeof r.name!=="string"||typeof r.key!=="string"||
+      typeof r.path!=="string"||!Number.isFinite(r.time)))
       throw Error("DEVICE_STORAGE");
     return rows;
   }
@@ -46,29 +47,46 @@ const offlineFiles=(()=>{
   }
   function mount(peer){
     const s=currentStore={peer,rows:[],epoch:0,enabled:computers.offlineReading(peer)};
-    if(!s.enabled)return;
-    s.ready=serial(async()=>{
-      const rows=await load(s);
-      if(currentStore!==s||s.epoch)return;
-      s.rows=rows;changed();
-      // Collect an interrupted replacement only after reading the published index.
-      await prune(s).catch(()=>{});
-    }).catch(()=>{s.failed=true;});
+    if(s.enabled)restore(s);
   }
-  function erase(peer){
-    const s=currentStore;
-    if(s?.peer===peer){
-      s.epoch++;s.rows=[];s.failed=false;changed();
+  function restore(s){
+    const epoch=s.epoch;
+    return serial(async()=>{
+      let rows;
+      try{rows=await load(s);}
+      catch{rows=null;}
+      if(epoch!==s.epoch||!s.enabled||!s.detached&&s!==currentStore)return;
+      s.failed=!rows;
+      s.rows=rows||[];
+      if(s===currentStore){
+        changed();
+        // Only a successfully opened index can identify abandoned generations.
+        if(rows)await prune(s).catch(()=>{});
+      }
+    });
+  }
+  async function erase(peer){
+    const s=currentStore?.peer===peer?currentStore:null;
+    if(s){s.epoch++;s.clearing=true;}
+    try{
+      await serial(()=>disk(peer,"clear"));
+      if(s){s.rows=[];s.failed=false;}
+    }catch{
+      throw Error("未能清空离线文件，请检查手机存储后重试。");
+    }finally{
+      if(s){s.clearing=false;changed();}
     }
-    return serial(()=>disk(peer,"clear"));
   }
   function enabled(value){
-    if(currentStore)currentStore.enabled=value;
+    if(currentStore){
+      currentStore.enabled=value;
+      changed();
+    }
   }
   const total=rows=>rows.reduce((n,r)=>n+r.size,0);
   function lookup(key){
     const s=currentStore;
-    return s?.enabled?s.rows.find(r=>r.key===key):undefined;
+    return s?.enabled&&!s.clearing?s.rows.find(r=>r.key===key):undefined;
   }
   function encode(bytes){
     if(bytes.toBase64)return bytes.toBase64();
@@ -82,7 +100,7 @@ const offlineFiles=(()=>{
     if(epoch===s.epoch)s.rows=rows;
   }
   async function touch(s,row){
-    if(!s.rows.includes(row)||Date.now()-row.used<60000)return;
+    if(!s.enabled||s.clearing||!s.rows.includes(row)||Date.now()-row.used<60000)return;
     row.used=Date.now();
     await commit(s,[row,...s.rows.filter(r=>r!==row)]);
   }
@@ -180,10 +198,16 @@ const offlineFiles=(()=>{
     return true;
   }
   function list(s,back){
-    if(!s)return;
+    if(!s?.enabled||!computers.offlineReading(s.peer))return;
     const body=el("div",null,"cacheRows copyList");
     const usage=messageFiles.size(total(s.rows));
-    body.append(el("p",s.rows.length+" 个文件 · "+usage+" / 512 MiB · 本机副本","drawerHint"));
+    if(s.failed){
+      const retry=button("重新读取","border wide",async()=>{
+        await restore(s);
+        if(inDialog(retry))list(s,back);
+      });
+      body.append(el("p","暂时无法读取离线文件。请先重试，清空会删除本机副本。"),retry);
+    }else body.append(el("p",s.rows.length+" 个文件 · "+usage+" / 512 MiB · 本机副本","drawerHint"));
     for(const row of s.rows){
       const label=el("span");
       label.append(el("b",row.name));
@@ -208,15 +232,16 @@ const offlineFiles=(()=>{
       settingsModal("清空离线文件？",el("p","仅移除此电脑在手机上的文件副本。电脑原件和对话记录都会保留。"),ok,button("取消","quiet wide",cancel));
       parentPage(cancel);
     });
-    settingsModal("离线文件",body,clear);
+    settingsModal("离线文件",body,...(s.rows.length||s.failed?[clear]:[]));
     parentPage(back);
   }
   function shortcut(back,peer){
-    const s=peer&&currentStore?.peer!==peer?{peer,rows:[]}:currentStore;
+    const s=peer&&currentStore?.peer!==peer?
+      {peer,rows:[],epoch:0,detached:true,enabled:computers.offlineReading(peer)}:currentStore;
     const b=button("离线文件","sideButton",()=>list(s,back));
-    b.prepend(icon("folder"));b.hidden=!s?.rows.length;
+    b.prepend(icon("folder"));b.hidden=!s?.enabled||!(s.rows.length||s.failed);
     if(!peer||s===currentStore)b.classList.add("offlineCopies");
-    else serial(()=>load(s)).then(rows=>{s.rows=rows;b.hidden=!rows.length;}).catch(()=>{});
+    else if(s.enabled)restore(s).then(()=>{b.hidden=!computers.offlineReading(peer)||!(s.rows.length||s.failed);});
     return b;
   }
   function reference(f,label){

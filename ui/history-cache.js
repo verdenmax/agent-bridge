@@ -57,8 +57,12 @@ const historyCache=(()=>{
       state.grant===null?"电脑端暂不支持":`已用 ${entries().length}/${slots} 页`;
     const showHome=!current&&!online&&visible&&!$("shell").hidden;
     $("cachePolicy")?.sync();
-    for(const b of $("dialogBody").querySelectorAll(".cacheRows .settingsItem"))b.sync?.(items);
-    const key=showHome&&json(items.map(r=>[r.session,r.time,r.title]));
+    const buttons=$("dialogBody").querySelectorAll(".cacheReader.cacheRows .settingsItem");
+    if(buttons.length){
+      const labels=projects(items);
+      for(const b of buttons)b.sync?.(items,labels);
+    }
+    const key=showHome&&json(items.map(r=>[r.session,r.project,r.time,r.title]));
     if(key!==homeKey){
       homeKey=key;
       home.replaceChildren();
@@ -92,6 +96,19 @@ const historyCache=(()=>{
       clearView();refresh();
     }
     return serial(()=>disk(peer,"clear"));
+  }
+  // Stop both producers before the first native clear. A switch can detach
+  // this store while the OS is working, so always address the original peer.
+  function enable(peer,value){
+    if(state?.peer!==peer)return;
+    state.enabled=value;
+    offlineFiles.enabled(value);
+  }
+  async function clearAll(peer){
+    enable(peer,false);
+    const results=await Promise.allSettled([erase(peer),offlineFiles.erase(peer)]);
+    if(results.some(r=>r.status==="rejected"))
+      throw Error("未能清空全部离线数据，请检查手机存储后重试。");
   }
   // A removed middle page also retires everything that can no longer be
   // reached from a head. Clean up old indexes when mounting them as well.
@@ -141,7 +158,11 @@ const historyCache=(()=>{
   function mount(peer){
     detach();
     const s=state={peer,enabled:computers.offlineReading(peer),hot:new Map(),epoch:0,reads:0};
-    if(!s.enabled)return;
+    if(!s.enabled){
+      // Finish a removal interrupted by closing the app after opting out.
+      s.ready=clearAll(peer).catch(()=>{if(s===state){s.error=true;refresh();}});
+      return;
+    }
     s.loading=true;
     s.ready=serial(async()=>{
       const raw=await disk(peer,"read");
@@ -165,22 +186,22 @@ const historyCache=(()=>{
     const intro=el("p",`仅限「${computers.title()}」。加密保存看过的消息和工具记录，各会话共用 ${slots} 页。每页最多 128 条，超过 ${limit/1024} KiB 的页会跳过。`);
     const copies=el("p","完整收到的附件和文件会保存到本机，最多 512 MiB。断网或电脑撤权后仍能查看。空间不足时优先移除较早使用的副本。");
     const privacy=el("p","离线只能阅读，不能发言或审批。离线期间无法获知电脑撤权，重新连接核实后会清除失效记录。");
-    const action=button(on||s.error?"关闭并清空":"开启离线阅读",on||s.error?"border danger wide":"primary wide",async()=>{
+    const label=on?"关闭并清空":s.error?"重试清空":"开启离线阅读";
+    const action=button(label,on||s.error?"border danger wide":"primary wide",async()=>{
       if(state!==s||initial!==mode())return;
       action.busy=action.disabled=true;
       try{
         if(on||s.error){
           await computers.setOfflineReading(s.peer,false);
-          s.enabled=false;
-          offlineFiles.enabled(false);
-          try{await Promise.all([erase(s.peer),offlineFiles.erase(s.peer)]);}
+          try{await clearAll(s.peer);}
           catch(e){s.error=true;refresh();throw e;}
         }else{
           if(!s.grant||!validTime(s.until))throw Error("请先连接已更新的电脑端。");
+          await s.ready;
+          if(s!==state||s.error)return;
           await computers.setOfflineReading(s.peer,true);
           if(s!==state)return;
-          s.enabled=true;
-          offlineFiles.enabled(true);
+          enable(s.peer,true);
           // Only refresh the visible page. No background transcript crawl.
           if(current&&online){
             restartObservations();
@@ -198,6 +219,7 @@ const historyCache=(()=>{
     };
     const list=shortcut(()=>policy(back));
     settingsModal("离线阅读",intro,el("p",`会话最多保留 ${days} 天，授权提前过期时停止显示。`),privacy,list,copies,offlineFiles.shortcut(()=>policy(back)),action);
+    if(s.error&&!on)action.before(el("p","离线阅读已关闭，部分数据未能清除。请检查手机存储后重试。","problem"));
     if(!s.error&&(s.grant===null||initial==="waiting")){
       action.disabled=!on;
       action.after(el("p",s.grant===null?"当前电脑端不支持离线阅读，更新后可同步。":"请先连接电脑，再开启离线阅读。"));
@@ -236,6 +258,14 @@ const historyCache=(()=>{
       if(s.book===book)await index(s);
     }).catch(()=>{if(s===state&&s.book===book){s.error=true;refresh();}});
     expire(s);refresh();
+  }
+  // Only a deliberate visit promotes a saved page. A watch, list poll or
+  // title change must never extend the original retention timestamp.
+  function visit(s,row){
+    const rows=s.book.rows;
+    if(rows[0]===row||!rows.includes(row))return;
+    s.book.rows=[row,...rows.filter(r=>r!==row)];
+    publish(s);refresh();
   }
   function availableSlot(rows,meta){
     if(rows.length<slots)
@@ -327,8 +357,10 @@ const historyCache=(()=>{
     const active=()=>s===state&&s.book===book&&view===version&&revision===observationRevision&&
       current&&same(key,identity(current));
     if(!active())return call(args);
-    if(saved&&!snapshot&&before===null&&!pages.resuming)
+    if(saved&&!snapshot&&before===null&&!pages.resuming){
+      visit(s,old);
       preview(old,saved);
+    }
     // Only an explicit page-back may span a saved prefix and its neighbour.
     // Check those slots alongside the authorized request, never on a watch.
     const boundary=old?.take&&before!=null&&Promise.all([read(s,old),read(s,previous(book.rows,old))]);
@@ -358,25 +390,30 @@ const historyCache=(()=>{
     link.prepend(icon("document"));link.hidden=!heads().length;
     return link;
   }
+  const projects=items=>projectLabels(new Set(items.map(item=>item.project).filter(Boolean)));
   function rows(root,items,back){
+    const labels=projects(items);
     for(const row of items){
       // The live watch can replace a slot while the chooser is still open.
       const b=button("","settingsItem",()=>{
         const latest=heads().find(item=>same(item,row));
         if(latest)return show(latest,back);
       });
-      const label=el("span"),title=el("b"),time=el("small");
-      label.append(title,time);
-      b.sync=items=>{
+      const label=el("span"),title=el("b"),time=el("small"),folder=el("small",null,"copyFolder");
+      label.append(title,folder,time);
+      b.sync=(items,labels)=>{
         const latest=items.find(item=>same(item,row));
         b.hidden=!latest;
         if(!latest)return;
         if(title.textContent!==latest.title)title.textContent=latest.title;
+        const path=labels.get(row.project)||"";
+        if(folder.textContent!==path)folder.textContent=path;
+        folder.hidden=!path;
         if(b.savedAt===latest.time)return;
         b.savedAt=latest.time;
         time.textContent=names[row.engine]+" · "+new Date(latest.time).toLocaleString("zh-CN",{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
       };
-      b.sync(items);
+      b.sync(items,labels);
       b.append(badge(row.engine),label,icon("chevron"));root.append(b);
     }
   }
@@ -415,7 +452,8 @@ const historyCache=(()=>{
   }
   async function show(first,back){
     const s=state,root=el("div",null,"cacheReader"),more=button("加载更早的记录","quiet wide",older);
-    root.append(el("p","本机只读 · "+new Date(first.time).toLocaleString(),"drawerHint"),more);
+    const project=projects(heads()).get(first.project);
+    root.append(el("p",["本机只读",project,new Date(first.time).toLocaleString()].filter(Boolean).join(" · "),"drawerHint"),more);
     settingsModal("离线 · "+first.title,root);parentPage(back||dismiss);
     let row=first,take=first.take;
     async function older(){
@@ -424,6 +462,7 @@ const historyCache=(()=>{
       const data=await read(s,row);
       if(!inDialog(root)||s!==state)return;
       if(!data){more.textContent="本页不可用，联网后请重新打开会话";return;}
+      visit(s,row);
       const body=$("dialogBody"),height=body.scrollHeight,top=body.scrollTop;
       more.after(render(data.slice(0,take),first));
       const gap=row.gap;
@@ -435,5 +474,5 @@ const historyCache=(()=>{
     }
     await older();
   }
-  return {mount,detach,scope,erase,request,shortcut,policy,refresh,titles};
+  return {mount,detach,scope,erase,clearAll,enable,request,shortcut,policy,refresh,titles};
 })();
