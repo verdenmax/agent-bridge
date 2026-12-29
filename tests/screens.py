@@ -1447,9 +1447,16 @@ async def check_composer(page):
           if(drafts.get(id)?.warning!=="由我审批"||withdrawnReview)
             throw Error("upload lost or misdirected a withdrawn permission warning");
           // An independent answer must not consume the main draft's model.
-          current=idle;attempts.set(id,{op:"send",followup:"another"});
-          keepDraftModel(current,"one");
-          if(draftModels.get(id)?.model!==observed.model)throw Error("follow-up replaced a draft model");
+          current=idle;
+          for(const action of [{op:"send",followup:"another"},{op:"interrupt"}]){
+            attempts.set(id,action);dispatching.set(action,()=>{});
+            try{
+              keepDraftModel(current,"one");
+              if(draftModels.get(id)?.model!==observed.model)throw Error("independent action replaced a draft model");
+            }finally{dispatching.delete(action);}
+            keepDraftModel(current,"one");
+            if(draftModels.has(id))throw Error("stale receipt hid a new submission");
+          }
         }finally{
           current=idle;busy.delete(id);attempts.delete(id);drafts.delete(id);draftModels.delete(id);withdrawnReview="";
         }

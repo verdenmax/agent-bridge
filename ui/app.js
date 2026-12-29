@@ -1960,13 +1960,17 @@ function historyDraftBinding(row){
 // Keep explicit model overrides with the exact unsent message. Never move
 // an override to a resumed task, a different project or a new grant.
 const draftModels=new Map();
+function mainDraftBusy(session){
+  if(!busy.has(session))return false;
+  // An independent reply or stop never consumes the draft. A stale receipt
+  // must not exempt a subsequent upload or fork on the same session.
+  const pending=attempts.get(session);
+  return !(dispatching.has(pending)&&(pending.followup||pending.op==="interrupt"));
+}
 function keepDraftModel(row,text){
   const model=$("model").value,effort=$("effort").value;
   draftModels.delete(row.session);
-  if(!text||!model||catalog?.write===false)return;
-  // A follow-up or a stop owns its own receipt, never the main draft.
-  const pending=attempts.get(row.session);
-  if(busy.has(row.session)&&!pending?.followup&&pending?.op!=="interrupt")return;
+  if(!text||!model||catalog?.write===false||mainDraftBusy(row.session))return;
   draftModels.set(row.session,{text,model,effort,thread:threadKey(row),project:row.project});
   if(draftModels.size>16)draftModels.delete(draftModels.keys().next().value);
 }
@@ -2003,7 +2007,7 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
     const draft=firstDraft||$("text").value;
     if(row&&!resuming)keepDraftModel(current,draft);
     // A pending upload or fork owns its files until that operation settles.
-    if(row&&row.session!==current.session&&selected.length&&!busy.has(current.session))
+    if(row&&row.session!==current.session&&selected.length&&!mainDraftBusy(current.session))
       flash("返回时请重选附件",$("shell"));
     saveDraft(current.session,draft,withdrawnReview);
     const linked=current.state==="history"&&attempts.get(current.session);
