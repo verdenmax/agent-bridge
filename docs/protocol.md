@@ -194,7 +194,7 @@ library 的 names_revision 只比较当前授权范围内的 Codex 显式名称�
 
 library 的单项与 transcript 可带 desktop_running。library 的 desktop_active 是当前授权及筛选范围内、分页前具有活动线索的历史 session 键，便于刷新已加载的其他页。desktop_tasks 按置顶优先、轮次开始时间倒序取其中最多 60 条摘要，独立于历史页排序。状态仍为 history，不提供 active_turn，也不代表可以发送、追加或中断。缺少这些可选字段时沿用旧版行为。
 
-工作区可以对获准的 log 使用 watch。首次查询可传 transcript.observation 作为 since，未变化只返回 cursor，变更后再返回经权限过滤的 snapshot。游标只用来比较日志版本。
+工作区可以对获准的 log 使用 watch。首次查询可传 transcript.observation 作为 since，未变化只返回 cursor，变更后再返回经权限过滤的 snapshot。Codex 和 Claude 的比较包括原生记录的可接续状态。分支还核对父记录，游标不能用于授权。
 
 ### 按需翻页
 

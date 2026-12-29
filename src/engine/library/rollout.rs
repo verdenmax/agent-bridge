@@ -80,6 +80,12 @@ impl Bookmark {
         rows.values()
             .find(|p| p.engine == "codex" && p.native == self.parent)
     }
+    pub fn verified(&self, stamp: Stamp) -> bool {
+        self.proof
+            .lock()
+            .unwrap()
+            .is_some_and(|(checked, _)| checked == stamp)
+    }
     pub fn check(&self, log: &mut Log, stamp: Stamp) -> Result<u64> {
         ensure!(self.end > 0 && self.end <= log.len, "CORRUPT_HISTORY");
         let mut proof = self.proof.lock().unwrap();
@@ -350,7 +356,23 @@ async fn compressed_history() -> Result<()> {
         .run(&cfg, &request, None, true, Pins::default())
         .await?;
     assert_eq!(restored["events"], branch["events"]);
+    let watch = Op::Watch {
+        settled: false,
+        session: entries[&child].key.clone(),
+        since: restored["observation"].as_str().map(str::to_string),
+        event_base: None,
+    };
+    let heartbeat = library
+        .run(&cfg, &watch, None, true, Pins::default())
+        .await?;
+    assert_eq!(heartbeat, json!({"cursor":restored["observation"]}));
     fs::write(&plain, data.replace("prompt 119", "prompt xxx"))?;
+    assert!(
+        library
+            .run(&cfg, &watch, None, true, Pins::default())
+            .await
+            .is_err()
+    );
     assert!(
         library
             .run(&cfg, &request, None, true, Pins::default())

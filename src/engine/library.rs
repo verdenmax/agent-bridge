@@ -54,7 +54,20 @@ impl Entry {
         } else {
             self.path.clone()
         };
-        let row = entries.get(&path).context("CORRUPT_HISTORY")?;
+        let row = match entries.get(&path) {
+            Some(row) => row,
+            None if self.engine == "codex" => {
+                // Archiving can move the original file between the two roots.
+                // A matching UUID alone must never rebind to a replacement.
+                let mut moved = entries
+                    .values()
+                    .filter(|e| e.key == self.key && e.same_file(self));
+                let row = moved.next().context("CORRUPT_HISTORY")?;
+                ensure!(moved.next().is_none(), "AMBIGUOUS_HISTORY");
+                row
+            }
+            None => bail!("CORRUPT_HISTORY"),
+        };
         ensure!(
             row.key == self.key && row.same_source(self),
             "STALE_BINDING"
@@ -688,7 +701,11 @@ impl Origin {
                 .clone_from(&self.entry.native_name);
         }
         let renamed = entry.native_name != self.entry.native_name;
-        if !writing && !renamed && entry.version == self.entry.version {
+        if !writing
+            && !renamed
+            && entry.version == self.entry.version
+            && entry.path == self.entry.path
+        {
             return Ok(None);
         }
         let mut next = self.clone();
@@ -1467,8 +1484,11 @@ impl Library {
                         .as_millis() as u64;
                     let writer_busy =
                         entry.engine == "codex" && codex::writer_busy(&cfg, &entry.native);
+                    // A duplicate log or a moved project changes the editor
+                    // even if this particular transcript did not change.
+                    let blocked = check_source(&entry, &data).err().map(|e| e.to_string());
                     let cursor = digest(format!(
-                        "{}:{}:{}:{}:{}:{writer_busy}:{}",
+                        "{}:{}:{}:{}:{}:{writer_busy}:{blocked:?}:{}",
                         entry.key,
                         stamp.len,
                         stamp.changed.0,
@@ -1478,6 +1498,7 @@ impl Library {
                     ));
                     if let Some(Some(since)) = &watch
                         && *since == cursor
+                        && bases_confirmed(&entry, &data)
                     {
                         return Ok(json!({"cursor":cursor}));
                     }
@@ -1565,6 +1586,27 @@ struct HistoryFile {
     file: Log,
     len: u64,
     inherited_scope: Option<String>,
+}
+
+// A child can be unchanged while one of its inherited prefixes is no
+// longer verified. Only reuse a heartbeat for the exact sources we read.
+fn bases_confirmed<'a>(mut row: &'a Entry, entries: &'a Entries) -> bool {
+    for _ in 0..64 {
+        let Some(base) = &row.base else {
+            return true;
+        };
+        let Some(parent) = base.parent(entries) else {
+            return false;
+        };
+        if parent.project != row.project
+            || check_source(parent, entries).is_err()
+            || !path_stamp(&parent.path).is_ok_and(|stamp| base.verified(stamp))
+        {
+            return false;
+        }
+        row = parent;
+    }
+    false
 }
 
 // Build a logical byte stream from verified, same-project prefixes. Never resolve

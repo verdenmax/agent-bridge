@@ -547,9 +547,16 @@ async def workspace(b,root,session,other,peer,remote):
     assert "Analysis finished" in str(await b.call("transcript",child["session"]))
     assert (await b.call("create","--resume",child["session"],"--id","child-write"))["detail"]=="READ_ONLY"
     assert not (await remote("library","--parent",main["thread_ref"]))["items"]
+    status=await b.call("transcript",main["session"])
     (records/"copy.jsonl").write_text(original)
     rejected=await b.call("create","--id","ambiguous","--resume",main["session"])
     assert rejected["detail"]=="AMBIGUOUS_HISTORY",rejected
+    blocked=await b.call("watch",main["session"],"--since",status["observation"])
+    assert blocked["snapshot"]["resume_error"]=="AMBIGUOUS_HISTORY"
+    (records/"copy.jsonl").unlink()
+    await b.call("create","--resume","log-absent","--id","refresh-restored")
+    restored=await b.call("watch",main["session"],"--since",blocked["cursor"])
+    assert not restored["snapshot"].get("resume_error")
     # Hidden entries are cached only while unchanged. A rewrite must be reclassified.
     hidden=records/"guardian.jsonl"
     hidden.write_text(log("session_meta",id="10000000-0000-4000-8000-000000000005",cwd=str(root))+
@@ -669,6 +676,14 @@ async def workspace(b,root,session,other,peer,remote):
     received=await b.call("history",binding)
     assert received["events"][:-1]==prior["events"]
     assert received["events"][-1]["text"]=="Outside reply"
+    # Archive and restore move the same file. Both retain the original binding.
+    archived=root/".codex"/"archived_sessions"/desktop.name
+    archived.parent.mkdir(exist_ok=True)
+    for src,dst,action in ((desktop,archived,"archived"),(archived,desktop,"restored")):
+        src.rename(dst)
+        reopened=await b.call("create","--resume",row["session"],"--id","reopen-"+action)
+        assert reopened["session"]==binding,reopened
+        assert (await b.call("history",binding))["events"]==received["events"]
     # Same path and UUID on a replacement file do not revive an old handle.
     replaced=desktop.with_suffix(".tmp")
     replaced.write_text(data)

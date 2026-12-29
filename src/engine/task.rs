@@ -452,7 +452,13 @@ impl Task {
             return;
         }
         let mut s = self.state.lock().await;
-        if s.name.is_none() || view.origin.named() && prior.is_none() {
+        // A rename can be acknowledged during the first turn, before the
+        // first checkpoint learns the original, auto-generated title.
+        if view.origin.named() && s.name.as_deref() == Some(&view.title) {
+            s.pending_names.clear();
+        } else if s.name.is_none()
+            || view.origin.named() && prior.is_none() && s.pending_names.is_empty()
+        {
             s.name = Some(view.title);
         }
         s.origin = Some(Arc::new(view.origin));
