@@ -5515,6 +5515,21 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         assert await app.locator("#prompt").evaluate("e=>e.clientHeight>=140&&e.closest('dialog').scrollWidth<=innerWidth")
         await capture(app,"phone-task-editor")
         await touch_targets(app,".taskOptions summary")
+        # A correction must remain editable above a landscape keyboard.
+        original_size=app.viewport_size
+        await app.locator("#prompt").fill("/rename 应在会话内执行")
+        await app.locator("#startTask").click()
+        await expect(app.locator("#dialogError")).not_to_be_empty()
+        await app.set_viewport_size({"width":672,"height":148})
+        await app.locator("#prompt").focus()
+        await app.wait_for_function("""()=>{
+          const p=$("prompt"),r=p.getBoundingClientRect(),body=$("dialogBody").getBoundingClientRect();
+          const top=r.top+parseFloat(getComputedStyle(p).paddingTop);
+          return body.top<=top&&top+parseFloat(getComputedStyle(p).fontSize)<=Math.min(body.bottom,innerHeight)&&
+            document.elementFromPoint(r.x+r.width/2,top+8)===p;
+        }""")
+        await app.set_viewport_size(original_size)
+        await app.locator("#prompt").fill("")
         await app.locator("#startTask").click()
         await expect(app.locator("#modal")).not_to_be_visible(timeout=12000)
         await app.locator("#policy").click()
