@@ -57,6 +57,16 @@ const replyMath=(()=>{
     const source=sourceAt(text,at,open);
     if(source)return formula(source,open);
   }
+  function unfinished(text,at,open){
+    if(open==="\\("||open==="\\[")return true;
+    if(!open.startsWith("$"))return false;
+    const start=at+open.length;
+    if(text[start]==="\\")return true;
+    // A bare price or shell variable must not swallow a later link. For
+    // $f(x)=\text{... require both an expression and a braced command.
+    return open==="$"&&!/[\w$]/.test(text[at-1]||"")&&
+      /^[A-Za-z](?:\([\w,\s.+*/^-]*\)|[_^]\w+)?\s*[-+*/=<>]\s*\\[A-Za-z]+\s*\{/.test(text.slice(start,start+limit));
+  }
   function introduction(line){
     if(/^\s*(?:\\\[|\$\$)/.test(line)||!/(?:\\\[|\$\$)/.test(line))return "";
     // Keep the original Markdown for inline rendering. A colon in code or a
@@ -73,7 +83,15 @@ const replyMath=(()=>{
         parts.lastIndex=last+1;
         continue;
       }
-      if(token==="|"||/^`+$/.test(token))break;
+      if(token==="|"){
+        // Allow |x| and ||x|| in prose without consuming a shell pipeline.
+        const bars=/(\|{1,2})[\w.^()+*/-]+\1(?![\w|])/y;
+        bars.lastIndex=match.index;
+        if(/[\w|]/.test(line[match.index-1]||"")||!bars.test(line))break;
+        parts.lastIndex=bars.lastIndex;
+        continue;
+      }
+      if(/^`+$/.test(token))break;
       if((token==="$$"||token==="\\[")&&/\s/.test(line[match.index-1])&&parts.lastIndex===end)
         return line.slice(0,match.index);
       const source=sourceAt(line,match.index,token);
@@ -106,5 +124,5 @@ const replyMath=(()=>{
     const raw=[first,...lines.slice(i+1,last+1)].join("\n");
     return {prefix,node:document.createTextNode(raw),last,suffix:""};
   }
-  return {inline,block,sourceAt};
+  return {inline,block,sourceAt,unfinished};
 })();

@@ -1187,9 +1187,11 @@ function replyReading(live,source,following){
   const picked=same&&!mobile&&selection&&!selection.isCollapsed&&
     live.contains(selection.anchorNode)&&live.contains(selection.focusNode);
   // Stream and transcript can have different font sizes and widths.
-  const scrolled=[];
-  if(same&&live.firstElementChild)live.querySelectorAll("bridge-formula").forEach((node,i)=>{
-    const box=node.firstElementChild;
+  // Inside a cell the whole table may scroll instead of the formula.
+  const scrolled=[],targets=root=>root.querySelectorAll(".markdownTable,bridge-formula");
+  const viewport=node=>node?.localName==="bridge-formula"?node.firstElementChild:node;
+  if(same&&live.firstElementChild)targets(live).forEach((node,i)=>{
+    const box=viewport(node);
     if(!box?.scrollLeft)return;
     const width=box.scrollWidth-box.clientWidth;
     if(width>0)scrolled.push({i,raw:node.source,fraction:box.scrollLeft/width});
@@ -1211,9 +1213,9 @@ function replyReading(live,source,following){
   return body=>{
     if(!body?.isConnected)return;
     if(scrolled.length){
-      const formulas=body.querySelectorAll("bridge-formula");
+      const nodes=targets(body);
       for(const {i,raw,fraction} of scrolled){
-        const node=formulas[i],box=node?.firstElementChild;
+        const node=nodes[i],box=viewport(node);
         if(box&&node.source===raw)box.scrollLeft=fraction*(box.scrollWidth-box.clientWidth);
       }
     }

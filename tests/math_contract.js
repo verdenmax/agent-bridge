@@ -45,6 +45,16 @@
       throw Error("ordered list lost the preceding equation");
     syncAssistantStream(live,"3."+step.slice(2));
     if(live.querySelector("ol").start!==3)throw Error("ordered list kept a stale start");
+    const spread="|指标|公式|\n|--|--|\n|$A$|$$"+"x+".repeat(50)+"1$$|";
+    syncAssistantStream(live,spread);
+    const table=live.querySelector(".markdownTable");
+    table.scrollLeft=48;
+    const restore=replyReading(live,spread,true);
+    const published=assistantRow(null,{role:"assistant"},spread,thread);
+    host.replaceChildren(published);
+    restore?.(published.querySelector(".bubble"));
+    if(!published.querySelector(".markdownTable")?.scrollLeft)
+      throw Error("a table containing a wide equation lost its horizontal position");
     const mixed="单价 $5，数量$x$，cd $HOME/dir/$USER\n"+
       "|运算|示例|\n|--|--|\n|$P(A|B)$|$2 + \\text{ src/t.md }$|\n"+
       "得：\\[\nx=1\n\\]，证毕。\n下一段\n- $$\ny=1\n$$\n\\[\n\\text{[示例](src/raw.md)}";
@@ -88,10 +98,26 @@
        !adjacent.querySelector(".katex-display")||adjacent.querySelectorAll(".fileLink").length!==1||
        adjacent.querySelector(".fileLink")?.title!=="src/example.md"||!adjacent.textContent.includes("定价 $10/件，若"))
       throw Error("a price, reference or table swallowed the following equation");
+    const partial="选取 |x| 比较：$$\n\\text{[例](src/raw.md)}\n$$\n"+
+      "grep x|sort|head $$\n费用 $5，参考 [费率](src/price.md)，检查 $HOME 和 `$f(x)`。\n"+
+      "计算可得 $f(x) = \\text{[样本](src/raw.md)}";
+    const example=assistantRow(null,{role:"assistant"},partial,thread);
+    host.replaceChildren(example);
+    if(!example.querySelector(".katex-display")||example.querySelectorAll(".fileLink").length!==1||
+       example.querySelector(".fileLink")?.title!=="src/price.md"||!example.textContent.includes("$HOME")||
+       example.querySelector("code")?.textContent!=="$f(x)"||!example.textContent.includes("[样本](src/raw.md)"))
+      throw Error("a partial expression exposed a file or hid a price, code or shell variable");
+    assistantRow(example,{role:"assistant"},partial+"$",thread);
+    if(example.querySelectorAll("math").length!==2||example.querySelectorAll(".fileLink").length!==1)
+      throw Error("an unfinished equation did not settle");
     const heading=assistantRow(null,{role:"assistant"},"## **分数**：\\[\n\\frac{1}{2}\n\\]\n下一段",thread);
     host.replaceChildren(heading);
     if(!heading.querySelector("h3 mfrac")||heading.querySelector("h3 strong")?.textContent!=="分数"||
        !heading.querySelector(".bubble")?.textContent.endsWith("下一段"))throw Error("display lost its heading");
+    const stars=assistantRow(null,{role:"assistant"},"**最优解 $x^*$**，再取 **最小值 $x^*+1$**。\n保留 **/*.md 和 **/*.py。",thread);
+    host.replaceChildren(stars);
+    if(stars.querySelectorAll("strong math").length!==2||!stars.textContent.includes("保留 **/*.md 和 **/*.py。"))
+      throw Error("a star in TeX broke the surrounding emphasis");
   }finally{host.remove();}
   return true;
 })()

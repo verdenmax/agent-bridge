@@ -179,6 +179,19 @@ const messageFiles=(()=>{
     return !/\s/.test(path)&&(filePreview.codeNames.test(path)||
       /\.(?:md|mdown|markdown|mkd|html?|zip|txt|log|[ct]sv|xlsx?|ods|pdf|png|jpe?g|gif|webp)$/i.test(path));
   }
+  // A literal star in a formula or code span cannot close bold text.
+  // Outside those spans a lone star still stops the match, e.g. **/*.md.
+  function strongEnd(text,start){
+    const parts=/\\[\\$(\[]|\$\$?|``[^\n]*?``|`[^`\n]+`|\*/g;
+    parts.lastIndex=start;
+    let match;
+    while((match=parts.exec(text))){
+      if(match[0]==="*")return match.index>start&&text[match.index+1]==="*"?match.index+2:-1;
+      const source=replyMath.sourceAt(text,match.index,match[0]);
+      if(source)parts.lastIndex=match.index+source.length;
+    }
+    return -1;
+  }
   function inline(node,text,thread,cwd,refs){
     const link=thread?.offline?offlineFiles.reference:onlineLink;
     function record(f,implicit=false){
@@ -201,15 +214,21 @@ const messageFiles=(()=>{
       }
       if(pos<s.length)node.append(s.slice(pos));
     }
-    const parts=/\\[\\$(\[]|\$\$?|!?\[|``[^\n]*?``|`[^`\n]+`|`+|\*\*[^*\n]+\*\*/g;
+    const parts=/\\[\\$(\[]|\$\$?|!?\[|``[^\n]*?``|`[^`\n]+`|`+|\*\*(?!\*)/g;
     let pos=0,match;
     while((match=parts.exec(text))){
-      const [token]=match;
+      let [token]=match;
+      if(token==="**"){
+        const end=strongEnd(text,parts.lastIndex);
+        if(end<0)continue;
+        token=text.slice(match.index,end);
+        parts.lastIndex=end;
+      }
       if(token.startsWith("\\")||token.startsWith("$")){
         const math=replyMath.inline(text,match.index,token);
         // A partial TeX span may contain a Markdown-looking path. Keep it
         // literal until its closing delimiter arrives, just like a link label.
-        if(!math&&(token==="\\("||token==="\\["||token.startsWith("$")&&text[parts.lastIndex]==="\\")){
+        if(!math&&replyMath.unfinished(text,match.index,token)){
           plain(text.slice(pos,match.index));node.append(text.slice(match.index));return;
         }
         if(!math)continue;
