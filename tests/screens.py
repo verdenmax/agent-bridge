@@ -439,8 +439,17 @@ async def check_composer(page):
         $("close").dispatchEvent(new MouseEvent("click",{detail:1,clientX,clientY}));
         tapAction();await Promise.resolve();
         if(calls.length||$("text").value!=="append")throw Error("tap through sheet");
-        write("append");
-        tapAction();await Promise.resolve();tapAction();await Promise.resolve();
+        // A long reply can otherwise hide a just-submitted instruction
+        // entirely above the viewport, both before and after acceptance.
+        const activePart={role:"assistant",id:"inflight",text:"still working\\n".repeat(90)};
+        renderFlow([activePart]);end();
+        const checkAppend=()=>{
+          const row=$("outgoing").querySelector(".bubble").getBoundingClientRect();
+          const box=$("scroll").getBoundingClientRect();
+          if(row.top<box.top||row.bottom>box.bottom)throw Error("submitted instruction out of view");
+        };
+        write("append");tapAction();checkAppend();
+        await Promise.resolve();tapAction();await Promise.resolve();checkAppend();
         if(calls.length!==1||calls[0].op!=="steer"||$("stop").disabled)throw Error("append interrupted");
         response=mobile?Error("RECEIPT_WITHHELD"):{state:"unknown"};
         $("stop").click();await Promise.resolve();
@@ -448,6 +457,7 @@ async def check_composer(page):
         if($("outgoing").querySelector(".bubble")?.textContent!=="append")throw Error("stop erased submitted message");
         syncOutgoing([{role:"user",text:"append",turn:"turn",position:1}]);
         if(!$("outgoing").hidden)throw Error("append appeared twice");
+        renderFlow([]);
         if(mobile&&!$("receipt").textContent.includes("可能已执行"))throw Error("lost withheld receipt");
         snapshot.active_turn="later";controls();
         response={state:"rejected",detail:"STALE_TURN"};

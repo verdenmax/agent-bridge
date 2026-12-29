@@ -1808,6 +1808,12 @@ function showOutgoing(draft,status){
   }
   for(const prior of pages.submitted||[])append(prior,"已提交，正在同步…");
   if(draft)append(draft,status);
+  // A message written during a reply goes below the text already visible.
+  // When the reply starts after the send, preserve the usual question-first order.
+  const flow=$("flow");
+  if(rows.at(-1)?.draft.afterFlow){
+    if(pane.nextElementSibling===flow)flow.after(pane);
+  }else if(flow.nextElementSibling===pane)flow.before(pane);
   if(!rows.length){pane.hidden=true;pane.replaceChildren();return;}
   if(previous.length===rows.length&&rows.every((n,i)=>n===previous[i]))return;
   // WebKit clamps scrollTop while replacing the draft with its checked copies.

@@ -194,9 +194,9 @@ bridge-formula .katex-display>.katex{font-size:1.22em;width:max-content;min-widt
 
 #flow{padding-top:0}
 /* Joining the two articles must leave the same spacing as one transcript. */
-#messages:is(:empty,:has(.welcomePrompt)):has(+#outgoing:not([hidden])){display:none}
+#messages:is(:empty,:has(.welcomePrompt)):has(~#outgoing:not([hidden])){display:none}
 #messages:has(+#outgoing:not([hidden])){padding-bottom:0}
-#messages:not(:empty,:has(.welcomePrompt))+#outgoing{padding-top:0}
+#messages:not(:empty,:has(.welcomePrompt))+#outgoing,#flow+#outgoing{padding-top:0}
 .delta{margin:0 0 12px;border-left:2px solid #8279dc;padding-left:12px}
 .delta b{color:#5749ba;font-size:12px}
 .delta pre{margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.65}

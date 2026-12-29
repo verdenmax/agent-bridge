@@ -1342,7 +1342,7 @@ function receipt(){
     !(a.request&&snapshot?.pending?.some(q=>q.request===a.request))):[];
   // A watch tick must not replace a focused button, even mid-click.
   // A manual query can finish before watch. Show its result immediately.
-  const shown=r?.outgoing&&!r.check&&!r.accepted?null:r;
+  const shown=r?.outgoing&&!r.check&&!r.accepted&&!echoAboveFlow(r.outgoing)?null:r;
   const key=json([version,r?.id,shown?.message,shown?.failed,shown?.check,r?.unsent?.length,!!r?.firstUnsent,prior.map(a=>a.id)]);
   if(receiptKey===key)return;
   receiptKey=key;
@@ -1638,6 +1638,7 @@ function historyDraftBinding(row){
   if(live?.managed&&live.project===row.project)return live;
 }
 function select(row,{initialText="",createdAtRevision,resuming=false}={}){
+  $("sentNotice")?.remove();
   noticeSession=null;
   messageActions.stop();
   // A first background selection does not own the new-task model menu.
@@ -2296,6 +2297,17 @@ function newEcho(events,draft){
   if(match)handoffInteraction(draft,match.event);
   return match?.key;
 }
+// The transcript owns the final order. A prompt that followed a long live
+// reply locally can land above it when watch and the receipt catch up.
+function echoAboveFlow(draft){
+  return draft.visible&&draft.afterFlow&&pages.following&&$("flow").offsetHeight>=$("scroll").clientHeight;
+}
+function releaseEcho(r){
+  if(!r.accepted||!r.outgoing?.visible)return;
+  if(!r.message&&attempts.get(current?.session)===r&&echoAboveFlow(r.outgoing)&&!document.querySelector("dialog[open]"))
+    flash("消息已提交",$("shell")).id="sentNotice";
+  delete r.outgoing;
+}
 function syncOutgoing(events){
   if(firstDraft)return showOutgoing(firstDraft,"正在连接…");
   const r=attempts.get(current?.session),draft=r?.outgoing;
@@ -2312,7 +2324,7 @@ function syncOutgoing(events){
     if(pages.submitted?.length)pages.submitted=pages.submitted.filter(d=>!matched(d));
     if(draft&&matched(draft)){
       draft.visible=true;
-      if(r.accepted)delete r.outgoing;
+      releaseEcho(r);
     }
   }
   if(!draft||draft.visible)return showOutgoing();
@@ -2390,7 +2402,7 @@ function finishOutgoing(r,late=false){
       // A late status result can belong to a receipt that is no longer shown.
       keepUnsent(attempts.get(r.session)||r,draft.text);
     }
-  }else if(r.accepted&&draft.visible)delete r.outgoing;
+  }else releaseEcho(r);
   if(here){
     if(selected.length)$("attachments").hidden=false;
     syncOutgoing();
@@ -2497,11 +2509,12 @@ async function submit(op,reply){
   // the reader unless the user moves elsewhere before the watch or rejection.
   const returnToDraft=!mobile&&source.state==="history"&&document.activeElement===$("text");
   if(returnToDraft)$("scroll").focus({preventScroll:true});
+  $("sentNotice")?.remove();
   busy.add(session);setAttempt(session,r);
   if(op!=="interrupt"){
     if(files.length)r.message="正在检查附件…";
     const caption=files.length?"["+files.length+" 个附件] "+text:text;
-    r.outgoing={text,caption,files:files.length,local:files};
+    r.outgoing={text,caption,files:files.length,local:files,afterFlow:!$("flow").hidden};
     if(!reply){projectFilesRemoved=false;drafts.delete(session);$("text").value="";$("attachments").hidden=true;}
     syncOutgoing();resize();end();
   }else{syncOutgoing();controls();}
