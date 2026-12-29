@@ -380,7 +380,8 @@ const historyCache=(()=>{
       const latest=book.rows.find(r=>r.session===row.session&&r.before===before);
       if(!latest||latest.seq<=seq){
         const title=page.name||current.title||page.events.find(e=>e.role==="user")?.text||names[row.engine];
-        remember(s,book,{...key,before,next:page.before??null,title:title.slice(0,120),seq},page.events,page.event_version);
+        const origin=row.state==="history"?"history":row.managed?"managed":"terminal";
+        remember(s,book,{...key,origin,before,next:page.before??null,title:title.slice(0,120),seq},page.events,page.event_version);
       }
     }
     return result;
@@ -409,9 +410,15 @@ const historyCache=(()=>{
         const path=labels.get(row.project)||"";
         if(folder.textContent!==path)folder.textContent=path;
         folder.hidden=!path;
-        if(b.savedAt===latest.time)return;
-        b.savedAt=latest.time;
-        time.textContent=names[row.engine]+" · "+new Date(latest.time).toLocaleString("zh-CN",{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
+        // The same thread may have different messages on the idle binding
+        // and in its newer log. Keep both readers and label only duplicates.
+        const duplicate=latest.thread&&items.some(r=>r.session!==latest.session&&r.thread===latest.thread&&
+          r.project===latest.project&&r.engine===latest.engine);
+        const source=duplicate&&({history:"历史记录",managed:"受管会话",terminal:"原终端"})[latest.origin];
+        if(b.savedAt===latest.time&&b.source===source)return;
+        b.savedAt=latest.time;b.source=source;
+        time.textContent=[names[row.engine],source,new Date(latest.time).toLocaleString("zh-CN",
+          {month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"})].filter(Boolean).join(" · ");
       };
       b.sync(items,labels);
       b.append(badge(row.engine),label,icon("chevron"));root.append(b);

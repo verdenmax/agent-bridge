@@ -865,10 +865,13 @@ const messageFiles=(()=>{
       titleObserver=new ResizeObserver(()=>requestAnimationFrame(update));
       titleObserver.observe(status);
     }
+    let source;
     render().catch(e=>{
       if(!live())return;
       const interrupted=remote&&connectionInterrupted(e);
-      if(interrupted&&!online&&offlineFiles.openIfSaved(f))return;
+      // A partial transfer may already belong to a newer version than the
+      // offline copy. Leave the choice to the user after the first chunk.
+      if(interrupted&&!source?.version&&!online&&offlineFiles.openIfSaved(f))return;
       if(f.saved){
         status.textContent="无法读取本机副本。请在联网后重新打开原文件。";
         return;
@@ -944,7 +947,7 @@ const messageFiles=(()=>{
         });
         f={...f,local:memoryFile(bytes,f.name,f.mime)};
       }
-      const source=folder?.source||byteSource(f);
+      source=folder?.source||byteSource(f);
       const workbook=/\.xlsx$/i.test(f.name);
       const isZip=!parent&&(/\.zip$/i.test(f.name)||/^application\/(zip|x-zip-compressed)$/.test(f.local?.type||f.mime));
       const fullExport=f.path&&intent!=="preview"&&!catalog?.file_policy?.preview_only;

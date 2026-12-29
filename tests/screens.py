@@ -3880,7 +3880,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                         if content==longer:store["interrupt_plan"]=True
                         await plan_link.click()
                         if content==longer:
-                            await app.locator("#fileViewer").get_by_role("button",name="重试").click()
+                            # A fallback would open the previous revision. Keep
+                            # both choices explicit after a partial new read.
+                            viewer=app.locator("#fileViewer")
+                            await expect(viewer.get_by_role("button",name="查看本机副本")).to_be_visible()
+                            await viewer.get_by_role("button",name="重试").click()
                         await expect(app.locator("#fileViewer mark")).to_have_text(content.splitlines()[1])
                         await app.locator("#fileClose").click()
                         # Returning focuses the link. The card can be below the fold.
