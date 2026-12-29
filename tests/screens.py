@@ -1930,6 +1930,26 @@ async def check_composer(page):
           if((await unchanged).cursor!=="next")throw Error("title change lost idle cursor");
         }finally{agentClient=real;current=idle;}
         snapshot={events:[],engine_settings:previous};liveSettings=previous;
+        // A refused first send leaves the log open. A writer lock on the
+        // resumed binding hides its approval actions until the next list.
+        const priorRoster=roster,priorHistory=historyModels;
+        try{
+          const task={...idle,thread_ref:"choice-thread",project:"/choice"};
+          current={...task,session:"log-choice",state:"history",can_resume:true,same_project:true};
+          historyModels=null;
+          mode.dataset.intent="permission";mode.value="auto_review";
+          roster=[{...task,readonly_reason:"WRITER_BUSY",actions:["history","models","fork"]}];
+          historyOptions(current,snapshot);
+          if(mode.value!=="auto_review"||has("permission")||!writerBusy(current,snapshot))
+            throw Error("history lock discarded or enabled the draft preset");
+          roster=[{...task,actions:["history","send","reviewer","permission"]}];
+          historyOptions(current,snapshot);
+          if(mode.value!=="auto_review"||!has("permission")||withdrawnReview)
+            throw Error("unlock did not preserve the draft preset");
+          roster[0].actions=["history","send","reviewer"];
+          historyOptions(current,snapshot);
+          if(mode.value||withdrawnReview!=="Approve for me")throw Error("lost preset became a reviewer change");
+        }finally{roster=priorRoster;historyModels=priorHistory;current=idle;withdrawnReview="";}
         installModels([{id:observed.model,efforts:["high"]}]);
         model.value=observed.model;model.onchange();level.value="high";
         mode.dataset.intent="permission";mode.value="auto_review";
@@ -3461,6 +3481,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             # Only the lock changed. No log write, file deletion or retry click.
             await expect(page.locator("#writerNotice")).to_be_hidden(timeout=9000)
         await occupied(pc,"desktop")
+        await pc.locator("#policy").click()
+        await pc.locator("#choicePanel .choiceRow").filter(has_text="由我审批").click()
+        await pc.get_by_text("下一轮使用",exact=True).click()
+        await expect(pc.locator("#reviewer")).to_have_value("user")
         # The same lock is ambiguous while our resume is in flight. A log
         # update can beat the roster. Native refusal settles that ambiguity.
         gate=b.project/"hold-resume"
@@ -3485,6 +3509,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 await expect(pc.locator("#writerNotice")).to_be_visible()
                 await expect(pc.locator("#text")).to_have_value("继续原会话")
                 assert (await b.call("list"))[0]["readonly_reason"]=="WRITER_BUSY"
+                await pc.evaluate("refresh({writerCheck:true})")
+                await expect(pc.locator("#reviewer")).to_have_value("user")
+                await expect(pc.locator("#send")).to_be_disabled()
                 # Keep the external lock through retry. A background watch
                 # may otherwise remove the button before the click lands.
                 await b.call("close",opening["session"])
@@ -3495,6 +3522,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#writerNotice")).to_be_hidden(timeout=9000)
         await expect(pc.locator("#text")).to_have_value("继续原会话")
         await expect(pc.locator("#receipt")).to_contain_text("消息未发送")
+        await expect(pc.locator("#reviewer")).to_have_value("user")
         await expect(pc.locator("#send")).to_be_enabled()
         assert not await b.call("list")
         await pc.locator("#filter").fill("Start 1")

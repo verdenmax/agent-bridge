@@ -2536,14 +2536,14 @@ async function watch(session,active,initialText=""){
     }
   }
 }
-function reconcileReviewer(row){
+function reconcileReviewer(row,binding=row){
   const menu=$("reviewer");
   if(!menu.value||row.actions.includes(menu.dataset.intent||"reviewer"))return;
-  // Observation may continue when a shared thread temporarily cannot accept
-  // a turn. Actual grant changes are handled independently by refresh.
-  const paused=row.state==="active"||row.readonly_reason==="WRITER_BUSY"||
-    row.engine==="codex"&&row.actions.includes("stream");
-  if(paused&&!row.actions.some(a=>["steer","reviewer","send"].includes(a)))return;
+  // The log lists authorized actions. Its binding explains why input paused.
+  // Device grant changes still withdraw the choice in applyScope.
+  const paused=binding.state==="active"||binding.readonly_reason==="WRITER_BUSY"||
+    binding.engine==="codex"&&binding.actions.includes("stream");
+  if(paused&&!binding.actions.some(a=>["steer","reviewer","send"].includes(a)))return;
   withdrawReviewer();
 }
 async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={}){
@@ -6207,7 +6207,7 @@ function historyOptions(row,page){
     if(permits("permission")&&(!mobile||catalog?.sandbox))caps.push("permission");
   }
   current.actions=caps;
-  if(available)reconcileReviewer(current);
+  if(available)reconcileReviewer(current,matching);
   const choose=available&&permits("send_with_model");
   // Keep other projects' options local to this reader and grant, including
   // across watch updates. Never put them in the computer's default catalog.
