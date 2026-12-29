@@ -1150,6 +1150,30 @@ async fn windows_engine_discovery() {
     let native = bin.join("codex.exe");
     create(&native);
     assert_eq!(report(&dirs).program().unwrap(), native);
+    // A PATH entry may point straight at the bundled CLI or npm vendor bin.
+    // Neither should outrank a standalone CLI later on PATH.
+    let mut direct = Layout {
+        search: vec![
+            app.join("resources"),
+            nested.parent().unwrap().to_owned(),
+            bin.clone(),
+        ],
+        ..Default::default()
+    };
+    assert_eq!(report(&direct).program().unwrap(), native);
+    direct.overrides.insert("codex", bundled.clone());
+    assert_eq!(report(&direct).program().unwrap(), bundled);
+    direct.overrides.clear();
+    direct.search.pop();
+    assert_eq!(report(&direct).program().unwrap(), nested);
+    direct.search.pop();
+    assert_eq!(report(&direct).report(false)["selected"], "desktop");
+    // A registered GUI without app.asar is still not a native CLI.
+    let gui = tmp.path().join("registered");
+    create(&gui.join("codex.exe"));
+    direct.search.insert(0, gui.clone());
+    direct.desktop.push(gui);
+    assert_eq!(report(&direct).program().unwrap(), bundled);
     let cache = InventoryCache::default();
     let initial = dirs.clone();
     let first = cache.read(None, move || initial).await.unwrap();

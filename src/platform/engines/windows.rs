@@ -65,6 +65,24 @@ pub struct Layout {
     pub overrides: BTreeMap<&'static str, PathBuf>,
 }
 impl Layout {
+    // PATH can contain either the GUI directory or its bundled CLI directory.
+    // Registered installs are known even while app.asar is being replaced.
+    fn codex_desktop<'a>(&self, dir: &'a Path) -> Option<&'a Path> {
+        let root = if dir.file_name()?.eq_ignore_ascii_case("resources") {
+            dir.parent()?
+        } else {
+            dir
+        };
+        if self.desktop.iter().any(|p| p == root) {
+            return Some(root);
+        }
+        (root.join("resources/app.asar").is_file()
+            && ["Codex.exe", "ChatGPT.exe", "resources/codex.exe"]
+                .iter()
+                .any(|file| root.join(file).is_file()))
+        .then_some(root)
+    }
+
     pub fn inspect(&self) -> Inventory {
         super::COMMANDS
             .into_iter()
@@ -77,36 +95,36 @@ impl Layout {
                     return (key, found);
                 }
                 let mut prefixes = self.npm.clone();
+                let mut npm_bins = Vec::new();
                 let mut desktop = Vec::new();
                 for dir in self.search.iter().filter(|d| d.is_absolute()) {
                     if name == "codex"
-                        && dir.join("resources/app.asar").is_file()
-                        && ["Codex.exe", "ChatGPT.exe", "resources/codex.exe"]
-                            .iter()
-                            .any(|file| dir.join(file).is_file())
+                        && let Some(root) = self.codex_desktop(dir)
                     {
                         // app/Codex.exe is the GUI, not the CLI.
-                        desktop.push(dir);
+                        if !desktop.contains(&root) {
+                            desktop.push(root);
+                        }
                         continue;
                     }
                     let exe = dir.join(format!("{name}.exe"));
-                    found.candidate(
-                        if dir
-                            .components()
-                            .any(|c| c.as_os_str().eq_ignore_ascii_case("node_modules"))
-                        {
-                            "npm"
-                        } else {
-                            "native"
-                        },
-                        exe,
-                    );
+                    if dir
+                        .components()
+                        .any(|c| c.as_os_str().eq_ignore_ascii_case("node_modules"))
+                    {
+                        npm_bins.push(exe);
+                    } else {
+                        found.candidate("native", exe);
+                    }
                     if wrapper(dir, name) {
                         found.note("wrapper");
                         if !prefixes.contains(dir) {
                             prefixes.push(dir.clone());
                         }
                     }
+                }
+                for exe in npm_bins {
+                    found.candidate("npm", exe);
                 }
                 for prefix in prefixes.iter().filter(|d| d.is_absolute()) {
                     if !self.search.contains(prefix) && wrapper(prefix, name) {
@@ -132,7 +150,10 @@ impl Layout {
                     }
                 }
                 if name == "codex" {
-                    for dir in desktop.into_iter().chain(&self.desktop) {
+                    for dir in desktop
+                        .into_iter()
+                        .chain(self.desktop.iter().map(PathBuf::as_path))
+                    {
                         found.note("desktop");
                         found.candidate("desktop", dir.join("resources/codex.exe"));
                     }

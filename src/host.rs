@@ -387,17 +387,15 @@ impl Host {
         }
         let defaults = self.db.preferences(a, None).await?;
         let acp = self.acp_models(a, &defaults).await;
-        let mut harnesses = json!({});
-        for h in task::ENGINES {
-            harnesses[h] = json!(task::models(&base, h, &acp).await?);
-        }
-        let result = json!({"workspace":true,"write":a.write,"decide":a.decide,"sandbox":a.sandbox,"files":a.files,"machine":a.machine(),"project":base.project,"projects":projects,
-            "defaults":defaults,"model_project":base.project,
-            "harnesses":harnesses});
+        let mut result = json!({"workspace":true,"write":a.write,"decide":a.decide,"sandbox":a.sandbox,"files":a.files,"machine":a.machine(),"project":base.project,"projects":projects,
+            "defaults":defaults,"model_project":base.project,"harnesses":{}});
+        // Refresh before the stdio probe. A lower-priority Windows CLI may
+        // still be cached and launchable after another one is installed.
         if a.write {
-            let mut result = result;
             result["installations"] = base.engine_report(false).await?;
-            return Ok(result);
+        }
+        for h in task::ENGINES {
+            result["harnesses"][h] = json!(task::models(&base, h, &acp).await?);
         }
         Ok(result)
     }
@@ -833,10 +831,10 @@ impl Host {
                     ensure!(!*scope_only, "BAD_INPUT");
                     ensure!(a.workspace && a.write, "DENIED");
                     let cfg = self.select_project(&a, Some(path))?;
+                    scope["installations"] = cfg.engine_report(false).await?;
                     let models = task::models(&cfg, "codex", &[]).await?;
                     scope["model_project"] = json!(path);
                     scope["harnesses"] = json!({"codex":models});
-                    scope["installations"] = cfg.engine_report(false).await?;
                 }
                 // Neither a scope refresh nor a model probe changes the defaults scope.
                 if a.workspace && a.write {
