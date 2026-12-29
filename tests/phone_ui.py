@@ -210,7 +210,7 @@ class Device:
         await asyncio.wait_for(self.export_started.wait(),5)
         await self.page.evaluate("()=>window.dispatchEvent(new Event('pagehide'))")
         await asyncio.wait_for(self.export_cancelled.wait(),5)
-        await self.page.wait_for_function("!pending.size&&!$('fileViewer').open")
+        await self.page.wait_for_function("()=>!pending.size&&!$('fileViewer').open")
         assert not self.transfers and "pending.bin" not in self.exports
         self.export_started.clear()
         self.export_cancelled.clear()
@@ -995,7 +995,7 @@ class Device:
         await expect(enable).to_be_visible()
         self.list_offline=True
         try:
-            await page.wait_for_function("!refreshing")
+            await page.wait_for_function("()=>!refreshing")
             await page.evaluate("refresh()")
             # A separate grant read cannot revive stale host actions.
             await page.evaluate("queryScope()")
@@ -1003,7 +1003,7 @@ class Device:
             await expect(enable).to_have_count(0)
         finally:
             self.list_offline=False
-        await page.wait_for_function("!refreshing")
+        await page.wait_for_function("()=>!refreshing")
         await page.evaluate("refresh()")
         await expect(defaults).to_be_visible()
         await expect(enable).to_be_visible()

@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 import shutil
 import re
+import tempfile
 
 from PIL import Image
 from playwright.async_api import async_playwright, expect
@@ -508,11 +509,19 @@ async def check_tool_interrupt(page):
       older.replaceChildren(frozen,...render(compact));
       appendRows(render(tool,stop),older);
       if(retained.toolEvent.status!=="unreported"||pending.status!=="running")throw Error("missed a late interruption");
+      // The same seam is reached in reverse order when loading older history.
+      const prior={...pending,position:1,turn:"a",pageEnd:2};
+      body.replaceChildren(...render({...tool,position:2,turn:"a"},stop));
+      older.replaceChildren();prepend([prior]);
+      const steps=body.querySelector(".steps");
+      if(!steps?.querySelector(".interrupted")||steps.querySelectorAll(".turnEnd").length!==1||
+         steps.querySelector(".record,.activity").toolEvent.status!=="unreported")
+        throw Error("lost interruption while joining older calls");
       for(const first of [{...tool,turn_boundary:true},{...tool,turn:"b"},{role:"system",text:"需要确认"}]){
         older.replaceChildren();
-        body.replaceChildren(...render(first,tool,stop));
-        prepend([{...pending,turn:"a"}]);
-        if(older.querySelector(".record,.activity").toolEvent.status!=="running")throw Error("crossed turn boundary");
+        body.replaceChildren(...render({...first,position:2},tool,stop));
+        prepend([prior]);
+        if(older.querySelector(".record,.activity")?.toolEvent.status!=="running")throw Error("crossed turn boundary");
       }
     }""")
 
@@ -1781,6 +1790,34 @@ async def check_composer(page):
         }
         // The tool can fold and move offscreen behind its record.
         const run={kind:"tool",status:"running",turn:"run",name:"Read",record:true};
+        // The live window can shed a batch, then single calls while the user
+        // reads older messages. Page cuts must not become visible tool groups.
+        {
+          resetPages();
+          const batch=Array.from({length:18},(_,i)=>({...run,id:"cmd"+i,position:i,
+            status:i===14?"failed":"done",name:i===2?"Read":"exec_command"}));
+          const reply={role:"assistant",position:18,text:"done"};
+          const show=start=>draw({before:start,events:[...batch.slice(start),reply]});
+          show(0);pages.paging=true;
+          // A previously open record must not reopen its collapsed parent.
+          if(!mobile){
+            const before=$("messages").firstElementChild;
+            before.open=true;before.querySelector(".record").open=true;before.open=false;
+          }
+          for(const start of [7,8,9,10])show(start);
+          const group=$("messages").firstElementChild;
+          if($("previous").childElementCount||!group.matches(".steps:not([open])")||
+             !group.firstElementChild.textContent.includes("18 个工具步骤")||
+             !group.querySelector("summary .failed")?.textContent.includes("1 步未成功"))
+            throw Error("rolling history split a continuous tool run");
+          group.open=true;
+          const cards=()=>Array.from(group.querySelectorAll(".record,.activity"));
+          const rows=cards();show(10);
+          if(!group.open||rows.length!==batch.length||cards().length!==rows.length||cards().some((node,i)=>node!==rows[i]||
+             node.toolEvent.id!==batch[i].id||node.toolEvent.pageEnd!==(i<7?7:i<10?i+1:undefined)))
+            throw Error("tool order, expansion or cursor changed across pages");
+          resetPages();
+        }
         const tools=[{...run,id:"one",position:1},{...run,id:"two",position:2}];
         snapshot={active_turn:"run",events:tools};draw(snapshot);
         const call=$("messages").querySelector(mobile?".activity":".record");
@@ -3123,6 +3160,62 @@ async def offline_history(b,link):
         finally:
             await browser.close()
             await asyncio.to_thread(phone.native,{"action":"disconnect"})
+
+
+async def directory_return(page,project):
+    """Both clients must recover a deep row without replaying unchanged pages."""
+    with tempfile.TemporaryDirectory(prefix="000-",dir=project) as path:
+        folder=Path(path)
+        for i in range(1008):
+            # Jumping to the end measures these wrapped rows for the first time.
+            suffix="长目录名"*15 if 490<=i<=499 else ""
+            (folder/f"item {i:04}{suffix}").mkdir()
+        await page.evaluate("p=>fileBrowser({project:p})",str(project))
+        await page.locator(f'.fileEntry[title="{folder.name}"]').click()
+        scroll=page.locator(".fileScroll")
+        target=page.locator('.fileEntry[title="item 1004"]')
+        for first in ("0500","1000"):
+            await page.locator(".fileStatus button").wait_for()
+            await scroll.evaluate("""s=>{
+                s.querySelector(".fileStatus button").focus({preventScroll:true});
+                s.scrollTop=s.scrollHeight;
+            }""")
+            await expect(page.locator(f'.fileEntry[title="item {first}"]')).to_be_focused()
+        await expect(target).to_be_in_viewport()
+        assert await scroll.locator(".fileEntry").count()<60
+        inset="row=>row.getBoundingClientRect().top-row.closest('.fileScroll').getBoundingClientRect().top"
+        before=await target.evaluate(inset)
+        await target.press("Enter")
+        await expect(page.locator(".fileStatus")).to_have_text("此目录没有可显示的文件")
+        trace=await page.evaluate_handle("""()=>{
+          const send=rpc,reads=[];
+          rpc=async(op,args)=>{
+            const response=await send(op,args);
+            if(op==="files")reads.push([!!response.unchanged,!!response.items]);
+            return response;
+          };
+          return ()=>{rpc=send;return reads;};
+        }""")
+        try:
+            await page.locator("#dialogBack").click()
+            await expect(target).to_be_focused()
+            assert abs(await target.evaluate(inset)-before)<2
+        finally:
+            calls=await trace.evaluate("finish=>finish()")
+            await trace.dispose()
+        assert calls==[[True,False]],calls
+        # A change on page three must invalidate even an unchanged first page.
+        await target.press("Enter")
+        await expect(page.locator(".fileStatus")).to_have_text("此目录没有可显示的文件")
+        (folder/"item 1007").rename(folder/"item 1007-new")
+        size=page.viewport_size
+        await page.set_viewport_size({"width":850,"height":390})
+        await page.locator(".fileTrail button").nth(1).click()
+        await expect(target).to_be_focused()
+        await expect(target).to_be_in_viewport(ratio=.95)
+        await expect(page.locator('.fileEntry[title="item 1007-new"]')).to_be_visible()
+        await page.locator("#close").click()
+        await page.set_viewport_size(size)
 
 
 async def screens(b, link):
@@ -5734,6 +5827,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(access_notice).to_have_text("电脑已关闭文件浏览权限")
         await custom_grant(True)
         await expect(access_notice).to_have_count(0)
+        for client in (pc,app):
+            await directory_return(client,b.project)
         # Withhold the upload receipt while the project file grant is revoked
         # and restored. Never send a file that has left the draft.
         before_upload=len(phone_sends)
@@ -5741,7 +5836,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.get_by_text("浏览项目文件",exact=True).click()
         await app.get_by_text("分页",exact=True).click()
         rows=app.locator(".filePane .fileEntry")
-        await expect(rows).to_have_count(500)
+        await expect(rows.first).to_contain_text("文件 000.md")
+        await expect(app.locator(".fileStatus button")).to_have_text("加载更多")
+        assert 0<await rows.count()<60
         # A changed sort key can bring the same name back on page two.
         moving=pages/"文件 499.md"
         with moving.open("wb") as out:out.truncate(64*1024*1024+1)
@@ -5752,10 +5849,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             s.querySelector(".fileStatus button").focus({preventScroll:true});
             s.scrollTop=s.scrollHeight;
         }""")
-        await expect(rows).to_have_count(501)
-        await expect(rows.nth(499)).to_contain_text("文件 499.md")
-        await expect(rows.nth(499)).to_contain_text("0 B")
         await expect(rows.last).to_contain_text("文件 500.md")
+        moved=app.locator('.filePane .fileEntry[title="文件 499.md"]')
+        await expect(moved).to_contain_text("0 B")
+        assert await rows.count()<60
         await expect(rows.last).to_be_focused()
         # The directory can shrink under a preview while its focus is elsewhere.
         await app.keyboard.press("Enter")
@@ -5767,7 +5864,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.set_viewport_size(portrait)
         await app.keyboard.press("Shift+Tab")
         await app.set_viewport_size({"width":844,"height":390})
-        await expect(rows.nth(499)).to_be_in_viewport(ratio=0.95)
+        await expect(moved).to_be_in_viewport(ratio=0.95)
+        await expect(moved).to_be_focused()
         await app.keyboard.press("Enter")
         await expect(viewer.locator(".fileInfo")).to_contain_text("0 B")
         await app.keyboard.press("Escape")

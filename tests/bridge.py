@@ -253,6 +253,19 @@ async def file_chunks(call,project):
         args=("files","--folder",folder.name)
         page=await call(*args)
         assert page["partial"] and len(page["items"])==500
+        # One conditional read covers the entire prefix, including the tail.
+        ordered=(*args,"--sort","name")
+        first=await call(*ordered)
+        revision=first["listing_revision"]
+        assert (await call(*ordered,"--after",first["next"]))["listing_revision"]==revision
+        validate=(*ordered,"--listing-base",revision)
+        assert await call(*validate)=={"unchanged":True,"listing_revision":revision}
+        assert (await call(*validate,"--query","000.md"))["items"][0]["name"]=="000.md"
+        # In-place writes don't change the parent directory mtime.
+        (folder/names[-1]).write_text("updated tail",encoding="utf-8")
+        changed=await call(*validate)
+        assert changed["items"]==first["items"] and changed["listing_revision"]!=revision
+        (folder/names[-1]).write_text(names[-1],encoding="utf-8")
         # Removing an earlier file cannot cause a later one to be skipped.
         (folder/"000.md").unlink()
         end=await call(*args,"--after",page["next"])

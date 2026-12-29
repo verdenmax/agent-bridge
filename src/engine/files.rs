@@ -260,10 +260,12 @@ pub struct Listing {
     sort: String,
     query: String,
     after: Option<OrderKey>,
+    revision: Option<Box<blake3::Hasher>>,
     rows: std::collections::BTreeMap<OrderKey, (u64, u64)>,
 }
 impl Listing {
-    fn new(root: &Path, folder: &str, op: &Op, hidden: bool) -> Result<Self> {
+    fn new(root: &Path, folder: &str, op: &Op, access: &Access) -> Result<Self> {
+        let hidden = access.file_policy.hidden;
         let mut l = Self {
             prefix: folder.len() + usize::from(!folder.is_empty()),
             hidden,
@@ -271,7 +273,13 @@ impl Listing {
             ..Default::default()
         };
         if let Op::Files {
-            query, sort, after, ..
+            query,
+            sort,
+            after,
+            session,
+            root,
+            project,
+            ..
         } = op
         {
             l.query = query.as_deref().unwrap_or_default().trim().to_lowercase();
@@ -281,6 +289,23 @@ impl Listing {
                     && matches!(l.sort.as_str(), "" | "name" | "modified" | "size"),
                 "BAD_FIELD"
             );
+            // Bind only the public selector, never the resolved private task path.
+            // A different enumeration order can cause a miss, never a stale hit.
+            if !l.sort.is_empty() {
+                let mut hash = Box::new(blake3::Hasher::new());
+                hash.update(&serde_json::to_vec(&(
+                    "listing-v1",
+                    PAGE,
+                    &access.revision,
+                    session,
+                    root,
+                    project,
+                    folder,
+                    &l.sort,
+                    &l.query,
+                ))?);
+                l.revision = Some(hash);
+            }
             if let Some(cursor) = after {
                 let (kind, rest) = cursor.split_once(':').context("BAD_CURSOR")?;
                 let (order, name) = if matches!(l.sort.as_str(), "size" | "modified") {
@@ -314,6 +339,17 @@ impl Listing {
         let Some((size, modified)) = metadata() else {
             return;
         };
+        // Hash every visible entry before pagination. A directory timestamp
+        // alone misses edits, ownership changes and new hard links elsewhere.
+        if let Some(hash) = &mut self.revision {
+            hash.update(&[file as u8]);
+            hash.update(&(name.len() as u32).to_le_bytes());
+            hash.update(name.as_bytes());
+            hash.update(&modified.to_le_bytes());
+            if file {
+                hash.update(&size.to_le_bytes());
+            }
+        }
         let order = match self.sort.as_str() {
             "modified" => modified,
             "size" if file => size,
@@ -334,7 +370,13 @@ impl Listing {
             self.rows.pop_last();
         }
     }
-    fn finish(mut self) -> Value {
+    fn finish(mut self, base: Option<&str>) -> Value {
+        let revision = self
+            .revision
+            .map(|hash| hash.finalize().to_hex().to_string());
+        if base.is_some() && base == revision.as_deref() {
+            return json!({"listing_revision":revision,"unchanged":true});
+        }
         let more = self.rows.len() > PAGE;
         let next = if more {
             self.rows.pop_last();
@@ -363,11 +405,16 @@ impl Listing {
                 item
             })
             .collect();
-        json!({"items":items,"partial":more,"next":next})
+        let mut page = json!({"items":items,"partial":more,"next":next});
+        if let Some(revision) = revision {
+            page["listing_revision"] = Value::String(revision);
+        }
+        page
     }
 }
 
-pub fn browse(root: &Path, op: &Op, policy: &FilePolicy) -> Result<Value> {
+pub fn browse(root: &Path, op: &Op, access: &Access) -> Result<Value> {
+    let policy = &access.file_policy;
     access::check_root(root)?;
     check_project(root)?;
     ensure!(policy.describes(root), "DENIED");
@@ -390,7 +437,7 @@ pub fn browse(root: &Path, op: &Op, policy: &FilePolicy) -> Result<Value> {
             );
         }
     }
-    let mut listing = Listing::new(root, path, op, policy.hidden)?;
+    let mut listing = Listing::new(root, path, op, access)?;
     #[cfg(unix)]
     let file = unix_browse(root, path, is_file, &mut listing)?;
     #[cfg(windows)]
@@ -411,7 +458,10 @@ pub fn browse(root: &Path, op: &Op, policy: &FilePolicy) -> Result<Value> {
         ensure!(data.len() <= PREVIEW, "DENIED");
         return content(&data);
     }
-    Ok(listing.finish())
+    let Op::Files { listing_base, .. } = op else {
+        bail!("DENIED");
+    };
+    Ok(listing.finish(listing_base.as_deref()))
 }
 
 #[cfg(unix)]

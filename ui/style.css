@@ -1534,6 +1534,8 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 .mobile #modal.fileBrowser .dialogTop{margin:0 0 4px;min-height:48px}
 .filePane{display:flex;flex:1;min-width:0;min-height:0;flex-direction:column}
 .fileScroll,.filePane>.results{min-height:0;flex:1;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.fileScroll{overflow-anchor:none}
+.fileScroll>.results{overflow:visible}
 #modal .filePane .results{max-height:none;padding-block:6px 16px}
 .fileToolbar{flex:none;padding-bottom:10px;border-bottom:1px solid var(--line)}
 .fileSearch{display:flex;gap:10px;align-items:center;flex:1 1 170px;min-width:0}
