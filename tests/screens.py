@@ -3069,6 +3069,9 @@ async def offline_history(b,link):
             assert await batch.evaluate_all("rows=>rows.every(b=>b.task.local&&!b.task.actions)")
             await app.locator("#close").click()
             await b.call("close",live)
+            # A live stream may still be waiting on the host. A reload
+            # would strand its native callback in the old document.
+            await app.wait_for_function("()=>!pending.size&&!refreshing",timeout=15000)
             # Read the original log from local storage during revocation.
             # No stale transcript or controls survive the first verified denial.
             await app.reload()
@@ -3114,9 +3117,6 @@ async def offline_history(b,link):
             await app.reload()
             async with asyncio.timeout(6):
                 while files or stored:await asyncio.sleep(.05)
-            # The native boundary clears the test store before delivery of
-            # its final callback. Let the WebView consume it before closing.
-            await app.wait_for_function("()=>!pending.size&&!refreshing")
             await expect(app.locator("#savedFileList")).to_be_hidden()
             assert not errors,errors
             print("PASS UI28")
