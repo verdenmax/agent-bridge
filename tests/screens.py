@@ -2081,6 +2081,11 @@ async def offline_history(b,link):
             await expect(app.locator("#welcome")).to_be_visible()
             async with asyncio.timeout(6):
                 while files:await asyncio.sleep(.05)
+            # Opening a saved copy from the device manager is a real cache
+            # access even when no computer is currently connected.
+            retained=json.loads(stored[None,-1])
+            for entry in retained:entry["used"]=0
+            stored[None,-1]=json.dumps(retained)
             await app.locator("#savedDevices").click()
             await app.locator(".deviceEdit").first.click()
             await app.get_by_role("button",name="离线文件",exact=True).click()
@@ -2088,6 +2093,9 @@ async def offline_history(b,link):
             await app.locator("#dialogBody .settingsItem").filter(has_text="offline.txt").click()
             await expect(app.locator("#fileBody pre")).to_contain_text("final revision")
             await expect(app.locator("#fileBody .fileInfo")).to_contain_text(computer)
+            async with asyncio.timeout(6):
+                while not json.loads(stored[None,-1])[0]["used"]:await asyncio.sleep(.05)
+            assert json.loads(stored[None,-1])[0]["name"]=="offline.txt"
             # Authorization removed the chat pages, not received files.
             # A cold start with only files must still show the home panel.
             offline=True

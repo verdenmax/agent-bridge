@@ -1963,7 +1963,8 @@ const draftModels=new Map();
 function keepDraftModel(row,text){
   const model=$("model").value,effort=$("effort").value;
   draftModels.delete(row.session);
-  if(!text||!model||catalog?.write===false||busy.has(row.session))return;
+  // An independent reply never consumes the main editor or its settings.
+  if(!text||!model||catalog?.write===false||busy.has(row.session)&&!attempts.get(row.session)?.followup)return;
   draftModels.set(row.session,{text,model,effort,thread:threadKey(row),project:row.project});
   if(draftModels.size>16)draftModels.delete(draftModels.keys().next().value);
 }
