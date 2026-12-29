@@ -1944,7 +1944,10 @@ const draftModels=new Map();
 function keepDraftModel(row,text){
   const model=$("model").value,effort=$("effort").value;
   draftModels.delete(row.session);
-  if(!text||!model||catalog?.write===false||busy.has(row.session))return;
+  if(!text||!model||catalog?.write===false)return;
+  // A follow-up or a stop owns its own receipt, never the main draft.
+  const pending=attempts.get(row.session);
+  if(busy.has(row.session)&&!pending?.followup&&pending?.op!=="interrupt")return;
   draftModels.set(row.session,{text,model,effort,thread:threadKey(row),project:row.project});
   if(draftModels.size>16)draftModels.delete(draftModels.keys().next().value);
 }
@@ -2912,6 +2915,7 @@ async function submit(op,reply){
     if(files.length)r.message="正在检查附件…";
     const caption=files.length?"["+files.length+" 个附件] "+text:text;
     r.outgoing={text,caption,files:files.length,local:files,afterFlow:!$("flow").hidden};
+    if(args.permission||args.reviewer)r.outgoing.reviewLabel=$("reviewer").selectedOptions[0].text;
     if(!reply){projectFilesRemoved=false;drafts.delete(session);$("text").value="";$("attachments").hidden=true;}
     syncOutgoing();resize();end();
   }else{syncOutgoing();controls();}
@@ -3823,6 +3827,11 @@ function applyScope(data,full=false,request=++scopeRead){
       syncOutgoing();
     }
     if(lostWrite||lostSandbox||lostDecide){
+      // A pending upload may belong to a different editor by now. Keep
+      // only the display label on drafts that have not reached the engine.
+      for(const {outgoing} of attempts.values()){
+        if(outgoing?.reviewLabel&&!outgoing.dispatched)outgoing.warning=outgoing.reviewLabel;
+      }
       withdrawReviewer();awaitingSettings=null;
     }
     // Remove privileged requests without discarding an ordinary message
