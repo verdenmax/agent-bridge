@@ -5115,7 +5115,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             title="分析输入记录" if i==17 else f"检查项目 {i+1} 的测试结果"
             active_file.write_text(event("session_meta",id=f"10000000-0000-4000-8000-{i:012d}",cwd=str(b.project),
                                          source="vscode",originator="codex-tui",thread_source="user")+
-                                   event("event_msg",type="user_message",message=title))
+                                   event("event_msg",type="user_message",message=title)+
+                                   event("response_item",type="message",role="assistant",content=[{"text":"旧回复"}]))
         # Bind the history while idle, then simulate another app starting a turn.
         await b.call("create","--resume","log-missing","--id","index-idle")
         origin,=(await b.call("library","--query","分析输入记录"))["items"]
@@ -5157,6 +5158,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await b.call("create","--resume","log-missing","--id","index-reply")
         await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop();sidebar.redraw();renderList()}")
         idle_dot=idle_row.get_by_role("img",name="有未读回复")
+        await expect(idle_dot).to_be_visible()
+        # Reopening a managed reader on its stale first frame is not a read receipt.
+        await expect(pc.locator("#messages")).to_contain_text("旧回复")
+        await pc.evaluate("""async()=>{
+            taskReplies.opened(current);taskReplies.visible();
+            await new Promise(requestAnimationFrame);
+        }""")
         await expect(idle_dot).to_be_visible()
         # An approval still belongs to the live binding, even with a newer unread log.
         assert await idle_row.evaluate("row=>taskReplies.source({...row.task,pending_count:1}).session===row.dataset.session")

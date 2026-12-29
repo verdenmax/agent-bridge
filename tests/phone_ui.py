@@ -683,7 +683,12 @@ class Device:
         await page.wait_for_function("()=>!scopeRequest&&!catalogRequest")
         self.scope_offline=True
         try:
-            await page.evaluate("recheckGrant()")
+            # The external reply had opened the history reader. Only the original
+            # managed task will be in the verified list after reconnecting.
+            await page.evaluate("""()=>{
+                current={...current,state:"history",session:"log-external"};
+                return recheckGrant();
+            }""")
             await expect(page.locator("#shell")).to_be_hidden()
             await expect(page.locator("#text")).to_have_value("")
         finally:

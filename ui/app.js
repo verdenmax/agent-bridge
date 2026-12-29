@@ -726,9 +726,11 @@ const taskReplies=(()=>{
       const key=threadKey(current),entry=entries.get(key),ref=snapshot.reply_ref;
       // An old view can still be on screen when the list gets ahead of watch.
       if(entry&&!entry.read){
-        // Only fall back to the time of opening when the reader has no
-        // comparable evidence. A stale first frame is not a read receipt.
-        if(ref&&entry.ref?ref!==entry.ref:entry.at>(snapshot.reply_at||opening))return;
+        // A saved log reply can outlive its index page. A managed watch
+        // confirms it by completion time, a shared CLI by the exact turn.
+        // Keep the opening fallback only for legacy unreferenced replies.
+        const at=snapshot.reply_at||(entry.ref?0:opening);
+        if(ref&&entry.ref?ref!==entry.ref:entry.at>at)return;
       }
       // In a shared CLI the completed watch often precedes the library by
       // one poll. Remember that exact turn, never a guessed completion time.
