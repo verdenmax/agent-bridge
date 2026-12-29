@@ -1533,8 +1533,9 @@ function draw(view,settled){
   // A later question or a message from another client can retire the editor.
   // An empty read while switching tasks says nothing about the old question.
   if((last||view.before!=null)&&current&&!view.readFailed&&!pages.resuming&&catalog?.write!==false){
-    if(activeReply?.isConnected)activeReply.retireFor?.(latest);
     if(questionDrafts.size)retireSavedAnswers(current,latest);
+    // A still-visible editor is newer than its last stored field values.
+    if(activeReply?.isConnected)activeReply.retireFor?.(latest);
   }
   const q=latest&&!answeredFollowups.has(followupKey(current,latest))?latest:null;
   const prompt=q&&current.state!=="history"&&!view.pending?.length&&!view.waiting_on&&catalog?.write!==false&&

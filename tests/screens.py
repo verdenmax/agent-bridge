@@ -1300,9 +1300,11 @@ async def check_composer(page):
         draw(snapshot);controls();
         box.querySelector("textarea").value="second";
         box.querySelector(".primary").click();await Promise.resolve();
+        keepAnswers();
+        box.querySelector("textarea").value="revised";
         snapshot.events.push({role:"user",text:"answered elsewhere"});draw(snapshot);controls();
         const savedAnswers=()=>attempts.get("card").unsent?.map(item=>item.text).join("|");
-        if(!box.hidden||savedAnswers()!=="「Notes」first|「Notes」second"||!$("receipt").querySelector("button"))
+        if(!box.hidden||savedAnswers()!=="「Notes」first|「Notes」revised"||!$("receipt").querySelector("button"))
           throw Error("watch discarded a rejected answer");
         // A peer may close the task while both rejected cards are gone.
         const detached=new Map(),savedRoster=roster;

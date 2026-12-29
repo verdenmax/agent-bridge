@@ -3074,7 +3074,10 @@ function keepUnsent(r,text,followup,receipt){
   // arrives. Keep only the refusal and count, never the original files.
   const notice=[receipt?.failed&&receipt.message,missingFiles(receipt?.missingAttachments)].filter(Boolean).join(" · ");
   if(!text?.trim()&&!notice)return;
-  r.unsent=[...(r.unsentViewed?[]:r.unsent||[]),{text,followup,notice}];
+  // Editing a rejected answer supersedes its own copy, never a sibling
+  // question or a separate draft containing the same words.
+  const saved=r.unsentViewed?[]:r.unsent||[];
+  r.unsent=[...(followup?saved.filter(item=>item.followup!==followup):saved),{text,followup,notice}];
   r.unsentViewed=false;
 }
 function keepUnsentForSession(session,text,followup,sourceReceipt){
