@@ -2499,7 +2499,8 @@ async function watch(session,active,initialText=""){
       // started after the empty frame can confirm there is no active turn.
       const waiting=snapshot?.active_turn?[]:[...streamedReplies.values()].filter(r=>r.waiting);
       const checking=awaitingSettings&&!awaitingSettings.sending?awaitingSettings:null;
-      const priorSettings=liveSettings;
+      const priorSettings=liveSettings,interruptions=rosterInterruptions;
+      const offlinePoll=!online&&recoveryCheck?.version!==version;
       // Returning to a task can start a read before resolve or status
       // confirms submission. Do not recreate an actionable card from that read.
       const resolving=unconfirmed.size?[...unconfirmed].filter(r=>r.session===session&&r.request):null;
@@ -2509,6 +2510,12 @@ async function watch(session,active,initialText=""){
       // Re-read the authorized snapshot even when a grant was removed and
       // restored between two watches and the pending request ID is unchanged.
       if(permission!==watchScopeRevision||history&&history!==pages)continue;
+      // A poll from before or during an outage can introduce a question
+      // that was not visible at reconnect. Verify it before offering a reply.
+      if((interruptions!==rosterInterruptions||offlinePoll&&online)&&data.snapshot&&
+         (data.snapshot.pending?.length||latestFollowup(data.snapshot.events||[]))){
+        since=undefined;continue;
+      }
       // Only a poll started after acceptance can confirm unchanged settings.
       if(checking&&checking===awaitingSettings)awaitingSettings=null;
       if(data.snapshot){
