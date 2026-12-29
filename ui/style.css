@@ -57,7 +57,7 @@ body:not(.mobile) #modal.taskEditor{width:min(680px,94vw);padding:26px 30px 28px
 .taskDefaults{min-height:14rem}
 .taskLoading,.taskSetup>.fixedProject:first-child{margin-top:16px}
 .taskLoading{animation:drawer-hint 90ms 180ms backwards}
-#modal.taskEditor #prompt:focus{border-color:var(--accent)}
+#modal.taskEditor #prompt:focus-visible{outline-offset:-2px}
 #modal.taskEditor #taskProject{max-width:84%}
 /* Keep close and error feedback visible even in short windows. */
 #modal[open]:not(.navDrawer){display:flex;flex-direction:column;overflow:hidden}
@@ -932,6 +932,12 @@ body:not(.mobile) #agents[open]{
   #modal.navDrawer:has(.drawerTools) #dialogTitle{height:1px;clip-path:inset(50%)}
   #modal.navDrawer .drawerTools{position:absolute;inset:0 164px auto 8px;padding-block:0}
   #modal.navDrawer .drawerTools .primary{padding-inline:6px}
+  #modal.navDrawer #dialogBody:has(.drawerTools){scroll-padding-top:0}
+}
+/* At smaller widths the search cannot share the header. Let it scroll
+   with the results so that a keyboard never hides the only usable row. */
+@container taskDrawer (max-height:163px) and (width < 350px){
+  #modal.navDrawer .drawerTools{position:static}
   #modal.navDrawer #dialogBody:has(.drawerTools){scroll-padding-top:0}
 }
 body:not(.mobile) #modal.quotaPage{

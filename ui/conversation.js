@@ -732,6 +732,7 @@ function renderResponse(node,text,thread,cwd,refs,quoted=false){
         await copyText(source,bar);
         if(pre.textContent===source)copy.textContent="已复制";
       },{keepFocus:true});
+      copy.disabled=!pre.textContent;
       bar.append(copy);
       block.append(bar,pre);node.append(block);continue;
     }
@@ -833,7 +834,9 @@ function rememberReading(view,state,following){
     if(!row||!view.contains(row))continue;
     const rect=row.getBoundingClientRect();
     if(!rect.height)continue;
-    const point=row.closest(".delta")&&streamPoint(row.firstChild,x,y+dy);
+    // Short rows already have a stable visual anchor. Only hit-test the
+    // precise character in a live fragment or an oversized message.
+    const point=(row.closest(".delta")||rect.height>height&&row.closest(".msg"))&&readingPoint(row,x,y+dy);
     state.anchor={row,offset:(y-rect.top)/rect.height,point};
     return;
   }
@@ -1015,7 +1018,14 @@ function readingInteraction(container){
   const picked=selection&&!selection.isCollapsed&&(container.contains(anchorNode)||container.contains(focusNode));
   const refocus=container.contains(focused)?readingRef(focused):null;
   const expanded=container.querySelectorAll(".steps[open] > .activityLog > :last-child");
-  if(!picked&&!refocus&&!expanded.length)return;
+  // Reparenting can also reset the nested scroll position of an open
+  // desktop tool. The phone reads its output in a separate sheet.
+  const scrolled=[];
+  if(!mobile)for(const block of container.querySelectorAll(".record[open] pre")){
+    const top=block.scrollTop;
+    if(top)scrolled.push([block,top]);
+  }
+  if(!picked&&!refocus&&!expanded.length&&!scrolled.length)return;
   function reveal(node){
     const group=node.parentElement?.closest(".activityLog")?.closest(".steps");
     if(group&&!group.open)group.open=true;
@@ -1031,6 +1041,7 @@ function readingInteraction(container){
       reveal(anchorNode);reveal(focusNode);
       selection.setBaseAndExtent(anchorNode,anchorOffset,focusNode,focusOffset);
     }
+    for(const [block,top] of scrolled)if(block.isConnected&&block.scrollTop!==top)block.scrollTop=top;
   };
 }
 function frozenRows(events,before,container,prior){
@@ -1096,11 +1107,12 @@ function bridgeGap(before,container){
     }
   }
 }
-// Keep the precise character while a long stream grows or wraps. The fallback
+// Keep the precise character while a long reply grows or wraps. The fallback
 // below uses a relative offset on engines without caret hit testing.
-function streamPoint(text,x,y){
+function readingPoint(root,x,y){
   const caret=document.caretPositionFromPoint?.(x,y)||document.caretRangeFromPoint?.(x,y);
-  if(!text||(caret?.offsetNode||caret?.startContainer)!==text)return;
+  const text=caret?.offsetNode||caret?.startContainer;
+  if(text?.nodeType!==Node.TEXT_NODE||!root.contains(text))return;
   let at=caret.offset??caret.startOffset;
   if(at&&(!text.data[at]||text.data[at]==="\n"))at--;
   const range=document.createRange();
@@ -1121,7 +1133,7 @@ function replyHandoff(settled,following){
     const picked=!mobile&&selection&&!selection.isCollapsed&&selection.anchorNode===text&&selection.focusNode===text;
     if(!reading&&!picked)continue;
     const {anchorOffset,focusOffset}=selection||{};
-    const point=reading&&streamPoint(text,x,y);
+    const point=reading&&readingPoint(text,x,y);
     const index=point?.startOffset,offset=point?point.getBoundingClientRect().top-bounds.top:0;
     restore.push(()=>{
       const body=echoRows.get(record)?.querySelector(".bubble");
@@ -1355,7 +1367,8 @@ function extendResponse(parent,next){
         if(old.firstChild.firstChild.data!==part.firstChild.firstChild.data)break;
         if(source!==pre.textContent){
           extendResponse(pre,part.lastChild);
-          old.querySelector("button").textContent="复制";
+          const copy=old.querySelector("button");
+          copy.disabled=!source;copy.textContent="复制";
         }
       }else if(old.matches(".markdownTable,table,tr,th,td,ul,li,h3,h4,blockquote,code")){
         extendResponse(old,part);

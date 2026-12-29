@@ -936,20 +936,29 @@ function renderFlow(parts,trackReplies=false){
   const visible=flowHadReply?parts.filter(p=>!toolPart(p)||!toolInHistory(snapshot?.events,p.id,p.text)):parts;
   pane.hidden=!visible.length;
   const prior=new Map(Array.from(pane.children,row=>[row.partKey,row]));
-  updateRows(pane,visible.map(item=>{
-    const label=({assistant:"正在回复",summary:"思考摘要",command:"命令输出",patch:"文件变更",plan:"执行计划"})[item.role];
+  const rows=visible.map(item=>{
     const key=json([item.role,item.message_ref||item.id]),row=prior.get(key)||el("section",null,"delta");
     if(!row.partKey){
       row.partKey=key;
       if(toolPart(item))row.dataset.tool=item.id;
       row.append(el("b"),el("pre"));
     }
+    return row;
+  });
+  // A preceding command can grow or leave the feed while a later reply
+  // is being read. Appending to the last row needs no extra measurement.
+  const restore=!bottom&&!held&&rows.some((row,i)=>row.isConnected&&
+    (row!==pane.children[i]||i+1<rows.length&&row.lastElementChild.textContent!==visible[i].text))&&readingAnchor(rows);
+  rows.forEach((row,i)=>{
+    const item=visible[i];
+    const label=({assistant:"正在回复",summary:"思考摘要",command:"命令输出",patch:"文件变更",plan:"执行计划"})[item.role];
     syncPlainText(row.firstElementChild,label+(item.clipped?" · 最近片段":""));
     syncPlainText(row.lastElementChild,item.text);
-    return row;
-  }));
+  });
+  updateRows(pane,rows);
   if(held)held();
   else if(bottom)end();
+  else if(restore)restore();
 }
 function mergeParts(prior,items){
   return items.map(p=>{

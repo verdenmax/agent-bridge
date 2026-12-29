@@ -470,10 +470,14 @@ async def check_composer(page):
           const distance=range=>range.getBoundingClientRect().top-reader.getBoundingClientRect().top-reader.clientHeight/2;
           for(const text of [plain,"- "+lines.join("\\n- "),"~~~js\\n"+plain+"\\n~~~"]){
             snapshot={...prior,events:[{...older,text},prior.events[1]]};draw(snapshot);end();
-            await tick(stream,{parts:[{...first,text}]});
+            const command={role:"command",id:"earlier",text:"step\\n".repeat(16)};
+            await tick(stream,{parts:[command,{...first,text}]});
             const range=mark($("flow"));
             reader.scrollTop+=distance(range);rememberReading(reader,pages,false);
             if(!mobile){selection.removeAllRanges();selection.addRange(range);}
+            // The previous command can leave the feed while the reply is still growing.
+            await tick(stream,{parts:[{...first,text}]});
+            if(Math.abs(distance(range))>2)throw Error("command removal displaced the streamed reply");
             if(text===plain){
               current={...current,managed:true};
               const before=snapshot,partial={role:"assistant",streaming:true,text:text+"\\nmore"};
@@ -496,6 +500,16 @@ async def check_composer(page):
             selection.removeAllRanges();end();
             await tick(stream,{parts:[]});
           }
+          // The long opening paragraphs wrap much more than the short lines
+          // being read. Their share of the message height changes on resize.
+          const mixed=lines.map((s,i)=>i<24?"more words ".repeat(16):s).join("\\n");
+          draw({events:[{...older,text:mixed}]});
+          const marker=mark($("messages")),width=reader.style.width;
+          reader.scrollTop+=distance(marker)+8;rememberReading(reader,pages,false);
+          try{
+            reader.style.width="60%";reflowReader(reader,pages);
+            if(Math.abs(distance(marker))>36)throw Error("lost the long reply's reading position");
+          }finally{reader.style.width=width;end();}
           // A confirmed resume leaves a non-interactive view of the last
           // transcript until the new binding publishes its own first page.
           snapshot=prior;draw(snapshot);holdHistory();snapshot=null;
@@ -2425,6 +2439,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
           // from the actual ACP peer until its real snapshot is restored below.
           ++observationRevision;
           const events=Array.from({length:8},(_,i)=>({kind:"tool",id:"cmd"+i,name:"commandExecution",input:JSON.stringify({command:"git status "+i}),output:"result "+i,status:i===7?"running":i===5?"failed":"done"}));
+          // Grouping moves the live stack, including each nested output scroller.
+          const pair=events.slice(0,2).map((e,i)=>({...e,id:"scroll"+i,output:"line\\n".repeat(100)}));
+          draw({events:pair,active_turn:"synthetic"});
+          const record=$("messages").querySelector(".record"),output=record.querySelector(".output");
+          record.open=true;record.querySelector("summary").focus();output.scrollTop=500;
+          draw({events:pair});
+          if(!output.closest(".steps[open]")||output.scrollTop!==500)throw Error("grouping reset tool output");
           events.splice(5,0,...[5,6].map(position=>({role:"system",position,text:"已压缩上下文"})));
           events.unshift({role:"system",position:0,text:"本轮已中断"});
           window.demoView={active_turn:"synthetic",events};draw(demoView);
@@ -3037,7 +3058,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             if(!value||!selected.isConnected||selection.toString()!==value)throw Error("lost "+selector);
           }
           const prefix=table+"B | 2\\n"+code;
+          grow(table+"B | 2\\n~~~js\\n","td");
+          const copy=node.querySelector(".snippet button");
+          if(!copy.disabled)throw Error("empty code could overwrite the clipboard");
           grow(prefix,"td");
+          if(!copy.isConnected||copy.disabled)throw Error("code copy did not become available");
           grow(prefix+" = 42;\\n~~~","pre");
           if(node.querySelectorAll("tr").length!==3||node.querySelectorAll("pre").length!==1)
             throw Error("missing table row or nested code block");
@@ -4731,6 +4756,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # The sliding transform can round a 48px box down to 47.99998 mid-frame.
         await app.locator("#modal").evaluate("el=>Promise.allSettled(el.getAnimations().map(a=>a.finished))")
         await touch_targets(app,".drawerTools input,.drawerTools button,#close,#drawerQuota,#disconnect")
+        # A narrow split view may not have space for sticky search and a row.
+        await app.set_viewport_size({"width":320,"height":96})
+        await search.press("ArrowDown")
+        await expect(match).to_be_focused()
         await match.tap()
         await app.set_viewport_size(portrait)
         await expect(app.locator("#messages")).to_contain_text("Start 1")
