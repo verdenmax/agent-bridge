@@ -205,7 +205,19 @@ struct TurnRequest {
     action: TurnAction,
     ack: oneshot::Sender<Result<()>>,
 }
+// One stdio process owns one turn. A method refusal applies to this
+// process only. Preserve the other control and renegotiate next turn.
+struct TurnControls {
+    sender: mpsc::Sender<TurnRequest>,
+    actions: Vec<&'static str>,
+}
 impl TurnAction {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Steer { .. } => "steer",
+            Self::Rename(_) => "rename",
+        }
+    }
     fn request(&self, id: u64, thread: &str, turn: &str) -> Value {
         match self {
             Self::Steer { input, marker, .. } => json!({"id":id,"method":"turn/steer",
@@ -217,22 +229,27 @@ impl TurnAction {
         }
     }
     fn apply(self, response: &Value, turn: &str, state: &mut State) -> Result<()> {
+        if let Some(error) = response.get("error") {
+            ensure!(
+                error["code"].is_i64() && response.get("result").is_none(),
+                "INVALID_RESPONSE"
+            );
+            if error["code"] == -32601
+                && let Some(controls) = &mut state.turn_commands
+            {
+                controls.actions.retain(|a| *a != self.name());
+            }
+            bail!(match self {
+                Self::Steer { .. } => codex::turn_refusal(error),
+                Self::Rename(_) => codex::refusal(error),
+            });
+        }
         match self {
             Self::Steer { event, .. } => {
-                if !response["error"].is_null() {
-                    bail!(codex::turn_refusal(&response["error"]));
-                }
                 codex::turn_id(&response["result"], Some(turn))?;
                 state.events.append(received(event));
             }
             Self::Rename(name) => {
-                if let Some(error) = response.get("error") {
-                    ensure!(
-                        error.is_object() && response.get("result").is_none(),
-                        "INVALID_RESPONSE"
-                    );
-                    bail!(codex::refusal(error));
-                }
                 ensure!(response["result"].is_object(), "INVALID_RESPONSE");
                 state.renamed(&name);
             }
@@ -256,7 +273,7 @@ enum Opening {
 struct State {
     negotiated_models: Option<Arc<[Value]>>,
     model_revision: Option<String>,
-    turn_commands: Option<mpsc::Sender<TurnRequest>>,
+    turn_commands: Option<TurnControls>,
     name: Option<String>,
     // A resumed or newly materialized session stays bound to its verified source.
     origin: Option<Arc<library::Origin>>,
@@ -533,8 +550,8 @@ impl Task {
                     actions.extend(["review", "rename", "compact"]);
                 }
             }
-            if s.turn_commands.is_some() {
-                actions.extend(["steer", "rename"])
+            if let Some(controls) = &s.turn_commands {
+                actions.extend_from_slice(&controls.actions);
             }
         }
         Info {
@@ -896,9 +913,10 @@ impl Task {
                     _ => bail!("BUSY"),
                 };
                 let (ack, answer) = oneshot::channel();
-                s.turn_commands
-                    .as_ref()
-                    .context("STALE_TURN")?
+                let controls = s.turn_commands.as_ref().context("STALE_TURN")?;
+                ensure!(controls.actions.contains(&action.name()), "UNSUPPORTED");
+                controls
+                    .sender
                     .try_send(TurnRequest { action, ack })
                     .map_err(|_| anyhow::anyhow!("BUSY"))?;
                 drop(s);
@@ -1212,6 +1230,7 @@ impl Task {
         let mut seq = 3;
         let mut submitted = std::collections::HashMap::new();
         let mut stopping = false;
+        let mut interrupt_id = None;
         let mut claude_stop = None;
         let mut claude_ack = false;
         let mut claude_mode = options
@@ -1228,6 +1247,7 @@ impl Task {
                     requests.clear(None).await;
                     if cx {
                         seq += 1;
+                        interrupt_id=Some(seq);
                         put(w,json!({"id":seq,"method":"turn/interrupt",
                             "params":{"threadId":thread,"turnId":native_turn}})).await?;
                     } else {
@@ -1377,7 +1397,11 @@ impl Task {
                 }
                 if awaiting_start {
                     ensure!(v["id"] == 3, "INVALID_RESPONSE");
-                } else if v["id"] == 3 {
+                } else if interrupt_id.is_some() && v["id"].as_u64() == interrupt_id {
+                    interrupt_id = None;
+                } else {
+                    // A duplicate or unrelated RPC response cannot fail an
+                    // accepted main turn or settle a different control.
                     continue;
                 }
                 if !v["error"].is_null() {
@@ -1403,7 +1427,10 @@ impl Task {
                         let mut s = self.state.lock().await;
                         s.settings = settings.clone();
                         if s.stop.is_some() {
-                            s.turn_commands = Some(commands.clone());
+                            s.turn_commands = Some(TurnControls {
+                                sender: commands.clone(),
+                                actions: vec!["steer", "rename"],
+                            });
                         }
                     }
                 }

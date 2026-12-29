@@ -495,6 +495,20 @@ async def workspace(b,root,session,other,peer,remote):
             late.unlink()
         await b.call("close",check_task)
     assert (root/"opened").read_text().splitlines()==[*cases,"refuse-permission","early-completion","late-failure"]
+    # A duplicated refusal retires only that control, not the active turn.
+    (root/"startup").write_text("live-controls")
+    key=(await b.call("create","--harness","codex","--id","live-controls"))["session"]
+    start=await b.call("send",key,"begin","--id","live-start")
+    await b.until(key,lambda s:any(e.get("text")=="current" for e in s["events"]))
+    refused=await b.call("steer",key,start["detail"],"withheld","--id","live-refused")
+    assert refused["detail"]=="UNSUPPORTED" and refused==await b.call("status","live-refused")
+    actions=next(r for r in await b.call("list") if r["session"]==key)["actions"]
+    assert "steer" not in actions and {"rename","interrupt"}<=set(actions)
+    conflict=await b.call("control",key,"rename","--argument","unconfirmed","--id","live-conflict")
+    assert conflict["state"]=="unknown"
+    ended=await b.until(key,lambda s:not s["active_turn"])
+    assert ended["stop_reason"]=="completed" and "withheld" not in str(ended["events"])
+    await b.call("close",key)
     (root/"startup").write_text("refuse-permission")
     await remote("configure","claude","--model","sonnet","--effort","high")
     assert (await remote("create","--harness","claude","--model","haiku","--effort","high","--id","bad-effort"))["detail"]=="BAD_EFFORT"
@@ -737,7 +751,12 @@ async def workspace(b,root,session,other,peer,remote):
     for src,dst,action in ((desktop,archived,"archived"),(archived,desktop,"restored")):
         src.rename(dst)
         reopened=await b.call("create","--resume",row["session"],"--id","reopen-"+action)
-        assert reopened["session"]==binding,reopened
+        if action=="archived":
+            assert reopened["detail"]=="ARCHIVED",reopened
+            archived_row=next(item for item in await b.call("list") if item["session"]==binding)
+            assert archived_row["readonly_reason"]=="ARCHIVED" and "send" not in archived_row["actions"]
+        else:
+            assert reopened["session"]==binding,reopened
         assert (await b.call("history",binding))["events"]==received["events"]
     # Same path and UUID on a replacement file do not revive an old handle.
     replaced=desktop.with_suffix(".tmp")

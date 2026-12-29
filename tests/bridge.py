@@ -63,7 +63,7 @@ for line in sys.stdin:
         from pathlib import Path
         case=Path("startup").read_text()
         with Path("opened").open("a") as out:print(case,file=out)
-        if case in ("early-completion","late-failure"):
+        if case in ("early-completion","late-failure","live-controls"):
             thread={"id":"00000000-0000-4000-8000-000000000097","cwd":req["params"]["cwd"],"status":{"type":"idle"}}
             print(json.dumps({"id":req["id"],"result":{"thread":thread}}),flush=True)
             continue
@@ -87,7 +87,7 @@ for line in sys.stdin:
         raise AssertionError(case)
     elif req["method"] == "turn/start":
         from pathlib import Path
-        if case not in ("early-completion","late-failure"):
+        if case not in ("early-completion","late-failure","live-controls"):
             Path("unexpected-turn").touch()
             sys.exit(1)
         def notify(method,**payload):
@@ -100,6 +100,16 @@ for line in sys.stdin:
         print(json.dumps({"id":req["id"],"result":{"turn":{"id":"current"}}}),flush=True)
         if case=="late-failure":
             notify("turn/completed",turn={"id":"current","status":"failed"})
+        continue
+    elif req["method"] == "turn/steer":
+        assert case=="live-controls" and req["params"]["expectedTurnId"]=="current"
+        refused={"id":req["id"],"error":{"code":-32601,"message":"unsupported"}}
+        for _ in range(2):print(json.dumps(refused),flush=True)
+        continue
+    elif req["method"] == "thread/name/set" and not Path("hold-name-index").exists():
+        assert case=="live-controls"
+        print(json.dumps({"id":req["id"],"result":{},"error":{"code":-32601}}),flush=True)
+        notify("turn/completed",turn={"id":"current","status":"completed"})
         continue
     elif req["method"] == "thread/resume":
         assert req["params"]["excludeTurns"]
