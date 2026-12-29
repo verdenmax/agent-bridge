@@ -286,7 +286,7 @@ def history_line(index):
 
 
 async def check_running_order(page):
-    """Exercise both task lists with conflicting start and last-update times."""
+    """Running rows keep their start time. Finished rows follow the latest message."""
     order=await page.evaluate("""()=>{
       const previous=roster,panel=mobile?drawer.panel:sidebar,list=mobile?drawer.list:$("roster");
       const {pins,observed,matches}=panel;
@@ -306,6 +306,24 @@ async def check_running_order(page):
         panel.observed=()=>[];
         const stream=draw({...legacy,updated:200},{...old,updated:300},{...cli,updated:400});
         const restart=draw(cli,{...old,turn_started_at:40},legacy);
+        const done={...old,state:"idle",reply_at:500},idle={...legacy,state:"idle",updated:300};
+        const twin={...idle,session:"another"},undated={...idle,session:"unknown",updated:null};
+        const pin=panel.pins()[0],star={...pin,session:"star",updated:2};
+        panel.pins=()=>[pin,star];
+        const finished=draw(undated,idle,cli,twin,done);
+        panel.pins=()=>[star,pin];
+        const shuffled=draw(done,twin,cli,idle,undated);
+        panel.pins=()=>[pin];
+        const key=threadKey(cli),prior=namesByThread.get(key);
+        let external,moved;
+        try{
+          namesByThread.set(key,{...cli,session:"log",state:"history",reply_at:600});
+          const released={...cli,state:"idle"};
+          external=draw(done,released);
+          moved=draw({...released,project:"/other"},done);
+        }finally{
+          if(prior)namesByThread.set(key,prior);else namesByThread.delete(key);
+        }
         // The short code belongs to this list, never the native title or task order.
         const left={...old,session:"task-12345678a",title:"相同标题"};
         const right={...left,session:"task-12345678b"};
@@ -322,12 +340,14 @@ async def check_running_order(page):
         draw({...left,title:common+"东区"},{...right,title:common+"西区"});
         const ends=[...list.querySelectorAll(".splitTitle span:last-child")].map(el=>el.textContent);
         if(ends.sort().join(" ")!=="东区 西区")throw Error("indistinguishable truncated task names");
-        return [first,stream,restart];
+        return [first,stream,restart,finished,shuffled,external,moved];
       }finally{
         Object.assign(panel,{pins,observed,matches});roster=previous;renderList();
       }
     }""")
-    assert order==["pin legacy cli old","pin legacy cli old","pin old legacy cli"],order
+    recent="star pin cli old another legacy unknown"
+    assert order==["pin legacy cli old","pin legacy cli old","pin old legacy cli",
+                   recent,recent,"pin cli old","pin old cli"],order
 
 async def check_live_pages(pc,append):
     """Keep reading in place both before and after crossing a page boundary."""

@@ -4959,10 +4959,11 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
   const highlight=()=>{
     for(const b of list.querySelectorAll(".log"))highlightTask(b,b.dataset.session===(current?.session||pages.local?.row.session));
   };
-  function group(r){
-    if(groupBy==="project")return r.project;
+  function group(row,binding){
+    if(groupBy==="project")return binding.project;
     if(groupBy==="title")return "";
-    const now=new Date(),then=clockInstant(taskTime(r));
+    // History pages follow the indexed date even when the terminal has moved.
+    const now=new Date(),then=clockInstant(row.updated);
     if(!Number.isFinite(then.valueOf()))return "";
     const days=(Date.UTC(now.getFullYear(),now.getMonth(),now.getDate())-Date.UTC(then.getFullYear(),then.getMonth(),then.getDate()))/86400000;
     return days<=0?"今天":days===1?"昨天":days<7?"过去 7 天":days<30?"过去 30 天":then.getFullYear()+" 年 "+(then.getMonth()+1)+" 月";
@@ -5060,7 +5061,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
       const newer=renamed(binding,row);
       if(newer&&!matches(binding)){shown--;continue;}
       const r=terminal(binding)||moved||newer?binding:historyRow(row);
-      const label=group(r);
+      const label=group(row,r);
       if(label&&label!==previous){
         const heading=headings[period++]||el("div",null,"period");
         const path=groupBy==="project"?label:"";

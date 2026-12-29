@@ -493,7 +493,13 @@ const namesByThread=new Map();
 function taskTitle(r){
   return r.title||namesByThread.get(threadKey(r))?.title||previews.get(r.session)||"新任务 · "+short(r.session);
 }
-function taskTime(r){return r.updated||namesByThread.get(threadKey(r))?.updated;}
+function taskTime(r){
+  // An external client can finish a newer turn while this binding stays idle.
+  // A moved thread's old project and a log's file mtime are not new replies.
+  const log=r.thread_ref&&namesByThread.get(threadKey(r));
+  const same=log&&log.project===r.project?log:null;
+  return Math.max(r.updated||0,r.reply_at||0,same?.reply_at||0)||same?.updated;
+}
 // Creating a locale formatter per message dominates long history redraws.
 function localClocks(){
   return {
@@ -766,8 +772,9 @@ function topTasks(panel){
     else (active?running:idle).push(r);
   }
   const start=r=>r.turn_started_at||(r.desktop_running?desktopStarts.get(r.session):runningSince.get(r))||0;
-  const newest=(a,b)=>start(b)-start(a)||a.session.localeCompare(b.session);
-  return pinnedRunning.sort(newest).concat(pinned,running.sort(newest),idle);
+  const newestBy=time=>(a,b)=>(time(b)||0)-(time(a)||0)||a.session.localeCompare(b.session);
+  const byStart=newestBy(start),byMessage=newestBy(taskTime);
+  return pinnedRunning.sort(byStart).concat(pinned.sort(byMessage),running.sort(byStart),idle.sort(byMessage));
 }
 function liveLabel(rows){
   if(!online)return !rows.length?"":isConnecting()?"正在同步任务…":"连接中断";
