@@ -1056,7 +1056,7 @@ async def check_composer(page):
           {
             current={...current,managed:true};
             const text=equation+"\\n[example](src/demo.md)";
-            const preview={role:"assistant",streaming:true,text};
+            const preview={role:"assistant",streaming:true,truncated:mobile,text};
             await tick(watch,{snapshot:{...prior,events:[...prior.events,preview]}});
             const pending=$("messages").lastElementChild,range=mark(pending);
             if(pending.querySelector(".fileLink,.fileOpen"))throw Error("temporary watch exposed a project file");

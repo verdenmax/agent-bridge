@@ -1754,10 +1754,10 @@ function messageNodes(events,view,{thread=current,container=document.createDocum
       continue;
     }
     if(liveWindow&&thread.managed&&view.active_turn&&e.streaming&&e.role==="assistant"&&e.text&&
-       !e.followup&&!e.truncated&&(!e.turn||e.turn===view.active_turn)){
+       !e.followup&&(!e.turn||e.turn===view.active_turn)){
       const {text,...shape}=e;
       out.push(row(e,i,[shape,view.active_turn],previous=>{
-        const node=previous||deltaRow("正在回复");
+        const node=previous||deltaRow(e.truncated?"正在回复 · 已截断":"正在回复");
         node.watchTurn=view.active_turn;
         syncAssistantStream(node.lastElementChild,text);
         return node;
