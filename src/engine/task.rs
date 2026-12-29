@@ -233,6 +233,7 @@ impl TurnAction {
 struct TurnOptions {
     settings: Value,
     preset: Option<codex::Preset>,
+    claude_init: Option<EngineSettings>,
 }
 struct State {
     claude_models: Option<Arc<[Value]>>,
@@ -470,7 +471,7 @@ impl Task {
                 },
             )
         } else {
-            let mut choices = timeout(
+            let handshake = timeout(
                 Duration::from_secs(10),
                 initialize_claude(
                     &mut input,
@@ -480,8 +481,8 @@ impl Task {
                 ),
             )
             .await
-            .context("CLAUDE_INIT_TIMEOUT")??
-            .unwrap_or_else(claude_aliases);
+            .context("CLAUDE_INIT_TIMEOUT")??;
+            let mut choices = handshake.models.unwrap_or_else(claude_aliases);
             let mut s = self.state.lock().await;
             let checked = validate_settings(&choices, &options.settings);
             // Only a deliberate selection can clear an unavailable override.
@@ -498,7 +499,10 @@ impl Task {
             s.model_revision = Some(compat::model_revision(&choices));
             s.claude_models = Some(choices.into());
             checked?;
-            None
+            // Publish the early announcement together with the active turn,
+            // never on a refused handshake or an invalid model choice.
+            options.claude_init = handshake.observed;
+            handshake.announced
         };
         Ok((child, input, output, thread))
     }
@@ -512,6 +516,7 @@ impl Task {
         let mut options = TurnOptions {
             settings,
             preset: None,
+            claude_init: None,
         };
         let (mut child, w, _r, thread) = self.launch(None, &mut options).await?;
         let id = thread.context("VERIFY_BRANCH")?;
@@ -794,6 +799,7 @@ impl Task {
                 let mut options = TurnOptions {
                     settings,
                     preset: op.permission().map(codex::Preset::new),
+                    claude_init: None,
                 };
                 // thread/resume can hold the rollout lock before replying.
                 // Keep reads nonblocking and publish no turn or stop handle yet.
@@ -810,6 +816,9 @@ impl Task {
                 ensure!(s.active.is_none() && s.native == native, "STALE_BINDING");
                 if let Some(id) = opened {
                     s.native = Some(id);
+                }
+                if let Some(init) = &options.claude_init {
+                    s.observed = json!(init);
                 }
                 let (stop, cancel) = oneshot::channel();
                 let (mut decisions, mut replies) = self.decisions.channel(&self.key);
@@ -860,6 +869,12 @@ impl Task {
                                 "UNSUPPORTED" => "当前引擎未提供这项操作，请检查可用功能。",
                                 "NATIVE_REJECTED" => {
                                     "引擎未能完成这一轮，请在原客户端查看错误详情。"
+                                }
+                                "CLAUDE_ID_CHANGED" => {
+                                    "Claude Code 返回的会话编号不一致，已停止接收。请先核对原会话。"
+                                }
+                                "CLAUDE_RESULT_UNCONFIRMED" => {
+                                    "无法确认 Claude Code 是否完成了这一轮，请先核对原会话。"
                                 }
                                 "ENGINE_EOF" | "ENGINE_TRUNCATED" => {
                                     "引擎在完成前断开了输出，请先核对原会话。"
@@ -965,7 +980,10 @@ impl Task {
         let mut stopping = false;
         let mut claude_stop = None;
         let mut claude_ack = false;
-        let mut claude_mode = None;
+        let mut claude_mode = options
+            .claude_init
+            .as_ref()
+            .and_then(|s| s.permission_mode.clone());
         let mut claude_reply = None;
         loop {
             let v = tokio::select! {
@@ -1001,6 +1019,30 @@ impl Task {
                 }
             };
             if !cx {
+                let mut s = self.state.lock().await;
+                if stopping
+                    && v["type"] == "result"
+                    && v["session_id"].as_str().is_none_or(str::is_empty)
+                {
+                    return Ok("unknown");
+                }
+                if let Some(id) = v.get("session_id") {
+                    let id = id.as_str().context("CLAUDE_ID_CHANGED")?;
+                    confirm_claude_id(
+                        id,
+                        s.native.as_deref(),
+                        self.fork.as_ref().map(|p| p.native()),
+                    )
+                    .context("CLAUDE_ID_CHANGED")?;
+                    let control = matches!(
+                        v["type"].as_str(),
+                        Some("control_request" | "control_response" | "control_cancel_request")
+                    );
+                    if !control && s.native.is_none() {
+                        s.native = Some(id.to_owned());
+                        self.thread_ready.notify_waiters();
+                    }
+                }
                 match v["type"].as_str() {
                     Some("control_response") if stopping => {
                         let response = &v["response"];
@@ -1009,6 +1051,7 @@ impl Task {
                         }
                     }
                     Some("control_request") => {
+                        drop(s);
                         if stopping || !requests.offer(&v).await {
                             if !stopping {
                                 self.state
@@ -1020,29 +1063,17 @@ impl Task {
                             put(w,json!({"type":"control_response","response":{"subtype":"error","request_id":v["request_id"],"error":"Unsupported request"}})).await?
                         }
                     }
-                    Some("control_cancel_request") => requests.clear(Some(&v["request_id"])).await,
+                    Some("control_cancel_request") => {
+                        drop(s);
+                        requests.clear(Some(&v["request_id"])).await;
+                    }
                     _ => {
-                        let mut s = self.state.lock().await;
-                        if let Some(id) = v["session_id"].as_str().filter(|id| !id.is_empty()) {
-                            confirm_claude_id(
-                                id,
-                                s.native.as_deref(),
-                                self.fork.as_ref().map(|p| p.native()),
-                            )?;
-                            if s.native.is_none() {
-                                s.native = Some(id.to_owned());
-                                self.thread_ready.notify_waiters();
-                            }
-                        }
                         if v["type"] == "result" {
                             s.usage = v["usage"].clone();
                             let mut status = "completed";
                             // A successful interrupt ACK can race a normal
                             // completion. Require Claude's terminal result too.
                             if stopping {
-                                if v["session_id"].as_str().is_none_or(str::is_empty) {
-                                    return Ok("unknown");
-                                }
                                 match (v["subtype"].as_str(), v["is_error"].as_bool()) {
                                     (Some("error_during_execution"), Some(true)) if claude_ack => {
                                         status = "interrupted";
@@ -1052,7 +1083,7 @@ impl Task {
                                 }
                             }
                             if status == "completed" {
-                                ensure!(v["is_error"] != true, "NATIVE_REJECTED");
+                                confirm_claude_success(&v)?;
                                 s.settings = settings.clone();
                             }
                             // The native turn is final even if the optional log
@@ -1070,12 +1101,9 @@ impl Task {
                         }
 
                         if v["type"] == "system" && v["subtype"] == "init" {
-                            claude_mode = setting(&v["permissionMode"]);
-                            s.observed = json!(EngineSettings {
-                                model: setting(&v["model"]),
-                                permission_mode: claude_mode.clone(),
-                                ..Default::default()
-                            });
+                            let init = claude_init_settings(&v);
+                            claude_mode = init.permission_mode.clone();
+                            s.observed = json!(init);
                         }
                         let mut observed = EngineSettings::default();
                         claude::settings(&v, &mut observed);
@@ -1312,6 +1340,32 @@ fn confirm_claude_id(id: &str, native: Option<&str>, parent: Option<&str>) -> Re
     Ok(())
 }
 
+#[derive(Default)]
+struct ClaudeHandshake {
+    announced: Option<String>,
+    observed: Option<EngineSettings>,
+    models: Option<Vec<Value>>,
+}
+
+fn claude_init_settings(frame: &Value) -> EngineSettings {
+    EngineSettings {
+        model: setting(&frame["model"]),
+        permission_mode: setting(&frame["permissionMode"]),
+        ..Default::default()
+    }
+}
+
+fn confirm_claude_success(frame: &Value) -> Result<()> {
+    // A success result can omit is_error. Its absence alone does not
+    // establish completion, especially for new or truncated error formats.
+    match (frame["subtype"].as_str(), frame.get("is_error")) {
+        (Some("success"), None | Some(Value::Bool(false))) => Ok(()),
+        (_, Some(Value::Bool(true))) => bail!("NATIVE_REJECTED"),
+        (Some(kind), _) if kind.starts_with("error_") => bail!("NATIVE_REJECTED"),
+        _ => bail!("CLAUDE_RESULT_UNCONFIRMED"),
+    }
+}
+
 // SDK control traffic stays on the same subprocess as the subsequent user turn.
 // Do not write a prompt or accept callback requests before the correlated ACK.
 async fn initialize_claude(
@@ -1319,7 +1373,7 @@ async fn initialize_claude(
     r: &mut BufReader<ChildStdout>,
     native: Option<&str>,
     parent: Option<&str>,
-) -> Result<Option<Vec<Value>>> {
+) -> Result<ClaudeHandshake> {
     let id = Uuid::new_v4().to_string();
     put(
         w,
@@ -1328,25 +1382,26 @@ async fn initialize_claude(
     .await
     .context("CLAUDE_INIT_FAILED")?;
     let mut buf = Vec::new();
-    let mut announced = native.map(str::to_owned);
+    let mut handshake = ClaudeHandshake::default();
     loop {
         let frame = read_frame(r, &mut buf, 16 << 20)
             .await
             .context("CLAUDE_INIT_FAILED")?;
         // Some CLI profiles announce the native session before acknowledging
         // the SDK handshake. A conflicting announcement must stop the prompt.
-        if frame["type"] == "system"
-            && frame["subtype"] == "init"
-            && let Some(id) = frame.get("session_id")
-        {
-            let id = id.as_str().context("STALE_BINDING")?;
-            confirm_claude_id(id, announced.as_deref(), parent)?;
-            announced = Some(id.into());
+        if frame["type"] == "system" && frame["subtype"] == "init" {
+            if let Some(id) = frame.get("session_id") {
+                let id = id.as_str().context("STALE_BINDING")?;
+                confirm_claude_id(id, handshake.announced.as_deref().or(native), parent)?;
+                handshake.announced = Some(id.into());
+            }
+            handshake.observed = Some(claude_init_settings(&frame));
         }
         if matches!(frame["type"].as_str(), Some("system" | "keep_alive")) {
             continue;
         }
-        return compat::claude(&frame, &id);
+        handshake.models = compat::claude(&frame, &id)?;
+        return Ok(handshake);
     }
 }
 

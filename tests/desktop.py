@@ -15,27 +15,50 @@ async def claude_contract(b,root,key):
     # incompatible settings must never receive a user payload.
     binary=root/"bin"/"claude"
     binary.write_text("""#!/usr/bin/env python3
-import json,sys
+import json,sys,uuid
 from pathlib import Path
 request=json.loads(sys.stdin.readline())
 assert request["type"]=="control_request" and request["request"]["subtype"]=="initialize"
 mode=Path("sdk-mode").read_text()
 cid="wrong" if mode=="mismatch" else request["request_id"]
+sid=str(uuid.uuid4())
 if mode=="identity":
     print(json.dumps(dict(type="system",subtype="init",session_id="invalid")),flush=True)
+elif mode=="resume":
+    sid=Path("sdk-session").read_text()
+    assert sys.argv[sys.argv.index("--resume")+1]==sid
+elif mode!="recover":
+    Path("sdk-session").write_text(sid)
+    print(json.dumps(dict(type="system",subtype="init",session_id=sid,model="sonnet",permissionMode="plan")),flush=True)
 choices=[dict(value="sonnet",supportsEffort=True,supportedEffortLevels=["low"]),
          dict(value="opus[1m]",supportedEffortLevels=["low","low","medium","high","xhigh","max"])]
 result=dict(request_id=cid,subtype="success",response=dict(models=choices,account="private"))
 print(json.dumps(dict(type="control_response",response=result)),flush=True)
-if sys.stdin.readline():
-    if mode!="recover":
-        Path("unexpected-turn").touch()
-        sys.exit(1)
+if not sys.stdin.readline(): sys.exit()
+if mode in ("identity","mismatch","narrow"):
+    Path("unexpected-turn").touch()
+    sys.exit(1)
+if mode=="recover":
+    assert "--resume" not in sys.argv
     assert sys.argv[sys.argv.index("--model")+1]=="opus[1m]"
     assert sys.argv[sys.argv.index("--effort")+1]=="max"
-    sid="d017604f-d6ac-43a8-b442-00d443d88723"
     print(json.dumps(dict(type="system",subtype="init",session_id=sid,model="opus[1m]")),flush=True)
     print(json.dumps(dict(type="result",subtype="success",session_id=sid)),flush=True)
+    sys.exit()
+if mode=="changed":
+    sid=str(uuid.uuid4())
+if mode=="changed-control":
+    print(json.dumps(dict(type="control_request",session_id=str(uuid.uuid4()),request_id="foreign",
+                          request=dict(subtype="can_use_tool",tool_name="Read",input={}))),flush=True)
+reply=dict(type="assistant",message=dict(model="sonnet",content="Synthetic reply"))
+end=dict(type="result",subtype="success")
+if mode!="early":
+    reply["session_id"]=end["session_id"]=sid
+if mode=="error":end["subtype"]="error_during_execution"
+if mode=="future":end["subtype"]="future_result"
+if mode=="malformed":end["is_error"]="false"
+print(json.dumps(reply),flush=True)
+print(json.dumps(end),flush=True)
 """)
     binary.chmod(0o700)
     for case,reason in [("mismatch","CLAUDE_UNSUPPORTED_PROTOCOL"),
@@ -47,6 +70,7 @@ if sys.stdin.readline():
         assert await b.call(*op)==receipt and not (root/"unexpected-turn").exists()
     history=await b.call("history",key)
     assert not history["events"] and history["model_revision"] and history["model_choice_required"]
+    assert not history.get("engine_settings")
     models=await b.call("models",key)
     reset,*choices=models["options"]
     assert reset["reset"] and reset["id"]=="default"
@@ -64,6 +88,29 @@ if sys.stdin.readline():
         await asyncio.sleep(.02)
     assert history["stop_reason"]=="completed" and not history.get("model_choice_required"),history
     assert history["settings"]["model"]=="opus[1m]"
+    # A single early init can be the only session evidence. Neither a later
+    # frame nor an approval request may move a turn onto another session.
+    for case in ("early","changed","changed-control","error","future","malformed"):
+        (root/"sdk-mode").write_text(case)
+        fresh=(await b.call("create","--harness","claude","--model","sonnet","--effort","low",
+                            "--id","sdk-new-"+case))["session"]
+        op=("send",fresh,"prompt","--id","sdk-"+case)
+        receipt=await b.call(*op)
+        assert receipt["state"]=="submitted" and await b.call(*op)==receipt
+        page=await b.until(fresh,lambda s:not s.get("active_turn"))
+        row=next(r for r in await b.call("list") if r["session"]==fresh)
+        assert row["state"]=="idle" and row["thread_ref"] and "send" in row["actions"]
+        assert page["engine_settings"]["permission_mode"]=="plan"
+        assert page["stop_reason"]==("completed" if case=="early" else "failed"),page
+        assert bool(row.get("reply_at"))==(case=="early"),row
+        if case.startswith("changed"):
+            assert "Synthetic reply" not in str(page) and "会话编号不一致" in str(page)
+        if case in ("early","changed"):
+            (root/"sdk-mode").write_text("resume")
+            await b.call("send",fresh,"continue","--id","sdk-continue-"+case)
+            continued=await b.until(fresh,lambda s:not s.get("active_turn"))
+            assert continued["stop_reason"]=="completed",continued
+        await b.call("close",fresh)
 
 
 async def workspace(b,root,session,other,peer,remote):
