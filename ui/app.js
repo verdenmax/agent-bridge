@@ -1289,7 +1289,10 @@ function syncPairButtons(){
 let typingOffline;
 function interruptedDraft(error){
   const box=$("text");
-  typingOffline=(mobile||box===document.activeElement)&&!box.disabled&&connectionInterrupted(error)?version:null;
+  // A watch can be refused while the phone still has write access, e.g.
+  // during a file grant update. Keep only local typing until scope is known.
+  const checking=mobile&&["DENIED","STALE_GRANT"].includes(error.message);
+  typingOffline=!box.disabled&&(mobile||box===document.activeElement)&&(checking||connectionInterrupted(error))?version:null;
 }
 function controls(){
   if($("modal").open)$("startTask")?.syncConnection();
@@ -1511,10 +1514,29 @@ function keepFirstDraft(session,text){
   }else if(here){$("text").value=text;resize();}
   else drafts.set(session,text);
 }
+// Only the client that closed a binding receives the verified history
+// destination. Offer other desktop tabs a copy, never guess from a title.
+const closedDrafts=new Map();
+function observeClosedDrafts(list){
+  if(mobile||!roster.length&&!closedDrafts.size)return;
+  const remaining=new Set(list.map(row=>row.session));
+  let changed=false;
+  for(const key of remaining)if(closedDrafts.delete(key))changed=true;
+  for(const {session,title,engine,managed,state} of roster){
+    if(!managed||state!=="idle"||session===closing||remaining.has(session))continue;
+    const text=current?.session===session?firstDraft||$("text").value:drafts.get(session);
+    if(!text)continue;
+    const label=names[engine]+" · "+(title||"未命名任务")+" · "+short(session);
+    closedDrafts.set(session,{text,label});
+    changed=true;
+  }
+  if(changed)updateTaskChecks();
+}
 function updateTaskChecks(){
   const records=[...unconfirmed].filter(r=>r.creation&&(r.check||r.failed));
-  $("taskCheck").hidden=!records.length;
-  $("taskCheck").textContent=records.some(r=>r.check)?"核对新任务":"新任务创建失败 · 查看草稿";
+  $("taskCheck").hidden=!records.length&&!closedDrafts.size;
+  $("taskCheck").textContent=closedDrafts.size?(records.length?"核对任务与草稿":"查看已断开任务的草稿"):
+    records.some(r=>r.check)?"核对新任务":"新任务创建失败 · 查看草稿";
 }
 function releaseCreation(r){
   unconfirmed.delete(r);updateTaskChecks();
@@ -1528,9 +1550,24 @@ function taskChecks(){
     entries.push(el("b",project,"fixedProject"),el("p",text),report);
     showReceipt(report,r);
   }
+  const title=closedDrafts.size?(entries.length?"核对任务与草稿":"已断开任务的草稿"):"核对新任务";
+  if(closedDrafts.size)entries.push(el("p","断开的任务仅在本页保留文字。刷新或关闭页面前，请复制需要的内容。"));
+  for(const [key,draft] of closedDrafts){
+    entries.push(messageRow({role:"user",text:draft.text},null,draft.label),
+      button("丢弃草稿","quiet danger",()=>{
+        modal("丢弃这份草稿？",el("p",draft.text),button("取消","quiet",taskChecks),
+          confirmation("确认丢弃","border danger",()=>{
+            if(closedDrafts.get(key)===draft){
+              closedDrafts.delete(key);
+              if(drafts.get(key)===draft.text)drafts.delete(key);
+            }
+            updateTaskChecks();taskChecks();
+          }));
+      }));
+  }
   // Rechecking access before opening a confirmed task can also report
   // unrelated file or approval changes. Keep the original receipt visible.
-  if(entries.length)editorModal(scope=>scope.workspace&&scope.write,"核对新任务",...entries);
+  if(entries.length)editorModal(scope=>scope.workspace&&scope.write,title,...entries);
   else dismiss();
 }
 $("taskCheck").onclick=taskChecks;
@@ -1570,7 +1607,9 @@ function showReceipt(out,r,onSettled){
   const message=r?.message?prefix+r.message:"";
   const missing=r?.missingAttachments&&!r.check?
     "原消息的 "+r.missingAttachments+" 个附件未保留，重发前请重新选择。":"";
-  out.replaceChildren([message,missing].filter(Boolean).join(" · "));
+  const removed=!missing&&r?.removedProjects&&!r.check&&!r.accepted?
+    "上次发送时已移除 "+r.removedProjects+" 个项目附件。":"";
+  out.replaceChildren([message,missing,removed].filter(Boolean).join(" · "));
   if(r?.creation&&r.failed&&!onSettled)recoverCreation(r,out);
   if(!r?.check)return;
   const query=button("查询状态","quiet",follow,{keepFocus:inCard||!!(r.creation&&onSettled)});
@@ -1976,7 +2015,7 @@ async function watch(session,active,initialText=""){
       if(client!==agentClient){since=undefined;continue;}
       if(["DENIED","NO_HISTORY","STALE_BINDING"].includes(e.message)){streamReady=false;renderFlow([]);}
       if(mobile&&e.message==="DENIED"){
-        watchError=errors.DENIED;controls();
+        interruptedDraft(e);watchError=errors.DENIED;controls();
         await recheckGrant();
         if(!active())return;
         since=undefined;await refresh();await delay(backoff);continue;
@@ -2047,6 +2086,7 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
     // Retain the new pin alone. State, actions and grants belong to this list.
     rosterRead=request.read;
     if(request.pins)applyRosterPins(list,request.pins);
+    observeClosedDrafts(list);
     online=true;recovered("list");roster=trackRunning(list,roster);subagents();
     if(reconnect)quota.reconnect();
     quota.tick();
@@ -2184,7 +2224,10 @@ const fitDraft=(()=>{
 function resize(){
   controls();fitDraft();
 }
-$("text").oninput=()=>{projectFilesRemoved=false;recovered("action");recovered("voice");resize();};
+$("text").oninput=()=>{
+  if(!$("text").value&&!selected.length)projectFilesRemoved=false;
+  recovered("action");recovered("voice");resize();
+};
 $("text").onkeydown=e=>{
   if(!mobile&&e.key==="Enter"&&!e.shiftKey&&!e.isComposing){
     e.preventDefault();
@@ -3083,7 +3126,7 @@ function clearWorkspaceMemory(){
   dispatching.clear();
   singleSession=null;
   railFilter.depth=0;
-  $("taskCheck").hidden=true;
+  closedDrafts.clear();$("taskCheck").hidden=true;
   drafts.clear();deferredQuestions.clear();answeredFollowups.clear();previews.clear();namesByThread.clear();
   attempts.clear();unconfirmed.clear();desktopEnds.clear();desktopRefs.clear();desktopStarts.clear();
 }
@@ -3563,7 +3606,10 @@ function applyScope(data,full=false,request=++scopeRead){
     if(lostFiles){
       for(const attempt of new Set([...attempts.values(),...unconfirmed])){
         const draft=attempt.outgoing;
-        if(draft?.local)draft.local=draft.local.filter(file=>!fromProject.has(file));
+        if(!draft?.local)continue;
+        const before=draft.local.length;
+        draft.local=draft.local.filter(file=>!fromProject.has(file));
+        if(before>draft.local.length)attempt.removedProjects=before-draft.local.length;
       }
       for(const d of pages.submitted||[])if(d.local)d.local=d.local.filter(file=>!fromProject.has(file));
       if(selected.some(file=>fromProject.has(file))){

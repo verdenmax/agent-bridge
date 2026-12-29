@@ -2636,6 +2636,15 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await b.call("close",session)
         await pc.evaluate("refresh()")
         await expect(pc.locator("#roster .entry")).to_have_count(0)
+        # Another tab closed the binding. Its receipt cannot choose a new
+        # destination for the draft on this page.
+        await pc.get_by_role("button",name="查看已断开任务的草稿").click()
+        await expect(pc.locator("#dialogBody .bubble")).to_have_text("首次启动草稿")
+        await expect(pc.locator("#dialogBody").get_by_role("button",name="复制消息")).to_be_visible()
+        await pc.get_by_role("button",name="丢弃草稿").click()
+        await pc.get_by_role("button",name="确认丢弃").click()
+        await expect(pc.locator("#taskCheck")).to_be_hidden()
+        assert not await pc.evaluate("key=>drafts.has(key)",session)
         # Same catalog contract as a Windows machine. Missing tools should never
         # discard the prompt or prevent selecting another installed harness.
         saved_default=dict(harness="codex",model="retired",effort="high")
@@ -4231,9 +4240,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#taskFolder").press("Enter")
         await app.get_by_text("plan.md",exact=True).click()
         await app.get_by_text("作为附件添加",exact=True).click()
-        # Changing decision authority alone leaves a valid project draft intact.
+        # Rechecking a changed grant must not blur the local editor.
+        await app.locator("#text").focus()
         for enabled in (False,True):
             await custom_grant(enabled)
+            await expect(app.locator("#text")).to_be_focused()
             await expect(app.locator("#attachments .chip b")).to_have_text(["明细.txt","plan.md"])
         local_note=b.project/"本机.txt"
         local_note.write_text("原始内容")
@@ -4264,6 +4275,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.wait_for_function("()=>!busy.size")
         assert len(phone_sends)==before_upload
         await expect(app.locator("#text")).to_have_value("草稿中的项目文件")
+        await expect(app.locator("#receipt")).to_contain_text("已移除 2 个项目附件")
         await expect(app.locator("#attachments .chip b")).to_have_text(["本机.txt"])
         await app.get_by_label("移除 本机.txt").click()
         # A root copy and a local namesake must remain distinguishable even at equal size.
@@ -4293,6 +4305,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await app.evaluate("queryScope()")
         finally:
             await app.keyboard.up("Space")
+        await app.locator("#text").press("End")
+        await app.keyboard.insert_text("。")
+        await app.keyboard.press("Backspace")
         await expect(app.locator("#draftError")).to_contain_text("项目附件已移除")
         await change_scope(True)
         await app.evaluate("queryScope()")
