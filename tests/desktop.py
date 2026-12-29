@@ -362,6 +362,18 @@ async def workspace(b,root,session,other,peer,remote):
     path.write_text(data+tail*95)
     raw=(await remote("tool-detail",key,tool_id,"--raw"))["text"]
     assert '"arguments"' in raw and '"output"' in raw
+    # A page cut must not strand the interruption away from the call.
+    stop=log("event_msg",type="turn_aborted",turn_id="first")
+    path.write_text(data+stop+tail*95)
+    latest=await remote("transcript",key)
+    previous=await remote("transcript",key,"--before",str(latest["before"]))
+    call,notice=previous["events"]
+    assert len(latest["events"])==95 and call["id"]==tool_id
+    assert notice["notice"]=="turn_aborted" and not notice.get("turn_boundary")
+    # A silent turn has no visible user line to separate it from the old call.
+    path.write_text(data+log("event_msg",type="task_started",turn_id="second")+
+                    log("event_msg",type="turn_aborted",turn_id="second"))
+    assert (await remote("transcript",key))["events"][-1]["turn_boundary"]
     # Parallel calls can return out of order and reuse a previous turn's ID.
     again=log("response_item",type="function_call",call_id="z",name="read",arguments='{"path":"other"}')
     path.write_text(data+tail+again)

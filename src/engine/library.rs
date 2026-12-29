@@ -1983,7 +1983,13 @@ impl ArchiveCalls {
         self.results.clear();
         self.unlinked.clear();
     }
-    fn codex(&mut self, v: &Value, offset: u64, rows: &mut Vec<Value>) {
+    fn codex(
+        &mut self,
+        v: &Value,
+        offset: u64,
+        rows: &mut Vec<Value>,
+        following: Option<&mut Value>,
+    ) {
         codex::record(v, rows);
         let p = &v["payload"];
         let (family, start) = match (v["type"].as_str(), p["type"].as_str()) {
@@ -1992,14 +1998,24 @@ impl ArchiveCalls {
             (Some("response_item"), Some("custom_tool_call")) => ("custom", true),
             (Some("response_item"), Some("custom_tool_call_output")) => ("custom", false),
             (Some("response_item"), Some("web_search_call")) => ("search", true),
-            (Some("turn_context"), _)
+            (Some("turn_context"), _) => return self.clear(),
+            (Some("session_meta"), _)
             | (
                 Some("event_msg"),
                 Some(
                     "task_started" | "turn_started" | "user_message" | "task_complete"
                     | "turn_complete" | "turn_aborted" | "shutdown_complete" | "thread_rolled_back",
                 ),
-            ) => return self.clear(),
+            ) => {
+                // A native lifecycle record can be invisible in the transcript.
+                // Keep the boundary without exporting a writable turn handle.
+                if let Some(first) = following
+                    && (first["kind"] == "tool" || first["role"] == "system")
+                {
+                    first["turn_boundary"] = json!(true);
+                }
+                return self.clear();
+            }
             (Some("response_item"), Some("message")) if p["role"] == "user" => return self.clear(),
             _ => return,
         };
@@ -2127,7 +2143,7 @@ fn read_since(
     // left edge of the byte window. Only the pagination cursor freezes.
     let mut scan = end;
     let mut cursor = end;
-    let mut blocks = vec![];
+    let mut blocks: Vec<(u64, Vec<Value>)> = vec![];
     let mut count = 0;
     let mut calls = BTreeSet::new();
     let mut tools = ArchiveCalls::default();
@@ -2183,7 +2199,8 @@ fn read_since(
                     tools.claude(&v, next, &mut rows)
                 }
             } else {
-                tools.codex(&v, next, &mut rows)
+                let following = blocks.last_mut().and_then(|(_, rows)| rows.first_mut());
+                tools.codex(&v, next, &mut rows, following)
             }
         } else if !line.iter().all(u8::is_ascii_whitespace) {
             ensure!(after == 0, "CORRUPT_HISTORY");
@@ -2228,7 +2245,7 @@ fn read_since(
             } else {
                 tool_edge.get_or_insert((cursor, blocks.len()));
             }
-            blocks.push(rows);
+            blocks.push((cursor, rows));
         }
         cursor = next;
     }
@@ -2241,11 +2258,22 @@ fn read_since(
         blocks.truncate(kept);
         cursor = edge;
     }
+    // A trailing interruption belongs to the older tools. Preserve their
+    // byte cursor when the normal page cut would leave the notice on its own.
+    if cursor > floor
+        && blocks.len() > 1
+        && let Some((end, rows)) = blocks.last()
+        && rows[0]["notice"] == "turn_aborted"
+        && rows[0]["turn_boundary"] != true
+    {
+        cursor = *end;
+        blocks.pop();
+    }
     if cursor <= floor {
         cursor = 0;
     }
     let mut events = vec![];
-    for mut v in blocks.into_iter().rev().flatten() {
+    for mut v in blocks.into_iter().rev().flat_map(|(_, rows)| rows) {
         if let Some(start) = v["id"].as_str().and_then(|id| tools.pairs.get(id)) {
             v["id"] = json!(start);
         }

@@ -1538,7 +1538,7 @@ function messageNodes(events,view,{thread=current,container=document.createDocum
       let turn=e.turn;
       while(activity(events[i+1])){
         const next=events[i+1];
-        if(turn&&next.turn&&turn!==next.turn)break;
+        if(next.turn_boundary||turn&&next.turn&&turn!==next.turn)break;
         turn??=next.turn;
         group.push(events[++i]);
       }
@@ -2131,7 +2131,8 @@ function showOutgoing(draft,status){
 function activity(e){
   return e?.kind==="tool"||e?.role==="system"&&e.text==="已压缩上下文";
 }
-const turnInterrupted=e=>e?.role==="system"&&e.text==="本轮已中断";
+const turnInterrupted=e=>e?.role==="system"&&!e.turn_boundary&&
+  (e.notice?e.notice==="turn_aborted":e.text==="本轮已中断");
 const callKey=e=>json([e.turn,e.id,e.position]);
 // Keep original records on the host. Expanded cards request pages lazily.
 function toolGroup(group,expanded,live,thread,settled,previous,step=(_e,_i,_key,build)=>build()){

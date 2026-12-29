@@ -1373,7 +1373,9 @@ fn decode_record(v: &Value, rows: &mut Vec<Value>) {
             push(rows, event)
         }
         if p["type"] == "turn_aborted" {
-            push(rows, text_event("system", "本轮已中断"))
+            let mut notice = text_event("system", "本轮已中断");
+            notice["notice"] = json!("turn_aborted");
+            push(rows, notice)
         }
         return;
     }

@@ -171,7 +171,7 @@ resolve 只接受当前设备有权处理的原始请求。存在 pending[].deci
 
 `actions` 是当前可显示动作。`claude_join` 只在本机列表标记后台候选项，加入时检查客户端命令与实时任务。普通前台返回 NOT_BACKGROUND，失效返回 STALE_BINDING。无对应网络 op。`send_peer` 使用 send 操作且不能指定 model。`send_with_model` 需要在 send 中带 model。`models` 仅表示可以读取目录。`steer` 和 `interrupt` 使用 history.active_turn。后者仅表示停止本轮，不关闭进程。Codex 请求受理后核对 last_turn.id 与 last_turn.status=interrupted。ACP 提交后看 stop_reason。较新的轮次可能覆盖最新状态，不能把后续轮次的结束当作旧轮次的证据。最终决定以派发时权限和目标状态为准。
 
-历史事件的 kind 为 text 或 tool。单会话授权只含工具摘要。有 workspace 时可用 tool_detail 读取完整工具对象。决策由独立的 pending、resolve 和 decide 权限控制。列表的 pending_count 仅向有权决策的一端展示。Claude 的 peer 事件含用于对账的 marker。当前 revision 只反映 events、active_turn 和 partial，Codex 另查 last_turn，Claude 另查 last_model 和 active_turn，读取 ACP 时还要比较 stop_reason、offline。不要用 revision 充当授权凭据或连续游标。
+历史事件的 kind 为 text 或 tool。Codex 日志的中断提示带 `notice: "turn_aborted"`，可见的工具或系统行可用 `turn_boundary: true` 表示前面存在原生轮次边界。这两个字段仅用于展示，不提供可控制的轮次标识。单会话授权只含工具摘要。有 workspace 时可用 tool_detail 读取完整工具对象。决策由独立的 pending、resolve 和 decide 权限控制。列表的 pending_count 仅向有权决策的一端展示。Claude 的 peer 事件含用于对账的 marker。当前 revision 只反映 events、active_turn 和 partial，Codex 另查 last_turn，Claude 另查 last_model 和 active_turn，读取 ACP 时还要比较 stop_reason、offline。不要用 revision 充当授权凭据或连续游标。
 
 同一 action 可用 JSON 参数 project 指定规范绝对目录，resume 从日志取得原项目，禁止与 project 混传。已加载的 Codex 或已登记的 Claude Code 会话若更换了工作目录，主机同时校验日志与当前目录的权限。以返回的 session 和 project 为准，不能用 thread_ref 派发。pair_confirm 对项目或整机要求 workspace=true，并传 project 或 machine=true。单个任务仍按票据确认。library(parent=thread_ref) 只返回同项目的直接子 Agent。时间字段 updated 为毫秒，事件 timestamp 保留原生 ISO 时间或 Unix 时间，time_source 区分 native、turn 和 received，缺失不填。
 

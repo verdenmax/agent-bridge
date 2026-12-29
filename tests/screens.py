@@ -320,7 +320,8 @@ async def check_tool_interrupt(page):
       if(group.querySelector(".compaction")?.textContent!==compact.text||
          group.querySelector(".activityLog").lastElementChild.textContent!==stop.text)
         throw Error("lost progress or interruption");
-      for(const rows of [render(stop,tool),render({...tool,turn:"a"},{...stop,turn:"b"}),
+      for(const rows of [render(stop,tool),render(tool,{...stop,turn_boundary:true}),
+                         render({...tool,turn:"a"},{...stop,turn:"b"}),
                          render(tool,{...stop,text:"需要确认"}),render(compact,stop)]){
         if(rows.length!==2||!rows.some(node=>node.matches(".note[open]")))throw Error("hidden system note");
       }
