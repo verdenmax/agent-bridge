@@ -47,6 +47,10 @@ const replyMath=(()=>{
     if(!body.trim())return;
     // Currency ranges, shell variables and literal examples are not TeX.
     if(open==="$"&&(/\s$/.test(body)||/[\w$]/.test(text[stop+1]||"")||body.includes("`")))return;
+    // In compact tables and Chinese prose a price can directly precede
+    // the next equation, e.g. |$5|$\beta$| or $10/件，若$\beta=1$.
+    if(open==="$"&&/^\d/.test(body)&&(/^\d[\d,.]*\|$/.test(body)||
+       text[stop+1]==="\\"&&/[|，。、；：！？]/.test(body)))return;
     return text.slice(at,stop+end.length);
   }
   function inline(text,at,open){
@@ -63,7 +67,13 @@ const replyMath=(()=>{
     while((match=parts.exec(line))){
       const [token]=match;
       if(/^[:：]/.test(token))return line.slice(0,parts.lastIndex);
-      if(token==="|"||token==="["||/^`+$/.test(token))break;
+      if(token==="["){
+        const last=messageFiles.referenceEnd(line,match.index);
+        if(last<0)break;
+        parts.lastIndex=last+1;
+        continue;
+      }
+      if(token==="|"||/^`+$/.test(token))break;
       if((token==="$$"||token==="\\[")&&/\s/.test(line[match.index-1])&&parts.lastIndex===end)
         return line.slice(0,match.index);
       const source=sourceAt(line,match.index,token);

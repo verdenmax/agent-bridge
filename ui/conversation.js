@@ -708,18 +708,23 @@ function header(){
 // Split only on structural pipes. A literal or a probability such as P(A|B)
 // must reach the inline renderer as one cell.
 function tableCells(line){
-  const text=line.trim(),cells=[],tokens=/\\[\\$(\[|]|\$\$?|``[^\n]*?``|`[^`\n]+`|\|/g;
+  const text=line.trim(),cells=[],tokens=/\\[\\$(\[|]|\$\$?|``[^\n]*?``|`[^`\n]+`|\[|\|/g;
   let start=0,match;
   while((match=tokens.exec(text))){
     const [token]=match;
     if(token==="|"){
       if(match.index)cells.push(text.slice(start,match.index).trim());
       start=tokens.lastIndex;
+    }else if(token==="["){
+      const last=messageFiles.referenceEnd(text,match.index);
+      if(last<0)break;
+      tokens.lastIndex=last+1;
     }else{
       const source=replyMath.sourceAt(text,match.index,token);
       if(source)tokens.lastIndex=match.index+source.length;
     }
   }
+  if(!start)return;
   if(start<text.length)cells.push(text.slice(start).trim());
   return cells;
 }
@@ -763,16 +768,21 @@ function renderResponse(node,text,thread,cwd,refs,quoted=false){
       bar.append(copy);
       block.append(bar,pre);node.append(block);continue;
     }
-    if(line.includes("|")&&lines[i+1]?.includes("|")&&lines[i+1].includes("--")&&
-       tableCells(lines[i+1]).every(s=>/^:?-{2,}:?$/.test(s))){
+    const header=line.includes("|")&&lines[i+1]?.includes("|")&&lines[i+1].includes("--")&&
+      tableCells(lines[i+1])?.every(s=>/^:?-{2,}:?$/.test(s))&&tableCells(line);
+    if(header){
       const wrap=el("div",null,"markdownTable"),table=el("table");
-      const add=(line,tag)=>{
+      const add=(cells,tag)=>{
         const row=el("tr");
-        for(const s of tableCells(line)){const cell=el(tag);inline(cell,s);row.append(cell);}
+        for(const s of cells){const cell=el(tag);inline(cell,s);row.append(cell);}
         table.append(row);
       };
-      add(line,"th");i++;
-      while(lines[i+1]?.includes("|"))add(lines[++i],"td");
+      add(header,"th");i++;
+      while(lines[i+1]?.includes("|")){
+        const cells=tableCells(lines[i+1]);
+        if(!cells)break;
+        add(cells,"td");i++;
+      }
       wrap.append(table);node.append(wrap);continue;
     }
     if(heading){

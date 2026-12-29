@@ -79,6 +79,15 @@
        waiting.querySelectorAll("td").length!==2||!waiting.querySelector("td code")||
        !waiting.querySelector(".snippet pre")?.textContent.includes("**原样**：$$")||
        waiting.querySelector(".fileLink,.replyFiles"))throw Error("display consumed leading Markdown or a literal example");
+    const adjacent=assistantRow(null,{role:"assistant"},"|项目|价格|参数|\n|--|--|--|\n"+
+      "|[书|纸](https://example.org)|$5|$\\beta$|\n|画|$9|$\\text{[图](src/raw.md)}$|\n"+
+      "按 $P(A|B)$，参见 [样本](src/example.md)，在区间 [0,1] 上：\\[\n"+
+      "f(x)=\\text{[源](src/raw.md)}\n\\]\n定价 $10/件，若$\\beta=1$。",thread);
+    host.replaceChildren(adjacent);
+    if(adjacent.querySelectorAll("td").length!==6||adjacent.querySelectorAll("math").length!==5||
+       !adjacent.querySelector(".katex-display")||adjacent.querySelectorAll(".fileLink").length!==1||
+       adjacent.querySelector(".fileLink")?.title!=="src/example.md"||!adjacent.textContent.includes("定价 $10/件，若"))
+      throw Error("a price, reference or table swallowed the following equation");
     const heading=assistantRow(null,{role:"assistant"},"## **分数**：\\[\n\\frac{1}{2}\n\\]\n下一段",thread);
     host.replaceChildren(heading);
     if(!heading.querySelector("h3 mfrac")||heading.querySelector("h3 strong")?.textContent!=="分数"||

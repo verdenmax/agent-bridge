@@ -121,6 +121,11 @@ const messageFiles=(()=>{
     }
     return -1;
   }
+  // Block and table delimiters inside a complete Markdown reference are literal.
+  function referenceEnd(text,start){
+    const end=closing(text,start);
+    return end>=0&&text[end+1]==="("?closing(text,end+1):end;
+  }
   function destination(raw){
     const target=raw.trim().replace(titleEnd,"");
     const path=target.startsWith("<")&&target.endsWith(">")?target.slice(1,-1):target;
@@ -1074,7 +1079,7 @@ const messageFiles=(()=>{
       if(intent==="share"&&mobile)share?.click();
     }
   }
-  return {size,listedSize,projectRef,card,cards,folderHints,similarNames,open,bindMenu,back,close,closeProject,reset,inline,tool,checkUpload,prepareUpload,
+  return {size,listedSize,projectRef,card,cards,folderHints,similarNames,open,bindMenu,back,close,closeProject,reset,referenceEnd,inline,tool,checkUpload,prepareUpload,
     syncReferences,syncDisplay:displays.syncDisplay,pressedAnchor:displays.pressedAnchor,choosingPath,sync:()=>syncActions?.()};
 })();
 
