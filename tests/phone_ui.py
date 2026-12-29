@@ -4,6 +4,23 @@ import re
 from playwright.async_api import expect
 
 
+class FileStore:
+    """The OS owns encrypted chunks, the WebView owns versions and eviction."""
+    def __init__(self):
+        self.records={}
+
+    def call(self,request):
+        records=self.records.setdefault(request["peer"],{})
+        key=(request.get("token"),request["slot"])
+        op=request["op"]
+        if op=="clear":records.clear()
+        if op=="write":records[key]=request["data"]
+        if op=="prune":
+            for token,slot in list(records):
+                if token and token not in request["keep"]:del records[token,slot]
+        return dict(ok=True,data=records.get(key) if op=="read" else True)
+
+
 async def touch_targets(page,selector):
     """Check actual hit boxes, independently of the size of their glyphs."""
     sizes=await page.locator(selector).evaluate_all("""nodes=>nodes.map(n=>{
@@ -18,6 +35,7 @@ class Device:
 
     def __init__(self, page):
         self.page = page
+        self.copies=FileStore()
         self.voice = {}
         self.voice_failure = None
         self.steps = []
@@ -47,6 +65,7 @@ class Device:
             self.tour_offers+=1
             return {"ok":True,"data":self.tour_offers==1}
         if action in self.unsupported:return {"ok":False,"error":"UNSUPPORTED"}
+        if action=="fileCache":return self.copies.call(req)
         body=req.get("body",{})
         if (body.get("scope_only") and self.scope_offline) or (body.get("op")=="list" and self.list_offline):
             return {"ok":False,"error":"OFFLINE"}

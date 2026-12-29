@@ -48,6 +48,7 @@ const historyCache=(()=>{
     if(changed){publish(s);refresh();}
   }
   function refresh(){
+    offlineFiles.refresh();
     const items=heads(),visible=items.length>0,home=$("localHistory");
     for(const b of document.querySelectorAll(".cachedHistory"))b.hidden=!visible;
     const status=$("cacheStatus");
@@ -159,7 +160,8 @@ const historyCache=(()=>{
     if(!s)return;
     const mode=()=>s.error?"error":s.enabled?s.grant===null?"unsupported":"on":s.grant&&validTime(s.until)?"off":"waiting";
     const initial=mode(),on=s.enabled;
-    const intro=el("p",`仅限「${computers.title()}」。加密保存看过的消息和工具记录，各会话共用 ${slots} 页。每页最多 128 条，超过 ${limit/1024} KiB 的页会跳过。不下载附件和项目文件。`);
+    const intro=el("p",`仅限「${computers.title()}」。加密保存看过的消息和工具记录，各会话共用 ${slots} 页。每页最多 128 条，超过 ${limit/1024} KiB 的页会跳过。`);
+    const copies=el("p","完整收到的附件和文件会保存到本机，最多 512 MiB。断网或电脑撤权后仍能查看。空间不足时优先移除较早使用的副本。");
     const privacy=el("p","离线只能阅读，不能发言或审批。离线期间无法获知电脑撤权，重新连接核实后会清除失效记录。");
     const action=button(on||s.error?"关闭并清空":"开启离线阅读",on||s.error?"border danger wide":"primary wide",async()=>{
       if(state!==s||initial!==mode())return;
@@ -168,13 +170,15 @@ const historyCache=(()=>{
         if(on||s.error){
           await computers.setOfflineReading(s.peer,false);
           s.enabled=false;
-          try{await erase(s.peer);}
+          offlineFiles.enabled(false);
+          try{await Promise.all([erase(s.peer),offlineFiles.erase(s.peer)]);}
           catch(e){s.error=true;refresh();throw e;}
         }else{
           if(!s.grant||!validTime(s.until))throw Error("请先连接已更新的电脑端。");
           await computers.setOfflineReading(s.peer,true);
           if(s!==state)return;
           s.enabled=true;
+          offlineFiles.enabled(true);
           // Only refresh the visible page. No background transcript crawl.
           if(current&&online){
             restartObservations();
@@ -191,7 +195,7 @@ const historyCache=(()=>{
       if(s===state&&!action.busy&&inDialog(action)&&initial!==mode())policy(back);
     };
     const list=shortcut(()=>policy(back));
-    settingsModal("离线阅读",intro,el("p",`最多保留 ${days} 天，授权提前过期时停止显示。`),privacy,list,action);
+    settingsModal("离线阅读",intro,el("p",`会话最多保留 ${days} 天，授权提前过期时停止显示。`),privacy,list,copies,offlineFiles.shortcut(()=>policy(back)),action);
     if(!s.error&&(s.grant===null||initial==="waiting")){
       action.disabled=!on;
       action.after(el("p",s.grant===null?"当前电脑端不支持离线阅读，更新后可同步。":"请先连接电脑，再开启离线阅读。"));
@@ -382,7 +386,7 @@ const historyCache=(()=>{
     settingsModal("离线历史",root);
     parentPage(back);
   }
-  function render(events,engine){
+  function render(events,{engine,session,project}){
     const root=el("div",null,"cacheItems");
     for(const event of events){
       if(event.kind==="tool"){
@@ -391,8 +395,11 @@ const historyCache=(()=>{
       if(event.role==="assistant"||event.role==="user"||event.role==="peer"){
         // No session, files or controls. Keep Markdown, math, time and copy.
         const {attachments,...message}=event;
-        if(attachments?.length)message.text=(message.text?message.text+"\n":"")+"附件需联网查看";
         root.append(messageRow(message,{engine}));
+        for(const part of attachments||[]){
+          const f=part?.path?messageFiles.projectRef(part.path,{session,project},event.cwd):{...part,session};
+          root.append(f&&!part?.unavailable?offlineFiles.attachment(f):el("small","附件未保存到本机"));
+        }
       }else if(event.text)root.append(el("p",event.text,"drawerHint"));
     }
     return root;
@@ -400,7 +407,7 @@ const historyCache=(()=>{
   function preview(row,events){
     if($("cachePreview"))return;
     const box=el("div");box.id="cachePreview";
-    box.append(el("p","本机记录 · 正在核对最新消息","drawerHint"),render(events,row.engine));
+    box.append(el("p","本机记录 · 正在核对最新消息","drawerHint"),render(events,row));
     $("messages").before(box);end();
   }
   async function show(first,back){
@@ -415,7 +422,7 @@ const historyCache=(()=>{
       if(!inDialog(root)||s!==state)return;
       if(!data){more.textContent="本页不可用，联网后请重新打开会话";return;}
       const body=$("dialogBody"),height=body.scrollHeight,top=body.scrollTop;
-      more.after(render(data.slice(0,take),first.engine));
+      more.after(render(data.slice(0,take),first));
       const gap=row.gap;
       row=cursor==null?null:entries().find(r=>r.before===cursor&&same(r,first));
       take=row?.take;
