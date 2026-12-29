@@ -640,7 +640,9 @@ async def check_composer(page):
         }
         const calls=[];
         let response;
-        refresh=()=>{};
+        // The real roster may already be in flight. Retire it before
+        // yielding a frame with the synthetic "card" binding selected.
+        refreshing=false;refresh=()=>{};
         rpc=async(op,args)=>{calls.push({op,...args});if(response instanceof Error)throw response;return response;};
         catalog={...catalog,write:true};
         // Watch and stream can finish in either order. Exercise one response
@@ -1234,6 +1236,8 @@ async def check_composer(page):
           const view=mobile?$("dialogBody"):source,output=view.querySelector("pre");
           if(!mobile){
             await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+            if(!output.isConnected||!source.open||!output.clientHeight||output.scrollHeight<=output.clientHeight)
+              throw Error("expected an expanded tool with scrollable output");
             if(output.tabIndex!==0)throw Error("tool output is outside keyboard navigation");
           }
           const action=view.querySelector(mobile?".copyPart":".toolRecord");
@@ -1560,7 +1564,7 @@ async def check_composer(page):
           actions:["history","send","upload","stream","send_with_model","reviewer","permission"]};
         const idle=current;
         catalog={...catalog,write:true,decide:true,sandbox:true,files:false};
-        selected=[];online=true;watchError="";refresh=()=>{};
+        selected=[];online=true;watchError="";refreshing=false;refresh=()=>{};
         // A native rename can beat an earlier watch without retiring its messages.
         const real=agentClient;
         try{
