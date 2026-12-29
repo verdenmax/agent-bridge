@@ -223,7 +223,7 @@ async def workspace(b,root,session,other,peer,remote):
     assert frozen["events"] and frozen["resume_error"]=="ARCHIVED",frozen.keys()
     for reader,mode in [(remote,"resume"),(b.call,"fork")]:
         item,=(await reader("library","--query","find"))["items"]
-        assert not item["can_fork"] and not item["can_resume"]
+        assert item["archived"] and not item["can_fork"] and not item["can_resume"]
         denied=await reader("create","--"+mode,key,"--id","archived-"+mode)
         assert denied["state"]=="rejected" and denied["detail"]=="ARCHIVED",denied
     archived.rename(path)

@@ -156,6 +156,9 @@ impl Summary {
             "can_resume": self.resumable(), "same_project": local, "pinned": pinned,
             "can_pin": writable && !self.subagent && (machine || local)
         });
+        if self.archived {
+            row["archived"] = json!(true);
+        }
         if let Some(at) = self.turn_start()
             && self.desktop_running()
         {
@@ -1507,7 +1510,7 @@ impl Library {
                 if parent.is_none() {
                     let mut items = all()
                         .filter(|e| allowed(e))
-                        .map(|e| (&e.key, e.stamp, e.title()))
+                        .map(|e| (&e.key, e.stamp, e.title(), e.archived))
                         .collect::<Vec<_>>();
                     items.sort_unstable();
                     result["items_revision"] = json!(digest(serde_json::to_vec(&items)?));

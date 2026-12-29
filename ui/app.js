@@ -1740,6 +1740,25 @@ function historyDraftBinding(row){
   const live=connected(row);
   if(live?.managed&&live.project===row.project)return live;
 }
+// Keep explicit model overrides with the exact unsent message. Never move
+// an override to a resumed task, a different project or a new grant.
+const draftModels=new Map();
+function keepDraftModel(row,text){
+  const model=$("model").value,effort=$("effort").value;
+  draftModels.delete(row.session);
+  if(!text||!model||catalog?.write===false||busy.has(row.session))return;
+  draftModels.set(row.session,{text,model,effort,thread:threadKey(row),project:row.project});
+  if(draftModels.size>16)draftModels.delete(draftModels.keys().next().value);
+}
+function restoreDraftModel(row,text){
+  const choice=draftModels.get(row.session);
+  draftModels.delete(row.session);
+  if(!choice||choice.text!==text||choice.thread!==threadKey(row)||choice.project!==row.project||catalog?.write===false)return;
+  // installModels reconciles these values against the new catalog.
+  // Until that succeeds modelNeedsReview keeps Send disabled.
+  $("model").add(new Option(choice.model,choice.model,false,true));
+  if(choice.effort)$("effort").add(new Option(choice.effort,choice.effort,false,true));
+}
 function select(row,{initialText="",createdAtRevision,resuming=false}={}){
   $("sentNotice")?.remove();
   noticeSession=null;
@@ -1762,6 +1781,7 @@ function select(row,{initialText="",createdAtRevision,resuming=false}={}){
   if(current){
     if(row&&catalog?.write!==false)keepAnswers();
     const draft=firstDraft||$("text").value;
+    if(row&&!resuming)keepDraftModel(current,draft);
     // A pending upload or fork owns its files until that operation settles.
     if(row&&row.session!==current.session&&selected.length&&!busy.has(current.session))
       flash("返回时请重选附件",$("shell"));
@@ -1801,6 +1821,7 @@ function select(row,{initialText="",createdAtRevision,resuming=false}={}){
   firstDraft=initialText;
   $("text").value=firstDraft?"":drafts.get(row?.session)||"";
   $("model").replaceChildren(new Option("默认模型",""));
+  if(row&&!initialText&&!resuming)restoreDraftModel(row,$("text").value);
   syncOutgoing();
   $("footer").hidden=$("scroll").hidden=!row;
   $("empty").hidden=!!row;
@@ -3018,7 +3039,7 @@ function clearWorkspaceMemory(){
   singleSession=null;
   railFilter.depth=0;
   $("taskCheck").hidden=true;
-  drafts.clear();questionDrafts.clear();deferredQuestions.clear();answeredFollowups.clear();previews.clear();namesByThread.clear();
+  drafts.clear();draftModels.clear();questionDrafts.clear();deferredQuestions.clear();answeredFollowups.clear();previews.clear();namesByThread.clear();
   attempts.clear();unconfirmed.clear();desktopEnds.clear();desktopRefs.clear();desktopStarts.clear();
 }
 function replaceWorkspace(){
@@ -3462,8 +3483,10 @@ function applyScope(data,full=false,request=++scopeRead){
   if(filesChanged)messageFiles.syncReferences();
   const lostSandbox=previous?.sandbox&&!data.sandbox;
   const lostWrite=previous?.write&&!data.write;
-  if(lostWrite||lostDecide||replaced||previous&&previous.grant_revision!==data.grant_revision)
+  if(lostWrite||lostDecide||replaced||previous&&previous.grant_revision!==data.grant_revision){
     questionDrafts.clear();
+    draftModels.clear();
+  }
   // A later grant cannot revive an earlier first send, resume or upload.
   if(lostWrite){
     ++writeRevision;fileCheck=null;clearPicker();clearModelChoice();
@@ -4213,6 +4236,7 @@ function historyPanel(search,filtersState,initial=filtersState){
       pageButton("继续按历史名称查找",()=>movedAliases(next),true):null;
     paint(true);
   }
+  let markers=new Map();
   function drawRows(){
     if(opening){
       if(!compact)caption.hidden=filters.hidden=true;
@@ -4220,7 +4244,8 @@ function historyPanel(search,filtersState,initial=filtersState){
       return;
     }
     filters.hidden=false;
-    const nodes=[],live=bindings(roster),taskEntry=taskEntries(list);
+    markers=taskMarkers(rows);
+    const nodes=[],live=bindings(roster),taskEntry=taskEntries(list,markers);
     const paths=[...new Set([...projects,...roster.map(r=>r.project).filter(Boolean),...(project.value?[project.value]:[])])].sort();
     if(projectList!==json(paths)){
       projectList=json(paths);labels=projectLabels(paths);
@@ -4433,7 +4458,8 @@ function historyPanel(search,filtersState,initial=filtersState){
   // The first roster refresh also releases an index that finished first.
   const redraw=()=>opening&&!loading?paint(false):drawRows();
   const filter=()=>({query:q.value,project:project.value,sort:sort.value,depth:pendingKeys?0:pageDepth()});
-  return {root,search:q,start,load,resume,highlight,redraw,activity,observed,matches:visible,pins,folder,filter,project:()=>project.value};
+  return {root,search:q,start,load,resume,highlight,redraw,activity,observed,matches:visible,pins,folder,filter,
+    marker:session=>markers.get(session),project:()=>project.value};
 }
 // Observe a selected Desktop log without attaching to its engine. A metadata
 // cursor avoids downloading the visible window until the source changes.
@@ -4604,8 +4630,11 @@ function observeDesktop(row,page){
   if(["ARCHIVED","PROJECT_UNAVAILABLE","AMBIGUOUS_HISTORY"].includes(attempt?.rejection)&&
       page.can_resume&&!page.resume_error)delete attempt.problem;
   for(const key of ["can_resume","can_fork"])if(typeof page[key]==="boolean")row[key]=page[key];
-  if(page.name&&page.name!==row.title){
-    row.title=page.name;
+  const archived=page.resume_error==="ARCHIVED";
+  if(page.name&&page.name!==row.title||row.engine==="codex"&&!!row.archived!==archived&&
+    (archived||page.can_resume)){
+    if(page.name)row.title=page.name;
+    if(archived||page.can_resume)row.archived=archived;
     // A selected log may be outside the recent activity page.
     sidebar?.load(0,undefined,true);
     drawer?.panel?.load(0,undefined,true);

@@ -513,12 +513,7 @@ const historyCache=(()=>{
     const source=sourceName(row);
     const same=siblings.filter(r=>sourceName(r)===source);
     if(!same.length)return source;
-    let size=8;
-    const tail=r=>r.session.slice(r.session.lastIndexOf("-")+1);
-    const key=same.some(r=>tail(r)===tail(row))?r=>r.session:tail;
-    const id=key(row);
-    while(size<id.length&&same.some(r=>key(r).startsWith(id.slice(0,size))))size++;
-    return source+" #"+id.slice(0,size);
+    return source+" "+sessionMarkers([row,...same]).get(row.session);
   }
   function rows(root,items,back){
     const labels=projects(items);
