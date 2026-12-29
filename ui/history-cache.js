@@ -3,12 +3,12 @@
 // The native shell owns authenticated, installation-local storage. Only the
 // event array crosses this boundary. Never restore a snapshot, grant or RPC.
 const historyCache=(()=>{
-  const slots=12,week=7*86400000,limit=300*1024;
+  const slots=48,days=30,retention=days*86400000,limit=300*1024,hotPages=4;
   const bytes=new TextEncoder();
   const disk=(peer,op,slot=-1,data)=>native({action:"historyCache",peer,op,slot,data});
   const stamp=/^\d+:[a-f0-9]{64}$/;
   const validTime=until=>Number.isFinite(until)&&until>Date.now();
-  const fresh=record=>validTime(record.time+week)&&record.time<=Date.now()+60000;
+  const fresh=record=>validTime(record.time+retention)&&record.time<=Date.now()+60000;
   let state,expiry,homeKey,queue=Promise.resolve();
   // A clear must run after outstanding writes and before the next mount.
   function serial(fn){
@@ -27,7 +27,7 @@ const historyCache=(()=>{
     const items=heads(),visible=items.length>0,home=$("localHistory");
     for(const b of document.querySelectorAll(".cachedHistory"))b.hidden=!visible;
     const status=$("cacheStatus");
-    if(status)status.textContent=state?.error?"读取或保存失败":state?.book?"已开启":"未开启";
+    if(status)status.textContent=state?.error?"读取或保存失败":state?.book?`已用 ${entries().length}/${slots} 页`:"未开启";
     const showHome=!current&&!online&&visible&&!$("shell").hidden;
     const key=showHome&&json(items.map(r=>[r.session,r.time]));
     if(key!==homeKey){
@@ -77,7 +77,7 @@ const historyCache=(()=>{
     if(left<=0){erase(s.peer).catch(()=>{});return;}
     const stale=s.book.rows.filter(row=>!fresh(row));
     if(stale.length)retire(s,stale);
-    const oldest=Math.min(...s.book.rows.map(r=>r.time+week-Date.now()));
+    const oldest=Math.min(...s.book.rows.map(r=>r.time+retention-Date.now()));
     expiry=setTimeout(()=>expire(s),Math.min(left,oldest,3600000));
   }
   document.addEventListener("visibilitychange",()=>{if(!document.hidden&&state)expire(state);});
@@ -109,7 +109,7 @@ const historyCache=(()=>{
     const s=state;
     if(!s)return;
     const on=!!s.book;
-    const intro=el("p","仅限「"+computers.title()+"」。加密保存最近查看的消息和工具记录，最多 12 页，单页超过 300 KiB 跳过。不下载附件和项目文件。");
+    const intro=el("p",`仅限「${computers.title()}」。加密保存看过的消息和工具记录，各会话共用 ${slots} 页。每页最多 128 条，超过 ${limit/1024} KiB 的页会跳过。不下载附件和项目文件。`);
     const privacy=el("p","离线只能阅读，不能发言或审批。离线期间无法获知电脑撤权，重新连接核实后会清除失效记录。");
     const action=button(on||s.error?"关闭并清空":"开启离线阅读",on||s.error?"border danger wide":"primary wide",async()=>{
       if(state!==s)return;
@@ -134,24 +134,30 @@ const historyCache=(()=>{
       }finally{action.disabled=false;}
     });
     const list=shortcut(()=>policy(back));
-    settingsModal("离线阅读",intro,el("p","最多保留 7 天，授权提前过期时停止显示。"),privacy,list,action);
+    settingsModal("离线阅读",intro,el("p",`最多保留 ${days} 天，授权提前过期时停止显示。`),privacy,list,action);
     if(!on&&!s.error&&!s.grant){
       action.disabled=true;
       action.after(el("p","请连接支持离线阅读的电脑端后再开启。"));
     }
     parentPage(back);
   }
+  // Keep only recently used decoded pages, independently of disk capacity.
+  function touch(s,row,events){
+    s.hot.delete(row.slot);
+    s.hot.set(row.slot,{row,events});
+    if(s.hot.size>hotPages)s.hot.delete(s.hot.keys().next().value);
+    return events;
+  }
   async function read(s,row){
     if(!row||!fresh(row)||!s.book||!validTime(s.book.until))return;
     const known=s.hot.get(row.slot);
-    if(known?.row===row)return known.events;
+    if(known?.row===row)return touch(s,row,known.events);
     try{
       const value=JSON.parse(await disk(s.peer,"read",row.slot));
       if(value?.version!==row.version||!Array.isArray(value.events)||
         value.events.length!==Number(row.version.split(":")[0]))return;
       if(s!==state||!s.book?.rows.includes(row))return;
-      s.hot.set(row.slot,{row,events:value.events});
-      return value.events;
+      return touch(s,row,value.events);
     }catch{return;}
   }
   function write(s,book,row,events){
@@ -164,7 +170,7 @@ const historyCache=(()=>{
     const rows=book.rows.filter(item=>item.slot!==row.slot);
     rows.unshift(row);book.rows=rows;
     // The renderer may reconcile a streamed reply in-place.
-    s.hot.set(row.slot,{row,events:JSON.parse(body).events});
+    touch(s,row,JSON.parse(body).events);
     // Coalesce rapid observations and don't serialize a disk write into a watch.
     serial(async()=>{
       if(s.book!==book||!book.rows.includes(row))return;
@@ -173,6 +179,14 @@ const historyCache=(()=>{
     }).catch(()=>{if(s===state&&s.book===book){s.error=true;refresh();}});
     expire(s);refresh();
   }
+  function availableSlot(rows,meta){
+    if(rows.length<slots)
+      return Array.from({length:slots},(_,i)=>i).find(i=>!rows.some(r=>r.slot===i));
+    // Older pages are reached through their newer neighbour. Evict only
+    // the end of another chain so every remaining page stays reachable.
+    return rows.findLast(r=>(meta.before===null||r.session!==meta.session)&&
+      (r.next==null||!rows.some(p=>p.session===r.session&&p.before===r.next)))?.slot;
+  }
   function remember(s,book,meta,events,version){
     const old=book.rows.find(item=>item.session===meta.session&&item.before===meta.before);
     if(old?.version===version&&fresh(old)&&s.hot.get(old.slot)?.row===old&&old.next===meta.next&&old.title===meta.title){
@@ -180,10 +194,7 @@ const historyCache=(()=>{
       return;
     }
     if(meta.before!==null&&!book.rows.some(r=>r.session===meta.session&&r.next===meta.before))return;
-    // Do not evict the head to keep an unreachable older page of the same task.
-    const victim=book.rows.findLast(r=>meta.before===null||r.session!==meta.session);
-    const slot=old?.slot??(book.rows.length<slots?
-      Array.from({length:slots},(_,i)=>i).find(i=>!book.rows.some(r=>r.slot===i)):victim?.slot);
+    const slot=old?.slot??availableSlot(book.rows,meta);
     if(slot==null)return;
     write(s,book,{...meta,slot,version,time:Date.now()},events);
   }
