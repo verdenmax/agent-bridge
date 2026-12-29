@@ -2306,8 +2306,13 @@ const turnInterrupted=e=>e?.role==="system"&&!e.turn_boundary&&
 // A run can outgrow a page before its interruption arrives. Update only
 // adjacent frozen fragments, once, retaining their own calls and cursors.
 function continueInterruption(node,next){
+  // A repaired gap retains its wrapper for focus. An unfilled one still
+  // has a button between the pages, which stops the walk.
+  if(next?.classList.contains("frozenPage"))next=next.firstElementChild;
   let stop=next?.interruption;
-  while(stop&&node?.fragment){
+  while(stop&&node){
+    if(node.classList.contains("frozenPage"))node=node.lastElementChild;
+    if(!node?.fragment)return;
     const {turn,joins}=node.fragment;
     if(turn&&stop.turn&&turn!==stop.turn)return;
     const folded=node.classList.contains("steps"),stack=folded?node.lastElementChild:node;
@@ -2320,6 +2325,7 @@ function continueInterruption(node,next){
     if(folded)toolSummary(node.firstElementChild,calls,true);
     node.fragment=null;
     stop=node.interruption=joins?{turn:turn??stop.turn}:null;
+    if(!node.previousElementSibling&&node.parentElement?.classList.contains("frozenPage"))node=node.parentElement;
     node=node.previousElementSibling;
   }
 }

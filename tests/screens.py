@@ -448,6 +448,16 @@ async def check_tool_interrupt(page):
       const calls=[...older.querySelectorAll(".record,.activity")].map(node=>node.toolEvent);
       if(calls.map(e=>e.pageEnd).join()!=="31,72"||calls.some(e=>e.status!=="unreported")||
          !older.querySelector(".interrupted")||older.querySelector(".turnEnd"))throw Error("lost interruption across pages");
+      // A stop can arrive after the missing middle page has been filled.
+      const frozen=el("div",null,"frozenPage"),gap=el("button",null,"earlier");
+      frozen.append(...render(pending));
+      const retained=frozen.querySelector(".record,.activity");
+      older.replaceChildren(frozen,gap);
+      appendRows(render(tool,stop),older);
+      if(retained.toolEvent.status!=="running")throw Error("crossed a missing page");
+      older.replaceChildren(frozen,...render(compact));
+      appendRows(render(tool,stop),older);
+      if(retained.toolEvent.status!=="unreported"||pending.status!=="running")throw Error("missed a late interruption");
       for(const first of [{...tool,turn_boundary:true},{...tool,turn:"b"},{role:"system",text:"需要确认"}]){
         older.replaceChildren();
         body.replaceChildren(...render(first,tool,stop));

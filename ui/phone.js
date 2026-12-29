@@ -432,13 +432,12 @@ const phone=(()=>{
     const group=sheet.source.closest(".steps");
     if(group)group.open=true;
     const old=sheet.event,rendered=sheet.source.toolEvent;
+    if(!["running","unreported"].includes(old.status)||!old.id)return;
     // A retained call can move to an older page just as the run stops.
-    if(old.status==="running"&&old.id&&rendered?.status==="unreported"&&
-       sheet.source.isConnected&&callKey(rendered)===callKey(old))return updateSheet(rendered);
-    if(!["running","unreported"].includes(old.status)||!old.id||old.pageEnd!=null)return;
-    const next=events.find(e=>e.kind==="tool"&&e.id===old.id&&e.turn===old.turn&&e.position===old.position);
-    const shown=next?.status==="running"&&rendered?.status==="unreported"?rendered:next;
-    if(shown&&json(shown)!==json(old))updateSheet(shown);
+    const stopped=rendered?.status==="unreported"&&sheet.source.isConnected&&callKey(rendered)===callKey(old);
+    if(!stopped&&old.pageEnd!=null)return;
+    const shown=stopped?rendered:events.find(e=>e.kind==="tool"&&e.id===old.id&&e.turn===old.turn&&e.position===old.position);
+    if(shown&&shown!==old&&json(shown)!==json(old))updateSheet(shown);
   }
   function syncApprovalSheet(cards){
     const sheet=activeSheet();
