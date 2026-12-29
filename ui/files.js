@@ -822,6 +822,8 @@ const messageFiles=(()=>{
   // Opening the modal is synchronous. Its read must never disable the
   // trigger that the browser restores focus to when the user presses Esc.
   function open(f,intent="preview",parent=null,folder=null){
+    const remote=mobile&&!f.saved&&!f.local&&!parent&&!folder&&intent==="preview";
+    if(remote&&!online&&offlineFiles.openIfSaved(f))return;
     close();
     projectPreview=!!f.path||fromProject.has(f.local)||!!parent?.restricted;
     viewingTaskPath=!!taskPath(f);
@@ -856,6 +858,11 @@ const messageFiles=(()=>{
     }
     render().catch(e=>{
       if(!live())return;
+      if(remote&&connectionInterrupted(e)&&offlineFiles.openIfSaved(f))return;
+      if(f.saved){
+        status.textContent="无法读取本机副本。请在联网后重新打开原文件。";
+        return;
+      }
       if(f.path)displays.refresh(f,{unavailable:e.message==="FILE_TOO_LARGE"?"超出预览上限":"暂时无法预览"});
       if(f.path&&e.message==="FILE_TOO_LARGE"){
         status.textContent=[failure(e),origin,f.path].filter(Boolean).join(" · ");
@@ -917,6 +924,11 @@ const messageFiles=(()=>{
     }
     async function render(){
       if(f.path&&overLimit(f.size))throw Error("FILE_TOO_LARGE");
+      if(f.saved&&!f.local){
+        status.textContent="正在读取本机副本…";
+        const bytes=await offlineFiles.read(f.saved.peer,f.saved.row,live);
+        f={...f,local:memoryFile(bytes,f.name,f.mime)};
+      }
       const source=folder?.source||byteSource(f);
       const workbook=/\.xlsx$/i.test(f.name);
       const isZip=!parent&&(/\.zip$/i.test(f.name)||/^application\/(zip|x-zip-compressed)$/.test(f.local?.type||f.mime));
@@ -952,7 +964,7 @@ const messageFiles=(()=>{
           const restricted=projectPreview;
           // Member paths are display-only. Return to the same pinned directory.
           open({name,local:memoryFile(member,name,"")},"preview",{
-            restricted,kind,label:[originLabel,f.name,position.path].filter(Boolean).join(" / "),
+            restricted,saved:f.saved,kind,label:[originLabel,f.name,position.path].filter(Boolean).join(" / "),
             restore:()=>open(f,"preview",null,{...position,source:input})
           });
         }};
@@ -961,7 +973,9 @@ const messageFiles=(()=>{
       // A source-line hint is meaningful only for a decoded text view.
       const line=text!==undefined&&!archive?f.line:null;
       const title=$("fileTitle"),path=f.path||f.name,detail=info({...f,line,size:source.size});
-      const canExport=!(projectPreview&&catalog?.file_policy?.preview_only);
+      const saved=f.saved||parent?.saved;
+      const canExport=!saved?.row.limited&&!(projectPreview&&catalog?.file_policy?.preview_only);
+      if(saved)detail.unshift("本机副本",new Date(saved.row.time).toLocaleString());
       if(!canExport)detail.push("仅预览");
       if(origin)detail.push(origin);
       if(parent)detail.push("来自 "+parent.label);
@@ -1041,7 +1055,7 @@ const messageFiles=(()=>{
       if(intent==="share"&&mobile)share?.click();
     }
   }
-  return {listedSize,card,cards,folderHints,similarNames,open,bindMenu,back,close,closeProject,reset,inline,tool,checkUpload,prepareUpload,
+  return {size,listedSize,projectRef,card,cards,folderHints,similarNames,open,bindMenu,back,close,closeProject,reset,inline,tool,checkUpload,prepareUpload,
     syncReferences,syncDisplay:displays.syncDisplay,pressedAnchor:displays.pressedAnchor,choosingPath,sync:()=>syncActions?.()};
 })();
 

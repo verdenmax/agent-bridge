@@ -247,6 +247,7 @@ const computers=(()=>{
     const changed=active!==book.active;
     await persist(entries,active,preferred);
     await historyCache.erase(id).catch(()=>{});
+    await offlineFiles.erase(id);
     taskReplies.forget(id);
     scratch.delete(id);
     if(!entries.length)landing();
@@ -281,6 +282,7 @@ const computers=(()=>{
     field.oninput=sync;sync();
     field.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing)save.click();};
     const options=id===book.preferred?[]:[prefer];
+    options.push(offlineFiles.shortcut(()=>edit(entry,field.value,visit),id));
     options.push(button("忘记这台电脑","quiet danger wide",()=>{
       if(saving)return done();
       const cancel=()=>edit(entry,field.value,visit);
@@ -290,7 +292,7 @@ const computers=(()=>{
         try{await forget(entry,confirm);}finally{back.disabled=false;}
       });
       // A long name (including its distinguishing ID) must scroll with the body.
-      const detail=el("p","仅从本机移除「"+label(entry)+"」。若要撤销授权，请在电脑上打开「已配对设备」。");
+      const detail=el("p","从本机移除「"+label(entry)+"」和它的离线记录及文件。若要撤销授权，请在电脑上打开「已配对设备」。");
       detail.id="forgetDetails";confirm.setAttribute("aria-describedby",detail.id);
       editorModal(()=>true,"忘记这台电脑？",detail,guardRepeat(confirm),back);
       parentPage(cancel);

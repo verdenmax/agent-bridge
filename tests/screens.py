@@ -14,7 +14,7 @@ from PIL import Image
 from playwright.async_api import async_playwright, expect
 import zxingcpp
 from clients import Phone, main
-from phone_ui import Device, agent_contract, touch_targets
+from phone_ui import Device, FileStore, agent_contract, touch_targets
 from file_preview import download_once,preview_contract,reply_cards
 
 
@@ -1086,7 +1086,10 @@ async def offline_history(b,link):
     writes=[]
     watch_gate=None
     arrived=asyncio.Event()
-    await b.call("grant",peer,"--machine","--persistent","--write")
+    await b.call("grant",peer,"--machine","--persistent","--write","--files")
+    copies,transfers=FileStore(),[]
+    note=b.project/"offline.txt"
+    note.write_text("first revision\n"+"离线阅读"*18000)
     files,requests,errors={},[],[]
     saved=target
     offline=False
@@ -1095,6 +1098,7 @@ async def offline_history(b,link):
         v=json.loads(raw)
         action=v["action"]
         if action=="load":return dict(ok=True,data=saved)
+        if action=="fileCache":return copies.call(v)
         if action=="save":
             assert v["routeOnly"] and v["target"]["entries"][0]["target"]==target
             saved=v["target"]
@@ -1107,6 +1111,7 @@ async def offline_history(b,link):
             return dict(ok=True,data=files.get(slot) if v["op"]=="read" else True)
         if action=="takeTour":return dict(ok=True,data=False)
         if action=="rpc":
+            if v["body"]["op"]=="file_chunk":transfers.append(v["body"].get("length"))
             if offline:return dict(ok=False,error="OFFLINE")
             op=v["body"]["op"]
             if op=="watch" and watch_gate:
@@ -1142,6 +1147,16 @@ async def offline_history(b,link):
                 await app.locator("#close").click()
             await open_log()
             assert requests[-1][0]["event_base"]=="0"
+            async def open_file(expected):
+                await app.evaluate("""()=>messageFiles.open({name:'offline.txt',path:'offline.txt',
+                    fileSession:current.session,project:current.project})""")
+                await expect(app.locator("#fileBody pre")).to_contain_text(expected)
+                await app.locator("#fileClose").click()
+            await open_file("first revision")
+            stored=copies.records[target["to"]["id"]]
+            async with asyncio.timeout(6):
+                while (None,-1) not in stored:await asyncio.sleep(.05)
+            assert len(stored)==3 and transfers
             await app.evaluate("loadEarlier()")
             async with asyncio.timeout(8):
                 while len(json.loads(files.get(-1,'{"rows":[]}'))["rows"])<2:await asyncio.sleep(.05)
@@ -1155,7 +1170,15 @@ async def offline_history(b,link):
                 return older["slot"]
             age_older(29)
             offline=True
+            transfers.clear()
             await app.reload()
+            await app.locator("#savedFileList").click()
+            await app.locator("#dialogBody .settingsItem").filter(has_text="offline.txt").click()
+            await expect(app.locator("#fileBody .fileInfo")).to_contain_text("本机副本")
+            await expect(app.locator("#fileBody pre")).to_contain_text("first revision")
+            await app.locator("#fileClose").click()
+            await app.locator("#close").click()
+            assert not transfers
             await app.locator("#localHistory .settingsItem").first.click()
             await expect(app.locator(".cacheReader")).to_contain_text("Cached message 169.")
             await app.get_by_text("加载更早的记录",exact=True).click()
@@ -1166,6 +1189,13 @@ async def offline_history(b,link):
             await open_log()
             page=requests[-1][1]["data"]
             assert page["reused_events"] and not page["events"]
+            # An occupied engine can reply with no body. Its placeholder
+            # must not replace the last complete page with an empty one.
+            await app.evaluate("""()=>historyCache.request("transcript",{session:current.session},
+              async()=>({events:[],writer_busy:true,event_version:"0:"+"0".repeat(64),
+                grant_revision:catalog.grant_revision}))""")
+            await app.evaluate("readHistory()")
+            assert requests[-1][1]["data"]["reused_events"]>0
             # A list can recover before the selected log. Cached events can
             # match exactly even though the host archived it in the meantime.
             text,send=app.locator("#text"),app.locator("#send")
@@ -1230,6 +1260,11 @@ async def offline_history(b,link):
             await expect(app.locator("#draftError")).to_be_hidden()
             await expect(text).to_have_value("核对期间编辑")
             assert writes==["create"]
+            await open_file("first revision")
+            assert transfers==[0],transfers
+            note.write_text(note.read_text().replace("first","final"))
+            await open_file("final revision")
+            assert len(transfers)>2
             log.write_text(log.read_text().replace("Cached message 169.","Updated message 169."))
             await app.evaluate("readHistory()")
             await expect(app.locator("#messages")).to_contain_text("Updated message 169.")
@@ -1287,18 +1322,27 @@ async def offline_history(b,link):
                 while len(json.loads(files[-1])["rows"])!=2:await asyncio.sleep(.05)
             # Turning storage off clears all pages and survives a cold start.
             await toggle("关闭并清空","开启离线阅读")
-            assert not files
+            assert not files and not stored
             await app.reload()
             await open_log("Cached message 171.")
             assert not files and "event_base" not in requests[-1][0]
+            await open_file("final revision")
+            assert not stored
             await toggle("开启离线阅读","关闭并清空")
+            await open_file("final revision")
             async with asyncio.timeout(6):
-                while not json.loads(files.get(-1,'{"rows":[]}'))["rows"]:await asyncio.sleep(.05)
+                while not json.loads(files.get(-1,'{"rows":[]}'))["rows"] or (None,-1) not in stored:
+                    await asyncio.sleep(.05)
             await b.call("revoke",peer)
             await app.evaluate("refresh({verifyScope:true})")
             await expect(app.locator("#welcome")).to_be_visible()
             async with asyncio.timeout(6):
                 while files:await asyncio.sleep(.05)
+            await app.locator("#savedDevices").click()
+            await app.locator(".deviceEdit").first.click()
+            await app.get_by_role("button",name="离线文件",exact=True).click()
+            await app.locator("#dialogBody .settingsItem").filter(has_text="offline.txt").click()
+            await expect(app.locator("#fileBody pre")).to_contain_text("final revision")
             assert not errors,errors
             print("PASS UI28")
         finally:
