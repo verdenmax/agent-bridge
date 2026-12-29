@@ -1595,7 +1595,7 @@ function controls(){
   let message="";
   if(history||issue){
     $("text").placeholder=!snapshot?"正在检查原会话…":blockedIssue?"":lock?"正在连接原会话…":"继续对话…";
-    message=blockedIssue||attempts.get(current.session)?.problem||"";
+    message=ready&&!lock&&issue===bindingPending?issue:blockedIssue||attempts.get(current.session)?.problem||"";
   }else{
     $("text").placeholder=taskOffline()?"会话已离线":!ready?"等待连接…":syncingTurn?"发送消息…":
       draftOnly?"写下草稿，本轮结束后可发送…":!sendable?blocked:
@@ -1622,7 +1622,7 @@ function controls(){
   if(snapshot?.readFailed&&message===readFailure)message="";
   if(projectFilesRemoved)message+=(message?" ":"")+"文件权限已变更，草稿中的项目附件已移除。";
   // Replacing an unchanged alert on each keystroke also clears a text selection.
-  const role=verifyProject&&!reviewPolicy&&!projectFilesRemoved?"status":"alert";
+  const role=(verifyProject||message===bindingPending)&&!reviewPolicy&&!projectFilesRemoved?"status":"alert";
   if($("draftError").getAttribute("role")!==role)$("draftError").setAttribute("role",role);
   syncPlainText($("draftError"),message);
   $("draftError").toggleAttribute("hidden",!snapshot||!message);
@@ -1643,7 +1643,7 @@ function controls(){
   else if(history||issue)status(watchError?"同步中":!snapshot?"检查中":"",!ready||issue?"off":"");
   else if(!ready)status("同步中",pages.resuming&&!watchError?"off resuming":"off");
   else status(active?"处理中":"",active?"busy working":"");
-  const running=waiting&&!occupied;
+  const running=waiting&&!occupied&&issue!==bindingPending;
   $("hint").classList.toggle("executionHint",running);
   $("hint").title=running?"Codex 正在执行，本轮结束后可发送。":"";
   syncPlainText($("hint"),running?"执行中":has("send_peer")?(active?"发送将排队":"协作消息"):(active&&has("steer")?"追加指令":""));
@@ -2910,7 +2910,11 @@ function linkResume(r,session){
 function moveHistoryDraft(r){
   const source=r.draftSource;
   delete r.draftSource;
-  moveDraft(source,r.session,r);
+  // An older receipt on the same managed binding can survive a failed
+  // preflight. The visible editor is newer. A late background transfer
+  // must still own the receipt, and neither may replace a live draft.
+  const fromEditor=current?.session===source&&historyDraftBinding(current)?.session===r.session;
+  moveDraft(source,r.session,fromEditor?undefined:r);
 }
 function moveDraft(source,session,owner){
   const saved=drafts.get(source);
@@ -5583,6 +5587,7 @@ async function refreshDesktop(){
 function library(){
   const panel=historyPanel();modal("会话",panel.root);return panel.start();
 }
+const bindingPending="原会话仍在处理上一次操作，可继续编辑草稿。";
 function resumeIssue(row,page,ignoreActivity=false){
   if(row.subagent)return "子 Agent 的工作记录仅供查看。";
   if(!page)return "正在检查原会话…";
@@ -5600,6 +5605,8 @@ function resumeIssue(row,page,ignoreActivity=false){
   if(live?.state==="active"&&!live.actions.includes("send_peer"))return live.actions.includes("steer")?
     "原会话正在运行，可从任务列表打开并追加指令。":"原会话正在运行，请等待本轮结束。";
   if(live&&!live.actions.some(a=>["send","send_peer","steer"].includes(a)))return "当前终端仅支持读取。";
+  // Opening a newer reply changes the reader, not the outstanding submission.
+  if(!ignoreActivity&&live?.managed&&busy.has(live.session))return bindingPending;
   return "";
 }
 async function openTask(row,{keepDialog=false}={}){

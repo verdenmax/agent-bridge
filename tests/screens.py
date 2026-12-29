@@ -6970,7 +6970,17 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(idle_dot).to_be_visible()
             # An approval still belongs to the live binding, even with a newer unread log.
             assert await idle_row.evaluate("row=>taskReplies.source({...row.task,pending_count:1}).session===row.dataset.session")
-            await idle_row.click()
+            # The newer log can show the reply while the original send is in
+            # flight. Keep editing, without starting another resume.
+            async with held_rejection("上次发言"):
+                await pc.locator("#text").fill("最初的草稿")
+                await idle_row.click()
+                await expect(pc.locator("#messages")).to_contain_text(history_line(1))
+                await expect(pc.locator("#draftError")).to_contain_text("可继续编辑草稿")
+                await expect(pc.locator("#draftError")).to_have_attribute("role","status")
+                await expect(pc.locator("#send")).to_be_disabled()
+                await expect(pc.locator("#text")).to_be_editable()
+                await pc.locator("#text").press("Enter")
         finally:
             await pc.evaluate("releaseBinding()")
         await expect(pc.locator("#messages")).to_contain_text(history_line(1))
@@ -6987,26 +6997,31 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # Editing in the newer history reader replaces the original draft.
         # The same row opens the idle binding after the reply has been read.
         await pc.locator("#text").fill("等本轮结束后再发")
-        # A late rejection belongs to the receipt immediately, even if the
-        # reader clears or submits this newer draft before leaving the page.
-        recovered=await pc.evaluate("""session=>{
-            const prior=attempts.get(session);
-            const r={session,generation:cycle,outgoing:{text:"上次发言",dispatched:true}};
-            attempts.set(session,r);
-            try{
-                finishOutgoing(r,true);
-                return r.unsent.map(item=>item.text);
-            }finally{
-                if(prior)attempts.set(session,prior);else attempts.delete(session);
-            }
-        }""",idle["session"])
-        assert recovered==["上次发言"]
+        # The original refusal belongs to the receipt. A subsequent resume
+        # can return the same binding without permission to dispatch the edit.
+        assert await pc.evaluate("id=>attempts.get(id).unsent.map(item=>item.text)",idle["session"])==["上次发言"]
+        resumed_binding=[]
+        async def read_only_binding(route):
+            body=route.request.post_data_json
+            if body["op"] not in ("create","send"):return await route.fallback()
+            resumed_binding.append(body.get("resume"))
+            await route.fulfill(json={"ok":True,"data":dict(idle,actions=["history"],readonly_reason="ARCHIVED")})
+        await pc.route("**/rpc",read_only_binding)
+        try:
+            await pc.locator("#send").click()
+            await expect(pc.locator("#draftError")).to_contain_text("已归档")
+            assert resumed_binding==[origin["session"]]
+        finally:
+            await pc.unroute("**/rpc",read_only_binding)
         await pc.locator("#filter").fill("")
         await pc.get_by_text("检查项目 1 的测试结果",exact=True).click()
         await expect(pc.locator("#text")).to_have_value("")
         await idle_row.click()
         await expect(pc.locator("#text")).to_have_value("等本轮结束后再发")
         await expect(pc.locator("#send")).to_be_enabled()
+        await pc.locator("#receipt").get_by_text("查看未发送的消息").click()
+        await expect(pc.locator("#dialogBody .bubble")).to_have_text(["上次发言"])
+        await pc.locator("#close").click()
         await idle_row.focus()
         # A delayed sidebar page can finish after the next activity check.
         old_page,release_page,page_delivered=asyncio.Event(),asyncio.Event(),asyncio.Event()
