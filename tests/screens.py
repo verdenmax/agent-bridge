@@ -6,6 +6,7 @@ import io
 import zipfile
 import json
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 import shutil
 import re
@@ -24,6 +25,24 @@ async def hold_key(page,key):
         await page.keyboard.down(key)
     finally:
         await page.keyboard.up(key)
+
+
+@asynccontextmanager
+async def hold_disabled(page,button):
+    # Chromium can emit a click when a disabled button becomes enabled
+    # between mouse down and up. Keep both events on the same control.
+    await expect(button).to_be_disabled()
+    await button.scroll_into_view_if_needed()
+    rect=await button.bounding_box()
+    point=(rect["x"]+rect["width"]/2,rect["y"]+rect["height"]/2)
+    await page.mouse.move(*point)
+    await page.mouse.down()
+    try:
+        yield
+        await expect(button).to_be_enabled()
+        assert await button.evaluate("(b,xy)=>b.contains(document.elementFromPoint(...xy))",point)
+    finally:
+        await page.mouse.up()
 
 
 async def visibility(page,hidden):
@@ -2018,20 +2037,22 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#text")).to_have_value("继续原会话")
         # A selected log has a separate watch from both the roster and the
         # history index. Its own read must recover before resuming a draft.
+        log_offline=True
         async def interrupt_log(route):
-            if route.request.post_data_json["op"]=="watch":return await route.abort()
+            if log_offline and route.request.post_data_json["op"]=="watch":return await route.abort()
             await route.continue_()
         await pc.route("**/rpc",interrupt_log)
         try:
             await pc.wait_for_function("()=>observing!==version")
             await pc.evaluate("refreshDesktop()")
             await expect(pc.locator("#live")).to_have_text("同步中")
-            await expect(pc.locator("#send")).to_be_disabled()
             await expect(pc.locator("#pair")).to_be_enabled()
             await expect(pc.locator("#text")).to_have_value("继续原会话")
+            async with hold_disabled(pc,pc.locator("#send")):
+                log_offline=False
+                await pc.evaluate("refreshDesktop()")
         finally:
             await pc.unroute("**/rpc",interrupt_log)
-        await pc.evaluate("refreshDesktop()")
         await expect(pc.locator("#send")).to_be_enabled()
         await expect(pc.locator("#text")).to_have_value("继续原会话")
         lockfile=b.project/".codex"/"thread-writer-locks"/(parent+".lock")
@@ -4646,9 +4667,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # A lost desktop approval cannot be retried as a fresh command. The
         # still-pending request is answered once over the real phone transport.
         decisions=[]
+        list_offline=True
         resolving,release_reply=asyncio.Event(),asyncio.Event()
         async def offline_approval(route):
             req=route.request.post_data_json
+            if list_offline and req["op"]=="list":return await route.abort()
             if req["op"] in ("resolve","status"): decisions.append((req["op"],req["id"]))
             if req["op"]=="resolve":
                 resolving.set()
@@ -4657,6 +4680,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await route.continue_()
         await pc.route("**/rpc",offline_approval)
         allow=pc.get_by_text("允许本次",exact=True)
+        # The approval is disabled through its fieldset. Reconnecting
+        # while the mouse is held must still require a fresh click.
+        await pc.evaluate("refresh({writerCheck:true})")
+        async with hold_disabled(pc,allow):
+            list_offline=False
+            await pc.evaluate("refresh({writerCheck:true})")
+        assert await allow.is_enabled() and not decisions
         await allow.click()
         await asyncio.wait_for(resolving.wait(),5)
         try:

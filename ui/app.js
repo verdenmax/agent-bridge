@@ -377,8 +377,10 @@ document.addEventListener("click",event=>{
     if($("dialogBody").contains(control))$("dialogTitle").focus({preventScroll:true});
     else if($("sessionPane").contains(control))$("sessionPane").focus({preventScroll:true});
   }
-  if(pressed&&(pressed.command!==composerCommand(control)||
-      pressed.touch&&(pressed.cancelled||control&&pressedButtons.get(control)!==pressed))){
+  // A mouse or pen can also click a button that was disabled on contact,
+  // including approvals inside a disabled fieldset during reconnection.
+  if(pressed&&(pressed.command!==composerCommand(control)||pressed.touch&&pressed.cancelled||
+      control&&pressedButtons.get(control)!==pressed)){
     if(pressed.touch)resetTaskFocus();
     event.preventDefault();event.stopImmediatePropagation();return;
   }
