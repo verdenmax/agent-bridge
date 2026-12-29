@@ -34,6 +34,8 @@ class Device:
         self.camera_granted = False
         self.settings_failure = False
         self.save_gate = None
+        self.save_error = None
+        self.watch_gate = None
         self.disconnect_gate = None
         self.scope_gate = None
         self.scope_offline = False
@@ -52,6 +54,8 @@ class Device:
             return {"ok":False,"error":"OFFLINE"}
         if body.get("scope_only") and self.scope_gate:
             await asyncio.wait_for(self.scope_gate.wait(),15)
+        if body.get("op")=="watch" and self.watch_gate:
+            await asyncio.wait_for(self.watch_gate.wait(),15)
         if body.get("op")=="send" and self.lost_send=="armed":
             self.lost_send=body["id"]
             return {"ok":False,"error":"OFFLINE"}
@@ -61,6 +65,7 @@ class Device:
             return {"ok":True,"data":{"state":"rejected","detail":"BUSY"}}
         if action=="save" and self.save_gate:
             await self.save_gate.wait()
+            if self.save_error:return {"ok":False,"error":self.save_error}
         if action=="disconnect" and self.disconnect_gate:
             await asyncio.wait_for(self.disconnect_gate.wait(),15)
         if action in ("savePart","copyImagePart","shareFilePart"):
@@ -389,6 +394,57 @@ class Device:
         await page.locator("#disconnect").click()
         await page.locator(".computers").click()
 
+    async def failed_switch(self):
+        page=self.page
+        # Reuse the authorized session for the post-create first watch.
+        # A save timeout must neither send the draft nor hide the active PC.
+        self.save_gate,self.watch_gate=asyncio.Event(),asyncio.Event()
+        self.save_error="OFFLINE"
+        self.lost_send="armed"
+        try:
+            await page.evaluate("""()=>select(current,{
+              initialText:"等待首屏的草稿",createdAtRevision:observationRevision})""")
+            await self.device_menu()
+            name=await page.locator(".deviceSelect b").first.inner_text()
+            await page.locator(".deviceSelect").last.click()
+            await expect(page.locator("#dialogBody [role=status]")).to_have_text("正在切换电脑…")
+            await expect(page.locator(".deviceSelect,.addComputer")).to_have_count(0)
+            await page.locator("#close").click()
+            await expect(page.locator("#deviceStatus")).to_be_visible()
+            self.watch_gate.set()
+            await expect(page.locator("#text")).to_have_value("等待首屏的草稿")
+            self.save_gate.set()
+            await expect(page.locator("#banner")).to_contain_text("保存电脑列表")
+            await expect(page.locator("#banner")).to_contain_text(name)
+            await expect(page.locator("#deviceStatus")).to_be_hidden()
+            await expect(page.locator("#shell")).to_have_js_property("inert",False)
+            await expect(page.locator("#send")).to_be_enabled()
+            assert self.lost_send=="armed"
+        finally:
+            self.watch_gate.set()
+            self.save_gate.set()
+            self.watch_gate=self.save_gate=self.save_error=self.lost_send=None
+        # An unanswered question belongs only to this conversation. Neither
+        # selecting the current computer nor cancelling a switch discards it.
+        await page.evaluate("""()=>decisions([{kind:"question",request:"switch-test",
+          title:"提问",questions:[{question:"备注"}]}])""")
+        answer=page.locator("#decisions textarea")
+        await answer.fill("本次回答")
+        await self.device_menu()
+        await page.locator(".deviceSelect").first.click()
+        await expect(answer).to_have_value("本次回答")
+        await self.device_menu()
+        await page.locator(".deviceSelect").last.click()
+        await page.get_by_text("返回继续回答",exact=True).click()
+        await expect(answer).to_have_value("本次回答")
+        await self.device_menu()
+        await page.locator(".addComputer").click()
+        await expect(page.locator("#choicePanel")).to_contain_text("放弃回答并添加电脑")
+        await page.keyboard.press("Escape")
+        await page.locator("#close").click()
+        await expect(answer).to_have_value("本次回答")
+        await page.evaluate("draw(snapshot)")
+
     async def computers(self, other, invitation, store, capture):
         page=self.page
         first=store["target"]["to"]["id"]
@@ -503,6 +559,8 @@ class Device:
         await expect(page.locator(".connectionInfo")).to_contain_text("仅查看")
         await expect(page.locator(".connectionInfo")).not_to_contain_text("审批和回答问题")
         await page.locator("#dialogBack").click()
+        await expect(page.locator(".noticeHelp")).to_contain_text("允许发送消息和处理审批")
+        await expect(page.locator(".noticeHelp")).not_to_contain_text("需重新开启")
         await page.locator(".computers").click()
         await page.locator(".deviceEdit").last.click()
         await page.emulate_media(color_scheme="dark")
@@ -582,6 +640,7 @@ class Device:
             try{await prior.call("history")}catch(e){return e.message==="STALE_BINDING"}
             return false
         }""")
+        await self.failed_switch()
         assert store["target"]["active"]==first and store["target"]["preferred"]==second
         # Notification relaunch targets its own active device. An ordinary launch follows the preference.
         store["notice"]=first
@@ -701,8 +760,30 @@ class Device:
         await expect(page.locator("#text")).to_have_value(draft)
         await page.locator("#text").fill("")
 
+    async def offline_settings(self):
+        page=self.page
+        defaults=page.get_by_text("新任务默认设置",exact=True)
+        enable=page.get_by_role("switch",name="后台审批提醒",checked=False)
+        await expect(defaults).to_be_visible()
+        await expect(enable).to_be_visible()
+        self.list_offline=True
+        try:
+            await page.wait_for_function("!refreshing")
+            await page.evaluate("refresh()")
+            # A separate grant read cannot revive stale host actions.
+            await page.evaluate("queryScope()")
+            await expect(defaults).to_have_count(0)
+            await expect(enable).to_have_count(0)
+        finally:
+            self.list_offline=False
+        await page.wait_for_function("!refreshing")
+        await page.evaluate("refresh()")
+        await expect(defaults).to_be_visible()
+        await expect(enable).to_be_visible()
+
     async def settings_grants(self,change_scope,visibility,phone_tag):
         page=self.page
+        await self.offline_settings()
         # These pages use local state. A narrower project grant shouldn't
         # dismiss them or redirect navigation back to the top of settings.
         for item,title in [("系统权限","系统权限"),("切换或添加电脑","我的电脑"),("检查更新","应用更新")]:

@@ -802,11 +802,11 @@ const phone=(()=>{
     });
     function updatePath(latest){
       if(!active())return;
-      if(!data&&latest&&online&&!switching){
-        data=latest;
-        showOptions(data);
-      }
-      showPath(latest);
+      // An older grant can arrive after the roster went offline. Keep
+      // the local stop action, but don't offer new host actions until verified.
+      data=online?latest:null;
+      showOptions(data);
+      showPath(data);
     }
     async function inspectRoute(){
       if(!active()||switching)return;
@@ -883,7 +883,8 @@ const phone=(()=>{
           if(focused)defaults.focus({preventScroll:true});
         }
       }else{
-        access.lastChild.textContent=value?"当前授权不包含新任务设置。":"暂时无法核对电脑权限。";
+        access.lastChild.textContent=value?"当前授权不包含新任务设置。":
+          isConnecting()?"正在核对电脑权限…":"暂时无法核对电脑权限。";
         if(!access.isConnected){
           const focused=document.activeElement===options.firstElementChild;
           options.firstElementChild.replaceWith(access);
@@ -892,18 +893,12 @@ const phone=(()=>{
       }
       allowAlerts?.(!!(value?.write&&value.decide));
     }
-    options.addEventListener("grantchange",event=>{
-      data=event.detail;showOptions(data);showPath(data);
-    });
+    options.addEventListener("grantchange",event=>updatePath(event.detail));
     let result;
     try{result=grant||await (!catalog&&catalogRequest?.generation===cycle?catalogRequest.promise:readScope());}
     catch(e){readError=failure(e);}
     if(!active())return;
-    if(!data){
-      data=result;
-      showOptions(data);
-      showPath(data);
-    }
+    if(!data)updatePath(result);
     scheduleRoute();
   }
   let noticeWrite;
@@ -911,13 +906,15 @@ const phone=(()=>{
     const state=settingStatus("bell","正在检查后台提醒…"),panel=el("div");
     const off=settingStatus("bell","后台审批提醒已关闭。"),help=el("div",null,"noticeHelp");
     const note="切换电脑后需重新开启。",hint=el("p",note);
-    help.append(hint,el("p","已有 Codex 终端还需开启「接收审批与提问」。"));
+    const codex="已有 Codex 终端还需开启「接收审批与提问」。",detail=el("p",codex);
+    help.append(hint,detail);
     let enabled,revision=0,changing=false,allowed=false;
     const unconfirmed="暂时无法确认本机提醒状态，请重新打开设置核对。";
     function show(value){
       if(typeof value!=="boolean")throw Error("暂时无法读取后台提醒状态。");
       enabled=value;
-      hint.textContent=note;
+      hint.textContent=enabled||allowed?note:"请在电脑上核对手机授权。";
+      detail.textContent=enabled||allowed?codex:"允许发送消息和处理审批后，可在这里开启提醒。";
       if($("dialogError").textContent===unconfirmed)$("dialogError").textContent="";
       if(!enabled&&!allowed){panel.replaceWith(off);return;}
       if(!panel.isConnected)off.replaceWith(panel);

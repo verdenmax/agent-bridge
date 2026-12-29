@@ -283,9 +283,11 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
 .pairArt{display:none}
 /* At startup and during a device switch neither pairing nor the old shell is usable. */
 #deviceStatus{display:none}
-.mobile #welcome[hidden]~#shell[hidden]~#deviceStatus{
-  display:grid;place-content:center;height:100%;background:var(--canvas);color:var(--muted)
+.mobile #welcome[hidden]~#shell:is([hidden],[inert])~#deviceStatus{
+  position:fixed;inset:0;z-index:5;display:grid;place-content:center;background:var(--canvas);color:var(--muted)
 }
+/* While the sheet is open its own status announces the same operation. */
+.mobile #shell[inert]~#deviceStatus:has(~#modal[open]){display:none}
 .mobile #welcome{
   --pair-accent:#574be5;--pair-panel:var(--canvas);--pair-wash:#eeedff;
   background:var(--pair-panel);padding:4px clamp(20px,6vw,34px) 0
