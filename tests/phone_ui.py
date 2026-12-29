@@ -734,6 +734,19 @@ class Device:
 
     async def settings_grants(self,change_scope,visibility,phone_tag):
         page=self.page
+        # An open form must follow the connection without losing edits.
+        await page.get_by_text("新任务默认设置",exact=True).click()
+        await page.locator("#harness").select_option("claude")
+        self.list_offline=True
+        try:
+            await page.evaluate("refresh()")
+            await expect(page.locator("#startTask")).to_be_disabled()
+        finally:
+            self.list_offline=False
+        await page.evaluate("refresh()")
+        await expect(page.locator("#startTask")).to_be_enabled()
+        await expect(page.locator("#harness")).to_have_value("claude")
+        await page.locator("#dialogBack").click()
         # These pages use local state. A narrower project grant shouldn't
         # dismiss them or redirect navigation back to the top of settings.
         for item,title in [("系统权限","系统权限"),("切换或添加电脑","我的电脑"),("检查更新","应用更新")]:

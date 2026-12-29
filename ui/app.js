@@ -462,7 +462,8 @@ function presentDialog(dialog){
       origin.scrollIntoView({block:"nearest",inline:"nearest"});
     };
   }else if(dialog.matches("#modal,#fileViewer")&&
-           (origin?.matches(".fileScroll .fileEntry")||action&&origin.closest("#attachments,#agentMessages,.toolSheet"))){
+           (origin?.matches(".fileScroll .fileEntry,.copyList .settingsItem,.savedFileReference button")||
+             action&&origin.closest("#attachments,#agentMessages,.toolSheet"))){
     // The covered list or reader may have shrunk while focus was in the dialog.
     // Let a retry, attachment or path insertion finish moving focus first.
     const directory=origin.closest(".fileScroll");
@@ -1188,7 +1189,7 @@ function interruptedDraft(error){
   typingOffline=box===document.activeElement&&!box.disabled&&connectionInterrupted(error)?version:null;
 }
 function controls(){
-
+  $("startTask")?.sync?.();
   $("taskFolder").hidden=!current||!projectFiles();
   $("taskFolder").disabled=!online;
   $("sessionMeta").classList.toggle("folderLink",!mobile&&!$("taskFolder").hidden&&online);
@@ -3502,7 +3503,8 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     const updateAction=()=>{
       const info=installed?.[h.value];
       missing.hidden=!unavailable;
-      go.disabled=!missing.hidden||(!settings&&!!info&&!info.selected);
+      go.disabled=!online||!missing.hidden||(!settings&&!!info&&!info.selected);
+      if(!form.disabled)go.textContent=online?pending.textContent:"等待重新连接";
     };
     // Remember explicit choices only inside this form, including a return
     // to engine defaults. setModels rechecks them against the latest catalog.
@@ -3577,6 +3579,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       }
     };
     async function commit(){
+      if(!online)throw Error("OFFLINE");
       const generation=cycle,spec=selection();
       if(settings){
         await saveDefaults(spec);
@@ -3648,6 +3651,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       finally{form.disabled=go.hidden;go.textContent=pending.textContent;}
     });
     go.id="startTask";
+    go.sync=updateAction;
     setModels();
     fields.replaceChildren(...(project?.nodes||[]),top,section,missing,installHint);
     pending.replaceWith(go);
@@ -3897,7 +3901,7 @@ function historyPanel(search,filtersState,initial=filtersState){
   }
   filters.append(project,sort);root.append(caption,filters,list);
   let seq=0,timer,rows=[],next=null,activeRows=[],total,loading=false,loadError="",firstRead=0;
-  let projects=[],projectList="",labels=new Map(),pinPoll,groupBy=sort.value,namesRevision;
+  let projects=[],projectList="",labels=new Map(),pinPoll,groupBy=sort.value,namesRevision,itemsRevision;
   const pane=compact?$("sessionPane"):$("dialogBody");
   const folder=path=>labels.get(path)||folderName(path);
   const atTop=()=>compact||drawer?.panel?.root===root;
@@ -4099,7 +4103,8 @@ function historyPanel(search,filtersState,initial=filtersState){
       if(!page||!active())return;
       // The rows can predate a poll that already observed a pin on another device.
       const tasks=page.desktop_tasks||page.items.filter(r=>r.desktop_running);
-      if(pinPoll?.read>read&&(changedPins(page.items)||activityChanged(tasks,pinPoll)||pinPoll.names!==page.names_revision))
+      if(pinPoll?.read>read&&(changedPins(page.items)||activityChanged(tasks,pinPoll)||
+         pinPoll.names!==page.names_revision||pinPoll.itemsRevision!==page.items_revision))
         return load(0,page.items.length,true);
       firstRead=0;retry=null;
       groupBy=filter.sort;
@@ -4111,6 +4116,7 @@ function historyPanel(search,filtersState,initial=filtersState){
       syncRosterPins([...fetched,...(page.desktop_tasks||[])],read);
       if(selected&&read>=appliedActivity&&fetched.includes(selected))selectedHistoryPin(selected.pinned,read);
       rows=page.items;next=page.next;total=page.total;namesRevision=page.names_revision;
+      itemsRevision=page.items_revision;
       syncActivity(page);rememberLogs(rows);
       if(filtersState&&(!mobile||!filter.query&&!filter.project&&filter.sort==="recent"))filtersState.depth=rows.length;
       const observed=trackDesktop(page,read,!!filter.query||!!filter.project);
@@ -4165,7 +4171,7 @@ function historyPanel(search,filtersState,initial=filtersState){
     // order while retaining native start times across all repaints.
     if(recent)activeRows=tasks;
     const previous=pinPoll;
-    pinPoll={...latestPins,tasks,active:new Set(page.desktop_active),names:page.names_revision};
+    pinPoll={...latestPins,tasks,active:new Set(page.desktop_active),names:page.names_revision,itemsRevision:page.items_revision};
     // The activity query can replace only the same, unfiltered first page.
     // Retire a slower request so its failure cannot cover the newer rows.
     const restored=firstRead&&latestPins.read>firstRead;
@@ -4173,14 +4179,14 @@ function historyPanel(search,filtersState,initial=filtersState){
     // A CLI rename can change search membership and title order without
     // changing the rollout timestamp. Re-query retained or filtered pages.
     const titles=new Map(page.items.map(r=>[r.session,r.title]));
-    const changed=!loading&&(changedPins(rows,previous)||namesRevision!==page.names_revision||
+    const changed=!loading&&(changedPins(rows,previous)||namesRevision!==page.names_revision||itemsRevision!==page.items_revision||
       page.names_revision==null&&!!q.value.trim()||
       rows.some(r=>titles.has(r.session)&&titles.get(r.session)!==r.title));
     if(!loading&&(retry?.depth>60||!recent&&activityChanged(activeRows,pinPoll)))return load(0,pageDepth(),true);
     if(!loading&&(restored||changed||!pane.scrollTop&&!root.contains(document.activeElement))&&
       !q.value.trim()&&!project.value&&sort.value==="recent"&&(restored||rows.length<=60)){
       redraw||=next!==page.next||total!==page.total||json(projects)!==json(page.projects)||json(rows)!==json(page.items);
-      groupBy="recent";retry=null;namesRevision=page.names_revision;
+      groupBy="recent";retry=null;namesRevision=page.names_revision;itemsRevision=page.items_revision;
       rows=page.items;next=page.next;total=page.total;projects=page.projects;loadError="";
     }else if(changed)return load(0,pageDepth(),true);
     if(redraw||activeRows.length)paint(true);

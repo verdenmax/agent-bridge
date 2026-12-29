@@ -1600,6 +1600,20 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         search=pc.locator("#filter")
         await search.fill("另一端改名")
         await expect(pc.locator("#recent")).to_contain_text("没有匹配的会话")
+        # An unnamed task can enter and leave a search without a name change.
+        # Touch the empty name index to expire the host discovery cache.
+        incoming=folder/"new-search-result.jsonl"
+        incoming.write_text("\n".join(map(json.dumps,[
+            {"type":"session_meta","payload":{"cwd":other_project,"id":"10000000-0000-4000-8000-000000000001"}},
+            {"type":"response_item","payload":{"type":"message","role":"user","content":[{"text":"另一端改名计划"}]}}
+        ]))+"\n")
+        names_file.touch()
+        await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+        await expect(links.filter(has_text="另一端改名计划")).to_have_count(1)
+        incoming.unlink()
+        names_file.unlink()
+        await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+        await expect(links).to_have_count(0)
         names_file.write_text(json.dumps({"id":"00000000-0000-4000-8000-000000000001",
                                          "thread_name":"另一端改名"})+"\n")
         await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
