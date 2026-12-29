@@ -10,6 +10,8 @@ const historyCache=(()=>{
   const validTime=until=>Number.isFinite(until)&&until>Date.now();
   const fresh=record=>validTime(record.time+week)&&record.time<=Date.now()+60000;
   let state,expiry,homeKey,queue=Promise.resolve();
+  // A failed OS deletion must not reopen that index on a device switch.
+  const uncleared=new Set();
   // A clear must run after outstanding writes and before the next mount.
   function serial(fn){
     const job=queue.then(fn);
@@ -27,7 +29,8 @@ const historyCache=(()=>{
     const items=heads(),visible=items.length>0,home=$("localHistory");
     for(const b of document.querySelectorAll(".cachedHistory"))b.hidden=!visible;
     const status=$("cacheStatus");
-    if(status)status.textContent=state?.error?"读取或保存失败":state?.book?"已开启":"未开启";
+    if(status)status.textContent=state?.busy||state?.error||(state?.book?"已开启":"未开启");
+    if($("cacheAction")&&state)syncPolicy(state);
     const showHome=!current&&!online&&visible&&!$("shell").hidden;
     const key=showHome&&json(items.map(r=>[r.session,r.time]));
     if(key!==homeKey){
@@ -52,12 +55,26 @@ const historyCache=(()=>{
     clearTimeout(expiry);state=null;clearView();refresh();
   }
   function erase(peer){
-    if(state?.peer===peer){
+    uncleared.add(peer);
+    const s=state?.peer===peer?state:null;
+    if(s){
       clearTimeout(expiry);
-      state.book=null;state.hot.clear();state.epoch++;
+      s.book=null;s.hot.clear();s.busy="正在清空…";s.error=null;
+      const epoch=++s.epoch;
       clearView();refresh();
+      return serial(clear).finally(()=>{
+        if(state===s&&epoch===s.epoch){
+          s.busy=null;
+          if(uncleared.has(peer))s.error="清空失败";
+          refresh();
+        }
+      });
     }
-    return serial(()=>disk(peer,"clear"));
+    return serial(clear);
+    async function clear(){
+      await disk(peer,"clear");
+      uncleared.delete(peer);
+    }
   }
   function retire(s,rows){
     const book=s.book;
@@ -67,7 +84,7 @@ const historyCache=(()=>{
       if(s.book!==book)return;
       for(const r of rows)await disk(s.peer,"write",r.slot,"");
       await index(s);
-    }).catch(()=>{s.error=true;});
+    }).catch(()=>{if(s===state&&s.book===book){s.error="保存失败";refresh();}});
     clearView();refresh();
   }
   function expire(s){
@@ -89,11 +106,13 @@ const historyCache=(()=>{
     state.grant=grant||null;state.until=until;
     if(state.book&&(state.book.grant!==grant||state.book.until>until))
       erase(state.peer).catch(()=>{});
+    else if($("cacheAction"))syncPolicy(state);
   }
   function mount(peer){
     detach();
-    const s=state={peer,hot:new Map(),epoch:0,reads:0};
+    const s=state={peer,hot:new Map(),epoch:0,reads:0,busy:"正在读取…"};
     s.ready=serial(async()=>{
+      if(uncleared.has(peer)){erase(peer).catch(()=>{});return;}
       const raw=await disk(peer,"read");
       if(s!==state||s.epoch||!raw)return;
       const book=JSON.parse(raw);
@@ -102,43 +121,58 @@ const historyCache=(()=>{
         erase(peer).catch(()=>{});return;
       }
       for(const item of book.rows)item.seq=0;
-      s.book=book;expire(s);refresh();
-    }).catch(()=>{if(s===state){s.error=true;refresh();}});
+      s.book=book;expire(s);
+    }).catch(()=>{s.error="读取失败";}).finally(()=>{
+      if(s===state&&!s.epoch){s.busy=null;refresh();}
+    });
+  }
+  function syncPolicy(s){
+    const action=$("cacheAction"),hint=$("cacheHint");
+    const clear=s.book||s.error,available=s.grant&&validTime(s.until);
+    action.disabled=!!s.busy||(!clear&&!available);
+    action.className=clear?"border danger wide":"primary wide";
+    action.textContent=s.busy||(s.error==="清空失败"?"重试清空":clear?"关闭并清空":"开启离线阅读");
+    hint.textContent=s.busy?"":
+      s.error==="清空失败"?"未能清空离线记录，手机上可能仍有副本。请检查应用存储后重试。":
+      s.error?"离线记录"+s.error+"，请检查应用存储和可用空间。":
+      !clear&&!available?"请连接支持离线阅读的电脑端后再开启。":"";
+    hint.hidden=!hint.textContent;
   }
   function policy(back){
     const s=state;
     if(!s)return;
-    const on=!!s.book;
     const intro=el("p","仅限「"+computers.title()+"」。加密保存最近查看的消息和工具记录，最多 12 页，单页超过 300 KiB 跳过。不下载附件和项目文件。");
     const privacy=el("p","离线只能阅读，不能发言或审批。离线期间无法获知电脑撤权，重新连接核实后会清除失效记录。");
-    const action=button(on||s.error?"关闭并清空":"开启离线阅读",on||s.error?"border danger wide":"primary wide",async()=>{
-      if(state!==s)return;
-      action.disabled=true;
+    const action=button("","wide",async()=>{
+      if(state!==s||s.busy)return;
+      if(s.book||s.error)return erase(s.peer).catch(()=>{});
+      if(!s.grant||!validTime(s.until))throw Error("请先连接已更新的电脑端。");
+      const book={grant:s.grant,until:s.until,rows:[]},epoch=++s.epoch;
+      s.busy="正在开启…";refresh();
       try{
-        if(on||s.error)await erase(s.peer);
-        else{
-          if(!s.grant||!validTime(s.until))throw Error("请先连接已更新的电脑端。");
-          const book={grant:s.grant,until:s.until,rows:[]},epoch=++s.epoch;
-          await serial(()=>disk(s.peer,"write",-1,json(book)));
-          if(s!==state||epoch!==s.epoch||s.grant!==book.grant){await erase(s.peer);return;}
-          s.book=book;expire(s);
-          // Only refresh the visible page. No background transcript crawl.
-          if(current&&online){
-            restartObservations();
-            if(current.state==="history"&&snapshot)readHistory();
-          }
-        }
-        if(state!==s)return;
-        s.error=false;refresh();
-        if(inDialog(action))policy(back);
-      }finally{action.disabled=false;}
-    });
+        await serial(()=>disk(s.peer,"write",-1,json(book)));
+        if(epoch!==s.epoch)return;
+        if(s.grant!==book.grant||book.until>s.until){await erase(s.peer).catch(()=>{});return;}
+        if(s!==state)return;
+        s.book=book;expire(s);
+      }catch{
+        if(s.epoch===epoch)s.error="保存失败";
+        return;
+      }finally{
+        if(s===state&&s.epoch===epoch){s.busy=null;refresh();}
+      }
+      // Only refresh the visible page. No background transcript crawl.
+      if(current&&online&&s.book===book){
+        restartObservations();
+        if(current.state==="history"&&snapshot)readHistory();
+      }
+    },{keepFocus:true});
+    const hint=el("p");
+    hint.id="cacheHint";hint.setAttribute("role","status");
+    action.id="cacheAction";
     const list=shortcut(()=>policy(back));
-    settingsModal("离线阅读",intro,el("p","最多保留 7 天，授权提前过期时停止显示。"),privacy,list,action);
-    if(!on&&!s.error&&!s.grant){
-      action.disabled=true;
-      action.after(el("p","请连接支持离线阅读的电脑端后再开启。"));
-    }
+    settingsModal("离线阅读",intro,el("p","最多保留 7 天，授权提前过期时停止显示。"),privacy,list,hint,action);
+    syncPolicy(s);
     parentPage(back);
   }
   async function read(s,row){
@@ -170,7 +204,7 @@ const historyCache=(()=>{
       if(s.book!==book||!book.rows.includes(row))return;
       await disk(s.peer,"write",row.slot,body);
       if(s.book===book)await index(s);
-    }).catch(()=>{if(s===state&&s.book===book){s.error=true;refresh();}});
+    }).catch(()=>{if(s===state&&s.book===book){s.error="保存失败";refresh();}});
     expire(s);refresh();
   }
   function remember(s,book,meta,events,version){

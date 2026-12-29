@@ -1264,7 +1264,7 @@ async def offline_history(b,link):
     peer=phone.native(dict(action="identity"))["data"]
     await b.call("grant",peer,"--machine","--persistent")
     files,requests,errors={},[],[]
-    offline=False
+    offline=fail_clear=False
     async def native(raw):
         v=json.loads(raw)
         action=v["action"]
@@ -1272,7 +1272,9 @@ async def offline_history(b,link):
         if action=="historyCache":
             assert v["peer"]==target["to"]["id"]
             slot=v.get("slot",-1)
-            if v["op"]=="clear":files.clear()
+            if v["op"]=="clear":
+                if fail_clear:return dict(ok=False,error="DEVICE_STORAGE")
+                files.clear()
             if v["op"]=="write":files[slot]=v["data"]
             return dict(ok=True,data=files.get(slot) if v["op"]=="read" else True)
         if action=="takeTour":return dict(ok=True,data=False)
@@ -1303,7 +1305,22 @@ async def offline_history(b,link):
             await app.locator("#switcher").click()
             await app.locator("#disconnect").click()
             await app.locator("#offlineReading").click()
-            await app.get_by_text("开启离线阅读",exact=True).click()
+            enable=app.get_by_text("开启离线阅读",exact=True)
+            await enable.click()
+            # Never claim a successful deletion if the device refused it.
+            fail_clear=True
+            await app.get_by_text("关闭并清空",exact=True).click()
+            retry=app.get_by_text("重试清空",exact=True)
+            await expect(retry).to_be_visible()
+            await app.locator("#dialogBack").click()
+            await expect(app.locator("#cacheStatus")).to_have_text("清空失败")
+            assert files
+            fail_clear=False
+            await app.locator("#offlineReading").click()
+            await retry.click()
+            await expect(enable).to_be_enabled()
+            assert not files
+            await enable.click()
             await app.locator("#close").click()
             async with asyncio.timeout(6):
                 while not json.loads(files.get(-1,'{"rows":[]}'))["rows"]:await asyncio.sleep(.05)
