@@ -7613,7 +7613,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         pane=pc.locator("#sessionPane")
         active=pc.locator("#roster .entry").filter(has_text="分析输入记录")
         await expect(active).to_have_count(1)
-        await expect(active).to_contain_text("仅查看")
+        await expect(active.locator(".taskInfo")).to_have_text(re.compile("^仅查看"))
+        await expect(active.locator(".taskSpinner")).to_have_accessible_name("正在执行")
         # The running log wins over its idle binding. Its stale pin cannot
         # cover the new roster while the next activity poll is still pending.
         for pinned in (True,False):
