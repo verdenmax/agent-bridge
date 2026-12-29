@@ -787,6 +787,7 @@ async def check_default_save(pc):
 async def check_creation_recovery(page):
     # A rejection learned after closing the editor must still require detection.
     created,checked=[],[]
+    rejection="HARNESS_UNAVAILABLE"
     async def refuse(route):
         req=route.request.post_data_json
         if req["op"]=="create":
@@ -794,7 +795,7 @@ async def check_creation_recovery(page):
             data=dict(state="unknown",detail="TIMEOUT")
         elif req["op"]=="status" and req["id"] in created:
             checked.append(req["id"])
-            data=dict(state="rejected",detail="HARNESS_UNAVAILABLE")
+            data=dict(state="rejected",detail=rejection)
         else:return await route.fallback()
         await route.fulfill(json=dict(ok=True,data=data))
     await page.route("**/rpc",refuse)
@@ -807,17 +808,19 @@ async def check_creation_recovery(page):
         await page.keyboard.press("Escape")
         label=await page.locator("#taskPicker").get_attribute("title")
         go=page.locator("#startTask")
-        await go.press("Enter")
-        await expect(page.locator(".taskReceipt button")).to_have_text("查询状态")
-        await page.locator("#close").click()
-        await page.locator("#taskCheck").click()
-        summary=page.locator("#dialogBody .creationSummary")
-        await expect(summary).to_contain_text("Codex · "+label)
-        await expect(summary.locator(".creationText")).to_have_text("空任务")
-        await expect(summary.locator("button")).to_have_text("查询状态")
-        await summary.locator("button").press("Enter")
-        await page.get_by_role("button",name="重新编辑").click()
-        await expect(go).to_be_disabled()
+        async def reopen():
+            await go.press("Enter")
+            await expect(page.locator(".taskReceipt button")).to_have_text("查询状态")
+            await page.locator("#close").click()
+            await page.locator("#taskCheck").click()
+            summary=page.locator("#dialogBody .creationSummary")
+            await expect(summary).to_contain_text("Codex · "+label)
+            await expect(summary.locator(".creationText")).to_have_text("空任务")
+            await expect(summary.locator("button")).to_have_text("查询状态")
+            await summary.locator("button").press("Enter")
+            await page.get_by_role("button",name="重新编辑").click()
+            await expect(go).to_be_disabled()
+        await reopen()
         await expect(page.locator(".installHint")).to_contain_text("电脑未找到")
         await page.locator("#harness").select_option("claude")
         await expect(go).to_be_enabled()
@@ -826,7 +829,21 @@ async def check_creation_recovery(page):
         await page.get_by_role("button",name="重新检测").click()
         await expect(go).to_be_enabled()
         await expect(page.locator("#taskPicker")).to_have_attribute("title",label)
-        assert len(created)==1 and checked==created
+        # Changing the effort cannot make a rejected model valid.
+        rejection="BAD_MODEL"
+        await reopen()
+        await expect(page.locator("#dialogError")).to_contain_text("没有这个模型")
+        await page.locator("#taskPicker").click()
+        await page.locator("#effortRange").press("Home")
+        await page.keyboard.press("Escape")
+        await expect(go).to_be_disabled()
+        await page.locator("#harness").select_option("claude")
+        await expect(go).to_be_enabled()
+        await page.locator("#harness").select_option("codex")
+        await expect(go).to_be_disabled()
+        await page.get_by_role("button",name="重新检测").click()
+        await expect(go).to_be_enabled()
+        assert len(created)==2 and checked==created
         await page.locator("#close").click()
         await page.locator("#taskCheck").click()
         await page.get_by_role("button",name="丢弃草稿").click()
@@ -3975,6 +3992,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#prompt").evaluate("e=>{e.setSelectionRange(25,29);e.scrollTop=112}")
         await pc.locator("#startTask").click()
         await expect(pc.locator("#dialogError")).to_contain_text("不支持此推理强度")
+        await expect(pc.locator("#startTask")).to_be_disabled()
         await expect(retry_models).to_be_enabled()
         await expect(retry_models).to_be_focused()
         await expect(pc.locator("#prompt")).to_have_value(long_draft)
@@ -3985,15 +4003,20 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(retry_models).not_to_be_visible()
         await pc.locator("#harness").select_option("codex")
         await expect(pc.locator("#dialogError")).to_contain_text("不支持此推理强度")
+        await expect(pc.locator("#startTask")).to_be_disabled()
         await expect(retry_models).to_be_enabled()
         await pc.locator("#taskPicker").click()
         await pc.locator("#effortRange").press("Home")
         await pc.keyboard.press("Escape")
         await expect(pc.locator("#dialogError")).to_be_empty()
+        await expect(pc.locator("#startTask")).to_be_enabled()
         await expect(retry_models).not_to_be_visible()
         await pc.locator("#taskPicker").click()
         await pc.locator("#effortRange").press("End")
         await pc.keyboard.press("Escape")
+        await expect(pc.locator("#startTask")).to_be_disabled()
+        await retry_models.click()
+        await expect(pc.locator("#startTask")).to_be_enabled()
         # A rejection learned from a later receipt uses the same recovery UI.
         rejection="CODEX_MODELS_TIMEOUT"
         await pc.locator("#startTask").click()

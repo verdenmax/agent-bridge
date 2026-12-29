@@ -4802,8 +4802,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       // Blurring the manual path starts discovery just before a tap lands.
       // The engine default can be submitted while its catalog is loading.
       const checking=probe==="loading"||probe==="editing";
-      go.disabled=!online||conflict||!missing.hidden||settings&&!fields.changed()||
-        h.value==="antigravity"&&rejectsChoice(modelErrors.get(h.value))||
+      go.disabled=!online||conflict||!missing.hidden||settings&&!fields.changed()||!!rejectedChoice()||
         (checking||probeError===projectError)&&!!preferred().model||
         (!settings&&(installationErrors.has(h.value)||!!info&&!info.selected));
       const label=checking?(preferred().model?"等待读取模型":"使用引擎默认值创建"):pending.textContent;
@@ -4816,6 +4815,15 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     const choices=new Map();
     const preferred=()=>choices.get(h.value)||(defaults.harness===h.value?defaults:{});
     const differentProject=()=>project&&h.value==="codex"&&project.value()!==data.project;
+    // Remember refusals only in this form. A rejected model stays unavailable
+    // at every effort, while a rejected effort blocks only that exact pair.
+    const rejectedChoices=new Map();
+    const modelScope=()=>json([h.value,h.value==="codex"?project?.value():null]);
+    const modelKey=wholeModel=>json([preferred().model||"",wholeModel?null:preferred().effort||""]);
+    const rejectedChoice=()=>{
+      const rejected=rejectedChoices.get(modelScope());
+      return rejected?.get(modelKey(true))||rejected?.get(modelKey(false));
+    };
     const chosen=()=>{
       choices.set(h.value,selection());unavailable=null;modelErrors.delete(h.value);
       explainOptions(options[h.value]||[]);showAvailability();summary();
@@ -4838,7 +4846,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       const info=installed?.[h.value],issue=installationErrors.get(h.value);
       // Follow the rejected choice across engine switches without replacing
       // unrelated feedback about the project, prompt or connection.
-      const rejected=errors[modelErrors.get(h.value)],error=$("dialogError");
+      const rejected=errors[rejectedChoice()||modelErrors.get(h.value)],error=$("dialogError");
       if(!error.textContent||error.textContent===lastModelError)error.textContent=rejected||"";
       lastModelError=rejected;
       if(probe){
@@ -4884,9 +4892,9 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
             const latest=await loadCatalog();
             if(!open()||!latest.workspace||!latest.write)return;
             data=latest;installed=data.installations;scoped=null;installationErrors.clear();
-            // An older ACP process can still advertise a setting refused by
-            // a new one. Only a deliberate re-selection clears that refusal.
-            if(h.value!=="antigravity"||!rejectsChoice(modelErrors.get(h.value)))modelErrors.delete(h.value);
+            modelErrors.delete(h.value);
+            // An older ACP process may still advertise a rejected choice.
+            if(h.value!=="antigravity")rejectedChoices.delete(modelScope());
             quota.recheckInstallations();
             syncModels();
             checkConflict(latest);
@@ -4959,7 +4967,10 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
             installed={...installed,codex:result.installations.codex};
             installationErrors.delete("codex");
           }
-          if(force){quota.recheckInstallations();modelErrors.delete("codex");}
+          if(force){
+            quota.recheckInstallations();modelErrors.delete("codex");
+            rejectedChoices.delete(modelScope());
+          }
         }catch(err){
           if(!active())return;
           scoped=null;probe="";probeError=failure(err);
@@ -4978,8 +4989,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     }
     h.onchange=()=>syncModels();
     project?.watch?.(editing=>{
-      // Only an edited project or an explicit check retires a restored
-      // Codex rejection. Opening the draft reads the same project's list.
+      // Clear transient errors. Refused options still belong to the old project.
       modelErrors.delete("codex");
       syncModels(editing);
     });
@@ -5016,7 +5026,11 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       }
       if(code?.startsWith("HARNESS_")&&errors[code]){
         installationErrors.set(h.value,errors[code]);
-      }else if(errors[code]&&(/^(AGY|CODEX|CLAUDE)_/.test(code)||["BAD_MODEL","BAD_EFFORT","AUTH_REQUIRED","NATIVE_REJECTED"].includes(code))){
+      }else if(rejectsChoice(code)){
+        const scope=modelScope();
+        if(!rejectedChoices.has(scope))rejectedChoices.set(scope,new Map());
+        rejectedChoices.get(scope).set(modelKey(code==="BAD_MODEL"),code);
+      }else if(errors[code]&&(/^(AGY|CODEX|CLAUDE)_/.test(code)||["AUTH_REQUIRED","NATIVE_REJECTED"].includes(code))){
         modelErrors.set(h.value,code);
       }else return false;
       section.open=true;
@@ -5107,7 +5121,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     }
     const go=button(pending.textContent,"primary wide",async()=>{
       // A known outage must not turn a local draft into an uncertain write.
-      if(!online)return;
+      if(!online||rejectedChoice())return;
       const text=taskText(prompt.value),path=project?.value();
       if(!settings&&validate(text,path)){invalid?.focus();return;}
       const restore=holdFocus();
