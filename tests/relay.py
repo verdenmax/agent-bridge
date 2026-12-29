@@ -192,10 +192,23 @@ async def screens(admin, guest):
         await pc.unroute("**/rpc", lose_extension)
         await retry.click()
         await member.click()
-        await other.locator("#dialogBody").get_by_text("配对手机", exact=True).click()
-        qr = await other.locator("canvas").screenshot()
+        async with other.expect_response(lambda r: r.url.endswith("/rpc") and
+                                         r.request.post_data_json.get("op") == "pair_start") as issued:
+            await other.locator("#dialogBody").get_by_text("配对手机", exact=True).click()
+        modules = (await (await issued.value).json())["data"]["size"] + 8
+        canvas = other.locator("#dialogBody > canvas")
+        qr = await canvas.screenshot()
         barcode = zxingcpp.read_barcode(Image.open(io.BytesIO(qr)))
         assert barcode
+        # Dense relay codes need uniform modules on the actual display, including the quiet zone.
+        pixels, displayed = await canvas.evaluate("c=>[c.width,c.getBoundingClientRect().width*devicePixelRatio]")
+        assert pixels % modules == 0 and pixels >= 3 * modules and abs(pixels - displayed) < 0.5
+        original = other.viewport_size
+        await other.set_viewport_size({"width":704,"height":318})
+        await expect(canvas).to_be_in_viewport(ratio=1)
+        small = zxingcpp.read_barcode(Image.open(io.BytesIO(await canvas.screenshot())))
+        assert small and small.text == barcode.text
+        await other.set_viewport_size(original)
         app = await browser.new_page(viewport={"width":390,"height":844})
         app.set_default_timeout(14000)
         phone = Phone()
