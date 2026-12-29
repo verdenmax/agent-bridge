@@ -118,6 +118,11 @@
     host.replaceChildren(stars);
     if(stars.querySelectorAll("strong math").length!==2||!stars.textContent.includes("保留 **/*.md 和 **/*.py。"))
       throw Error("a star in TeX broke the surrounding emphasis");
+    const labeled=assistantRow(null,{role:"assistant"},"$$"+"x+".repeat(50)+"1\\tag{12}$$",thread);
+    host.replaceChildren(labeled);
+    const tag=labeled.querySelector(".katex-tag");
+    if(!tag||tag.getBoundingClientRect().left<=tag.previousElementSibling.getBoundingClientRect().right)
+      throw Error("the equation number overlaps its final term");
   }finally{host.remove();}
   return true;
 })()

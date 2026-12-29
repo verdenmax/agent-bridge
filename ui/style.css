@@ -177,6 +177,8 @@ bridge-formula .katex{font-size:1.1em;overflow-wrap:normal}
 bridge-formula>.katex{display:inline-block;vertical-align:middle;max-width:100%;overflow-x:auto;padding:.1em 0}
 bridge-formula .katex-display{max-width:100%;overflow-x:auto;margin:.3em 0;padding:.25em 0}
 bridge-formula .katex-display>.katex{font-size:1.22em;width:max-content;min-width:100%}
+/* Include the equation number in the scrollable width, even in a narrow cell. */
+bridge-formula .katex-display>.katex>.katex-html>.katex-tag{position:static;float:right;margin-left:1em}
 /* WebView text inflation grows glyphs but leaves KaTeX's em offsets behind.
    Use the adjusted parent line as a common unit for glyphs and geometry. */
 @supports (font-size:1lh){
