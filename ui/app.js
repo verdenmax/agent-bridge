@@ -4144,15 +4144,19 @@ async function connect(data){
     $("welcomeText").textContent="正在向电脑请求配对，请保持电脑在线。";
     // A lost reply is ambiguous. A definitive rejection must never trigger
     // withdrawal, even if the user cancelled while waiting for the code.
+    let reason="未收到核对码。";
     const claim=rpc("pair_claim",{token,...(hostedVersion(v)?{entry:data.entry}:{})}).catch(e=>{
-      if(networkFailure(e)||["OFFLINE","RELAY_OFFLINE","DIRECT_FAILED"].includes(e.message))return null;
-      throw e;
+      if(!connectionInterrupted(e))throw e;
+      // Keep the claim's failure distinct from the later withdrawal result.
+      reason=e.message==="DIRECT_FAILED"?"未能建立 P2P 直连，请尝试同一 Wi-Fi 或更换网络。":
+        e.message==="RELAY_OFFLINE"?"暂时无法通过中继配对，请检查网络。":failure(e)+"。";
+      return null;
     });
     pairingRequest={token,claim};
     const reply=await claim;
     if(seq!==pairGeneration)return;
     const code=reply?.code;
-    if(typeof code!=="string"||!/^\d{6}$/.test(code))return withdrawPairing(true);
+    if(typeof code!=="string"||!/^\d{6}$/.test(code))return withdrawPairing(reason);
     $("welcomeTitle").textContent="在电脑上确认";
     const help=computers.known(to.id)?"请核对数字。重新配对会清除手机上与这台电脑相关的草稿、待核对回执和离线记录。":
       "请核对两边的数字，并在电脑上选择权限。";
@@ -4236,13 +4240,13 @@ $("scan").onclick=async()=>{
     if(seq===pairGeneration)$("scan").disabled=false;
   }
 };
-async function withdrawPairing(missingCode=false){
+async function withdrawPairing(reason=""){
   // Back and Escape also arrive while withdrawing or saving an approved grant.
   if(!pairingRequest||$("paste").disabled)return;
   const request=pairingRequest,seq=++pairGeneration;
   $("paste").disabled=true;$("digits").hidden=true;
-  $("welcomeTitle").textContent=missingCode?"未收到核对码，正在取消配对…":"正在取消配对…";
-  $("welcomeText").textContent="请勿在电脑上确认。";
+  $("welcomeTitle").textContent="正在取消配对…";
+  $("welcomeText").textContent=reason+"请勿在电脑上确认。";
   try{await request.claim;}
   catch(e){
     if(seq===pairGeneration)await leaveForPairing(failure(e));
@@ -4253,10 +4257,10 @@ async function withdrawPairing(missingCode=false){
   try{result=await rpc("pair_withdraw",{token:request.token});}
   catch(e){if(e.message==="CLAIMED")result={confirming:true};}
   if(seq!==pairGeneration)return;
-  if(result?.withdrawn)return leaveForPairing(missingCode?"未收到核对码，电脑已取消本次配对。请重新生成二维码。":"");
-  return leaveForPairing(result?.approved||result?.confirming?
+  if(result?.withdrawn)return leaveForPairing(reason?reason+"电脑已取消本次配对。请重新生成二维码。":"");
+  return leaveForPairing(reason+(result?.approved||result?.confirming?
     "电脑已开始确认，请在电脑的「已配对设备」中检查并撤销。":
-    "未收到电脑的取消确认。请关闭电脑配对窗口并检查「已配对设备」。");
+    "未收到电脑的取消确认。请关闭电脑配对窗口并检查「已配对设备」。"));
 }
 $("paste").onclick=()=>{
   if(pairingRequest){withdrawPairing();return;}

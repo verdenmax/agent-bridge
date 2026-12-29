@@ -4478,7 +4478,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 await release.wait()
             if op=="send":phone_sends.append(v["body"]["id"])
             if op=="upload":phone_uploads.append(v["body"]["name"])
-            if op in ("pair_claim","pair_withdraw"): pairing_steps.append(op)
+            if op in ("pair_claim","pair_withdraw"):
+                pairing_steps.append(op)
+                if error:=store.get("claim_error"):
+                    return {"ok":False,"error":error if op=="pair_claim" else "OFFLINE"}
             if op=="watch" and not first_watch.is_set():
                 first_watch.set()
                 await release_first.wait()
@@ -4643,6 +4646,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         barcode=zxingcpp.read_barcode(Image.open(io.BytesIO(await pc.locator("canvas").screenshot())))
         await app.locator("#scan").click()
         await expect(app.locator("#welcomeError")).to_contain_text("电脑已取消本次配对")
+        await expect(app.locator("#welcomeError")).to_contain_text("暂时连不上电脑")
         await expect(pc.locator("#dialogBody")).to_contain_text("手机已取消")
         assert "target" not in store
         await pc.get_by_text("重新生成",exact=True).click()
@@ -4661,6 +4665,20 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         cancelled=["pair_claim","pair_withdraw","disconnect"]
         assert pairing_steps==cancelled*2+["pair_claim","disconnect"],pairing_steps
         pairing_steps.clear()
+
+        # A failed withdrawal must not obscure why the phone got no code.
+        # Only the initial failure is diagnostic, never retry the claim.
+        for error,hint in [("OFFLINE","暂时连不上电脑"),("DIRECT_FAILED","同一 Wi-Fi"),
+                           ("RELAY_OFFLINE","中继")]:
+            store["claim_error"]=error
+            await app.locator("#scan").click()
+            note=app.locator("#welcomeError")
+            await expect(note).to_contain_text(hint)
+            await expect(note).to_contain_text("未收到电脑的取消确认")
+            await expect(app.locator("#scan")).to_be_enabled()
+            assert pairing_steps==cancelled and "target" not in store
+            pairing_steps.clear()
+        del store["claim_error"]
 
         barcode=zxingcpp.read_barcode(Image.open(io.BytesIO(await pc.locator("canvas").screenshot())))
         await app.locator("#scan").click()
