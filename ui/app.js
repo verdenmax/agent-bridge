@@ -1742,6 +1742,24 @@ function controls(){
   messageFiles.sync();receipt();focusOpenedTask();
 }
 let receiptKey;
+// A managed first turn can acquire its native thread after dispatch.
+// The association is for receipt lookup only. Never change the destination
+// or command ID, and never replace a known thread with another thread.
+function receiptThread(row){
+  const thread=threadKey(row);
+  return row.managed&&!row.thread_ref?{thread,awaitingThread:{engine:row.engine,project:row.project}}:{thread};
+}
+function observeReceiptThreads(list){
+  for(const r of [...unconfirmed,...dispatching.keys()]){
+    const origin=r.awaitingThread;
+    if(!origin||r.thread!==r.session)continue;
+    const row=list.find(item=>item.session===r.session);
+    if(row?.managed&&row.thread_ref&&row.engine===origin.engine&&row.project===origin.project){
+      r.thread=threadKey(row);
+      delete r.awaitingThread;
+    }
+  }
+}
 function receipt(){
   const r=attempts.get(current?.session);
   const out=$("receipt");
@@ -2041,7 +2059,7 @@ async function resolveDecision(session,{request,kind},decision,answers){
   if(!sessionReady()||mobile&&catalog?.decide===false)return;
   if(current?.session!==session||[...unconfirmed].some(r=>r.session===session&&r.request===request))return;
   const generation=cycle;
-  const r={session,request,label:kind==="question"?"回答问题":"审批操作",message:"正在提交…"};
+  const r={session,request,...receiptThread(current),label:kind==="question"?"回答问题":"审批操作",message:"正在提交…"};
   if(decision==="answer"){
     r.answerKey=json([session,request]);
     r.answerScope=catalog?.grant_revision;
@@ -2077,7 +2095,7 @@ function finishDecision(r){
   syncReply(r);
 }
 function rememberAction(row,label,r){
-  Object.assign(r,{session:row.session,thread:threadKey(row),label});
+  Object.assign(r,{session:row.session,...receiptThread(row),label});
   unconfirmed.add(r);receipt();
 }
 const uncertainReason={
@@ -2478,6 +2496,7 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
     }
     if(mobile&&catalog?.decide===false)for(const row of list)delete row.pending_count;
     if(mobile)computers.verified(list);
+    if(unconfirmed.size||dispatching.size)observeReceiptThreads(list);
     // Another client can close a resumed binding after a rejected send.
     // Do not move the restored draft to a session that no longer exists.
     if(draftTarget&&!list.some(row=>row.session===draftTarget))
@@ -3196,7 +3215,7 @@ async function submit(op,reply){
   const files=!reply&&op!=="interrupt"?selected.slice():[];
   const guard=version,writeAtStart=writeRevision,grant=catalog?.grant_revision;
   const resumeGrant=source.state==="history"&&mobile&&grantKey(catalog);
-  const r={id:nonce(),op,generation:cycle,message:"正在提交…",session,thread:threadKey(source),
+  const r={id:nonce(),op,generation:cycle,message:"正在提交…",session,...receiptThread(source),
     label:op==="interrupt"?"停止请求":text||"附件消息"};
   const args={id:r.id,session};
   if(reply)r.followup=reply.key;

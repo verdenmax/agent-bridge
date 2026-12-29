@@ -6132,18 +6132,21 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator("#reviewer")).to_have_value("")
         await capture(app,"phone-history")
         # A failed discovery must not silently send the draft with session defaults.
-        assert await app.evaluate("""()=>{
-          const saved=catalog,text=$("text").value,level=$("effort").value;
+        assert await app.evaluate("""async()=>{
+          const saved=catalog,text=$("text").value,level=$("effort").value,read=projectCatalog;
           try{
             $("text").value="继续原会话";
             applyScope({...saved,harnesses:{...saved.harnesses,codex:[]}},true);
-            if(!$("send").disabled||!$("draftError").textContent.includes("重新选择"))return false;
-            $("modelPicker").click();
+            if(!$("send").disabled||!$("draftError").textContent.includes("核对此项目"))return false;
+            const reads=[];
+            projectCatalog=async path=>{reads.push(path);return catalog;};
+            await $("modelPicker").onclick();
+            if(reads.length!==1||reads[0]!==current.project||!$("send").disabled)return false;
             if(!$("choicePanel").open||$("choicePanel").querySelector("[data-model]"))return false;
             applyScope(saved,true);
             return !$("choicePanel").open&&!$("send").disabled&&$("model").value==="gpt-5.5"&&
               $("effort").value===level&&$("text").value==="继续原会话";
-          }finally{pickers.close();$("text").value=text;applyScope(saved,true);}
+          }finally{projectCatalog=read;pickers.close();$("text").value=text;applyScope(saved,true);}
         }""")
         # Reopening a creation receipt must survive an unrelated file downgrade.
         assert await app.evaluate("""()=>{

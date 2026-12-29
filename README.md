@@ -40,7 +40,7 @@ Linux、macOS 和 Windows（原生 x64 或 WSL2）上的编程会话桥接服务
 
 网页左下角「设置」顶部显示电脑端版本与平台。点击「检查更新」才访问本项目的 [GitHub Releases](https://github.com/verdenmax/agent-bridge/releases)，包括 Beta。发现新版后可打开发布说明、下载对应系统的安装包并查看 SHA256 校验清单。请先等受管任务结束，保留设备身份和状态目录，退出旧服务后再替换程序。网页随电脑端更新。
 
-在「设置 → 引擎检测」检查本机能找到的 CLI。在「此浏览器」可以把发送快捷键从 Enter 改成 Ctrl + Enter（Mac 为 ⌘ + Enter），此时单按 Enter 换行。Shift + Enter 始终换行。
+在「设置 → 引擎检测」检查本机能找到的 CLI。在「此浏览器」可以把发送快捷键从 Enter 改成 Ctrl + Enter（Mac 为 ⌘ + Enter），此时单按 Enter 换行。Shift + Enter 始终换行。偏好按浏览器和控制台地址保存，电脑端重启后若端口改变，请重新核对发送快捷键。
 
 「设置 → 全局配对手机」可直接选择整台电脑，无需先打开会话。向上滚动自动补载可读取的历史。电脑端原生读取 Codex 的 .jsonl 和 .jsonl.zst，无需手动解压。查看账户额度时优先实时查询，在没有共享服务时也能使用已安装的 Codex 引擎。
 
