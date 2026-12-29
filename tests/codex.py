@@ -252,6 +252,11 @@ async def interrupt_managed(env,model,project,tui):
         assert snap["stop_reason"]=="interrupted" and not snap.get("pending"),snap
         assert "reply_at" not in snap
         model.release[3].set()
+        renamed=await b.call("control",task,"rename","--argument","  继续检查  ","--id","idle-title")
+        assert renamed["state"]=="accepted",renamed
+        after=await b.call("history",task)
+        assert after["name"]=="继续检查" and after["stop_reason"]=="interrupted"
+        assert not after.get("active_turn") and "reply_at" not in after and after["events"]==snap["events"]
         assert await remote(*op)==result
         assert (await remote("interrupt",task,turn,"--id","stale-managed"))["detail"]=="STALE_TURN"
         sent = await remote("send",task,"FROMQUEUE","--id","after-stop")
@@ -314,7 +319,7 @@ async def names_roundtrip(b,key,master):
     history=next(r for r in (await b.call("library"))["items"] if r["thread_ref"]==ref)
     log=history["session"]
     baseline=await b.call("transcript",log)
-    for name in ("From CLI","CLI 改名","Bridge lab"):
+    for name in ("From CLI","CLI 改名 "+"x"*110+" 末尾标记","Bridge lab"):
         if name=="Bridge lab":
             receipt=await b.call("control",key,"rename","--argument",name,"--id","title")
             assert receipt["state"]=="accepted",receipt
@@ -328,7 +333,7 @@ async def names_roundtrip(b,key,master):
         change=await b.call("watch",log,"--since",baseline["observation"])
         view=change["snapshot"]
         assert view["name"]==name and view["events"]==baseline["events"]
-        rows=(await b.call("library","--query",name))["items"]
+        rows=(await b.call("library","--query",name.split()[-1] if len(name)>110 else name))["items"]
         assert [(r["session"],r["title"]) for r in rows]==[(log,name)]
         baseline=view
     assert not (await b.call("library","--query","CLI 改名"))["items"]
@@ -502,8 +507,14 @@ async def exercise(env, model, project, master, screen, tui):
         await wait_for(lambda:b"MOCKREPLY13" in screen)
         assert tui.returncode is None
         passed("DEC03/codex DEC04/codex")
-        assert (await b.call("control",task,"rename","--argument","Independent","--id","rename-new"))["state"]=="submitted"
-        await b.until(task,lambda s:not s["active_turn"] and s.get("name")=="Independent")
+        before=await b.call("history",task)
+        rename=("control",task,"rename","--argument","Independent","--id","rename-new")
+        receipt=await b.call(*rename)
+        assert receipt["state"]=="accepted" and await b.call(*rename)==receipt,receipt
+        renamed=await b.call("history",task)
+        assert renamed.get("name")=="Independent" and not renamed["active_turn"]
+        for field in ("events","reply_at","stop_reason","engine_settings"):
+            assert renamed.get(field)==before.get(field),field
         await b.call("send",task,"PCAGAIN","--id","managed-turn")
         await asyncio.wait_for(model.started[14].wait(),8)
         token=(await b.call("history",task))["active_turn"]
