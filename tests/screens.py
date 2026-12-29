@@ -1133,6 +1133,25 @@ async def check_acp_history(b, link, browser):
         await page.locator(f'[data-session="{key}"]:visible').first.click()
         await expect(page.locator("#writerMessage")).to_contain_text("Antigravity")
         await expect(page.locator("#forkWriter")).to_be_visible()
+        # Only the outcome is simulated. A lookup may not create a second fork.
+        await page.evaluate("""async()=>{
+          const call=rpc,session=current.session;
+          const prior={id:"fork-check",op:"create",session,fork:true,check:true,message:"等待确认"};
+          unconfirmed.add(prior);
+          let calls=0;
+          try{
+            rpc=async(op,args)=>{
+              if(op==="status"&&args.id===prior.id){calls++;return {state:"accepted",detail:"agy-child"};}
+              if(op==="create")throw Error("unexpected create");
+              return call(op,args);
+            };
+            await branchChat();
+            const body=$("dialogBody");
+            await body.querySelector("button.quiet").onclick();
+            if(calls!==1||body.querySelector("button")||!body.textContent.includes("分支已创建")||
+              /请先查询|消息尚未发送/.test(body.textContent))throw Error("contradictory fork outcome");
+          }finally{rpc=call;unconfirmed.delete(prior);dismiss();controls();}
+        }""")
         (root/"held").unlink()
         await page.locator("#retryWriter").click()
         await expect(page.locator("#messages")).to_contain_text("replayed")

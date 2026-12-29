@@ -1304,7 +1304,9 @@ function controls(){
     $("retryWriter").disabled=lock||checkingWriter===version;
     $("forkWriter").hidden=!canBranch(current);
     $("forkWriter").disabled=!ready||branchBlocked(current);
-    syncPlainText($("forkWriter"),branching===version?"正在创建…":pendingBranch(current)?"核对分支":"分支对话");
+    const pending=pendingBranch(current);
+    syncPlainText($("forkWriter"),branching===version?"正在创建…":pending?"核对分支":"分支对话");
+    $("forkWriter").title=pending?"核对上一次创建分支的结果":"复制已保存的对话，原会话保持不变";
   }else if(!writerBusy(current,snapshot))rechecked=null;
   $("reviewer").hidden=!has("reviewer")||active;
   $("reviewer").disabled=!ready||lock||!!blockedIssue;
@@ -1335,7 +1337,8 @@ function controls(){
   }
   // Completion can reach the transcript before the list restores send.
   // Keep typing uninterrupted while either source still reports a turn.
-  const draftOnly=syncingTurn||(active||executing(current))&&!sendable&&catalog?.write&&(current.managed||canBranch(current));
+  const draftOnly=syncingTurn||(active||executing(current))&&!sendable&&catalog?.write&&
+    current.readonly_reason!=="READ_ONLY"&&(current.managed||canBranch(current));
   const blocked=errors[current.readonly_reason]||(active||executing(current)?"当前轮次正在运行":"此会话为只读");
   // Never briefly disable a focused draft while reconciling a read-only turn.
   const localDraft=typingOffline===version&&snapshot&&!taskOffline()&&(!mobile||catalog?.write);
@@ -1348,7 +1351,7 @@ function controls(){
   }else{
     $("text").placeholder=taskOffline()?"会话已离线":!ready?"等待连接…":syncingTurn?"发送消息…":
       draftOnly?"写下草稿，本轮结束后可发送…":!sendable?blocked:
-      active&&has("steer")?"追加到当前轮次…":has("send_peer")?"发送协作消息…":"发送消息…";
+      active&&has("steer")?"追加到当前轮次…":has("send_peer")?(active?"协作消息将排队发送…":"发送协作消息…"):"发送消息…";
     if(ready&&mobile&&catalog?.write===false&&!sendable&&$("text").value)
       message="当前设备仅可查看，草稿已保留。请在电脑上授予发送权限。";
   }
@@ -1366,7 +1369,7 @@ function controls(){
   $("redirect").hidden=!(active&&has("redirect"));$("redirect").disabled=$("send").disabled;
   const hasInput=!!($("text").value.trim()||selected.length);
   $("send").hidden=(!sendable&&ready&&!waiting&&!syncingTurn)||(canStop&&!hasInput);
-  const action=active&&has("steer")?"追加指令":"发送";
+  const action=active&&has("steer")?"追加指令":has("send_peer")?(active?"排队发送协作消息":"发送协作消息"):"发送";
   $("send").title=action;$("send").setAttribute("aria-label",action);
   $("stop").hidden=!canStop;$("stop").disabled=lock||!ready;
 
@@ -1677,7 +1680,8 @@ function record(r,res,queried=false){
     const why=Object.hasOwn(uncertainReason,res.detail)?uncertainReason[res.detail]:uncertainReason.VERIFY_STATUS;
     r.message=(queried?"尚无新回执。":"")+why+"。操作可能已执行，请先核对，避免重复提交。";
   }
-  if(r.op==="create"&&res.state==="accepted")r.message="任务已连接，消息尚未发送。请在任务列表核对。";
+  if(r.op==="create"&&res.state==="accepted")r.message=r.fork?
+    "分支已创建，请在任务列表查看。":"任务已连接，消息尚未发送。请在任务列表核对。";
 }
 let firstDraft="",watchError="",awaitingResume=false;
 function failedWatch(err){
@@ -2743,7 +2747,7 @@ $("stop").onclick=()=>submit("interrupt");
 $("redirect").onclick=()=>{
   if(localCommand($("text").value))return;
   const turn=snapshot.active_turn,session=current.session;
-  composerModal("打断并改方向",el("p","当前回复会被打断，并按输入框里的新指令继续。这会发起新的模型请求。"),confirmation("提交新指令","primary wide",()=>{
+  composerModal("打断并改方向",el("p","请求 Claude Code 打断当前回复，按新指令继续。这可能发起新的模型请求，已启动的工具也可能继续运行。若本轮已结束，指令可能进入下一轮。"),confirmation("提交新指令","primary wide",()=>{
     if(!sessionReady())throw Error(online?"会话正在同步，请稍后再试。":"OFFLINE");
     if(snapshot.active_turn!==turn||current.session!==session||!has("redirect"))throw Error("STALE_TURN");
     dismiss();submit("redirect");
@@ -4445,8 +4449,9 @@ async function branchChat(confirmed){
       dismiss();
       if(prior.check)return branchChat(prior);
     });
-    sessionModal("核对分支",el("p","上次操作可能已创建分支。请先查询状态，避免重复创建。"),report,again);
-    showReceipt(report,prior,()=>again.remove());
+    const warning=el("p","上次操作可能已创建分支。请先查询状态，避免重复创建。");
+    sessionModal("核对分支",warning,report,again);
+    showReceipt(report,prior,()=>{warning.remove();again.remove();});
     return;
   }
   const session=row.session;
