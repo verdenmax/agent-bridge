@@ -36,6 +36,7 @@ class Device:
     def __init__(self, page):
         self.page = page
         self.copies=FileStore()
+        self.history=FileStore()
         self.voice = {}
         self.voice_failure = None
         self.steps = []
@@ -65,6 +66,7 @@ class Device:
             self.tour_offers+=1
             return {"ok":True,"data":self.tour_offers==1}
         if action in self.unsupported:return {"ok":False,"error":"UNSUPPORTED"}
+        if action=="historyCache":return self.history.call(req)
         if action=="fileCache":return self.copies.call(req)
         body=req.get("body",{})
         if (body.get("scope_only") and self.scope_offline) or (body.get("op")=="list" and self.list_offline):
@@ -534,6 +536,8 @@ class Device:
         self.save_gate=asyncio.Event()
         try:
             await page.get_by_text("保存",exact=True).click()
+            await expect(page.get_by_text("保存并设为默认电脑",exact=True)).to_be_disabled()
+            await expect(page.get_by_label("电脑名称")).not_to_be_editable()
             await page.locator("#dialogBack").click()
             # A second editor must not load the address book before the save commits.
             await expect(page.locator("#dialogTitle")).to_have_text("我的电脑")
@@ -662,6 +666,14 @@ class Device:
         confirm=page.get_by_text("确认忘记",exact=True)
         await confirm.scroll_into_view_if_needed()
         await expect(confirm).to_be_in_viewport(ratio=1)
+        # Do not lose the active computer or the retry path on a storage error.
+        self.unsupported.add("fileCache")
+        try:
+            await confirm.click()
+            await expect(page.locator("#dialogError")).to_contain_text("未能清空")
+            assert len(store["target"]["entries"])==2
+        finally:
+            self.unsupported.remove("fileCache")
         await confirm.click()
         await page.set_viewport_size(viewport)
         await expect(page.locator("#modal")).to_be_hidden()

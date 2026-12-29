@@ -141,7 +141,7 @@ const messageFiles=(()=>{
     }
     displays.syncDisplay(true);
   }
-  function link(f,label){
+  function onlineLink(f,label){
     const b=button(label||f.name,"fileLink",()=>{if(!$("choicePanel").open)open(f);});
     syncReference(b,f);
     b.title=f.path+(f.line?" · 第 "+f.line+" 行":"");b.prepend(icon("document"));
@@ -175,6 +175,7 @@ const messageFiles=(()=>{
       /\.(?:md|mdown|markdown|mkd|html?|zip|txt|log|[ct]sv|xlsx?|ods|pdf|png|jpe?g|gif|webp)$/i.test(path));
   }
   function inline(node,text,thread,cwd,refs){
+    const link=thread?.offline?offlineFiles.reference:onlineLink;
     function record(f,implicit=false){
       const old=refs?.get(f.path);
       if(refs&&(!old||f.line&&!old.line)){
@@ -183,7 +184,7 @@ const messageFiles=(()=>{
       }else if(old&&!implicit)delete old.implicit;
       return f;
     }
-    const ref=(raw,kind="reference")=>projectRef(raw,thread,cwd,kind);
+    const ref=(raw,kind="reference")=>projectRef(raw,thread?.offline||thread,cwd,kind);
     function plain(s){
       let pos=0;
       for(const match of s.matchAll(paths)){
@@ -219,7 +220,7 @@ const messageFiles=(()=>{
         const f=text[match.index-1]!=="\\"&&ref(destination(text.slice(end+2,through)),"link");
         const label=text.slice(parts.lastIndex,end).replace(/^(`|\*\*)(.+)\1$/,"$2");
         if(!f)node.append(text.slice(match.index,through+1));
-        else if(token!=="!["||label.trim()&&(match.index||through+1<text.length||node.matches?.("li,td,th")))
+        else if(thread?.offline||token!=="!["||label.trim()&&(match.index||through+1<text.length||node.matches?.("li,td,th")))
           node.append(link(record(f),label));
         else if(refs)record(f);
         else node.append(card(f));
@@ -468,6 +469,7 @@ const messageFiles=(()=>{
     return box;
   }
   function cards(e,thread,refs,prior){
+    if(thread?.offline)return null;
     const preview=!!refs;
     const list=prior||el("div",null,preview?"fileCards replyFiles":"fileCards");
     const files=[],seen=new Set();
@@ -822,7 +824,9 @@ const messageFiles=(()=>{
   // Opening the modal is synchronous. Its read must never disable the
   // trigger that the browser restores focus to when the user presses Esc.
   function open(f,intent="preview",parent=null,folder=null){
-    const remote=mobile&&!f.saved&&!f.local&&!parent&&!folder&&intent==="preview";
+    // A fallback always opens a labelled preview. Exporting an older version
+    // needs another explicit tap, even if the original intent was to share.
+    const remote=mobile&&!f.saved&&!f.local&&!parent&&!folder;
     if(remote&&!online&&offlineFiles.openIfSaved(f))return;
     close();
     projectPreview=!!f.path||fromProject.has(f.local)||!!parent?.restricted;
@@ -859,9 +863,9 @@ const messageFiles=(()=>{
     let source;
     render().catch(e=>{
       if(!live())return;
-      // Once the host has identified a version, keep the transfer and its
-      // retry action. An older offline copy must not replace that preview.
-      if(remote&&!source?.version&&connectionInterrupted(e)&&offlineFiles.openIfSaved(f))return;
+      const interrupted=remote&&connectionInterrupted(e);
+      // Do not replace a partially received version with an older copy.
+      if(interrupted&&!source?.version&&!online&&offlineFiles.openIfSaved(f))return;
       if(f.saved){
         status.textContent="无法读取本机副本。请在联网后重新打开原文件。";
         return;
@@ -878,6 +882,8 @@ const messageFiles=(()=>{
         (f.path?"无法读取文件，可能已移动、删除或不在授权范围内。":"无法读取附件，请检查会话权限。"):failure(e);
       if(!overLimit(f.local?.size)&&!["DENIED","FILE_TOO_LARGE","FILE_EXPIRED"].includes(e.message))
         body.append(button("重试","border",()=>{if(live())open(f,intent);}));
+      if(interrupted&&offlineFiles.lookup(fileSnapshots.key(f)))
+        body.append(button("查看本机副本","border",()=>{if(live())offlineFiles.openIfSaved(f);}));
     });
     function report(message){
       lineObserver?.disconnect();
@@ -929,7 +935,10 @@ const messageFiles=(()=>{
       if(f.path&&overLimit(f.size))throw Error("FILE_TOO_LARGE");
       if(f.saved&&!f.local){
         status.textContent="正在读取本机副本…";
-        const bytes=await offlineFiles.read(f.saved.peer,f.saved.row,live);
+        const {peer,row}=f.saved;
+        const bytes=await offlineFiles.read(peer,row,live,0,row.size,(n,total)=>{
+          status.textContent="正在读取本机副本 "+size(n)+" / "+size(total);
+        });
         f={...f,local:memoryFile(bytes,f.name,f.mime)};
       }
       source=folder?.source||byteSource(f);
@@ -975,7 +984,7 @@ const messageFiles=(()=>{
       }
       // A source-line hint is meaningful only for a decoded text view.
       const line=text!==undefined&&!archive?f.line:null;
-      const title=$("fileTitle"),path=f.path||f.name,detail=info({...f,line,size:source.size});
+      const title=$("fileTitle"),path=f.path||f.saved?.row.path||f.name,detail=info({...f,line,size:source.size});
       const saved=f.saved||parent?.saved;
       const canExport=!saved?.row.limited&&!(projectPreview&&catalog?.file_policy?.preview_only);
       if(saved)detail.unshift("本机副本",new Date(saved.row.time).toLocaleString());
@@ -1037,6 +1046,8 @@ const messageFiles=(()=>{
         const image=view.querySelector(".fileCanvas img");
         const attachable=!archive&&blob.size&&blob.size<=8*MiB&&(image||text!==undefined&&blob.size<=textLimit);
         pathActions(attachable?blob:null,mime,image);
+      }
+      if(f.path||mobile&&saved){
         const webCopy=data=>new File([data],downloadName(f.name),{type:mime||"application/octet-stream"});
         let webFile=!mobile&&navigator.canShare&&blob&&webCopy(blob);
         if(canExport&&(mobile||navigator.canShare?.({files:[webFile||webCopy(new Blob())]}))){

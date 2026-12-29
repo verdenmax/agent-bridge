@@ -47,6 +47,7 @@ const fileSnapshots=(()=>{
     entry.ranges.set(start,blob);entry.bytes+=blob.size;
     entries.set(key,entry);used+=entry.bytes;
     while(entries.size>48||used>filePreview.fileLimit)discard(entries.keys().next().value);
+    if(start===0&&blob.size===size)return blob;
   }
   const identity=f=>JSON.stringify(f.path?["file",f.fileSession,f.root,f.project,f.path]:["attachment",f.session,f.id]);
   function source(f,request,zipHeader){
@@ -55,6 +56,8 @@ const fileSnapshots=(()=>{
     // A visible excerpt, a second mention and a tap can race for the same
     // bytes. Join only the transfer, never a caller's permission or failure.
     async function read(start,length,live,...options){
+      // A clear also cancels persistence of a reader waiting behind a card.
+      const owner={live,save:mobile&&offlineFiles.writer(f,key)};
       while(pending.get(key)?.live()){
         await waitFor(pending.get(key),live);
         if(!live())throw Error("CANCELLED");
@@ -63,7 +66,6 @@ const fileSnapshots=(()=>{
       // A reader closed mid-transfer can still be awaiting its last RPC.
       // Save only the chunks it already verified before replacing it.
       pending.get(key)?.checkpoint?.();
-      const owner={live};
       owner.transfer=fill(start,length,owner,...options);
       pending.set(key,owner);
       try{return await owner.transfer;}
@@ -106,14 +108,16 @@ const fileSnapshots=(()=>{
       }
       // A saved copy may fill the range only after the host confirms its
       // current version. Partial previews must not load a large file from disk.
-      const local=mobile&&ranges&&!cached&&!start&&length===undefined&&offlineFiles.lookup(key);
-      const verify=local&&local.size<=(goal??Infinity);
+      const local=mobile&&ranges&&offlineFiles.lookup(key);
+      const last=local&&Math.min(goal??local.size,local.size);
+      const verify=local&&last>start&&!(cached&&[...cached.ranges].some(
+        ([pos,part])=>pos<=start&&pos+part.size>=last));
       if(verify){
         await get(0,0);
-        if(local.stamp===stamp&&local.size===total){
-          const blob=await offlineFiles.verified(local,live);
+        if(local.stamp===stamp&&local.size===total&&(!whole||total<=cap)){
+          const blob=await offlineFiles.verified(local,live,start,last);
           if(!live())throw Error("CANCELLED");
-          if(blob)cached={stamp,size:total,ranges:new Map([[0,blob]])};
+          if(blob)cached={stamp,size:total,ranges:new Map([[start,blob]])};
         }
       }
       // If the beginning is missing, the first gap read doubles as the
@@ -156,9 +160,10 @@ const fileSnapshots=(()=>{
       if(!live())throw Error("CANCELLED");
       if(start>total||length!==undefined&&goal>total)throw Error("FILE_CHANGED");
       const blob=assemble();
-      if(ranges&&pending.get(key)===owner)remember(key,stamp,total,start,blob);
-      if(mobile&&!start&&blob.size===total&&pending.get(key)===owner)
-        offlineFiles.received(f,key,stamp,blob);
+      if(pending.get(key)===owner){
+        const complete=ranges&&remember(key,stamp,total,start,blob);
+        if(owner.save&&(complete||!start&&blob.size===total))owner.save(stamp,complete||blob);
+      }
       return blob;
     }
     // Give an already buffered ZIP member one checked Blob. Cold reads
@@ -172,5 +177,5 @@ const fileSnapshots=(()=>{
       smallFile:(cap,live,progress)=>read(0,undefined,live,progress,false,{cap,whole:true}),
       get size(){return total;},get version(){return stamp;}};
   }
-  return {source,clear,key:identity};
+  return {source,clear,key:identity,decode};
 })();
