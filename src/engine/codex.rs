@@ -26,6 +26,12 @@ pub(crate) fn writer_busy(cfg: &Config, id: &str) -> bool {
 
 // Native refusal is authoritative even when a writer arrived after our probe.
 // Never relay upstream error text (may contain local paths or account details).
+pub(super) fn rpc_refusal(method: &str, error: &Value) -> &'static str {
+    if method == "account/rateLimits/read" && error["code"] == 403 {
+        return "CODEX_QUOTA_DENIED";
+    }
+    refusal(error)
+}
 pub(super) fn refusal(error: &Value) -> &'static str {
     if error["code"] == -32601 {
         return "UNSUPPORTED";
@@ -147,7 +153,7 @@ impl Client {
                 if matches!(method, "turn/steer" | "turn/interrupt") {
                     bail!(turn_refusal(e))
                 }
-                bail!(refusal(e))
+                bail!(rpc_refusal(method, e))
             }
             return v
                 .get_mut("result")

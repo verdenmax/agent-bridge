@@ -1380,7 +1380,7 @@ async fn stdio_call(
                 v["error"].is_object() && v.get("result").is_none(),
                 "INVALID_RESPONSE"
             );
-            bail!(codex::refusal(&v["error"]))
+            bail!(codex::rpc_refusal(method, &v["error"]))
         }
         return v
             .get_mut("result")

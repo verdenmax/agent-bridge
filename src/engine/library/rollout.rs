@@ -222,10 +222,11 @@ async fn compressed_history() -> Result<()> {
     let entries = library.entries(&cfg, true).await?;
     assert_eq!(entries.len(), 1);
     let key = entries[&packed].key.clone();
-    assert_eq!(
-        library.codex_limits(&cfg).await?.unwrap()["rateLimits"]["secondary"]["used_percent"],
-        57
-    );
+    let sample = library
+        .codex_limits(&cfg, |_, limits| Some(limits.clone()))
+        .await?
+        .unwrap();
+    assert_eq!(sample["secondary"]["used_percent"], 57);
     let view = library.conversation(&cfg, &key, true).await?;
     assert_eq!(view.page["engine_settings"]["model"], "test-model");
     assert!(view.page["events"].to_string().contains("detail"));
