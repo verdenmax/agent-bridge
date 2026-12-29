@@ -9,7 +9,8 @@
 | 改动起点 | 还要检查 | 可能一起失效的行为 | 测试锚点 |
 |---|---|---|---|
 | `src/relay.rs` | `src/main.rs` `src/desk.rs` `src/net.rs` `relay/client/src/lib.rs` `ui/relay.js` `tests/relay.py` | 本机管理、加入、恢复、旧监听器保持 | RELAY01 RELAY02 |
-| `relay/client/src/lib.rs` | `src/relay.rs` `mobile/core/src/lib.rs` `mobile/core/src/routes.rs` `relay/src/transport.rs` | 固定信任根、地址和端点身份，双端共用 | RELAY01 RELAY02 |
+| `relay/client/src/lib.rs` | `src/relay.rs` `mobile/core/src/lib.rs` `mobile/core/src/routes.rs` `relay/src/transport.rs` | 双端共用服务地址、信任根与端点身份 | RELAY01 RELAY02 |
+| `relay/client/src/pin.rs` | `relay/client/src/lib.rs` `relay/src/main.rs` `mobile/core/src/lib.rs` `tests/relay.py` | v4 手机校验根指纹、IP、证书链和握手签名 | RELAY01 RELAY02 |
 | `relay/src/main.rs` | `relay/src/transport.rs` `relay/src/ledger.rs` `relay/src/router.rs` `tests/relay.py` | 独立进程、TLS 和地址发现 | RELAY01 |
 | `relay/src/ledger.rs` | `relay/src/router.rs` `relay/src/tests.rs` `ui/relay.js` | 邀请、有效期、独立撤销、预算 | tests::deadlines_revocation_and_replacement_preserve_the_original_grant tests::shared_budget_survives_crash_and_refunds_only_unused_reservations |
 | `relay/src/router.rs` | `relay/src/ledger.rs` `relay/src/transport.rs` `relay/src/tests.rs` | 串行准入、连接代次、出口校验 | tests::simultaneous_claims_and_live_route_isolation |

@@ -1,9 +1,9 @@
 //! Guide: docs/components/clients.md
 "use strict";
-// The native shell owns authenticated, installation-local storage. Only the
-// event array crosses this boundary. Never restore a snapshot, grant or RPC.
+// The native shell stores projected events and their display index.
+// Never restore a snapshot, grant or RPC from the phone.
 const historyCache=(()=>{
-  const slots=48,days=30,retention=days*86400000,limit=300*1024,hotPages=4;
+  const directoryLimit=120,slots=1024,days=30,retention=days*86400000,limit=300*1024,hotPages=4;
   const bytes=new TextEncoder();
   function disk(peer,op,slot=-1,data){
     // Native page operations are idempotent. A single transient failure
@@ -14,7 +14,7 @@ const historyCache=(()=>{
   const stamp=/^\d+:[a-f0-9]{64}$/;
   const validTime=until=>Number.isFinite(until)&&until>Date.now();
   const fresh=record=>validTime(record.time+retention)&&record.time<=Date.now()+60000;
-  let state,expiry,homeKey,queue=Promise.resolve();
+  let state,expiry,queue=Promise.resolve();
   // A failed OS deletion must not reopen that index on a device switch.
   const uncleared=new Map();
   // A clear must run after outstanding writes and before the next mount.
@@ -23,15 +23,86 @@ const historyCache=(()=>{
     queue=job.catch(()=>{});
     return job;
   }
+  // Each encrypted record has a 300 KiB plaintext budget.
+  // Keep small/legacy indexes inline. Larger ones have a small atomic root
+  // (LRU order + block IDs). Stable slot groups avoid rewriting every block
+  // on each visit. Negative IDs below -1 belong only to index blocks.
+  const blockWidth=64,blockLimit=64;
+  function indexSnapshot(book){
+    const {grant,until,rows}=book;
+    if(rows.length<=blockWidth){
+      const data=json(book);
+      if(bytes.encode(data).length<=limit)return {data};
+    }
+    const groups=new Map(),blocks=[];
+    // The observation sequence is process-local. Resetting it at startup
+    // must not dirty every block on the next visit.
+    for(const {seq,...row} of rows){
+      const group=Math.floor(row.slot/blockWidth);
+      if(!groups.has(group))groups.set(group,[]);
+      groups.get(group).push(row);
+    }
+    function split(group){
+      const raw=json({grant,until,rows:group});
+      if(bytes.encode(raw).length<=limit){blocks.push(raw);return;}
+      if(group.length===1)throw Error("DEVICE_STORAGE");
+      const middle=Math.floor(group.length/2);
+      split(group.slice(0,middle));split(group.slice(middle));
+    }
+    for(const group of groups.values())split(group.sort((a,b)=>a.slot-b.slot));
+    if(blocks.length>blockLimit)throw Error("DEVICE_STORAGE");
+    return {grant,until,order:rows.map(r=>r.slot),blocks};
+  }
+  async function saveIndex(s,book,snapshot){
+    // Never overwrite blocks reachable from the last committed root, even
+    // when an OS write fails or the app closes halfway through a change.
+    const old=s.blocks||new Map(),next=new Map(),reserved=new Set(old.values());
+    let id=-2;
+    for(const raw of snapshot.blocks||[]){
+      let slot=old.get(raw);
+      if(slot===undefined){
+        while(reserved.has(id))id--;
+        slot=id--;
+        await disk(s.peer,"write",slot,raw);
+        if(s.book!==book)return;
+      }
+      next.set(raw,slot);
+    }
+    const {grant,until,order}=snapshot;
+    await disk(s.peer,"write",-1,snapshot.data||json({grant,until,order,parts:[...next.values()]}));
+    if(s.book!==book)return;
+    s.blocks=next;
+    for(const [raw,slot] of old)if(!next.has(raw))await disk(s.peer,"write",slot,"");
+  }
+  async function expandIndex(s,root){
+    const {grant,until,parts,order}=root;
+    if(!Array.isArray(order)||order.length>slots||new Set(order).size!==order.length||
+       !Array.isArray(parts)||parts.length>blockLimit||new Set(parts).size!==parts.length||
+       parts.some(id=>!Number.isInteger(id)||id> -2||id< -1-2*blockLimit))throw Error("DEVICE_STORAGE");
+    const pages=new Map(),blocks=new Map();
+    for(const id of parts){
+      const raw=await disk(s.peer,"read",id),part=JSON.parse(raw);
+      if(part?.grant!==grant||part.until!==until||!Array.isArray(part.rows)||part.rows.length>blockWidth)
+        throw Error("DEVICE_STORAGE");
+      blocks.set(raw,id);
+      for(const row of part.rows)pages.set(row.slot,row);
+    }
+    if(pages.size!==order.length||order.some(id=>!pages.has(id)))throw Error("DEVICE_STORAGE");
+    // A concurrent device change must not adopt stale block identities.
+    return {book:{grant,until,rows:order.map(id=>pages.get(id))},blocks};
+  }
   // Freeze each publication when enqueued. Later pages may still be waiting
   // for their body write when an earlier publication reaches the OS.
   function publish(s,retired=[],page){
-    const book=s.book,data=json(book);
+    const book=s.book;
+    let snapshot;
+    try{snapshot=indexSnapshot(book);}
+    catch{s.error="保存失败";return;}
     serial(async()=>{
       if(s.book!==book||s.error)return;
       if(page)await disk(s.peer,"write",page.slot,page.body);
       if(s.book!==book)return;
-      await disk(s.peer,"write",-1,data);
+      await saveIndex(s,book,snapshot);
       // Shortened slices can still be referenced by the last committed
       // index. Reclaim them only after its replacement is durable.
       for(const slot of retired)await disk(s.peer,"write",slot,"");
@@ -56,67 +127,68 @@ const historyCache=(()=>{
   // A valid 500-byte rename fits in 500 UTF-16 units. Avoid leaving
   // a high surrogate at the end of longer fallback message previews.
   const cacheTitle=title=>title.slice(0,500).replace(/[\uD800-\uDBFF]$/,"");
-  // A roster can learn about a rename after the last changed watch. Preserve
-  // the original page age, order and version when updating the label alone.
+  // Unopened titles belong only to this verified visit. Persist display
+  // hints for viewed pages only. Never copy a roster, grants or actions.
   function titles(list){
-    const s=state,book=s?.book;
-    if(!book||book.grant!==s.grant||!validTime(book.until))return;
+    const s=state;
+    if(!s?.enabled||!s.grant||s.busy||!validTime(s.until))return;
+    const book=s.book;
     let changed=false;
     for(const item of list){
-      if(!item.title||item.grant_revision&&item.grant_revision!==book.grant)continue;
-      const key=identity(item),title=cacheTitle(item.title);
-      for(const row of book.rows)if(same(row,key)&&row.title!==title){
-        row.title=title;changed=true;
+      if(item.grant_revision&&item.grant_revision!==s.grant)continue;
+      const key=identity(item),title=item.title&&cacheTitle(item.title);
+      const {updated,pinned}=item;
+      s.known.delete(key.session);
+      s.known.set(key.session,{...key,title,updated,pinned,origin:item.state==="history"?"history":undefined});
+      if(s.known.size>directoryLimit)s.known.delete(s.known.keys().next().value);
+      if(book?.grant!==s.grant||!validTime(book.until))continue;
+      for(const row of book.rows)if(same(row,key)){
+        if(title&&row.title!==title){row.title=title;changed=true;}
+        if(row.before!==null)continue;
+        if(typeof pinned==="boolean"&&pinned!==!!row.pinned){row.pinned=pinned;changed=true;}
+        if(updated&&updated!==row.updated){row.updated=updated;changed=true;}
       }
     }
     if(changed){publish(s);refresh();}
   }
   function refresh(){
-    const home=$("localHistory");
     const copiesFailed=offlineFiles.refresh();
-    const items=heads(),visible=items.length>0;
-    for(const b of document.querySelectorAll(".cachedHistory"))b.hidden=!visible;
     const status=$("cacheStatus");
     if(status)status.textContent=state?.busy||state?.saving||state?.error||(state?.saveError?"设置未保存":!state?.enabled?"已关闭":
       state.grant===null?"电脑端暂不支持":`已用 ${entries().length}/${slots} 页`);
     if($("cacheAction")&&state)syncPolicy(state);
-    const offline=state&&!current&&!online&&!$("shell").hidden;
-    const showHome=offline&&visible;
-    const buttons=$("dialogBody").querySelectorAll(".cacheReader.cacheRows .settingsItem");
-    if(buttons.length){
-      const labels=projects(items),cuts=titleBreaks(items.map(item=>item.title));
-      for(const b of buttons)b.sync?.(items,labels,cuts);
-    }
-    const reader=$("dialogBody").querySelector(".cacheReader");
-    if(reader?.reading){
-      const entry=items.find(r=>same(r,reader.reading));
-      if(entry)reader.sync(entry,items);
-    }
-    // Reading promotes a head in storage. Keep the mounted home list (and
-    // the button the native dialog returns focus to) stable during a visit.
-    const key=showHome&&json(items.map(r=>json([r.session,r.engine,r.thread,r.project,r.time,r.title,r.origin])).sort());
-    if(key!==homeKey){
-      homeKey=key;
-      home.replaceChildren();
-      if(showHome)rows(home,items);
-    }
-    const copies=!$("savedFileList").hidden;
-    home.hidden=!showHome;
-    if(!offline||!visible&&!copies&&isConnecting())return false;
+    if(!state||$("shell").hidden)return false;
+    if(!online)syncLocalDrawer();
+    const local=pages.local;
+    if(local?.prompt)syncPlainText(local.prompt,!online?"联网后可查看消息":local.missing?
+      "暂时找不到此会话，正在重试…":"正在读取会话…");
+    if(current||local)return !!local;
+    if(online)return false;
+    const count=heads().length,visible=count>0,copies=!$("savedFileList").hidden;
+    if(!visible&&!copies&&isConnecting())return false;
     $("empty").hidden=false;
+    $("create").hidden=true;
+    $("showSessions").hidden=!visible&&!state.known.size;
     const reason=state.busy||state.error||(!state.enabled?"离线阅读已关闭":"暂无离线记录");
-    syncPlainText($("emptyTitle"),visible?"最近查看":copiesFailed?"暂时无法读取离线文件":copies?"已保存到手机":reason);
+    syncPlainText($("emptyTitle"),visible?`${count} 个会话可离线查看`:copiesFailed?"暂时无法读取离线文件":copies?"已保存到手机":reason);
     const hint=visible||copies?"本机只读":state.error?"请在设置中检查离线阅读。":"可从左上角菜单的设置中切换电脑";
     syncPlainText($("emptyBody"),computers.title()+" · "+hint);
     return true;
   }
   function clearView(stale){
-    const affected=node=>node&&(!stale||stale.some(r=>node.reading===r||node.displayed?.has(r))||
-      node.classList.contains("cacheRows")&&!heads().length);
-    const preview=$("cachePreview");
-    if(affected(preview))preview.remove();
-    if(affected($("dialogBody").querySelector(".cacheReader"))){
-      dismiss();$("dialogBody").replaceChildren();
+    const saved=pages.local||pages.savedPrefix;
+    if(!saved||stale&&!stale.some(r=>saved.displayed.has(r)))return;
+    if(pages.savedPrefix){
+      resetPages();
+      if(state&&snapshot)draw(snapshot);
+      return;
+    }
+    resetPages();
+    $("messages").replaceChildren();$("latest").hidden=true;
+    if(!current){
+      $("scroll").hidden=true;
+      $("empty").hidden=false;
+      header();
     }
   }
   function detach(){
@@ -145,7 +217,7 @@ const historyCache=(()=>{
     const s=state?.peer===peer?state:null;
     if(s){
       clearTimeout(expiry);
-      s.book=null;s.hot.clear();s.busy="正在清空…";s.error=null;
+      s.book=null;s.blocks=null;s.hot.clear();s.known.clear();s.busy="正在清空…";s.error=null;
       const epoch=++s.epoch;
       clearView();refresh();
       return serial(clear).finally(()=>{
@@ -180,9 +252,19 @@ const historyCache=(()=>{
   // reached from a head. Clean up old indexes when mounting them as well.
   function prune(s,stale=[]){
     const book=s.book;
-    const rows=book.rows.filter(r=>!stale.includes(r)),keep=new Set();
+    const expired=new Set(stale),rows=book.rows.filter(r=>!expired.has(r)),keep=new Set();
+    const byCursor=new Map(),retained=new Set(rows);
+    for(const row of rows)if(row.before!=null){
+      if(!byCursor.has(row.session))byCursor.set(row.session,new Map());
+      byCursor.get(row.session).set(row.before,row);
+    }
     for(const head of rows)if(head.before===null){
-      for(let row=head;row&&!keep.has(row);row=previous(rows,row)||candidate(rows,row))keep.add(row);
+      let row=head;
+      while(row&&!keep.has(row)){
+        keep.add(row);
+        const older=byCursor.get(row.session)?.get(row.next),pending=awaiting.get(row);
+        row=older&&same(row,older)?older:retained.has(pending)?pending:null;
+      }
     }
     const removed=book.rows.filter(r=>!keep.has(r));
     if(!removed.length)return [];
@@ -198,15 +280,19 @@ const historyCache=(()=>{
     refresh();
   }
   function expire(s){
-    if(s!==state||!s.book)return;
+    if(s!==state)return;
     clearTimeout(expiry);
+    if(!s.book){
+      if(s.grant&&validTime(s.until))expiry=setTimeout(()=>expire(s),Math.min(s.until-Date.now(),3600000));
+      else if(s.known.size){s.known.clear();if(pages.local?.prompt)clearView();refresh();}
+      return;
+    }
     const left=s.book.until-Date.now();
     if(left<=0){erase(s.peer).catch(()=>{});return;}
     const stale=s.book.rows.filter(row=>!fresh(row));
     if(stale.length)retire(s,stale);
     // A replacement in the index does not replace text already on screen.
-    const reader=$("modal").open&&$("dialogBody").querySelector(".cacheReader");
-    const visible=[...reader?.displayed||[],$("cachePreview")?.reading].filter(Boolean);
+    const visible=[...(pages.local||pages.savedPrefix)?.displayed||[]];
     const expired=visible.filter(r=>!fresh(r));
     if(expired.length)clearView(expired);
     const oldest=Math.min(...[...s.book.rows,...visible.filter(fresh)].map(r=>r.time+retention-Date.now()));
@@ -218,7 +304,12 @@ const historyCache=(()=>{
     const policy=data?.event_cache;
     const until=policy?.expires===null?Number.MAX_SAFE_INTEGER:policy?.expires*1000;
     const grant=policy?.version===1&&validTime(until)&&data.grant_revision;
+    if(grant!==state.grant){
+      state.known.clear();
+      if(pages.local?.prompt&&pages.local.grant!==grant)clearView();
+    }
     state.grant=grant||null;state.until=until;
+    if(!state.book)expire(state);
     if(state.error==="读取失败"&&!state.busy&&!state.saving&&state.enabled){
       loadIndex(state);
     }else if(state.book&&(state.book.grant!==grant||state.book.until>until))
@@ -227,7 +318,7 @@ const historyCache=(()=>{
   }
   function mount(peer){
     detach();
-    const s=state={peer,enabled:computers.offlineReading(peer),hot:new Map(),epoch:0,reads:0};
+    const s=state={peer,enabled:computers.offlineReading(peer),hot:new Map(),known:new Map(),epoch:0,reads:0};
     loadIndex(s);
   }
   // Only an explicit interrupted forget/opt-out retires received files.
@@ -256,11 +347,22 @@ const historyCache=(()=>{
       if(s!==state||s.epoch!==epoch||raw==null)return;
       // Older versions invalidated the chat index with an empty string.
       if(raw===""){erase(peer).catch(()=>{});return;}
-      const book=JSON.parse(raw);
-      if(!book||book.clear||!book.grant||!validTime(book.until)||!Array.isArray(book.rows)||book.rows.length>slots||
+      let book=JSON.parse(raw);
+      if(!book||book.clear||!book.grant||!validTime(book.until)||
         s.grant!==undefined&&(s.grant!==book.grant||book.until>s.until)){
         erase(peer,book?.clear===true&&book.includeFiles===true).catch(()=>{});return;
       }
+      if(book.parts){
+        const expanded=await expandIndex(s,book);
+        book=expanded.book;
+        if(s!==state||s.epoch!==epoch)return;
+        if(!validTime(book.until)||s.grant!==undefined&&(s.grant!==book.grant||book.until>s.until)){
+          erase(peer).catch(()=>{});return;
+        }
+        s.blocks=expanded.blocks;
+      }else s.blocks=null;
+      if(!Array.isArray(book.rows)||book.rows.length>slots||new Set(book.rows.map(r=>r.slot)).size!==book.rows.length||
+        book.rows.some(r=>!Number.isInteger(r.slot)||r.slot<0||r.slot>=slots))throw Error("DEVICE_STORAGE");
       for(const item of book.rows)item.seq=0;
       s.book=book;retire(s,[]);expire(s);
     }).catch(()=>{
@@ -276,6 +378,7 @@ const historyCache=(()=>{
   function syncPolicy(s){
     const action=$("cacheAction"),hint=$("cacheHint"),read=$("cacheRetry");
     const retry=s.error==="清空失败",clear=s.enabled||retry;
+    syncPlainText($("cacheUsage"),`已保存 ${heads().length} 个会话 · 已用 ${entries().length}/${slots} 页`);
     const available=s.grant&&validTime(s.until),busy=s.busy||s.saving;
     read.hidden=!s.enabled||s.error!=="读取失败";
     read.disabled=!!busy;
@@ -285,7 +388,7 @@ const historyCache=(()=>{
     if(busy)hint.textContent="";
     else if(retry)hint.textContent="未能清空离线记录，手机上可能仍有副本。请检查应用存储后重试。";
     else if(s.saveError)hint.textContent=s.saveError;
-    else if(!read.hidden)hint.textContent="暂时无法读取离线历史。请先重试，关闭并清空会删除消息记录和文件副本。";
+    else if(!read.hidden)hint.textContent="暂时无法读取本机记录。请先重试，关闭并清空会删除消息记录和文件副本。";
     else if(s.error)hint.textContent="离线记录"+s.error+"，请检查应用存储和可用空间。";
     else if(s.grant===null)hint.textContent=s.enabled?
       "当前电脑端不支持保存会话记录，已收到的文件仍可离线查看。关闭后需先更新电脑端才能重新开启。":"请更新电脑端后再开启离线阅读。";
@@ -325,7 +428,7 @@ const historyCache=(()=>{
       }
       tap={label:action.textContent,x:e.clientX,y:e.clientY,time:e.timeStamp};
     },true);
-    const read=button("重新读取离线历史","border wide",async()=>{
+    const read=button("重新读取本机记录","border wide",async()=>{
       if(state!==s||s.busy||s.saving||!s.enabled||s.error!=="读取失败")return;
       await loadIndex(s);
       if(state===s&&!s.busy&&!s.error)refreshPage(s);
@@ -334,8 +437,8 @@ const historyCache=(()=>{
     const hint=el("p");
     hint.id="cacheHint";hint.setAttribute("role","status");
     action.id="cacheAction";
-    const list=shortcut(()=>policy(back));
-    settingsModal("离线阅读",intro,el("p",`会话最多保留 ${days} 天，授权提前过期时停止显示。`),privacy,list,copies,offlineFiles.shortcut(()=>policy(back)),hint,read,action);
+    const usage=el("p");usage.id="cacheUsage";
+    settingsModal("离线阅读",intro,el("p",`会话最多保留 ${days} 天，授权提前过期时停止显示。`),privacy,usage,copies,offlineFiles.shortcut(()=>policy(back)),hint,read,action);
     syncPolicy(s);
     parentPage(back);
   }
@@ -384,8 +487,12 @@ const historyCache=(()=>{
     publish(s);refresh();
   }
   function availableSlot(rows,meta,rejoining=false){
-    if(rows.length<slots)
-      return Array.from({length:slots},(_,i)=>i).find(i=>!rows.some(r=>r.slot===i));
+    if(rows.length<slots){
+      const taken=new Set(rows.map(r=>r.slot));
+      let first=0;
+      while(taken.has(first))first++;
+      return first;
+    }
     // Older pages are reached through their newer neighbour. Evict only
     // the end of another chain so every remaining page stays reachable.
     // A normal page-back cannot evict the page that links to it. When
@@ -424,7 +531,7 @@ const historyCache=(()=>{
       let slot=old.slot;
       if(page===old){
         // Subsequent one-event shifts can extend the already saved prefix
-        // instead of using one of the 48 slots for every incoming message.
+        // instead of using one of the slots for every incoming message.
         const prior=previous(book.rows,page),known=prior?.take&&s.hot.get(prior.slot);
         if(known&&known.row===prior&&fresh(prior)&&
             json(known.events.slice(prior.take,prior.take+at))===json(data.slice(0,at))){
@@ -447,8 +554,8 @@ const historyCache=(()=>{
     const unchanged=matches&&!old.take&&old.version===version;
     if(unchanged&&old.before===meta.before&&s.hot.get(old.slot)?.row===old&&old.next===meta.next){
       old.seq=meta.seq;
-      if(old.title!==meta.title){
-        old.title=meta.title;
+      if(old.title!==meta.title||old.pinned!==meta.pinned||old.updated!==meta.updated){
+        Object.assign(old,{title:meta.title,pinned:meta.pinned,updated:meta.updated});
         publish(s);
         refresh();
       }
@@ -504,9 +611,9 @@ const historyCache=(()=>{
     const active=()=>s===state&&s.book===book&&view===version&&(before!==null||revision===observationRevision)&&
       current&&same(key,identity(current));
     if(!active())return call(args);
-    if(saved&&!snapshot&&before===null&&!pages.resuming){
+    if(saved&&!snapshot&&before===null&&!pages.resuming&&!pages.local){
       visit(s,old);
-      preview(old,saved);
+      present(old,saved);
     }
     const result=await call({...args,event_base:saved?old.version:"0"});
     const page=op==="watch"?result.snapshot:result;
@@ -531,17 +638,12 @@ const historyCache=(()=>{
       if(!latest||latest.seq<=seq){
         const title=page.name||current.title||page.events.find(e=>e.role==="user")?.text||names[row.engine];
         const origin=row.state==="history"?"history":row.managed?"managed":"terminal";
-        remember(s,book,{...key,origin,before,next:page.before??null,title:cacheTitle(title),seq},page.events,page.event_version);
+        const hints=before===null?{pinned:current.pinned,updated:page.updated||current.updated}:{};
+        remember(s,book,{...key,...hints,origin,before,next:page.before??null,title:cacheTitle(title),seq},page.events,page.event_version);
       }
     }
     return result;
   }
-  function shortcut(back){
-    const link=button("离线历史","sideButton cachedHistory",()=>list(back));
-    link.prepend(icon("document"));link.hidden=!heads().length;
-    return link;
-  }
-  const projects=items=>projectLabels(new Set(items.map(item=>item.project).filter(Boolean)));
   // Earlier mobile indexes stored the public session key without its origin.
   // Use the host's key families only as display hints, never as authority.
   function sourceName(row){
@@ -551,127 +653,188 @@ const historyCache=(()=>{
     if(/^(codex|claude)-/.test(row.session))return "原终端";
     return "旧版副本";
   }
-  function sourceLabel(row,items){
-    const title=visibleTaskName(row.title);
-    const siblings=items.filter(r=>r.session!==row.session&&r.project===row.project&&r.engine===row.engine&&
-      (row.thread&&r.thread===row.thread||title===visibleTaskName(r.title)));
-    if(!siblings.length)return "";
-    const source=sourceName(row);
-    const same=siblings.filter(r=>sourceName(r)===source);
-    if(!same.length)return source;
-    return source+" "+sessionMarkers([row,...same]).get(row.session);
-  }
-  function rows(root,items,back){
-    const labels=projects(items),cuts=titleBreaks(items.map(item=>item.title));
+  function sourceLabels(items){
+    // Group collisions once, even when all 1024 pages are different tasks.
+    const groups=new Map(),labels=new Map(),ambiguous=new Set();
     for(const row of items){
-      // The live watch can replace a slot while the chooser is still open.
-      const b=button("","settingsItem",()=>{
-        const latest=heads().find(item=>same(item,row));
-        const top=$("dialogBody").scrollTop;
-        if(latest)return show(latest,back&&(()=>back(b,top)));
-      },{keepFocus:true});
-      const label=el("span"),title=el("b"),time=el("small"),folder=el("small",null,"copyFolder");
-      label.append(title,folder,time);
-      b.sync=(items,labels,cuts)=>{
-        const latest=items.find(item=>same(item,row));
-        b.hidden=!latest;
-        if(!latest)return;
-        syncTaskTitle(title,latest.title,cuts.get(latest.title));
-        const path=labels.get(row.project)||"";
-        if(folder.textContent!==path)folder.textContent=path;
-        folder.hidden=!path;
-        const source=sourceLabel(latest,items);
-        if(b.savedAt===latest.time&&b.source===source)return;
-        b.savedAt=latest.time;b.source=source;
-        time.textContent=[names[row.engine],source,new Date(latest.time).toLocaleString("zh-CN",
-          {month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"})].filter(Boolean).join(" · ");
-      };
-      b.sync(items,labels,cuts);
-      b.append(badge(row.engine),label,icon("chevron"));root.append(b);
-    }
-  }
-  function list(back){
-    const root=el("div",null,"cacheReader cacheRows");
-    const s=state,items=heads();
-    if(!items.length)return;
-    // Visits update recency for the next opening, not the keyboard order of
-    // this list. Revalidate titles and visibility before restoring the row.
-    function present(item,top){
-      if(s!==state||!heads().length)return dismiss();
-      settingsModal("离线历史",root);
-      parentPage(back);
-      if(item){refresh();restoreSetting(item,top);}
-    }
-    rows(root,items,present);
-    present();
-  }
-  function render(events,{engine,session,project}){
-    const root=el("div",null,"cacheItems");
-    for(const event of events){
-      if(event.kind==="tool"){
-        root.append(phone.savedTool(event));continue;
+      for(const [kind,value] of [["title",visibleTaskName(row.title)],["thread",row.thread]]){
+        if(kind==="thread"&&!value)continue;
+        const key=json([row.project,row.engine,kind,value]);
+        if(!groups.has(key))groups.set(key,[]);
+        groups.get(key).push(row);
       }
-      if(event.role==="assistant"||event.role==="user"||event.role==="peer"){
-        // Only the local resolver sees the original identity. Do not supply
-        // a live session, remote file cards or conversation actions.
-        const {attachments,...message}=event;
-        root.append(messageRow(message,{engine,offline:{session,project}}));
-        for(const part of attachments||[]){
-          const f=part?.path?messageFiles.projectRef(part.path,{session,project},event.cwd):{...part,session};
-          root.append(f&&!part?.unavailable?offlineFiles.reference(f):el("small","附件未保存到本机"));
-        }
-      }else if(["system","summary","plan"].includes(event.role))root.append(transcriptNote(event));
-      else if(event.text)root.append(el("p",event.text,"drawerHint"));
     }
-    return root;
-  }
-  function preview(row,events){
-    if($("cachePreview"))return;
-    const box=el("div");box.id="cachePreview";box.reading=row;
-    box.append(el("p","本机记录 · 正在核对最新消息","drawerHint"),render(events,row));
-    $("messages").before(box);end();
-  }
-  async function show(first,back){
-    const s=state,root=el("div",null,"cacheReader"),more=button("加载更早的记录","quiet wide",older,{keepFocus:true});
-    const hint=el("p",null,"drawerHint"),savedAt=new Date(first.time).toLocaleString();
-    root.append(hint,more);
-    root.reading=first;
-    root.displayed=new Set();
-    root.sync=(entry,items)=>{
-      syncPlainText($("dialogTitle"),"离线 · "+entry.title);
-      const project=projects(items).get(entry.project);
-      if(row&&!fresh(row))more.hidden=true;
-      const label=["本机只读",project,sourceLabel(entry,items),savedAt].filter(Boolean).join(" · ");
-      if(hint.textContent===label)return;
-      // A rename can add or remove a wrapped line above the visible page.
-      const body=$("dialogBody"),top=body.scrollTop,height=hint.offsetHeight;
-      syncPlainText(hint,label);
-      if(root.offlineReader&&top>height)body.scrollTop=top+hint.offsetHeight-height;
-    };
-    let row=first,take=first.take;
-    settingsModal("离线 · "+first.title,root);parentPage(back||dismiss);
-    root.sync(first,heads());
-    async function older(){
-      const initial=row===first,cursor=row.next;
-      if(initial){more.textContent="正在读取本机记录…";more.disabled=true;}
-      const data=await read(s,row);
-      if(!inDialog(root)||s!==state)return;
-      if(!data){more.disabled=true;more.textContent="本页不可用，联网后请重新打开会话";return;}
-      root.displayed.add(row);
-      visit(s,row);
-      const body=$("dialogBody"),height=body.scrollHeight,top=body.scrollTop;
-      const page=render(data.slice(0,take),first),keyboard=pagingFocus(more,body);
-      more.after(page);
-      const gap=row.gap;
-      row=cursor==null?null:entries().find(r=>r.before===cursor&&same(r,first));
-      take=row?.take;
-      if(!row&&gap){more.disabled=true;more.textContent="记录有变化，请联网后重新加载更早的消息";}
-      else{more.hidden=!row;more.disabled=false;more.textContent="加载更早的记录";}
-      body.scrollTop=initial?body.scrollHeight:top+body.scrollHeight-height;
-      if(keyboard)focusRecord(page.lastElementChild);
-      root.offlineReader??={width:body.clientWidth,height:body.clientHeight,following:true};
+    for(const group of groups.values())if(group.length>1){
+      const seen=new Map();
+      for(const row of group){
+        const source=sourceName(row);
+        labels.set(row,source);
+        if(seen.has(source)){ambiguous.add(row);ambiguous.add(seen.get(source));}
+        seen.set(source,row);
+      }
     }
-    await older();
+    const markers=sessionMarkers([...ambiguous]);
+    for(const row of ambiguous)labels.set(row,labels.get(row)+" "+markers.get(row.session));
+    return labels;
   }
-  return {mount,detach,scope,erase,request,shortcut,policy,refresh,titles,allowFiles};
+  // Supply the same task panel with presentation rows, never RPC targets.
+  // Only distinct saved sources may occupy two rows for the same thread.
+  function tasks(){
+    const s=state,items=heads(),labels=sourceLabels(items);
+    function display(r){
+      return {engine:r.engine,session:r.session,project:r.project,thread_ref:r.thread,title:r.title||names[r.engine],
+        updated:r.updated||r.time,pinned:r.pinned,local:true,source:labels.get(r)||""};
+    }
+    const rows=items.map(display);
+    if(!s?.known.size||!s.grant||!validTime(s.until)||!s.enabled)return rows;
+    const seen=new Set(rows.map(threadKey));
+    for(const r of s.known.values()){
+      const row=display(r),key=threadKey(row);
+      if(!seen.has(key)){rows.push(row);seen.add(key);}
+    }
+    return rows;
+  }
+  function offlineThread({engine,session,project}){
+    return {engine,offline:{session,project}};
+  }
+  function present(row,events){
+    const local=pages.local={row,events,displayed:new Set(events?[row]:[]),book:state.book,
+      grant:state.book?.grant||state.grant};
+    if(events){
+      const thread=offlineThread(row);
+      $("messages").replaceChildren(...messageNodes(events,{},{thread}));
+      if(!events.length)$("messages").append(el("p","暂无消息","center welcomePrompt"));
+      updateCursor(row);
+    }else{
+      // A roster title may survive an outage, never its permissions.
+      local.prompt=el("p","","center connectionPrompt");
+      local.prompt.setAttribute("role","status");
+      $("messages").replaceChildren(local.prompt);
+    }
+    $("scroll").hidden=false;
+    $("empty").hidden=true;
+    header();controls();end();
+  }
+  function updateCursor(row){
+    const local=pages.local;
+    local.cursor=row.next;
+    local.previous=previous(entries(),row);
+    pages.cursor=local.previous?.before;
+    pageControl();
+    if(row.next!=null&&!local.previous){
+      local.gap=el("p",row.gap?"记录有变化，请联网后重新加载更早的消息":"更早的消息需联网查看","center");
+      $("previous").hidden=false;
+      $("previous").prepend(local.gap);
+    }
+  }
+  // Also serve a cached cursor if the connection drops while reading a
+  // live conversation. Never turn local metadata into a live snapshot.
+  async function older(){
+    const p=pages,s=state,local=p.local,cursor=p.cursor;
+    if(cursor==null||p.busy)return;
+    const key=local?.row||current&&identity(current);
+    const row=local?local.previous:key&&entries().find(r=>r.before===cursor&&same(r,key));
+    p.busy=true;p.failed=false;pageControl();
+    const take=row?.take,data=await read(s,row);
+    if(p!==pages||p.local!==local)return;
+    p.busy=false;
+    if(!data||p.cursor!==cursor||s!==state||!entries().includes(row)){
+      if(!local&&online)return pageControl();
+      p.failed=true;p.needsConnection=!row;pageControl();
+      if(row)$("earlier").textContent="本页暂不可用，点击重试";
+      return;
+    }
+    const view=$("scroll"),height=view.scrollHeight,top=view.scrollTop;
+    const keyboard=pagingFocus($("earlier"),view);
+    const rows=messageNodes(data.slice(0,take),{},{thread:offlineThread(row)});
+    prependRows(rows);
+    if(local){
+      local.displayed.add(row);
+      updateCursor(row);
+    }else{
+      p.savedPrefix??={displayed:new Set()};
+      p.savedPrefix.displayed.add(row);
+      p.paging=true;p.cursor=row.next;pageControl();
+    }
+    view.scrollTop=top+view.scrollHeight-height;
+    if(keyboard)focusRecord(rows.at(-1));
+    rememberReading(view,p,atTail(view));
+  }
+  async function open(item){
+    const s=state,id=version,dialog=sheetPage,key=identity(item);
+    if(!s)return;
+    const choice=s.choice={};
+    const row=heads().find(r=>same(r,key));
+    if(current&&same(key,identity(current))&&snapshot&&!snapshot.readFailed||
+        pages.local&&same(pages.local.row,key))return dismiss();
+    const events=row?await read(s,row):null;
+    if(s!==state||choice!==s.choice||id!==version||dialog!==sheetPage||!$("modal").open)return;
+    const hint=s.known.get(key.session);
+    const valid=row?heads().includes(row):hint&&same(hint,key)&&validTime(s.until);
+    if(online||!valid)return flash("会话已更新，请重新选择。");
+    cancelNotice();dismiss();
+    select(null,{browsing:true});
+    present(row||hint,events);
+    if(events)visit(s,row);
+  }
+  // A reconnect must identify the exact saved source in a fresh, authorized
+  // list. Neither a display alias nor a matching title can choose a writer.
+  async function reconnect(list){
+    const local=pages.local,s=state;
+    if(!local||current||!online||local.checking||computers.sealed()||!s?.grant||
+       s.book!==local.book||local.grant!==s.grant||!validTime(s.until))return;
+    const {row}=local,revision=observationRevision;
+    const match=r=>same(identity(r),row);
+    let verified=list.find(match);
+    local.checking=true;
+    try{
+      if(!verified&&catalog?.workspace&&(row.origin==="history"||!row.origin&&row.session.startsWith("log-"))){
+        if(local.missing&&Date.now()<local.retryAt)return;
+        const page=await rpc("library",{query:row.session,offset:0});
+        verified=page.items.find(match);
+      }
+      if(pages.local!==local||current||!online||revision!==observationRevision||s!==state||
+         s.book!==local.book||s.grant!==local.grant||!validTime(s.until)||!local.prompt&&!fresh(row))return;
+      if(!verified||verified.grant_revision&&verified.grant_revision!==s.grant){
+        local.missing=true;local.retryAt=Date.now()+16000;
+        controls();return;
+      }
+      const log=verified.state==="history";
+      select(log?{...verified,actions:["transcript"]}:verified,{rejoining:true});
+      if(log)readHistory();
+    }catch(e){
+      if(pages.local!==local||revision!==observationRevision)return;
+      if(e.message==="DENIED")return recheckGrant();
+      local.missing=true;local.retryAt=Date.now()+3500;
+      controls();
+    }finally{local.checking=false;}
+  }
+  // Older visible rows stay local-only until the next navigation. Bound
+  // their lifetime even after the live window replaces its cached head.
+  function handoff(view,events){
+    const local=pages.local,tail=local.events;
+    local.gap?.remove();
+    delete pages.local;
+    pages.busy=pages.failed=false;
+    if(local.prompt)return;
+    const offset=tail.findIndex(e=>e.position!=null&&e.position===events[0]?.position);
+    const overlap=local.row.version===view.event_version||offset>=0&&continuesPage(tail,offset,events);
+    if(!overlap||view.before==null||view.grant_revision!==local.book.grant||!same(identity(current),local.row)){
+      $("previous").replaceChildren();$("previous").hidden=true;
+      return;
+    }
+    // Never pass cached events to frozenRows, whose callers own live tool
+    // and file handles. A displaced prefix remains read-only and expires.
+    if(offset>0){
+      const displaced=messageNodes(tail.slice(0,offset),{},{thread:offlineThread(local.row)});
+      $("previous").append(...displaced);
+    }
+    $("previous").hidden=!$("previous").childElementCount;
+    if(local.displayed.size>1||offset>0){
+      pages.savedPrefix={displayed:local.displayed};
+      pages.cursor=local.cursor;
+      pages.paging=true;
+    }
+  }
+  return {mount,detach,scope,erase,request,policy,refresh,titles,allowFiles,tasks,open,older,reconnect,handoff};
 })();

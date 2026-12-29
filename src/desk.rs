@@ -206,6 +206,16 @@ struct Console {
     authority: String,
     secret: String,
 }
+fn render_ticket(ticket: Value) -> Result<Value> {
+    let qr = QrCode::new(serde_json::to_vec(&ticket)?)?;
+    let bits: String = qr
+        .to_colors()
+        .into_iter()
+        .map(|c| if c == Color::Dark { '1' } else { '0' })
+        .collect();
+    Ok(json!({"ticket":ticket,"size":qr.width(),"bits":bits}))
+}
+
 fn manifest() -> Value {
     let mut actions = json!({
         "actions":"","about":"","check_update":"","engine_check":"","devices":"","pair_start":"session | workspace=true","pair_check":"token","pair_cancel":"token",
@@ -375,10 +385,13 @@ impl Actions {
                 };
                 let entry = hosted
                     .as_ref()
-                    .and_then(|h| h["entry"].as_str())
+                    .and_then(|h| h.target["entry"].as_str())
                     .map(str::to_owned);
                 let token = self.pairing.issue(session, entry).await;
-                let ticket = if let Some(mut target) = hosted {
+                let mut compatibility_root = None;
+                let ticket = if let Some(hosted) = hosted {
+                    compatibility_root = hosted.compatibility_root;
+                    let mut target = hosted.target;
                     target["token"] = json!(token);
                     target
                 } else if let Some(Route::Direct { server, fallback }) = self.route {
@@ -394,15 +407,18 @@ impl Actions {
                     };
                     json!({"v":1,"to":to,"relay":self.relay,"token":token})
                 };
-                let qr = QrCode::new(serde_json::to_vec(&ticket)?)?;
-                let bits: String = qr
-                    .to_colors()
-                    .into_iter()
-                    .map(|c| if c == Color::Dark { '1' } else { '0' })
-                    .collect();
-                return Ok(
-                    json!({"token":token,"ticket":ticket,"size":qr.width(),"bits":bits,"ttl":120}),
-                );
+                let mut result = render_ticket(ticket)?;
+                result["token"] = json!(token);
+                result["ttl"] = json!(120);
+                // Changing presentation must never mint a second token or
+                // entry, race an outstanding claim, or reset the deadline.
+                if let Some(profile) = compatibility_root {
+                    let mut v3 = result["ticket"].clone();
+                    v3["v"] = json!(3);
+                    v3["service"] = json!(profile);
+                    result["compat"] = render_ticket(v3)?;
+                }
+                return Ok(result);
             }
             Some("pair_check") => return self.pairing.owner(&v).await,
             Some("pair_cancel") => {

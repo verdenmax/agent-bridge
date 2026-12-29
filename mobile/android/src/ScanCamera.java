@@ -132,7 +132,8 @@ final class ScanCamera implements TextureView.SurfaceTextureListener {
                 int best=0;
                 for(Camera.Size size:p.getSupportedPreviewSizes()){
                     int pixels=size.width*size.height;
-                    if(pixels<=1280*720&&pixels>best){
+                    // Preserve enough samples for dense codes inside the cropped guide.
+                    if(pixels<=1920*1080&&pixels>best){
                         p.setPreviewSize(size.width,size.height);
                         best=pixels;
                     }
@@ -140,6 +141,8 @@ final class ScanCamera implements TextureView.SurfaceTextureListener {
                 List<String> modes=p.getSupportedFocusModes();
                 if(modes!=null&&modes.contains(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE))
                     p.setFocusMode(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE);
+                else if(modes!=null&&modes.contains(Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO))
+                    p.setFocusMode(Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO);
             }
             if(!fallback||p.getPreviewFormat()!=ImageFormat.NV21){
                 p.setPreviewFormat(ImageFormat.NV21);

@@ -156,6 +156,10 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
         sampled=true;
         const task=operation=new AbortController(),signal=task.signal;
         pending.add(task);
+        // WebKit can invalidate Blobs before pagehide. A late prefix reply
+        // must not start a new read while this document is navigating away.
+        const leave=()=>task.abort();
+        window.addEventListener("beforeunload",leave);
         const live=()=>!signal.aborted&&box.isConnected&&!open.disabled&&!fileDisplay.compact();
         try{
           if(!live())return;
@@ -190,7 +194,10 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
             else info("暂时无法读取",null,true);
           });
           // A hint can precede a write or outlive the file. Keep an explicit retry.
-        }finally{pending.delete(task);}
+        }finally{
+          window.removeEventListener("beforeunload",leave);
+          pending.delete(task);
+        }
       });
     }
     box.syncFile=sync;

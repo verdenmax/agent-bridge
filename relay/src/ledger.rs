@@ -387,7 +387,7 @@ impl Ledger {
                     left: 1024 * 1024,
                 });
                 self.members.insert(m.id.clone(), m);
-                return Ok(json!({"token":token}));
+                return Ok(json!({"token":token,"qr_v4":true}));
             }
             "cancel" => {
                 if m.ticket

@@ -112,11 +112,15 @@ body:not(.mobile) #modal.taskEditor{width:min(680px,94vw);padding:26px 30px 28px
 .mobile.shortViewport #modal.taskEditor #prompt{padding-block:4px;line-height:1.3}
 .mobile #pairInput{min-height:48px;height:clamp(48px,var(--visible-height,100dvh) - 104px,90px)}
 /* A QR code must fit in one view, including its white margin. */
-@media(max-height:600px){
-  #modal:has(#dialogBody>canvas){padding:12px 18px;width:min(650px,94vw)}
+#modal:has(#dialogBody>canvas){width:min(490px,94vw)}
+#dialogBody:has(>canvas)>p{text-align:center;text-wrap:balance}
+.pairZoom,.pairFormat{margin:6px auto 0;color:var(--accent)}
+@media(max-height:600px),(min-width:760px){
+  #modal:has(#dialogBody>canvas){padding:12px 18px;width:min(790px,94vw)}
+  #modal:has(#dialogBody>canvas.qrLarge){width:min(980px,94vw);max-height:94dvh;--code-column:min(70%,94dvh - 78px)}
   #modal:has(#dialogBody>canvas) .dialogTop{margin-bottom:6px}
   #modal #dialogBody:has(>canvas){
-    display:grid;grid-template-columns:min(52%,90dvh - 72px) minmax(0,1fr);
+    display:grid;grid-template-columns:var(--code-column,min(58%,90dvh - 72px)) minmax(0,1fr);
     column-gap:18px;align-items:center
   }
   #dialogBody>canvas{grid-column:1;grid-row:1/span 4;margin:0 auto;align-self:start;position:sticky;top:0}
@@ -287,6 +291,7 @@ bridge-formula .katex-display>.katex>.katex-html>.katex-tag{position:static;floa
 
 .mobile .heading small{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .mobile .cut.partial{display:flex}
+.mobile #messages:has(.connectionPrompt){display:grid;place-content:center;min-height:100%;color:var(--muted)}
 .mobile #messages:has(.welcomePrompt){display:grid;place-content:center;min-height:48dvh}
 .mobile .welcomePrompt{font-size:21px;font-weight:600;color:#202020}
 
@@ -660,8 +665,9 @@ header .readStop{margin-left:auto}
 .toast{pointer-events:none;position:fixed;bottom:20%;left:50%;transform:translateX(-50%);border-radius:18px;background:var(--ink);color:var(--bg);padding:6px 14px}
 .clipboardFallback{position:fixed;opacity:0;width:1px;height:1px}
 .activityLog{min-width:0;margin:6px 0 15px}
-.compaction{display:flex;align-items:center;gap:7px;font-size:14px;color:var(--muted);padding:5px 0}
-.compaction svg{width:17px;height:17px}
+.compaction,.turnEnd{display:flex;align-items:center;gap:7px;font-size:14px;color:var(--muted);padding:5px 0}
+.compaction svg,.turnEnd svg{width:17px;height:17px}
+.steps[open]>summary .interrupted{display:none}
 .activityLog .record{padding:0;margin:5px 0;max-width:100%}
 .activityLog .record[open]{padding:10px}
 .activityLog .tool{background:transparent;border:none;border-radius:0;padding:4px 0}
@@ -863,7 +869,7 @@ body:not(.mobile) #agents[open]{
 #modal.navDrawer .dialogTop:before{display:none}
 #dialogTitle{flex:1;min-width:0;overflow-wrap:anywhere}
 .mobile #dialogTitle{font-size:19px;font-weight:550}
-#modal.navDrawer #dialogTitle,#modal:has(.cacheReader) #dialogTitle{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#modal.navDrawer #dialogTitle{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #modal.navDrawer #dialogBody{
   flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 var(--gutter) 14px;scrollbar-width:thin
 }
@@ -1735,10 +1741,9 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 .mobile .savedFileReference .sideButton{width:100%;min-width:0;margin:0;white-space:normal;overflow-wrap:anywhere;text-align:start}
 .mobile .savedFileReference :is(.sideButton,small){overflow-wrap:anywhere;color:var(--ink)}
 .mobile .savedFileReference .sideButton>svg{flex:none}
-.mobile #empty:has(:is(#localHistory,#savedFileList):not([hidden])){justify-content:safe center;padding-block:12px}
-.mobile #empty:has(:is(#localHistory,#savedFileList):not([hidden])) .illustration{display:none}
-#localHistory{width:min(100%,440px)}
-.mobile :is(#modal,#empty) .cacheRows .settingsItem{width:100%;display:flex;align-items:center;padding:12px 4px;gap:14px;text-align:left}
+.mobile #empty:has(#savedFileList:not([hidden])){justify-content:safe center;padding-block:12px}
+.mobile #empty:has(#savedFileList:not([hidden])) .illustration{display:none}
+.mobile #modal .cacheRows .settingsItem{width:100%;display:flex;align-items:center;padding:12px 4px;gap:14px;text-align:left}
 .cacheRows .settingsItem span{flex:1;min-width:0}
 .cacheRows .settingsItem :is(b,small){display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cacheRows .settingsItem b{font-size:16px;font-weight:550}
@@ -1749,8 +1754,12 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 .cacheRows .settingsItem .copyFolder{white-space:pre-wrap;overflow-wrap:anywhere}
 .cacheRows .settingsItem small{color:var(--secondary);margin-top:4px;white-space:normal;overflow-wrap:anywhere}
 .cacheRows .settingsItem>svg:last-child{transform:rotate(-90deg);color:var(--secondary)}
-.cacheReader .drawerHint,#cachePreview .drawerHint{color:var(--secondary);font-size:14px;margin:10px 0;overflow-wrap:anywhere}
-.cacheItems .bubble{white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+.savedTool .drawerHint{color:var(--secondary);font-size:14px;margin:10px 0;overflow-wrap:anywhere}
+.mobile #commands:disabled{opacity:1;cursor:default}
+.mobile #commands:disabled i{display:none}
+.mobile .localNotice{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.mobile .localNotice .readRetry{flex:none;min-width:48px;min-height:48px}
+.mobile #empty:has(#showSessions:not([hidden])) #savedFileList{margin-top:6px}
 
 /* Desktop settings share the phone's row hierarchy, with a compact pointer layout. */
 body:not(.mobile) #modal.settingsPage{width:min(520px,94vw);padding:20px 23px 22px}

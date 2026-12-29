@@ -64,7 +64,7 @@ private enum Device {
 // Independent of the transport key and of WKWebView's ephemeral site data.
 enum HistoryCache {
     static let queue=DispatchQueue(label:"app.agentbridge.history")
-    private static let limit=300*1024
+    private static let limit=300*1024, slots=1024, indexBlocks=128
     static func perform(_ request:[String:Any]) throws -> Any {
         let files=FileManager.default
         guard let peer=request["peer"] as? String, peer.utf8.count==64,
@@ -88,7 +88,8 @@ enum HistoryCache {
             }
             return true
         }
-        guard let slot=request["slot"] as? Int, slot >= -1, slot < (copies ? 342 : 48) else {throw URLError(.badURL)}
+        guard let slot=request["slot"] as? Int, slot >= (copies ? -1 : -1 - indexBlocks),
+              slot < (copies ? 342 : slots) else {throw URLError(.badURL)}
         let binary=copies && slot>=0
         var name=String(slot)
         if binary {

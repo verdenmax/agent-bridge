@@ -845,6 +845,7 @@ class Device:
             self.list_offline=False
             await page.evaluate("void refresh()")
             await asyncio.wait_for(self.scope_gate.wait(),5)
+            await page.wait_for_function("()=>online&&!computers.sealed()&&!drawer?.local")
             await expect(page.locator("#dialogBody .entry").first).to_be_visible()
         finally:
             self.list_offline=False

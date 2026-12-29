@@ -1,6 +1,6 @@
 //! Guide: docs/components/clients.md
 //! One owner per route. Each RPC keeps its link alive until its own stream finishes.
-use super::{ALPN, direct, endpoint};
+use super::{ALPN, Route, direct, endpoint};
 use anyhow::{Context, Result, ensure};
 use iroh::{
     Endpoint, EndpointAddr, SecretKey,
@@ -53,6 +53,11 @@ impl Link {
             // room for fresh snapshots and commands after a foreground resume.
             polls: Semaphore::new(5),
         }
+    }
+
+    async fn connect(ep: Endpoint, addr: &EndpointAddr, path: Path) -> Result<Self> {
+        let conn = timeout(Duration::from_secs(12), ep.connect(addr.clone(), ALPN)).await??;
+        Ok(Self::new(ep, conn, path))
     }
 
     async fn exchange(&self, bytes: &[u8]) -> Result<Value> {
@@ -151,7 +156,7 @@ impl Pair {
                 let ask = current.exchange(br#"{"op":"catalog","scope_only":true}"#);
                 if let Ok(Ok(view)) = timeout(Duration::from_secs(3), ask).await
                     && view["ok"] == true
-                    && let Ok((addr, Some(server))) =
+                    && let Ok((addr, Route::Direct(server))) =
                         super::target_address(&view["data"]["direct_target"])
                     && server == self.server
                     && addr.id == self.addr.id
@@ -222,21 +227,21 @@ pub(super) async fn request(
     key: SecretKey,
     target: &Value,
     addr: EndpointAddr,
-    server: Option<SocketAddrV4>,
+    route: Route,
     body: &Value,
     bytes: &[u8],
 ) -> Result<Value> {
     let local = key.public();
     let auto = target.get("fallback").is_some();
     ensure!(
-        !auto || (server.is_some() && target["fallback"] == "forward"),
+        !auto || (matches!(route, Route::Direct(_)) && target["fallback"] == "forward"),
         "BAD_TICKET"
     );
-    let pair = server.map(|server| Pair {
+    let pair = |server| Pair {
         key: key.clone(),
         addr: addr.clone(),
         server,
-    });
+    };
     // Only explicitly read-only requests can be replayed after transport loss.
     let read = matches!(
         body["op"].as_str(),
@@ -309,28 +314,24 @@ pub(super) async fn request(
                     if let Some((previous, _)) = retry {
                         ensure!(previous == generation, "OFFLINE");
                     }
-                    let link = match &pair {
-                        Some(pair) if matches!(retry, Some((_, Path::Direct))) => {
-                            pair.forwarded().await?
+                    let link = match &route {
+                        Route::Direct(server) => {
+                            let p = pair(*server);
+                            if matches!(retry, Some((_, Path::Direct))) {
+                                p.forwarded().await?
+                            } else if auto {
+                                p.automatic().await?
+                            } else {
+                                p.direct().await.context("DIRECT_FAILED")?
+                            }
                         }
-                        Some(pair) if auto => pair.automatic().await?,
-                        Some(pair) => pair.direct().await.context("DIRECT_FAILED")?,
-                        None if target["v"] == 3 => {
-                            let relay: bridge_relay_client::Profile =
-                                serde_json::from_value(target["service"].clone())
-                                    .context("BAD_TICKET")?;
+                        Route::Hosted(relay) => {
                             let ep = relay.endpoint(key.clone(), vec![]).await?;
-                            let conn =
-                                timeout(Duration::from_secs(12), ep.connect(addr.clone(), ALPN))
-                                    .await??;
-                            Link::new(ep, conn, Path::Direct)
+                            Link::connect(ep, &addr, Path::Direct).await?
                         }
-                        None => {
+                        Route::Standard => {
                             let ep = endpoint(key.clone(), target["relay"] == true).await?;
-                            let conn =
-                                timeout(Duration::from_secs(12), ep.connect(addr.clone(), ALPN))
-                                    .await??;
-                            Link::new(ep, conn, Path::Legacy)
+                            Link::connect(ep, &addr, Path::Legacy).await?
                         }
                     };
                     Arc::new(link)
@@ -389,9 +390,9 @@ pub(super) async fn request(
                 let mut pool = SHARED.lock().await;
                 let mut recovery = JoinSet::new();
                 if link.path == Path::Forward
-                    && let Some(pair) = pair
+                    && let Route::Direct(server) = route
                 {
-                    recovery.spawn(pair.recover(Arc::downgrade(&link)));
+                    recovery.spawn(pair(server).recover(Arc::downgrade(&link)));
                 }
                 *lock = generation.wrapping_add(1);
                 *pool = Some(Shared {

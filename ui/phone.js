@@ -720,7 +720,7 @@ const phone=(()=>{
     access.tabIndex=-1;
     const active=()=>id===cycle&&target===old&&inDialog(route);
     const automatic=old.v===2&&old.fallback==="forward";
-    const policy=old.v===3?"自建中继 · P2P 优先":automatic?"P2P 优先 · 自动回切":old.v===2?"仅 P2P 直连":old.relay?"允许中继":"使用配对时的入口";
+    const policy=hostedVersion(old.v)?"自建中继 · P2P 优先":automatic?"P2P 优先 · 自动回切":old.v===2?"仅 P2P 直连":old.relay?"允许中继":"使用配对时的入口";
     const probe=el("p");probe.hidden=true;
     let routeCurrent=false,readError,offered,connectionError,relayUsage;
     // Only retire feedback from this page's failed connection check. A
@@ -752,7 +752,7 @@ const phone=(()=>{
     if(connection){
       const details=el("div",null,"connectionInfo");
       details.append(localPhoneLabel(),scope,el("p","连接策略 · "+policy),route,probe);
-      if(old.v===3)relayUsage=relayUI.usage(details,false);
+      if(hostedVersion(old.v))relayUsage=relayUI.usage(details,false);
       settingsModal("连接详情",settingGroup(el("span",computers.title(),"computerName"),details),routeChoice);
       parentPage(settings);
     }else{
@@ -808,7 +808,7 @@ const phone=(()=>{
     }
     async function inspectRoute(){
       if(!active()||switching)return;
-      if(!document.hidden&&online&&(automatic||old.v===3||!routeCurrent)){
+      if(!document.hidden&&online&&(automatic||hostedVersion(old.v)||!routeCurrent)){
         const revision=routeRevision;
         let latest,denied;
         try{latest=await readScope();}catch(e){denied=e.message==="DENIED";}
