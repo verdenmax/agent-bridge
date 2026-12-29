@@ -1663,16 +1663,21 @@ function answerLimit(item,array){
 // sends a normal message. Never manufacture a decision from chat text.
 function questionFields(parent,questions,changed,{blocking=false}={}){
   const answers=[];
-  const key=json([current?.session,current?.thread_ref,current?.project,catalog?.grant_revision,
+  const owner=current,ref=owner?.thread_ref||null;
+  const key=json([owner?.session,owner?.engine,owner?.project,catalog?.grant_revision,
     blocking,parent.dataset.request,questions]);
-  const saved=questionDrafts.get(key);
+  const draft=questionDrafts.get(key);
+  // A managed task can ask its first question before the roster reports
+  // the native thread. Never transfer an answer between two known threads.
+  const saved=draft&&(draft.ref===ref||!draft.ref&&ref&&owner.managed)?draft.fields:null;
   questionDrafts.delete(key);
   parent.keepAnswers=()=>{
     if(blocking&&mobile&&!catalog?.decide)return;
     if(blocking&&[...unconfirmed].some(r=>r.session===current.session&&r.request===parent.dataset.request))return;
     const fields=answers.map(input=>input.draft());
     if(!fields.some(f=>f.picked.length||f.text))return;
-    questionDrafts.set(key,fields);
+    const bound=owner?.managed&&current?.session===owner.session;
+    questionDrafts.set(key,{ref:ref||(bound?current.thread_ref:null)||null,fields});
     if(questionDrafts.size>16)questionDrafts.delete(questionDrafts.keys().next().value);
   };
   for(const item of questions){

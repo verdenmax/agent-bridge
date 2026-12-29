@@ -263,6 +263,8 @@ const offlineFiles=(()=>{
     body.sync=()=>{
       if(shown===s.rows)return;
       shown=s.rows;
+      const focused=body.contains(document.activeElement)&&document.activeElement.matches(".settingsItem:focus-visible")?
+        document.activeElement:null;
       caption.textContent=shown.length+" 个文件 · "+messageFiles.size(total(shown))+" / 512 MiB · 本机副本";
       const existing=new Map([...body.querySelectorAll("button")].map(b=>[b.row.key,b]));
       const origins=copyOrigins(shown);
@@ -293,6 +295,10 @@ const offlineFiles=(()=>{
         after=b;
       }
       for(const b of existing.values())b.remove();
+      // Publishing a new version can move its existing button. Inserting
+      // that node in an earlier position can drop keyboard focus.
+      if(focused&&inDialog(focused)&&document.activeElement!==focused)
+        restoreSetting(focused,$("dialogBody").scrollTop);
     };
     body.sync();
   }

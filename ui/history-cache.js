@@ -109,7 +109,8 @@ const historyCache=(()=>{
     return true;
   }
   function clearView(stale){
-    const affected=node=>node&&(!stale||stale.some(r=>node.reading&&same(node.reading,r)));
+    const affected=node=>node&&(!stale||stale.some(r=>node.reading===r||node.displayed?.has(r))||
+      node.classList.contains("cacheRows")&&!heads().length);
     const preview=$("cachePreview");
     if(affected(preview))preview.remove();
     if(affected($("dialogBody").querySelector(".cacheReader"))){
@@ -603,20 +604,23 @@ const historyCache=(()=>{
     const hint=el("p",null,"drawerHint"),savedAt=new Date(first.time).toLocaleString();
     root.append(hint,more);
     root.reading=first;
+    root.displayed=new Set();
     root.sync=(entry,items)=>{
       syncPlainText($("dialogTitle"),"离线 · "+entry.title);
       const project=projects(items).get(entry.project);
       syncPlainText(hint,["本机只读",project,sourceLabel(entry,items),savedAt].filter(Boolean).join(" · "));
+      if(row&&!fresh(row))more.hidden=true;
     };
+    let row=first,take=first.take;
     settingsModal("离线 · "+first.title,root);parentPage(back||dismiss);
     root.sync(first,heads());
-    let row=first,take=first.take;
     async function older(){
       more.disabled=true;
       const initial=row===first,cursor=row.next;
       const data=await read(s,row);
       if(!inDialog(root)||s!==state)return;
       if(!data){more.textContent="本页不可用，联网后请重新打开会话";return;}
+      root.displayed.add(row);
       visit(s,row);
       const body=$("dialogBody"),height=body.scrollHeight,top=body.scrollTop;
       more.after(render(data.slice(0,take),first));
