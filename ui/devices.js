@@ -782,7 +782,7 @@ const phoneAccess=(()=>{
       showScope();
     }
     const form=el("fieldset",null,"dialogFields");
-    // A second tap on a resized code can land on the new grant form.
+    // A second press on Copy or the code can land on the new grant form.
     // Guard the fieldset so a late scope refresh cannot unlock the button.
     if(q.codePress!=null)guardRepeat(form,q.codePress);
     const confirm=button("确认连接","primary wide",async()=>{
@@ -875,6 +875,11 @@ const phoneAccess=(()=>{
     const loading=el("p","正在生成一次性二维码…");
     pairingPage(back,"配对手机",loading);
     let q,redraw;
+    // Changing formats replaces Copy. Track pointer presses across the
+    // whole code page without delaying keyboard-only pairing.
+    function codePress(){
+      if(ticket===q&&!q.presented)q.codePress=performance.now();
+    }
     try{
       // Issuing a ticket invalidates its predecessor on the host. A slow
       // request from a closed dialog must finish before a newer one starts.
@@ -893,7 +898,6 @@ const phoneAccess=(()=>{
         redraw();
       });
       hint.append(zoom);
-      canvas.onpointerdown=hint.onpointerdown=()=>{q.codePress=performance.now();};
       canvas.onclick=()=>{if(!zoom.hidden)zoom.click();};
       const info=el("p",null,"center");
       // The two renderings share a single entry, approval and expiry.
@@ -916,6 +920,7 @@ const phoneAccess=(()=>{
         canvas,hint,info,copy);
       redraw=()=>drawTicket(canvas,zoom,shown);
       redraw();
+      $("dialogBody").addEventListener("pointerdown",codePress);
       window.addEventListener("resize",redraw);
       const end=Date.now()+q.ttl*1000;
       while(ticket===q){
@@ -948,6 +953,7 @@ const phoneAccess=(()=>{
       if(q?ticket!==q:!inDialog(loading))return;
       pairingError(e,machine,back);
     }finally{
+      $("dialogBody").removeEventListener("pointerdown",codePress);
       if(redraw)window.removeEventListener("resize",redraw);
     }
   }

@@ -4585,6 +4585,25 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.evaluate("()=>{draw(snapshot);observeSession(current)}")
         # Global pairing must ignore the selected live session and still require an owner decision.
         await pc.locator("#settings").click()
+        # A split window can put Confirm exactly where Copy was. Deliver the
+        # first press just before the real claim arrives and inspect the new
+        # form synchronously, independent of the test driver's round trip.
+        await pc.evaluate("""()=>{
+          const call=rpc,body=$("dialogBody");
+          rpc=async(...args)=>{
+            const data=await call(...args);
+            if(args[0]==="pair_check"&&data.peer){
+              rpc=call;
+              body.querySelector("button.wide").dispatchEvent(new PointerEvent("pointerdown",{bubbles:true,pointerType:"mouse"}));
+              const observer=new MutationObserver(()=>{
+                observer.disconnect();
+                window.copyGuarded=body.querySelector("button.primary")?.matches(":disabled");
+              });
+              observer.observe(body,{childList:true});
+            }
+            return data;
+          };
+        }""")
         await pc.locator("#pairComputer").click()
         await expect(pc.locator("#dialogBody")).to_contain_text("整台电脑 · 所有项目与历史")
         guest = Phone()
@@ -4593,6 +4612,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         guest.target=invitation
         verify=await guest.call("pair_claim",token=secret)
         await expect(pc.locator(".digits")).to_have_text(verify["code"])
+        assert await pc.evaluate("window.copyGuarded")
+        await expect(pc.get_by_text("确认连接",exact=True)).to_be_enabled()
         await expect(pc.locator("#pairScope")).to_have_value("*")
         for check in ["write","decide","canInterrupt","fileGrant"]:
             await expect(pc.locator("#"+check)).not_to_be_checked()
