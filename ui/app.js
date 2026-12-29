@@ -897,6 +897,10 @@ function taskSelector(item){
   return item.matches("#sideProject,#projectFilter")?"#sideProject,#projectFilter":"#sideOrder,#historyOrder";
 }
 function revealTaskControl(pane){
+  // In a very short, narrow drawer search scrolls with the results.
+  const field=document.activeElement;
+  if(pane.contains(field)&&field.matches(".drawerTools input")&&getComputedStyle(field.parentElement).position==="static")
+    return field.scrollIntoView({block:"nearest"});
   taskControl(pane)?.scrollIntoView({block:"nearest",inline:"nearest"});
 }
 const taskLayout=new ResizeObserver(changes=>{
@@ -924,6 +928,9 @@ function mountSidebar(selector){
     const panel=sidebar,top=railFilter.top,reveal=railFilter.reveal;
     delete railFilter.reveal;
     const pane=$("sessionPane");
+    // A short, remounted sidebar can inherit a scroll offset even before
+    // the first page. Only a subsequent scroll should cancel restoration.
+    pane.scrollTop=0;
     if(selector){
       pane.focus({preventScroll:true});
       openingFocus={anchor:pane,selector};
@@ -942,13 +949,17 @@ function mountSidebar(selector){
 function focusFilter(field,range){
   field.focus({preventScroll:true});
   if(range)field.setSelectionRange(...range);
+  if(field.closest(".drawerTools"))revealTaskControl($("dialogBody"));
+}
+function filterRange(){
+  const field=document.activeElement;
+  return field?.matches("#filter,.drawerTools input")?[field.selectionStart,field.selectionEnd,field.selectionDirection]:null;
 }
 compactWindow.addEventListener("change",()=>{
   if(mobile||$("shell").hidden)return;
-  const field=drawer?.panel?.search||sidebar?.search;
-  // A fast resize back to the rail can preempt the drawer's scope read.
+  // A fast resize back to the rail can preempt the drawer's first page.
   const waiting=openingFocus?.anchor===document.activeElement&&(!openingFocus.top||inDialog(openingFocus.top))?openingFocus:null;
-  const range=field&&field===document.activeElement?[field.selectionStart,field.selectionEnd,field.selectionDirection]:waiting?.range;
+  const range=filterRange();
   const item=taskControl($("sessionPane"))||(drawer&&taskControl($("dialogBody")));
   const selector=taskSelector(item)||taskKeys&&waiting?.selector;
   openingFocus=null;
@@ -2663,7 +2674,7 @@ document.onkeydown=e=>{
   const {search}=taskNavigation();
   if($("modal").open&&!search)return;
   e.preventDefault();
-  if(drawer)focusFilter(search);
+  if(search?.closest(".drawerTools"))focusFilter(search);
   else if(search)search.focus();
   else workspaceMenu(true);
 };
@@ -4808,25 +4819,33 @@ function syncLocalDrawer(){
   if(!$("modal").matches("[open].navDrawer"))return;
   if(!online&&drawer?.local)return drawer.panel.redraw();
   if(online&&!drawer?.local||!online&&!historyCache.tasks().length)return;
-  const search=drawer?.panel?.search,body=$("dialogBody");
-  const range=search&&search===document.activeElement?[search.selectionStart,search.selectionEnd,search.selectionDirection]:null;
+  const body=$("dialogBody"),range=filterRange();
   const trigger=document.activeElement?.matches("#disconnect,.quotaRing")?drawerVisit?.trigger:null;
   const visit=drawer?{cycle,trigger,filter:drawer.panel?.filter(),top:body.scrollTop,
     anchor:readingAnchor(body.querySelectorAll(".entry"),body,true,drawerReadingRef)}:drawerVisit;
   workspaceMenu(!!range,range,visit,taskSelector(taskControl(body)),online?catalog:null);
 }
 async function workspaceMenu(focusSearch=false,range=null,visit=null,selector=null,verifiedGrant=null){
+  if(visit?.cycle!==cycle)visit=null;
+  // Mount the real search box immediately, including its selection and IME.
+  // Only start() publishes the panel to polls and allows index reads.
+  const local=!!(mobile&&!online&&historyCache.tasks().length);
+  const panel=historyPanel(null,railFilter,visit?.filter,local);
+  const tools=el("div",null,"drawerTools");
+  tools.hidden=!local&&catalog?.workspace===false;
+  tools.append(panel.search);
   const top=el("p","正在读取工作区…","drawerHint");
-  modal(mobile?computers.title(true):"会话与历史",top);
-  if(mobile)top.after(offlineFiles.shortcut(drawerBack(".offlineCopies")));
+  const offline=offlineFiles.shortcut(drawerBack(".offlineCopies"));
+  panel.root.prepend(tools,top,offline);
+  modal(mobile?computers.title(true):"会话与历史",panel.root);
   // The footer is interactive before the scope and task list arrive. A fast
   // tap on usage or settings must still have a valid route back to the drawer.
-  drawerVisit=visit?.cycle===cycle?visit:{cycle,top:0};
+  drawerVisit=visit||{cycle,top:0};
   $("modal").classList.add("navDrawer");quota.sync();
-  openingFocus=range||selector?{top,range,selector,anchor:$("dialogTitle")}:null;
-  if(mobile&&!online&&historyCache.tasks().length)
-    return fillDrawer(top,focusSearch,range,visit,null,true);
-  if(verifiedGrant)return fillDrawer(top,focusSearch,range,visit,verifiedGrant);
+  openingFocus=selector?{top,selector,anchor:$("dialogTitle")}:null;
+  if(focusSearch)focusFilter(panel.search,range);
+  const fill=grant=>fillDrawer({top,tools,offline,panel,visit,local},grant);
+  if(local||verifiedGrant)return fill(verifiedGrant);
   // Keep device settings available, but don't let a new task or history
   // draft enter a workspace whose previous receipts are still locked.
   if(mobile&&computers.sealed()){
@@ -4836,27 +4855,29 @@ async function workspaceMenu(focusSearch=false,range=null,visit=null,selector=nu
     if(!inDialog(top))return;
     top.removeAttribute("id");
     // The list already verified the grant before releasing this draft.
-    if(verified.detail)return fillDrawer(top,focusSearch,range,visit,verified.detail);
+    if(verified.detail)return fill(verified.detail);
   }
   // A foreground or reconnect check already read the current grant. Only
   // the still-visible placeholder may consume it, even if the old read hangs.
   if(mobile){
     top.classList.add("connectionPath");
     top.addEventListener("connectionchange",e=>{
-      if(e.detail&&inDialog(top))fillDrawer(top,focusSearch,range,visit,e.detail);
+      if(e.detail&&inDialog(top))fill(e.detail);
     });
   }
-  return fillDrawer(top,focusSearch,range,visit);
+  return fill();
 }
-async function fillDrawer(top,focusSearch,range,visit,grant,local=false){
+async function fillDrawer({top,tools,offline,panel,visit,local},grant){
   try{
     const data=local?null:await (grant||readScope());
     if(!inDialog(top)||drawer)return;
     top.classList.remove("connectionPath","drawerHint");
     const body=$("dialogBody");
-    if(body.contains(document.activeElement))$("dialogTitle").focus({preventScroll:true});
-    if(visit?.cycle!==cycle)visit=null;
-    const count=el("p"),list=el("div",null,"liveTasks"),panel=local||data.workspace?historyPanel(null,railFilter,visit?.filter,local):null;
+    body.querySelector(".readRetry")?.remove();
+    if(!local&&!data.workspace)panel=null;
+    if(!panel&&body.contains(document.activeElement))$("dialogTitle").focus({preventScroll:true});
+    if(visit!==drawerVisit)visit=null;
+    const count=el("p"),list=el("div",null,"liveTasks");
     function restoreTrigger(){
       if(!visit||document.activeElement!==$("dialogTitle")||body.scrollTop)return;
       body.scrollTop=visit.top;
@@ -4876,14 +4897,14 @@ async function fillDrawer(top,focusSearch,range,visit,grant,local=false){
     if(!panel){
       renderList();
       top.textContent="仅限已配对的任务。需要更多项目时请在电脑端重新配对。";
-      body.replaceChildren(top,files,offlineFiles.shortcut(drawerBack(".offlineCopies")),count,list);
+      body.replaceChildren(top,files,offline,count,list);
       restoreTrigger();
       return;
     }
-    const tools=el("div",null,"drawerTools");
+    tools.hidden=false;
     const create=button("新建任务","primary",()=>taskDialog());
     const syncFiles=drawer.syncAccess;
-    tools.append(panel.search,create);
+    tools.append(create);
     top.textContent=local?(computers.sealed()?"连接中断，正在核实权限。":"暂时连不上电脑，仅可阅读本机记录。"):
       data.machine?"":data.project;
     top.hidden=!top.textContent;
@@ -4893,14 +4914,12 @@ async function fillDrawer(top,focusSearch,range,visit,grant,local=false){
     }
     const scope=el("div",null,"taskScope");
     scope.append(panel.filters,count);
-    panel.root.prepend(tools,top,files,offlineFiles.shortcut(drawerBack(".offlineCopies")),scope,list);
+    top.after(files);offline.after(scope,list);
     drawer.syncAccess=()=>{
       create.hidden=local||!catalog?.write;
       syncFiles();
     };
     drawer.syncAccess();
-    body.replaceChildren(panel.root);
-    if(focusSearch&&document.activeElement===$("dialogTitle"))focusFilter(panel.search,range);
     return panel.start(()=>{
       if(drawer?.panel!==panel)return;
       openingFocus=null;
@@ -4908,7 +4927,7 @@ async function fillDrawer(top,focusSearch,range,visit,grant,local=false){
       if(visit){
         if(drawer.restoring)restoreTrigger();
         drawer.restoring=null;
-      }else if(!focusSearch&&!body.scrollTop&&!body.contains(document.activeElement)){
+      }else if(!body.scrollTop&&!body.contains(document.activeElement)){
         body.querySelector(".entry.selected")?.scrollIntoView({block:"nearest"});
       }
     });
@@ -4917,7 +4936,7 @@ async function fillDrawer(top,focusSearch,range,visit,grant,local=false){
     top.classList.remove("drawerHint");
     if(!connectionInterrupted(err))top.classList.remove("connectionPath");
     top.textContent=failure(err);
-    top.after(button("重试","quiet readRetry",()=>workspaceMenu(focusSearch,range,visit)));
+    top.after(button("重试","quiet readRetry",()=>workspaceMenu(false,null,drawerVisit)));
   }
 }
 // A live binding wins over its log, but they share an explicit pin within
@@ -5011,8 +5030,10 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
   // A partial restore has no painted rows. Its retry must still reach the
   // saved position before a foreground poll can consume that position.
   const pageDepth=()=>retry?.depth||rows.length;
-  const initialDepth=initial?.depth??filtersState?.depth??0;
+  let initialDepth=initial?.depth??filtersState?.depth??0;
+  if(!compact)caption.hidden=filters.hidden=true;
   function start(restore){
+    root.panel=panel;
     opening=true;afterFirstPage=restore;
     pendingKeys=new Set();
     return load(0,initialDepth);
@@ -5126,7 +5147,6 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
   let markers=new Map();
   function drawRows(){
     if(opening){
-      if(!compact)caption.hidden=filters.hidden=true;
       if(!list.firstChild)list.append(el("p","正在读取任务…","drawerHint"));
       return;
     }
@@ -5237,7 +5257,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     const liveFocus=focused&&!list.contains(document.activeElement)&&pane.scrollTop;
     const anchor=liveFocus||top>0&&top+pane.clientHeight<pane.scrollHeight-1?
       readingAnchor(pane.querySelectorAll(".entry"),pane,true):null;
-    const filtering=pendingKeys&&filters.contains(document.activeElement);
+    const filtering=pendingKeys&&(filters.contains(document.activeElement)||document.activeElement===sort);
     if(!loading){pendingKeys=null;opening=false;}
     drawRows();if(atTop())renderList(liveFocus?anchor:null);
     if(top){pane.scrollTop=top;anchor?.();}
@@ -5319,13 +5339,20 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     loading=false;paint(keepTop);
     if(!loadError&&!offset)await movedAliases();
   }
-  function reset(debounce){
+  function reset(debounce,sorting=false){
     if(drawer?.panel?.root===root)drawer.restoring=null;
-    if(filtersState&&!mobile)Object.assign(filtersState,{query:q.value,project:project.value,sort:sort.value,depth:0,top:0});
+    // Sorting starts the history over, without scrolling past its control
+    // to the unrelated live tasks above. Search and project affect both.
+    if(!sorting)pane.scrollTop=0;
+    if(filtersState&&!mobile)Object.assign(filtersState,{query:q.value,project:project.value,sort:sort.value,depth:0,top:pane.scrollTop});
+    if(!root.panel){
+      initialDepth=0;
+      drawerVisit={cycle,top:0,filter:filter()};
+      return;
+    }
     ++seq;clearTimeout(timer);
     ++aliasRead;moreAliases=null;
     afterFirstPage=null;retry=null;
-    pane.scrollTop=0;
     if(local)return localPage(false);
     pendingKeys=new Set(Array.from((compact?pane:root).querySelectorAll(".entry[data-thread]"),b=>b.dataset.thread));
     // Include the visible selection from beyond page one in the same
@@ -5344,7 +5371,8 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     if(e.key!=="Escape"||e.isComposing||!q.value)return;
     e.preventDefault();q.value="";reset(false);
   };
-  sort.onchange=project.onchange=()=>reset(false);
+  sort.onchange=()=>reset(false,true);
+  project.onchange=()=>reset(false);
   function activityChanged(items,poll){
     const prior=new Map(items.map(row=>[row.session,row]));
     return items.some(r=>!poll.active.has(r.session))||poll.tasks.some(row=>{
@@ -5390,9 +5418,9 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
   // The first roster refresh also releases an index that finished first.
   const redraw=()=>local?localPage(true,rows.length):opening&&!loading?paint(false):drawRows();
   const filter=()=>({query:q.value,project:project.value,sort:sort.value,depth:pendingKeys?0:pageDepth()});
-  root.panel={root,filters,search:q,start,load,resume,highlight,redraw,activity,observed,matches:visible,pins,folder,filter,
+  const panel={root,filters,search:q,start,load,resume,highlight,redraw,activity,observed,matches:visible,pins,folder,filter,
     marker:session=>markers.get(session),project:()=>project.value};
-  return root.panel;
+  return panel;
 }
 // Observe a selected Desktop log without attaching to its engine. A metadata
 // cursor avoids downloading the visible window until the source changes.

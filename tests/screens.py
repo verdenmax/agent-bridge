@@ -6077,7 +6077,22 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.evaluate("queryScope()")
         await app.locator("#close").click()
         await app.get_by_role("button",name="放弃修改并退出").click()
-        await app.locator("#switcher").click()
+        # Typing after / must not wait for a round trip to the computer.
+        await app.wait_for_function("()=>!scopeRequest&&!refreshing")
+        started,release=store["grant_gate"]=asyncio.Event(),asyncio.Event()
+        search=app.get_by_role("searchbox")
+        try:
+            await app.locator("#switcher").press("/")
+            await app.keyboard.type("Start 0")
+            await asyncio.wait_for(started.wait(),5)
+            await expect(search).to_have_value("Start 0")
+            assert await app.evaluate("()=>!drawer&&!historyPanels().length&&!$('dialogBody').querySelector('.entry')")
+        finally:
+            del store["grant_gate"]
+            release.set()
+        await expect(app.locator("#dialogBody .log")).to_have_count(1)
+        await expect(search).to_be_focused()
+        await app.keyboard.press("Escape")
         await expect(app.locator("#dialogBody .log")).to_have_count(2)
         await capture(app,"phone-list")
         async def check_quota_layout(page):
@@ -6102,7 +6117,15 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
 
         for page,selector,tag in [(pc,"aside","desktop"),(app,"#modal","phone")]:
             if page is app:
-                await app.locator("#historyOrder").select_option("title")
+                # The historical order does not affect the live tasks above it.
+                await app.set_viewport_size({"width":640,"height":220})
+                order=app.locator("#historyOrder")
+                await order.press("ArrowDown")
+                await expect(order).to_have_value("oldest")
+                await expect(order).to_be_focused()
+                await expect(order).to_be_in_viewport(ratio=.99)
+                await app.set_viewport_size(portrait)
+                await order.select_option("title")
                 await app.get_by_role("searchbox").fill("Start 0")
                 await expect(app.locator("#dialogBody .log")).to_have_count(1)
             else:
@@ -6689,7 +6712,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await touch_targets(app,".drawerTools input,.drawerTools button,#close,#drawerQuota,#disconnect")
         # A narrow split view may not have space for sticky search and a row.
         await app.set_viewport_size({"width":320,"height":96})
-        await search.press("ArrowDown")
+        await app.keyboard.press("/")
+        await expect(search).to_be_focused()
+        await expect(search).to_be_in_viewport(ratio=.95)
+        await app.keyboard.press("ArrowDown")
         await expect(match).to_be_focused()
         await match.tap()
         await app.set_viewport_size(portrait)
@@ -7516,7 +7542,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await pc.keyboard.press("ArrowDown")
         await expect(task).to_be_focused()
         session=await task.get_attribute("data-session")
-        for width,height in [(700,285),(1250,730),(1250,382),(700,730)]:
+        # At 341 px even the loading sidebar can retain a previous scroll.
+        for width,height in [(700,285),(790,341),(1250,730),(1250,382),(700,730)]:
             await pc.set_viewport_size({"width":width,"height":height})
             pane="#sessionPane" if width>760 else "#dialogBody"
             row=pc.locator(f'{pane} .entry[data-session="{session}"]')
