@@ -1354,11 +1354,15 @@ function frozenRows(events,before,container,prior){
   const rows=events.map(e=>activity(e)?{...e,pageEnd:before}:e);
   return messageNodes(rows,{},{container,prior});
 }
+// A managed watch may append an unpositioned preview outside the timeline.
+// Positioned streaming rows (ACP) still participate in history validation.
+const watchPreview=e=>e?.streaming===true&&e.role==="assistant"&&e.position==null;
 // A rewritten log can reuse offsets. Require matching identities and stable
 // text while allowing the last assistant reply and tool output to grow.
 function continuesPage(tail,at,events){
   for(let i=at;i<tail.length;i++){
     const old=tail[i],next=events[i-at];
+    if(i===tail.length-1&&i>at&&watchPreview(old))break;
     if(old.position==null||old.position!==next?.position||old.role!==next.role||old.kind!==next.kind)return false;
     if(activity(old)){if(old.id!==next.id)return false;continue;}
     if(old.text!==next.text&&!(i===tail.length-1&&old.role==="assistant"&&next.text?.startsWith(old.text)))return false;
@@ -1372,6 +1376,8 @@ function bridgeGap(before,container){
   const frozen=el("div",null,"frozenPage"),more=button("正在同步中间记录…","quiet earlier",fill,{keepFocus:true});
   previous.hidden=false;
   previous.append(frozen,more);
+  // The missing page can contain the published reply. Never archive its preview.
+  if(watchPreview(tail.at(-1)))echoRows.get(tail.at(-1))?.remove();
   frozen.append(...container.children);
   state.rows=null;
   more.click();

@@ -1013,6 +1013,35 @@ async def check_composer(page):
             selection.removeAllRanges();end();
             await tick(stream,{parts:[]});
           }
+          // A managed watch can show a positionless partial before stream
+          // connects. Keep the earlier page through updates and publication.
+          {
+            const previous=$("previous"),partial={role:"assistant",streaming:true,text:"working"};
+            const done={...older,position:3,text:"working copy"};
+            const show=(...tail)=>draw({before:1,events:[...prior.events,...tail]});
+            resetPages();draw({events:[{...older,position:0,text:"earlier"},...prior.events]});
+            const anchor=$("messages").firstElementChild;
+            pages.paging=true;
+            show(partial);show({...partial,text:"working c"});show(done);
+            if(!previous.contains(anchor)||$("messages").childElementCount!==3||
+               $("messages").lastElementChild.querySelector(".bubble").textContent!==done.text)
+              throw Error("watch partial displaced older history or duplicated the reply");
+            // A burst can straddle the next partial. Discard the temporary
+            // row immediately, then join only a verified transcript overlap.
+            show(done,partial);
+            response={before:1,events:[...prior.events,done,{...done,position:4,text:"published"}]};
+            const next={...older,position:5,text:"next"};
+            draw({before:5,events:[next]});
+            if(previous.querySelectorAll(".msg").length!==4)throw Error("froze a temporary reply");
+            await Promise.resolve();
+            if(!previous.contains(anchor)||previous.querySelector(".earlier")||
+               previous.querySelectorAll(".msg").length!==5||!previous.textContent.includes("published"))
+              throw Error("lost the earlier page across a gap");
+            draw({before:5,events:[next,partial]});
+            draw({before:5,events:[{...next,text:"rewritten"},partial]});
+            if(previous.childElementCount)throw Error("partial hid a rewritten history");
+            resetPages();
+          }
           // A confirmed resume leaves a non-interactive view of the last
           // transcript until the new binding publishes its own first page.
           snapshot=prior;draw(snapshot);holdHistory();snapshot=null;
