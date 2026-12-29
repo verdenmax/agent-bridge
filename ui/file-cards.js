@@ -10,8 +10,9 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
   const pending=new Set();
   // A message has no authoritative file size. Remember an observed limit
   // only in this view. Opening the file again always asks the host.
-  const oversized=new Set();
-  const limited=f=>oversized.size>0&&!!f.path&&oversized.has(fileSnapshots.key(f));
+  const oversized=new Map();
+  const limitNotice=f=>oversized.size&&f.path?oversized.get(fileSnapshots.key(f)):undefined;
+  const limited=f=>!!limitNotice(f);
   function syncLimits(){
     for(const save of document.querySelectorAll(".projectSave")){
       const open=save.previousElementSibling;
@@ -159,12 +160,9 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
         info("未获文件权限",null,true);
         return;
       }
-      if(limited(f)){
-        info("超出预览上限",null,true);
-        return;
-      }
-      if(snapshot?.unavailable){
-        info(snapshot.unavailable,null,true);
+      const warning=snapshot?.unavailable||limitNotice(f);
+      if(warning){
+        info(warning,null,true);
         return;
       }
       if(compact||f.local||snapshot&&!snapshot.blob)return;
@@ -238,10 +236,14 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
     // The full viewer has already authorized and fetched this version. Do
     // not transfer it again, or keep the full file pinned to a hidden row.
     if(!f.path)return;
-    const limitChanged=!snapshot.unavailable&&limited(f)!==!!snapshot.tooLarge;
+    // After a failed recheck, show the newer error but wait for a
+    // successful read before offering export again.
+    const prior=limitNotice(f);
+    const notice=snapshot.tooLarge?"超出预览上限":prior&&snapshot.unavailable;
+    const limitChanged=prior!==notice;
     if(limitChanged){
       const key=fileSnapshots.key(f);
-      if(snapshot.tooLarge)oversized.add(key);else oversized.delete(key);
+      if(notice)oversized.set(key,notice);else oversized.delete(key);
       syncLimits();
     }
     if(fileDisplay.compact()&&!limitChanged)return;
