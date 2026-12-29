@@ -1499,21 +1499,24 @@ function saveDraft(session,text,warning="",store=drafts){
   if(text)store.set(session,{text,warning});
   else store.delete(session);
 }
+// A send still owns its selector during upload and dispatch. A fork,
+// disconnect or separate answer leaves the main draft's choice untouched.
+function outgoingReview(){
+  if(!current||!busy.has(current.session))return;
+  const attempt=attempts.get(current.session);
+  if(attempt?.outgoing?.reviewLabel&&!attempt.accepted)return attempt.outgoing;
+}
 function saveEditorDraft(session,text,store=drafts){
-  const mode=$("reviewer"),attempt=attempts.get(current.session);
-  // During a send the selector still belongs to the outgoing message.
-  // A fork, a disconnect or a separate answer leaves this draft unsent.
-  const sending=busy.has(current.session)&&attempt?.outgoing?.reviewLabel&&!attempt.accepted;
-  const warning=withdrawnReview||(!sending&&mode.value&&text.trim()?mode.selectedOptions[0].text:"");
+  const mode=$("reviewer");
+  const warning=withdrawnReview||(mode.value&&text.trim()&&!outgoingReview()?mode.selectedOptions[0].text:"");
   saveDraft(session,text,warning,store);
 }
 function withdrawReviewer(){
   const menu=$("reviewer");
   if(!menu.value)return;
-  withdrawnReview=menu.selectedOptions[0].text;
-  // While uploading, the draft is in the outgoing bubble, not the editor.
-  const outgoing=attempts.get(current?.session)?.outgoing;
-  if(current&&outgoing&&busy.has(current.session))outgoing.warning=withdrawnReview;
+  const label=menu.selectedOptions[0].text,outgoing=outgoingReview();
+  if(outgoing)outgoing.warning=label;
+  else withdrawnReview=label;
   menu.value="";
 }
 $("policy").onclick=()=>{
@@ -3247,6 +3250,7 @@ function finishOutgoing(r,late=false){
   const here=attempts.get(current?.session)===r;
   if(!draft.dispatched||!r.accepted&&!r.check){
     // A failed resume or upload never dispatched the text. A later draft wins.
+    if(late&&!draft.dispatched&&draft.reviewLabel)draft.warning=draft.reviewLabel;
     delete r.outgoing;
     // On an immediate rejection the file and options still belong to this
     // message. After switching views or checking status they can belong to a new one.

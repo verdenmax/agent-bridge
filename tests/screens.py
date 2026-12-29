@@ -2105,7 +2105,10 @@ async def check_composer(page):
         const delayed={session:id,op:"send",generation:cycle,outgoing:{text:"upload",files:1,reviewLabel:"由我审批"}};
         attempts.set(id,delayed);busy.add(id);mode.value="user";
         try{
-          if(!mobile)withdrawReviewer();
+          if(!mobile){
+            withdrawReviewer();
+            if(withdrawnReview)throw Error("upload permission leaked into the new draft");
+          }
           current={...idle,session:"other-editor"};withdrawnReview="";mode.value="";
           if(mobile){
             applyScope({...grant,sandbox:false});
